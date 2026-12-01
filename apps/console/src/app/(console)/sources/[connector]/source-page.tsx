@@ -1022,7 +1022,7 @@ function SourceRecords({ model }: { model: ConnectorPageModel }) {
   const label = (name: string) => sourceRecordLabel(name, manifest.streams as StreamManifestEntry[]);
   const rows = (streams: typeof uniqueStreams) => streams.map(stream => {
     const kind = sourceKindLine(source, stream.name);
-    const newest = kind.count > 0 ? recordDateLabel(stream.last_updated) : null;
+    const newest = kind.count !== null && kind.count > 0 ? recordDateLabel(stream.last_updated) : null;
     return <Row href={`/explore?connection=${encodeURIComponent(connectionId)}&stream=${encodeURIComponent(stream.name)}`} key={stream.name} label="kind" name={label(stream.name)} second={`${kind.line}${newest ? ` · newest ${newest}` : ""}`} />;
   });
   return <>

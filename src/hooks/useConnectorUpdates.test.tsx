@@ -14,6 +14,7 @@ let state = {
     connectorUpdates: [] as ConnectorUpdateInfo[],
     lastUpdateCheck: null as string | null,
     isCheckingUpdates: false,
+    connectorUpdateCheckStatus: "notChecked" as const,
   },
 }
 
@@ -53,6 +54,7 @@ describe("useConnectorUpdates", () => {
         connectorUpdates: [],
         lastUpdateCheck: null,
         isCheckingUpdates: false,
+        connectorUpdateCheckStatus: "notChecked",
       },
     }
     invoke.mockResolvedValue(undefined)

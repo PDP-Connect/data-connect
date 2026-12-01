@@ -594,6 +594,7 @@ const TRANSIENT_LOCAL_EXECUTOR_CODES = new Set([
   "transformer_deadline",
   "transformer_session_restarted",
   "transformer_child_exited",
+  "transformer_unmatched_reply",
   "transformer_child_io_failed",
   "transformer_terminating",
   "transformer_spawn_failed",

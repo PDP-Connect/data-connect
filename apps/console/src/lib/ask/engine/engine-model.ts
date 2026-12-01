@@ -160,6 +160,10 @@ export function createEngineModel(options: EngineModelOptions): Model {
 				for await (const chunk of stream) {
 					const choice = chunk.choices[0];
 					const delta = choice?.delta;
+					if (delta?.reasoning_content) {
+						firstTextMs ??= now() - started;
+						yield { delta: delta.reasoning_content, type: "reasoning" };
+					}
 					if (delta?.content) {
 						firstTextMs ??= now() - started;
 						yield { delta: delta.content, type: "text" };
@@ -209,6 +213,11 @@ export function createEngineModel(options: EngineModelOptions): Model {
 				return;
 			}
 			const usage: Usage = {
+				...(usageSeen?.prompt_tokens_details?.cached_tokens === undefined
+					? {}
+					: {
+							cachedPromptTokens: usageSeen.prompt_tokens_details.cached_tokens,
+						}),
 				...(usageSeen?.completion_tokens === undefined
 					? {}
 					: { completionTokens: usageSeen.completion_tokens }),

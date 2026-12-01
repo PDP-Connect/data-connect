@@ -574,6 +574,10 @@ export async function assertCompiledSlackUpgrade(
 				const mw = "channel_memberships grant WITHOUT fetched_at";
 				const w = "workspace grant WITH fetched_at";
 				const ww = "workspace grant WITHOUT fetched_at";
+				const expectedReadableFields = {
+					[m]: "id, channel_id, user_id",
+					[w]: "id, name",
+				} as const;
 				const NO = "no fields param";
 				const EXPLICIT = "fields=id,fetched_at";
 				const rowsOf = (read: GrantRead | undefined) =>
@@ -621,7 +625,7 @@ export async function assertCompiledSlackUpgrade(
 							`${stage} ${label}`,
 						);
 					}
-					for (const label of [m, w]) {
+					for (const label of [m, w] as const) {
 						if (isRegistered) {
 							assert.equal(
 								reads[label]?.[EXPLICIT]?.status,
@@ -630,7 +634,7 @@ export async function assertCompiledSlackUpgrade(
 							);
 							assert.deepEqual(reads[label]?.[EXPLICIT]?.body, {
 								code: "unknown_field",
-								message: "Unknown field: fetched_at",
+								message: `Unknown field: fetched_at. This stream's readable fields: ${expectedReadableFields[label]}. Use only these names, spelled exactly as printed after "fields=" in the schema result; parameter names such as sort, expand or limit are not fields.`,
 							});
 						} else {
 							assert.equal(
