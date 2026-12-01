@@ -116,7 +116,9 @@ test("a recorded answer turn streams text and reports the cached prompt", async 
 	assert.match(text, /Melitta/);
 	assert.equal(events.filter((e) => e.type === "tool_call").length, 0);
 	assert.ok((stats[0]?.cachedPromptTokens ?? 0) > 1000);
-	assert.equal(events.at(-1)?.type, "done");
+	const done = events.at(-1);
+	assert.ok(done?.type === "done");
+	assert.equal(done.usage.cachedPromptTokens, stats[0]?.cachedPromptTokens);
 });
 
 test("a recorded turn from the other model (thinking off) maps the same way", async () => {
@@ -132,6 +134,39 @@ const delta = (
 	finish?: string,
 ): ChatChunk => ({
 	choices: [{ delta: d, ...(finish ? { finish_reason: finish } : {}) }],
+});
+
+test("a chunk with reasoning_content is a reasoning event, never answer text", async () => {
+	const events = await run(
+		replay([
+			delta({ reasoning_content: "The person wants " }),
+			delta({ reasoning_content: "their latest record." }),
+			delta({ content: "Here it is." }, "stop"),
+		]),
+	);
+	assert.deepEqual(
+		events.map((e) =>
+			e.type === "reasoning" || e.type === "text" ? `${e.type}:${e.delta}` : e.type,
+		),
+		[
+			"reasoning:The person wants ",
+			"reasoning:their latest record.",
+			"text:Here it is.",
+			"done",
+		],
+	);
+});
+
+test("the recorded thinking turn keeps its reasoning as reasoning and none of it as text", async () => {
+	const events = await run(replay(recorded("stock-thinking-call")));
+	const reasoning = events.flatMap((e) =>
+		e.type === "reasoning" ? [e.delta] : [],
+	);
+	assert.ok(reasoning.join("").length > 0);
+	assert.equal(
+		events.some((e) => e.type === "text"),
+		false,
+	);
 });
 
 test("calls split across chunks join in index order; text before a call is kept", async () => {
