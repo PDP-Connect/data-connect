@@ -86,6 +86,7 @@ export default defineConfig(({ mode }) => ({
       "scripts/resolve-connectors.test.mjs",
       "scripts/verify-release-ref.test.mjs",
       "scripts/verify-bundled-personal-server.test.mjs",
+      "scripts/kx_bh_data_connect_pdpp_runtime_4a2a60cd_r1130q7i04430.test.mjs",
       "scripts/consumer-drift-signal.test.mjs",
       "scripts/check-polyfill-connectors-tarball-freshness.test.mjs",
       "scripts/clean-install-acceptance.test.mjs",
