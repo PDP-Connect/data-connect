@@ -11,7 +11,8 @@ import assert from "node:assert/strict"
 import { after, before, test } from "node:test"
 import { type Browser, chromium } from "playwright"
 import { outlineCheck, pageChecks, textChecks, unexpectedConsoleErrors } from "./checks.ts"
-import { findChromium } from "./shoot.ts"
+import type { Seeded } from "./seed.ts"
+import { capturePageFailure, fillPath, findChromium } from "./shoot.ts"
 
 let browser: Browser
 before(async () => {
@@ -34,6 +35,46 @@ async function rules(body: string, phone = true, width = 390) {
 
 test("a clean page has no findings", async () => {
   assert.deepEqual([...(await rules(CLEAN))], [])
+})
+
+test("capture rejects an error screen even when the scene expects its shell text", async () => {
+  const page = await browser.newPage()
+  try {
+    await page.setContent('<header>DataConnect</header><main><h1>This page could not be loaded.</h1><button>Try again</button></main>')
+    assert.equal(await capturePageFailure(page, false), "error_page")
+    assert.equal(await capturePageFailure(page, true), "error_page")
+  } finally {
+    await page.close()
+  }
+})
+
+test("capture rejects a loading-only screen but allows explicit loading shots and slow sections", async () => {
+  const page = await browser.newPage()
+  try {
+    const skeleton = '<span role="status">Loading Sources…</span><div aria-busy="true"><h1>Data sources</h1><div style="height:50px"></div></div>'
+    await page.setContent(`<header>DataConnect</header><main>${skeleton}</main>`)
+    assert.equal(await capturePageFailure(page, false), "loading_only")
+    assert.equal(await capturePageFailure(page, true), null)
+    await page.setContent(`<main><h1>Steam</h1>${skeleton}</main>`)
+    assert.equal(await capturePageFailure(page, false), null)
+  } finally {
+    await page.close()
+  }
+})
+
+test("history scenes use the viewer's date when UTC is already tomorrow", () => {
+  const tz = process.env.TZ
+  process.env.TZ = "America/Chicago"
+  const seeded: Seeded = {
+    approvals: {}, connections: {}, grants: {}, requests: {}, runs: {}, runStatus: {}, traces: {},
+    sceneNow: () => Date.parse("2026-12-01T02:00:00Z"),
+  }
+  try {
+    assert.equal(fillPath("/syncs/day?day={date}", seeded), "/syncs/day?day=2026-11-30")
+  } finally {
+    if (tz === undefined) delete process.env.TZ
+    else process.env.TZ = tz
+  }
 })
 
 const broken: [string, string][] = [

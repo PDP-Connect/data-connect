@@ -14,6 +14,7 @@ import { setTimeout as delay } from "node:timers/promises"
 import { type Browser, type BrowserContext, chromium, type Page } from "playwright"
 // @ts-expect-error: plain JavaScript module without types.
 import { runOwnedHarness } from "../harness.mjs"
+import { personDay } from "../../apps/console/src/app/(console)/history/day-cut.ts"
 import { type Finding, outlineCheck, type PageFacts, pageChecks, textChecks, unexpectedConsoleErrors } from "./checks.ts"
 import { claimDirectory } from "./claims.ts"
 import { writeGallery } from "./gallery.ts"
@@ -102,6 +103,31 @@ export interface ShotRecord {
   seed: { connections: Record<string, string>; runs: Record<string, string>; runStatus: Record<string, string> }
 }
 
+const LOADING_REGION = '[role="status"]:has-text("Loading") + [aria-busy="true"]:visible'
+const PAGE_TITLE = ':is(h1, [role="heading"][aria-level="1"]):not([aria-busy="true"] *):visible'
+
+/** A loaded capture must show the page, even when its shell contains the expected text. */
+export async function capturePageFailure(page: Page, loading: boolean): Promise<"error_page" | "loading_only" | null> {
+  const errorHeading = page.getByRole("heading", { name: /^(This page could not be loaded\.|Something went wrong)$/ })
+  const appsError = page.getByText("Apps could not be loaded.", { exact: true })
+  if (await errorHeading.or(appsError).locator("visible=true").count()) return "error_page"
+  if (loading) return null
+
+  return (await page.locator(LOADING_REGION).count()) && !(await page.locator(PAGE_TITLE).count()) ? "loading_only" : null
+}
+
+async function waitForSceneText(page: Page, expected: string) {
+  // Streaming can settle the network or paint shell text before the content arrives.
+  const timeout = 15_000
+  const started = Date.now()
+  await page.getByText(expected).first().waitFor({ timeout }).catch(() => null)
+  const remaining = timeout - (Date.now() - started)
+  if (remaining > 0 && await capturePageFailure(page, false) === "loading_only") {
+    await page.locator(LOADING_REGION).first().waitFor({ state: "hidden", timeout: remaining }).catch(() => null)
+  }
+  await delay(300)
+}
+
 /**
  * Photograph a page twice: the first screen, then the whole page. The app shell scrolls
  * inside its main area, so a tall page needs the viewport grown by the inner scroller's
@@ -151,7 +177,10 @@ export function fillPath(path: string, seeded: Seeded): string {
     .replace(/\{trace:([\w-]+)\}/g, (_, as) => encodeURIComponent(seeded.traces[as] ?? `missing-${as}`))
     .replace(/\{request:([\w-]+)\}/g, (_, as) => encodeURIComponent(seeded.requests[as] ?? `missing-${as}`))
     .replace(/\{approval:([\w-]+)\}/g, (_, as) => encodeURIComponent(seeded.approvals[as] ?? `missing-${as}`))
-    .replace(/\{date\}/g, () => new Date(seeded.sceneNow()).toISOString().slice(0, 10))
+    .replace(/\{date\}/g, () => {
+      const now = seeded.sceneNow()
+      return personDay(now, -new Date(now).getTimezoneOffset())
+    })
 }
 
 const NAME_SHIM = "globalThis.__name = globalThis.__name || ((f) => f)"
@@ -195,8 +224,9 @@ async function capture(
   seeded: Seeded,
   options: ShootOptions,
   shotsDir: string
-): Promise<ShotRecord[]> {
+): Promise<{ records: ShotRecord[]; failures: SceneFailure[] }> {
   const records: ShotRecord[] = []
+  const failures: SceneFailure[] = []
   const storageState = await owner.storageState()
   const pages = scene.pages.filter(page => !options.pageFilter || options.pageFilter.test(page.path))
   for (const sizeName of options.sizes) {
@@ -220,15 +250,23 @@ async function capture(
           // Stand-in calls made while this page loads: which outside dependencies it touches.
           const callsBefore = readCalls(stack.worldDir).length
           let status: number | null = null
-          let facts: PageFacts
-          let shots: Awaited<ReturnType<typeof captureShots>>
+          const rejectCapture = async (candidate: Page, consoleErrors: string[], isLoading: boolean) => {
+            const code = await capturePageFailure(candidate, isLoading)
+            if (!code) return false
+            const label = code === "error_page" ? "Application error page" : "Only loading placeholders"
+            const message = `${label} on ${path} (${sizeName}, ${theme}${isLoading ? ", loading shot" : ""})`
+            failures.push({
+              code,
+              hint: `Open it: npm --prefix e2e run scenes -- serve ${scene.id}`,
+              message: consoleErrors.length ? `${message}. ${consoleErrors[0]}` : message,
+              scene: scene.id,
+            })
+            return true
+          }
           if (loading) {
             for (const proxy of stack.proxies) proxy.delayMs = 6000
             await page.goto(`${stack.baseUrl}${path}`, { waitUntil: "commit" }).catch(() => null)
             await delay(1500)
-            facts = await checksOf(page, sizeName === "phone")
-            shots = await captureShots(page, viewport, { first: join(shotsDir, `${base}.png`), full: join(shotsDir, `${base}--full.png`) })
-            for (const proxy of stack.proxies) proxy.delayMs = 0
           } else {
             if (scenePage.holdFirstAction) {
               let held = false
@@ -244,12 +282,16 @@ async function capture(
             const response = await page.goto(`${stack.baseUrl}${path}`, { timeout: 60_000, waitUntil }).catch(() => null)
             status = response?.status() ?? null
             if (scenePage.press) await page.getByRole("button", { exact: true, name: scenePage.press }).click()
-            // Streaming pages can settle the network before their content arrives.
-            await page.getByText(scenePage.expect).first().waitFor({ timeout: 15_000 }).catch(() => null)
-            await delay(300)
-            facts = await checksOf(page, sizeName === "phone")
-            shots = await captureShots(page, viewport, { first: join(shotsDir, `${base}.png`), full: join(shotsDir, `${base}--full.png`) })
+            await waitForSceneText(page, scenePage.expect)
           }
+          if (await rejectCapture(page, errors, loading)) {
+            for (const proxy of stack.proxies) proxy.delayMs = 0
+            await page.close()
+            continue
+          }
+          const facts = await checksOf(page, sizeName === "phone")
+          const shots = await captureShots(page, viewport, { first: join(shotsDir, `${base}.png`), full: join(shotsDir, `${base}--full.png`) })
+          if (loading) for (const proxy of stack.proxies) proxy.delayMs = 0
           const text = await page.innerText("body").catch(() => "")
           const aria = await page.locator("body").ariaSnapshot().catch(() => "")
           await writeFile(join(shotsDir, `${base}.txt`), text)
@@ -308,11 +350,14 @@ async function capture(
                 })
                 child.on("pageerror", error => childErrors.push(`pageerror: ${error.message.slice(0, 300)}`))
                 await child.goto(`${stack.baseUrl}${path}`, { timeout: 60_000, waitUntil: "networkidle" }).catch(() => null)
-                await child.getByText(scenePage.expect).first().waitFor({ timeout: 15_000 }).catch(() => null)
-                await delay(300)
+                await waitForSceneText(child, scenePage.expect)
                 const callsAt = readCalls(stack.worldDir).length
                 if (!(await openReveal(child, candidate))) {
                   stale++
+                  await child.close()
+                  continue
+                }
+                if (await rejectCapture(child, childErrors, false)) {
                   await child.close()
                   continue
                 }
@@ -377,7 +422,7 @@ async function capture(
       await context.close()
     }
   }
-  return records
+  return { records, failures }
 }
 
 export async function shoot(options: ShootOptions): Promise<{ records: ShotRecord[]; failures: SceneFailure[]; manifest: string }> {
@@ -429,7 +474,9 @@ async function shootInto(options: ShootOptions): Promise<{ records: ShotRecord[]
               await mkdir(join(options.out, "facts"), { recursive: true })
               await writeFile(join(options.out, factsFile), `${JSON.stringify(facts, null, 2)}\n`)
               const dials = readDials(stack.worldDir)
-              const shot = await capture(browser, owner, stack, current, seeded, shotOptions, shotsDir)
+              const captured = await capture(browser, owner, stack, current, seeded, shotOptions, shotsDir)
+              const shot = captured.records
+              failures.push(...captured.failures)
               for (const record of shot) Object.assign(record, { consoleDecided: { SourceStatusRow: observedRows }, dials, facts: factsFile })
               records.push(...shot)
               const declared = options.states[current.id]?.SourceStatusRow
@@ -441,7 +488,7 @@ async function shootInto(options: ShootOptions): Promise<{ records: ShotRecord[]
                   scene: current.id,
                 })
               const missing = shot.filter(record => !record.expect.found)
-              if (missing.length && process.env.SCENE_DEBUG) process.stderr.write(`${stack.diagnostic()}\n`)
+              if ((missing.length || captured.failures.length) && process.env.SCENE_DEBUG) process.stderr.write(`${stack.diagnostic()}\n`)
               if (missing.length)
                 failures.push({
                   code: "expect_missing",
