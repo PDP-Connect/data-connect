@@ -261,6 +261,7 @@ function SelectedIdentityCommands({
 
 export default async function ConnectPage({ searchParams }: { searchParams: Promise<PageParams> }) {
   const params = await searchParams;
+  const now = Date.now();
   let origin: string;
   let identities: CimdClientDocument[] = [];
   let registrations: AppAccess[] = [];
@@ -439,7 +440,7 @@ export default async function ConnectPage({ searchParams }: { searchParams: Prom
       </details>
 
       <Section title="Connected apps">
-        <AppAccessList apps={groupGrantAccessByApp(registrations, Date.now(), [], sourceNames)} />
+        <AppAccessList apps={groupGrantAccessByApp(registrations, now, [], sourceNames)} now={now} />
       </Section>
       </TechnicalPage>
     </RecordroomShellWithPalette>
