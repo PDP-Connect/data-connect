@@ -75,7 +75,7 @@ test("an approved outcome names its own app and asks its questions even when ano
   const requested = { ...base, name: "Requested", clientIds: ["client-requested"], hrefId: "grant-requested" };
   const model = { apps: [earlier, requested], heldKinds: [], heldSources: [] };
   const outcome = { state: "approved" as const, name: "Requested", address: null, clientId: "client-requested" };
-  const now = new Date().toISOString();
+  const now = Date.now();
   for (const latestRead of [undefined, { count: 2, sourceNames: ["Steam"], records: [], recordsFailed: false, now }]) {
     const html = renderToStaticMarkup(React.createElement(ConnectView, {
       origin: "http://localhost",
