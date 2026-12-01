@@ -260,7 +260,7 @@ test("owner-session pauses an active connection (200) and emits an audit event",
 
     const traceId = pause.resp.headers.get("PDPP-Reference-Trace-Id");
     assert.ok(traceId, "expected a trace id header");
-    const events = listSpineEventsPage("trace", traceId as string, { limit: 20 }).events.filter(
+    const events = listSpineEventsPage("trace", traceId as string, { subjectId: OWNER_SUBJECT_ID, limit: 20 }).events.filter(
       (e) => e.event_type === "owner.connection.pause"
     );
     const succeeded = events.find((e) => e.status === "succeeded");

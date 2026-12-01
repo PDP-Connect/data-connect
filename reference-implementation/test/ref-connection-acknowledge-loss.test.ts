@@ -261,7 +261,7 @@ test("owner-session stamps an acknowledgement (200), writes source_binding only,
 
     const traceId = ack.resp.headers.get("PDPP-Reference-Trace-Id");
     assert.ok(traceId, "expected a trace id header");
-    const events = listSpineEventsPage("trace", traceId as string, { limit: 20 }).events.filter(
+    const events = listSpineEventsPage("trace", traceId as string, { subjectId: OWNER_SUBJECT_ID, limit: 20 }).events.filter(
       (e) => e.event_type === "owner.connection.acknowledge_loss"
     );
     const succeeded = events.find((e) => e.status === "succeeded");
@@ -504,7 +504,7 @@ function horizonAuditEvents(resp: JsonResult): Record<string, unknown>[] {
   if (!traceId) {
     return [];
   }
-  return listSpineEventsPage("trace", traceId, { limit: 20 }).events.filter(
+  return listSpineEventsPage("trace", traceId, { subjectId: OWNER_SUBJECT_ID, limit: 20 }).events.filter(
     (event) => event.event_type === "owner.connection.confirm_coverage_horizon"
   ) as unknown as Record<string, unknown>[];
 }

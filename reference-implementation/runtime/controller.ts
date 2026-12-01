@@ -32,7 +32,7 @@ import {
 import { notifyNtfy } from "../server/polyfill-connectors-runtime.ts";
 import type { ManifestManagedConnectors } from "./browser-surface-leases.ts";
 import { getOne, referenceQueries } from "../lib/db.ts";
-import { createTraceContext, emitSpineEvent, getRunTerminalStatus, type SpineTraceContext } from "../lib/spine.ts";
+import { createTraceContext, emitSpineEvent, getInstanceRunTerminalStatusForMaintenance, getRunTerminalStatus, type SpineTraceContext } from "../lib/spine.ts";
 import {
   approveOwnerDeviceAuthorization,
   getConnectorManifest,
@@ -2716,10 +2716,6 @@ export function createController(opts: ControllerOptions = {}): Controller {
     return Boolean(row);
   }
 
-  async function runIdHasTerminalEvent(runId: string): Promise<boolean> {
-    return (await getRunTerminalStatus(runId)) !== null;
-  }
-
   /**
    * Release the `controller_active_runs` flight rows a dead incarnation left
    * behind, so a connection is not refused a new run by a claim nobody holds.
@@ -4295,13 +4291,14 @@ export function createController(opts: ControllerOptions = {}): Controller {
     readonly generation: number;
     readonly key: string;
     readonly manifest: ConnectorManifest;
+    readonly ownerSubjectId: string;
     readonly runId: string;
     readonly traceContext: SpineTraceContext;
   }): void {
     if (!Number.isFinite(maxRunWallClockMs) || maxRunWallClockMs <= 0) {
       return;
     }
-    const { browserSurfaceLease, connectorId, connectorInstanceId, generation, key, manifest, runId, traceContext } =
+    const { browserSurfaceLease, connectorId, connectorInstanceId, generation, key, manifest, ownerSubjectId: runOwnerSubjectId, runId, traceContext } =
       input;
     let resolveSettlement!: () => void;
     const settlementPromise = new Promise<void>((resolve) => {
@@ -4355,7 +4352,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
         // Capture terminal evidence while the lease is still held, under the
         // run's actual terminal status (a run that already completed must not
         // record failure evidence).
-        const terminalStatus = await getRunTerminalStatus(runId).catch(() => null);
+        const terminalStatus = await getRunTerminalStatus(runId, runOwnerSubjectId).catch(() => null);
         await recordSignInProofForRun({
           browserSurfaceLease,
           connectorId,
@@ -4870,6 +4867,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
       generation: myRunGeneration,
       key,
       manifest,
+      ownerSubjectId: runOwnerSubjectId,
       runId,
       traceContext,
     });
@@ -4913,7 +4911,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
       const watchdog = runWatchdogSettlements.get(runId)?.promise;
       await (watchdog ? Promise.race([settled, watchdog]) : settled);
     }
-    const terminalStatus = await getRunTerminalStatus(runId);
+    const terminalStatus = await getInstanceRunTerminalStatusForMaintenance(runId);
     return terminalStatus === "completed" ? "succeeded" : "failed";
   }
 
@@ -5056,7 +5054,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
       // No in-memory active run for this id. Distinguish a run that already
       // reached a terminal state (nothing to cancel) from one we never knew
       // about, so the owner gets an honest typed result either way.
-      if (await runIdHasTerminalEvent(runId)) {
+      if (await getRunTerminalStatus(runId, requestingOwnerSubjectId)) {
         return { run_id: runId, status: "already_terminal" };
       }
       return { run_id: runId, status: "no_active_run" };

@@ -1081,7 +1081,7 @@ test("connector stderr progress and retained diagnostics redact secret and proxy
       runId: "run_stderr_server",
     });
     await server.controller.awaitRun(handle.run_id);
-    const terminal = await getRunTerminalEvent(handle.run_id);
+    const terminal = await getRunTerminalEvent(handle.run_id, "owner_local");
     const serializedTerminal = JSON.stringify(terminal);
     assert.match(serializedTerminal, TOP_LEVEL_REGEX_8);
     assert.equal(serializedTerminal.includes("serverShortNeedle"), false);

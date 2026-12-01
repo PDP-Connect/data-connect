@@ -59,16 +59,20 @@ function buildFreshness(lastUpdated: string | null = null) {
 export async function getConnectorFreshnessEvidence({
   storageBinding,
   manifest,
+  ownerSubjectId,
 }: {
   storageBinding: StorageBinding;
   manifest: Record<string, unknown> | null | undefined;
+  ownerSubjectId: string | null;
 }) {
   const connectorId = storageBinding.connector_id ?? null;
   const refreshPolicy = getManifestRefreshPolicy(manifest);
-  const [lastRun, lastSuccessfulRun] = await Promise.all([
-    getLatestConnectorRunSummary(connectorId),
-    getLatestConnectorRunSummary(connectorId, "succeeded"),
-  ]);
+  const [lastRun, lastSuccessfulRun] = ownerSubjectId
+    ? await Promise.all([
+        getLatestConnectorRunSummary(connectorId, ownerSubjectId),
+        getLatestConnectorRunSummary(connectorId, ownerSubjectId, "succeeded"),
+      ])
+    : [null, null];
   return {
     lastRun,
     lastSuccessfulRun,
@@ -309,6 +313,7 @@ export async function buildConnectorSchemaItem({
   const manifestStreamNames = new Set(manifestStreamsArr.map((stream) => stream.name as string));
   const freshnessEvidence = await getConnectorFreshnessEvidence({
     manifest,
+    ownerSubjectId,
     storageBinding,
   });
 
@@ -385,6 +390,7 @@ export async function buildConnectorDiscoveryItem({
     : manifestStreamsArr;
   const freshnessEvidence = await getConnectorFreshnessEvidence({
     manifest,
+    ownerSubjectId,
     storageBinding,
   });
 

@@ -373,7 +373,7 @@ function captureAuditEvents(resp: Response) {
   const traceId = resp.headers.get("PDPP-Reference-Trace-Id");
   assert.ok(traceId?.startsWith("trc_"), "capture response should carry a trace id");
   assert.ok(traceId);
-  return listSpineEventsPage("trace", traceId, { limit: 20 }).events.filter(
+  return listSpineEventsPage("trace", traceId, { subjectId: OWNER_SUBJECT_ID, limit: 20 }).events.filter(
     (e) => e.event_type === "owner.connection.static_secret_credential.capture"
   );
 }

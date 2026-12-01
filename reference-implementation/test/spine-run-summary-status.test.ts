@@ -36,9 +36,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { emitSpineEvent, listRunSummariesByConnectorIds, listSpineCorrelations } from "../lib/spine.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
+import { createPeopleStore } from "../server/stores/people-store.ts";
 
 async function withSpine(fn: () => Promise<void>): Promise<void> {
   initDb();
+  await createPeopleStore().adoptInstallOwner("owner_local");
   try {
     await fn();
   } finally {
@@ -73,7 +76,7 @@ test("run summary status prefers run-terminal events over later sub-resource eve
       status: "completed",
     });
 
-    const page = await listSpineCorrelations("run", { limit: 50 });
+    const page = await listSpineCorrelations("run", { subjectId: "owner_local", limit: 50 });
     const summary = page.summaries.find((s) => s.run_id === runId || s.id === runId);
     assert.ok(summary, "expected a summary for the failed run");
     assert.equal(
@@ -110,7 +113,7 @@ test("page-batched succeeded runs retain an older success behind 70 newer failur
       source_kind: "connector",
       status: "succeeded",
     });
-    const succeeded = await listRunSummariesByConnectorIds([connectorId], "succeeded");
+    const succeeded = await listRunSummariesByConnectorIds([connectorId], "owner_local", "succeeded");
     assert.deepEqual(
       (succeeded.get(connectorId) ?? []).map((summary) => [summary.run_id, summary.status]),
       [["run_old_success", "succeeded"]]
@@ -135,7 +138,7 @@ test("run summary falls back to last non-unknown status when no run-terminal eve
       status: "completed",
     });
 
-    const page = await listSpineCorrelations("run", { limit: 50 });
+    const page = await listSpineCorrelations("run", { subjectId: "owner_local", limit: 50 });
     const summary = page.summaries.find((s) => s.run_id === runId || s.id === runId);
     assert.ok(summary, "expected a summary for the in-flight run");
     assert.equal(
@@ -166,7 +169,7 @@ test("started-only run without an active controller row is projected as failed o
       status: "started",
     });
 
-    const page = await listSpineCorrelations("run", { limit: 50 });
+    const page = await listSpineCorrelations("run", { subjectId: "owner_local", limit: 50 });
     const summary = page.summaries.find((s) => s.run_id === runId || s.id === runId);
     assert.ok(summary, "expected a summary for the orphaned run");
     assert.equal(summary.status, "failed");
@@ -197,6 +200,22 @@ test("started-only run with an active controller row is projected as in progress
       status: "started",
     });
 
+    getDb().prepare("INSERT INTO connectors(connector_id, manifest, created_at) VALUES (?, ?, ?)").run(
+      "ynab", "{}", "2026-04-01T00:00:01Z"
+    );
+    await createRequestConnectorInstanceStore().upsert({
+      connectorId: "ynab",
+      connectorInstanceId: "cin_ynab",
+      createdAt: "2026-04-01T00:00:01Z",
+      displayName: "YNAB test connection",
+      ownerSubjectId: "owner_local",
+      sourceBinding: {},
+      sourceBindingKey: "default",
+      sourceKind: "account",
+      status: "active",
+      updatedAt: "2026-04-01T00:00:01Z",
+    });
+
     getDb()
       .prepare(
         `INSERT INTO controller_active_runs(connector_instance_id, connector_id, run_id, trace_id, scenario_id, started_at)
@@ -204,7 +223,7 @@ test("started-only run with an active controller row is projected as in progress
       )
       .run("cin_ynab", "ynab", runId, "trc_active", "default", "2026-04-01T00:00:01Z");
 
-    const page = await listSpineCorrelations("run", { limit: 50 });
+    const page = await listSpineCorrelations("run", { subjectId: "owner_local", limit: 50 });
     const summary = page.summaries.find((s) => s.run_id === runId || s.id === runId);
     assert.ok(summary, "expected a summary for the active run");
     assert.equal(summary.status, "in_progress");
@@ -239,7 +258,7 @@ test("browser-surface profile key gives run summary exact connection identity", 
       status: "surface_failed",
     });
 
-    const page = await listSpineCorrelations("run", { limit: 50 });
+    const page = await listSpineCorrelations("run", { subjectId: "owner_local", limit: 50 });
     const summary = page.summaries.find((s) => s.run_id === runId || s.id === runId);
     assert.ok(summary, "expected a summary for the browser surface run");
     assert.equal(summary.status, "surface_failed");
@@ -292,7 +311,7 @@ test("runtime event connection identity gives run summary exact connection ident
       status: "succeeded",
     });
 
-    const page = await listSpineCorrelations("run", { limit: 50 });
+    const page = await listSpineCorrelations("run", { subjectId: "owner_local", limit: 50 });
     const summary = page.summaries.find((s) => s.run_id === runId || s.id === runId);
     assert.ok(summary, "expected a summary for the connection-scoped run");
     assert.equal(summary.status, "succeeded");
@@ -339,7 +358,7 @@ test("batched summary hydration orders each correlation by event_seq, not insert
       });
     }
 
-    const page = await listSpineCorrelations("run", { limit: 50 });
+    const page = await listSpineCorrelations("run", { subjectId: "owner_local", limit: 50 });
     const byId = new Map(page.summaries.map((s) => [s.run_id || s.id, s]));
     assert.equal(byId.get(runA)?.status, "succeeded");
     assert.equal(byId.get(runB)?.status, "failed");
@@ -386,7 +405,7 @@ test("batched head query pins an explicit outer ORDER BY in its SQL text", async
     } as PrepareFn;
 
     try {
-      await listSpineCorrelations("run", { limit: 10, q: "run_order_by_pin" });
+      await listSpineCorrelations("run", { subjectId: "owner_local", limit: 10, q: "run_order_by_pin" });
     } finally {
       Database.prototype.prepare = originalPrepare;
     }
@@ -490,7 +509,7 @@ test("batched summary hydration places null-event_seq rows last in the hydrated 
       trace_id: traceId,
     });
 
-    const page = await listSpineCorrelations("trace", { limit: 50, q: traceId });
+    const page = await listSpineCorrelations("trace", { subjectId: "owner_local", limit: 50, q: traceId });
     const summary = page.summaries.find((s) => s.trace_id === traceId || s.id === traceId);
     assert.ok(summary, "expected a summary for the trace with null-event_seq rows");
     assert.equal(

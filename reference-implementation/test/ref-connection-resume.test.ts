@@ -231,7 +231,7 @@ test("owner-session resumes an exact paused historical_archive connection (200)"
 
     const traceId = resume.resp.headers.get("PDPP-Reference-Trace-Id");
     assert.ok(traceId, "expected a trace id header");
-    const events = listSpineEventsPage("trace", traceId as string, { limit: 20 }).events.filter(
+    const events = listSpineEventsPage("trace", traceId as string, { subjectId: OWNER_SUBJECT_ID, limit: 20 }).events.filter(
       (e) => e.event_type === "owner.connection.resume"
     );
     const succeeded = events.find((e) => e.status === "succeeded");

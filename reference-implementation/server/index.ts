@@ -4262,6 +4262,7 @@ async function getVisibleStreamFreshness({
 }) {
   const freshnessEvidence = await getConnectorFreshnessEvidence({
     manifest,
+    ownerSubjectId: ownerSubjectIdForBindings(tokenInfo),
     storageBinding,
   });
   const grant =
@@ -5573,6 +5574,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
   )({
     app,
     browserSurfaceLeaseManager: opts.browserSurfaceLeaseManager,
+    canAccessRun: (runId: string, req: ReadAuthorityRequest & { readAuthority?: ReadAuthority }) =>
+      canAccessRun(runId, ownDataOwner(req)),
     clearTimeoutImpl: opts.streamingClearTimeout,
     companionFactory: streamingCompanionFactory,
     controller,
@@ -5603,8 +5606,11 @@ export function buildAsApp(opts: ServerOpts = {}) {
         ...(session?.interaction_id === undefined ? {} : { interactionId: session.interaction_id }),
         ...(session?.run_id === undefined ? {} : { runId: session.run_id }),
       }),
-    listRunEventsPage: (runId: string, pageOpts: unknown) =>
-      listSpineEventsPage("run", runId, pageOpts as Parameters<typeof listSpineEventsPage>[2]),
+    listRunEventsPage: (
+      runId: string,
+      pageOpts: Omit<Parameters<typeof listSpineEventsPage>[2], "subjectId">,
+      req: ReadAuthorityRequest & { readAuthority?: ReadAuthority }
+    ) => listSpineEventsPage("run", runId, { ...pageOpts, subjectId: ownDataOwner(req) }),
     logger: opts.streamingLogger || opts.logger || null,
     makeBrowserSessionId: opts.makeStreamingBrowserSessionId,
     makePresentationAttachmentId: opts.makePresentationAttachmentId,
@@ -5656,6 +5662,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
       }
     },
     ownerAuth,
+    requireReadAuthority,
     setTimeoutImpl: opts.streamingSetTimeout,
     streamingSessions,
   });
@@ -10104,7 +10111,7 @@ function createReferenceSchedulerManager({
             return handle as unknown as Awaited<ReturnType<RunManagedFn>>;
           }
           const terminalStatus = await controller.awaitRun(handle.run_id);
-          const terminalEvent = await getRunTerminalEvent(handle.run_id);
+          const terminalEvent = await getRunTerminalEvent(handle.run_id, opts.ownerSubjectId);
           const terminalData =
             terminalEvent?.data && typeof terminalEvent.data === "object"
               ? (terminalEvent.data as Record<string, unknown>)
@@ -10218,9 +10225,9 @@ function createReferenceSchedulerManager({
       // the back-off gate clear a stale failure streak when a genuine success
       // has occurred since, so automation resumes. Returns null on no success or
       // probe error (never fabricates a success that would suppress back-off).
-      getLastSuccessfulRunAt: async (connectorId) => {
+      getLastSuccessfulRunAt: async (connectorId, connectorInstanceId, scheduledOwnerSubjectId) => {
         try {
-          const summary = await getLatestConnectorRunSummary(connectorId, "succeeded");
+          const summary = await getLatestConnectorRunSummary(connectorId, scheduledOwnerSubjectId, "succeeded", connectorInstanceId);
           const at = summary?.last_at ? Date.parse(summary.last_at) : Number.NaN;
           return Number.isFinite(at) ? at : null;
         } catch (err) {

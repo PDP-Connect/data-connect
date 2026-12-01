@@ -6,19 +6,44 @@
  * attributed to the sole install person only while the install has no
  * history of another person, including people who were removed.
  */
-export function spineOwnerPredicate(binding: string): string {
+export function spineOwnerPredicate(binding: string, eventTable: "spine_events" | "event" | "terminal" = "spine_events"): string {
   return `EXISTS (
     SELECT 1 FROM people viewer
      WHERE viewer.subject_id = ${binding}
        AND COALESCE(
          (SELECT owner_subject_id FROM connector_instances
-           WHERE connector_instance_id = spine_events.connector_instance_id),
-         spine_events.subject_id,
-         (SELECT subject_id FROM grants WHERE grant_id = spine_events.grant_id),
-         CASE WHEN spine_events.actor_type IN ('subject', 'person') THEN spine_events.actor_id END,
+           WHERE connector_instance_id = ${eventTable}.connector_instance_id),
+         ${eventTable}.subject_id,
+         (SELECT subject_id FROM grants WHERE grant_id = ${eventTable}.grant_id),
+         CASE WHEN ${eventTable}.actor_type IN ('subject', 'person') THEN ${eventTable}.actor_id END,
          (SELECT viewer.subject_id WHERE NOT EXISTS (
            SELECT 1 FROM people former_or_current WHERE former_or_current.subject_id <> viewer.subject_id
          ))
        ) = viewer.subject_id
   )`;
+}
+
+/** The person reader and the backfill worker both need a real lease in scope. */
+export type RunLeaseScope =
+  | { readonly subjectId: string }
+  | { readonly connectorInstanceId: string | null };
+
+export function runLeaseScopePredicate(
+  scope: RunLeaseScope,
+  binding: string,
+): { predicate: string; value: string | null } {
+  if ("subjectId" in scope) {
+    return {
+      predicate: `EXISTS (
+        SELECT 1 FROM connector_instances connection
+        WHERE connection.connector_instance_id = lease.connector_instance_id
+          AND connection.owner_subject_id = ${binding}
+      )`,
+      value: scope.subjectId,
+    };
+  }
+  return {
+    predicate: `lease.connector_instance_id = ${binding}`,
+    value: scope.connectorInstanceId,
+  };
 }

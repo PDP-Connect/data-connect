@@ -399,7 +399,7 @@ interface RunAuditData {
 function findRunAuditEvent(resp: Response): SpineEventRecord & { data: RunAuditData | null } {
   const traceId = resp.headers.get("PDPP-Reference-Trace-Id");
   assert.ok(traceId?.startsWith("trc_"), "run response should carry an audit trace id");
-  const page = listSpineEventsPage("trace", traceId as string, { limit: 20 });
+  const page = listSpineEventsPage("trace", traceId as string, { subjectId: OWNER_SUBJECT_ID, limit: 20 });
   const event = page.events.find((entry) => entry.event_type === "owner_agent.connection.run");
   assert.ok(event, "expected owner-agent run audit event");
   assert.equal(event.request_id, resp.headers.get("Request-Id"));
@@ -502,7 +502,8 @@ test("connector run ingests its record when remote access is enabled", async () 
         const deadline = Date.now() + 5_000;
         let terminal = null;
         while (Date.now() < deadline && !terminal) {
-          terminal = await getRunTerminalEvent(runId as string);
+          // biome-ignore lint/performance/noAwaitInLoops: Polling observes the terminal event after the runtime writes it.
+          terminal = await getRunTerminalEvent(runId as string, OWNER_SUBJECT_ID);
           if (!terminal) {
             await new Promise((resolve) => setTimeout(resolve, 25));
           }

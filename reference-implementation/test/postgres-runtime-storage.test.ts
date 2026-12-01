@@ -24,6 +24,7 @@ import {
   seedPreRegisteredClients,
 } from "../server/auth.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { createPeopleStore } from "../server/stores/people-store.ts";
 import { shouldAutoReconcilePolyfillManifests, startServer as startServerBase } from "../server/index.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../server/owner-auth.ts";
 import { postgresPersistContentAddressedBlob } from "../server/postgres-records.ts";
@@ -411,7 +412,7 @@ if (POSTGRES_URL) {
       );
       assert.deepEqual(
         cimdTable.rows.map((row) => row.column_name),
-        ["document_id", "client_name", "redirect_uris", "logo_uri", "created_at", "updated_at"]
+        ["document_id", "owner_subject_id", "client_name", "redirect_uris", "logo_uri", "created_at", "updated_at"]
       );
       const scopedLexicalIndex = await postgresQuery(
         `SELECT 1
@@ -918,6 +919,7 @@ if (POSTGRES_URL) {
 
     initDb(":memory:");
     await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL });
+    await createPeopleStore().adoptInstallOwner("owner_local");
 
     async function insertRunEvent(
       eventType: string,
@@ -994,6 +996,7 @@ if (POSTGRES_URL) {
       await insertRunEvent("run.browser_surface_released", "released", "2026-06-02T00:00:03.000Z");
 
       const page = await listSpineCorrelations("run", {
+        subjectId: "owner_local",
         limit: 5,
         sourceId: connectorId,
         sourceKind: "connector",
@@ -1008,7 +1011,7 @@ if (POSTGRES_URL) {
       assert.equal(summary.last_at, "2026-06-02T00:00:03.000Z");
       assert.equal(summary.failure?.reason, "connector_exit_without_done");
 
-      const search = await searchSpine(runId);
+      const search = await searchSpine(runId, "owner_local");
       const searchSummary = search.runs.find((row) => row.run_id === runId || row.id === runId);
       assert.ok(searchSummary, "expected search to return the large run summary");
       assert.equal(searchSummary.status, "failed");
@@ -1481,6 +1484,13 @@ if (POSTGRES_URL) {
       assert.ok(deletedClient.revokedOwnerTokenCount >= 1);
       assert.equal((await introspect(dynamicOwnerApproved.access_token)).active, false);
 
+      await createPeopleStore().createPerson({
+        isAdmin: false,
+        name: "Postgres runtime fixture",
+        signInName: null,
+        subjectId: ownerSubjectId,
+        verifier: null,
+      });
       await emitSpineEvent({
         actor_id: "client-a",
         actor_type: "client",
@@ -1489,12 +1499,13 @@ if (POSTGRES_URL) {
         object_id: "a",
         object_type: "record",
         status: "ok",
+        subject_id: ownerSubjectId,
         trace_id: recordTraceId,
       });
-      const spinePage = await listSpineEventsPage("trace", recordTraceId, { limit: 10 });
+      const spinePage = await listSpineEventsPage("trace", recordTraceId, { subjectId: ownerSubjectId, limit: 10 });
       assert.equal(spinePage.events.length, 1);
       assert.equal(spinePage.events[0]?.trace_id, recordTraceId);
-      const spineSearch = await searchSpine(recordTraceId);
+      const spineSearch = await searchSpine(recordTraceId, ownerSubjectId);
       assert.deepEqual(spineSearch.exact, { id: recordTraceId, kind: "trace" });
 
       await postgresLexicalIndexUpsert({

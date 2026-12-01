@@ -294,6 +294,7 @@ export interface MountRsReadContext {
   getConnectorFreshnessEvidence: (args: {
     storageBinding: StorageBindingLike;
     manifest: ManifestLike;
+    ownerSubjectId: string | null;
   }) => Promise<unknown>;
   getOwnerTokenSubjectId: (req: unknown) => string | null;
   getRecord: (
@@ -1313,6 +1314,7 @@ async function buildStreamsListOwnerPlan(
   const ownerResolved = await ctx.resolveOwnerManifest(req, ctx.opts);
   const streamListFreshnessEvidence = await ctx.getConnectorFreshnessEvidence({
     manifest: ownerResolved.manifest,
+    ownerSubjectId: ctx.ownerSubjectIdForBindings(tokenInfo),
     storageBinding: ownerResolved.storageBinding,
   });
   return {
@@ -1337,14 +1339,15 @@ async function buildStreamsListClientPlan(
   // biome-ignore lint/style/useDestructuring: Explicit property or positional access documents this compatibility boundary.
   const grant = tokenInfo.grant;
   const grantResolved = await ctx.resolveGrantManifest(tokenInfo, ctx.opts);
+  const ownerSubjectId = ctx.ownerSubjectIdForBindings(tokenInfo);
   const streamListFreshnessEvidence = await ctx.getConnectorFreshnessEvidence({
     manifest: grantResolved.manifest,
+    ownerSubjectId,
     storageBinding: grantResolved.storageBinding,
   });
   const streamCountLimit = Array.isArray(grant?.streams) ? grant.streams.length : null;
   queryContext.sourceDescriptor = grantResolved.source;
   queryContext.queryData.stream_count_limit = streamCountLimit;
-  const ownerSubjectId = ctx.ownerSubjectIdForBindings(tokenInfo);
   const requestParams = (req.query as Record<string, unknown>) || {};
   return {
     dependencies: {
