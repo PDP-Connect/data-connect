@@ -31,7 +31,7 @@ export const routeScenes = [
       { expect: "Scene Assistant, today", name: "audit-day", path: "/audit/day?app={grant:g}&day={date}" },
       { expect: "Technical details for Scene Assistant", name: "grant-technical", path: "/grants/{grant:g}/technical" },
       { expect: "Technical details for Steam", name: "source-technical", path: "/sources/{conn:a}/technical" },
-      { expect: "Owned games: what arrived", name: "stream-health", path: "/sources/{conn:a}/owned_games/health" },
+      { expect: "Technical details for Owned games", name: "stream-health", path: "/sources/{conn:a}/owned_games/health" },
       { expect: "Technical details for this sync", name: "sync-technical", path: "/syncs/{run:a}/technical" },
       { expect: "Steam, today", name: "sync-day", path: "/syncs/day?connection_id={conn:a}&day={date}" },
     ],
