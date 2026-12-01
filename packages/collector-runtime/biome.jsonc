@@ -50,6 +50,21 @@
   },
   "overrides": [
     {
+      // Byte-for-byte mirror of the canonical source in the vendored
+      // `@pdpp/reference-contract` tarball (pinned by the "byte-identical"
+      // test in local-device-envelope.test.ts), so it cannot take a
+      // lint-driven edit here. Its one default-order `.sort()` is over a
+      // `Set` of status strings, where code-unit order is the intent.
+      "includes": ["src/terminal-run-commit.ts"],
+      "linter": {
+        "rules": {
+          "suspicious": {
+            "useArraySortCompare": "off"
+          }
+        }
+      }
+    },
+    {
       // Public barrel. `src/index.ts` is the load-bearing entry for this
       // package — it exists specifically to give consumers a single import
       // path. The noBarrelFile perf concern (large module graphs of unused
