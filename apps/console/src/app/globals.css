@@ -91,17 +91,17 @@
     }
     /* A field is a replaced element: it takes no ::after, so it gets the height itself. */
     :where(input:not([type="hidden"], [type="checkbox"], [type="radio"], [type="range"], [type="file"]), select, textarea) {
-      min-height: 44px;
+      min-height: var(--scale-44);
     }
     /* A bare checkbox is drawn larger and pressed through its label, which is 44px tall. */
     :where(input[type="checkbox"], input[type="radio"]) {
       flex: none;
-      height: 22px;
-      width: 22px;
+      height: var(--scale-22);
+      width: var(--scale-22);
     }
     :where(label:has(> input[type="checkbox"], > input[type="radio"])) {
       align-items: center;
-      min-height: 44px;
+      min-height: var(--scale-44);
     }
   }
 }

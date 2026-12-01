@@ -55,17 +55,17 @@ export function OwnerSessionsSetting({ sessions, bearers, bearersOnly = false }:
     <div className="grid gap-6">
       {error ? (
         <div role="alert">
-          <p className="text-[13px] text-destructive">This could not be done. Try again.</p>
+          <p className="rr-g-text-small text-destructive">This could not be done. Try again.</p>
           <details className="mt-2">
-            <summary className="min-h-11 cursor-pointer text-[13px] text-muted-foreground">Details</summary>
-            <p className="break-words font-mono text-[12px] text-muted-foreground">{error}</p>
+            <summary className="min-h-11 cursor-pointer rr-g-text-small text-muted-foreground">Details</summary>
+            <p className="break-words font-mono rr-g-text-small text-muted-foreground">{error}</p>
           </details>
         </div>
       ) : null}
 
       {bearersOnly ? null : <div className="grid gap-1">
         <div className="flex flex-wrap items-center justify-between gap-3 py-2">
-          <h3 className="text-[13px] font-medium text-muted-foreground">Devices and browsers</h3>
+          <h3 className="pdpp-label text-muted-foreground">Devices and browsers</h3>
           <div className="flex flex-wrap gap-2">
             {otherSessionCount > 0 ? (
               <Button tone="outlined"
@@ -89,7 +89,7 @@ export function OwnerSessionsSetting({ sessions, bearers, bearersOnly = false }:
         </div>
         {confirmingAction === "others" || confirmingAction === "all" ? (
           <div aria-labelledby="session-confirmation" className="grid gap-2 border-b border-border/70 py-3" role="alertdialog">
-            <p className="text-[13px] text-foreground" id="session-confirmation">
+            <p className="rr-g-text-body text-foreground" id="session-confirmation">
               {confirmingAction === "others"
                 ? "Sign out the other devices? They will need to sign in again."
                 : "Sign out all devices, including this one? You will need to sign in again."}
@@ -108,14 +108,14 @@ export function OwnerSessionsSetting({ sessions, bearers, bearersOnly = false }:
         {sessions.map(session => (
           <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] gap-x-3 border-b border-border/70 py-3" key={session.id}>
             <div className="grid min-w-0 gap-1">
-              <p className="text-[15px] font-medium text-foreground">
+              <p className="rr-g-text-body text-foreground">
                 {session.label}
-                {session.current ? <span className="ml-2 text-[13px] font-normal text-muted-foreground">Current</span> : null}
+                {session.current ? <span className="ml-2 rr-g-text-small text-muted-foreground">Current</span> : null}
               </p>
-              <p className="text-[13px] text-muted-foreground">
+              <p className="rr-g-text-small text-muted-foreground">
                 Last seen {formatTimestamp(session.lastSeenAt)}
               </p>
-              <details className="text-[13px] text-muted-foreground">
+              <details className="rr-g-text-small text-muted-foreground">
                 <summary className="min-h-11 cursor-pointer">Details</summary>
                 <p>Started {formatTimestamp(session.createdAt)} · IP address: {session.ipAddress ?? "Unavailable"}</p>
               </details>
@@ -130,7 +130,7 @@ export function OwnerSessionsSetting({ sessions, bearers, bearersOnly = false }:
             </Button>
             {confirmingAction === `session:${session.id}` ? (
               <div aria-labelledby={`session-confirmation-${session.id}`} className="col-span-full grid gap-2 border-t border-border/70 pt-3" role="alertdialog">
-                <p className="text-[13px] text-foreground" id={`session-confirmation-${session.id}`}>Sign out this device? It will need to sign in again.</p>
+                <p className="rr-g-text-body text-foreground" id={`session-confirmation-${session.id}`}>Sign out this device? It will need to sign in again.</p>
                 <div className="flex flex-wrap gap-2">
                   <Button tone="danger" disabled={busy} onClick={() => void runAction(() => revokeOwnerSessionAction(session.id))} type="button">Confirm sign out</Button>
                   <Button tone="outlined" onClick={() => setConfirmingAction(null)} type="button">Cancel</Button>
@@ -142,14 +142,14 @@ export function OwnerSessionsSetting({ sessions, bearers, bearersOnly = false }:
       </div>}
 
       <div className="grid gap-1">
-        <h3 className="py-2 text-[13px] font-medium text-muted-foreground">Apps and scripts signed in as you</h3>
-        {bearers.length === 0 ? <p className="py-2 text-[13px] text-muted-foreground">No apps or scripts are signed in as you.</p> : null}
+        <h3 className="py-2 pdpp-label text-muted-foreground">Apps and scripts signed in as you</h3>
+        {bearers.length === 0 ? <p className="py-2 rr-g-text-small text-muted-foreground">No apps or scripts are signed in as you.</p> : null}
         {bearers.map(bearer => (
           <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] gap-x-3 border-b border-border/70 py-3" key={bearer.id}>
             <div className="grid min-w-0 gap-1">
-              <p className="text-[15px] font-medium text-foreground">{bearer.label}</p>
-              <p className="text-[13px] text-muted-foreground">Created {formatTimestamp(bearer.createdAt)}</p>
-              <p className="text-[13px] text-muted-foreground">
+              <p className="rr-g-text-body text-foreground">{bearer.label}</p>
+              <p className="rr-g-text-small text-muted-foreground">Created {formatTimestamp(bearer.createdAt)}</p>
+              <p className="rr-g-text-small text-muted-foreground">
                 Expires {bearer.expiresAt ? formatTimestamp(bearer.expiresAt) : "Never"}
               </p>
             </div>
@@ -163,7 +163,7 @@ export function OwnerSessionsSetting({ sessions, bearers, bearersOnly = false }:
             </Button>
             {confirmingAction === `bearer:${bearer.id}` ? (
               <div aria-labelledby={`bearer-confirmation-${bearer.id}`} className="col-span-full grid gap-2 border-t border-border/70 pt-3" role="alertdialog">
-                <p className="text-[13px] text-foreground" id={`bearer-confirmation-${bearer.id}`}>Revoke this access token? It will stop working.</p>
+                <p className="rr-g-text-body text-foreground" id={`bearer-confirmation-${bearer.id}`}>Revoke this access token? It will stop working.</p>
                 <div className="flex flex-wrap gap-2">
                   <Button tone="danger" disabled={busy} onClick={() => void runAction(() => revokeOwnerBearerAction(bearer.id))} type="button">Confirm revoke</Button>
                   <Button tone="outlined" onClick={() => setConfirmingAction(null)} type="button">Cancel</Button>

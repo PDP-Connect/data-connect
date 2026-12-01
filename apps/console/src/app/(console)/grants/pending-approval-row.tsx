@@ -37,12 +37,12 @@ export function PendingApprovalRow({
   return (
     <div className="grid gap-3 p-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-start">
       <div className="min-w-0">
-        <p className="font-medium text-[15px] text-foreground">
+        <p className="rr-g-text-body text-foreground">
           {appName}
           {requests.length > 1 ? ` is waiting for your answer · ${requests.length} requests` : ""}
         </p>
-        {place ? <p className="text-[13px] text-muted-foreground">{place}</p> : null}
-        <p className="mt-1 text-[13px] text-muted-foreground">
+        {place ? <p className="rr-g-text-small text-muted-foreground">{place}</p> : null}
+        <p className="mt-1 rr-g-text-small text-muted-foreground">
           {approval.grant_preview?.source
             ? `Wants to read ${sourceName ?? appSourceName(approval.grant_preview.source)}`
             : "Wants to read your data"}

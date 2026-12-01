@@ -16,9 +16,9 @@ import { appHomeReadingLine } from "../../grants/app-access-words.ts";
 import { SourceStatusText } from "../source-status-text.tsx";
 import { HOME_APP_LIMIT, type HomeData, type HomeNeedRow, type HomeSourceRow } from "./standing-view-model.ts";
 
-const SECTION_LABEL = "text-[13px] font-medium text-muted-foreground";
-const SECOND_LINE = "text-[13px] leading-5 text-muted-foreground";
-const FAINT_TEXT = "text-[color:var(--foreground-faint)]";
+const SECTION_LABEL = "pdpp-label text-muted-foreground";
+const SECOND_LINE = "rr-g-text-small text-muted-foreground";
+const FAINT_TEXT = "text-foreground-faint";
 
 function LogoTile({ iconId, name, size = "small" }: { iconId: string; name: string; size?: "large" | "small" }) {
   const dimensions = size === "large" ? "size-10" : "size-8";
@@ -36,7 +36,7 @@ function LogoTile({ iconId, name, size = "small" }: { iconId: string; name: stri
 
 function PageWarning({ href }: { href: string }) {
   return (
-    <Text as="p" className="mb-5 text-[13px] text-muted-foreground">
+    <Text as="p" className="mb-5 rr-g-text-small text-muted-foreground">
       DataConnect could not check the record totals, so they may be out of date.{" "}
       <Link
         className="text-primary underline-offset-4 hover:underline"
@@ -67,7 +67,7 @@ function NeedLines({ need }: { need: HomeNeedRow }) {
   if (need.kind === "approval") {
     return (
       <>
-        <Text as="p" className="text-[15px] text-foreground leading-5">
+        <Text as="p" className="rr-g-text-body text-foreground">
           <strong className="font-medium">{need.name}</strong> is asking to read your data
         </Text>
         {need.detail ? (
@@ -86,7 +86,7 @@ function NeedLines({ need }: { need: HomeNeedRow }) {
 
   return (
     <>
-      <Text as="p" className="truncate font-medium text-[15px] text-foreground leading-5">
+      <Text as="p" className="truncate rr-g-text-body text-foreground">
         {need.name}
       </Text>
       <Text as="p" className={SECOND_LINE}>
@@ -156,7 +156,7 @@ function NeedsBlock({ data }: { data: HomeData }) {
         {data.needsMore ? (
           <div className={data.needs.length > 0 ? "border-border/70 border-t px-3 py-3" : "px-3 py-3"}>
             <Link
-              className="text-[13px] text-primary underline-offset-4 hover:underline"
+              className="rr-g-text-body text-primary underline-offset-4 hover:underline"
               href={data.allAppsHref}
             >
               All apps
@@ -194,7 +194,7 @@ function DataSourcesBlock({ data }: { data: HomeData }) {
       {data.sourceTotalLink ? (
         <div className="border-border/70 border-t py-3">
           <Link
-            className="text-[13px] text-primary tabular-nums underline-offset-4 hover:underline"
+            className="rr-g-text-body text-primary tabular-nums underline-offset-4 hover:underline"
             href={data.sourcesHref}
           >
             {data.sourceTotalLink}
@@ -206,7 +206,7 @@ function DataSourcesBlock({ data }: { data: HomeData }) {
             Showing {data.shownSourceCount.toLocaleString("en-US")} of your data sources.
           </Text>
           <Link
-            className="text-[13px] text-primary underline-offset-4 hover:underline"
+            className="rr-g-text-body text-primary underline-offset-4 hover:underline"
             href={data.sourcesHref}
           >
             All data sources

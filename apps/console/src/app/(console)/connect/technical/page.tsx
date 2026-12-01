@@ -165,7 +165,7 @@ function ClientIdentityList({
             <div className="min-w-0">
               <div className="pdpp-body font-medium">{identity.client_name ?? "Custom MCP client"}</div>
               <div className="pdpp-caption mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-muted-foreground">
-                <code className="max-w-full overflow-x-auto font-mono text-xs">{identity.client_id}</code>
+                <code className="max-w-full overflow-x-auto font-mono rr-g-text-small">{identity.client_id}</code>
                 <span aria-hidden>·</span>
                 <span>{identity.redirect_uris[0] ?? "no redirect URI"}</span>
               </div>
@@ -178,7 +178,7 @@ function ClientIdentityList({
                 {selected ? "Selected" : "Use"}
               </Link>
               <details className="min-w-0">
-                <summary className="flex min-h-11 cursor-pointer items-center rounded-[6px] px-3 text-[13px] text-destructive underline-offset-2 hover:bg-muted hover:underline">
+                <summary className="flex min-h-11 cursor-pointer items-center rounded-control px-3 rr-g-text-small text-destructive underline-offset-2 hover:bg-muted hover:underline">
                   Remove identity
                 </summary>
                 <div className="mt-2 rounded-md border border-border-strong p-3">
@@ -355,7 +355,7 @@ export default async function ConnectPage({ searchParams }: { searchParams: Prom
           value={targets.mcpUrl}
         />
         {needsRemoteAccess(origin) ? (
-          <p className="text-[13px] text-muted-foreground">
+          <p className="rr-g-text-small text-muted-foreground">
             This address is only available on this network. Set up{" "}
             <Link className="text-primary underline-offset-2 hover:underline" href="/settings/remote-access">
               Remote access
@@ -366,21 +366,21 @@ export default async function ConnectPage({ searchParams }: { searchParams: Prom
       </Section>
 
       <Section title="ChatGPT">
-        <ol className="list-decimal space-y-1 pl-5 text-[13px] text-muted-foreground">
+        <ol className="list-decimal space-y-1 pl-5 rr-g-text-small text-muted-foreground">
           <li>In ChatGPT, open Settings and choose Apps.</li>
           <li>Add a custom app and paste the address above.</li>
         </ol>
       </Section>
 
       <Section title="Claude">
-        <ol className="list-decimal space-y-1 pl-5 text-[13px] text-muted-foreground">
+        <ol className="list-decimal space-y-1 pl-5 rr-g-text-small text-muted-foreground">
           <li>In Claude, open Settings and choose Connectors.</li>
           <li>Add a custom connector and paste the address above.</li>
         </ol>
       </Section>
 
       <details className="group border-y border-border py-3">
-        <summary className="min-h-11 cursor-pointer text-[15px] font-medium text-foreground">
+        <summary className="min-h-11 cursor-pointer rr-g-text-body text-foreground">
           Other apps
         </summary>
         <p className="pdpp-caption text-muted-foreground">
@@ -393,17 +393,17 @@ export default async function ConnectPage({ searchParams }: { searchParams: Prom
         </ul>
         <div className="mt-4 flex flex-wrap items-center gap-3">
           <Link
-            className="text-[13px] text-primary underline-offset-2 hover:underline"
+            className="rr-g-text-body text-primary underline-offset-2 hover:underline"
             href={dashboardRoutes.section.addSource}
           >
             Add a data source
           </Link>
-          <Link className="text-[13px] text-primary underline-offset-2 hover:underline" href="/deployment/tokens">
+          <Link className="rr-g-text-body text-primary underline-offset-2 hover:underline" href="/deployment/tokens">
             Owner credentials
           </Link>
         </div>
         <details className="mt-4 border-t border-border pt-3">
-          <summary className="min-h-11 cursor-pointer text-[13px] font-medium text-muted-foreground">
+          <summary className="min-h-11 cursor-pointer pdpp-label text-muted-foreground">
             Technical details
           </summary>
           <Section title="Connection details">
@@ -419,7 +419,7 @@ export default async function ConnectPage({ searchParams }: { searchParams: Prom
           </Section>
           <Section title="Owner credentials">
             <Link
-              className="mt-2 inline-block text-[13px] text-primary underline-offset-2 hover:underline"
+              className="mt-2 inline-block rr-g-text-body text-primary underline-offset-2 hover:underline"
               href="/deployment/tokens"
             >
               Manage owner credentials

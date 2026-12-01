@@ -123,7 +123,7 @@ const catalogRefreshAfter = (tookMs: number) =>
  */
 function OffStatusRow({ possiblyLive, framed = false, localOnly = true }: { possiblyLive: boolean; framed?: boolean; localOnly?: boolean }) {
   return (
-    <p className={`text-sm font-medium ${framed ? "border-b px-4 py-3" : ""}`} role="status">
+    <p className={`rr-g-text-body font-medium ${framed ? "border-b px-4 py-3" : ""}`} role="status">
       <span aria-hidden="true" className="mr-2 inline-block size-2.5 rounded-full bg-muted-foreground/50 align-middle" />
       {possiblyLive ? "Unknown, possibly live " : "Off "}
       {possiblyLive || !localOnly ? null : <span className="font-normal text-muted-foreground">· Only this computer can open DataConnect.</span>}
@@ -1118,7 +1118,7 @@ export function RemoteAccessSetting({
       {technical ? null : <>
       {confirmStop ? (
         <div aria-label="Turn off remote access" aria-modal="true" className="grid gap-3 rounded-xl border p-4" role="alertdialog">
-          <p className="text-sm font-medium">
+          <p className="rr-g-text-body font-medium">
             {isOpenThroughRoute(window.location.origin, confirmStop.route.origin)
               ? "You're using this address now. Turning it off will close this page."
               : "Turning off remote access will make this address stop working."}
@@ -1142,7 +1142,7 @@ export function RemoteAccessSetting({
       ) : null}
       {confirmTurnOn ? (
         <div aria-label="Turn on remote access" aria-modal="true" className="grid gap-3 rounded-xl border p-4" role="alertdialog">
-          <p className="text-sm">Turning on remote access may interrupt this page while DataConnect updates the address.</p>
+          <p className="rr-g-text-body">Turning on remote access may interrupt this page while DataConnect updates the address.</p>
           <div className="flex flex-wrap gap-3">
             <Button tone="filled"
               disabled={busy}
@@ -1161,10 +1161,10 @@ export function RemoteAccessSetting({
           </div>
         </div>
       ) : null}
-      {closingPage ? <p className="text-sm" role="status">Turning off… this page will stop working in a moment.</p> : null}
+      {closingPage ? <p className="rr-g-text-body" role="status">Turning off… this page will stop working in a moment.</p> : null}
       {stopUnconfirmed && state.routes.some((item) => item.handle.id === stopUnconfirmed.routeId && headlineOf(item) !== "Off") ? (
         <div className="grid gap-2 rounded-xl border p-4" role="status">
-          <p className="text-sm">
+          <p className="rr-g-text-body">
             {stopUnconfirmed.checked === "still-on"
               ? "Checked just now: remote access is still on. Turn it off again below."
               : stopUnconfirmed.checked === "no-answer"
@@ -1181,7 +1181,7 @@ export function RemoteAccessSetting({
       {passwordMissing && canSetPasswordHere === true ? (
         <div className="grid gap-2 border-y border-border/70 py-3">
           <h3 className="pdpp-label">Choose your own password for remote access</h3>
-          <p className="max-w-prose text-sm">
+          <p className="max-w-prose rr-g-text-body">
             DataConnect made a password for you. To turn on remote access, choose your own password first.
           </p>
           <div className="flex flex-wrap gap-3">
@@ -1191,11 +1191,11 @@ export function RemoteAccessSetting({
           </div>
         </div>
       ) : passwordMissing && canSetPasswordHere === false ? (
-        <p className="text-sm">Set a password from the DataConnect app on the computer that runs it.</p>
+        <p className="rr-g-text-body">Set a password from the DataConnect app on the computer that runs it.</p>
       ) : passwordMissing ? (
-        <p className="text-sm text-muted-foreground" role="status">Checking where you can set a password…</p>
+        <p className="rr-g-text-body text-muted-foreground" role="status">Checking where you can set a password…</p>
       ) : returnedFromPassword ? (
-        <p className="text-sm" role="status">Password saved ✓ Step 2: turn on.</p>
+        <p className="rr-g-text-body" role="status">Password saved ✓ Step 2: turn on.</p>
       ) : null}
       {way?.detection ? <p role="status">
         {way.detection.checkedAt ? `Provider checked ${formatLocalTime(way.detection.checkedAt)}${way.detection.fresh ? "" : " (stale)"}.` : "Provider has not been checked."}
@@ -1206,7 +1206,7 @@ export function RemoteAccessSetting({
       </RecoveryContext.Provider>
       {stale && !error ? (
         <div className="grid gap-1" role="status">
-          <p className="text-sm text-muted-foreground">
+          <p className="rr-g-text-body text-muted-foreground">
             {noAnswer
               ? "Can't reach DataConnect's background service. Changes are paused."
               : "Changes are paused until remote access can be checked."}
@@ -1218,17 +1218,17 @@ export function RemoteAccessSetting({
           ) : null}
         </div>
       ) : null}
-      {hostReasonShown && !error ? <p className="text-sm text-muted-foreground" role="status">{ERROR_MESSAGES.host_supervisor_unavailable}</p> : null}
+      {hostReasonShown && !error ? <p className="rr-g-text-body text-muted-foreground" role="status">{ERROR_MESSAGES.host_supervisor_unavailable}</p> : null}
       {state.lifecycle?.cleanup === "unconfirmed" && visibleRoutes.length === 0 ? (
-        <p className="text-sm text-muted-foreground" role="status">{CLEANUP_UNCONFIRMED}</p>
+        <p className="rr-g-text-body text-muted-foreground" role="status">{CLEANUP_UNCONFIRMED}</p>
       ) : null}
       {inventory || error ? null : (
-        <p className="text-sm text-muted-foreground" role="status">{stale ? "Remote access can't start on this computer." : "Checking this computer…"}</p>
+        <p className="rr-g-text-body text-muted-foreground" role="status">{stale ? "Remote access can't start on this computer." : "Checking this computer…"}</p>
       )}
       {inventory?.providers.map(provider => provider.configuration.known === false ? (
         <EarlierSetupCard key={provider.providerId} provider={provider} migration={provider.configuration.migration} request={request} disabled={mutationBlocked} onChange={refresh} />
       ) : null)}
-      {journalWarning ? <p className="text-sm text-muted-foreground" role="status">{journalWarning}</p> : null}
+      {journalWarning ? <p className="rr-g-text-body text-muted-foreground" role="status">{journalWarning}</p> : null}
       {state.recovery?.actions.includes("check") ? (
         <Button tone="filled" disabled={checkingEarlier || busy} onClick={() => void checkEarlierAddresses()}>Check earlier addresses</Button>
       ) : null}
@@ -1239,10 +1239,10 @@ export function RemoteAccessSetting({
         <section aria-label="Turn on remote access" className="grid gap-4">
           {visibleRoutes.length === 0 && !operation && reservations.length === 0 ? <OffStatusRow localOnly={localOnly} possiblyLive={possiblyLive} /> : null}
           <div className="grid gap-4">
-            <p className="text-sm text-muted-foreground">Choose whether to use DataConnect from your phone or with ChatGPT.</p>
+            <p className="rr-g-text-body text-muted-foreground">Choose whether to use DataConnect from your phone or with ChatGPT.</p>
             {inventory ? <WaysList inventory={inventory} capabilities={capabilities} blocks={blocks} disabled={mutationBlocked} pickedId={wayId} onPick={pickWay} /> : null}
-            {switchNote ? <p className="text-sm text-muted-foreground" role="status">{switchNote}</p> : null}
-            {prep.status === "preparing" ? <p className="text-sm text-muted-foreground" role="status">Checking this computer…</p> : null}
+            {switchNote ? <p className="rr-g-text-body text-muted-foreground" role="status">{switchNote}</p> : null}
+            {prep.status === "preparing" ? <p className="rr-g-text-body text-muted-foreground" role="status">Checking this computer…</p> : null}
             {done?.kind === "allow" && declined !== wayId ? (
               <AllowCard
                 action={done.action}
@@ -1255,7 +1255,7 @@ export function RemoteAccessSetting({
             {done?.kind === "sign-in" && !reservations.some((item) => item.providerId === wayId) ? (
               // A step the page cannot show as a sign-in: never a blank card.
               <section aria-label="Turn on" className="grid gap-3 border-y border-border/70 py-3">
-                <p className="text-sm" role="status">{SERVICE_DETAILS}</p>
+                <p className="rr-g-text-body" role="status">{SERVICE_DETAILS}</p>
                 <div className="flex flex-wrap gap-3">
                   <Button tone="filled" disabled={busy} onClick={refresh} type="button">
                     Try again
@@ -1275,7 +1275,7 @@ export function RemoteAccessSetting({
               />
             ) : null}
             {wayId && wayUsage === null ? (
-              <p className="text-sm text-muted-foreground" role="status">Remote access can't start with this way on this computer.</p>
+              <p className="rr-g-text-body text-muted-foreground" role="status">Remote access can't start with this way on this computer.</p>
             ) : null}
           </div>
         </section>
@@ -1312,9 +1312,9 @@ export function RemoteAccessSetting({
         />
       ))}
       {operation && operation.kind === "stop" && outcome === "turning-on" ? (
-        <p className="text-sm" role="status">Turning off…</p>
+        <p className="rr-g-text-body" role="status">Turning off…</p>
       ) : null}
-      {operation && operation.kind !== "stop" && cancel === "stopping" ? <p className="text-sm" role="status">Turning off…</p> : null}
+      {operation && operation.kind !== "stop" && cancel === "stopping" ? <p className="rr-g-text-body" role="status">Turning off…</p> : null}
       {operation && operation.kind !== "stop" && cancel === null && outcome === "turning-on" ? (
         <TurningOnChecklist
           busy={busy}
@@ -1325,16 +1325,16 @@ export function RemoteAccessSetting({
       ) : null}
       {operation && (cancel === "unconfirmed" || (cancel === null && outcome === "needs-action")) ? (
         <section aria-label="Needs your action" className="grid gap-3 border-y border-border/70 py-3">
-          <h3 className="text-[13px] font-medium text-attention">
+          <h3 className="pdpp-label text-attention">
             Needs your action
           </h3>
-          <p className="text-sm" role="status">
+          <p className="rr-g-text-body" role="status">
             {cancel === "unconfirmed"
               ? "Couldn't confirm remote access is off. This address may still work."
               : "We lost track of the address. It may still be on."}
           </p>
-          {cancel === null && operation.failureCode ? <p className="text-sm">{publicError(operation.failureCode).message}</p> : null}
-          {cancel === null && operation.recovery ? <p className="text-sm">{publicError(operation.recovery.reason).message}</p> : null}
+          {cancel === null && operation.failureCode ? <p className="rr-g-text-body">{publicError(operation.failureCode).message}</p> : null}
+          {cancel === null && operation.recovery ? <p className="rr-g-text-body">{publicError(operation.recovery.reason).message}</p> : null}
           <div className="flex flex-wrap gap-3">
             <Button tone="filled"
               disabled={busy || (cancel === null && operation.recovery !== null && !operation.recovery.available)}
@@ -1359,8 +1359,8 @@ export function RemoteAccessSetting({
       ) : null}
       {operation && operation.kind !== "stop" && cancel === null && outcome === "did-not-turn-on" ? (
         <section aria-label="Did not turn on" className="grid gap-3 border-y border-border/70 py-3">
-          <h3 className="text-[13px] font-medium">Remote access did not turn on</h3>
-          {operation.failureCode ? <p className="text-sm text-destructive" role="status">{publicError(operation.failureCode).message}</p> : null}
+          <h3 className="pdpp-label">Remote access did not turn on</h3>
+          {operation.failureCode ? <p className="rr-g-text-body text-destructive" role="status">{publicError(operation.failureCode).message}</p> : null}
           <div className="flex flex-wrap gap-3">
             <Button tone="filled" disabled={busy} onClick={startOver} type="button">
               Try again
@@ -1471,12 +1471,12 @@ export function RemoteAccessSetting({
           const needsOwner = headline === "Needs your action";
           return (
           <div className="grid gap-2 border-y border-border/70 py-3" key={route.handle.id}>
-            <h3 className={`text-sm font-medium ${needsOwner ? "text-attention" : "text-foreground"}`}>
+            <h3 className={`rr-g-text-body font-medium ${needsOwner ? "text-attention" : "text-foreground"}`}>
               {headline}
             </h3>
-            {sentence ? <p className="text-sm" role="status">{sentence}</p> : null}
-            {attention ? <p className="text-sm text-muted-foreground" role="status">{attentionSentence(attention, route, serviceLabel)}</p> : null}
-            {unsupportedRefresh ? <p className="text-sm text-muted-foreground" role="status">{ERROR_MESSAGES.proof_refresh_unsupported}</p> : null}
+            {sentence ? <p className="rr-g-text-body" role="status">{sentence}</p> : null}
+            {attention ? <p className="rr-g-text-body text-muted-foreground" role="status">{attentionSentence(attention, route, serviceLabel)}</p> : null}
+            {unsupportedRefresh ? <p className="rr-g-text-body text-muted-foreground" role="status">{ERROR_MESSAGES.proof_refresh_unsupported}</p> : null}
             <p className="pdpp-caption break-words">Your address: {route.origin ?? "Not available yet"}</p>
             {cardProof ? <p className="pdpp-caption">{cardProof}</p> : null}
             {extras}
@@ -1561,7 +1561,7 @@ export function RemoteAccessSetting({
               <div className="flex flex-wrap gap-3">
                 {confirmPortSave ? (
                   <div aria-label="Save port" aria-modal="true" className="grid basis-full gap-3 rounded-lg border border-border p-3" role="alertdialog">
-                    <p className="text-sm">Saving this port will stop existing remote access addresses while DataConnect applies the change.</p>
+                    <p className="rr-g-text-body">Saving this port will stop existing remote access addresses while DataConnect applies the change.</p>
                     <div className="flex flex-wrap gap-3">
                       <Button tone="filled" disabled={busy} onClick={() => void savePort()} type="button">Save port</Button>
                       <Button tone="outlined" disabled={busy} onClick={() => setConfirmPortSave(false)} type="button">Cancel</Button>

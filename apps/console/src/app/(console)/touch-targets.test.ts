@@ -16,14 +16,14 @@ function coarseBlocks(css: string): string {
 
 test("a bare checkbox is drawn at 22px on a coarse pointer, pressed through its 44px label", () => {
   const coarse = coarseBlocks(globals);
-  assert.match(coarse, /input\[type="checkbox"\][^{}]*\{[^}]*height:\s*22px/);
-  assert.match(coarse, /label:has\(>\s*input\[type="checkbox"\][^{]*\{[^}]*min-height:\s*44px/);
+  assert.match(coarse, /input\[type="checkbox"\][^{}]*\{[^}]*height:\s*var\(--scale-22\)/);
+  assert.match(coarse, /label:has\(>\s*input\[type="checkbox"\][^{]*\{[^}]*min-height:\s*var\(--scale-44\)/);
 });
 
 test("the row menu trigger is 44px on a coarse pointer", () => {
   const coarse = coarseBlocks(sourcesCss);
-  assert.match(coarse, /\.rr-s-menu-trigger[^{}]*\{[^}]*(width|min-width):\s*44px/);
-  assert.match(coarse, /\.rr-s-menu-trigger[^{}]*\{[^}]*(height|min-height):\s*44px/);
+  assert.match(coarse, /\.rr-s-menu-trigger[^{}]*\{[^}]*(width|min-width):\s*var\(--scale-44\)/);
+  assert.match(coarse, /\.rr-s-menu-trigger[^{}]*\{[^}]*(height|min-height):\s*var\(--scale-44\)/);
 });
 
 // Round 11 (F3) drew every button 44px tall on a touch screen. The grammar (round 2, owner's decision):

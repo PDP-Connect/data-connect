@@ -141,15 +141,15 @@ export default async function GrantPackageDetailPage({
       {connectorDetailsUnavailable ? <ConnectorDetailsNotice /> : null}
 
       {sp.revoke_error ? (
-        <p className="mb-4 text-[13px] text-destructive">Access could not be removed. Try again.</p>
+        <p className="mb-4 rr-g-text-small text-destructive">Access could not be removed. Try again.</p>
       ) : null}
 
       {pkg.status === "revoked" ? (
-        <p className="mb-4 text-[13px] text-muted-foreground">Access removed.</p>
+        <p className="mb-4 rr-g-text-small text-muted-foreground">Access removed.</p>
       ) : null}
 
       <Section title="What it can read">
-        <dl className="grid grid-cols-[8rem_minmax(0,1fr)] gap-x-4 gap-y-2 text-[13px]">
+        <dl className="grid grid-cols-[8rem_minmax(0,1fr)] gap-x-4 gap-y-2 rr-g-text-body">
           <dt className="text-muted-foreground">Data</dt><dd>{sources.length ? sources.join(", ") : "Not available"}</dd>
           <dt className="text-muted-foreground">Since</dt><dd>{relative(pkg.approved_at ?? pkg.created_at)}</dd>
           <dt className="text-muted-foreground">Last read</dt><dd>{relative(lastRead)}</dd>
@@ -168,7 +168,7 @@ export default async function GrantPackageDetailPage({
       ) : null}
 
       <details className="mt-5 border-t border-border pt-2">
-        <summary className="min-h-11 cursor-pointer text-[13px] text-muted-foreground">Details</summary>
+        <summary className="min-h-11 cursor-pointer rr-g-text-small text-muted-foreground">Details</summary>
 
       <Section title="Identity">
         <dl className="pdpp-caption grid grid-cols-[8rem_minmax(0,1fr)] gap-x-4 gap-y-1 text-muted-foreground">

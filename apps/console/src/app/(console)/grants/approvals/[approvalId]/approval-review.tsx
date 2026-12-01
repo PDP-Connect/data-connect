@@ -105,7 +105,7 @@ function StreamFacts({ streams }: { streams: readonly ReviewedStreamArtifact[] }
       {streams.map((stream) => (
         <li key={`${stream.name}:${stream.instance_ids.join(",")}`}>
           <span className="font-medium">{humanizeFieldLabel(stream.name)}</span>
-          <dl className="pdpp-caption mt-1 grid gap-x-4 gap-y-1 text-muted-foreground sm:grid-cols-[auto_minmax(0,1fr)]">
+          <dl className="pdpp-caption mt-1 grid gap-x-4 gap-y-1 text-muted-foreground rr-g-label-value-grid">
             <dt>Instance IDs</dt>
             <dd>{listLabel(stream.instance_ids, "No closed instance ids")}</dd>
             <dt>Fields</dt>
@@ -137,7 +137,7 @@ function SingleArtifactFacts({ artifact, connectorIcons, nameSource }: { artifac
         <h2 className="pdpp-title" id="artifact-authority">
           Reviewed authority
         </h2>
-        <dl className="pdpp-body mt-3 grid gap-x-6 gap-y-2 sm:grid-cols-[auto_minmax(0,1fr)]">
+        <dl className="pdpp-body mt-3 grid gap-x-6 gap-y-2 rr-g-label-value-grid">
           <dt className="text-muted-foreground">Artifact version</dt>
           <dd>{artifact.version}</dd>
           <dt className="text-muted-foreground">Subject</dt>
@@ -195,7 +195,7 @@ function BatchArtifactFacts({ artifact, connectorIcons, nameSource }: { artifact
         <h2 className="pdpp-title" id="batch-authority">
           Reviewed batch authority
         </h2>
-        <dl className="pdpp-body mt-3 grid gap-x-6 gap-y-2 sm:grid-cols-[auto_minmax(0,1fr)]">
+        <dl className="pdpp-body mt-3 grid gap-x-6 gap-y-2 rr-g-label-value-grid">
           <dt className="text-muted-foreground">Artifact version</dt>
           <dd>{artifact.version}</dd>
           <dt className="text-muted-foreground">Subject</dt>
@@ -215,7 +215,7 @@ function BatchArtifactFacts({ artifact, connectorIcons, nameSource }: { artifact
           <h2 className="pdpp-title" id={`source-${source.index}`}>
             Data source {source.index}
           </h2>
-          <dl className="pdpp-body mt-3 grid gap-x-6 gap-y-2 sm:grid-cols-[auto_minmax(0,1fr)]">
+          <dl className="pdpp-body mt-3 grid gap-x-6 gap-y-2 rr-g-label-value-grid">
             <dt className="text-muted-foreground">Data source</dt>
             <dd>
               {source.source.kind === "connector" ? (

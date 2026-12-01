@@ -132,7 +132,7 @@ html:has(.pdpp-stream-dialog) {
 
 .pdpp-stream-corner-controls {
   --pdpp-stream-control-offset: 0.75rem;
-  --pdpp-stream-control-gap: 0.5rem;
+  --pdpp-stream-control-gap: var(--scale-8);
   position: absolute;
   inset-block-start: var(--pdpp-stream-control-offset);
   inset-inline-end: var(--pdpp-stream-control-offset);
@@ -188,8 +188,8 @@ html:has(.pdpp-stream-dialog) {
   pointer-events: auto;
   outline: none;
   background: color-mix(in oklch, var(--background) 90%, transparent);
-  border: 1px solid color-mix(in oklch, var(--border) 70%, transparent);
-  border-radius: 999px;
+  border: var(--scale-1) solid color-mix(in oklch, var(--border) 70%, transparent);
+  border-radius: var(--pill);
   box-shadow: 0 1px 2px color-mix(in oklch, var(--foreground) 12%, transparent);
   backdrop-filter: blur(8px);
   transition: none;
@@ -198,14 +198,14 @@ html:has(.pdpp-stream-dialog) {
 /* A control that carries a word is a pill, not a circle (closing judge F8: the round glyph alone said nothing). */
 .pdpp-stream-control-button:has(.pdpp-stream-control-label) {
   inline-size: auto;
-  gap: 0.375rem;
-  padding-inline: 0.75rem;
+  gap: var(--scale-6);
+  padding-inline: var(--scale-12);
 }
 
 .pdpp-stream-control-label {
-  font-size: 13px;
-  font-weight: 500;
-  line-height: 1;
+  font-size: var(--text-small);
+  font-weight: var(--weight-label);
+  line-height: var(--text-small--line-height);
 }
 
 @media (hover: hover) and (pointer: fine){
@@ -216,8 +216,8 @@ html:has(.pdpp-stream-dialog) {
 }
 
 .pdpp-stream-control-button:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
+  outline: var(--scale-2) solid var(--ring);
+  outline-offset: var(--scale-2);
 }
 
 .pdpp-stream-spinner {
@@ -234,26 +234,26 @@ html:has(.pdpp-stream-dialog) {
   gap: 0.4rem;
   inline-size: auto;
   min-inline-size: var(--pdpp-stream-control-size);
-  padding-inline: 0.75rem;
+  padding-inline: var(--scale-12);
 }
 
 .pdpp-stream-keyboard-affordance-label {
-  font-size: 0.75rem;
-  font-weight: 600;
-  line-height: 1;
+  font-size: var(--text-small);
+  font-weight: var(--weight-label);
+  line-height: var(--text-small--line-height);
   white-space: nowrap;
 }
 
 .pdpp-stream-location-label {
   display: flex;
-  gap: 0.25rem;
+  gap: var(--scale-4);
   align-items: baseline;
   max-inline-size: calc(100vw - 2rem);
-  padding: 0.25rem 0.75rem;
+  padding: var(--scale-4) var(--scale-12);
   pointer-events: auto;
   background: color-mix(in oklch, var(--background) 90%, transparent);
-  border: 1px solid color-mix(in oklch, var(--border) 70%, transparent);
-  border-radius: 999px;
+  border: var(--scale-1) solid color-mix(in oklch, var(--border) 70%, transparent);
+  border-radius: var(--pill);
   box-shadow: 0 1px 2px color-mix(in oklch, var(--foreground) 12%, transparent);
   backdrop-filter: blur(8px);
 }
@@ -276,7 +276,7 @@ html:has(.pdpp-stream-dialog) {
   display: flex;
   justify-content: center;
   max-inline-size: 24rem;
-  padding-inline: 1rem;
+  padding-inline: var(--scale-16);
   margin-inline: auto;
   pointer-events: none;
 }
@@ -329,12 +329,12 @@ html:has(.pdpp-stream-dialog) {
 }
 
 .pdpp-stream-toast-bubble {
-  padding: 0.5rem 0.75rem;
+  padding: var(--scale-8) var(--scale-12);
   color: var(--foreground);
   pointer-events: auto;
   background: color-mix(in oklch, var(--background) 95%, transparent);
-  border: 1px solid color-mix(in oklch, var(--border) 70%, transparent);
-  border-radius: 0.375rem;
+  border: var(--scale-1) solid color-mix(in oklch, var(--border) 70%, transparent);
+  border-radius: var(--scale-6);
   box-shadow: 0 1px 2px color-mix(in oklch, var(--foreground) 12%, transparent);
   backdrop-filter: blur(8px);
 }
@@ -477,7 +477,7 @@ html:has(.pdpp-stream-dialog) {
 .pdpp-stream-notice-actions {
   display: flex;
   justify-content: center;
-  gap: 0.5rem;
+  gap: var(--scale-8);
 }
 
 /*

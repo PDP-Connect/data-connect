@@ -21,7 +21,7 @@ const factIcons: Record<FactKind, ReactNode> = {
 /** One short fact line with its icon. */
 function FactLineItem({ line }: { line: { kind: FactKind; text: string } }) {
   return (
-    <li className="flex items-start gap-2.5 text-sm">
+    <li className="flex items-start gap-2.5 rr-g-text-body">
       <span aria-hidden="true" className="w-4 flex-none text-center text-muted-foreground">
         {factIcons[line.kind]}
       </span>
@@ -93,7 +93,7 @@ export function TurnOnCard({
   // Everything the service reports that the short lines do not carry, one click away.
   const details = complete ? (
     <div className="grid gap-2" data-disclosure="">
-      <h4 className="cursor-pointer text-sm text-muted-foreground">
+      <h4 className="cursor-pointer rr-g-text-body text-muted-foreground">
         Details · everything {plain(candidate.display.label)} tells us about this connection
       </h4>
       <div className="grid gap-3">
@@ -127,7 +127,7 @@ export function TurnOnCard({
   return (
     <section aria-label="Turn on" className="grid gap-4">
       {changed ? (
-        <p className="border-y border-border/70 py-3 text-sm text-attention" role="status">
+        <p className="border-y border-border/70 py-3 rr-g-text-body text-attention" role="status">
           Details of this connection changed: {changed.length > 0 ? changed.map((label) => plain(label)).join(", ") : "see Details"}.
         </p>
       ) : null}
@@ -141,15 +141,15 @@ export function TurnOnCard({
             {!compact
               ? steps.map((step) => (
                   <li className="grid gap-1" key={step.id}>
-                    <span className="text-sm font-medium">{plain(step.label)}</span>
-                    <span className="text-sm text-muted-foreground">{step.disclosure.text}</span>
+                    <span className="rr-g-text-body font-medium">{plain(step.label)}</span>
+                    <span className="rr-g-text-body text-muted-foreground">{step.disclosure.text}</span>
                   </li>
                 ))
               : null}
           </ul>
         </>
       ) : (
-        <p className="text-sm" role="status">
+        <p className="rr-g-text-body" role="status">
           We couldn't load this service's details. Try again.
         </p>
       )}
@@ -201,7 +201,7 @@ export function AllowCard({
       <h3 className="pdpp-label">{plain(action.label)}</h3>
       <ul className="grid gap-1">
         {effectLines(action).map((line) => (
-          <li className="text-sm" key={line}>
+          <li className="rr-g-text-body" key={line}>
             {plain(line)}
           </li>
         ))}
@@ -220,7 +220,7 @@ export function AllowCard({
         </Field>
       ) : null}
       {complete ? null : (
-        <p className="text-sm" role="status">
+        <p className="rr-g-text-body" role="status">
           We couldn't load this service's details. Try again.
         </p>
       )}
@@ -261,7 +261,7 @@ export function TurningOnChecklist({
 }) {
   return (
     <section aria-label="Turning on" className="grid gap-3 border-y border-border/70 py-3">
-      <p className="text-sm" role="status">
+      <p className="rr-g-text-body" role="status">
         <span className="text-primary">Turning on</span>
         <span className="text-muted-foreground"> · This usually takes a few seconds.</span>
       </p>
@@ -270,10 +270,10 @@ export function TurningOnChecklist({
           const text = index === 1 ? `${label} ${plain(service)}…` : label;
           const mark = index < step ? "✓" : index === step ? "◌" : "○";
           return (
-            <li aria-current={index === step ? "step" : undefined} className="flex items-center gap-2.5 border-b border-border/70 py-2 text-sm last:border-b-0" key={label}>
+            <li aria-current={index === step ? "step" : undefined} className="flex items-center gap-2.5 border-b border-border/70 py-2 rr-g-text-body last:border-b-0" key={label}>
               <span
                 aria-hidden="true"
-                className={`w-5 flex-none text-center text-[13px] ${
+                className={`w-5 flex-none text-center rr-g-text-small ${
                   index < step ? "text-primary" : index === step ? "text-attention" : "text-muted-foreground"
                 }`}
               >

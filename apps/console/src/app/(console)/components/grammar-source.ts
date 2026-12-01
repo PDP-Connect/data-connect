@@ -129,3 +129,8 @@ export function usesPageKind(page: string): boolean {
 export function appFiles(): string[] {
   return walk(APP).filter((path) => path.endsWith(".tsx") && !/\.test\./.test(path));
 }
+
+/** The console's authored TS, TSX and CSS, excluding test and generated files. */
+export function sourceFiles(): string[] {
+  return walk(SRC).filter((path) => /\.(?:ts|tsx|css)$/.test(path) && !/\.test\./.test(path));
+}

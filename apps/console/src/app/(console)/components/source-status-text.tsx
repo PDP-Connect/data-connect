@@ -32,7 +32,7 @@ export function SourceStatusText({
 }) {
   return (
     <StateMark
-      className={["text-[13px] tabular-nums", TONE_CLASS[status.tone], className].filter(Boolean).join(" ")}
+      className={["rr-g-text-small tabular-nums", TONE_CLASS[status.tone], className].filter(Boolean).join(" ")}
       tone={MARK_TONE[status.tone]}
     >
       {status.words}

@@ -313,7 +313,7 @@ export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, pres
               <ConnectorMark spacing="after" connectorId={connectorKey} icon={connectorIcon} name={displayName} />
               {displayName}
             </Link>
-            <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-[13px]">
+            <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 rr-g-text-body">
               <SourceStatusText status={sourceStatus} />
               <span className="text-muted-foreground">{frequency}</span>
               <span className="text-muted-foreground">
@@ -382,7 +382,7 @@ export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, pres
           </p>
         )}
 
-        <details className="text-[13px] text-muted-foreground">
+        <details className="rr-g-text-small text-muted-foreground">
         <summary className="min-h-11 cursor-pointer py-2">Details</summary>
         <div className="grid gap-2 pb-2">
         <p className="font-mono">{connectorKey}</p>
@@ -452,7 +452,7 @@ export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, pres
           <div className="grid gap-2">
             <Button tone="danger" disabled={isPending} onClick={() => setConfirmingDelete(true)} type="button">Delete</Button>
             {confirmingDelete ? (
-              <div aria-labelledby={`delete-schedule-${summary.connection_id}`} className="grid gap-2 rounded-[6px] border border-border-strong p-3" role="alertdialog">
+              <div aria-labelledby={`delete-schedule-${summary.connection_id}`} className="grid gap-2 rounded-control border border-border-strong p-3" role="alertdialog">
                 <p id={`delete-schedule-${summary.connection_id}`}>Delete the schedule for {displayName}? Automatic syncs will stop; your records will stay.</p>
                 <div className="flex flex-wrap gap-2">
                   <Button tone="danger" disabled={isPending} onClick={handleDelete} type="button">Delete schedule</Button>
@@ -512,7 +512,7 @@ function ScheduleEditor({
   return (
     <div className="mt-1 flex flex-col gap-3 rounded-md border border-border/80 bg-muted/30 px-3 py-3">
       {warning && (
-        <div className="pdpp-caption rounded-[6px] border border-border bg-muted px-3 py-2 text-attention">
+        <div className="pdpp-caption rounded-control border border-border bg-muted px-3 py-2 text-attention">
           {warning}
           {rationale ? ` ${rationale}` : ""}
         </div>

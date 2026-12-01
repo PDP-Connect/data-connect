@@ -69,9 +69,9 @@ const EXPLORE_STYLE_RECORD_LINK_RE = /<Link[\s\S]*?className="rr-x-row[^"]*"[\s\
 const EXPLORE_PRESENTATION_USE_RE = /const row = exploreRecordRow\(\{[\s\S]*?preview: preview \?\? undefined,/;
 const RECORD_TITLE_LINK_RE = /<Link\n\s+aria-label=\{`Open \$\{row\.title\}[\s\S]*?<\/Link>/;
 const IDENTITY_IN_RECORD_LINK_RE = /RecordIdentity/;
-const EXPLORE_ROW_TITLE_RE = /<span className="rr-x-row__title text-\[15px\]">\{row\.title\}<\/span>/;
-const EXPLORE_ROW_SOURCE_RE = /<span className="rr-x-row__meta truncate text-\[13px\] text-muted-foreground">\s*\{row\.source\}\s*<\/span>/;
-const EXPLORE_ROW_TIME_RE = /<span className="rr-x-row__time text-\[13px\]">\{row\.time\}<\/span>/;
+const EXPLORE_ROW_TITLE_RE = /<span className="rr-x-row__title rr-g-text-body">\{row\.title\}<\/span>/;
+const EXPLORE_ROW_SOURCE_RE = /<span className="rr-x-row__meta truncate rr-g-text-small text-muted-foreground">\s*\{row\.source\}\s*<\/span>/;
+const EXPLORE_ROW_TIME_RE = /<span className="rr-x-row__time rr-g-text-body">\{row\.time\}<\/span>/;
 
 test("stream page imports the typed ResourceServerHttpError so it can branch on status", async () => {
   const src = await readFile(PAGE_FILE, "utf8");

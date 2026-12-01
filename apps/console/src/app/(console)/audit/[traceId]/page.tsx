@@ -168,14 +168,14 @@ function EventTableRow({ event, index }: { event: SpineEvent; index: number }) {
   return (
     <TableRow>
       <TableCell>
-        <TypedSm style={{ color: "var(--color-muted-foreground)" }}>{padIndex(index)}</TypedSm>
+        <TypedSm className="text-muted-foreground">{padIndex(index)}</TypedSm>
       </TableCell>
       <TableCell>
         <Typed as="code" id={event.event_id}>
           {event.event_type}
         </Typed>
         <br />
-        <TypedSm style={{ color: "var(--color-muted-foreground)" }}>
+        <TypedSm className="text-muted-foreground">
           {event.actor_type}/{event.actor_id}
           {event.stream_id ? ` · ${event.stream_id}` : ""}
         </TypedSm>
@@ -184,23 +184,22 @@ function EventTableRow({ event, index }: { event: SpineEvent; index: number }) {
         <Endorse label={event.status ?? "—"} status={endorseStatus} />
       </TableCell>
       <TableCell>
-        <TypedSm style={{ color: "var(--color-muted-foreground)" }}>
+        <TypedSm className="text-muted-foreground">
           {relativeTime(event.occurred_at)}
         </TypedSm>
       </TableCell>
       <TableCell>
         <details>
-          <summary className="pdpp-caption" style={{ color: "var(--color-muted-foreground)", cursor: "pointer" }}>
+          <summary className="pdpp-caption cursor-pointer text-muted-foreground">
             Details
           </summary>
           {/* Capped to the screen so a long payload scrolls inside its own box at 390px. */}
           <pre
-            className="pdpp-caption mt-1 max-w-[calc(100vw-3rem)] overflow-x-auto"
+            className="pdpp-caption mt-1 max-w-[calc(100vw-3rem)] overflow-x-auto font-mono"
             style={{
               background: "var(--color-card)",
-              border: "1px solid var(--color-border)",
-              fontFamily: "var(--font-mono)",
-              padding: "calc(var(--spacing) * 2)",
+              border: "var(--scale-1) solid var(--color-border)",
+              padding: "var(--scale-8)",
             }}
           >
             {JSON.stringify(redactSecrets(event.data), null, 2)}
@@ -220,14 +219,14 @@ function ProgressGroupTableRow({ events, startIndex }: { events: SpineEvent[]; s
   return (
     <TableRow>
       <TableCell>
-        <TypedSm style={{ color: "var(--color-muted-foreground)" }}>
+        <TypedSm className="text-muted-foreground">
           {padIndex(startIndex)}–{padIndex(startIndex + events.length - 1)}
         </TypedSm>
       </TableCell>
       <TableCell>
         <Typed as="code">run.progress_reported</Typed>
         <br />
-        <TypedSm style={{ color: "var(--color-muted-foreground)" }}>
+        <TypedSm className="text-muted-foreground">
           {events.length.toLocaleString()} reports · {typeof last.data?.message === "string" ? last.data.message : "—"}
         </TypedSm>
       </TableCell>
@@ -235,13 +234,13 @@ function ProgressGroupTableRow({ events, startIndex }: { events: SpineEvent[]; s
         <Endorse label="progress" status="continuous" />
       </TableCell>
       <TableCell>
-        <TypedSm style={{ color: "var(--color-muted-foreground)" }}>
+        <TypedSm className="text-muted-foreground">
           {relativeTime(first.occurred_at)} → {relativeTime(last.occurred_at)}
         </TypedSm>
       </TableCell>
       <TableCell>
         <details>
-          <summary className="pdpp-caption" style={{ color: "var(--color-muted-foreground)", cursor: "pointer" }}>
+          <summary className="pdpp-caption cursor-pointer text-muted-foreground">
             {events.length.toLocaleString()} individual reports
           </summary>
           <ol className="mt-2" style={{ listStyle: "none", padding: 0 }}>
@@ -339,14 +338,14 @@ export default async function TraceDetailPage({
         <summary className="cursor-pointer text-sm">Details</summary>
         <div className="pt-4">
       {/* ─── Breadcrumb ─── */}
-      <nav aria-label="Breadcrumb" className="pdpp-caption mb-6" style={{ color: "var(--color-muted-foreground)" }}>
-        <a href="/audit" style={{ color: "inherit" }}>
+      <nav aria-label="Breadcrumb" className="pdpp-caption mb-6 text-muted-foreground">
+        <a href="/audit">
           Activity
         </a>
-        <span aria-hidden="true" style={{ margin: "0 calc(var(--spacing) * 2)" }}>
+        <span aria-hidden="true" style={{ margin: "0 var(--scale-8)" }}>
           /
         </span>
-        <span style={{ color: "var(--color-foreground)" }}>Details</span>
+        <span className="text-foreground">Details</span>
       </nav>
 
       {/* ─── Identity sheet ─── */}
@@ -373,9 +372,8 @@ export default async function TraceDetailPage({
             {first?.grant_id ? (
               <KVRow k="grant">
                 <a
-                  className="pdpp-typed"
+                  className="pdpp-typed text-foreground"
                   href={`/grants/${encodeURIComponent(first.grant_id)}`}
-                  style={{ color: "var(--color-foreground)" }}
                 >
                   {first.grant_id} →
                 </a>
@@ -384,9 +382,8 @@ export default async function TraceDetailPage({
             {first?.run_id ? (
               <KVRow k="run">
                 <a
-                  className="pdpp-typed"
+                  className="pdpp-typed text-foreground"
                   href={`/syncs/${encodeURIComponent(first.run_id)}`}
-                  style={{ color: "var(--color-foreground)" }}
                 >
                   {first.run_id} →
                 </a>
@@ -407,18 +404,16 @@ export default async function TraceDetailPage({
 
       {/* ─── Pivot links ─── */}
       {grantIds.length > 0 || runIds.length > 0 ? (
-        <div className="mb-6" style={{ display: "flex", flexWrap: "wrap", gap: "calc(var(--spacing) * 2)" }}>
+        <div className="mb-6" style={{ display: "flex", flexWrap: "wrap", gap: "var(--scale-8)" }}>
           {grantIds.map((id) => (
             <a
-              className="pdpp-caption"
+              className="pdpp-caption border border-border text-foreground"
               href={`/grants/${encodeURIComponent(id)}`}
               key={`grant:${id}`}
               style={{
                 alignItems: "center",
-                border: "1px solid var(--color-border)",
-                color: "var(--color-foreground)",
                 display: "inline-flex",
-                padding: "var(--spacing) calc(var(--spacing) * 2.5)",
+                padding: "var(--scale-4) var(--scale-10)",
               }}
             >
               grant{" "}
@@ -430,15 +425,13 @@ export default async function TraceDetailPage({
           ))}
           {runIds.map((id) => (
             <a
-              className="pdpp-caption"
+              className="pdpp-caption border border-border text-foreground"
               href={`/syncs/${encodeURIComponent(id)}`}
               key={`run:${id}`}
               style={{
                 alignItems: "center",
-                border: "1px solid var(--color-border)",
-                color: "var(--color-foreground)",
                 display: "inline-flex",
-                padding: "var(--spacing) calc(var(--spacing) * 2.5)",
+                padding: "var(--scale-4) var(--scale-10)",
               }}
             >
               run{" "}
@@ -455,13 +448,13 @@ export default async function TraceDetailPage({
       <ProtocolSurface className="mb-6">
         <header className="mb-3 flex items-baseline justify-between gap-4">
           <Eyebrow as="h2">Timeline</Eyebrow>
-          <Caption style={{ color: "var(--color-muted-foreground)" }}>
+          <Caption className="text-muted-foreground">
             {envelope.truncated ? `page · ${events.length} of ${envelope.event_count}` : `${events.length} events`}
           </Caption>
         </header>
 
         {events.length === 0 ? (
-          <Caption style={{ color: "var(--color-muted-foreground)" }}>No events on this page.</Caption>
+          <Caption className="text-muted-foreground">No events on this page.</Caption>
         ) : (
           <Table cols="3rem 1fr 8rem 13rem 6rem">
             <TableHeaderRow>
@@ -484,11 +477,7 @@ export default async function TraceDetailPage({
           <div className="pdpp-caption mt-4" style={{ display: "flex", justifyContent: "flex-end" }}>
             <a
               href={loadMoreHref}
-              style={{
-                color: "var(--color-muted-foreground)",
-                textDecoration: "underline",
-                textUnderlineOffset: "2px",
-              }}
+              className="text-muted-foreground underline underline-offset-2"
             >
               load more timeline events →
             </a>
@@ -503,22 +492,22 @@ export default async function TraceDetailPage({
         </Eyebrow>
         <Sheet>
           <SheetBody>
-            <pre className="pdpp-caption overflow-x-auto" style={{ fontFamily: "var(--font-mono)" }}>
+            <pre className="pdpp-caption overflow-x-auto font-mono">
               {cliCommand}
             </pre>
           </SheetBody>
         </Sheet>
-        <Caption className="mt-2" style={{ color: "var(--color-muted-foreground)" }}>
+        <Caption className="mt-2 text-muted-foreground">
           Requires{" "}
           <OpenExternalLink
             href="https://www.npmjs.com/package/@pdpp/cli"
-            style={{ textDecoration: "underline", textUnderlineOffset: "2px" }}
+            className="underline underline-offset-2"
           >
             @pdpp/cli
           </OpenExternalLink>{" "}
           on PATH. Set <Typed as="code">PDPP_OWNER_SESSION_COOKIE</Typed> when owner auth is enabled.
         </Caption>
-        <Caption className="mt-1 break-all" style={{ color: "var(--color-muted-foreground)" }}>
+        <Caption className="mt-1 break-all text-muted-foreground">
           raw: <Typed as="code">{rsUrl}</Typed>
         </Caption>
       </ProtocolSurface>

@@ -390,15 +390,15 @@ export default async function StreamPage({
                     <ConnectorMark connectorId={connectorId} icon={connectorIcon} name={sourceLabel} />
                   </span>
                   <span className="rr-x-row__body">
-                    <span className="rr-x-row__title text-[15px]">{row.title}</span>
-                    <span className="rr-x-row__meta truncate text-[13px] text-muted-foreground">
+                    <span className="rr-x-row__title rr-g-text-body">{row.title}</span>
+                    <span className="rr-x-row__meta truncate rr-g-text-small text-muted-foreground">
                       {row.source}
                     </span>
                   </span>
                   <span className="ml-auto flex shrink-0 items-center gap-4">
-                    {row.time ? <span className="rr-x-row__time text-[13px]">{row.time}</span> : null}
+                    {row.time ? <span className="rr-x-row__time rr-g-text-body">{row.time}</span> : null}
                     {preview?.amount ? (
-                      <span className="text-[13px] tabular-nums text-foreground">{preview.amount}</span>
+                      <span className="rr-g-text-body tabular-nums text-foreground">{preview.amount}</span>
                     ) : null}
                   </span>
                 </Link>
@@ -625,7 +625,7 @@ function RecordCard({
 }) {
   return (
     <div>
-      <dl className="pdpp-caption grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+      <dl className="pdpp-caption grid rr-g-auto-grid gap-x-3 gap-y-1">
         {columns.map((c) => {
           const raw = record.data?.[c];
           const formatted = formatRecordFieldValue(raw, c, declaredFieldTypes[c], fieldSchemaTypes[c], record.data);

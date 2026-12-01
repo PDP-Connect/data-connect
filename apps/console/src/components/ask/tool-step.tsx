@@ -151,7 +151,7 @@ export function StepsView({
 					<ToolStepView key={part.id} seconds={seconds} step={part} />
 				) : part.type === "reasoning" ? (
 					<p
-						className={`${TRACE_TEXT} whitespace-pre-wrap break-words opacity-70 [overflow-wrap:anywhere]`}
+						className={`${TRACE_TEXT} whitespace-pre-wrap break-words opacity-70 rr-g-wrap-anywhere`}
 						data-ask-reasoning=""
 						// biome-ignore lint/suspicious/noArrayIndexKey: parts are only ever appended, so an index is a stable identity
 						key={`r${index}`}
@@ -205,11 +205,11 @@ function ToolStepView({ seconds, step }: { seconds: number; step: ToolStep }) {
 					<span
 						className={`min-w-0 flex-1 ${failed ? "" : "sm:flex sm:items-baseline sm:justify-between"} ${GAP}`}
 					>
-						<span className="block [overflow-wrap:anywhere] sm:flex-1">
+						<span className="block rr-g-wrap-anywhere sm:flex-1">
 							{stepWords(step)}
 						</span>
 						<span
-							className="block text-muted-foreground text-xs [overflow-wrap:anywhere] sm:shrink-0"
+							className="block text-muted-foreground text-xs rr-g-wrap-anywhere sm:shrink-0"
 							data-ask-step-outcome=""
 						>
 							{outcome}
