@@ -4,6 +4,7 @@
 import { rowPrimary, formatCalendarDate, formatInstantAbsolute, formatRelative, humanizeFieldLabel } from "@pdpp/display";
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
 import type { ExplorerConnectionFacet } from "@pdpp/operator-ui/components/views/records-explorer-view";
+import { descriptorHasMore, type SetDescriptor } from "@pdpp/operator-ui/explore/set-descriptor";
 import type { SourceStreamGroup } from "./explore-facet-groups.ts";
 
 export const EXPLORE_LOADING_MESSAGE = "Loading records.";
@@ -73,6 +74,46 @@ export function exploreCountLine(args: {
   return args.exactTotal === null
     ? `Showing the newest ${args.pageCount.toLocaleString()}`
     : `${args.exactTotal.toLocaleString()} records`;
+}
+
+/**
+ * What the page is narrowed to, in words ("Message bodies · Gmail"), or null when nothing is chosen.
+ * Kinds come first, then sources; a chosen exclusion reads "Not …". Names are the ones the rows show.
+ */
+export function exploreScopeWords(args: {
+  connections: readonly Pick<ExplorerConnectionFacet, "connectionId" | "displayName">[];
+  excludeConnectionIds: readonly string[];
+  excludeStreams: readonly string[];
+  selectedConnectionIds: readonly string[];
+  selectedStreams: readonly string[];
+}): string | null {
+  const sourceNames = (ids: readonly string[]) =>
+    ids.map((id) => args.connections.find((connection) => connection.connectionId === id)?.displayName ?? "Another data source").join(", ");
+  const parts = [
+    args.selectedStreams.map(exploreKindLabel).join(", "),
+    sourceNames(args.selectedConnectionIds),
+    args.excludeStreams.length > 0 ? `Not ${args.excludeStreams.map(exploreKindLabel).join(", ")}` : "",
+    args.excludeConnectionIds.length > 0 ? `Not ${sourceNames(args.excludeConnectionIds)}` : "",
+  ].filter(Boolean);
+  return parts.length > 0 ? parts.join(" · ") : null;
+}
+
+/**
+ * The one line under the search box: how many results. A set that may continue says so rather
+ * than naming a total it does not have; a bounded sample says how many it kept of how many matched.
+ */
+export function exploreResultsLine(descriptor: SetDescriptor, shown: number): string {
+  const noun = (count: number) => `${count.toLocaleString()} ${count === 1 ? "result" : "results"}`;
+  if (descriptor.kind === "filtered_exact") {
+    return noun(descriptor.total);
+  }
+  if (descriptor.kind === "relevance_bounded") {
+    if (typeof descriptor.total === "number" && descriptor.total > shown) {
+      return `Top ${shown.toLocaleString()} of ${noun(descriptor.total)}`;
+    }
+    return noun(typeof descriptor.total === "number" ? descriptor.total : shown);
+  }
+  return descriptorHasMore(descriptor) ? `${shown.toLocaleString()} or more results` : noun(shown);
 }
 
 /** Choosing a kind always keeps it reachable; placement only narrows mixed feeds. */

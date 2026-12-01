@@ -39,6 +39,8 @@
  */
 "use client";
 
+import { Button } from "../components/button.tsx";
+import { FilterPill } from "../components/filter-pill.tsx";
 import { RecordRow } from "../components/record-row.tsx";
 import { StateMark } from "../components/state-mark.tsx";
 import { Search } from "lucide-react";
@@ -54,7 +56,7 @@ import {
   type RecordsExplorerData,
 } from "@pdpp/operator-ui/components/views/records-explorer-view";
 import type { BucketSeries } from "@pdpp/operator-ui/explore/over-time-chart";
-import { descriptorHasMore, descriptorIsTimeOrdered, descriptorNextCursor, legalSortOptions } from "@pdpp/operator-ui/explore/set-descriptor";
+import { descriptorHasMore, descriptorNextCursor, legalSortOptions } from "@pdpp/operator-ui/explore/set-descriptor";
 import Link, { useLinkStatus } from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -149,6 +151,8 @@ import {
   EXPLORE_EMPTY_MESSAGE,
   EXPLORE_FAILED_MESSAGE,
   exploreRecordRow,
+  exploreResultsLine,
+  exploreScopeWords,
   isMixedFeedRow,
 } from "./explore-presentation.ts";
 import { useExploreNow } from "./explore-clock.tsx";
@@ -722,6 +726,8 @@ interface QueryInputProps {
   connectionCounts: ReadonlyMap<string, number>;
   connections: readonly ExplorerConnectionFacet[];
   draft: string;
+  /** Where "Jump to record" goes; non-null only when exactly one result is that exact record. */
+  exactMatchHref: string | null;
   onCommitQuery: () => void;
   onDraftChange: (value: string) => void;
   onSearchRecordId: (recordId: string) => void;
@@ -784,6 +790,10 @@ function QueryInput(props: QueryInputProps) {
 
   const jump = useCallback(() => {
     if (!jumpId) {
+      return;
+    }
+    if (props.exactMatchHref) {
+      router.push(props.exactMatchHref);
       return;
     }
     // When scoped to exactly one connection+stream, open the record directly;
@@ -912,7 +922,7 @@ function QueryInput(props: QueryInputProps) {
       </div>
 
       {/* Inline "Jump to record" affordance — command-palette style, NOT a 2nd box. */}
-      {jumpId ? (
+      {jumpId && props.exactMatchHref ? (
         <button className="rr-x-queryinput__jump" onClick={jump} onMouseDown={(e) => e.preventDefault()} type="button">
           ↵ Jump to record <span className="rr-x-queryinput__jump-id">{jumpId}</span>
         </button>
@@ -1050,19 +1060,29 @@ function LoadMoreSkeleton({ label }: { label: string }) {
   );
 }
 
-function FeedStatusLine({
-  exactTotal,
-  visibleCount,
-  exactCountIsCurrent,
+// What the page is narrowed to, in words, with the one control that undoes it; the exact
+// count joins it when the server gave one. Nothing is drawn (no empty band) when there is neither.
+function ExploreScopeLine({
+  countLine,
+  onClear,
+  scopeWords,
 }: {
-  exactCountIsCurrent: boolean;
-  exactTotal: number | null;
-  visibleCount: number;
+  countLine: string | null;
+  onClear: () => void;
+  scopeWords: string | null;
 }) {
+  if (!(scopeWords || countLine)) {
+    return null;
+  }
   return (
-    <p className="rr-x-pulse__note">
-      {exactCountIsCurrent && exactTotal !== null ? exploreCountLine({ exactTotal, pageCount: visibleCount }) : "\u00a0"}
-    </p>
+    <div className="rr-g-filters">
+      <p className="rr-g-second">{[scopeWords, countLine].filter(Boolean).join(" · ")}</p>
+      {scopeWords ? (
+        <Button onClick={onClear} tone="quiet">
+          Clear filter
+        </Button>
+      ) : null}
+    </div>
   );
 }
 
@@ -1303,6 +1323,7 @@ function DateChip({
 
 function FeedControls({
   draft,
+  exactMatchHref,
   order,
   activeRange,
   dateLabel,
@@ -1338,6 +1359,7 @@ function FeedControls({
   warnings,
 }: {
   draft: string;
+  exactMatchHref: string | null;
   order: SortOrder;
   activeRange: ExploreRange | "custom";
   dateLabel: string;
@@ -1385,6 +1407,7 @@ function FeedControls({
           connectionCounts={connectionCounts}
           connections={connections}
           draft={draft}
+          exactMatchHref={exactMatchHref}
           onCommitQuery={onCommitQuery}
           onDraftChange={onDraftChange}
           onSearchRecordId={onSearchRecordId}
@@ -1436,70 +1459,26 @@ function FeedControls({
 // honest chronological escape instead: it does not claim to surface ALL matches.
 
 function SearchHeader({
-  connectorIcons,
   data,
   buildSearchSortHref,
-  onSort,
-  streamDoor,
-  query,
-  recordsBasePath,
+  shown,
 }: {
-  connectorIcons: Readonly<Record<string, ConnectorIconLike | null | undefined>>;
   data: RecordsExplorerData;
   buildSearchSortHref: (searchSort: "relevance" | "recent") => string;
-  onSort: (searchSort: "relevance" | "recent") => void;
-  streamDoor: ExplorerStreamDoor | null;
-  query: string;
-  recordsBasePath: string;
+  shown: number;
 }) {
-  const { descriptor } = data;
-  // Exhaustive recall is provable only when the descriptor itself pages to the
-  // end (keyword_pageable / complete_chronological). A relevance_bounded set is
-  // a ranked SAMPLE — never label its escape "all matching records".
-  const recallIsExhaustive = descriptor.kind === "keyword_pageable" || descriptor.kind === "complete_chronological";
+  // One line: how many results, and the sort. "Newest first" is always reachable: for a bounded
+  // sample it opens the chronological list (an honest escape, never a claim about this sample).
   return (
-    <div className="rr-x-search-header">
-      <span className="rr-x-search-header__title">
-        Search results
-      </span>
-      {/* Most relevant / Most recent sort toggle. "Most recent" is available only
-          when the descriptor can be time-ordered or paged; for relevance_bounded
-          (hybrid / bounded lexical window) there is no honest in-set recency
-          path, so the toggle is replaced by a chronological escape. */}
-      {descriptor.kind === "relevance_bounded" ? (
-        <a className="rr-x-browse-all-escape" href={buildSearchSortHref("recent")}>
-          Browse matching records, newest first
-        </a>
-      ) : (
-        <div className="rr-x-search-sort">
-          <button
-            className={["rr-lens", data.searchSort === "recent" ? "" : "is-on"].filter(Boolean).join(" ")}
-            onClick={() => onSort("relevance")}
-            type="button"
-          >
-            Most relevant
-          </button>
-          <button
-            className={["rr-lens", data.searchSort === "recent" ? "is-on" : ""].filter(Boolean).join(" ")}
-            onClick={() => onSort("recent")}
-            type="button"
-          >
-            Most recent
-          </button>
-        </div>
-      )}
-      {/* Supplemental exhaustive door: only when the descriptor genuinely pages to
-          the end AND is not already time-ordered in-set. A bounded sample never
-          reaches this branch, so it can never claim "all matching records". */}
-      {recallIsExhaustive && !descriptorIsTimeOrdered(descriptor) ? (
-        <a className="rr-x-browse-all-escape" href={buildSearchSortHref("recent")}>
-          Browse all matching records, newest first
-        </a>
-      ) : null}
-      {/* Per-source browse door: "See all in <stream>" for single-entity results. */}
-      {streamDoor ? (
-        <StreamDoorLink connectorIcons={connectorIcons} door={streamDoor} query={query} recordsBasePath={recordsBasePath} />
-      ) : null}
+    <div className="rr-g-filters">
+      <p className="rr-g-second">{exploreResultsLine(data.descriptor, shown)}</p>
+      <FilterPill
+        label="Sort"
+        options={[
+          { href: buildSearchSortHref("relevance"), label: "Best match", selected: data.searchSort !== "recent" },
+          { href: buildSearchSortHref("recent"), label: "Newest first", selected: data.searchSort === "recent" },
+        ]}
+      />
     </div>
   );
 }
@@ -2069,8 +2048,14 @@ function FeedDays({
     const escapeAction = state && zeroResultsProps
       ? buildZeroEscapeActions(chips, zeroResultsProps.loadedCount, zeroResultsProps.explorePath, state, hasFilters)[0]
       : undefined;
+    const searched = state?.query.trim() ?? "";
+    const onlySearched = Boolean(
+      searched && !(state?.connectionIds.length || state?.excludeConnectionIds.length || state?.streams.length || state?.excludeStreams.length || state?.since || state?.until)
+    );
     let emptyAction: ReactNode;
-    if (escapeAction) {
+    if (onlySearched) {
+      emptyAction = <Button onClick={onClearAll} tone="outlined">Clear search</Button>;
+    } else if (escapeAction) {
       emptyAction = <Link className="rr-link" href={escapeAction.href}>{escapeAction.title} →</Link>;
     } else if (hasFilters) {
       emptyAction = <button className="rr-link" onClick={onClearAll} type="button">Clear filters</button>;
@@ -2080,7 +2065,7 @@ function FeedDays({
     }
     return (
       <div className="rr-x-empty">
-        <p className="rr-x-empty__line">{EXPLORE_EMPTY_MESSAGE}</p>
+        <p className="rr-x-empty__line">{searched ? `Nothing matched “${searched}”.` : EXPLORE_EMPTY_MESSAGE}</p>
         {emptyAction}
       </div>
     );
@@ -3084,11 +3069,6 @@ export function ExploreCanvas({
 
   const setOrder = useCallback((next: SortOrder) => navigate({ order: next }), [navigate]);
 
-  const setSearchSort = useCallback(
-    (next: "relevance" | "recent") => navigate({ cursor: undefined, searchSort: next }),
-    [navigate]
-  );
-
   const selectRecord = useCallback(
     (entry: ExplorerFeedEntry) => navigate({ peek: explorerPeekParam(entry) }),
     [navigate]
@@ -3110,6 +3090,13 @@ export function ExploreCanvas({
   // Escape from a focused/selected row: drop the peek param (clears selection +
   // closes the inspector) without disturbing the rest of the query state.
   const clearSelection = useCallback(() => navigate({ peek: undefined }), [navigate]);
+
+  // The scope line's control: drop the chosen kinds and sources (and exclusions); keep the search and the dates.
+  const clearScope = useCallback(() => {
+    const none = { connectionIds: [], excludeConnectionIds: [], excludeStreams: [], streams: [] };
+    setOptimisticSelection(none);
+    navigate(none);
+  }, [navigate, setOptimisticSelection]);
 
   const clearAll = useCallback(() => {
     setDraft("");
@@ -3301,6 +3288,17 @@ export function ExploreCanvas({
     return "No exact ID match in this page; showing text matches for that value.";
   }, [data.query, lastRecordIdSearch, visibleFeed]);
 
+  // "Jump to record" is offered only for a single exact match: the committed search is an id and
+  // exactly one result is that record.
+  const exactMatchHref = useMemo(() => {
+    const id = detectRecordIdJump(draft);
+    if (!id || data.query.trim() !== id) {
+      return null;
+    }
+    const hits = visibleFeed.filter((entry) => entry.recordId === id);
+    return hits.length === 1 && hits[0] ? buildRecordDetailHref(recordsBasePath, hits[0]) : null;
+  }, [draft, data.query, visibleFeed, recordsBasePath]);
+
   const buildSearchSortHref = useCallback(
     (searchSort: "relevance" | "recent") =>
       buildHref(explorePath, {
@@ -3359,6 +3357,9 @@ export function ExploreCanvas({
           type="button"
         />
         <div className="rr-x-rail__body">
+          {!feedStateOnly && data.fromSearch && data.query && data.streamDoor ? (
+            <StreamDoorLink connectorIcons={connectorIcons} door={data.streamDoor} query={data.query} recordsBasePath={recordsBasePath} />
+          ) : null}
           <SavedViewTabs
             allHref={allViewHref}
             currentHref={currentViewHref}
@@ -3431,7 +3432,17 @@ export function ExploreCanvas({
             not a page title — it never renders as an h1. The page's real, visible
             title (the single h1) is the ListPage head around this canvas (page.tsx). */}
         {feedStateOnly ? null : (
-          <FeedStatusLine exactCountIsCurrent={exactCountIsCurrent} exactTotal={exactTotal} visibleCount={visibleFeed.length} />
+          <ExploreScopeLine
+            countLine={exactCountIsCurrent && exactTotal !== null ? exploreCountLine({ exactTotal, pageCount: visibleFeed.length }) : null}
+            onClear={clearScope}
+            scopeWords={exploreScopeWords({
+              connections: data.connections,
+              excludeConnectionIds,
+              excludeStreams,
+              selectedConnectionIds,
+              selectedStreams,
+            })}
+          />
         )}
         <FeedControls
           activeRange={activeRange}
@@ -3445,6 +3456,7 @@ export function ExploreCanvas({
           dateIsActive={dateIsActive}
           dateLabel={dateLabel}
           draft={draft}
+          exactMatchHref={exactMatchHref}
           onClearAll={clearAll}
           onClearRange={clearRange}
           onCommitQuery={commitQuery}
@@ -3471,16 +3483,8 @@ export function ExploreCanvas({
         />
 
         {/* ── Descriptor-driven search header (escape ramps + recall-honest sort) ── */}
-        {!feedStateOnly && data.fromSearch && data.query ? (
-          <SearchHeader
-            buildSearchSortHref={buildSearchSortHref}
-            connectorIcons={connectorIcons}
-            data={data}
-            onSort={setSearchSort}
-            query={data.query}
-            recordsBasePath={recordsBasePath}
-            streamDoor={data.streamDoor}
-          />
+        {!feedStateOnly && data.fromSearch && data.query && visibleFeed.length > 0 ? (
+          <SearchHeader buildSearchSortHref={buildSearchSortHref} data={data} shown={visibleFeed.length} />
         ) : null}
 
         {/* The redundant feed-level read-request disclosure was REMOVED (feedback

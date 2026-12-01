@@ -5,12 +5,6 @@
 /* Explore's reading layout. Keep this scoped so the shared record components can
    keep their source-page presentation. */
 /* Explore's canvas (rail, filters, feed) sits in a ListPage; the page kind draws its title. */
-.explore-page > .rr-x-main > .rr-x-pulse__note {
-  margin: -10px 0 0;
-  font-size: 13px;
-  color: var(--muted-foreground);
-}
-
 .explore-page .rr-x-searchrow {
   align-items: center;
   gap: 8px;
