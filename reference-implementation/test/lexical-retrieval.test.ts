@@ -41,6 +41,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
+import { runConnectorMaintenanceSweep } from "../server/connector-maintenance-sweep.ts";
 import { closePostgresStorage } from "../server/postgres-storage.ts";
 import { drainConnectorInstanceIndexWork } from "../server/records.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
@@ -1347,6 +1348,10 @@ test("pagination round-trip works and search cursors are not interchangeable wit
     assert.ok(typeof page1.body.next_cursor === "string" && page1.body.next_cursor.length > 0);
     assert.equal(page1.body.data.length, 3);
 
+    const stored = getDb().prepare("SELECT query_digest AS query FROM lexical_search_snapshots").all<{ query: string }>();
+    assert.ok(stored.length > 0);
+    assert.ok(stored.every((row) => row.query !== "apricot"), "snapshot must not retain submitted query");
+
     const page2 = await fetchJson<SearchListResponse>(
       `${rsUrl}/v1/search?q=apricot&limit=3&cursor=${encodeURIComponent(page1.body.next_cursor)}`,
       { headers: { Authorization: `Bearer ${ownerToken}` } }
@@ -1359,6 +1364,19 @@ test("pagination round-trip works and search cursors are not interchangeable wit
     for (const r of page2.body.data) {
       assert.ok(!firstKeys.has(r.record_key), `cursor should advance: ${r.record_key} dup`);
     }
+
+    const wrongQuery = await fetchJson(`${rsUrl}/v1/search?q=other&limit=3&cursor=${encodeURIComponent(page1.body.next_cursor)}`, {
+      headers: { Authorization: `Bearer ${ownerToken}` },
+    });
+    assert.equal(wrongQuery.status, 400);
+    getDb().prepare("UPDATE lexical_search_snapshots SET created_at = '2000-01-01 00:00:00'").run();
+    getDb().prepare("INSERT INTO semantic_search_snapshots(snapshot_id, query_digest, plan_hash, results_json, created_at) VALUES ('expired-semantic', 'digest', 'plan', '[]', '2000-01-01 00:00:00')").run();
+    const phaseErrors: unknown[] = [];
+    await runConnectorMaintenanceSweep({ onPhaseError: (_phase, error) => phaseErrors.push(error), runEvidenceSweep: async () => undefined });
+    assert.deepEqual(phaseErrors, []);
+    assert.equal(getDb().prepare("SELECT COUNT(*) AS count FROM lexical_search_snapshots").get<{ count: number }>()?.count, 0);
+
+    assert.equal(getDb().prepare("SELECT COUNT(*) AS count FROM semantic_search_snapshots").get<{ count: number }>()?.count, 0);
 
     // Reusing the search cursor on /v1/streams/posts/records is rejected.
     const wrongSurface = await fetchJson<ErrorEnvelopeResponse>(
@@ -2185,5 +2203,28 @@ test("startup backfill treats records with only empty lexical field values as in
     await closeServer(server).catch(() => {});
     closeDb();
     await rm(tempDir, { force: true, recursive: true });
+  }
+});
+
+test("startup removes legacy plaintext search snapshots", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "search-snapshot-migration-"));
+  const dbPath = join(dir, "data.sqlite");
+  try {
+    initDb(dbPath);
+    for (const table of ["lexical_search_snapshots", "semantic_search_snapshots"]) {
+      getDb().prepare(`ALTER TABLE ${table} RENAME COLUMN query_digest TO query`).run();
+      getDb().prepare(`INSERT INTO ${table}(snapshot_id, query, plan_hash, results_json) VALUES (?, ?, ?, ?)`).run(
+        "old", "private query", "plan", "[]"
+      );
+    }
+    closeDb();
+    initDb(dbPath);
+    for (const table of ["lexical_search_snapshots", "semantic_search_snapshots"]) {
+      assert.equal(getDb().prepare(`SELECT COUNT(*) AS count FROM ${table}`).get<{ count: number }>()?.count, 0);
+      assert.ok(getDb().prepare(`PRAGMA table_info(${table})`).all<{ name: string }>().some((column) => column.name === "query_digest"));
+    }
+  } finally {
+    closeDb();
+    await rm(dir, { force: true, recursive: true });
   }
 });

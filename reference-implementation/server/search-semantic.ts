@@ -28,6 +28,7 @@
  */
 
 import { createHash, randomBytes } from "node:crypto";
+import { SNAPSHOT_TTL_MS, snapshotQueryDigest, snapshotQueryMatches } from "./search-snapshot-digest.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { setImmediate as yieldImmediate } from "node:timers/promises";
@@ -5056,7 +5057,7 @@ export async function runSemanticSearch({
       });
     },
     listOwnerVisibleConnectorIds: () => resolveOwnerVisibleConnectorIds(),
-    loadSnapshot: (snapshotId) => loadSemanticSnapshot(snapshotId),
+    loadSnapshot: (snapshotId, query, authority) => loadSemanticSnapshot(snapshotId, query, authority),
     persistSnapshot: (snapshot) => persistSemanticSnapshot(snapshot),
     resolveClientBindings: async (clientActor, { connectionId }) => {
       const grantResolved = await resolveGrantManifest(tokenInfo);
@@ -5441,7 +5442,7 @@ const postgresSemanticSearchStore: SemanticSearchStore = {
   async loadSnapshotRow(snapshotId) {
     const { rows } = await postgresQuery(
       `
-      SELECT snapshot_id, query, plan_hash, results_json::text AS results_json, created_at
+      SELECT snapshot_id, query_digest AS query, plan_hash, results_json::text AS results_json, created_at
       FROM semantic_search_snapshots
       WHERE snapshot_id = $1
       `,
@@ -5452,10 +5453,10 @@ const postgresSemanticSearchStore: SemanticSearchStore = {
   async persistSnapshot({ snapshotId, query, planHash, resultsJson }) {
     await postgresQuery(
       `
-      INSERT INTO semantic_search_snapshots(snapshot_id, query, plan_hash, results_json)
+      INSERT INTO semantic_search_snapshots(snapshot_id, query_digest, plan_hash, results_json)
       VALUES ($1, $2, $3, $4::jsonb)
       ON CONFLICT(snapshot_id) DO UPDATE SET
-        query = excluded.query,
+        query_digest = excluded.query_digest,
         plan_hash = excluded.plan_hash,
         results_json = excluded.results_json,
         created_at = (now() AT TIME ZONE 'utc')::text
@@ -5572,8 +5573,6 @@ function pickVerbatimExcerpt(text: string): string {
 }
 
 // ─── Snapshot persistence + cursor encoding ────────────────────────────────
-
-const SNAPSHOT_TTL_MS = 5 * 60 * 1000; // 5 minutes
 
 function generateSnapshotId(): string {
   return `snap_${randomBytes(8).toString("hex")}`;
@@ -5707,15 +5706,17 @@ async function persistSemanticSnapshot(snapshot: SearchSemanticSnapshot): Promis
 
   await getSemanticSearchStore().persistSnapshot({
     planHash,
-    query: snapshot.query,
+    query: snapshotQueryDigest(snapshot.authority_key ?? "", snapshot.query),
     resultsJson,
     snapshotId: snapshot.snapshot_id,
   });
 }
 
-async function loadSemanticSnapshot(snapshotId: string): Promise<SearchSemanticSnapshot | null> {
+async function loadSemanticSnapshot(snapshotId: string, query: string, authority: string): Promise<SearchSemanticSnapshot | null> {
   const row = await getSemanticSearchStore().loadSnapshotRow(snapshotId);
-  return materializeSemanticSnapshot(row);
+  const snapshot = materializeSemanticSnapshot(row);
+  if (snapshot && snapshotQueryMatches(snapshot.query, authority, query)) snapshot.query = query;
+  return snapshot;
 }
 
 function materializeSemanticSnapshot(row: SemanticDbRow | null): SearchSemanticSnapshot | null {
