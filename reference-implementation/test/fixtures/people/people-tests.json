@@ -200,11 +200,7 @@
 			"file": "people-risks.test.ts", "reason": "Only an admin session can stop remote access.", "slice": "S3", "status": "green_guard"
 		},
 		"console-app-config-requires-admin": {
-			"failsWith": "non-admin reached the install-wide operation",
-			"file": "people-risks.test.ts",
-			"reason": "The cached admin bearer lets a non-admin change app settings.",
-			"slice": "S3",
-			"status": "known_red"
+			"file": "people-risks.test.ts", "reason": "Only an admin session can change app settings.", "slice": "S3", "status": "green_guard"
 		},
 		"console-autostart-requires-admin": {
 			"failsWith": "non-admin reached the install-wide operation",

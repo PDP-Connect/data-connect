@@ -52,6 +52,16 @@ import { B_PASSWORD, OWNER_PASSWORD, signInAs, type PeopleWorld, startPeopleWorl
 
 let world: PeopleWorld;
 let consoleHarness: ConsoleHarness;
+let startMinimized = false;
+const appConfigStore = {
+	loadEnvelope: async () => ({ config: { startMinimized }, revision: "test-1" }),
+	patchField: async (patch: { value: boolean }, revision: string) => {
+		assert.equal(revision, "test-1");
+		assert.deepEqual(patch, { field: "startMinimized", value: true });
+		startMinimized = patch.value;
+		return { config: { startMinimized }, revision: "test-2" };
+	},
+};
 let remoteEnabled = true;
 let notifyStopped = () => {};
 const reachabilityService = {
@@ -64,6 +74,7 @@ const reachabilityService = {
 before(async () => {
 	world = await startPeopleWorld({
 		reachability: { service: reachabilityService as never, usage: () => { throw new Error("unused"); } },
+		appConfigStore: appConfigStore as never,
 	});
 	consoleHarness = await startConsoleHarness(world);
 });
@@ -761,7 +772,19 @@ peopleTest("console-reachability-requires-admin", async () => {
 });
 peopleTest("console-app-config-requires-admin", async () => {
 	const client = await import(new URL("app-config-client.ts", consoleLibUrl).href) as { patchAppConfig: (patch: { field: "startMinimized"; value: boolean }, revision: string) => Promise<unknown> };
-	await assertInstallAdminOnly("/v1/owner/app-config", () => client.patchAppConfig({ field: "startMinimized", value: true }, "current"));
+	const patch = { field: "startMinimized" as const, value: true };
+	startMinimized = false;
+	consoleHarness.ownerToken.clearOwnerToken();
+	await consoleHarness.asRequest("A", () => consoleHarness.ownerToken.getOwnerToken());
+	try {
+		await assert.rejects(() => consoleHarness.asRequest("B", () => client.patchAppConfig(patch, "test-1")), (error: unknown) => typeof error === "object" && error !== null && "status" in error && error.status === 403);
+		assert.equal(startMinimized, false, "non-admin did not change the setting");
+		const unsigned = await fetch(`${world.rsUrl}/v1/owner/app-config`, { method: "POST", headers: { "content-type": "application/json", "if-match": "test-1" }, body: JSON.stringify(patch) });
+		assert.ok([401, 403].includes(unsigned.status));
+		assert.equal(startMinimized, false, "unsigned caller did not change the setting");
+		await consoleHarness.asRequest("A", () => client.patchAppConfig(patch, "test-1"));
+		assert.equal(startMinimized, true, "admin changed the setting");
+	} finally { consoleHarness.ownerToken.clearOwnerToken(); }
 });
 peopleTest("console-autostart-requires-admin", async () => {
 	const client = await import(new URL("autostart-client.ts", consoleLibUrl).href) as { setAutostart: (enabled: boolean) => Promise<unknown> };

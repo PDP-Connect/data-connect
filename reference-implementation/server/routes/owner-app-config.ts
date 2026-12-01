@@ -48,6 +48,7 @@ interface AppLike {
 export interface MountOwnerAppConfigContext {
   handleError: (res: unknown, err: unknown) => void
   pdppError: (res: RouteResponse, status: number, code: string, message: string, param?: string | null) => void
+  requireAdmin: MiddlewareHandler
   requireOwner: MiddlewareHandler
   requireToken: MiddlewareHandler
   store: AppConfigStore
@@ -71,7 +72,7 @@ export function mountOwnerAppConfig(app: AppLike, ctx: MountOwnerAppConfigContex
 
   app.post(
     "/v1/owner/app-config",
-    ...guarded,
+    ctx.requireAdmin,
     async (req: RouteRequest, res: RouteResponse) => {
       try {
         const revision = req.headers?.["if-match"]

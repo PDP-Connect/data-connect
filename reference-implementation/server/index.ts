@@ -860,6 +860,7 @@ interface ServerOpts {
   agentConnectTtlMs?: number;
   agentDiscoveryOrigin?: string | null;
   connectorInstallService?: ReturnType<typeof createConnectorInstallService>;
+  appConfigStore?: ReturnType<typeof createAppConfigStore>;
   asIssuer?: string | null;
   asPort?: number;
   asPublicUrl?: string | null;
@@ -8179,13 +8180,14 @@ function buildRsApp(opts: ServerOpts = {}) {
       { purpose: "server_page", refuse: (response, refusal) => pdppError(response, refusal.status, refusal.code, refusal.message) },
     );
     // The console forwards the CSRF token in a header for these internal requests.
+    const originalBody = req.body;
     if (req.headers?.["x-pdpp-csrf"]) {
       req.body = { ...(req.body && typeof req.body === "object" ? req.body : {}), _csrf: req.headers["x-pdpp-csrf"] };
     }
     auth.requireCookieMutationCsrf(
       req as unknown as Parameters<typeof auth.requireCookieMutationCsrf>[0],
       res as unknown as Parameters<typeof auth.requireCookieMutationCsrf>[1],
-      () => { void Promise.resolve(check(req as ReadAuthorityRequest, res, next)).catch((err) => handleError(res, err as ApiError)); },
+      () => { req.body = originalBody; void Promise.resolve(check(req as ReadAuthorityRequest, res, next)).catch((err) => handleError(res, err as ApiError)); },
     );
   };
 
@@ -8233,10 +8235,11 @@ function buildRsApp(opts: ServerOpts = {}) {
   // it is persisted directly, no Rust-side watcher involved.
   mountOwnerAppConfig(app, {
     handleError,
+    requireAdmin: requireInstallAdmin,
     pdppError,
     requireOwner,
     requireToken,
-    store: createAppConfigStore(() => resolveOwnerLive(opts).bump("desktop.app-config")),
+    store: opts.appConfigStore ?? createAppConfigStore(() => resolveOwnerLive(opts).bump("desktop.app-config")),
   } as unknown as Parameters<typeof mountOwnerAppConfig>[1]);
 
   // Owner-authenticated HTTP routes for launch-at-login. Unlike app-config,
@@ -9275,6 +9278,7 @@ export async function startServer(opts: ServerOpts = {}) {
   const rsApp = buildRsApp({
     recoveryOwnerAuth: recoveryAuthBridge.current,
     connectorInstallService,
+    appConfigStore: opts.appConfigStore,
     agentDiscoveryOrigin: referenceTopology.browserOrigin,
     asIssuer: configuredAsIssuer || asPublicUrl,
     asPort,

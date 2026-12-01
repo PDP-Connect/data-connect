@@ -544,6 +544,7 @@ async function seedPerson(
 }
 
 export interface PeopleWorldOptions {
+	readonly appConfigStore?: NonNullable<Parameters<typeof startServer>[0]>["appConfigStore"];
 	readonly reachability?: NonNullable<Parameters<typeof startServer>[0]>["reachability"];
 	readonly credentialCaptureTest?: boolean;
 	/** Observe A's data before the fixture adds B's data to the same server. */
@@ -665,6 +666,7 @@ export async function startPeopleWorld(
 		quiet: true,
 		rsPort: 0,
 		reachability: options.reachability,
+		appConfigStore: options.appConfigStore,
 		startClientEventDeliveryWorker: false,
 		...(options.credentialCaptureTest ? {
 			staticSecretCredentialProber: () => Promise.resolve({ ok: true as const, skipped: true as const }),
