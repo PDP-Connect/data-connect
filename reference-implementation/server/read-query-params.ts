@@ -55,6 +55,7 @@ const READ_QUERY_KEYS = {
   connectors: new Set(SOURCE_QUERY_KEYS),
   fieldWindow: new Set([
     ...SOURCE_QUERY_KEYS,
+    "instance_id",
     "field",
     "offset_chars",
     "limit_chars",
