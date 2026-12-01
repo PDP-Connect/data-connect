@@ -90,19 +90,19 @@ export async function stopProcess(child) {
   while (groupExists(child.pid) && Date.now() < deadline) await delay(50)
   if (groupExists(child.pid)) signalGroup(child.pid, "SIGKILL")
   // The leader's exit is bounded; completion never waits on stray pipe holders.
-  await Promise.race([child.completion, delay(5000)])
+  await settleOrTimeout(child.completion, 5000)
   const killedDeadline = Date.now() + 3000
   while (groupExists(child.pid) && Date.now() < killedDeadline) await delay(50)
   if (groupExists(child.pid))
     throw new Error(`E2E process group ${child.pid} did not exit`)
 }
 
-async function waitForWorkTeardown(work) {
+async function settleOrTimeout(work, timeoutMs) {
   let timeout
   try {
     await Promise.race([
-      work.catch(() => {}),
-      new Promise(resolve => { timeout = setTimeout(resolve, 1000) }),
+      work,
+      new Promise(resolve => { timeout = setTimeout(resolve, timeoutMs) }),
     ])
   } finally {
     clearTimeout(timeout)
@@ -213,7 +213,7 @@ export async function runOwnedHarness(
     clearTimeout(timeout)
     const results = await Promise.allSettled(owned.reverse().map(stopProcess))
     // Readiness observes abort; a test process completes once its group exits.
-    if (work) await waitForWorkTeardown(work)
+    if (work) await settleOrTimeout(work.catch(() => {}), 1000)
     const cleanupErrors = results
       .filter(result => result.status === "rejected")
       .map(result => result.reason)
