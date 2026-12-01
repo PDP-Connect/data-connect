@@ -268,11 +268,7 @@ async fn verify_bundle_candidate(
         format!("OCI_UNVERIFIABLE: cosign v3 bundle is not valid JSON: {error}")
     })?;
 
-    // `sigstore` 0.14.0 pins `sha2 = "0.10"`, one major behind this crate's own
-    // `sha2 = "0.11"`, so `Verifier::verify_digest` needs the 0.10 `Sha256`
-    // type specifically (see the `sha2-for-sigstore` note in `Cargo.toml`).
-    use sha2_for_sigstore::Digest as _;
-    let mut hasher = sha2_for_sigstore::Sha256::new();
+    let mut hasher = Sha256::new();
     hasher.update(manifest_bytes);
 
     // `offline = true`: verify the Rekor evidence embedded in the bundle
