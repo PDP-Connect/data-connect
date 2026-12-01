@@ -8,6 +8,7 @@ import { decodeRecoveryKitV2 } from "../server/recovery-kit-codec.ts"
 import {
   createServerRecoveryKitExporter,
   mountOwnerRecoveryKit,
+  recoveryKitAdminRefusal,
   type ServerRecoveryKitExporter,
 } from "../server/routes/owner-recovery-kit.ts"
 import {
@@ -61,8 +62,7 @@ function mount(exporter: ServerRecoveryKitExporter): FakeApp["routes"] {
         .status(500)
         .json({ error: { message: err instanceof Error ? err.message : String(err) } })
     },
-    requireOwner: (...args: unknown[]) => (args[2] as () => void)(),
-    requireToken: (...args: unknown[]) => (args[2] as () => void)(),
+    requireAdmin: (...args: unknown[]) => (args[2] as () => void)(),
   })
   return app.routes
 }
@@ -121,18 +121,17 @@ test("POST recovery-kit export returns a display-ready code", async () => {
   assert.deepEqual(captured.body, { data: { code: "0200-0000-036B-6579-E5EA" }, object: "recovery_kit_export" })
 })
 
-test("POST recovery-kit export is guarded by owner token and owner session middleware", () => {
+test("POST recovery-kit export is guarded by admin middleware", () => {
   const app = new FakeApp()
   mountOwnerRecoveryKit(app as unknown as Parameters<typeof mountOwnerRecoveryKit>[0], {
     exporter: { exportCode: () => "CODE" },
     handleError: () => {},
-    requireOwner: () => {},
-    requireToken: () => {},
+    requireAdmin: () => {},
   })
   assert.equal(
     app.registrations.get("POST /v1/owner/recovery-kit/export")?.length,
-    3,
-    "expected requireToken, requireOwner, and the handler"
+    2,
+    "expected requireAdmin and the handler"
   )
 })
 
@@ -147,8 +146,7 @@ test("POST recovery-kit export denial stops before the exporter runs", async () 
       },
     },
     handleError: () => {},
-    requireOwner: (...args: unknown[]) => (args[2] as () => void)(),
-    requireToken: (_req: unknown, res: unknown) => {
+    requireAdmin: (_req: unknown, res: unknown) => {
       ;(res as { status: (code: number) => { json: (body: unknown) => void } })
         .status(401)
         .json({ error: { code: "missing_token" } })
@@ -170,6 +168,18 @@ test("POST recovery-kit export denial stops before the exporter runs", async () 
   assert.equal(captured.status, 401)
   assert.deepEqual(captured.body, { error: { code: "missing_token" } })
   assert.equal(exported, false)
+})
+
+test("recovery kit accepts active admin credentials and refuses non-admin and removed people", async () => {
+  const people = {
+    findBySubject: async (id: string) => ({ isAdmin: id !== "B", removedAt: id === "removed" ? 1 : null }) as never,
+  }
+  const deps = { people, readSession: async () => null }
+  const token = (subject_id: string) => ({ headers: {}, tokenInfo: { pdpp_token_kind: "owner", subject_id } })
+  assert.equal(await recoveryKitAdminRefusal(deps, token("A")), null)
+  assert.equal((await recoveryKitAdminRefusal(deps, token("B")))?.code, "not_admin")
+  assert.equal((await recoveryKitAdminRefusal(deps, token("removed")))?.code, "person_removed")
+  assert.equal(await recoveryKitAdminRefusal({ ...deps, readSession: async () => ({ sub: "A" }) }, { headers: {} }), null)
 })
 
 test("POST recovery-kit export surfaces missing credential-key configuration as an error", async () => {

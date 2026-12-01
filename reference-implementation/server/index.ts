@@ -422,7 +422,7 @@ import { mountOwnerAppConfig } from "./routes/owner-app-config.ts";
 import { mountOwnerAutostart } from "./routes/owner-autostart.ts";
 import { mountOwnerLiveAs, mountOwnerLiveRs } from "./routes/owner-live.ts";
 import { mountOwnerRecoveryKey } from "./routes/owner-recovery-key.ts";
-import { createServerRecoveryKitExporter, mountOwnerRecoveryKit } from "./routes/owner-recovery-kit.ts";
+import { createServerRecoveryKitExporter, mountOwnerRecoveryKit, recoveryKitAdminRefusal } from "./routes/owner-recovery-kit.ts";
 import { hasLocalOwnerCredentialRevealProof, mountOwnerCredentialReveal } from "./routes/owner-credential-reveal.ts";
 import {
   mountRefApprovals,
@@ -8238,8 +8238,26 @@ function buildRsApp(opts: ServerOpts = {}) {
   mountOwnerRecoveryKit(app, {
     exporter: createServerRecoveryKitExporter(),
     handleError,
-    requireOwner,
-    requireToken,
+    requireAdmin: (req: ReqLike, res: ResLike, next: () => void) => {
+      const check = async () => {
+        try {
+          const refusal = await recoveryKitAdminRefusal({
+            people: readAuthorityPeople,
+            readSession: (request) => ownerAuth.readOwnerSession(request as unknown as Parameters<typeof ownerAuth.readOwnerSession>[0]),
+          }, req as unknown as ReadAuthorityRequest);
+          if (refusal) return pdppError(res, refusal.status, refusal.code, refusal.message);
+          return next();
+        } catch (err) {
+          return handleError(res, err as ApiError);
+        }
+      };
+      if (req.headers?.authorization) return requireToken(req, res, () => { void check(); });
+      return ownerAuth.requireCookieMutationCsrf(
+        req as unknown as Parameters<typeof ownerAuth.requireCookieMutationCsrf>[0],
+        res as unknown as Parameters<typeof ownerAuth.requireCookieMutationCsrf>[1],
+        () => { void check(); },
+      );
+    },
   } as unknown as Parameters<typeof mountOwnerRecoveryKit>[1]);
 
   // Owner-authenticated HTTP route for revealing the owner's own login

@@ -20,7 +20,8 @@ import { emitSpineEvent } from "../lib/spine.ts";
 import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, before } from "node:test";
+import { after, before, test } from "node:test";
+import { sqlAll } from "../server/stores/people-store.ts";
 
 import { canonicalCollectorQueuePath } from "../../packages/local-collector/src/durable-state.ts";
 import { purgeLocalBrowserProfiles } from "../server/browser-profile-purge.ts";
@@ -55,6 +56,24 @@ after(async () => {
 const A = () => world.people.A;
 const B = () => world.people.B;
 const asB = () => actAs(world, personActor(world, "B"));
+
+test("recovery kit export requires an active admin owner bearer", async () => {
+	const key = process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY;
+	process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY = "test-recovery-kit-key";
+	const a = actAs(world, credentialActor("A", A().subject, "owner_token"));
+	const b = actAs(world, credentialActor("B", B().subject, "owner_token"));
+	const path = "/v1/owner/recovery-kit/export";
+	try {
+		assert.equal((await a.rs(path, { method: "POST" })).status, 200);
+		assert.equal((await b.rs(path, { method: "POST" })).status, 403);
+		await sqlAll("UPDATE people SET removed_at = ? WHERE subject_id = ? RETURNING subject_id", [1, A().subject]);
+		assert.equal((await a.rs(path, { method: "POST" })).status, 401);
+	} finally {
+		await sqlAll("UPDATE people SET removed_at = NULL WHERE subject_id = ? RETURNING subject_id", [A().subject]);
+		if (key === undefined) delete process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY;
+		else process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY = key;
+	}
+});
 
 /** Names from A's objects that must never appear in an answer given to B. */
 function leakedFromA(text: string): string[] {
