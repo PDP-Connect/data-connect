@@ -34,6 +34,7 @@ import {
 	hashRecoveryCode,
 } from "./owner-recovery-code.ts";
 import type { OwnerSessionPayload } from "./owner-session.ts";
+import { sendsAtOrAfterRemoval } from "./people-removal-sends.ts";
 import { runFirstInviteCheck } from "./people-upgrade.ts";
 import { listPeopleRetainedBytes } from "./retained-size-read-model.ts";
 import { type ReadAuthority, readAuthorityMiddleware } from "./read-authority.ts";
@@ -382,10 +383,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 		const now = Math.floor(Date.now() / 1000);
 		const rows = entries.map((person) => {
 			const subject = people.find((candidate) => candidate.personId === person.id)?.subjectId;
-			const removedAt = person.removedAt;
-			const removedSends = removedAt === null ? [] : sends.filter((send) =>
-				send.subject_id === subject && Date.parse(send.attempted_at) >= removedAt * 1000,
-			);
+			const removedSends = sendsAtOrAfterRemoval(sends, subject, person.removedAt);
 			const role = person.isAdmin ? "person" : "admin";
 			const action = person.isAdmin ? "Remove admin" : "Make admin";
 			const self = person.id === actor?.personId;
