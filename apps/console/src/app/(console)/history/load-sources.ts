@@ -22,7 +22,7 @@ export async function loadHistorySources(current = false, offset?:number): Promi
     cursor = page.has_more ? page.next_cursor ?? undefined : undefined;
   } while (cursor);
   const labels=sourceAccountLabels(allRows);
-  for(const source of sources){const row=allRows.find(candidate=>(candidate.connector_instance_id||candidate.connection_id)===source.id);if(row) { source.name=sourceConnectionDisplayName(row, labels.get(row.connection_id)); }}
+  for(const source of sources){const row=allRows.find(candidate=>(candidate.connector_instance_id||candidate.connection_id)===source.id);if(row) { source.name=sourceConnectionDisplayName({...row, connector_display_name: row.connector_display_name ?? source.serviceName}, labels.get(row.connection_id)); }}
   if(current) { applyCurrentSourceWords(allRows,sources,offset); }
   return sources;
 }

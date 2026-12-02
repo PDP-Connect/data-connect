@@ -9,8 +9,8 @@ export function historySourceDetailHref(source?: HistorySource): string | undefi
 }
 
 export function sourceName(sources: HistorySource[], id: string | null, connector?: string | null): string {
-  const known = sources.find(source => source.id === id)?.name;
-  if (known) { return known; }
+  const known = sources.find(source => source.id === id);
+  if (known?.name) { return connectionDisplayName(known.name, known.serviceName ?? known.name, known.connector); }
   const service = connector ?? sources.find(source=>canonicalConnectorKey(source.connector).replaceAll("_","-")===canonicalConnectorKey(id ?? "").replaceAll("_","-"))?.connector;
   if (service) { return connectionDisplayName(null,sources.find(source=>canonicalConnectorKey(source.connector).replaceAll("_","-")===canonicalConnectorKey(service).replaceAll("_","-"))?.serviceName ?? formatConnectorKeyForDisplay(formatConnectorKeyForDisplay(canonicalConnectorKey(service))),service); }
   return "Data source";
