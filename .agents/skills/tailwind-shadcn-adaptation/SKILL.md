@@ -23,10 +23,8 @@ these transformations to align with the design system.
 
 ### Repo notes (DataConnect)
 
-- Token recognition: `src/lib/classes.ts`
-- Tokens + `@theme` aliases: `src/styles/vars.css`, `src/styles/index.css`
-- `classes.ts` currently registers `inset` as a custom spacing token; add any
-  additional `inset*` tokens there before use.
+- Token recognition: `reference-implementation/vendor/brand/lib/tw-merge.ts`
+- Console styles and theme imports: `apps/console/src/app/globals.css`
 
 ## Why This Matters
 

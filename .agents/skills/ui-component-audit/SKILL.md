@@ -60,7 +60,7 @@ about component internals — verify them. Do not pass props that match defaults
 - `Text` runs formatting on string children (smart quotes). Pass a ReactNode if you need raw text.
 - Display typography uses Inter Variable optical sizing: `title`, `display`, and `hero` auto-apply display opsz; override with `optical="auto"` or force with `optical="display"`.
 - The typography system is defined in `textVariants` inside `src/components/typography/text.tsx`.
-- When introducing new theme tokens (spacing, text, color, radius), update the custom Tailwind merge in `src/lib/classes.ts` so `cn` handles them correctly.
+- When introducing new theme tokens (spacing, text, color, radius), update the custom Tailwind merge in `reference-implementation/vendor/brand/lib/tw-merge.ts` so `cn` handles them correctly.
 - Lucide stroke width is globally set to `1.5` via `.lucide` in `src/styles/index.css`.
 
 ## React + Composition Rules

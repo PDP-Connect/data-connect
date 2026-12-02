@@ -105,7 +105,6 @@ fn desktop_log_builder() -> tauri_plugin_log::Builder {
         ))
 }
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // GTK sends the program name as the Wayland app_id; it must equal productName so it matches DataConnect.desktop.
     #[cfg(target_os = "linux")]
