@@ -1761,7 +1761,7 @@ function retainedBytesFromConnectionRow(
   };
 }
 
-function buildRecordProjectionFromRetainedRows(input: {
+export function buildRecordProjectionFromRetainedRows(input: {
   readonly retainedBytes: RetainedBytesBreakdown | null;
   readonly retainedSizeReliable: boolean;
   readonly rows: readonly RecordProjectionRow[];
@@ -1771,10 +1771,15 @@ function buildRecordProjectionFromRetainedRows(input: {
   for (const row of input.rows) {
     const recordCount = Number(row.record_count || 0);
     const lastUpdated = row.last_updated || null;
+    // The same stream can appear once per instance on a connector-wide read:
+    // merge counts and keep the newest non-null timestamp.
+    const prior = byStream.get(row.stream);
+    const priorUpdated = prior?.last_updated ?? null;
+    const streamUpdated = lastUpdated && (!priorUpdated || lastUpdated > priorUpdated) ? lastUpdated : priorUpdated;
     byStream.set(row.stream, {
-      freshness: buildFreshness(lastUpdated),
-      last_updated: lastUpdated,
-      record_count: recordCount,
+      freshness: buildFreshness(streamUpdated),
+      last_updated: streamUpdated,
+      record_count: (prior?.record_count ?? 0) + recordCount,
     });
     if (lastUpdated && (!latest || lastUpdated > latest)) {
       latest = lastUpdated;
