@@ -7711,6 +7711,15 @@ async function migratePostgresRenamedConnectorIds(
     }
     throw err;
   }
+  if (result.deferred) {
+    const reason = describeConnectorIdRename(result)!;
+    await blockPostgresMigration(client, CONNECTOR_ID_RENAME_MIGRATION_ID, {
+      error: reason,
+      nowIso: new Date().toISOString(),
+    });
+    log(`[PDPP] ${reason}`);
+    return;
+  }
   await completePostgresMigration(client, CONNECTOR_ID_RENAME_MIGRATION_ID, { nowIso: new Date().toISOString() });
   const summary = describeConnectorIdRename(result);
   if (summary) {

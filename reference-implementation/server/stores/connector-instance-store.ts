@@ -183,6 +183,11 @@ import {
   withConnectorLifecycleLock,
   withConnectorLifecycleLockSync,
 } from "../connector-lifecycle-lock.ts";
+import {
+  type ManualImportSetForSourceDeletion,
+  manualImportSetsForSourceDeletionSql,
+  withManualImportSetDeletion,
+} from "../manual-import-set-deletion.ts";
 import type { PostgresTransactionClient } from "../postgres-storage.ts";
 import { postgresQuery, withPostgresTransaction } from "../postgres-storage.ts";
 import {
@@ -1342,10 +1347,12 @@ export function createSqliteConnectorInstanceStore() {
         ownerSubjectId,
         now,
         purge,
+        importBaseDir,
       }: {
         ownerSubjectId: string;
         now?: string;
         purge: ConnectorInstanceDeletePurge;
+        importBaseDir?: string;
       }
     ) {
       const instanceLookup = this.get(connectorInstanceId);
@@ -1370,7 +1377,16 @@ export function createSqliteConnectorInstanceStore() {
       const { streams } = await purge.enumerateStreams(storageTarget);
 
       const stamp = now ?? new Date().toISOString();
-      const { deletedRecordCount, scheduleDeleted, deviceRefsCleared } = writeTransaction(() => {
+      const { deletedRecordCount, scheduleDeleted, deviceRefsCleared } = await withManualImportSetDeletion(importBaseDir, detach => writeTransaction(() => {
+        // Check the reservation inside the write transaction. A manual run
+        // binds the claim before it can acquire the controller's active lease.
+        const sets = Array.from(iterateDynamicSqlAcknowledged(
+          manualImportSetsForSourceDeletionSql("?"), [connectorInstanceId]
+        )) as unknown as ManualImportSetForSourceDeletion[];
+        const activeImport = sets.find(set => set.in_flight === 1);
+        if (activeImport) {
+          assertDeletableConnection(instance, { activeRunId: activeImport.run_id, connectorInstanceId, hasActiveRun: true, ownerSubjectId });
+        }
         // Record-family + blob + attention purge runs INSIDE this transaction
         // (no inner transaction of its own), so it is atomic with the schedule /
         // device / row deletes below.
@@ -1419,6 +1435,7 @@ export function createSqliteConnectorInstanceStore() {
           instance.sourceBindingKey,
           stamp,
         ]);
+        detach(sets);
         exec(referenceQueries.connectorInstancesDeleteById, [connectorInstanceId]);
         return {
           deletedRecordCount: recordCount,
@@ -1427,7 +1444,7 @@ export function createSqliteConnectorInstanceStore() {
           // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
           scheduleDeleted: (schedule?.changes ?? 0) > 0,
         };
-      });
+      }));
 
       // Post-commit, rebuildable projection teardown. A failure here leaves
       // orphaned (but unreachable — the records are gone) index rows; it does
@@ -2271,10 +2288,12 @@ export function createPostgresConnectorInstanceStore() {
         ownerSubjectId,
         now,
         purge,
+        importBaseDir,
       }: {
         ownerSubjectId: string;
         now?: string;
         purge: ConnectorInstanceDeletePurge;
+        importBaseDir?: string;
       }
     ) {
       const instanceLookup = await this.get(connectorInstanceId);
@@ -2301,8 +2320,22 @@ export function createPostgresConnectorInstanceStore() {
       const { streams } = await purge.enumerateStreams(storageTarget);
 
       const stamp = now ?? new Date().toISOString();
-      const { deletedRecordCount, scheduleDeleted, deviceRefsCleared } = await withPostgresTransaction(
+      const { deletedRecordCount, scheduleDeleted, deviceRefsCleared } = await withManualImportSetDeletion(importBaseDir, detach => withPostgresTransaction(
         async (client: PostgresTransactionClient) => {
+          // Order table and source locks before inspecting claims. The source
+          // lock fences a publisher attaching a previously unbound claim.
+          await client.query("LOCK TABLE manual_import_sets IN ROW EXCLUSIVE MODE");
+          await client.query("SELECT 1 FROM connector_instances WHERE connector_instance_id = $1 FOR UPDATE", [connectorInstanceId]);
+          // Get row locks in a separate statement so the next read sees any
+          // reservation that committed while those locks were being acquired.
+          await client.query("SELECT set_id FROM manual_import_sets WHERE connection_id = $1 FOR UPDATE", [connectorInstanceId]);
+          const { rows: sets } = await client.query<ManualImportSetForSourceDeletion>(
+            manualImportSetsForSourceDeletionSql("$1"), [connectorInstanceId]
+          );
+          const activeImport = sets.find(set => set.in_flight === 1);
+          if (activeImport) {
+            assertDeletableConnection(instance, { activeRunId: activeImport.run_id, connectorInstanceId, hasActiveRun: true, ownerSubjectId });
+          }
           // Record-family + blob + attention purge runs against the SAME client,
           // so it is atomic with the schedule / device / row deletes below.
           const recordCount = await purge.deleteRecordRowsPostgres(client, connectorInstanceId);
@@ -2358,6 +2391,7 @@ export function createPostgresConnectorInstanceStore() {
               stamp,
             ]
           );
+          detach(sets);
           await client.query("DELETE FROM connector_instances WHERE connector_instance_id = $1", [connectorInstanceId]);
           return {
             deletedRecordCount: recordCount,
@@ -2366,7 +2400,7 @@ export function createPostgresConnectorInstanceStore() {
           };
         },
         { lockConnectorInstanceId: connectorInstanceId }
-      );
+      ));
 
       // Post-commit, rebuildable projection teardown (see SQLite arm).
       await purge.teardownProjection({

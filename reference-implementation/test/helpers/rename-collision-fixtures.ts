@@ -8,6 +8,33 @@ export type Query = (sql: string) => Promise<Record<string, unknown>[]>;
 const now = "2026-11-14T00:00:00.000Z";
 export const key = (name: string) => bindingKey({ kind: "local_device", local_binding_name: name });
 
+const manualClaimPairs = [
+  { id: "failed-active", old: "failed", new: "running", winner: "new" },
+  { id: "active-failed", old: "running", new: "failed", winner: "old" },
+  { id: "done-active", old: "succeeded", new: "running", winner: "new" },
+  { id: "active-done", old: "running", new: "succeeded", winner: "old" },
+  { id: "done-done", old: "succeeded", new: "succeeded", winner: "new" },
+  { id: "failed-pending", old: "failed", new: null, winner: "new" },
+  { id: "pending-failed", old: null, new: "failed", winner: "old" },
+  { id: "done-publishing", old: "succeeded", new: "publishing", winner: "new" },
+  { id: "publishing-done", old: "publishing", new: "succeeded", winner: "old" },
+  { id: "done-reserved", old: "succeeded", new: "reserved", winner: "new" },
+  { id: "reserved-done", old: "reserved", new: "succeeded", winner: "old" },
+] as const;
+
+async function seedManualClaim(query: Query, setId: string, side: "old" | "new", connector: string, status: string | null) {
+  const runId = status && status !== "publishing" ? `'run_${setId}'` : "NULL";
+  const connectionId = status === "publishing" ? "NULL" : `'inst_${side}'`;
+  await query(`INSERT INTO manual_import_sets (set_id, owner_subject_id, connector_id, set_hash, connection_id, run_id, expires_at)
+    VALUES ('${setId}', 'owner_local', '${connector}', '${setId.slice(0, setId.lastIndexOf("_"))}', ${connectionId}, ${runId}, '2999-01-01')`);
+  await query(`INSERT INTO acquisition_batches (batch_id, owner_subject_id, connector_id, connector_instance_id, acquisition_method, status, accepted_count, created_at, updated_at)
+    VALUES ('${setId}', 'owner_local', '${connector}', 'inst_${side}', 'owner_artifact', 'committed', ${status === "succeeded" ? 1 : 0}, '${now}', '${now}')`);
+  if (status && status !== "reserved" && status !== "publishing") {
+    await query(`INSERT INTO run_history (run_id, connector_instance_id, connector_id, source_json, status, started_at, completed_at)
+      VALUES (${runId}, 'inst_${side}', '${connector}', '{}', '${status}', '${now}', ${status === "running" ? "NULL" : `'${now}'`})`);
+  }
+}
+
 export async function seedCollision(query: Query, table: string): Promise<void> {
   for (const [id, connector] of [["old", "claude_code"], ["new", "claude-code"]] as const) {
     await query(`INSERT INTO connectors (connector_id, manifest, created_at) VALUES ('${connector}', '{}', '${now}')`);
@@ -26,6 +53,9 @@ export async function seedCollision(query: Query, table: string): Promise<void> 
       await query(`INSERT INTO manual_import_sets (set_id, owner_subject_id, connector_id, set_hash, connection_id, expires_at)
         VALUES ('set_${id}', 'owner_local', '${connector}', 'same-set', 'inst_${id}', '${now}'),
                ('tie_${id}', 'owner_local', '${connector}', 'same-pending', 'inst_${id}', '${now}')`);
+      for (const pair of manualClaimPairs) {
+        await seedManualClaim(query, `${pair.id}_${id}`, id, connector, pair[id]);
+      }
       if (id === "old") {
         await query(`INSERT INTO manual_import_sets (set_id, owner_subject_id, connector_id, set_hash, connection_id, expires_at)
           VALUES ('unique_old', 'owner_local', '${connector}', 'unique-set', 'inst_old', '${now}')`);
@@ -47,13 +77,25 @@ export async function assertCollision(query: Query, table: string): Promise<void
   assert.ok(rows.every(row => row.connector_id === "claude-code"));
   if (table === "manual_import_sets") {
     const claims = rows.map(row => [row.set_id, Number(row.released), row.connection_id, row.run_id]);
-    assert.deepEqual(claims.sort(), [
+    assert.deepEqual(claims.filter(([id]) => !manualClaimPairs.some(pair => String(id).startsWith(`${pair.id}_`))).sort(), [
       ["set_new", 1, "inst_new", null],
       ["set_old", 0, "inst_old", "run_imported"],
       ["tie_new", 0, "inst_new", null],
       ["tie_old", 1, "inst_old", null],
       ["unique_old", 0, "inst_old", null],
     ]);
+    for (const pair of manualClaimPairs) {
+      for (const side of ["old", "new"] as const) {
+        const setId = `${pair.id}_${side}`;
+        assert.deepEqual(claims.find(([id]) => id === setId), [
+          setId, Number(pair.winner !== side),
+          pair[side] === "publishing" ? null : `inst_${side}`,
+          pair[side] && pair[side] !== "publishing" ? `run_${setId}` : null,
+        ], setId);
+        const receipt = await query(`SELECT connector_id, accepted_count FROM acquisition_batches WHERE batch_id = '${setId}'`);
+        assert.deepEqual(receipt, [{ connector_id: "claude-code", accepted_count: Number(pair[side] === "succeeded") }], setId);
+      }
+    }
     assert.equal((await query("SELECT accepted_count FROM acquisition_batches WHERE batch_id = 'set_old'"))[0]?.accepted_count, 1);
     return;
   }

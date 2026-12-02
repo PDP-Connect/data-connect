@@ -6013,6 +6013,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     deleteConnection: (connectorInstanceId: string, options: unknown) =>
       createRequestConnectorInstanceStore().deleteConnection(connectorInstanceId, {
         ...(options as Record<string, unknown>),
+        importBaseDir: manualUploadBaseDirectory(opts.dbPath || DB_PATH),
         purge: {
           deleteRecordRejectionsPostgres: (client: unknown, id: string, ownerSubjectId: string) =>
             deletePostgresRecordRejectionsForConnectionWithClient(
@@ -8077,6 +8078,7 @@ function buildRsApp(opts: ServerOpts = {}) {
         createRequestConnectorInstanceStore() as unknown as Record<string, (...args: unknown[]) => unknown>
       ).deleteConnection?.(connectorInstanceId, {
         ...(options as Record<string, unknown>),
+        importBaseDir: manualUploadBaseDirectory(opts.dbPath || DB_PATH),
         purge: {
           deleteRecordRejectionsPostgres: (client: unknown, id: string, ownerSubjectId: string) =>
             deletePostgresRecordRejectionsForConnectionWithClient(
