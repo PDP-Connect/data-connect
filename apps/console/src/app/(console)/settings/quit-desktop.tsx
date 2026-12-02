@@ -1,41 +1,67 @@
 "use client";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Button } from "../components/button.tsx";
 import { Row } from "../components/row.tsx";
+import { Dialog, DialogBackdrop, DialogDescription, DialogPopup, DialogPortal, DialogTitle } from "../../../components/ui/dialog.tsx";
 import { joinHuman } from "../lib/join-human.ts";
+import { uploadsInProgress } from "../lib/uploads-in-progress.ts";
 
 export function quitDataConnect() {
   window.location.assign(new URL("/__desktop/quit", window.location.origin).toString());
 }
 
-export function QuitDesktop({ quit = quitDataConnect, readRunning }: { quit?: () => void; readRunning: () => Promise<readonly string[] | null> }) {
-  const [question, setQuestion] = useState<readonly string[] | null | undefined>(undefined);
+/** What quitting would cut off: running syncs (null when that could not be read) and uploads in this window. */
+interface Question { syncs: readonly string[] | null; uploads: readonly string[] }
+
+function uploadSentence(fileName: string): string {
+  return `${fileName} is uploading. Quitting stops it, and you will need to import it again.`;
+}
+
+function syncSentence(syncs: readonly string[] | null): string {
+  if (syncs === null) return "A sync may be running. Quitting stops it.";
+  const one = syncs.length === 1;
+  return `${joinHuman(syncs)} ${one ? "is" : "are"} syncing. Quitting stops ${one ? "it" : "them"}. What ${one ? "it has" : "they have"} copied so far is kept.`;
+}
+
+export function QuitDesktop({ quit = quitDataConnect, readRunning, readUploads = uploadsInProgress }: { quit?: () => void; readRunning: () => Promise<readonly string[] | null>; readUploads?: () => readonly string[] }) {
+  const [question, setQuestion] = useState<Question | undefined>(undefined);
   const [checking, setChecking] = useState(false);
+  const quitButton = useRef<HTMLButtonElement>(null);
+  const keepRunning = useRef<HTMLButtonElement>(null);
   async function requestQuit() {
     setChecking(true);
-    let names: readonly string[] | null;
-    try { names = await readRunning(); } catch { names = null; }
+    let syncs: readonly string[] | null;
+    try { syncs = await readRunning(); } catch { syncs = null; }
     setChecking(false);
-    if (names?.length === 0) {
+    const uploads = readUploads();
+    if (syncs?.length === 0 && uploads.length === 0) {
       quit();
     } else {
-      setQuestion(names);
+      setQuestion({ syncs: syncs?.length === 0 ? [] : syncs, uploads });
     }
   }
+  const sentences = question === undefined ? [] : [...(question.syncs?.length === 0 ? [] : [syncSentence(question.syncs)]), ...question.uploads.map(uploadSentence)];
   return (
     <>
       <Row
-        action={<Button tone="outlined" disabled={checking} onClick={requestQuit} type="button">Quit DataConnect</Button>}
+        action={<Button ref={quitButton} tone="outlined" disabled={checking} onClick={requestQuit} type="button">Quit DataConnect</Button>}
         name="DataConnect keeps running when you close this window, so syncs and your assistant keep working."
       />
-      {question === undefined ? null : <div aria-describedby="quit-description" aria-labelledby="quit-title" className="rr-g-stack" role="alertdialog">
-        <p id="quit-title">Quit while a sync is running?</p>
-        <p id="quit-description">{question === null ? "A sync may be running. Quitting stops it." : `${joinHuman(question)} ${question.length === 1 ? "is" : "are"} syncing. Quitting stops ${question.length === 1 ? "it" : "them"}. What ${question.length === 1 ? "it has" : "they have"} copied so far is kept.`}</p>
-        <Button onClick={quit} tone="danger" type="button">Quit</Button>
-        <Button tone="outlined" onClick={() => setQuestion(undefined)} type="button">Keep running</Button>
-      </div>}
+      <Dialog onOpenChange={open => { if (!open) setQuestion(undefined); }} open={question !== undefined}>
+        <DialogPortal>
+          <DialogBackdrop />
+          <DialogPopup finalFocus={quitButton} initialFocus={keepRunning}>
+            <DialogTitle>Quit while a sync is running?</DialogTitle>
+            <DialogDescription>{sentences.map(text => <span className="block" key={text}>{text}</span>)}</DialogDescription>
+            <div className="flex flex-wrap gap-2">
+              <Button onClick={quit} tone="danger" type="button">Quit</Button>
+              <Button ref={keepRunning} tone="outlined" onClick={() => setQuestion(undefined)} type="button">Keep running</Button>
+            </div>
+          </DialogPopup>
+        </DialogPortal>
+      </Dialog>
     </>
   );
 }

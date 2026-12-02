@@ -11,6 +11,7 @@ import { StartFailed } from "../../../sources/add/connect-parts.tsx";
 import { Button, buttonClass } from "../../../components/button.tsx";
 import { Field } from "../../../components/field.tsx";
 import { recordCountLabel } from "../../../lib/record-count-label.ts";
+import { beginUpload } from "../../../lib/uploads-in-progress.ts";
 import { firstSyncWords } from "../../../lib/source-status-words.ts";
 import { sourceRecordsHref } from "../../status/[connectionId]/connect-status-links.ts";
 
@@ -267,7 +268,8 @@ function sendRawFile<T>(
   if (options.displayName) {
     url.searchParams.set("display_name", options.displayName);
   }
-  return new Promise((resolve, reject) => {
+  const endUpload = beginUpload(file.name);
+  return new Promise<T>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("POST", url.toString());
     xhr.withCredentials = true;
@@ -292,6 +294,7 @@ function sendRawFile<T>(
       }
     };
     xhr.onerror = () => reject(new Error("Manual upload failed before the reference server responded."));
+    xhr.onloadend = endUpload;
     xhr.send(file);
   });
 }
