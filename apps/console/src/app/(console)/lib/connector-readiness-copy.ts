@@ -33,8 +33,9 @@ export function readinessBlockNote(readiness: ConnectorReadiness | null | undefi
     case "runnable":
       return null;
     default: {
-      const exhaustive: never = readiness.reason;
-      throw new Error(`Unhandled browser readiness reason ${exhaustive}`);
+      // biome-ignore lint/suspicious/noUnusedExpressions: Keep the compile-time check and tolerate newer wire reasons.
+      readiness.reason satisfies never;
+      return "DataConnect couldn't check whether this source can be added.";
     }
   }
 }

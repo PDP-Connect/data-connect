@@ -54,8 +54,17 @@ import {
   projectBrowserEnrollmentReadiness,
   READINESS_ACTIONS,
   READINESS_REASONS,
+  readinessReasonMessage,
+  type ReadinessReason,
 } from "../server/connector-readiness.ts";
 import { createBrowserArtifactFixtures, setBrowserHostCapability } from "./helpers/browser-artifact-fixtures.ts";
+
+test("an unknown browser readiness reason gives a neutral refusal message", () => {
+  assert.equal(
+    readinessReasonMessage("future_reason" as ReadinessReason),
+    "its browser setup could not be checked just now"
+  );
+});
 
 const CONFIG_DIGEST = `sha256:${"c".repeat(64)}`;
 const DIGEST_V1 = `sha256:${"a".repeat(64)}`;

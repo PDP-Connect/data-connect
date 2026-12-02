@@ -220,8 +220,9 @@ export function browserSetupBlock(name: string, reason: ConnectorReadinessReason
     case null:
       return addSourceBlockCopy(name, "unchecked");
     default: {
-      const exhaustive: never = reason;
-      throw new Error(`Unhandled browser readiness reason ${exhaustive}`);
+      // biome-ignore lint/suspicious/noUnusedExpressions: Keep the compile-time check and tolerate newer wire reasons.
+      reason satisfies never;
+      return addSourceBlockCopy(name, "unchecked");
     }
   }
 }

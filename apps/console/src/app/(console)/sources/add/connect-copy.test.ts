@@ -3,13 +3,20 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { READINESS_REASONS } from "../../lib/connector-readiness-contract.ts";
+import { type ConnectorReadinessReason, READINESS_REASONS } from "../../lib/connector-readiness-contract.ts";
 import { addSourceBlockCopy, browserSetupBlock, fileRejectionCopy } from "./connect-copy.ts";
 
 test("browser setup describes a pending catalog as a check in progress", () => {
   const block = browserSetupBlock("Example (browser session)", "catalog_loading");
   assert.equal(block.message, "Checking whether Example can be added…");
   assert.equal(block.autoCheck, true);
+});
+
+test("browser setup uses the unchecked fallback for an unknown readiness reason", () => {
+  assert.deepEqual(
+    browserSetupBlock("Example", "future_reason" as ConnectorReadinessReason),
+    addSourceBlockCopy("Example", "unchecked")
+  );
 });
 
 test("each browser readiness reason gives a recovery action or a new check", () => {

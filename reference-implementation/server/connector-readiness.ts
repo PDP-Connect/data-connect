@@ -232,8 +232,9 @@ export function readinessReasonMessage(reason: ReadinessReason): string {
     case "runnable":
       return "it can run";
     default: {
-      const exhaustive: never = reason;
-      throw new Error(`Unhandled browser readiness reason ${exhaustive}`);
+      // biome-ignore lint/suspicious/noUnusedExpressions: Keep the compile-time check and tolerate newer reasons.
+      reason satisfies never;
+      return "its browser setup could not be checked just now";
     }
   }
 }
