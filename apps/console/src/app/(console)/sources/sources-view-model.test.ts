@@ -12,6 +12,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import { connectionAccountLabels } from "@pdpp/display";
 import type {
   RefConnectionHealthSnapshot,
   RefConnectorSummary,
@@ -1057,6 +1058,28 @@ test("toSourceInstanceView: a revoked-and-draft row (should not arise in practic
   assert.equal(view.revoked, true);
   assert.equal(view.status.kind, "revoked");
   assert.equal(view.detailHref, "/connect/status/conn_1");
+});
+
+test("Data sources uses the same account labels as the approval picker", () => {
+  const accounts = [
+    { id: "cin_steam_1", displayName: "SteamUser" },
+    { id: "cin_steam_2", displayName: "User" },
+    { id: "cin_steam_3", displayName: "Work - Home" },
+  ];
+  const pickerLabels = connectionAccountLabels(accounts.map(account => ({
+    ...account, service: "steam", serviceName: "Steam",
+  })));
+  const rows = accounts.map(account => summary({
+    connection_id: account.id,
+    connector_display_name: "Steam",
+    connector_id: "steam",
+    display_name: account.displayName,
+  }));
+
+  const expected = ["SteamUser", "User", "Work - Home"];
+  assert.deepEqual(accounts.map(account => pickerLabels.get(account.id)), expected);
+  assert.deepEqual(toSourcesView(rows).map(view => view.rowLabel), expected);
+  assert.deepEqual(rows.map(row => toSourceInstanceView(row).rowLabel), expected);
 });
 
 test("toSourcesView disambiguates duplicate unnamed connections without exposing ids", () => {

@@ -605,25 +605,6 @@ function normalizeLabelForContainment(value: string): string {
  */
 const GENERIC_KIND_WORDS: ReadonlySet<string> = new Set(["app", "cli", "desktop", "inc", "web"]);
 
-/**
- * The service name is the row title; the person's own label or account follows it quietly.
- * A leading "Service - " or "Service · " is dropped and inner " - " joins read as " · ", so a
- * name never carries two hyphen joins.
- */
-export function splitRowName(displayName: string, serviceName: string): { rowTitle: string; rowLabel: string | null } {
-  let rest = displayName.trim();
-  const lower = rest.toLocaleLowerCase();
-  const service = serviceName.trim();
-  if (service && lower.startsWith(service.toLocaleLowerCase())) {
-    rest = rest.slice(service.length).replace(/^\s*[-·–—:]\s*/, "");
-  }
-  rest = rest.replace(/\s+[-–—]\s+/g, " · ").trim();
-  if (!rest || rest.toLocaleLowerCase() === service.toLocaleLowerCase()) {
-    return { rowTitle: service || displayName, rowLabel: null };
-  }
-  return { rowTitle: service || displayName, rowLabel: rest };
-}
-
 export function listKindForDisplayName(displayName: string, kind: string): string | null {
   const display = normalizeLabelForContainment(displayName);
   const kindLabel = normalizeLabelForContainment(kind);
@@ -718,9 +699,10 @@ export function toSourceInstanceView(
     displayName: summary.connector_display_name,
     name: summary.connector_display_name,
   });
-  const displayName = options.accountLabel === undefined || options.accountLabel === savedName || options.accountLabel === splitRowName(savedName, kind).rowLabel
+  const accountLabel = options.accountLabel ?? sourceAccountLabels([summary]).get(summary.connection_id);
+  const displayName = !accountLabel || savedName === accountLabel || savedName === `${kind} - ${accountLabel}`
     ? savedName
-    : connectionDisplayName(null, summary.connector_display_name, connectorId, options.accountLabel);
+    : connectionDisplayName(null, summary.connector_display_name, connectorId, accountLabel);
 
   const listKind = listKindForDisplayName(displayName, kind);
   let accountLine: string;
@@ -833,8 +815,8 @@ export function toSourceInstanceView(
     setupUnfinished: isSetupInProgressSource(summary) && !setupFailed && !summary.last_run,
     needKind: needKind({ actionSurface: sourceActionSurface(summary), source: summary, status: statusWordsNow }),
     lastRunFailed: summary.last_run?.status === "failed",
-    ...splitRowName(displayName, kind),
-    ...(options.accountLabel === undefined ? {} : { rowLabel: options.accountLabel || null }),
+    rowTitle: kind,
+    rowLabel: accountLabel || null,
     setupFailedForwardStatement: setupFailed ? (summary.rendered_verdict?.forward_statement ?? null) : null,
     status,
     statusWords: statusWordsNow,
