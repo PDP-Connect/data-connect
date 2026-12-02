@@ -323,11 +323,12 @@ export function AvailableSourcesList({
             void checkForUpdates()
           }}
         />
-        {updatesError ? <UpdateError message={updatesError} /> : null}
         <div className="action-outset">
           <ActionPanel>
             <Text weight="medium">
-              {isCheckingUpdates
+              {updatesError
+                ? "Couldn't check for updates"
+                : isCheckingUpdates
                 ? "Checking for connectors…"
                 : "All connected (more soon)"}
             </Text>
@@ -579,7 +580,7 @@ function ApplyingConnectorChangeNotice() {
 function UpdateError({ message }: { message: string }) {
   return (
     <Text as="p" intent="fine" muted truncate title={message}>
-      Connector refresh unavailable · {message}
+      {message}
     </Text>
   )
 }

@@ -17,11 +17,9 @@
 
 import { navTrail } from "../../components/navigation-trail.ts";
 import { TechnicalPage } from "../../components/page-kinds.tsx";
-import Link from "next/link";
 import {
   Band,
   BandCell,
-  Body,
   Caption,
   CopyMono,
   Endorse,
@@ -47,6 +45,9 @@ import { OpenExternalLink } from "@/app/(console)/components/open-external-link.
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { formatRelative } from "@pdpp/display";
 import { getAsInternalUrl, ReferenceServerUnreachableError } from "../../lib/owner-token.ts";
+import { isManagedDesktopHost } from "../../settings/settings-host.ts";
+import { ServerUnreachableView } from "../../components/server-unreachable-view.tsx";
+import { getProductIdentity } from "../../lib/product-identity.ts";
 import { getTraceTimeline, refSearch, type SpineEvent, type TimelineEnvelope, type TraceSummary } from "../../lib/ref-client.ts";
 import { eventEndorseStatus, traceOverall } from "../trace-timeline-status.ts";
 import { traceAppName, traceEntryReadFacts, traceEntryTitle } from "../trace-entry-title.ts";
@@ -108,35 +109,6 @@ function redactSecrets(data: Record<string, unknown>): Record<string, unknown> {
 
 function collectPivotIds(envelope: TimelineEnvelope, key: "grant_id" | "run_id"): string[] {
   return Array.from(new Set(envelope.events.flatMap((e) => (e[key] ? [e[key] as string] : []))));
-}
-
-// ─── Surface: server unreachable ──────────────────────────────────────────────
-
-function TraceServerUnreachable({ rsUrl }: { rsUrl: string }) {
-  return (
-    <Sheet>
-      <SheetHead>
-        <SheetTitle as="h2">Reference server unreachable</SheetTitle>
-      </SheetHead>
-      <SheetBody>
-        <Body>
-          The dashboard could not reach its PDPP authorization server at <Typed as="code">{rsUrl}</Typed>. It recovers
-          as soon as the server responds again.
-        </Body>
-        <ul className="pdpp-caption mt-3 grid gap-1" style={{ color: "var(--color-muted-foreground)" }}>
-          <li>Confirm the PDPP service is running in your deployment.</li>
-          <li>Check deployment logs for a startup error, then restart the PDPP service.</li>
-          <li>
-            Open{" "}
-            <a className="underline underline-offset-2" href="/deployment" style={{ color: "var(--color-foreground)" }}>
-              Deployment readiness
-            </a>{" "}
-            once the server is reachable.
-          </li>
-        </ul>
-      </SheetBody>
-    </Sheet>
-  );
 }
 
 // ─── Timeline Table ───────────────────────────────────────────────────────────
@@ -217,7 +189,7 @@ function EventTableRow({ event, index }: { event: SpineEvent; index: number }) {
       <TableCell>
         <details>
           <summary className="pdpp-caption" style={{ color: "var(--color-muted-foreground)", cursor: "pointer" }}>
-            Details
+            Event data
           </summary>
           {/* Capped to the screen so a long payload scrolls inside its own box at 390px. */}
           <pre
@@ -303,9 +275,16 @@ export default async function TraceDetailPage({
     matchedTrace = traceSummary;
   } catch (err) {
     if (err instanceof ReferenceServerUnreachableError) {
+      const desktop = isManagedDesktopHost(null);
       return (
         <RecordroomShellWithPalette>
-          <TraceServerUnreachable rsUrl={getAsInternalUrl()} />
+          <ServerUnreachableView
+            appVersion={getProductIdentity().version}
+            desktop={desktop}
+            launchId={process.env.PDPP_DESKTOP_LAUNCH_ID ?? ""}
+            restartViaNavigation={process.env.PDPP_DESKTOP_RESTART_VIA_NAVIGATION === "1"}
+            url={desktop ? "" : getAsInternalUrl()}
+          />
         </RecordroomShellWithPalette>
       );
     }
@@ -356,23 +335,12 @@ export default async function TraceDetailPage({
         </SheetBody>
       </Sheet>
       <details className="mb-6">
-        <summary className="cursor-pointer text-sm">Details</summary>
+        <summary className="cursor-pointer text-sm">Technical details</summary>
         <div className="pt-4">
-      {/* ─── Breadcrumb ─── */}
-      <nav aria-label="Breadcrumb" className="pdpp-caption mb-6" style={{ color: "var(--color-muted-foreground)" }}>
-        <a href="/audit" style={{ color: "inherit" }}>
-          Activity
-        </a>
-        <span aria-hidden="true" style={{ margin: "0 calc(var(--spacing) * 2)" }}>
-          /
-        </span>
-        <span style={{ color: "var(--color-foreground)" }}>Details</span>
-      </nav>
-
       {/* ─── Identity sheet ─── */}
       <Sheet className="mb-6">
         <SheetHead>
-          <SheetTitle as="h2">Details</SheetTitle>
+          <SheetTitle as="h2">Trace information</SheetTitle>
           <SheetSerial>
             <CopyMono text={traceId} />
           </SheetSerial>
@@ -391,13 +359,13 @@ export default async function TraceDetailPage({
               <Endorse label={overall.label} status={overall.status} />
             </KVRow>
             {first?.grant_id ? (
-              <KVRow k="grant">
+              <KVRow k="App access">
                 <a
                   className="pdpp-typed"
                   href={`/grants/${encodeURIComponent(first.grant_id)}`}
                   style={{ color: "var(--color-foreground)" }}
                 >
-                  {first.grant_id} →
+                  View app access →
                 </a>
               </KVRow>
             ) : null}
@@ -441,7 +409,7 @@ export default async function TraceDetailPage({
                 padding: "var(--spacing) calc(var(--spacing) * 2.5)",
               }}
             >
-              grant{" "}
+              App access{" "}
               <Typed as="code" className="ml-1">
                 {id}
               </Typed>{" "}

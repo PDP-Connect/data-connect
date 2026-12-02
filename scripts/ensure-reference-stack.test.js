@@ -20,6 +20,7 @@ import { afterEach, describe, expect, it } from "vitest"
 import {
   assertBundledNgrok,
   buildManifest,
+  ensureHostDependencies,
   installStagedDependencies,
   launchScript,
   writeLaunchScript,
@@ -177,6 +178,27 @@ afterEach(() => {
 })
 
 describe("reference stack staging contract", () => {
+  it("refuses missing host dependencies outside CI without running npm", () => {
+    const root = fixtureRoot()
+    const marker = join(root, "npm-ran")
+    const fakeNode = join(root, "fake-node")
+    const fakeNpm = join(root, "fake-npm")
+    writeFileSync(fakeNode, `#!/bin/sh\ntouch "${marker}"\n`, { mode: 0o755 })
+    writeFileSync(fakeNpm, "")
+    const oldCi = process.env.CI
+    const oldNpm = process.env.npm_execpath
+    delete process.env.CI
+    process.env.npm_execpath = fakeNpm
+    try {
+      expect(() => ensureHostDependencies(root, fakeNode)).toThrow(/provision/i)
+      expect(existsSync(marker)).toBe(false)
+    } finally {
+      if (oldCi === undefined) delete process.env.CI
+      else process.env.CI = oldCi
+      if (oldNpm === undefined) delete process.env.npm_execpath
+      else process.env.npm_execpath = oldNpm
+    }
+  })
   it("derives a profile-scoped output root", () => {
     expect(referenceStackRoot("/workspace/data-connect", "release")).toBe(
       "/workspace/data-connect/src-tauri/target/release/reference-stack/ri"

@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { resolve } from "node:path";
 import test from "node:test";
+import { configuredPostgresTestUrl } from "../helpers/postgres-test-urls.ts";
 
 const REFERENCE_ROOT = resolve(import.meta.dirname, "../..");
 
@@ -36,7 +37,7 @@ function runTestFile(file: string): Promise<string> {
 }
 
 test("authorization and refresh lifecycle portfolio passes on PostgreSQL", {
-  skip: process.env.PDPP_TEST_POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL unset",
+  skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset",
 }, async () => {
   const output = [
     await runTestFile("test/token-refresh-postgres-path.test.ts"),

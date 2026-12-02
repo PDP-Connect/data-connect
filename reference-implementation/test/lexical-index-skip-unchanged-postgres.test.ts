@@ -28,9 +28,9 @@ import {
   postgresQuery,
   withPostgresTransaction,
 } from "../server/postgres-storage.ts";
-import { provisionTestDatabase } from "../server/postgres-test-database-guard.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 
 const CONNECTOR_ID = "lexical-churn-fixture";
 const INSTANCE_ID = "cin_lexical_churn_fixture";
@@ -78,7 +78,6 @@ async function reset(): Promise<void> {
 
 if (POSTGRES_URL) {
   test("re-publishing identical fields writes nothing at all", async (t) => {
-    await provisionTestDatabase(POSTGRES_URL);
     await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL });
     t.after(async () => {
       await reset();
@@ -107,7 +106,6 @@ if (POSTGRES_URL) {
   });
 
   test("a changed field value is still published", async (t) => {
-    await provisionTestDatabase(POSTGRES_URL);
     await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL });
     t.after(async () => {
       await reset();
@@ -129,7 +127,6 @@ if (POSTGRES_URL) {
   });
 
   test("a removed field is deleted from the index", async (t) => {
-    await provisionTestDatabase(POSTGRES_URL);
     await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL });
     t.after(async () => {
       await reset();
@@ -148,7 +145,6 @@ if (POSTGRES_URL) {
   });
 
   test("an added field is inserted without disturbing the untouched ones", async (t) => {
-    await provisionTestDatabase(POSTGRES_URL);
     await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL });
     t.after(async () => {
       await reset();
@@ -174,7 +170,6 @@ if (POSTGRES_URL) {
   });
 
   test("elision does not change what search returns", async (t) => {
-    await provisionTestDatabase(POSTGRES_URL);
     await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL });
     t.after(async () => {
       await reset();

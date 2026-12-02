@@ -19,6 +19,7 @@
 
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { type ListGroupData, RowGroups } from "./row.tsx";
 import { TechnicalDetailsLink } from "./technical-details-link.tsx";
 
 export type Crumb = { href?: string; label: string };
@@ -48,10 +49,14 @@ type FrameProps = {
    * under "Technical details". The only place a page may fold anything (GRAMMAR.md 7).
    */
   technicalFold?: ReactNode;
+  /** A List's groups of rows as data, drawn with the shared row before `children`. */
+  rows?: readonly ListGroupData[];
   /** The page's element id, for in-page links. */
   id?: string;
   /** The page takes the shell's full width (Explore's rail and feed); every other part is the same. */
   wide?: boolean;
+  /** The body takes the rest of the window's height and the page does not scroll (Chat: the thread scrolls above its message box). */
+  fill?: boolean;
   children?: ReactNode;
 };
 
@@ -70,9 +75,10 @@ function Trail({ items }: { items: readonly Crumb[] }) {
   );
 }
 
-function PageFrame({ kind, title, trail, mark, intro, state, action, submit, stickySubmit, technical, technicalFold, id, wide, children }: FrameProps) {
+function PageFrame({ kind, title, trail, mark, intro, state, action, submit, stickySubmit, technical, technicalFold, id, wide, fill, rows, children }: FrameProps) {
+  const hasBody = Boolean(children || rows?.length);
   return (
-    <div className="rr-g-page" data-page-kind={kind} data-wide={wide ? "" : undefined} id={id}>
+    <div className="rr-g-page" data-page-kind={kind} data-fill={fill ? "" : undefined} data-wide={wide ? "" : undefined} id={id}>
       <header className="rr-g-page__head">
         {trail?.length ? <Trail items={trail} /> : null}
         <div className="rr-g-page__title-row">
@@ -85,7 +91,7 @@ function PageFrame({ kind, title, trail, mark, intro, state, action, submit, sti
         {intro ? <p className="rr-g-page__intro">{intro}</p> : null}
         {state ? <div className="rr-g-page__state">{state}</div> : null}
       </header>
-      {children ? <div className="rr-g-page__body">{children}</div> : null}
+      {hasBody ? <div className="rr-g-page__body">{rows?.length ? <RowGroups groups={rows} /> : null}{children}</div> : null}
       {submit ? <div className="rr-g-page__submit" data-sticky={stickySubmit ? "" : undefined}>{submit}</div> : null}
       {technical || technicalFold ? (
         <footer className="rr-g-page__foot">
@@ -102,10 +108,10 @@ function PageFrame({ kind, title, trail, mark, intro, state, action, submit, sti
   );
 }
 
-type Common = Omit<FrameProps, "kind" | "mark" | "state" | "action" | "submit" | "stickySubmit">;
+type Common = Omit<FrameProps, "kind" | "mark" | "state" | "action" | "submit" | "stickySubmit" | "rows">;
 
 /** Home, Data sources, Apps, Settings, Tokens, Webhooks... Head, summary, groups of rows. */
-export function ListPage({ summary, action, ...rest }: Common & { summary?: ReactNode; action?: ReactNode }) {
+export function ListPage({ summary, action, ...rest }: Common & { summary?: ReactNode; action?: ReactNode; rows?: readonly ListGroupData[] }) {
   return <PageFrame kind="list" {...rest} action={action} intro={rest.intro ?? summary} />;
 }
 

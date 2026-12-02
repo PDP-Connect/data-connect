@@ -37,7 +37,7 @@ describe("useInitialize", () => {
     vi.clearAllMocks()
     mockState = { app: { runs: [] } }
     mockInvoke.mockResolvedValue([])
-    mockCheckConnectorUpdates.mockResolvedValue([])
+    mockCheckConnectorUpdates.mockResolvedValue({ status: "checked", updates: [] })
   })
 
   it("loads runs and triggers connector update check at app init", async () => {
@@ -68,15 +68,29 @@ describe("useInitialize", () => {
     expect(mockCheckConnectorUpdates).toHaveBeenCalledTimes(1)
   })
 
+  it("does not report up-to-date after a failed check", async () => {
+    const info = vi.spyOn(console, "info").mockImplementation(() => {})
+    mockCheckConnectorUpdates.mockResolvedValue({
+      status: "couldNotCheck",
+      reason: "catalogUnavailable",
+    })
+
+    renderHook(() => useInitialize())
+
+    await waitFor(() => expect(mockCheckConnectorUpdates).toHaveBeenCalledTimes(1))
+    expect(info).not.toHaveBeenCalledWith("[Initialize] All connectors up to date")
+    info.mockRestore()
+  })
+
   it("preserves silent sequential startup updates and continues after an error", async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {})
-    mockCheckConnectorUpdates.mockResolvedValue([
+    mockCheckConnectorUpdates.mockResolvedValue({ status: "checked", updates: [
       { id: "first", name: "First", hasUpdate: true, runnable: true },
       { id: "failed", name: "Failed", hasUpdate: true, runnable: true },
       { id: "last", name: "Last", hasUpdate: true, runnable: true },
       { id: "new", isNew: true, hasUpdate: false, runnable: true },
       { id: "current", hasUpdate: false, runnable: true },
-    ])
+    ] })
     mockInvoke.mockImplementation(async (command, args) => {
       if (command === "download_connector" && args.id === "failed") {
         throw new Error("offline")
@@ -134,9 +148,9 @@ describe("useInitialize", () => {
   })
 
   it("never auto-installs an update this host cannot run", async () => {
-    mockCheckConnectorUpdates.mockResolvedValue([
+    mockCheckConnectorUpdates.mockResolvedValue({ status: "checked", updates: [
       { id: "unsupported", hasUpdate: true, runnable: false },
-    ])
+    ] })
     renderHook(() => useInitialize())
     await waitFor(() =>
       expect(mockCheckConnectorUpdates).toHaveBeenCalledTimes(1)

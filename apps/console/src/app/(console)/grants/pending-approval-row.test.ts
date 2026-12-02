@@ -44,3 +44,23 @@ test("pending approval queue renders Review and a confirmed Don't allow action, 
   const visible = html.replace(/<details\b[\s\S]*?<\/details>/g, "");
   assert.doesNotMatch(visible, /\b(grant|bearer|scope|manifest|stream|connector|OAuth|PKCE)\b/i);
 });
+
+test("a damaged request is listed with Dismiss only: no Review, no Allow, no app name", () => {
+  const approval: PendingApproval = {
+    approval_id: "apr_damaged",
+    batch: false,
+    client_id: null,
+    created_at: "2026-11-29T12:00:00.000Z",
+    damaged: true,
+    grant_preview: { source: null, streams: [] },
+    kind: "consent",
+    object: "approval",
+  };
+  const html = renderToStaticMarkup(React.createElement(PendingApprovalRow, { appName: "An app that gave no name", approval, denyAction: noAction }));
+  assert.match(html, /This request is damaged, so it can(?:&#x27;|')t be allowed\. You can dismiss it\./);
+  assert.match(html, /Dismiss<\/button>/);
+  assert.match(html, /name="approval_id"[^>]*value="apr_damaged"/);
+  assert.match(html, /name="deny_confirmation"[^>]*value="yes"/);
+  assert.doesNotMatch(html, REVIEW_LABEL_RE);
+  assert.doesNotMatch(html, /Allow|href=/);
+});

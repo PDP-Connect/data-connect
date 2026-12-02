@@ -6,6 +6,7 @@ import type {
   ReadinessStatus,
 } from "../components/deployment-readiness-rows.ts"
 export interface PlainCheck {
+  id?: string
   name: string
   sentence: string
   status: ReadinessStatus
@@ -15,6 +16,32 @@ export interface PlainCheck {
 /** "Slack", "Slack and Codex", "Slack, Codex and Gmail". */
 function joinNames(names: readonly string[]): string {
   return names.length < 2 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`
+}
+
+function storageChecks(inputs: ServerInputs): PlainCheck[] {
+  const health = inputs.vectorIndexHealth
+  if (health?.kind === "behind") {
+    if (health.source_failures?.length) {
+      return health.source_failures.map((source) => ({
+        id: `index:${source.connector_id}`,
+        name: source.name,
+        status: "warn",
+        sentence: source.reason
+          ? `Search could not index recent records. ${source.reason.charAt(0).toUpperCase()}${source.reason.slice(1)}.`
+          : "Search is missing recent records. DataConnect could not check why.",
+      }))
+    }
+    if ((health.failed_groups ?? 0) + (health.parked_groups ?? 0) > 0) {
+      const names = health.behind_sources.length ? health.behind_sources : ["Storage"]
+      return names.map((name) => ({
+        id: `index:${name}`,
+        name,
+        status: "warn",
+        sentence: "Search is missing recent records. DataConnect could not check why.",
+      }))
+    }
+  }
+  return [storageCheck(inputs)]
 }
 
 function storageCheck(inputs: ServerInputs): PlainCheck {
@@ -29,7 +56,7 @@ function storageCheck(inputs: ServerInputs): PlainCheck {
           status: "info",
           sentence: "Search is catching up on new records. Nothing to do.",
         }
-      case "behind":
+      case "behind": {
         // Naming the sources is what the owner can act on; a stopped
         // rebuild is the one cause a restart really fixes.
         return health.behind_sources.length > 0
@@ -44,6 +71,7 @@ function storageCheck(inputs: ServerInputs): PlainCheck {
               sentence: "Search is missing recent records. A rebuild stopped part way.",
               action: "Restart DataConnect.",
             }
+      }
       case "broken":
         // A restart re-runs the startup rebuild, which fixes a model mismatch;
         // it cannot set up a search model that is not there, and no model
@@ -53,7 +81,9 @@ function storageCheck(inputs: ServerInputs): PlainCheck {
           ? {
               name: "Storage",
               status: "warn",
-              sentence: "The search index needs attention. It was built with a different search model than the one now in use.",
+              sentence: health.cause_detail
+                ? `The search index needs attention. It was ${health.cause_detail}.`
+                : "The search index needs attention. It was built with a different search model than the one now in use.",
               action: "Restart DataConnect.",
             }
           : {
@@ -74,7 +104,7 @@ function storageCheck(inputs: ServerInputs): PlainCheck {
       inputs.vectorIndexState === "building"
         ? "The search index is being rebuilt. Search may miss recent records until it finishes."
         : inputs.vectorIndexState === "stale" && !health
-          ? "The search index needs attention. Search may miss recent records."
+          ? "DataConnect could not tell why search may be missing recent records."
           : noIndexYet
             ? "Your data is stored. A search index has not been set up yet."
             : unknownIndex
@@ -136,7 +166,7 @@ export function plainServerChecks(
         ? { action: desktop ? "Open remote access" : "Change the address where DataConnect is installed.", ...(desktop ? { href: "/settings/remote-access" } : {}) }
         : {}),
     },
-    storageCheck(inputs),
+    ...storageChecks(inputs),
     {
       name: "Search",
       status: searchStatus,

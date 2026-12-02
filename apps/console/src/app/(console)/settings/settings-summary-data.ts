@@ -5,7 +5,7 @@ import { getDeploymentDiagnostics, listClientEventSubscriptions, listDeviceExpor
 import { collectorGroups } from "../device-exporters/collector-model.ts";
 import { loadTokenGroups } from "../deployment/tokens/token-data.ts";
 import { readAddSourceCatalog } from "../sources/add/add-source-catalog-read.ts";
-import { buildPackageRows } from "./packages/package-rows-model.ts";
+import { countPackageUpdates } from "./packages/package-rows-model.ts";
 
 export interface SettingsSummary {
   tokens: number | null;
@@ -28,7 +28,9 @@ export async function loadSettingsSummary(): Promise<SettingsSummary> {
     tokens: tokens.status === "fulfilled" ? tokens.value.length : null,
     collectors: collectors.status === "fulfilled" ? collectorGroups(collectors.value.data)[0]!.devices.length : null,
     webhooks: webhooks.status === "fulfilled" ? webhooks.value.data.length : null,
-    updates: packages.status === "fulfilled" ? buildPackageRows(packages.value).filter(row => row.updateTo).length : null,
+    updates: packages.status === "fulfilled" && !packages.value.catalogNotFresh &&
+      !packages.value.catalogTransientlyUnavailable && !packages.value.packageInventoryIncomplete
+      ? countPackageUpdates(packages.value) : null,
     publicAddress,
   };
 }

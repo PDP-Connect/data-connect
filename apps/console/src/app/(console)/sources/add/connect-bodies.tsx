@@ -4,7 +4,8 @@
 import { type ConnectorIconLike } from "@pdpp/brand-react";
 import type { ReactNode } from "react";
 import { OpenExternalLink } from "@/app/(console)/components/open-external-link.tsx";
-import { cannotAddWhy, connectHeading, fileCopy, keyCopy, signInCopy } from "./connect-copy.ts";
+import { BROWSER_SESSION_CONNECTION_PARAM } from "../../connect/browser-session/browser-session-query.ts";
+import { browserSetupBlock, connectHeading, fileCopy, keyCopy, keyStorageSetupGuide, signInCopy } from "./connect-copy.ts";
 import {
   AccountNameField,
   CannotBeAddedHere,
@@ -68,8 +69,8 @@ export function SignInConnectBody({
   const { name } = service;
   const repairMode = Boolean(repairConnectionId);
   if (!(repairMode || canConnect)) {
-    const why = cannotAddWhy(name, blockedReason ?? null);
-    return <CannotBeAddedHere connectorKey={service.connectorKey} icon={service.icon} instead={why.instead} name={name} reason={why.reason} />;
+    const block = browserSetupBlock(name, blockedReason ?? null);
+    return <CannotBeAddedHere block={block} connectorKey={service.connectorKey} icon={service.icon} name={name} />;
   }
   const accounts = repairMode ? [] : service.accounts;
   return (
@@ -80,7 +81,7 @@ export function SignInConnectBody({
         name={name}
         title={repairMode ? `Reconnect ${name}` : connectHeading(name)}
     >
-      {captureUnavailable ? <div><p role="alert"><StateMark tone="attention">Sign-in options could not be loaded.</StateMark></p><a href={`/connect/browser-session/${encodeURIComponent(service.connectorKey)}${repairConnectionId ? `?connectionId=${encodeURIComponent(repairConnectionId)}` : ""}`}>Try again</a></div> : <div className="grid max-w-xl gap-4 py-4">
+      {captureUnavailable ? <div><p role="alert"><StateMark tone="attention">Sign-in options could not be loaded.</StateMark></p><a href={`/connect/browser-session/${encodeURIComponent(service.connectorKey)}${repairConnectionId ? `?${BROWSER_SESSION_CONNECTION_PARAM}=${encodeURIComponent(repairConnectionId)}` : ""}`}>Try again</a></div> : <div className="grid max-w-xl gap-4 py-4">
         {error ? <StartFailed message={error} sentence="The sign-in could not start. Try again." /> : null}
         <ExistingAccountsNote accounts={accounts} connectorKey={service.connectorKey} />
         <form
@@ -196,7 +197,7 @@ export function KeyConnectBody({
               Whoever set up this server needs to turn on key storage. The{" "}
               <OpenExternalLink
                 className="underline underline-offset-4"
-                href="https://github.com/PDP-Connect/data-connect/blob/main/deploy/docker/README.md"
+                href={keyStorageSetupGuide}
                 rel="noopener noreferrer"
                 target="_blank"
               >install guide</OpenExternalLink> shows how.

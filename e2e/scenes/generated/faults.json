@@ -1,0 +1,1423 @@
+{
+  "generatedAt": "2026-12-01T02:02:54.698Z",
+  "inventory": [
+    {
+      "pages": [
+        "/connect/status/{conn:a}"
+      ],
+      "scene": "first-sync-worked"
+    },
+    {
+      "pages": [
+        "/connect/status/{conn:a}"
+      ],
+      "scene": "first-sync-partial-after-security-check"
+    },
+    {
+      "pages": [
+        "/connect/status/{conn:a}"
+      ],
+      "scene": "first-sync-empty"
+    },
+    {
+      "pages": [
+        "/connect/status/{conn:a}"
+      ],
+      "scene": "first-sync-running"
+    },
+    {
+      "pages": [
+        "/connect/status/{conn:a}"
+      ],
+      "scene": "first-sync-needs-you"
+    },
+    {
+      "pages": [
+        "/connect/status/{conn:a}"
+      ],
+      "scene": "first-sync-failed"
+    },
+    {
+      "pages": [
+        "/connect/status/{conn:a}"
+      ],
+      "scene": "first-sync-paused"
+    },
+    {
+      "pages": [
+        "/connect/status/{conn:a}"
+      ],
+      "scene": "first-sync-revoked"
+    },
+    {
+      "pages": [
+        "/connect/status/{conn:a}"
+      ],
+      "scene": "first-sync-failed-after-records"
+    },
+    {
+      "pages": [
+        "/sources",
+        "/sources/{conn:a}",
+        "/connect/status/{conn:a}"
+      ],
+      "scene": "manifest-not-installed-venmo"
+    },
+    {
+      "pages": [
+        "/sources",
+        "/sources/{conn:a}"
+      ],
+      "scene": "row-3-disconnected"
+    },
+    {
+      "pages": [
+        "/sources",
+        "/sources/{conn:a}"
+      ],
+      "scene": "row-4-not-installed"
+    },
+    {
+      "pages": [
+        "/sources",
+        "/sources/{conn:a}"
+      ],
+      "scene": "row-6-first-sync-zero"
+    },
+    {
+      "pages": [
+        "/sources",
+        "/sources/{conn:a}",
+        "/syncs/{run:a}"
+      ],
+      "scene": "row-8-waiting-for-code"
+    },
+    {
+      "pages": [
+        "/sources",
+        "/sources/{conn:a}"
+      ],
+      "scene": "row-9-setup-in-progress"
+    },
+    {
+      "pages": [
+        "/sources",
+        "/sources/{conn:a}"
+      ],
+      "scene": "row-10-paused"
+    },
+    {
+      "pages": [
+        "/sources",
+        "/sources/{conn:a}"
+      ],
+      "scene": "row-11-syncing"
+    },
+    {
+      "pages": [
+        "/sources",
+        "/sources/{conn:a}"
+      ],
+      "scene": "row-13-count-mismatch"
+    },
+    {
+      "pages": [
+        "/sources",
+        "/sources/{conn:a}"
+      ],
+      "scene": "row-16-first-sync-503"
+    },
+    {
+      "pages": [
+        "/sources",
+        "/sources/{conn:a}"
+      ],
+      "scene": "row-12-scheduled-503"
+    },
+    {
+      "pages": [
+        "/sources",
+        "/sources/{conn:a}"
+      ],
+      "scene": "row-16-key-rejected"
+    },
+    {
+      "pages": [
+        "/sources",
+        "/sources/{conn:a}"
+      ],
+      "scene": "row-16-some-did-not-come"
+    },
+    {
+      "pages": [
+        "/sources",
+        "/sources/{conn:a}"
+      ],
+      "scene": "row-17-idle-ten-days"
+    },
+    {
+      "pages": [
+        "/sources",
+        "/sources/{conn:a}"
+      ],
+      "scene": "row-21-not-compared"
+    },
+    {
+      "pages": [
+        "/sources"
+      ],
+      "scene": "sources-one"
+    },
+    {
+      "pages": [
+        "/sources"
+      ],
+      "scene": "sources-mixed-six"
+    },
+    {
+      "pages": [
+        "/sources"
+      ],
+      "scene": "sources-seventeen-two-same-name"
+    },
+    {
+      "pages": [
+        "/sources"
+      ],
+      "scene": "sources-needs-install"
+    },
+    {
+      "pages": [
+        "/syncs"
+      ],
+      "scene": "history-empty"
+    },
+    {
+      "pages": [
+        "/audit"
+      ],
+      "scene": "activity-empty"
+    },
+    {
+      "pages": [
+        "/audit"
+      ],
+      "scene": "activity-no-sources"
+    },
+    {
+      "pages": [
+        "/syncs"
+      ],
+      "scene": "history-today"
+    },
+    {
+      "pages": [
+        "/syncs"
+      ],
+      "scene": "history-mixed-week"
+    },
+    {
+      "pages": [
+        "/sources"
+      ],
+      "scene": "updates-ready-same-name"
+    },
+    {
+      "pages": [
+        "/sources"
+      ],
+      "scene": "updates-ready-four-sources"
+    },
+    {
+      "pages": [
+        "/syncs/{run:a}/stream?auto_open=1"
+      ],
+      "scene": "helper-waiting-for-password"
+    },
+    {
+      "pages": [
+        "/syncs/{run:a}/stream?auto_open=1"
+      ],
+      "scene": "helper-waiting-for-security-code"
+    },
+    {
+      "pages": [
+        "/syncs/{run:a}/stream?auto_open=1"
+      ],
+      "scene": "helper-browser-lost"
+    },
+    {
+      "pages": [
+        "/"
+      ],
+      "scene": "home-nothing-connected"
+    },
+    {
+      "pages": [
+        "/"
+      ],
+      "scene": "home-one-healthy"
+    },
+    {
+      "pages": [
+        "/"
+      ],
+      "scene": "home-one-needs-attention"
+    },
+    {
+      "pages": [
+        "/"
+      ],
+      "scene": "home-source-failed"
+    },
+    {
+      "pages": [
+        "/"
+      ],
+      "scene": "home-many-sources"
+    },
+    {
+      "pages": [
+        "/sources/add"
+      ],
+      "scene": "add-catalog"
+    },
+    {
+      "pages": [
+        "/sources/add/steam"
+      ],
+      "scene": "add-key-form"
+    },
+    {
+      "pages": [
+        "/sources/add/github_browser"
+      ],
+      "scene": "add-source-blocked"
+    },
+    {
+      "pages": [
+        "/connect/status/{conn:a}"
+      ],
+      "scene": "add-key-submitted-accepted"
+    },
+    {
+      "pages": [
+        "/connect/status/{conn:a}"
+      ],
+      "scene": "add-key-submitted-rejected"
+    },
+    {
+      "pages": [
+        "/sources/add/venmo"
+      ],
+      "scene": "add-signin-form"
+    },
+    {
+      "pages": [
+        "/syncs/{run:a}/stream?auto_open=1"
+      ],
+      "scene": "add-signin-form-submitted"
+    },
+    {
+      "pages": [
+        "/connect/status/{conn:a}"
+      ],
+      "scene": "add-setup-in-progress"
+    },
+    {
+      "pages": [
+        "/settings",
+        "/settings/remote-access"
+      ],
+      "scene": "settings-default"
+    },
+    {
+      "pages": [
+        "/settings/sign-in",
+        "/settings/packages",
+        "/deployment/tokens",
+        "/notifications",
+        "/privacy",
+        "/settings/technical",
+        "/device-exporters",
+        "/event-subscriptions",
+        "/deployment",
+        "/deployment/provider-apps"
+      ],
+      "scene": "settings-sections"
+    },
+    {
+      "pages": [
+        "/connect"
+      ],
+      "scene": "apps-connect-an-app"
+    },
+    {
+      "pages": [
+        "/grants"
+      ],
+      "scene": "apps-none"
+    },
+    {
+      "pages": [
+        "/grants"
+      ],
+      "scene": "apps-one-app"
+    },
+    {
+      "pages": [
+        "/grants"
+      ],
+      "scene": "apps-access-revoked"
+    },
+    {
+      "pages": [
+        "/sources/{conn:a}/owned_games",
+        "/sources/{conn:a}/owned_games/76561190000000001%3A1",
+        "/search?q=Portal",
+        "/explore",
+        "/schedules",
+        "/audit"
+      ],
+      "scene": "records-browse"
+    },
+    {
+      "pages": [
+        "/syncs/{run:a}"
+      ],
+      "scene": "sync-detail-succeeded"
+    },
+    {
+      "pages": [
+        "/syncs/{run:a}"
+      ],
+      "scene": "sync-detail-failed"
+    },
+    {
+      "pages": [
+        "/syncs/{run:a}"
+      ],
+      "scene": "sync-detail-running"
+    },
+    {
+      "pages": [
+        "/grants/{grant:g}"
+      ],
+      "scene": "app-access-detail"
+    },
+    {
+      "pages": [
+        "/audit/technical",
+        "/connect/technical",
+        "/deployment/technical",
+        "/deployment/tokens/technical",
+        "/grants/technical",
+        "/sources/technical/history"
+      ],
+      "scene": "routes-technical"
+    },
+    {
+      "pages": [
+        "/audit/{trace:g}",
+        "/audit/day?app={grant:g}&day={date}",
+        "/grants/{grant:g}/technical",
+        "/sources/{conn:a}/technical",
+        "/sources/{conn:a}/owned_games/health",
+        "/syncs/{run:a}/technical",
+        "/syncs/day?connection_id={conn:a}&day={date}"
+      ],
+      "scene": "routes-one-source-detail"
+    },
+    {
+      "pages": [
+        "/grants/packages",
+        "/grants/bootstrap",
+        "/grants/request",
+        "/sources/deployment",
+        "/sources/schedules",
+        "/design-system"
+      ],
+      "scene": "routes-tools"
+    },
+    {
+      "pages": [
+        "/connect/static-secret/steam",
+        "/connect/static-secret/steam/status/{conn:a}",
+        "/connect/manual-upload/strava",
+        "/connect/browser-session/amazon",
+        "/connect/browser-session/amazon/launch?connection_id={conn:b}"
+      ],
+      "scene": "routes-setup-pages"
+    },
+    {
+      "pages": [
+        "/consent?request_uri={request:r}",
+        "/consent?request_uri={request:reviewed}",
+        "/grants/approvals/{approval:reviewed}",
+        "/grants/approvals/{approval:reviewed}?confirm=1"
+      ],
+      "scene": "routes-app-request"
+    },
+    {
+      "pages": [
+        "/consent?request_uri={request:r}",
+        "/consent?request_uri={request:reviewed}"
+      ],
+      "scene": "approval-two-sources"
+    },
+    {
+      "pages": [
+        "/consent?request_uri={request:r}",
+        "/consent?request_uri={request:reviewed}",
+        "/oauth/authorize?{picker:p}",
+        "/oauth/authorize/mcp-package?{picker:p}"
+      ],
+      "scene": "approval-two-accounts"
+    },
+    {
+      "pages": [
+        "/settings/packages"
+      ],
+      "scene": "packages-mixed"
+    },
+    {
+      "pages": [
+        "/settings/packages"
+      ],
+      "scene": "packages-catalogue-down"
+    },
+    {
+      "pages": [
+        "/deployment"
+      ],
+      "scene": "deployment-search-stale"
+    },
+    {
+      "pages": [
+        "/settings",
+        "/settings/sign-in"
+      ],
+      "scene": "settings-password-desktop"
+    },
+    {
+      "pages": [
+        "/deployment/provider-apps"
+      ],
+      "scene": "sign-in-apps-none-listed"
+    },
+    {
+      "pages": [
+        "/deployment/provider-apps",
+        "/sources/add/google-calendar"
+      ],
+      "scene": "sign-in-apps-google"
+    },
+    {
+      "pages": [
+        "/connect?app=chatgpt"
+      ],
+      "scene": "assistant-address-unreachable"
+    },
+    {
+      "pages": [
+        "/connect?app=chatgpt"
+      ],
+      "scene": "assistant-waiting"
+    },
+    {
+      "pages": [
+        "/connect?app=chatgpt"
+      ],
+      "scene": "assistant-request-pending"
+    },
+    {
+      "pages": [
+        "/connect?app=chatgpt"
+      ],
+      "scene": "assistant-existing-grant"
+    },
+    {
+      "pages": [
+        "/"
+      ],
+      "scene": "home-today-three-sources"
+    },
+    {
+      "pages": [
+        "/"
+      ],
+      "scene": "home-setup-skipped"
+    }
+  ],
+  "note": "Original scene fault variants retained; redesign scene entries generated with faultVariants from scenes-on-grammar/shots/manifest.json. No full fault re-discovery on the grammar branch.",
+  "variants": [
+    {
+      "dependency": "catalogue",
+      "dial": "down",
+      "id": "add-catalog~catalogue-down~sources-add",
+      "page": "/sources/add",
+      "scene": "add-catalog"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "slow",
+      "id": "add-catalog~catalogue-slow~sources-add",
+      "page": "/sources/add",
+      "scene": "add-catalog"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "down",
+      "id": "add-key-form~catalogue-down~sources-add-steam",
+      "page": "/sources/add/steam",
+      "scene": "add-key-form"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "slow",
+      "id": "add-key-form~catalogue-slow~sources-add-steam",
+      "page": "/sources/add/steam",
+      "scene": "add-key-form"
+    },
+    {
+      "dependency": "browser",
+      "dial": "down",
+      "id": "add-signin-form-submitted~browser-down~syncs-run-a-stream-auto_open-1",
+      "page": "/syncs/{run:a}/stream?auto_open=1",
+      "scene": "add-signin-form-submitted"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "down",
+      "id": "add-signin-form~catalogue-down~sources-add-venmo",
+      "page": "/sources/add/venmo",
+      "scene": "add-signin-form"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "slow",
+      "id": "add-signin-form~catalogue-slow~sources-add-venmo",
+      "page": "/sources/add/venmo",
+      "scene": "add-signin-form"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "down",
+      "id": "add-source-blocked~catalogue-down~sources-add-github_browser",
+      "page": "/sources/add/github_browser",
+      "scene": "add-source-blocked"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "slow",
+      "id": "add-source-blocked~catalogue-slow~sources-add-github_browser",
+      "page": "/sources/add/github_browser",
+      "scene": "add-source-blocked"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "down",
+      "id": "approval-two-accounts~catalogue-down~consent-request_uri-request-r",
+      "page": "/consent?request_uri={request:r}",
+      "scene": "approval-two-accounts"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "down",
+      "id": "approval-two-accounts~catalogue-down~consent-request_uri-request-reviewed",
+      "page": "/consent?request_uri={request:reviewed}",
+      "scene": "approval-two-accounts"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "slow",
+      "id": "approval-two-accounts~catalogue-slow~consent-request_uri-request-r",
+      "page": "/consent?request_uri={request:r}",
+      "scene": "approval-two-accounts"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "slow",
+      "id": "approval-two-accounts~catalogue-slow~consent-request_uri-request-reviewed",
+      "page": "/consent?request_uri={request:reviewed}",
+      "scene": "approval-two-accounts"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "down",
+      "id": "approval-two-sources~catalogue-down~consent-request_uri-request-reviewed",
+      "page": "/consent?request_uri={request:reviewed}",
+      "scene": "approval-two-sources"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "slow",
+      "id": "approval-two-sources~catalogue-slow~consent-request_uri-request-reviewed",
+      "page": "/consent?request_uri={request:reviewed}",
+      "scene": "approval-two-sources"
+    },
+    {
+      "dependency": "browser",
+      "dial": "down",
+      "id": "helper-browser-lost~browser-down~syncs-run-a-stream-auto_open-1",
+      "page": "/syncs/{run:a}/stream?auto_open=1",
+      "scene": "helper-browser-lost"
+    },
+    {
+      "dependency": "browser",
+      "dial": "down",
+      "id": "helper-waiting-for-password~browser-down~syncs-run-a-stream-auto_open-1",
+      "page": "/syncs/{run:a}/stream?auto_open=1",
+      "scene": "helper-waiting-for-password"
+    },
+    {
+      "dependency": "browser",
+      "dial": "down",
+      "id": "helper-waiting-for-security-code~browser-down~syncs-run-a-stream-auto_open-1",
+      "page": "/syncs/{run:a}/stream?auto_open=1",
+      "scene": "helper-waiting-for-security-code"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "down",
+      "id": "home-many-sources~catalogue-down~home",
+      "page": "/",
+      "scene": "home-many-sources"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "slow",
+      "id": "home-many-sources~catalogue-slow~home",
+      "page": "/",
+      "scene": "home-many-sources"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "down",
+      "id": "home-nothing-connected~catalogue-down~home",
+      "page": "/",
+      "scene": "home-nothing-connected"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "slow",
+      "id": "home-nothing-connected~catalogue-slow~home",
+      "page": "/",
+      "scene": "home-nothing-connected"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "down",
+      "id": "home-one-healthy~catalogue-down~home",
+      "page": "/",
+      "scene": "home-one-healthy"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "slow",
+      "id": "home-one-healthy~catalogue-slow~home",
+      "page": "/",
+      "scene": "home-one-healthy"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "down",
+      "id": "home-one-needs-attention~catalogue-down~home",
+      "page": "/",
+      "scene": "home-one-needs-attention"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "slow",
+      "id": "home-one-needs-attention~catalogue-slow~home",
+      "page": "/",
+      "scene": "home-one-needs-attention"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "down",
+      "id": "home-setup-skipped~catalogue-down~home",
+      "page": "/",
+      "scene": "home-setup-skipped"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "slow",
+      "id": "home-setup-skipped~catalogue-slow~home",
+      "page": "/",
+      "scene": "home-setup-skipped"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "down",
+      "id": "home-source-failed~catalogue-down~home",
+      "page": "/",
+      "scene": "home-source-failed"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "slow",
+      "id": "home-source-failed~catalogue-slow~home",
+      "page": "/",
+      "scene": "home-source-failed"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "down",
+      "id": "home-today-three-sources~catalogue-down~home",
+      "page": "/",
+      "scene": "home-today-three-sources"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "slow",
+      "id": "home-today-three-sources~catalogue-slow~home",
+      "page": "/",
+      "scene": "home-today-three-sources"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "down",
+      "id": "manifest-not-installed-venmo~catalogue-down~sources",
+      "page": "/sources",
+      "scene": "manifest-not-installed-venmo"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "down",
+      "id": "manifest-not-installed-venmo~catalogue-down~sources-conn-a",
+      "page": "/sources/{conn:a}",
+      "scene": "manifest-not-installed-venmo"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "slow",
+      "id": "manifest-not-installed-venmo~catalogue-slow~sources",
+      "page": "/sources",
+      "scene": "manifest-not-installed-venmo"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "slow",
+      "id": "manifest-not-installed-venmo~catalogue-slow~sources-conn-a",
+      "page": "/sources/{conn:a}",
+      "scene": "manifest-not-installed-venmo"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "down",
+      "id": "packages-mixed~catalogue-down~settings-packages",
+      "page": "/settings/packages",
+      "scene": "packages-mixed"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "slow",
+      "id": "packages-mixed~catalogue-slow~settings-packages",
+      "page": "/settings/packages",
+      "scene": "packages-mixed"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "down",
+      "id": "routes-app-request~catalogue-down~consent-request_uri-request-r",
+      "page": "/consent?request_uri={request:r}",
+      "scene": "routes-app-request"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "down",
+      "id": "routes-app-request~catalogue-down~consent-request_uri-request-reviewed",
+      "page": "/consent?request_uri={request:reviewed}",
+      "scene": "routes-app-request"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "down",
+      "id": "routes-app-request~catalogue-down~grants-approvals-approval-reviewed",
+      "page": "/grants/approvals/{approval:reviewed}",
+      "scene": "routes-app-request"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "down",
+      "id": "routes-app-request~catalogue-down~grants-approvals-approval-reviewed-confirm-1",
+      "page": "/grants/approvals/{approval:reviewed}?confirm=1",
+      "scene": "routes-app-request"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "slow",
+      "id": "routes-app-request~catalogue-slow~consent-request_uri-request-r",
+      "page": "/consent?request_uri={request:r}",
+      "scene": "routes-app-request"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "slow",
+      "id": "routes-app-request~catalogue-slow~consent-request_uri-request-reviewed",
+      "page": "/consent?request_uri={request:reviewed}",
+      "scene": "routes-app-request"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "slow",
+      "id": "routes-app-request~catalogue-slow~grants-approvals-approval-reviewed",
+      "page": "/grants/approvals/{approval:reviewed}",
+      "scene": "routes-app-request"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "slow",
+      "id": "routes-app-request~catalogue-slow~grants-approvals-approval-reviewed-confirm-1",
+      "page": "/grants/approvals/{approval:reviewed}?confirm=1",
+      "scene": "routes-app-request"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "down",
+      "id": "routes-setup-pages~catalogue-down~connect-browser-session-amazon",
+      "page": "/connect/browser-session/amazon",
+      "scene": "routes-setup-pages"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "down",
+      "id": "routes-setup-pages~catalogue-down~connect-manual-upload-strava",
+      "page": "/connect/manual-upload/strava",
+      "scene": "routes-setup-pages"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "down",
+      "id": "routes-setup-pages~catalogue-down~connect-static-secret-steam",
+      "page": "/connect/static-secret/steam",
+      "scene": "routes-setup-pages"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "slow",
+      "id": "routes-setup-pages~catalogue-slow~connect-browser-session-amazon",
+      "page": "/connect/browser-session/amazon",
+      "scene": "routes-setup-pages"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "slow",
+      "id": "routes-setup-pages~catalogue-slow~connect-manual-upload-strava",
+      "page": "/connect/manual-upload/strava",
+      "scene": "routes-setup-pages"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "slow",
+      "id": "routes-setup-pages~catalogue-slow~connect-static-secret-steam",
+      "page": "/connect/static-secret/steam",
+      "scene": "routes-setup-pages"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "down",
+      "id": "row-10-paused~catalogue-down~sources",
+      "page": "/sources",
+      "scene": "row-10-paused"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "down",
+      "id": "row-10-paused~catalogue-down~sources-conn-a",
+      "page": "/sources/{conn:a}",
+      "scene": "row-10-paused"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "slow",
+      "id": "row-10-paused~catalogue-slow~sources",
+      "page": "/sources",
+      "scene": "row-10-paused"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "slow",
+      "id": "row-10-paused~catalogue-slow~sources-conn-a",
+      "page": "/sources/{conn:a}",
+      "scene": "row-10-paused"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "down",
+      "id": "row-11-syncing~catalogue-down~sources",
+      "page": "/sources",
+      "scene": "row-11-syncing"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "down",
+      "id": "row-11-syncing~catalogue-down~sources-conn-a",
+      "page": "/sources/{conn:a}",
+      "scene": "row-11-syncing"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "slow",
+      "id": "row-11-syncing~catalogue-slow~sources",
+      "page": "/sources",
+      "scene": "row-11-syncing"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "slow",
+      "id": "row-11-syncing~catalogue-slow~sources-conn-a",
+      "page": "/sources/{conn:a}",
+      "scene": "row-11-syncing"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "down",
+      "id": "row-12-scheduled-503~catalogue-down~sources",
+      "page": "/sources",
+      "scene": "row-12-scheduled-503"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "down",
+      "id": "row-12-scheduled-503~catalogue-down~sources-conn-a",
+      "page": "/sources/{conn:a}",
+      "scene": "row-12-scheduled-503"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "slow",
+      "id": "row-12-scheduled-503~catalogue-slow~sources",
+      "page": "/sources",
+      "scene": "row-12-scheduled-503"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "slow",
+      "id": "row-12-scheduled-503~catalogue-slow~sources-conn-a",
+      "page": "/sources/{conn:a}",
+      "scene": "row-12-scheduled-503"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "down",
+      "id": "row-13-count-mismatch~catalogue-down~sources",
+      "page": "/sources",
+      "scene": "row-13-count-mismatch"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "down",
+      "id": "row-13-count-mismatch~catalogue-down~sources-conn-a",
+      "page": "/sources/{conn:a}",
+      "scene": "row-13-count-mismatch"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "slow",
+      "id": "row-13-count-mismatch~catalogue-slow~sources",
+      "page": "/sources",
+      "scene": "row-13-count-mismatch"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "slow",
+      "id": "row-13-count-mismatch~catalogue-slow~sources-conn-a",
+      "page": "/sources/{conn:a}",
+      "scene": "row-13-count-mismatch"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "down",
+      "id": "row-16-first-sync-503~catalogue-down~sources",
+      "page": "/sources",
+      "scene": "row-16-first-sync-503"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "down",
+      "id": "row-16-first-sync-503~catalogue-down~sources-conn-a",
+      "page": "/sources/{conn:a}",
+      "scene": "row-16-first-sync-503"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "slow",
+      "id": "row-16-first-sync-503~catalogue-slow~sources",
+      "page": "/sources",
+      "scene": "row-16-first-sync-503"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "slow",
+      "id": "row-16-first-sync-503~catalogue-slow~sources-conn-a",
+      "page": "/sources/{conn:a}",
+      "scene": "row-16-first-sync-503"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "down",
+      "id": "row-16-key-rejected~catalogue-down~sources",
+      "page": "/sources",
+      "scene": "row-16-key-rejected"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "down",
+      "id": "row-16-key-rejected~catalogue-down~sources-conn-a",
+      "page": "/sources/{conn:a}",
+      "scene": "row-16-key-rejected"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "slow",
+      "id": "row-16-key-rejected~catalogue-slow~sources",
+      "page": "/sources",
+      "scene": "row-16-key-rejected"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "slow",
+      "id": "row-16-key-rejected~catalogue-slow~sources-conn-a",
+      "page": "/sources/{conn:a}",
+      "scene": "row-16-key-rejected"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "down",
+      "id": "row-16-some-did-not-come~catalogue-down~sources",
+      "page": "/sources",
+      "scene": "row-16-some-did-not-come"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "down",
+      "id": "row-16-some-did-not-come~catalogue-down~sources-conn-a",
+      "page": "/sources/{conn:a}",
+      "scene": "row-16-some-did-not-come"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "slow",
+      "id": "row-16-some-did-not-come~catalogue-slow~sources",
+      "page": "/sources",
+      "scene": "row-16-some-did-not-come"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "slow",
+      "id": "row-16-some-did-not-come~catalogue-slow~sources-conn-a",
+      "page": "/sources/{conn:a}",
+      "scene": "row-16-some-did-not-come"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "down",
+      "id": "row-17-idle-ten-days~catalogue-down~sources",
+      "page": "/sources",
+      "scene": "row-17-idle-ten-days"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "down",
+      "id": "row-17-idle-ten-days~catalogue-down~sources-conn-a",
+      "page": "/sources/{conn:a}",
+      "scene": "row-17-idle-ten-days"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "slow",
+      "id": "row-17-idle-ten-days~catalogue-slow~sources",
+      "page": "/sources",
+      "scene": "row-17-idle-ten-days"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "slow",
+      "id": "row-17-idle-ten-days~catalogue-slow~sources-conn-a",
+      "page": "/sources/{conn:a}",
+      "scene": "row-17-idle-ten-days"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "down",
+      "id": "row-21-not-compared~catalogue-down~sources",
+      "page": "/sources",
+      "scene": "row-21-not-compared"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "down",
+      "id": "row-21-not-compared~catalogue-down~sources-conn-a",
+      "page": "/sources/{conn:a}",
+      "scene": "row-21-not-compared"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "slow",
+      "id": "row-21-not-compared~catalogue-slow~sources",
+      "page": "/sources",
+      "scene": "row-21-not-compared"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "slow",
+      "id": "row-21-not-compared~catalogue-slow~sources-conn-a",
+      "page": "/sources/{conn:a}",
+      "scene": "row-21-not-compared"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "down",
+      "id": "row-3-disconnected~catalogue-down~sources",
+      "page": "/sources",
+      "scene": "row-3-disconnected"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "down",
+      "id": "row-3-disconnected~catalogue-down~sources-conn-a",
+      "page": "/sources/{conn:a}",
+      "scene": "row-3-disconnected"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "slow",
+      "id": "row-3-disconnected~catalogue-slow~sources",
+      "page": "/sources",
+      "scene": "row-3-disconnected"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "slow",
+      "id": "row-3-disconnected~catalogue-slow~sources-conn-a",
+      "page": "/sources/{conn:a}",
+      "scene": "row-3-disconnected"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "down",
+      "id": "row-4-not-installed~catalogue-down~sources",
+      "page": "/sources",
+      "scene": "row-4-not-installed"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "down",
+      "id": "row-4-not-installed~catalogue-down~sources-conn-a",
+      "page": "/sources/{conn:a}",
+      "scene": "row-4-not-installed"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "slow",
+      "id": "row-4-not-installed~catalogue-slow~sources",
+      "page": "/sources",
+      "scene": "row-4-not-installed"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "slow",
+      "id": "row-4-not-installed~catalogue-slow~sources-conn-a",
+      "page": "/sources/{conn:a}",
+      "scene": "row-4-not-installed"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "down",
+      "id": "row-6-first-sync-zero~catalogue-down~sources",
+      "page": "/sources",
+      "scene": "row-6-first-sync-zero"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "slow",
+      "id": "row-6-first-sync-zero~catalogue-slow~sources",
+      "page": "/sources",
+      "scene": "row-6-first-sync-zero"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "down",
+      "id": "row-8-waiting-for-code~catalogue-down~sources",
+      "page": "/sources",
+      "scene": "row-8-waiting-for-code"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "down",
+      "id": "row-8-waiting-for-code~catalogue-down~sources-conn-a",
+      "page": "/sources/{conn:a}",
+      "scene": "row-8-waiting-for-code"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "slow",
+      "id": "row-8-waiting-for-code~catalogue-slow~sources",
+      "page": "/sources",
+      "scene": "row-8-waiting-for-code"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "slow",
+      "id": "row-8-waiting-for-code~catalogue-slow~sources-conn-a",
+      "page": "/sources/{conn:a}",
+      "scene": "row-8-waiting-for-code"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "down",
+      "id": "row-9-setup-in-progress~catalogue-down~sources",
+      "page": "/sources",
+      "scene": "row-9-setup-in-progress"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "slow",
+      "id": "row-9-setup-in-progress~catalogue-slow~sources",
+      "page": "/sources",
+      "scene": "row-9-setup-in-progress"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "down",
+      "id": "settings-default~catalogue-down~settings",
+      "page": "/settings",
+      "scene": "settings-default"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "slow",
+      "id": "settings-default~catalogue-slow~settings",
+      "page": "/settings",
+      "scene": "settings-default"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "down",
+      "id": "settings-password-desktop~catalogue-down~settings",
+      "page": "/settings",
+      "scene": "settings-password-desktop"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "slow",
+      "id": "settings-password-desktop~catalogue-slow~settings",
+      "page": "/settings",
+      "scene": "settings-password-desktop"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "down",
+      "id": "settings-sections~catalogue-down~settings-packages",
+      "page": "/settings/packages",
+      "scene": "settings-sections"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "slow",
+      "id": "settings-sections~catalogue-slow~settings-packages",
+      "page": "/settings/packages",
+      "scene": "settings-sections"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "down",
+      "id": "sign-in-apps-google~catalogue-down~sources-add-google-calendar",
+      "page": "/sources/add/google-calendar",
+      "scene": "sign-in-apps-google"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "slow",
+      "id": "sign-in-apps-google~catalogue-slow~sources-add-google-calendar",
+      "page": "/sources/add/google-calendar",
+      "scene": "sign-in-apps-google"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "down",
+      "id": "sources-mixed-six~catalogue-down~sources",
+      "page": "/sources",
+      "scene": "sources-mixed-six"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "slow",
+      "id": "sources-mixed-six~catalogue-slow~sources",
+      "page": "/sources",
+      "scene": "sources-mixed-six"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "down",
+      "id": "sources-needs-install~catalogue-down~sources",
+      "page": "/sources",
+      "scene": "sources-needs-install"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "slow",
+      "id": "sources-needs-install~catalogue-slow~sources",
+      "page": "/sources",
+      "scene": "sources-needs-install"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "down",
+      "id": "sources-one~catalogue-down~sources",
+      "page": "/sources",
+      "scene": "sources-one"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "slow",
+      "id": "sources-one~catalogue-slow~sources",
+      "page": "/sources",
+      "scene": "sources-one"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "down",
+      "id": "sources-seventeen-two-same-name~catalogue-down~sources",
+      "page": "/sources",
+      "scene": "sources-seventeen-two-same-name"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "slow",
+      "id": "sources-seventeen-two-same-name~catalogue-slow~sources",
+      "page": "/sources",
+      "scene": "sources-seventeen-two-same-name"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "down",
+      "id": "updates-ready-four-sources~catalogue-down~sources",
+      "page": "/sources",
+      "scene": "updates-ready-four-sources"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "slow",
+      "id": "updates-ready-four-sources~catalogue-slow~sources",
+      "page": "/sources",
+      "scene": "updates-ready-four-sources"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "down",
+      "id": "updates-ready-same-name~catalogue-down~sources",
+      "page": "/sources",
+      "scene": "updates-ready-same-name"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "slow",
+      "id": "updates-ready-same-name~catalogue-slow~sources",
+      "page": "/sources",
+      "scene": "updates-ready-same-name"
+    }
+  ]
+}

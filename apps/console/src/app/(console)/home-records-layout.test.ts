@@ -17,7 +17,7 @@ test("resolved empty, failed and one-record timelines have their natural height"
     for (const state of ["empty", "failed", "one"]) {
       const html = renderToStaticMarkup(React.createElement(NewRecords, { entries: state === "one" ? [entry] : [], failed: state === "failed", now: Date.parse("2026-11-29T13:00:00Z"), timezoneOffset: 0 }));
       if (state === "empty") assert.match(html, /Your newest records will appear here\./);
-      if (state === "failed") { assert.match(html, /This could not be loaded\./); assert.match(html, /Try again/); }
+      if (state === "failed") { assert.match(html, /Couldn’t load new records\./); assert.match(html, /Try again/); }
       const page = await openShippedPage(browser, `<div class="rr-g-group rr-home-records">${html}</div>`, { extraCss: css, width: 390 });
       try {
         const layout = await page.locator(".rr-home-records").evaluate(element => ({ minHeight: getComputedStyle(element).minHeight, height: element.getBoundingClientRect().height }));

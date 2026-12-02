@@ -138,7 +138,7 @@ function PreviewCard({ preview }: { preview: ManualUploadPreview }) {
     <div className="rounded-md border border-border/80 bg-background px-4 py-3" data-testid="manual-upload-preview">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <p className="pdpp-eyebrow text-muted-foreground">What DataConnect found</p>
+          <p className="pdpp-eyebrow text-muted-foreground">File check</p>
           <p className="pdpp-body mt-1 font-medium text-foreground">{preview.uploadedFileName}</p>
         </div>
         <span className="pdpp-caption rounded-sm bg-muted px-2 py-1 text-muted-foreground">
@@ -157,7 +157,6 @@ function PreviewCard({ preview }: { preview: ManualUploadPreview }) {
       ) : null}
       {preview.warnings && preview.warnings.length > 0 ? (
         <div className="mt-3 rounded-sm border border-attention/30 bg-attention/10 px-3 py-2 text-attention">
-          <p className="pdpp-caption font-medium">Warnings</p>
           <ul className="mt-1 list-disc space-y-1 pl-4">
             {preview.warnings.map((warning) => (
               <li className="pdpp-caption text-muted-foreground" key={warning}>
@@ -288,7 +287,7 @@ function targetFromForm(
   const sourceTarget = new FormData(form).get("source_target");
   if (sourceTarget === "existing") {
     const existing = form.elements.namedItem("existing_connection_id");
-    if (!(existing instanceof HTMLSelectElement && existing.value.trim())) {
+    if (!((existing instanceof HTMLSelectElement || existing instanceof HTMLInputElement) && existing.value.trim())) {
       return { error: "Choose an existing source, or switch back to creating a new source." };
     }
     return { connectionId: existing.value.trim(), displayName: null };
@@ -580,8 +579,8 @@ async function importManualUploads(
   setState: SetUploadState
 ): Promise<string> {
   let { connectionId } = target;
-  let lastConnectionId: string | null = target.connectionId;
   let shouldRun = false;
+  let skippedDuplicate = false;
   for (let index = 0; index < files.length; index += 1) {
     const file = files[index] as File;
     // Sequential by necessity: the connectionId resolved from staging file N
@@ -598,22 +597,31 @@ async function importManualUploads(
     if (artifact.status === "failed") {
       throw new Error(artifactFailureMessage(artifact));
     }
-    if (artifact.status === "staged") {
+    if (artifact.status === "staged" || artifact.status === "duplicate") {
       if (!artifact.connection_id) {
-        throw new Error("Manual upload staged the file but did not return a connection id.");
+        throw new Error("Manual upload did not return a connection id.");
+      }
+      if (connectionId && artifact.connection_id !== connectionId) {
+        throw new Error("The import response names a different data source. Try again.");
+      }
+      if (!connectionId && artifact.status === "duplicate") {
+        // A new source was chosen: a copy already held by another source must not become the destination.
+        skippedDuplicate = true;
+        continue;
       }
       connectionId = connectionId ?? artifact.connection_id;
-      lastConnectionId = artifact.connection_id;
-      shouldRun = true;
-    } else if (artifact.status === "duplicate" && artifact.connection_id) {
-      lastConnectionId = lastConnectionId ?? artifact.connection_id;
+      shouldRun = shouldRun || artifact.status === "staged";
     }
   }
-  if (!lastConnectionId) {
-    throw new Error("Manual upload did not return a connection id.");
+  if (!connectionId) {
+    throw new Error(
+      skippedDuplicate
+        ? "These files were already imported into another source, so nothing was added to a new one."
+        : "Manual upload did not return a connection id."
+    );
   }
   if (!shouldRun) {
-    return statusHref(lastConnectionId, null);
+    return statusHref(connectionId, null);
   }
   setState({
     ok: null,
@@ -625,8 +633,8 @@ async function importManualUploads(
       totalFiles: files.length,
     },
   });
-  const started = await startImportRun(lastConnectionId);
-  return statusHref(lastConnectionId, started.run_id ?? null);
+  const started = await startImportRun(connectionId);
+  return statusHref(connectionId, started.run_id ?? null);
 }
 
 export function ManualUploadForm({
@@ -650,6 +658,7 @@ export function ManualUploadForm({
   const hasValidator = setup.validation_expectations.length > 0;
   const choosesTarget = !targetConnectionId && existingSources.length > 0;
   const firstExisting = existingSources[0];
+  const targetSource = existingSources.find((source) => source.connection_id === targetConnectionId);
 
   async function handleSubmit(event: SyntheticEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -680,6 +689,7 @@ export function ManualUploadForm({
     <form className="rr-g-form" onSubmit={handleSubmit}>
       <input name="connector_id" type="hidden" value={setup.connector_id} />
       {targetConnectionId ? <input name="connection_id" type="hidden" value={targetConnectionId} /> : null}
+      {targetConnectionId ? <p>This file will be added to {targetSource?.display_name || "the existing source you came from"}. <a href={`/connect/manual-upload/${encodeURIComponent(setup.connector_id)}`}>{fileCopy.separate}</a></p> : null}
       {choosesTarget && firstExisting ? (
         <fieldset className="rr-g-stack">
           <label className="rr-g-check">
@@ -750,7 +760,7 @@ export function ManualUploadForm({
       ) : null}
       {state.progress ? <ProgressCard progress={state.progress} /> : null}
       {state.preview ? <PreviewCard preview={state.preview} /> : null}
-      <p>DataConnect keeps a copy of the records you import on this computer.</p>
+      <p>DataConnect saves a copy of your imported records.</p>
       {note}
       <div className="rr-g-form__submit">
         <Button tone="filled" disabled={pending} name="intent" type="submit" value="import">

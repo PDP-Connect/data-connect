@@ -3,14 +3,20 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { parseConnectorInstallCatalogResponse } from "../../lib/connector-install-contract.ts";
 import { isRegistryUnreachableCatalogError } from "../../lib/connector-install-transient.ts";
-import { buildAddSourceList, notFreshCopy } from "./add-source-list-model.ts";
+import { buildAddSourceList } from "./add-source-list-model.ts";
+import { chase } from "./add-flow-fixtures.ts";
 import { AddSourceList } from "./add-source-list.tsx";
 
 (globalThis as typeof globalThis & { React: typeof React }).React = React;
+
+function render(element: React.ReactNode) {
+  return renderToStaticMarkup(<AppRouterContext.Provider value={{ refresh() {} } as never}>{element}</AppRouterContext.Provider>);
+}
 
 const FETCHED_AT = "2026-11-20T15:04:00.000Z";
 
@@ -41,44 +47,60 @@ test("only a 503 from the catalog route means the registry is out of reach with 
   assert.equal(isRegistryUnreachableCatalogError({ path: "/v1/owner/connector-install/status", status: 503 }), false);
 });
 
-test("the not-fresh line names the time and shows no codes", () => {
-  assert.equal(
-    notFreshCopy("Nov 20, 3:04 PM"),
-    "Couldn't check for new services. Showing the list from Nov 20, 3:04 PM."
-  );
-  assert.equal(notFreshCopy(null), "Couldn't check for new services.");
-});
-
-test("a list that is the kept copy shows the line above the services, in local time", () => {
+test("a list that is the kept copy shows one status and a check action", () => {
   const model = buildAddSourceList({
     catalog: [],
-    catalogTransientlyUnavailable: true,
+    existingAccountsUnavailable: false, catalogTransientlyUnavailable: true,
     existingConnectionIds: {},
     lifecycleFor: () => null,
   });
-  const html = renderToStaticMarkup(<AddSourceList model={model} notFresh={{ fetchedAt: FETCHED_AT }} query="" />);
+  const html = render(<AddSourceList model={model} notFresh={{ fetchedAt: FETCHED_AT }} query="" />);
   assert.match(html, /data-testid="add-source-not-fresh"/);
-  assert.match(html, /Couldn&#x27;t check for new services\. Showing the list from /);
+  assert.match(html, /Showing the last available list\..*Check again/);
   assert.doesNotMatch(html, /2026-11-20|T15:04|registry_unreachable|503|ghcr/);
-  const fresh = renderToStaticMarkup(<AddSourceList model={model} query="" />);
+  const fresh = render(<AddSourceList model={model} query="" />);
   assert.doesNotMatch(fresh, /add-source-not-fresh/);
 });
 
 test("services already installed still list when the catalog leg failed", () => {
   const model = buildAddSourceList({
     catalog: [
-      {
-        connectorKey: "github",
-        displayName: "GitHub",
-        icon: null,
-      } as never,
+      { ...chase, connectorKey: "github", displayName: "GitHub" },
     ],
-    catalogTransientlyUnavailable: true,
+    existingAccountsUnavailable: false, catalogTransientlyUnavailable: true,
     existingConnectionIds: { github: ["conn_1"] },
     lifecycleFor: () => null,
   });
   assert.deepEqual(
-    model.rows.map((row) => [row.displayName, row.added]),
-    [["GitHub", true]]
+    model.rows.map((row) => [row.displayName, row.accountCount]),
+    [["GitHub", 1]]
   );
+});
+
+test("empty, unmatched, stale and failed service reads each have their own next step", async () => {
+  const { AddSourceLoadFailed } = await import("./add-source-list.tsx");
+  const model = buildAddSourceList({
+    catalog: [], existingAccountsUnavailable: true, catalogTransientlyUnavailable: false,
+    existingConnectionIds: {}, lifecycleFor: () => null,
+  });
+  const empty = render(<AddSourceList model={model} query="" />);
+  const noMatch = render(<AddSourceList model={model} query="unlisted" />);
+  const stale = render(<AddSourceList model={model} notFresh={{ fetchedAt: null }} query="" />);
+  const failed = render(<AddSourceLoadFailed />);
+  assert.match(empty, /No services are available on this server yet\..*Server settings/);
+  assert.match(empty, /Couldn&#x27;t check your existing accounts\./);
+  assert.match(noMatch, /No services match .*unlisted.*Clear search/);
+  assert.match(stale, /Showing the last available list\..*Check again/);
+  assert.match(failed, /Couldn&#x27;t load services from DataConnect\..*Try again.*Server settings/);
+});
+
+test("a failed service read cannot rule out an unmatched search", () => {
+  const model = buildAddSourceList({
+    catalog: [], existingAccountsUnavailable: false, catalogTransientlyUnavailable: true,
+    existingConnectionIds: {}, lifecycleFor: () => null,
+  });
+  const html = render(<AddSourceList model={model} query="unlisted" />);
+  assert.match(html, /Couldn&#x27;t load services from DataConnect/);
+  assert.doesNotMatch(html, /No services match/);
+  assert.match(html, /Clear search/);
 });

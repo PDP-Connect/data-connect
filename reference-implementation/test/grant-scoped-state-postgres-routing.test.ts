@@ -32,8 +32,9 @@ import test from "node:test";
 import { closeDb, initDb } from "../server/db.ts";
 import { resolveGrantScopedStateGrant } from "../server/index.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 
 if (POSTGRES_URL) {
   test("resolveGrantScopedStateGrant reads from postgres when backend is postgres", async () => {

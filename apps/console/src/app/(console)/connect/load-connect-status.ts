@@ -6,46 +6,45 @@ import { selectedAssistant } from "./assistants.ts";
 import type { ConnectStatus } from "./connect-status.ts";
 
 /** Only current access and pending decisions belong in a connection status read. */
-export async function loadAppsForConnect(appId: string): Promise<ConnectStatus> {
-  const assistant = selectedAssistant(appId);
-  if (!assistant) {
+export async function loadAppsForConnect(appId: string, requestId?: string | null): Promise<ConnectStatus> {
+  if (!selectedAssistant(appId)) {
     throw new Error("Unknown assistant");
   }
   const [access, pending] = await Promise.all([listAppAccess(), listPendingApprovals()]);
+  // Which assistant the person chose selects instructions only; no request is matched to it.
+  const sorted = [...pending.data].sort((a, b) => b.created_at.localeCompare(a.created_at));
+  const approvals = sorted.slice(0, 12);
+  const requested = requestId && sorted.find((approval) => approval.approval_id === requestId);
+  if (requested && !approvals.includes(requested)) {
+    approvals[approvals.length - 1] = requested;
+  }
   const approvalNames: Record<string, string> = {};
   const approvalClients: ConnectStatus["approvalClients"] = {};
   // The pending list has no client display name on a first connection. Read the reviewed
   // request, rather than infer an assistant from an untrusted client-id hostname.
   await Promise.all(
-    pending.data.map(async (approval) => {
+    approvals.map(async (approval) => {
+      if (approval.kind === "consent" && approval.damaged) {
+        return;
+      }
       const registration = access.data.find((app) => app.client_id === approval.client_id);
       const known = registration?.client_name?.trim() || "";
       const review = await getPendingApprovalReview(approval.approval_id);
       approvalNames[approval.approval_id] =
-        review.kind === "consent" ? review.approval_review.client.client_display?.name?.trim() || known : known;
+        review.kind === "consent"
+          ? review.approval_review.client.client_display?.name?.trim() || approval.client?.display_name?.trim() || known
+          : known;
       if (review.kind === "consent") {
-        const client = review.approval_review.client;
-        let place = "no address given";
-        try {
-          const url = new URL(client.client_id);
-          if (url.protocol === "http:" || url.protocol === "https:") {
-            place = url.host;
-          }
-        } catch {
-          // Dynamically registered client ids are not web addresses.
-        }
-        // Approval reviews do not carry the server's resolved trust tier.
-        approvalClients[approval.approval_id] = { place, verified: false };
+        // The address is the one this server verified, never one read from the client's own id.
+        const place = approval.client?.verified_domain || "";
+        approvalClients[approval.approval_id] = { place, verified: Boolean(place) };
       }
     })
   );
-  const matches = (name: string) => name.toLowerCase() === assistant.name.toLowerCase();
-  const matchingApprovals = pending.data.filter((approval) => matches(approvalNames[approval.approval_id] || ""));
-  const approvals = matchingApprovals.slice(0, 12);
   return {
     appId,
-    moreApprovals: Math.max(0, matchingApprovals.length - approvals.length),
-    access: access.data.filter((app) => matches(app.client_name.trim())),
+    moreApprovals: Math.max(0, pending.data.length - approvals.length),
+    access: access.data,
     approvals,
     approvalClients: Object.fromEntries(
       approvals.flatMap((approval) => {

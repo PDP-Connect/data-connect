@@ -19,7 +19,7 @@ mock.module(new URL("./lib/data-source.ts", import.meta.url).href, { exports: { 
   getDatasetSummary: async () => { if (blocked === "summary") await gate; return null; },
   listTraces: async () => list(), listPendingApprovals: async () => list(),
   listExploreTimeline: async (options: { limit: number }) => {
-    timelineCalls++; assert.equal(options.limit, 8);
+    timelineCalls++; assert.equal(options.limit, 33);
     if (blocked === "records") await gate;
     if (timelineFails) throw new Error("timeline unavailable");
     return { data: timelineEmpty ? [] : [{ record_id: "record-1" }], has_more: false };
@@ -83,7 +83,7 @@ test("a failed newest-records read keeps the existing unavailable result", async
     const html = await recordsHtml(await Page({ searchParams: Promise.resolve({}) }));
     assert.equal(timelineCalls, 1);
     assert.equal(presentations, 0);
-    assert.match(html, /This could not be loaded\./);
+    assert.match(html, /Couldn’t load new records\./);
     assert.match(html, /Try again/);
   } finally { timelineFails = false; }
 });
@@ -113,7 +113,7 @@ test("an empty newest-records read renders the real empty copy", async () => {
   try {
     const html = await recordsHtml(await Page({ searchParams: Promise.resolve({}) }));
     assert.match(html, /Your newest records will appear here\./);
-    assert.doesNotMatch(html, /This could not be loaded/);
+    assert.doesNotMatch(html, /Couldn’t load new records/);
   } finally { timelineEmpty = false; }
 });
 

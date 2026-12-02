@@ -25,7 +25,7 @@ import { statfs } from "node:fs/promises";
 import { formatConnectorNameForDisplay } from "@pdpp/display";
 import type { PostgresDerivedIndexMaintenanceReceipt } from "./postgres-derived-index-maintenance.ts";
 import type { SemanticEmbeddingWarmStatus } from "./search-semantic.ts";
-import type { SearchIndexHealth } from "./search-index-health.ts";
+import { SEARCH_FAILURE_REASONS, type SearchIndexHealth } from "./search-index-health.ts";
 
 // Shape of a connector manifest as far as diagnostics care. We do not depend
 // on the validator-strict types here — diagnostics must survive partially-
@@ -79,7 +79,22 @@ export type SemanticIndexState = "built" | "building" | "stale";
 export interface SemanticIndexHealthReport {
   readonly behind_sources: readonly string[];
   readonly cause: "no_backend" | "profile_mismatch" | null;
+  /** For a profile mismatch, what differs (model names shortened); else null. */
+  readonly cause_detail: string | null;
+  /** Groups of records that failed to index repeatedly. */
+  readonly failed_groups: number;
   readonly kind: SearchIndexHealth["kind"];
+  /** Owner-safe reason for the latest failure across sources, one of a fixed set of sentences; null when none is stored. */
+  readonly last_reason: string | null;
+  /** When that failure was recorded (ISO); null with `last_reason`. */
+  readonly last_reason_at: string | null;
+  /** Groups the operator parked. */
+  readonly parked_groups: number;
+  readonly source_failures: readonly {
+    readonly connector_id: string;
+    readonly name: string;
+    readonly reason: string | null;
+  }[];
 }
 
 export type VectorIndexKind = "sqlite-vec" | "blob-flat";
@@ -1173,17 +1188,29 @@ function indexHealthReport(
   manifests: readonly DiagnosticsManifestEntry[]
 ): SemanticIndexHealthReport {
   const displayNames = new Map(manifests.map((entry) => [entry.manifest.connector_id, entry.manifest.display_name]));
-  const behindSources =
-    health.kind === "behind"
-      ? [
-          ...new Set(
-            health.connector_ids.map((connectorId) =>
-              formatConnectorNameForDisplay({ connectorId, displayName: displayNames.get(connectorId) ?? null })
-            )
-          ),
-        ]
-      : [];
-  return { behind_sources: behindSources, cause: health.kind === "broken" ? health.cause : null, kind: health.kind };
+  const sourceFailures = health.kind === "behind" ? health.source_failures.map((source) => {
+    const reason = source.last_reason ? SEARCH_FAILURE_REASONS[source.last_reason.category] : null;
+    const paused = "Indexing is paused until resumed";
+    return {
+      connector_id: source.connector_id,
+      name: formatConnectorNameForDisplay({
+        connectorId: source.connector_id,
+        displayName: displayNames.get(source.connector_id) ?? null,
+      }),
+      reason: source.parked ? (reason ? `${reason}. ${paused}` : paused) : reason,
+    };
+  }) : [];
+  return {
+    behind_sources: [...new Set(sourceFailures.map((source) => source.name))],
+    cause: health.kind === "broken" ? health.cause : null,
+    cause_detail: health.kind === "broken" && health.cause === "profile_mismatch" ? health.detail : null,
+    failed_groups: health.kind === "behind" ? health.failed_groups : 0,
+    kind: health.kind,
+    last_reason: health.kind === "behind" && health.last_reason ? SEARCH_FAILURE_REASONS[health.last_reason.category] : null,
+    last_reason_at: health.kind === "behind" ? (health.last_reason?.at ?? null) : null,
+    parked_groups: health.kind === "behind" ? health.parked_groups : 0,
+    source_failures: sourceFailures,
+  };
 }
 
 export function buildDeploymentDiagnostics(input: DeploymentDiagnosticsInput): DeploymentDiagnosticsReport {

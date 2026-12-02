@@ -115,10 +115,20 @@ export interface AppState {
   connectorUpdates: ConnectorUpdateInfo[]
   lastUpdateCheck: string | null
   isCheckingUpdates: boolean
+  connectorUpdateCheckStatus: ConnectorUpdateCheckStatus
   auth: AuthState
   connectedApps: ConnectedApp[]
   appConfig: AppConfig
 }
+
+export type ConnectorUpdateCheckStatus = "notChecked" | "checked" | "couldNotCheck"
+
+export type ConnectorUpdateCheckResult =
+  | { status: "checked"; updates: ConnectorUpdateInfo[] }
+  | {
+      status: "couldNotCheck"
+      reason: "catalogUnavailable" | "commandFailed"
+    }
 
 export interface RootState {
   app: AppState

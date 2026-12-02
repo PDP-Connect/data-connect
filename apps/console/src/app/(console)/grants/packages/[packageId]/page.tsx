@@ -37,9 +37,11 @@ import {
   getCumulativeClientAccess,
   getGrantPackage,
 } from "../../../lib/ref-client.ts";
-import { listConnectorManifests } from "../../../lib/rs-client.ts";
+import { loadGrantConnectorManifests } from "../../load-grant-connector-manifests.ts";
+import { ConnectorDetailsNotice } from "../../connector-details-notice.tsx";
 import { technicalClientCaption } from "../../client-caption.ts";
-import { activePackageAccesses, appSourceName, UNKNOWN_APP_NAME } from "../../app-access.ts";
+import { activePackageAccesses, appSourceNamer, UNKNOWN_APP_NAME } from "../../app-access.ts";
+import { loadSourceNames } from "../../load-source-names.ts";
 import { RemovePackageAccess } from "../../remove-access-confirmation.tsx";
 import { revokePackageAction } from "./revoke-action.ts";
 
@@ -67,7 +69,7 @@ export default async function GrantPackageDetailPage({
   const sp = await searchParams;
 
   let pkg: Awaited<ReturnType<typeof getGrantPackage>>;
-  const connectorManifests = await listConnectorManifests();
+  const { manifests: connectorManifests, unavailable: connectorDetailsUnavailable } = await loadGrantConnectorManifests();
   const connectorIcons = Object.fromEntries(
     connectorManifests.flatMap((manifest) => [
       [manifest.connector_id, manifest.icon] as const,
@@ -93,10 +95,15 @@ export default async function GrantPackageDetailPage({
     notFound();
   }
 
-  const summaries = await listGrants({ client_id: pkg.client_id, limit: 50 });
+  const [summaries, namesRead] = await Promise.all([
+    listGrants({ client_id: pkg.client_id, limit: 50 }),
+    readServerData(optionalServerData(loadSourceNames())),
+  ]);
+  const sourceNames = namesRead.available ? namesRead.data ?? undefined : undefined;
   const appName = summaries?.data.find((grant) => grant.client?.client_name?.trim())?.client?.client_name?.trim() ?? UNKNOWN_APP_NAME;
+  const appSourceName = appSourceNamer(connectorManifests);
   const activeChildren = activePackageAccesses(pkg.children);
-  const sources = [...new Set(activeChildren.flatMap((child) => appSourceName(child.source) ?? []))];
+  const sources = [...new Set(activeChildren.flatMap((child) => appSourceName(child.source, sourceNames) ?? []))];
   const childIds = new Set(pkg.children.map((child) => child.grant_id));
   const lastRead = summaries?.data.filter((grant) => childIds.has(grant.grant_id)).map((grant) => grant.last_at).sort().at(-1) ?? null;
 
@@ -130,6 +137,8 @@ export default async function GrantPackageDetailPage({
   return (
     <RecordroomShellWithPalette>
       <ThingPage title={appName} trail={navTrail("/grants", { label: appName })}>
+
+      {connectorDetailsUnavailable ? <ConnectorDetailsNotice /> : null}
 
       {sp.revoke_error ? (
         <p className="mb-4 text-[13px] text-destructive">Access could not be removed. Try again.</p>
@@ -221,7 +230,7 @@ export default async function GrantPackageDetailPage({
           <DataList>
             {pkg.children.map((child) => (
               <li key={child.grant_id}>
-                <ChildRow child={child} connectorIcons={connectorIcons} />
+                <ChildRow child={child} connectorIcons={connectorIcons} sourceLabel={appSourceName(child.source, sourceNames) ?? "Data source not available"} />
               </li>
             ))}
           </DataList>
@@ -303,12 +312,13 @@ export default async function GrantPackageDetailPage({
 function ChildRow({
   child,
   connectorIcons,
+  sourceLabel,
 }: {
+  sourceLabel: string;
   child: GrantPackageChild;
   connectorIcons: Readonly<Record<string, import("@pdpp/brand-react").ConnectorIconLike | null | undefined>>;
 }) {
   const grantHref = `/grants/${encodeURIComponent(child.grant_id)}`;
-  const sourceLabel = describeSource(child.source);
   const memberStatus = child.member_status === child.grant_status ? null : child.member_status;
   const connectorId = child.source?.kind === "connector" ? child.source.connector_id ?? child.source.id : null;
   return (
@@ -344,11 +354,4 @@ function ChildRow({
       </div>
     </Link>
   );
-}
-
-function describeSource(source: GrantPackageChild["source"]): string {
-  if (!source) {
-    return "Data source not available";
-  }
-  return appSourceName(source) ?? "Data source not available";
 }

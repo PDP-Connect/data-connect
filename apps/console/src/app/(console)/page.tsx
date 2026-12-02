@@ -1,10 +1,10 @@
-import { Suspense, type CSSProperties } from "react";
-import { NewRecords } from "./components/views/new-records.tsx";
+import { Suspense, type ComponentProps, type CSSProperties } from "react";
 import { RowGroup } from "./components/row.tsx";
 import "./home-records.css";
 import { cookies } from "next/headers";
 import { HomeSetup } from "./components/views/home-setup.tsx";
 import { needsHomeSetup } from "./components/views/setup-state.ts";
+import { HOME_RECORD_SAMPLE, NewRecords } from "./components/views/new-records.tsx";
 import { presentTimelineRecords } from "@pdpp/operator-ui/explore/explore-data-assembler";
 import { readPersonOffset } from "./history/server-day.ts";
 // Copyright The PDP-Connect Contributors
@@ -26,6 +26,8 @@ import { liveDashboardDataSource } from "./lib/data-source.ts";
 import { readAddSourceCatalog } from "./sources/add/add-source-catalog-read.ts";
 import { buildAddSourceList } from "./sources/add/add-source-list-model.ts";
 import { getReferencePublicOrigin } from "./lib/owner-token.ts";
+import { readTodayKindChoices } from "./lib/show-on-today.ts";
+import { todayHomeInputs, type TodayKindChoices } from "./lib/today-choices.ts";
 import {
   type DatasetSummary,
   type AppAccess,
@@ -42,6 +44,7 @@ export const dynamic = "force-dynamic";
 
 const HREFS: HomeHrefs = {
   addSource: "/sources/add",
+  approval: (id) => `/grants/approvals/${encodeURIComponent(id)}`,
   connect: "/connect",
   deployment: dashboardRoutes.section.deployment,
   deploymentTokens: dashboardRoutes.section.deploymentTokens,
@@ -93,7 +96,7 @@ async function loadHomeInputs(params: Record<string, string | string[] | undefin
       "source_page",
       () =>
         loadConnectorSummaryPage(pageState, (opts) =>
-          ds.listConnectorSummaries({ ...opts, includeFleetHealth: false }),
+          ds.listConnectorSummaries({ ...opts, includeFleetHealth: false, sourcesVisibility: true }),
         ),
       { kind: "error" as const, message: "Could not load this page." },
     ),
@@ -155,13 +158,13 @@ function stripScheme(url: string): string {
 
 type HomeTimeline = { kind: "data"; read: SafeRead<Awaited<ReturnType<typeof liveDashboardDataSource.listExploreTimeline>> | null> } | { kind: "error"; error: unknown };
 
-async function HomeRecentRecords({ timeline, sources, now, timezoneOffset }: { timeline: Promise<HomeTimeline>; sources: HomeInputs["sourcePage"]["sources"]; now: number; timezoneOffset: number }) {
+async function HomeRecentRecords({ timeline, sources, hiddenKinds, now, timezoneOffset }: { timeline: Promise<HomeTimeline>; sources: HomeInputs["sourcePage"]["sources"]; hiddenKinds: NonNullable<ComponentProps<typeof NewRecords>["hiddenKinds"]>; now: number; timezoneOffset: number }) {
   const settled = await timeline;
   if (settled.kind === "error") throw settled.error;
   const page = settled.read.value;
   const recent = page === null ? { value: [], issue: settled.read.issue }
     : await safeRead("recent_records", () => presentTimelineRecords(page.data, sources, liveDashboardDataSource), []);
-  return <NewRecords entries={recent.value} failed={recent.issue !== null} now={now} timezoneOffset={timezoneOffset} />;
+  return <NewRecords entries={recent.value} failed={recent.issue !== null} hiddenKinds={hiddenKinds} now={now} timezoneOffset={timezoneOffset} />;
 }
 
 export default async function DashboardPage({
@@ -173,7 +176,7 @@ export default async function DashboardPage({
   const demoValue = typeof params.demo === "string" ? params.demo : undefined;
   const demo = process.env.NODE_ENV !== "production" && demoValue ? demoValue : undefined;
   const timeline: Promise<HomeTimeline> = demo ? Promise.resolve({ kind: "data", read: { value: null, issue: null } })
-    : safeRead<Awaited<ReturnType<typeof liveDashboardDataSource.listExploreTimeline>> | null>("recent_records", () => liveDashboardDataSource.listExploreTimeline({ limit: 8 }), null)
+    : safeRead<Awaited<ReturnType<typeof liveDashboardDataSource.listExploreTimeline>> | null>("recent_records", () => liveDashboardDataSource.listExploreTimeline({ limit: HOME_RECORD_SAMPLE + 1 }), null)
       .then(read => ({ kind: "data" as const, read }), error => ({ kind: "error" as const, error }));
   const contextRead = (async () => {
     if (demo) {
@@ -205,7 +208,9 @@ export default async function DashboardPage({
     activeToken: data.activeTokenCount > 0,
     known: !data.dataSourceError && !data.appError && !data.summaryError,
   });
-  const recordsSlot = demo ? undefined : (
+  const todayChoices: TodayKindChoices = setup ? { hidden: [], state: "ready" } : await readTodayKindChoices();
+  const today = todayHomeInputs(todayChoices);
+  const recordsSlot = demo || data.firstRun || data.noSources ? undefined : (
     <div className="rr-g-group rr-home-records">
       <Suspense fallback={
         <div aria-busy="true" className={data.recordPlaceholderRows > 0 ? "rr-home-records__pending" : undefined} style={{ "--home-record-rows": data.recordPlaceholderRows } as CSSProperties}>
@@ -214,13 +219,13 @@ export default async function DashboardPage({
             : <RowGroup label="New in your data" action={<a href="/explore">Explore</a>}><span /></RowGroup>}
         </div>
       }>
-        <HomeRecentRecords timeline={timeline} sources={inputs.sourcePage.sources} now={inputs.now.getTime()} timezoneOffset={-offset} />
+        <HomeRecentRecords timeline={timeline} hiddenKinds={today.hiddenTodayKinds} sources={inputs.sourcePage.sources} now={inputs.now.getTime()} timezoneOffset={-offset} />
       </Suspense>
     </div>
   );
   return (
     <RecordroomShellWithPalette host={host}>
-      {setup ? <HomeSetup data={data} /> : <StandingOverview data={data} notice={notice} recordsSlot={recordsSlot} now={inputs.now.getTime()} timezoneOffset={-offset} />}
+      {setup ? <HomeSetup data={data} /> : <StandingOverview data={data} notice={notice} recordsSlot={recordsSlot} hiddenTodayKinds={today.hiddenTodayKinds} todayChoicesUnavailable={today.todayChoicesUnavailable} now={inputs.now.getTime()} timezoneOffset={-offset} />}
     </RecordroomShellWithPalette>
   );
 }
