@@ -100,6 +100,16 @@ function isGithubReleaseArtifactUrl(value) {
   }
 }
 
+// Logs carry the address without its query or fragment, which can hold a credential.
+export function urlForLog(value) {
+  try {
+    const url = new URL(value)
+    return `${url.origin}${url.pathname}`
+  } catch {
+    return "(unparseable URL)"
+  }
+}
+
 const RELEASE_REDIRECT_LIMIT = 5
 const RELEASE_REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])
 
@@ -152,7 +162,7 @@ async function fetchGithubReleaseArtifact(fetchImpl, url, options) {
 export function createRetryingReleaseFetch({
   fetchImpl = fetch,
   onRetry = ({ url, status }) =>
-    console.warn(`[resolve-connectors] retrying ${url} after HTTP ${status}`),
+    console.warn(`[resolve-connectors] retrying ${urlForLog(url)} after HTTP ${status}`),
 } = {}) {
   return async (url, options) => {
     const isLegacyArtifact = isLegacyReleaseArtifactUrl(url)

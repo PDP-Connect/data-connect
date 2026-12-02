@@ -28,6 +28,7 @@ import {
   authorOciProfile,
   checkInstalledLock,
   createRetryingReleaseFetch,
+  urlForLog,
   installConnectorsAtomically,
   ociCertificateIdentityResolver,
   LOCKED_ARTIFACT_SOURCE,
@@ -67,6 +68,13 @@ describe("legacy connector release downloads", () => {
       )
     }
   }
+
+  it("logs a release address without its query or fragment", () => {
+    expect(
+      urlForLog("https://github.com/o/r/releases/download/t/a.tgz?token=secret#frag"),
+    ).toBe("https://github.com/o/r/releases/download/t/a.tgz")
+    expect(urlForLog("not a url")).toBe("(unparseable URL)")
+  })
 
   it("re-requests the release URL after two asset 618 responses", async () => {
     let releases = 0
