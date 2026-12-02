@@ -8,11 +8,11 @@ import {
   jitteredExponentialDelayMs,
   parseRetryAfterMs,
   RetryExhaustedError,
-  redactTransportDetail,
   retryAfterMsFromHeaders,
   retryHttp,
   TerminalHttpStatusError,
 } from "./http-retry.ts";
+import { redactFreeText as redactTransportDetail } from "./redact-text.ts";
 
 test("parseRetryAfterMs: accepts delta seconds and HTTP dates", () => {
   assert.equal(parseRetryAfterMs("12"), 12_000);
@@ -476,7 +476,9 @@ test("describeThrownTransportError: a redacted-to-empty link is dropped rather t
 });
 
 test("redactTransportDetail: a Digest header's quoted parameters cannot survive", () => {
-  const redacted = redactTransportDetail('proxy said Authorization: Digest username="u", response="fake-digest-0000", nonce="fake-nonce-0000" ECONNRESET');
+  const redacted = redactTransportDetail(
+    'proxy said Authorization: Digest username="u", response="fake-digest-0000", nonce="fake-nonce-0000" ECONNRESET'
+  );
   assert.doesNotMatch(redacted, /fake-digest-0000|fake-nonce-0000/);
   assert.match(redacted, /ECONNRESET/);
 });

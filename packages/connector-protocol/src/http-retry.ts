@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { redactFreeText as redactTransportDetail } from "./redact-text.ts";
+import { redactFreeText } from "./redact-text.ts";
 
 export interface HttpRetryResponse {
   headers?: Record<string, string | undefined>;
@@ -108,9 +108,7 @@ export class RetryExhaustedError extends Error {
  */
 const THROWN_CAUSE_DETAIL_MAX = 120;
 
-// Redaction of third-party transport text lives in ./redact-text.ts (browser-safe, shared with
-// the console); this name stays for transport callers.
-export { redactTransportDetail };
+// Redaction of third-party transport text lives in ./redact-text.ts (browser-safe, shared with the console).
 
 /**
  * Describe a THROWN transport failure well enough to act on it.
@@ -131,20 +129,20 @@ export { redactTransportDetail };
  * Walks the `.cause` chain (bounded) because undici nests one level deep and a
  * future transport may nest further. Every link — including the outer message,
  * which is equally third-party text — is passed through
- * {@link redactTransportDetail} BEFORE it is bounded, so a URL, credential, or
+ * {@link redactFreeText} BEFORE it is bounded, so a URL, credential, or
  * email cannot reach terminal text either whole or as a truncated fragment. The
  * caller owns attaching its own redacted endpoint.
  */
 export function describeThrownTransportError(error: unknown): string {
   if (!(error instanceof Error)) {
-    return redactTransportDetail(String(error));
+    return redactFreeText(String(error));
   }
-  const parts: string[] = [redactTransportDetail(error.message)];
+  const parts: string[] = [redactFreeText(error.message)];
   let cause: unknown = error.cause;
   for (let depth = 0; depth < 3 && cause instanceof Error; depth += 1) {
     const { code, message: causeMessage } = cause as Error & { code?: unknown };
     // Redact first, bound second: a mid-token slice of a secret is still a leak.
-    const body = redactTransportDetail(causeMessage);
+    const body = redactFreeText(causeMessage);
     const bounded = body.length > THROWN_CAUSE_DETAIL_MAX ? `${body.slice(0, THROWN_CAUSE_DETAIL_MAX)}…` : body;
     // The `code` is appended AFTER bounding and is never truncated: it is the
     // highest-value part of the link (it classifies the fault and is what the
