@@ -20,6 +20,7 @@ const calls: { fetches: { auth: string | null; method: string; url: string }[]; 
   fetches: [],
   packages: [],
 };
+let missingGrant = false;
 
 mock.module("next/cache", { namedExports: { revalidatePath: () => {} } });
 mock.module("next/navigation", {
@@ -28,6 +29,16 @@ mock.module("next/navigation", {
       throw new Redirect(target);
     },
   },
+});
+
+test("missing app access is refused in place without revoking", async () => {
+  missingGrant = true;
+  calls.fetches = [];
+  const { revokeGrantAccessAction } = await import("./revoke-action.ts");
+  const result = await revokeGrantAccessAction(form([["grant_id", "missing"], ["confirm_revoke", "yes"], ["return_to", "/grants/missing"]]));
+  assert.deepEqual(result, { message: "That access was already removed." });
+  assert.deepEqual(calls.fetches, []);
+  missingGrant = false;
 });
 mock.module("../../lib/dashboard-access.ts", {
   namedExports: {
@@ -41,6 +52,8 @@ mock.module("../../lib/owner-token.ts", {
 });
 mock.module("../../lib/ref-client.ts", {
   namedExports: {
+    listGrants: async ({ q }: { q: string }) => ({ data: missingGrant ? [] : [{ grant_id: q }] }),
+    getGrantPackage: async (id: string) => ({ grant_package_id: id }),
     revokeGrantPackage: async (packageId: string) => {
       calls.packages.push(packageId);
     },

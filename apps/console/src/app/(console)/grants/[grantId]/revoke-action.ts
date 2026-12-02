@@ -7,7 +7,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { getAsInternalUrl, getOwnerToken } from "../../lib/owner-token.ts";
 import { requireDashboardAccess } from "../../lib/dashboard-access.ts";
-import { revokeGrantPackage } from "../../lib/ref-client.ts";
+import { getGrantPackage, listGrants, revokeGrantPackage } from "../../lib/ref-client.ts";
 
 function asString(value: FormDataEntryValue | null): string {
   return typeof value === "string" ? value.trim() : "";
@@ -36,6 +36,18 @@ export async function revokeGrantAccessAction(formData: FormData) {
   const grantIds = formIds(formData, "grant_id");
   if (asString(formData.get("confirm_revoke")) !== "yes" || (grantIds.length === 0 && packageIds.length === 0)) {
     redirect(path);
+  }
+
+  try {
+    for (const packageId of packageIds) {
+      if (!await getGrantPackage(packageId)) return { message: "That access was already removed." };
+    }
+    for (const grantId of grantIds) {
+      const grants = await listGrants({ limit: 5, q: grantId });
+      if (!grants.data.some((grant) => grant.grant_id === grantId)) return { message: "That access was already removed." };
+    }
+  } catch {
+    return { message: "Access could not be removed. Try again." };
   }
 
   try {

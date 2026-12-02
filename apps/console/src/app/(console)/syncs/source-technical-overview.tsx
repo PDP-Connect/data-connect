@@ -135,7 +135,7 @@ export default async function RunsPage({ searchParams }: { searchParams: Promise
               This could not be loaded. <Link className="text-primary underline" href="/syncs">Try again</Link>.
             </p>
             <details className="mt-4">
-              <summary className="min-h-11 cursor-pointer py-2 text-[13px] text-muted-foreground">Details</summary>
+              <summary className="min-h-11 cursor-pointer py-2 text-[13px] text-muted-foreground">Server connection help</summary>
               <ServerUnreachable />
             </details>
           </TechnicalPage>
