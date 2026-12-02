@@ -21,12 +21,15 @@ let failingRoutes: Record<string, number> = {};
 let failureBody = "not served";
 /** Milliseconds the fake server waits before answering a route suffix. */
 let routeDelays: Record<string, number> = {};
+let catalogNeverResolves = false;
 
 mock.module("server-only", { namedExports: {} });
 mock.module("./verify-session.ts", { namedExports: { verifyDashboardSession: async () => undefined } });
 mock.module("./owner-token.ts", {
   namedExports: {
     getOwnerToken: async () => "token",
+    getAsInternalUrl: () => "http://reference.invalid",
+    withOwnerSessionCookie: async (init: RequestInit) => init,
     getRsInternalUrl: () => "http://reference.invalid",
     ReferenceServerUnreachableError: class extends Error {},
     ResourceServerHttpError: class extends Error {
@@ -42,6 +45,7 @@ mock.module("./owner-token.ts", {
 });
 globalThis.fetch = (async (url: string | URL | Request) => {
   const path = String(url);
+  if (catalogNeverResolves && path.includes("/connector-install/catalog")) return await new Promise<Response>(() => {});
   const delay = Object.entries(routeDelays).find(([suffix]) => path.endsWith(suffix));
   if (delay) {
     await new Promise((resolve) => setTimeout(resolve, delay[1]));
@@ -240,4 +244,31 @@ test("a busy catalog without saved results keeps known services and shows a fail
     failingRoutes = {};
     failureBody = "not served";
   }
+});
+
+test("Add Source shows the internet instruction when its catalog never answers", async (t) => {
+  const { default: Page } = await import("../sources/add/page.tsx");
+  const { CommandPaletteProvider } = await import("../components/command-palette.tsx");
+  catalogNeverResolves = true;
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const pending = Page({ searchParams: Promise.resolve({}) });
+    await new Promise(resolve => setImmediate(resolve));
+    t.mock.timers.tick(10_000);
+    const html = renderToStaticMarkup(createElement(AppRouterContext.Provider, { value: { refresh() {} } as never }, createElement(CommandPaletteProvider, null, await pending)));
+    assert.ok(html.includes("DataConnect needs the internet to add a data source. Check your connection, then try again."));
+    assert.ok(html.includes("Try again"));
+  } finally { catalogNeverResolves = false; }
+});
+
+test("Add Source shows the internet instruction immediately when the registry is unreachable", async (t) => {
+  const { default: Page } = await import("../sources/add/page.tsx");
+  const { CommandPaletteProvider } = await import("../components/command-palette.tsx");
+  failingRoutes = { "/catalog?bounded=1": 503 };
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const html = renderToStaticMarkup(createElement(AppRouterContext.Provider, { value: { refresh() {} } as never }, createElement(CommandPaletteProvider, null, await Page({ searchParams: Promise.resolve({}) }))));
+    assert.ok(html.includes("DataConnect needs the internet to add a data source. Check your connection, then try again."));
+    assert.ok(html.includes("Try again"));
+  } finally { failingRoutes = {}; }
 });
