@@ -128,11 +128,11 @@ async function seedActiveFixtureBinding(manifest: Record<string, unknown>, accou
   });
 }
 
-async function registerClient(asUrl: string): Promise<{ client_id: string }> {
+async function registerClient(asUrl: string, name = "Hosted MCP picker runtime client"): Promise<{ client_id: string }> {
   const resp = await fetch(`${asUrl}/oauth/register`, {
     body: JSON.stringify({
       application_type: "web",
-      client_name: "Hosted MCP picker runtime client",
+      client_name: name,
       grant_types: ["authorization_code", "refresh_token"],
       redirect_uris: ["https://client.example/callback"],
       response_types: ["code"],
@@ -173,7 +173,7 @@ function mustExist<T>(value: T | null | undefined, description: string): T {
 // verify GET /oauth/authorize hands off to the console, then open the server
 // picker for the same challenge. The unheld third catalog entry proves the
 // picker filters registered sources through owner holdings.
-async function openPickerDom(spotifyAccounts = 1, runPickerScript = true) {
+async function openPickerDom(spotifyAccounts = 1, runPickerScript = true, clientName?: string) {
   const server = await startOpenTestServer();
   try {
     const asUrl = `http://localhost:${server.asPort}`;
@@ -185,7 +185,7 @@ async function openPickerDom(spotifyAccounts = 1, runPickerScript = true) {
       await seedActiveFixtureBinding(spotify, `account ${index}`);
     }
     await seedActiveFixtureBinding(github);
-    const client = await registerClient(asUrl);
+    const client = await registerClient(asUrl, clientName);
 
     const verifier = randomBytes(32).toString("base64url");
     const authorizeUrl = new URL(`${asUrl}/oauth/authorize`);
@@ -396,6 +396,31 @@ test("a confirmation needs the saved record's one-time reference", async () => {
     await review.text();
     assert.equal((await post(withReference("guessed"))).status, 400);
     assert.equal(getDb().prepare("SELECT count(*) AS count FROM grants").get()?.count, 0);
+  } finally {
+    await p.close();
+  }
+});
+
+test("the no-script pages limit a long app name to 60 characters", async () => {
+  const longName = `Name${"x".repeat(100)}`;
+  const p = await openPickerDom(1, false, longName);
+  try {
+    const url = `http://localhost:${p.server.asPort}/oauth/authorize/mcp-package`;
+    const window = p.dom.window as MinimalWindow;
+    const source = mustExist(p.sources()[0], "source");
+    mustExist(p.sourceBoxIn(source), "source checkbox").checked = true;
+    mustExist(p.streamsIn(source)[0], "kind checkbox").checked = true;
+    const body = new URLSearchParams(Array.from(new window.FormData(p.form)));
+    body.set("decision", "allow");
+    const picker = window.document.querySelector("body")?.textContent ?? "";
+    const review = await fetch(url, { body, method: "POST", redirect: "manual" });
+    assert.equal(review.status, 200);
+    const reviewText = (new JSDOM(await review.text()).window as MinimalWindow).document.querySelector("body")?.textContent ?? "";
+    for (const text of [picker, reviewText]) {
+      assert.ok(text.includes("Name"), "the page names the app");
+      assert.ok(!text.includes(longName), "the full long name is not shown");
+      assert.ok(!text.includes("x".repeat(61)), "no run of the name exceeds the limit");
+    }
   } finally {
     await p.close();
   }
