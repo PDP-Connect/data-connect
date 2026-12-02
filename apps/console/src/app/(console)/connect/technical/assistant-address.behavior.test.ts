@@ -41,7 +41,7 @@ test("technical details use the selected address for the plain and registered-cl
   const render = async () => renderToStaticMarkup(await ConnectTechnicalPage({ searchParams: Promise.resolve({}) }));
   serverAddress = { kind: "this-computer", address: "http://[::1]:17982", mcpUrl: "http://[::1]:17982/mcp" };
   const local = await render();
-  assert.match(local, /only on this computer/);
+  assert.ok(local.includes("This address works only on this computer."));
   assert.ok(local.includes("http://[::1]:17982/mcp"));
   assert.doesNotMatch(local, /Add a custom app and paste/);
   serverAddress = { kind: "public", address: "https://data.example.test", mcpUrl: "https://data.example.test/mcp" };

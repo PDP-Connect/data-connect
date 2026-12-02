@@ -11,8 +11,7 @@ Object.assign(globalThis, { React });
 const cases: ServerAddress[] = [
   { kind: "unknown" },
   { kind: "public", address: "https://maple.example.test", mcpUrl: "https://maple.example.test/mcp" },
-  { kind: "this-computer", address: "http://127.0.0.1:18700", mcpUrl: null },
-  { kind: "this-computer", address: null, mcpUrl: null },
+  { kind: "this-computer", address: "http://127.0.0.1:18700", mcpUrl: "http://127.0.0.1:18700/mcp" },
 ];
 for (const serverAddress of cases) test(`server Remote access displays only reported addresses: ${JSON.stringify(serverAddress)}`, () => {
   const html = renderToStaticMarkup(createElement(ServerRemoteAccess, { serverAddress }));

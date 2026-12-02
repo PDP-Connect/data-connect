@@ -6,7 +6,7 @@ import { addressReach, mcpEndpoint } from "./remote-access.ts";
 
 export type ServerAddress =
   | { kind: "public"; address: string; mcpUrl: string }
-  | { kind: "this-computer"; address: string | null; mcpUrl: string | null }
+  | { kind: "this-computer"; address: string; mcpUrl: string }
   | { kind: "unknown"; address?: never; mcpUrl?: never };
 
 type Environment = DeploymentDiagnostics["environment"];
@@ -48,8 +48,8 @@ export function classifyServerAddress(environment: Environment | null, remoteSta
   const loopback = host && isIP(host) !== 0
     && addressReach(`http://${host.includes(":") ? `[${host}]` : host}`).kind === "this-computer";
 
-  if (noPublication && loopback && (advertisedReach === "this-computer" || (advertised?.provenance === "absent" && advertised.value === null))) {
-    return { kind: "this-computer", address, mcpUrl: null };
+  if (noPublication && loopback && address && advertisedReach === "this-computer") {
+    return { kind: "this-computer", address, mcpUrl: mcpEndpoint(address) };
   }
   return { kind: "unknown" };
 }

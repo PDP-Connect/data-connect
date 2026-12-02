@@ -25,7 +25,7 @@ import { optionalServerData, readServerData } from "../../lib/server-read.ts";
 import { Row } from "../../components/row.tsx";
 import { keyStorageSetupGuide } from "../../sources/add/connect-copy.ts";
 import { loadServerAddress } from "../load-server-address.ts";
-import { mcpEndpoint, SERVER_ADDRESS_UNCHECKED } from "../remote-access.ts";
+import { mcpEndpoint, SAME_COMPUTER_ADDRESS_NOTE, SERVER_ADDRESS_UNCHECKED } from "../remote-access.ts";
 import type { ServerAddress } from "../server-address.ts";
 import { createCimdClientIdentityAction, deleteCimdClientIdentityAction } from ".././actions.ts";
 import { buttonClass } from "../../components/button.tsx";
@@ -308,9 +308,9 @@ export default async function ConnectPage({ searchParams }: { searchParams: Prom
       throw err;
     }
   }
-  const targets = serverAddress.address && serverAddress.mcpUrl
-    ? buildConnectTargets(serverAddress.address, serverAddress.mcpUrl)
-    : null;
+  const targets = serverAddress.kind === "unknown"
+    ? null
+    : buildConnectTargets(serverAddress.address, serverAddress.mcpUrl);
   const reach = serverAddress.kind;
   const selected =
     identities.find((identity) => identity.document_id === params.client_identity) ?? identities[0] ?? null;
@@ -358,14 +358,14 @@ export default async function ConnectPage({ searchParams }: { searchParams: Prom
         ) : (
           <>
             <p className="rr-g-text-small text-muted-foreground">
-              {reach === "unknown" ? SERVER_ADDRESS_UNCHECKED : "This server works only on this computer."}
+              {SERVER_ADDRESS_UNCHECKED}
             </p>
             <Row external href={keyStorageSetupGuide} name="Server setup guide" />
           </>
         )}
         {targets && reach === "this-computer" ? (
           <p className="rr-g-text-small text-muted-foreground">
-            This address is only on this computer. Set up{" "}
+            {SAME_COMPUTER_ADDRESS_NOTE} Set up{" "}
             <Link className="text-primary underline-offset-2 hover:underline" href="/settings/remote-access">
               Remote access
             </Link>{" "}

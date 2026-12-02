@@ -5,6 +5,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { mcpEndpoint } from "./remote-access.ts";
+import { classifyServerAddress } from "./server-address.ts";
 import { ConnectView } from "./connect-page.tsx";
 import { assistants, assistantNeedsAddress } from "./assistants.ts";
 import { buildAppPractice } from "../grants/app-practice.ts";
@@ -53,12 +55,16 @@ test("an unknown server address leaves setup help with no address or local avail
   }
 });
 
-const loopbackServer = { kind: "this-computer", address: "http://localhost:18700", mcpUrl: null } as const;
+const localOrigin = "http://127.0.0.1:17842";
+const loopbackServer = classifyServerAddress([
+  { name: "PDPP_BIND_HOST", provenance: "present", secret: false, value: "127.0.0.1" },
+  { name: "PDPP_REFERENCE_ORIGIN", provenance: "present", secret: false, value: localOrigin },
+], { routes: [], journalScan: "ok", journalUnreadable: 0, operationsAvailable: true });
 const loopbackDesktop = { kind: "this-computer", address: "http://127.0.0.1:7664", mcpUrl: "http://127.0.0.1:7664/mcp" } as const;
 
 test("the same-computer chooser identifies the assistant that can use the address", () => {
   const html = render({ origin: "http://localhost:18700", apps: [], serverAddress: loopbackDesktop });
-  assert.doesNotMatch(render({ origin: "http://localhost:18700", apps: [], serverAddress: loopbackServer }), /Works with this address/);
+  assert.ok(render({ origin: "http://localhost:18700", apps: [], serverAddress: loopbackServer }).includes("Works with this address"));
   for (const assistant of assistants) {
     const row = html.match(new RegExp(`<a[^>]+href="/connect\\?app=${assistant.id}"[^>]*>[\\s\\S]+?</a>`))?.[0];
     assert.ok(row);
@@ -82,8 +88,9 @@ test("internet assistants wait for an address while the desktop command uses the
       serverAddress: loopbackDesktop,
       remoteAccess: React.createElement("p", null, "Existing turn-on component"),
     });
-    if (app.id === "claude-code") {
-      assert.match(html, /aria-label="Command"/);
+    if (app.id === "claude-code" || app.id === "other") {
+      assert.ok(html.includes(app.id === "claude-code" ? 'aria-label="Command"' : 'aria-label="Server address"'));
+      assert.ok(html.includes("This address works only on this computer."));
       assert.match(html, /http:\/\/127\.0\.0\.1:7664\/mcp/);
       assert.doesNotMatch(html, /localhost:18700/);
     } else {
@@ -414,11 +421,22 @@ test("an assistant with a relative or schemeless address still renders", () => {
   }
 });
 
-test("another app uses sentence case and the generic address step", () => {
-  const html = render({ origin: "http://localhost:18700", apps: [], appId: "other", serverAddress: loopbackServer });
-  assert.match(html, /Connect another app/);
-  assert.match(html, /Get an address the app can reach/);
-  assert.doesNotMatch(html, /Connect Another app|Get an address Another app/);
+test("same-computer assistants copy the configured self-hosted address through either browser hostname", () => {
+  for (const origin of ["http://localhost:17842", localOrigin]) {
+    for (const appId of ["claude-code", "other"]) {
+      const html = render({ origin, apps: [], appId, serverAddress: loopbackServer });
+      assert.ok(html.includes(appId === "claude-code" ? 'aria-label="Command"' : 'aria-label="Server address"'));
+      assert.ok(html.includes(mcpEndpoint(localOrigin)));
+      assert.ok(html.includes("This address works only on this computer."));
+      for (const text of ["localhost:17842", "Server setup guide", "Get an address", "Connect Another app"]) {
+        assert.ok(!html.includes(text));
+      }
+      assert.ok(html.includes("Waiting for"));
+    }
+  }
+});
+
+test("an internet assistant keeps its address guidance and links to the local choices", () => {
   const named = render({ origin: "http://localhost:18700", apps: [], appId: "chatgpt", serverAddress: loopbackServer });
   assert.match(named, /Connect ChatGPT/);
   assert.match(named, /Get an address ChatGPT can reach/);
@@ -426,20 +444,20 @@ test("another app uses sentence case and the generic address step", () => {
   assert.match(named, /To use ChatGPT, give this server an address the internet can reach\. The server setup guide shows how\. If someone else runs this server, ask them\./);
   assert.match(named, /An address does not open your data\./);
   assert.match(named, /Server setup guide<\//);
+  assert.ok(named.includes('href="/connect">Claude Code and other apps on this computer can connect now.</a>'));
   assert.doesNotMatch(named, /localhost:18700|aria-label="Server address"/);
   assert.doesNotMatch(named, /Other ways/);
 });
 
-test("the same-computer advice is only for blocked assistants on a self-hosted loopback address", () => {
+test("desktop keeps its address options and public or unknown addresses omit the local advice", () => {
   const base = { apps: [] };
   const desktop = render({ ...base, origin: "http://localhost:18700", appId: "chatgpt", serverAddress: loopbackDesktop, remoteAccess: "Desktop address options" });
   assert.match(desktop, /Desktop address options/);
   assert.match(desktop, /Other ways/);
+  assert.ok(desktop.includes("Claude Code and other apps on this computer can connect now."));
   for (const html of [
-    desktop,
     render({ ...base, origin: "http://192.168.2.1:18700", appId: "chatgpt" }),
     render({ ...base, origin: "https://data.example", appId: "chatgpt" }),
-    render({ ...base, origin: "http://127.0.0.1:18700", appId: "claude-code", serverAddress: loopbackDesktop }),
   ]) {
     assert.doesNotMatch(html, /works only on this computer|Use an assistant on this computer instead/);
   }

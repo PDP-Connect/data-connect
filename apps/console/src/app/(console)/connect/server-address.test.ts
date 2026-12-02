@@ -15,8 +15,8 @@ const loopback = environment("127.0.0.1", "http://localhost:7662");
 const unknown = { kind: "unknown" };
 
 test("explicit loopback binding and a successful read with no published route prove local-only access", () => {
-  assert.deepEqual(classifyServerAddress(loopback, noRoutes), { kind: "this-computer", address: "http://localhost:7662", mcpUrl: null });
-  assert.deepEqual(classifyServerAddress(environment("::1", null), noRoutes), { kind: "this-computer", address: null, mcpUrl: null });
+  assert.deepEqual(classifyServerAddress(loopback, noRoutes), { kind: "this-computer", address: "http://localhost:7662", mcpUrl: "http://localhost:7662/mcp" });
+  assert.deepEqual(classifyServerAddress(environment("::1", null), noRoutes), unknown);
 });
 
 test("a local-network address leaves internet reachability unknown", () => {
@@ -57,7 +57,7 @@ test("only desktop can use the configured console URL as a fallback", () => {
   assert.deepEqual(classifyServerAddress(rows, null, true), {
     kind: "this-computer", address: "http://127.0.0.1:41234", mcpUrl: "http://127.0.0.1:41234/mcp",
   });
-  assert.equal(classifyServerAddress(rows, noRoutes).mcpUrl, null);
+  assert.equal(classifyServerAddress(rows, noRoutes).mcpUrl, "http://localhost:7662/mcp");
   assert.deepEqual(classifyServerAddress(loopback, noRoutes, true), unknown);
   assert.deepEqual(classifyServerAddress(rows, { routes: [{ published: "https://route.example/path" }] }, true), {
     kind: "public", address: "https://route.example", mcpUrl: "https://route.example/mcp",
