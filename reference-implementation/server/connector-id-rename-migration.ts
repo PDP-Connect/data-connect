@@ -13,7 +13,7 @@
 
 import type { PoolClient } from "pg";
 import { makeConnectorInstanceSourceBindingKey } from "./connector-instance-utils.ts";
-import { IMPORTED_MANUAL_SET } from "./manual-import-set-evidence.ts";
+import { manualImportSetRenameRankSql } from "./manual-import-set-evidence.ts";
 
 export const CONNECTOR_ID_RENAMES: readonly (readonly [oldId: string, newId: string, installOnly?: true])[] = Object.freeze([
   ["apple_contacts", "apple-contacts", true],
@@ -46,6 +46,7 @@ const ID_COLUMN_NAMES = ["connector_id", "connector_key"] as const;
  */
 export interface ConnectorIdRenameResult {
   changedRows: number;
+  deferred?: true;
   supersededRows: Readonly<Record<string, number>>;
   /** Old unique tuples retained under distinct keys, without changing instance ids. */
   disambiguatedRows: Readonly<Record<string, number>>;
@@ -59,6 +60,7 @@ const NO_RENAME: ConnectorIdRenameResult = Object.freeze({
 
 /** One log line for a run that changed rows; null when it changed nothing. */
 export function describeConnectorIdRename(result: ConnectorIdRenameResult): string | null {
+  if (result.deferred) return MANUAL_IMPORT_RENAME_DEFERRED;
   if (result.changedRows === 0) {
     return null;
   }
@@ -126,26 +128,38 @@ export const HANDLED_CONNECTOR_UNIQUE_KEYS = [
   "manual_import_sets:connector_id,owner_subject_id,set_hash",
 ] as const;
 
+export const MANUAL_IMPORT_RENAME_DEFERRED = "Connector renames deferred until the next startup because matching imports are in flight.";
+
 /**
- * An owner and connector have one active claim for a set hash. A duplicate
- * submission uses the existing claim or receives a duplicate response.
- * A rename carries the claim to the new id. If both spellings have a claim,
- * keep the imported set first, with the current spelling breaking ties.
- * Release the other claim for cleanup while preserving its run and receipt.
- * Foreign keys remove the claim on deletion of its source or connector.
+ * A duplicate submission uses the existing active claim or receives a
+ * duplicate response. On rename, stage ownership wins over completed import
+ * evidence, then a pending claim wins over a failed run. The canonical id
+ * breaks ties. Release losers while retaining their receipts and run history.
+ * If even a loser owns staging, defer the entire rename transaction.
  */
-function releaseCollidingImportSetsSql(placeholder: (n: number) => string): string {
-  return `UPDATE manual_import_sets SET released = 1 WHERE set_id IN (
-    SELECT set_id FROM (
-      SELECT set_id, ROW_NUMBER() OVER (
-        PARTITION BY owner_subject_id, set_hash
-        ORDER BY CASE WHEN ${IMPORTED_MANUAL_SET} THEN 0 ELSE 1 END,
-                 CASE WHEN connector_id = ${placeholder(1)} THEN 0 ELSE 1 END
-      ) AS claim_rank
+function manualImportSetRenamePlanSql(
+  placeholder: (n: number) => string,
+  entries: readonly [string, string][]
+): { sql: string; params: string[] } {
+  const destination = renameCaseSql("connector_id", placeholder, entries);
+  const ids = [...new Set(destination.params)];
+  const members = ids.map((_, i) => placeholder(destination.params.length + i + 1)).join(", ");
+  return {
+    sql: `WITH claims AS (
+      SELECT set_id, connector_id, owner_subject_id, set_hash,
+             ${destination.sql} AS destination, ${manualImportSetRenameRankSql()} AS state_rank
       FROM manual_import_sets
-      WHERE released = 0 AND connector_id IN (${placeholder(2)}, ${placeholder(3)})
-    ) AS ranked_claims WHERE claim_rank > 1
-  )`;
+      WHERE released = 0 AND connector_id IN (${members})
+    ), ranked AS (
+      SELECT set_id, state_rank, ROW_NUMBER() OVER (
+        PARTITION BY destination, owner_subject_id, set_hash
+        ORDER BY state_rank, CASE WHEN connector_id = destination THEN 0 ELSE 1 END, connector_id
+      ) AS claim_rank
+      FROM claims
+    )
+    SELECT set_id, state_rank FROM ranked WHERE claim_rank > 1`,
+    params: [...destination.params, ...ids],
+  };
 }
 
 const COLLISION_TABLES = [
@@ -532,6 +546,17 @@ export function migrateRenamedConnectorIdsSqlite(raw: SqliteLike): ConnectorIdRe
     const legacy = legacyLocalDeviceEntries(raw.prepare("SELECT * FROM device_source_instances").all());
     const entries = [...renameEntries(), ...legacy];
     const allOlds = entries.map(([oldId]) => oldId);
+    if (columns.some(c => c.table === "manual_import_sets")) {
+      const plan = manualImportSetRenamePlanSql(() => "?", entries);
+      const losers = raw.prepare(plan.sql).all(...plan.params);
+      if (losers.some(row => Number(row.state_rank) === 0)) return { ...NO_RENAME, deferred: true };
+      if (losers.length) {
+        const released = raw.prepare(
+          "UPDATE manual_import_sets SET released = 1 WHERE set_id IN (SELECT value FROM json_each(?))"
+        ).run(JSON.stringify(losers.map(row => row.set_id)));
+        countSuperseded(disambiguated, "manual_import_sets", sqliteChanges(released));
+      }
+    }
     const plannerIds = new Set<string>();
     for (const table of COLLISION_TABLES) {
       if (columns.some(c => c.table === table)) {
@@ -541,12 +566,6 @@ export function migrateRenamedConnectorIdsSqlite(raw: SqliteLike): ConnectorIdRe
     for (const [oldId, newId] of entries) {
       if (adoptParentSqlite(raw, oldId, newId) === "superseded") {
         supersededParents.add(oldId);
-      }
-      if (columns.some(c => c.table === "manual_import_sets")) {
-        try {
-          const result = raw.prepare(releaseCollidingImportSetsSql(() => "?")).run(newId, oldId, newId);
-          countSuperseded(disambiguated, "manual_import_sets", sqliteChanges(result));
-        } catch (err) { throw migrationTableError("manual_import_sets", err); }
       }
       const data: Record<string, Row[]> = {};
       for (const table of [...COLLISION_TABLES, "device_exporters"]) {
@@ -725,6 +744,24 @@ export async function migrateRenamedConnectorIdsPostgres(client: PoolClient): Pr
     const legacy = legacyLocalDeviceEntries((await client.query("SELECT * FROM device_source_instances")).rows);
     const entries = [...renameEntries(), ...legacy];
     const allOlds = entries.map(([oldId]) => oldId);
+    if (columns.some(c => c.table === "manual_import_sets")) {
+      // Claim inserts, source attachment and run reservation write this table.
+      // Lock before reading to cover both existing rows and new claim inserts.
+      // Run history may finish meanwhile, which can only lower an active rank.
+      await client.query("LOCK TABLE manual_import_sets IN EXCLUSIVE MODE");
+      const plan = manualImportSetRenamePlanSql(n => `$${n}`, entries);
+      const { rows: losers } = await client.query<{ set_id: string; state_rank: number }>(plan.sql, plan.params);
+      if (losers.some(row => row.state_rank === 0)) {
+        await client.query("ROLLBACK");
+        return { ...NO_RENAME, deferred: true };
+      }
+      if (losers.length) {
+        const released = await client.query(
+          "UPDATE manual_import_sets SET released = 1 WHERE set_id = ANY($1::text[])", [losers.map(row => row.set_id)]
+        );
+        countSuperseded(disambiguated, "manual_import_sets", released.rowCount ?? 0);
+      }
+    }
     const plannerIds = new Set<string>();
     for (const table of COLLISION_TABLES) {
       if (columns.some(c => c.table === table)) {
@@ -734,12 +771,6 @@ export async function migrateRenamedConnectorIdsPostgres(client: PoolClient): Pr
     for (const [oldId, newId] of entries) {
       if ((await adoptParentPostgres(client, oldId, newId)) === "superseded") {
         supersededParents.add(oldId);
-      }
-      if (columns.some(c => c.table === "manual_import_sets")) {
-        try {
-          const result = await client.query(releaseCollidingImportSetsSql(n => `$${n}`), [newId, oldId, newId]);
-          countSuperseded(disambiguated, "manual_import_sets", result.rowCount ?? 0);
-        } catch (err) { throw migrationTableError("manual_import_sets", err); }
       }
       const data: Record<string, Row[]> = {};
       for (const table of [...COLLISION_TABLES, "device_exporters"]) {
