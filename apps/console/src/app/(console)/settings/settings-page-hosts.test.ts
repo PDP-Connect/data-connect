@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
 import { mock, test } from "node:test"
 import * as React from "react"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
-import { JSDOM } from "jsdom"
 
 // The vendored operator-ui primitives use the classic JSX runtime.
 Object.assign(globalThis, { React })
@@ -32,6 +32,7 @@ function loadPage(): Promise<Page> {
         },
       })
     mock.module(new URL("./settings-summary-data.ts", import.meta.url).href, { namedExports: { loadSettingsSummary: async () => ({ tokens: 2, collectors: 4, webhooks: 0, updates: 0, publicAddress: null }) } })
+    mock.module(new URL("../connect/load-server-address.ts", import.meta.url).href, { namedExports: { loadServerAddress: async () => ({ kind: "this-computer", address: "http://127.0.0.1:18700", mcpUrl: "http://127.0.0.1:18700/mcp" }) } })
     stub("./remote-access-setting.tsx", "RemoteAccessSetting", "remote-access")
     stub("./owner-password-setting.tsx", "OwnerPasswordSetting", "owner-password")
     stub("./signed-in-sessions.tsx", "SignedInSessions", "owner-sessions")
@@ -97,7 +98,7 @@ async function render(managedDesktopHost: boolean, inDesktopWindow = managedDesk
 test("an unmanaged server host renders Remote access and Connect a DataConnect app on another computer but not Desktop or Vault recovery", async () => {
   const html = await render(false)
   assert.match(html, /href="\/settings\/remote-access"[\s\S]*?Remote access/)
-  assert.match(await renderRemoteAccess(false), /set up where DataConnect is installed/)
+  assert.match(await renderRemoteAccess(false), /This address works only on this computer/)
   assert.match(html, /data-widget="desktop-pairing"/)
   assert.match(html, /data-widget="desktop-pairing"/)
   assert.doesNotMatch(html, /data-widget="desktop-settings"/, "Desktop widget must not render on a server")
@@ -126,33 +127,23 @@ test("a remote browser hides controls for this computer", async () => {
   assert.doesNotMatch(html, /data-widget="recovery-key"/)
 })
 
-test("settings keeps the required section order and links to access tokens", async () => {
+test("settings keeps the required section order and leaves the developer pages to For developers", async () => {
   const html = await render(true)
-  const order = ["Remote access", "Password and sign-in", "Notifications", "Updates", "Tools and integrations", "Tokens for scripts and tools", "Help and checks", "This computer", "About"]
+  const order = ["Remote access", "Password and sign-in", "Notifications", "Updates", "For developers", "This computer", "About"]
   // Brief settings-pages, decision 1: these sections stay in this order; Desktop remains host-gated.
   const positions = order.map((label) => html.indexOf(label))
   assert.ok(positions.every((position) => position >= 0))
   assert.deepEqual(positions, [...positions].sort((left, right) => left - right))
-  // Brief settings-pages, decision 3: the Access tokens row opens the unchanged address.
-  assert.match(html, /href="\/deployment\/tokens"[\s\S]*?Tokens for scripts and tools/)
+  assert.match(html, /href="\/settings\/developers"[\s\S]*?For developers/)
+  // Tokens, webhooks, sign-in apps, collectors and server checks are one row away, not on this page.
+  for (const gone of ["/deployment/tokens", "/event-subscriptions", "/device-exporters", "Access for scripts and tools", 'id="developer-mode"']) {
+    assert.ok(!html.includes(gone), gone)
+  }
 })
 
-test("developer mode follows About and is the last settings content", async () => {
-  for (const managedDesktopHost of [false, true]) {
-    const dom = new JSDOM(await render(managedDesktopHost))
-    try {
-      const body = dom.window.document.querySelector(".rr-g-page__body")
-      assert.ok(body)
-      const developerMode = body.querySelector("#developer-mode")
-      const about = [...body.querySelectorAll("section")].find(section =>
-        section.querySelector("h2")?.textContent === "About"
-      )
-      assert.ok(about)
-      assert.ok(developerMode)
-      assert.equal(about.nextElementSibling, developerMode)
-      assert.equal(body.lastElementChild, developerMode)
-    } finally {
-      dom.window.close()
-    }
-  }
+test("the Experimental data sources switch lives on For developers, not on Settings", async () => {
+  const settings = readFileSync(new URL("./page.tsx", import.meta.url), "utf8")
+  const developers = readFileSync(new URL("./developers/page.tsx", import.meta.url), "utf8")
+  assert.ok(!settings.includes("DeveloperModeSetting"))
+  assert.ok(developers.includes("<DeveloperModeSetting />"))
 })

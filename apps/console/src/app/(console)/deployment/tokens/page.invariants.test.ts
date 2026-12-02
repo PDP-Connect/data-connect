@@ -24,6 +24,9 @@ import { readFile } from "node:fs/promises";
 import test, { mock } from "node:test";
 import { fileURLToPath } from "node:url";
 
+const TOKEN_SETUP_FOLD_RE = /<summary[^>]*>\s*Token setup and troubleshooting\s*<\/summary>/;
+const SCRIPT_ACCESS_TITLE_RE = /title=\{SCRIPT_ACCESS_LABEL\}/;
+
 const HERE = fileURLToPath(new URL(".", import.meta.url));
 const PAGE_FILE = `${HERE}technical/page.tsx`;
 const TOKEN_LIST_FILE = `${HERE}token-access-list.tsx`;
@@ -48,10 +51,10 @@ test("tokens page calls out the operator/trusted-agent boundary in copy", async 
   assert.match(src, TRUSTED_AGENT_FRAMING_RE);
 });
 
-test("tokens page keeps the owner-agent setup path inside Details", async () => {
+test("tokens page keeps the owner-agent setup path inside Token setup and troubleshooting", async () => {
   const src = await readFile(PAGE_FILE, "utf8");
   // Brief settings-pages, decision 3: operator-only setup details stay available under Details.
-  assert.match(src, /<summary[^>]*>\s*Details\s*<\/summary>/);
+  assert.match(src, TOKEN_SETUP_FOLD_RE);
   assert.match(src, OWNER_AGENT_COMMAND_RE);
   assert.match(src, OWNER_AGENT_CREDENTIAL_RE);
   assert.match(src, NO_BEARER_CHAT_RE);
@@ -114,7 +117,7 @@ test("tokens page renders no raw bearer from the token drilldown (no-leak guard)
 
 test("tokens show truthful permissions, made date and a one-time secret", async () => {
   const [page, list] = await Promise.all([readFile(`${HERE}page.tsx`, "utf8"), readFile(`${HERE}plain-token-list.tsx`, "utf8")]);
-  assert.match(page, /title="Tokens for scripts and tools"/);
+  assert.match(page, SCRIPT_ACCESS_TITLE_RE);
   assert.match(page, /Copy it now\. You won’t see it again\./);
   assert.match(page, /takeOwnerBootstrapFlow\(params\.flow\)/);
   assert.doesNotMatch(page, /getOwnerBootstrapFlow\(params\.flow\)/);

@@ -6,24 +6,30 @@
  * spelled with underscores (`claude_code`) to their manifest keys
  * (`claude-code`) in every stored row.
  *
- * The four old -> new pairs live here and nowhere else. Observation history
- * reads also use them to include conflicting rows retained under an old id.
- * Identity resolution still has no rename step.
+ * Observation history reads include conflicting rows retained under an old id.
+ * Some legacy registrations keep their stored identity and use the current id
+ * only for catalog artifacts.
  */
 
 import type { PoolClient } from "pg";
 import { makeConnectorInstanceSourceBindingKey } from "./connector-instance-utils.ts";
 
-const RENAMES: readonly (readonly [oldId: string, newId: string])[] = Object.freeze([
+export const CONNECTOR_ID_RENAMES: readonly (readonly [oldId: string, newId: string, installOnly?: true])[] = Object.freeze([
+  ["apple_contacts", "apple-contacts", true],
   ["apple_photos", "apple-photos"],
   ["claude_code", "claude-code"],
   ["google_messages", "google-messages"],
   ["google_takeout", "google-takeout"],
 ]);
 
+/** Resolve a catalog artifact without changing the connection's stored identity. */
+export function currentConnectorInstallId(connectorId: string): string {
+  return CONNECTOR_ID_RENAMES.find(([oldId]) => oldId === connectorId)?.[1] ?? connectorId;
+}
+
 /** Preserve stored provenance while reading a canonical connector's history. */
 export function connectorObservationSpellings(connectorId: string): string[] {
-  return [connectorId, ...RENAMES.filter(([, current]) => current === connectorId).map(([old]) => old)];
+  return [connectorId, ...CONNECTOR_ID_RENAMES.filter(([, current]) => current === connectorId).map(([old]) => old)];
 }
 
 /** Postgres migration receipt id. Versioned: a behavior change ships as a new id. */
@@ -85,7 +91,8 @@ const quote = (identifier: string): string => `"${identifier.replaceAll('"', '""
  * the current ids, so the current-id row is normally the later write, but a
  * restored or imported store can break that. The tables this applies to
  * hold connector metadata and bookkeeping, not owner records
- * (records are keyed by instance, stream and record key). Observation history
+ * (records are keyed by instance, stream and record key). Activation evidence
+ * is deleted only when the preserved manifest matches. Observation history
  * is handled separately: only byte-equivalent replays may be deleted. A test in
  * retired-connector-id-migration.test.ts lists them, so a new table keyed by
  * connector id fails it until its precedence is decided here. Each deletion
@@ -98,8 +105,13 @@ function dropSupersededRowsSql(c: IdColumn, placeholders: { old: string; new: st
   const t = quote(c.table);
   const col = quote(c.column);
   const sameKey = c.otherKeyColumns.map((k) => `n.${quote(k)} = ${t}.${quote(k)}`).join(" AND ") || "1 = 1";
+  // Evidence may be deduplicated only when the preserved manifest agrees. A conflicting
+  // activation id must fail the subsequent update, leaving both rows untouched.
+  const evidenceMatch = c.table === "connector_activation_source_identity_evidence"
+    ? ` AND n.canonical_manifest_json = ${t}.canonical_manifest_json`
+    : "";
   return `DELETE FROM ${t} WHERE ${col} = ${placeholders.old}
-            AND EXISTS (SELECT 1 FROM ${t} n WHERE n.${col} = ${placeholders.new} AND ${sameKey})`;
+            AND EXISTS (SELECT 1 FROM ${t} n WHERE n.${col} = ${placeholders.new} AND ${sameKey}${evidenceMatch})`;
 }
 
 /** Non-primary UNIQUE keys whose collision policy is explicit below. */
@@ -354,7 +366,7 @@ function migrationTableError(table: string, cause: unknown): Error {
   );
 }
 
-const renameEntries = (): [string, string][] => RENAMES.map(([oldId, newId]) => [oldId, newId]);
+const renameEntries = (): [string, string][] => CONNECTOR_ID_RENAMES.filter(([, , installOnly]) => !installOnly).map(([oldId, newId]) => [oldId, newId]);
 
 /**
  * Rows written before connection ids exist under `local-device:<connector>:<source>`.

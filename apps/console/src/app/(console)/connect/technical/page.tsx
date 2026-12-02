@@ -11,7 +11,7 @@ import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import Link from "next/link";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { ServerUnreachable } from "../../components/server-unreachable.tsx";
-import { getReferencePublicOrigin, ReferenceServerUnreachableError } from "../../lib/owner-token.ts";
+import { ReferenceServerUnreachableError } from "../../lib/owner-token.ts";
 import {
   type CimdClientDocument,
   type AppAccess,
@@ -20,13 +20,18 @@ import {
 } from "../../lib/ref-client.ts";
 import { AppAccessList } from "../../grants/app-access-list.tsx";
 import { groupGrantAccessByApp } from "../../grants/app-access.ts";
-import { needsRemoteAccess } from ".././remote-access.ts";
+import { loadSourceNames } from "../../grants/load-source-names.ts";
+import { optionalServerData, readServerData } from "../../lib/server-read.ts";
+import { Row } from "../../components/row.tsx";
+import { keyStorageSetupGuide } from "../../sources/add/connect-copy.ts";
+import { claudeCodeCommand, codexCommand } from "../assistant-instructions.ts";
+import { loadServerAddress } from "../load-server-address.ts";
+import { mcpEndpoint, SAME_COMPUTER_ADDRESS_NOTE, SERVER_ADDRESS_UNCHECKED } from "../remote-access.ts";
+import type { ServerAddress } from "../server-address.ts";
 import { createCimdClientIdentityAction, deleteCimdClientIdentityAction } from ".././actions.ts";
 import { buttonClass } from "../../components/button.tsx";
 
 export const dynamic = "force-dynamic";
-
-const TRAILING_SLASH_RE = /\/+$/;
 
 interface PageParams {
   access_removed?: string;
@@ -44,25 +49,12 @@ interface SetupEntry {
   value: string;
 }
 
-function trimTrailingSlash(value: string): string {
-  return value.replace(TRAILING_SLASH_RE, "");
-}
-
-function buildConnectTargets(origin: string) {
-  const base = trimTrailingSlash(origin);
-  const mcpUrl = `${base}/mcp`;
+function buildConnectTargets(address: string, mcpUrl: string) {
   return {
-    agentEntrypoint: `${base}/llms.txt`,
-    claudeCodeCommand: `claude mcp add --transport http pdpp ${mcpUrl}`,
-    codexCommand: `codex mcp add pdpp --url ${mcpUrl}`,
+    agentEntrypoint: `${address}/llms.txt`,
+    claudeCodeCommand: claudeCodeCommand(mcpUrl),
+    codexCommand: codexCommand(mcpUrl),
     mcpUrl,
-  };
-}
-
-function buildCimdCommands(mcpUrl: string, clientId: string) {
-  return {
-    claudeCodeCimdCommand: `claude mcp add --transport http --client-id ${clientId} pdpp ${mcpUrl}`,
-    codexCimdCommand: `codex mcp add pdpp --url ${mcpUrl} --oauth-resource ${mcpUrl} --oauth-client-id ${clientId}`,
   };
 }
 
@@ -163,7 +155,7 @@ function ClientIdentityList({
             <div className="min-w-0">
               <div className="pdpp-body font-medium">{identity.client_name ?? "Custom MCP client"}</div>
               <div className="pdpp-caption mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-muted-foreground">
-                <code className="max-w-full overflow-x-auto font-mono text-xs">{identity.client_id}</code>
+                <code className="rr-g-text-small max-w-full overflow-x-auto font-mono">{identity.client_id}</code>
                 <span aria-hidden>·</span>
                 <span>{identity.redirect_uris[0] ?? "no redirect URI"}</span>
               </div>
@@ -176,7 +168,7 @@ function ClientIdentityList({
                 {selected ? "Selected" : "Use"}
               </Link>
               <details className="min-w-0">
-                <summary className="flex min-h-11 cursor-pointer items-center rounded-[6px] px-3 text-[13px] text-destructive underline-offset-2 hover:bg-muted hover:underline">
+                <summary className="rr-g-text-small flex min-h-11 cursor-pointer items-center rounded-control px-3 text-destructive underline-offset-2 hover:bg-muted hover:underline">
                   Remove identity
                 </summary>
                 <div className="mt-2 rounded-md border border-border-strong p-3">
@@ -213,7 +205,6 @@ function SelectedIdentityCommands({
   if (!selected) {
     return null;
   }
-  const cimd = buildCimdCommands(mcpUrl, selected.client_id);
   const entries: SetupEntry[] = [
     {
       body: "Default discovery; use this unless the client asks for an explicit client_id.",
@@ -225,7 +216,7 @@ function SelectedIdentityCommands({
       body: "Pins this local client to the selected stable metadata URL.",
       label: "Claude Code CIMD command",
       title: "Claude Code + CIMD",
-      value: cimd.claudeCodeCimdCommand,
+      value: claudeCodeCommand(mcpUrl, selected.client_id),
     },
     {
       body: "Default discovery for the hosted MCP endpoint.",
@@ -237,7 +228,7 @@ function SelectedIdentityCommands({
       body: "Pins Codex to the selected stable metadata URL.",
       label: "Codex CIMD command",
       title: "Codex + CIMD",
-      value: cimd.codexCimdCommand,
+      value: codexCommand(mcpUrl, selected.client_id),
     },
   ];
   return (
@@ -259,11 +250,14 @@ function SelectedIdentityCommands({
 
 export default async function ConnectPage({ searchParams }: { searchParams: Promise<PageParams> }) {
   const params = await searchParams;
-  let origin: string;
+  const now = Date.now();
+  let serverAddress: ServerAddress;
   let identities: CimdClientDocument[] = [];
   let registrations: AppAccess[] = [];
+  let sourceNames = new Map<string, string>();
   if (process.env.NODE_ENV !== "production" && (params.demo === "atlas" || params.demo === "empty")) {
-    origin = "https://pdpp.example.test";
+    const address = "https://pdpp.example.test";
+    serverAddress = { kind: "public", address, mcpUrl: mcpEndpoint(address) };
     if (params.demo === "atlas") {
       registrations = (
         await (await import("../../grants/grants-demo-data.ts")).createAppAccessDemoDataSource().listAppAccess()
@@ -284,14 +278,18 @@ export default async function ConnectPage({ searchParams }: { searchParams: Prom
     }
   } else {
     try {
-      const [resolvedOrigin, resolvedIdentities, resolvedGrants] = await Promise.all([
-        getReferencePublicOrigin(),
+      const [address, resolvedIdentities, resolvedGrants, resolvedNames] = await Promise.all([
+        loadServerAddress(),
         listCimdClientDocuments(),
         listAppAccess(),
+        readServerData(optionalServerData(loadSourceNames())),
       ]);
-      origin = resolvedOrigin;
+      serverAddress = address;
       identities = resolvedIdentities.data;
       registrations = resolvedGrants.data;
+      if (resolvedNames.available && resolvedNames.data) {
+        sourceNames = resolvedNames.data;
+      }
     } catch (err) {
       if (err instanceof ReferenceServerUnreachableError) {
         return (
@@ -303,11 +301,14 @@ export default async function ConnectPage({ searchParams }: { searchParams: Prom
       throw err;
     }
   }
-  const targets = buildConnectTargets(origin);
+  const targets = serverAddress.kind === "unknown"
+    ? null
+    : buildConnectTargets(serverAddress.address, serverAddress.mcpUrl);
+  const reach = serverAddress.kind;
   const selected =
     identities.find((identity) => identity.document_id === params.client_identity) ?? identities[0] ?? null;
   const notice = noticeText(params.notice);
-  const otherEntries: SetupEntry[] = [
+  const otherEntries: SetupEntry[] = targets ? [
     {
       body: "Add this address as a remote server in Claude Code.",
       label: "Claude Code command",
@@ -326,11 +327,11 @@ export default async function ConnectPage({ searchParams }: { searchParams: Prom
       title: "Instructions",
       value: targets.agentEntrypoint,
     },
-  ];
+  ] : [];
 
   return (
     <RecordroomShellWithPalette host="this server">
-      <TechnicalPage title="Technical details for connecting an app" trail={navTrail("/connect", { label: "Technical details" })}>
+      <TechnicalPage intro="Addresses and settings for whoever is helping you connect an app." title="Technical details for connecting an app" trail={navTrail("/connect", { label: "Technical details" })}>
 
       <div className="grid gap-2">
         {params.error ? <InlineNotice kind="error" message="The change could not be saved. Try again." /> : null}
@@ -340,15 +341,24 @@ export default async function ConnectPage({ searchParams }: { searchParams: Prom
       </div>
 
       <Section title="Assistant address">
-        <CopyRow
-          body="Copy this address into an assistant to connect it to your data."
-          label="assistant address"
-          title="DataConnect address"
-          value={targets.mcpUrl}
-        />
-        {needsRemoteAccess(origin) ? (
-          <p className="text-[13px] text-muted-foreground">
-            This address is only available on this network. Set up{" "}
+        {targets ? (
+          <CopyRow
+            body={reach === "public" ? "Copy this address into an assistant to connect it to your data." : "Use this address with an assistant on this computer."}
+            label="assistant address"
+            title="DataConnect address"
+            value={targets.mcpUrl}
+          />
+        ) : (
+          <>
+            <p className="rr-g-text-small text-muted-foreground">
+              {SERVER_ADDRESS_UNCHECKED}
+            </p>
+            <Row external href={keyStorageSetupGuide} name="Server setup guide" />
+          </>
+        )}
+        {targets && reach === "this-computer" ? (
+          <p className="rr-g-text-small text-muted-foreground">
+            {SAME_COMPUTER_ADDRESS_NOTE} Set up{" "}
             <Link className="text-primary underline-offset-2 hover:underline" href="/settings/remote-access">
               Remote access
             </Link>{" "}
@@ -357,43 +367,54 @@ export default async function ConnectPage({ searchParams }: { searchParams: Prom
         ) : null}
       </Section>
 
-      <Section title="ChatGPT">
-        <ol className="list-decimal space-y-1 pl-5 text-[13px] text-muted-foreground">
-          <li>In ChatGPT, open Settings and choose Apps.</li>
-          <li>Add a custom app and paste the address above.</li>
-        </ol>
-      </Section>
+      {reach === "public" ? (
+        <>
+          <Section title="ChatGPT">
+            <ol className="rr-g-text-small list-decimal space-y-1 pl-5 text-muted-foreground">
+              <li>In ChatGPT, open Settings and choose Apps.</li>
+              <li>Add a custom app and paste the address above.</li>
+            </ol>
+          </Section>
 
-      <Section title="Claude">
-        <ol className="list-decimal space-y-1 pl-5 text-[13px] text-muted-foreground">
-          <li>In Claude, open Settings and choose Connectors.</li>
-          <li>Add a custom connector and paste the address above.</li>
-        </ol>
-      </Section>
+          <Section title="Claude">
+            <ol className="rr-g-text-small list-decimal space-y-1 pl-5 text-muted-foreground">
+              <li>In Claude, open Settings and choose Connectors.</li>
+              <li>Add a custom connector and paste the address above.</li>
+            </ol>
+          </Section>
+        </>
+      ) : null}
 
       <details className="group border-y border-border py-3">
-        <summary className="min-h-11 cursor-pointer text-[15px] font-medium text-foreground">
+        <summary className="rr-g-text-body min-h-11 cursor-pointer text-foreground">
           Other apps
         </summary>
-        <ul className="divide-y divide-border/70 border-border/70 border-y">
-          {otherEntries.map((entry) => (
-            <CopyRow key={entry.title} {...entry} />
-          ))}
-        </ul>
+        {targets ? (
+          <>
+            <p className="pdpp-caption text-muted-foreground">
+              Use owner credentials for your own trusted tools. To connect an assistant, use the server address above and sign in when prompted.
+            </p>
+            <ul className="divide-y divide-border/70 border-border/70 border-y">
+              {otherEntries.map((entry) => (
+                <CopyRow key={entry.title} {...entry} />
+              ))}
+            </ul>
+          </>
+        ) : null}
         <div className="mt-4 flex flex-wrap items-center gap-3">
           <Link
-            className="text-[13px] text-primary underline-offset-2 hover:underline"
+            className="rr-g-text-body text-primary underline-offset-2 hover:underline"
             href={dashboardRoutes.section.addSource}
           >
             Add a data source
           </Link>
-          <Link className="text-[13px] text-primary underline-offset-2 hover:underline" href="/deployment/tokens">
+          <Link className="rr-g-text-body text-primary underline-offset-2 hover:underline" href="/deployment/tokens">
             Owner credentials
           </Link>
         </div>
         <details className="mt-4 border-t border-border pt-3">
-          <summary className="min-h-11 cursor-pointer text-[13px] font-medium text-muted-foreground">
-            Details
+          <summary className="pdpp-label min-h-11 cursor-pointer text-muted-foreground">
+            Technical details
           </summary>
           <Section title="Connection details">
             <p className="pdpp-caption text-muted-foreground">
@@ -402,37 +423,33 @@ export default async function ConnectPage({ searchParams }: { searchParams: Prom
               without a separate bearer token.
             </p>
             <p className="pdpp-caption mt-3 text-muted-foreground">
-              Owner credentials stay out of ordinary MCP setup. Assistants use the scoped OAuth flow at{" "}
-              <code className="font-mono">/mcp</code>. That flow returns a scoped client token, never the owner bearer.
-              Trusted local access for the owner uses a separate flow.
+              Assistants use the OAuth flow at <code className="font-mono">/mcp</code>.{" "}
+              That flow returns a scoped client token, never the owner bearer.
             </p>
-          </Section>
-          <Section title="Stable local client identity">
-            <p className="pdpp-caption mb-3 text-muted-foreground">
-              Create one only when a local app needs a fixed identity. The return address must match the app's callback.
-            </p>
-            <div className="grid gap-4">
-              <ClientIdentityForm />
-              <ClientIdentityList identities={identities} selectedId={selected?.document_id ?? null} />
-            </div>
-            <SelectedIdentityCommands mcpUrl={targets.mcpUrl} selected={selected} targets={targets} />
           </Section>
           <Section title="Owner credentials">
-            <p className="pdpp-caption text-muted-foreground">
-              Owner credentials are for your own trusted tools. Assistants use the address above.
-            </p>
             <Link
-              className="mt-2 inline-block text-[13px] text-primary underline-offset-2 hover:underline"
+              className="rr-g-text-body mt-2 inline-block text-primary underline-offset-2 hover:underline"
               href="/deployment/tokens"
             >
               Manage owner credentials
             </Link>
           </Section>
         </details>
+        <Section title="Stable local client identity">
+          <p className="pdpp-caption mb-3 text-muted-foreground">
+            Create one only when a local app needs a fixed identity. The return address must match the app's callback.
+          </p>
+          <div className="grid gap-4">
+            <ClientIdentityForm />
+            <ClientIdentityList identities={identities} selectedId={selected?.document_id ?? null} />
+          </div>
+          {targets ? <SelectedIdentityCommands mcpUrl={targets.mcpUrl} selected={selected} targets={targets} /> : null}
+        </Section>
       </details>
 
       <Section title="Connected apps">
-        <AppAccessList apps={groupGrantAccessByApp(registrations)} />
+        <AppAccessList apps={groupGrantAccessByApp(registrations, now, [], sourceNames)} now={now} />
       </Section>
       </TechnicalPage>
     </RecordroomShellWithPalette>

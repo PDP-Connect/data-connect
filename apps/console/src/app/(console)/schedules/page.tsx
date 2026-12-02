@@ -3,6 +3,7 @@
 
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import {
+  ConnectorSummaryPageError,
   ConnectorSummaryPager,
   loadConnectorSummaryPage,
 } from "../components/connector-summary-page.tsx";
@@ -47,9 +48,9 @@ export default async function SchedulesPage({ searchParams }: { searchParams?: P
         <RecordroomShellWithPalette>
           <ListPage title="Schedules">
             <p>
-              This could not be loaded. <Link className="text-primary underline" href="/schedules">Try again</Link>.
+              Couldn’t load schedules. <Link className="text-primary underline" href="/schedules">Reload</Link>
             </p>
-            <SupportCopy details={err.message} />
+            <SupportCopy kind="load_failed" />
           </ListPage>
         </RecordroomShellWithPalette>
       );
@@ -61,10 +62,12 @@ export default async function SchedulesPage({ searchParams }: { searchParams?: P
     return (
       <RecordroomShellWithPalette>
         <ListPage title="Schedules">
-          <p>
-            This could not be loaded. <Link className="text-primary underline" href="/schedules">Try again</Link>.
-          </p>
-          <SupportCopy details={page.message} />
+          {isPagedRequest(pageState) ? (
+            <ConnectorSummaryPageError basePath={SCHEDULES_PATH} currentParams={params} subject="schedules" />
+          ) : (
+            <p>Couldn’t load schedules. <Link className="text-primary underline" href={SCHEDULES_PATH}>Reload</Link></p>
+          )}
+          <SupportCopy kind="load_failed" />
         </ListPage>
       </RecordroomShellWithPalette>
     );
@@ -72,7 +75,7 @@ export default async function SchedulesPage({ searchParams }: { searchParams?: P
 
   const summaries = page.items;
   const deviceSources = !practice && summaries.some((source) => source.source_kind === "local_device") ? await listDeviceExporterSourceInstances() : { data: [] };
-  const deviceNames = new Map(deviceSources.data.map((source) => [source.connector_instance_id, source.device_display_name || "its device"]));
+  const deviceNames = new Map(deviceSources.data.map((source) => [source.connector_instance_id, source.device_display_name ?? undefined]));
   const hasActiveRun = summaries.some(
     (s) => typeof s.schedule?.active_run_id === "string" && s.schedule.active_run_id.length > 0
   );
@@ -97,7 +100,7 @@ export default async function SchedulesPage({ searchParams }: { searchParams?: P
           </ul>
         ) : (
           <RowGroup>
-            <EmptyRows add={{ href: "/sources/new", label: "Add a data source" }} note="No data sources yet." />
+            <EmptyRows add={{ href: "/sources/add", label: "Add a data source" }} note="No data sources yet." />
           </RowGroup>
         )}
         <ConnectorSummaryPager

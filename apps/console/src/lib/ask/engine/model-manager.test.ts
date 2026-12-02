@@ -2,13 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 
 import type { DeviceProbe } from "./device-client.ts";
 import type { EngineHost } from "./engine-host.ts";
 import { createModelManager, type ManagerDeps } from "./model-manager.ts";
 import { customModelEntry, MODELS } from "./models.ts";
+import { guardWeightsResume } from "./resume-download.ts";
 import { createSettingsStore } from "./settings.ts";
+import { checkedWeightCredit, savedWeightBytes, weightsDiskNames } from "./storage-names.ts";
 
 const [stock] = MODELS as [(typeof MODELS)[number]];
 const OTHER_URL = "https://models.test/o/m/resolve/main/Other-Q4.gguf";
@@ -91,10 +93,12 @@ function rig(withOther = false): Rig {
 	const settings = createSettingsStore(fakeStorage());
 	if (withOther) settings.rememberCustom({ sizeBytes: 0, url: OTHER_URL });
 	r.deps = {
+		checkedWeightCredit: async () => ({ bytes: 0 }),
 		device,
 		fetchSize: async () => 777,
 		freeStorageBytes: async () => r.storageFree,
 		host,
+		savedWeightBytes: async () => 0,
 		settings,
 	};
 	return r;
@@ -162,7 +166,7 @@ test("not enough storage refuses before any download starts", async () => {
 	await m.download(stock.id);
 	const s = m.getSnapshot().statuses[stock.id];
 	assert.equal(s?.kind, "error");
-	assert.match(s?.kind === "error" ? s.message : "", /room for 0\.5 GB/);
+	assert.match(s?.kind === "error" ? s.message : "", /603 MB more space/);
 	assert.equal(
 		r.calls.some((c) => c.startsWith("download")),
 		false,
@@ -309,4 +313,289 @@ test("subscribers hear every change and the snapshot is stable until one", async
 	m.select(stock.id);
 	assert.equal(heard, 1);
 	assert.equal(createSettingsStore(fakeStorage()).selected(), stock.id);
+});
+
+test("release during a load discards late progress and completion", async () => {
+	const r = rig();
+	r.present.add(stock.engineModel);
+	r.deps.settings.markVerified(stock.id, r.hashResult);
+	let finish!: () => void;
+	r.deps.host.load = (_, { onProgress }) =>
+		new Promise<void>((resolve) => {
+			finish = () => {
+				onProgress(1);
+				resolve();
+			};
+		});
+	const manager = createModelManager(r.deps);
+	await manager.refresh();
+	const first = manager.load();
+	const joined = manager.load();
+	assert.equal(first, joined);
+	await tick();
+	await manager.release();
+	finish();
+	await joined;
+	assert.deepEqual(manager.getSnapshot().statuses[stock.id], { kind: "on-device", verified: true });
+	assert.equal(manager.getModel().status, "none");
+});
+
+test("switching back to an unloaded model reads it from disk again", async () => {
+	const r = rig(true);
+	r.present.add(stock.engineModel);
+	r.present.add(other.engineModel);
+	const manager = createModelManager(r.deps);
+	await manager.refresh();
+	await manager.load();
+	manager.select(other.id);
+	await manager.load();
+	manager.select(stock.id);
+	assert.equal(manager.getModel().status, "none");
+	await manager.load();
+	assert.deepEqual(
+		r.calls.filter((c) => c.startsWith("load")),
+		[`load ${stock.engineModel}`, `load ${other.engineModel}`, `load ${stock.engineModel}`]
+	);
+});
+
+test("a failed storage read reports the error instead of offering a download", async () => {
+	const r = rig();
+	r.deps.host.isDownloaded = () => Promise.reject(new Error("Storage unavailable"));
+	const manager = createModelManager(r.deps);
+	await manager.refresh();
+	assert.deepEqual(manager.getSnapshot().statuses[stock.id], { kind: "error", message: "Storage unavailable" });
+});
+
+test("a cached model can answer even when the browser reports room for only 1 GB more", async () => {
+	const r = rig();
+	r.present.add(stock.engineModel);
+	const gpu = await r.deps.device.probe();
+	r.deps.device.probe = async () => ({ ...gpu, storageFreeBytes: 1e9 });
+	const m = createModelManager(r.deps);
+	await m.refresh();
+	assert.equal(m.getSnapshot().statuses[stock.id]?.kind, "on-device");
+	assert.equal(m.getSnapshot().device?.report.verdict, "should-run");
+	await m.load();
+	assert.equal(m.getModel().status, "ready");
+});
+
+test("a partial download survives refresh and needs room only for the missing bytes", async () => {
+	const r = rig(true);
+	const remaining = 100_000_000;
+	r.storageFree = remaining * 1.05;
+	const gpu = await r.deps.device.probe();
+	r.deps.device.probe = async () => ({ ...gpu, storageFreeBytes: r.storageFree });
+	const cached = async (entry: typeof stock) => entry.id === stock.id ? stock.sizeBytes - remaining : 0;
+	r.deps.checkedWeightCredit = async (entry) => ({ bytes: await cached(entry) });
+	r.deps.savedWeightBytes = cached;
+	const m = createModelManager(r.deps);
+	await m.refresh();
+	assert.equal(m.getSnapshot().statuses[stock.id]?.kind, "paused");
+	assert.equal(m.getSnapshot().device?.report.verdict, "should-run");
+
+	r.storageFree--;
+	await m.download(stock.id);
+	const declined = m.getSnapshot().statuses[stock.id];
+	assert.match(declined?.kind === "error" ? declined.message : "", /1 MB more space/);
+	r.storageFree++;
+	const done = m.download(stock.id);
+	await tick();
+	assert.equal(m.getSnapshot().statuses[stock.id]?.kind, "downloading");
+	r.finishDownload();
+	await done;
+	assert.equal(m.getSnapshot().statuses[stock.id]?.kind, "on-device");
+});
+
+test("cancelling the storage check leaves an absent model absent", async () => {
+	const r = rig();
+	const space = Promise.withResolvers<number>();
+	r.deps.freeStorageBytes = () => space.promise;
+	const m = createModelManager(r.deps);
+	await m.refresh();
+	const done = m.download(stock.id);
+	m.cancel();
+	space.resolve(0);
+	await done;
+	assert.equal(m.getSnapshot().statuses[stock.id]?.kind, "absent");
+	assert.equal(r.calls.some((call) => call.startsWith("download")), false);
+});
+
+test("a second Resume joins the visible, cancellable storage check", async () => {
+	const r = rig();
+	r.deps.savedWeightBytes = async () => 100;
+	const space = Promise.withResolvers<number>();
+	r.deps.freeStorageBytes = () => space.promise;
+	const m = createModelManager(r.deps);
+	await m.refresh();
+	const first = m.download(stock.id);
+	const checking = m.getSnapshot().statuses[stock.id]?.kind;
+	const second = m.download(stock.id);
+	m.cancel();
+	space.resolve(0);
+	await Promise.all([first, second]);
+	assert.equal(checking, "checking-storage");
+	assert.equal(second, first);
+	assert.equal(m.getSnapshot().statuses[stock.id]?.kind, "paused");
+	assert.equal(r.calls.some((call) => call.startsWith("download")), false);
+});
+
+const [weightsName] = weightsDiskNames(stock);
+
+function useSavedWeights(t: TestContext, files: Record<string, File>) {
+	const storage = Object.getOwnPropertyDescriptor(navigator, "storage");
+	Object.defineProperty(navigator, "storage", {
+		configurable: true,
+		value: {
+			getDirectory: async () => ({
+				getDirectoryHandle: async () => ({
+					getFileHandle: async (name: string) => {
+						const file = files[name];
+						if (!file) throw new DOMException("Missing", "NotFoundError");
+						return { getFile: async () => file };
+					},
+				}),
+			}),
+		},
+	});
+	t.after(() => {
+		if (storage) Object.defineProperty(navigator, "storage", storage);
+		else Reflect.deleteProperty(navigator, "storage");
+	});
+}
+
+test("a saved partial stays paused on refresh and can resume under a tight quota", async (t) => {
+	const r = rig();
+	const remaining = 100_000_000;
+	const offset = stock.sizeBytes - remaining;
+	r.storageFree = Math.ceil(remaining * 1.05);
+	const weights = new File([], weightsName);
+	Object.defineProperty(weights, "size", { value: offset });
+	const version = '"current-model"';
+	useSavedWeights(t, {
+		[weightsName]: weights,
+		[`${weightsName}.etag`]: new File([version], "etag"),
+	});
+	const range = t.mock.method(globalThis, "fetch", async (_url: URL | string, _options: RequestInit) =>
+		new Response(null, {
+			headers: {
+				"Content-Range": `bytes ${offset}-${stock.sizeBytes - 1}/${stock.sizeBytes}`,
+				ETag: version,
+			},
+			status: 206,
+		}),
+	);
+	r.deps.checkedWeightCredit = (entry, _hash, signal) =>
+		checkedWeightCredit(entry, () => assert.fail("a partial file must not be hashed"), signal);
+	r.deps.savedWeightBytes = savedWeightBytes;
+	const download = t.mock.method(r.deps.host, "download");
+	const m = createModelManager(r.deps);
+	await m.refresh();
+	assert.deepEqual(m.getSnapshot().statuses[stock.id], {
+		kind: "paused",
+		loaded: offset,
+		total: stock.sizeBytes,
+	});
+	const done = m.download(stock.id);
+	await tick();
+	try {
+		assert.equal(m.getSnapshot().statuses[stock.id]?.kind, "downloading");
+		assert.equal(range.mock.callCount(), 1);
+		const [call] = range.mock.calls;
+		assert.ok(call);
+		const [url, options] = call.arguments;
+		assert.equal(url, `https://huggingface.co/${stock.engineModel}/resolve/main/${stock.weightsFile}`);
+		assert.deepEqual(options?.headers, { "If-Range": version, Range: `bytes=${offset}-` });
+		assert.deepEqual(download.mock.calls[0]?.arguments[1].resume, {
+			offset,
+			total: stock.sizeBytes,
+			url,
+			version,
+		});
+	} finally {
+		m.cancel();
+		await done;
+	}
+});
+
+test("checking saved weights reports hash progress and stops when cancelled", async (t) => {
+	const r = rig();
+	r.storageFree = 1;
+	useSavedWeights(t, {
+		[weightsName]: new File(["weights"], weightsName),
+		[`${weightsName}.done`]: new File([], "done"),
+	});
+	const started = Promise.withResolvers<void>();
+	const hash = Promise.withResolvers<typeof r.hashResult>();
+	let hashSignal: AbortSignal | undefined;
+	r.deps.device.hashFile = (_names, progress, signal) => {
+		hashSignal = signal;
+		signal.addEventListener("abort", () => hash.reject(signal.reason), { once: true });
+		progress(4);
+		started.resolve();
+		return hash.promise;
+	};
+	r.deps.checkedWeightCredit = checkedWeightCredit;
+	r.deps.savedWeightBytes = savedWeightBytes;
+	const m = createModelManager(r.deps);
+	const done = m.download(stock.id);
+	await started.promise;
+	const status = m.getSnapshot().statuses[stock.id];
+	m.cancel();
+	const aborted = hashSignal?.aborted;
+	hash.resolve(r.hashResult);
+	await done;
+	assert.deepEqual({ status: status?.kind, loaded: status && "loaded" in status ? status.loaded : undefined, aborted }, {
+		status: "verifying", loaded: 4, aborted: true,
+	});
+	assert.equal(r.calls.some((call) => call.startsWith("download")), false);
+});
+
+test("a model changed after the probe needs a fresh full-file budget before the writer can restart", async (t) => {
+	const r = rig();
+	const remaining = 100_000_000;
+	const offset = stock.sizeBytes - remaining;
+	r.storageFree = Math.ceil(remaining * 1.05);
+	const weights = new File([], weightsName);
+	Object.defineProperty(weights, "size", { value: offset });
+	const version = '"current-model"';
+	useSavedWeights(t, {
+		[weightsName]: weights,
+		[`${weightsName}.etag`]: new File([version], "etag"),
+	});
+	let discarded = false;
+	const get = t.mock.method(globalThis, "fetch", async (_url: URL | string, _init: RequestInit) => {
+		if (get.mock.callCount() === 0) {
+			return new Response(null, {
+				headers: {
+					"Content-Range": `bytes ${offset}-${stock.sizeBytes - 1}/${stock.sizeBytes}`,
+					ETag: version,
+				},
+				status: 206,
+			});
+		}
+		return new Response(new ReadableStream({ cancel: () => { discarded = true; } }), {
+			headers: { ETag: '"replacement"' },
+		});
+	});
+	const quota = t.mock.method(r.deps, "freeStorageBytes");
+	let writerReceivedResponse = false;
+	r.deps.checkedWeightCredit = checkedWeightCredit;
+	r.deps.savedWeightBytes = savedWeightBytes;
+	r.deps.host.download = async (_ref, { resume, signal }) => {
+		const downloadFetch = resume
+			? guardWeightsResume(fetch, resume, r.deps.freeStorageBytes)
+			: fetch;
+		const url = `https://huggingface.co/${stock.engineModel}/resolve/main/${stock.weightsFile}`;
+		await downloadFetch(url, { headers: { "If-Range": version, Range: `bytes=${offset}-` }, signal });
+		writerReceivedResponse = true;
+	};
+	const m = createModelManager(r.deps);
+	await m.refresh();
+	await m.download(stock.id);
+	const status = m.getSnapshot().statuses[stock.id];
+	assert.equal(get.mock.callCount(), 2);
+	assert.equal(quota.mock.callCount(), 2);
+	assert.equal(writerReceivedResponse, false);
+	assert.equal(discarded, true);
+	assert.match(status?.kind === "error" ? status.message : "", /998 MB more space/);
 });

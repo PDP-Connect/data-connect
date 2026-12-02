@@ -3,6 +3,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { recordDateText, recordFieldEntries } from "./record-fields.ts";
+test("encoding fields stay out of the readable record", () => {
+  assert.deepEqual(recordFieldEntries({ charset: "UTF-8", subject: "Library hours" }, []), [["subject", "Library hours"]]);
+});
+
+test("conversation fields omit empty flags, counts and mailbox labels", () => {
+  const data = { subject: "Plans", participant_emails: ["alex@example.test"], message_count: 2, labels: ["\\Inbox"], unread_count: 0, flagged_count: 0, has_attachments: false };
+  assert.deepEqual(recordFieldEntries(data, [], undefined, "Plans", undefined, true), [["participant_emails", ["alex@example.test"]], ["message_count", 2]]);
+  assert.ok(recordFieldEntries(data, []).some(([name]) => name === "has_attachments"));
+});
+
 test("record fields follow schema order with naming fields first and no empty fields or identifiers", () => {
   assert.deepEqual(recordFieldEntries({ id: "private", blank: "", missing: null, tags: [], title: "Portal", playtime: 0, enabled: false, note: "Two\nlines" }, [{ name: "title", role: "primary-title" }], { note: {}, playtime: {}, title: {}, enabled: {} }), [["title", "Portal"], ["note", "Two\nlines"], ["playtime", 0], ["enabled", false]]);
 });
@@ -27,4 +37,17 @@ test("the time already shown in the heading is not repeated among fields", () =>
 });
 test("date-only schema values use the console date formatter", () => {
   assert.equal(recordDateText("2026-01-15", {format:"date"}, undefined, Date.parse("2026-11-28T13:00:00Z")), "Jan 15, 2026");
+});
+
+test("zoned and zoneless event fields show the same day as Explore", () => {
+  const now = Date.UTC(2026, 11, 12);
+  const schema = { format: "date-time" };
+  assert.equal(recordDateText("2026-11-25T00:30:00", schema, undefined, now, "America/Chicago"), "Nov 25, 2026");
+  assert.equal(recordDateText("2026-11-25T00:30:00Z", schema, undefined, now, "America/Chicago"), "Nov 24, 2026");
+});
+
+test("machine enum values stay in technical details while free text and readable choices stay on the record", () => {
+  const data = { body_source: "text_plain", size: "large", comment: "text_plain" };
+  const properties = { body_source: { enum: ["text_plain", "text_html"] }, size: { enum: ["small", "large"] } };
+  assert.deepEqual(recordFieldEntries(data, [], properties), [["size", "large"], ["comment", "text_plain"]]);
 });

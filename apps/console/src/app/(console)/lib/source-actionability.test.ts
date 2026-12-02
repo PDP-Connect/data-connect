@@ -681,7 +681,7 @@ test("source actionability headline counts only needs-owner work and exposes sta
   assert.deepEqual(SOURCE_WORK_GROUP_COPY, {
     needsOwner: {
       label: "Needs you",
-      note: "Requires your input before collection can continue.",
+      note: "Needs your input before syncing can continue.",
     },
     notMeasured: {
       label: "Not measured",

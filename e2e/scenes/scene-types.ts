@@ -32,6 +32,15 @@ export interface Script {
 /** A shipped manifest key under reference-implementation/test/fixtures/shipped-manifests/connectors. */
 export type ConnectorKey = string
 
+type ApprovalRequestSource = {
+  readonly source: ConnectorKey
+  readonly streams: readonly string[]
+  readonly accounts?: readonly string[]
+  readonly since?: string
+}
+
+type SceneFile = { readonly name: string; readonly text: string; readonly mimeType: string }
+
 export type SceneStep =
   /** Press the real Home setup skip action; its browser cookie survives later pages. */
   | { readonly skipSetup: true }
@@ -57,8 +66,10 @@ export type SceneStep =
    * after an uninstall. A faked fact, so the scene counts as `seededBy: "store"`.
    */
   | { readonly uninstall: string }
+  /** Damage the installed entrypoint for a service in a preceding catalog step. */
+  | { readonly damageInstalledFiles: { readonly connector: string; readonly version: string } }
   /**
-   * Installed and newer-available versions for these connectors, so "Updates are ready" shows.
+   * Installed and newer-available versions for these connectors, so the console offers updates.
    * The scene catalog replaces the ghcr.io one (unreachable from a scene); see scene-catalog.ts.
    * With world seams (world/registry.ts), the world's registry publishes both versions and the owner
    * install route installs `installed` through the server's own install service; scene-catalog.ts
@@ -70,26 +81,33 @@ export type SceneStep =
    * dependency answering; the scene's `dials` apply once the steps are done.
    */
   | { readonly dial: string }
+  /** Turn on the experimental data source setting in this browser. */
+  | { readonly enableDeveloperMode: true }
   /** Make these connectors known to the server (the catalog lists them) without adding a source. */
   | { readonly register: readonly ConnectorKey[] }
+  /** Stop an ongoing run through the owner route. */
+  | { readonly cancelRun: string }
   /** Another run of a connection: "owner" is Sync now; "schedule" lets the scheduler start it. */
   | { readonly run: string; readonly via: "owner" | "schedule"; readonly script: Script }
   /**
    * An app gets access to a source's streams through the server's real grant flow, with a scripted
    * client: dynamic registration, pushed request, the owner's review and approval. No row is written.
-   * `as` names the grant for a later `revokeGrant`.
+   * `as` names the grant for a later `revokeGrant`. Set `allConnections` to request all
+   * accounts of this service added earlier in the scene.
    */
-  | { readonly grant: { readonly client: string; readonly source: ConnectorKey; readonly streams: readonly string[]; readonly as: string } }
+  | { readonly grant: { readonly allConnections?: true; readonly client: string; readonly source: ConnectorKey; readonly streams: readonly string[]; readonly as: string; readonly readStream?: string } }
   /**
    * The owner fills the connector's own setup form in the console and presses its button, as a person
    * does. The scene connector answers the first sync with `first` (a failed DONE is a rejected key).
    * `fill` maps a field's visible label (a substring) to what is typed.
+   * `file` supplies a fictional export to the file input.
    */
   | {
       readonly form: {
         readonly as: string
         readonly button: string
         readonly connector: ConnectorKey
+        readonly file?: SceneFile
         readonly fill: Readonly<Record<string, string>>
         readonly first: Script
         readonly path: string
@@ -100,7 +118,9 @@ export type SceneStep =
    * request, no review. `as` names it for `{request:<as>}` (the request URI the consent page takes)
    * and `{approval:<as>}` (the pending approval's id).
    */
-  | { readonly request: { readonly client: string; readonly source: ConnectorKey; readonly streams: readonly string[]; readonly as: string } }
+  | { readonly request: ApprovalRequestSource & { readonly client: string; readonly as: string; readonly extra?: ApprovalRequestSource; readonly review?: boolean } }
+  /** A registered app starts the OAuth account picker. */
+  | { readonly picker: { readonly client: string; readonly as: string } }
   /**
    * The owner saves a shared sign-in app's details (Settings, Sign-in apps) through the server's own
    * route, e.g. `{ group: "shared-google-oauth-app", values: { client_id: "…", client_secret: "…" } }`.
@@ -119,6 +139,12 @@ export type SceneStep =
    */
   | { readonly store: string; readonly why: string; readonly sql: readonly string[] }
 
+/** These scenes run without the desktop service that handles reachability. */
+export const missingBackgroundReachability = {
+  match: "status of 409 \\(Conflict\\) \\[/api/reachability/(?:catalog|state|host-settings|host-capabilities)(?:\\?[^\\]]*)?\\]$",
+  why: "This scene has no desktop background service, so its reachability routes return 409.",
+} satisfies ExpectedConsole
+
 export interface ScenePage {
   /**
    * Path with `{conn:<as>}`, `{run:<as>}` (the last run of that connection), `{trace:<as>}` (that run's
@@ -128,7 +154,32 @@ export interface ScenePage {
   readonly path: string
   /** Visible text that proves the page shows the scene's state. */
   readonly expect: string
+  /** Choose this fictional export before pressing the page button. */
+  readonly file?: SceneFile
+  /** Fail this reference-server read with HTTP 503 while photographing the page. */
+  readonly failRead?: string
+  /** Fail this reference-server read only once the page is ready to submit. */
+  readonly failReadBeforePress?: string
+  /** Expected fault states are photographed and still checked for their expected text. */
+  readonly captureFault?: "error" | "loading-after-eight-seconds" | "server-unavailable"
+  /** Hold the first server action so the scene captures the pending form. */
+  readonly holdFirstAction?: boolean
+  /** Press this button before the shot. Each size and theme starts with a fresh world. */
+  readonly press?: string
+  /** Approve while the Connect page is open, then optionally read as the app. */
+  readonly approveRequest?: { readonly as: string; readonly readStream?: string }
   readonly name?: string
+  /** Click through to a review, or change the selection before the photograph. */
+  readonly actions?: readonly { readonly role: "button" | "checkbox" | "link" | "radio"; readonly name: string }[]
+  /** Start an approval challenge and open its server-rendered picker. */
+  readonly pickerForm?: boolean
+  /** Copy the setup command and pair the collector, then optionally upload the practice records. */
+  readonly enrollCollector?: {
+    readonly as: string
+    readonly waitForSyncTime?: boolean
+    readonly records?: readonly { readonly stream: string; readonly key: string; readonly data: Record<string, unknown> }[]
+  }
+  readonly approvalOrder?: { readonly mode: "picker" | "review"; readonly sources: number }
   /**
    * Console messages this page prints on purpose in this scene, with why. A message that
    * matches (and whose `requireText`, if any, is on the page) is not a finding.
@@ -147,6 +198,7 @@ export interface ExpectedConsole {
 export interface Scene {
   readonly id: string
   readonly title: string
+  readonly timezoneId?: string
   readonly journey?: string
   readonly step?: number
   /**
@@ -156,6 +208,12 @@ export interface Scene {
   readonly image?: "deployed"
   /** Public reverse-proxy address forwarded by the scene browser; the harness serves on loopback. */
   readonly publicOrigin?: string
+  /** Origin the practice server advertises, independently of the browser headers. */
+  readonly advertisedOrigin?: string
+  /** Connector releases absent from this world’s catalogue, even if the owner has saved records. */
+  readonly catalogueWithdrawn?: readonly ConnectorKey[]
+  /** Set the disposable proof the desktop app gives its own console webview. */
+  readonly localDesktop?: boolean
   /**
    * How the world's outside dependencies behave (world/dials.ts), e.g. `{ catalogue: "down" }`.
    * Boot dials (search, password) hold from the start; live dials once the steps are done.
@@ -180,5 +238,5 @@ export function done(records: number): SceneMessage {
 
 export function seededBy(scene: Scene): "runtime" | "store" {
   // A `catalog` step installs through the owner install route now: a runtime path, not a direct write.
-  return scene.steps.some(step => "store" in step || "uninstall" in step) ? "store" : "runtime"
+  return scene.steps.some(step => "store" in step || "uninstall" in step || "damageInstalledFiles" in step) ? "store" : "runtime"
 }

@@ -1,19 +1,18 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import type { UpdateResult, UpdatesReadyKind } from "./updates-ready-model.ts";
+import type { ConnectorUpdateResult } from "../lib/connector-install-contract.ts";
 
 export async function runUpdatesSequentially(
-  kinds: readonly UpdatesReadyKind[],
-  update: (connectorId: string) => Promise<{ ok: boolean }>
-): Promise<UpdateResult[]> {
-  const results: UpdateResult[] = [];
-  for (const kind of kinds) {
+  targets: readonly { connectorId: string; connectorKey: string }[],
+  update: (connectorId: string) => Promise<ConnectorUpdateResult>
+): Promise<Map<string, ConnectorUpdateResult>> {
+  const results = new Map<string, ConnectorUpdateResult>();
+  for (const { connectorId, connectorKey } of targets) {
     try {
-      const result = await update(kind.connectorId);
-      results.push({ ok: result.ok, sourceNames: kind.sourceNames });
+      results.set(connectorKey, await update(connectorId));
     } catch {
-      results.push({ ok: false, sourceNames: kind.sourceNames });
+      results.set(connectorKey, { ok: false, message: "", reason: "unknown" });
     }
   }
   return results;

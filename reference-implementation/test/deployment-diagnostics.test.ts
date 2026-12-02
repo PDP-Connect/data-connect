@@ -55,6 +55,8 @@ interface StartServerOptions {
   asPort?: number;
   dbPath?: string;
   quiet?: boolean;
+  referenceMode?: string;
+  referenceOrigin?: string;
   rsPort?: number;
   semanticRetrievalSupported?: boolean;
 }
@@ -130,6 +132,12 @@ function fixtureProviderAuthManifest(overrides: { readonly redirectUriAlias?: st
     provenance: "polyfill-registered" as const,
   };
 }
+
+test("deployment diagnostics report the desktop console URL as configured", () => {
+  const value = "http://127.0.0.1:41234";
+  const row = buildEnvironmentReport({ CONSOLE_PUBLIC_URL: value }).find((entry) => entry.name === "CONSOLE_PUBLIC_URL");
+  assert.deepEqual(row, { name: "CONSOLE_PUBLIC_URL", provenance: "present", secret: false, value });
+});
 
 test("buildEnvironmentReport redacts explicitly-secret allowlist entries", () => {
   const report = buildEnvironmentReport(
@@ -768,6 +776,8 @@ test("/_ref/deployment returns a structured report with zero participation by de
     asPort: 0,
     dbPath: ":memory:",
     quiet: true,
+    referenceMode: "direct",
+    referenceOrigin: "http://localhost:7662",
     rsPort: 0,
   });
   try {
@@ -775,6 +785,13 @@ test("/_ref/deployment returns a structured report with zero participation by de
       `http://localhost:${server.asPort}/_ref/deployment`
     );
     assert.equal(resp.status, 200);
+
+    const metadata = await fetchJson<{ resource: string }>(
+      `http://localhost:${server.rsPort}/.well-known/oauth-protected-resource/mcp`
+    );
+    assert.equal(metadata.resp.status, 200);
+    assert.equal(body.mcp_resource, metadata.body.resource);
+    assert.equal(body.mcp_resource, `http://localhost:${server.rsPort}/mcp`);
 
     // Structural shape.
     assert.ok(body.semantic);
@@ -1275,6 +1292,10 @@ test("index health names the stuck sources by display name and never by id", () 
       kind: "behind",
       last_reason: { at: "2026-11-29T10:00:00.000Z", category: "model_unavailable" },
       parked_groups: 1,
+      source_failures: [
+        { connector_id: "https://test.pdpp.dev/connectors/a", last_reason: { at: "2026-11-29T10:00:00.000Z", category: "model_unavailable" }, parked: false },
+        { connector_id: "https://test.pdpp.dev/connectors/unknown", last_reason: null, parked: true },
+      ],
     },
     indexState: "stale",
     manifests: [{ manifest: manifestWithSemantic(), provenance: "polyfill-registered" }],
@@ -1289,6 +1310,10 @@ test("index health names the stuck sources by display name and never by id", () 
     last_reason: "the search model did not respond",
     last_reason_at: "2026-11-29T10:00:00.000Z",
     parked_groups: 1,
+    source_failures: [
+      { connector_id: "https://test.pdpp.dev/connectors/a", name: "A", reason: "the search model did not respond" },
+      { connector_id: "https://test.pdpp.dev/connectors/unknown", name: "unknown", reason: "Indexing is paused until resumed" },
+    ],
   });
 });
 
@@ -1308,6 +1333,10 @@ test("index health lists each stuck source once and always names a blocked sourc
       kind: "behind",
       last_reason: null,
       parked_groups: 0,
+      source_failures: [
+        { connector_id: "https://test.pdpp.dev/connectors/a", last_reason: null, parked: false },
+        { connector_id: "https://test.pdpp.dev/connectors/a2", last_reason: null, parked: false },
+      ],
     },
     manifests: [
       { manifest: manifestWithSemantic(), provenance: "polyfill-registered" },
@@ -1323,6 +1352,7 @@ test("index health lists each stuck source once and always names a blocked sourc
       kind: "behind",
       last_reason: null,
       parked_groups: 0,
+      source_failures: [{ connector_id: "https://test.pdpp.dev/connectors/slack", last_reason: null, parked: false }],
     },
     manifests: [],
   });
@@ -1340,7 +1370,7 @@ test("index health carries the cause when the setup is broken, and is absent whe
   };
   assert.deepEqual(
     buildDeploymentDiagnostics({ ...base, indexHealth: { cause: "profile_mismatch", detail: "built with a, now using b", kind: "broken" } }).semantic.index.health,
-    { behind_sources: [], cause: "profile_mismatch", cause_detail: "built with a, now using b", failed_groups: 0, kind: "broken", last_reason: null, last_reason_at: null, parked_groups: 0 }
+    { behind_sources: [], cause: "profile_mismatch", cause_detail: "built with a, now using b", failed_groups: 0, kind: "broken", last_reason: null, last_reason_at: null, parked_groups: 0, source_failures: [] }
   );
   assert.equal(buildDeploymentDiagnostics(base).semantic.index.health, null);
 });

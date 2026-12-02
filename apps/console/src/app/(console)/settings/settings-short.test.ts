@@ -21,6 +21,7 @@ test("Settings has one row for each moved block, with its own page", () => {
   assert.doesNotMatch(source, /id="owner-password"/)
 })
 
-test("the Tokens row stays on Settings", () => {
-  assert.match(source, /href="\/deployment\/tokens"/)
+test("Settings reaches access for scripts through the For developers row", () => {
+  assert.match(source, /href="\/settings\/developers"/)
+  assert.doesNotMatch(source, /href="\/deployment\/tokens"/)
 })

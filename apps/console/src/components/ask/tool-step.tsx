@@ -89,6 +89,7 @@ export function StepsView({
 	folded = false,
 	parts,
 	running,
+	unfinished = false,
 }: {
 	/** The answer's own text has started to arrive after the last step. */
 	answering?: boolean;
@@ -97,6 +98,8 @@ export function StepsView({
 	folded?: boolean;
 	parts: readonly ExchangePart[];
 	running: boolean;
+	/** The run failed or was stopped before it finished: the line says how far it got, not that it looked. */
+	unfinished?: boolean;
 }) {
 	const steps = parts.filter(
 		(part): part is ToolStep & { type: "tool" } => part.type === "tool",
@@ -111,6 +114,8 @@ export function StepsView({
 	// While running, the line is the finished steps plus the time since the last one began or ended, so it never reads less than the rows under it.
 	const runningTotal = ((ms + sinceMs) / 1000).toFixed(1);
 	const count = `${steps.length} ${steps.length === 1 ? "step" : "steps"}`;
+	const stopped =
+		unfinished && !running && steps.length > 0 ? `Stopped after ${count}` : null;
 	// The person's own tap wins from then on. A change the page makes (folding when the answer lands) fires the same event, so only a difference from what was asked for counts.
 	const [tapped, setTapped] = useState<boolean | null>(null);
 	const open = tapped ?? !folded;
@@ -130,7 +135,8 @@ export function StepsView({
 					aria-hidden="true"
 					className={FOLD_MARK}
 				/>
-				{steps.length === 0
+				{stopped ??
+					(steps.length === 0
 					? running
 						? `Thinking · ${seconds} s`
 						: "What it was thinking"
@@ -138,14 +144,14 @@ export function StepsView({
 						? `Looked in your records · ${count}`
 						: running
 							? `Looking in your records · ${count} · ${runningTotal} s`
-							: `Looked in your records · ${count} · ${(ms / 1000).toFixed(1)} s`}
+							: `Looked in your records · ${count} · ${(ms / 1000).toFixed(1)} s`)}
 			</summary>
 			{parts.map((part, index) =>
 				part.type === "tool" ? (
 					<ToolStepView key={part.id} seconds={seconds} step={part} />
 				) : part.type === "reasoning" ? (
 					<p
-						className={`${TRACE_TEXT} whitespace-pre-wrap break-words opacity-70 [overflow-wrap:anywhere]`}
+						className={`${TRACE_TEXT} rr-g-wrap-anywhere whitespace-pre-wrap break-words opacity-70`}
 						data-ask-reasoning=""
 						// biome-ignore lint/suspicious/noArrayIndexKey: parts are only ever appended, so an index is a stable identity
 						key={`r${index}`}
@@ -199,11 +205,11 @@ function ToolStepView({ seconds, step }: { seconds: number; step: ToolStep }) {
 					<span
 						className={`min-w-0 flex-1 ${failed ? "" : "sm:flex sm:items-baseline sm:justify-between"} ${GAP}`}
 					>
-						<span className="block [overflow-wrap:anywhere] sm:flex-1">
+						<span className="rr-g-wrap-anywhere block sm:flex-1">
 							{stepWords(step)}
 						</span>
 						<span
-							className="block text-muted-foreground text-xs [overflow-wrap:anywhere] sm:shrink-0"
+							className="rr-g-wrap-anywhere block text-muted-foreground text-xs sm:shrink-0"
 							data-ask-step-outcome=""
 						>
 							{outcome}

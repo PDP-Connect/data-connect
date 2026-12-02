@@ -27,8 +27,11 @@ import {
   authorOciLock,
   authorOciProfile,
   checkInstalledLock,
+  createReleaseAssetRetryFetch,
   createRetryingReleaseFetch,
+  urlForLog,
   installConnectorsAtomically,
+  loadIndexWithReleaseRetry,
   ociCertificateIdentityResolver,
   LOCKED_ARTIFACT_SOURCE,
   PRE_DECLARATION_OCI_CONNECTORS,
@@ -67,6 +70,13 @@ describe("legacy connector release downloads", () => {
       )
     }
   }
+
+  it("logs a release address without its query or fragment", () => {
+    expect(
+      urlForLog("https://github.com/o/r/releases/download/t/a.tgz?token=secret#frag"),
+    ).toBe("https://github.com/o/r/releases/download/t/a.tgz")
+    expect(urlForLog("not a url")).toBe("(unparseable URL)")
+  })
 
   it("re-requests the release URL after two asset 618 responses", async () => {
     let releases = 0
@@ -382,6 +392,110 @@ describe("connector artifact signer identities", () => {
 
     for (const artifactUrl of hostileUrls) {
       expect(artifactCertificateIdentityResolver({ artifactUrl })).toBeNull()
+    }
+  })
+})
+
+describe("GitHub release asset retry", () => {
+  const ORIGINAL =
+    "https://github.com/PDP-Connect/data-connectors/releases/download/x/a.tgz"
+  const SIGNED = "https://release-assets.githubusercontent.com/blob?jwt=signed"
+  // `Response` refuses a status outside 200-599, and the asset host sends 618.
+  const answer = (status, url, statusText = "") => ({
+    status,
+    statusText,
+    url,
+    ok: status >= 200 && status < 300,
+    body: { cancel: async () => {} },
+  })
+  const harness = answers => {
+    const requested = []
+    const retried = []
+    const fetchImpl = async url => {
+      requested.push(String(url))
+      return answers.shift()
+    }
+    const fetch = createReleaseAssetRetryFetch({
+      fetchImpl,
+      sleep: async () => {},
+      onRetry: info => retried.push(info),
+    })
+    return { fetch, requested, retried }
+  }
+
+  it("re-requests the original github.com URL after the asset host reports an expired link", async () => {
+    const { fetch, requested, retried } = harness([
+      answer(618, SIGNED, "jwt:expired"),
+      answer(618, SIGNED, "jwt:expired"),
+      answer(200, SIGNED),
+    ])
+    const response = await fetch(ORIGINAL)
+    expect(response.status).toBe(200)
+    expect(requested).toEqual([ORIGINAL, ORIGINAL, ORIGINAL])
+    expect(retried.map(r => r.status)).toEqual([618, 618])
+  })
+
+  it("returns the last answer after the attempt limit", async () => {
+    const { fetch, requested } = harness([
+      answer(618, SIGNED),
+      answer(618, SIGNED),
+      answer(618, SIGNED),
+    ])
+    expect((await fetch(ORIGINAL)).status).toBe(618)
+    expect(requested).toHaveLength(3)
+  })
+
+  it("recovers when the release index initially returns 618", async () => {
+    let calls = 0
+    const result = await loadIndexWithReleaseRetry({
+      indexUrl: ORIGINAL,
+      allowUnsignedRemote: true,
+      fetchImpl: async () => {
+        calls += 1
+        if (calls === 1) return answer(618, SIGNED)
+        return { ...answer(200, SIGNED), arrayBuffer: async () => Buffer.from('{"connectors":[]}') }
+      },
+      retryOptions: { sleep: async () => {} },
+    })
+    expect(result.doc.connectors).toEqual([])
+    expect(calls).toBe(2)
+  })
+
+  it("passes an asset-host 404 through after one request", async () => {
+    const { fetch, requested } = harness([answer(404, SIGNED)])
+    expect((await fetch(ORIGINAL)).status).toBe(404)
+    expect(requested).toHaveLength(1)
+  })
+
+  it("does not retry a 404 from github.com, a 5xx, or another host", async () => {
+    for (const [url, response] of [
+      [ORIGINAL, answer(404, ORIGINAL)],
+      [ORIGINAL, answer(503, SIGNED)],
+      [ORIGINAL, answer(429, SIGNED)],
+      ["https://example.com/a.tgz", answer(618, "https://example.com/a.tgz")],
+    ]) {
+      const { fetch, requested } = harness([response])
+      await fetch(url)
+      expect(requested).toHaveLength(1)
+    }
+  })
+
+  it("is what an atomic install hands the installer unless a caller overrides it", async () => {
+    const seen = []
+    const install = async options => {
+      seen.push(options.fetchImpl)
+      return { connectorCount: 0, filesWritten: 0 }
+    }
+    const root = mkdtempSync(join(tmpdir(), "release-retry-"))
+    try {
+      await installConnectorsAtomically({
+        lock: { lockVersion: "1.0", connectors: [] },
+        installRoot: join(root, "connectors"),
+        install,
+      }).catch(() => {})
+      expect(typeof seen[0]).toBe("function")
+    } finally {
+      rmSync(root, { recursive: true, force: true })
     }
   })
 })

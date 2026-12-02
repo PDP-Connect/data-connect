@@ -27,6 +27,7 @@
 // configured, evaluated against `ctx.getSemanticBackend()` and the `opts`
 // feature flags at mount time, identical to the inline behaviour.
 
+import { READ_RECORD_SAMPLE_LIMIT, type ReadRecordReference } from "../../lib/app-history.ts";
 import {
   type BlobsReadDependencies,
   type BlobsReadInput,
@@ -77,6 +78,7 @@ import {
   type StreamsListDependencies,
   type StreamsListInput,
 } from "../../operations/rs-streams-list/index.ts";
+import { type MoneyFields, readGrantedMoneyFields, recordMoneyMetadata } from "../granted-money-fields.ts";
 import { validateReadQueryKeys } from "../read-query-params.ts";
 import { rejectUnsupportedClientQuery } from "../record-filters.ts";
 import {
@@ -92,6 +94,7 @@ import {
   readableFieldNames,
 } from "../readable-fields.ts";
 import { withTokenKindRecordShape } from "../record-wire-shape.ts";
+import { CONSOLE_OWNER_CLIENT_ID } from "../reference-local-defaults.ts";
 import type { MiddlewareHandler, RouteArg } from "./_route-contract.ts";
 
 /** The client's grant stream when it froze filter capability at approval (a 0.2.0 grant). */
@@ -372,6 +375,7 @@ export interface MountRsReadContext {
     grantStreams: GrantStreamLike[];
     freshness: unknown;
     manifestStreamNames?: Set<string> | null;
+    moneyFields?: MoneyFields | undefined;
   }) => unknown;
   canonicalConnectorKey: (connectorId: string) => string | null;
 
@@ -388,6 +392,7 @@ export interface MountRsReadContext {
   decorateRecordBlobRefs: (record: unknown) => unknown;
   emitQueryReceived: (context: QueryContext, req: unknown) => Promise<void>;
   emitSpineEvent: (event: Record<string, unknown>) => Promise<unknown>;
+  notifyAppRead?: () => void;
 
   // request/response + instrumentation helpers
   ensureRequestId: (res: unknown) => string;
@@ -537,22 +542,19 @@ function sourceIdentityValue(...values: unknown[]): string | null {
 }
 
 function withRecordSourceIdentity(
-  record: unknown,
+  record: Record<string, unknown>,
   refs: {
     sourceDescriptor: SourceDescriptorLike | null;
     storageBinding: StorageBindingLike | null;
     requestConnectionId: string | null;
   }
-): unknown {
-  if (!record || typeof record !== "object" || Array.isArray(record)) {
-    return record;
-  }
+): Record<string, unknown> {
   const connectorKey = sourceIdentityValue(refs.sourceDescriptor?.id, refs.storageBinding?.connector_id);
   const connectionId = sourceIdentityValue(refs.requestConnectionId, refs.storageBinding?.connector_instance_id);
   return {
     ...(connectorKey ? { connector_key: connectorKey } : {}),
     ...(connectionId ? { connection_id: connectionId } : {}),
-    ...(record as Record<string, unknown>),
+    ...record,
   };
 }
 
@@ -693,7 +695,7 @@ async function resolveReadScope(
 // (actor / subject / object / token coordinates) so each route handler only
 // supplies the per-query fields. Behaviour-identical to the inline
 // `ctx.emitSpineEvent({ event_type: "disclosure.served", ... })` calls.
-function emitDisclosureServed(
+async function emitDisclosureServed(
   ctx: MountRsReadContext,
   args: {
     req: RouteRequest;
@@ -705,14 +707,18 @@ function emitDisclosureServed(
     queryId: string;
     streamId?: string | null;
     data: Record<string, unknown>;
+    returnedRecords?: readonly unknown[];
   }
 ): Promise<unknown> {
   const { tokenInfo } = args;
+  const appRead = tokenInfo.pdpp_token_kind !== "owner" && tokenInfo.client_id !== CONSOLE_OWNER_CLIENT_ID &&
+    Boolean(tokenInfo.client_id && tokenInfo.grant_id);
+  const sample = appRead && args.returnedRecords ? sampleReadRecords(args.returnedRecords) : undefined;
   const event: Record<string, unknown> = {
     actor_id: args.actorId,
     actor_type: args.actorType,
     client_id: tokenInfo.client_id || null,
-    data: args.data,
+    data: sample ? { ...args.data, ...sample } : args.data,
     event_type: "disclosure.served",
     grant_id: tokenInfo.grant_id || null,
     object_id: args.queryId,
@@ -727,7 +733,40 @@ function emitDisclosureServed(
   if (args.streamId !== undefined) {
     event.stream_id = args.streamId;
   }
-  return ctx.emitSpineEvent(event);
+  const stored = await ctx.emitSpineEvent(event);
+  if (stored && sample?.records_sample?.length) {
+    ctx.notifyAppRead?.();
+  }
+  return stored;
+}
+
+// Only these coordinates cross from a read response into its durable event.
+function sampleReadRecords(items: readonly unknown[]) {
+  const records_sample: ReadRecordReference[] = [];
+  const sources = new Set<string>();
+  const sampledSources = new Set<string>();
+  for (const item of items) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) {
+      continue;
+    }
+    const record = item as Record<string, unknown>;
+    const connection_id = sourceIdentityValue(record.connection_id, record.connector_instance_id);
+    const record_id = sourceIdentityValue(record.record_id, record.record_key, record.id);
+    if (!(connection_id && record_id && typeof record.stream === "string")) {
+      continue;
+    }
+    sources.add(connection_id);
+    if (records_sample.length >= READ_RECORD_SAMPLE_LIMIT) {
+      continue;
+    }
+    records_sample.push({ connection_id, stream: record.stream, record_id });
+    sampledSources.add(connection_id);
+  }
+  const other_record_source_ids = [...sources].filter(id => !sampledSources.has(id));
+  return {
+    ...(records_sample.length ? { records_sample } : {}),
+    ...(other_record_source_ids.length ? { other_record_source_ids } : {}),
+  };
 }
 
 // Fold resolver-level warnings into a list body's `meta.warnings[]`, preserving
@@ -1643,6 +1682,9 @@ export function mountRsStreamDetail(app: AppLike, ctx: MountRsReadContext): void
             const manifestStream = manifest.streams?.find((s) => s.name === name);
             const streamGrant =
               tokenInfo.pdpp_token_kind === "client" ? tokenInfo.grant?.streams?.find((s) => s.name === name) : null;
+            const moneyFields = streamGrant
+              ? (await readGrantedMoneyFields(tokenInfo.grant, name)).get(name)
+              : undefined;
             const freshness = await ctx.getVisibleStreamFreshness({
               manifest,
               source: sourceDescriptor,
@@ -1660,6 +1702,7 @@ export function mountRsStreamDetail(app: AppLike, ctx: MountRsReadContext): void
                   // biome-ignore lint/suspicious/noShadow: The local name follows the external payload vocabulary at this boundary.
                   .filter((name): name is string => typeof name === "string")
               ),
+              moneyFields,
               streamGrant,
             });
           },
@@ -2054,6 +2097,7 @@ export function mountRsRecordsList(app: AppLike, ctx: MountRsReadContext): void 
           data: { source: result.sourceDescriptor, ...result.disclosureData },
           queryId,
           req,
+          returnedRecords: result.result.data,
           scenarioId,
           // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
           streamId: req.params.stream ?? null,
@@ -2078,12 +2122,19 @@ export function mountRsRecordsList(app: AppLike, ctx: MountRsReadContext): void 
         }
 
         mergeResolverWarningsIntoBody(result.result, fieldWarnings);
+        const moneyMetadata = await recordMoneyMetadata(
+          tokenInfo.grant,
+          req.params.stream,
+          result.result.data,
+          result.result.meta
+        );
 
         return res.json(
           ctx.finalizeCanonicalEnvelope(
             withTokenKindRecordShape(
               {
                 ...result.result,
+                ...moneyMetadata,
                 url: req.path,
               },
               tokenInfo
@@ -2213,12 +2264,19 @@ export function mountRsRecordDetail(app: AppLike, ctx: MountRsReadContext): void
           throw err;
         }
 
+        const record = withRecordSourceIdentity(result.record, {
+          requestConnectionId: resolveRequestConnectionId(req.query),
+          sourceDescriptor,
+          storageBinding,
+        });
+        const moneyMetadata = await recordMoneyMetadata(tokenInfo.grant, req.params.stream, [record], record.meta);
         await emitDisclosureServed(ctx, {
           actorId,
           actorType,
           data: { source: result.sourceDescriptor, ...result.disclosureData },
           queryId,
           req,
+          returnedRecords: [record],
           scenarioId,
           // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
           streamId: req.params.stream ?? null,
@@ -2227,14 +2285,7 @@ export function mountRsRecordDetail(app: AppLike, ctx: MountRsReadContext): void
         });
         return res.json(
           ctx.finalizeCanonicalEnvelope(
-            withTokenKindRecordShape(
-              withRecordSourceIdentity(result.record, {
-                requestConnectionId: resolveRequestConnectionId(req.query),
-                sourceDescriptor,
-                storageBinding,
-              }),
-              tokenInfo
-            ) as Record<string, unknown>,
+            withTokenKindRecordShape({ ...record, ...moneyMetadata }, tokenInfo) as Record<string, unknown>,
             req
           )
         );
@@ -2513,6 +2564,7 @@ async function runSearchRouteHandler(
       data: disclosureData as Record<string, unknown>,
       queryId,
       req,
+      returnedRecords: (envelope as { data?: readonly unknown[] }).data ?? [],
       scenarioId,
       streamId: null,
       tokenInfo,

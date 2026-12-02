@@ -16,7 +16,7 @@ export const browseScenes = [
       { expect: "Portal 1", name: "stream-records", path: "/sources/{conn:a}/owned_games" },
       { expect: "Portal 1", name: "one-record", path: `/sources/{conn:a}/owned_games/${game1}` },
       { expect: "Portal", name: "search", path: "/search?q=Portal" },
-      { expect: "Steam", name: "explore", path: "/explore" },
+      { expect: "Portal 2", name: "explore", path: "/explore" },
       { expect: "Steam", name: "schedules", path: "/schedules" },
       { expect: "No app has read your data yet", name: "audit", path: "/audit" },
     ],
@@ -55,5 +55,13 @@ export const browseScenes = [
     step: 5,
     steps: [steam("a", steamRun(2)), { grant: { as: "g", client: "Scene Assistant", source: "steam", streams: ["owned_games", "profile"] } }],
     title: "An app's access page: what it can read",
+  }),
+  defineScene({
+    id: "app-remove-confirm",
+    journey: "apps",
+    pages: [{ expect: "will no longer be able to read your data", name: "app-remove", path: "/grants/{grant:g}", press: "Remove access" }],
+    step: 6,
+    steps: [steam("a", steamRun(2)), { grant: { as: "g", client: "Scene Assistant", source: "steam", streams: ["owned_games", "profile"] } }],
+    title: "An app's page: the question after pressing Remove access",
   }),
 ] as const

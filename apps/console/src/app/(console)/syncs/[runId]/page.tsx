@@ -16,5 +16,13 @@ export default async function RunDetailPage({ params, searchParams }: { params: 
   const { runId } = await params;
   const { model,offset } = await loadOneSync(decodeURIComponent(runId),query);
   if (!model) notFound();
-  return <RecordroomShellWithPalette><DayCut /><RunDetailPoller enabled={model.outcome === "syncing" || model.outcome === "needs_you"} /><OneSyncView model={model} offset={offset} practice={practiceEnabled(query.demo)} /></RecordroomShellWithPalette>;
+  const practice = practiceEnabled(query.demo);
+  return (
+    <RecordroomShellWithPalette>
+      <DayCut />
+      <RunDetailPoller enabled={!practice && (model.outcome === "syncing" || model.outcome === "needs_you")} readAt={Date.now()}>
+        <OneSyncView model={model} offset={offset} practice={practice} />
+      </RunDetailPoller>
+    </RecordroomShellWithPalette>
+  );
 }

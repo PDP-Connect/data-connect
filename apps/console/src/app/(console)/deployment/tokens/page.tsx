@@ -11,6 +11,7 @@ import { RecordroomShellWithPalette } from "../../components/recordroom-shell-wi
 import { takeOwnerBootstrapFlow } from "../../lib/operator-bootstrap.ts"
 import { issueOwnerTokenAction } from "./actions.ts"
 import { loadTokenGroups } from "./token-data.ts"
+import { SCRIPT_ACCESS_LABEL } from "./script-access-label.ts";
 import { PlainTokenList } from "./plain-token-list.tsx"
 import { CreateTokenRow } from "./create-token-row.tsx"
 import {
@@ -18,7 +19,7 @@ import {
   tokenGroups,
   type TokenGroup,
 } from "./token-model.ts"
-import { settingsTrail } from "../../settings/settings-trail.ts"
+import { developersTrail } from "../../settings/settings-trail.ts"
 export const dynamic = "force-dynamic"
 export default async function TokensPage({
   searchParams,
@@ -61,13 +62,13 @@ export default async function TokensPage({
           </>
         }
         technical={`/deployment/tokens/technical${params.flow ? `?flow=${encodeURIComponent(params.flow)}` : ""}`}
-        title="Tokens for scripts and tools"
-        trail={settingsTrail("Tokens for scripts and tools")}
+        title={SCRIPT_ACCESS_LABEL}
+        trail={developersTrail({ label: SCRIPT_ACCESS_LABEL })}
       >
         {params.error || flow?.lastError ? (
           <div role="status">
             <p>This could not be done. Try again.</p>
-            <SupportCopy details={params.error || flow?.lastError || ""} />
+            <SupportCopy kind="load_failed" />
           </div>
         ) : null}
         {["renamed", "revoked", "token_revoked"].includes(params.notice ?? "") ? (

@@ -100,6 +100,16 @@ function isGithubReleaseArtifactUrl(value) {
   }
 }
 
+// Logs carry the address without its query or fragment, which can hold a credential.
+export function urlForLog(value) {
+  try {
+    const url = new URL(value)
+    return `${url.origin}${url.pathname}`
+  } catch {
+    return "(unparseable URL)"
+  }
+}
+
 const RELEASE_REDIRECT_LIMIT = 5
 const RELEASE_REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])
 
@@ -152,7 +162,7 @@ async function fetchGithubReleaseArtifact(fetchImpl, url, options) {
 export function createRetryingReleaseFetch({
   fetchImpl = fetch,
   onRetry = ({ url, status }) =>
-    console.warn(`[resolve-connectors] retrying ${url} after HTTP ${status}`),
+    console.warn(`[resolve-connectors] retrying ${urlForLog(url)} after HTTP ${status}`),
 } = {}) {
   return async (url, options) => {
     const isLegacyArtifact = isLegacyReleaseArtifactUrl(url)
@@ -284,6 +294,53 @@ async function verifyLockedConnectors({ lock, source, ...options }) {
     missing: results.flatMap(r => r.missing),
     mismatched: results.flatMap(r => r.mismatched),
   }
+}
+
+const RELEASE_FETCH_RETRY_DELAY_MS = 1000
+
+// A GitHub release URL answers with a 302 to a signed link on
+// release-assets.githubusercontent.com that is valid for five minutes. That
+// host sometimes refuses a link it just issued (status 618, "jwt:expired").
+// The installer treats only 429 and 5xx as retryable, so one such answer ends
+// the install. Asking github.com again returns a fresh signed link, so retry
+// the ORIGINAL url, never the redirect target. Any other host, and any answer
+// other than 618 from the release-asset host is returned unchanged.
+export function createReleaseAssetRetryFetch({
+  fetchImpl = fetch,
+  attempts = RELEASE_FETCH_ATTEMPTS,
+  delayMs = RELEASE_FETCH_RETRY_DELAY_MS,
+  sleep = ms => new Promise(done => setTimeout(done, ms)),
+  onRetry = ({ url, status }) =>
+    console.warn(`[resolve-connectors] retrying ${url} after HTTP ${status}`),
+} = {}) {
+  return async (url, options) => {
+    const requested = new URL(url instanceof Request ? url.url : String(url))
+    const isGithubRelease =
+      requested.hostname === "github.com" &&
+      requested.pathname.includes("/releases/download/")
+    for (let attempt = 1; ; attempt += 1) {
+      const response = await fetchImpl(url, options)
+      if (!isGithubRelease || response.status !== 618 || attempt >= attempts)
+        return response
+      let finalHost = null
+      try {
+        finalHost = new URL(response.url).hostname
+      } catch {}
+      if (finalHost !== RELEASE_ASSET_HOST) return response
+      try {
+        await response.body?.cancel()
+      } catch {}
+      await onRetry({ url: String(requested), status: response.status, attempt })
+      await sleep(delayMs * attempt)
+    }
+  }
+}
+
+export function loadIndexWithReleaseRetry({ fetchImpl = fetch, ...options }) {
+  return loadConnectorIndex({
+    ...options,
+    fetchImpl: createReleaseAssetRetryFetch({ fetchImpl }),
+  })
 }
 
 // Absent an explicit `--index-url`, stay pinned to whatever the existing lock
@@ -709,6 +766,7 @@ export async function installConnectorsAtomically({
       layout: "source",
       artifactCertificateIdentityResolver,
       ociCertificateIdentityResolver,
+      fetchImpl: createReleaseAssetRetryFetch(),
       ...options,
     }
     let installed
@@ -1000,7 +1058,7 @@ async function main() {
     )
     return
   }
-  const source = await loadConnectorIndex({
+  const source = await loadIndexWithReleaseRetry({
     fromLocal,
     indexUrl: resolveIndexUrl({
       checkMode,

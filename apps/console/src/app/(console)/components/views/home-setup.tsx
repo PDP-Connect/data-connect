@@ -8,26 +8,21 @@ import { buttonClass } from "../button.tsx";
 import { ConnectorMark } from "../connector-mark.tsx";
 import { AssistantRows } from "../../connect/assistant-rows.tsx";
 import { SourceStatusText } from "../source-status-text.tsx";
-import { StateMark } from "../state-mark.tsx";
 import { sourceRecordCountLabel } from "../../lib/source-record-count.ts";
-import type { HomeData, HomeSourceRow } from "./standing-view-model.ts";
+import type { HomeData } from "./standing-view-model.ts";
+import { ADD_SOURCE_INTRO } from "./home-copy.ts";
+import { NeedsBlock } from "./standing-overview.tsx";
 import { SkipSetup } from "./skip-setup.tsx";
 export function HomeSetup({ data }: { data: HomeData }) {
   const noSources = data.firstRun || data.noSources;
-  const sources: HomeSourceRow[] = [
-    ...data.dataSources,
-    ...data.needs.flatMap((need) =>
-      need.source && need.status
-        ? [{ id: need.id, name: need.name, source: need.source, status: need.status, href: need.href }]
-        : []
-    ),
-  ];
-  const needingSources = sources.filter((source) => source.status.needsYou).length;
+  // What needs the person is above the steps, in the same box as Today; the step lists only what is fine.
+  const sources = data.dataSources;
   return (
     <TaskPage
       title="Set up DataConnect"
       intro="Connect your data, connect your assistant, then ask it something only your data can answer."
     >
+      <NeedsBlock data={data} />
       <Steps
         steps={[
           {
@@ -36,8 +31,7 @@ export function HomeSetup({ data }: { data: HomeData }) {
             content: noSources ? (
               <>
                 <p className="rr-g-second">
-                  DataConnect keeps a copy of your own data on a computer you choose and shows how current it is. Later
-                  you choose which apps and assistants may read it.
+                  {ADD_SOURCE_INTRO}
                 </p>
                 <div className="rr-g-buttons">
                   {data.offeredSources.map((source) => (
@@ -50,11 +44,10 @@ export function HomeSetup({ data }: { data: HomeData }) {
               </>
             ) : (
               <>
-                {sources.length > 2 ? (
+                {data.setupSourceCount > 2 || sources.length === 0 ? (
                   <Row
-                    name={`${sources.length} data sources`}
+                    name={`${data.setupSourceCount} data source${data.setupSourceCount === 1 ? "" : "s"}`}
                     href={data.sourcesHref}
-                    second={needingSources > 0 ? <StateMark tone="attention">{needingSources} need you</StateMark> : undefined}
                   />
                 ) : sources.map((source) => (
                   <Row

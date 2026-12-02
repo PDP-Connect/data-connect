@@ -1458,7 +1458,7 @@ test("owner catalog: presentation consistency between actionability and availabi
 
 const ENDS_IN_REFUSAL_RE = /cannot add this source yet\.$/;
 const OPERATOR_RE = /operator/i;
-const DATA_SAFE_RE = /existing collection keeps working/i;
+const DATA_SAFE_RE = /existing syncs keep working/i;
 const ENV_VARS_RE = /environment variables/i;
 const RESTART_RE = /restart/i;
 
@@ -1701,4 +1701,9 @@ test("the catalog retains a template whose settings could not be checked", () =>
   assert.ok(entry);
   assert.equal(entry.deploymentReadiness.state, "unchecked");
   assert.equal(sourceSetupGuidance(entry), "Couldn't check this source's setup. Try again.");
+});
+
+test("catalog entries exposed to setup pages hide package suffixes", () => {
+  const entries = buildOwnerConnectorCatalog([{ connector_id: "example", display_name: "Example (Browser Sign-In)" }], [{ ...ownerTemplate({ connectorKey: "example" }), display_name: "Example (Live Session)" }]);
+  assert.equal(entries[0]?.displayName, "Example");
 });

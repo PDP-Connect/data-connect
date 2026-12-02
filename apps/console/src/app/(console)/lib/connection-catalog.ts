@@ -14,6 +14,8 @@
  * into the compact catalog shape this page renders.
  */
 
+import { formatConnectorNameForDisplay } from "@pdpp/display";
+
 import {
   buildConnectionSetupPlan,
   type ConnectorCatalogDisposition,
@@ -32,6 +34,7 @@ import {
 } from "pdpp-reference-implementation/connection-setup-plan";
 import type { ConnectorInstallCatalogEntry } from "./connector-install-contract.ts";
 import { type ConnectorReadiness, parseConnectorReadiness } from "./connector-readiness-contract.ts";
+import { isSinglePastedKey } from "./credential-setup-kind.ts";
 
 /**
  * Minimal manifest shape the catalog reads. The real `ConnectorManifest`
@@ -88,6 +91,7 @@ export interface CatalogManifestLike {
       fields?: readonly StaticSecretSetupFieldLike[] | null;
       kind?: string | null;
       label?: string | null;
+      required?: boolean | null;
       submit_label?: string | null;
     } | null;
     deployment_config?: readonly string[] | null;
@@ -331,12 +335,18 @@ export interface ConnectorCatalogEntry {
   refreshPolicyRationale: string | null;
   /** Server-owned registration state. */
   registrationStatus?: string | null;
+  /** Some browser services require saved sign-in details to start. */
+  requiresCredentialStorage?: true;
+  /** The declared sign-in details consist of one key or token. */
+  singlePastedKey?: true;
   /** Optional runbook path surfaced in advanced/details copy. */
   runbookPath: string | null;
   /** Manifest-authored setup description, when the setup modality provides one. */
   setupDescription: string | null;
   /** Manifest-authored setup help text, when the setup modality provides one. */
   setupHelpText: string | null;
+  /** Manifest-authored help link for obtaining an export. */
+  setupHelpUrl?: string | null;
   /** The owner setup modality selected by the shared planner. */
   setupModality: ConnectorSetupModality;
   /** Support state selected by the shared planner. */
@@ -377,12 +387,18 @@ function listingNoteFromPublicListing(
 function setupCopyFromManifest(manifest: CatalogManifestLike): {
   description: string | null;
   helpText: string | null;
+  helpUrl: string | null;
+  requiresCredentialStorage: boolean;
+  singlePastedKey: boolean;
 } {
   const uploadSetup = manualUploadSetupFromManifest(manifest);
   const credentialSetup = staticSecretCredentialCaptureFromManifest(manifest);
   return {
     description: uploadSetup?.description ?? credentialSetup?.description ?? null,
     helpText: uploadSetup?.helpText ?? null,
+    helpUrl: uploadSetup?.helpUrl ?? null,
+    requiresCredentialStorage: credentialSetup?.required === true,
+    singlePastedKey: credentialSetup !== null && isSinglePastedKey(credentialSetup),
   };
 }
 
@@ -454,7 +470,7 @@ export function buildConnectorCatalog(
       acquisitionPaths: acquisitionPathsFromManifest(manifest),
       connectorKey,
       deploymentReadiness: plan.deploymentReadiness,
-      displayName: displayNameFor(manifest, connectorKey),
+      displayName: formatConnectorNameForDisplay({ displayName: displayNameFor(manifest, connectorKey), connectorId: connectorKey }),
       disposition: plan.catalogDisposition,
       externalDocs: externalDocsFromManifest(manifest),
       icon: manifest.icon ?? null,
@@ -465,10 +481,17 @@ export function buildConnectorCatalog(
       publicTier: manifest.capabilities?.public_listing?.tier ?? "development",
       readiness: null,
       refreshPolicyRationale: cleanManifestText(manifest.capabilities?.refresh_policy?.rationale),
+      ...(plan.connectorModality === "browser_bound" && setupCopy.requiresCredentialStorage
+        ? { requiresCredentialStorage: true }
+        : {}),
       runbookPath: plan.runbookPath,
+      ...(setupCopy.singlePastedKey ? { singlePastedKey: true } : {}),
       setupDescription: setupCopy.description,
       setupHelpText: setupCopy.helpText,
-      setupModality: plan.setupModality,
+      setupHelpUrl: setupCopy.helpUrl,
+      setupModality: plan.setupModality === "unsupported" && manifest.setup?.modality === "static_secret"
+        ? "static_secret"
+        : plan.setupModality,
       supportState: plan.supportState,
     };
     if (plan.enrollmentKey) {
@@ -674,7 +697,7 @@ export function buildOwnerConnectorCatalog(
       acquisitionPaths: acquisitionPathsFromManifest(manifestForCopy),
       connectorKey: canonicalConnectorKey(connectorKey),
       deploymentReadiness,
-      displayName: cleanManifestText(template.display_name) ?? displayNameFor(manifestForCopy, connectorKey),
+      displayName: formatConnectorNameForDisplay({ displayName: cleanManifestText(template.display_name) ?? displayNameFor(manifestForCopy, connectorKey), connectorId: connectorKey }),
       disposition,
       externalDocs: externalDocsFromManifest(manifestForCopy),
       icon: template.icon ?? localManifest?.icon ?? null,
@@ -689,9 +712,14 @@ export function buildOwnerConnectorCatalog(
       readiness: parseConnectorReadiness(template.connector_readiness),
       refreshPolicyRationale: cleanManifestText(localManifest?.capabilities?.refresh_policy?.rationale),
       registrationStatus: template.registration_status,
+      ...(connectorModality === "browser_bound" && setupCopy.requiresCredentialStorage
+        ? { requiresCredentialStorage: true }
+        : {}),
       runbookPath: cleanManifestText(setupPlan.runbook_path),
+      ...(setupCopy.singlePastedKey ? { singlePastedKey: true } : {}),
       setupDescription: setupCopy.description,
       setupHelpText: setupCopy.helpText,
+      setupHelpUrl: setupCopy.helpUrl,
       setupModality,
       supportState,
     };

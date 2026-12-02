@@ -68,7 +68,7 @@ export function presentRecordParts(
 					field.role === "primary-title" &&
 					typeof value === "string" &&
 					value.trim() !== ""
-					? [value]
+					? [value.replace(/^(?:[^\S\r\n]*\r?\n)+/, "")]
 					: [];
 			});
 			if (text.length) {
