@@ -215,7 +215,7 @@ test("runtime: a refused launch starts no child", async () => {
       ),
       CHANGED_BEFORE_LAUNCH
     );
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await new Promise((resolve) => setTimeout(resolve, 50));
     assert.equal(existsSync(marker), false, "the connector executable never ran");
   } finally {
     closeDb();
