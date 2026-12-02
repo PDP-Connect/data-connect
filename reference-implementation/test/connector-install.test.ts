@@ -2235,6 +2235,49 @@ function twoVersionService(dataDir: string) {
   });
 }
 
+test("a queued non-admin update cannot replace a newer installed version", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-connector-install-"));
+  const lockHeld = deferred();
+  const releaseLock = deferred();
+  const updatePicked = deferred();
+  const newer = twoVersions[1];
+  assert.ok(newer);
+  let current = newer;
+  let observeUpdate = false;
+  try {
+    const service = fixtureService(dataDir, {
+      catalogLoader: async () => {
+        const selected = current;
+        if (observeUpdate) updatePicked.resolve();
+        return [selected];
+      },
+      installArtifact: (root, target) => {
+        writeVersionedFixture(root, target.version ?? "0.0.0");
+      },
+    });
+    await service.install("github", NEWER_DIGEST);
+    const holding = withConnectorLifecycleLock(dataDir, "github", async () => {
+      lockHeld.resolve();
+      await releaseLock.promise;
+    });
+    await lockHeld.promise;
+    current = { ...entry, latest: true };
+    observeUpdate = true;
+    const updating = service.update("github", { currentVersionOnly: true });
+    const rejected = assert.rejects(updating, { code: "connector_version_not_current" });
+    await updatePicked.promise;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    current = newer;
+    releaseLock.resolve();
+    await holding;
+    await rejected;
+    assert.equal((await service.status())[0]?.digest, NEWER_DIGEST);
+  } finally {
+    releaseLock.resolve();
+    rmSync(dataDir, { force: true, recursive: true });
+  }
+});
+
 test("a person who is not an admin cannot install an older catalog version over the current one", async () => {
   const dataDir = mkdtempSync(join(tmpdir(), "pdpp-connector-install-"));
   try {

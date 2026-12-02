@@ -997,7 +997,7 @@ export interface ConnectorInstallService {
   removeLocalSource?: (sourceId: string) => Promise<void>;
   selectLocalSource?: (connectorKey: string, sourceId: string | null) => Promise<void>;
   status: () => Promise<readonly ConnectorInstallRecord[]>;
-  update: (connectorId: string) => Promise<ConnectorInstallRecord>;
+  update: (connectorId: string, options?: ConnectorInstallOptions) => Promise<ConnectorInstallRecord>;
   uninstall: (connectorKey: string) => Promise<void>;
 }
 
@@ -1436,13 +1436,13 @@ export function createConnectorInstallService(options: {
     installedConnectorIds: async () => (await store.listActive()).map((record) => record.connectorId),
     status: async () => (await listVerifiedActiveConnectors(store)).verified,
     uninstall,
-    async update(connectorId) {
+    async update(connectorId, options) {
       const candidate = await currentCatalogTarget(connectorId);
       if (!candidate) {
         throw new Error("Connector has no verified update target.");
       }
       assertCatalogEntry(candidate, connectorId, candidate.digest);
-      return await installEntry(connectorId, candidate);
+      return await installEntry(connectorId, candidate, options);
     },
   };
 }
