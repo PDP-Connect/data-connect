@@ -6,6 +6,11 @@ import { defineScene } from "../scene-types.ts"
 const collectorPage = "/sources/add/codex"
 const localSetup = [{ role: "button", name: "Set up on this computer" }] as const
 const practiceMessage = "The practice library book drop closes at 6 p.m."
+const retiredKind = {
+  stream: "coverage_diagnostics",
+  key: "practice-copy-check",
+  data: { id: "practice-copy-check", status: "collected", reason: "Practice copy diagnostics" },
+} as const
 
 export const desktopWalkScenes = [
   defineScene({
@@ -16,10 +21,10 @@ export const desktopWalkScenes = [
   }),
   defineScene({
     id: "desktop-collector-before-sync",
-    title: "The collector checked in and waits for its first sync",
+    title: "The collector checked in and sent only retired diagnostics",
     steps: [{ skipSetup: true }],
     pages: [
-      { actions: localSetup, enrollCollector: { as: "device" }, expect: "Waiting for the first sync", path: collectorPage },
+      { actions: localSetup, enrollCollector: { as: "device", records: [retiredKind] }, expect: "Waiting for the first sync", path: collectorPage },
       { expect: "Not synced yet", path: "/" },
       { expect: "Not synced yet", path: "/sources" },
       { expect: "Not synced yet", path: "/sources/{conn:device}" },
@@ -35,7 +40,7 @@ export const desktopWalkScenes = [
         enrollCollector: {
           as: "device",
           records: [
-            { stream: "coverage_diagnostics", key: "practice-copy-check", data: { id: "practice-copy-check", status: "collected", reason: "Practice copy diagnostics" } },
+            retiredKind,
             { stream: "messages", key: "practice-message", data: { id: "practice-message", session_id: "practice-session", content: practiceMessage, role: "user" } },
           ],
         },
