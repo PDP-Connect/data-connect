@@ -21,7 +21,7 @@
 
 import { redirect } from "next/navigation";
 import { requireDashboardAccess } from "../../../lib/dashboard-access.ts";
-import { GrantPackageRevokePartialFailureError, revokeGrantPackage } from "../../../lib/ref-client.ts";
+import { getGrantPackage, GrantPackageRevokePartialFailureError, revokeGrantPackage } from "../../../lib/ref-client.ts";
 
 function detailHref(packageId: string, params: Record<string, string> = {}): string {
   const sp = new URLSearchParams(params);
@@ -40,7 +40,7 @@ function errorMessage(err: unknown): string {
   return "Unexpected revoke action failure";
 }
 
-export async function revokePackageAction(formData: FormData): Promise<void> {
+export async function revokePackageAction(formData: FormData): Promise<void | { message: string }> {
   const packageIdRaw = formData.get("package_id");
   const packageId = typeof packageIdRaw === "string" ? packageIdRaw.trim() : "";
   if (!packageId) {
@@ -55,6 +55,7 @@ export async function revokePackageAction(formData: FormData): Promise<void> {
   }
 
   try {
+    if (!await getGrantPackage(packageId)) return { message: "That access was already removed." };
     await revokeGrantPackage(packageId);
   } catch (err) {
     redirect(detailHref(packageId, { revoke_error: errorMessage(err) }));

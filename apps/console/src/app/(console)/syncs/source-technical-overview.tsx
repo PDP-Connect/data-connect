@@ -135,7 +135,7 @@ export default async function RunsPage({ searchParams }: { searchParams: Promise
               This could not be loaded. <a className="text-primary underline" href={historyHref("/sources/technical/history", params, {})}>Try again</a>.
             </p>
             <details className="mt-4">
-              <summary className="min-h-11 cursor-pointer py-2 text-[13px] text-muted-foreground">Details</summary>
+              <summary className="min-h-11 cursor-pointer py-2 text-[13px] text-muted-foreground">Server connection help</summary>
               <ServerUnreachable />
             </details>
           </TechnicalPage>
