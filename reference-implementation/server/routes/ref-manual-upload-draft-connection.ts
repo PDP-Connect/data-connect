@@ -875,10 +875,11 @@ async function publishManualImportSet(
         targetConnectionId: args.targetConnectionId,
       })
     : null;
-  await cleanRetryableManualImportSets(ctx.importBaseDir, undefined, identity);
+  const selectedIdentity = target ? { ...identity, targetConnectionId: target.connectorInstanceId } : null;
+  if (selectedIdentity) await cleanRetryableManualImportSets(ctx.importBaseDir, undefined, selectedIdentity);
   const id = await claimManualImportSet(identity);
   if (!id) {
-    const existing = await findManualImportSet(identity);
+    const existing = selectedIdentity ? await findManualImportSet(selectedIdentity) : null;
     return {
       batchId: existing?.set_id ?? "",
       connectionId: existing?.connection_id ?? null,
@@ -1119,7 +1120,7 @@ async function sendValidationPreviewResponse(
   }
 ): Promise<void> {
   let duplicateBatch: AcquisitionBatch | null = null;
-  if (!args.validation || args.validation.status === "valid") {
+  if (args.targetConnectionId && (!args.validation || args.validation.status === "valid")) {
     const set = await findManualImportSet(
       {
         connectorId: args.connectorId,

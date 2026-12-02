@@ -73,16 +73,16 @@ const RETRYABLE = `(
   ) AND NOT ${LIVE_IMPORTED_MANUAL_SET})
 )`;
 
-function identityScope(identity: SetIdentity) {
-  const args = [identity.ownerSubjectId, identity.connectorId, identity.hash];
-  const source = identity.targetConnectionId
-    ? "COALESCE(connection_id, requested_connection_id) = ?"
-    : "requested_connection_id IS NULL";
-  if (identity.targetConnectionId) args.push(identity.targetConnectionId);
-  return { sql: `owner_subject_id = ? AND connector_id = ? AND set_hash = ? AND ${source}`, args };
+type SelectedSetIdentity = SetIdentity & { targetConnectionId: string };
+
+function identityScope(identity: SelectedSetIdentity) {
+  return {
+    sql: "owner_subject_id = ? AND connector_id = ? AND set_hash = ? AND COALESCE(connection_id, requested_connection_id) = ?",
+    args: [identity.ownerSubjectId, identity.connectorId, identity.hash, identity.targetConnectionId],
+  };
 }
 
-export async function releaseRetryableImportSets(now = new Date().toISOString(), identity?: SetIdentity) {
+export async function releaseRetryableImportSets(now = new Date().toISOString(), identity?: SelectedSetIdentity) {
   const scope = identity ? identityScope(identity) : { sql: "1 = 1", args: [] };
   await change(
     `UPDATE manual_import_sets SET released = 1 WHERE released = 0 AND ${RETRYABLE} AND ${scope.sql}`,
@@ -125,7 +125,7 @@ export async function findClaimedManualImportSetIds(ids: readonly string[]): Pro
   return new Set(claimed.map(({ set_id }) => set_id));
 }
 
-export async function findManualImportSet(identity: SetIdentity, importedOnly = false): Promise<(ImportSet & { imported: number | boolean }) | null> {
+export async function findManualImportSet(identity: SelectedSetIdentity, importedOnly = false): Promise<(ImportSet & { imported: number | boolean }) | null> {
   const scope = identityScope(identity);
   const [set] = await rows<ImportSet & { imported: number | boolean }>(
     `SELECT set_id, connection_id, run_id, ${LIVE_IMPORTED_MANUAL_SET} AS imported FROM manual_import_sets

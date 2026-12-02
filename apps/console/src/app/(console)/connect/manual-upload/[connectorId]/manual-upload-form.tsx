@@ -488,7 +488,7 @@ async function importManualUpload(
   if (!connectionId || (target.connectionId && connectionId !== target.connectionId)) {
     throw new ManualUploadRejected(artifact.error?.code);
   }
-  if (artifact.status === "duplicate" && artifact.error?.already_imported) {
+  if (artifact.status === "duplicate" && target.connectionId && artifact.error?.already_imported) {
     setState({ ok: true, importedConnectionId: connectionId });
     return null;
   }

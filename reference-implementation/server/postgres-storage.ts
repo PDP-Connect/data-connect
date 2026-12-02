@@ -2098,12 +2098,10 @@ async function bootstrapPostgresSchemaOnce({
       );
       ALTER TABLE manual_import_sets ADD COLUMN IF NOT EXISTS requested_connection_id
         TEXT REFERENCES connector_instances(connector_instance_id) ON DELETE CASCADE;
-      CREATE UNIQUE INDEX IF NOT EXISTS idx_manual_import_sets_new_source_hash
-        ON manual_import_sets(owner_subject_id, connector_id, set_hash)
-        WHERE released = 0 AND requested_connection_id IS NULL;
       CREATE UNIQUE INDEX IF NOT EXISTS idx_manual_import_sets_source_hash
         ON manual_import_sets(COALESCE(connection_id, requested_connection_id), set_hash) WHERE released = 0;
       DROP INDEX IF EXISTS idx_manual_import_sets_active_hash;
+      DROP INDEX IF EXISTS idx_manual_import_sets_new_source_hash;
       CREATE INDEX IF NOT EXISTS idx_manual_import_sets_connection
         ON manual_import_sets(connection_id);
 
@@ -7716,15 +7714,6 @@ async function migratePostgresRenamedConnectorIds(
       // A ledger write failure must not hide the original migration error.
     }
     throw err;
-  }
-  if (result.deferred) {
-    const reason = describeConnectorIdRename(result)!;
-    await blockPostgresMigration(client, CONNECTOR_ID_RENAME_MIGRATION_ID, {
-      error: reason,
-      nowIso: new Date().toISOString(),
-    });
-    log(`[PDPP] ${reason}`);
-    return;
   }
   await completePostgresMigration(client, CONNECTOR_ID_RENAME_MIGRATION_ID, { nowIso: new Date().toISOString() });
   const summary = describeConnectorIdRename(result);

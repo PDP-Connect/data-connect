@@ -6976,12 +6976,10 @@ function buildSqliteSchemaInTransaction(raw: SqliteDatabase, opts: InitDbOptions
   }
   addColumnIfMissing(raw, "manual_import_sets", "requested_connection_id",
     "TEXT REFERENCES connector_instances(connector_instance_id) ON DELETE CASCADE");
-  raw.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_manual_import_sets_new_source_hash
-    ON manual_import_sets(owner_subject_id, connector_id, set_hash)
-    WHERE released = 0 AND requested_connection_id IS NULL;
-    CREATE UNIQUE INDEX IF NOT EXISTS idx_manual_import_sets_source_hash
+  raw.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_manual_import_sets_source_hash
     ON manual_import_sets(COALESCE(connection_id, requested_connection_id), set_hash) WHERE released = 0;
-    DROP INDEX IF EXISTS idx_manual_import_sets_active_hash;`);
+    DROP INDEX IF EXISTS idx_manual_import_sets_active_hash;
+    DROP INDEX IF EXISTS idx_manual_import_sets_new_source_hash;`);
   const connectorIdRename = migrateRenamedConnectorIdsSqlite(raw);
   const connectorIdRenameSummary = describeConnectorIdRename(connectorIdRename);
   if (connectorIdRenameSummary) {

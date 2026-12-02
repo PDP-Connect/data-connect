@@ -1087,43 +1087,6 @@ test("a colliding viewing-history upload runs the newly uploaded file", async ()
   );
 });
 
-test("concurrent staging of the same file gives one upload permission to run", async () => {
-  await withServer(
-    async ({ asUrl }) => {
-      await registerConnector(asUrl, "google_maps");
-      const cookie = await login(asUrl);
-      const results = await Promise.all([
-        stageUpload(asUrl, cookie, "google-maps"),
-        stageUpload(asUrl, cookie, "google-maps"),
-      ]);
-      const attempts = await Promise.all(
-        results.map(async (result) => {
-          const artifactId = asBody(result.body).artifact_id;
-          assert.ok(artifactId, result.text);
-          return asBody((await waitForArtifact(asUrl, cookie, artifactId, ["staged", "duplicate"])).body);
-        })
-      );
-      const permitted = attempts.filter((attempt) => attempt.next_step?.kind === "run_connection");
-      for (const attempt of permitted) {
-        // biome-ignore lint/performance/noAwaitInLoops: Wait for each admitted sync to finish before asserting storage.
-        await runTimelineImport(asUrl, cookie, requireConnectionId(attempt.connection_id), "completed");
-      }
-      const stored = getDb()
-        .prepare("SELECT COUNT(*) AS count FROM records WHERE connector_id = 'google-maps'")
-        .get() as { count: number };
-      const connections = getDb().prepare("SELECT COUNT(*) AS count FROM connector_instances").get() as {
-        count: number;
-      };
-      assert.equal(attempts.find((attempt) => attempt.status === "duplicate")?.error?.code, "import_file_duplicate");
-      assert.deepEqual(
-        { ready: permitted.length, connections: connections.count, stored: stored.count },
-        { ready: 1, connections: 1, stored: 1 }
-      );
-    },
-    { connectorPathResolver: () => process.env.PDPP_REPRO_MAPS_ENTRYPOINT ?? timelineConnectorPath() }
-  );
-});
-
 test("a file that passed validation can be uploaded again after a failed sync", async () => {
   let connectorPath = "";
   await withServer(async ({ asUrl, tmp }) => {
@@ -1368,52 +1331,6 @@ test("an older export imports despite a saved incremental checkpoint", async () 
     fileURLToPath(import.meta.resolve("@pdpp/polyfill-connectors/connectors/strava")) });
 });
 
-test("the same export submitted concurrently starts one run, scoped to its source", async () => {
-  await withServer(
-    async ({ asUrl, tmp }) => {
-      await registerConnector(asUrl, "google_maps");
-      const cookie = await login(asUrl);
-      const files = [{ name: "Timeline.json", data: VALID_TIMELINE_BODY }];
-      const [a, b] = await Promise.all([
-        stagedSetFiles(asUrl, cookie, "google-maps", files),
-        stagedSetFiles(asUrl, cookie, "google-maps", files),
-      ]);
-      const replies = await Promise.all([
-        finishSet(asUrl, cookie, "google-maps", a),
-        finishSet(asUrl, cookie, "google-maps", b),
-      ]);
-      const winner = replies.find((reply) => reply.status === 201);
-      assert.ok(winner, JSON.stringify(replies.map(({ text }) => text)));
-      assert.equal(replies.filter((reply) => reply.status === 201).length, 1);
-      const other = replies.find((reply) => reply !== winner);
-      assert.ok(other && (other.status === 409 || other.status === 200), other?.text ?? "Missing duplicate response");
-      if (other.status === 200) assert.equal(asBody(other.body).already_imported, false);
-      const { import_set_id: setId, connection_id: connectionId } = asBody(winner.body);
-      assert.ok(setId && connectionId);
-      assert.deepEqual(readdirSync(join(tmp, "imports", "_sets", setId)), ["Timeline.json"]);
-
-      const unrelated = await createDraft(asUrl, cookie, "google-maps", "Records.json", VALID_TIMELINE_BODY);
-      const unrelatedId = requireConnectionId(asBody(unrelated.body).connection_id);
-      assert.equal((await startImport(asUrl, cookie, unrelatedId, setId)).status, 404);
-      const runs = await Promise.all([
-        startImport(asUrl, cookie, connectionId, setId),
-        startImport(asUrl, cookie, connectionId, setId),
-      ]);
-      assert.ok(
-        runs.every((reply) => reply.status === 202),
-        JSON.stringify(runs.map(({ text }) => text))
-      );
-      assert.equal(new Set(runs.map(({ body }) => (body as { run_id: string }).run_id)).size, 1);
-      await runTimelineImport(asUrl, cookie, connectionId, "completed", setId);
-      const result = getDb()
-        .prepare("SELECT accepted_count FROM acquisition_batches WHERE batch_id = ?")
-        .get(setId) as { accepted_count: number };
-      assert.ok(result.accepted_count > 0);
-    },
-    { connectorPathResolver: timelineConnectorPath }
-  );
-});
-
 const fitbitEntrypoint = process.env.PDPP_REPRO_FITBIT_ENTRYPOINT;
 test("Fitbit multipart publication is refused and a scores-only export stays retryable", {
   skip: !fitbitEntrypoint && "Set PDPP_REPRO_FITBIT_ENTRYPOINT to the pinned Fitbit collection profile",
@@ -1482,7 +1399,7 @@ test("Fitbit multipart publication is refused and a scores-only export stays ret
   );
 });
 
-test("staged duplicate upload points at the existing receipt without creating a source", async () => {
+test("staged duplicate upload to a selected source points at its existing receipt", async () => {
   await withServer(async ({ asUrl }) => {
     await registerConnector(asUrl, "google_maps");
     const cookie = await login(asUrl);
@@ -1499,10 +1416,12 @@ test("staged duplicate upload points at the existing receipt without creating a 
 
     await runTimelineImport(asUrl, cookie, requireConnectionId(firstDoneBody.connection_id), "completed");
 
-    const second = await stageUpload(asUrl, cookie, "google-maps");
+    const second = await stageUpload(asUrl, cookie, "google-maps", "Timeline.json", VALID_TIMELINE_BODY, {
+      connectionId: requireConnectionId(firstDoneBody.connection_id),
+    });
     const secondBody = asBody(second.body);
     assert.equal(second.status, 202, second.text);
-    assert.equal(secondBody.connection_id, null);
+    assert.equal(secondBody.connection_id, firstDoneBody.connection_id);
     assert.ok(secondBody.artifact_id, "second staged upload must carry an artifact_id");
     const secondDone = await waitForArtifact(asUrl, cookie, secondBody.artifact_id, ["duplicate"]);
     assert.ok(secondDone, "expected the second artifact to reach a terminal status");
@@ -1537,6 +1456,95 @@ for (const backend of ["sqlite", "postgres"] as const) {
       await withServer(fn, { connectorPathResolver: timelineConnectorPath, storageBackend: backend, databaseUrl });
     });
   }
+
+  test(`${backend}: concurrent finalization of one staged upload starts one run, scoped to its source`, { skip }, async () => {
+    await withReceiptServer(
+      async ({ asUrl, tmp }) => {
+        await registerConnector(asUrl, "google_maps");
+        const cookie = await login(asUrl);
+        const files = [{ name: "Timeline.json", data: VALID_TIMELINE_BODY }];
+        const artifacts = await stagedSetFiles(asUrl, cookie, "google-maps", files);
+        const replies = await Promise.all([
+          finishSet(asUrl, cookie, "google-maps", artifacts),
+          finishSet(asUrl, cookie, "google-maps", artifacts),
+        ]);
+        const winner = replies.find((reply) => reply.status === 201);
+        assert.ok(winner, JSON.stringify(replies.map(({ text }) => text)));
+        assert.equal(replies.filter((reply) => reply.status === 201).length, 1);
+        const other = replies.find((reply) => reply !== winner);
+        assert.ok(other && (other.status === 409 || other.status === 404), other?.text ?? "Missing replay response");
+        const { import_set_id: setId, connection_id: connectionId } = asBody(winner.body);
+        assert.ok(setId && connectionId);
+        assert.deepEqual(readdirSync(join(tmp, "imports", "_sets", setId)), ["Timeline.json"]);
+
+        const unrelated = await createDraft(asUrl, cookie, "google-maps", "Records.json", VALID_TIMELINE_BODY);
+        const unrelatedId = requireConnectionId(asBody(unrelated.body).connection_id);
+        assert.equal((await startImport(asUrl, cookie, unrelatedId, setId)).status, 404);
+        const runs = await Promise.all([
+          startImport(asUrl, cookie, connectionId, setId),
+          startImport(asUrl, cookie, connectionId, setId),
+        ]);
+        assert.ok(
+          runs.every((reply) => reply.status === 202),
+          JSON.stringify(runs.map(({ text }) => text))
+        );
+        assert.equal(new Set(runs.map(({ body }) => (body as { run_id: string }).run_id)).size, 1);
+        await runTimelineImport(asUrl, cookie, connectionId, "completed", setId);
+        const sql = "SELECT accepted_count FROM acquisition_batches WHERE batch_id = ";
+        const result = backend === "postgres"
+          ? (await postgresQuery(`${sql}$1`, [setId])).rows[0]
+          : getDb().prepare(`${sql}?`).get(setId);
+        assert.ok(Number(result?.accepted_count) > 0);
+      }
+    );
+  });
+
+  test(`${backend}: creating two sources from the same export saves records in both`, { skip }, async () => {
+    await withReceiptServer(async ({ asUrl }) => {
+      await registerConnector(asUrl, "google_maps");
+      const cookie = await login(asUrl);
+      const first = await createDraft(asUrl, cookie, "google-maps");
+      assert.equal(first.status, 201, first.text);
+      const firstId = requireConnectionId(asBody(first.body).connection_id);
+      await runTimelineImport(asUrl, cookie, firstId, "completed");
+
+      const second = await createDraft(asUrl, cookie, "google-maps");
+      assert.equal(second.status, 201, second.text);
+      const secondId = requireConnectionId(asBody(second.body).connection_id);
+      assert.notEqual(secondId, firstId);
+      await runTimelineImport(asUrl, cookie, secondId, "completed");
+
+      const sql = "SELECT connector_instance_id FROM records WHERE NOT deleted ORDER BY connector_instance_id";
+      const records = backend === "postgres" ? (await postgresQuery(sql)).rows : getDb().prepare(sql).all();
+      assert.deepEqual(records, [firstId, secondId].sort().map(id => ({ connector_instance_id: id })));
+    });
+  });
+
+  test(`${backend}: two concurrent create-new uploads get distinct claims, sources, and records`, { skip }, async () => {
+    await withReceiptServer(async ({ asUrl }) => {
+      await registerConnector(asUrl, "google_maps");
+      const cookie = await login(asUrl);
+      const results = await Promise.all([
+        stageUpload(asUrl, cookie, "google-maps"),
+        stageUpload(asUrl, cookie, "google-maps"),
+      ]);
+      const receipts = await Promise.all(results.map(async result => {
+        const artifactId = asBody(result.body).artifact_id;
+        assert.ok(artifactId, result.text);
+        return asBody((await waitForArtifact(asUrl, cookie, artifactId, ["staged", "duplicate"])).body);
+      }));
+      assert.ok(receipts.every(receipt => receipt.status === "staged"));
+      assert.equal(new Set(receipts.map(receipt => receipt.batch_id)).size, 2);
+      const ids = receipts.map(receipt => requireConnectionId(receipt.connection_id)).sort();
+      assert.equal(new Set(ids).size, 2);
+      await Promise.all(receipts.map(receipt =>
+        runTimelineImport(asUrl, cookie, requireConnectionId(receipt.connection_id), "completed", receipt.batch_id)
+      ));
+      const sql = "SELECT connector_instance_id FROM records WHERE NOT deleted ORDER BY connector_instance_id";
+      const records = backend === "postgres" ? (await postgresQuery(sql)).rows : getDb().prepare(sql).all();
+      assert.deepEqual(records, ids.map(id => ({ connector_instance_id: id })));
+    });
+  });
 
   test(`${backend}: the same export can be imported into two selected sources`, { skip }, async () => {
     await withReceiptServer(async ({ asUrl }) => {
@@ -1613,7 +1621,7 @@ for (const backend of ["sqlite", "postgres"] as const) {
   });
 }
 
-test("repeated owner artifact returns the existing receipt without creating another draft", async () => {
+test("repeated owner artifact returns the selected source receipt", async () => {
   await withServer(async ({ asUrl }) => {
     await registerConnector(asUrl, "google_maps");
     const cookie = await login(asUrl);
@@ -1623,7 +1631,8 @@ test("repeated owner artifact returns the existing receipt without creating anot
 
     await runTimelineImport(asUrl, cookie, requireConnectionId(firstBody.connection_id), "completed");
 
-    const second = await createDraft(asUrl, cookie, "google-maps");
+    const options = { connectionId: requireConnectionId(firstBody.connection_id) };
+    const second = await createDraft(asUrl, cookie, "google-maps", "Timeline.json", VALID_TIMELINE_BODY, options);
     const secondBody = asBody(second.body);
     assert.equal(second.status, 200, second.text);
     assert.equal(secondBody.object, "manual_upload_known_artifact");
@@ -1638,7 +1647,9 @@ test("repeated owner artifact returns the existing receipt without creating anot
       .count;
     assert.equal(batchCount, 1, "duplicate artifact must reuse the existing acquisition batch");
 
-    const previewDuplicate = await validateUpload(asUrl, cookie, "google-maps");
+    const previewNew = await validateUpload(asUrl, cookie, "google-maps");
+    assert.equal(asBody(previewNew.body).duplicate, null);
+    const previewDuplicate = await validateUpload(asUrl, cookie, "google-maps", "Timeline.json", VALID_TIMELINE_BODY, options);
     const previewDuplicateBody = asBody(previewDuplicate.body);
     assert.equal(previewDuplicate.status, 200, previewDuplicate.text);
     assert.equal(previewDuplicateBody.object, "manual_upload_validation_preview");

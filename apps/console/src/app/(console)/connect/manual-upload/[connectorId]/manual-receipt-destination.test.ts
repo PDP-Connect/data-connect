@@ -150,6 +150,13 @@ test("a repeat still in progress cannot open another source as a new import", as
   assert.equal(result.failed, true);
 });
 
+test("creating a separate source cannot show a previous source receipt", async () => {
+  const result = await importFiles([{ status: "duplicate", connectionId: "account-1", alreadyImported: true }], false);
+  assert.equal(result.failed, true);
+  assert.equal(result.recordsHref, undefined);
+  assert.equal(result.runs.length, 0);
+});
+
 test("a confirmed repeat links to existing records without starting a run", async () => {
   const result = await importFiles([{ status: "duplicate", connectionId: "account-1", alreadyImported: true }], true);
   assert.equal(result.runs.length, 0);
