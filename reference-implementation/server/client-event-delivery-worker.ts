@@ -49,6 +49,7 @@ export type HttpTransport = (req: {
 }>;
 
 const RESPONSE_WINDOW_MS = 10_000;
+const LOOKUP_WINDOW_MS = 5_000;
 
 // Injectable seams so the SSRF guard is unit-testable without real DNS, mirroring
 // `fetchCimdDocument`'s `dnsLookupImpl` seam in `cimd.js`. `DnsLookupAll` is
@@ -56,6 +57,7 @@ const RESPONSE_WINDOW_MS = 10_000;
 export interface HttpTransportDeps {
   dnsLookupImpl?: DnsLookupAll;
   isGlobalUnicastAddressImpl?: (ip: string) => boolean;
+  lookupTimeout?: (milliseconds: number) => AbortSignal;
 }
 
 // The sanctioned local-development callback exception, kept in lockstep with
@@ -133,7 +135,19 @@ export const defaultHttpTransport: HttpTransport = async (
   const dnsLookupImpl = deps.dnsLookupImpl ?? (dnsLookup as unknown as DnsLookupAll);
   const isGlobalUnicastAddressImpl = deps.isGlobalUnicastAddressImpl ?? isGlobalUnicastAddress;
   const start = Date.now();
-  const guard = await checkSsrfGuard(url, dnsLookupImpl, isGlobalUnicastAddressImpl);
+  const signal = (deps.lookupTimeout ?? AbortSignal.timeout)(LOOKUP_WINDOW_MS);
+  let onAbort: (() => void) | undefined;
+  const timeout = new Promise<SsrfGuardResult>((resolve) => {
+    onAbort = () => resolve({ kind: "blocked", reason: "DNS resolution timed out" });
+    if (signal.aborted) onAbort();
+    else signal.addEventListener("abort", onAbort, { once: true });
+  });
+  let guard: SsrfGuardResult;
+  try {
+    guard = await Promise.race([checkSsrfGuard(url, dnsLookupImpl, isGlobalUnicastAddressImpl), timeout]);
+  } finally {
+    if (onAbort) signal.removeEventListener("abort", onAbort);
+  }
   if (guard.kind === "blocked") {
     return {
       bodyText: null,
