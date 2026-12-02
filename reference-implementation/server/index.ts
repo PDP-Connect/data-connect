@@ -8212,6 +8212,11 @@ function buildRsApp(opts: ServerOpts = {}) {
   // install: digest must be in the verified catalog; update: the catalog's latest), so any
   // signed-in person may use them. Uninstall and local sources stay with requireInstallAdmin.
   const requireInstallPerson = requireSignedInSession("person_data");
+  // `person_data` carries no admin flag, so an install asks the people store about the person who signed in.
+  const callerIsInstallAdmin = async (req: unknown): Promise<boolean> => {
+    const subject = (req as { readAuthority?: ReadAuthority }).readAuthority?.reader.subjectId;
+    return subject ? (await createPeopleStore().findBySubject(subject))?.isAdmin === true : false;
+  };
 
   mountOwnerConnectorInstall(app, {
     handleError,
@@ -8222,6 +8227,7 @@ function buildRsApp(opts: ServerOpts = {}) {
     readinessResolver: ownerConnectorReadinessResolver,
     requireAdmin: requireInstallAdmin,
     requirePerson: requireInstallPerson,
+    callerIsAdmin: callerIsInstallAdmin,
     requireOwner,
     requireToken,
     service: ownerConnectorInstallService,

@@ -117,6 +117,8 @@ export function mountOwnerConnectorInstall(
     readonly requireAdmin: MiddlewareHandler;
     /** Install and update, which take only verified catalog artifacts: any signed-in person's own session. */
     readonly requirePerson: MiddlewareHandler;
+    /** Whether the signed-in caller `requirePerson` admitted is an admin. Only an admin may choose an older version. */
+    readonly callerIsAdmin: (req: unknown) => Promise<boolean>;
     readonly requireOwner: MiddlewareHandler;
     readonly requireToken: MiddlewareHandler;
     readonly handleError: (res: unknown, error: unknown) => void;
@@ -164,7 +166,12 @@ export function mountOwnerConnectorInstall(
         options.pdppError(res, 400, "invalid_request", "digest must be a sha256 digest", "digest");
         return;
       }
-      const installed = await options.service.install(connectorId, digest);
+      // A person who is not an admin may install only the current version; choosing another is a rollback for everyone.
+      const installed = await options.service.install(
+        connectorId,
+        digest,
+        (await options.callerIsAdmin(req)) ? undefined : { currentVersionOnly: true }
+      );
       implementationChanged();
       res.status(201).json({ data: projectStatus(installed), object: "connector_install" });
     } catch (error) {

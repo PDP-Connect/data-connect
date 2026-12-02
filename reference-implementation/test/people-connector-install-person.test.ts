@@ -17,13 +17,25 @@
  */
 
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { after, before, test } from "node:test";
 
-import type { ConnectorInstallRecord, ConnectorInstallService } from "../server/connector-install/index.ts";
+import {
+	type ConnectorInstallOptions,
+	type ConnectorInstallRecord,
+	type ConnectorInstallService,
+	createConnectorInstallService,
+	createFileConnectorInstallStore,
+} from "../server/connector-install/index.ts";
 import type { LocalConnectorSourceRecord } from "../server/connector-install/local-source.ts";
 import { type PeopleWorld, type PersonId, startPeopleWorld } from "./helpers/people/world.ts";
 
-const DIGEST = `sha256:${"a".repeat(64)}`;
+/** An older signed version the catalog still lists, and the current approved one. */
+const OLD_DIGEST = `sha256:${"a".repeat(64)}`;
+const CURRENT_DIGEST = `sha256:${"d".repeat(64)}`;
+const DIGEST = CURRENT_DIGEST;
 const CONNECTOR = "people-install-fixture";
 
 const calls: string[] = [];
@@ -61,11 +73,28 @@ const localSource = {
 	version: "1.0.0",
 } as unknown as LocalConnectorSourceRecord;
 
+let dataDir = "";
+let real: ConnectorInstallService;
+const installOptions: Array<ConnectorInstallOptions | undefined> = [];
+
+function writeFixture(root: string, version: string): void {
+	mkdirSync(join(root, "profile"), { recursive: true });
+	mkdirSync(join(root, "dist"), { recursive: true });
+	writeFileSync(join(root, "profile", "collection-profile.json"), JSON.stringify({ connector_id: CONNECTOR, version }));
+	writeFileSync(join(root, "dist", "collection-profile.mjs"), "export {};\n");
+	writeFileSync(join(root, "provenance.json"), "{}\n");
+}
+
+/** Install and its answer are the real service's (two catalog versions, a fake artifact); the rest records. */
 const recorder: ConnectorInstallService = {
 	addLocalSource: async () => { calls.push("local-add"); return localSource; },
 	catalog: async () => [],
 	inspectSelected: async () => { throw new Error("unused"); },
-	install: async () => { calls.push("install"); return installed; },
+	install: async (connectorId, digest, options) => {
+		calls.push("install");
+		installOptions.push(options);
+		return real.install(connectorId, digest, options);
+	},
 	listLocalSources: async () => [],
 	reloadLocalSource: async () => { calls.push("local-reload"); return localSource; },
 	removeLocalSource: async () => { calls.push("local-remove"); },
@@ -78,14 +107,33 @@ const recorder: ConnectorInstallService = {
 let world: PeopleWorld;
 
 before(async () => {
+	dataDir = mkdtempSync(join(tmpdir(), "people-install-person-"));
+	const entry = {
+		bindings: {},
+		config_digest: `sha256:${"c".repeat(64)}`,
+		connector_id: CONNECTOR,
+		connector_key: CONNECTOR,
+		tier: "supported" as const,
+	};
+	real = createConnectorInstallService({
+		catalogLoader: async () => [
+			{ ...entry, digest: OLD_DIGEST, version: "1.0.0" },
+			{ ...entry, digest: CURRENT_DIGEST, latest: true, version: "2.0.0" },
+		],
+		dataDir,
+		installArtifact: (root, target) => writeFixture(root, target.version ?? "0.0.0"),
+		registerManifest: () => Promise.resolve(),
+		store: createFileConnectorInstallStore(dataDir),
+	});
 	world = await startPeopleWorld({ connectorInstallService: recorder });
 });
 after(async () => {
 	await world.close();
+	rmSync(dataDir, { force: true, recursive: true });
 });
 
 const BODIES: Record<string, Record<string, unknown>> = {
-	install: { connector_id: CONNECTOR, digest: DIGEST },
+	install: { connector_id: CONNECTOR, digest: CURRENT_DIGEST },
 	update: { connector_id: CONNECTOR },
 	uninstall: { connector_key: CONNECTOR },
 	"local-sources/add": { source_path: "/srv/fixture" },
@@ -95,7 +143,7 @@ const BODIES: Record<string, Record<string, unknown>> = {
 };
 
 /** The console's call: the person's own session and CSRF pair, as the console forwards them. */
-async function post(person: PersonId | null, route: string, csrf = true) {
+async function post(person: PersonId | null, route: string, csrf = true, body: Record<string, unknown> = BODIES[route] ?? {}) {
 	const headers: Record<string, string> = { "content-type": "application/json" };
 	if (person) {
 		const cookie = world.people[person].sessionCookie;
@@ -106,7 +154,7 @@ async function post(person: PersonId | null, route: string, csrf = true) {
 		if (csrf) headers["x-pdpp-csrf"] = csrfCookie.slice("pdpp_owner_csrf=".length);
 	}
 	const response = await fetch(`${world.rsUrl}/v1/owner/connector-install/${route}`, {
-		body: JSON.stringify(BODIES[route]), headers, method: "POST",
+		body: JSON.stringify(body), headers, method: "POST",
 	});
 	return { status: response.status, text: await response.text() };
 }
@@ -122,6 +170,25 @@ test("a non-admin person can install and update a connector from the catalog", a
 		assert.ok(response.status === 200 || response.status === 201, `B ${route} answered ${response.status}: ${response.text}`);
 		assert.deepEqual(calls, [route], `B ${route} reached the service`);
 	}
+});
+
+test("a non-admin person cannot roll the shared connector back to an older catalog version; an admin can", async () => {
+	const active = async () => (await real.status()).find((record) => record.connectorId === CONNECTOR)?.digest;
+	assert.equal((await post("B", "install")).status, 201, "control: B installs the current version");
+	assert.equal(await active(), CURRENT_DIGEST);
+	calls.length = 0;
+	installOptions.length = 0;
+	const refused = await post("B", "install", true, { connector_id: CONNECTOR, digest: OLD_DIGEST });
+	assert.equal(refused.status, 403, `B's rollback answered ${refused.status}: ${refused.text}`);
+	assert.match(refused.text, /connector_version_not_current/);
+	assert.equal(await active(), CURRENT_DIGEST, "the active version stayed on the current one");
+	assert.deepEqual(installOptions, [{ currentVersionOnly: true }], "the route told the service this caller is not an admin");
+
+	installOptions.length = 0;
+	const allowed = await post("A", "install", true, { connector_id: CONNECTOR, digest: OLD_DIGEST });
+	assert.equal(allowed.status, 201, `A's rollback answered ${allowed.status}: ${allowed.text}`);
+	assert.equal(await active(), OLD_DIGEST, "an admin may choose the older version");
+	assert.deepEqual(installOptions, [undefined], "an admin's install carries no restriction");
 });
 
 test("a non-admin person cannot uninstall a connector or touch local sources", async () => {
