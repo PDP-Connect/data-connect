@@ -38,6 +38,7 @@ import {
   unverifiedAppWarning,
 } from "@pdpp/display";
 import { createHash } from "node:crypto";
+import { HOSTED_MCP_GRANT_VERSION } from "../hosted-mcp-grant-version.ts";
 import {
   HOSTED_MCP_DEFAULT_GRANT_EXPIRY_ID,
   HOSTED_MCP_GRANT_EXPIRY_OPTIONS,
@@ -506,6 +507,7 @@ export function buildHostedMcpAuthorizationDetailForConnector(
   streamScopes: ReadonlyMap<string, StreamScopeSelection> | null = null
 ): {
   type: string;
+  grant_version: typeof HOSTED_MCP_GRANT_VERSION;
   source: { kind: string; id: string };
   purpose_code: string;
   purpose_description: string;
@@ -550,6 +552,7 @@ export function buildHostedMcpAuthorizationDetailForConnector(
   const resolvedAccessMode = accessMode as string;
   return {
     access_mode: resolvedAccessMode,
+    grant_version: HOSTED_MCP_GRANT_VERSION,
     purpose_code: HOSTED_MCP_PICKER_PURPOSE_CODE,
     purpose_description: HOSTED_MCP_PICKER_PURPOSE_DESCRIPTION,
     // Omitted when the client declared no retention — see

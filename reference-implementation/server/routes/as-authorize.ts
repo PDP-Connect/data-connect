@@ -34,6 +34,7 @@ import type {
 } from "./as-consent-ui-helpers.ts";
 import { buildAuthorizationResponseUrl } from "../authorization-response.ts";
 import { resolveGrantExpiry } from "../hosted-mcp-grant-expiry.ts";
+import { withHostedMcpGrantVersion } from "../hosted-mcp-grant-version.ts";
 import {
   type StreamScopeError,
   type StreamScopeSelection,
@@ -726,8 +727,10 @@ async function initiateGrantAndRedirect(
     details = buildHostedMcpAuthorizationDetailsForConnector(connectorId, source);
   }
   const explicitBaseUrl = ctx.asPublicUrl || (ctx.ignoreAmbientPublicUrls ? null : (process.env.AS_PUBLIC_URL ?? null));
+  const resource = typeof req.query?.resource === "string" ? URL.parse(req.query.resource) : null;
+  const hostedMcp = (resource?.protocol === "https:" || resource?.protocol === "http:") && resource.pathname === "/mcp";
   const output = await ctx.consentStore.initiateGrant(
-    { authorization_details: details, client_id: pkce.clientId },
+    { authorization_details: hostedMcp ? withHostedMcpGrantVersion(details) : details, client_id: pkce.clientId },
     { baseUrl: ctx.resolvePublicUrl(req, explicitBaseUrl), nativeManifest: ctx.nativeManifest }
   );
   const deviceCode = ctx.consentStore.parseRequestUri(output.request_uri);

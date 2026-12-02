@@ -251,6 +251,7 @@ import {
   parseHostedMcpSelections,
   parseHostedMcpStreamSelections,
 } from "./hosted-mcp-selection.ts";
+import { withHostedMcpGrantVersion } from "./hosted-mcp-grant-version.ts";
 import {
   escapeHtml as hostedEscape,
   renderActionRow,
@@ -5099,7 +5100,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
 
       const initiated = await consentStore.initiateGrant(
         {
-          authorization_details: authorizationDetails,
+          authorization_details: withHostedMcpGrantVersion(authorizationDetails),
           client_id: clientId,
         },
         {

@@ -467,11 +467,13 @@ async function prepareOauthCodeFlow({
   accessMode = "continuous",
   client,
   manifest,
+  mcpResource,
 }: {
   asUrl: string;
   accessMode?: "continuous" | "single_use";
   client: RegisteredClient;
   manifest: ConnectorManifest;
+  mcpResource?: string | undefined;
 }): Promise<{ code: string; verifier: string }> {
   const verifier = randomBytes(32).toString("base64url");
   const clientMetadata = client.metadata as { redirect_uris?: unknown } | undefined;
@@ -486,6 +488,9 @@ async function prepareOauthCodeFlow({
   authorizeUrl.searchParams.set("state", "state-123");
   authorizeUrl.searchParams.set("code_challenge", pkceChallenge(verifier));
   authorizeUrl.searchParams.set("code_challenge_method", "S256");
+  if (mcpResource) {
+    authorizeUrl.searchParams.set("resource", mcpResource);
+  }
   authorizeUrl.searchParams.set(
     "authorization_details",
     JSON.stringify(hostedMcpAuthorizationDetails(manifest, accessMode))
@@ -524,18 +529,20 @@ async function completeOauthCodeFlow({
   accessMode = "continuous",
   client,
   manifest,
+  mcpResource,
 }: {
   asUrl: string;
   accessMode?: "continuous" | "single_use";
   client: RegisteredClient;
   manifest: ConnectorManifest;
+  mcpResource?: string | undefined;
 }): Promise<OauthCodeFlowResult> {
   const clientMetadata = client.metadata as { redirect_uris?: unknown } | undefined;
   const redirectUri =
     Array.isArray(clientMetadata?.redirect_uris) && typeof clientMetadata.redirect_uris[0] === "string"
       ? clientMetadata.redirect_uris[0]
       : "https://client.example/callback";
-  const { code, verifier } = await prepareOauthCodeFlow({ accessMode, asUrl, client, manifest });
+  const { code, verifier } = await prepareOauthCodeFlow({ accessMode, asUrl, client, manifest, mcpResource });
 
   const { status, body } = await fetchJson(`${asUrl}/oauth/token`, {
     body: new URLSearchParams({
@@ -1914,6 +1921,7 @@ test("grant-scoped MCP device authorization issues a client token usable at /mcp
     assert.equal(introspected.body.pdpp_token_kind, "client");
     assert.equal(introspected.body.client_id, client.client_id);
     assert.equal(introspected.body.grant_id, token.body.grant_id);
+    assert.equal((introspected.body.pdpp as Record<string, unknown> | undefined)?.grant_version, "0.2.0");
     assert.equal(Object.hasOwn(introspected.body, "exp"), false, "introspection omits an absent expiry");
 
     const tools = await postMcpJson(rsUrl, tokenAccessToken, {
@@ -2429,7 +2437,7 @@ test("CIMD native loopback redirect matching ignores only runtime port", async (
 // revocation. The unit suite in `package-rs-client.test.js` covers the
 // adapter routing in isolation; this suite proves the live wiring.
 
-test("approved purchases expose currency and accurate cross-source search counts through MCP", async (t) => {
+test("approved purchases expose filters, currency and cross-source search counts through MCP", async (t) => {
   const server = await startOpenTestServer();
   const asUrl = `http://localhost:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
@@ -2447,6 +2455,7 @@ test("approved purchases expose currency and accurate cross-source search counts
           name: "purchases",
           primary_key: ["id"],
           query: {
+            aggregations: { count: true, sum: ["price_cents"] },
             range_filters: { bought_on: ["gte", "lt"] },
             search: { lexical_fields: ["title"] },
           },
@@ -2478,9 +2487,10 @@ test("approved purchases expose currency and accurate cross-source search counts
     return manifest;
   }
   try {
-    for (const connectorId of ["practice-shop-a", "practice-shop-b"]) {
-      const manifest = await registerShop(connectorId);
-      const connectionId = await seedDefaultHostedInstance(manifest);
+    const manifest = await registerShop("practice-shop-a");
+    for (const shop of [manifest, await registerShop("practice-shop-b")]) {
+      const connectorId = shop.connector_id;
+      const connectionId = await seedDefaultHostedInstance(shop);
       await ingestRecord(
         { connector_id: connectorId, connector_instance_id: connectionId },
         {
@@ -2509,6 +2519,7 @@ test("approved purchases expose currency and accurate cross-source search counts
       }
     }
     const client = await registerAuthCodeClient(asUrl);
+    const legacy = await completeOauthCodeFlow({ asUrl, client, manifest });
     const { accessToken, packageId } = await completeMultiSourcePackageFlow({
       asUrl,
       client,
@@ -2529,21 +2540,59 @@ test("approved purchases expose currency and accurate cross-source search counts
       return resultOf(response);
     }
 
-    await t.test("v0.1 approval refuses exact and range filters, while unfiltered reads work", async () => {
+    await t.test("picker approval freezes grant-scoped filters and accepts exact and range predicates", async () => {
       const pkg = await getGrantPackageAccess(packageId) as GrantPackageAccess | null;
       assert.ok(pkg);
-      assert.deepEqual(pkg.members.map(({ grant }) => grant.version), ["0.1.0", "0.1.0"]);
+      const member = mustExist(pkg.members.find((entry) => entry.connection_id === connectionId), "shop A member");
+      const info = await introspectAccessToken(asUrl, member.token);
+      assert.equal((info.pdpp as Record<string, unknown> | undefined)?.grant_version, "0.2.0");
+      const [{ streams }] = info.authorization_details as [{ streams: Array<Record<string, unknown>> }];
+      assert.deepEqual(streams[0]?.filter_fields, {
+        bought_on: { range: ["gte", "lt"], type: "date-time" },
+        charged: { range: [], type: "number" },
+        id: { range: [], type: "string" },
+        price_cents: { range: [], type: "integer" },
+        title: { range: [], type: "string" },
+      });
       const source = { connection_id: connectionId, stream: "purchases" };
-      const unfiltered = await call("query_records", source);
-      assert.equal(unfiltered.isError, undefined, JSON.stringify(unfiltered));
-      for (const [name, args] of [
-        ["query_records", { ...source, filter: { title: "Headphones" } }],
-        ["aggregate", { ...source, metric: "count", filter: { bought_on: { gte: "2026-11-01T00:00:00Z" } } }],
-      ] as const) {
-        const result = await call(name, args);
-        assert.equal(result.isError, true);
-        assert.match(JSON.stringify(result.content), /filter\[\.\.\.\] is not supported for client-token reads in PDPP v0\.1/);
-      }
+      const filtered = await call("query_records", { ...source, filter: { title: "Headphones" } });
+      assert.equal(filtered.isError, undefined, JSON.stringify(filtered));
+      assert.deepEqual((structuredContentData(filtered).data as Array<{ id: string }>).map(({ id }) => id), ["headphones"]);
+
+      const november2 = {
+        ...source,
+        filter: { bought_on: { gte: "2026-11-02T00:00:00Z", lt: "2026-11-03T00:00:00Z" } },
+      };
+      const aggregate = await call("aggregate", { ...november2, metric: "count" });
+      assert.equal(aggregate.isError, undefined, JSON.stringify(aggregate));
+      assert.match(JSON.stringify(aggregate.content), /count.*= 1\./);
+      const sum = await call("aggregate", { ...november2, field: "price_cents", metric: "sum" });
+      assert.equal(sum.isError, undefined, JSON.stringify(sum));
+      assert.match(JSON.stringify(sum.content), /sum.*= 3900\./);
+
+      const denied = await call("query_records", { ...source, filter: { wholesale: 100 } });
+      assert.equal(denied.isError, true);
+      assert.match(JSON.stringify(denied.content), /Fields are not in this grant/);
+
+      const old = await fetchJson(`${rsUrl}/v1/streams/purchases/records?filter%5Btitle%5D=Headphones`, {
+        headers: { Authorization: `Bearer ${legacy.accessToken}` },
+      });
+      assert.equal(old.status, 400);
+      assert.match(JSON.stringify(old.body), /filter\[\.\.\.\] is not supported for client-token reads in PDPP v0\.1/);
+
+      const ownerAccess = await fetchJson(`${asUrl}/_ref/app-access`);
+      assert.equal(ownerAccess.status, 200);
+      const apps = ownerAccess.body.data as Array<{ client_id: string; sources: Array<{ active_grant_ids: string[] }> }>;
+      const app = mustExist(apps.find(({ client_id }) => client_id === client.client_id), "owner can see approved app");
+      assert.ok(app.sources.some(({ active_grant_ids }) => active_grant_ids.includes(member.grant_id)));
+    });
+
+    await t.test("a source-specific MCP OAuth request negotiates filters before the approval review", async () => {
+      const hosted = await completeOauthCodeFlow({ asUrl, client, manifest, mcpResource: `${rsUrl}/mcp` });
+      const info = await introspectAccessToken(asUrl, hosted.accessToken);
+      assert.equal((info.pdpp as Record<string, unknown> | undefined)?.grant_version, "0.2.0");
+      const legacyInfo = await introspectAccessToken(asUrl, legacy.accessToken);
+      assert.equal((legacyInfo.pdpp as Record<string, unknown> | undefined)?.grant_version, undefined);
     });
 
     await t.test("package counts describe matches across both sources", async () => {
@@ -2577,6 +2626,7 @@ test("approved purchases expose currency and accurate cross-source search counts
       const [compactStream] = schemaStreamRows(structuredContentData(compact));
       const capabilities = compactStream?.field_capabilities as Record<string, string>;
       assert.match(capabilities.price_cents ?? "", /unit=minor,currency=EUR/);
+      assert.match(capabilities.bought_on ?? "", /r=gte\|lt/);
 
       const query = await call("query_records", source);
       assert.match(JSON.stringify(query.content), /price_cents: 3900 \(EUR, minor units\)/);
