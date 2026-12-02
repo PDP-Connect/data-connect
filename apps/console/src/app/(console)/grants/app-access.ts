@@ -270,7 +270,7 @@ export function groupGrantAccessByApp(
       const expanded = app.sourceAccess.flatMap(row => {
         const ids = row.all_accounts ? (row.connection_ids ?? []).filter(id => sourceNames.has(id)) : [];
         if (!ids.length) {
-          return !row.all_accounts && (!row.source.connection_id || sourceNames.has(row.source.connection_id)) ? [row] : [];
+          return !row.all_accounts && !!row.source.connection_id && sourceNames.has(row.source.connection_id) ? [row] : [];
         }
         return ids.map(id => ({ ...row, all_accounts: false, connection_ids: [id], source: { ...row.source, connection_id: id } }));
       });

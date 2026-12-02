@@ -321,3 +321,12 @@ test("app and setup guidance use US spelling of recognize", async () => {
   assert.doesNotMatch(apps, /recognis/i);
   assert.doesNotMatch(setup, /recognis/i);
 });
+
+test("inventory excludes unresolved access from counts and detail rows", () => {
+  const [source] = registration().sources;
+  assert.ok(source);
+  const [app] = groupGrantAccessByApp([registration("one", { sources: [source, { ...source, source: { ...source.source, id: "other", connector_id: "other", connection_id: null } }] })], Date.now(), [], new Map([["mail", "Mail"]]));
+  assert.ok(app);
+  assert.equal(appSourceCount(app), 1);
+  assert.equal(deriveAppReadingView(app, []).currentRows.length, 1);
+});
