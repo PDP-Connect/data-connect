@@ -1298,6 +1298,10 @@ test("classifyDeadLetterError preserves status shape and scrubs secrets, paths, 
     classifyDeadLetterError("local device request failed: 400 invalid_request"),
     "local device request failed: 400 invalid_request"
   );
+  assert.equal(
+    classifyDeadLetterError("request token=abc password=def"),
+    "request token=[REDACTED] password=[REDACTED]"
+  );
   // Credential markers are redacted.
   assert.equal(
     classifyDeadLetterError("auth error authorization=Bearer-supersecretvalue123456789 denied").includes("supersecret"),

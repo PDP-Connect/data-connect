@@ -84,7 +84,7 @@ export const COLLECTOR_STDERR_MAX_BYTES = 256 * 1024;
 
 const COLLECTOR_GAP_DETAILS_MAX_CHARS = 300;
 const KEYED_SECRET_RE =
-  /\b(?:authorization|bearer|token|password|passwd|cookie|secret|otp|api[_-]?key)\b\s*[:=]\s*["']?[^"',\s}]+/giu;
+  /\b(?<marker>authorization|bearer|token|password|passwd|cookie|secret|otp|api[_-]?key)\b\s*[:=]\s*["']?[^"',\s}]+/giu;
 const OTP_RE = /\b\d{6}\b/gu;
 const LONG_OPAQUE_RE = /\b[A-Za-z0-9_-]{24,}\b/gu;
 const SCAN_BATCH_LIMIT_DETAIL_RE =
@@ -2450,7 +2450,7 @@ function ensureCollectorGapRow(input: EnsureGapInput): LocalDeviceOutboxItem {
 
 function sanitizeCollectorGapDetails(value: string): string {
   let next = String(value)
-    .replace(KEYED_SECRET_RE, (_match, marker: string) => `${marker}=[REDACTED]`)
+    .replace(KEYED_SECRET_RE, "$<marker>=[REDACTED]")
     .replace(OTP_RE, "[REDACTED_OTP]")
     .replace(LONG_OPAQUE_RE, "[REDACTED]")
     .replace(/\s+/gu, " ")

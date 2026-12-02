@@ -4708,7 +4708,7 @@ test("runCollectorConnector records a connector_child_failure gap when the child
           stream: "messages",
           cursor: "partial-cursor",
         }) + "\\n");
-        process.stderr.write("synthetic child crash token=super-secret-value otp=123456 opaque=abcdefghijklmnopqrstuvwxyz123456\\n");
+        process.stderr.write("synthetic child crash token=abc password=def otp=123456 opaque=abcdefghijklmnopqrstuvwxyz123456\\n");
         process.exit(31);
       `,
     });
@@ -4735,7 +4735,7 @@ test("runCollectorConnector records a connector_child_failure gap when the child
         }),
       (error: unknown) => {
         assert.match(error instanceof Error ? error.message : String(error), /connector exited 31/u);
-        assert.equal(JSON.stringify(error).includes("super-secret-value"), false);
+        assert.equal(JSON.stringify(error).includes("token=abc"), false);
         assert.equal(JSON.stringify(error).includes("123456"), false);
         assert.equal(JSON.stringify(error).includes("abcdefghijklmnopqrstuvwxyz123456"), false);
         return true;
@@ -4755,10 +4755,10 @@ test("runCollectorConnector records a connector_child_failure gap when the child
       assert.equal(payload.reason, "connector_child_failure");
       assert.equal(payload.retryable, true);
       assert.equal(payload.firstSeenRunId, "run-child-fail-1");
-      assert.equal(JSON.stringify(payload).includes("super-secret-value"), false);
+      assert.equal(JSON.stringify(payload).includes("token=abc"), false);
       assert.equal(JSON.stringify(payload).includes("123456"), false);
       assert.equal(JSON.stringify(payload).includes("abcdefghijklmnopqrstuvwxyz123456"), false);
-      assert.match(String(payload.details), /\[REDACTED\]/u);
+      assert.match(String(payload.details), /token=\[REDACTED\] password=\[REDACTED\]/u);
 
       // Checkpoint must NOT have been committed past the unacknowledged
       // records + gap row.

@@ -1719,7 +1719,7 @@ function chunkArray<T>(items: readonly T[], size: number): T[][] {
 }
 
 const DEAD_LETTER_SECRET_RE =
-  /\b(?:authorization|bearer|token|password|passwd|cookie|secret|otp|api[_-]?key)\b\s*[:=]\s*\S+/giu;
+  /\b(?<marker>authorization|bearer|token|password|passwd|cookie|secret|otp|api[_-]?key)\b\s*[:=]\s*\S+/giu;
 const DEAD_LETTER_OTP_RE = /\b\d{6}\b/gu;
 const DEAD_LETTER_LONG_OPAQUE_RE = /\b[A-Za-z0-9_-]{24,}\b/gu;
 const DEAD_LETTER_PATH_RE = /(?:\/home|\/Users|\/root)\/[^\s"',)]+|[A-Za-z]:\\Users\\[^\s"',)]+/gu;
@@ -1741,7 +1741,7 @@ export function classifyDeadLetterError(raw: string): string {
   let s = raw.split("\n", 1)[0] ?? "";
   s = s.replace(DEAD_LETTER_PATH_RE, "[PATH]");
   s = s.replace(DEAD_LETTER_URL_RE, "[URL]");
-  s = s.replace(DEAD_LETTER_SECRET_RE, (_match, marker: string) => `${marker}=[REDACTED]`);
+  s = s.replace(DEAD_LETTER_SECRET_RE, "$<marker>=[REDACTED]");
   s = s.replace(DEAD_LETTER_OTP_RE, "[REDACTED_OTP]");
   s = s.replace(DEAD_LETTER_LONG_OPAQUE_RE, "[REDACTED]");
   s = s.replace(DEAD_LETTER_HEX_ID_RE, "[ID]");

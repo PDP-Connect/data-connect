@@ -347,10 +347,10 @@ function formatLocalDeviceErrorDetail(
 }
 
 const ERROR_DETAIL_SECRET_RE =
-  /\b(?:authorization|bearer|token|password|passwd|cookie|secret|otp|api[_-]?key)\b\s*[:=]\s*["']?[^"',\s}]+/giu;
+  /\b(?<marker>authorization|bearer|token|password|passwd|cookie|secret|otp|api[_-]?key)\b\s*[:=]\s*["']?[^"',\s}]+/giu;
 
 function sanitizeErrorDetail(value: string): string {
-  const compact = value.replace(ERROR_DETAIL_SECRET_RE, "$1=[REDACTED]").replace(/\s+/gu, " ").trim();
+  const compact = value.replace(ERROR_DETAIL_SECRET_RE, "$<marker>=[REDACTED]").replace(/\s+/gu, " ").trim();
   return compact.length > 160 ? `${compact.slice(0, 159)}…` : compact;
 }
 
