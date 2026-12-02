@@ -6,6 +6,7 @@ import { readdir, readFile } from "node:fs/promises";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { DEFAULT_JUMP_SHORTCUT_LABEL, jumpShortcutLabel } from "./jump-shortcut.ts";
+import { isDeveloperPagePath } from "./navigation.ts";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
 const FRAME = `${HERE}shell-frame.tsx`;
@@ -307,7 +308,7 @@ test("every console page route maps to its one menu section", async () => {
   assert.ok(prefixes, "source setup prefixes exist");
   const helper = functionSource(source, "isConnectSourceSetupRoute");
   const section = functionSource(source, "navSectionForPathname");
-  const getSection = new Function(`${prefixes};${helper};${section};return navSectionForPathname;`)() as (path: string) => string | null;
+  const getSection = new Function("isDeveloperPagePath", `${prefixes};${helper};${section};return navSectionForPathname;`)(isDeveloperPagePath) as (path: string) => string | null;
   const routes = await pageRoutes(CONSOLE_ROUTES);
 
   assert.ok(routes.length > 0, "console page folders were found");
