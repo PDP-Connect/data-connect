@@ -41,6 +41,7 @@ interface RuntimeLeaseFacts {
 }
 
 interface RuntimeSummaryInstance {
+  readonly ownerSubjectId: string;
   readonly sourceKind: string;
 }
 
@@ -179,6 +180,7 @@ export async function readLastSuccessfulRuntimeReceipt(input: {
   readonly connectorId: string;
   readonly lastSuccessfulRun: LastSuccessfulRunLike | null;
   readonly now: string;
+  readonly ownerSubjectId: string;
   readonly profileKey: string;
   readonly reader: BrowserSurfaceHealthSummaryReader;
 }): Promise<LastSuccessfulRuntimeReceipt | null> {
@@ -207,7 +209,10 @@ async function readRuntimeReceiptForRun(
   if (!hasSurfaceId(lease)) {
     return null;
   }
-  const page = listSpineEventsPage("run", runId, { limit: RUNTIME_RECEIPT_EVENT_LIMIT });
+  const page = await listSpineEventsPage("run", runId, {
+    limit: RUNTIME_RECEIPT_EVENT_LIMIT,
+    subjectId: input.ownerSubjectId,
+  });
   if (page.truncated) {
     return null;
   }
@@ -375,6 +380,7 @@ export async function projectConnectorHealthSummaryRuntime(input: {
         connectorId: input.connectorId,
         lastSuccessfulRun: input.lastSuccessfulRun,
         now: input.now,
+        ownerSubjectId: input.instance.ownerSubjectId,
         profileKey: input.profileKey,
         reader: input.reader,
       })

@@ -155,6 +155,7 @@ interface StorageBindingLike {
 }
 
 interface OwnerScopeLike {
+  readonly owner_subject_id: string | null;
   readonly source?: SourceDescriptorLike | null;
   readonly [key: string]: unknown;
 }
@@ -294,6 +295,7 @@ export interface MountRsReadContext {
   getConnectorFreshnessEvidence: (args: {
     storageBinding: StorageBindingLike;
     manifest: ManifestLike;
+    ownerSubjectId: string | null;
   }) => Promise<unknown>;
   getOwnerTokenSubjectId: (req: unknown) => string | null;
   getRecord: (
@@ -1310,9 +1312,10 @@ async function buildStreamsListOwnerPlan(
   // Set source before manifest resolution so malformed connector failures
   // remain attributable in query.received/query.rejected.
   queryContext.sourceDescriptor = ctx.buildSourceDescriptor(ownerScope.source);
-  const ownerResolved = await ctx.resolveOwnerManifest(req, ctx.opts);
+  const ownerResolved = await ctx.resolveOwnerManifestFromScope(ownerScope, ctx.opts);
   const streamListFreshnessEvidence = await ctx.getConnectorFreshnessEvidence({
     manifest: ownerResolved.manifest,
+    ownerSubjectId: ownerScope.owner_subject_id,
     storageBinding: ownerResolved.storageBinding,
   });
   return {
@@ -1337,14 +1340,15 @@ async function buildStreamsListClientPlan(
   // biome-ignore lint/style/useDestructuring: Explicit property or positional access documents this compatibility boundary.
   const grant = tokenInfo.grant;
   const grantResolved = await ctx.resolveGrantManifest(tokenInfo, ctx.opts);
+  const ownerSubjectId = ctx.ownerSubjectIdForBindings(tokenInfo);
   const streamListFreshnessEvidence = await ctx.getConnectorFreshnessEvidence({
     manifest: grantResolved.manifest,
+    ownerSubjectId,
     storageBinding: grantResolved.storageBinding,
   });
   const streamCountLimit = Array.isArray(grant?.streams) ? grant.streams.length : null;
   queryContext.sourceDescriptor = grantResolved.source;
   queryContext.queryData.stream_count_limit = streamCountLimit;
-  const ownerSubjectId = ctx.ownerSubjectIdForBindings(tokenInfo);
   const requestParams = (req.query as Record<string, unknown>) || {};
   return {
     dependencies: {

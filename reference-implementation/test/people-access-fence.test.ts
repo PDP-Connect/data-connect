@@ -11,6 +11,7 @@ import {
   createSqliteConnectorInstanceStore,
 } from "../server/stores/connector-instance-store.ts";
 import { changePersonAccess, createPeopleStore, sqlAll } from "../server/stores/people-store.ts";
+import { peopleTest, registerCompletenessCheck } from "./helpers/people/known-red.ts";
 import { actAs, credentialActor, personActor } from "./helpers/people/actors.ts";
 import { type PeopleWorld, type Person, startPeopleWorld } from "./helpers/people/world.ts";
 
@@ -138,6 +139,22 @@ test("a removal after admission but before dispatch drops the delivery", async (
   }
 });
 
+test("a removal after the final check prevents delivery", async () => {
+  const { B } = world.people;
+  await sqlAll("UPDATE client_event_queue SET status = 'pending', next_attempt_at = ? WHERE event_id = ? RETURNING event_id", ["2000-01-01T00:00:00.000Z", B.webhook.queuedEventId]);
+  let sent = false;
+  const worker = createDeliveryWorker({
+    beforeSendForTest: async () => { await sqlAll("UPDATE people SET removed_at = 1 WHERE subject_id = ? RETURNING subject_id", [B.subject]); },
+    async transport() { sent = true; return { bodyText: "", errorMessage: null, latencyMs: 0, statusCode: 200 }; },
+  });
+  try {
+    await worker.tick();
+    assert.equal(sent, false);
+  } finally {
+    await sqlAll("UPDATE people SET removed_at = NULL WHERE subject_id = ? RETURNING subject_id", [B.subject]);
+  }
+});
+
 test("run admission checks the owner after the connection was queued", async () => {
   const connectorInstanceStore = world.backend === "sqlite"
     ? createSqliteConnectorInstanceStore()
@@ -156,7 +173,7 @@ test("run admission checks the owner after the connection was queued", async () 
   });
 });
 
-test("removal during a delivery records the attempt without requeueing it", async () => {
+test("removal during a delivery drops it without recording an attempt", async () => {
   const { A, B } = world.people;
   const person = await createPeopleStore().findBySubject(B.subject);
   assert.ok(person);
@@ -186,19 +203,14 @@ test("removal during a delivery records the attempt without requeueing it", asyn
       [B.webhook.queuedEventId],
     );
     assert.equal(row?.status, "dropped");
-    assert.equal(Number(row?.attempts), 1);
+    assert.equal(Number(row?.attempts), 0);
     const page = await fetch(new URL("/owner/people", world.asUrl), {
       headers: { Accept: "text/html", Cookie: A.sessionCookie },
     });
     assert.equal(page.status, 200);
     const html = await page.text();
-    assert.match(html, /webhook sends recorded at or after removal/iu);
-    const [attempt] = await sqlAll<{ attempted_at: string }>(
-      "SELECT a.attempted_at FROM client_event_attempts a JOIN client_event_queue q ON q.queue_id = a.queue_id WHERE q.event_id = ?",
-      [B.webhook.queuedEventId],
-    );
-    assert.ok(attempt);
-    assert.ok(html.includes(attempt.attempted_at));
+    assert.doesNotMatch(html, /webhook sends recorded at or after removal/iu);
+
   } finally {
     await sqlAll("UPDATE people SET removed_at = NULL WHERE subject_id = ? RETURNING subject_id", [B.subject]);
   }
@@ -242,3 +254,34 @@ test("scheduled connection admission rejects paused and removed owners without f
     } finally { await sqlAll(`UPDATE people SET ${field} = NULL WHERE subject_id = ? RETURNING subject_id`, [B.subject]); }
   }
 });
+
+peopleTest("webhook-transport-removal-window", async () => {
+  const { B } = world.people;
+  await sqlAll("UPDATE client_event_subscriptions SET status = 'active' WHERE subscription_id = ? RETURNING subscription_id", [B.webhook.subscriptionId]);
+  await sqlAll("UPDATE client_event_queue SET status = 'pending', next_attempt_at = ? WHERE event_id = ? RETURNING event_id", ["2000-01-01T00:00:00.000Z", B.webhook.queuedEventId]);
+  const sent: { url: string; body: string }[] = [];
+  let entered = false;
+  let secondWorker: ReturnType<typeof createDeliveryWorker>;
+  const options = {
+    async transport(request) {
+      sent.push(request);
+      if (!entered) {
+        entered = true;
+        await secondWorker.tick();
+        await sqlAll("UPDATE people SET removed_at = 1 WHERE subject_id = ? RETURNING subject_id", [B.subject]);
+      }
+      return { bodyText: "", errorMessage: null, latencyMs: 0, statusCode: 200 };
+    },
+  } satisfies Parameters<typeof createDeliveryWorker>[0];
+  secondWorker = createDeliveryWorker(options);
+  try {
+    await createDeliveryWorker(options).tick();
+  } finally {
+    await sqlAll("UPDATE people SET removed_at = NULL WHERE subject_id = ? RETURNING subject_id", [B.subject]);
+  }
+  assert.equal(sent[0]?.url, "http://localhost:9/hook/b");
+  assert.match(sent[0]?.body ?? "", /"private_to":"b"/);
+  assert.equal(sent.length, 1, "multiple workers sent the same delivery");
+});
+
+registerCompletenessCheck("people-access-fence.test.ts");

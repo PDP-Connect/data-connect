@@ -132,6 +132,7 @@ function recordsOf(body: JsonObject): WireRecord[] {
 
 test("client live list, client detail read and owner read all carry the grant instance_id", async () => {
   const server = await startServer({
+    ownerAuthSubjectId: OWNER_SUBJECT,
     asPort: 0,
     dbPath: ":memory:",
     preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,

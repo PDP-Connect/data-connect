@@ -1,0 +1,253 @@
+{
+  "both": [
+    {
+      "key": "AS DELETE /_ref/cimd-client-documents/:documentId",
+      "kind": "content",
+      "evidence": "A can delete B's client metadata document and receives its id."
+    },
+    {
+      "key": "AS DELETE /_ref/clients/:clientId/tokens/:tokenIdPublic",
+      "kind": "existence",
+      "evidence": "A receives an ownership refusal for B's client and a missing-client reply for an unknown client."
+    },
+    {
+      "key": "AS DELETE /oauth/register/:clientId",
+      "kind": "existence",
+      "evidence": "Deleting B's registered client and deleting an unknown client receive distinguishable replies."
+    },
+    {
+      "key": "AS GET /_ref/approvals",
+      "kind": "content",
+      "evidence": "The approvals list includes B's pending approval and connection."
+    },
+    {
+      "key": "AS GET /_ref/approvals/:approvalId",
+      "kind": "content",
+      "evidence": "Look up B's pending approval and receive its id and connection details."
+    },
+    {
+      "key": "AS GET /_ref/cimd-client-documents",
+      "kind": "content",
+      "evidence": "The client metadata document list includes the document seeded for B."
+    },
+    {
+      "key": "AS GET /_ref/clients/:clientId/tokens",
+      "kind": "existence",
+      "evidence": "A receives 403 for B's client and 404 for an unknown client. A's seeded issued token appears in A's control."
+    },
+    {
+      "key": "AS GET /_ref/connections/:connectorInstanceId/setup-status",
+      "kind": "existence",
+      "evidence": "A receives an owner-mismatch response for B's connection and not-found for an unknown connection."
+    },
+    {
+      "key": "AS GET /_ref/dataset/size",
+      "kind": "content",
+      "evidence": "Connection-grain retained-size rows contain B's connection id."
+    },
+    {
+      "key": "AS GET /_ref/dataset/summary",
+      "kind": "existence",
+      "evidence": "A sees two records before B is seeded and four after B is seeded."
+    },
+    {
+      "key": "AS GET /_ref/event-subscriptions",
+      "kind": "content",
+      "evidence": "The subscription list contains B's subscription id."
+    },
+    {
+      "key": "AS GET /_ref/event-subscriptions/:subscription_id",
+      "kind": "content",
+      "evidence": "A can read B's individual subscription."
+    },
+    {
+      "key": "AS GET /_ref/explore/records",
+      "kind": "content",
+      "evidence": "A can read B's seeded record filtered by B's connection."
+    },
+    {
+      "key": "AS GET /_ref/explore/records/buckets",
+      "kind": "existence",
+      "evidence": "B's connection yields one record in the seeded time bucket. The unknown connection yields none."
+    },
+    {
+      "key": "AS GET /_ref/grant-packages",
+      "kind": "content",
+      "evidence": "The grant package list contains B's package id."
+    },
+    {
+      "key": "AS GET /_ref/grant-packages/:id",
+      "kind": "content",
+      "evidence": "A can read B's individual grant package."
+    },
+    {
+      "key": "AS GET /_ref/grant-packages/:id/cumulative",
+      "kind": "content",
+      "evidence": "A can read the cumulative view for B's grant package."
+    },
+    {
+      "key": "AS GET /_ref/grants",
+      "kind": "content",
+      "evidence": "The grants list contains B's grant id."
+    },
+    {
+      "key": "AS GET /_ref/grants/:grantId/timeline",
+      "kind": "content",
+      "evidence": "A can read the timeline for B's grant."
+    },
+    {
+      "key": "AS GET /_ref/records/version-stats",
+      "kind": "content",
+      "evidence": "A can read version statistics for B's connection."
+    },
+    {
+      "key": "AS GET /_ref/runs",
+      "kind": "content",
+      "evidence": "The runs list includes B's seeded runs."
+    },
+    {
+      "key": "AS GET /_ref/runs/:runId",
+      "kind": "content",
+      "evidence": "A can read B's run details."
+    },
+    {
+      "key": "AS GET /_ref/runs/:runId/timeline",
+      "kind": "content",
+      "evidence": "A can read the timeline for B's run."
+    },
+    {
+      "key": "AS GET /_ref/schedules",
+      "kind": "content",
+      "evidence": "The schedules list contains B's connection id."
+    },
+    {
+      "key": "AS GET /_ref/search",
+      "kind": "content",
+      "evidence": "Searching for B's run returns its summary and the associated connection id."
+    },
+    {
+      "key": "AS GET /_ref/traces",
+      "kind": "content",
+      "evidence": "The trace list includes B's seeded trace."
+    },
+    {
+      "key": "AS GET /_ref/traces/:traceId",
+      "kind": "content",
+      "evidence": "A can read B's trace and its seeded events."
+    },
+    {
+      "key": "AS GET /consent",
+      "kind": "content",
+      "evidence": "The owner mismatch names B's connection. An unknown request URI only renders an expired request."
+    },
+    {
+      "key": "AS GET /device",
+      "kind": "content",
+      "evidence": "The verification page confirms the seeded code for B's device request. Pending device requests are not person-owned until approval."
+    },
+    {
+      "key": "AS GET /oauth/client-metadata/:id",
+      "kind": "content",
+      "evidence": "A can read the client metadata document seeded for B."
+    },
+    {
+      "key": "AS PATCH /oauth/register/:clientId",
+      "kind": "existence",
+      "evidence": "A receives 403 for B's client and 404 for an unknown client when submitting the same valid rename."
+    },
+    {
+      "key": "AS POST /_ref/connections/:connectorInstanceId/acknowledge-loss",
+      "kind": "existence",
+      "evidence": "A receives 403 for B's connection and 404 for an unknown connection with the same valid body."
+    },
+    {
+      "key": "AS POST /_ref/connections/:connectorInstanceId/coverage-horizon",
+      "kind": "existence",
+      "evidence": "A receives 403 for B's connection and 404 for an unknown connection with the same valid body."
+    },
+    {
+      "key": "AS POST /_ref/connections/:connectorInstanceId/pause",
+      "kind": "existence",
+      "evidence": "A receives an owner mismatch for B's connection and not-found for an unknown connection."
+    },
+    {
+      "key": "AS POST /_ref/connections/:connectorInstanceId/resume",
+      "kind": "existence",
+      "evidence": "B's paused connection returns owner mismatch. An unknown connection returns not-found."
+    },
+    {
+      "key": "AS POST /_ref/connections/:connectorInstanceId/static-secret-credential",
+      "kind": "existence",
+      "evidence": "A receives owner mismatch for B's connection and not-found for an unknown connection before credential validation."
+    },
+    {
+      "key": "AS POST /_ref/dataset/size/rebuild",
+      "kind": "existence",
+      "evidence": "The rebuilt retained-size total grows from two to four records after B is seeded."
+    },
+    {
+      "key": "AS POST /_ref/dataset/size/reconcile",
+      "kind": "existence",
+      "evidence": "The returned retained-size total grows from two to four records after B is seeded."
+    },
+    {
+      "key": "AS POST /_ref/dataset/summary/rebuild",
+      "kind": "existence",
+      "evidence": "The rebuilt summary total grows from two to four records after B is seeded."
+    },
+    {
+      "key": "AS POST /_ref/event-subscriptions/:subscription_id/disable",
+      "kind": "content",
+      "evidence": "A receives B's disabled subscription, including its id."
+    },
+    {
+      "key": "AS POST /_ref/grant-packages/:id/revoke",
+      "kind": "content",
+      "evidence": "The response identifies B's grant package after A requests revocation."
+    },
+    {
+      "key": "AS POST /_ref/runs/:runId/cancel",
+      "kind": "existence",
+      "evidence": "The reply says B's run is terminal. The unknown run receives a missing-run reply."
+    },
+    {
+      "key": "AS POST /consent/approve",
+      "kind": "existence",
+      "evidence": "B's request reaches review-revision validation. The unknown request stops at lookup."
+    },
+    {
+      "key": "AS POST /consent/deny",
+      "kind": "existence",
+      "evidence": "B's request receives the denial confirmation. The unknown request is rejected as not found."
+    },
+    {
+      "key": "AS POST /consent/review",
+      "kind": "content",
+      "evidence": "The owner mismatch names B's connection. The unknown request is reported missing."
+    },
+    {
+      "key": "AS POST /device/approve",
+      "kind": "existence",
+      "evidence": "The seeded pending request for B's device can be approved. The unknown code is rejected."
+    },
+    {
+      "key": "AS POST /device/deny",
+      "kind": "existence",
+      "evidence": "The seeded pending request for B's device can be denied. The unknown code is rejected."
+    }
+  ],
+  "sqlite": [
+    {
+      "key": "AS GET /_ref/records/timeline",
+      "kind": "content",
+      "evidence": "The SQLite timeline returns B's seeded record."
+    }
+  ],
+  "postgres": [
+    {
+      "key": "AS POST /_ref/dataset/summary/reconcile",
+      "kind": "existence",
+      "evidence": "The returned PostgreSQL summary total grows when B's records are added."
+    }
+  ]
+}

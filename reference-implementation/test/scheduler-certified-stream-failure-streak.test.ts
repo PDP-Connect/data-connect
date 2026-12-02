@@ -34,6 +34,7 @@ import type { RunRecord } from "../runtime/scheduler-domain-types.ts";
 import { closeDb, initDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
 import { createRunManagedConnectorViaController } from "../server/scheduler-manager-factory.ts";
+import { createPeopleStore } from "../server/stores/people-store.ts";
 import type { SchedulerRunHistoryRecord } from "../server/stores/scheduler-store.ts";
 import { closeTestServer } from "./helpers/close-test-server.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
@@ -517,6 +518,7 @@ async function emitCertifiedTerminalEvent(): Promise<void> {
 
 test("managed run adapter carries the connector error code and commit status of a certified failure", async (t) => {
   managedFixtureDb(t);
+  await createPeopleStore().adoptInstallOwner("owner");
   await emitCertifiedTerminalEvent();
   const runner = createRunManagedConnectorViaController({
     awaitRun: async () => "failed",

@@ -36,6 +36,7 @@ export interface DeviceAuthorization {
 
 interface InitiateDeviceAuthorizationArgs {
   clientId?: string;
+  loginHint?: string;
   endpoint: string;
   fetchFn: FetchFn;
 }
@@ -47,10 +48,14 @@ export async function initiateDeviceAuthorization({
   fetchFn,
   endpoint,
   clientId,
+  loginHint,
 }: InitiateDeviceAuthorizationArgs): Promise<DeviceAuthorization> {
   const body = new URLSearchParams();
   if (clientId) {
     body.set("client_id", clientId);
+  }
+  if (loginHint) {
+    body.set("login_hint", loginHint);
   }
   const result = await postForm(fetchFn, endpoint, body);
   const verificationUri = result.verification_uri_complete ?? result.verification_uri;

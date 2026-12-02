@@ -105,10 +105,11 @@ import {
 } from "../runtime/static-secret-setup-status.ts";
 import { pickMostUrgentAttention } from "./attention-urgency.ts";
 import {
+  canReadPendingConsent,
+  getPersonalOwnerDeviceAuthorization,
+  getPersonalPendingConsent,
   getConnectorManifest,
-  getOwnerDeviceAuthRowByApprovalId,
   getPendingConsent,
-  getPendingConsentRowByApprovalId,
 } from "./auth.ts";
 import {
   type EnrollmentShellLike,
@@ -9698,8 +9699,25 @@ function buildOwnerDeviceApproval(row: PendingOwnerDeviceRow): OwnerDeviceApprov
   };
 }
 
-export function listPendingApprovals(): Promise<Approval[]> {
+export function listPendingApprovals(subjectId: string, allowUnbound: boolean | "single-person"): Promise<Approval[]> {
   const now = new Date().toISOString();
+  async function scopedApprovals(consents: PendingConsentRow[], devices: PendingOwnerDeviceRow[]): Promise<Approval[]> {
+    const [consentRows, deviceRows] = await Promise.all([
+      Promise.all(consents.map(async (row) =>
+        (await canReadPendingConsent(row.device_code, subjectId, { allowUnbound })) ? buildConsentApproval(row) : null
+      )),
+      Promise.all(devices.map(async (row) => {
+        if (!row.approval_id) {
+          return null;
+        }
+        const visible = await getPersonalOwnerDeviceAuthorization({ approvalId: row.approval_id }, subjectId);
+        return visible ? buildOwnerDeviceApproval(row) : null;
+      })),
+    ]);
+    const approvals = [...consentRows, ...deviceRows].filter((approval) => approval !== null);
+    approvals.sort((left, right) => right.created_at.localeCompare(left.created_at));
+    return approvals;
+  }
   if (isPostgresStorageBackend()) {
     return Promise.all([
       postgresQuery(
@@ -9718,23 +9736,9 @@ export function listPendingApprovals(): Promise<Approval[]> {
          ORDER BY created_at DESC`,
         [now]
       ),
-    ]).then(([pendingConsentsResult, pendingDevicesResult]) => {
-      const approvals: Approval[] = [
-        ...(pendingConsentsResult.rows as PendingConsentRow[])
-          .map(buildConsentApproval)
-          .filter((a): a is ConsentApproval => a !== null),
-        ...(pendingDevicesResult.rows as PendingOwnerDeviceRow[])
-          .map(buildOwnerDeviceApproval)
-          .filter((a): a is OwnerDeviceApproval => a !== null),
-      ];
-      approvals.sort((left, right) => {
-        if (left.created_at === right.created_at) {
-          return 0;
-        }
-        return left.created_at < right.created_at ? 1 : -1;
-      });
-      return approvals;
-    });
+    ]).then(([consents, devices]) =>
+      scopedApprovals(consents.rows as PendingConsentRow[], devices.rows as PendingOwnerDeviceRow[])
+    );
   }
   // REVIEWED-BOUNDED: pending consents form a human-driven queue trimmed by the
   // expires_at predicate; the table cannot meaningfully exceed dozens of rows.
@@ -9749,17 +9753,7 @@ export function listPendingApprovals(): Promise<Approval[]> {
     referenceQueries.approvalsListPendingOwnerDevices,
     [now]
   );
-  const approvals: Approval[] = [
-    ...pendingConsents.map(buildConsentApproval).filter((a): a is ConsentApproval => a !== null),
-    ...pendingDevices.map(buildOwnerDeviceApproval).filter((a): a is OwnerDeviceApproval => a !== null),
-  ];
-  approvals.sort((left, right) => {
-    if (left.created_at === right.created_at) {
-      return 0;
-    }
-    return left.created_at < right.created_at ? 1 : -1;
-  });
-  return Promise.resolve(approvals);
+  return scopedApprovals([...pendingConsents], [...pendingDevices]);
 }
 
 /**
@@ -9767,12 +9761,14 @@ export function listPendingApprovals(): Promise<Approval[]> {
  * deliberately allowlisted: no caller receives the persisted request blob or
  * the device-flow credentials it contains.
  */
-export async function getPendingApprovalDetail(approvalId: string): Promise<RefApprovalDetail | null> {
-  const consent = await getPendingConsentRowByApprovalId(approvalId);
+export async function getPendingApprovalDetail(approvalId: string, subjectId: string, allowUnbound: boolean | "single-person"): Promise<RefApprovalDetail | null> {
+  const consent = await getPersonalPendingConsent({ approvalId }, subjectId, { allowUnbound });
   if (consent) {
-    return buildLiveConsentApprovalDetail(consent, await getPendingConsent(consent.device_code));
+    const personalScope = { allowUnbound, subjectId };
+    const pending = await getPendingConsent(consent.device_code, { personalScope });
+    return pending ? buildLiveConsentApprovalDetail(consent, pending) : null;
   }
-  return buildOwnerDeviceApprovalDetail(await getOwnerDeviceAuthRowByApprovalId(approvalId));
+  return buildOwnerDeviceApprovalDetail(await getPersonalOwnerDeviceAuthorization({ approvalId }, subjectId));
 }
 
 // ─── Records timeline ───────────────────────────────────────────────────────
@@ -9818,12 +9814,18 @@ interface PairRow {
  */
 const TIMELINE_PAIR_ENUMERATION_LIMIT = 1024;
 
-function enumerateCandidatePairs(
+async function enumerateCandidatePairs(
   connectorId: string | null,
-  stream: string | null
-): { connectorId: string; stream: string }[] {
-  const where: string[] = ["deleted = 0"];
+  stream: string | null,
+  subjectId: string | null
+): Promise<{ connectorId: string; stream: string }[]> {
+  const postgres = isPostgresStorageBackend();
+  const where = [postgres ? "deleted = FALSE" : "deleted = 0"];
   const binds: (number | string)[] = [];
+  if (subjectId !== null) {
+    where.push("connector_instance_id IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?)");
+    binds.push(subjectId);
+  }
   if (connectorId) {
     where.push("connector_id = ?");
     binds.push(connectorId);
@@ -9842,11 +9844,18 @@ function enumerateCandidatePairs(
     WHERE ${where.join(" AND ")}
     LIMIT ?
   `;
-  const pairs: { connectorId: string; stream: string }[] = [];
-  for (const row of iterateDynamicSqlAcknowledged<PairRow>(sql, [...binds, TIMELINE_PAIR_ENUMERATION_LIMIT])) {
-    pairs.push({ connectorId: row.connector_id, stream: row.stream });
-  }
-  return pairs;
+  const rows = postgres
+    ? (await postgresQuery<PairRow>(postgresTimelinePlaceholders(sql), [...binds, TIMELINE_PAIR_ENUMERATION_LIMIT])).rows
+    : [...iterateDynamicSqlAcknowledged<PairRow>(sql, [...binds, TIMELINE_PAIR_ENUMERATION_LIMIT])];
+  return rows.map((row) => ({ connectorId: row.connector_id, stream: row.stream }));
+}
+
+function postgresTimelinePlaceholders(sql: string): string {
+  let index = 0;
+  return sql.replaceAll("?", () => {
+    index += 1;
+    return `$${index}`;
+  });
 }
 
 interface TimelineQueryRow {
@@ -9863,12 +9872,16 @@ function buildTimelineSql({
   timestampMode,
   since,
   until,
+  subjectId,
+  postgres,
   orderDir,
 }: {
   manifestStream: ManifestStreamLike | null;
   orderDir: "ASC" | "DESC";
   since: string | null;
   timestampMode: "emitted" | "native";
+  subjectId: string | null;
+  postgres: boolean;
   until: string | null;
 }): { sql: string; binds: (number | string)[]; semanticFieldPath: string | null; timestampExpr: string } {
   // Keep this dynamic SQL inline: optional time-window predicates, native
@@ -9876,13 +9889,23 @@ function buildTimelineSql({
   // statement shape in ways that are easier to audit beside the validation.
   const semanticField =
     timestampMode === "native" ? manifestStream?.consent_time_field || manifestStream?.cursor_field || null : null;
-  const semanticFieldPath = semanticField ? sqliteTopLevelJsonPath(semanticField, "semantic_time_field") : null;
+  const semanticFieldPath = semanticField && !postgres
+    ? sqliteTopLevelJsonPath(semanticField, "semantic_time_field")
+    : semanticField;
+  const extracted = postgres
+    ? "record_json ->> (SELECT path FROM semantic_path)"
+    : "json_extract(record_json, (SELECT path FROM semantic_path))";
   const timestampExpr = semanticFieldPath
-    ? "COALESCE(NULLIF(json_extract(record_json, (SELECT path FROM semantic_path)), ''), emitted_at)"
+    ? `COALESCE(NULLIF(${extracted}, ''), emitted_at)`
     : "emitted_at";
 
-  const where: string[] = ["connector_id = ?", "stream = ?", "deleted = 0"];
+  const where: string[] = ["connector_id = ?", "stream = ?", postgres ? "deleted = FALSE" : "deleted = 0"];
   const binds: (number | string)[] = [];
+
+  if (subjectId !== null) {
+    where.push("connector_instance_id IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?)");
+    binds.push(subjectId);
+  }
 
   if (since) {
     where.push(`${timestampExpr} >= ?`);
@@ -9901,13 +9924,13 @@ function buildTimelineSql({
 
   const sql = `
       ${semanticFieldPath ? "WITH semantic_path(path) AS (VALUES (?))" : ""}
-      SELECT connector_id, stream, record_key, record_json, emitted_at, version
+      SELECT connector_id, stream, record_key, ${postgres ? "record_json::text AS record_json" : "record_json"}, emitted_at, version
       FROM records
       WHERE ${where.join(" AND ")}
       ORDER BY ${timestampExpr} ${orderDir}, emitted_at ${orderDir}, record_key ${orderDir}
       LIMIT ?
     `;
-  return { binds, semanticFieldPath, sql, timestampExpr };
+  return { binds, semanticFieldPath, sql: postgres ? postgresTimelinePlaceholders(sql) : sql, timestampExpr };
 }
 
 function comparePrimaryDesc(order: "asc" | "desc", left: TimelineEntry, right: TimelineEntry): number {
@@ -9986,18 +10009,22 @@ async function collectPairEntries(
   opts: {
     orderDir: "ASC" | "DESC";
     perPairLimit: number;
+    subjectId: string | null;
     since: string | null;
     timestampMode: "emitted" | "native";
     until: string | null;
   }
 ): Promise<TimelineEntry[]> {
+  const postgres = isPostgresStorageBackend();
   const manifest = (await getConnectorManifest(pair.connectorId)) as ConnectorManifest | null;
   const manifestStream = manifest?.streams?.find((item) => item.name === pair.stream) ?? null;
 
   const { sql, binds, semanticFieldPath } = buildTimelineSql({
     manifestStream,
     orderDir: opts.orderDir,
+    postgres,
     since: opts.since,
+    subjectId: opts.subjectId,
     timestampMode: opts.timestampMode,
     until: opts.until,
   });
@@ -10015,7 +10042,10 @@ async function collectPairEntries(
     ...binds,
     opts.perPairLimit,
   ];
-  for (const row of iterateDynamicSqlAcknowledged<TimelineQueryRow>(sql, queryBinds)) {
+  const rows = postgres
+    ? (await postgresQuery<TimelineQueryRow>(sql, queryBinds)).rows
+    : iterateDynamicSqlAcknowledged<TimelineQueryRow>(sql, queryBinds);
+  for (const row of rows) {
     const entry = buildTimelineEntry(row, manifestStream, opts.timestampMode);
     if (!entry) {
       continue;
@@ -10047,13 +10077,13 @@ export async function collectRecordsTimelineEntries({
   limit = 50,
   order = "desc",
   timestampMode = "native",
-}: TimelineOptions = {}): Promise<TimelineEntry[]> {
-  const pairs = enumerateCandidatePairs(connectorId, stream);
+}: TimelineOptions = {}, subjectId: string | null = null): Promise<TimelineEntry[]> {
+  const pairs = await enumerateCandidatePairs(connectorId, stream, subjectId);
   const perPairLimit = Math.max(limit * 2, 10);
   const orderDir: "ASC" | "DESC" = order === "asc" ? "ASC" : "DESC";
 
   const perPair = await Promise.all(
-    pairs.map((pair) => collectPairEntries(pair, { orderDir, perPairLimit, since, timestampMode, until }))
+    pairs.map((pair) => collectPairEntries(pair, { orderDir, perPairLimit, since, subjectId, timestampMode, until }))
   );
   const collected = perPair.flat();
 

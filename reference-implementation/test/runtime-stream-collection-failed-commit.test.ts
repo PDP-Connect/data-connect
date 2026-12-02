@@ -62,7 +62,8 @@ interface StartServerOptions {
   rsPort?: number;
   storageBackend?: "postgres";
 }
-const startServer = startServerUntyped as unknown as (opts: StartServerOptions) => Promise<ClosableServer>;
+const startServer = (opts: StartServerOptions) =>
+  startServerUntyped({ ...opts, ownerAuthSubjectId: "u1" }) as unknown as Promise<ClosableServer>;
 
 interface TestSpineEventData {
   [key: string]: unknown;

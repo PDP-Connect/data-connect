@@ -13,3 +13,6 @@ FROM records
 WHERE connector_id = ?
   AND stream = ?
   AND deleted = 0
+  AND (? IS NULL OR connector_instance_id IN (
+    SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?
+  ))

@@ -126,6 +126,7 @@ test("pings are real events on the configured interval", async () => {
     pdppError: () => undefined,
     pingIntervalMs: 20,
     requireOwnerSession: () => undefined,
+    requireReadAuthority: () => undefined,
   })
   let minted = { events_path: "" }
   const jsonRes = { json: (body: { events_path: string }) => (minted = body), status: () => jsonRes }
@@ -199,6 +200,7 @@ for (const outcome of ["revoked", "store-error", "logout-during-read"] as const)
       pdppError: () => undefined,
       pingIntervalMs: 10,
       requireOwnerSession: () => undefined,
+      requireReadAuthority: () => undefined,
     })
     let minted = { events_path: "" }
     const jsonRes = { json: (body: { events_path: string }) => (minted = body), status: () => jsonRes }

@@ -12,7 +12,11 @@
 // See openspec/changes/add-mcp-cimd-client-identity/design.md §Client metadata
 // document service at /oauth/client-metadata/:id.
 
+import { ownDataOwner, type ReadAuthority } from "../read-authority.ts";
+import type { MiddlewareHandler } from "./_route-contract.ts";
+
 interface RouteRequest {
+  readonly readAuthority?: ReadAuthority;
   get: (name: string) => string | undefined;
   readonly headers: Record<string, string | string[] | undefined>;
   readonly hostname: string;
@@ -35,7 +39,9 @@ interface AppLike {
 export interface MountClientMetadataContext {
   explicitIssuer: string | null;
   /** Fetch an operator-created CIMD document by its ID, or null if not found. */
-  getCimdDocument: (id: string) => Promise<{
+  requireOwnerSession: MiddlewareHandler;
+  requireReadAuthority: MiddlewareHandler;
+  getCimdDocument: (id: string, subjectId: string) => Promise<{
     document_id: string;
     client_name: string | null;
     redirect_uris: string[];
@@ -55,7 +61,7 @@ export function mountClientMetadata(app: AppLike, ctx: MountClientMetadataContex
       return;
     }
 
-    const doc = await ctx.getCimdDocument(documentId);
+    const doc = await ctx.getCimdDocument(documentId, ownDataOwner(req));
     if (!doc) {
       res.status(404).json({ error: "not_found", error_description: "Unknown client metadata document" });
       return;
@@ -78,9 +84,9 @@ export function mountClientMetadata(app: AppLike, ctx: MountClientMetadataContex
     // Strip undefined fields for clean JSON output
     const clean = Object.fromEntries(Object.entries(document).filter(([, v]) => v !== undefined));
 
-    (res as RouteResponse).setHeader("Content-Type", "application/json").setHeader("Cache-Control", "max-age=3600");
+    (res as RouteResponse).setHeader("Content-Type", "application/json").setHeader("Cache-Control", "private, no-store");
     res.status(200).json(clean);
   };
 
-  (app as AppLike).get("/oauth/client-metadata/:id", handler as unknown);
+  (app as AppLike).get("/oauth/client-metadata/:id", ctx.requireOwnerSession, ctx.requireReadAuthority, handler);
 }

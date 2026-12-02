@@ -1534,6 +1534,10 @@ export function createSqliteConnectorInstanceStore() {
       return mapInstance(getOne(referenceQueries.connectorInstancesGetById, [connectorInstanceId]));
     },
 
+    getForOwner(connectorInstanceId: string, ownerSubjectId: string): ConnectorInstance | null {
+      return mapInstance(getOne(referenceQueries.connectorInstancesGetByIdForOwner, [connectorInstanceId, ownerSubjectId]));
+    },
+
     // Non-secret in-flight-run lookup for ONE connection, keyed on
     // connector_instance_id. `controller_active_runs` holds exactly one row per
     // connection with a controller-managed run currently in flight (the same
@@ -2484,6 +2488,16 @@ export function createPostgresConnectorInstanceStore() {
       );
       const row: ConnectorInstanceRow | undefined = result.rows[0];
       return row ? mapInstance(row) : null;
+    },
+
+    async getForOwner(connectorInstanceId: string, ownerSubjectId: string): Promise<ConnectorInstance | null> {
+      const result = await postgresQuery<ConnectorInstanceRow>(
+        `SELECT connector_instance_id, owner_subject_id, connector_id, display_name, status, source_kind,
+                source_binding_key, source_binding_json, created_at, updated_at, revoked_at
+         FROM connector_instances WHERE connector_instance_id = $1 AND owner_subject_id = $2`,
+        [connectorInstanceId, ownerSubjectId]
+      );
+      return mapInstance(result.rows[0] ?? null);
     },
 
     // Non-secret in-flight-run lookup for ONE connection (see the SQLite arm).

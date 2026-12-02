@@ -33,10 +33,12 @@
 //   - foreign/unknown id -> connector_instance_not_found (404)
 //   - non-paused id -> connector_instance_not_paused (409)
 
+import { ownDataOwner, type ReadAuthority } from "../read-authority.ts";
 import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract.ts";
 import { applyResume, type ResumeApplyContext, resumeResponse } from "./owner-connection-resume.ts";
 
 interface RouteRequest {
+  readonly readAuthority?: ReadAuthority;
   ownerSession?: { readonly sub?: string | null } | null;
   readonly params: Readonly<Record<string, string>>;
 }
@@ -78,10 +80,10 @@ export interface MountRefConnectionResumeContext extends ResumeApplyContext {
   createTraceContext: (input?: { scenarioId?: string }) => TraceContext;
   emitSpineEvent: (event: Record<string, unknown>) => Promise<unknown>;
   ensureRequestId: (res: RouteResponse) => string;
-  getOwnerSubjectId: (req: unknown) => string;
   handleError: (res: unknown, err: unknown) => void;
   pdppError: PdppErrorFn;
   requireOwnerSession: MiddlewareHandler;
+  requireReadAuthority: MiddlewareHandler;
   // Resolves the connector-instance namespace for the given owner. Scoped to
   // an EXACT connectorInstanceId (no connector-only fallback); admits
   // `allowStatuses: ['paused']` so a non-paused target surfaces
@@ -189,12 +191,13 @@ export function mountRefConnectionResume(app: AppLike, ctx: MountRefConnectionRe
   app.post(
     "/_ref/connections/:connectorInstanceId/resume",
     ctx.requireOwnerSession,
+    ctx.requireReadAuthority,
     async (req: RouteRequest, res: RouteResponse) => {
       const connectorInstanceId = decodeURIComponent(req.params.connectorInstanceId as string);
       let ownerSubjectId: string | null = null;
       let connectorKey: string | null = null;
       try {
-        ownerSubjectId = ctx.getOwnerSubjectId(req);
+        ownerSubjectId = ownDataOwner(req);
         const namespace = await resolveSessionResumeNamespace(ctx, req, res, ownerSubjectId, connectorInstanceId);
         if (!namespace) {
           return;

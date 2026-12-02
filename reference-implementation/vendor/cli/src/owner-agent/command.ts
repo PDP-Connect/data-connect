@@ -50,7 +50,7 @@ import {
 type FetchFn = typeof fetch;
 
 const USAGE = `Trusted owner-agent onboarding (owner-level local automation):
-  pdpp owner-agent onboard <entrypoint-url> [--credential-file <path>] [--client-id <id>] [--client-name <name>]
+  pdpp owner-agent onboard <entrypoint-url> [--credential-file <path>] [--client-id <id>] [--client-name <name>] [--login-hint <sign-in-name>]
   pdpp owner-agent status  [--credential-file <path>] [--entrypoint <url>]
   pdpp owner-agent control [--credential-file <path>] [--entrypoint <url>]
   pdpp owner-agent connectors list|search <query>|explain <connector-id> [--credential-file <path>] [--entrypoint <url>]
@@ -213,6 +213,7 @@ async function runOnboard(argv: string[], { out }: RunCtx, deps: OwnerAgentDeps)
     fetchFn,
     endpoint: profile.deviceAuthorizationEndpoint,
     clientId,
+    ...(typeof flags["login-hint"] === "string" ? { loginHint: flags["login-hint"].trim() } : {}),
   });
 
   // Print only non-secret approval instructions.

@@ -2220,12 +2220,15 @@ async function bootstrapPostgresSchemaOnce({
 
       CREATE TABLE IF NOT EXISTS cimd_client_documents (
         document_id TEXT PRIMARY KEY,
+        owner_subject_id TEXT,
         client_name TEXT,
         redirect_uris JSONB NOT NULL DEFAULT '[]'::jsonb,
         logo_uri TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
+
+      ALTER TABLE cimd_client_documents ADD COLUMN IF NOT EXISTS owner_subject_id TEXT;
 
       CREATE TABLE IF NOT EXISTS oauth_authorization_codes (
         id TEXT PRIMARY KEY,
@@ -2687,7 +2690,7 @@ async function bootstrapPostgresSchemaOnce({
       CREATE TABLE IF NOT EXISTS web_push_subscriptions (
         id TEXT PRIMARY KEY,
         owner_subject_id TEXT NOT NULL,
-        endpoint TEXT NOT NULL UNIQUE,
+        endpoint TEXT NOT NULL,
         p256dh TEXT NOT NULL,
         auth TEXT NOT NULL,
         created_at TEXT NOT NULL,
@@ -2701,6 +2704,13 @@ async function bootstrapPostgresSchemaOnce({
         platform TEXT,
         device_label TEXT
       );
+      DO $$ BEGIN
+        IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'web_push_subscriptions'::regclass AND conname = 'web_push_subscriptions_endpoint_key') THEN
+          ALTER TABLE web_push_subscriptions DROP CONSTRAINT web_push_subscriptions_endpoint_key;
+        END IF;
+      END $$;
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_pg_web_push_subscriptions_owner_endpoint
+        ON web_push_subscriptions(owner_subject_id, endpoint);
       CREATE INDEX IF NOT EXISTS idx_pg_web_push_subscriptions_owner_active
         ON web_push_subscriptions(owner_subject_id, revoked_at, updated_at);
 
@@ -5187,8 +5197,13 @@ async function defaultConnectorInstanceIdForBackfill(client: PoolClient, connect
       ORDER BY connector_instance_id`,
     [connectorId]
   );
-  if (result.rows.length === 1) {
+  const multiplePeople = (await hasPostgresTable(client, "people")) &&
+    (await client.query("SELECT 1 FROM people LIMIT 1 OFFSET 1")).rows.length > 0;
+  if (result.rows.length === 1 && !multiplePeople) {
     return result.rows[0].connector_instance_id;
+  }
+  if (multiplePeople) {
+    return `cin_unattributed_${hashKey(connectorId).slice(0, 24)}`;
   }
   return makeDefaultAccountConnectorInstanceId(LEGACY_SYNC_STATE_OWNER_SUBJECT_ID, connectorId);
 }

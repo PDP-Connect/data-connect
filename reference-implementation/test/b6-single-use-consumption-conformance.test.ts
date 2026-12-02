@@ -228,8 +228,9 @@ function readSpotifyManifest(): ConnectorManifest {
   return JSON.parse(readFileSync(join(MANIFESTS_DIR, "spotify.json"), "utf8")) as ConnectorManifest;
 }
 
-async function withHarness(fn: (ctx: { asUrl: string; rsUrl: string; connectorId: string }) => Promise<void>) {
+async function withHarness(fn: (ctx: { asUrl: string; rsUrl: string; connectorId: string }) => Promise<void>, ownerSubjectId = "owner_local") {
   const server = (await startServer({
+    ownerAuthSubjectId: ownerSubjectId,
     asPort: 0,
     dbPath: ":memory:",
     preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
@@ -278,7 +279,7 @@ test("single_use: grant returns access_mode single_use and a bounded expiry (B6)
     assert.equal(approved.grant.access_mode, "single_use", "grant.access_mode is single_use");
     assert.ok(approved.token, "a first token was issued");
     assert.ok(approved.grant.expires_at, "single_use grant carries a bounded expires_at");
-  });
+  }, "b6_su_owner");
 });
 
 // ─── B6.2 — the issued token still serves queries (consumption ≠ revocation) ─
@@ -308,7 +309,7 @@ test("single_use: the issued token stays valid for RS queries after consumption 
       headers: { Authorization: `Bearer ${approved.token}` },
     });
     assert.equal(status, 200, "the issued single_use token still serves queries");
-  });
+  }, "b6_query_owner");
 });
 
 // ─── B6.3 — a second token issuance on a consumed grant is rejected ─────────
@@ -348,7 +349,7 @@ test("single_use: second token issuance is rejected with grant_consumed (B6)", a
       },
       "second issuance on a consumed single_use grant must throw grant_consumed"
     );
-  });
+  }, "b6_reissue_owner");
 });
 
 // ─── B6.5 — the examples doc documents the load-bearing single-use facts ────
@@ -393,5 +394,5 @@ test("single_use control: a continuous grant re-issues freely (not consumed) (B6
       source: "b6_second_issuance",
     });
     assert.ok(secondToken, "second issuance on a continuous grant succeeds");
-  });
+  }, "b6_cont_owner");
 });

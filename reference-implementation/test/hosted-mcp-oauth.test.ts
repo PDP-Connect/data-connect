@@ -3633,7 +3633,7 @@ test("POST /oauth/authorize/mcp-package reports declared zero-eligible streams a
     const state = "zero-eligible-instances";
     const challenge = pkceChallenge(verifier);
 
-    const packageCountBefore = await countGrantPackagesForOwner();
+    const packageCountBefore = await countGrantPackagesForOwner("owner_local");
     const params = buildHostedMcpPickerForm({
       challenge,
       client,
@@ -3668,7 +3668,7 @@ test("POST /oauth/authorize/mcp-package reports declared zero-eligible streams a
       "the structured envelope names the declared zero-eligible stream, not a submitted undeclared stream"
     );
     assert.equal(
-      await countGrantPackagesForOwner(),
+      await countGrantPackagesForOwner("owner_local"),
       packageCountBefore,
       "a rejected zero-eligible submission must not create a package"
     );
@@ -5850,7 +5850,7 @@ test("POST /oauth/authorize/mcp-package rejects a tampered review_digest and min
     const state = "digest-tampered";
     const challenge = pkceChallenge(verifier);
 
-    const packageCountBefore = await countGrantPackagesForOwner();
+    const packageCountBefore = await countGrantPackagesForOwner("owner_local");
     const params = buildHostedMcpPickerForm({
       challenge,
       client,
@@ -5880,7 +5880,7 @@ test("POST /oauth/authorize/mcp-package rejects a tampered review_digest and min
       "the re-rendered digest must not echo the tampered one back"
     );
     assert.equal(
-      await countGrantPackagesForOwner(),
+      await countGrantPackagesForOwner("owner_local"),
       packageCountBefore,
       "a rejected tampered-digest submission must not create a package"
     );
@@ -5920,7 +5920,7 @@ test("POST /oauth/authorize/mcp-package rejects a stale review_digest after a co
       updatedAt: new Date().toISOString(),
     });
 
-    const packageCountBefore = await countGrantPackagesForOwner();
+    const packageCountBefore = await countGrantPackagesForOwner("owner_local");
     const params = buildHostedMcpPickerForm({
       challenge,
       client,
@@ -5938,7 +5938,7 @@ test("POST /oauth/authorize/mcp-package rejects a stale review_digest after a co
       "rejection must tell the owner the request changed since page-load"
     );
     assert.equal(
-      await countGrantPackagesForOwner(),
+      await countGrantPackagesForOwner("owner_local"),
       packageCountBefore,
       "a rejected drifted submission must not create a package"
     );
@@ -5989,7 +5989,7 @@ test("POST /oauth/authorize/mcp-package/cancel redirects with error=access_denie
     await registerAuthorizedSpotify(asUrl);
     const client = await registerAuthCodeClient(asUrl);
     const state = "refusal-state";
-    const packageCountBefore = await countGrantPackagesForOwner();
+    const packageCountBefore = await countGrantPackagesForOwner("owner_local");
 
     const params = new URLSearchParams();
     params.append("client_id", client.client_id);
@@ -6015,7 +6015,7 @@ test("POST /oauth/authorize/mcp-package/cancel redirects with error=access_denie
     assert.equal(location.searchParams.get("code"), null, "a refusal must never carry an authorization code");
 
     assert.equal(
-      await countGrantPackagesForOwner(),
+      await countGrantPackagesForOwner("owner_local"),
       packageCountBefore,
       "a refusal must mint nothing"
     );
@@ -6099,7 +6099,7 @@ test("the picker renders Cancel as a first-class action beside Allow", async () 
     await registerAuthorizedSpotify(asUrl);
     const client = await registerAuthCodeClient(asUrl);
     const state = "cancel-is-first-class";
-    const packageCountBefore = await countGrantPackagesForOwner();
+    const packageCountBefore = await countGrantPackagesForOwner("owner_local");
 
     // GAP: the picker's own Cancel button — that it posts to the refusal
     // route, is labelled "Cancel" and not "Deny", sits beside "Allow access",
@@ -6126,7 +6126,7 @@ test("the picker renders Cancel as a first-class action beside Allow", async () 
     assert.equal(redirectUrl.searchParams.get("state"), state, "the client's state round-trips on a refusal");
     assert.equal(redirectUrl.searchParams.get("code"), null, "a refusal must never carry an authorization code");
     assert.equal(
-      await countGrantPackagesForOwner(),
+      await countGrantPackagesForOwner("owner_local"),
       packageCountBefore,
       "refusing with nothing selected mints nothing"
     );
@@ -6169,7 +6169,7 @@ test("the picker renders a live summary of the decision as the approval artifact
     const model = await fetchPickerConsentModel(asUrl, challenge);
     const source = mustExist(model.sources[0], "the model must publish a source to approve");
     assert.ok(source.streams.length >= 2, `this test needs a source with at least two streams: ${source.streams.length}`);
-    const packageCountBefore = await countGrantPackagesForOwner();
+    const packageCountBefore = await countGrantPackagesForOwner("owner_local");
 
     // What moved: the review panel ("What you're allowing", its empty state,
     // the scope/duration/expiry/retention lines) is composed by the console
@@ -6201,7 +6201,7 @@ test("the picker renders a live summary of the decision as the approval artifact
     assert.equal(status, 400, JSON.stringify(body));
     assert.equal(typeof body.error, "string", "the rejection is a typed error, not a silent mint");
     assert.equal(
-      await countGrantPackagesForOwner(),
+      await countGrantPackagesForOwner("owner_local"),
       packageCountBefore,
       "an approval that does not bind the decision it grants must mint nothing"
     );
@@ -6227,7 +6227,7 @@ test("the picker renders a live summary of the decision as the approval artifact
     );
     assert.equal(bound.status, 200, JSON.stringify(bound.body));
     assert.equal(
-      await countGrantPackagesForOwner(),
+      await countGrantPackagesForOwner("owner_local"),
       packageCountBefore + 1,
       "a correctly bound approval mints exactly one package"
     );
@@ -6245,7 +6245,7 @@ test("POST /oauth/authorize/mcp-package rejects a submission carrying NO decisio
   try {
     const spotify = await registerAuthorizedSpotify(asUrl);
     const client = await registerAuthCodeClient(asUrl);
-    const packageCountBefore = await countGrantPackagesForOwner();
+    const packageCountBefore = await countGrantPackagesForOwner("owner_local");
 
     const params = buildHostedMcpPickerForm({
       challenge: pkceChallenge(randomBytes(32).toString("base64url")),
@@ -6270,7 +6270,7 @@ test("POST /oauth/authorize/mcp-package rejects a submission carrying NO decisio
       /We couldn&#39;t confirm what you approved/,
       "the owner is sent back to review, not silently approved"
     );
-    assert.equal(await countGrantPackagesForOwner(), packageCountBefore, "nothing was minted");
+    assert.equal(await countGrantPackagesForOwner("owner_local"), packageCountBefore, "nothing was minted");
   } finally {
     await closeServer(server);
   }
@@ -6286,7 +6286,7 @@ test("POST /oauth/authorize/mcp-package rejects a decision_digest that does not 
   try {
     const spotify = await registerAuthorizedSpotify(asUrl);
     const client = await registerAuthCodeClient(asUrl);
-    const packageCountBefore = await countGrantPackagesForOwner();
+    const packageCountBefore = await countGrantPackagesForOwner("owner_local");
 
     const params = buildHostedMcpPickerForm({
       challenge: pkceChallenge(randomBytes(32).toString("base64url")),
@@ -6315,7 +6315,7 @@ test("POST /oauth/authorize/mcp-package rejects a decision_digest that does not 
     assert.equal(resp.status, 400, "a decision wider than the one reviewed must not mint");
     assert.equal(resp.headers.get("location"), null, "no authorization code reaches the client");
     assert.match(await resp.text(), /This request changed since you reviewed it/);
-    assert.equal(await countGrantPackagesForOwner(), packageCountBefore, "nothing was minted");
+    assert.equal(await countGrantPackagesForOwner("owner_local"), packageCountBefore, "nothing was minted");
   } finally {
     await closeServer(server);
   }
@@ -6331,7 +6331,7 @@ test("POST /oauth/authorize/mcp-package rejects a decision_digest computed for a
   try {
     const spotify = await registerAuthorizedSpotify(asUrl);
     const client = await registerAuthCodeClient(asUrl);
-    const packageCountBefore = await countGrantPackagesForOwner();
+    const packageCountBefore = await countGrantPackagesForOwner("owner_local");
 
     const params = buildHostedMcpPickerForm({
       accessMode: "single_use",
@@ -6351,7 +6351,7 @@ test("POST /oauth/authorize/mcp-package rejects a decision_digest computed for a
     });
 
     assert.equal(resp.status, 400, "a mode the owner did not review must not mint");
-    assert.equal(await countGrantPackagesForOwner(), packageCountBefore, "nothing was minted");
+    assert.equal(await countGrantPackagesForOwner("owner_local"), packageCountBefore, "nothing was minted");
   } finally {
     await closeServer(server);
   }
@@ -6365,7 +6365,7 @@ test("POST /oauth/authorize/mcp-package mints when the decision_digest matches t
   try {
     const spotify = await registerAuthorizedSpotify(asUrl);
     const client = await registerAuthCodeClient(asUrl);
-    const packageCountBefore = await countGrantPackagesForOwner();
+    const packageCountBefore = await countGrantPackagesForOwner("owner_local");
 
     const params = buildHostedMcpPickerForm({
       challenge: pkceChallenge(randomBytes(32).toString("base64url")),
@@ -6386,7 +6386,7 @@ test("POST /oauth/authorize/mcp-package mints when the decision_digest matches t
     const callback = new URL(mustExist(resp.headers.get("location"), "must carry a Location header"));
     assert.ok(callback.searchParams.get("code"), "the client receives an authorization code");
     assert.equal(
-      await countGrantPackagesForOwner(),
+      await countGrantPackagesForOwner("owner_local"),
       packageCountBefore + 1,
       "exactly one package is minted"
     );
@@ -6754,7 +6754,7 @@ test("accepting a consent challenge mints the package and returns the client red
     const model = await fetchConsentChallengeModel(asUrl, challenge);
     const source = mustExist(model.sources[0], "the model must publish a source to approve");
     const stream = mustExist(source.streams[0], "the source must publish a stream to approve");
-    const packageCountBefore = await countGrantPackagesForOwner();
+    const packageCountBefore = await countGrantPackagesForOwner("owner_local");
 
     const { status, body } = await postConsentChallenge(
       asUrl,
@@ -6768,7 +6768,7 @@ test("accepting a consent challenge mints the package and returns the client red
     assert.ok(redirectUrl.includes("code="), `the client receives an authorization code: ${redirectUrl}`);
     assert.ok(redirectUrl.includes("accept-state"), `the original state is returned: ${redirectUrl}`);
     assert.equal(
-      await countGrantPackagesForOwner(),
+      await countGrantPackagesForOwner("owner_local"),
       packageCountBefore + 1,
       "exactly one package is minted"
     );
@@ -6791,11 +6791,11 @@ test("a consent challenge is single-use: the second accept 404s and mints nothin
     const source = mustExist(model.sources[0], "the model must publish a source to approve");
     const stream = mustExist(source.streams[0], "the source must publish a stream to approve");
     const acceptBody = consentChallengeAcceptBody({ chosen: [{ source, streams: [stream] }], client, model });
-    const packageCountBefore = await countGrantPackagesForOwner();
+    const packageCountBefore = await countGrantPackagesForOwner("owner_local");
 
     const first = await postConsentChallenge(asUrl, challenge, "accept", acceptBody);
     assert.equal(first.status, 200, JSON.stringify(first.body));
-    const packageCountAfterFirst = await countGrantPackagesForOwner();
+    const packageCountAfterFirst = await countGrantPackagesForOwner("owner_local");
     assert.equal(packageCountAfterFirst, packageCountBefore + 1, "the first accept mints once");
 
     const replay = await postConsentChallenge(asUrl, challenge, "accept", acceptBody);
@@ -6803,7 +6803,7 @@ test("a consent challenge is single-use: the second accept 404s and mints nothin
     assert.equal(replay.status, 404, JSON.stringify(replay.body));
     assert.equal(replay.body.error, "not_found", "a consumed challenge is indistinguishable from an unknown one");
     assert.equal(
-      await countGrantPackagesForOwner(),
+      await countGrantPackagesForOwner("owner_local"),
       packageCountAfterFirst,
       "the replay mints nothing"
     );
@@ -6822,7 +6822,7 @@ test("rejecting a consent challenge denies the client and mints nothing", async 
     await registerAuthorizedSpotify(asUrl);
     const client = await registerAuthCodeClient(asUrl);
     const challenge = await startConsentChallenge(asUrl, client, "reject-state");
-    const packageCountBefore = await countGrantPackagesForOwner();
+    const packageCountBefore = await countGrantPackagesForOwner("owner_local");
 
     const { status, body } = await postConsentChallenge(asUrl, challenge, "reject", {});
 
@@ -6831,7 +6831,7 @@ test("rejecting a consent challenge denies the client and mints nothing", async 
     assert.ok(redirectUrl.includes("error=access_denied"), `the client is told the owner declined: ${redirectUrl}`);
     assert.ok(redirectUrl.includes("reject-state"), `the original state is returned: ${redirectUrl}`);
     assert.equal(
-      await countGrantPackagesForOwner(),
+      await countGrantPackagesForOwner("owner_local"),
       packageCountBefore,
       "a refusal mints nothing"
     );
@@ -6858,7 +6858,7 @@ test("a tampered source_id on a consent challenge cannot widen the grant beyond 
       !model.sources.some((source) => source.id === forgedSourceId),
       "the forged id must genuinely be absent from the model"
     );
-    const packageCountBefore = await countGrantPackagesForOwner();
+    const packageCountBefore = await countGrantPackagesForOwner("owner_local");
 
     const { status, body } = await postConsentChallenge(asUrl, challenge, "accept", {
       access_mode: "continuous",
@@ -6878,7 +6878,7 @@ test("a tampered source_id on a consent challenge cannot widen the grant beyond 
     assert.equal(typeof body.error, "string", "these routes answer in JSON, not HTML");
     assert.equal(typeof body.error_description, "string");
     assert.equal(
-      await countGrantPackagesForOwner(),
+      await countGrantPackagesForOwner("owner_local"),
       packageCountBefore,
       "an unresolvable selection mints nothing"
     );
@@ -6913,12 +6913,12 @@ for (const tamper of ["grant expiry", "stream fields", "stream range"] as const)
       } else {
         body.stream_range = { [stream.id]: { since: "2025-02-01", until: "2025-02-28" } };
       }
-      const before = await countGrantPackagesForOwner();
+      const before = await countGrantPackagesForOwner("owner_local");
       const rejected = await postConsentChallenge(asUrl, challenge, "accept", body);
       assert.equal(rejected.status, 400, JSON.stringify(rejected.body));
       assert.equal(rejected.body.error, "invalid_request");
       assert.match(stringField(rejected.body, "error_description"), /changed|confirm|approved/i);
-      assert.equal(await countGrantPackagesForOwner(), before, "a tampered decision mints nothing");
+      assert.equal(await countGrantPackagesForOwner("owner_local"), before, "a tampered decision mints nothing");
       const pending = getDb()
         .prepare("SELECT status, decision_digest FROM consent_challenges WHERE id = ?")
         .get<{ status: string; decision_digest: string | null }>(challenge);
@@ -6943,7 +6943,7 @@ test("a stale review_digest on a consent challenge is rejected and mints nothing
     const model = await fetchConsentChallengeModel(asUrl, challenge);
     const source = mustExist(model.sources[0], "the model must publish a source to approve");
     const stream = mustExist(source.streams[0], "the source must publish a stream to approve");
-    const packageCountBefore = await countGrantPackagesForOwner();
+    const packageCountBefore = await countGrantPackagesForOwner("owner_local");
 
     const { status, body } = await postConsentChallenge(
       asUrl,
@@ -6964,7 +6964,7 @@ test("a stale review_digest on a consent challenge is rejected and mints nothing
       "the owner is told the request moved under them"
     );
     assert.equal(
-      await countGrantPackagesForOwner(),
+      await countGrantPackagesForOwner("owner_local"),
       packageCountBefore,
       "a stale approval mints nothing"
     );
@@ -7317,7 +7317,7 @@ test("hosted package member failure rolls back all authority and permits one ret
       members: { n: 2 },
     });
     assert.equal((await postConsentChallenge(asUrl, challenge, "accept", body)).status, 404);
-    assert.equal(await countGrantPackagesForOwner(), 1);
+    assert.equal(await countGrantPackagesForOwner("owner_local"), 1);
   } finally {
     await closeServer(server);
   }
@@ -7337,7 +7337,7 @@ test("a source revoked while minting leaves the consent challenge retryable", as
       client,
       model,
     });
-    const packagesBefore = await countGrantPackagesForOwner();
+    const packagesBefore = await countGrantPackagesForOwner("owner_local");
 
     const sqlLiteral = (value: string): string => `'${value.replaceAll("'", "''")}'`;
     getDb().exec(`
@@ -7365,7 +7365,7 @@ test("a source revoked while minting leaves the consent challenge retryable", as
       { decision_digest: null, status: "pending" },
       "a failed approval must not be recorded as accepted"
     );
-    assert.equal(await countGrantPackagesForOwner(), packagesBefore, "a failed approval mints no package");
+    assert.equal(await countGrantPackagesForOwner("owner_local"), packagesBefore, "a failed approval mints no package");
 
     // The owner restores the connection and approves the same terms again.
     getDb().prepare("UPDATE connector_instances SET status = 'active' WHERE connector_id = ?").run(manifest.connector_id);
@@ -7376,7 +7376,7 @@ test("a source revoked while minting leaves the consent challenge retryable", as
     );
     const retried = await postConsentChallenge(asUrl, challenge, "accept", body);
     assert.equal(retried.status, 200, JSON.stringify(retried.body));
-    assert.equal(await countGrantPackagesForOwner(), packagesBefore + 1, "the retry issues exactly once");
+    assert.equal(await countGrantPackagesForOwner("owner_local"), packagesBefore + 1, "the retry issues exactly once");
     assert.equal(
       (await postConsentChallenge(asUrl, challenge, "accept", body)).status,
       404,
@@ -7486,19 +7486,19 @@ for (const { name, restriction } of malformedConsentRestrictions) {
         "time-capable stream"
       );
       const validBody = consentChallengeAcceptBody({ chosen: [{ source, streams: [stream] }], client, model });
-      const before = await countGrantPackagesForOwner();
+      const before = await countGrantPackagesForOwner("owner_local");
       const result = await postConsentChallenge(asUrl, challenge, "accept", {
         ...validBody,
         ...restriction(stream.id),
       });
       assert.equal(result.status, 400, JSON.stringify(result.body));
       assert.equal(result.body.error, "invalid_request");
-      assert.equal(await countGrantPackagesForOwner(), before);
+      assert.equal(await countGrantPackagesForOwner("owner_local"), before);
       const pending = await fetchJson(`${asUrl}/oauth/authorize/consent-challenges/${challenge}`);
       assert.equal(pending.status, 200, "invalid restrictions must leave the challenge retryable");
       const corrected = await postConsentChallenge(asUrl, challenge, "accept", validBody);
       assert.equal(corrected.status, 200, JSON.stringify(corrected.body));
-      assert.equal(await countGrantPackagesForOwner(), before + 1);
+      assert.equal(await countGrantPackagesForOwner("owner_local"), before + 1);
     } finally {
       await closeServer(server);
     }
@@ -7555,7 +7555,7 @@ test("consent security regression: authenticated legacy approval cannot bypass r
       selection: params.getAll("selection"),
       stream: params.getAll("stream"),
     };
-    const before = await countGrantPackagesForOwner();
+    const before = await countGrantPackagesForOwner("owner_local");
     for (const consentChallenge of [undefined, challenge, challenge]) {
       // biome-ignore lint/performance/noAwaitInLoops: each replay must observe the preceding decision's terminal state.
       const approval = await fetch(`${asUrl}/oauth/authorize/mcp-package`, {
@@ -7566,7 +7566,7 @@ test("consent security regression: authenticated legacy approval cannot bypass r
       });
       assert.equal(approval.status, consentChallenge ? 404 : 400, await approval.text());
       assert.equal(approval.headers.get("location"), null);
-      assert.equal(await countGrantPackagesForOwner(), before);
+      assert.equal(await countGrantPackagesForOwner("owner_local"), before);
     }
     assert.equal(
       getDb().prepare("SELECT status FROM consent_challenges WHERE id = ?").get<{ status: string }>(challenge)?.status,
@@ -7598,14 +7598,14 @@ test("consent security regression: legacy approval binds owner, OAuth parameters
         method: "POST",
         redirect: "manual",
       });
-    const before = await countGrantPackagesForOwner();
+    const before = await countGrantPackagesForOwner("owner_local");
     getDb().prepare("UPDATE consent_challenges SET owner_subject_id = ? WHERE id = ?").run("another-owner", challenge);
     assert.equal((await submit()).status, 404, "wrong owner cannot approve");
     assert.equal(
       getDb().prepare("SELECT status FROM consent_challenges WHERE id = ?").get<{ status: string }>(challenge)?.status,
       "pending"
     );
-    assert.equal(await countGrantPackagesForOwner(), before);
+    assert.equal(await countGrantPackagesForOwner("owner_local"), before);
     getDb().prepare("UPDATE consent_challenges SET owner_subject_id = ? WHERE id = ?").run("owner_local", challenge);
     params.set("client_id", "attacker-client");
     params.set("redirect_uri", "https://attacker.example/steal");
@@ -7635,7 +7635,7 @@ test("consent security regression: legacy approval binds owner, OAuth parameters
       404,
       "rejection cannot replace acceptance"
     );
-    assert.equal(await countGrantPackagesForOwner(), before + 1);
+    assert.equal(await countGrantPackagesForOwner("owner_local"), before + 1);
   } finally {
     await closeServer(server);
   }
@@ -7661,7 +7661,7 @@ test("consent security regression: competing API and legacy decisions have exact
       source.streams.find((entry) => entry.name === "saved_tracks"),
       "stream"
     );
-    const before = await countGrantPackagesForOwner();
+    const before = await countGrantPackagesForOwner("owner_local");
     const results = await Promise.all([
       fetch(`${asUrl}/oauth/authorize/mcp-package`, {
         body: params.toString(),
@@ -7683,7 +7683,7 @@ test("consent security regression: competing API and legacy decisions have exact
     const row = getDb()
       .prepare("SELECT status FROM consent_challenges WHERE id = ?")
       .get<{ status: string }>(challenge);
-    assert.equal(await countGrantPackagesForOwner(), before + (row?.status === "accepted" ? 1 : 0));
+    assert.equal(await countGrantPackagesForOwner("owner_local"), before + (row?.status === "accepted" ? 1 : 0));
   } finally {
     await closeServer(server);
   }
@@ -7717,7 +7717,7 @@ for (const [name, inputName, value] of [
         "declared field"
       ).name;
       const sourceKey = hostedMcpSourceKey({ connectionId: null, connectorId: spotify.connector_id });
-      const before = await countGrantPackagesForOwner();
+      const before = await countGrantPackagesForOwner("owner_local");
       const approval = await fetch(`${asUrl}/oauth/authorize/mcp-package`, {
         body: JSON.stringify({
           ...Object.fromEntries(params),
@@ -7730,7 +7730,7 @@ for (const [name, inputName, value] of [
         redirect: "manual",
       });
       assert.equal(approval.status, 400, await approval.text());
-      assert.equal(await countGrantPackagesForOwner(), before);
+      assert.equal(await countGrantPackagesForOwner("owner_local"), before);
       assert.equal((await fetchJson(`${asUrl}/oauth/authorize/consent-challenges/${challenge}`)).status, 200);
     } finally {
       await closeServer(server);
@@ -7763,11 +7763,11 @@ for (const invalidDecision of ["stale review", "bad expiry", "empty selection"] 
         submitted.source_id = [];
         submitted.stream = [];
       }
-      const packagesBefore = await countGrantPackagesForOwner();
+      const packagesBefore = await countGrantPackagesForOwner("owner_local");
       const rejected = await postConsentChallenge(asUrl, challenge, "accept", submitted);
       assert.equal(rejected.status, 400, JSON.stringify(rejected.body));
       assert.equal(rejected.body.error, "invalid_request");
-      assert.equal(await countGrantPackagesForOwner(), packagesBefore, "invalid decisions mint nothing");
+      assert.equal(await countGrantPackagesForOwner("owner_local"), packagesBefore, "invalid decisions mint nothing");
       const pending = getDb()
         .prepare("SELECT status, decision_digest FROM consent_challenges WHERE id = ?")
         .get<{ status: string; decision_digest: string | null }>(challenge);
@@ -7802,14 +7802,14 @@ for (const invalidDecision of ["stale review", "bad expiry", "empty selection"] 
       const accepted = await postConsentChallenge(asUrl, challenge, "accept", corrected);
       assert.equal(accepted.status, 200, JSON.stringify(accepted.body));
       assert.ok(new URL(stringField(accepted.body, "redirect_url")).searchParams.get("code"));
-      assert.equal(await countGrantPackagesForOwner(), packagesBefore + 1);
+      assert.equal(await countGrantPackagesForOwner("owner_local"), packagesBefore + 1);
       const terminal = getDb()
         .prepare("SELECT status, decision_digest FROM consent_challenges WHERE id = ?")
         .get<{ status: string; decision_digest: string | null }>(challenge);
       assert.deepEqual(terminal, { decision_digest: corrected.decision_digest, status: "accepted" });
       assert.equal((await postConsentChallenge(asUrl, challenge, "accept", corrected)).status, 404);
       assert.equal(
-        await countGrantPackagesForOwner(),
+        await countGrantPackagesForOwner("owner_local"),
         packagesBefore + 1,
         "the corrected approval still issues exactly once"
       );

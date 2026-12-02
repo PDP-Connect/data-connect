@@ -393,7 +393,8 @@ test("owner-auth placeholder: when PDPP_OWNER_PASSWORD unset, /consent and /devi
     });
     assert.equal(devicePage.status, 200);
     const deviceText = await devicePage.text();
-    assert.ok(deviceText.includes("Subject ID"), "unauth mode shows freeform subject id field");
+    assert.ok(deviceText.includes("owner_local"), "open mode shows the configured person");
+    assert.ok(!deviceText.includes('name="subject_id"'), "open mode does not ask the caller to choose a person");
   });
 });
 
@@ -582,7 +583,7 @@ test("setup throttles wrong tokens and does not override an environment password
 
 test("owner-auth placeholder: open local-dev HTML display defers subject-bound resolution to JSON review", async () => {
   const customSubjectId = "u1";
-  await withServer({}, async ({ asUrl }) => {
+  await withServer({ ownerAuthSubjectId: customSubjectId }, async ({ asUrl }) => {
     const requestUri = await startPendingConsent(asUrl, {}, [customSubjectId]);
 
     const display = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(requestUri)}`, {

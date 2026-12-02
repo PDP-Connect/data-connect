@@ -22,11 +22,13 @@ import {
   type AsDeviceDecisionDependencies,
   executeAsDeviceDecision,
 } from "../../operations/as-device-decision/index.ts";
+import { ownDataOwner, type ReadAuthority } from "../read-authority.ts";
 import type { RouteArg } from "./_route-contract.ts";
 
 // ─── Minimal structural types ────────────────────────────────────────────────
 
 interface RouteRequest {
+  readonly readAuthority?: ReadAuthority;
   readonly body?: Record<string, unknown> | null;
   readonly query?: Readonly<Record<string, unknown>>;
 }
@@ -81,15 +83,15 @@ export interface OwnerDeviceAuthPendingRow {
 
 export interface MountAsDeviceUiContext {
   /** Device-decision store capabilities. */
-  deviceDecision: AsDeviceDecisionDependencies;
+  deviceDecision: Omit<AsDeviceDecisionDependencies, "getByApprovalId"> & {
+    getByApprovalId: (id: string, subjectId: string) => ReturnType<AsDeviceDecisionDependencies["getByApprovalId"]>;
+  };
   /** Generates a fresh CSRF token and sets it in the response. */
   ensureCsrfToken: (req: RouteRequest, res: RouteResponse) => string;
   /** Looks up a pending device-auth record by user_code; null if not found. */
-  getByUserCode: (userCode: string) => Promise<OwnerDeviceAuthPendingRow | null> | OwnerDeviceAuthPendingRow | null;
+  getByUserCode: (userCode: string, subjectId: string) => Promise<OwnerDeviceAuthPendingRow | null> | OwnerDeviceAuthPendingRow | null;
   /** Writes an OAuth error envelope (`error` / `error_description`). */
   oauthError: (res: unknown, status: number, code: string, message: string) => unknown;
-  /** Default subject ID used when owner-auth is disabled and no subject_id in form body. */
-  ownerAuthDefaultSubjectId: string;
   /** Whether owner-session auth is enabled on this server instance. */
   ownerAuthEnabled: boolean;
   /** Reads the active owner session hash and credential revision from server state. */
@@ -98,8 +100,6 @@ export interface MountAsDeviceUiContext {
   ) => Promise<{ credentialRevision?: string | null; sessionIdHash?: string } | null>;
   /** Test seam for holding the request after authorization capture and before approval persistence. */
   beforeOwnerDeviceApproval?: () => Promise<void> | void;
-  /** The subject ID of the currently signed-in owner. Only valid when ownerAuthEnabled is true. */
-  ownerSubjectId: string;
   /** Human-readable display name for the provider (shown in page titles). */
   providerName: string;
   /** Renders a hidden CSRF input field for the given token. */
@@ -108,6 +108,7 @@ export interface MountAsDeviceUiContext {
   requireCsrf: MiddlewareFn;
   /** Owner-session enforcement middleware. */
   requireOwnerSession: MiddlewareFn;
+  requireReadAuthority: MiddlewareFn;
   /** Attaches a trace-id header to the response. */
   setReferenceTraceId: (res: unknown, traceId: string) => void;
   /** Hosted-UI rendering helpers injected to avoid a direct .js import. */
@@ -120,7 +121,8 @@ export function mountAsDeviceUi(app: AppLike, ctx: MountAsDeviceUiContext): void
   const getHandler: RouteHandler = async (req, res): Promise<void> => {
     const { ui } = ctx;
     const userCode = typeof req.query?.user_code === "string" ? req.query.user_code : "";
-    const pending = userCode ? await ctx.getByUserCode(userCode) : null;
+    const subjectId = ownDataOwner(req);
+    const pending = userCode ? await ctx.getByUserCode(userCode, subjectId) : null;
 
     if (!(userCode && pending)) {
       const emptyBody = [
@@ -138,7 +140,7 @@ export function mountAsDeviceUi(app: AppLike, ctx: MountAsDeviceUiContext): void
                 autofocus: true,
                 label: "User code",
                 name: "user_code",
-                value: userCode || "",
+                value: "",
               },
             ],
             method: "GET",
@@ -162,17 +164,9 @@ export function mountAsDeviceUi(app: AppLike, ctx: MountAsDeviceUiContext): void
       { label: "Expires", value: pending.expires_at },
     ]);
 
-    const ownerBlock = ctx.ownerAuthEnabled
-      ? ui.renderKeyValueList([
-          {
-            html: `<code>${ui.escapeHtml(ctx.ownerSubjectId)}</code> <span class="pdpp-caption">signed-in owner</span>`,
-            label: "Owner subject",
-          },
-        ])
-      : `<div class="hosted-ui-field">
-  <label for="hosted-ui-subject_id">Subject ID</label>
-  <input id="hosted-ui-subject_id" name="subject_id" value="owner_local" type="text" />
-</div>`;
+    const ownerBlock = ui.renderKeyValueList([
+      { label: "Owner subject", value: subjectId },
+    ]);
 
     const csrfToken = ctx.ensureCsrfToken(req, res);
     const csrfField = ctx.renderCsrfField(csrfToken);
@@ -213,9 +207,7 @@ export function mountAsDeviceUi(app: AppLike, ctx: MountAsDeviceUiContext): void
   // result rendering.
   const approveHandler: RouteHandler = async (req, res): Promise<void> => {
     const { ui } = ctx;
-    const subjectId = ctx.ownerAuthEnabled
-      ? ctx.ownerSubjectId
-      : (req.body?.subject_id as string) || ctx.ownerAuthDefaultSubjectId;
+    const subjectId = ownDataOwner(req);
     const authorizationFence = ctx.ownerAuthEnabled ? await ctx.readOwnerAuthorizationFence(req) : null;
     if (ctx.ownerAuthEnabled && !authorizationFence) {
       ctx.oauthError(res, 401, "owner_session_required", "Sign in again to approve device access.");
@@ -230,7 +222,7 @@ export function mountAsDeviceUi(app: AppLike, ctx: MountAsDeviceUiContext): void
         subjectId,
         userCode: req.body?.user_code as string | null | undefined,
       },
-      ctx.deviceDecision
+      { ...ctx.deviceDecision, getByApprovalId: (id) => ctx.deviceDecision.getByApprovalId(id, subjectId) }
     );
     if (outcome.outcome === "success") {
       res.send(
@@ -263,9 +255,7 @@ export function mountAsDeviceUi(app: AppLike, ctx: MountAsDeviceUiContext): void
 
   const denyHandler: RouteHandler = async (req, res): Promise<void> => {
     const { ui } = ctx;
-    const subjectId = ctx.ownerAuthEnabled
-      ? ctx.ownerSubjectId
-      : (req.body?.subject_id as string) || ctx.ownerAuthDefaultSubjectId;
+    const subjectId = ownDataOwner(req);
     const outcome = await executeAsDeviceDecision(
       {
         action: "deny",
@@ -273,7 +263,7 @@ export function mountAsDeviceUi(app: AppLike, ctx: MountAsDeviceUiContext): void
         subjectId,
         userCode: req.body?.user_code as string | null | undefined,
       },
-      ctx.deviceDecision
+      { ...ctx.deviceDecision, getByApprovalId: (id) => ctx.deviceDecision.getByApprovalId(id, subjectId) }
     );
     if (outcome.outcome === "success") {
       res.send(
@@ -303,16 +293,19 @@ export function mountAsDeviceUi(app: AppLike, ctx: MountAsDeviceUiContext): void
     ctx.oauthError(res, outcome.status, outcome.errorCode, outcome.errorMessage);
   };
 
-  app.get("/device", ctx.requireOwnerSession as RouteArg<RouteHandler | MiddlewareFn>, getHandler);
+  app.get("/device", ctx.requireOwnerSession as RouteArg<RouteHandler | MiddlewareFn>,
+    ctx.requireReadAuthority, getHandler);
   app.post(
     "/device/approve",
     ctx.requireOwnerSession as RouteArg<RouteHandler | MiddlewareFn>,
+    ctx.requireReadAuthority,
     ctx.requireCsrf as RouteArg<RouteHandler | MiddlewareFn>,
     approveHandler
   );
   app.post(
     "/device/deny",
     ctx.requireOwnerSession as RouteArg<RouteHandler | MiddlewareFn>,
+    ctx.requireReadAuthority,
     ctx.requireCsrf as RouteArg<RouteHandler | MiddlewareFn>,
     denyHandler
   );

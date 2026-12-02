@@ -7,6 +7,7 @@ import test from "node:test";
 
 import { SourceWebhookError } from "../operations/ref-source-webhook-ingest/index.ts";
 import { type MountRefSourceWebhooksContext, mountRefSourceWebhooks } from "../server/routes/source-webhooks.ts";
+import { peopleTest, registerCompletenessCheck } from "./helpers/people/known-red.ts";
 
 const SECRET = "webhook-secret";
 const ISO_TIMESTAMP_PREFIX = /^\d{4}-\d{2}-\d{2}T/;
@@ -105,6 +106,24 @@ async function post(handler: Handler, sourceId: string, eventId: string, body: s
   );
   return out;
 }
+
+peopleTest("review-9-unbound-source-webhook-does-not-choose-configured-owner", async () => {
+  let writes = 0;
+  const base = makeContext({ ingestRecord: () => { writes++; } });
+  const body = JSON.stringify({ action: "ingest_records", records: [{ data: { id: "m1" }, key: "m1" }], stream: "messages" });
+  const bound = await post(mountHandler(base), "source-second", "evt-bound", body);
+  assert.equal(bound.statusCode, 200, "control: a person-bound signed webhook is accepted");
+  assert.equal(writes, 1);
+  const legacy = mountHandler(makeContext({
+    ingestRecord: () => { writes++; },
+    parseSourceWebhookSecrets: () => new Map([["source-second", { connectorId: "gmail", secret: SECRET }]]),
+  }));
+  const unbound = await post(legacy, "source-second", "evt-unbound", body);
+  assert.notEqual(unbound.statusCode, 200, "unbound webhook chose the configured owner");
+  assert.equal(writes, 1, "unbound webhook must not ingest");
+});
+
+registerCompletenessCheck("source-webhook-route-namespace.test.ts");
 
 test("source webhook route ingests into the configured owner connection with admission", async () => {
   const writes: Array<{

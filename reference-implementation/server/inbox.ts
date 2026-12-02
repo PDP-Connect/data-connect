@@ -25,8 +25,8 @@ type RouteHandler = (req: InboxRequest, res: InboxResponse) => unknown | Promise
 type Middleware = unknown;
 
 interface RouteApp {
-  get: (path: string, middleware: Middleware, handler: RouteHandler) => void;
-  post: (path: string, middleware: Middleware, handler: RouteHandler) => void;
+  get: (path: string, ...args: (Middleware | RouteHandler)[]) => void;
+  post: (path: string, ...args: (Middleware | RouteHandler)[]) => void;
 }
 
 interface PendingInteraction {
@@ -68,6 +68,8 @@ interface RegisterInboxRoutesDeps {
   handleError: HandleErrorFn;
   ownerAuth: OwnerAuthLike;
   pdppError: PdppErrorFn;
+  requireRunAccess: Middleware;
+  requireReadAuthority: Middleware;
 }
 
 function escapeHtml(value: unknown): string {
@@ -176,9 +178,9 @@ function renderInboxPage({ pending, error = null }: { pending: PendingInteractio
 
 export function registerInboxRoutes(
   app: RouteApp,
-  { controller, ownerAuth, pdppError, handleError }: RegisterInboxRoutesDeps
+  { controller, ownerAuth, pdppError, handleError, requireRunAccess, requireReadAuthority }: RegisterInboxRoutesDeps
 ): void {
-  app.get("/_ref/inbox/:runId.json", ownerAuth.requireOwnerSession, (req, res) => {
+  app.get("/_ref/inbox/:runId.json", ownerAuth.requireOwnerSession, requireReadAuthority, requireRunAccess, (req: InboxRequest, res: InboxResponse) => {
     try {
       requireController(controller);
       const runId = decodeURIComponent(req.params.runId);
@@ -189,7 +191,7 @@ export function registerInboxRoutes(
     }
   });
 
-  app.get("/_ref/inbox/:runId", ownerAuth.requireOwnerSession, (req, res) => {
+  app.get("/_ref/inbox/:runId", ownerAuth.requireOwnerSession, requireReadAuthority, requireRunAccess, (req: InboxRequest, res: InboxResponse) => {
     try {
       requireController(controller);
       const runId = decodeURIComponent(req.params.runId);
@@ -201,7 +203,7 @@ export function registerInboxRoutes(
     }
   });
 
-  app.post("/_ref/inbox/:runId/respond", ownerAuth.requireOwnerSession, async (req, res) => {
+  app.post("/_ref/inbox/:runId/respond", ownerAuth.requireOwnerSession, requireReadAuthority, requireRunAccess, async (req: InboxRequest, res: InboxResponse) => {
     try {
       requireController(controller);
       const runId = decodeURIComponent(req.params.runId);
@@ -227,7 +229,7 @@ export function registerInboxRoutes(
     }
   });
 
-  app.post("/_ref/inbox/:runId/dismiss", ownerAuth.requireOwnerSession, async (req, res) => {
+  app.post("/_ref/inbox/:runId/dismiss", ownerAuth.requireOwnerSession, requireReadAuthority, requireRunAccess, async (req: InboxRequest, res: InboxResponse) => {
     try {
       requireController(controller);
       const runId = decodeURIComponent(req.params.runId);

@@ -150,6 +150,7 @@ async function withCimdBatchHarness(
     ignoreAmbientPublicUrls: true,
     introspectionCallerCredentials: TEST_RS_INTROSPECTION_CREDENTIALS,
     ownerAuthPassword: "",
+    ownerAuthSubjectId: SUBJECT_ID,
     quiet: true,
     reconcilePolyfillManifests: false,
     rsPort: 0,
@@ -189,6 +190,7 @@ async function withCimdBatchHarness(
     const documentId = await createCimdDocument({
       clientName: "CIMD Batch Client",
       redirectUris: [`${AS_PUBLIC_URL}/callback`],
+      subjectId: SUBJECT_ID,
     })
 
     await fn({
@@ -219,7 +221,6 @@ async function assertBatchChildGrantRetainsTrustSignal(backend: "postgres" | "sq
     const review = await jsonPost(`${asUrl}/consent/review`, {
       confirm_approve_all: true,
       request_uri: par.body.request_uri,
-      subject_id: SUBJECT_ID,
     })
     assert.equal(review.status, 200, `batch consent review for a CIMD client: ${JSON.stringify(review.body)}`)
     const reviewClient = (review.body.approval_review as Record<string, unknown> | undefined)?.client

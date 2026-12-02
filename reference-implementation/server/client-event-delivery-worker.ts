@@ -49,6 +49,7 @@ export type HttpTransport = (req: {
 }>;
 
 const RESPONSE_WINDOW_MS = 10_000;
+const LOOKUP_WINDOW_MS = 5_000;
 
 // Injectable seams so the SSRF guard is unit-testable without real DNS, mirroring
 // `fetchCimdDocument`'s `dnsLookupImpl` seam in `cimd.js`. `DnsLookupAll` is
@@ -56,6 +57,7 @@ const RESPONSE_WINDOW_MS = 10_000;
 export interface HttpTransportDeps {
   dnsLookupImpl?: DnsLookupAll;
   isGlobalUnicastAddressImpl?: (ip: string) => boolean;
+  lookupTimeout?: (milliseconds: number) => AbortSignal;
 }
 
 // The sanctioned local-development callback exception, kept in lockstep with
@@ -133,7 +135,19 @@ export const defaultHttpTransport: HttpTransport = async (
   const dnsLookupImpl = deps.dnsLookupImpl ?? (dnsLookup as unknown as DnsLookupAll);
   const isGlobalUnicastAddressImpl = deps.isGlobalUnicastAddressImpl ?? isGlobalUnicastAddress;
   const start = Date.now();
-  const guard = await checkSsrfGuard(url, dnsLookupImpl, isGlobalUnicastAddressImpl);
+  const signal = (deps.lookupTimeout ?? AbortSignal.timeout)(LOOKUP_WINDOW_MS);
+  let onAbort: (() => void) | undefined;
+  const timeout = new Promise<SsrfGuardResult>((resolve) => {
+    onAbort = () => resolve({ kind: "blocked", reason: "DNS resolution timed out" });
+    if (signal.aborted) onAbort();
+    else signal.addEventListener("abort", onAbort, { once: true });
+  });
+  let guard: SsrfGuardResult;
+  try {
+    guard = await Promise.race([checkSsrfGuard(url, dnsLookupImpl, isGlobalUnicastAddressImpl), timeout]);
+  } finally {
+    if (onAbort) signal.removeEventListener("abort", onAbort);
+  }
   if (guard.kind === "blocked") {
     return {
       bodyText: null,
@@ -191,6 +205,7 @@ export const defaultHttpTransport: HttpTransport = async (
 };
 
 export interface DeliveryWorkerOptions {
+  readonly beforeSendForTest?: () => Promise<void>;
   readonly nowMs?: () => number;
   readonly randomJitterFactor?: () => number;
   readonly tickIntervalMs?: number;
@@ -227,30 +242,46 @@ export function createDeliveryWorker(opts: DeliveryWorkerOptions = {}): Delivery
   }
 
   async function processOne(row: QueueRow): Promise<DeliveryOutcome | null> {
+    const inactive = new Error("person_inactive_before_send");
     const deliveryDeps: DeliveryDependencies = {
       nowIso: () => new Date(nowMs()).toISOString(),
       nowSeconds: () => Math.floor(nowMs() / 1000),
-      request: transport,
+      request: async (request) => {
+        if (!(await mayDeliver(row))) throw inactive;
+        return transport(request);
+      },
       ...(opts.randomJitterFactor ? { randomJitterFactor: opts.randomJitterFactor } : {}),
     };
     if (!(await mayDeliver(row))) {
       await dropRow(row, "person_inactive");
       return null;
     }
-    const outcome = await executeDelivery(
-      {
-        attemptCount: row.attempt_count,
-        callbackUrl: row.callback_url,
-        eventId: row.event_id,
-        eventType: row.event_type,
-        payloadJson: row.payload_json,
-        queueId: row.queue_id,
-        secret: row.secret_text,
-        subscriptionId: row.subscription_id,
-        verificationChallenge: row.verification_challenge,
-      },
-      deliveryDeps
-    );
+    await opts.beforeSendForTest?.();
+    let outcome: DeliveryOutcome;
+    try {
+      outcome = await executeDelivery(
+        {
+          attemptCount: row.attempt_count,
+          callbackUrl: row.callback_url,
+          eventId: row.event_id,
+          eventType: row.event_type,
+          payloadJson: row.payload_json,
+          queueId: row.queue_id,
+          secret: row.secret_text,
+          subscriptionId: row.subscription_id,
+          verificationChallenge: row.verification_challenge,
+        },
+        deliveryDeps
+      );
+    } catch (error) {
+      if (error !== inactive) throw error;
+      await dropRow(row, "person_inactive");
+      return null;
+    }
+    if (!(await mayDeliver(row))) {
+      await dropRow(row, "person_inactive");
+      return null;
+    }
     const attemptedAt = new Date(nowMs()).toISOString();
 
     if (outcome.kind === "delivered" || outcome.kind === "verified") {

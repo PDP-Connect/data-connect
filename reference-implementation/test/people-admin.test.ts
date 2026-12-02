@@ -44,28 +44,22 @@ test("only an admin's session sees People and its per-person stored bytes", asyn
   const { people: entries } = JSON.parse(raw);
   for (const person of [A, B]) {
     const stored = await people.findBySubject(person.subject);
-    const entry = entries.find((candidate: { id: string }) => candidate.id === stored?.personId);
+    const entry = entries.find((candidate: { name: string }) => candidate.name === stored?.name);
     assert.ok(entry, person.id);
-    assert.deepEqual(entry, {
-      id: stored?.personId,
-      name: stored?.name,
-      signInName: stored?.signInName,
-      signInMethod: "Password",
-      lastSignedInAt: stored?.lastSignedInAt,
-      isAdmin: person.admin,
-      removedAt: null,
-      pausedAt: null,
-      storageBytes: entry.storageBytes,
-    });
+    assert.deepEqual(Object.keys(entry).sort(), ["name", "role", "signInMethod", "signInName", "state", "storageBytes"]);
+    assert.equal(entry.signInName, stored?.signInName);
+    assert.equal(entry.signInMethod, "Password");
+    assert.equal(entry.role, person.admin ? "admin" : "person");
+    assert.equal(entry.state, "active");
     assert.ok(entry.storageBytes > 0, person.id);
     for (const marker of [person.connectionId, person.recordKey, person.ownerToken, person.app.grantId, person.pushEndpoint]) {
       assert.ok(!raw.includes(marker), "People exposes totals only");
     }
   }
-  const aId = (await people.findBySubject(A.subject))?.personId;
-  const bId = (await people.findBySubject(B.subject))?.personId;
-  const amount = (items: { id: string; storageBytes: number }[], id: string | undefined) =>
-    items.find((entry) => entry.id === id)?.storageBytes;
+  const aId = (await people.findBySubject(A.subject))?.name;
+  const bId = (await people.findBySubject(B.subject))?.name;
+  const amount = (items: { name: string; storageBytes: number }[], id: string | undefined) =>
+    items.find((entry) => entry.name === id)?.storageBytes;
   const aBytes = amount(entries, aId);
   const bBytes = amount(entries, bId);
   assert.ok(aBytes && bBytes);
@@ -76,7 +70,7 @@ test("only an admin's session sees People and its per-person stored bytes", asyn
     stream: "attachments",
   });
   const { people: updated } = (await (await request(path, A.sessionCookie)).json()) as {
-    people: { id: string; storageBytes: number }[];
+    people: { name: string; storageBytes: number }[];
   };
   assert.equal(amount(updated, aId), aBytes);
   assert.equal(amount(updated, bId), bBytes + 731);
@@ -84,6 +78,9 @@ test("only an admin's session sees People and its per-person stored bytes", asyn
   const html = await request(path, A.sessionCookie, undefined, "text/html");
   assert.equal(html.status, 200);
   const page = await html.text();
+  assert.doesNotMatch(page, /Last signed in|Webhook sends recorded/iu);
+  assert.match(page, /Sign-in name/u);
+  assert.match(page, /Sign-in method/u);
   assert.match(page, /Make admin/u);
   assert.match(page, /queued events are dropped/iu);
   assert.match(page, /already under way may still be sent/iu);

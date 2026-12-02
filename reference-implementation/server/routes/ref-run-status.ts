@@ -37,9 +37,11 @@
 //
 // See openspec/changes/surface-run-handle-resolvability.
 
+import { ownDataOwner, type ReadAuthority } from "../read-authority.ts";
 import type { MiddlewareHandler, PdppErrorFn } from "./_route-contract.ts";
 
 interface RouteRequest {
+  readonly readAuthority?: ReadAuthority;
   readonly params: Readonly<Record<string, string>>;
 }
 
@@ -99,13 +101,16 @@ export interface RunStatusBatchOutcomes {
 export interface MountRefRunStatusContext {
   readonly controller: RunStatusController | null | undefined;
   /** Whole-run batch/evidence sums over every event of the run (never a timeline page). */
-  getRunRecordOutcomes: (runId: string) => Promise<RunStatusBatchOutcomes> | RunStatusBatchOutcomes;
-  getLatestRunEvent?: (runId: string) => Promise<RunStatusLifecycleEvent | null> | RunStatusLifecycleEvent | null;
-  getRunStartedEvent: (runId: string) => Promise<RunStatusLifecycleEvent | null> | RunStatusLifecycleEvent | null;
-  getRunTerminalEvent: (runId: string) => Promise<RunStatusTerminalEvent | null> | RunStatusTerminalEvent | null;
+  getRunRecordOutcomes: (runId: string, subjectId: string) => Promise<RunStatusBatchOutcomes> | RunStatusBatchOutcomes;
+  getLatestRunEvent?: (runId: string, subjectId: string) => Promise<RunStatusLifecycleEvent | null> | RunStatusLifecycleEvent | null;
+  getRunStartedEvent: (runId: string, subjectId: string) => Promise<RunStatusLifecycleEvent | null> | RunStatusLifecycleEvent | null;
+  getRunTerminalEvent: (runId: string, subjectId: string) => Promise<RunStatusTerminalEvent | null> | RunStatusTerminalEvent | null;
   handleError: (res: unknown, err: unknown) => void;
   pdppError: PdppErrorFn;
+  canAccessRun: (runId: string, subjectId: string) => Promise<boolean>;
+  getActiveRunOwner: (runId: string) => string | null | undefined;
   requireOwnerSession: MiddlewareHandler;
+  requireReadAuthority: MiddlewareHandler;
 }
 
 export interface RunStatusFailureSummary {
@@ -364,38 +369,48 @@ function buildBrowserSurfaceRunStatusBody(runId: string, event: RunStatusLifecyc
   };
 }
 
+function findPersonalActiveRun(ctx: MountRefRunStatusContext, runId: string, subjectId: string) {
+  if (ctx.getActiveRunOwner(runId) !== subjectId) {
+    return null;
+  }
+  return ctx.controller?.findActiveRunByRunId(runId) ?? null;
+}
+
 export function mountRefRunStatus(app: AppLike, ctx: MountRefRunStatusContext): void {
-  app.get("/_ref/runs/:runId", ctx.requireOwnerSession, async (req: RouteRequest, res: RouteResponse) => {
+  app.get("/_ref/runs/:runId", ctx.requireOwnerSession, ctx.requireReadAuthority, async (req: RouteRequest, res: RouteResponse) => {
     try {
       const runId = decodeURIComponent(req.params.runId as string);
+      const subjectId = ownDataOwner(req);
+      if (!(await ctx.canAccessRun(runId, subjectId))) {
+        return ctx.pdppError(res, 404, "not_found", `Run not found: ${runId}`, "run_id");
+      }
 
       // Durable truth first: once a terminal event exists it wins over any
       // not-yet-finalized in-memory flight state.
-      const terminal = await ctx.getRunTerminalEvent(runId);
+      const terminal = await ctx.getRunTerminalEvent(runId, subjectId);
       if (terminal) {
         const browserSurfaceStatus = buildBrowserSurfaceRunStatusBody(runId, terminal);
         if (browserSurfaceStatus) {
           return res.json(browserSurfaceStatus);
         }
-        const started = await ctx.getRunStartedEvent(runId);
-        const recordOutcomes = buildRecordOutcomes(await ctx.getRunRecordOutcomes(runId), terminal);
+        const started = await ctx.getRunStartedEvent(runId, subjectId);
+        const recordOutcomes = buildRecordOutcomes(await ctx.getRunRecordOutcomes(runId, subjectId), terminal);
         return res.json(buildTerminalRunStatusBody(runId, terminal, started, recordOutcomes));
       }
 
-      // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
-      const active = ctx.controller?.findActiveRunByRunId?.(runId) ?? null;
+      const active = findPersonalActiveRun(ctx, runId, subjectId);
       if (active) {
-        const recordOutcomes = buildRecordOutcomes(await ctx.getRunRecordOutcomes(runId), null);
+        const recordOutcomes = buildRecordOutcomes(await ctx.getRunRecordOutcomes(runId, subjectId), null);
         return res.json(buildActiveRunStatusBody(active, recordOutcomes));
       }
 
-      const started = await ctx.getRunStartedEvent(runId);
+      const started = await ctx.getRunStartedEvent(runId, subjectId);
       if (started) {
-        const recordOutcomes = buildRecordOutcomes(await ctx.getRunRecordOutcomes(runId), null);
+        const recordOutcomes = buildRecordOutcomes(await ctx.getRunRecordOutcomes(runId, subjectId), null);
         return res.json(buildStartedOnlyRunStatusBody(runId, started, recordOutcomes));
       }
 
-      const latest = (await ctx.getLatestRunEvent?.(runId)) ?? null;
+      const latest = (await ctx.getLatestRunEvent?.(runId, subjectId)) ?? null;
       const browserSurfaceStatus = latest ? buildBrowserSurfaceRunStatusBody(runId, latest) : null;
       if (browserSurfaceStatus) {
         return res.json(browserSurfaceStatus);

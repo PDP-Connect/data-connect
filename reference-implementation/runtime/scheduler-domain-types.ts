@@ -287,7 +287,8 @@ export type GetForwardEvidenceDebtHandler = (
  */
 export type GetLastSuccessfulRunAtHandler = (
   connectorId: string,
-  connectorInstanceId?: string
+  connectorInstanceId: string,
+  ownerSubjectId: string
 ) => Promise<number | null> | number | null;
 
 export type HasLegacySchedulerEventMarkerHandler = (
