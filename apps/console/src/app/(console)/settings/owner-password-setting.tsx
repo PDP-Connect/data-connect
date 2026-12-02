@@ -131,7 +131,7 @@ export function OwnerPasswordSetting({
     return (
       <div className="rr-g-stack">
         <p className="rr-g-second">
-          {passwordSet ? "You chose this password." : "DataConnect made a password for you. You need it only to sign in from another device."}
+          {passwordSet ? "You chose this password." : "You haven’t set a password. You can use the one DataConnect made to sign in from another device."}
         </p>
         {canReveal ? <OwnerCredentialSetting practice={practice} /> : null}
         {message ? (

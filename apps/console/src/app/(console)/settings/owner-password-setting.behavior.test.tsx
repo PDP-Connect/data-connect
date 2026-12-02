@@ -33,6 +33,7 @@ test("the desktop action follows the owner's password fact and refreshes when th
       await React.act(async () => root.render(<OwnerPasswordSetting source="desktop" canReveal passwordSet={passwordSet} />));
       const button = container.querySelector("button")!;
       assert.equal(button.textContent, label);
+      assert.match(container.textContent ?? "", passwordSet ? /You chose this password/ : /You haven’t set a password/);
       await React.act(async () => button.click());
       assert.deepEqual(calls, [request]);
       await React.act(async () => {
