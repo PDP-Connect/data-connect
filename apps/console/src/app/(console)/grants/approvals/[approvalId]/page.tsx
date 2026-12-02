@@ -5,14 +5,16 @@ import { notFound, redirect } from "next/navigation";
 import { RecordroomShellWithPalette } from "../../../components/recordroom-shell-with-palette.tsx";
 import {
   type ApprovalReview as ApprovalReviewData,
+  findApprovalOutcome,
   getPendingApprovalReview,
   listPendingApprovals,
   RefNotFoundError,
 } from "../../../lib/ref-client.ts";
 import { approveReviewedPendingApprovalAction, denyPendingApprovalAction } from "../../pending-actions.ts";
 import { DamagedRequestPage } from "../../damaged-request.tsx";
-import { appSourceNamer } from "../../app-access.ts";
+import { appSourceNamer, pendingApprovalAppName } from "../../app-access.ts";
 import { loadGrantConnectorManifests } from "../../load-grant-connector-manifests.ts";
+import { ConsentFinished, ConsentUnavailable } from "../../../../../components/consent-screen/consent-screen-client.tsx";
 import { ApprovalReview, hostedApprovalHref } from "./approval-review.tsx";
 
 export const dynamic = "force-dynamic";
@@ -53,10 +55,16 @@ export default async function ApprovalReviewPage({
       loadGrantConnectorManifests(),
     ]);
   } catch (err) {
-    if (err instanceof RefNotFoundError) {
-      notFound();
+    if (!(err instanceof RefNotFoundError)) throw err;
+    const outcome = await findApprovalOutcome(approvalId);
+    if (!outcome || outcome.state === "waiting") notFound();
+    if (outcome.state === "expired") {
+      return <ConsentUnavailable kind="expired" expiredReview={{ appName: pendingApprovalAppName(outcome.name, "the app") }} />;
     }
-    throw err;
+    const allowed = outcome.state === "approved";
+    const refusedByOwner = outcome.refusedByOwner === true;
+    const appName = pendingApprovalAppName(outcome.name, allowed || refusedByOwner ? "this app" : "This app");
+    return <ConsentFinished allowed={allowed} appName={appName} reopened={{ refusedByOwner }} />;
   }
   const { manifests: connectorManifests, unavailable: connectorDetailsUnavailable } = manifestRead;
   const connectorIcons = Object.fromEntries(

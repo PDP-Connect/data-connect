@@ -27,7 +27,7 @@ function assertSourceNavigation(fallback: ReactElement, checkContent: (document:
 
 test("the source error boundary keeps the top bar and primary navigation", () => {
   const error = Object.assign(new Error("Invalid request"), { status: 400 });
-  assertSourceNavigation(createElement(SourcesError, { error, reset: () => undefined }), (document) => {
+  assertSourceNavigation(createElement(SourcesError, { error, retry: () => undefined }), (document) => {
     assert.equal(document.querySelector("h1")?.textContent, "Data sources couldn't load.");
   });
 });

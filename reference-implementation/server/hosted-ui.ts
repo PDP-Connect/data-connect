@@ -1266,8 +1266,8 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   min-width: 0;
 }
 /* The Allow bar, as the console's sticky submit (grammar.css .rr-g-page__submit[data-sticky]):
-   one summary line, then the buttons, kept in view at the bottom. */
-.hosted-ui-console-page .hosted-ui-consent-pair {
+   one summary line, then the buttons, kept in view at the bottom of the picker. */
+.hosted-ui-console-page [data-hosted-mcp-picker-form] .hosted-ui-consent-pair {
   position: sticky;
   bottom: 0;
   z-index: 1;

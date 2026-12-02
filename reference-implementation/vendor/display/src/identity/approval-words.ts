@@ -20,6 +20,7 @@ export const unverifiedAppWarning =
 
 /** Under "What it can read" when the person chooses what to share. */
 export const approvalPickerNote = "Anything you leave unticked stays private.";
+export const approvalPickerNeedsSource = "Tick at least one data source.";
 
 /** Under "What it can read" when a request is reviewed as asked (no choices). */
 export const approvalReviewNote = "This request cannot be changed here. Allow it as asked, or don't allow it.";
@@ -68,9 +69,33 @@ export function approvalPurpose(app: string, purpose: string): string {
 export const recordIdentifierDisclosure =
   "Each record also shows its ID, its type and which data source it came from, even when you hide fields.";
 
+/** Bound the name used in owner-facing copy without changing the app's registered identity. */
+export function approvalAppName(clientName: string | null | undefined, fallback: string): string {
+  const name = clientName?.trim() || fallback;
+  const maxLength = 60;
+  // Advance by code point so the cut cannot leave half of a surrogate pair.
+  let end = 0;
+  let count = 0;
+  for (const character of name) {
+    if (++count === maxLength) {
+      return end + character.length === name.length ? name : `${name.slice(0, end).trimEnd()}…`;
+    }
+    end += character.length;
+  }
+  return name;
+}
+
 export function approvalHeadline(app: string, sources: readonly string[]): string {
   const target = sources.length > 1 ? `data from ${sources.length} data sources` : sources[0] || "your data";
   return `${app} wants to read ${target}`;
+}
+
+export function approvalAllowed(app: string, source = "your data"): string {
+  return `You allowed ${app} to read ${source}.`;
+}
+
+export function approvalRefused(app: string, byOwner = true): string {
+  return byOwner ? `You didn't allow ${app}.` : `${app} was not given access.`;
 }
 
 export function approvalReturnTo(host: string | null | undefined, unreadable = false): string {

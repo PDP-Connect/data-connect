@@ -6,9 +6,9 @@ import { mock, test } from "node:test";
 const upstream: string[] = [];
 mock.module(new URL("../../(console)/lib/ref-client.ts", import.meta.url).href, {
   namedExports: {
-    refFetch: async (path: string) => {
-      upstream.push(path);
-      throw new Error("404 not_found");
+    findApprovalOutcome: async (id: string) => {
+      upstream.push(id);
+      return null;
     },
   },
 });
@@ -50,5 +50,5 @@ test("well-formed unknown id reaches the server and gets the same not-found", as
   const response = await get("appr_0123456789abcdef");
   assert.equal(response.status, 404);
   assert.deepEqual(await response.json(), NOT_FOUND_BODY);
-  assert.deepEqual(upstream.slice(before), ["/_ref/approvals/appr_0123456789abcdef/outcome"]);
+  assert.deepEqual(upstream.slice(before), ["appr_0123456789abcdef"]);
 });

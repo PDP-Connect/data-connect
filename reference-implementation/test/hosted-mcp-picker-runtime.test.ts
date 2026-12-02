@@ -23,7 +23,7 @@
 
 import assert from "node:assert/strict";
 import "./helpers/configured-console-origin.ts";
-import { approvalCopies, approvalDuration, approvalLabels, unverifiedAppWarning } from "@pdpp/display";
+import { approvalCopies, approvalLabels, approvalPickerNeedsSource, unverifiedAppWarning } from "@pdpp/display";
 import { createHash, randomBytes, webcrypto } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -34,6 +34,7 @@ import { fileURLToPath } from "node:url";
 import { canonicalConnectorKeyFromManifest } from "../server/connector-key.ts";
 import { computeHostedMcpDecisionDigest } from "../server/hosted-mcp-decision-digest.ts";
 import { startServer } from "../server/index.ts";
+import { getDb } from "../server/db.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 
 interface JsdomModule {
@@ -82,6 +83,7 @@ interface MinimalDocument {
 
 interface MinimalWindow {
   document: MinimalDocument;
+  FormData: new (form: MinimalElement) => Iterable<[string, string]>;
   Event: {
     new (type: string, opts?: { bubbles?: boolean; cancelable?: boolean }): MinimalDomEvent;
     prototype: { preventDefault: () => void };
@@ -126,11 +128,11 @@ async function seedActiveFixtureBinding(manifest: Record<string, unknown>, accou
   });
 }
 
-async function registerClient(asUrl: string): Promise<{ client_id: string }> {
+async function registerClient(asUrl: string, name = "Hosted MCP picker runtime client"): Promise<{ client_id: string }> {
   const resp = await fetch(`${asUrl}/oauth/register`, {
     body: JSON.stringify({
       application_type: "web",
-      client_name: "Hosted MCP picker runtime client",
+      client_name: name,
       grant_types: ["authorization_code", "refresh_token"],
       redirect_uris: ["https://client.example/callback"],
       response_types: ["code"],
@@ -168,12 +170,10 @@ function mustExist<T>(value: T | null | undefined, description: string): T {
 }
 
 // Boot the AS, register three connectors, seed two active owner bindings, and
-// verify GET /oauth/authorize hands off to the console, then load the legacy
-// form's validation fallback. The unheld third catalog entry
-// proves the picker filters registered sources through owner holdings. Returns a
-// jsdom window with the inline picker script executed, plus helpers to drive and
-// inspect it.
-async function openPickerDom(spotifyAccounts = 1) {
+// verify GET /oauth/authorize hands off to the console, then open the server
+// picker for the same challenge. The unheld third catalog entry proves the
+// picker filters registered sources through owner holdings.
+async function openPickerDom(spotifyAccounts = 1, runPickerScript = true, clientName?: string) {
   const server = await startOpenTestServer();
   try {
     const asUrl = `http://localhost:${server.asPort}`;
@@ -185,7 +185,7 @@ async function openPickerDom(spotifyAccounts = 1) {
       await seedActiveFixtureBinding(spotify, `account ${index}`);
     }
     await seedActiveFixtureBinding(github);
-    const client = await registerClient(asUrl);
+    const client = await registerClient(asUrl, clientName);
 
     const verifier = randomBytes(32).toString("base64url");
     const authorizeUrl = new URL(`${asUrl}/oauth/authorize`);
@@ -199,17 +199,9 @@ async function openPickerDom(spotifyAccounts = 1) {
     const handoff = await fetch(authorizeUrl, { redirect: "manual" });
     assert.equal(handoff.status, 302, "new approvals hand off to the console");
     const location = new URL(mustExist(handoff.headers.get("location"), "handoff must have a location"));
-    assert.ok(location.searchParams.get("challenge"), "handoff must carry a consent challenge");
-
-    // The inline script still runs when a legacy form submission needs repair.
-    // Request that actual HTTP surface; the console challenge page uses React.
-    const pickerResp = await fetch(`${asUrl}/oauth/authorize/mcp-package`, {
-      body: authorizeUrl.searchParams.toString(),
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      method: "POST",
-      redirect: "manual",
-    });
-    assert.equal(pickerResp.status, 400, "an empty legacy submission renders the repair form");
+    const challenge = mustExist(location.searchParams.get("challenge"), "handoff must carry a consent challenge");
+    const pickerResp = await fetch(`${asUrl}/oauth/authorize/mcp-package?consent_challenge=${encodeURIComponent(challenge)}${runPickerScript ? "" : "&native=1"}`);
+    assert.equal(pickerResp.status, 200, "first render must be a fresh picker");
     const html = await pickerResp.text();
 
     // runScripts: 'dangerously' executes the inline picker <script>, wiring the
@@ -219,7 +211,7 @@ async function openPickerDom(spotifyAccounts = 1) {
       beforeParse(window) {
         Object.defineProperty(window, "crypto", { configurable: true, value: webcrypto });
       },
-      runScripts: "dangerously",
+      ...(runPickerScript ? { runScripts: "dangerously" } : {}),
     });
     const window = dom.window as MinimalWindow;
     const { document } = window;
@@ -290,6 +282,10 @@ async function openPickerDom(spotifyAccounts = 1) {
 test("picker runtime: all sources render collapsed by default (no auto-expand)", async () => {
   const p = await openPickerDom();
   try {
+    assert.equal(p.form.querySelector('button[value="allow"]')?.disabled, true);
+    assert.equal(p.form.querySelector('button[value="cancel"]')?.disabled, false);
+    assert.equal(p.errorEl()?.hidden, true);
+    assert.equal(p.form.querySelector("[data-hosted-mcp-picker-selection-note]")?.textContent, approvalPickerNeedsSource);
     assert.ok(p.sources().length >= 2, "fixture should render at least two sources");
     assert.ok(
       p.sources().every((s) => !s.open),
@@ -299,6 +295,167 @@ test("picker runtime: all sources render collapsed by default (no auto-expand)",
     await p.close();
   }
 });
+
+test("only the confirmed native decision can issue, once, with scripts disabled", async () => {
+  const p = await openPickerDom(1, false);
+  try {
+    const asUrl = `http://localhost:${p.server.asPort}`;
+    const url = `${asUrl}/oauth/authorize/mcp-package`;
+    const { form } = p;
+    const window = p.dom.window as MinimalWindow;
+    assert.equal(form.querySelector("[data-hosted-approval-duration]"), null, "only the radio states the duration");
+    assert.equal(form.querySelector("[data-hosted-mcp-picker-error]")?.hidden, true);
+    const formBody = (dom: MinimalWindow, element: MinimalElement) => new URLSearchParams(Array.from(new dom.FormData(element)));
+    const post = (body: URLSearchParams, action = url) => fetch(action, { body, method: "POST", redirect: "manual" });
+    const pickerBody = () => {
+      const body = formBody(window, form);
+      body.set("decision", "allow");
+      return body;
+    };
+    const empty = await post(pickerBody());
+    assert.equal(empty.status, 400);
+    const emptyDocument = (new JSDOM(await empty.text()).window as MinimalWindow).document;
+    const alert = mustExist(emptyDocument.querySelector("[data-hosted-mcp-picker-error]"), "failed submission has an alert");
+    assert.equal(alert.hidden, false);
+    assert.equal(alert.textContent?.trim(), approvalPickerNeedsSource);
+    const source = mustExist(form.querySelector("[data-hosted-mcp-source]"), "a data source is offered");
+    mustExist(source.querySelector("[data-hosted-mcp-source-checkbox]"), "source checkbox").checked = true;
+    mustExist(source.querySelector("[data-hosted-mcp-stream-checkbox]"), "kind checkbox").checked = true;
+    mustExist(form.querySelector('input[name="grant_expiry"][value="1y"]'), "one year radio").checked = true;
+    const unconfirmed = await post(new URLSearchParams({ consent_challenge: pickerBody().get("consent_challenge") ?? "" }), `${url}/confirm`);
+    assert.equal(unconfirmed.status, 400, "a final submit needs a server-reviewed decision");
+    const review = await post(pickerBody());
+    assert.equal(review.status, 200, "first native submit presents the exact decision");
+    const { window: confirmation } = new JSDOM(await review.text()) as { window: MinimalWindow };
+    const confirm = mustExist(confirmation.document.querySelector('form[action="/oauth/authorize/mcp-package/confirm"]'), "confirm form");
+    assert.match(confirmation.document.querySelector("body")?.textContent ?? "", /1 year/);
+    assert.equal(getDb().prepare("SELECT count(*) AS count FROM grants").get()?.count, 0);
+    const confirmed = formBody(confirmation, confirm);
+    assert.ok(confirmed.get("confirmation_nonce"));
+    assert.equal(confirmed.has("selection"), false);
+    assert.equal(confirmed.has("grant_expiry"), false);
+    assert.equal(confirmed.has("decision_digest"), false);
+    // Choice fields posted at the second step are ignored: the server grants what it saved at the first.
+    const approved = await post(new URLSearchParams([...confirmed, ["grant_expiry", "90d"], ["access_mode", "one_time"], ["selection", "unsaved:source"]]), `${url}/confirm`);
+    assert.equal(approved.status, 302);
+    const grants = getDb().prepare("SELECT expires_at FROM grants").all();
+    assert.equal(grants.length, 1, "exactly the saved choices were granted, nothing unsaved");
+    const seconds = (Date.parse(String(grants[0]?.expires_at)) - Date.now()) / 1000;
+    assert.ok(Math.abs(seconds - 365 * 86_400) < 5, "the issued grant expires in one year, as shown");
+    assert.equal((await post(confirmed, `${url}/confirm`)).status, 404);
+    assert.equal(getDb().prepare("SELECT count(*) AS count FROM grants").get()?.count, 1);
+  } finally {
+    await p.close();
+  }
+});
+
+test("a challenge on the two-step path cannot be approved with a digest the client computed itself", async () => {
+  const p = await openPickerDom(1, true);
+  try {
+    const url = `http://localhost:${p.server.asPort}/oauth/authorize/mcp-package`;
+    const window = p.dom.window as MinimalWindow;
+    const source = mustExist(p.sources()[0], "source");
+    const box = mustExist(p.sourceBoxIn(source), "source checkbox");
+    box.checked = true;
+    p.fire(box, "change");
+    await p.awaitDecisionDigest();
+    const body = new URLSearchParams(Array.from(new window.FormData(p.form)));
+    body.set("decision", "allow");
+    assert.ok(body.get("decision_digest"), "the scripted picker computes its own digest");
+    const challenge = mustExist(body.get("consent_challenge"), "challenge");
+    // The same pending approval is now taken on the no-script, two-step path.
+    const marked = await fetch(`${url}?consent_challenge=${encodeURIComponent(challenge)}&native=1`);
+    assert.equal(marked.status, 200);
+    await marked.text();
+    const direct = await fetch(url, { body, method: "POST", redirect: "manual" });
+    assert.equal(direct.status, 404, "no saved confirmed record: the direct post is refused");
+    await direct.text();
+    assert.equal(getDb().prepare("SELECT count(*) AS count FROM grants").get()?.count, 0);
+  } finally {
+    await p.close();
+  }
+});
+
+test("a confirmation needs the saved record's one-time reference", async () => {
+  const p = await openPickerDom(1, false);
+  try {
+    const url = `http://localhost:${p.server.asPort}/oauth/authorize/mcp-package`;
+    const window = p.dom.window as MinimalWindow;
+    const source = mustExist(p.sources()[0], "source");
+    mustExist(p.sourceBoxIn(source), "source checkbox").checked = true;
+    mustExist(p.streamsIn(source)[0], "kind checkbox").checked = true;
+    const body = new URLSearchParams(Array.from(new window.FormData(p.form)));
+    body.set("decision", "allow");
+    const challenge = mustExist(body.get("consent_challenge"), "challenge");
+    const post = (fields: URLSearchParams) => fetch(`${url}/confirm`, { body: fields, method: "POST", redirect: "manual" });
+    const withReference = (nonce: string) => new URLSearchParams({ confirmation_nonce: nonce, consent_challenge: challenge });
+    // No first step yet: the marker alone never releases anything.
+    assert.equal((await post(withReference("required"))).status, 400);
+    const review = await fetch(url, { body, method: "POST", redirect: "manual" });
+    assert.equal(review.status, 200);
+    await review.text();
+    assert.equal((await post(withReference("guessed"))).status, 400);
+    assert.equal(getDb().prepare("SELECT count(*) AS count FROM grants").get()?.count, 0);
+  } finally {
+    await p.close();
+  }
+});
+
+test("the no-script pages limit a long app name to 60 characters", async () => {
+  const longName = `Name${"x".repeat(100)}`;
+  const p = await openPickerDom(1, false, longName);
+  try {
+    const url = `http://localhost:${p.server.asPort}/oauth/authorize/mcp-package`;
+    const window = p.dom.window as MinimalWindow;
+    const source = mustExist(p.sources()[0], "source");
+    mustExist(p.sourceBoxIn(source), "source checkbox").checked = true;
+    mustExist(p.streamsIn(source)[0], "kind checkbox").checked = true;
+    const body = new URLSearchParams(Array.from(new window.FormData(p.form)));
+    body.set("decision", "allow");
+    const picker = window.document.querySelector("body")?.textContent ?? "";
+    const review = await fetch(url, { body, method: "POST", redirect: "manual" });
+    assert.equal(review.status, 200);
+    const reviewText = (new JSDOM(await review.text()).window as MinimalWindow).document.querySelector("body")?.textContent ?? "";
+    for (const text of [picker, reviewText]) {
+      assert.ok(text.includes("Name"), "the page names the app");
+      assert.ok(!text.includes(longName), "the full long name is not shown");
+      assert.ok(!text.includes("x".repeat(61)), "no run of the name exceeds the limit");
+    }
+  } finally {
+    await p.close();
+  }
+});
+
+for (const reviewFirst of [false, true]) {
+  test(`native refusal ${reviewFirst ? "after review" : "in the picker"} issues nothing`, async () => {
+    const p = await openPickerDom(1, false);
+    try {
+      const url = `http://localhost:${p.server.asPort}/oauth/authorize/mcp-package`;
+      const window = p.dom.window as MinimalWindow;
+      const post = (body: URLSearchParams, action: string) => fetch(`${url}${action}`, { body, method: "POST", redirect: "manual" });
+      let decision = new URLSearchParams(Array.from(new window.FormData(p.form)));
+      if (reviewFirst) {
+        const source = mustExist(p.sources()[0], "source");
+        mustExist(p.sourceBoxIn(source), "source checkbox").checked = true;
+        mustExist(p.streamsIn(source)[0], "kind checkbox").checked = true;
+        decision = new URLSearchParams(Array.from(new window.FormData(p.form)));
+        decision.set("decision", "allow");
+        const review = await post(decision, "");
+        assert.equal(review.status, 200);
+        const { window: confirmation } = new JSDOM(await review.text()) as { window: MinimalWindow };
+        const deny = mustExist(confirmation.document.querySelector('form[action$="/cancel"]'), "confirmation offers refusal");
+        decision = new URLSearchParams(Array.from(new confirmation.FormData(deny)));
+      }
+      const refused = await post(decision, "/cancel");
+      assert.equal(refused.status, 302);
+      assert.equal(new URL(mustExist(refused.headers.get("location"), "refusal redirect")).searchParams.get("error"), "access_denied");
+      assert.equal(getDb().prepare("SELECT count(*) AS count FROM grants").get()?.count, 0);
+      assert.equal((await post(decision, "/confirm")).status, 404);
+    } finally {
+      await p.close();
+    }
+  });
+}
 
 test("picker runtime: a registered source without an active owner binding does not render", async () => {
   const p = await openPickerDom();
@@ -621,6 +778,7 @@ test("server picker keeps the five visible facts after closing and filtering two
       p.fire(control, "change");
     };
     const allow = mustExist(p.form.querySelector('button[value="allow"]'), "Allow");
+    assert.equal(allow.disabled, false);
     const before = (selector: string) => {
       const element = mustExist(p.document.querySelector(selector), selector);
       assert.ok(element.compareDocumentPosition(allow) & 4, `${selector} comes before Allow`);
@@ -635,12 +793,12 @@ test("server picker keeps the five visible facts after closing and filtering two
     assert.ok(selected.includes(approvalLabels.types));
     for (const name of [...names, ...types]) assert.ok(selected.includes(name), name);
     assert.doesNotMatch(selected, /GitHub/);
-    const duration = () => before(".hosted-ui-consent-duration");
-    assert.match(duration(), /Until \d/);
+    assert.match(before(".hosted-ui-picker-duration"), /For how long/);
+    assert.ok(p.form.querySelector('input[name="grant_expiry"][value="90d"]')?.checked);
     select("grant_expiry", "never");
-    assert.ok(duration().includes(approvalDuration("continuous", null)));
+    assert.ok(p.form.querySelector('input[name="grant_expiry"][value="never"]')?.checked);
     select("access_mode", "single_use");
-    assert.ok(duration().includes(approvalDuration("single_use")));
+    assert.ok(p.form.querySelector('input[name="access_mode"][value="single_use"]')?.checked);
     assert.ok((p.form.textContent ?? "").includes(approvalCopies(app)));
   } finally {
     await p.close();

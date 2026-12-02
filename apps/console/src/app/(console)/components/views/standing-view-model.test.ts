@@ -546,12 +546,12 @@ test("needs-you rows contain their source or request details and follow the requ
     last_run: {
       event_count: 0,
       failure_reason: null,
-      finished_at: null,
+      finished_at: "2026-11-20T12:00:00Z",
       first_at: "2026-11-20T12:00:00Z",
       last_at: "2026-11-20T12:00:00Z",
       run_id: "run-calendar",
       started_at: "2026-11-20T12:00:00Z",
-      status: "started",
+      status: "succeeded",
     },
   });
   const newerWaiting = statusSource(8, "Browser", {

@@ -4,6 +4,7 @@
 import { redirect } from "next/navigation";
 import { requireDashboardAccess } from "../lib/dashboard-access.ts";
 import { denyPendingApproval } from "../lib/operator-approvals.ts";
+import { refusedRequestHref } from "./refused-request-href.ts";
 export async function denyPendingGroupAction(form: FormData) {
   await requireDashboardAccess("/grants#pending-approvals");
   if (form.get("deny_confirmation") !== "yes") {
@@ -20,6 +21,7 @@ export async function denyPendingGroupAction(form: FormData) {
     redirect("/grants");
   }
   const seen = new Set<string>();
+  let refusedApprovalId: string | undefined;
   for (const request of requests) {
     if (!request || typeof request.approvalId !== "string" || !["consent", "owner_device"].includes(request.kind)) {
       failed = true;
@@ -31,9 +33,10 @@ export async function denyPendingGroupAction(form: FormData) {
     try {
       // biome-ignore lint/performance/noAwaitInLoops: Keep denial writes ordered; each request independently reports failure.
       await denyPendingApproval({ approvalId: request.approvalId, kind: request.kind });
+      if (request.kind === "consent") refusedApprovalId ??= request.approvalId;
     } catch {
       failed = true;
     }
   }
-  redirect(failed ? "/grants?approval_error=failed#pending-approvals" : "/grants");
+  redirect(failed ? "/grants?approval_error=failed#pending-approvals" : refusedRequestHref(refusedApprovalId));
 }

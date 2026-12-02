@@ -19,6 +19,7 @@ import { buildAppPractice } from "../../grants/app-practice.ts";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { RunDetailPoller } from "../../syncs/[runId]/run-detail-poller.tsx";
 import type { StreamManifestEntry } from "@pdpp/display";
 import {
   formatConnectorKeyForDisplay,
@@ -732,19 +733,6 @@ async function loadConnectorDiagnostics(
   return { schedule, scheduleError, sourceInstances, sourceInstancesError };
 }
 
-function resolveActiveRunNavigation(input: { overview: ConnectorOverview; scheduleActiveRunId: string | null }): {
-  activeRunHref: string | null;
-  running: boolean;
-} {
-  const activeRunId =
-    input.scheduleActiveRunId ??
-    (input.overview.isRunning && input.overview.lastRun ? input.overview.lastRun.run_id : null);
-  return {
-    activeRunHref: activeRunId ? `/syncs/${encodeURIComponent(activeRunId)}` : null,
-    running: activeRunId !== null || input.overview.isRunning,
-  };
-}
-
 function resolveCredentialUpdateHref({
   browserSessionRepairHref,
   sessionBound,
@@ -819,10 +807,7 @@ export function ConnectorPageView({
   } = model;
   const displayName = connectionDisplayName(source.display_name, source.connector_display_name, source.connector_id);
   const serviceName = canonicalConnectorKey(connectorId) === "google-maps" ? "Google Maps" : (source.connector_display_name ?? manifest.display_name ?? manifest.name ?? formatConnectorKeyForDisplay(connectorId)).replace(/ \(Browser Sign-In\)$/i, "");
-  const { running } = resolveActiveRunNavigation({
-    overview,
-    scheduleActiveRunId,
-  });
+  const running = overview.isRunning;
   const revoked = isRevokedConnection(overview);
   const paused = !revoked && overview.connectionStatus === "paused";
   // A revoked or never-set-up source has no sync to unblock, so the install
@@ -893,7 +878,7 @@ export function ConnectorPageView({
   const visibleTotal = recordTotal.count === null ? undefined : `${recordTotal.count.toLocaleString()} record${recordTotal.count === 1 ? "" : "s"}`;
 
   const recoveryAction = pageStatusAction !== null || scheduleSyncAvailable || hasDeviceLocalRemediation;
-  const runningRunId = scheduleActiveRunId ?? recentRuns.find(isRunningSync)?.run_id ?? null;
+  const runningRunId = running ? overview.lastRun?.run_id ?? null : null;
   const headerActions = (
           hasDeviceLocalRemediation ? deviceStepsAvailable ? <DeviceSteps panelTargetId="source-device-steps">
             <ConnectionDeviceRecoverySteps connectionHealth={connectionHealth} localDeviceProgress={overview.localDeviceProgress ?? null} renderedVerdict={connectionRenderedVerdict} sourceInstances={sourceInstances} connectionId={connectorInstanceId ?? connectionId} connectorId={connectorId} providerOrigin={model.providerOrigin} />
@@ -916,8 +901,7 @@ export function ConnectorPageView({
           />
   );
 
-  return (
-    <RecordroomShellWithPalette>
+  const page = (
       <ThingPage
         count={neverConnected ? undefined : visibleTotal}
         mark={<ConnectorMark connectorId={connectorId} icon={manifest.icon} name={displayName} />}
@@ -1014,6 +998,11 @@ export function ConnectorPageView({
           />}
 
       </ThingPage>
+  );
+
+  return (
+    <RecordroomShellWithPalette>
+      {practiceState ? page : <RunDetailPoller enabled={running} readAt={renderedAt.getTime()}>{page}</RunDetailPoller>}
     </RecordroomShellWithPalette>
   );
 }
@@ -1101,7 +1090,7 @@ export function SourceTechnicalDetails({ model, now, dangerError, dangerMessage 
     connectorNotInstalled, coverageAsOf, providerOrigin, scheduleError, sourceInstancesError,
     configRevisions, configuration, displayName } = model;
   const primaryAction = derivePrimaryRowAction({ connectorId, hasLocalDeviceProgress: Boolean(overview.localDeviceProgress) });
-  const { running } = resolveActiveRunNavigation({ overview, scheduleActiveRunId: model.activeRunId });
+  const running = overview.isRunning;
   const installPromptShown = connectorNotInstalled && !isRevokedConnection(overview) && !model.setupFailed;
   const autoPausedBanner = deriveAutoPausedBanner(schedule);
   return <>
