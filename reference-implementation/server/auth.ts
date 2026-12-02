@@ -86,7 +86,7 @@ import { buildGrantedAuthorizationDetail } from "./source-approved-authorization
 import { InvalidSourceDeclarationError, snapshotSourceDeclaration } from "./source-declaration.ts";
 import {
   COLLECTION_PROFILE_URI,
-  retainCollectionSourceIdentity,
+  retainDeclaredCollectionSourceIdentity,
   snapshotContentAddressedSourceDeclarationFromLegacyConnectorManifest,
 } from "./source-declaration-legacy-collection.ts";
 import {
@@ -3639,9 +3639,7 @@ export function retainDeclaredSourceIdentity(manifestJson: string, previousManif
   if (declaredSourceId === undefined) {
     return manifestJson;
   }
-  manifest.source_declaration = retainCollectionSourceIdentity(declaration, {
-    declaredSourceId,
-  });
+  manifest.source_declaration = retainDeclaredCollectionSourceIdentity(declaration, declaredSourceId);
   return JSON.stringify(manifest);
 }
 
@@ -6190,6 +6188,12 @@ export async function normalizeIncomingConnectorManifest(
 /** Validate an explicit declaration through the Core boundary before it is retained. */
 function acceptedSourceDeclaration(value: unknown): Record<string, unknown> {
   try {
+    const collection = isRecord(value) && isRecord(value.extensions)
+      ? value.extensions[COLLECTION_PROFILE_URI]
+      : undefined;
+    if (isRecord(collection) && Object.hasOwn(collection, "legacy_source_ids")) {
+      throw new InvalidSourceDeclarationError("collection legacy_source_ids is retired; omit it");
+    }
     return snapshotSourceDeclaration(value) as unknown as Record<string, unknown>;
   } catch (error) {
     if (error instanceof InvalidSourceDeclarationError) {
@@ -6284,13 +6288,7 @@ export function normalizeConnectorManifestForStorage(
   } else {
     return { connectorId, storedManifest };
   }
-  const current = sourceIdOfDeclaration(sourceDeclarationOf(storedManifest));
-  const stated = isRecord(storedManifest.source) ? storedManifest.source.id : undefined;
-  const declaredSourceId = current !== undefined &&
-    (stated === current || context.retainedDeclaredSourceId === current) ? current : undefined;
-  if (declaredSourceId !== undefined) {
-    storedManifest.source_declaration = retainCollectionSourceIdentity(storedManifest.source_declaration, { declaredSourceId });
-  }
+  // Old declaration fields are rewritten once during boot; normal publication has no compatibility rewrite.
   return { connectorId, storedManifest };
 }
 

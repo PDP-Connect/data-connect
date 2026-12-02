@@ -17,16 +17,16 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { getConnectorManifest, registerConnector } from "../server/auth.ts";
+import { getConnectorManifest, introspect, registerConnector } from "../server/auth.ts";
 import {
   type ConnectorCatalogEntry,
   createConnectorInstallService,
   createFileConnectorInstallStore,
 } from "../server/connector-install/index.ts";
-import { getConnectorActivation } from "../server/connector-install/activation-authority.ts";
+import { getConnectorActivation, listRunnableConnectorActivations } from "../server/connector-install/activation-authority.ts";
 import { installedConnectorManifestRegistration } from "../server/connector-install/manifest-registration.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
-import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
+import { bootstrapPostgresSchema, closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { queryRecords } from "../server/records.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
 import {
@@ -134,16 +134,20 @@ async function retained(): Promise<{ id: string | undefined; publisher: string |
 
 const GRANT_LEGACY = "grt_identity_move_legacy";
 const GRANT_UNRELATED = "grt_identity_move_unrelated";
+const OLD_TOKEN = "tok_identity_move_existing";
 const PACKAGE = "pkg_identity_move";
 const ISSUED_AT = "2026-01-01T00:00:00.000Z";
 
 function grantJson(grantId: string, sourceId: string): string {
+  const declaration = declarationFor(profileFor("0.9.0"), sourceId);
   return JSON.stringify({
-    access_mode: "read",
+    access_mode: "continuous",
     client: { client_id: "client-move" },
     grant_id: grantId,
     issued_at: ISSUED_AT,
+    purpose_code: "https://pdpp.dev/purpose/analytics",
     source: { id: sourceId, kind: "connector" },
+    source_declaration: { version: declaration.declaration_version },
     streams: [{ fields: ["id"], instance_ids: ["cin_move"], name: READ_STREAM }],
     subject: { id: "owner" },
     version: "0.1.0",
@@ -188,11 +192,16 @@ async function seedReferences(backend: Backend): Promise<void> {
   if (backend === "postgres") {
     for (const [grantId, sourceId] of grants) {
       await postgresQuery(
-        `INSERT INTO grants(grant_id, subject_id, client_id, grant_json, access_mode, status, issued_at)
-         VALUES($1, 'owner', 'client-move', $2::jsonb, 'read', 'active', $3)`,
+        `INSERT INTO grants(grant_id, subject_id, client_id, storage_binding_json, grant_json, access_mode, status, issued_at)
+         VALUES($1, 'owner', 'client-move', '{"connector_id":"chatgpt"}'::jsonb, $2::jsonb, 'continuous', 'active', $3)`,
         [grantId, grantJson(grantId, sourceId), ISSUED_AT]
       );
     }
+    await postgresQuery(
+      `INSERT INTO tokens(token_id,grant_id,subject_id,client_id,token_kind)
+       VALUES($1,$2,'owner','client-move','client')`,
+      [OLD_TOKEN, GRANT_LEGACY]
+    );
     await postgresQuery(
       `INSERT INTO grant_packages(package_id, subject_id, client_id, status, package_json, created_at, approved_at)
        VALUES($1, 'owner', 'client-move', 'active', '{}'::jsonb, $2, $2)`,
@@ -231,12 +240,14 @@ async function seedReferences(backend: Backend): Promise<void> {
   }
   const db = getDb();
   const insertGrant = db.prepare(
-    `INSERT INTO grants(grant_id, subject_id, client_id, grant_json, access_mode, status, issued_at)
-     VALUES(?, 'owner', 'client-move', ?, 'read', 'active', ?)`
+    `INSERT INTO grants(grant_id, subject_id, client_id, storage_binding_json, grant_json, access_mode, status, issued_at)
+     VALUES(?, 'owner', 'client-move', '{"connector_id":"chatgpt"}', ?, 'continuous', 'active', ?)`
   );
   for (const [grantId, sourceId] of grants) {
     insertGrant.run(grantId, grantJson(grantId, sourceId), ISSUED_AT);
   }
+  db.prepare(`INSERT INTO tokens(token_id,grant_id,subject_id,client_id,token_kind)
+    VALUES(?,?,'owner','client-move','client')`).run(OLD_TOKEN, GRANT_LEGACY);
   db.prepare(
     `INSERT INTO grant_packages(package_id, subject_id, client_id, status, package_json, created_at, approved_at)
      VALUES(?, 'owner', 'client-move', 'active', '{}', ?, ?)`
@@ -315,22 +326,52 @@ async function readReferences(backend: Backend): Promise<References> {
   };
 }
 
-async function readExistingGrant(backend: Backend): Promise<Record<string, unknown>> {
-  const row = backend === "postgres"
-    ? (await postgresQuery<{ grant_json: unknown }>("SELECT grant_json FROM grants WHERE grant_id = $1", [GRANT_LEGACY])).rows[0]
-    : getDb().prepare("SELECT grant_json FROM grants WHERE grant_id = ?").get(GRANT_LEGACY) as { grant_json: string };
-  assert.ok(row);
-  return typeof row.grant_json === "string"
-    ? JSON.parse(row.grant_json) as Record<string, unknown>
-    : row.grant_json as Record<string, unknown>;
-}
-
 const UNMOVED: References = {
   grant: LEGACY_SOURCE,
   handle: LEGACY_SOURCE,
   member: LEGACY_SOURCE,
   unrelatedGrant: UNRELATED_SOURCE,
 };
+
+function oldActivationFixture(): { record: Record<string, unknown>; canonical: string; revision: string; activationId: string } {
+  const profile = profileFor("0.9.0");
+  const declaration = structuredClone(declarationFor(profile, LEGACY_SOURCE)) as unknown as Record<string, unknown>;
+  const extensions = declaration.extensions as Record<string, unknown>;
+  const collection = extensions[COLLECTION_PROFILE_URI] as Record<string, unknown>;
+  declaration.extensions = { ...extensions, [COLLECTION_PROFILE_URI]: { ...collection, legacy_source_ids: ["https://old.example/id"] } };
+  const content = { ...declaration };
+  delete content.declaration_version;
+  const stableJson = (value: unknown): string => {
+    if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
+    if (value && typeof value === "object") {
+      return `{${Object.entries(value as Record<string, unknown>).filter(([, child]) => child !== undefined)
+        .sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
+        .map(([key, child]) => `${JSON.stringify(key)}:${stableJson(child)}`).join(",")}}`;
+    }
+    return JSON.stringify(value) ?? "null";
+  };
+  declaration.declaration_version = `reference.legacy-connector-projection.v1:sha256:${createHash("sha256").update(stableJson(content)).digest("hex")}`;
+  const manifest = { ...profile, source_declaration: declaration };
+  const record = {
+    activatedAt: ISSUED_AT, bindings: {}, configDigest: CONFIG_DIGEST, connectorId: KEY,
+    digest: `sha256:${"a".repeat(64)}`, entrypointPath: "dist/index.mjs", entrypointSha256: `sha256:${"b".repeat(64)}`,
+    manifest, manifestPath: "profile/collection-profile.json", manifestSha256: `sha256:${"c".repeat(64)}`,
+    provenancePath: "provenance.json", provenanceSha256: `sha256:${"d".repeat(64)}`,
+    registry: "ghcr.io", repository: "example/connectors", root: "/connectors/chatgpt", tier: "supported", version: "0.9.0",
+  };
+  const canonicalize = (value: unknown): string => JSON.stringify(value, (_key, candidate) => {
+    if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) return candidate;
+    return Object.fromEntries(Object.keys(candidate).sort().map((key) => [key, candidate[key]]));
+  });
+  const canonical = canonicalize(manifest);
+  const revision = `sha256:${createHash("sha256").update(canonical).digest("hex")}`;
+  const activationId = `sha256:${createHash("sha256").update(canonicalize({
+    configDigest: record.configDigest, digest: record.digest, entrypointPath: record.entrypointPath,
+    entrypointSha256: record.entrypointSha256, manifestRevision: revision, manifestSha256: record.manifestSha256,
+    provenanceSha256: record.provenanceSha256, root: record.root,
+  })).digest("hex")}`;
+  return { record, canonical, revision, activationId };
+}
 
 /** The connector as an instance registered it before declarations: the legacy projection of its manifest. */
 async function seedHistoricalProjection(
@@ -376,6 +417,49 @@ async function withDataDir(run: (dataDir: string) => Promise<void>): Promise<voi
 }
 
 const SCENARIOS: Array<{ name: string; run: (backend: Backend) => Promise<void> }> = [
+  {
+    name: "boot migration repairs a pre-upgrade activation before listing and rejects retired-field replay",
+    run: (backend) => withDataDir(async (dataDir) => {
+      if (backend === "sqlite") {
+        closeDb();
+        initDb(join(dataDir, "upgrade.sqlite"));
+      }
+      const fixture = oldActivationFixture();
+      const now = new Date().toISOString();
+      await execute(backend,
+        "INSERT INTO connectors(connector_id,manifest) VALUES($1,$2::jsonb)",
+        "INSERT INTO connectors(connector_id,manifest) VALUES(?,?)", [KEY, fixture.canonical]);
+      await execute(backend,
+        "INSERT INTO connector_installs(connector_id,record_json,updated_at) VALUES($1,$2,$3)",
+        "INSERT INTO connector_installs(connector_id,record_json,updated_at) VALUES(?,?,?)",
+        [KEY, JSON.stringify(fixture.record), now]);
+      await execute(backend,
+        `INSERT INTO connector_activations(connector_id,state,record_json,canonical_manifest_json,manifest_revision,activation_id,attempt_id,updated_at)
+         VALUES($1,'active',$2,$3,$4,$5,'attempt-old',$6)`,
+        `INSERT INTO connector_activations(connector_id,state,record_json,canonical_manifest_json,manifest_revision,activation_id,attempt_id,updated_at)
+         VALUES(?,'active',?,?,?,?,'attempt-old',?)`,
+        [KEY, JSON.stringify(fixture.record), fixture.canonical, fixture.revision, fixture.activationId, now]);
+      if (backend === "postgres") {
+        await postgresQuery("DELETE FROM storage_migration_ledger WHERE migration_id='retired_collection_source_ids_v1'");
+        await bootstrapPostgresSchema();
+      } else {
+        getDb().prepare("DELETE FROM storage_migration_ledger WHERE migration_id='retired_collection_source_ids_v1'").run();
+        closeDb();
+        initDb(join(dataDir, "upgrade.sqlite"));
+      }
+      const rows = await listRunnableConnectorActivations();
+      assert.equal(rows.length, 1);
+      assert.equal(rows[0]?.record.connectorId, KEY);
+      assert.equal(JSON.stringify(rows[0]?.canonicalManifest).includes("legacy_source_ids"), false);
+      const evidence = backend === "postgres"
+        ? await postgresQuery("SELECT 1 FROM connector_activation_source_identity_evidence WHERE connector_id=$1", [KEY])
+        : getDb().prepare("SELECT 1 FROM connector_activation_source_identity_evidence WHERE connector_id=?").get(KEY);
+      if (backend === "postgres") assert.equal((evidence as { rowCount: number }).rowCount, 1);
+      else assert.ok(evidence);
+      const replay = { ...profileFor("1.0.0"), source_declaration: (fixture.record.manifest as Record<string, unknown>).source_declaration };
+      await assert.rejects(() => registerConnector(replay), /legacy_source_ids is retired/);
+    }),
+  },
   {
     name: "a verified install cannot move a real retained source identity",
     run: (backend) => withDataDir(async (dataDir) => {
@@ -460,6 +544,8 @@ const SCENARIOS: Array<{ name: string; run: (backend: Backend) => Promise<void> 
     run: (backend) =>
       withDataDir(async (dataDir) => {
         await seedHistoricalProjection(backend);
+        const beforeMove = await introspect(OLD_TOKEN);
+        assert.equal(beforeMove.active, true, `complete legacy grant must introspect before move: ${JSON.stringify(beforeMove)}`);
         const declared = versionWith("1.0.0", DECLARED_SOURCE);
         const { service } = serviceFor(dataDir, [declared]);
         await service.install(KEY, declared.entry.digest);
@@ -499,7 +585,9 @@ const SCENARIOS: Array<{ name: string; run: (backend: Backend) => Promise<void> 
             "the versioned authority is historical evidence"
           );
         }
-        const grant = await readExistingGrant(backend);
+        const introspection = await introspect(OLD_TOKEN);
+        assert.equal(introspection.active, true, `existing tokens with a complete source declaration remain valid: ${JSON.stringify(introspection)}`);
+        const grant = introspection.grant as Record<string, unknown>;
         assert.equal((grant.source as { id: string }).id, DECLARED_SOURCE);
         const records = await queryRecords(
           { connectorId: KEY, connectorInstanceId: "cin_move" },
