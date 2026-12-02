@@ -1889,8 +1889,7 @@ fn build_export_data(
     };
     let requested_scopes = projected_scopes.keys().cloned().collect::<Vec<_>>();
     let mut export = projected_scopes;
-    // This is not a serving scope (see METADATA_KEYS in
-    // personalServerIngest.ts). It is the lossless *current* PDPP snapshot.
+    // This metadata is the lossless current PDPP snapshot, outside the serving scopes.
     // A successful full refresh may authoritatively remove a record, so the
     // serving input cannot be the append-only history below.
     export.insert(

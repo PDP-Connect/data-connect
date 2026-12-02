@@ -100,6 +100,7 @@
   --wght-400: 400;
   --wght-500: 500;
   --measure-7: 7rem;
+  --measure-16: 16rem;
   --measure-22: 22rem;
   --measure-28: 28rem;
   --measure-40: 40rem;
@@ -164,6 +165,8 @@
   --filter-width: calc(var(--scale-56) * 8);
   --field-pad-block: var(--scale-8);
   --field-pad-inline: var(--scale-12);
+  --need-row-text-width: var(--measure-16);
+  --need-row-menu-clearance: var(--scale-40);
   --field-number-width: var(--measure-7);
   --select-pad: var(--scale-10);
   --copy-pad: var(--scale-4);
