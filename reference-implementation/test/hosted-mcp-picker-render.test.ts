@@ -227,19 +227,11 @@ test("every picker source <details> renders collapsed (no open attribute)", asyn
 
 // ── Acceptance criterion 2: bulk affordances present ─────────────────────────
 
-test("picker exposes Select all / Clear all / Expand all / Collapse all controls", async () => {
+test("picker exposes the two bulk selection controls", async () => {
   const html = await renderPicker();
-  // Stable behavior hooks the picker JS binds to.
-  assert.match(html, /data-hosted-mcp-select-sources/, "select-all hook present");
-  assert.match(html, /data-hosted-mcp-clear-sources/, "clear-all hook present");
-  assert.match(html, /data-hosted-mcp-expand-all/, "expand-all hook present");
-  assert.match(html, /data-hosted-mcp-collapse-all/, "collapse-all hook present");
-  // Owner-facing labels.
-  assert.match(html, />Select every source</, "bulk select is owner-labelled");
-  assert.match(html, />Clear selection</, "bulk clear is owner-labelled");
-  // server-consent.md item 2: owner-facing copy says "types of data".
-  assert.match(html, />Show all types of data</, "expand is owner-labelled");
-  assert.match(html, />Hide all types of data</, "collapse is owner-labelled");
+  assert.match(html, /data-hosted-mcp-select-sources>Select all</);
+  assert.match(html, /data-hosted-mcp-clear-sources>Clear</);
+  assert.doesNotMatch(html, /data-hosted-mcp-(?:expand|collapse)-all|hosted-ui-toolbar-divider/);
   // The 54 per-source buttons are gone: the tri-state parent checkbox already
   // selects and clears its own source, and 27 sources x 2 buttons was the
   // page compensating for a list that should have been shorter.
@@ -520,6 +512,19 @@ test("an active-binding storage failure is not rendered as an unconnected source
   );
 });
 
+test("a connected source with no held types omits its count and retains selectable kinds", async () => {
+  const caps = makeCaps({
+    listRegisteredConnectorIds: async () => [SPOTIFY_ID],
+    listStreamsWithRecords: async () => [],
+  });
+  const [row] = await listHostedMcpPickerRows(caps, "owner_local");
+  assert.ok(row);
+  assert.equal(row.meta, "");
+  const html = await renderPicker(caps);
+  assert.doesNotMatch(html, />0 types of data</);
+  assert.ok(inputsWith(html, "data-hosted-mcp-stream-checkbox").some(input => !/\sdisabled/.test(input)));
+});
+
 // ── Anti-over-correction guard: a HELD connector still renders its real streams ──
 //
 // The fix must not degrade a connector the owner genuinely holds. GitHub's
@@ -753,7 +758,7 @@ test("picker never states a retention the client did not declare", async () => {
   // State the app's retention after the keep sentence and before the owner chooses sources.
   assert.match(
     html,
-    /ChatGPT may keep what it has read, even after you remove access\.[\s\S]*ChatGPT did not say how long it keeps the data it receives\.[\s\S]*aria-label="Data sources"/
+    /ChatGPT may keep what it has already read\.[\s\S]*ChatGPT did not say how long it keeps the data it receives\.[\s\S]*aria-label="Data sources"/
   );
   // Shares the server-authored block with purpose (see above). The class is
   // what carries the spec obligation, not the heading.
@@ -1455,7 +1460,7 @@ test("picker describes continuing access and shows the selected expiry separatel
 });
 test("N3 hosted HTML displays the shared held-data disclosure",async()=>{
  const html=await renderPicker();
- for(const sentence of ["even after you remove access", "services working on its behalf", "at least once a day", "no maximum delay", "not running", "for good", "derives", "backups", "decline", "not instant physical deletion"]) assert.ok(html.includes(sentence),sentence);
+ for(const sentence of ["Removing access stops new reads", "services working on its behalf", "at least once a day", "no maximum delay", "not running", "for good", "derives", "backups", "decline", "not instant physical deletion"]) assert.ok(html.includes(sentence),sentence);
 });
 test("N6 declaration field text wins and language maps fall back without guessing", async()=>{
  const manifest={display_name:"Spotify",source_declaration:{source:{id:SPOTIFY_ID,kind:"connector"}},streams:[{name:"saved_tracks",description:"Tracks",selection:{fields:true},consent_time_field:"when",schema:{properties:{id:{type:"string"},when:{type:"string",format:"date-time",title:"Schema date",description:"Schema time"},name:{type:"string",title:"Schema name",description:"Schema name meaning"}},required:["id"]},display:{fields:{id:{label:"Record key",meaning:"A stable identifier for this record"},when:{label:"Owner date",meaning:"the day assigned in your local time"},name:{label:{en:"Do not guess"},meaning:{en:"Do not guess meaning"}}}}}]};

@@ -24,7 +24,7 @@ export default async function ApprovalReviewPage({
   searchParams,
 }: {
   params: Promise<{ approvalId: string }>;
-  searchParams: Promise<{ approval_error?: string; confirm?: string }>;
+  searchParams: Promise<{ approval_error?: string; confirm?: string; technical?: string }>;
 }) {
   const [{ approvalId }, query] = await Promise.all([params, searchParams]);
   // One read of the approvals list says who is asking and whether the request can be read at all.
@@ -86,6 +86,7 @@ export default async function ApprovalReviewPage({
         denyAction={denyPendingApprovalAction}
         detail={detail}
         error={query.approval_error}
+        technical={query.technical === "1"}
         nameSource={appSourceNamer(connectorManifests)}
       />
     </RecordroomShellWithPalette>

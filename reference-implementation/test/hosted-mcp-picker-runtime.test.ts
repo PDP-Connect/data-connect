@@ -646,9 +646,13 @@ test("picker runtime: decision digest matches the AS payload for expiry, selecte
   }
 });
 
-test("picker runtime: bulk controls behave distinctly (select / clear / expand / collapse)", async () => {
+test("picker runtime: bulk selection selects and clears without a separate disclosure toolbar", async () => {
   const p = await openPickerDom();
   try {
+    const sources = p.sources();
+    sources[0]!.open = true;
+    const toolbar = p.document.querySelector(".hosted-ui-picker-toolbar");
+    assert.deepEqual(Array.from(toolbar?.querySelectorAll("button") ?? [], button => button.textContent), ["Select all", "Clear"]);
     // Select all → every stream checked, every source selected.
     p.click("[data-hosted-mcp-select-sources]");
     assert.ok(
@@ -659,9 +663,8 @@ test("picker runtime: bulk controls behave distinctly (select / clear / expand /
       "Select all must check every enabled stream"
     );
 
-    // Clear all → nothing checked, but selection clearing must NOT silently
-    // collapse rows the way Select all must NOT force them open. (Select all is
-    // a selection action, not a disclosure action.)
+    const disclosureState = sources.map(source => source.open);
+    // Clear must leave the source disclosures in their current state.
     p.click("[data-hosted-mcp-clear-sources]");
     assert.ok(
       p.streamBoxes().every((b) => !b.checked),
@@ -672,17 +675,7 @@ test("picker runtime: bulk controls behave distinctly (select / clear / expand /
       "Clear all must uncheck every source"
     );
 
-    // Expand all / Collapse all are pure disclosure controls.
-    p.click("[data-hosted-mcp-expand-all]");
-    assert.ok(
-      p.sources().every((s) => s.open),
-      "Expand all must open every source"
-    );
-    p.click("[data-hosted-mcp-collapse-all]");
-    assert.ok(
-      p.sources().every((s) => !s.open),
-      "Collapse all must close every source"
-    );
+    assert.deepEqual(sources.map(source => source.open), disclosureState);
   } finally {
     await p.close();
   }

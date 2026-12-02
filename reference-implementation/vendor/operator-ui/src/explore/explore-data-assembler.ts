@@ -10,6 +10,8 @@ import {
   type DeclaredFieldTypes,
   EMPTY_DECLARED_FIELD_ROLES,
   type FieldRole,
+  sourceAccountLabels,
+  sourceConnectionDisplayName,
   formatConnectionDisplayName,
   humanizeFieldLabel,
   parseFieldRole,
@@ -201,7 +203,7 @@ function toConnectionFacet(summary: RefConnectorIdentitySummary): ExplorerConnec
 }
 
 function connectorSummaryDisplayName(summary: TimelineSource): string {
-  return formatConnectionDisplayName(summary.display_name, summary.connector_display_name, summary.connector_id);
+  return sourceConnectionDisplayName(summary);
 }
 
 function summaryByConnectionId(
@@ -3034,19 +3036,27 @@ async function loadExploreConnectionsFacet(
     resolveExactSelectedSummaries(selectedConnectionIds, dataSource),
   ]);
   const facetPageSummaries = facetPageResult.error ? [] : facetPageResult.items;
+  const labels = sourceAccountLabels([...facetPageSummaries, ...exactSelectedSummaries.filter(
+    (summary) => !facetPageSummaries.some(({ connection_id }) => connection_id === summary.connection_id)
+  )]);
+  const withLabel = (summary: RefConnectorIdentitySummary) => ({
+    ...summary,
+    connection_account_label: labels.get(summary.connection_id),
+  });
+  const labelledPage = facetPageSummaries.map(withLabel);
 
   // Merge the exact-selection lookup into the facet page's summaries so every
   // OTHER consumer (record filtering, peek lookups, chart targets) sees a
   // selected connection regardless of which facet page the rail is showing —
   // including when the facet page itself failed to load. The facet page's
   // own copy wins on id collision (same data, no-op either way).
-  const summariesById = new Map(exactSelectedSummaries.map((s) => [s.connection_id, s] as const));
-  for (const s of facetPageSummaries) {
+  const summariesById = new Map(exactSelectedSummaries.map((s) => [s.connection_id, withLabel(s)] as const));
+  for (const s of labelledPage) {
     summariesById.set(s.connection_id, s);
   }
 
   return {
-    connections: facetPageSummaries.map(toConnectionFacet).sort((a, b) => a.displayName.localeCompare(b.displayName)),
+    connections: labelledPage.map(toConnectionFacet).sort((a, b) => a.displayName.localeCompare(b.displayName)),
     connectionsPageError: facetPageResult.error,
     connectionsPageHasMore: facetPageResult.error ? false : facetPageResult.hasMore,
     connectionsPageIsPaged: requestedFacetCursor !== undefined,

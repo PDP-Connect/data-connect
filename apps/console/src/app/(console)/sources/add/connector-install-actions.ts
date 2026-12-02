@@ -18,6 +18,7 @@ import {
 import type { ConnectorUpdateResult } from "../../lib/connector-install-contract.ts";
 import { connectorUpdateFailure } from "../../lib/connector-install-transient.ts";
 import { requireDashboardAccess } from "../../lib/dashboard-access.ts";
+import { installFailureCopy } from "./connect-copy.ts";
 
 export type ConnectorInstallActionResult = { ok: true } | { ok: false; message: string };
 
@@ -28,7 +29,7 @@ function actionMessage(err: unknown): string {
 export async function installConnectorAction(
   connectorId: string,
   digest: string
-): Promise<ConnectorInstallActionResult | { downloadFailed?: true; releaseChanged?: true; message: string; ok: false }> {
+): Promise<ConnectorInstallActionResult | { diskSpace?: true; downloadFailed?: true; releaseChanged?: true; message: string; ok: false }> {
   await requireDashboardAccess("/sources/add");
   const normalizedConnectorId = connectorId.trim();
   const normalizedDigest = digest.trim();
@@ -46,11 +47,16 @@ export async function installConnectorAction(
     revalidatePath("/sources/add");
     return { ok: true };
   } catch (err) {
-    const message = actionMessage(err);
     if (err instanceof ConnectorAddReleaseChangedError) {
-      return { message, ok: false, releaseChanged: true };
+      return { message: installFailureCopy.releaseChanged, ok: false, releaseChanged: true };
     }
-    return err instanceof ConnectorDownloadError ? { downloadFailed: true, message, ok: false } : { message, ok: false };
+    if (/ENOSPC|no space left on device/i.test(actionMessage(err))) {
+      return { diskSpace: true, message: installFailureCopy.diskSpace, ok: false };
+    }
+    if (err instanceof ConnectorDownloadError) {
+      return { downloadFailed: true, message: installFailureCopy.download, ok: false };
+    }
+    return { message: "", ok: false };
   }
 }
 

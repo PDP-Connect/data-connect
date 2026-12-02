@@ -49,14 +49,14 @@ test("the Add action sends only the chosen digest to the guarded install operati
   ]);
 });
 
-test("the action reports a stale release without installing the new release automatically", async (t) => {
+test("a stale release offers retry without installing the new release automatically", async (t) => {
   const request = t.mock.method(globalThis, "fetch", async () => Response.json(
     { error: { code: "connector_add_release_changed", message: "A newer version of this service is available." } },
     { status: 409 }
   ));
   const { installConnectorAction } = await actions;
   const result = await installConnectorAction("github", staleDigest);
-  assert.ok(!result.ok && "releaseChanged" in result && result.releaseChanged);
+  assert.deepEqual(result, { message: "The release changed. Try again to use the newest version.", ok: false, releaseChanged: true });
   assert.equal(request.mock.callCount(), 1);
 });
 
@@ -67,9 +67,33 @@ test("the action returns an install failure when the server cannot register the 
   ));
   const { installConnectorAction } = await actions;
   const result = await installConnectorAction("github", installed.digest);
-  assert.equal(result.ok, false);
-  assert.ok(!("downloadFailed" in result));
-  assert.ok(!("releaseChanged" in result));
+  assert.deepEqual(result, { message: "", ok: false });
+});
+
+test("unavailable downloads and full disks return safe reasons", async (t) => {
+  const { installConnectorAction } = await actions;
+  const cases = [
+    {
+      code: "registry_unreachable",
+      status: 503,
+      detail: "Download unavailable",
+      expected: { downloadFailed: true, message: "DataConnect couldn’t reach the download. Check your internet connection and try again.", ok: false },
+    },
+    {
+      code: "ENOSPC",
+      status: 500,
+      detail: "ENOSPC: no space left on device",
+      expected: { diskSpace: true, message: "There isn’t enough disk space to install this data source.", ok: false },
+    },
+  ];
+  for (const { code, status, detail, expected } of cases) {
+    const request = t.mock.method(globalThis, "fetch", async () => Response.json({ error: { code, message: detail } }, { status }));
+    try {
+      assert.deepEqual(await installConnectorAction("github", installed.digest), expected);
+    } finally {
+      request.mock.restore();
+    }
+  }
 });
 
 test("a request without dashboard access never reaches the install call", async (t) => {

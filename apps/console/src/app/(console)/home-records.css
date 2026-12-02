@@ -7,8 +7,3 @@
 .rr-home-records__pending {
   min-height: calc(var(--home-record-rows, 8) * var(--row-min) + 2 * var(--row-mark) + var(--row-gap));
 }
-.rr-home-records .rr-g-row__second {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}

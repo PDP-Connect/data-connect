@@ -25,6 +25,8 @@ import {
   humanizeFieldLabel,
   approvalDuration,
   approvalDurationWords,
+  approvalHostedSingleUseDetail,
+  approvalHostedSingleUseLabel,
   approvalHeadline,
   approvalLabels,
   approvalPickerNeedsSource,
@@ -1203,13 +1205,12 @@ function buildPickerRowMeta({
   // never manifest cardinality — see `buildConnectorPickerRows`. Every row
   // reaching this function is for a connection the owner actually holds (a
   // connector with zero active bindings renders no row at all), so a
-  // connected-but-not-yet-synced source says "0 streams available": that IS
-  // the true current holdings, and "available" there means "available right
-  // now", not "will exist".
+  // connected-but-not-yet-synced source has no available holdings to count.
   // "Data types", not "streams": `stream` is a protocol noun the owner never
   // agreed to learn, and it means nothing on a screen about sharing data.
-  const availabilityPhrase = streamCount === 1 ? "1 type of data" : `${streamCount} types of data`;
-  parts.push(availabilityPhrase);
+  if (streamCount > 0) {
+    parts.push(streamCount === 1 ? "1 type of data" : `${streamCount} types of data`);
+  }
   // The connector key used to be appended here whenever it differed from the
   // display label — so a row read "5 data types · chase-bank". That is a
   // registry identifier, and its audience is a protocol engineer inspecting a
@@ -3661,14 +3662,14 @@ export async function renderHostedMcpSourceSelection(
           <details class="hosted-ui-option-source" data-review-name="${ui.escapeHtml(reviewName)}" data-hosted-mcp-source data-source-key="${sourceKey}" data-source-selected="false" data-filter-text="${ui.escapeHtml(filterText)}">
             <summary class="hosted-ui-option-source-legend hosted-ui-option-summary">
               <label class="hosted-ui-option">
-                <input type="checkbox" name="selection" value="${ui.escapeHtml(row.formValue)}" data-hosted-mcp-source-checkbox data-source-selection-mode="streams" data-source-key="${sourceKey}" aria-describedby="${summaryId}"${sourceDisabledAttrs} />
+                <input type="checkbox" name="selection" value="${ui.escapeHtml(row.formValue)}" data-hosted-mcp-source-checkbox data-source-selection-mode="streams" data-source-key="${sourceKey}" ${row.meta ? `aria-describedby="${summaryId}"` : ""}${sourceDisabledAttrs} />
                 <span class="hosted-ui-option-body">
                   <span class="hosted-ui-option-title">
                     ${renderConsentSourceMark(row.connectorTypeLabel, row.icon?.svg, ui)}
                     <span class="hosted-ui-connector-type"><bdi>${ui.escapeHtml(row.connectorTypeLabel)}</bdi></span>${row.connectionName ? `<span class="hosted-ui-connection-name"><bdi>${ui.escapeHtml(row.connectionName)}</bdi></span>` : ""}
                   </span>
                   ${previewBlock}
-                  <span class="hosted-ui-option-meta" id="${summaryId}"><bdi>${ui.escapeHtml(row.meta)}</bdi></span>
+                  ${row.meta ? `<span class="hosted-ui-option-meta" id="${summaryId}"><bdi>${ui.escapeHtml(row.meta)}</bdi></span>` : ""}
                   ${sourceKindBlock}
                 </span>
               </label>
@@ -3783,11 +3784,8 @@ export async function renderHostedMcpSourceSelection(
 
   const bulkControls = rows.length
     ? `<div class="hosted-ui-actions hosted-ui-picker-toolbar" aria-label="Source bulk controls">
-          <button type="button" class="hosted-ui-button" data-hosted-mcp-select-sources>Select every source</button>
-          <button type="button" class="hosted-ui-button" data-hosted-mcp-clear-sources>Clear selection</button>
-          <span class="hosted-ui-toolbar-divider" aria-hidden="true"></span>
-          <button type="button" class="hosted-ui-button" data-hosted-mcp-expand-all>Show all types of data</button>
-          <button type="button" class="hosted-ui-button" data-hosted-mcp-collapse-all>Hide all types of data</button>
+          <button type="button" class="hosted-ui-button" data-hosted-mcp-select-sources>Select all</button>
+          <button type="button" class="hosted-ui-button" data-hosted-mcp-clear-sources>Clear</button>
         </div>`
     : "";
 
@@ -3801,7 +3799,10 @@ export async function renderHostedMcpSourceSelection(
           </label>
           <label class="hosted-ui-access-mode-option">
             <input type="radio" name="access_mode" value="single_use" />
-            <span class="hosted-ui-access-mode-label">One-time access</span>
+            <span class="hosted-ui-access-mode-body">
+              <span class="hosted-ui-access-mode-label">${ui.escapeHtml(approvalHostedSingleUseLabel)}</span>
+              <span class="hosted-ui-access-mode-meta">${ui.escapeHtml(approvalHostedSingleUseDetail)}</span>
+            </span>
           </label>
         </fieldset>
         ${renderGrantExpiryControl(ui)}
@@ -3825,12 +3826,6 @@ export async function renderHostedMcpSourceSelection(
 .hosted-ui-option-summary > .hosted-ui-option {
   flex: 1 1 auto;
   min-width: 0;
-}
-.hosted-ui-toolbar-divider {
-  width: 1px;
-  align-self: stretch;
-  background: var(--border);
-  margin: 0.125rem 0.25rem;
 }
 .hosted-ui-option-preview {
   display: block;
@@ -4033,7 +4028,8 @@ export async function renderHostedMcpSourceSelection(
   // sources they never looked at — the exact over-granting the filter is
   // supposed to make less likely, not more.
   const visibleSources = () => sources.filter((source) => !source.hidden);
-  form.querySelector("[data-hosted-mcp-select-sources]")?.addEventListener("click", () => {
+  const selectSources = form.querySelector("[data-hosted-mcp-select-sources]");
+  selectSources?.addEventListener("click", () => {
     for (const source of visibleSources()) {
       const sourceBox = source.querySelector("[data-hosted-mcp-source-checkbox]");
       if (sourceBox?.disabled) continue;
@@ -4046,7 +4042,7 @@ export async function renderHostedMcpSourceSelection(
     form.dispatchEvent(new Event("change"));
   });
   // Clear stays unscoped, deliberately: clearing a row the filter is hiding
-  // can only ever narrow the grant, and an owner who clicks "Clear selection"
+  // can only ever narrow the grant, and an owner who clicks "Clear"
   // means all of it, not "all of it except what I searched away".
   form.querySelector("[data-hosted-mcp-clear-sources]")?.addEventListener("click", () => {
     for (const source of sources) {
@@ -4073,16 +4069,7 @@ export async function renderHostedMcpSourceSelection(
       if (match) shown += 1;
     }
     if (filterEmpty) filterEmpty.hidden = shown > 0;
-  });
-  form.querySelector("[data-hosted-mcp-expand-all]")?.addEventListener("click", () => {
-    for (const source of sources) {
-      source.open = true;
-    }
-  });
-  form.querySelector("[data-hosted-mcp-collapse-all]")?.addEventListener("click", () => {
-    for (const source of sources) {
-      source.open = false;
-    }
+    if (selectSources) selectSources.textContent = needle ? "Select shown" : "Select all";
   });
   // ── The approval artifact: live summary + decision digest ──────────────
   //
@@ -4214,7 +4201,6 @@ export async function renderHostedMcpSourceSelection(
             const value = scope?.querySelector('input[name^="narrow_' + bound + '_"]')?.value;
             if (value) limits.push(preposition + " " + displayDate(value));
           }
-          if (scope?.dataset.timeLabel && stream.timeRange) limits.push("Dates use " + scope.dataset.timeLabel);
           if (limits.length) addRow(type, limits.join(" · "), "pdpp-caption");
         }
       }

@@ -38,7 +38,7 @@ test("browser-session setup keeps one clear action and one way back", async () =
 	);
 	assert.equal(
 		signInCopy.storage("Gmail", "desktop"),
-		"DataConnect encrypts your password on this computer and sends it only to Gmail.",
+		"DataConnect saves your password encrypted on the computer running DataConnect so it can sign in to Gmail again.",
 	);
 	assert.match(
 		copy,

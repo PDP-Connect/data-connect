@@ -824,7 +824,7 @@ test("both single-source pages show the five facts before Allow", async () => {
     for (const word of [approvalLabels.read, approvalLabels.duration, approvalLabels.after, approvalDuration("single_use"), approvalCopies("Listening Tools"), unverifiedAppWarning]) {
       assert.ok(visible.includes(word), word);
     }
-    for (const fact of [/Listening Tools/, /Spotify/, /Saved tracks/i, /Once\./, /may keep what it has read/]) {
+    for (const fact of [/Listening Tools/, /Spotify/, /Saved tracks/i, /may keep what it has already read/]) {
       assert.match(visible, fact, `${review ? "final" : "first"} review: ${fact}`);
     }
   }
@@ -902,7 +902,7 @@ test("the staged batch summary updates mixed durations and retention after exclu
   try {
     const kept = Array.from(window.document.querySelectorAll('[data-approval-source-fact="0"]'));
     const removed = Array.from(window.document.querySelectorAll('[data-approval-source-fact="1"]'));
-    assert.ok(kept.some(fact => fact.textContent.includes("Once.")));
+    assert.ok(kept.some(fact => fact.textContent.includes(approvalDuration("single_use"))));
     assert.ok(removed.some(fact => fact.textContent.includes("Until you remove it.")));
     assert.ok(removed.some(fact => fact.textContent.includes("promises to delete")));
     assert.ok(removed.every(fact => !fact.hidden));

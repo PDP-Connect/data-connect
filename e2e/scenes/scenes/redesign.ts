@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /** Real server states for the assistant handoff and the redesigned Home. */
-import { defineScene, done, record } from "../scene-types.ts"
+import { defineScene, done, missingBackgroundReachability, record } from "../scene-types.ts"
 import { steam, steamRun } from "./kit.ts"
 
 // This is a reverse proxy address forwarded by the browser, not a running tunnel.
@@ -78,13 +78,13 @@ export const redesignScenes = [
     id: "assistant-connected-questions",
     title: "An app can read and has a question to copy",
     steps: [steam("a", steamRun(8)), { request: { as: "r", client: "Field Journal Assistant", source: "steam", streams: ["owned_games"] } }],
-    pages: [{ path: assistantPath, expect: "Field Journal Assistant can read your data now", approveRequest: { as: "r" } }],
+    pages: [{ path: assistantPath, expect: "Field Journal Assistant can read your data now", expectedConsole: [missingBackgroundReachability], approveRequest: { as: "r" } }],
   }),
   defineScene({
     id: "assistant-first-read",
     title: "The Connect page shows the first records an app read",
     steps: [steam("a", steamRun(8)), { request: { as: "r", client: "Field Journal Assistant", source: "steam", streams: ["owned_games"] } }],
-    pages: [{ path: assistantPath, expect: "Field Journal Assistant just read your data", approveRequest: { as: "r", readStream: "owned_games" } }],
+    pages: [{ path: assistantPath, expect: "Field Journal Assistant just read your data", expectedConsole: [missingBackgroundReachability], approveRequest: { as: "r", readStream: "owned_games" } }],
   }),
   defineScene({
     id: "app-latest-records",

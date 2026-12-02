@@ -7,7 +7,7 @@
  * invented; each page's `expect` is what the page says today, faults included (FOUND.md).
  */
 
-import { defineScene, done, record, type SceneStep } from "../scene-types.ts"
+import { defineScene, missingBackgroundReachability, done, record, type SceneStep } from "../scene-types.ts"
 import { steam, steamRun } from "./kit.ts"
 
 const twoUpdates = (ouraVersion: string): SceneStep[] => [
@@ -90,7 +90,7 @@ export const worldStateScenes = [
     dials: { password: "desktop" },
     id: "settings-password-desktop",
     pages: [
-      { expect: "No password yet", name: "settings", path: "/settings" },
+      { expect: "No password yet", expectedConsole: [missingBackgroundReachability], name: "settings", path: "/settings" },
       { expect: "Change or show the password in the DataConnect app", name: "sign-in", path: "/settings/sign-in" },
     ],
     steps: [],

@@ -576,6 +576,7 @@
         "/consent?request_uri={request:r}",
         "/consent?request_uri={request:reviewed}",
         "/grants/approvals/{approval:reviewed}",
+        "/grants/approvals/{approval:reviewed}?technical=1",
         "/grants/approvals/{approval:reviewed}?confirm=1",
         "/oauth/authorize?{picker:p}",
         "/oauth/authorize/mcp-package?{picker:p}"

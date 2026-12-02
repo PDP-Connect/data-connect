@@ -11,8 +11,9 @@ import assert from "node:assert/strict"
 import { after, before, test } from "node:test"
 import { type Browser, chromium } from "playwright"
 import { outlineCheck, pageChecks, textChecks, unexpectedConsoleErrors } from "./checks.ts"
+import { missingBackgroundReachability } from "./scene-types.ts"
 import type { Seeded } from "./seed.ts"
-import { capturePageFailure, fillPath, findChromium } from "./shoot.ts"
+import { capturePageFailure, fillPath, findChromium, ownerChecks } from "./shoot.ts"
 
 let browser: Browser
 before(async () => {
@@ -24,9 +25,10 @@ const CLEAN = `<header><a href="/" style="display:inline-block;padding:14px"><sv
 <nav aria-label="Breadcrumb"><ol><li><a href="/sources" style="display:inline-block;padding:14px">Data sources</a></li><li><span aria-current="page">Steam</span></li></ol></nav>
 <main class="rr-content" style="padding:0 16px"><div class="rr-g-page" data-page-kind="thing"><h1>Steam is connected.</h1><p>Your Steam data is copied.</p><a href="/x" style="display:inline-block;padding:14px 16px">See your Steam data</a></div></main>`
 
-async function rules(body: string, phone = true, width = 390) {
+async function rules(body: string, phone = true, width = 390, path = "/") {
   const page = await browser.newPage({ viewport: { height: 844, width } })
-  await page.setContent(`<html><body style="font:16px sans-serif;color:#111;background:#fff;margin:8px">${body}</body></html>`)
+  await page.route("https://scene.example/**", route => route.fulfill({ contentType: "text/html", body: `<html><body style="font:16px sans-serif;color:#111;background:#fff;margin:8px">${body}</body></html>` }))
+  await page.goto(`https://scene.example${path}`)
   await page.evaluate("globalThis.__name = globalThis.__name || ((f) => f)")
   const facts = await page.evaluate(pageChecks, phone)
   await page.close()
@@ -95,7 +97,7 @@ const broken: [string, string][] = [
   ["brand-mark", `<header><a href="/" style="display:inline-block;padding:14px"><svg width="12" height="12"></svg>DataConnect</a></header>`],
   ["brand-mark", `<header style="background:#111"><a href="/" style="display:inline-block;padding:14px"><svg width="24" height="24"><path d="M0 0h24v24H0z" fill="#222"/></svg>DataConnect</a></header>`],
   ["logo-link", `<header><svg width="20" height="20"></svg>DataConnect</header>`],
-  ["trail-title", `<nav aria-label="Breadcrumb"><ol><li>Data sources</li><li>Venmo</li></ol></nav><h1>Steam is connected.</h1>`],
+  ["trail-title", `<nav aria-label="Breadcrumb"><ol><li>Data sources</li><li aria-current="page">Venmo</li></ol></nav><h1>Steam is connected.</h1>`],
   ["two-button-heights", `<button style="border:1px solid #666;background:#fff;padding:0 12px;height:30px">One</button><p>x</p><button style="border:1px solid #666;background:#fff;padding:0 12px;height:44px">Two</button><p>x</p><button style="border:1px solid #666;background:#fff;padding:0 12px;height:56px">Three</button>`],
   ["one-filled-button", `<button style="border:0;background:#111;color:#fff;padding:0 12px;height:44px">Save</button><p>x</p><button style="border:0;background:#111;color:#fff;padding:0 12px;height:44px">Send</button>`],
   ["filled-not-smaller", `<button style="border:0;background:#111;color:#fff;padding:0 12px;height:32px">Sign in again</button><p>x</p><button style="border:1px solid #666;background:#fff;padding:0 12px;height:44px">Rename</button>`],
@@ -178,9 +180,77 @@ test("an expected console message is dropped only when its page text is there", 
   assert.deepEqual(unexpectedConsoleErrors(errors, undefined, ""), errors)
 })
 
-test("a plain-text last crumb counts, so a trail that ends in the page's title is clean", async () => {
-  const body = `<nav aria-label="Breadcrumb"><a href="/">Home</a><span>/</span><a href="/sources">Data sources</a><span>/ Add a data source</span></nav><h1>Add a data source</h1>`
-  assert.equal((await rules(body)).has("trail-title"), false)
-  const wrong = `<nav aria-label="Breadcrumb"><a href="/">Home</a><span>/</span><a href="/sources">Data sources</a><span>/ Venmo</span></nav><h1>Add a data source</h1>`
-  assert.equal((await rules(wrong)).has("trail-title"), true)
+
+test("a parent-only trail is allowed and an explicit wrong current crumb is caught", async () => {
+  const trail = (current: string) => `<nav aria-label="Breadcrumb"><a href="/sources">Data sources</a><a href="/sources/example">Inbox</a>${current}</nav><h1>One record</h1>`
+  assert.equal((await rules(trail(""))).has("trail-title"), false)
+  assert.equal((await rules(trail('<span aria-current="page">Different record</span>'))).has("trail-title"), true)
+})
+
+test("a wrong unmarked final crumb is caught and a parent link remains exempt", async () => {
+  const trail = (last: string) => `<nav aria-label="Breadcrumb"><ol><li><a href="/sources">Data sources</a></li><li><a href="/sources/example">Inbox</a></li>${last}</ol></nav><h1>One record</h1>`
+  assert.equal((await rules(trail("<li>Different record</li>"))).has("trail-title"), true)
+  assert.equal((await rules(trail("<li><span>One record</span></li>"))).has("trail-title"), false)
+  assert.equal((await rules(trail('<li hidden>Hidden record</li>'))).has("trail-title"), false)
+})
+
+test("a visible text-and-chevron row separator is exempt, but a faint button border is caught", async () => {
+  const row = (height: number, chevron = true) => `<button class="rr-g-row" style="display:block;width:100%;height:${height}px;border:0;border-top:1px solid #eee;background:transparent"><span class="rr-g-row__name">Inbox</span><span class="rr-g-row__trail">${chevron ? '<svg class="rr-g-row__chevron" width="16" height="16" aria-hidden="true"></svg>' : ""}</span></button>`
+  const buttons = '<button style="height:40px;border:0;background:#ddd">One</button><button style="height:44px;border:0;background:#ddd">Two</button>'
+  const rows = await rules(buttons + row(56), false)
+  assert.equal(rows.has("control-boundary"), false)
+  assert.equal(rows.has("two-button-heights"), false)
+  const bad = await rules(buttons + row(56, false), false)
+  assert.equal(bad.has("control-boundary"), true)
+  assert.equal(bad.has("two-button-heights"), true)
+  assert.equal((await rules(row(40), false)).has("control-boundary"), true)
+})
+
+test("only a desktop disclosure with its summary hidden and content visible is exempt", async () => {
+  const rail = (open: boolean, hidden: boolean) => `<details style="min-height:30px" ${open ? "open" : ""}><summary ${hidden ? 'style="display:none"' : ""}>Filters</summary><p>Sources</p></details>`
+  assert.equal((await rules(rail(true, true), false)).has("fold-outside-technical"), false)
+  assert.equal((await rules(rail(false, true), false)).has("fold-outside-technical"), true)
+  assert.equal((await rules(rail(true, false), false)).has("fold-outside-technical"), true)
+  assert.equal((await rules(rail(true, true), true)).has("fold-outside-technical"), true)
+})
+
+test("a clipped record preview needs a record link or a visible same-page full body", async () => {
+  const path = "/sources/inbox/messages/one"
+  const clip = "display:block;width:60px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"
+  const name = "A long record title"
+  const preview = (href: string) => `<a class="rr-g-row" href="${href}"><span class="rr-g-record-name" style="${clip}">${name}</span></a>`
+  assert.equal((await rules(preview(path))).has("cut-off"), false)
+  assert.equal((await rules(preview("/sources/inbox"))).has("cut-off"), true)
+  const record = (body: string) => `<main><h1 class="rr-g-page__title" style="${clip}">${name}</h1><p class="rr-g-record-text">${body}</p></main>`
+  assert.equal((await rules(record(`${name} and the rest of the body`), true, 390, path)).has("cut-off"), false)
+  assert.equal((await rules(record("Unrelated body text"), true, 390, path)).has("cut-off"), true)
+})
+
+test("missing background service excuses only the fixture’s reachability conflicts", () => {
+  const reachability = "Failed to load resource: the server responded with a status of 409 (Conflict) [/api/reachability/catalog?refresh=true]"
+  const errors = [reachability, reachability.replace("409", "500"), reachability.replace("/api/reachability/catalog", "/api/remove")]
+  const host = reachability.replace("catalog?refresh=true", "host-capabilities")
+  assert.deepEqual(unexpectedConsoleErrors([host, ...errors], [missingBackgroundReachability], ""), errors.slice(1))
+  assert.deepEqual(unexpectedConsoleErrors(errors, undefined, ""), errors)
+})
+
+test("adjacent Review actions can retain their visible text when their names distinguish them", async () => {
+  const review = (name: string) => `<a style="display:inline-block;padding:14px" href="/review" aria-label="${name}">Review</a>`
+  assert.equal((await rules(review("Review inbox") + review("Review calendar"))).has("duplicate-neighbour"), false)
+  assert.equal((await rules(review("Review inbox") + review("Review inbox"))).has("duplicate-neighbour"), true)
+})
+
+test("raw evidence is allowed in the technical view and flagged in the decision frame", async () => {
+  const page = await browser.newPage()
+  try {
+    for (const kind of ["technical", "task"]) {
+      await page.setContent(`<main><section class="rr-g-page" data-page-kind="${kind}"><h1>Request</h1><p>owner_local</p></section></main>`)
+      await page.evaluate("globalThis.__name = globalThis.__name || ((f) => f)")
+      const facts = await page.evaluate(pageChecks, true)
+      const findings = ownerChecks(facts, "owner_local", "/grants/approvals/request?technical=1")
+      assert.equal(findings.some(finding => finding.rule === "raw-code"), kind === "task")
+    }
+  } finally {
+    await page.close()
+  }
 })

@@ -159,7 +159,7 @@ test("the desktop confirmation says where the records will be erased", async () 
     displayName: "Practice source",
     initialDialog: "delete",
   }));
-  assert.match(html, /Erases every record from Practice source on this computer/);
+  assert.match(html, /Deletes DataConnect’s saved copy for Practice source on the computer running DataConnect/);
   assert.doesNotMatch(html, /on your server/);
 });
 
@@ -191,7 +191,7 @@ test("two accounts keep deletion and active-run cancellation scoped to the selec
     assert.equal(fields.get("connection_id"), "personal");
     assert.equal(fields.get("cancel_run_id"), "personal-run");
     assert.doesNotMatch(container.textContent ?? "", /other.*(account|connection).*session/i);
-    assert.match(container.textContent ?? "", /Erases every record from Personal on your server/);
+    assert.match(container.textContent ?? "", /Deletes DataConnect’s saved copy for Personal on your server/);
     assert.match(container.textContent ?? "", /copies they already took/i);
     assert.match(container.textContent ?? "", /future|stop.*receiv|no longer.*read/i);
   } finally {

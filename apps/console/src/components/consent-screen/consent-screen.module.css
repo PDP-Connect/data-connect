@@ -620,6 +620,7 @@
 
 .page :global(.rr-g-page) { gap: var(--scale-8); }
 .page :global(.rr-g-page__body) { margin-top: 0; }
+.page[data-review] { padding: 0; }
 .sourceRow { padding-block: var(--scale-4); }
 .sourceRow[open] { padding-bottom: 0; }
 .fieldList { gap: 0; }

@@ -12,7 +12,7 @@ import { Button, buttonClass } from "../components/button.tsx";
 import { waitingRequestLine } from "../grants/app-access-words.ts";
 import { approvalAppName } from "@pdpp/display";
 import type { AppAccess } from "../grants/app-access.ts";
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import { approvedFromWait } from "./connect-status.ts";
 import { claudeCodeCommand } from "./assistant-instructions.ts";
 import { AssistantRows } from "./assistant-rows.tsx";
@@ -53,6 +53,7 @@ export function ConnectView({
   onStartAgain?: () => void;
   outcome?: { state: "waiting" | "approved" | "refused" | "expired"; name: string | null; address: string | null; clientId?: string | null } | null;
 }) {
+  const [showSetupSteps, setShowSetupSteps] = useState(false);
   const assistant = selectedAssistant(appId);
   if (signedOut) {
     return <TaskPage title={SIGNED_OUT_VERDICT} submit={<SignInAgainLink className={primaryActionClass} />} />;
@@ -257,7 +258,16 @@ export function ConnectView({
   });
   return (
     <TaskPage title={`Connect ${assistantName ?? "another app"}`} technical="/connect/technical">
-      <Steps steps={steps} />
+      {pending.length ? (
+        <>
+          <RowGroup label="Review requests">{pendingRows}</RowGroup>
+          <RowGroup>
+            <Row expanded={showSetupSteps} name={showSetupSteps ? "Hide setup steps" : "Show setup steps"} onClick={() => setShowSetupSteps(!showSetupSteps)}>
+              {showSetupSteps ? <Steps steps={steps.slice(0, -1).map((step) => ({ ...step, state: "done" }))} /> : null}
+            </Row>
+          </RowGroup>
+        </>
+      ) : <Steps steps={steps} />}
       {namedApps.length ? (
         <RowGroup label={namedAppsVerified ? `${assistant.name} can already read` : `Apps listed as ${assistant.name}`}>
           {namedApps.map(accessRow)}

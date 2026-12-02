@@ -81,7 +81,7 @@ test("the field notes use the same runtime words as the top line, on the desktop
 	assert.doesNotMatch(html, /computer that runs DataConnect/);
 	assert.equal(
 		signInCopy.storage("Steam", "desktop"),
-		"DataConnect encrypts your password on this computer and sends it only to Steam.",
+		"DataConnect saves your password encrypted on the computer running DataConnect so it can sign in to Steam again.",
 	);
 });
 
@@ -93,7 +93,7 @@ test("the field notes use the same runtime words as the top line, when self-host
 	);
 	assert.equal(
 		signInCopy.storage("Steam", "server"),
-		"DataConnect encrypts your password on your server and sends it only to Steam.",
+		"DataConnect saves your password encrypted on your server so it can sign in to Steam again.",
 	);
 });
 

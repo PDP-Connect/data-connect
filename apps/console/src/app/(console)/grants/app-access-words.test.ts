@@ -26,7 +26,7 @@ test("the list says what the app's page says, not 'all your data sources'", asyn
   assert.match(list, /app.sources/);
   assert.match(list, /Not verified/);
   const page = await readFile(new URL("./[grantId]/app-page.tsx", import.meta.url), "utf8");
-  assert.match(page, /appAccessKinds/);
+  assert.match(page, /appAccessKindLine/);
 });
 
 test("on an app's page the warning that explains Remove access comes before the button, and 'has not read anything yet' is said once", async () => {
@@ -39,7 +39,7 @@ test("on an app's page the warning that explains Remove access comes before the 
 test("the app's page reads a row's kinds from the same function as the list", async () => {
   const { readFileSync } = await import("node:fs");
   const page = readFileSync(new URL("./[grantId]/app-page.tsx", import.meta.url), "utf8");
-  assert.match(page, /appAccessKinds\(source\)/);
+  assert.match(page, /appAccessKindLine\(source\)/);
   assert.doesNotMatch(page, /isOwnerRecordKind/);
 });
 
@@ -55,4 +55,21 @@ test("a request from an app with no name is never described by 'not verified' al
     "claude.ai · verified domain · registered 3 minutes ago"
   );
   assert.equal(pendingClientLine(null, now), "not verified");
+});
+
+test("permission expiry uses the viewer's zone at expiry across daylight saving", async () => {
+  const { appAccessEndLine } = await import("./app-access-words.ts");
+  const now = Date.parse("2026-03-07T15:00:00Z");
+  const expiry = "2026-03-08T15:00:00Z";
+  assert.equal(appAccessEndLine(expiry, { offset: -360, timeZone: "America/Chicago" }, now), "Ends 8 Mar 2026 at 10:00");
+  assert.equal(appAccessEndLine(expiry, { offset: -360 }, now), "Ends 8 Mar 2026 at 09:00");
+  assert.equal(appAccessEndLine(null, { offset: -360 }, now), "No scheduled end date");
+});
+
+test("a live permission names its actual deadline in the reader's time", async () => {
+  const { appAccessEndLine } = await import("./app-access-words.ts");
+  const now = Date.parse("2026-12-02T18:00:00Z");
+  assert.equal(appAccessEndLine("2026-12-02T22:40:00Z", { offset: -360 }, now), "Ends today at 16:40");
+  assert.equal(appAccessEndLine("2026-12-04T02:00:00Z", { offset: -360 }, now), "Ends 3 Dec 2026 at 20:00");
+  assert.equal(appAccessEndLine(null, { offset: -360 }, now), "No scheduled end date");
 });

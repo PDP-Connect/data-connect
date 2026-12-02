@@ -126,6 +126,7 @@ test("getting ready: failed download names the source and offers a retry", async
   );
   const text = visibleText(html).replace(/\s+/g, " ");
   assert.match(text, /Couldn't download support for Amazon\./);
+  assert.match(text, /Check your internet connection/);
   assert.match(html, />Try again</);
 
   assert.ok(!html.includes("<details"));
@@ -220,6 +221,19 @@ test("a changed release asks the person to try again before reading the catalog"
     onRetry: () => undefined,
     view: result,
   }));
-  assert.ok(visibleText(html).includes("A newer version of Example is available."));
+  assert.ok(visibleText(html).includes("The release changed. Try again to use the newest version."));
   assert.ok(html.includes(">Try again<"));
+});
+
+test("a full disk shows the reason and offers retry without exposing diagnostics", async () => {
+  const result = await getServiceReady(deps({
+    check: async () => assert.fail("failed installs must not advance to readiness"),
+    install: async () => ({ ok: false, diskSpace: true, message: "/server/private/path" }),
+  }));
+  assert.ok(result.kind === "disk-space");
+  const { GettingReadyBody } = await bodyModule;
+  const html = renderToStaticMarkup(createElement(GettingReadyBody, { name: "Example", onRetry: () => undefined, view: result }));
+  assert.match(visibleText(html), /isn’t enough disk space/);
+  assert.match(html, />Try again</);
+  assert.doesNotMatch(html, /private\/path/);
 });

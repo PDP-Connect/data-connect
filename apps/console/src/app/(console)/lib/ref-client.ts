@@ -871,6 +871,7 @@ export interface RefConnectorSummary {
  */
 export interface RefConnectorIdentitySummary {
   connection_id: string;
+  connection_account_label?: string | undefined;
   connector_display_name: string;
   connector_id: string;
   connector_instance_id: string;
@@ -1665,11 +1666,11 @@ export async function getTraceTimeline(
 
 export async function getGrantTimeline(
   grantId: string,
-  options?: TimelinePageOptions
+  options?: TimelinePageOptions & { signal?: AbortSignal }
 ): Promise<TimelineEnvelope | null> {
   try {
     return normalizeTimeline(
-      await refFetch(withTimelinePage(`/_ref/grants/${encodeURIComponent(grantId)}/timeline`, options))
+      await refFetch(withTimelinePage(`/_ref/grants/${encodeURIComponent(grantId)}/timeline`, options), undefined, { signal: options?.signal })
     );
   } catch (err) {
     if (err instanceof RefNotFoundError) {
@@ -1732,8 +1733,8 @@ export async function listGrants(opts: ListQuery = {}): Promise<ListResponse<Gra
   )) as ListResponse<GrantSummary>;
 }
 
-export async function listAppAccess(): Promise<ListResponse<AppAccess>> {
-  return (await refFetch("/_ref/app-access")) as ListResponse<AppAccess>;
+export async function listAppAccess(signal?: AbortSignal): Promise<ListResponse<AppAccess>> {
+  return (await refFetch("/_ref/app-access", undefined, { signal })) as ListResponse<AppAccess>;
 }
 
 export async function removeAppAccess(input: RemoveAppAccessInput): Promise<RemoveAppAccessResult> {
@@ -1925,6 +1926,7 @@ export function listConnectorSummaries(options?: {
   limit?: number;
   profile?: undefined;
   sourcesVisibility?: boolean;
+  signal?: AbortSignal;
 }): Promise<RefConnectorSummariesResponse>;
 export async function listConnectorSummaries(
   options: {
@@ -1947,6 +1949,7 @@ export async function listConnectorSummaries(
      * exclusive with `connectorId`/`profile` server-side.
      */
     sourcesVisibility?: boolean;
+    signal?: AbortSignal;
   } = {}
 ): Promise<
   RefConnectorSummariesResponse | RefConnectorIdentitySummariesResponse | RefConnectorRetainedCountSummariesResponse
@@ -1959,7 +1962,7 @@ export async function listConnectorSummaries(
       connection: options.connectionRouteId,
       profile: options.profile,
       sources_visibility: options.sourcesVisibility ? 1 : undefined,
-    })) as RefConnectorSummariesResponse;
+    }, { signal: options.signal })) as RefConnectorSummariesResponse;
   }
   // Unscoped callers always page — the reference's unbounded compat branch
   // (no `limit`/`cursor`) runs a full per-connection fan-out plus a
@@ -3696,9 +3699,9 @@ export async function lookupGrantPackageIdForGrant(grantId: string): Promise<str
   }
 }
 
-export async function getGrantPackage(packageId: string): Promise<GrantPackageDetail | null> {
+export async function getGrantPackage(packageId: string, signal?: AbortSignal): Promise<GrantPackageDetail | null> {
   try {
-    return (await refFetch(`/_ref/grant-packages/${encodeURIComponent(packageId)}`)) as GrantPackageDetail;
+    return (await refFetch(`/_ref/grant-packages/${encodeURIComponent(packageId)}`, undefined, { signal })) as GrantPackageDetail;
   } catch (err) {
     if (err instanceof RefNotFoundError) {
       return null;

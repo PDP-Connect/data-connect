@@ -19,6 +19,7 @@ import { fileURLToPath } from "node:url"
 import { type DelayProxy, startDelayProxy } from "./delay-proxy.ts"
 import { claimPort, releasePort } from "./claims.ts"
 import { startFakeCdp } from "./fake-cdp.ts"
+import { publish } from "./world/registry.ts"
 import { bootEnvironment, DEFAULT_DIALS, type Dials, writeDials } from "./world/dials.ts"
 
 export const sceneDir = fileURLToPath(new URL(".", import.meta.url))
@@ -114,7 +115,7 @@ export function consoleBuildId(codeRoot: string): string | null {
   return existsSync(file) ? readFileSync(file, "utf8").trim() : null
 }
 
-type StackOptions = { root: string; launch: Launch; signal: AbortSignal; deployedImage?: boolean; dials?: Dials; localDesktop?: boolean }
+type StackOptions = { root: string; launch: Launch; signal: AbortSignal; deployedImage?: boolean; dials?: Dials; catalogueWithdrawn?: readonly string[]; localDesktop?: boolean }
 type StartedStack = Stack & { ports: number[]; proxies: DelayProxy[]; diagnostic: () => string }
 
 export async function startStack(options: StackOptions, codeRoot = repoRoot): Promise<StartedStack> {
@@ -132,7 +133,7 @@ export async function startStack(options: StackOptions, codeRoot = repoRoot): Pr
 
 async function startStackOn(
   ports: number[],
-  { root, launch, signal, deployedImage, dials = DEFAULT_DIALS, localDesktop }: StackOptions,
+  { root, launch, signal, deployedImage, dials = DEFAULT_DIALS, catalogueWithdrawn = [], localDesktop }: StackOptions,
   codeRoot: string
 ): Promise<StartedStack> {
   const [asPort, rsPort, webPort, asProxyPort, rsProxyPort, cdpPort] = ports
@@ -145,6 +146,9 @@ async function startStackOn(
   const baseUrl = `http://127.0.0.1:${webPort}`
   const worldDir = join(dataDir, "world")
   writeDials(worldDir, dials)
+  if (catalogueWithdrawn.length) {
+    publish(worldDir, Object.fromEntries(catalogueWithdrawn.map(connector => [connector, { versions: [] }])))
+  }
   if (dials.password === "desktop-chosen") {
     // What the desktop app records when the owner picks their own password.
     const { ownerPasswordOwnerSetMarkerPath } = await import(join(codeRoot, "reference-implementation/server/owner-password-owner-set.ts"))
@@ -223,6 +227,7 @@ async function startStackOn(
       cwd: consoleCwd,
       extraEnv: {
         ...shared,
+        ...(process.env.SCENES_CONSOLE_TIMEZONE ? { TZ: process.env.SCENES_CONSOLE_TIMEZONE } : {}),
         NEXT_TELEMETRY_DISABLED: "1",
         PDPP_AS_URL: `http://127.0.0.1:${asProxyPort}`,
         PDPP_RS_URL: `http://127.0.0.1:${rsProxyPort}`,

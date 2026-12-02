@@ -194,7 +194,7 @@ try {
   // Allow stays disabled. The consent screen sets data-hydrated from
   // an effect, which runs only after its handlers are live.
   await page.locator('[data-hydrated="true"]').waitFor({ state: "attached" });
-  const shareClaudeCode = page.getByLabel("Share data from Claude Code");
+  const shareClaudeCode = page.getByRole("checkbox", { name: "Claude Code", exact: true });
   const allowAccess = page.getByRole("button", { name: "Allow", exact: true });
   await shareClaudeCode.check();
   // Allow enables only when React state holds the selection. If a

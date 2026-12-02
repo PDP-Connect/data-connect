@@ -1314,9 +1314,12 @@ test("Home counts distinct readable data sources, including overlap with an all-
     { ...source, source: { ...source.source, connection_id: first.connection_id } },
     { ...source, source: { ...source.source, connection_id: null }, all_accounts: true, connection_ids: sources.map(row => row.connection_id) },
   ];
-  assert.equal(buildHomeViewModel(inputs).apps[0]?.reads, "All your data sources");
+  assert.equal(buildHomeViewModel(inputs).apps[0]?.reads, "2 data sources");
   inputs.sourcePage.hasMore = true;
   assert.equal(buildHomeViewModel(inputs).apps[0]?.reads, "2 data sources");
+  registration.sources = [{ ...source, kinds: ["messages"], source: { ...source.source, connection_id: first.connection_id } }];
+  inputs.sourcePage.hasMore = false;
+  assert.match(buildHomeViewModel(inputs).apps[0]?.reads ?? "", /messages/i);
 });
 
 
@@ -1339,7 +1342,19 @@ test("Home names the first two sources in a group, then how many more", () => {
   const sources = ["Ava’s messages", "Old books", "Library", "Photos"].map((name, index) =>
     statusSource(4, name, { connection_health: health({ last_success_at: `2026-09-0${index + 1}T12:00:00Z` }) }));
   const data = buildHomeViewModel(base({ sourcePage: { hasMore: false, kind: "ok", sources } }));
-  assert.equal(data.needs[0]?.detail, "Ava’s messages, Old books and 2 more");
+  assert.equal(data.needs[0]?.detail, "Ava’s messages, Old books, and 2 more");
+});
+
+test("Home distinguishes collector accounts in the same Needs you group", () => {
+  const sources = ["Parcel service - Laptop", "Parcel service - Office"].map((name, index) =>
+    statusSource(8, name, {
+      connection_id: `parcel-${index}`,
+      connector_id: "parcel",
+      connector_display_name: "Parcel service",
+      source_kind: "local_device",
+    }));
+  const data = buildHomeViewModel(base({ sourcePage: { hasMore: false, kind: "ok", sources } }));
+  assert.match(data.needs.find((need) => need.kind === "group")?.detail ?? "", /Parcel service - Laptop and Parcel service - Office|Parcel service - Office and Parcel service - Laptop/);
 });
 
 test("the sources summary counts only what was read, and drops what it cannot back", () => {

@@ -159,7 +159,8 @@ test("the consent screen uses the real @pdpp/brand-react component modules", () 
     assert.ok(new RegExp(`\\b${component}\\b`).test(CLIENT_SOURCE), `must use the real ${component}`);
   }
   // Consent brief: the decision page stays calm and keeps the purpose under a disclosure.
-  // GRAMMAR.md 7: the raw request is folded at the foot under "Technical details", the page kind's one fold.
+  // The picker keeps its own technical fold. A saved review links to its technical page.
+  assert.match(CLIENT_SOURCE, /technical=\{review\?\.technicalHref\}/);
   assert.match(CLIENT_SOURCE, /technicalFold=\{review \? review\.technical : <pre>\{JSON\.stringify\(model, null, 2\)\}<\/pre>\}/);
 });
 

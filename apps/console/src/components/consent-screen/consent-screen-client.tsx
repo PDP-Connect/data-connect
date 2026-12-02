@@ -42,6 +42,8 @@ import {
   approvalHeadline,
   approvalLabels,
   approvalPickerNeedsSource,
+  approvalHostedSingleUseDetail,
+  approvalHostedSingleUseLabel,
   approvalPickerNote,
   approvalReturnTo,
   approvalReviewNote,
@@ -489,6 +491,7 @@ function SourceRow({
   // row would hide the very stream text that matched the query.
   const [isOpen, setIsOpen] = useState(initiallyOpen || source.streams.some((s) => s.selected));
   const expanded = isOpen || Boolean(searchQuery);
+  const rowLabel = grouped ? shownAccount || "Account" : source.name;
 
   return (
     <section className={styles.sourceRow} data-active={active} data-grouped={grouped} hidden={hidden}>
@@ -510,7 +513,7 @@ function SourceRow({
             }}
           >
             <input
-              aria-label={`Share data from ${source.name}, ${shownAccount || source.connectionId || source.id}`}
+              aria-label={rowLabel}
               checked={allSelected}
               onChange={(e) => onToggleSource(e.target.checked)}
               ref={(el) => {
@@ -520,7 +523,7 @@ function SourceRow({
               }}
               type="checkbox"
             />
-            <span className={`pdpp-body ${styles.sourceName}`}><bdi>{grouped ? shownAccount || "Account" : source.name}</bdi></span>
+            <span className={`pdpp-body ${styles.sourceName}`}><bdi>{rowLabel}</bdi></span>
             <span className={styles.sourceCount}>{selected.length} of {total} kinds{limited ? " · some limited" : ""}</span>
           </label>
         </span>
@@ -662,8 +665,9 @@ export interface ConsentReviewProps {
   readonly facts: ConsentReviewFacts;
   /** A sentence when the last attempt to record the decision failed. */
   readonly failed?: string;
-  /** The exact reviewed request, folded under Technical details. */
-  readonly technical: ReactNode;
+  /** The technical details page for the exact reviewed request. */
+  readonly technicalHref?: string;
+  readonly technical?: ReactNode;
 }
 
 type ConsentScreenProps = {
@@ -937,7 +941,9 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
   const failure = review?.failed ?? submitError;
   const durationSentence = review
     ? approvalDuration(review.facts.accessMode, review.facts.expiresAt)
-    : approvalDuration(accessMode, noEndDate ? null : expiry);
+    : accessMode === "single_use"
+      ? approvalHostedSingleUseDetail
+      : approvalDuration(accessMode, noEndDate ? null : expiry);
   const searchFrom = reviewing ? 12 : 8;
   let summary = "";
   if (model.sources.length) {
@@ -1069,12 +1075,13 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
   ) : null;
 
   return (
-    <div className={styles.page} data-hydrated={hydrated ? "true" : "false"}>
-      {review ? null : <DataConnectMark host={dataConnectHost} />}
+    <div className={styles.page} data-review={review?.technicalHref ? "" : undefined} data-hydrated={hydrated ? "true" : "false"}>
+      {review?.technicalHref ? null : <DataConnectMark host={dataConnectHost} />}
       <TaskPage
         mark={<ClientMark client={model.client} />}
         stickySubmit={!reviewing}
         submit={decision}
+        technical={review?.technicalHref}
         technicalFold={review ? review.technical : <pre>{JSON.stringify(model, null, 2)}</pre>}
         title={approvalHeadline(model.client.name, services.length === 1 ? [services[0]![1][0]!.name] : model.sources.map(source => source.name))}
       >
@@ -1203,7 +1210,7 @@ function GrantExpiryControls({ choice, setChoice, expiry, setExpiry, options }: 
   // page cannot offer a duration the accept route would reject. The bare date
   // input still accepts any date the server's bounds allow.
   return <div className={styles.grantExpiryRow}>
-    {[{id:"once",label:"Just once",days:null}, ...options, {id:"custom",label:"Pick a date",days:null}].map(option =>
+    {[{id:"once",label:approvalHostedSingleUseLabel,days:null}, ...options, {id:"custom",label:"Pick a date",days:null}].map(option =>
       <Button tone="outlined" className={styles.chip} aria-pressed={choice === option.id} key={option.id}
         onClick={() => {
           setChoice(option.id);
@@ -1242,10 +1249,12 @@ export function ConsentFinished({ appName, allowed, reopened }: {
 
 function DataConnectMark({ host }: { host?: string }) {
   return (
-    <div className={styles.railFooter}>
-      <img alt="" height={20} src="/icon" width={20} />
-      <span>DataConnect</span>
+    <header className={styles.railFooter}>
+      <a className={styles.railFooter} href="/">
+        <img alt="" height={20} src="/icon" width={20} />
+        <span>DataConnect</span>
+      </a>
       {host ? <span className="pdpp-caption">{host}</span> : null}
-    </div>
+    </header>
   );
 }

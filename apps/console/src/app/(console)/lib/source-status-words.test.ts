@@ -147,6 +147,7 @@ test("row 4 keeps records visible and offers no install for an unpublished conne
     status: "paused",
   }), { now: NOW });
   assert.equal(result.words, "Example source can't sync in this version of DataConnect yet. Your records are kept.");
+  assert.equal(result.tone, "plain");
   assert.equal(result.action, null);
 });
 

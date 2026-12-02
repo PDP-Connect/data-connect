@@ -87,16 +87,20 @@ function consent(overrides: Partial<ConsentApprovalReview> = {}): ConsentApprova
   };
 }
 
-function render(detail: ApprovalReview, confirm = false, client?: PendingApprovalClient | null, clientUnreadable = false): string {
-  return renderToStaticMarkup(React.createElement(ApprovalReviewView, { approveAction: noAction, client, clientUnreadable, confirm, denyAction: noAction, detail }));
+function render(detail: ApprovalReview, confirm = false, client?: PendingApprovalClient | null, clientUnreadable = false, technical = false): string {
+  return renderToStaticMarkup(React.createElement(ApprovalReviewView, { approveAction: noAction, client, clientUnreadable, confirm, denyAction: noAction, detail, technical }));
 }
 
 function visibleMarkup(html: string): string {
   return html.replace(/<details\b[\s\S]*?<\/details>/g, "");
 }
 
-test("single consent review renders PR114 artifact authority in Details and offers Allow in one step", () => {
+test("single consent review links authority evidence and offers Allow in one step", () => {
   const html = render(consent());
+  const technical = render(consent(), false, null, false, true);
+  assert.match(html, /href="[^"]*\?technical=1"[^>]*>Technical details/);
+  assert.doesNotMatch(html, /Exact reviewed artifact|owner_local/);
+  assert.doesNotMatch(technical, APPROVAL_BUTTON_RE);
   // RAISE-RULES 4: system facts remain available in Details while the visible request uses plain words.
   for (const label of [
     "reference.approval-review.v1",
@@ -120,7 +124,7 @@ test("single consent review renders PR114 artifact authority in Details and offe
     "played_at: 2026-01-01 to 2026-02-01",
     "Exact reviewed artifact",
   ]) {
-    assert.match(html, new RegExp(label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+    assert.match(technical, new RegExp(label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
   }
   // One design: the review is the consent screen with its choices fixed, so Allow is one step.
   assert.match(html, APPROVAL_BUTTON_RE);
@@ -140,8 +144,7 @@ test("the Allow form carries the exact reviewed request uri and revision", () =>
 });
 
 test("batch review links to the hosted page without a local Allow button", () => {
-  const html = render(
-    consent({
+  const detail = consent({
       approval_review: {
         access_mode: null,
         approved_source_indexes: [0],
@@ -167,10 +170,9 @@ test("batch review links to the hosted page without a local Allow button", () =>
         version: "reference.batch-approval-review.v1",
       },
       batch: true,
-    }),
-    true
-  );
-  assert.match(html, BATCH_ARTIFACT_VERSION_RE);
+    });
+  const html = render(detail, true);
+  assert.match(render(detail, false, null, false, true), BATCH_ARTIFACT_VERSION_RE);
   // RAISE-RULES 4: batch review says where to decide it in plain words.
   assert.match(html, BATCH_APPROVAL_NOTICE_RE);
   assert.match(html, BATCH_REVIEW_LINK_RE);
@@ -203,7 +205,7 @@ test("visible approval copy avoids system words in review and confirmation state
 test("reviewed requests humanize record kinds and connector names", () => {
   const html = render(consent());
   const visible = visibleMarkup(html).replace(/<[^>]*>/g, " ");
-  const details = html.slice(html.indexOf("<details"), html.indexOf("</details>"));
+  const details = render(consent(), false, null, false, true);
   // DIRECTION.md, PAGE-RULES 6: the reviewed request uses the connector's display name.
   assert.match(visible, /Spotify/);
   // DIRECTION.md, PAGE-RULES 6: kind names use the shared humanizer inside Details.
@@ -299,7 +301,7 @@ test("the Allow control follows the facts the owner is deciding on", () => {
   const beforeAllow = visibleMarkup(render(consent())).split(/<button[^>]*>Allow<\/button>/);
   assert.equal(beforeAllow.length, 2);
   const visible = beforeAllow[0]!.replace(/<[^>]*>/g, " ");
-  for (const fact of [/Concert Finder/, /Spotify/, /Top artists/, /Until 11 Aug 2026\./, /may keep what it has read/]) {
+  for (const fact of [/Concert Finder/, /Spotify/, /Top artists/, /Until 11 Aug 2026\./, /may keep what it has already read/]) {
     assert.match(visible, fact, `${fact}`);
   }
   assert.match(visible, /2 specific records/);

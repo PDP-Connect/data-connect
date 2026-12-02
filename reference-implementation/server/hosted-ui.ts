@@ -1023,6 +1023,7 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   gap: 0.625rem;
   padding: 0;
 }
+.hosted-ui-product-link { display: inline-flex; align-items: center; gap: var(--gap-inline); text-decoration: none; }
 .hosted-ui-console-page .hosted-ui-provider {
   font-size: 0.9375rem;
   font-weight: 600;
@@ -1246,14 +1247,14 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   display: flex;
   align-items: baseline;
   gap: 0.375rem;
-  color: var(--warning);
+  color: var(--foreground);
 }
 .hosted-ui-approval-attention::before {
   content: "";
   flex: 0 0 8px;
   height: 8px;
   border-radius: 50%;
-  background: currentColor;
+  background: var(--warning);
 }
 .hosted-ui-consent-source-mark {
   width: 2rem;
@@ -1479,8 +1480,10 @@ export function renderBrandHeader({ providerName, productBrand = false }: {
   const safeProvider = escapeHtml(String(providerName ?? ""));
   if (productBrand) {
     return `<header class="hosted-ui-header">
-  ${renderDataConnectMark({ size: 28 })}
-  <span class="hosted-ui-provider" aria-label="DataConnect">DataConnect</span>
+  <a class="hosted-ui-product-link" href="/">
+    ${renderDataConnectMark({ size: 28, title: "" })}
+    <span class="hosted-ui-provider" aria-label="DataConnect">DataConnect</span>
+  </a>
 </header>`;
   }
   return `<header class="hosted-ui-header">

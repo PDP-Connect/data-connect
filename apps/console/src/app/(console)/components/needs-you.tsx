@@ -28,9 +28,9 @@ export function useNeedActionTone() {
   return needActionTone(useContext(PrimaryNeed));
 }
 
-export function NeedActionLink({ href, children }: { href: string; children: ReactNode }) {
+export function NeedActionLink({ href, children, label }: { href: string; children: ReactNode; label?: string }) {
   const tone = useNeedActionTone();
-  return <Link className={`${buttonClass({ tone })} rr-g-need-action`} href={href}>{children}</Link>;
+  return <Link aria-label={label} className={`${buttonClass({ tone })} rr-g-need-action`} href={href}>{children}</Link>;
 }
 
 export function NeedListRow({ children, sourceId, menu = false }: {
@@ -61,10 +61,11 @@ export function NeedsYou({ entries, label, id, children }: {
               }
               const expanded = open === entry.id;
               const toggle = () => setOpen(expanded ? null : entry.id);
+              const actionLabel = expanded ? "Hide" : entry.kind === "collector" ? "Check your devices" : "Review";
               return (
                 <li data-need-kind={entry.kind} key={entry.id}>
                   <Row
-                    action={<Button aria-expanded={expanded} onClick={toggle} tone={needActionTone(index === firstAction)} type="button">{expanded ? "Hide" : "Review"}</Button>}
+                    action={<Button aria-expanded={expanded} aria-label={`${actionLabel} ${entry.name}`} onClick={toggle} tone={needActionTone(index === firstAction)} type="button">{actionLabel}</Button>}
                     expanded={expanded}
                     name={entry.name}
                     onClick={toggle}

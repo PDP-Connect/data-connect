@@ -30,8 +30,8 @@ const FIGURE = /class="rr-g-record-figure">\$12\.34/;
 const TODAY = />Today</;
 const YESTERDAY = />Yesterday</;
 
-test("Today gives dated records their declared names, source subtitles, amounts and time", () => {
-  const message = { ...named("Shelf delivery", "12:00"), stream: "messages", recordLabel: "Messages", preview: { title: "Shelf delivery", kind: "message" as const, author: "user", } };
+test("Today gives dated records their declared names, author or source subtitles, amounts and time", () => {
+  const message = { ...named("Shelf delivery", "12:00"), stream: "messages", recordLabel: "Messages", preview: { title: "Shelf delivery", kind: "message" as const, author: "Practice sender", } };
   const payment = {
     ...named("Workshop deposit", "10:15", "Pay", "2026-11-29"),
     preview: buildRecordPreview("money",
@@ -44,16 +44,23 @@ test("Today gives dated records their declared names, source subtitles, amounts 
       { order: "Market pickup", shop: "Cedar Market" },
       null, { shop: "actor", order: "primary-title" }) ?? undefined,
   };
-  const html = show([message, order, payment]);
+  const html = show([message, order, payment, named("Game night", "09:00", "Games")]);
   assert.ok(html.includes('href="/sources/Library/messages/Shelf%20delivery"'));
-  assert.ok(html.includes("Shelf delivery") && html.includes("Messages · Library"));
-  assert.doesNotMatch(html, /title="user"/);
-  assert.ok(html.includes("Workshop deposit") && html.includes("Owned games · Pay"));
-  assert.ok(html.includes("Market pickup") && html.includes("Owned games · Shop"));
+  assert.ok(html.includes("Shelf delivery"));
+  assert.match(html, /title="Practice sender">Practice sender</);
+  assert.ok(html.includes("Workshop deposit") && html.includes("Fern Street Studio"));
+  assert.ok(html.includes("Market pickup") && html.includes("Cedar Market"));
+  assert.ok(html.includes("Game night") && html.includes("Owned games · Games"));
   assert.match(html, FIGURE);
   assert.ok(html.includes("12:00") && html.includes("10:15"));
   assert.match(html, TODAY);
   assert.match(html, YESTERDAY);
+});
+
+test("Home clocks use the person’s offset from the server", () => {
+  const rows = [named("Shelf delivery", "12:00")];
+  assert.match(show(rows, 360), />06:00</);
+  assert.match(show(rows, 0), />12:00</);
 });
 
 test("day headings use the viewer’s timezone near midnight", () => {
@@ -132,7 +139,7 @@ const mailAccount = (id: string, name: string) => ({
   id, connector: "gmail", name: `Gmail - ${name}`, serviceName: "Gmail",
 });
 
-test("'and N more from' names the service only when the person has one account for it", () => {
+test("'and N more from' uses the shared account label with any number of accounts", () => {
   const sample = [
     named("Mail a", "12:00", "m1"), named("Mail b", "11:30", "m1"), named("Mail c", "11:00", "m1"),
   ].map(item => ({ ...item, connectorId: "gmail", connectionDisplayName: "Gmail - avery.rivera-with-a-long-account-name@example.com" }));
@@ -140,10 +147,9 @@ test("'and N more from' names the service only when the person has one account f
     React.createElement(NewRecords, { entries: sample, failed: false, now: NOW, sources, timezoneOffset: 0 }),
   );
   const one = render([mailAccount("m1", "avery.rivera-with-a-long-account-name@example.com")]);
-  assert.ok(one.includes("and 1 more from Gmail<"), one);
-  assert.ok(!/more from[^<]*avery/.test(one));
+  assert.ok(one.includes("and 1 more from Gmail - avery.rivera-with-a-long-account-name@example.com<"), one);
   const several = render([mailAccount("m1", "avery.rivera-with-a-long-account-name@example.com"), mailAccount("m2", "other@example.com")]);
-  assert.ok(several.includes("and 1 more from Gmail (avery.rivera-with-a-long-account-name@example.com)"), several);
+  assert.ok(several.includes("and 1 more from Gmail - avery.rivera-with-a-long-account-name@example.com"), several);
   // The name stays whole in the page; the row trims it on screen with CSS.
 });
 
