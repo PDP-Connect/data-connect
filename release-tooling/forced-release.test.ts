@@ -13,8 +13,8 @@ import { resolveConfig } from "@semantic-release/core"
 import { load } from "js-yaml"
 import { SEMANTIC_RELEASE_DEFAULT_CONFIG } from "semantic-release/lib/definitions/constants.js"
 import { describe, expect, it } from "vitest"
-import { buildForcedReleaseConfig, loadReleaseConfig } from "./forced-release-config.ts"
-import { lockstepPackages } from "./lockstep-packages.ts"
+import { buildForcedReleaseConfig, loadReleaseConfig } from "../scripts/forced-release-config.ts"
+import { lockstepPackages } from "../scripts/lockstep-packages.ts"
 import {
   buildForcedReleaseOptions,
   ForcedReleaseRefusal,
@@ -409,14 +409,14 @@ describe("npm-release workflow wiring", () => {
 
   it("routes both the dry run and the publish through the forced path when forcing", () => {
     const publish = workflow.jobs.release?.steps.find(step => step.name === "Run semantic-release")
-    expect(publish?.run).toContain("scripts/forced-release.ts")
+    expect(publish?.run).toContain("release-tooling/forced-release.ts")
     // Without a release_type it must still take the ordinary gated path.
     expect(publish?.run).toContain("npm run release:npm")
 
     const resolveStep = workflow.jobs["resolve-version"]?.steps.find(
       step => step.name === "Determine next version"
     )
-    expect(resolveStep?.run).toContain("scripts/forced-release.ts")
+    expect(resolveStep?.run).toContain("release-tooling/forced-release.ts")
     expect(resolveStep?.run).toContain("npm run release:npm:dry-run")
   })
 })

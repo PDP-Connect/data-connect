@@ -33,8 +33,8 @@
 // the seven gated rules ending in the two `release: false` catch-alls, while
 // `getConfig(ctx, {plugins: forced.plugins})` yields `[{release: "patch"}]`.
 // cliOptions/API options are the only shape that wins over the file, which
-// is why forced-release.ts's buildForcedReleaseOptions hands this straight to
-// the programmatic API. scripts/forced-release.test.ts asserts this THROUGH
+// is why release-tooling/forced-release.ts's buildForcedReleaseOptions hands this straight to
+// the programmatic API. release-tooling/forced-release.test.ts asserts this THROUGH
 // the real loader, because a test against this builder's return value cannot
 // see the difference — that blind spot is exactly how the `--extends` version
 // shipped with a full green suite.
