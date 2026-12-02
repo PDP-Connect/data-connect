@@ -733,6 +733,7 @@ export interface RefConnectorSummary {
   display_name: string;
   freshness: Record<string, unknown>;
   last_device_sync_at?: string | null;
+  older_record_kinds?: readonly { readonly stream: string; readonly record_count: number }[];
   last_run: RefConnectorRunSummary | null;
   last_successful_run: RefConnectorRunSummary | null;
   scheduled_failure_streak?: number | null;

@@ -953,8 +953,10 @@ export interface ConnectorSummary {
   readonly coverage_as_of: LocalCoverageAsOf | null;
   readonly display_name: string;
   readonly freshness: Freshness;
-  /** Last successful collector run, independent of coverage and scheduler history. */
+  /** Last completed collector run or declared record emission, independent of scheduler history. */
   readonly last_device_sync_at?: string | null;
+  /** Counts of stored kinds hidden from the owner feed because the device profile retired them. */
+  readonly older_record_kinds?: readonly { readonly stream: string; readonly record_count: number }[];
   readonly last_run: ConnectorRunSummary | null;
   readonly last_successful_run: ConnectorRunSummary | null;
   readonly scheduled_failure_streak?: number | null;
@@ -7004,6 +7006,24 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
   // because both the rendered verdict below and the `total_records` projection
   // further down gate on the same fact.
   const recordSnapshotCurrent = evidence ? evidence.record_snapshot.state === "current" : false;
+  const lastDeviceRun = lastSuccessfulRun?.actor_type === LOCAL_DEVICE_ACTOR_TYPE
+    ? lastSuccessfulRun.finished_at ?? lastSuccessfulRun.last_at
+    : null;
+  const lastDeviceRecord = recordSnapshotCurrent && evidence?.manifest_declaration.state === "current"
+    ? evidence.last_record_updated_at
+    : null;
+  const lastDeviceSync = lastDeviceRecord && (!lastDeviceRun || lastDeviceRecord > lastDeviceRun)
+    ? lastDeviceRecord
+    : lastDeviceRun;
+  const declaredDeviceKinds = deviceKindNames(instance, manifest);
+  const olderRecordKinds = declaredDeviceKinds
+    ? (recordSnapshotCurrent && evidence
+      ? evidence.stream_records
+      : projectStreamRecordSummaries(live.byStream))
+      .flatMap(({ stream, record_count }) => record_count && record_count > 0 && !declaredDeviceKinds.has(stream)
+        ? [{ stream, record_count }]
+        : [])
+    : [];
   // The retained-size projection (`live.totalRecords`) is a SPARSE, separately
   // maintained rollup: a connection it has never measured has no
   // `retained_size_stream`/`retained_size_connection` rows at all, and summing
@@ -7218,12 +7238,11 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
     }),
     freshness,
     ...(localDeviceBacked ? {
-      last_device_sync_at: lastSuccessfulRun?.actor_type === LOCAL_DEVICE_ACTOR_TYPE
-        ? lastSuccessfulRun.finished_at ?? lastSuccessfulRun.last_at
-        : null,
+      last_device_sync_at: lastDeviceSync,
     } : {}),
     last_run: authoritativeLastRun,
     last_successful_run: authoritativeLastSuccessfulRun,
+    ...(olderRecordKinds.length ? { older_record_kinds: olderRecordKinds } : {}),
     scheduled_failure_streak: input.scheduledFailureStreak,
     local_device_progress: localDeviceProgress,
     // The parse-layer result is authoritative when it says `unavailable`:
@@ -8640,15 +8659,20 @@ export function listConnectorSummaries(
   return listAllConnectorSummariesByPaging(controller, options);
 }
 
+function deviceKindNames(instance: ConnectorInstanceRow, manifest: ConnectorManifest): ReadonlySet<string> | null {
+  return isLocalDeviceConnection(instance) && manifest.streams
+    ? new Set(manifest.streams.map((kind) => kind.name))
+    : null;
+}
+
 /** Device compatibility writes may retain records of kinds the active profile has retired. */
 function ownerStreamRecords<T extends { readonly stream: string }>(
   instance: ConnectorInstanceRow,
   manifest: ConnectorManifest,
   records: readonly T[]
 ): readonly T[] {
-  if (!isLocalDeviceConnection(instance) || !manifest.streams) return records;
-  const declared = new Set(manifest.streams.map((kind) => kind.name));
-  return records.filter((entry) => declared.has(entry.stream));
+  const declared = deviceKindNames(instance, manifest);
+  return declared ? records.filter((entry) => declared.has(entry.stream)) : records;
 }
 
 /**

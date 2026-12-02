@@ -888,6 +888,8 @@ export function ConnectorPageView({
   const hasDeviceLocalRemediation = !archived && sourceStatus.action?.label === DEVICE_STEPS_LABEL;
   const deviceStepsAvailable = hasDeviceLocalRemediation;
   const recordTotal = sourceRecordCount(source);
+  const hasBrowseableRecords = (recordTotal.count ?? 0) > 0 || Boolean(model.newestRecords?.length);
+  const browseRecords = hasBrowseableRecords ? <Link className="text-primary hover:underline" href="/explore">Browse records</Link> : undefined;
   const visibleTotal = recordTotal.count === null ? undefined : `${recordTotal.count.toLocaleString()} record${recordTotal.count === 1 ? "" : "s"}`;
 
   const recoveryAction = pageStatusAction !== null || scheduleSyncAvailable || hasDeviceLocalRemediation;
@@ -937,7 +939,7 @@ export function ConnectorPageView({
       <Suspense fallback={null}>
         <SourceUpdateSlot demoModel={updateDemo} displayName={serviceName} updates={updates} version={null} />
       </Suspense>
-      {!neverConnected ? <RowGroup action={<Link className="text-primary hover:underline" href="/explore">Browse records</Link>} label="What is here">
+      {!neverConnected ? <RowGroup action={browseRecords} label="What is here">
         <SourceRecords model={model} />
         {manualUploadHref ? <div className="rr-g-buttons">
           <Link className={buttonClass({ tone: "outlined" })} href={manualUploadHref}>{source.acquisition_coverage?.latest_batch || source.last_successful_run ? "Add another export" : "Add an export"}</Link>
@@ -1072,6 +1074,21 @@ function OtherAccountsLine({ accounts }: { accounts: readonly { connectionId: st
   </span>)}</p>;
 }
 
+function OlderSourceRecords({ kinds = [] }: { kinds?: RefConnectorSummary["older_record_kinds"] }) {
+  const count = kinds.reduce((total, kind) => total + kind.record_count, 0);
+  if (count === 0) {
+    return null;
+  }
+  return (
+    <RowGroup label="Older records">
+      <p>{count === 1
+        ? "1 older record of a kind this source no longer provides is kept and is not shown."
+        : `${count.toLocaleString()} older records of kinds this source no longer provides are kept and are not shown.`}</p>
+      {kinds.map(({ stream }) => <Row key={stream} name={stream} />)}
+    </RowGroup>
+  );
+}
+
 export function SourceTechnicalDetails({ model, now, dangerError, dangerMessage }: {
   model: ConnectorPageModel;
   now: string;
@@ -1088,6 +1105,7 @@ export function SourceTechnicalDetails({ model, now, dangerError, dangerMessage 
   const installPromptShown = connectorNotInstalled && !isRevokedConnection(overview) && !model.setupFailed;
   const autoPausedBanner = deriveAutoPausedBanner(schedule);
   return <>
+    <OlderSourceRecords kinds={model.source.older_record_kinds} />
     {latestKnownGaps?.length ? <details className="mb-4 min-w-0 max-w-full" data-testid="raw-source-errors">
       <summary className="cursor-pointer text-sm text-muted-foreground">What went wrong</summary>
       <pre className="mt-2 overflow-x-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(latestKnownGaps, null, 2)}</pre>

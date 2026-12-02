@@ -16,6 +16,7 @@ import { buildLocalDeviceIngestBatchRequest } from "@pdpp/collector-runtime/loca
 import { readShippedManifests } from "./helpers/shipped-manifests.ts";
 import { registerConnector } from "../server/auth.ts";
 import { COLLECTOR_PROTOCOL_VERSION } from "../server/collector-protocol.ts";
+import { reconcileDirtyConnectorSummaryEvidence } from "../server/connector-summary-read-model.ts";
 import { getDb } from "../server/db.ts";
 import { HEARTBEAT_LEASE_MS } from "../server/heartbeat-lease.ts";
 import { startServer } from "../server/index.ts";
@@ -349,7 +350,7 @@ test("a pre-repin device can upload a retired kind without including it in owner
           store: "messages",
           stream: "messages",
         },
-        emitted_at: "2026-04-30T12:00:00.000Z",
+        emitted_at: "2026-04-30T12:10:00.000Z",
         record_key: "coverage:messages",
         stream: "coverage_diagnostics",
       });
@@ -371,6 +372,7 @@ test("a pre-repin device can upload a retired kind without including it in owner
         0,
         "retired diagnostic records must not leave an unrepairable index scope"
       );
+      await reconcileDirtyConnectorSummaryEvidence([device.connector_instance_id]);
       const connection = encodeURIComponent(device.connector_instance_id);
       const read = async <T>(path: string): Promise<T> => {
         const result = await fetch(`${asUrl}${path}`);
@@ -380,7 +382,7 @@ test("a pre-repin device can upload a retired kind without including it in owner
       const [timeline, kinds, summaries] = await Promise.all([
         read<{ data: { stream: string }[] }>(`/_ref/explore/records?connection=${connection}`),
         read<{ data: { streams: string[] }[] }>(`/_ref/connectors?connection=${connection}&profile=identity_inventory`),
-        read<{ data: { total_records: number; stream_records: { stream: string }[] }[] }>(`/_ref/connectors?connection=${connection}`),
+        read<{ data: { total_records: number; last_device_sync_at?: string; stream_records: { stream: string }[]; older_record_kinds?: { stream: string; record_count: number }[] }[] }>(`/_ref/connectors?connection=${connection}`),
       ]);
       const summary = mustExist(summaries.data[0], "connection summary");
       const inventory = mustExist(kinds.data[0], "Explore kind inventory");
@@ -390,6 +392,8 @@ test("a pre-repin device can upload a retired kind without including it in owner
       assert.ok(summary.stream_records.some((record) => record.stream === "messages"));
       assert.ok(!summary.stream_records.some((record) => record.stream === "coverage_diagnostics"));
       assert.equal(summary.total_records, 1);
+      assert.equal(summary.last_device_sync_at, firstRecord(batch).emitted_at, "only declared records can supply a sync time");
+      assert.deepEqual(summary.older_record_kinds, [{ stream: "coverage_diagnostics", record_count: 1 }]);
 
       const redirectUri = "http://127.0.0.1:9/callback";
       const client = await postJson(`${asUrl}/oauth/register`, {
