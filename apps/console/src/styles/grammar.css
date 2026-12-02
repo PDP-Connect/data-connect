@@ -416,12 +416,10 @@
 .rr-g-group__body > .rr-g-row__more {
   border-top: 0;
 }
-/* "and 2 more from Gmail" is one line, however long the account label: it shortens with an ellipsis. */
+/* Keep the account in “and 2 more” readable on a narrow screen. */
 .rr-g-row__more > .rr-g-second {
   display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 /* Under a row with a mark, what it opened starts where the name starts. */
 .rr-g-row[data-mark] + .rr-g-row__more {

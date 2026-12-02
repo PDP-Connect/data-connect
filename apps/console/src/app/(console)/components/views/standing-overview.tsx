@@ -78,7 +78,7 @@ function HomeNeedItemRow({ need }: { need: HomeNeedItem }) {
         name={need.kind === "approval" ? `${need.name} is asking to read your data` : need.name}
         second={<>{second}{need.who || need.syncNote ? <span className="rr-g-need-note">{need.who ?? need.syncNote}</span> : null}</>}
       />
-      {need.actionLabel ? <NeedActionLink href={need.actionHref}>{need.actionLabel}</NeedActionLink> : null}
+      {need.actionLabel ? <NeedActionLink href={need.actionHref} label={need.actionLabel === "Review" ? `Review ${need.name}` : undefined}>{need.actionLabel}</NeedActionLink> : null}
     </NeedListRow>
   );
 }
@@ -243,7 +243,7 @@ export function StandingOverview({ data, notice, records = [], recordsSlot, reco
         <div className="min-w-0">
           <NeedsBlock data={data} />
           {todayChoicesUnavailable ? <p className="rr-g-second">Couldn't load your Today choices.</p> : null}
-          {todayChoicesUnavailable ? null : recordsSlot ?? <NewRecords entries={records} failed={recordsFailed} hiddenKinds={hiddenTodayKinds} kindSentences={kindSentences} now={now} sources={sources} timezoneOffset={timezoneOffset} />}
+          {todayChoicesUnavailable || addSourceFirst ? null : recordsSlot ?? <NewRecords entries={records} failed={recordsFailed} hiddenKinds={hiddenTodayKinds} kindSentences={kindSentences} now={now} sources={sources} timezoneOffset={timezoneOffset} />}
           {data.needsVisible ? <SourcesSummary data={data} /> : <DataSourcesBlock data={data} />}
         </div>
         <div className="min-w-0">

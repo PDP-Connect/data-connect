@@ -219,9 +219,9 @@ export default async function DashboardPage({
     <div className="rr-g-group rr-home-records">
       <Suspense fallback={
         <div aria-busy="true" className={data.recordPlaceholderRows > 0 ? "rr-home-records__pending" : undefined} style={{ "--home-record-rows": data.recordPlaceholderRows } as CSSProperties}>
-          {data.recordPlaceholderRows === 0
-            ? <NewRecords entries={[]} failed={false} now={inputs.now.getTime()} timezoneOffset={-offset} />
-            : <RowGroup label="New in your data" action={<a href="/explore">Explore</a>}><span /></RowGroup>}
+          <RowGroup label="New in your data" action={<a href="/explore">Explore</a>}>
+            {data.recordPlaceholderRows === 0 ? <p className="rr-g-second">Loading recent records…</p> : null}
+          </RowGroup>
         </div>
       }>
         <HomeRecentRecords timeline={timeline} hiddenKinds={today.hiddenTodayKinds} sources={inputs.sourcePage.sources} now={inputs.now.getTime()} timezoneOffset={-offset} />

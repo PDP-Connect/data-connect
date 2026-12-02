@@ -196,6 +196,7 @@ export function OverTimeChart({ series, since, until, descriptorKind, onSelectRa
     <div className="rr-x-chart">
       <div className="rr-x-chart__head">
         <span className="rr-x-chart__caption">Records by {granularity}</span>
+        <span className="rr-x-chart__total">Peak: {maxCount.toLocaleString()} {maxCount === 1 ? "record" : "records"}</span>
       </div>
       {/* The band groups the bars; each bar is a button (or a static slot when
           not brushable) carrying its day + honest count. The brush overlay is the
@@ -287,7 +288,7 @@ function ChartBar({
       className="rr-x-chart__bar-fill"
       // The height percentage is a data-driven value, not a theme token; inline
       // style is the honest place for a per-bar measurement.
-      style={{ height: `${Math.max(ratio * 100, bucket.count > 0 ? 6 : 0)}%` }}
+      style={{ height: `${ratio * 100}%` }}
     />
   );
   if (!brushable) {

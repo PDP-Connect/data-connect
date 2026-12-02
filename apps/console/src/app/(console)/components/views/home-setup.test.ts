@@ -41,6 +41,22 @@ test("first-answer: empty first-run keeps Add a data source current", async () =
   assert.doesNotMatch(html, /It reads only what you allow/);
 });
 
+test("skipping setup with no sources keeps the add-source action and hides the records section", async () => {
+  const { StandingOverview } = await import("./standing-overview.tsx");
+  const inputs = buildDemoInputs("calm", homeHrefs);
+  inputs.sourcePage = { kind: "ok", hasMore: false, sources: [] };
+  inputs.summary = null;
+  inputs.grants = [];
+  const data = buildHomeViewModel(inputs);
+  for (const todayChoicesUnavailable of [false, true]) {
+    const html = renderToStaticMarkup(React.createElement(StandingOverview, { data, todayChoicesUnavailable }));
+    const { document } = new JSDOM(html).window;
+    assert.equal(document.querySelector('a[href="/sources/add"]')?.textContent, "Add a data source");
+    assert.ok(![...document.querySelectorAll("h2")].some(heading => heading.textContent === "New in your data"));
+    assert.equal(document.body.textContent?.includes("Couldn't load your Today choices."), todayChoicesUnavailable);
+  }
+});
+
 function homeData() {
   return buildHomeViewModel(buildDemoInputs("calm", homeHrefs));
 }

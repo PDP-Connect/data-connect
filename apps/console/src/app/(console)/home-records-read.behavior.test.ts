@@ -120,7 +120,7 @@ test("an empty newest-records read renders the real empty copy", async () => {
 for (const count of [0, 3]) {
   test(`pending Home uses ${count} known rows without waiting for records`, async () => {
     const { default: Page } = await page;
-    placeholderRows = count; blocked = "records"; timelineFails = false;
+    placeholderRows = count; blocked = "records"; timelineFails = count === 0;
     let release!: () => void;
     gate = new Promise<void>(resolve => { release = resolve; });
     try {
@@ -128,8 +128,11 @@ for (const count of [0, 3]) {
       const fallback = result.props.children.props.recordsSlot.props.children.props.fallback;
       if (count === 0) {
         assert.equal(fallback.props.className, undefined);
-        assert.match(renderToStaticMarkup(fallback), /Your newest records will appear here\./);
+        assert.match(renderToStaticMarkup(fallback), /Loading recent records/);
+        assert.doesNotMatch(renderToStaticMarkup(fallback), /Your newest records will appear here/);
+        release();
+        assert.match(await recordsHtml(result), /Couldn’t load new records/);
       } else assert.equal(fallback.props.style["--home-record-rows"], 3);
-    } finally { release(); placeholderRows = 8; blocked = ""; }
+    } finally { release(); placeholderRows = 8; blocked = ""; timelineFails = false; }
   });
 }
