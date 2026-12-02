@@ -19,7 +19,6 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { SUPPORTED_LOCAL_COLLECTOR_CONNECTORS } from "pdpp-reference-implementation/connection-setup-plan";
 
 const ROOT = new URL("../../../../../../", import.meta.url);
 
@@ -29,6 +28,7 @@ function read(relPath: string): Promise<string> {
 
 const FORM_PATH = "apps/console/src/app/(console)/device-exporters/enrollment-form.tsx";
 const ACTIONS_PATH = "apps/console/src/app/(console)/device-exporters/actions.ts";
+const REENROLL_PATH = "apps/console/src/app/(console)/device-exporters/reenroll-button.tsx";
 
 const COLLECTOR_SETUP_HELPER = /pdppLocalCollectorSetupCommand/;
 const COLLECTOR_ENROLL_HELPER = /pdppLocalCollectorEnrollCommand/;
@@ -38,8 +38,8 @@ const BROWSER_COLLECTOR_MONOREPO_COPY =
   /PDPP monorepo checkout|pnpm --dir|packages\/polyfill-connectors|browser-collector run command/;
 const ENROLL_TESTID = /data-testid="collector-enroll-command"/;
 const RUN_TESTID_CLAUDE = /data-testid={`collector-run-command-/;
-const COLLECTOR_RUN_CONNECTORS_LITERAL_RE = /COLLECTOR_RUN_CONNECTORS\s*=\s*\[([^\]]*)\]/;
-const SURROUNDING_QUOTES_RE = /^["']|["']$/g;
+const COLLECTOR_CONNECTOR_IDS_PROP = /collectorConnectorIds\.filter\(/;
+const KEY_LIST_IMPORT = /SUPPORTED_LOCAL_COLLECTOR_CONNECTORS|COLLECTOR_RUN_CONNECTORS/;
 
 test("enrollment form derives the canonical local collector commands via shared helpers", async () => {
   const src = await read(FORM_PATH);
@@ -80,38 +80,40 @@ test("enrollment form never renders a local-collector setup invocation", async (
   assert.doesNotMatch(src, /--sample/, "form must never render the unpublished --sample flag");
 });
 
-test("enrollment form advertises every connector bundled in the published @pdpp/local-collector npx path", async () => {
-  // Derived, not hardcoded. `LOCAL_COLLECTOR_DEFINITIONS` in
-  // packages/polyfill-connectors/src/collector-registry.ts is the single source
-  // of truth for what the published npx bundle actually ships, so the form's
-  // advertised list is checked against that registry rather than a literal
-  // roster this test would have to be edited to keep true. A pinned literal
-  // silently goes stale the moment a connector is bundled (that is exactly how
-  // `signal` broke this test), and the failure then looks like the FORM is
-  // wrong when the bundle grew correctly.
+test("enrollment form lists the connectors the server can enroll, passed in by the page", async () => {
+  // The page reads the server's connector templates and hands the enrollment
+  // keys to the form. The form holds no connector list of its own, so a
+  // connector added to the server needs no console change.
   const src = await read(FORM_PATH);
-  const match = src.match(COLLECTOR_RUN_CONNECTORS_LITERAL_RE);
-  assert.ok(match, "enrollment form must declare COLLECTOR_RUN_CONNECTORS");
-  const advertised = (match[1] ?? "")
-    .split(",")
-    .map((entry) => entry.trim().replace(SURROUNDING_QUOTES_RE, ""))
-    .filter(Boolean);
-  // `SUPPORTED_LOCAL_COLLECTOR_CONNECTORS` is generated from
-  // `LOCAL_COLLECTOR_DEFINITIONS` (see connection-setup-plan.ts) and is already
-  // in the enrollment-key (underscore) form the form's literal carries and that
-  // gets passed to `--connector`, so this compares like for like.
-  assert.deepEqual(
-    advertised,
-    [...SUPPORTED_LOCAL_COLLECTOR_CONNECTORS],
-    "the form must advertise exactly the connectors bundled in the published @pdpp/local-collector npx path, in bundle order"
-  );
+  assert.match(src, COLLECTOR_CONNECTOR_IDS_PROP, "the form must list the connectors it is given");
+  assert.doesNotMatch(src, KEY_LIST_IMPORT, "the form must not import a connector key list");
 });
 
 test("enrollment action only mints packaged local collector enrollment codes", async () => {
   const src = await read(ACTIONS_PATH);
-  assert.match(src, /isSupportedLocalCollectorConnector\(connectorId\)/);
+  assert.match(src, /resolveLocalCollectorEnrollmentKey\(templates, connectorId\)/);
   assert.match(src, /only creates packaged local collector enrollments/);
   assert.doesNotMatch(src, /isSupportedBrowserCollectorConnector/);
+});
+
+test("device setup uses plain labels and keeps technical steps in Details", async () => {
+  const src = await read(FORM_PATH);
+  // DIRECTION.md §What the look is for: use plain words and keep technical instructions folded under Details.
+  assert.match(src, /<Field id="collector-connector" label="Data source">/);
+  // DIRECTION.md §What the look is for: the setup form names its next action in familiar words.
+  assert.match(src, /Create setup code/);
+  // DIRECTION.md §What the look is for: machine commands stay in a folded Details section.
+  assert.doesNotMatch(src, /<details/);
+  assert.match(src, /collector-enroll-command/);
+  // DIRECTION.md §What the look is for: dates are words, never raw ISO values.
+  assert.match(src, /Expires \{relativeExpiry\(state\.code\.expires_at\)\}/);
+});
+
+test("re-enrollment errors use plain copy and fold server text into Details", async () => {
+  const src = await read(REENROLL_PATH);
+  // RAISE-RULES.md #4: raw server error text stays inside a folded Details section.
+  assert.match(src, /Could not make a new setup code\. Try again\./);
+  assert.match(src, /<SupportCopy kind="action_failed"/);
 });
 
 const RUNBOOK_CROSS_REF = /docs\/operator\/local-collector-runbook\.md/;

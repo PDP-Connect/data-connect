@@ -3,20 +3,15 @@
 
 /**
  * Typed wrappers around the Resource Server endpoints used by the dashboard.
- * All calls go through the standard PDPP `/v1/streams` surface as an owner-
- * self-export client.
- *
- * Because `/v1/streams` is per-connector for owner tokens, the dashboard
- * derives the connector list from the shipped polyfill manifests directory
- * and then probes the RS per connector. Only the records path is exercised
- * through the spec API.
+ * Records use the standard PDPP read surface as an owner self-export client.
+ * Source views get connector and stream declarations from the owner's server.
  *
  * Server-only: do not import from client components.
  */
-import { readdir, readFile } from "node:fs/promises";
-import { join } from "node:path";
+import type { ConnectorIconLike } from "@pdpp/brand-react";
 import { findManifestForConnectorId } from "../sources/lib/relationships.ts";
 import type { OwnerConnectorTemplateLike } from "./connection-catalog.ts";
+import { resolvePackagedConnectorAssetDir } from "./connector-manifests-dir.ts";
 import { isActiveConnectorRunSummaryStatus } from "./connector-run-summary-status.ts";
 import {
   getOwnerToken,
@@ -25,6 +20,7 @@ import {
   ResourceServerHttpError,
 } from "./owner-token.ts";
 import { type CanonicalReadWarning, extractReadWarnings } from "./read-envelope.ts";
+import { resolveManifestDisplayMark } from "./resolve-manifest-display-mark.ts";
 import type {
   RefAcquisitionCoverageSummary,
   RefCollectionReportEntry,
@@ -38,6 +34,7 @@ import { aggregateStreamRecordCounts } from "./stream-record-count-aggregate.ts"
 import { verifyDashboardSession } from "./verify-session.ts";
 
 export interface StreamSummary {
+  retained_record_count?: number | null;
   count_state?: "known" | "known_zero" | "unobserved" | "stale" | "unknown";
   /**
    * Orthogonal declaration/count state pair (`reconcile-active-summary-evidence`
@@ -65,6 +62,7 @@ export interface StreamRecord {
   emitted_at: string;
   id: string;
   object: "record";
+  expanded?: Record<string, StreamRecord | { data: StreamRecord[]; has_more: boolean; total?: number } | null>;
   /**
    * Logical byte length of this record's current `record_json`. Only
    * populated on the single-record-detail read (`getRecord()` below) — the
@@ -167,10 +165,19 @@ export interface ConnectorManifest {
   connector_key?: string;
   display_name?: string;
   /** Optional manifest-declared brand glyph; absent renders the Monogram fallback (see ConnectorIcon). */
-  icon?: {
-    color?: string | null;
-    kind?: string | null;
-    svg?: string | null;
+  icon?: ConnectorIconLike | null;
+  /** Server-side enrichment provenance; never read from or written to a manifest. */
+  resolvedIconSource?: "manifest" | "bundled" | "simple-icons";
+  /**
+   * Shipped manifests declare their brand glyph here as a relative path
+   * under the connector-manifests directory (e.g. "icons/amazon.svg"), not
+   * as inline SVG. listConnectorManifests() resolves this into `icon` above
+   * when `icon` itself is absent, so every other reader keeps consuming the
+   * single `icon` (inline_svg) shape.
+   */
+  brand?: {
+    background_color?: string | null;
+    icon?: string | null;
   } | null;
   name?: string;
   provider_id?: string;
@@ -198,53 +205,13 @@ export interface ConnectorManifest {
     } | null;
     modality?: string | null;
   } | null;
+  source?: { id?: string } | null;
   streams?: Array<{ name: string; [k: string]: unknown }>;
 }
 
-// Connector manifests ship in the repo at packages/polyfill-connectors/manifests.
-// The directory's location RELATIVE TO process.cwd() differs by runtime: the Next
-// standalone server runs with cwd=/app (monorepo root), while `next dev` / tests run
-// from apps/console — so a single `../../` assumption silently resolves to the wrong
-// place in one of them. (In the standalone image, `join(cwd,"..","..",…)` escaped
-// /app to filesystem root → ENOENT → readdir threw → ZERO manifest roles loaded →
-// every role-backed feed title fell back to the record's identity key (the bare-UUID
-// rows). Found live 2026-06-25.) Probe both layouts and use the first that resolves;
-// the lookup is memoized so the stat cost is paid once.
-const MANIFESTS_DIR_CANDIDATES = [
-  // standalone image / cwd = monorepo root
-  join(process.cwd(), "packages", "polyfill-connectors", "manifests"),
-  // cwd = apps/console (next dev, unit tests)
-  join(process.cwd(), "..", "..", "packages", "polyfill-connectors", "manifests"),
-];
-
-let resolvedManifestsDir: string | null | undefined;
-
-/** First candidate manifests dir that exists, or null if none (caller degrades). */
-async function manifestsDir(): Promise<string | null> {
-  if (resolvedManifestsDir !== undefined) {
-    return resolvedManifestsDir;
-  }
-  for (const candidate of MANIFESTS_DIR_CANDIDATES) {
-    try {
-      // First-match wins (returns on the first existing candidate), so
-      // checking every candidate up front with Promise.all would do
-      // unnecessary I/O on candidates after the first hit.
-      // biome-ignore lint/performance/noAwaitInLoops: see comment above.
-      const entries = await readdir(candidate);
-      if (entries.length > 0) {
-        resolvedManifestsDir = candidate;
-        return candidate;
-      }
-    } catch {
-      // not this layout — try the next candidate
-    }
-  }
-  resolvedManifestsDir = null;
-  return null;
-}
 const FRACTIONAL_SECONDS_RE = /\.\d+Z$/;
 
-async function authedFetch(path: string, params?: Record<string, string | number | undefined | null>) {
+async function authedFetch(path: string, params?: Record<string, string | string[] | number | undefined | null>) {
   // DAL gate. Memoized via React.cache, so fanned-out sibling fetches verify
   // exactly once per render — see ./verify-session.ts.
   await verifyDashboardSession();
@@ -253,7 +220,9 @@ async function authedFetch(path: string, params?: Record<string, string | number
   if (params) {
     for (const [k, v] of Object.entries(params)) {
       if (v !== undefined && v !== null && v !== "") {
-        url.searchParams.set(k, String(v));
+        for (const value of Array.isArray(v) ? v : [v]) {
+          url.searchParams.append(k, String(value));
+        }
       }
     }
   }
@@ -360,9 +329,10 @@ export async function queryRecords(
 
 /**
  * One time bucket from the `group_by_time` aggregate (the server's `groups[]`).
- * `key` is the ISO bucket-start (`YYYY-MM-DD` for day/week/month, `…THH:MM` for
- * hour) or null (the null/unparseable bucket). `count` is the TRUE total over
- * the filtered, grant-scoped corpus — not a loaded page.
+ * `key` is the ISO bucket-start (`YYYY-MM-DD` for day/week/month/quarter/year,
+ * `…THH:MM:SS±HH:MM` with the bucket's UTC offset for minute/hour) or null (the
+ * null/unparseable bucket). `count` is the TRUE total over the filtered,
+ * grant-scoped corpus — not a loaded page.
  */
 export interface AggregateTimeBucket {
   count: number;
@@ -518,9 +488,10 @@ export async function getRecord(
   connectorId: string,
   stream: string,
   recordId: string,
-  opts: ConnectionReadOptions = {}
+  opts: ConnectionReadOptions & { expand?: string[] } = {}
 ): Promise<StreamRecord> {
   const body = (await authedFetch(`/v1/streams/${encodeURIComponent(stream)}/records/${encodeURIComponent(recordId)}`, {
+    "expand[]": opts.expand,
     connection_id: opts.connectionId,
     connector_id: connectorId,
     connector_instance_id: opts.connectionId ? undefined : opts.connectorInstanceId,
@@ -787,33 +758,36 @@ export async function searchRecordsHybrid(
 }
 
 export async function listConnectorManifests(): Promise<ConnectorManifest[]> {
-  const dir = await manifestsDir();
-  if (!dir) {
-    // No manifest directory resolved under any known layout. Degrade to an empty
-    // set (the feed renders the honest GENERIC card for every stream) rather than
-    // throwing the whole dashboard page — but this is a deploy/path misconfig, not
-    // a normal state, so make it loud in the server logs.
-    console.error(
-      "[rs-client] connector manifests directory not found under any candidate layout; declared presentation roles will be UNAVAILABLE (feed titles fall back to identity keys). Candidates:",
-      MANIFESTS_DIR_CANDIDATES
-    );
-    return [];
+  return (await readConnectorManifests()).manifests;
+}
+
+export async function readConnectorManifests(): Promise<{
+  manifests: ConnectorManifest[];
+  unreadableConnectorIds: string[];
+}> {
+  const body = (await refFetch("/_ref/connector-manifests")) as {
+    data?: ConnectorManifest[];
+    unreadable_connector_ids?: unknown;
+  } | null;
+  if (!Array.isArray(body?.data)) {
+    throw new Error("Invalid connector manifest list from the reference server");
   }
-  const files = await readdir(dir);
-  const jsonFiles = files.filter((file) => file.endsWith(".json"));
-  const parsed = await Promise.all(
-    jsonFiles.map(async (file) => {
-      try {
-        const raw = await readFile(join(dir, file), "utf8");
-        return JSON.parse(raw) as ConnectorManifest;
-      } catch {
-        return null;
-      }
+
+  const { unreadable_connector_ids: unreadableConnectorIds = [] } = body;
+  if (!Array.isArray(unreadableConnectorIds) || !unreadableConnectorIds.every((id) => typeof id === "string")) {
+    throw new Error("Invalid unreadable connector IDs from the reference server");
+  }
+
+  // Optional icon files supplement the server's declarations in development.
+  const iconDir = resolvePackagedConnectorAssetDir();
+  const manifests = await Promise.all(
+    body.data.map(async (manifest) => {
+      const mark = await resolveManifestDisplayMark(manifest, iconDir);
+      return { ...manifest, icon: mark.icon, resolvedIconSource: mark.source };
     })
   );
-  const manifests = parsed.filter((m): m is ConnectorManifest => Boolean(m?.connector_id));
   manifests.sort((a, b) => a.connector_id.localeCompare(b.connector_id));
-  return manifests;
+  return { manifests, unreadableConnectorIds };
 }
 
 /** Server-owned catalog projection consumed by the live Add Source surface. */
@@ -1175,7 +1149,10 @@ async function resolveStreamDef(
   connectorId: string,
   streamName: string
 ): Promise<{ cursorField: string | null; declaredProps: string[] }> {
-  const manifests = await listConnectorManifests();
+  const { manifests, unreadableConnectorIds } = await readConnectorManifests();
+  if (unreadableConnectorIds.includes(connectorId)) {
+    throw new Error(`Could not read registered manifest for ${connectorId}`);
+  }
   const manifest = findManifestForConnectorId(manifests, connectorId);
   const streamDef = (manifest?.streams ?? []).find((s) => s.name === streamName) as StreamDef | undefined;
   const declaredProps = streamDef?.schema?.properties ? Object.keys(streamDef.schema.properties) : [];
@@ -1191,9 +1168,9 @@ async function resolveTotalRecords(
   try {
     const meta = (await getStreamMetadata(connectorId, streamName, opts)) as { record_count?: number };
     return typeof meta.record_count === "number" ? meta.record_count : 0;
-  } catch {
+  } catch (error) {
     // soft: health still works, just unknown total
-    return 0;
+    throw error;
   }
 }
 

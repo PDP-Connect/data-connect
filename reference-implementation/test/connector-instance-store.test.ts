@@ -30,6 +30,7 @@ import {
   deleteSqliteRecordRejectionsForConnectionWithinTransaction,
   insertOrReplaySqliteRecordRejection,
 } from "../server/stores/record-rejection-store.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const TOP_REGEX_0 = /injected record-purge failure/;
 const TOP_REGEX_1 = /injected post-purge cleanup failure/;
@@ -38,7 +39,7 @@ const noopDeleteRows = (_id: string) => undefined;
 const noopDeleteRejections = (_id: string, _ownerSubjectId: string) => undefined;
 
 function configuredPostgresUrl(): string {
-  const databaseUrl = process.env.PDPP_TEST_POSTGRES_URL;
+  const databaseUrl = configuredPostgresTestUrl;
   assert.ok(databaseUrl, "PDPP_TEST_POSTGRES_URL is required for this test");
   return databaseUrl;
 }
@@ -216,6 +217,12 @@ interface ConformanceStoreLike {
     now?: string;
   }) => ConnectorInstanceLike | Promise<ConnectorInstanceLike>;
   get: (connectorInstanceId: string) => (ConnectorInstanceLike | null) | Promise<ConnectorInstanceLike | null>;
+  getTombstoneByConnectionId: (
+    connectorInstanceId: string
+  ) =>
+    | { connectorId: string; ownerSubjectId: string }
+    | null
+    | Promise<{ connectorId: string; ownerSubjectId: string } | null>;
   getByBinding: (args: {
     ownerSubjectId: string;
     connectorId: string;
@@ -807,6 +814,14 @@ async function runConformance({
     purge: stubPurge(),
   });
   assert.equal(await driver.call("get", codexOriginal.connectorInstanceId), null, "row is gone after delete");
+  // The browser-profile purge retry finds a deleted connection by its id.
+  const tombstoneById = (await driver.call("getTombstoneByConnectionId", codexOriginal.connectorInstanceId)) as {
+    connectorId: string;
+    ownerSubjectId: string;
+  } | null;
+  assert.equal(tombstoneById?.connectorId, "codex");
+  assert.equal(tombstoneById?.ownerSubjectId, "owner_6");
+  assert.equal(await driver.call("getTombstoneByConnectionId", "cin_never_deleted"), null);
 
   // The resurrection attempt: a DIFFERENT device_id/source_instance_id (a
   // genuinely new enrollment), same owner/connector/source_kind/binding.
@@ -950,7 +965,7 @@ test("SQLite ConnectorInstanceStore.upsert migrates a legacy same-binding row in
     getDb()
       .prepare(
         `INSERT INTO connector_instances(connector_instance_id, owner_subject_id, connector_id, display_name, status, source_kind, source_binding_key, source_binding_json, created_at, updated_at, revoked_at)
-         VALUES(?, ?, 'codex', 'vivid-fish', 'active', 'local_device', ?, ?, ?, ?, NULL)`
+         VALUES(?, ?, 'codex', 'example-host', 'active', 'local_device', ?, ?, ?, ?, NULL)`
       )
       .run(
         legacyConnectorInstanceId,
@@ -959,7 +974,7 @@ test("SQLite ConnectorInstanceStore.upsert migrates a legacy same-binding row in
         JSON.stringify({
           device_id: "dexp_legacy",
           kind: "local_device",
-          local_binding_name: "vivid-fish",
+          local_binding_name: "example-host",
           source_instance_id: "dsrc_legacy",
         }),
         NOW,
@@ -974,9 +989,9 @@ test("SQLite ConnectorInstanceStore.upsert migrates a legacy same-binding row in
       connectorId: "codex",
       connectorInstanceId: legacyConnectorInstanceId,
       createdAt: NOW,
-      displayName: "vivid-fish",
+      displayName: "example-host",
       ownerSubjectId: "owner_1",
-      sourceBinding: { kind: "local_device", local_binding_name: "vivid-fish" },
+      sourceBinding: { kind: "local_device", local_binding_name: "example-host" },
       sourceBindingKey: "stable-key-kind-and-binding-name-only",
       sourceKind: "local_device",
       status: "active",
@@ -994,7 +1009,7 @@ test("SQLite ConnectorInstanceStore.upsert migrates a legacy same-binding row in
       "stable-key-kind-and-binding-name-only",
       "the stale key must be migrated to the current stable key"
     );
-    assert.deepEqual(resolved.sourceBinding, { kind: "local_device", local_binding_name: "vivid-fish" });
+    assert.deepEqual(resolved.sourceBinding, { kind: "local_device", local_binding_name: "example-host" });
 
     const rows = getDb()
       .prepare(
@@ -1025,9 +1040,9 @@ test("SQLite ConnectorInstanceStore.upsert migrates a legacy same-binding row in
           connectorId: "codex",
           connectorInstanceId: unrelatedId,
           createdAt: NOW,
-          displayName: "vivid-fish-2",
+          displayName: "example-host-2",
           ownerSubjectId: "owner_1",
-          sourceBinding: { kind: "local_device", local_binding_name: "vivid-fish-2" },
+          sourceBinding: { kind: "local_device", local_binding_name: "example-host-2" },
           sourceBindingKey: "a-second-stable-key",
           sourceKind: "local_device",
           status: "active",
@@ -1262,8 +1277,8 @@ test("SQLite deleteConnection erases schedule + row + device back-ref and refuse
       "active-run row preserved, not erased, on refusal"
     );
 
-    // Default-account binding → typed default_account_delete_unsupported, no
-    // purge, row untouched (I6 / Decision 1 fallback).
+    // Default-account binding → deletable (I6): the cascade runs, a tombstone
+    // is written, and implicit re-materialization is refused.
     const defaultId = makeDefaultAccountConnectorInstanceId("owner_1", "reddit");
     await store.ensureDefaultAccountConnection({
       connectorId: "reddit",
@@ -1272,23 +1287,21 @@ test("SQLite deleteConnection erases schedule + row + device back-ref and refuse
       ownerSubjectId: "owner_1",
     });
     let defaultPurge = 0;
+    await store.deleteConnection(defaultId, {
+      now: LATER,
+      ownerSubjectId: "owner_1",
+      purge: stubPurge({
+        onDeleteRows: () => {
+          defaultPurge += 1;
+        },
+      }),
+    });
+    assert.equal(defaultPurge, 1, "default-account delete runs the purge");
+    assert.equal(store.get(defaultId), null, "default-account row removed");
     await assert.rejects(
-      () =>
-        store.deleteConnection(defaultId, {
-          now: LATER,
-          ownerSubjectId: "owner_1",
-          purge: stubPurge({
-            onDeleteRows: () => {
-              defaultPurge += 1;
-            },
-          }),
-        }),
-      (err) => err instanceof ConnectorInstanceDeleteError && err.code === "default_account_delete_unsupported"
+      async () => await store.ensureDefaultAccountConnection({ connectorId: "reddit", now: LATER, ownerSubjectId: "owner_1" }),
+      (err) => err instanceof ConnectorInstanceDeleteError && err.code === "connection_tombstoned"
     );
-    assert.equal(defaultPurge, 0, "default-account delete never reaches purge");
-    const defaultRowAfterRefusal = store.get(defaultId);
-    assert.ok(defaultRowAfterRefusal, "get must return the row");
-    assert.equal(defaultRowAfterRefusal.status, "active", "default-account row untouched");
   } finally {
     closeDb();
   }
@@ -1937,7 +1950,7 @@ async function cleanConformanceFixtures() {
 }
 
 test("Postgres ConnectorInstanceStore conforms when PDPP_TEST_POSTGRES_URL is set", {
-  skip: !process.env.PDPP_TEST_POSTGRES_URL,
+  skip: !configuredPostgresTestUrl,
 }, async () => {
   await initPostgresStorage({ backend: "postgres", databaseUrl: configuredPostgresUrl() });
   try {
@@ -1956,7 +1969,7 @@ test("Postgres ConnectorInstanceStore conforms when PDPP_TEST_POSTGRES_URL is se
 });
 
 test("Postgres startup migration does not resurrect deleted or revoked local-device connections (skipped: PDPP_TEST_POSTGRES_URL unset)", {
-  skip: !process.env.PDPP_TEST_POSTGRES_URL,
+  skip: !configuredPostgresTestUrl,
 }, async () => {
   // Postgres counterpart of the SQLite startup-migration restart regression
   // above. bootstrapPostgresSchema (called by every initPostgresStorage)
@@ -2287,7 +2300,7 @@ test("SQLite updateStatus without sourceBindingPatch leaves source_binding_json 
 });
 
 test("Postgres updateStatus merges sourceBindingPatch into source_binding_json via jsonb ||, preserving existing keys", {
-  skip: !process.env.PDPP_TEST_POSTGRES_URL,
+  skip: !configuredPostgresTestUrl,
 }, async () => {
   const ownerSubjectId = "owner_pg_ttl_patch_test";
   await initPostgresStorage({ backend: "postgres", databaseUrl: configuredPostgresUrl() });

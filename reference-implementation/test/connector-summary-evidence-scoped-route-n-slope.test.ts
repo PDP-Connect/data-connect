@@ -31,8 +31,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-// biome-ignore lint/correctness/noUnresolvedImports: localized test assertion preserves its explicit contract.
-import Database from "better-sqlite3";
+import Database from "./helpers/sqlite-driver.ts";
 import { reconcileConnectorSummaryEvidence } from "../server/connector-summary-evidence-engine.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import {
@@ -43,6 +42,7 @@ import {
 } from "../server/postgres-storage.ts";
 import { getConnectorSummaryForRoute } from "../server/ref-control.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const NOW = "2026-07-17T00:00:00.000Z";
 
@@ -176,7 +176,7 @@ test(
 
 // ─── Postgres (gated) ───────────────────────────────────────────────────
 
-const POSTGRES_URL = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 
 async function seedPostgresTargetConnection() {
   await postgresQuery("DELETE FROM connectors WHERE connector_id = $1", [MANIFEST.connector_id]);

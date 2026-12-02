@@ -24,8 +24,13 @@ import {
   isTrustedMetadataRequestOrigin,
   protectedResourceMetadataUrlForResource,
   type ResolvePublicUrlRequest,
-  resolvePublicUrl,
 } from "../metadata.ts";
+import { productIconLinkHeader, productServerIcons } from "../product-icons.ts";
+import {
+  isAllowedMcpOrigin,
+  type ReachabilityContract,
+} from "../reachability-contract.ts";
+import { RESOURCE_UNCONFIGURED_CODE, RESOURCE_UNCONFIGURED_MESSAGE, trustedMcpResource } from "../trusted-resource.ts";
 
 const PROTECTED_RESOURCE_METADATA_URL_LOCAL = "protectedResourceMetadataUrl";
 
@@ -101,8 +106,12 @@ export interface MountRsHostedMcpContext {
    * internal RS base too (parity with the package path's child clients).
    */
   createRsClient: (options: { providerUrl: string; accessToken: string; fetch: typeof globalThis.fetch }) => unknown;
-  /** Resolved RS public URL (or null; adapter derives it per-request). */
-  readonly explicitResource: string | null | undefined;
+  /**
+   * This server's own resource address from `trusted-resource.ts` (configuration or the bound
+   * loopback listener, never the request). Null: nothing trustworthy is configured, so `/mcp`
+   * answers 503 instead of guessing from Host.
+   */
+  readonly resolveTrustedResourceBase: () => string | null;
   /** From auth.js: resolve active grant-package members for a package token. */
   getGrantPackageAccess: (packageId: string) => Promise<GrantPackageAccess | null>;
   /**
@@ -116,7 +125,7 @@ export interface MountRsHostedMcpContext {
    * EXPLICITLY from `opts.rsInternalUrl` or the operator's `PDPP_RS_URL`
    * (see `startServer`) — a loopback/cluster address, NOT request-derived from
    * `Host`/`X-Forwarded-*`. NOTE: it is intentionally NOT the bare
-   * `referenceTopology.rsInternalUrl` default (`http://localhost:7663`): that
+   * `referenceTopology.rsInternalUrl` default (`http://127.0.0.1:7663`): that
    * default is skipped so ephemeral-port test harnesses and deployments that
    * do not set `PDPP_RS_URL` resolve this to null and fall back to the public
    * resource (current behavior preserved). Used as the child fetch base only;
@@ -136,6 +145,8 @@ export interface MountRsHostedMcpContext {
   requireToken: Middleware;
   /** PDPP_TRUSTED_HOSTS allowlist (or null). */
   readonly trustedMetadataHosts: string | null | undefined;
+  /** Parsed origin contract enforced at the server boundary. */
+  readonly reachabilityContract?: ReachabilityContract;
 }
 
 function addMcpWebRequestHeader(headers: Headers, name: string, value: string | string[] | undefined): void {
@@ -221,23 +232,26 @@ async function sendWebResponse(
   res.send(body);
 }
 
-function hostedMcpIconUrl(resource: string): string {
-  return new URL("/icon.svg", resource).toString();
-}
-
-function hostedMcpIcons(resource: string): readonly McpServerIcon[] {
-  return [{ mimeType: "image/svg+xml", sizes: ["any"], src: hostedMcpIconUrl(resource) }];
-}
-
-function hostedMcpIconLink(resource: string): string {
-  return `<${hostedMcpIconUrl(resource)}>; rel="icon"; type="image/svg+xml"`;
-}
-
 export function mountRsHostedMcp(app: AppLike, ctx: MountRsHostedMcpContext): void {
-  const { explicitResource, internalResource, trustedMetadataHosts, referenceRevision } = ctx;
+  const {
+    resolveTrustedResourceBase,
+    internalResource,
+    reachabilityContract,
+    trustedMetadataHosts,
+    referenceRevision,
+  } = ctx;
 
   function requireTrustedHostedMcpResource(req: RouteRequest, res: RouteResponse, next: () => void): void {
-    if (isTrustedMetadataRequestOrigin(req, explicitResource, trustedMetadataHosts)) {
+    if (reachabilityContract && !isAllowedMcpOrigin(req, reachabilityContract)) {
+      ctx.pdppError(
+        res,
+        403,
+        "invalid_origin",
+        "Origin is not allowed for MCP. Set PDPP_REFERENCE_ORIGIN to the published origin."
+      );
+      return;
+    }
+    if (isTrustedMetadataRequestOrigin(req, resolveTrustedResourceBase(), trustedMetadataHosts)) {
       next();
       return;
     }
@@ -250,10 +264,12 @@ export function mountRsHostedMcp(app: AppLike, ctx: MountRsHostedMcpContext): vo
   }
 
   function setHostedMcpProtectedResourceMetadata(req: RouteRequest, res: RouteResponse, next: () => void): void {
-    if (isTrustedMetadataRequestOrigin(req, explicitResource, trustedMetadataHosts)) {
-      const resource = resolvePublicUrl(req, explicitResource);
-      res.locals[PROTECTED_RESOURCE_METADATA_URL_LOCAL] = protectedResourceMetadataUrlForResource(`${resource}/mcp`);
-      res.setHeader("link", hostedMcpIconLink(resource));
+    const resource = resolveTrustedResourceBase();
+    if (resource && isTrustedMetadataRequestOrigin(req, resource, trustedMetadataHosts)) {
+      res.locals[PROTECTED_RESOURCE_METADATA_URL_LOCAL] = protectedResourceMetadataUrlForResource(
+        trustedMcpResource(resource)
+      );
+      res.setHeader("link", productIconLinkHeader(resource));
     }
     next();
   }
@@ -266,7 +282,14 @@ export function mountRsHostedMcp(app: AppLike, ctx: MountRsHostedMcpContext): vo
   ): Promise<McpServerOptions | null> {
     const access = await ctx.getGrantPackageAccess(req.tokenInfo?.grant_package_id as string);
     if (!access || access.members.length === 0) {
-      ctx.pdppError(res, 403, "package_revoked", "Grant package is revoked or has no active members");
+      const metadataUrl = res.locals[PROTECTED_RESOURCE_METADATA_URL_LOCAL];
+      if (typeof metadataUrl === "string" && metadataUrl) {
+        res.setHeader(
+          "WWW-Authenticate",
+          `Bearer resource_metadata="${metadataUrl.replace(/["\\]/g, "\\$&")}", error="invalid_token"`
+        );
+      }
+      ctx.pdppError(res, 401, "authentication_error", "Grant package is revoked or has no active members");
       return null;
     }
     const rsClient = ctx.createPackageRsClient({
@@ -279,7 +302,7 @@ export function mountRsHostedMcp(app: AppLike, ctx: MountRsHostedMcpContext): vo
       fetch: globalThis.fetch,
       providerUrl: resource,
       rsClient,
-      serverIcons: hostedMcpIcons(resource),
+      serverIcons: productServerIcons(resource),
       serverName: "pdpp-reference-mcp",
       serverVersion: referenceRevision,
     } satisfies McpServerOptions;
@@ -309,7 +332,7 @@ export function mountRsHostedMcp(app: AppLike, ctx: MountRsHostedMcpContext): vo
       fetch: globalThis.fetch,
       providerUrl: resource,
       rsClient,
-      serverIcons: hostedMcpIcons(resource),
+      serverIcons: productServerIcons(resource),
       serverName: "pdpp-reference-mcp",
       serverVersion: referenceRevision,
     };
@@ -331,7 +354,11 @@ export function mountRsHostedMcp(app: AppLike, ctx: MountRsHostedMcpContext): vo
 
   async function handleHostedMcp(req: RouteRequest, res: RouteResponse): Promise<void> {
     // Advertised identity (what clients discover and call) — always public.
-    const resource = resolvePublicUrl(req, explicitResource);
+    const resource = resolveTrustedResourceBase();
+    if (!resource) {
+      ctx.pdppError(res, 503, RESOURCE_UNCONFIGURED_CODE, RESOURCE_UNCONFIGURED_MESSAGE);
+      return;
+    }
     // Server-internal fetch base for the adapter's own child-grant self-calls.
     // Prefer the operator-configured internal RS base; fall back to the
     // advertised public resource when none is configured (current behavior).
@@ -347,7 +374,7 @@ export function mountRsHostedMcp(app: AppLike, ctx: MountRsHostedMcpContext): vo
 
     const webRequest = buildMcpWebRequest(req, resource);
     const response = await ctx.handleStreamableHttpRequest(webRequest, mcpServerOptions);
-    await sendWebResponse(res, response, { iconLink: hostedMcpIconLink(resource) });
+    await sendWebResponse(res, response, { iconLink: productIconLinkHeader(resource) });
   }
 
   const middlewareChain = [

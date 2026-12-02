@@ -33,6 +33,8 @@ import { closeDb, getDb, initDb } from "../server/db.ts";
 import { reconcilePolyfillManifests } from "../server/polyfill-manifest-reconcile.ts";
 import { ingestRecord as ingestRecordUntyped } from "../server/records.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
+import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
+import { installCollectionProfiles, readCollectionProfileFixture } from "./helpers/installed-collection-profiles.ts";
 
 const REGEXP_1 = /seed-flip/;
 const REGEXP_2 = /2 record/;
@@ -71,7 +73,7 @@ const ingestRecordForInstance = ingestRecordUntyped as (
 const CONNECTOR_ID = "seed-flip";
 
 function referenceFixtureManifest(overrides: Partial<Manifest> = {}): Manifest {
-  return {
+  return withFixtureSourceDeclaration({
     connector_id: CONNECTOR_ID,
     connector_key: CONNECTOR_ID,
     display_name: "Seed flip fixture (reference shape)",
@@ -98,13 +100,13 @@ function referenceFixtureManifest(overrides: Partial<Manifest> = {}): Manifest {
     ],
     version: "1.0.0",
     ...overrides,
-  };
+  });
 }
 
 function shippedPolyfillManifest(overrides: Partial<Manifest> = {}): Manifest {
   // Same connector_id but different (version, sorted-stream-names)
   // fingerprint, matching the real spotify reference→polyfill drift shape.
-  return {
+  return withFixtureSourceDeclaration({
     connector_id: CONNECTOR_ID,
     connector_key: CONNECTOR_ID,
     display_name: "Seed flip fixture (polyfill shape)",
@@ -147,7 +149,7 @@ function shippedPolyfillManifest(overrides: Partial<Manifest> = {}): Manifest {
     ],
     version: "0.1.0",
     ...overrides,
-  };
+  });
 }
 
 function withTmpDb(fn: (ctx: { dir: string }) => Promise<void>): () => Promise<void> {
@@ -466,7 +468,7 @@ const GENERATION_STORAGE_CONNECTOR_ID = "generation-fixture";
 
 function generationManifestV1(overrides: Partial<Manifest> = {}): Manifest {
   const connectorId = overrides.connector_id ?? GENERATION_CONNECTOR_ID;
-  return {
+  return withFixtureSourceDeclaration({
     connector_id: connectorId,
     connector_key: connectorId,
     display_name: "Generation fixture connector",
@@ -488,7 +490,7 @@ function generationManifestV1(overrides: Partial<Manifest> = {}): Manifest {
     ],
     version: "0.1.0",
     ...overrides,
-  };
+  });
 }
 
 function generationManifestV2(overrides: Partial<Manifest> = {}): Manifest {
@@ -1089,5 +1091,80 @@ test(
 
     assert.equal(summary.scanned, 1, "the manifest file was scanned");
     assert.equal(summary.disabled_reason, null, "a real scan carries no disabled_reason");
+  })
+);
+
+test(
+  "reconciliation from the install store repairs a persisted manifest that drifted from the installed profile",
+  withTmpDb(async ({ dir }) => {
+    const installed = readCollectionProfileFixture("gmail") as unknown as Manifest;
+    const { store } = await installCollectionProfiles(join(dir, "installs"), [installed as Record<string, unknown>]);
+    await registerConnector({ ...installed, display_name: "Stale persisted name" });
+
+    const summary = await reconcilePolyfillManifests({
+      enabled: true,
+      installStore: store,
+      log: () => {
+        /* intentionally empty */
+      },
+      referenceFixturesDir: writeManifestsDir(dir, "reference", {}),
+    });
+
+    assert.equal(summary.scanned, 1);
+    assert.equal(summary.updated, 1, "the drifted row is re-registered from the verified install");
+    assert.equal((await getConnectorManifest(installed.connector_id))?.display_name, installed.display_name);
+  })
+);
+
+test(
+  "reconciliation from the install store skips an install whose bytes changed",
+  withTmpDb(async ({ dir }) => {
+    const { records, store } = await installCollectionProfiles(join(dir, "installs"), [
+      readCollectionProfileFixture("gmail"),
+    ]);
+    writeFileSync(join(records[0]?.root ?? "", "dist", "collection-profile.mjs"), "tampered\n");
+
+    const lines: string[] = [];
+    const summary = await reconcilePolyfillManifests({
+      enabled: true,
+      installStore: store,
+      log: (line) => lines.push(line),
+      referenceFixturesDir: writeManifestsDir(dir, "reference", {}),
+    });
+
+    assert.equal(summary.scanned, 1);
+    assert.equal(summary.errors, 1, "an unverified install counts as an error");
+    assert.equal(summary.registered, 0, "an unverified install's manifest is never registered");
+    assert.ok(lines.some((line) => line.includes("skipping unverified install gmail")));
+  })
+);
+
+test(
+  "reconciliation skips a shipped manifest that repeats an object key instead of registering its last value",
+  withTmpDb(async ({ dir }) => {
+    const manifestsDir = join(dir, "polyfill");
+    mkdirSync(manifestsDir, { recursive: true });
+    // Two `version` members: JSON.parse would keep the second and hide the first.
+    const text = JSON.stringify(shippedPolyfillManifest(), null, 2).replace(
+      '"version"',
+      '"version": "9.9.9",\n  "version"'
+    );
+    assert.match(text, /"version": "9\.9\.9"/);
+    writeFileSync(join(manifestsDir, "seed-flip.json"), text);
+
+    const lines: string[] = [];
+    const summary = await reconcilePolyfillManifests({
+      enabled: true,
+      log: (line) => lines.push(line),
+      manifestsDir,
+      referenceFixturesDir: join(dir, "absent"),
+    });
+
+    assert.equal(await getConnectorManifest(CONNECTOR_ID), null, "the ambiguous manifest was not registered");
+    assert.equal(summary.updated, 0);
+    assert.ok(
+      lines.some((line) => line.includes("skipping malformed manifest") && line.includes("duplicate_json_key")),
+      `the skip names the duplicate key: ${lines.join(" | ")}`
+    );
   })
 );

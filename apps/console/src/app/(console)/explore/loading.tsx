@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
-import { ListLoadingSkeleton } from "../components/route-loading.tsx";
+import { NamedPageLoadingSkeleton } from "../components/named-page-loading.tsx";
+import { EXPLORE_LOADING_MESSAGE } from "./explore-presentation.ts";
 
 /**
  * Route-level loading state for the Records Explorer.
@@ -15,8 +16,13 @@ import { ListLoadingSkeleton } from "../components/route-loading.tsx";
  */
 export default function ExploreLoading() {
   return (
-    <RecordroomShellWithPalette build="pdpp 0.1.0" host="this server">
-      <ListLoadingSkeleton label="records" rows={8} />
+    <RecordroomShellWithPalette host="this server">
+      <div className="mx-auto w-full max-w-5xl">
+        <NamedPageLoadingSkeleton label="records" rows={8} shape="list" showSlowLoad title="Explore" />
+        <p aria-live="polite" className="rr-g-text-small mt-4 text-muted-foreground" role="status">
+          {EXPLORE_LOADING_MESSAGE}
+        </p>
+      </div>
     </RecordroomShellWithPalette>
   );
 }

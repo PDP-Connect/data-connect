@@ -30,15 +30,22 @@
  */
 
 import assert from "node:assert/strict";
+import "./helpers/configured-console-origin.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { getGrantPackageAccess, introspect } from "../server/auth.ts";
 import { canonicalConnectorKeyFromManifest } from "../server/connector-key.ts";
 import { getDb } from "../server/db.ts";
+import { parseHostedMcpSelection } from "../server/hosted-mcp-selection.ts";
 import { startServer as startServerUntyped } from "../server/index.ts";
+import {
+  computeHostedMcpDecisionDigest,
+  type HostedMcpConsentChallengeModel,
+} from "../server/routes/as-consent-ui-helpers.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -219,26 +226,6 @@ function assertNoSecretMaterial(value: unknown, path = "$"): void {
   }
 }
 
-function renderedHostedMcpStreamValues(html: string): string[] {
-  return [
-    ...html.matchAll(/<input[^>]*name="stream"[^>]*value="([^"]+)"[^>]*data-hosted-mcp-stream-checkbox[^>]*>/g),
-  ].map((match) => {
-    const [, value] = match;
-    assert.ok(value, "stream checkbox input must carry a value attribute");
-    return value;
-  });
-}
-
-function renderedHostedMcpSourceValues(html: string): string[] {
-  return [
-    ...html.matchAll(/<input[^>]*name="selection"[^>]*value="([^"]+)"[^>]*data-hosted-mcp-source-checkbox[^>]*>/g),
-  ].map((match) => {
-    const [, value] = match;
-    assert.ok(value, "source checkbox input must carry a value attribute");
-    return value;
-  });
-}
-
 async function closeServer(server: TestServerHandle): Promise<void> {
   server.asServer.closeAllConnections();
   server.rsServer.closeAllConnections();
@@ -339,40 +326,49 @@ async function completeMultiSourcePackageFlow({
   authorizeUrl.searchParams.set("code_challenge_method", "S256");
 
   const pickerResp = await fetch(authorizeUrl, { redirect: "manual" });
-  assert.equal(pickerResp.status, 200);
-  const pickerHtml = await pickerResp.text();
-
-  const params = new URLSearchParams();
-  params.append("client_id", client.client_id);
-  params.append("redirect_uri", "https://client.example/callback");
-  params.append("response_type", "code");
-  params.append("state", state);
-  params.append("code_challenge", challenge);
-  params.append("code_challenge_method", "S256");
+  assert.equal(pickerResp.status, 302, "picker authorization hands off to the console");
+  const location = pickerResp.headers.get("location");
+  assert.ok(location, "picker handoff must carry a redirect location");
+  const consentChallenge = new URL(location).searchParams.get("challenge");
+  assert.ok(consentChallenge, "picker handoff must name a consent challenge");
+  const modelResponse = await fetchJson(`${asUrl}/oauth/authorize/consent-challenges/${consentChallenge}`);
+  assert.equal(modelResponse.status, 200);
+  const model = modelResponse.body as HostedMcpConsentChallengeModel;
   const selectedConnectorIds = new Set(connectorIds);
-  for (const sourceValue of renderedHostedMcpSourceValues(pickerHtml)) {
-    const decoded = JSON.parse(Buffer.from(sourceValue, "base64url").toString("utf8")) as { connector_id?: string };
-    if (decoded.connector_id && selectedConnectorIds.has(decoded.connector_id)) {
-      params.append("selection", sourceValue);
-    }
-  }
-  // Mirror explicit whole-source approval: submit every stream value for the
-  // selected sources. Narrowing cases construct their own form submissions.
-  for (const streamValue of renderedHostedMcpStreamValues(pickerHtml)) {
-    params.append("stream", streamValue);
-  }
-
-  const approveResp = await fetch(`${asUrl}/oauth/authorize/mcp-package`, {
-    body: params.toString(),
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    method: "POST",
-    redirect: "manual",
+  const chosen = model.sources.filter((source) => {
+    const selection = parseHostedMcpSelection(source.selectionValue);
+    return selection !== null && selectedConnectorIds.has(selection.connectorId);
   });
-  const approveBody = await approveResp.clone().text();
-  assert.equal(approveResp.status, 302, approveBody);
-  const location = approveResp.headers.get("location");
-  assert.ok(location, "approve response must carry a redirect location");
-  const callback = new URL(location);
+  assert.equal(chosen.length, connectorIds.length, "every requested connector must be available for approval");
+
+  // Submit the same reviewed, whole-source decision as the console. Keep both
+  // review and decision bindings so this helper exercises the security gates.
+  const approve = await fetchJson(`${asUrl}/oauth/authorize/consent-challenges/${consentChallenge}/accept`, {
+    body: JSON.stringify({
+      access_mode: "continuous",
+      decision_digest: computeHostedMcpDecisionDigest({
+        accessMode: "continuous",
+        clientId: client.client_id,
+        grantExpiry: model.grantExpiry.defaultId,
+        sources: chosen.map((source) => ({
+          sourceKey: source.id,
+          streamNames: source.streams.map((stream) => stream.name).sort(),
+        })),
+      }),
+      grant_expiry: model.grantExpiry.defaultId,
+      review_digest: model.reviewDigest,
+      source_id: chosen.map((source) => source.id),
+      stream: chosen.flatMap((source) => source.streams.map((stream) => stream.id)),
+    }),
+    headers: { Accept: "application/json", "Content-Type": "application/json" },
+    method: "POST",
+  });
+  assert.equal(approve.status, 200, JSON.stringify(approve.body));
+  const redirectUrl = (approve.body as { redirect_url?: string }).redirect_url;
+  assert.ok(redirectUrl, "approval must carry a callback URL");
+  const callback = new URL(redirectUrl);
+  assert.equal(callback.origin, "https://client.example");
+  assert.equal(callback.searchParams.get("state"), state);
   const code = callback.searchParams.get("code");
   assert.ok(code);
 
@@ -593,9 +589,20 @@ test("POST /_ref/grant-packages/:id/revoke surfaces partial child failure withou
     assert.ok(brokenChild?.grant_id);
     assert.ok(healthyChild?.grant_id);
 
-    getDb()
-      .prepare("UPDATE grants SET grant_json = ? WHERE grant_id = ?")
-      .run('{"not":"a valid persisted grant"}', brokenChild.grant_id);
+    const beforeAccess = await getGrantPackageAccess(packageId);
+    assert.ok(beforeAccess && Array.isArray(beforeAccess.members));
+    const healthyToken = beforeAccess.members.find((member) => member.grant_id === healthyChild.grant_id)?.token;
+    const brokenToken = beforeAccess.members.find((member) => member.grant_id === brokenChild.grant_id)?.token;
+    assert.equal(typeof healthyToken, "string");
+    assert.equal(typeof brokenToken, "string");
+
+    // Fail the real storage transaction for one child, after its token
+    // updates, so the test also checks rollback and partial-result reporting.
+    const quotedId = getDb().prepare("SELECT quote(?) AS id").get<{ id: string }>(brokenChild.grant_id);
+    assert.ok(quotedId);
+    getDb().exec(`CREATE TRIGGER fail_one_child_revoke BEFORE UPDATE OF status ON grants
+      WHEN OLD.grant_id = ${quotedId.id} AND NEW.status = 'revoked'
+      BEGIN SELECT RAISE(ABORT, 'injected child revoke failure'); END`);
 
     const revoke = await fetchJson(`${asUrl}/_ref/grant-packages/${encodeURIComponent(packageId)}/revoke`, {
       body: "{}",
@@ -614,7 +621,7 @@ test("POST /_ref/grant-packages/:id/revoke surfaces partial child failure withou
     const [notRevokedChild] = revokeResult.not_revoked_child_grants;
     assert.ok(notRevokedChild);
     assert.equal(notRevokedChild.grant_id, brokenChild.grant_id);
-    assert.equal(notRevokedChild.error.code, "grant_invalid");
+    assert.equal(notRevokedChild.error.code, "SQLITE_CONSTRAINT_TRIGGER");
     assertNoSecretMaterial(revokeResult);
 
     const detail = await fetchJson(`${asUrl}/_ref/grant-packages/${encodeURIComponent(packageId)}`);
@@ -630,6 +637,69 @@ test("POST /_ref/grant-packages/:id/revoke surfaces partial child failure withou
     assert.equal(healthyChildRow.member_status, "revoked");
     assert.equal(brokenChildRow.grant_status, "active");
     assert.equal(brokenChildRow.member_status, "active");
+    const access = await getGrantPackageAccess(packageId);
+    assert.ok(access && Array.isArray(access.members));
+    assert.deepEqual(
+      access.members.map((member) => member.grant_id),
+      [brokenChild.grant_id]
+    );
+    assert.equal((await introspect(healthyToken)).active, false);
+    assert.equal((await introspect(brokenToken)).active, true);
+    const healthyTokens = getDb()
+      .prepare("SELECT COUNT(*) AS total, SUM(revoked) AS revoked FROM tokens WHERE grant_id = ?")
+      .get<{ total: number; revoked: number }>(healthyChild.grant_id);
+    assert.ok(healthyTokens && healthyTokens.total > 0);
+    assert.equal(healthyTokens.revoked, healthyTokens.total);
+    const tokenCounts = getDb()
+      .prepare("SELECT COUNT(*) AS total, SUM(revoked) AS revoked FROM tokens WHERE grant_id = ?")
+      .get<{ total: number; revoked: number }>(brokenChild.grant_id);
+    assert.ok(tokenCounts && tokenCounts.total > 0);
+    assert.equal(tokenCounts.revoked, 0, "the failed child transaction rolls back token revocation");
+  } finally {
+    await closeServer(server);
+  }
+});
+
+test("package revoke still revokes an invalid stored child grant", async () => {
+  const server = await startTestServer();
+  const asUrl = `http://localhost:${server.asPort}`;
+  try {
+    const spotify = await registerConnector(asUrl, "spotify");
+    const github = await registerConnector(asUrl, "github");
+    const client = await registerAuthCodeClient(asUrl);
+    const { packageId } = await completeMultiSourcePackageFlow({
+      asUrl,
+      client,
+      connectorIds: [spotify.connector_id, github.connector_id],
+    });
+    const detail = await fetchJson(`${asUrl}/_ref/grant-packages/${encodeURIComponent(packageId)}`);
+    const [child] = (detail.body as GrantPackageDetail).children;
+    assert.ok(child);
+    const beforeAccess = await getGrantPackageAccess(packageId);
+    assert.ok(beforeAccess && Array.isArray(beforeAccess.members));
+    const token = beforeAccess.members.find((member) => member.grant_id === child.grant_id)?.token;
+    assert.equal(typeof token, "string");
+    assert.equal((await introspect(token)).active, true);
+    getDb()
+      .prepare("UPDATE grants SET grant_json = ? WHERE grant_id = ?")
+      .run('{"not":"a valid persisted grant"}', child.grant_id);
+    const revoke = await fetchJson(`${asUrl}/_ref/grant-packages/${encodeURIComponent(packageId)}/revoke`, {
+      body: "{}",
+      headers: { "Content-Type": "application/json" },
+      method: "POST",
+    });
+    assert.equal(revoke.status, 200);
+    const result = revoke.body as RevokeResult;
+    assert.equal(result.status, "revoked");
+    assert.ok(result.revoked_child_grants.includes(child.grant_id));
+    assert.deepEqual(result.not_revoked_child_grants, []);
+    assert.equal((await introspect(token)).active, false);
+    const tokens = getDb()
+      .prepare("SELECT COUNT(*) AS total, SUM(revoked) AS revoked FROM tokens WHERE grant_id = ?")
+      .get<{ total: number; revoked: number }>(child.grant_id);
+    assert.ok(tokens && tokens.total > 0);
+    assert.equal(tokens.revoked, tokens.total);
+    assert.equal(await getGrantPackageAccess(packageId), null);
   } finally {
     await closeServer(server);
   }

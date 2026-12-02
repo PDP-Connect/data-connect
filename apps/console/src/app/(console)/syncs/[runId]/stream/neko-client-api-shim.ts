@@ -24,7 +24,9 @@ import {
   setNekoRemoteInputFocused,
   startNeko,
   stopNeko,
+  typeNekoKeyForAdapter,
 } from "./neko-client.ts";
+import { planTypedText } from "./stream-typed-text.ts";
 
 /**
  * Construct a NekoClientApi bound to the module-singleton neko-client.ts
@@ -92,6 +94,10 @@ export function createNekoClientApi(opts?: {
       dispatchNekoKeysymForAdapter(keysym);
     },
     sendText(text: string): boolean {
+      const plan = planTypedText(text);
+      if (plan.kind === "keys") {
+        return plan.keys.every((key) => typeNekoKeyForAdapter(key));
+      }
       return pasteTextIntoNeko(text, { focusKeyboardAfterPaste: false });
     },
     setRemoteInputFocused(focused: boolean): void {

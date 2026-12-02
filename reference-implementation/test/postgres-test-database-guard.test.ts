@@ -20,10 +20,14 @@
  */
 
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 // biome-ignore lint/correctness/noUnresolvedImports: Biome cannot resolve this installed package export; Node and TypeScript resolve it.
 import pg from "pg";
+import { deriveDedicatedPostgresTemplateName, dropPostgresTestTemplate } from "../scripts/postgres-test-template.ts";
 import {
   assertTestDatabase,
   claimAlreadyAdmittedTestDatabaseChildAttachment,
@@ -34,6 +38,8 @@ import {
   testDatabaseGuardActive,
 } from "../server/postgres-test-database-guard.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 
 const REFUSAL_HEADLINE_PATTERN = /REFUSING to run tests against/;
 const SENTINEL_TABLE_PATTERN = new RegExp(TEST_DATABASE_SENTINEL_TABLE);
@@ -42,7 +48,7 @@ const SENTINEL_TABLE_PATTERN = new RegExp(TEST_DATABASE_SENTINEL_TABLE);
 const CREDENTIAL_LEAK_PATTERN = /:[^/@]*@/;
 const OWNER_ROW_COUNT_PATTERN = /already holds 1 row\(s\)/;
 
-const POSTGRES_URL = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 const POSTGRES_SKIP = POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL unset or non-dedicated";
 
 function adminUrl(baseUrl: string): string {
@@ -58,8 +64,11 @@ function urlForDb(baseUrl: string, dbName: string): string {
 }
 
 /** Create a throwaway database and hand its URL to `body`, dropping it after. */
-async function withScratchDatabase(baseUrl: string, body: (url: string, dbName: string) => Promise<void>) {
-  const dbName = `pdpp_guardproof_${randomBytes(6).toString("hex")}`;
+async function withScratchDatabase(
+  baseUrl: string,
+  body: (url: string, dbName: string) => Promise<void>,
+  dbName = `pdpp_test_guardproof_${randomBytes(4).toString("hex")}_0`
+) {
   const admin = new pg.Client({ connectionString: adminUrl(baseUrl) });
   await admin.connect();
   await admin.query(`CREATE DATABASE "${dbName}"`);
@@ -85,6 +94,17 @@ async function exec(url: string, sql: string) {
 }
 
 // --- Direction 1: REFUSE a production-shaped database -----------------------
+
+test("provisioning refuses a non-test database name before connecting", async (t) => {
+  const connect = t.mock.method(pg.Client.prototype, "connect", () => {
+    throw new Error("unexpected PostgreSQL connection attempt");
+  });
+  await assert.rejects(
+    provisionTestDatabase("postgresql://postgres@127.0.0.1:55447/non_test_database"),
+    ProductionDatabaseRefusedError
+  );
+  assert.equal(connect.mock.callCount(), 0);
+});
 
 test("guard REFUSES a production-shaped database that carries no test sentinel", { skip: POSTGRES_SKIP }, async () => {
   assert.ok(POSTGRES_URL);
@@ -336,4 +356,81 @@ test("guard activates for test lanes and stays inert for product boots", () => {
   // requirement -- the guard must not be able to break the real server.
   assert.equal(testDatabaseGuardActive({ PDPP_DATABASE_URL: "postgresql://prod/pdpp" }), false);
   assert.equal(testDatabaseGuardActive({}), false);
+});
+
+const runNode = promisify(execFile);
+function refusedTarget(name: string) {
+  return (error: Error & { stdout?: string; stderr?: string }) => {
+    const output = `${error.stdout ?? ""}${error.stderr ?? ""}`;
+    return output.includes("PDPP_PRODUCTION_DATABASE_REFUSED") && output.includes(name);
+  };
+}
+
+for (const [file, testName, invalidTarget] of [
+  ["backup-table-inventory-postgres.test.ts", "preserves every required durable table", "source"],
+  ["backup-table-inventory-postgres.test.ts", "preserves every required durable table", "restore"],
+  ["lexical-index-skip-unchanged-postgres.test.ts", "re-publishing identical fields", "source"],
+  ["semantic-index-skip-unchanged-postgres.test.ts", "semantic publish writes only changed scopes", "source"],
+] as const) {
+  test(`${file} refuses an unmarked ${invalidTarget} before setup`, { skip: POSTGRES_SKIP }, async () => {
+    assert.ok(POSTGRES_URL);
+    await withScratchDatabase(POSTGRES_URL, async (url, name) => {
+      await exec(url, "CREATE TABLE public.keep_me (id integer)");
+      const testFile = fileURLToPath(new URL(file, import.meta.url));
+      const env = { ...process.env };
+      delete env.NODE_TEST_CONTEXT;
+      // Use a second marked source for restore-only refusal. A failure here
+      // must precede writes to either database.
+      const run = (sourceUrl: string, restoreUrl: string) =>
+        runNode(process.execPath, ["--import", "tsx", "--test", "--test-name-pattern", testName, testFile], {
+          env: { ...env, PDPP_TEST_POSTGRES_URL: sourceUrl, PDPP_TEST_POSTGRES_RESTORE_URL: restoreUrl },
+        });
+      if (invalidTarget === "restore") {
+        await withScratchDatabase(POSTGRES_URL as string, async (sourceUrl) => {
+          await provisionTestDatabase(sourceUrl);
+          await exec(sourceUrl, "CREATE TABLE public.keep_me (id integer)");
+          await assert.rejects(run(sourceUrl, url), refusedTarget(name));
+          await exec(sourceUrl, "SELECT * FROM public.keep_me");
+        });
+      } else {
+        await assert.rejects(run(url, POSTGRES_URL as string), refusedTarget(name));
+      }
+      await exec(url, `SELECT * FROM public.keep_me;
+        DO $$ BEGIN
+          IF to_regclass('pdpp_test_guard.pdpp_test_database_sentinel') IS NOT NULL THEN
+            RAISE EXCEPTION 'test setup created a marker on the unmarked target';
+          END IF;
+        END $$;`);
+    });
+  });
+}
+
+test("temporary and template helpers refuse unmarked bases before dropping an existing database", {
+  skip: POSTGRES_SKIP,
+}, async () => {
+  assert.ok(POSTGRES_URL);
+  const templateName = deriveDedicatedPostgresTemplateName(randomBytes(4).toString("hex"));
+  await withScratchDatabase(POSTGRES_URL, async (url, databaseName) => {
+    await exec(url, "CREATE TABLE public.keep_me (id integer)");
+    await assert.rejects(
+      withTemporaryPostgresDatabase({ connectionString: url, databaseName }, async () => {
+        assert.fail("temporary database callback ran");
+      }),
+      ProductionDatabaseRefusedError
+    );
+    await assert.rejects(dropPostgresTestTemplate(url, "non_test_database"), /REFUSING/);
+    await assert.rejects(dropPostgresTestTemplate(url, templateName), ProductionDatabaseRefusedError);
+    await assert.rejects(
+      dropPostgresTestTemplate(POSTGRES_URL as string, templateName),
+      /does not match a provisioned test template/
+    );
+    await exec(url, "SELECT * FROM public.keep_me");
+    await assert.rejects(
+      withTemporaryPostgresDatabase({ connectionString: POSTGRES_URL as string, databaseName }, async () => {
+        assert.fail("temporary database callback ran");
+      }),
+      { code: "42P04" }
+    );
+    await exec(url, "SELECT * FROM public.keep_me");
+  }, templateName);
 });

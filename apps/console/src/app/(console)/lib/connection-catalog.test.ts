@@ -14,11 +14,11 @@
 import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
+import { resolveCommittedManifestsDirForTests } from "./connector-manifests-dir.ts";
 import {
   browserBoundRunbookEntries,
   browserCollectorEntries,
-  buildConnectorCatalog,
+  buildConnectorCatalog as buildConnectorCatalogFrom,
   buildOwnerConnectorCatalog,
   type CatalogManifestLike,
   catalogModalityFromManifest,
@@ -34,7 +34,19 @@ import {
   staticSecretConnectEntries,
   unsupportedNetworkEntries,
 } from "./connection-catalog.ts";
+import { parseConnectorInstallCatalogResponse } from "./connector-install-contract.ts";
 import {
+  CONNECTOR_INSTALL_FIXTURE_DIGESTS,
+  connectorInstallCatalogFixture,
+} from "./connector-install-fixtures.ts";
+import {
+  buildConnectorInstallLifecycleByConnector,
+  connectorInstallRowModel,
+  connectorLookupKey,
+} from "./connector-install-presentation.ts";
+import { filterCatalogForDevelopmentVisibility } from "./source-setup-development.ts";
+import {
+  browserBoundWithStoredCredentials,
   isRunnableAddOffer,
   publicTierLabel,
   sourceSetupAction,
@@ -45,12 +57,25 @@ import {
   sourceSetupStatus,
 } from "./source-setup-presentation.ts";
 
+/**
+ * The manifests these tests feed in stand for the server's registered catalog,
+ * so the catalog is built with that provenance. The unattested path (no
+ * provenance) has its own tests that call `buildConnectorCatalogFrom` directly.
+ */
+function buildConnectorCatalog(
+  manifests: readonly CatalogManifestLike[],
+  configuredProviderAuthConnectorKeys: readonly string[] = [],
+  deploymentEnv?: Readonly<Record<string, string | undefined>>
+) {
+  return buildConnectorCatalogFrom(manifests, configuredProviderAuthConnectorKeys, deploymentEnv, "registered_catalog");
+}
+
 const FIRST_PARTY_REGISTRY_PREFIX = "https://registry.pdpp.dev/connectors/";
 test("public connector tiers use the manifest declaration and exact public labels", () => {
   assert.deepEqual(["supported", "preview", "development"].map((tier) => publicTierLabel(tier as "supported" | "preview" | "development")), [
     "Supported",
     "Preview",
-    "Development",
+    "In development",
   ]);
 });
 
@@ -70,6 +95,8 @@ test("development and unavailable entries cannot become runnable add offers", ()
   assert.ok(development);
   assert.equal(development.publicTier, "development");
   assert.equal(isRunnableAddOffer(development), false);
+  // An undeclared tier is neither supported nor preview, so it is no offer.
+  assert.equal(isRunnableAddOffer({ ...development, publicTier: "unknown" }), false);
 });
 
 const TRAILING_SLASH_RE = /\/$/;
@@ -92,15 +119,12 @@ function canonicalKeyFromManifestId(connectorId: string): string {
 }
 
 async function loadCommittedManifests(): Promise<CatalogManifestLike[]> {
-  // This test file lives at apps/console/src/app/(console)/lib/; the repo root is
-  // six segments up (lib → dashboard → app → src → console → apps → root).
-  const repoRoot = new URL("../../../../../../", import.meta.url);
-  const manifestsDir = new URL("packages/polyfill-connectors/manifests/", repoRoot);
-  const files = await readdir(fileURLToPath(manifestsDir));
+  const manifestsDir = resolveCommittedManifestsDirForTests();
+  const files = await readdir(manifestsDir);
   const jsonFiles = files.filter((file) => file.endsWith(".json"));
   const parsed = await Promise.all(
     jsonFiles.map(async (file) => {
-      const raw = await readFile(fileURLToPath(new URL(file, manifestsDir)), "utf8");
+      const raw = await readFile(`${manifestsDir}/${file}`, "utf8");
       return JSON.parse(raw) as CatalogManifestLike;
     })
   );
@@ -159,6 +183,91 @@ function ownerTemplate(
   };
 }
 
+test("owner catalog keeps manifest-known connectors when a template exists", () => {
+  // Regression: one registered template used to collapse the whole catalog to
+  // that single connector, so connecting a first source hid every other one.
+  const manifests = [
+    { connector_id: "https://registry.pdpp.dev/connectors/ynab", connector_key: "ynab", display_name: "YNAB" },
+    { connector_id: "https://registry.pdpp.dev/connectors/strava", connector_key: "strava", display_name: "Strava" },
+    { connector_id: "https://registry.pdpp.dev/connectors/github", connector_key: "github", display_name: "GitHub" },
+  ];
+
+  const withoutTemplates = buildOwnerConnectorCatalog(manifests, []);
+  assert.equal(withoutTemplates.length, 3);
+
+  const withOneTemplate = buildOwnerConnectorCatalog(manifests, [
+    { ...ownerTemplate({ connectorKey: "ynab" }), connector_id: "https://registry.pdpp.dev/connectors/ynab" },
+  ]);
+  assert.equal(withOneTemplate.length, 3);
+  assert.equal(withOneTemplate.filter((entry) => entry.connectorKey === "ynab").length, 1);
+  assert.deepEqual(
+    withOneTemplate.map((entry) => entry.connectorKey).sort(),
+    ["github", "strava", "ynab"]
+  );
+});
+
+test("owner catalog uses the signed runtime install catalog when local manifests and templates are absent", () => {
+  const installCatalog = parseConnectorInstallCatalogResponse(connectorInstallCatalogFixture).data;
+  const catalog = buildOwnerConnectorCatalog([], [], installCatalog);
+
+  assert.deepEqual(
+    catalog.map((entry) => entry.connectorKey).sort(),
+    ["github", "imessage", "signal"]
+  );
+  const github = catalog.find((entry) => entry.connectorKey === "github");
+  assert.ok(github);
+  assert.equal(github.displayName, "GitHub");
+  assert.equal(github.publicTier, "supported");
+  assert.equal(github.setupModality, "provider_authorization");
+});
+
+test("runtime install catalog inventory joins to the latest package digest for Add Source install actions", () => {
+  const installCatalog = parseConnectorInstallCatalogResponse(connectorInstallCatalogFixture).data;
+  const catalog = buildOwnerConnectorCatalog([], [], installCatalog);
+  const lifecycle = buildConnectorInstallLifecycleByConnector(installCatalog, []);
+  const github = catalog.find((entry) => entry.connectorKey === "github");
+  assert.ok(github);
+
+  const model = connectorInstallRowModel(github, lifecycle[connectorLookupKey(github.connectorKey)] ?? {
+    catalog: null,
+    installed: null,
+  });
+
+  assert.deepEqual(model.action, {
+    digest: CONNECTOR_INSTALL_FIXTURE_DIGESTS.githubCurrent,
+    kind: "install",
+    version: "1.1.0",
+  });
+  assert.equal(model.connectorId, "github");
+});
+
+test("owner catalog joins staged URI identities through explicit manifest keys", () => {
+  const catalog = buildOwnerConnectorCatalog(
+    [
+      {
+        connector_id: "https://registry.pdpp.dev/connectors/package-slug",
+        connector_key: "owner-key",
+        display_name: "Manifest display name",
+        external_docs: [{ label: "Provider docs", url: "https://provider.example/docs" }],
+      },
+    ],
+    [
+      {
+        ...ownerTemplate({ connectorKey: "owner-key" }),
+        connector_id: "https://registry.pdpp.dev/connectors/package-slug",
+        connector_key: null,
+        display_name: null,
+      },
+    ]
+  );
+
+  const entry = catalog[0];
+  assert.ok(entry);
+  assert.equal(entry.connectorKey, "owner-key");
+  assert.equal(entry.displayName, "Manifest display name");
+  assert.deepEqual(entry.externalDocs, [{ label: "Provider docs", url: "https://provider.example/docs" }]);
+});
+
 test("catalogModalityFromManifest mirrors the filesystem>browser>network precedence", () => {
   assert.equal(catalogModalityFromManifest({ connector_id: "x", runtime_requirements: { bindings: {} } }), "unknown");
   assert.equal(
@@ -214,7 +323,12 @@ test("only proven-creatable dispositions carry an enrollment deep-link key", asy
   }
 });
 
-test("unproven browser-bound static-secret entries fail closed", async () => {
+test("unproven browser-bound static-secret entries get an honest Preview action, not a dead end", async () => {
+  // hasDashboardSetupPath() (source-setup-presentation.ts) deliberately keeps
+  // a real setup action for browser-bound static-secret connectors regardless
+  // of live-proof status -- see its doc comment and #188, "separate
+  // setup-path availability from live-proof status": collapsing this into
+  // "not available here" would hide a working form behind a dead-end claim.
   const catalog = buildConnectorCatalog(await loadCommittedManifests());
   const heb = catalog.find((entry) => entry.connectorKey === "heb");
   if (!heb) {
@@ -226,11 +340,14 @@ test("unproven browser-bound static-secret entries fail closed", async () => {
   assert.equal(heb.enrollmentKey, undefined);
   assert.equal(heb.supportState, "proof_gated");
   assert.equal(heb.proofGate, "static_secret_live_proof_missing");
-  assert.equal(sourceSetupStatus(heb).label, "Not available here");
-  assert.equal(sourceSetupAction(heb), null);
+  assert.equal(sourceSetupStatus(heb).label, "Preview");
+  assert.deepEqual(sourceSetupAction(heb), {
+    href: "/connect/browser-session/heb",
+    label: "Connect account",
+  });
   assert.equal(sourceSetupSecondaryAction(heb), null);
-  assert.doesNotMatch(sourceSetupGuidance(heb), SECURE_BROWSER_RE);
-  assert.doesNotMatch(sourceSetupGuidance(heb), SAVE_SIGN_IN_DETAILS_RE);
+  assert.match(sourceSetupGuidance(heb), SECURE_BROWSER_RE);
+  assert.match(sourceSetupGuidance(heb), SAVE_SIGN_IN_DETAILS_RE);
   assert.equal(
     browserCollectorEntries(catalog).some((entry) => entry.connectorKey === "heb"),
     false,
@@ -238,7 +355,9 @@ test("unproven browser-bound static-secret entries fail closed", async () => {
   );
 });
 
-test("browser-bound static-secret capability is not enough to create an account", () => {
+test("browser-bound static-secret capability always resolves to the browser-session account action", () => {
+  // hasDashboardSetupPath() keeps a real setup action for browser-bound
+  // static-secret connectors regardless of live-proof status (#188).
   const catalog = buildConnectorCatalog([
     {
       capabilities: { public_listing: { tier: "supported" } },
@@ -262,19 +381,22 @@ test("browser-bound static-secret capability is not enough to create an account"
   assert.equal(entry.modality, "browser_bound");
   assert.equal(entry.setupModality, "static_secret");
   assert.equal(entry.disposition, "static_secret_connect");
-  assert.equal(sourceSetupAction(entry), null);
+  assert.deepEqual(sourceSetupAction(entry), {
+    href: "/connect/browser-session/browser-sample",
+    label: "Connect account",
+  });
   assert.equal(sourceSetupSecondaryAction(entry), null);
-  assert.equal(sourceSetupStatus(entry).label, "Not available here");
+  assert.equal(sourceSetupStatus(entry).label, "Preview");
 });
 
 test("non-browser static-secret connectors keep the existing single capture path", () => {
   const catalog = buildConnectorCatalog([
     {
       // No public_listing declared -> defaults to Development (the same
-      // fixture shape this test always used). "gmail" is a real,
-      // live-proven connector key (STATIC_SECRET_LIVE_PROVEN_KEYS), so the
-      // shared planner resolves static_secret_connect purely from the
-      // connector key regardless of this synthetic manifest's declared tier.
+      // fixture shape this test always used). The manifest claims a live
+      // static-secret proof, so the shared planner resolves
+      // static_secret_connect regardless of the declared tier.
+      capabilities: { proven: { static_secret_live: { proven: true } } },
       connector_id: "https://registry.pdpp.dev/connectors/gmail",
       display_name: "Gmail",
       runtime_requirements: { bindings: { network: { required: true } } },
@@ -295,15 +417,14 @@ test("non-browser static-secret connectors keep the existing single capture path
   assert.equal(entry.modality, "api_network");
   assert.equal(entry.setupModality, "static_secret");
   assert.equal(entry.disposition, "static_secret_connect");
-  // "gmail" is real (not a known scaffold) and its disposition
-  // (static_secret_connect) IS in the Development disclosure's self-test
+  // "gmail" has a disposition (static_secret_connect) that IS in the Development disclosure's self-test
   // allowlist, so it gets a self-test action in the Development disclosure
   // even though it is not owner-actionable (the whole Development tier is
   // hard-excluded from ownerActionable).
-  assert.equal(entry.isKnownScaffold, false);
+  assert.equal(entry.readiness, null, "an entry built from manifests alone carries no server verdict");
   assert.equal(sourceSetupAction(entry) !== null, true, "a real development entry gets a self-test action");
   assert.equal(sourceSetupSecondaryAction(entry), null);
-  assert.equal(sourceSetupStatus(entry).label, "Development");
+  assert.equal(sourceSetupStatus(entry).label, "In development");
 });
 
 test("YNAB static-secret entry shows as actionable with draft-create path", async () => {
@@ -317,7 +438,7 @@ test("YNAB static-secret entry shows as actionable with draft-create path", asyn
   assert.equal(ynab.enrollmentKey, undefined);
   assert.equal(ynab.supportState, "supported");
   assert.equal(ynab.proofGate, null);
-  assert.equal(sourceSetupStatus(ynab).label, "Supported");
+  assert.equal(sourceSetupStatus(ynab).label, null);
   assert.equal(sourceSetupAction(ynab)?.href, "/connect/static-secret/ynab");
   assert.equal(sourceSetupSecondaryAction(ynab), null);
   assert.equal(sourceSetupAvailability(ynab), "available_now");
@@ -432,7 +553,7 @@ test("wave-0807 static-secret connectors (Steam, Jellyfin, Apple Contacts) are e
   // and never demoted to "not available here" hiding a working form.
   const manifests = await loadCommittedManifests();
   const catalog = buildConnectorCatalog(manifests);
-  for (const key of ["steam", "jellyfin", "apple_contacts"]) {
+  for (const key of ["steam", "jellyfin", "apple-contacts"]) {
     const entry = catalog.find((e) => e.connectorKey === key);
     assert.ok(entry, `${key} must be in the catalog`);
     assert.equal(entry.disposition, "static_secret_experimental", `${key}: disposition`);
@@ -453,7 +574,7 @@ test("wave-0807 static-secret connectors (Steam, Jellyfin, Apple Contacts) are e
 test("requested-connector reachability: Steam/Jellyfin/Apple Contacts/GroupMe never render actionless or unavailable", async () => {
   // Discrimination guard for the static-secret injection-registry fix: these
   // four connectors declare a real static_secret setup and are present in
-  // STATIC_SECRET_CONNECTOR_REGISTRY (packages/polyfill-connectors/src/
+  // STATIC_SECRET_CONNECTOR_REGISTRY (@pdpp/polyfill-connectors/src/
   // static-secret-injection.ts). If either the manifest or the registry drift,
   // Add Source must not silently strand them with no route or a "not
   // available" verdict.
@@ -464,8 +585,9 @@ test("requested-connector reachability: Steam/Jellyfin/Apple Contacts/GroupMe ne
   // deliberately curated subset (see its own package.json) vendored for
   // @pdpp/local-collector's build only, not a general-purpose mirror of the
   // full @pdpp/polyfill-connectors package, and does not carry this file.
-  const { STATIC_SECRET_CONNECTOR_REGISTRY } = await import("@pdpp/polyfill-connectors/static-secret-injection");
-  for (const key of ["steam", "jellyfin", "apple_contacts", "groupme"]) {
+  const staticSecretInjectionModule = "@pdpp/polyfill-connectors/static-secret-injection";
+  const { STATIC_SECRET_CONNECTOR_REGISTRY } = await import(staticSecretInjectionModule);
+  for (const key of ["steam", "jellyfin", "apple-contacts"]) {
     const entry = catalog.find((e) => e.connectorKey === key);
     assert.ok(entry, `${key} must be in the catalog`);
     assert.ok(
@@ -477,13 +599,24 @@ test("requested-connector reachability: Steam/Jellyfin/Apple Contacts/GroupMe ne
     assert.ok(action, `${key}: must have a real, non-null setup action`);
     assert.ok(action.href.length > 0, `${key}: setup action must target a real route`);
   }
-  // GroupMe is the pre-existing regression control. In this synthetic
-  // (no-owner-proof-state) catalog build it lands in the same experimental
-  // bucket as steam/jellyfin/apple_contacts; the live owner catalog is what
-  // ultimately decides "proven" vs "experimental" from real proof state. The
-  // guard here is narrower: GroupMe must never regress to unreachable.
+  // GroupMe is the pre-existing regression control, but its committed manifest
+  // now carries public_listing.tier "development" (it was "preview" when this
+  // test was written; see #55, "unblock the Move-B CI seam", which re-vendored
+  // the manifest package from the canonical data-connectors source and
+  // demoted it). A development-tier entry is unconditionally
+  // sourceSetupAvailability === "not_available_here" in this console
+  // (source-setup-presentation.ts), so GroupMe no longer belongs in the
+  // reachability loop above. The guard here is narrower and still meaningful:
+  // GroupMe must still resolve to a real, non-scaffold static-secret setup
+  // shape once its tier is promoted, so a future promotion is not silently
+  // stranded by a manifest/registry drift this test would otherwise miss.
+  assert.ok(
+    Object.hasOwn(STATIC_SECRET_CONNECTOR_REGISTRY, "groupme"),
+    "groupme must be present in STATIC_SECRET_CONNECTOR_REGISTRY for credential injection to work"
+  );
   const groupme = catalog.find((e) => e.connectorKey === "groupme");
   assert.ok(groupme);
+  assert.equal(groupme.publicTier, "development", "groupme: update this test if its manifest tier changes");
   assert.ok(
     groupme.disposition === "static_secret_connect" || groupme.disposition === "static_secret_experimental",
     `groupme: expected an actionable static-secret disposition, got '${groupme.disposition}'`
@@ -494,7 +627,7 @@ test("requested-connector reachability: Google Takeout is bundled into @pdpp/loc
   // Google Takeout Photos reads an already-extracted GOOGLE_TAKEOUT_DIR on the
   // local filesystem — exactly the local-collector shape (runs on the machine
   // that has the extracted archive), not a browser-upload connector. It is
-  // bundled into @pdpp/local-collector's SUPPORTED_LOCAL_COLLECTOR_CONNECTORS,
+  // bundled into @pdpp/local-collector (its manifest claims `proven.local_collector`),
   // so it must classify as the proven, actionable local-collector disposition.
   const manifests = await loadCommittedManifests();
   const catalog = buildConnectorCatalog(manifests);
@@ -688,6 +821,34 @@ test("Google Maps Timeline keeps its import/API distinction visible in the catal
   assert.match(sourceSetupContext(entry) ?? "", TIMELINE_NO_SIGN_IN_RE);
 });
 
+test("owner catalog lists every manifest-known connector when templates are empty", () => {
+  const manifests: CatalogManifestLike[] = [
+    {
+      capabilities: { public_listing: { tier: "supported" } },
+      connector_id: "https://registry.pdpp.dev/connectors/alpha",
+      connector_key: "alpha",
+      display_name: "Alpha",
+    },
+    {
+      capabilities: { public_listing: { tier: "preview" } },
+      connector_id: "https://registry.pdpp.dev/connectors/beta",
+      connector_key: "beta",
+      display_name: "Beta",
+    },
+  ];
+
+  const catalog = buildOwnerConnectorCatalog(manifests, []);
+
+  assert.equal(catalog.length, manifests.length);
+  assert.deepEqual(
+    catalog.map((entry) => entry.connectorKey),
+    ["alpha", "beta"],
+    "an empty owner-template response must not hide manifest-known connectors"
+  );
+  assert.equal(catalog[0]?.ownerActionable, undefined, "the fallback must not invent owner authorization");
+  assert.equal(catalog[0]?.registrationStatus, undefined, "the fallback must not invent registration state");
+});
+
 test("configured Google provider readiness exposes the existing owner authorization action", async () => {
   // "Configured" means the manifest's declared deployment settings are
   // actually present in the environment — readiness is measured, not asserted
@@ -703,7 +864,7 @@ test("configured Google provider readiness exposes the existing owner authorizat
   assert.equal(entry.nextStepKind, "open_provider_auth");
   assert.equal(entry.supportState, "supported");
   assert.equal(entry.disposition, "provider_auth_connect");
-  assert.equal(sourceSetupStatus(entry).label, "Development");
+  assert.equal(sourceSetupStatus(entry).label, "In development");
   // google-maps-data-portability is real, not a known scaffold (its own
   // manifest documents exactly what is and is not implemented via
   // public_listing.proof_gate), and provider_auth_connect IS in the
@@ -711,21 +872,12 @@ test("configured Google provider readiness exposes the existing owner authorizat
   // ready-to-authorize entry gets a self-test action even though it is not
   // owner-actionable (the whole Development tier is hard-excluded from
   // ownerActionable, and sourceSetupAvailability stays "not_available_here").
-  assert.equal(entry.isKnownScaffold, false);
   assert.equal(sourceSetupAction(entry) !== null, true, "a real development entry gets a self-test action");
   assert.equal(sourceSetupAvailability(entry), "not_available_here");
   assert.deepEqual(providerAuthConnectEntries(catalog), [entry]);
 });
 
-test("owner catalog fails closed for local-only, listed-unproven, and proof-gated static-secret entries", () => {
-  const staleLocalManifest: CatalogManifestLike = {
-    capabilities: { public_listing: { tier: "supported" } },
-    connector_id: "stale-local-only",
-    display_name: "Stale local-only",
-    runtime_requirements: { bindings: { network: {} } },
-  };
-  assert.deepEqual(buildOwnerConnectorCatalog([staleLocalManifest], []), [], "local-only entries are not listed");
-
+test("owner catalog keeps server-authorized gates for listed-unproven and proof-gated entries", () => {
   const listedUnproven = buildOwnerConnectorCatalog(
     [],
     [
@@ -772,6 +924,79 @@ test("owner catalog fails closed for local-only, listed-unproven, and proof-gate
   assert.equal(sourceSetupStatus(proofGatedEntry).label, "Not available here");
   assert.equal(sourceSetupAction(proofGatedEntry), null);
   assert.equal(sourceSetupAvailability(proofGatedEntry), "not_available_here");
+});
+
+/** A manifest that claims live proof. Only the server's registered catalog may make that claim count. */
+function provenClaimingStaticSecretManifest(connectorKey: string): CatalogManifestLike {
+  return {
+    capabilities: { proven: { static_secret_live: { proven: true } }, public_listing: { tier: "supported" } },
+    connector_id: connectorKey,
+    display_name: connectorKey,
+    runtime_requirements: { bindings: { network: { required: true } } },
+    setup: {
+      credential_capture: {
+        fields: [{ env: ["ACME_API_TOKEN"], label: "API token", name: "api_token", required: true, secret: true }],
+        kind: "api_token",
+        label: "Acme API token",
+      },
+      modality: "static_secret",
+    },
+  } as CatalogManifestLike;
+}
+
+function provenClaimingLocalCollectorManifest(connectorKey: string): CatalogManifestLike {
+  return {
+    capabilities: { proven: { local_collector: true }, public_listing: { tier: "supported" } },
+    connector_id: connectorKey,
+    display_name: connectorKey,
+    runtime_requirements: { bindings: { filesystem: { required: true } } },
+  } as CatalogManifestLike;
+}
+
+test("owner catalog: presentation-only manifests describe no proven setup path, registered ones still do", () => {
+  const presentationOnly = [
+    provenClaimingStaticSecretManifest("presentation-secret"),
+    provenClaimingLocalCollectorManifest("presentation-collector"),
+  ];
+  const assertNoProvenPath = (catalog: ReturnType<typeof buildOwnerConnectorCatalog>) => {
+    for (const key of ["presentation-secret", "presentation-collector"]) {
+      const entry = catalog.find((candidate) => candidate.connectorKey === key);
+      assert.ok(entry, `${key}: presentation-only manifest is still offered as an install row`);
+      assert.notEqual(entry.supportState, "supported", `${key}: a manifest cannot attest its own proof`);
+      assert.notEqual(entry.disposition, "local_collector_enroll", `${key}: no proven local enrollment`);
+      assert.equal(isOwnerActionableEntry(entry), false, `${key}: not actionable`);
+      assert.notEqual(sourceSetupAvailability(entry), "available_now", `${key}: never offered as a ready setup`);
+    }
+    const secret = catalog.find((candidate) => candidate.connectorKey === "presentation-secret");
+    assert.notEqual(secret?.proofGate, null, "static-secret claim stays proof-gated");
+  };
+
+  // Empty-template path: the whole catalog is the manifest fallback.
+  assertNoProvenPath(buildOwnerConnectorCatalog(presentationOnly, []));
+
+  // Missing-template path: a registered template covers one connector, the
+  // presentation-only manifests are appended as fallbacks.
+  const registeredSecret = provenClaimingStaticSecretManifest("registered-secret");
+  const mixed = buildOwnerConnectorCatalog(
+    [registeredSecret, ...presentationOnly],
+    [
+      ownerTemplate({
+        connectorKey: "registered-secret",
+        connectorModality: "api_network",
+        disposition: "static_secret_connect",
+        nextStepKind: "capture_static_secret",
+        proofGate: null,
+        setupModality: "static_secret",
+        supportState: "supported",
+      }),
+    ]
+  );
+  assertNoProvenPath(mixed);
+  const registered = mixed.find((candidate) => candidate.connectorKey === "registered-secret");
+  assert.ok(registered, "registered template entry present");
+  assert.equal(registered.supportState, "supported", "the server's setup_plan still decides a registered connector");
+  assert.equal(registered.proofGate, null);
+  assert.equal(registered.disposition, "static_secret_connect");
 });
 
 test("owner catalog exposes browser owner-session actions without inventing an owner-agent REST action", () => {
@@ -876,15 +1101,14 @@ test("a supported owner action has an invariant actionable provider projection",
   assert.equal(entry.displayName, "test-provider");
 });
 
-test("claude-code manifest slug maps to the claude_code enrollment key", async () => {
-  // The manifest slug is `claude-code` (hyphen); the proven enrollment path and
-  // the form's COLLECTOR_RUN_CONNECTORS literal use `claude_code` (underscore).
-  // The deep-link key must be the form's value or the prefill is rejected.
+test("claude-code enrollment key is its manifest key", async () => {
+  // The deep-link key the catalog mints is the canonical connector key, which
+  // is the id the enrollment form and the server accept.
   const catalog = buildConnectorCatalog(await loadCommittedManifests());
   const claudeCode = catalog.find((e) => e.connectorKey === "claude-code");
   assert.ok(claudeCode, "claude-code must be in the catalog");
   assert.equal(claudeCode.disposition, "local_collector_enroll");
-  assert.equal(claudeCode.enrollmentKey, "claude_code");
+  assert.equal(claudeCode.enrollmentKey, "claude-code");
 });
 
 test("amazon defaults to source-scoped credential capture, not manual browser enrollment", async () => {
@@ -916,11 +1140,16 @@ test("the grouping helpers partition the catalog without overlap or loss", async
   // At least one of each supported path class that still has committed entries.
   assert.ok(
     localCollectorEntries(catalog).length >= 6,
-    "claude_code + codex + google_takeout + imessage + apple_photos + google_messages"
+    "claude-code + codex + google-takeout + imessage + apple-photos + google-messages"
+  );
+  assert.deepEqual(
+    browserCollectorEntries(catalog),
+    [],
+    "a manifest alone grants no browser enrollment: that verdict comes from the server's templates"
   );
   assert.ok(
-    browserCollectorEntries(catalog).some((entry) => entry.connectorKey === "whoop"),
-    "whoop uses browser-collector enrollment"
+    browserBoundRunbookEntries(catalog).some((entry) => entry.connectorKey === "whoop"),
+    "whoop waits for the server's readiness verdict"
   );
   assert.ok(browserBoundRunbookEntries(catalog).length >= 1);
   assert.ok(experimentalEntries(catalog).length >= 1, "wave-0807 experimental static-secret connectors");
@@ -1131,8 +1360,14 @@ test("presentation consistency: helper functions agree with ownerActionable auth
   // Exception: a real (non-scaffold) Development entry with a runnable
   // disposition also has a real action -- the Development disclosure's own
   // self-test opt-in -- even though isOwnerActionableEntry is false for the
-  // whole tier. A KNOWN scaffold never gets an action regardless of
-  // disposition: clicking it can never collect anything.
+  // whole tier.
+  //
+  // Exception: a browser-bound static_secret_connect entry (e.g. amazon, heb)
+  // always has a real browser-session action regardless of live-proof status
+  // -- hasDashboardSetupPath() deliberately keeps that path available (#188,
+  // "separate setup-path availability from live-proof status") even when
+  // isOwnerActionableEntry is false because the live-proof roster gate hasn't
+  // cleared.
   const manifests = await loadCommittedManifests();
   const catalog = buildConnectorCatalog(manifests);
 
@@ -1140,7 +1375,18 @@ test("presentation consistency: helper functions agree with ownerActionable auth
     const isActionable = isOwnerActionableEntry(entry);
     const hasAction = sourceSetupAction(entry) !== null;
     const isDevelopmentSelfTestable =
-      entry.publicTier === "development" && !entry.isKnownScaffold && DEVELOPMENT_SELF_TEST_DISPOSITIONS.has(entry.disposition);
+      entry.publicTier === "development" && DEVELOPMENT_SELF_TEST_DISPOSITIONS.has(entry.disposition);
+    const hasBrowserBoundStoredCredentialsSetupPath =
+      entry.disposition === "static_secret_connect" && browserBoundWithStoredCredentials(entry);
+
+    if (hasBrowserBoundStoredCredentialsSetupPath) {
+      assert.equal(
+        hasAction,
+        true,
+        `${entry.connectorKey}: a browser-bound static-secret entry must always expose its browser-session action`
+      );
+      continue;
+    }
 
     if (entry.supportState === "experimental") {
       assert.equal(isActionable, false, `${entry.connectorKey}: experimental must not be owner-actionable`);
@@ -1162,12 +1408,6 @@ test("presentation consistency: helper functions agree with ownerActionable auth
       `${entry.connectorKey}: sourceSetupAction must match isOwnerActionableEntry (or the development self-test exception). ` +
         `Helper says ${isActionable}, action is ${hasAction ? "set" : "null"}, isDevelopmentSelfTestable=${isDevelopmentSelfTestable}`
     );
-
-    // A KNOWN scaffold must NEVER get an action, regardless of disposition:
-    // it cannot collect anything, so an add button would be a dead end.
-    if (entry.publicTier === "development" && entry.isKnownScaffold) {
-      assert.equal(hasAction, false, `${entry.connectorKey}: a known scaffold must never expose an action`);
-    }
   }
 });
 
@@ -1218,7 +1458,7 @@ test("owner catalog: presentation consistency between actionability and availabi
 
 const ENDS_IN_REFUSAL_RE = /cannot add this source yet\.$/;
 const OPERATOR_RE = /operator/i;
-const DATA_SAFE_RE = /existing collection keeps working/i;
+const DATA_SAFE_RE = /existing syncs keep working/i;
 const ENV_VARS_RE = /environment variables/i;
 const RESTART_RE = /restart/i;
 
@@ -1410,15 +1650,60 @@ test("console catalog uses the manifest tier as its sole listing authority", () 
   assert.ok(entry);
   assert.equal(isRunnableAddOffer(entry), false, "UAT exposure must not override development");
 
-  // A KNOWN scaffold never gets a self-test action, regardless of UAT exposure.
-  const scaffoldTemplate: OwnerConnectorTemplateLike = {
-    ...ownerTemplate({ connectorKey: "test-scaffold", tier: "development" }),
-    is_known_scaffold: true,
+  // The server's readiness verdict rides on the template and is parsed at the
+  // catalog boundary. A well-formed verdict is kept; a malformed one reads as
+  // no verdict.
+  const verdict = {
+    action: "install",
+    browser_bound: true,
+    connector_key: "test-installable",
+    detail: null,
+    reason: "not_installed",
   };
-  catalog = buildOwnerConnectorCatalog([], [scaffoldTemplate]);
+  catalog = buildOwnerConnectorCatalog(
+    [],
+    [{ ...ownerTemplate({ connectorKey: "test-installable", tier: "development" }), connector_readiness: verdict }]
+  );
   entry = catalog[0];
   assert.ok(entry);
-  assert.equal(entry.isKnownScaffold, true);
-  assert.equal(isRunnableAddOffer(entry), false, "a scaffold is never a runnable add offer");
-  assert.equal(sourceSetupAction(entry), null, "a scaffold never gets a self-test action");
+  assert.deepEqual(entry.readiness, {
+    action: "install",
+    browserBound: true,
+    connectorKey: "test-installable",
+    detail: null,
+    reason: "not_installed",
+  });
+  assert.equal(sourceSetupStatus(entry).label, "In development", "no verdict ever relabels a tier as 'Not built yet'");
+  catalog = buildOwnerConnectorCatalog(
+    [],
+    [{ ...ownerTemplate({ connectorKey: "test-garbled", tier: "development" }), connector_readiness: { action: "launch" } }]
+  );
+  assert.equal(catalog[0]?.readiness, null);
+});
+
+test("an install-catalog entry published without a tier carries an unknown tier, not development", () => {
+  const [published] = parseConnectorInstallCatalogResponse(connectorInstallCatalogFixture).data;
+  assert.ok(published);
+  const { tier: _declared, ...withoutTier } = published;
+  const catalog = buildOwnerConnectorCatalog([], [], [withoutTier]);
+  const entry = catalog.find((candidate) => candidate.connectorKey === published.connector_key);
+  assert.ok(entry);
+  assert.equal(entry.publicTier, "unknown");
+  assert.notEqual(sourceSetupStatus(entry).label, "In development");
+  assert.notEqual(publicTierLabel(entry.publicTier), "In development");
+  assert.equal(filterCatalogForDevelopmentVisibility([entry], false).length, 1, "unknown is not hidden as development");
+});
+
+test("the catalog retains a template whose settings could not be checked", () => {
+  const template = ownerTemplate({ disposition: "setup_unchecked", nextStepKind: "unchecked", supportState: "unchecked", ownerActionable: false });
+  const unchecked = { ...template, setup_plan: { ...template.setup_plan, deployment_readiness: { blockers: [], guidance: null, state: "unchecked" as const, reason: "settings_read_failed" as const } } };
+  const entry = buildOwnerConnectorCatalog([], [unchecked])[0];
+  assert.ok(entry);
+  assert.equal(entry.deploymentReadiness.state, "unchecked");
+  assert.equal(sourceSetupGuidance(entry), "Couldn't check this source's setup. Try again.");
+});
+
+test("catalog entries exposed to setup pages hide package suffixes", () => {
+  const entries = buildOwnerConnectorCatalog([{ connector_id: "example", display_name: "Example (Browser Sign-In)" }], [{ ...ownerTemplate({ connectorKey: "example" }), display_name: "Example (Live Session)" }]);
+  assert.equal(entries[0]?.displayName, "Example");
 });

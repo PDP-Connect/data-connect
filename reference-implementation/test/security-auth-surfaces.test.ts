@@ -20,6 +20,7 @@ import type { RefSpineEventsPageEnvelope } from "../operations/ref-spine-events-
 import { canonicalConnectorKey } from "../server/connector-key.ts";
 import { startServer } from "../server/index.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
+import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 import { introspectionHeaders } from "./helpers/introspection.ts";
 import { TEST_RS_INTROSPECTION_CREDENTIALS } from "./helpers/introspection-test-credentials.ts";
 
@@ -212,6 +213,7 @@ async function withHarness(fn: (ctx: HarnessContext) => Promise<void>): Promise<
     asPort: 0,
     dbPath: ":memory:",
     introspectionCallerCredentials: TEST_RS_INTROSPECTION_CREDENTIALS,
+    preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
     quiet: true,
     rsIntrospectionCredentials: TEST_RS_INTROSPECTION_CREDENTIALS,
     rsPort: 0,
@@ -409,12 +411,12 @@ test("security: harden reference auth surfaces", async (t) => {
       // owner-auth being on or off).
       const htmlResp = await fetch(`${asUrl}/owner/login`);
       assert.equal(htmlResp.headers.get("x-frame-options"), "DENY");
-      assert.equal(htmlResp.headers.get("content-security-policy"), "frame-ancestors 'none'");
+      assert.equal(htmlResp.headers.get("content-security-policy"), "frame-ancestors 'none'; font-src 'self'");
 
       // JSON endpoint also carries them (harmless, defense-in-depth).
       const jsonResp = await fetch(`${asUrl}/.well-known/oauth-authorization-server`);
       assert.equal(jsonResp.headers.get("x-frame-options"), "DENY");
-      assert.equal(jsonResp.headers.get("content-security-policy"), "frame-ancestors 'none'");
+      assert.equal(jsonResp.headers.get("content-security-policy"), "frame-ancestors 'none'; font-src 'self'");
     });
   });
 });

@@ -6,10 +6,6 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-// biome-ignore lint/correctness/noUnresolvedImports: this direct reference-implementation dependency is resolved by the reference test runner.
-import type BetterSqlite3 from "better-sqlite3";
-// biome-ignore lint/correctness/noUnresolvedImports: this direct reference-implementation dependency is resolved by the reference test runner.
-import Database from "better-sqlite3";
 import { seedPreRegisteredClients as seedPreRegisteredClientsUntyped } from "../server/auth.ts";
 import {
   closeDb as closeDbUntyped,
@@ -17,7 +13,9 @@ import {
   initDb as initDbUntyped,
   isTransientSqliteLockError as isTransientSqliteLockErrorUntyped,
   runWithSqliteBusyRetry as runWithSqliteBusyRetryUntyped,
+  runWithSqliteBusyRetrySync,
 } from "../server/db.ts";
+import Database, { type BetterSqlite3 } from "./helpers/sqlite-driver.ts";
 
 /**
  * `server/db.js` and `server/auth.ts` are untyped JS (allowJs, checkJs:false)
@@ -186,7 +184,7 @@ test("initDb does not close a handle a previous caller still holds", () => {
 test("initDb migrates legacy event subscriptions before creating authority index", () => {
   const dir = mkdtempSync(join(tmpdir(), "pdpp-event-sub-migrate-"));
   const dbPath = join(dir, "pdpp.sqlite");
-  let legacy: Database.Database | null | undefined;
+  let legacy: BetterSqlite3.Database | null | undefined;
   try {
     legacy = new Database(dbPath);
     legacy.exec(`
@@ -251,7 +249,7 @@ test("initDb migrates legacy event subscriptions before creating authority index
 test("initDb migrates legacy grant packages before creating parent index", () => {
   const dir = mkdtempSync(join(tmpdir(), "pdpp-grant-packages-migrate-"));
   const dbPath = join(dir, "pdpp.sqlite");
-  let legacy: Database.Database | null | undefined;
+  let legacy: BetterSqlite3.Database | null | undefined;
   try {
     legacy = new Database(dbPath);
     legacy.exec(`
@@ -308,6 +306,96 @@ test("isTransientSqliteLockError recognizes SQLITE_BUSY/LOCKED", () => {
   assert.equal(isTransientSqliteLockError(new Error("database is locked")), true);
   assert.equal(isTransientSqliteLockError(new Error("something else")), false);
   assert.equal(isTransientSqliteLockError(null), false);
+});
+
+test("isTransientSqliteLockError trusts an explicit nontransient code over lock wording", () => {
+  assert.equal(isTransientSqliteLockError(Object.assign(new Error("database is locked"), { code: "SQLITE_CORRUPT" })), false);
+  assert.equal(isTransientSqliteLockError(Object.assign(new Error("database is locked"), { code: "SQLITE_BUSY" })), true);
+  // A code-less error with lock wording is still retried.
+  assert.equal(isTransientSqliteLockError(new Error("database is locked")), true);
+});
+
+test("isTransientSqliteLockError retries the whole SQLITE_BUSY and SQLITE_LOCKED family", () => {
+  for (const code of [
+    "SQLITE_BUSY",
+    "SQLITE_BUSY_RECOVERY",
+    "SQLITE_BUSY_SNAPSHOT",
+    "SQLITE_BUSY_TIMEOUT",
+    "SQLITE_LOCKED",
+    "SQLITE_LOCKED_SHAREDCACHE",
+    "SQLITE_LOCKED_VTAB",
+  ]) {
+    assert.equal(isTransientSqliteLockError(Object.assign(new Error("x"), { code })), true, code);
+    assert.equal(isTransientSqliteLockError(Object.assign(new Error("database is locked"), { code })), true, code);
+  }
+  for (const code of ["SQLITE_CORRUPT", "SQLITE_BUSYISH", "SQLITE_CONSTRAINT_UNIQUE"]) {
+    assert.equal(isTransientSqliteLockError(Object.assign(new Error("database is locked"), { code })), false, code);
+  }
+});
+
+test("a real contended write through the shipped driver is classified transient and retried", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pdpp-busy-boundary-"));
+  const path = join(dir, "contend.db");
+  const holder = new Database(path);
+  const contender = new Database(path, { timeout: 0 });
+  try {
+    holder.exec("CREATE TABLE t (x)");
+    holder.exec("BEGIN IMMEDIATE");
+    let sawCode: string | undefined;
+    const result = await runWithSqliteBusyRetry(
+      () => {
+        contender.exec("BEGIN IMMEDIATE");
+        contender.exec("ROLLBACK");
+        return "ok";
+      },
+      {
+        initialDelayMs: 0,
+        maxAttempts: 3,
+        onRetry: ({ err }: { err: unknown }) => {
+          sawCode = (err as { code?: string }).code;
+          holder.exec("ROLLBACK");
+        },
+        sleep: () => Promise.resolve(),
+      }
+    );
+    assert.equal(result, "ok");
+    assert.match(String(sawCode), /^SQLITE_(BUSY|LOCKED)/);
+  } finally {
+    contender.close();
+    holder.close();
+    rmSync(dir, { force: true, recursive: true });
+  }
+});
+
+test("runWithSqliteBusyRetry attempts an explicit nontransient code once", async () => {
+  let calls = 0;
+  await assert.rejects(
+    () =>
+      runWithSqliteBusyRetry(
+        () => {
+          calls += 1;
+          throw Object.assign(new Error("database is locked"), { code: "SQLITE_CORRUPT" });
+        },
+        { sleep: () => Promise.resolve() }
+      ),
+    /database is locked/
+  );
+  assert.equal(calls, 1);
+});
+
+test("busy retry rejects maxAttempts outside the integer range 1 to 10 without running the work", async () => {
+  for (const maxAttempts of [50, 1.5, 0, Number.NaN]) {
+    let calls = 0;
+    const work = () => {
+      calls += 1;
+      return "ok";
+    };
+    await assert.rejects(() => runWithSqliteBusyRetry(work, { maxAttempts }), RangeError);
+    assert.throws(() => runWithSqliteBusyRetrySync(work, { maxAttempts }), RangeError);
+    assert.equal(calls, 0, `work must not run for maxAttempts=${maxAttempts}`);
+  }
+  assert.equal(runWithSqliteBusyRetrySync(() => "ok", { maxAttempts: 10 }), "ok");
+  assert.equal(await runWithSqliteBusyRetry(() => "ok", { maxAttempts: 1 }), "ok");
 });
 
 test("runWithSqliteBusyRetry retries transient lock failures and eventually succeeds", async () => {

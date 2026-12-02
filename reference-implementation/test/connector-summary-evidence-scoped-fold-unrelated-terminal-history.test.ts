@@ -35,8 +35,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-// biome-ignore lint/correctness/noUnresolvedImports: the test runner resolves this runtime fixture import outside Biome static resolution.
-import Database from "better-sqlite3";
+import Database from "./helpers/sqlite-driver.ts";
 import type { QueryConfig, QueryConfigValues, QueryResult, QueryResultRow } from "pg";
 import {
   foldConnectorSummaryStreamFacts,
@@ -52,6 +51,7 @@ import {
 } from "../server/postgres-storage.ts";
 import { getConnectorSummaryForRoute } from "../server/ref-control.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const NOW = "2026-07-17T00:00:00.000Z";
 const UNRELATED_TERMINAL_EVENT_COUNT = 4001;
@@ -300,7 +300,7 @@ test(
 
 // ─── Postgres (gated) ───────────────────────────────────────────────────
 
-const POSTGRES_URL = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 
 function mustPostgresUrl(): string {
   assert.ok(POSTGRES_URL, "PDPP_TEST_POSTGRES_URL is set (test is skipped otherwise)");

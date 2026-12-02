@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { readPolyfillManifests } from "@pdpp/polyfill-connectors/manifests";
+import { readShippedManifests } from "./helpers/shipped-manifests.ts";
 
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
@@ -26,6 +26,7 @@ import {
   makeDefaultAccountConnectorInstanceId,
 } from "../server/stores/connector-instance-store.ts";
 import { resetReviewedCompactionResidueCacheForTests } from "../server/version-disposition.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 // Real reviewed-at timestamp used by the tests below, matching the operator
 // runtime-state fixture seeded via withReviewedCompactionResidueFixture. Not
@@ -82,11 +83,10 @@ async function withReviewedCompactionResidueFixture<T>(fn: () => T | Promise<T>)
 // connector under test.
 //
 // @pdpp/polyfill-connectors's shipped manifests are checked FIRST: that
-// package is the real first-party manifest source registerConnector()/
-// polyfill-manifest-reconcile.ts registers into the DB catalog at runtime
-// (see defaultPolyfillManifestsDir in polyfill-manifest-reconcile.ts), so it
-// is the one production getConnectorManifest actually resolves for a real
-// connection. reference-implementation/fixtures/seed-manifests/ is a SEPARATE, older
+// pinned development package carries the first-party connector manifests
+// whose published profiles the verified installs register into the DB
+// catalog at runtime, so it stands in for what production
+// getConnectorManifest resolves for a real connection. reference-implementation/fixtures/seed-manifests/ is a SEPARATE, older
 // "reference fixture" set used only by `pdpp seed`'s demo connectors
 // (defaultReferenceFixturesDir) and must not shadow the real manifest here.
 const REFERENCE_FIXTURE_MANIFESTS_DIR = fileURLToPath(new URL("../fixtures/seed-manifests", import.meta.url));
@@ -97,7 +97,7 @@ async function manifestBackedCompactionClassResolver(connectorId: unknown): Prom
     return null;
   }
   const entryName = `${connectorId.replace(/-/g, "_")}.json`;
-  const polyfillEntry = readPolyfillManifests().find((candidate) => candidate.file === entryName);
+  const polyfillEntry = readShippedManifests().find((candidate) => candidate.file === entryName);
   if (polyfillEntry) {
     return polyfillEntry.manifest as Record<string, unknown>;
   }
@@ -1371,9 +1371,9 @@ async function seedGroundTruthCorpusPostgres() {
 }
 
 test("Postgres ground-truth streams + for-keys produce the same shaped facts as SQLite", {
-  skip: !process.env.PDPP_TEST_POSTGRES_URL,
+  skip: !configuredPostgresTestUrl,
 }, async () => {
-  const databaseUrl = process.env.PDPP_TEST_POSTGRES_URL;
+  const databaseUrl = configuredPostgresTestUrl;
   assert.ok(databaseUrl, "Postgres URL is configured when this test runs");
   await initPostgresStorage({ backend: "postgres", databaseUrl });
   try {

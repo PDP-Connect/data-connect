@@ -1,6 +1,9 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { interactionDisplayMessage, sanitizeAssistanceTimelineString } from "../lib/assistance-message.ts";
+export { interactionDisplayMessage } from "../lib/assistance-message.ts";
+
 /**
  * PDPP Connector Runtime
  *
@@ -14,14 +17,28 @@ import { isIP } from "node:net";
 import { tmpdir } from "node:os";
 import { join as joinPath } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { validateRuntimeContinuationFact } from "@pdpp/connector-protocol/connector-runtime-protocol";
+import { stringifyForJsonl } from "@pdpp/connector-protocol";
+import {
+  type ConnectorProtocolCapability,
+  HOST_BLOB_CAPABILITY,
+  isConnectorProtocolCapabilityArray,
+  PERMANENT_DETAIL_GAP_REASON,
+  RETRYABLE_DETAIL_GAP_REASONS,
+  unsupportedRequiredProtocolCapabilities,
+  validateHostBlobMessage,
+  validateRuntimeContinuationFact,
+} from "@pdpp/connector-protocol/connector-runtime-protocol";
+import { connectorChildArgs } from "../connector-dependency-loader.mjs";
 import { emitControllerBootedAndStashEpoch } from "../lib/controller-boot.ts";
 import type { SpineEventInput, SpineEventRecord } from "../lib/spine.ts";
 import { createTraceContext, emitSpineEvent, getCurrentBootEpoch } from "../lib/spine.ts";
+import { listInstalledConnectorKeys } from "../server/auth.ts";
 import { canonicalConnectorKey } from "../server/connector-key.ts";
 import { resolveRunConnectorOptions } from "../server/connector-run-config.ts";
 import { readStoredCollectionScope } from "../server/local-collection-scope.ts";
 import { encodeKey } from "../server/records.ts";
+import { getDefaultCheckpointWithholdStore } from "../server/stores/checkpoint-withhold-store.ts";
+import { getDefaultConnectorObservationStore } from "../server/stores/connector-observation-store.ts";
 import { getDefaultConnectorAttentionStore } from "../server/stores/connector-attention-store.ts";
 import { getDefaultConnectorDetailGapStore } from "../server/stores/connector-detail-gap-store.ts";
 import type { ConnectorInstanceConfigStore } from "../server/stores/connector-instance-config-store.ts";
@@ -41,6 +58,17 @@ import {
 } from "../server/stores/terminal-gap-classifier.ts";
 import type { AttentionWriterOptions } from "./attention-writer.ts";
 import { createAttentionWriter } from "./attention-writer.ts";
+import {
+  CHECKPOINT_STALL_RUNS,
+  type CheckpointCommitDecision,
+  type CoverageReport,
+  coveredRequiredKeys,
+  decideCheckpointCommits,
+  type ReportedOmission,
+  streamsCheckpointedBy,
+  type WithholdReason,
+  withholdReasonKey,
+} from "./checkpoint-commit-decision.ts";
 import { classifyRuntimeFailure } from "./classify-runtime-failure.ts";
 import {
   type ConnectorConnectionEnvironment,
@@ -57,22 +85,42 @@ import {
   buildCollectionFacts,
   buildKnownGap,
   buildRecoveryGapClosureFacts,
-  GAP_STRING_MAX,
+  capCoveredCount,
   isValidRecoveryHintShape,
   normalizeGapScope,
   VIOLATION_LIST_MAX,
 } from "./connector-gap-bounding.ts";
+import type { ConnectorDiagnosticLines } from "./connector-diagnostic-lines.ts";
+import { createConnectorDiagnosticLineCollector, redactConnectorDiagnosticLine } from "./connector-diagnostic-lines.ts";
+import { cursorAuditFact } from "./cursor-audit-fact.ts";
 import { describeCursorBandViolation, evaluateCursorBand } from "./cursor-band-contiguity.ts";
 import { declaredReasonTokensFor } from "./declared-reason-tokens.ts";
 import { createDetailGapPageReader, validateDetailGapsPageRequest } from "./detail-gap-paging.ts";
+import { normalizeBindingDeclarations, planBindingPlacement, startBindingsFor } from "./binding-declarations.ts";
+import {
+  collectionProfileDeclarationProblem,
+  PROTOCOL_CAPABILITY_UNSUPPORTED_FAILURE_REASON,
+  readCollectionProfileDeclaration,
+  REFERENCE_COLLECTION_PROFILE_SUPPORT,
+} from "./collection-profile-support.ts";
+import type { DoneError } from "./done-validators.ts";
 import {
   validateDoneError,
   validateDoneExitCode,
   validateDoneRecordsEmitted,
   validateDoneStatus,
 } from "./done-validators.ts";
+import { createHostBlobAcceptance, type HeldHostBlob, hostBlobRefOf } from "./host-blob-acceptance.ts";
+import {
+  createHostBlobSpool,
+  HOST_BLOB_SPOOL_ENV,
+  type HostBlobSpool,
+  readHostBlobWriteDeclaration,
+  readVerifiedSpoolBlob,
+} from "./host-blob-spool.ts";
 import type { IngestResult as StrictIngestResult } from "./ingest-failure.ts";
 import { readIngestResponse as strictReadIngestResponse } from "./ingest-failure.ts";
+import { createObservationRun, type ObservationSnapshot, type RecoveryHintOrigin, type WireParse } from "./observations.ts";
 import {
   buildHttpFailure,
   buildIngestEnvelopeContractViolationFailure,
@@ -87,6 +135,7 @@ import {
   nextIngestRetryDelayMs,
   parseIngestRetryAfterMs,
 } from "./ingest-retry.ts";
+import { ownerWindowTimeRange, parseOwnerWindowSince } from "./owner-time-window.ts";
 import { isClosedPipeWriteError } from "./pipe-errors.ts";
 import {
   validateProgressAttachmentHydrationFailureOutcome,
@@ -175,14 +224,6 @@ interface AttachmentOutcome {
   [key: string]: unknown;
 }
 
-/** Runtime-advertised child bindings (Collection Profile START.bindings). */
-interface AvailableBindings {
-  browser: Record<string, never>;
-  filesystem: Record<string, never>;
-  interactive?: Record<string, never>;
-  network: Record<string, never>;
-}
-
 /** RS ingest response, after `readIngestResponse` proves the counters and receipt vector. */
 type IngestResult = StrictIngestResult;
 
@@ -227,8 +268,8 @@ interface RuntimeRunError extends Error {
  * opaque to the RI. `recovery_hint` is the separate, closed-vocabulary
  * ACTION channel (same shape/vocabulary as `SKIP_RESULT.recovery_hint` —
  * see `RECOVERY_ACTIONS` / `isValidRecoveryHintShape` in
- * connector-gap-bounding.ts) — the only field `recoveryHintFromTerminalConnectorError`
- * reads to decide the owner-facing recovery action.
+ * connector-gap-bounding.ts). The runtime gates it (Collection Profile Section
+ * 5.11) before it reaches a known gap.
  */
 interface ConnectorDoneError {
   code?: string;
@@ -272,6 +313,8 @@ interface DurableDetailGap {
   parent_stream?: string | null;
   reason?: string | null;
   record_key?: string | number | null;
+  /** `false` = permanent source loss (never recovered by a connector claim); `null`/absent = legacy. */
+  retryable?: boolean | null;
   status?: string;
   stream?: string;
 }
@@ -291,6 +334,7 @@ interface RuntimeDetailGapInput {
   parentStream?: string | null;
   reason?: string | null;
   recordKey?: unknown;
+  retryable?: boolean | null;
   scope?: unknown;
   source?: unknown;
   stream?: string | null;
@@ -331,6 +375,13 @@ interface RuntimeDetailGapStoreCapabilities {
     limit: number;
     streams?: string[] | null;
   }) => Promise<DurableDetailGap[] | null>;
+  markConnectorGapRecovered?: (gapId: string, options: { runId: string }) => Promise<DurableDetailGap | null>;
+  markGapQuarantined?: (
+    gapId: string,
+    expectedStatus: string,
+    expectedAttemptCount: number,
+    options?: Record<string, unknown>
+  ) => Promise<DurableDetailGap | null>;
   markGapStatus?: (gapId: string, status: string, options: { runId: string }) => Promise<DurableDetailGap | null>;
   markLeasedGapAttempt?: (lease: ServedGapLease) => Promise<DurableDetailGap | null>;
   reclaimStrandedInProgressGaps?: (options: {
@@ -346,6 +397,8 @@ interface RuntimeDetailGapStoreCapabilities {
 }
 
 interface RuntimeDetailGapStore extends RuntimeDetailGapStoreCapabilities {
+  markConnectorGapRecovered: NonNullable<RuntimeDetailGapStoreCapabilities["markConnectorGapRecovered"]>;
+  markGapQuarantined: NonNullable<RuntimeDetailGapStoreCapabilities["markGapQuarantined"]>;
   markGapStatus: NonNullable<RuntimeDetailGapStoreCapabilities["markGapStatus"]>;
   markLeasedGapAttempt: NonNullable<RuntimeDetailGapStoreCapabilities["markLeasedGapAttempt"]>;
   settleLeasedGapPending: NonNullable<RuntimeDetailGapStoreCapabilities["settleLeasedGapPending"]>;
@@ -359,10 +412,12 @@ function unsupportedDetailGapStoreCapability(capability: string): () => never {
   };
 }
 
-/** Per-parent-boundary DETAIL_COVERAGE accounting collected during a run. */
+/** Per-parent-boundary DETAIL_COVERAGE accounting collected during a run, as declared. */
 interface DetailCoverageEntry {
   considered: number | null;
   covered: number | null;
+  /** Keys the connector verified have no detail this run. */
+  emptyKeys: Set<string>;
   /**
    * Keys the connector declared it could not hydrate this run. Diagnostic
    * only: checkpoint authority still requires a matching durable DETAIL_GAP
@@ -374,17 +429,15 @@ interface DetailCoverageEntry {
   optionalSkipKeys: Set<string>;
   requiredKeys: string[];
   stream: string;
+  /** Keys the connector verified have no changed detail this run. */
+  unchangedKeys: Set<string>;
 }
 
-function durableGapMatchesCoverageParent(
-  gapParentStream: string | null | undefined,
-  stateStream: string,
-  hasMultipleParents: boolean
-): boolean {
-  if (gapParentStream) {
-    return gapParentStream === stateStream;
-  }
-  return !hasMultipleParents;
+/** A DETAIL_COVERAGE entry reconciled against the run's ingest evidence. */
+interface SettledDetailCoverage extends CoverageReport {
+  considered: number | null;
+  /** The declared count, capped at what the evidence accounts for. */
+  covered: number | null;
 }
 
 /**
@@ -484,6 +537,11 @@ export interface RuntimeRunConnectorOptions {
   approvedProxyConnectorIds?: readonly string[];
   automationMode?: RuntimeRunAutomationMode | null;
   /**
+   * Canonical keys of the installed connectors, for the tuning-namespace rule.
+   * Defaults to the connector catalog; tests and embedders may supply it.
+   */
+  installedConnectorKeys?: readonly string[];
+  /**
    * Explicit browser-surface child env override for tests and integration
    * seams. Values here win over `browserSurfaceLease` fields.
    */
@@ -520,6 +578,15 @@ export interface RuntimeRunConnectorOptions {
   connectorId: string;
   connectorInstanceId?: string | null;
   connectorPath: string;
+  /** Non-secret executable-source provenance stamped into run timeline events. */
+  runSource?: {
+    readonly connector_key?: string;
+    readonly connector_id?: string;
+    readonly id: string;
+    readonly kind: string;
+    readonly source_id?: string;
+    readonly source_kind?: string;
+  };
   /**
    * Detail-gap store override for tests and integration seams. Defaults to
    * `getDefaultConnectorDetailGapStore()` when omitted.
@@ -550,6 +617,14 @@ export interface RuntimeRunConnectorOptions {
   onInteractionTerminal?: ((info: { interactionId: string; status: string }) => unknown) | null;
   onProgress?: (message: unknown) => void;
   onStarted?: ((info: { run_id: string; scenario_id?: string; trace_id: string }) => void) | null;
+  /**
+   * Run-scoped credential for `POST /v1/blobs`, minted by the controller.
+   * Forwarded to the child as `PDPP_BLOB_UPLOAD_TOKEN`, and as
+   * `PDPP_OWNER_TOKEN` for connectors built before that name. The owner bearer
+   * (`ownerToken`) stays in the runtime parent and is never put in the child
+   * environment.
+   */
+  blobUploadToken?: string | null;
   /** Authenticated owner for standalone default-account resolution. */
   ownerSubjectId?: string | null;
   ownerToken: string;
@@ -609,8 +684,8 @@ export interface RuntimeRunConnectorOptions {
    * terminal-finalization handlers (`recordRunTimedOutTerminal`,
    * `handleOwnerCancellationClose`, `handleDoneClose`,
    * `handleConnectorExitClose`, `resolveClosedRun`) — the general class of
-   * fallible pre-finalization work independent review
-   * (STREAM-EVIDENCE-P1-2-REREVIEW.md item 4) named. Defaults to a no-op; a
+   * fallible pre-finalization work that an independent review of the
+   * accepted-keys store named as a risk. Defaults to a no-op; a
    * test may inject a synchronous throw here to prove the surrounding
    * `try { ... } finally { cleanupChildHandles(); } ` wrapper genuinely
    * releases every child handle (including the STREAM_EVIDENCE
@@ -798,8 +873,11 @@ function recordMatchesScopeResource(
   return allowed.has(resourceKey);
 }
 
-function buildRunSourceDescriptor(connectorId: string): { id: string; kind: string } {
-  return { id: connectorId, kind: "connector" };
+function buildRunSourceDescriptor(
+  connectorId: string,
+  source?: RuntimeRunConnectorOptions["runSource"]
+): NonNullable<RuntimeRunConnectorOptions["runSource"]> {
+  return source ? { ...source, id: connectorId } : { id: connectorId, kind: "connector" };
 }
 
 function buildRunConnectionIdentity(connectorInstanceId: string | null): Record<string, string> {
@@ -879,49 +957,64 @@ function buildScopeFields(
   return appendUniqueFields(streamScope.fields, [...requiredFields, ...primaryKeyFields, ...timeRangeFields]);
 }
 
-function buildAvailableBindings(onInteraction: unknown): AvailableBindings {
-  // In this reference runtime, connectors run as local Node child processes
-  // with full filesystem access by virtue of being child processes. We
-  // advertise `filesystem` so file-based connectors can declare it as a
-  // required binding per the Collection Profile spec.
-  const bindings: AvailableBindings = { browser: {}, filesystem: {}, network: {} };
-  if (typeof onInteraction === "function") {
-    bindings.interactive = {};
-  }
-  return bindings;
-}
-
 // Strict, index-validating, oracle-tested parser (test/read-ingest-response-oracle.test.ts).
 // The hosted RS route (server/routes/rs-mutation.ts) always sets
 // hostedRejectionReceipts: true, so this runtime's ingest responses always
 // carry a validated `rejections` vector on the live path; a weaker inline
 // parser previously dropped that vector on the floor instead of consuming
-// it. See STREAM-EVIDENCE-TERMINAL-DESIGN-REVIEW.md §10.2.
+// it.
 function readIngestResponse(resp: Response, stream: string, batchSize: number): Promise<IngestResult> {
   return strictReadIngestResponse(resp, stream, batchSize, { buildHttpFailure });
 }
 
 /**
- * Lazily-created, disk-backed, per-run distinct-(stream,key) set of records
- * this run's own flush proved durably accepted. Never touches disk until
- * `record()` is first called with at least one survivor. `close()` is
- * idempotent and swallows its own errors — a failure to unlink a temp file
- * must never convert a succeeded run into a failed one.
+ * Lazily-created, disk-backed, per-run distinct-(stream,key) sets of records
+ * this run's own flush proved durably accepted, and of records the RS
+ * permanently rejected, with the coverage keys each record answers for. Never
+ * touches disk until `record()` is first called with a non-empty batch.
+ * `close()` is idempotent and swallows its own errors — a failure to unlink a
+ * temp file must never convert a succeeded run into a failed one.
  */
 interface AcceptedKeysStore {
   /** Remove the temp directory, if one was ever created. Never throws. */
   close: () => void;
   /** Exact distinct accepted-key count for `stream`. 0 if the store was never created. */
   distinctCount: (stream: string) => number;
-  /** Record survivors (batch entries NOT in `rejectedIndexes`) as accepted for `stream`. */
-  record: (stream: string, batch: readonly BufferedRecord[], rejectedIndexes: ReadonlySet<number>) => void;
+  /**
+   * Of `keys` for the (`stream`, `parentStream`) coverage boundary: the keys
+   * a record the RS rejected and never accepted answers for.
+   */
+  rejectedKeys: (stream: string, parentStream: string, keys: Iterable<string>) => Set<string>;
+  /**
+   * Record survivors (batch entries NOT in `rejectedIndexes`) as accepted for
+   * `stream` and the rest as rejected. A record answers for its own primary
+   * key and for each `parentRefs` (parent stream, parent key) pair.
+   */
+  record: (
+    stream: string,
+    batch: readonly BufferedRecord[],
+    rejectedIndexes: ReadonlySet<number>,
+    parentRefs: (record: BufferedRecord) => readonly ParentRef[]
+  ) => void;
 }
+
+/** A record's foreign-key reference to a parent stream's key. */
+interface ParentRef {
+  key: string;
+  parentStream: string;
+}
+
+// `record_refs.parent` for a record's own primary key: it answers for that key
+// under every parent boundary.
+const OWN_KEY_PARENT = "";
 
 function createAcceptedKeysStore(): AcceptedKeysStore {
   let db: InstanceType<typeof DatabaseSync> | null = null;
   let dir: string | null = null;
   let insertStmt: ReturnType<InstanceType<typeof DatabaseSync>["prepare"]> | null = null;
   let countStmt: ReturnType<InstanceType<typeof DatabaseSync>["prepare"]> | null = null;
+  let insertRefStmt: ReturnType<InstanceType<typeof DatabaseSync>["prepare"]> | null = null;
+  let rejectedStmt: ReturnType<InstanceType<typeof DatabaseSync>["prepare"]> | null = null;
 
   function ensureOpen(): void {
     if (db) {
@@ -933,10 +1026,10 @@ function createAcceptedKeysStore(): AcceptedKeysStore {
     // synchronous=FULL): the default fsyncs twice per COMMIT (journal, then
     // main file), which is what made the production flush cadence (one
     // transaction per BATCH_SIZE=500 flush, ~2,000 transactions at 1M rows)
-    // measure ~118x slower than a single 1M-row transaction in independent
-    // review (STREAM-EVIDENCE-P1-2-REREVIEW.md item 1: 138,336ms vs 1,221ms
-    // for the same row count, entirely explained by fsync-per-commit
-    // overhead on slower storage). WAL defers the fsync to a later
+    // measure ~118x slower than a single 1M-row transaction in an independent
+    // review (138,336ms vs 1,221ms for the same row count, entirely explained
+    // by fsync-per-commit overhead on slower storage; see
+    // test/stream-evidence-accepted-keys-cadence-benchmark.test.ts). WAL defers the fsync to a later
     // checkpoint; synchronous=NORMAL means a transaction commits durably to
     // the WAL without its own fsync barrier. This is the standard SQLite
     // safe-for-crash-safety, fast-for-write-heavy-workloads pair (sqlite.org:
@@ -951,11 +1044,35 @@ function createAcceptedKeysStore(): AcceptedKeysStore {
     db.exec("PRAGMA journal_mode = WAL");
     db.exec("PRAGMA synchronous = NORMAL");
     db.exec("CREATE TABLE accepted_keys (stream TEXT NOT NULL, key TEXT NOT NULL, PRIMARY KEY (stream, key))");
+    db.exec(
+      "CREATE TABLE record_refs (stream TEXT NOT NULL, ref TEXT NOT NULL, parent TEXT NOT NULL, key TEXT NOT NULL, accepted INTEGER NOT NULL, " +
+        "PRIMARY KEY (stream, ref, parent, key))"
+    );
     insertStmt = db.prepare("INSERT OR IGNORE INTO accepted_keys (stream, key) VALUES (?, ?)");
     countStmt = db.prepare("SELECT COUNT(*) AS c FROM accepted_keys WHERE stream = ?");
+    // Acceptance belongs to this exact (record, parent boundary, FK) reference.
+    // A retry for the same primary key but a different FK cannot credit the old FK.
+    insertRefStmt = db.prepare(
+      "INSERT INTO record_refs (stream, ref, parent, key, accepted) VALUES (?, ?, ?, ?, ?) " +
+        "ON CONFLICT (stream, ref, parent, key) DO UPDATE SET accepted = MAX(record_refs.accepted, excluded.accepted)"
+    );
+    const refsFor = "FROM record_refs r WHERE r.stream = ? AND r.ref = ? AND r.parent IN (?, ?)";
+    rejectedStmt = db.prepare(`SELECT 1 AS hit ${refsFor} AND r.accepted = 0 LIMIT 1`);
   }
 
   return {
+    rejectedKeys(stream: string, parentStream: string, keys: Iterable<string>) {
+      const rejected = new Set<string>();
+      if (!rejectedStmt) {
+        return rejected;
+      }
+      for (const key of keys) {
+        if (rejectedStmt.get(stream, key, OWN_KEY_PARENT, parentStream)) {
+          rejected.add(key);
+        }
+      }
+      return rejected;
+    },
     close(): void {
       try {
         db?.close();
@@ -965,6 +1082,8 @@ function createAcceptedKeysStore(): AcceptedKeysStore {
       db = null;
       insertStmt = null;
       countStmt = null;
+      insertRefStmt = null;
+      rejectedStmt = null;
       if (dir) {
         try {
           rmSync(dir, { force: true, recursive: true });
@@ -981,22 +1100,34 @@ function createAcceptedKeysStore(): AcceptedKeysStore {
       const row = countStmt.get(stream) as { c: number } | undefined;
       return row?.c ?? 0;
     },
-    record(stream: string, batch: readonly BufferedRecord[], rejectedIndexes: ReadonlySet<number>): void {
-      const survivors = batch.filter((_, index) => !rejectedIndexes.has(index));
-      if (!survivors.length) {
+    record(
+      stream: string,
+      batch: readonly BufferedRecord[],
+      rejectedIndexes: ReadonlySet<number>,
+      parentRefs: (record: BufferedRecord) => readonly ParentRef[]
+    ): void {
+      if (!batch.length) {
         return;
       }
       ensureOpen();
       // One transaction per flush, not one implicit autocommit per row: a
       // synchronous commit/fsync per INSERT measured ~87x slower than the
       // same rows batched in one transaction (1,738ms/20 rows vs 218ms/100k
-      // rows on the review's reference hardware) and blocks the runtime
+      // rows, measured on one development machine) and blocks the runtime
       // event loop for the duration. `db` is asserted non-null: `ensureOpen`
       // above is the only path that can leave it null, and it always sets it.
       (db as InstanceType<typeof DatabaseSync>).exec("BEGIN IMMEDIATE");
       try {
-        for (const record of survivors) {
-          insertStmt?.run(stream, encodeKey(record.key));
+        for (const [index, record] of batch.entries()) {
+          const key = encodeKey(record.key);
+          const accepted = rejectedIndexes.has(index) ? 0 : 1;
+          if (accepted) {
+            insertStmt?.run(stream, key);
+          }
+          insertRefStmt?.run(stream, key, OWN_KEY_PARENT, key, accepted);
+          for (const ref of parentRefs(record)) {
+            insertRefStmt?.run(stream, ref.key, ref.parentStream, key, accepted);
+          }
         }
         (db as InstanceType<typeof DatabaseSync>).exec("COMMIT");
       } catch (err) {
@@ -1017,7 +1148,7 @@ function createAcceptedKeysStore(): AcceptedKeysStore {
  * Runtime-authored structured diagnosis for a protocol violation.
  *
  * Scope (vertical slice): only `progress_for_undeclared_stream` is emitted
- * today. Remaining subtypes — listed in tmp/opaque-violation-diagnosis-memo.md —
+ * today. The other envelope types still throw a plain `Error`; their subtypes
  * are deferred until the shape proves out on a real case. If/when the full
  * enumeration lands, it should land via a dedicated OpenSpec change first.
  *
@@ -1307,13 +1438,39 @@ function buildStderrTailDiagnostic(
   };
 }
 
-function isRuntimeRetryableBrowserProfileError(message: unknown): boolean {
-  const text = typeof message === "string" ? message.toLowerCase() : "";
-  return (
-    (text.includes("network.setcachedisabled") && text.includes("session closed")) ||
-    (text.includes("target.attachtotarget") && text.includes("session closed")) ||
-    text.includes("internal server error, session closed")
-  );
+/**
+ * Persistable data for `run.connector_diagnostics_recorded`, or null when the
+ * connector wrote no diagnostic lines. Each line is redacted by
+ * `redactConnectorDiagnosticLine`, including by identity against
+ * `knownSecrets`.
+ *
+ * The lines are connector-authored and untrusted. They are owner-local: the
+ * event is readable only through owner-session `_ref` surfaces, and the
+ * collection profile forbids sending diagnostics off the deployment without
+ * an owner action.
+ */
+function buildConnectorDiagnosticLinesData(
+  collected: ConnectorDiagnosticLines,
+  knownSecrets: readonly string[]
+): Record<string, unknown> | null {
+  if (collected.lines.length === 0) {
+    return null;
+  }
+  let redacted = false;
+  const lines = collected.lines.map((line) => {
+    const result = redactConnectorDiagnosticLine(line, knownSecrets);
+    redacted ||= result.redacted;
+    return result.text;
+  });
+  return {
+    lines,
+    lines_kept: lines.length,
+    lines_observed: collected.lines_observed,
+    object: "connector_diagnostic_lines",
+    redacted,
+    truncated: collected.truncated,
+    visibility: "owner_local",
+  };
 }
 
 function streamUnsupportedInDefaultScope(stream: ManifestStream | null | undefined): boolean {
@@ -1488,6 +1645,11 @@ function validateStartScopeStream(streamScope: StreamScope, manifestStream: Mani
     throw new Error(`START.scope stream '${streamScope.name}' fields must be an array of non-empty field names`);
   }
   validateStartScopeTimeRange(streamScope);
+  if (!isNullish(streamScope.time_range) && !manifestStream.consent_time_field) {
+    throw new Error(
+      `START.scope stream '${streamScope.name}' has no consent_time_field, so it must not include time_range`
+    );
+  }
   return {
     ...streamScope,
     ...(Array.isArray(streamScope.fields) ? { fields: buildScopeFields(streamScope, manifestStream) } : {}),
@@ -1531,14 +1693,22 @@ function buildStartScope(
   // stream given a `time_range` would have it silently ignored downstream
   // too, so omitting it here keeps the START message honest about which
   // streams the boundary actually applies to).
+  //
+  // The bound is stated in each consent field's format, and a field with no
+  // date or date-time format gets none: see `runtime/owner-time-window.ts`.
+  // A stored value with no offset is read at the earliest instant it could
+  // mean. A stored value that is not RFC 3339 at all (accepted by an older
+  // route) gets no bound rather than failing the owner's run: that collects
+  // more than the window, never less.
+  const ownerSince = isNullish(declaredCollectionScopeSince)
+    ? null
+    : parseOwnerWindowSince(declaredCollectionScopeSince);
   const streams = (manifest?.streams || [])
     .filter((stream) => !streamUnsupportedInDefaultScope(stream))
-    .map((stream) => ({
-      name: stream.name,
-      ...(declaredCollectionScopeSince && stream.consent_time_field
-        ? { time_range: { since: declaredCollectionScopeSince } }
-        : {}),
-    }));
+    .map((stream) => {
+      const timeRange = ownerSince ? ownerWindowTimeRange(stream, ownerSince) : null;
+      return { name: stream.name, ...(timeRange ? { time_range: timeRange } : {}) };
+    });
   if (!streams.length) {
     throw new Error("START.scope requires at least one stream");
   }
@@ -1627,8 +1797,7 @@ function validateOptionalScopedStream(stream: unknown, envelopeType: string, sco
     // String form preserved for back-compat with classifyRuntimeFailure's
     // pattern match (still yields top-level reason: connector_protocol_violation).
     // For PROGRESS specifically we also carry a machine-readable ProtocolViolation;
-    // other envelope types keep the legacy plain Error for now (tracked in
-    // tmp/opaque-violation-diagnosis-memo.md).
+    // other envelope types keep the legacy plain Error for now.
     const message = `Connector emitted ${envelopeType} for undeclared stream: ${stream}`;
     if (envelopeType === "PROGRESS") {
       throw new ProtocolViolation({
@@ -1724,6 +1893,41 @@ function validateSkipResultMessage(msg: ConnectorMessage, scopeByStream: ScopeBy
   validateSkipTimeRange(msg.time_range);
 }
 
+const RETRYABLE_DETAIL_GAP_REASON_SET: ReadonlySet<string> = new Set(RETRYABLE_DETAIL_GAP_REASONS);
+
+/**
+ * collection-profile §5.6: `status: "pending"` and a boolean `retryable` are
+ * REQUIRED on both gap forms, and `source_unrepresentable` <=> `retryable: false`.
+ * A mismatched pair is rejected here, before any store or coverage effect.
+ */
+function validateDetailGapClassification(msg: ConnectorMessage): void {
+  if (msg.status !== "pending") {
+    throw new Error('Connector emitted invalid DETAIL_GAP.status: expected "pending"');
+  }
+  if (typeof msg.retryable !== "boolean") {
+    throw new Error("Connector emitted invalid DETAIL_GAP.retryable: expected boolean");
+  }
+  if (typeof msg.reason !== "string" || !msg.reason) {
+    throw new Error("Connector emitted invalid DETAIL_GAP.reason: expected non-empty string");
+  }
+  if (msg.retryable === false) {
+    if (msg.reason !== PERMANENT_DETAIL_GAP_REASON) {
+      throw new Error(
+        `Connector emitted invalid DETAIL_GAP: retryable:false requires reason "${PERMANENT_DETAIL_GAP_REASON}", got "${msg.reason}"`
+      );
+    }
+    return;
+  }
+  if (msg.reason === PERMANENT_DETAIL_GAP_REASON) {
+    throw new Error(
+      `Connector emitted invalid DETAIL_GAP: reason "${PERMANENT_DETAIL_GAP_REASON}" requires retryable:false`
+    );
+  }
+  if (!RETRYABLE_DETAIL_GAP_REASON_SET.has(msg.reason)) {
+    throw new Error(`Connector emitted invalid DETAIL_GAP.reason: unknown reason "${msg.reason}"`);
+  }
+}
+
 function validateDetailGapMessage(msg: ConnectorMessage, scopeByStream: ScopeByStream): void {
   requireOptionalNonEmptyString(msg.stream, "DETAIL_GAP.stream");
   if (!msg.stream) {
@@ -1739,10 +1943,7 @@ function validateDetailGapMessage(msg: ConnectorMessage, scopeByStream: ScopeByS
       throw new Error(`Connector emitted invalid DETAIL_GAP.${fieldName}: expected object`);
     }
   }
-  requireOptionalNonEmptyString(msg.reason, "DETAIL_GAP.reason");
-  if (!isNullish(msg.retryable) && typeof msg.retryable !== "boolean") {
-    throw new Error("Connector emitted invalid DETAIL_GAP.retryable: expected boolean");
-  }
+  validateDetailGapClassification(msg);
   requireOptionalNonEmptyString(msg.gap_id, "DETAIL_GAP.gap_id");
   requireOptionalNonEmptyString(msg.lease_id, "DETAIL_GAP.lease_id");
 }
@@ -1788,7 +1989,14 @@ function normalizeCoverageKey(key: string | number): string {
 }
 
 function validateCoverageKeySets(msg: ConnectorMessage): void {
-  const fields = ["required_keys", "hydrated_keys", "gap_keys", "optional_skip_keys"] as const;
+  const fields = [
+    "required_keys",
+    "hydrated_keys",
+    "empty_keys",
+    "unchanged_keys",
+    "gap_keys",
+    "optional_skip_keys",
+  ] as const;
   const keysByField = new Map<string, Set<string>>();
   for (const field of fields) {
     const values = (msg[field] as (string | number)[] | null | undefined) || [];
@@ -1801,7 +2009,7 @@ function validateCoverageKeySets(msg: ConnectorMessage): void {
   }
 
   const required = keysByField.get("required_keys") as Set<string>;
-  const outcomes = ["hydrated_keys", "gap_keys", "optional_skip_keys"] as const;
+  const outcomes = ["hydrated_keys", "empty_keys", "unchanged_keys", "gap_keys", "optional_skip_keys"] as const;
   const seenOutcomes = new Set<string>();
   for (const field of outcomes) {
     for (const key of keysByField.get(field) as Set<string>) {
@@ -1867,11 +2075,10 @@ function validateDetailCoverageMessage(
 
   assertCoverageKeyArray(msg.required_keys, "required_keys");
   assertCoverageKeyArray(msg.hydrated_keys, "hydrated_keys");
-  if (!isNullish(msg.gap_keys)) {
-    assertCoverageKeyArray(msg.gap_keys, "gap_keys");
-  }
-  if (!isNullish(msg.optional_skip_keys)) {
-    assertCoverageKeyArray(msg.optional_skip_keys, "optional_skip_keys");
+  for (const field of ["empty_keys", "unchanged_keys", "gap_keys", "optional_skip_keys"]) {
+    if (!isNullish(msg[field])) {
+      assertCoverageKeyArray(msg[field], field);
+    }
   }
   validateCoverageKeySets(msg);
   validateDetailCoverageAgainstManifest(msg, manifestStateStreamByStream, manifestDetailParentStreamsByStream);
@@ -1916,8 +2123,7 @@ const STREAM_EVIDENCE_OUTCOME_KEYS = ["emitted", "unchanged", "gapped", "unaccou
  *
  * An earlier revision kept this fact in an in-process `Map`, scoped to the
  * `runConnector` invocation OR (in a later revision) to the process
- * lifetime. Independent exact-head re-review
- * (STREAM-EVIDENCE-P1-2-EXACT-HEAD-REREVIEW.md) correctly found that ANY
+ * lifetime. An independent exact-head re-review correctly found that ANY
  * process-lifetime-scoped store loses the fact on process restart, while
  * root profile rule 5 defines "same run" strictly by `run_id` and grants
  * no restart exception: `runtime/scheduler/run-executor.ts`'s
@@ -2051,27 +2257,6 @@ function safeAttachmentString(value: unknown, maxLength = 160): string | null {
   return trimmed;
 }
 
-function sanitizeAssistanceTimelineString(value: unknown, maxLength = GAP_STRING_MAX): string | null {
-  const redacted = boundGapString(value);
-  if (!redacted) {
-    return null;
-  }
-  const sanitized = redacted
-    .replace(/\b(?:https?|wss?):\/\/[^\s<>"')]+/gi, "[REDACTED_URL]")
-    .replace(
-      /\b((?:qr[_-]?)?(?:secret|token|password|passwd|cookie|otp|bearer))\b\s*[:=]\s*["']?[^"',\s}]+/gi,
-      "$1=[REDACTED]"
-    )
-    .replace(
-      /\b((?:cdp|playwright|webrtc|neko)[_-]?(?:url|uri|endpoint|token|secret))\b\s*[:=]\s*["']?[^"',\s}]+/gi,
-      "$1=[REDACTED]"
-    );
-  if (sanitized.length <= maxLength) {
-    return sanitized;
-  }
-  return `${sanitized.slice(0, maxLength - 1)}…`;
-}
-
 function sanitizeAssistanceInputSchema(value: unknown, depth = 0): unknown {
   if (depth > 8) {
     return "[REDACTED]";
@@ -2198,7 +2383,9 @@ function validateAssistanceMessage(msg: ConnectorMessage, scopeByStream: ScopeBy
   validateAssistanceAttachments(msg.attachments);
 }
 
-function hasBrowserSurfaceLaunchEnv(env: Record<string, string> | null | undefined): boolean {
+export function hasBrowserSurfaceStream(env: Record<string, string> | null | undefined): boolean {
+  // A stream URL enables a remote surface, while a CDP URL enables the leased
+  // host browser companion. Both are real browser-control capabilities.
   return Boolean(
     env &&
       typeof env === "object" &&
@@ -2207,7 +2394,7 @@ function hasBrowserSurfaceLaunchEnv(env: Record<string, string> | null | undefin
   );
 }
 
-function buildAssistanceRequestedDataFromInteraction(
+export function buildAssistanceRequestedDataFromInteraction(
   msg: ConnectorMessage,
   runSource: { id: string; kind: string },
   options: { browserSurfaceAvailable?: boolean } = {}
@@ -2218,7 +2405,7 @@ function buildAssistanceRequestedDataFromInteraction(
   return {
     assistance_request_id: msg.request_id,
     kind: msg.kind,
-    message: sanitizeAssistanceTimelineString(msg.message) || "Owner assistance requested.",
+    message: interactionDisplayMessage(msg.message),
     owner_action: hasBrowserSurface ? "operate_attachment" : "provide_value",
     progress_posture: "blocked",
     response_contract: "response_required",
@@ -2247,7 +2434,7 @@ function buildAssistanceRequestedDataFromMessage(
 ): Record<string, unknown> {
   return {
     assistance_request_id: msg.assistance_request_id,
-    message: sanitizeAssistanceTimelineString(msg.message) || "Owner assistance requested.",
+    message: interactionDisplayMessage(msg.message),
     owner_action: msg.owner_action,
     progress_posture: msg.progress_posture,
     response_contract: msg.response_contract,
@@ -2325,10 +2512,14 @@ function optionalNonEmptyEnv(value: unknown): string | null {
   return typeof value === "string" && value.trim() ? value.trim() : null;
 }
 
-function buildBrowserSurfaceLaunchEnv({
+export function buildBrowserSurfaceLaunchEnv({
+  connectorId,
+  connectorInstanceId,
   browserSurfaceLease,
   browserSurfaceEnv,
 }: {
+  connectorId?: string;
+  connectorInstanceId?: string | null;
   browserSurfaceEnv?: RuntimeBrowserSurfaceEnv | null;
   browserSurfaceLease?: RuntimeBrowserSurfaceLease | null;
 }): Record<string, string> {
@@ -2361,7 +2552,19 @@ function buildBrowserSurfaceLaunchEnv({
     optionalNonEmptyEnv(explicit.PDPP_BROWSER_SURFACE_REQUIRED) ||
     optionalNonEmptyEnv(source.required) ||
     optionalNonEmptyEnv(source.browserSurfaceRequired) ||
-    (remoteCdpUrl ? "neko" : null);
+    (streamBaseUrl ? "neko" : remoteCdpUrl ? "host" : null);
+
+  const legacyProfileName = [connectorId, connectorInstanceId]
+    .map((value) => optionalNonEmptyEnv(value))
+    .filter((value): value is string => value !== null)
+    .join("__");
+  // Published collection profiles bundle their own older connector runtime.
+  // Until those artifacts are rebuilt, give its legacy profile-keyed resolver
+  // the same host CDP endpoint while keeping the generic host contract intact.
+  const legacyHostCdpAlias =
+    required?.toLowerCase() === "host" && remoteCdpUrl && /^[A-Za-z0-9_-]+$/.test(legacyProfileName)
+      ? { [`PDPP_${legacyProfileName.toUpperCase()}_REMOTE_CDP_URL`]: remoteCdpUrl }
+      : {};
 
   return {
     ...(required ? { PDPP_BROWSER_SURFACE_REQUIRED: required } : {}),
@@ -2370,18 +2573,53 @@ function buildBrowserSurfaceLaunchEnv({
     ...(surfaceId ? { PDPP_BROWSER_SURFACE_ID: surfaceId } : {}),
     ...(remoteCdpUrl ? { PDPP_BROWSER_SURFACE_REMOTE_CDP_URL: remoteCdpUrl } : {}),
     ...(streamBaseUrl ? { PDPP_BROWSER_SURFACE_STREAM_BASE_URL: streamBaseUrl } : {}),
+    ...legacyHostCdpAlias,
   };
 }
 
-function validateRequiredRuntimeBindings(
-  requiredBindings: Record<string, { required?: boolean }>,
-  availableBindings: AvailableBindings
-): void {
-  for (const [binding, req] of Object.entries(requiredBindings)) {
-    if (req.required && !(binding in availableBindings)) {
-      throw new Error(`Runtime cannot satisfy required binding: ${binding}`);
-    }
+/** Protocol capabilities this runtime implements and advertises in START. */
+const RUNTIME_PROTOCOL_CAPABILITIES: readonly ConnectorProtocolCapability[] =
+  REFERENCE_COLLECTION_PROFILE_SUPPORT.protocol_capabilities;
+
+/** Type of a Collection Profile 0.2.0 OBSERVATION message (Section 5.10). */
+const OBSERVATION_MESSAGE_TYPE = "OBSERVATION";
+/**
+ * An unparseable line is an OBSERVATION only when it starts as a JSON object and
+ * its text names the type. Prose that merely quotes the type pair is not one.
+ */
+const OBSERVATION_TYPE_TEXT_RE = /^\s*\{.*"type"\s*:\s*"OBSERVATION"/s;
+
+function isObservationMessage(value: unknown): boolean {
+  return typeof value === "object" && value !== null && (value as { type?: unknown }).type === OBSERVATION_MESSAGE_TYPE;
+}
+
+/**
+ * Pre-spawn capability gate (Collection Profile Sections 3.4 and 4). An
+ * absent `protocol_capabilities` declares none. A malformed list or an unknown
+ * name fails closed, and so does a required capability this runtime does not
+ * implement. An advisory capability never blocks the run.
+ */
+function protocolCapabilityRefusal(message: string): Error {
+  return Object.assign(new Error(message), { failure_reason: PROTOCOL_CAPABILITY_UNSUPPORTED_FAILURE_REASON });
+}
+
+function validateRequiredProtocolCapabilities(manifest: ConnectorManifest): void {
+  const declared = manifest.protocol_capabilities === undefined ? [] : manifest.protocol_capabilities;
+  if (!isConnectorProtocolCapabilityArray(declared)) {
+    throw protocolCapabilityRefusal("Connector manifest protocol_capabilities must be an array of known capability names");
   }
+  const unsupported = unsupportedRequiredProtocolCapabilities(declared, RUNTIME_PROTOCOL_CAPABILITIES);
+  if (unsupported.length > 0) {
+    throw protocolCapabilityRefusal(
+      `Connector requires protocol capabilities this runtime does not support: ${unsupported.join(", ")}`
+    );
+  }
+}
+
+/** True when the manifest lists BLOB in `protocol_capabilities`. */
+function declaresHostBlob(manifest: ConnectorManifest): boolean {
+  const declared = manifest.protocol_capabilities;
+  return Array.isArray(declared) && declared.includes(HOST_BLOB_CAPABILITY);
 }
 
 function requestedRuntimeStreams(scope: { streams?: unknown } | null): Set<string> | null {
@@ -2433,6 +2671,29 @@ function buildManifestDetailParentStreamsMap(manifest: ConnectorManifest): Map<s
   return parentsByStream;
 }
 
+/**
+ * Per stream, the (parent stream, foreign-key field) pairs its manifest
+ * `relationships` declare. A record whose foreign-key field holds a parent key
+ * answers for that key in the parent's DETAIL_COVERAGE boundary.
+ */
+function buildManifestParentForeignKeysMap(
+  manifest: ConnectorManifest
+): Map<string, { foreignKey: string; parentStream: string }[]> {
+  const foreignKeysByStream = new Map<string, { foreignKey: string; parentStream: string }[]>();
+  for (const stream of manifest.streams || []) {
+    const pairs = (Array.isArray(stream?.relationships) ? stream.relationships : []).flatMap((relationship) => {
+      const { foreign_key: foreignKey, stream: parentStream } = (relationship || {}) as Record<string, unknown>;
+      return typeof foreignKey === "string" && foreignKey && typeof parentStream === "string" && parentStream
+        ? [{ foreignKey, parentStream }]
+        : [];
+    });
+    if (pairs.length) {
+      foreignKeysByStream.set(stream.name, pairs);
+    }
+  }
+  return foreignKeysByStream;
+}
+
 function openRuntimeTraceFile(traceDir: string | undefined, connectorId: string, runId: string): string | null {
   if (!traceDir) {
     return null;
@@ -2461,6 +2722,7 @@ function buildConnectorLaunchConfig({
   automationMode,
   browserSurfaceEnv,
   browserSurfaceLease,
+  connectorId,
   connectorInstanceId,
   connectorPath,
   referenceBaseUrl,
@@ -2473,6 +2735,7 @@ function buildConnectorLaunchConfig({
   | "automationMode"
   | "browserSurfaceEnv"
   | "browserSurfaceLease"
+  | "connectorId"
   | "connectorInstanceId"
   | "connectorPath"
   | "referenceBaseUrl"
@@ -2493,6 +2756,8 @@ function buildConnectorLaunchConfig({
   const browserSurfaceLaunchEnv = buildBrowserSurfaceLaunchEnv({
     browserSurfaceEnv: browserSurfaceEnv ?? null,
     browserSurfaceLease: browserSurfaceLease ?? null,
+    connectorId,
+    connectorInstanceId: connectorInstanceId ?? null,
   });
   const staticSecretLaunchEnv = staticSecretEnv && typeof staticSecretEnv === "object" ? staticSecretEnv : {};
   const connectorInstanceEnv = normalizedConnectorInstanceId
@@ -2510,7 +2775,11 @@ function buildConnectorLaunchConfig({
     ...(triggerKind ? { PDPP_RUN_TRIGGER_KIND: triggerKind } : {}),
     ...(automationMode ? { PDPP_RUN_AUTOMATION_MODE: automationMode } : {}),
   };
-  const args = connectorPath.endsWith(".ts") ? ["--import", "tsx/esm", connectorPath] : [connectorPath];
+  const dependencyLoaderBootstrapUrl = new URL(
+    "../connector-dependency-loader-bootstrap.mjs",
+    import.meta.url
+  ).href;
+  const args = connectorChildArgs(connectorPath, dependencyLoaderBootstrapUrl);
   return {
     args,
     browserSurfaceLaunchEnv,
@@ -2679,7 +2948,9 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
     connectorInstanceId = null,
     ownerSubjectId = null,
     ownerToken,
+    blobUploadToken = null,
     manifest,
+    runSource: requestedRunSource,
     scope: providedScope = null,
     state = null,
     collectionMode = "incremental",
@@ -2746,11 +3017,29 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
   });
   const resolvedConnectorInstanceId = admittedConnection.connectorInstanceId;
 
-  // Check binding requirements
-  const requiredBindings = manifest.runtime_requirements?.bindings || {};
-  const availableBindings = buildAvailableBindings(onInteraction);
-
-  validateRequiredRuntimeBindings(requiredBindings, availableBindings);
+  // Section 3.3: a required binding this runtime cannot supply is refused before spawn.
+  const bindingInstances = normalizeBindingDeclarations(manifest.runtime_requirements?.bindings);
+  const availableBindings = startBindingsFor(bindingInstances, planBindingPlacement(bindingInstances));
+  // Section 3.4: an INTERACTION.kind must be declared in capabilities.human_interaction.
+  const declaredHumanInteractionValues = (manifest as { capabilities?: { human_interaction?: unknown } }).capabilities
+    ?.human_interaction;
+  const declaredHumanInteraction: ReadonlySet<unknown> = new Set(
+    Array.isArray(declaredHumanInteractionValues) ? declaredHumanInteractionValues : []
+  );
+  const declarationProblem = collectionProfileDeclarationProblem(manifest as unknown as Record<string, unknown>);
+  if (declarationProblem !== null) {
+    throw protocolCapabilityRefusal(`Connector manifest ${declarationProblem}`);
+  }
+  validateRequiredProtocolCapabilities(manifest);
+  const profileDeclaration = readCollectionProfileDeclaration(manifest as unknown as Record<string, unknown>);
+  // A 0.2.0 manifest gets the strict DONE error shape (Section 5.8).
+  const strictDoneError = manifest.protocol_version === "0.2.0";
+  const observationRun = createObservationRun({
+    declared: profileDeclaration.observationDeclared,
+    descriptors: profileDeclaration.descriptors,
+  });
+  // Byte counts and parsed values belong to the transport, never wire fields.
+  const observationInputs = new WeakMap<ConnectorMessage, { parse: WireParse; serializedBytes: number }>();
 
   const explicitlyRequestedStreams = requestedRuntimeStreams(providedScope);
   const declaredCollectionScope = readStoredCollectionScope(state).scope;
@@ -2784,10 +3073,13 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
   // instead of a spurious `not_staged`.
   const manifestStateStreamByStream = buildManifestStateStreamMap(manifest);
   const manifestDetailParentStreamsByStream = buildManifestDetailParentStreamsMap(manifest);
+  const manifestParentForeignKeysByStream = buildManifestParentForeignKeysMap(manifest);
   // `getDefaultConnectorDetailGapStore()` is declared `unknown` at its own
   // module boundary (that store has not been migrated yet), so the runtime
   // states the surface it actually drives here.
   const detailGapStore: RuntimeDetailGapStore = {
+    markConnectorGapRecovered: unsupportedDetailGapStoreCapability("connector gap recovery"),
+    markGapQuarantined: unsupportedDetailGapStoreCapability("gap quarantine transitions"),
     markGapStatus: unsupportedDetailGapStoreCapability("gap status transitions"),
     markLeasedGapAttempt: unsupportedDetailGapStoreCapability("leased gap attempts"),
     settleLeasedGapPending: unsupportedDetailGapStoreCapability("pending lease settlement"),
@@ -2798,6 +3090,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
   const streamEvidenceRunRegistryStore: StreamEvidenceRunRegistryStore = resolveStreamEvidenceRunRegistryStore(
     opts.streamEvidenceRunRegistryStore
   );
+  const checkpointWithholdStore = getDefaultCheckpointWithholdStore();
 
   // Compute runId before spawn so it can be threaded into the child env
   // alongside the streaming registration token. The traceContext is
@@ -2808,10 +3101,14 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
   // can collide across unrelated concurrent runs.
   const spawnRunId = opts.runId || `run_${randomUUID()}`;
 
+  // Read at each spawn, so a run sees the connectors installed when it starts.
+  const installedConnectorKeys = opts.installedConnectorKeys ?? (await listInstalledConnectorKeys());
+
   const launchConfig = buildConnectorLaunchConfig({
     automationMode,
     browserSurfaceEnv,
     browserSurfaceLease,
+    connectorId,
     connectorInstanceId: resolvedConnectorInstanceId,
     connectorPath,
     referenceBaseUrl,
@@ -2829,6 +3126,29 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
     staticSecretLaunchEnv,
     streamingRegistrationEnv,
   } = launchConfig;
+  // These are the credential values this run resolved and injected into the
+  // connector child's environment, passed so redaction can match them by
+  // IDENTITY. A connector that prints a password into an unlabelled stderr
+  // line ("Login failed for <password>") or into its DONE error message
+  // matches no shape rule and otherwise reaches a durable spine event
+  // verbatim — proven against the deployed head, with a real owner
+  // credential. See stderr-redact.ts.
+  //
+  // The set is every live secret THIS run handed the child, not just the
+  // connection's own credential: `ownerToken`, the blob upload token and the
+  // streaming registration token are bearer credentials in the same environment, so a child that
+  // echoes one leaks it the same way. Scoping to what was actually injected
+  // keeps this a fact about the run rather than a guess about the connector.
+  const runKnownSecrets = [...Object.values(staticSecretLaunchEnv), ownerToken, blobUploadToken, streamingRegistrationToken].filter(
+    (value): value is string => typeof value === "string" && value.length > 0
+  );
+
+  // A connector that declares BLOB and a usable `host_blob_write` gets a
+  // private per-run spool directory. Any other connector gets none, so a
+  // BLOB message from it fails closed. The directory is removed on every
+  // terminal path (see `cleanupChildHandles`) and on a pre-START failure.
+  const hostBlobWrite = declaresHostBlob(manifest) ? readHostBlobWriteDeclaration({ capabilities: manifest.capabilities }) : null;
+  const hostBlobSpool: HostBlobSpool | null = hostBlobWrite ? createHostBlobSpool() : null;
 
   // `detached: true` puts the connector child into its OWN process group
   // (POSIX setsid), with the child's PID as the group leader. This is the
@@ -2858,14 +3178,19 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
         values: staticSecretLaunchEnv,
       } satisfies ConnectorConnectionEnvironment,
       connectorId,
+      installedConnectorKeys,
       explicitRunEnv: {
         PDPP_CONNECTOR_ID: connectorId,
         ...connectorInstanceEnv,
-        PDPP_OWNER_TOKEN: ownerToken,
+        // Connectors built before PDPP_BLOB_UPLOAD_TOKEN read the blob upload
+        // credential from PDPP_OWNER_TOKEN. They get the same run-scoped
+        // credential under that name, never the owner bearer.
+        ...(blobUploadToken ? { PDPP_BLOB_UPLOAD_TOKEN: blobUploadToken, PDPP_OWNER_TOKEN: blobUploadToken } : {}),
         PDPP_RS_URL: rsUrl,
         ...streamingRegistrationEnv,
         ...browserSurfaceLaunchEnv,
         ...runAutomationEnv,
+        ...(hostBlobSpool ? { [HOST_BLOB_SPOOL_ENV]: hostBlobSpool.dir } : {}),
       },
       manifest,
     }),
@@ -3008,7 +3333,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
   // omitted optional property, and `createTraceContext` defaults on absence.
   const traceContext = opts.traceContext || createTraceContext(opts.scenarioId ? { scenarioId: opts.scenarioId } : {});
   const runId = spawnRunId;
-  const runSource = buildRunSourceDescriptor(connectorId);
+  const runSource = buildRunSourceDescriptor(connectorId, requestedRunSource);
   const runConnectionIdentity = buildRunConnectionIdentity(normalizedConnectorInstanceId);
 
   // We do NOT use readline.createInterface here. Node 24+ readline treats
@@ -3032,7 +3357,13 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
   // evidence was truncated. See
   // openspec/changes/persist-connector-failure-diagnostics.
   const stderrTail = createStderrTailBuffer();
-  proc.stderr.on("data", (d) => stderrTail.append(d));
+  // Diagnostic lines from `connectorDiagnostic()`, kept for every run (not
+  // only failures). See runtime/connector-diagnostic-lines.ts.
+  const diagnosticLines = createConnectorDiagnosticLineCollector();
+  proc.stderr.on("data", (d) => {
+    stderrTail.append(d);
+    diagnosticLines.append(d);
+  });
 
   // Byte-level buffer; split only on LF. Each chunk from proc.stdout is a
   // Buffer (no encoding set) so multi-byte UTF-8 characters are preserved
@@ -3130,6 +3461,17 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
     // we already terminated.
     terminateConnectorChildGroup("SIGTERM");
     unregisterOwnedConnectorChild(proc.pid);
+    hostBlobSpool?.dispose();
+    // cleanupChildHandles does not exist yet, so release any leases a partial
+    // claim already registered. A release failure must not mask `err`.
+    if (allServedGapLeases.size > 0 && typeof detailGapStore.releaseLeasedGaps === "function") {
+      try {
+        await detailGapStore.releaseLeasedGaps([...allServedGapLeases.values()]);
+      } catch {
+        // The original start failure is the error to report; leases expire on their own.
+      }
+      allServedGapLeases.clear();
+    }
     throw err;
   }
 
@@ -3138,6 +3480,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
     bindings: availableBindings,
     collection_mode: startCollectionMode,
     detail_gaps: startDetailGaps,
+    protocol_capabilities: RUNTIME_PROTOCOL_CAPABILITIES,
     run_id: runId,
     scope: startScope,
     state: startState,
@@ -3152,7 +3495,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
     ...(startRecoveryOnly ? { recovery_only: true } : {}),
   };
   reportRuntimeStart(
-    () => writeChildStdin(`${JSON.stringify(startMsg)}\n`, "start"),
+    () => writeChildStdin(stringifyForJsonl(startMsg), "start"),
     onProgress,
     childStdinClosedReason,
     startDetailGapAdmission
@@ -3351,9 +3694,11 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
   // `outcomes.emitted === COUNT(*)` an exact intra-run duplicate-key check
   // rather than a per-line counter. Lifetime is exactly this `runConnector`
   // invocation: no cross-run state, no schema/migration, torn down in
-  // `cleanupChildHandles` on every terminal path. See
-  // STREAM-EVIDENCE-TERMINAL-DESIGN-REVIEW.md §10.1(b)/(c), §10.2.
+  // `cleanupChildHandles` on every terminal path.
   const acceptedKeysDb = createAcceptedKeysStore();
+  // BLOB -> RECORD ordering decisions; see host-blob-acceptance.ts. Holds one
+  // verified blob in memory between a BLOB and its RECORD, never on disk.
+  const hostBlobAcceptance = createHostBlobAcceptance<Buffer>();
   let recordsAttempted = 0;
   let recordsAccepted = 0;
   let recordsPermanentlyRejected = 0;
@@ -3361,11 +3706,16 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
   let pendingInteraction: ConnectorMessage | null = null;
   let terminalEventRecorded = false;
   let doneMessage: DoneMessageState | null = null;
+  // DONE.error.basis (Section 5.8), used only for the owner diagnosis.
+  let doneBasis: readonly string[] = [];
   // Cancellation intent for this run. Owner cancellation records
   // `run.cancel_requested` and terminals as `run.cancelled`; scheduler timeout
   // records `run.failed` with `run_timed_out`. `ownerCancelForced` flips to true
   // if the connector child ignored graceful termination and had to be SIGKILL'd.
   let ownerCancelRequested = false;
+  // Set when the owner record starts being stored. From then on the run's cancel state is sealed.
+  let ownerCancelSealed = false;
+  let observationDiagnosisWrite: Promise<void> | null = null;
   let runTimedOut = false;
   let ownerCancelForced = false;
   const terminalStopRequested = (): boolean => ownerCancelRequested || runTimedOut;
@@ -3383,8 +3733,13 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
   // — an untargeted SKIP_RESULT never certifies any specific stream as
   // failed. Read by handleDoneClose: a failed DONE is trusted as a
   // stream-scoped (rather than whole-run) failure only when this set is
-  // non-empty, and only the streams named here are excluded from commit.
+  // non-empty, and the streams named here are withheld from commit.
   const streamCollectionFailedStreams = new Set<string>();
+  // SKIP_RESULTs that omitted rows with no durable work item of their own:
+  // stream_collection_failed, or any other retryable skip without a runtime
+  // continuation. The owning checkpoint must stay put for the next run to
+  // replay them. `stream: null` is a skip that named no stream.
+  const skipOmissions: ReportedOmission[] = [];
   const durableDetailGaps: DurableDetailGap[] = [];
   // First-sighting idempotency for run.detail_gap_recorded: gap_ids already
   // emitted as `recorded` THIS run. Closes the resumed-run-stdout-replay edge
@@ -3403,8 +3758,8 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
   // durable `StreamEvidenceRunRegistryStore` (see its doc comment,
   // server/stores/stream-evidence-run-registry-store.ts), claimed
   // atomically in `trackStreamEvidence`. Kept fully separate from
-  // `detailCoverageByStateStream`: STREAM_EVIDENCE is never consulted by
-  // `missingDetailCoverageReports`/`recordDetailCoverageShortfalls`.
+  // `detailCoverageByStateStream`: STREAM_EVIDENCE never reaches the coverage
+  // checks of `decideCheckpointCommits`, and its counts never gate a commit.
   const streamEvidenceByStream = new Map<string, StreamEvidenceOutcomes & { considered: number }>();
   // Latest `collection_rate` progress payload seen this run. Updated on each
   // rate-change PROGRESS event so the terminal event can carry the final
@@ -3455,43 +3810,16 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
     return "committed";
   }
 
+  // The gated Section 5.11 action of the DONE.error hint. Set when a failed DONE is
+  // validated; `unknown` for a run that failed without one.
+  let doneRecoveryHint = "unknown";
+
   function appendKnownGap(gap: Record<string, unknown>): void {
     knownGaps.push(gap);
   }
 
-  /**
-   * A connector requests a recovery action only via `connector_error.recovery_hint`
-   * — the same closed vocabulary/shape as `SKIP_RESULT.recovery_hint`
-   * (validated on ingest by `validateDoneError`, so an invalid shape can never
-   * reach here). `code`/`message` are cause identity and free-form text; the
-   * RI never inspects either to choose an action.
-   *
-   * A present, validated hint is authoritative and wins outright — including
-   * over the runtime's own CDP/browser-infrastructure text match below. The
-   * text match exists only to give runtime infrastructure failures (a dead
-   * browser process, not connector logic) a sane default action when the
-   * connector declared no hint at all; it is a fallback for an ABSENT hint,
-   * never an override for a PRESENT one. `buildKnownGap` (via
-   * `normalizeRecoveryHint`) already fails closed on a missing/unrecognized
-   * hint by falling back to its own generic, vocabulary-based inference —
-   * this function does not need to duplicate that.
-   */
-  function recoveryHintFromTerminalConnectorError(
-    connectorError: ConnectorDoneError | null | undefined
-  ): string | { action?: string; retryable?: boolean } | null {
-    if (connectorError?.recovery_hint) {
-      return connectorError.recovery_hint;
-    }
-    const message = typeof connectorError?.message === "string" ? connectorError.message : "";
-    if (isRuntimeRetryableBrowserProfileError(message)) {
-      return "retry_by_runtime";
-    }
-    if (connectorError?.retryable === true) {
-      return "retry_by_runtime";
-    }
-    return null;
-  }
-
+  // Only a gated action reaches the generic gap builder. An explicit unknown
+  // prevents legacy message/code inference from authorizing connector advice.
   function buildKnownGapsForTerminal(
     reason: string | null = null,
     connectorError: ConnectorDoneError | null = null
@@ -3503,7 +3831,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
           kind: "run_failed",
           message: connectorError?.message || null,
           reason: reason || "run_failed",
-          recoveryHint: recoveryHintFromTerminalConnectorError(connectorError),
+          recoveryHint: doneRecoveryHint,
         })
       );
     }
@@ -3569,7 +3897,8 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       // declaration generically and never learns a connector name.
       data.connector_error_message = boundConnectorErrorMessage(
         connectorError.message,
-        declaredReasonTokensFor(manifest)
+        declaredReasonTokensFor(manifest),
+        runKnownSecrets
       );
     }
     // Unlike `message`, `code` is copied without redaction — it is a typed,
@@ -3737,7 +4066,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
     // duplicating that module's private types.
     const collectionFacts = buildCollectionFacts({
       committedStateStreams,
-      detailCoverageByStateStream,
+      detailCoverageByStateStream: settledDetailCoverage(),
       durableDetailGaps,
       emittedByStream,
       knownGaps,
@@ -3811,16 +4140,18 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
     };
   }
 
-  function trackDetailCoverage(msg: ConnectorMessage): void {
+  function trackDetailCoverage(msg: ConnectorMessage): DetailCoverageEntry {
     // `validateDetailCoverageMessage` ran first: state_stream/stream are
-    // non-empty strings and the three key arrays are string/number arrays.
+    // non-empty strings and the key arrays are string/number arrays.
     const stateStream = msg.state_stream as string;
     const stream = msg.stream as string;
     const entries = detailCoverageByStateStream.get(stateStream) || [];
     if (entries.some((entry) => entry.stream === stream)) {
       throw new Error(`Connector emitted duplicate DETAIL_COVERAGE for state_stream=${stateStream} stream=${stream}`);
     }
-    entries.push({
+    const keySet = (field: string) =>
+      new Set(((msg[field] as (string | number)[] | null | undefined) || []).map(normalizeCoverageKey));
+    const entry: DetailCoverageEntry = {
       // Optional connector-declared considered denominator (task 2.1). Retained
       // here — normalized to a trusted safe non-negative integer or null — so
       // the terminal collection-fact block can prefer it over the
@@ -3830,27 +4161,78 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       // run accounted for (emitted + suppressed-unchanged). Same drop-don't-reject
       // normalization. null stays `unknown`; the projection compares `considered`
       // against `covered` when present so a steady-state full-sync run reads
-      // `complete`, never inferred from collected.
+      // `complete`, never inferred from collected. settleDetailCoverage caps it
+      // against this run's evidence.
       covered: boundConsideredCount(msg.covered),
+      emptyKeys: keySet("empty_keys"),
       // Connector-declared unhydrated keys. Retained for collection facts and
       // diagnostics, but never authoritative by themselves: the checkpoint
       // gate credits a gap only when the same key has a durable DETAIL_GAP.
-      gapKeys: new Set(((msg.gap_keys as (string | number)[] | null) || []).map(normalizeCoverageKey)),
-      hydratedKeys: new Set((msg.hydrated_keys as (string | number)[]).map(normalizeCoverageKey)),
-      optionalSkipKeys: new Set(
-        ((msg.optional_skip_keys as (string | number)[] | null) || []).map(normalizeCoverageKey)
-      ),
+      gapKeys: keySet("gap_keys"),
+      hydratedKeys: keySet("hydrated_keys"),
+      optionalSkipKeys: keySet("optional_skip_keys"),
+      // The connector's own declaration (Collection Profile 0.2.0 Section 5.6,
+      // docs/spec/collection-profile.md at data-connectors a87edcdc, :1353-1370): the spec
+      // does not tie it to the parent keys this run accepted, and shipped connectors report
+      // `[]` beside accepted parent records. The gate credits against this set only.
       requiredKeys: (msg.required_keys as (string | number)[]).map(normalizeCoverageKey),
       stream,
-    });
+      unchangedKeys: keySet("unchanged_keys"),
+    };
+    entries.push(entry);
     detailCoverageByStateStream.set(stateStream, entries);
+    return entry;
+  }
+
+  // Every DETAIL_COVERAGE report reconciled against this run's final ingest
+  // evidence, never against the evidence when the report arrived: records may
+  // follow their report, and a late rejection or a late accepted retry must
+  // count. Settled once, in cleanupChildHandles, after DONE's final flush and
+  // before the evidence store closes; the commit decision and the terminal
+  // facts both read it.
+  let finalDetailCoverage: Map<string, SettledDetailCoverage[]> | null = null;
+
+  function settleFinalDetailCoverage(): void {
+    try {
+      finalDetailCoverage ??= settleDetailCoverage();
+    } catch (err) {
+      // Fail closed: unsettled coverage reads as no evidence, which withholds.
+      safeStderrWrite(`[runtime] detail coverage not settled: ${(err as Error).message}\n`);
+    }
+  }
+
+  function settledDetailCoverage(): Map<string, SettledDetailCoverage[]> {
+    return finalDetailCoverage ?? settleDetailCoverage();
+  }
+
+  function settleDetailCoverage(): Map<string, SettledDetailCoverage[]> {
+    const settled = new Map<string, SettledDetailCoverage[]>();
+    for (const [stateStream, entries] of detailCoverageByStateStream) {
+      settled.set(
+        stateStream,
+        entries.map((entry) => {
+          const report: CoverageReport = {
+            ...entry,
+            rejectedKeys: acceptedKeysDb.rejectedKeys(entry.stream, stateStream, entry.requiredKeys),
+          };
+          const uncoveredCount = entry.requiredKeys.length - coveredRequiredKeys(report).length;
+          return {
+            ...report,
+            considered: entry.considered,
+            covered: capCoveredCount(entry.covered, entry.considered ?? entry.requiredKeys.length, uncoveredCount),
+          };
+        })
+      );
+    }
+    return settled;
   }
 
   // Parallel to, but independent from, trackDetailCoverage: STREAM_EVIDENCE
   // is folded into RuntimeCollectionFact.considered/covered at terminal
   // collection-fact assembly (buildCollectionFacts) and never into
   // detailCoverageByStateStream, so it can never reach
-  // missingDetailCoverageReports/recordDetailCoverageShortfalls.
+  // the coverage checks of decideCheckpointCommits. Its counts never gate
+  // checkpoint commits (Collection Profile Section 5.7).
   //
   // This is the single acceptance point for the cross-invocation half of
   // rule 5 ("at most one accepted STREAM_EVIDENCE per stream per run_id"):
@@ -3909,22 +4291,15 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
     return claimResult.claim;
   }
 
-  // Resolve every STATE_STREAM checkpoint key owned by a data stream, for
-  // excluding a failed stream's checkpoint parent(s) from commit. Manifest
-  // declaration is authoritative and takes precedence: a `parent_streams`
-  // stream's every declared parent is a candidate to withhold, whether or
-  // not that parent got a live DETAIL_COVERAGE report this run (a failed
-  // stream's live evidence is inherently incomplete, so under-excluding by
-  // trusting only what happened to arrive live would be unsafe). The static
-  // `state_stream` mapping is the fallback for a stream with no
-  // `parent_streams` declaration, and the data stream's own name is the
-  // final fallback for a self-mapped stream.
-  function resolveStateStreamsForDataStream(dataStream: string): ReadonlySet<string> {
-    const declaredParents = manifestDetailParentStreamsByStream.get(dataStream);
-    if (declaredParents?.size) {
-      return declaredParents;
-    }
-    return new Set([manifestStateStreamByStream.get(dataStream) || dataStream]);
+  // Only explicit SKIP_RESULT omissions and the runtime's own drift skips gate
+  // commits. STREAM_EVIDENCE stays diagnostic even when its unaccounted count
+  // is nonzero (Section 5.7). A stream whose batch was dropped for transient
+  // manifest drift omitted records the same way a retryable SKIP_RESULT does.
+  function collectReportedOmissions(): ReportedOmission[] {
+    return [
+      ...skipOmissions,
+      ...[...driftSkippedStreams].map((stream) => ({ source: "retryable_skip" as const, stream })),
+    ];
   }
 
   // A DETAIL_COVERAGE shortfall is a coverage GAP, not a protocol violation.
@@ -3932,65 +4307,82 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
   // could not hydrate this run; the honest response is to report the shortfall
   // and withhold the affected `state_stream`'s cursor so the next run
   // re-collects it — never to fail a run whose records are already ingested and
-  // durable. (A claim of completeness must carry proof, so an unproven key
-  // still blocks the cursor advance; incomplete coverage is reported, not
-  // fatal.) Mirrors the transient-manifest-drift posture in
+  // durable. Mirrors the transient-manifest-drift posture in
   // `recordManifestDriftStreamSkip`: per-stream gap + no cursor advance.
-  //
-  // Returns the `state_stream`s whose coverage is unproven; the caller skips
-  // exactly those commits and commits the rest.
-  function missingDetailCoverageReports(
-    stateStream: string,
-    coverageEntries: readonly DetailCoverageEntry[]
-  ): string[] {
-    const missing: string[] = [];
-    for (const [detailStream, parents] of manifestDetailParentStreamsByStream) {
-      if (
-        scopeByStream.has(detailStream) &&
-        parents.has(stateStream) &&
-        !coverageEntries.some((coverage) => coverage.stream === detailStream)
-      ) {
-        missing.push(detailStream);
-      }
+  // Tell the owner why each withheld cursor stayed put, and whether it has
+  // stayed put for the same reason long enough to be a stall rather than a
+  // transient shortfall. A streak-store failure only loses the stall count.
+  async function reportWithheldCheckpoints(decision: CheckpointCommitDecision): Promise<void> {
+    const reasonsByStateStream = new Map<string, WithholdReason[]>();
+    for (const reason of decision.withheld) {
+      reasonsByStateStream.set(reason.stateStream, [...(reasonsByStateStream.get(reason.stateStream) || []), reason]);
     }
-    return missing;
-  }
-
-  async function recordDetailCoverageShortfalls(): Promise<Set<string>> {
-    const shortfallStateStreams = new Set<string>();
-    for (const stateStream of Object.keys(newState)) {
-      const coverageEntries = detailCoverageByStateStream.get(stateStream) || [];
-      for (const detailStream of missingDetailCoverageReports(stateStream, coverageEntries)) {
-        shortfallStateStreams.add(stateStream);
-        // biome-ignore lint/performance/noAwaitInLoops: one bounded gap per missing parent report; sequential ordering keeps the timeline honest.
-        await recordMissingDetailCoverageReport(stateStream, detailStream);
-      }
-      for (const coverage of coverageEntries) {
-        const coverageParents = manifestDetailParentStreamsByStream.get(coverage.stream);
-        const hasMultipleParents = (coverageParents?.size || 0) > 1;
-        const accountedGapKeys = new Set(
-          durableDetailGaps
-            .filter(
-              (gap) =>
-                gap.stream === coverage.stream &&
-                (gap.status === "pending" || gap.status === "recovered") &&
-                durableGapMatchesCoverageParent(gap.parent_stream, stateStream, hasMultipleParents) &&
-                !isNullish(gap.record_key)
-            )
-            .map((gap) => normalizeCoverageKey(gap.record_key as string | number))
-        );
-        const missingKeys = coverage.requiredKeys.filter(
-          (key) => !(coverage.hydratedKeys.has(key) || coverage.optionalSkipKeys.has(key) || accountedGapKeys.has(key))
-        );
-        if (!missingKeys.length) {
-          continue;
-        }
-        shortfallStateStreams.add(stateStream);
-        // biome-ignore lint/performance/noAwaitInLoops: one bounded gap per shortfalling coverage entry; sequential ordering keeps the timeline honest.
-        await recordDetailCoverageShortfall(stateStream, coverage, missingKeys.length);
-      }
+    let streaks = new Map<string, number>();
+    try {
+      streaks = await checkpointWithholdStore.recordCheckpointOutcomes({
+        committed: [],
+        nowIso: new Date().toISOString(),
+        runId,
+        scope: {
+          connectorId,
+          connectorInstanceId: connectorInstanceEnv.PDPP_CONNECTOR_INSTANCE_ID || null,
+          grantId: grantId || null,
+        },
+        withheld: new Map(
+          [...reasonsByStateStream].map(([stateStream, reasons]) => [stateStream, withholdReasonKey(reasons)])
+        ),
+      });
+    } catch (err) {
+      safeStderrWrite(`[runtime] checkpoint withhold streak not recorded: ${(err as Error).message}\n`);
     }
-    return shortfallStateStreams;
+    for (const [stateStream, reasons] of reasonsByStateStream) {
+      const consecutiveRuns = streaks.get(stateStream) ?? null;
+      const stalled = consecutiveRuns !== null && consecutiveRuns >= CHECKPOINT_STALL_RUNS;
+      const why = withholdReasonKey(reasons);
+      const message = stalled
+        ? `Checkpoint for ${stateStream} withheld for ${consecutiveRuns} consecutive runs, each time because ${why}; collection is not advancing`
+        : `Checkpoint for ${stateStream} withheld: ${why}`;
+      const gap = buildKnownGap({
+        diagnostics: {
+          ...(consecutiveRuns === null ? {} : { consecutive_runs: consecutiveRuns }),
+          state_stream: stateStream,
+        },
+        kind: "checkpoint_withheld",
+        message,
+        reason: stalled ? "checkpoint_stalled" : "checkpoint_withheld",
+        recoveryHint: "retry_by_runtime",
+        severity: stalled ? "actionable" : "transient",
+        stream: stateStream,
+      });
+      appendKnownGap(gap);
+      // biome-ignore lint/performance/noAwaitInLoops: one event per withheld state stream; sequential ordering keeps the timeline honest.
+      await emitSpineEventTracked({
+        actor_id: connectorId,
+        actor_type: "runtime",
+        data: {
+          consecutive_runs: consecutiveRuns,
+          known_gap: gap,
+          reasons: reasons.map(({ stateStream: _stateStream, ...reason }) => reason),
+          source: runSource,
+          stalled,
+          state_stream: stateStream,
+        },
+        event_type: "run.checkpoint_withheld",
+        object_id: runId,
+        object_type: "run",
+        run_id: runId,
+        scenario_id: traceContext.scenario_id,
+        status: "skipped",
+        stream_id: stateStream,
+        trace_id: traceContext.trace_id,
+      });
+      onProgress({
+        consecutive_runs: consecutiveRuns,
+        stalled,
+        state_stream: stateStream,
+        type: "checkpoint_withheld",
+      });
+    }
   }
 
   async function recordMissingDetailCoverageReport(stateStream: string, stream: string): Promise<void> {
@@ -4030,23 +4422,24 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
   // Per-shortfall known gap + timeline event. `detail_coverage_incomplete` is a
   // transient reason: the next run retries the same keys, so the owner sees a
   // reported gap with a real explanation rather than a bare failure.
-  async function recordDetailCoverageShortfall(
-    stateStream: string,
-    coverage: DetailCoverageEntry,
-    missingKeyCount: number
-  ): Promise<void> {
-    const message = detailCoverageShortfallMessage(stateStream, coverage.stream, missingKeyCount);
+  async function recordDetailCoverageShortfall({
+    missingKeyCount,
+    requiredKeyCount,
+    stateStream,
+    stream,
+  }: Extract<WithholdReason, { kind: "coverage_shortfall" }>): Promise<void> {
+    const message = detailCoverageShortfallMessage(stateStream, stream, missingKeyCount);
     const gap = buildKnownGap({
       diagnostics: {
         missing_required_keys: missingKeyCount,
-        required_keys: coverage.requiredKeys.length,
+        required_keys: requiredKeyCount,
         state_stream: stateStream,
       },
       kind: "detail_coverage",
       message,
       reason: "detail_coverage_incomplete",
       recoveryHint: "retry_by_runtime",
-      stream: coverage.stream,
+      stream,
     });
     appendKnownGap(gap);
     await emitSpineEventTracked({
@@ -4058,7 +4451,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
         reason: "detail_coverage_incomplete",
         source: runSource,
         state_stream: stateStream,
-        stream: coverage.stream,
+        stream,
       },
       event_type: "run.stream_skipped",
       object_id: runId,
@@ -4066,10 +4459,10 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       run_id: runId,
       scenario_id: traceContext.scenario_id,
       status: "skipped",
-      stream_id: coverage.stream,
+      stream_id: stream,
       trace_id: traceContext.trace_id,
     });
-    onProgress({ reason: "detail_coverage_incomplete", stream: coverage.stream, type: "stream_skipped" });
+    onProgress({ reason: "detail_coverage_incomplete", stream, type: "stream_skipped" });
   }
 
   // Record a transient per-stream gap for a stream whose ingest was rejected as
@@ -4231,6 +4624,80 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
     throw exhausted;
   }
 
+  function parentRefsOf(stream: string, record: BufferedRecord): ParentRef[] {
+    const data = (record.data || {}) as Record<string, unknown>;
+    return (manifestParentForeignKeysByStream.get(stream) || []).flatMap(({ foreignKey, parentStream }) => {
+      const value = data[foreignKey];
+      return (typeof value === "string" && value) || typeof value === "number"
+        ? [{ key: normalizeCoverageKey(value), parentStream }]
+        : [];
+    });
+  }
+
+  /**
+   * Store a verified host blob through the RS blob endpoint and return the
+   * blob id the RS read path serves it under.
+   *
+   * The body goes up as `application/octet-stream`, with the real type in
+   * `mime_type`. The RS parses an `application/json` body into an object and
+   * the upload would then store re-encoded bytes with a different sha256.
+   * The upload is content-addressed and its binding insert is idempotent, so a
+   * retried or re-run upload of the same bytes for the same record key adds no
+   * second blob. The RS checks the owner token and the connector instance
+   * before it writes.
+   */
+  async function uploadHostBlob(blob: HeldHostBlob<Buffer>): Promise<string> {
+    const url = new URL("/v1/blobs", rsUrl);
+    url.searchParams.set("connector_id", connectorId);
+    if (connectorInstanceEnv.PDPP_CONNECTOR_INSTANCE_ID) {
+      url.searchParams.set("connector_instance_id", connectorInstanceEnv.PDPP_CONNECTOR_INSTANCE_ID);
+    }
+    url.searchParams.set("stream", blob.stream);
+    url.searchParams.set("record_key", encodeKey(blob.key));
+    url.searchParams.set("mime_type", blob.mimeType);
+    const response = await fetchWithNetworkRetry(
+      url.toString(),
+      {
+        body: blob.bytes,
+        headers: { Authorization: `Bearer ${ownerToken}`, "Content-Type": "application/octet-stream" },
+        method: "POST",
+        signal: cancelSignal ?? null,
+      },
+      blob.stream,
+      "ingest_retry"
+    );
+    const bodyText = await response.text().catch(() => "");
+    if (!response.ok) {
+      throw buildIngestHttpFailure(
+        `Blob upload for ${blob.stream} failed`,
+        blob.stream,
+        1,
+        response.status,
+        bodyText,
+        response.headers.get("content-type")
+      );
+    }
+    type StoredBlob = { blob_id?: unknown; sha256?: unknown; size_bytes?: unknown };
+    let stored: StoredBlob | null;
+    try {
+      stored = JSON.parse(bodyText) as StoredBlob | null;
+    } catch {
+      stored = null;
+    }
+    // The RS hashes what it received. A different hash or size means the bytes
+    // changed on the way, so the record must not point at them. Blob ids are
+    // content addressed, so any other id would not resolve to these bytes.
+    if (
+      !stored ||
+      stored.blob_id !== `blob_sha256_${blob.sha256}` ||
+      stored.sha256 !== blob.sha256 ||
+      stored.size_bytes !== blob.sizeBytes
+    ) {
+      throw new Error(`Blob upload for ${blob.stream} returned a blob that does not match the connector's BLOB`);
+    }
+    return stored.blob_id;
+  }
+
   async function flushBatch(stream: string): Promise<void> {
     // Cancellation owns the terminal outcome. Do not start another ingest for
     // a RECORD that was already buffered in the parent after the child was
@@ -4339,7 +4806,12 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
     // strictly after the envelope contract check above and read `result` as
     // it stands post-response: inserting before the response is proven would
     // record keys the RS never accepted.
-    acceptedKeysDb.record(stream, batch, new Set(result.rejections.map((rejection) => rejection.input_index)));
+    acceptedKeysDb.record(
+      stream,
+      batch,
+      new Set(result.rejections.map((rejection) => rejection.input_index)),
+      (record) => parentRefsOf(stream, record)
+    );
     await emitSpineEventTracked({
       actor_id: connectorId,
       actor_type: "runtime",
@@ -4473,6 +4945,23 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       // already durable server-side at this point.
       await resp.text().catch(() => "");
       committedStateStreams.add(stream);
+      // Reset this cursor immediately: a later cursor PUT may fail.
+      // Scheduling metadata must never turn a durable commit into a failure.
+      try {
+        await checkpointWithholdStore.recordCheckpointOutcomes({
+          committed: [stream],
+          nowIso: new Date().toISOString(),
+          runId,
+          scope: {
+            connectorId,
+            connectorInstanceId: connectorInstanceEnv.PDPP_CONNECTOR_INSTANCE_ID || null,
+            grantId: grantId || null,
+          },
+          withheld: new Map(),
+        });
+      } catch (err) {
+        safeStderrWrite(`[runtime] checkpoint withhold streak not reset: ${(err as Error).message}\n`);
+      }
 
       // Cursor-band contiguity: the cursor that was just durably committed is
       // the exact artifact that decides what future runs will fetch, so this
@@ -4523,7 +5012,8 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
         actor_type: "runtime",
         data: {
           checkpoint_mode: "checkpointed_streaming",
-          cursor,
+          // Audit fact only; the authoritative cursor is the PUT above (#76).
+          ...cursorAuditFact(cursor),
           grant_id: grantId,
           source: runSource,
           state_streams_committed: committedStateStreams.size,
@@ -4543,7 +5033,8 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
         actor_type: "runtime",
         data: {
           checkpoint_mode: "checkpointed_streaming",
-          cursor,
+          // Audit fact only; the commit of this cursor failed (#76).
+          ...cursorAuditFact(cursor),
           error_message: err instanceof Error ? err.message : String(err),
           grant_id: grantId,
           source: runSource,
@@ -4570,6 +5061,9 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
     let leaseAccountingPromise: Promise<unknown> | null = null;
     let queueDrainedResolve: (() => void) | null = null;
     let pendingInteractionViolationReject: ((err: Error) => void) | null = null;
+    let pendingInteractionAutoResolve: ((response: InteractionResponse) => void) | null = null;
+    let pendingInteractionAutoResolutionStatus: ConnectorMessage | null = null;
+    const completedOtpInteractionRequestIds = new Set<string>();
     let terminateTimer: NodeJS.Timeout | null = null;
     let runtimeTimeoutReason: string | null = null;
 
@@ -4656,6 +5150,14 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
         return;
       }
       runTimedOut = cancelSignal?.reason === "run_timed_out";
+      if (!runTimedOut && ownerCancelSealed) {
+        // The owner record is already being stored, so the run's outcome is
+        // sealed: its diagnosis was decided with it. A later owner cancel stops
+        // the child but cannot turn the sealed outcome into a cancellation.
+        msgQueue.length = 0;
+        terminateChild();
+        return;
+      }
       if (!runTimedOut) {
         ownerCancelRequested = true;
         // Emit the audit marker without blocking the terminate path; the terminal
@@ -4680,6 +5182,16 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       // buffered in the parent; only the single handler currently in flight
       // remains, and its ingest transport observes this cancellation signal.
       msgQueue.length = 0;
+      // An INTERACTION handler waits for an owner answer or its own timeout
+      // (600 s for a bank OTP), and the close path waits for that handler.
+      // Settle the wait as cancelled so the run ends after the kill grace.
+      if (pendingInteraction && pendingInteractionAutoResolve) {
+        pendingInteractionAutoResolve({
+          request_id: pendingInteraction.request_id as string,
+          status: "cancelled",
+          type: "INTERACTION_RESPONSE",
+        });
+      }
       terminateChild();
     }
     if (cancelSignal) {
@@ -4702,7 +5214,12 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       // path (success, failure, cancellation, protocol violation) because this
       // function itself is the run's one cleanup chokepoint (`cleanedUp` guard
       // makes it idempotent across the multiple call sites).
+      settleFinalDetailCoverage();
       acceptedKeysDb.close();
+      // A BLOB held without its RECORD is dropped here: nothing about it was
+      // stored. The spool directory goes with it.
+      hostBlobAcceptance.release();
+      hostBlobSpool?.dispose();
       if (cancelSignal) {
         cancelSignal.removeEventListener("abort", handleCancellation);
       }
@@ -4742,6 +5259,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
 
     async function rejectAfterLeaseAccounting(err: unknown): Promise<void> {
       cleanupChildHandles();
+      await persistObservationDiagnosis();
       try {
         await awaitLeaseAccounting();
       } catch (accountingErr) {
@@ -4777,8 +5295,30 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       });
     }
 
+    /**
+     * The violation for a connector message that arrived while
+     * INTERACTION_RESPONSE was pending. The run still fails as a protocol
+     * violation, but a DONE's own valid `error` is the connector's stated
+     * cause, so it is kept as `connector_error` instead of being discarded.
+     * Its `recovery_hint` is dropped: the runtime terminated the child, so the
+     * recovery action stays the runtime's call.
+     */
+    function pendingInteractionOutputViolation(msg: ConnectorMessage): RuntimeRunError {
+      const violation: RuntimeRunError = new Error(
+        `Connector emitted ${msg.type} while waiting for INTERACTION_RESPONSE`
+      );
+      if (msg.type === "DONE") {
+        const doneError = validateDoneError(msg.status, msg.error as Parameters<typeof validateDoneError>[1]);
+        if (doneError && !(doneError instanceof Error)) {
+          const { recovery_hint: _droppedRecoveryHint, ...connectorError } = doneError;
+          violation.connector_error = connectorError;
+        }
+      }
+      return violation;
+    }
+
     function failPendingInteraction(err: Error): boolean {
-      if (!(pendingInteraction && pendingInteractionViolationReject)) {
+      if (!(pendingInteraction && pendingInteractionViolationReject) || pendingInteractionAutoResolutionStatus) {
         return false;
       }
       const rejectPendingInteraction = pendingInteractionViolationReject;
@@ -4788,9 +5328,30 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       return true;
     }
 
+    function resolvePendingOtpInteraction(msg: ConnectorMessage): boolean {
+      if (
+        msg.type !== "ASSISTANCE_STATUS" ||
+        msg.status !== "resolved" ||
+        pendingInteraction?.kind !== "otp" ||
+        msg.assistance_request_id !== pendingInteraction.request_id ||
+        !pendingInteractionAutoResolve
+      ) {
+        return false;
+      }
+      pendingInteractionAutoResolutionStatus = msg;
+      pendingInteractionAutoResolve({
+        request_id: pendingInteraction.request_id as string,
+        status: "success",
+        type: "INTERACTION_RESPONSE",
+      });
+      return true;
+    }
+
     async function handleMessageFailure(caught: unknown): Promise<void> {
       const err = caught as RuntimeRunError;
       finalStatus = "failed";
+      // The owner record must exist before any reader can see the terminal event.
+      await persistObservationDiagnosis();
       const failureReason = classifyRuntimeFailure(err);
       const checkpointSummary = buildCheckpointSummary();
       err.run_id = runId;
@@ -4798,8 +5359,12 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       err.failure_reason = failureReason;
       err.checkpoint_summary = checkpointSummary;
       err.terminal_reason = failureReason;
-      err.connector_error = null;
-      err.known_gaps = buildKnownGapsForTerminal(failureReason, null);
+      // The error of a DONE that arrived while INTERACTION_RESPONSE was pending
+      // (see `pendingInteractionOutputViolation`) wins; else an invalid DONE's message.
+      const invalidDoneMessage = (err as { connectorMessage?: string | null }).connectorMessage ?? null;
+      const connectorError = err.connector_error ?? (invalidDoneMessage ? { message: invalidDoneMessage, retryable: null } : null);
+      err.connector_error = connectorError;
+      err.known_gaps = buildKnownGapsForTerminal(failureReason, connectorError);
       const runtimeFailureMessage = runtimeAuthoredFailureMessage(err, null);
       const runtimeFailure = runtimeFailureDiagnostic(err);
       err.runtime_retryable = runtimeFailure?.retryable ?? null;
@@ -4811,7 +5376,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
             actor_id: connectorId,
             actor_type: "runtime",
             data: buildRunTerminalData({
-              connectorError: null,
+              connectorError,
               failureMessage: runtimeFailureMessage,
               failureOrigin: runtimeFailureMessage ? "runtime" : null,
               ingestFailure: err.ingest_failure || null,
@@ -4905,30 +5470,29 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       // in-scope names and the key arrays are string/number arrays.
       const coverageStateStream = msg.state_stream as string;
       const coverageStream = msg.stream as string;
-      const coverageRequiredKeys = msg.required_keys as (string | number)[];
-      const coverageHydratedKeys = msg.hydrated_keys as (string | number)[];
-      const coverageGapKeys = msg.gap_keys as (string | number)[] | null | undefined;
-      const coverageOptionalSkipKeys = msg.optional_skip_keys as (string | number)[] | null | undefined;
-      trackDetailCoverage(msg);
-      const coverageConsidered = boundConsideredCount(msg.considered);
-      const coverageCovered = boundConsideredCount(msg.covered);
+      const coverageEntry = trackDetailCoverage(msg);
+      const coverageConsidered = coverageEntry.considered;
+      const coverageCovered = coverageEntry.covered;
       await emitSpineEventTracked({
         actor_id: connectorId,
         actor_type: "runtime",
         data: {
-          gap_keys: coverageGapKeys?.length || 0,
+          empty_keys: coverageEntry.emptyKeys.size,
+          gap_keys: coverageEntry.gapKeys.size,
           grant_id: grantId,
-          hydrated_keys: coverageHydratedKeys.length,
-          optional_skip_keys: coverageOptionalSkipKeys?.length || 0,
+          hydrated_keys: coverageEntry.hydratedKeys.size,
+          optional_skip_keys: coverageEntry.optionalSkipKeys.size,
           reference_only: true,
-          required_keys: coverageRequiredKeys.length,
+          required_keys: coverageEntry.requiredKeys.length,
           source: runSource,
+          unchanged_keys: coverageEntry.unchangedKeys.size,
           state_stream: coverageStateStream,
           stream: coverageStream,
           // Optional connector-declared denominator; omitted (= `unknown`)
           // unless it is a trusted safe non-negative integer.
           ...(isNullish(coverageConsidered) ? {} : { considered: coverageConsidered }),
-          // Optional covered count (task 4.4); same omit-unless-trusted posture.
+          // Optional covered count (task 4.4) as declared; same
+          // omit-unless-trusted posture. The terminal fact carries it capped.
           ...(isNullish(coverageCovered) ? {} : { covered: coverageCovered }),
         },
         event_type: "run.detail_coverage_declared",
@@ -5019,6 +5583,21 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       const claim = await trackStreamEvidence(msg, claimPayload, existingClaim);
       const persistedEvidencePayload = JSON.parse(claim.normalizedPayloadJson) as Record<string, unknown>;
       const persistedOutcomes = persistedEvidencePayload.outcomes as StreamEvidenceOutcomes;
+      // Unaccounted keys never gate a checkpoint (Section 5.7), so the cursor can move
+      // past them and nothing replays them. The message carries counts, no keys, so the
+      // loss is recorded as one stream-level known gap instead of per-key work items.
+      if (persistedOutcomes.unaccounted > 0) {
+        appendKnownGap(
+          buildKnownGap({
+            diagnostics: { considered: persistedEvidencePayload.considered, unaccounted: persistedOutcomes.unaccounted },
+            kind: "detail_coverage",
+            message: `STREAM_EVIDENCE for stream=${evidenceStream} left ${persistedOutcomes.unaccounted} of ${persistedEvidencePayload.considered} considered keys unaccounted`,
+            reason: "stream_evidence_unaccounted",
+            recoveryHint: "unknown",
+            stream: evidenceStream,
+          })
+        );
+      }
       // Test-only crash injection. This is deliberately the exact boundary:
       // the uniqueness row (including payload + digest) is durable, while the
       // terminal evidence event has not yet been attempted. Restart/replay
@@ -5095,23 +5674,30 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       // Proven a non-empty, in-scope stream name by the validator above.
       const stateStream = msg.stream as string;
 
-      // Flush records for this stream before persisting state
-      await flushBatch(stateStream);
-      // Transient manifest drift: this stream's batch was rejected as
-      // not_found for a manifest-declared stream and recorded as a per-stream
-      // gap. Do NOT stage its cursor — leaving it uncommitted makes the next
-      // run re-collect the stream once the RS manifest row re-heals. Skipping
-      // the `run.state_staged` event keeps the timeline honest (no advance).
-      if (driftSkippedStreams.has(stateStream)) {
-        return;
+      // The staged cursor vouches for every record already buffered on this
+      // stream and on the streams it owns (co-emitted `state_stream` children
+      // and detail lanes), so all of them must be durable before staging.
+      const vouchedStreams = streamsCheckpointedBy(stateStream, manifestByStream.keys(), {
+        detailParentsByStream: manifestDetailParentStreamsByStream,
+        stateStreamByStream: manifestStateStreamByStream,
+      });
+      for (const stream of vouchedStreams) {
+        // biome-ignore lint/performance/noAwaitInLoops: flushes are sequential so a failure stops before staging.
+        await flushBatch(stream);
       }
+      // A flush that drops a batch returns normally, so the flush alone does
+      // not prove durability. Stage the cursor for the DONE commit decision,
+      // which maps the drift omission to this stream and records an explicit
+      // checkpoint-withheld gap. The cursor remains uncommitted, so the next
+      // run re-collects those records once the RS manifest row re-heals.
       newState[stateStream] = msg.cursor;
       await emitSpineEventTracked({
         actor_id: connectorId,
         actor_type: "runtime",
         data: {
           checkpoint_mode: "checkpointed_streaming",
-          cursor: msg.cursor,
+          // Audit fact only; the staged cursor lives in `newState` (#76).
+          ...cursorAuditFact(msg.cursor),
           grant_id: grantId,
           source: runSource,
           state_commit_intent: persistState ? "commit_on_success" : "do_not_persist",
@@ -5128,16 +5714,75 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       });
     }
 
+    // A flush failure on a failed DONE must not replace the connector's error:
+    // the run still terminates failed with the connector's own error, and the
+    // flush failure is recorded as its own event ahead of the terminal event.
+    // `buffered_records_dropped` on the terminal event counts what did not land.
+    async function flushBeforeFailedTerminal(): Promise<void> {
+      try {
+        await flushAll();
+      } catch (caught) {
+        if (terminalStopRequested()) {
+          return;
+        }
+        const err = caught as RuntimeRunError;
+        const ingestFailure = toPublicIngestFailure(err.ingest_failure);
+        try {
+          await emitSpineEventTracked({
+            actor_id: connectorId,
+            actor_type: "runtime",
+            data: {
+              buffered_records: countBufferedRecords(),
+              grant_id: grantId,
+              ...(ingestFailure ? { ingest_failure: ingestFailure } : {}),
+              message: boundedRuntimeFailureMessage(err.message || String(caught)),
+              source: runSource,
+            },
+            event_type: "run.terminal_flush_failed",
+            object_id: runId,
+            object_type: "run",
+            run_id: runId,
+            scenario_id: traceContext.scenario_id,
+            status: "failed",
+            trace_id: traceContext.trace_id,
+          });
+        } catch (emitErr) {
+          onProgress({ error: (emitErr as Error).message, type: "spine_error" });
+        }
+      }
+    }
+
     async function handleDoneMessage(msg: ConnectorMessage): Promise<void> {
-      const invalidDoneStatus = validateDoneStatus(msg.status);
+      const invalidDoneStatus = validateDoneStatus(msg.status, strictDoneError);
       if (invalidDoneStatus) {
-        throw invalidDoneStatus;
+        throw invalidDoneEnvelope(invalidDoneStatus, msg);
       }
       const doneStatus = msg.status as DoneMessageState["status"];
-      const normalizedDoneError = validateDoneError(doneStatus, msg.error as Parameters<typeof validateDoneError>[1]);
-      if (normalizedDoneError instanceof Error) {
-        throw normalizedDoneError;
+      const validatedDoneError = validateDoneError(doneStatus, msg.error as Parameters<typeof validateDoneError>[1], {
+        strict: strictDoneError,
+        observationDeclared: profileDeclaration.observationDeclared,
+        hasEmittedId: (id) => observationRun.hasEmittedId(id),
+        idLedgerOverflowed: observationRun.idLedgerOverflowed(),
+      });
+      if (validatedDoneError instanceof Error) {
+        throw invalidDoneEnvelope(validatedDoneError, msg);
       }
+      // A stream-scoped failure reported by SKIP_RESULT ends the run as a failed
+      // DONE that carries the same code. Any other DONE contradicts it.
+      if (
+        streamCollectionFailedStreams.size > 0 &&
+        (doneStatus !== "failed" || validatedDoneError?.code !== "stream_collection_failed")
+      ) {
+        throw invalidDoneEnvelope(
+          new Error(
+            "Connector emitted invalid DONE.error.code: SKIP_RESULT stream_collection_failed requires failed DONE with the same code"
+          ),
+          msg
+        );
+      }
+      const normalizedDoneError = validatedDoneError === null ? null : withoutDoneBasis(validatedDoneError);
+      doneBasis = validatedDoneError?.basis ?? [];
+      doneRecoveryHint = gatedRecoveryHint(validatedDoneError?.recovery_hint ?? null, "done_error");
       finalStatus = doneStatus;
       doneMessage = {
         error: normalizedDoneError as ConnectorDoneError | null,
@@ -5145,12 +5790,23 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
         status: doneStatus,
       };
 
-      if (msg.status === "succeeded") {
-        // Flush any remaining records
+      // Records the connector emitted and the runtime validated are durable on
+      // succeeded and failed DONE, as mid-run batches already are: ingest upserts
+      // (connector_instance_id, stream, record_key), so a later run re-emitting them
+      // cannot duplicate. STATE is committed only by handleDoneClose: never for an
+      // ordinary failed run, and for a certified stream-scoped failure only for the
+      // staged sibling checkpoints it allows. Those are safe whether or not this flush
+      // succeeds, because handleStateMessage flushed each stream before staging its
+      // cursor. Connector-reported cancelled and owner cancel/timeout drop buffers.
+      // The flush completes here, before the terminal event is emitted.
+      if (doneStatus === "succeeded") {
         await flushAll();
+      } else if (doneStatus === "failed") {
+        await flushBeforeFailedTerminal();
       }
       // Close child stdin to signal that the runtime has finished
-      // consuming DONE (and flushed all records for succeeded runs).
+      // consuming DONE (and attempted the terminal flush for succeeded and
+      // failed runs).
       // The connector's flushAndExit waits for this EOF before calling
       // process.exit(), closing the race where the connector exits while
       // buffered stdout bytes are still in transit through the kernel pipe.
@@ -5283,7 +5939,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
         parentStream: gapParentStream,
         reason: gapReason,
         recordKey: msg.record_key ?? null,
-        retryable: msg.retryable ?? null,
+        retryable: msg.retryable === true || msg.retryable === false ? msg.retryable : null,
         scope: startScope,
         source: runSource,
         stream: gapStream,
@@ -5478,16 +6134,47 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
           `Connector emitted DETAIL_GAP_RECOVERED for stream '${recoveredStream}' after already reporting STREAM_EVIDENCE for it this run`
         );
       }
-      await flushAll();
       const lease = allServedGapLeases.get(recoveredGapId);
       if (msg.lease_id && (!lease || lease.leaseId !== msg.lease_id)) {
         throw new Error("Connector recovered a detail gap without the current run-owned lease");
       }
-      const recoveredGap = lease
-        ? await detailGapStore.settleLeasedGapRecovered(lease)
-        : await detailGapStore.markGapStatus(recoveredGapId, "recovered", { runId });
-      if (!recoveredGap || (lease && recoveredGap.lease_id === lease.leaseId)) {
-        throw new Error("Detail-gap recovery lease was lost before durable accounting");
+      // §5.6: a permanent (retryable:false) gap is never served, so a recovery
+      // claim naming one is not a settlement of served work. A DETAIL_GAP_RECOVERED
+      // message is a claim, never a substitute for an accepted RECORD: refuse it
+      // rather than manufacture recovery/hydration of a source_unrepresentable gap.
+      if (!lease && typeof detailGapStore.getGapById === "function") {
+        const named = await detailGapStore.getGapById(recoveredGapId);
+        if (named?.retryable === false) {
+          throw new Error(
+            `Connector emitted DETAIL_GAP_RECOVERED for permanent (non-retryable, ${PERMANENT_DETAIL_GAP_REASON}) gap '${recoveredGapId}': a recovery claim cannot hydrate a permanently unrepresentable record`
+          );
+        }
+      }
+      await flushAll();
+      // A run that was cancelled or timed out while its flush was in flight (the
+      // controller watchdog aborts the run and may admit the next run on the same
+      // connection without waiting for this handler) must not record a recovery:
+      // `flushBatch` also drops buffered records once stopped, so the claim would be
+      // unbacked. Accepted RECORD accounting keeps its own rules.
+      if (terminalStopRequested()) {
+        return;
+      }
+      let recoveredGap: DurableDetailGap | null;
+      if (lease) {
+        recoveredGap = await detailGapStore.settleLeasedGapRecovered(lease);
+        if (!recoveredGap || recoveredGap.lease_id === lease.leaseId) {
+          throw new Error("Detail-gap recovery lease was lost before durable accounting");
+        }
+      } else {
+        // The permanent-loss predicate is evaluated by the store in the same statement
+        // as the write, so the early read above cannot be stale by the time we write.
+        // A null result is a refusal, not a recovery: no event, no credit.
+        recoveredGap = await detailGapStore.markConnectorGapRecovered(recoveredGapId, { runId });
+        if (!recoveredGap) {
+          throw new Error(
+            `Connector emitted DETAIL_GAP_RECOVERED for gap '${recoveredGapId}' that is permanent (non-retryable, ${PERMANENT_DETAIL_GAP_REASON}) or no longer exists: a recovery claim cannot hydrate it`
+          );
+        }
       }
       if (lease) {
         allServedGapLeases.delete(recoveredGapId);
@@ -5545,6 +6232,79 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       }
     }
 
+    /** Fail the run when the acceptance rules reject a message. */
+    function enforceHostBlobDecision(decision: ReturnType<typeof hostBlobAcceptance.decide>): void {
+      if (decision.action === "violation") {
+        throw new Error(decision.reason);
+      }
+    }
+
+    /**
+     * BLOB: read the spool file the descriptor names, check it, and hold the
+     * bytes until the RECORD that references them. Nothing is stored yet.
+     */
+    function handleBlobMessage(msg: ConnectorMessage): Promise<void> {
+      validateHostBlobMessage(msg);
+      if (!(hostBlobSpool && hostBlobWrite)) {
+        throw new Error(
+          "Connector emitted BLOB without declaring BLOB and capabilities.host_blob_write in its manifest"
+        );
+      }
+      if (!scopeByStream.has(msg.stream)) {
+        throw new Error(`Connector emitted BLOB for undeclared stream: ${msg.stream}`);
+      }
+      if (!hostBlobWrite.streams.has(msg.stream)) {
+        throw new Error(`Connector emitted BLOB for stream '${msg.stream}' outside host_blob_write.streams`);
+      }
+      const bytes = readVerifiedSpoolBlob(hostBlobSpool, msg, hostBlobWrite);
+      enforceHostBlobDecision(
+        hostBlobAcceptance.decide({
+          blob: {
+            bytes,
+            key: msg.key,
+            mimeType: msg.mime_type,
+            sha256: msg.sha256,
+            sizeBytes: msg.size_bytes,
+            stream: msg.stream,
+          },
+          kind: "blob",
+        })
+      );
+      return Promise.resolve();
+    }
+
+    /**
+     * RECORD side of the BLOB contract. For a connector that declares BLOB, a
+     * record whose `blob_ref.blob_id` is `sha256:<hex>` must follow the BLOB
+     * with the same stream, key, hash, size and type. The bytes are uploaded
+     * and the record's `blob_id` is replaced with the id the RS serves. Any
+     * other record is returned unchanged.
+     */
+    async function bindHostBlob(msg: ConnectorMessage, stream: string, data: unknown): Promise<unknown> {
+      const blobRef = hostBlobRefOf(data);
+      const decision = hostBlobAcceptance.decide({
+        key: msg.key as string | string[],
+        kind: "record",
+        refsHostBlob: declaresHostBlob(manifest) && blobRef !== null,
+        stream,
+      });
+      enforceHostBlobDecision(decision);
+      if (decision.action !== "bind" || blobRef === null) {
+        return data;
+      }
+      const { blob } = decision;
+      if (
+        blobRef.blob_id !== `sha256:${blob.sha256}` ||
+        blobRef.sha256 !== blob.sha256 ||
+        blobRef.size_bytes !== blob.sizeBytes ||
+        blobRef.mime_type !== blob.mimeType
+      ) {
+        throw new Error("Connector emitted a RECORD whose blob_ref does not match the BLOB before it");
+      }
+      const blobId = await uploadHostBlob(blob);
+      return { ...(data as Record<string, unknown>), blob_ref: { ...blobRef, blob_id: blobId } };
+    }
+
     async function handleRecordMessage(msg: ConnectorMessage): Promise<void> {
       assertValidRecordEnvelope(msg);
       const { key, data, emitted_at, op } = msg;
@@ -5572,12 +6332,17 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       const manifestStream = manifestByStream.get(stream) || null;
       validateRecordAdmission(stream, streamScope, manifestStream, key, data);
 
+      // A host blob is stored before its record is buffered, so no accepted
+      // record ever points at a blob the RS lacks. If the upload fails the run
+      // fails and the record is never sent.
+      const storedData = await bindHostBlob(msg, stream, data);
+
       let streamBatch = recordBatch[stream];
       if (!streamBatch) {
         streamBatch = [];
         recordBatch[stream] = streamBatch;
       }
-      streamBatch.push({ data, emitted_at, key, op });
+      streamBatch.push({ data: storedData, emitted_at, key, op });
       totalEmitted += 1;
       emittedByStream.set(stream, (emittedByStream.get(stream) || 0) + 1);
 
@@ -5607,11 +6372,24 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
         kind: "skip_result",
         message: (msg.message as string | undefined) || null,
         reason: (msg.reason as string | undefined) || null,
-        recoveryHint: msg.recovery_hint || null,
+        recoveryHint: gatedRecoveryHint(msg.recovery_hint ?? null, "skip_result"),
         scope: normalizeGapScope(msg),
         stream: skipStream,
         unsupportedInDefaultScope: streamUnsupportedInDefaultScope(skippedManifestStream),
       });
+      // A continuation replays the omitted slice. Without one, retaining the
+      // cursor is a data-loss guard, independent of authorizing recovery: the
+      // connector's retryable flag, hint, reason and prose do not decide this
+      // guard, and neither does the gap's display severity. A connector's
+      // `out_of_scope` or `user_disabled` claim never exempts a stream: the
+      // validator above proved the named stream is in the requested scope, and
+      // the runtime can name no scope that excludes an in-scope stream, so every
+      // skip without a continuation is an omission.
+      if (msg.reason === "stream_collection_failed") {
+        skipOmissions.push({ source: "stream_collection_failed", stream: skipStream });
+      } else if (continuation === null) {
+        skipOmissions.push({ source: "retryable_skip", stream: skipStream });
+      }
       appendKnownGap(gap);
       await emitSpineEventTracked({
         actor_id: connectorId,
@@ -5647,12 +6425,12 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
         streams: request.streams ?? startScope.streams.map((stream) => stream.name),
       });
       const accepted = writeChildStdin(
-        `${JSON.stringify({
+        stringifyForJsonl({
           detail_gaps: page.detailGaps,
           reference_only: true,
           request_id: request.requestId,
           type: "DETAIL_GAPS_PAGE_RESPONSE",
-        })}\n`,
+        }),
         "detail_gaps_page_response"
       );
       onProgress({
@@ -5686,7 +6464,8 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       interactionHandler: (message: ConnectorMessage) => unknown,
       requestId: string,
       timeoutSeconds: number | null | undefined,
-      violation: Promise<InteractionResponse>
+      violation: Promise<InteractionResponse>,
+      autoResolve: Promise<InteractionResponse>
     ): Promise<InteractionResponse> {
       let timeoutHandle: NodeJS.Timeout | null = null;
       try {
@@ -5714,6 +6493,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
           );
         }
         waitForResponse.push(violation);
+        waitForResponse.push(autoResolve);
         return await Promise.race(waitForResponse);
       } finally {
         if (timeoutHandle) {
@@ -5776,10 +6556,18 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       }
       recordInteractionRecoveryGap(msg, responseStatus, interactionStream);
       pendingInteraction = null;
-      if (!writeChildStdin(`${JSON.stringify({ ...response, status: responseStatus })}\n`, "interaction_response")) {
+      if (msg.kind === "otp") {
+        completedOtpInteractionRequestIds.add(interactionRequestId);
+      }
+      if (!writeChildStdin(stringifyForJsonl({ ...response, status: responseStatus }), "interaction_response")) {
         onProgress({ phase: "interaction_response", reason: childStdinClosedReason, type: "connector_stdin_closed" });
       }
       pendingInteractionViolationReject = null;
+      pendingInteractionAutoResolve = null;
+      if (pendingInteractionAutoResolutionStatus) {
+        onProgress(pendingInteractionAutoResolutionStatus);
+        pendingInteractionAutoResolutionStatus = null;
+      }
     }
 
     function recordInteractionRecoveryGap(
@@ -5794,7 +6582,6 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
         msg.kind === "manual_action" || msg.kind === "otp" ? "manual_action_required" : "refresh_credentials";
       appendKnownGap(
         buildKnownGap({
-          interactionKind: (msg.kind as string | undefined) || null,
           kind: "interaction_required",
           message: (msg.message as string | undefined) || null,
           reason: `interaction_${responseStatus}`,
@@ -5812,8 +6599,11 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       const interactionRequestId = msg.request_id as string;
       const interactionTimeoutSeconds = msg.timeout_seconds as number | null | undefined;
       const interactionStream = (msg.stream as string | undefined) || null;
+      if (!declaredHumanInteraction.has(msg.kind)) {
+        throw new Error(`Connector emitted INTERACTION.kind not declared in capabilities.human_interaction: ${msg.kind}`);
+      }
       if (typeof onInteraction !== "function") {
-        throw new Error("Connector emitted INTERACTION but START.bindings omitted interactive");
+        throw new Error("Connector emitted INTERACTION but no interaction handler is configured");
       }
       if (pendingInteraction) {
         // Protocol violation
@@ -5824,16 +6614,27 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       const pendingInteractionViolation = new Promise<InteractionResponse>((_, rejectWaiting) => {
         pendingInteractionViolationReject = rejectWaiting;
       });
+      const pendingInteractionAutoResolution = new Promise<InteractionResponse>((resolveResponse) => {
+        pendingInteractionAutoResolve = resolveResponse;
+      });
       pendingInteractionViolation.catch(() => {
         // The protocol violation is observed by the owning queue.
       });
+      const [queuedMessage] = msgQueue;
+      if (queuedMessage) {
+        if (resolvePendingOtpInteraction(queuedMessage)) {
+          msgQueue.shift();
+        } else {
+          failPendingInteraction(pendingInteractionOutputViolation(queuedMessage));
+        }
+      }
 
       await emitSpineEventTracked({
         actor_id: connectorId,
         actor_type: "runtime",
         data: {
           kind: msg.kind,
-          message: msg.message,
+          message: interactionDisplayMessage(msg.message),
           source: runSource,
           stream: interactionStream,
           ...(isNullish(msg.schema) ? {} : { schema: msg.schema }),
@@ -5853,7 +6654,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
         actor_id: connectorId,
         actor_type: "runtime",
         data: buildAssistanceRequestedDataFromInteraction(msg, runSource, {
-          browserSurfaceAvailable: hasBrowserSurfaceLaunchEnv(browserSurfaceLaunchEnv),
+          browserSurfaceAvailable: hasBrowserSurfaceStream(browserSurfaceLaunchEnv),
         }),
         event_type: "run.assistance_requested",
         interaction_id: interactionRequestId,
@@ -5879,7 +6680,8 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
         onInteraction,
         interactionRequestId,
         interactionTimeoutSeconds,
-        pendingInteractionViolation
+        pendingInteractionViolation,
+        pendingInteractionAutoResolution
       );
 
       await completeInteractionResponse(msg, response, interactionRequestId, interactionStream);
@@ -5891,6 +6693,9 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
         ...(isNullish(msg.message) ? {} : { message: msg.message }),
       });
       if (!closed) {
+        if (completedOtpInteractionRequestIds.has(msg.assistance_request_id as string)) {
+          return;
+        }
         throw new Error(
           `Connector emitted ASSISTANCE_STATUS for unknown assistance_request_id: ${msg.assistance_request_id}`
         );
@@ -5936,6 +6741,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
     const protocolHandlers: Record<string, (msg: ConnectorMessage) => Promise<void>> = {
       ASSISTANCE: handleAssistanceMessage,
       ASSISTANCE_STATUS: handleAssistanceStatusMessage,
+      BLOB: handleBlobMessage,
       DETAIL_COVERAGE: handleDetailCoverageMessage,
       DETAIL_GAP: handleDetailGapMessage,
       DETAIL_GAP_ATTEMPTED: handleDetailGapAttempted,
@@ -5943,12 +6749,109 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       DETAIL_GAPS_PAGE_REQUEST: handleDetailGapsPageRequest,
       DONE: handleDoneMessage,
       INTERACTION: handleInteractionMessage,
+      OBSERVATION: handleObservationMessage,
       PROGRESS: handleProgressMessage,
       RECORD: handleRecordMessage,
       SKIP_RESULT: handleSkipResultMessage,
       STATE: handleStateMessage,
       STREAM_EVIDENCE: handleStreamEvidenceMessage,
     };
+
+    /**
+     * Section 5.11 gate for a connector hint. Only an authorized action reaches
+     * buildKnownGap. Every other hint becomes an explicit `unknown`, so no text
+     * inference runs. The connector's retryable flag and code never authorize.
+     */
+    function gatedRecoveryHint(hint: unknown, origin: RecoveryHintOrigin): string {
+      const action = typeof hint === "string" ? hint : (hint as { action?: unknown } | null)?.action;
+      if (typeof action !== "string") {
+        return "unknown";
+      }
+      return observationRun.gateRecoveryHint(action, origin).result === "authorized" ? action : "unknown";
+    }
+
+    function withoutDoneBasis(error: DoneError): DoneError {
+      const rest: DoneError = { ...error };
+      delete rest.basis;
+      return rest;
+    }
+
+    /** An invalid DONE keeps its bounded connector message visible on the run failure. */
+    function invalidDoneEnvelope(error: Error, msg: ConnectorMessage): Error {
+      // Only failed DONE can report a terminal connector error. A contradictory
+      // success envelope remains a runtime protocol violation, not that report.
+      const connectorMessage = msg.status === "failed"
+        ? boundConnectorErrorMessage((msg.error as { message?: unknown } | undefined)?.message)
+        : null;
+      return Object.assign(error, { connectorMessage });
+    }
+
+    function handleObservationMessage(msg: ConnectorMessage): Promise<void> {
+      // Accept, or reject and continue (Section 5.10). A rejection is recorded
+      // as a runtime defect and never fails the run. The raw line is not kept.
+      const input = observationInputs.get(msg);
+      if (!input) throw new Error("Missing runtime observation envelope");
+      observationInputs.delete(msg);
+      observationRun.acceptWire(input.parse, input.serializedBytes);
+      return Promise.resolve();
+    }
+
+    /**
+     * The owner diagnostic record (Section 5.10 and 5.11), written once per run that
+     * has a fact or a defect to record. The first settle point starts it, and every settle point awaits it, so the
+     * record exists before the caller's promise settles. I/O errors are reported as
+     * progress and never change the run's outcome.
+     */
+    function persistObservationDiagnosis(): Promise<void> {
+      // Starting the write seals the owner-cancel state: the diagnosis below and
+      // the terminal outcome both read it, and `handleCancellation` stops changing
+      // it from here on.
+      ownerCancelSealed = true;
+      if (observationDiagnosisWrite === null) {
+        // A run that sent no OBSERVATION, has no defect and has no connector
+        // suggestion has nothing to record. Writing an empty row would delay every terminal result on
+        // PostgreSQL and would share the per-connector cap with the rows that
+        // explain a failure.
+        const snapshot = observationRun.snapshot();
+        observationDiagnosisWrite =
+          snapshot.facts.length === 0 &&
+          snapshot.defects.length === 0 &&
+          (snapshot.connector_suggestions ?? []).length === 0
+            ? Promise.resolve()
+            : writeObservationRecord(snapshot);
+      }
+      return observationDiagnosisWrite;
+    }
+
+    function writeObservationRecord(snapshot: ObservationSnapshot): Promise<void> {
+      return getDefaultConnectorObservationStore()
+        .put({
+          connectorId,
+          connectorInstanceId: resolvedConnectorInstanceId,
+          descriptors: profileDeclaration.descriptors,
+          // A cancelled run ended by the owner's choice, not by the connector's cause.
+          doneBasis: ownerCancelRequested ? [] : doneBasis,
+          runId,
+          snapshot,
+        })
+        .then(
+          () => undefined,
+          () => {
+            // Optional reporting must not turn a diagnostic write failure into
+            // a collection failure if the consumer also rejects progress.
+            try {
+              onProgress({ type: "observation_record_error" });
+            } catch {
+              // Keep the collection outcome.
+            }
+          }
+        );
+    }
+
+    async function rejectAfterDiagnosis(error: unknown): Promise<void> {
+      await persistObservationDiagnosis();
+      reject(error);
+    }
 
     async function handleMsg(msg: ConnectorMessage): Promise<void> {
       if (doneMessage) {
@@ -5958,6 +6861,10 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
         throw new Error(`Connector emitted ${msg.type} after DONE`);
       }
 
+      // While a BLOB is held, only its RECORD (and PROGRESS) may follow.
+      if (msg.type && msg.type !== "BLOB" && msg.type !== "RECORD" && msg.type !== "__PARSE_ERROR__") {
+        enforceHostBlobDecision(hostBlobAcceptance.decide({ kind: "message", type: msg.type }));
+      }
       const handler = msg.type ? protocolHandlers[msg.type] : undefined;
       if (handler) {
         await handler(msg);
@@ -5970,39 +6877,61 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
     }
 
     rl.on("line", (line) => {
-      writeTrace(line);
       if (!line.trim()) {
+        writeTrace(line);
         return;
       }
+      // Parse once. A line is an OBSERVATION by its parsed type, or by its text
+      // when it does not parse. Nothing is known about the content of a line that
+      // does not parse, so it is never traced and its text or parser message is
+      // never put in an error: only its length is (Section 5.10).
+      let wire: WireParse;
       try {
-        const msg = JSON.parse(line);
-        if (failPendingInteraction(new Error(`Connector emitted ${msg.type} while waiting for INTERACTION_RESPONSE`))) {
+        wire = { ok: true, value: JSON.parse(line) };
+      } catch {
+        wire = { ok: false };
+      }
+      const observation = wire.ok ? isObservationMessage(wire.value) : OBSERVATION_TYPE_TEXT_RE.test(line);
+      if (!wire.ok) {
+        writeTrace(`[unparseable line: ${Buffer.byteLength(line, "utf8")} bytes withheld]`);
+      } else if (!observation) {
+        writeTrace(line);
+      }
+      if (observation) {
+        if (failPendingInteraction(new Error("Connector emitted OBSERVATION while waiting for INTERACTION_RESPONSE"))) {
           return;
         }
-        msgQueue.push(msg);
-        processNext().catch(reject);
-      } catch (caught) {
-        const err = caught as RuntimeRunError;
+        const envelope: ConnectorMessage = { type: OBSERVATION_MESSAGE_TYPE };
+        observationInputs.set(envelope, { parse: wire, serializedBytes: Buffer.byteLength(line, "utf8") });
+        msgQueue.push(envelope);
+        processNext().catch(rejectAfterDiagnosis);
+        return;
+      }
+      if (!wire.ok || typeof wire.value !== "object" || wire.value === null) {
+        const detail = `${wire.ok ? "not a JSON object" : "not valid JSON"} (line_length=${line.length})`;
         if (
           failPendingInteraction(
-            new Error(`Connector emitted invalid JSONL while waiting for INTERACTION_RESPONSE: ${err.message}`)
+            new Error(`Connector emitted invalid JSONL while waiting for INTERACTION_RESPONSE: ${detail}`)
           )
         ) {
           return;
         }
-        // Context for debugging: include byte length and a preview of the
-        // offending line in the error message.
-        const preview =
-          line.length > 400
-            ? `${line.slice(0, 200)} … [truncated ${line.length - 400} chars] … ${line.slice(-200)}`
-            : line;
-        const enriched = `${err.message} (line_length=${line.length} preview=${JSON.stringify(preview).slice(0, 600)})`;
-        msgQueue.push({
-          error: enriched,
-          type: "__PARSE_ERROR__",
-        });
-        processNext().catch(reject);
+        msgQueue.push({ error: detail, type: "__PARSE_ERROR__" });
+        processNext().catch(rejectAfterDiagnosis);
+        return;
       }
+      const msg = wire.value as ConnectorMessage;
+      if (resolvePendingOtpInteraction(msg)) {
+        // The matching resolution releases the protocol gate immediately.
+        // DONE can arrive on the next line before the async interaction
+        // completion clears pendingInteraction.
+        return;
+      }
+      if (failPendingInteraction(pendingInteractionOutputViolation(msg))) {
+        return;
+      }
+      msgQueue.push(msg);
+      processNext().catch(rejectAfterDiagnosis);
     });
 
     async function recordRunTimedOutTerminal(code: number | null): Promise<void> {
@@ -6172,65 +7101,43 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
         streamCollectionFailedStreams.size > 0;
 
       if (persistState && (terminalStatus === "succeeded" || isCertifiedStreamCollectionFailure)) {
-        // Unproven coverage withholds only its own state_stream's cursor; every
-        // other stream still commits, and the run stays successful with the
-        // shortfall reported as a known gap.
-        const coverageShortfallStateStreams = await recordDetailCoverageShortfalls();
-        if (done.status === "succeeded") {
-          // Unproven coverage withholds only its own state_stream's cursor; every
-          // other stream still commits, and the run stays successful with the
-          // shortfall reported as a known gap.
-          await Object.entries(newState)
-            .filter(([stream]) => !coverageShortfallStateStreams.has(stream))
-            .reduce(
-              (previous, [stream, cursor]) => previous.then(() => commitState(stream, cursor)),
-              Promise.resolve()
-            );
-        } else {
-          // A failed DONE is normally a global failure: the run's state map is
-          // unproven and nothing commits (the else-branch this replaces for
-          // every other failed/cancelled/crashed/protocol-mismatched close).
-          // The one exception the runtime can verify structurally: the
-          // connector certified the failure as stream-scoped by (a) declaring
-          // DONE.error.code === "stream_collection_failed" AND (b) emitting at
-          // least one in-scope SKIP_RESULT{reason:"stream_collection_failed"}
-          // naming the specific stream(s) that failed. Only those named
-          // streams' cursors are withheld; every other staged stream reached
-          // its own terminal STATE with no reported failure and is provably
-          // safe to commit. A DONE claiming this code with zero matching
-          // SKIP_RESULT (streamCollectionFailedStreams.size === 0) is not
-          // structurally certified and falls through to the fail-closed
-          // default — never trust the code string alone.
-          //
-          // SKIP_RESULT.stream names a DATA stream, but `newState`/`commitState`
-          // are keyed by STATE_STREAM (the checkpoint's own key), which a
-          // manifest may declare as a distinct parent key shared by several
-          // data streams (`stream.state_stream`, see buildManifestStateStreamMap).
-          // Mapping the failed DATA stream straight through as if it were the
-          // STATE_STREAM key would filter nothing (no match in newState) and
-          // falsely commit the parent checkpoint a failed CHILD stream shares
-          // with untouched siblings. `resolveStateStreamsForDataStream` resolves
-          // from the manifest's static declaration ONLY (`state_stream`, or the
-          // full declared `parent_streams` set) — never from live DETAIL_COVERAGE,
-          // which can only select/report within the declared set and must never
-          // widen or override it (see "Precedence between manifest and run-time
-          // evidence"). Using the full declared set here, not just the parents
-          // that happened to report live this run, is deliberately conservative:
-          // a failed stream's live evidence is inherently incomplete, so every
-          // declared parent is a candidate to withhold.
-          const failedStateStreams = new Set(
-            Array.from(streamCollectionFailedStreams).flatMap((stream) => [...resolveStateStreamsForDataStream(stream)])
-          );
-          await Object.entries(newState)
-            .filter(
-              ([stateStream]) =>
-                !(failedStateStreams.has(stateStream) || coverageShortfallStateStreams.has(stateStream))
-            )
-            .reduce(
-              (previous, [stateStream, cursor]) => previous.then(() => commitState(stateStream, cursor)),
-              Promise.resolve()
-            );
+        // A failed DONE is normally a global failure: the run's state map is
+        // unproven and nothing commits (the outer condition excludes every
+        // other failed/cancelled/crashed/protocol-mismatched close). The one
+        // exception the runtime can verify structurally: the connector
+        // certified the failure as stream-scoped by (a) declaring
+        // DONE.error.code === "stream_collection_failed" AND (b) emitting at
+        // least one in-scope SKIP_RESULT{reason:"stream_collection_failed"}
+        // naming the failed stream(s). A DONE claiming this code with zero
+        // matching SKIP_RESULT is not certified and falls through to the
+        // fail-closed default — never trust the code string alone.
+        //
+        // Either way, decideCheckpointCommits says which staged cursors may
+        // move; this block only applies that decision. Coverage reasons become
+        // known gaps (a shortfall is reported, not fatal); omission reasons
+        // already have their SKIP_RESULT gap or STREAM_EVIDENCE fact.
+        const decision = decideCheckpointCommits({
+          coverageByStateStream: settledDetailCoverage(),
+          detailParentsByStream: manifestDetailParentStreamsByStream,
+          durableGaps: durableDetailGaps,
+          inScopeStreams: new Set(scopeByStream.keys()),
+          omissions: collectReportedOmissions(),
+          stagedStateStreams: Object.keys(newState),
+          stateStreamByStream: manifestStateStreamByStream,
+        });
+        for (const reason of decision.withheld) {
+          if (reason.kind === "coverage_report_missing") {
+            // biome-ignore lint/performance/noAwaitInLoops: one bounded gap per reason; sequential ordering keeps the timeline honest.
+            await recordMissingDetailCoverageReport(reason.stateStream, reason.stream);
+          } else if (reason.kind === "coverage_shortfall") {
+            await recordDetailCoverageShortfall(reason);
+          }
         }
+        for (const stateStream of decision.commit) {
+          // biome-ignore lint/performance/noAwaitInLoops: commits are sequential, as before.
+          await commitState(stateStream, newState[stateStream]);
+        }
+        await reportWithheldCheckpoints(decision);
       }
       const assistanceStatus = terminalStatus === "succeeded" ? "resolved" : "cancelled";
       const assistanceReason =
@@ -6401,7 +7308,9 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
         ...buildIngestAccountingFields(),
         records_emitted: totalEmitted,
         run_id: runId,
-        state: newState,
+        // Committed cursors only. The scheduler persists this map after a
+        // succeeded run, and a run can succeed with staged cursors withheld.
+        state: Object.fromEntries(Object.entries(newState).filter(([stream]) => committedStateStreams.has(stream))),
         status: finalStatus,
         terminal_reason: resolution.reason,
         trace_id: traceContext.trace_id,
@@ -6431,6 +7340,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       stderrTailDiagnostic: Record<string, unknown> | null
     ): Promise<void> {
       cleanupChildHandles();
+      await persistObservationDiagnosis();
       await awaitLeaseAccounting();
       const resolution = deriveClosedRunResolution(code);
       resolve(buildClosedRunResult({ code, resolution, stderrTailDiagnostic }));
@@ -6515,22 +7425,8 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       // not a lower-trust sink than the retained evidence, so it gets the
       // same treatment.
       //
-      // These are the credential values this run resolved and injected into
-      // the connector child's environment, passed so redaction can match them
-      // by IDENTITY. A connector that prints a password into an unlabelled
-      // stderr line ("Login failed for <password>") matches no shape rule and
-      // otherwise reaches a durable spine event verbatim — proven against the
-      // deployed head, with a real owner credential. See stderr-redact.ts.
-      //
-      // The set is every live secret THIS run handed the child, not just the
-      // connection's own credential: `ownerToken` and the streaming
-      // registration token are bearer credentials in the same environment, so
-      // a child that echoes one into stderr leaks it the same way. Scoping to
-      // what was actually injected keeps this a fact about the run rather than
-      // a guess about the connector.
-      const runKnownSecrets = [...Object.values(staticSecretLaunchEnv), ownerToken, streamingRegistrationToken].filter(
-        (value): value is string => typeof value === "string" && value.length > 0
-      );
+      // `runKnownSecrets` (declared after the launch config) lets redaction
+      // match this run's credentials by IDENTITY.
       if (stderrTailRaw.text) {
         onProgress({
           text: redactStderrTail(stderrTailRaw.text, { knownSecrets: runKnownSecrets }).text,
@@ -6538,6 +7434,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
         });
       }
       const stderrTailDiagnostic = buildStderrTailDiagnostic(stderrTailRaw, runKnownSecrets);
+      const connectorDiagnosticLines = buildConnectorDiagnosticLinesData(diagnosticLines.finalize(), runKnownSecrets);
 
       // Drain the connector's own async message queue BEFORE entering
       // the inner try/catch below: a throw here (from `waitForQueueDrain`
@@ -6559,6 +7456,31 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       // this run's own terminal-finalization handlers.
       testOnlyTerminalProcessingFaultInjector?.();
 
+      // Persist diagnostic lines before the terminal event so the run
+      // timeline keeps its terminal event last. A write failure must not
+      // change the run's outcome.
+      if (connectorDiagnosticLines && !terminalEventRecorded) {
+        try {
+          await emitRunSpineEvent({
+            actor_id: connectorId,
+            actor_type: "runtime",
+            data: connectorDiagnosticLines,
+            event_type: "run.connector_diagnostics_recorded",
+            object_id: runId,
+            object_type: "run",
+            run_id: runId,
+            scenario_id: traceContext.scenario_id,
+            status: "recorded",
+            trace_id: traceContext.trace_id,
+          });
+        } catch (caughtEmitErr) {
+          onProgress({ error: (caughtEmitErr as Error).message, type: "spine_error" });
+        }
+      }
+
+      // Store the owner record before any terminal event, so a reader who sees
+      // the terminal event can read the record.
+      await persistObservationDiagnosis();
       try {
         if (!terminalEventRecorded) {
           if (runTimedOut) {
@@ -6597,6 +7519,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
           await processChildTerminalEvent(terminalEvent);
         } finally {
           cleanupChildHandles();
+          await persistObservationDiagnosis();
         }
       })
       .catch((error: unknown) => reject(error));
@@ -6626,7 +7549,7 @@ export async function defaultInteractionHandler(interaction: ConnectorMessage): 
   const { createInterface } = await import("node:readline");
   const rl = createInterface({ input: process.stdin, output: process.stderr, terminal: true });
 
-  process.stderr.write(`\n[INTERACTION] ${interaction.message}\n`);
+  process.stderr.write(`\n[INTERACTION] ${interactionDisplayMessage(interaction.message)}\n`);
   process.stderr.write(`Kind: ${interaction.kind}\n`);
 
   const schema =

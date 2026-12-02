@@ -8,11 +8,14 @@
 // answered honestly, so it is answered in exactly one place rather than
 // re-derived at each call site:
 //
-//   - resolve-release-version.ts asks it to decide whether the newest tag
-//     names a release that is actually complete, or one that stopped early
-//     and must be converged on instead of bumped past.
-//   - idempotent-npm-publish.mjs asks it to decide whether to skip a
-//     package's `npm publish` (already live at this exact version) or run it.
+//   - resolve-release-version.ts asks it whether the newest tag names a
+//     release that is actually complete, so a run that stopped early is
+//     reported as superseded rather than passing unnoticed.
+//   - verify-release-complete.ts asks it, after a release, whether every
+//     package the tag claims is actually live.
+//   - verify-lockstep-dependencies-published.ts asks it at each
+//     publish-ordering barrier, before a package that depends on others
+//     publishes.
 //
 // THE RULE THIS MODULE EXISTS TO ENFORCE: "I could not tell" is never
 // "not published".
@@ -36,9 +39,9 @@
 //
 // npm version-immutability is the constraint the whole design is built
 // around: once `@pdpp/connector-protocol@2.2.1` exists, it can never be
-// replaced, only skipped. So "already published" has to be a first-class,
-// non-error outcome of the publish path rather than a failure to recover
-// from. That is what makes re-running a release converge instead of crash.
+// replaced. That is why a half-published version is never completed in place
+// — the release pipeline reports it as superseded and the next version
+// carries the packages it was missing.
 //
 // E404 CLASSIFICATION: npm emits the code as a discrete `npm error code E404`
 // line. Matching the bare substring `E404` anywhere in the error text would
@@ -55,14 +58,6 @@ import { execFile } from "node:child_process"
 import { promisify } from "node:util"
 
 const run = promisify(execFile)
-
-export const LOCKSTEP_PACKAGES = [
-  "@pdpp/connector-protocol",
-  "@pdpp/collector-runtime",
-  "@pdpp/local-collector",
-] as const
-
-export type LockstepPackage = (typeof LOCKSTEP_PACKAGES)[number]
 
 export type RegistryState = "published" | "missing"
 
@@ -145,17 +140,21 @@ export async function registryStateFor(
 
 export interface LockstepRegistryState {
   version: string
-  published: LockstepPackage[]
-  missing: LockstepPackage[]
+  published: string[]
+  missing: string[]
 }
 
-// The registry's view of one lockstep version across all three packages.
-// Any UNKNOWN propagates — a partial picture is not a picture.
-export async function lockstepRegistryState(version: string): Promise<LockstepRegistryState> {
-  const published: LockstepPackage[] = []
-  const missing: LockstepPackage[] = []
+// The registry's view of one lockstep version across the packages that
+// version was released with (scripts/lockstep-packages.ts). Any UNKNOWN
+// propagates — a partial picture is not a picture.
+export async function lockstepRegistryState(
+  version: string,
+  packages: readonly string[]
+): Promise<LockstepRegistryState> {
+  const published: string[] = []
+  const missing: string[] = []
 
-  for (const name of LOCKSTEP_PACKAGES) {
+  for (const name of packages) {
     const state = await registryStateFor(name, version)
     if (state === "published") published.push(name)
     else missing.push(name)

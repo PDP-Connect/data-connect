@@ -4,6 +4,7 @@
 import { execFile } from "node:child_process";
 import { rm } from "node:fs/promises";
 import path from "node:path";
+import { platform } from "node:process";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
@@ -14,4 +15,5 @@ const distDir = path.join(packageRoot, "dist");
 await rm(distDir, { force: true, recursive: true });
 await execFileAsync("npx", ["tsc", "--project", "tsconfig.build.json"], {
   cwd: packageRoot,
+  shell: platform === "win32",
 });

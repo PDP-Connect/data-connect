@@ -21,8 +21,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-// biome-ignore lint/correctness/noUnresolvedImports: better-sqlite3 is the real driver under test.
-import Database from "better-sqlite3";
+import Database from "./helpers/sqlite-driver.ts";
 import { createTraceContext, emitSpineEvent } from "../lib/spine.ts";
 import { createAttention, transition } from "../runtime/attention.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
@@ -38,9 +37,10 @@ import {
   getDefaultConnectorAttentionStore,
   resetDefaultConnectorAttentionStoreCache,
 } from "../server/stores/connector-attention-store.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const REGEXP_1 = /terminal/;
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 
 function withTempDb(fn: (dir: string) => Promise<void>): () => Promise<void> {
   return async () => {

@@ -35,23 +35,42 @@ const nextConfig = {
     },
     useTypeScriptCli: true,
   },
+  // Off everywhere: the dev-only "N" build-status badge (bottom-left, fixed
+  // position) never ships in a production build regardless of this flag —
+  // `next build`/`next start` don't include next-devtools — but it visually
+  // overlaps small-viewport UI (e.g. a mobile sticky action bar) in `next
+  // dev`, which is where this app's screenshots and manual review happen.
+  devIndicators: false,
   output: "standalone",
+  serverExternalPackages: ["@tnunamak/gozar"],
+  // sharp ships prebuilt binaries for both glibc and musl per platform, and Next's
+  // file tracer can't tell at build time which one the deploy target needs, so it
+  // conservatively includes both. The console never runs on musl, but linuxdeploy
+  // (the Tauri Linux AppImage bundler) walks every .node file's ELF deps and treats
+  // the musl-only libc.musl-x86_64.so.1 reference as an unresolvable dependency,
+  // hard-failing the whole bundle. Exclude the musl variant so it never reaches the
+  // standalone output that gets packaged into the AppImage.
+  outputFileTracingExcludes: {
+    "*": ["**/node_modules/@img/sharp-linuxmusl-x64/**", "**/node_modules/@img/sharp-libvips-linuxmusl-x64/**"],
+  },
   outputFileTracingIncludes: {
-    "/llms-full.txt": ["../../docs/agent-skills/**/*.md", "../../openspec/README.md", "../../pnpm-workspace.yaml"],
-    "/llms.txt": ["../../docs/agent-skills/**/*.md", "../../openspec/README.md", "../../pnpm-workspace.yaml"],
-    "/well-known/skills/**": [
-      "../../docs/agent-skills/**/*.md",
-      "../../openspec/README.md",
-      "../../pnpm-workspace.yaml",
-    ],
+    "/llms-full.txt": ["../../docs/agent-skills/**/*.md"],
+    "/llms.txt": ["../../docs/agent-skills/**/*.md"],
+    "/well-known/skills/**": ["../../docs/agent-skills/**/*.md"],
+    // The icon resolver reads this offline corpus by path at runtime rather
+    // than importing each SVG, so Next's standalone tracer cannot infer it.
+    "/*": ["../../node_modules/simple-icons/data/simple-icons.json", "../../node_modules/simple-icons/icons/*.svg"],
   },
   outputFileTracingRoot: path.join(__dirname, "../.."),
   reactStrictMode: true,
+  typescript: {
+    tsconfigPath: "tsconfig.build.json",
+  },
   // biome-ignore lint/suspicious/useAwait: Preserves an established runtime, ordering, async, accessibility, or source-shape contract; covered by package verification.
   async redirects() {
     return [
       {
-        destination: "/brand/pdpp-favicon.svg",
+        destination: "/icon",
         permanent: false,
         source: "/favicon.ico",
       },
@@ -60,6 +79,10 @@ const nextConfig = {
   // biome-ignore lint/suspicious/useAwait: Preserves an established runtime, ordering, async, accessibility, or source-shape contract; covered by package verification.
   async rewrites() {
     return [
+      {
+        destination: "/api/reachability/service-proof",
+        source: "/.well-known/gozar/service",
+      },
       {
         destination: "/well-known/oauth-authorization-server",
         source: "/.well-known/oauth-authorization-server",
@@ -93,6 +116,10 @@ const nextConfig = {
     "@pdpp/operator-ui",
     "@pdpp/polyfill-connectors",
   ],
+  // Browser tests build with NEXT_PUBLIC_ASK_E2E=1 to swap a scripted model into
+  // Ask (see app/(console)/chat/ask-lazy.tsx). Always defining the variable lets a
+  // normal build fold that branch away and leave the scripted model out of the bundle.
+  env: { NEXT_PUBLIC_ASK_E2E: process.env.NEXT_PUBLIC_ASK_E2E ?? "" },
   webpack(config) {
     config.resolve.alias = {
       ...config.resolve.alias,

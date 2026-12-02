@@ -39,9 +39,10 @@ import {
   truncateId,
   validateArgs,
 } from "../scripts/repair/adjudicate-orphaned-runs.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const { Pool } = pg;
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 
 const REGEXP_LIMIT_POSITIVE = /--limit must be a positive integer/;
 const REGEXP_UNSAFE_SCOPE = /unsafe scope/;

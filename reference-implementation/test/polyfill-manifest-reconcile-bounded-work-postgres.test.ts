@@ -31,7 +31,7 @@
  * pagination loop runs and issues real `records` queries.
  *
  * Target for local runs:
- *   docker run --rm -d --name pg-pilot -p 55463:5432 \
+ *   docker run --rm -d --name pg-pilot --log-driver none -p 55463:5432 \
  *     -e POSTGRES_USER=pdpp -e POSTGRES_PASSWORD=pdpp \
  *     -e POSTGRES_DB=pdpp_pilot \
  *     pgvector/pgvector:pg16
@@ -53,8 +53,9 @@ import {
   initPostgresStorage,
   postgresQuery,
 } from "../server/postgres-storage.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 
 if (POSTGRES_URL) {
   const CONNECTOR_ID = "amazon";

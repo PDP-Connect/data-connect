@@ -18,8 +18,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-// biome-ignore lint/correctness/noUnresolvedImports: Biome resolver lacks this runtime-supported dependency export shape.
-import Database from "better-sqlite3";
+import Database from "./helpers/sqlite-driver.ts";
 // biome-ignore lint/correctness/noUnresolvedImports: Biome resolver lacks this runtime-supported dependency export shape.
 import pg from "pg";
 
@@ -27,6 +26,7 @@ import pg from "pg";
 import * as dbModule from "../server/db.ts";
 // biome-ignore lint/performance/noNamespaceImport: Namespace import is required for controlled module seam replacement.
 import * as postgresStorageModule from "../server/postgres-storage.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const REGEXP_1 = /(?:^|[_-])test(?:[_-]|$)/i;
 const REGEXP_2 = /CHECK constraint failed/;
@@ -34,7 +34,7 @@ const REGEXP_3 = /^\//;
 const REGEXP_4 = /CHECK constraint failed/;
 
 const { Pool } = pg;
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 
 // `server/db.js` and `server/postgres-storage.js` are still plain JS with no
 // `.d.ts` — declare the honest local shapes for the entrypoints this test

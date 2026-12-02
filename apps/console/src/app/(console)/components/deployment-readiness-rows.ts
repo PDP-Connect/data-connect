@@ -13,6 +13,7 @@ import type { DeploymentDiagnostics } from "../lib/ref-client.ts";
 export type ReadinessStatus = "ok" | "warn" | "error" | "info" | "unknown";
 
 export interface ReadinessRow {
+  action?: { label: string; onClick: () => void };
   check: string;
   detail: string;
   hint?: string;
@@ -47,6 +48,7 @@ export interface ServerInputs {
   embeddingWarmStatus?: NonNullable<DeploymentDiagnostics["semantic"]["backend"]["warm_status"]> | null;
   ownerPasswordProvenance: "absent" | "present" | "redacted";
   referenceOriginConfigured: string | null;
+  vectorIndexHealth?: DeploymentDiagnostics["semantic"]["index"]["health"];
   vectorIndexKind: DeploymentDiagnostics["semantic"]["index"]["kind"];
   vectorIndexState: DeploymentDiagnostics["semantic"]["index"]["state"];
 }
@@ -85,6 +87,7 @@ export function extractReadinessInputs(report: DeploymentDiagnostics): ServerInp
     embeddingWarmStatus: report.semantic.backend.warm_status ?? null,
     ownerPasswordProvenance: owner?.provenance ?? "absent",
     referenceOriginConfigured: origin?.provenance === "present" ? origin.value : null,
+    vectorIndexHealth: report.semantic.index.health ?? null,
     vectorIndexKind: report.semantic.index.kind,
     vectorIndexState: report.semantic.index.state,
   };
@@ -106,14 +109,16 @@ export function ownerPasswordRow(inputs: ServerInputs): ReadinessRow {
   };
 }
 
-export function referenceOriginRow(inputs: ServerInputs, browserOrigin: string | null): ReadinessRow {
+export function referenceOriginRow(
+  inputs: ServerInputs,
+  browserOrigin: string | null,
+  action?: ReadinessRow["action"]
+): ReadinessRow {
   if (!inputs.referenceOriginConfigured) {
     return {
       check: "Reference origin alignment",
-      detail:
-        "PDPP_REFERENCE_ORIGIN is not set. The deployment will infer the origin from request headers, which is brittle behind proxies.",
-      hint: "Set `PDPP_REFERENCE_ORIGIN` to the URL you are visiting (e.g. `https://<podid>-3002.proxy.runpod.net`). Mismatches break the MCP and OAuth callback flows.",
-      status: "warn",
+      detail: "Loopback deployment; no public origin needed.",
+      status: "ok",
     };
   }
   if (browserOrigin === null) {
@@ -135,8 +140,9 @@ export function referenceOriginRow(inputs: ServerInputs, browserOrigin: string |
   return {
     check: "Reference origin alignment",
     detail: `PDPP_REFERENCE_ORIGIN=${configured}; you are viewing this dashboard from ${observed}.`,
-    hint: "Set `PDPP_REFERENCE_ORIGIN` to the URL you are visiting (e.g. `https://<podid>-3002.proxy.runpod.net`). Mismatches break the MCP and OAuth callback flows.",
-    status: "warn",
+    hint: "Set PDPP_REFERENCE_ORIGIN to the browser origin and restart; the button copies the assignment.",
+    status: "error",
+    ...(action ? { action } : {}),
   };
 }
 
@@ -160,6 +166,13 @@ export function storageBackendRow(inputs: ServerInputs): ReadinessRow {
     return {
       check: "Storage backend",
       detail: `Database at ${inputs.databasePath}; vector index (${inputs.vectorIndexKind ?? "unknown"}) is still building.`,
+      status: "info",
+    };
+  }
+  if (inputs.vectorIndexState === null) {
+    return {
+      check: "Storage backend",
+      detail: `Database at ${inputs.databasePath}; search index state is not available (no embedding backend configured).`,
       status: "info",
     };
   }

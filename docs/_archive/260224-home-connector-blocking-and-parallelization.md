@@ -2,7 +2,7 @@
 
 ### Context
 
-Art demoed a long-running ChatGPT connector (~1h45m for 2.1k conversations). We need to avoid freezing the rest of the product while one import runs.
+A demo showed a long-running ChatGPT connector (~1h45m for 2.1k conversations). We need to avoid freezing the rest of the product while one import runs.
 
 ### Decision
 
@@ -39,7 +39,7 @@ The home "Import sources" grid should:
 
 - Add explicit run phase enum in state for gating (`requiresUserAction` vs `backgroundRunning`) to reduce string coupling.
 - Add long-run UX improvements (ETA/confidence band, progress semantics, "safe to keep using app" messaging).
-- Keep `available-sources-list.tsx` under watch for complexity growth; split policy helpers/view-model if readability drops further.
+- The proposed backlog included separating the legacy source list’s blocking policy from its rendering.
 
 ### Size-aware ETA bands (proposal)
 

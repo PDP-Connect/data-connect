@@ -7,6 +7,26 @@ const EVENT_PREFIX = "PDPP_TEST_ACCOUNTING_EVENT ";
 function fail(message: string): never {
   throw new Error(`test accounting result: ${message}`);
 }
+
+/** Why a file's structured events could not be accounted. */
+export type StructuredSummaryErrorKind = "malformed-events" | "todo-rejected" | "unexplained-skip";
+
+/**
+ * A file's events could not be accounted. `kind` is fixed text and safe to
+ * print anywhere; `message` can hold test-controlled text (a test name), so it
+ * belongs only in private diagnostics.
+ */
+export class StructuredSummaryError extends Error {
+  readonly kind: StructuredSummaryErrorKind;
+  constructor(kind: StructuredSummaryErrorKind, message: string) {
+    super(`test accounting result: ${message}`);
+    this.kind = kind;
+  }
+}
+
+function failSummary(kind: StructuredSummaryErrorKind, message: string): never {
+  throw new StructuredSummaryError(kind, message);
+}
 function compareStrings(a: string, b: string): number {
   if (a < b) {
     return -1;
@@ -22,6 +42,29 @@ export function accountingResultLine(result: unknown): string {
 }
 export function accountingEventLine(event: unknown): string {
   return `${EVENT_PREFIX}${JSON.stringify(event)}`;
+}
+
+/** A started test's name is cut to this many characters, by the reporter and again when read. */
+export const MAX_STARTED_TEST_NAME_LENGTH = 200;
+
+/**
+ * The reporter swallows test output, so it emits this content-free event when
+ * output arrives. The runner's idle watchdog counts it as progress.
+ */
+export const PROGRESS_EVENT_LINE = accountingEventLine({ type: "test:progress" });
+
+const RUNNING_EVENT_LINE_START = `${EVENT_PREFIX}{"type":"test:running"`;
+
+/**
+ * Drop the progress and test-running events, which matter only while a file
+ * runs (to the watchdog, and to name a killed file's last test), so a file that
+ * exits on its own prints only its terminal events.
+ */
+export function withoutProgressEvents(output: string): string {
+  return output
+    .split("\n")
+    .filter((line) => line !== PROGRESS_EVENT_LINE && !line.startsWith(RUNNING_EVENT_LINE_START))
+    .join("\n");
 }
 
 // Node's boolean `skip: !X` tests carry no reason on the wire, only their name.
@@ -60,7 +103,6 @@ export const POSTGRES_UNNAMED_SKIP_TEST_NAME_ROWS: readonly string[] = [
   "PostgreSQL device-ingest conformance: simultaneous identity matrix",
   "PostgreSQL device-ingest conformance: stranded processing diagnostics",
   "PostgreSQL device-ingest conformance: version-CAS stale-overwrite adversarial matrix",
-  "PostgreSQL scheduler page batches match SQLite semantics and use one typed-array query per non-empty axis",
   "PostgreSQL: a crash before the reconciliation transaction commits leaves scheduler_run_history fully intact for a clean retry",
   "PostgreSQL: an accepted replay of an already-committed batch prefix advances neither the checkpoint nor repair work",
   "PostgreSQL: connector-wide invalidation (deleteAllRecordsForConnector) is detected and repaired by the summary primitive without a per-record dirty hook",
@@ -116,6 +158,16 @@ export const POSTGRES_UNNAMED_SKIP_TEST_NAME_ROWS: readonly string[] = [
   "PostgreSQL manifest receipt changes once and BIGINT exhaustion remains canonical",
   "PostgreSQL projection faults preserve canonical record, schedule, and lifecycle writes, then repair passes after recovery",
   "PostgreSQL trigger omission fails before migration and a live writer waits for the atomic reinstall",
+  "PostgreSQL: a stale lexical page cannot overwrite the index after manifest B publishes",
+  "PostgreSQL: a stale lexical pass cannot overwrite manifest B published between pages",
+  "PostgreSQL: a stale lexical pass cannot republish metadata after manifest B",
+  "PostgreSQL: lexical-only delayed live A cannot overwrite reconciled clean manifest B",
+  "PostgreSQL: live publication overlaps lexical repair without a tuple/publication deadlock",
+  "PostgreSQL: stale nonparticipating lexical cleanup preserves a reintroduced stream",
+  "PostgreSQL: stale removed lexical cleanup preserves a reintroduced stream",
+  "PostgreSQL: a stale semantic page cannot overwrite the index after manifest B publishes",
+  "PostgreSQL: stale record-column repair cannot overwrite manifest B",
+  "PostgreSQL: a stale derived write cannot commit after manifest B publishes",
   "PostgreSQL stale failure publication cannot overwrite newer evidence",
   "Postgres: every setup-binding kind promotes on success, stays hidden on abandon, survives its revoke path",
   "postgresFetchUpcoming: live Postgres in-flight partition workers never exceed the configured limit",
@@ -123,7 +175,6 @@ export const POSTGRES_UNNAMED_SKIP_TEST_NAME_ROWS: readonly string[] = [
   "dedicated PostgreSQL manifest generations fence historical facts and undeclared-write provenance",
   "dedicated Postgres processing reservation acceptance locks and fences current manifest and semantic identity",
   "deleteAllRecordsForConnector (PostgreSQL) dirties every instance it clears",
-  "real PostgreSQL persisted private coverage STATE fails closed and does not echo the sentinel",
   "real PostgreSQL probe 3: simultaneous fold failure AND terminal-facts-failed-marker write failure still fails closed through the real production read",
   "real PostgreSQL probe 4: simultaneous discovery failure AND discovery-failed-marker write failure still fails closed through the real production read",
   "real PostgreSQL: a bounded pass (maxEvents:1) processes AT MOST one event and stays stale/incomplete, never current",
@@ -152,6 +203,15 @@ export const POSTGRES_UNNAMED_SKIP_TEST_NAME_ROWS: readonly string[] = [
   "real PostgreSQL mutation: a 1ms cold 25-row page starts at most one slow repair and later converges",
   "real PostgreSQL mutation: a 1ms 2,001-event fold is capped and resumes from its durable checkpoint",
   "real PostgreSQL mutation: an expired fold stops its delayed participant checkpoint-write tail after one started write",
+  // These arrived as per-test PostgreSQL gates after the prior receipt update.
+  // Keep them together because memory-default emits boolean skips and the
+  // receipt parser reports only the first missing mapping in a run.
+  "PostgreSQL: delayed live lexical and semantic maintenance cannot publish after manifest B",
+  "PostgreSQL: active installed connectors allow refresh-policy updates but reject stream-shape changes",
+  "Postgres owner-device approval fence rejects stale sessions and rotation revokes completed approvals",
+  "Postgres stores app-managed owner password verifiers",
+  "Postgres fences owner login session issuance against password rotation",
+  "Postgres owner-session store supports device replacement, revocation, and bearer inventory",
 ];
 // Every row above uses a PER-TEST boolean `skip` (e.g. `skip: !PDPP_TEST_POSTGRES_URL`)
 // inside a file that still REGISTERS the test under every profile. Under
@@ -379,6 +439,7 @@ export interface StructuredSummary {
 interface NodeTestEventDetails {
   name?: string;
   skip?: boolean | string;
+  todo?: boolean | string;
   type?: string;
 }
 interface NodeTestEvent {
@@ -409,6 +470,27 @@ function resolveEmittedSkipReason(
   return mapping ? { reason: mapping.reason, consumedIdentity: mapping.identity } : { reason: undefined };
 }
 
+/** Name of the last test the reporter announced as started, or undefined when it announced none. */
+export function lastStartedTestName(output: string): string | undefined {
+  const lines = output.split("\n");
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    const line = lines[index] ?? "";
+    if (!line.startsWith(EVENT_PREFIX)) {
+      continue;
+    }
+    try {
+      const event = JSON.parse(line.slice(EVENT_PREFIX.length));
+      if (event?.type === "test:running" && typeof event.details?.name === "string") {
+        // The test process wrote this line and can forge it; cap it here too.
+        return event.details.name.slice(0, MAX_STARTED_TEST_NAME_LENGTH);
+      }
+    } catch {
+      // A line cut off by the kill: read the one before it.
+    }
+  }
+  return undefined;
+}
+
 export function structuredNodeSummary(output: string): StructuredSummary {
   const events: NodeTestEvent[] = output
     .split("\n")
@@ -417,11 +499,11 @@ export function structuredNodeSummary(output: string): StructuredSummary {
       try {
         return JSON.parse(line.slice(EVENT_PREFIX.length));
       } catch {
-        return fail("reporter emitted malformed structured event");
+        return failSummary("malformed-events", "reporter emitted malformed structured event");
       }
     });
   if (events.length === 0) {
-    fail("runner emitted no structured node events");
+    failSummary("malformed-events", "runner emitted no structured node events");
   }
   const skipReasons: Record<string, number> = {};
   const consumedMappingIdentities: string[] = [];
@@ -430,15 +512,29 @@ export function structuredNodeSummary(output: string): StructuredSummary {
   let failed = 0;
   let skipped = 0;
   for (const event of events) {
-    if (!["test:pass", "test:fail"].includes(event.type) || event.details?.type !== "test") {
+    if (!["test:pass", "test:fail"].includes(event.type)) {
       continue;
     }
-    assertions += 1;
+    // `node --test` counts a passing `todo` as a pass and exits 0 when a `todo`
+    // fails, so a todo test is neither a real pass nor a real failure. Reject
+    // it outright, before the suite filter below so a todo `describe` is
+    // rejected too: a placeholder must be a named skip.
+    const todo = event.details?.todo;
+    if (todo !== false && todo !== undefined && todo !== null) {
+      failSummary(
+        "todo-rejected",
+        `todo test rejected (${event.type === "test:pass" ? "body passed" : "body failed"}): ${event.details?.name ?? "unnamed test"}; use a named skip instead`
+      );
+    }
+    if (event.details?.type !== "test") {
+      continue;
+    }
     const { skip } = event.details;
+    assertions += 1;
     if (skip !== false && skip !== undefined && skip !== null) {
       const { reason, consumedIdentity } = resolveEmittedSkipReason(skip, event.details.name);
       if (!reason) {
-        fail(`unexplained skip: ${event.details.name ?? "unnamed test"}`);
+        failSummary("unexplained-skip", `unexplained skip: ${event.details.name ?? "unnamed test"}`);
       }
       if (consumedIdentity !== undefined) {
         consumedMappingIdentities.push(consumedIdentity);

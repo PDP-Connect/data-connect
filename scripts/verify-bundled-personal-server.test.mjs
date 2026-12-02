@@ -1,28 +1,46 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import { execFileSync, spawnSync } from "node:child_process"
+import { createHash } from "node:crypto"
 import { EventEmitter } from "node:events"
 import {
   mkdirSync,
   mkdtempSync,
+  readdirSync,
+  readFileSync,
   rmSync,
+  statSync,
+  symlinkSync,
   truncateSync,
+  existsSync,
   writeFileSync,
 } from "node:fs"
-import { dirname, join } from "node:path"
+import { tmpdir } from "node:os"
+import { dirname, join, relative } from "node:path"
 import { PassThrough } from "node:stream"
 import { describe, expect, it } from "vitest"
+import { MACOS_NODE_HELPER } from "./package-macos-node-helper.mjs"
 import {
   assertBinaryArchitecture,
+  assertMacNodeHelperInfo,
+  assertMacFrameworkLayout,
   assertPackagedBrowser,
   assertPackagedNode,
+  assertPackagedReferenceStacks,
   assertPackagedRuntime,
+  attachDmg,
+  cleanupDmgMount,
   collectRelevantWindowsInstallerEntries,
+  detachDmg,
   listDebEntries,
   parseArgs,
   readMacBundleExecutable,
   selectMacAppExecutables,
 } from "./verify-bundled-personal-server.mjs"
+import {
+  writeConnectorPackageModules,
+  writeConsoleServerBundle,
+} from "./staged-console-bundle.fixture.mjs"
 
 const runtimeEntries = [
   "usr/bin/pdpp-node",
@@ -69,7 +87,173 @@ const macRuntimeEntries = windowsRuntimeEntries.map(entry =>
 const linuxBrowserEntry =
   "usr/lib/DataConnect/playwright-runner/dist/browsers/chromium-1228/chrome-linux64/chrome"
 
+function hashFile(contents, prefixed = true) {
+  const digest = createHash("sha256").update(contents).digest("hex")
+  return prefixed ? `sha256:${digest}` : digest
+}
+
+function listFiles(directory) {
+  return readdirSync(directory, { recursive: true, withFileTypes: true })
+    .filter(entry => entry.isFile())
+    .map(entry => join(entry.parentPath, entry.name))
+}
+
+// A packaged console stack: launcher, server bundle, staged connector
+// package, and a manifest.json hashing all of them, as ensure-console-stack.js
+// writes it.
+function writePackagedConsoleStack(consoleRoot, bundleOptions) {
+  const runtimeDirectory = join(consoleRoot, "apps", "console")
+  mkdirSync(runtimeDirectory, { recursive: true })
+  writeFileSync(join(consoleRoot, "launch.mjs"), "#!/usr/bin/env node\n")
+  writeFileSync(join(runtimeDirectory, "server.js"), "operator console")
+  writeConsoleServerBundle(runtimeDirectory, bundleOptions)
+  writeConnectorPackageModules(
+    join(runtimeDirectory, "node_modules", "@pdpp", "polyfill-connectors")
+  )
+  const hashes = Object.fromEntries(
+    listFiles(consoleRoot)
+      .map(path => [
+        relative(consoleRoot, path).split("\\").join("/"),
+        hashFile(readFileSync(path)),
+      ])
+      .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+  )
+  writeFileSync(
+    join(consoleRoot, "manifest.json"),
+    JSON.stringify({ server: "apps/console/server.js", hashes })
+  )
+}
+
 describe("bundled personal-server verifier", () => {
+  it("hashes a nested manifest.json that the stager recorded; only the root manifest is excluded", () => {
+    const root = mkdtempSync(join(tmpdir(), "bundled-reference-stacks-"))
+    try {
+      const riRoot = join(root, "usr", "lib", "DataConnect", "reference-stack", "ri")
+      const consoleRoot = join(root, "usr", "lib", "DataConnect", "reference-stack", "console")
+      mkdirSync(join(riRoot, "node_modules", "pkg", "adapters"), { recursive: true })
+      mkdirSync(consoleRoot, { recursive: true })
+      const launch = "#!/usr/bin/env node\n"
+      const nested = '{"adapters":[]}'
+      writeFileSync(join(riRoot, "launch.mjs"), launch)
+      writeFileSync(join(riRoot, "node_modules", "pkg", "adapters", "manifest.json"), nested)
+      writeFileSync(
+        join(riRoot, "manifest.json"),
+        JSON.stringify({
+          files: [
+            { path: "launch.mjs", sha256: hashFile(launch, false), size: Buffer.byteLength(launch) },
+            {
+              path: "node_modules/pkg/adapters/manifest.json",
+              sha256: hashFile(nested, false),
+              size: Buffer.byteLength(nested),
+            },
+          ],
+        })
+      )
+      writePackagedConsoleStack(consoleRoot)
+      expect(() => assertPackagedReferenceStacks(root, "DataConnect.deb")).not.toThrow()
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it("requires both packaged reference stacks and verifies their manifests", () => {
+    const root = mkdtempSync(join(tmpdir(), "bundled-reference-stacks-"))
+    try {
+      const riRoot = join(
+        root,
+        "usr",
+        "lib",
+        "DataConnect",
+        "reference-stack",
+        "ri"
+      )
+      const consoleRoot = join(
+        root,
+        "usr",
+        "lib",
+        "DataConnect",
+        "reference-stack",
+        "console"
+      )
+      mkdirSync(riRoot, { recursive: true })
+      mkdirSync(consoleRoot, { recursive: true })
+
+      const riLaunch = "#!/usr/bin/env node\n"
+      const riPayload = "reference implementation"
+      writeFileSync(join(riRoot, "launch.mjs"), riLaunch)
+      writeFileSync(join(riRoot, "payload.txt"), riPayload)
+      writeFileSync(
+        join(riRoot, "manifest.json"),
+        JSON.stringify({
+          files: [
+            {
+              path: "launch.mjs",
+              sha256: hashFile(riLaunch, false),
+              size: Buffer.byteLength(riLaunch),
+            },
+            {
+              path: "payload.txt",
+              sha256: hashFile(riPayload, false),
+              size: Buffer.byteLength(riPayload),
+            },
+          ],
+        })
+      )
+
+      writePackagedConsoleStack(consoleRoot)
+
+      expect(() =>
+        assertPackagedReferenceStacks(root, "DataConnect.deb")
+      ).not.toThrow()
+
+      writeFileSync(join(riRoot, "payload.txt"), "tampered")
+      expect(() =>
+        assertPackagedReferenceStacks(root, "DataConnect.deb")
+      ).toThrow("reference-stack/ri manifest hashes do not match")
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it("rejects a packaged console that resolves the connector package only from the build checkout", () => {
+    const root = mkdtempSync(join(tmpdir(), "bundled-reference-stacks-"))
+    try {
+      const stacksRoot = join(
+        root,
+        "usr",
+        "lib",
+        "DataConnect",
+        "reference-stack"
+      )
+      const riRoot = join(stacksRoot, "ri")
+      mkdirSync(riRoot, { recursive: true })
+      writeFileSync(
+        join(riRoot, "manifest.json"),
+        JSON.stringify({ files: [] })
+      )
+      // The build checkout still has the package; the shipped bundle points
+      // its createRequire there instead of at the staged copy.
+      const buildCheckout = join(root, "build-checkout")
+      writeConnectorPackageModules(
+        join(buildCheckout, "node_modules", "@pdpp", "polyfill-connectors")
+      )
+      writePackagedConsoleStack(join(stacksRoot, "console"), {
+        resolveFrom: join(
+          buildCheckout,
+          "reference-implementation/server/polyfill-connectors-runtime.ts"
+        ),
+      })
+
+      expect(() =>
+        assertPackagedReferenceStacks(root, "DataConnect.deb")
+      ).toThrow(
+        "DataConnect.deb reference-stack/console cannot load @pdpp/polyfill-connectors"
+      )
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
   it("accepts an artifact with the helper and native dependency", () => {
     expect(() =>
       assertPackagedRuntime(runtimeEntries, "DataConnect.deb")
@@ -189,11 +373,7 @@ describe("bundled personal-server verifier", () => {
       assertPackagedNode(["pdpp-node.exe"], "DataConnect.exe", "windows")
     ).not.toThrow()
     expect(() =>
-      assertPackagedNode(
-        ["Contents/MacOS/pdpp-node"],
-        "DataConnect.dmg",
-        "macos"
-      )
+      assertPackagedNode([MACOS_NODE_HELPER], "DataConnect.dmg", "macos")
     ).not.toThrow()
     expect(() =>
       assertPackagedNode(runtimeEntries, "DataConnect.exe", "windows")
@@ -291,13 +471,13 @@ describe("bundled personal-server verifier", () => {
     ).toThrow("empty CFBundleExecutable")
     expect(
       selectMacAppExecutables(
-        ["DataConnect", "pdpp-node"],
+        ["DataConnect", MACOS_NODE_HELPER],
         "DataConnect",
         "DataConnect.app"
       )
     ).toEqual({
       appExecutable: "DataConnect",
-      nodeSidecar: "pdpp-node",
+      nodeSidecar: MACOS_NODE_HELPER,
     })
   })
 
@@ -307,19 +487,23 @@ describe("bundled personal-server verifier", () => {
     ).toThrow("must identify exactly one app executable")
     expect(() =>
       selectMacAppExecutables(
-        ["DataConnect", "DataConnect", "pdpp-node"],
+        ["DataConnect", "DataConnect", MACOS_NODE_HELPER],
         "DataConnect",
         "DataConnect.app"
       )
     ).toThrow("must identify exactly one app executable")
   })
 
-  it("requires a distinct, exact Node sidecar beside the macOS app executable", () => {
+  it("requires a distinct Node helper inside its own macOS bundle", () => {
     expect(() =>
       selectMacAppExecutables(["DataConnect"], "DataConnect", "DataConnect.app")
-    ).toThrow("exactly one pdpp-node sidecar")
+    ).toThrow("exactly one background Node helper")
     expect(() =>
-      selectMacAppExecutables(["pdpp-node"], "pdpp-node", "DataConnect.app")
+      selectMacAppExecutables(
+        ["pdpp-node", MACOS_NODE_HELPER],
+        "pdpp-node",
+        "DataConnect.app"
+      )
     ).toThrow("must be distinct from pdpp-node")
     expect(() =>
       assertBinaryArchitecture(
@@ -328,6 +512,35 @@ describe("bundled personal-server verifier", () => {
         "pdpp-node"
       )
     ).not.toThrow()
+  })
+
+  it("rejects the old foreground Node path and invalid helper identities", () => {
+    expect(() =>
+      assertPackagedNode(
+        ["Contents/MacOS/pdpp-node"],
+        "DataConnect.dmg",
+        "macos"
+      )
+    ).toThrow("packaged Node.js sidecar")
+    const info = {
+      CFBundleExecutable: "DataConnect",
+      CFBundleIdentifier: "dev.dataconnect.node",
+      CFBundleName: "DataConnect",
+      CFBundleDisplayName: "DataConnect",
+      CFBundlePackageType: "APPL",
+      LSBackgroundOnly: true,
+    }
+    expect(() => assertMacNodeHelperInfo(info, "DataConnect.app")).not.toThrow()
+    for (const [key, value] of [
+      ["LSBackgroundOnly", false],
+      ["LSBackgroundOnly", "true"],
+      ["CFBundleIdentifier", "dev.dataconnect"],
+      ["CFBundleExecutable", "pdpp-node"],
+    ]) {
+      expect(() =>
+        assertMacNodeHelperInfo({ ...info, [key]: value }, "DataConnect.app")
+      ).toThrow(key)
+    }
   })
 
   it("enables strict signature checks only when explicitly requested", () => {
@@ -342,6 +555,10 @@ describe("bundled personal-server verifier", () => {
     expect(parseArgs(commonArgs).verifyCodeSignature).toBe(false)
     expect(
       parseArgs([...commonArgs, "--verify-code-signature"]).verifyCodeSignature
+    ).toBe(true)
+    expect(
+      parseArgs([...commonArgs, "--verify-reference-stacks"])
+        .verifyReferenceStacks
     ).toBe(true)
   })
 
@@ -421,7 +638,7 @@ describe("bundled personal-server verifier", () => {
   it.runIf(hasDpkgDeb)(
     "lists a package with a large payload without buffering its archive",
     () => {
-      const temporaryRoot = mkdtempSync(join(process.cwd(), ".verify-deb-"))
+      const temporaryRoot = mkdtempSync(join(tmpdir(), "verify-deb-"))
       try {
         const packageRoot = join(temporaryRoot, "package")
         const resources = join(packageRoot, "usr", "lib", "DataConnect")
@@ -453,4 +670,413 @@ describe("bundled personal-server verifier", () => {
     },
     30_000
   )
+})
+
+describe("assertMacFrameworkLayout", () => {
+  const frameworkName = "Google Chrome for Testing Framework"
+  const version = "153.0.8010.12"
+
+  // The layout of the upstream Playwright chrome-mac-arm64 zip for
+  // chromium-1243: five relative symlinks around one version directory.
+  function writeBrowsers(root, { links = true } = {}) {
+    const browsers = join(root, "browsers")
+    const framework = join(
+      browsers,
+      "chromium-1243",
+      "chrome-mac-arm64",
+      "Google Chrome for Testing.app",
+      "Contents",
+      "Frameworks",
+      `${frameworkName}.framework`
+    )
+    const versionDirectory = join(framework, "Versions", version)
+    for (const directory of ["Resources", "Helpers", "Libraries"]) {
+      mkdirSync(join(versionDirectory, directory), { recursive: true })
+    }
+    writeFileSync(join(versionDirectory, frameworkName), "binary")
+    if (links) {
+      symlinkSync(version, join(framework, "Versions", "Current"))
+      for (const entry of [
+        frameworkName,
+        "Resources",
+        "Helpers",
+        "Libraries",
+      ]) {
+        symlinkSync(`Versions/Current/${entry}`, join(framework, entry))
+      }
+    }
+    return { browsers, framework }
+  }
+
+  function withBrowsers(options, check) {
+    const root = mkdtempSync(join(tmpdir(), "framework-layout-"))
+    try {
+      check(writeBrowsers(root, options))
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  }
+
+  it("accepts the upstream Chromium framework layout", () => {
+    withBrowsers({}, ({ browsers }) => {
+      expect(() => assertMacFrameworkLayout(browsers, "app")).not.toThrow()
+    })
+  })
+
+  it("rejects the v0.7.59 layout: links dropped, binary copied", () => {
+    withBrowsers({ links: false }, ({ browsers, framework }) => {
+      writeFileSync(join(framework, frameworkName), "binary")
+      expect(() => assertMacFrameworkLayout(browsers, "app")).toThrow(
+        /is missing Versions\/Current/
+      )
+    })
+  })
+
+  it("rejects a real file at the framework root", () => {
+    withBrowsers({}, ({ browsers, framework }) => {
+      rmSync(join(framework, frameworkName))
+      writeFileSync(join(framework, frameworkName), "binary")
+      expect(() => assertMacFrameworkLayout(browsers, "app")).toThrow(
+        `${frameworkName} must be a symlink, found a real file`
+      )
+    })
+  })
+
+  it("rejects an absolute link into the build host's cache", () => {
+    withBrowsers({}, ({ browsers, framework }) => {
+      const current = join(framework, "Versions", "Current")
+      rmSync(current)
+      symlinkSync(join(framework, "Versions", version), current)
+      expect(() => assertMacFrameworkLayout(browsers, "app")).toThrow(
+        /Versions\/Current -> .* must stay inside the framework/
+      )
+    })
+  })
+
+  it("rejects a bundle without a Chromium framework", () => {
+    const root = mkdtempSync(join(tmpdir(), "framework-layout-"))
+    try {
+      expect(() => assertMacFrameworkLayout(root, "app")).toThrow(
+        "app carries no Chromium framework"
+      )
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+})
+
+describe("hdiutil mount retries", () => {
+  const mountRoot = "/mnt/dataconnect-dmg"
+  const dmg = "DataConnect.dmg"
+  const attachArgs = [
+    "attach",
+    "-readonly",
+    "-nobrowse",
+    "-mountpoint",
+    mountRoot,
+    dmg,
+  ]
+  const detachArgs = ["detach", mountRoot]
+  const forceDetachArgs = ["detach", "-force", mountRoot]
+
+  // Fails the first `failures` calls with `message(attempt)`, worded like the
+  // verifier's own `run` errors, then succeeds. Records each call and pause.
+  function fakeHdiutil(failures, message) {
+    const calls = []
+    const pauses = []
+    const runCommand = (command, args) => {
+      calls.push([command, args])
+      if (calls.length > failures) return ""
+      throw new Error(
+        `${command} ${args.join(" ")} failed: ${message(calls.length)}`
+      )
+    }
+    return { calls, pauses, runCommand, pause: ms => pauses.push(ms) }
+  }
+
+  function errorFrom(action) {
+    try {
+      action()
+    } catch (error) {
+      return error
+    }
+    throw new Error("expected the action to throw")
+  }
+
+  it("attaches once two transient failures clear", () => {
+    const fake = fakeHdiutil(2, attempt => `attach stderr ${attempt}`)
+
+    expect(() =>
+      attachDmg(dmg, mountRoot, fake.runCommand, fake.pause)
+    ).not.toThrow()
+    expect(fake.calls).toEqual([
+      ["hdiutil", attachArgs],
+      ["hdiutil", attachArgs],
+      ["hdiutil", attachArgs],
+    ])
+  })
+
+  it("names hdiutil and lists every attempt when attach never succeeds", () => {
+    const fake = fakeHdiutil(Infinity, attempt => `attach stderr ${attempt}`)
+
+    const error = errorFrom(() =>
+      attachDmg(dmg, mountRoot, fake.runCommand, fake.pause)
+    )
+    expect(error.message).toContain("hdiutil attach")
+    for (const attempt of [1, 2, 3]) {
+      expect(error.message).toContain(`attach stderr ${attempt}`)
+    }
+    expect(fake.calls).toHaveLength(3)
+    expect(fake.pauses).toHaveLength(2)
+    expect(fake.pauses[1]).toBeGreaterThan(fake.pauses[0])
+  })
+
+  it("detaches once two Resource busy failures clear", () => {
+    const fake = fakeHdiutil(2, () => `couldn't eject "disk9" - Resource busy`)
+
+    expect(() =>
+      detachDmg(mountRoot, fake.runCommand, fake.pause, () => true)
+    ).not.toThrow()
+    expect(fake.calls.map(([, args]) => args)).toEqual([
+      detachArgs,
+      detachArgs,
+      forceDetachArgs,
+    ])
+  })
+
+  it("stops after a detach error when the mount has already disappeared", () => {
+    const fake = fakeHdiutil(Infinity, attempt =>
+      attempt === 1 ? "Resource busy" : "No such file or directory"
+    )
+    const probes = []
+    expect(() =>
+      detachDmg(mountRoot, fake.runCommand, fake.pause, path => {
+        probes.push(path)
+        return false
+      })
+    ).not.toThrow()
+    expect(probes).toEqual([mountRoot])
+    expect(fake.calls).toEqual([["hdiutil", detachArgs]])
+    expect(fake.pauses).toEqual([])
+  })
+
+  it("finishes after the second failed detach when the volume then disappears", () => {
+    const fake = fakeHdiutil(Infinity, attempt =>
+      attempt === 1 ? "Resource busy" : "No such file or directory"
+    )
+    const probes = [true, false]
+    const paths = []
+    expect(() =>
+      detachDmg(mountRoot, fake.runCommand, fake.pause, path => {
+        paths.push(path)
+        return probes.shift()
+      })
+    ).not.toThrow()
+    expect(paths).toEqual([mountRoot, mountRoot])
+    expect(probes).toEqual([])
+    expect(fake.calls).toEqual([["hdiutil", detachArgs], ["hdiutil", detachArgs]])
+  })
+
+  it("rejects missing-path diagnostics while the volume is still mounted", () => {
+    const fake = fakeHdiutil(Infinity, () => "No such file or directory")
+    const paths = []
+    expect(() =>
+      detachDmg(mountRoot, fake.runCommand, fake.pause, path => {
+        paths.push(path)
+        return true
+      })
+    ).toThrow("No such file or directory")
+    expect(paths).toEqual([mountRoot, mountRoot, mountRoot])
+    expect(fake.calls).toEqual([
+      ["hdiutil", detachArgs],
+      ["hdiutil", detachArgs],
+      ["hdiutil", forceDetachArgs],
+    ])
+  })
+
+  describe("with the default mount probe", () => {
+    it("stops after one detach error when the mount path is gone", () => {
+      const parent = mkdtempSync(join(tmpdir(), "dmg-probe-"))
+      const gone = join(parent, "volume")
+      const fake = fakeHdiutil(Infinity, () => "No such file or directory")
+      try {
+        expect(() =>
+          detachDmg(gone, fake.runCommand, fake.pause)
+        ).not.toThrow()
+        expect(fake.calls).toEqual([["hdiutil", ["detach", gone]]])
+      } finally {
+        rmSync(parent, { recursive: true, force: true })
+      }
+    })
+
+    it("stops after one detach error when only the empty directory remains", () => {
+      const leftover = mkdtempSync(join(tmpdir(), "dmg-probe-"))
+      const fake = fakeHdiutil(Infinity, () => "Resource busy")
+      try {
+        expect(() =>
+          detachDmg(leftover, fake.runCommand, fake.pause)
+        ).not.toThrow()
+        expect(fake.calls).toEqual([["hdiutil", ["detach", leftover]]])
+      } finally {
+        rmSync(leftover, { recursive: true, force: true })
+      }
+    })
+
+    // /dev is its own filesystem on Linux and macOS, so it stands in for a
+    // volume that is still mounted.
+    it.skipIf(statSync("/dev").dev === statSync("/").dev)(
+      "keeps retrying while the path is still a separate filesystem",
+      () => {
+        const fake = fakeHdiutil(Infinity, () => "Resource busy")
+
+        expect(() =>
+          detachDmg("/dev", fake.runCommand, fake.pause)
+        ).toThrow("hdiutil detach")
+        expect(fake.calls).toHaveLength(3)
+      }
+    )
+  })
+
+  it("tries detach -force last and lists every attempt if the volume stays busy", () => {
+    const fake = fakeHdiutil(Infinity, attempt => `detach stderr ${attempt}`)
+
+    const error = errorFrom(() =>
+      detachDmg(mountRoot, fake.runCommand, fake.pause, () => true)
+    )
+    expect(fake.calls.map(([, args]) => args)).toEqual([
+      detachArgs,
+      detachArgs,
+      forceDetachArgs,
+    ])
+    for (const attempt of [1, 2, 3]) {
+      expect(error.message).toContain(`detach stderr ${attempt}`)
+    }
+  })
+})
+
+describe("DMG mount root cleanup", () => {
+  // These tests use the default `remove` (the real rmdirSync) wherever a
+  // directory is involved, so they exercise the actual removal semantics.
+  function errorFrom(action) {
+    try {
+      action()
+    } catch (error) {
+      return error
+    }
+    throw new Error("expected the action to throw")
+  }
+
+  it("treats a mount root that is already gone as cleaned up", () => {
+    const parent = mkdtempSync(join(tmpdir(), "dmg-cleanup-"))
+    try {
+      expect(() =>
+        cleanupDmgMount(join(parent, "gone"), null, false)
+      ).not.toThrow()
+    } finally {
+      rmSync(parent, { recursive: true, force: true })
+    }
+  })
+
+  it("fails on a populated mount root without deleting its contents", () => {
+    const populated = mkdtempSync(join(tmpdir(), "dmg-cleanup-"))
+    try {
+      const payload = join(populated, "payload")
+      writeFileSync(payload, "maybe still the mounted image")
+      const error = errorFrom(() => cleanupDmgMount(populated, null, false))
+      // The non-recursive removal refusing an occupied directory, not some
+      // other failure: rmdirSync's own ENOTEMPTY.
+      expect(error.code).toBe("ENOTEMPTY")
+      expect(existsSync(payload)).toBe(true)
+    } finally {
+      rmSync(populated, { recursive: true, force: true })
+    }
+  })
+
+  it("surfaces the verification's error when the removal also fails", () => {
+    const populated = mkdtempSync(join(tmpdir(), "dmg-cleanup-"))
+    try {
+      const payload = join(populated, "payload")
+      writeFileSync(payload, "maybe still the mounted image")
+      const primaryError = new Error(
+        "hdiutil attach failed: mountpoint refused"
+      )
+      const error = errorFrom(() =>
+        cleanupDmgMount(populated, primaryError, false)
+      )
+      expect(error.message).toBe(primaryError.message)
+      expect(error.errors[0]).toBe(primaryError)
+      expect(existsSync(payload)).toBe(true)
+    } finally {
+      rmSync(populated, { recursive: true, force: true })
+    }
+  })
+
+  it("surfaces the verification's error when detach also fails", () => {
+    const primaryError = new Error("verification failed before detach")
+    const detachError = new Error("hdiutil detach failed after 3 attempts")
+    const removals = []
+    const error = errorFrom(() =>
+      cleanupDmgMount(
+        "/mnt/dataconnect-dmg",
+        primaryError,
+        true,
+        () => {
+          throw detachError
+        },
+        path => removals.push(path)
+      )
+    )
+    expect(error.message).toBe(primaryError.message)
+    expect(error.errors[0]).toBe(primaryError)
+    expect(error.errors[1]).toBe(detachError)
+    // A detach that failed leaves the mount root alone: it might still be
+    // the mounted image, so cleanup must not attempt to remove it.
+    expect(removals).toEqual([])
+  })
+})
+
+describe("packaged connector loader startup diagnostics", () => {
+  const loader = new URL("../pdpp-runtime/connector-loader.mjs", import.meta.url).href
+  const bootstrap = new URL("../pdpp-runtime/connector-loader-bootstrap.mjs", import.meta.url).href
+  const checkLoader = (env) =>
+    spawnSync(process.execPath, ["--input-type=module", "-e", "await import(process.argv[1])", loader], {
+      env,
+      encoding: "utf8",
+      timeout: 5_000,
+    })
+
+  it("identifies the missing configured runtime root", () => {
+    const result = checkLoader({})
+    expect(result.error).toBeUndefined()
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain("DATACONNECT_PDPP_RUNTIME_ROOT is required")
+  })
+
+  it("identifies a staged Patchright package with no ESM entry", () => {
+    const root = mkdtempSync(join(tmpdir(), "pdpp-loader-invalid-package-"))
+    try {
+      const packageDir = join(root, "node_modules", "patchright")
+      mkdirSync(packageDir, { recursive: true })
+      writeFileSync(join(packageDir, "package.json"), JSON.stringify({
+        name: "patchright",
+        exports: { "./package.json": "./package.json", ".": { require: "./index.cjs" } },
+      }))
+      // The package is validated when a connector first imports it, not at
+      // startup, so non-browser connectors still start without it.
+      const result = spawnSync(
+        process.execPath,
+        ["--import", bootstrap, "--input-type=module", "-e", 'await import("patchright")'],
+        {
+          env: { DATACONNECT_PDPP_RUNTIME_ROOT: root },
+          encoding: "utf8",
+          timeout: 5_000,
+        }
+      )
+      expect(result.error).toBeUndefined()
+      expect(result.status).toBe(1)
+      expect(result.stderr).toContain("Packaged patchright must declare an ESM import entry")
+    } finally {
+      rmSync(root, { force: true, recursive: true })
+    }
+  })
 })

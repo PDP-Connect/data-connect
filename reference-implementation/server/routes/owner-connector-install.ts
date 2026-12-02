@@ -1,0 +1,357 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import type {
+  ConnectorCatalogEntry,
+  ConnectorInstallRecord,
+  ConnectorInstallService,
+} from "../connector-install/index.ts";
+import { ConnectorAddInstallRefusal, isRegistryUnreachable } from "../connector-install/index.ts";
+import type { LocalConnectorSourceRecord } from "../connector-install/local-source.ts";
+import { type BrowserEnrollmentReadinessResolver, readReadinessCatalog, toReadinessWire, waitForCatalogRead } from "../connector-readiness.ts";
+import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract.ts";
+
+interface Request {
+  readonly body?: Record<string, unknown>;
+  readonly query?: Record<string, unknown>;
+}
+interface Response {
+  json: (body: unknown) => unknown;
+  status: (status: number) => Response;
+}
+type Handler = (req: Request, res: Response) => Promise<void>;
+const DIGEST = /^sha256:[0-9a-f]{64}$/;
+const OFFLINE_INSTALL_MESSAGE = "Adding this service needs an internet connection. Try again when this computer is online.";
+const OFFLINE_CATALOG_MESSAGE = "The list of services could not be checked because the registry could not be reached.";
+interface App {
+  get: (path: string, ...args: RouteArg<Handler>[]) => App;
+  post: (path: string, ...args: RouteArg<Handler>[]) => App;
+}
+
+function projectCatalogEntry(entry: ConnectorCatalogEntry): Record<string, unknown> {
+  return {
+    ...(entry.catalog_connector_id ? { catalog_connector_id: entry.catalog_connector_id } : {}),
+    ...(entry.display_name ? { display_name: entry.display_name } : {}),
+    ...(entry.published_at ? { published_at: entry.published_at } : {}),
+    ...(entry.setup_modality === undefined ? {} : { setup_modality: entry.setup_modality }),
+    ...(entry.tier ? { tier: entry.tier } : {}),
+    bindings: entry.bindings ?? {},
+    connector_id: entry.connector_id,
+    connector_key: entry.connector_key,
+    digest: entry.digest,
+    latest: entry.latest === true,
+    version: entry.version ?? null,
+  };
+}
+
+function projectStatus(record: ConnectorInstallRecord): Record<string, unknown> {
+  return {
+    activated_at: record.activatedAt,
+    activation_state: "active",
+    bindings: record.bindings,
+    config_digest: record.configDigest,
+    connector_id: record.connectorId,
+    digest: record.digest,
+    entrypoint_sha256: record.entrypointSha256,
+    manifest_sha256: record.manifestSha256,
+    provenance_sha256: record.provenanceSha256,
+    registry: record.registry,
+    repository: record.repository,
+    tier: record.tier,
+    version: record.version,
+  };
+}
+
+function projectLocalSource(record: LocalConnectorSourceRecord): Record<string, unknown> {
+  return {
+    connector_id: record.connectorId,
+    connector_key: record.connectorKey,
+    display_name: record.displayName,
+    entrypoint_path: record.entrypointPath,
+    manifest_path: record.manifestPath,
+    provenance: record.trust,
+    selected: record.selected,
+    source_id: record.sourceId,
+    source_path: record.root,
+    updated_at: record.updatedAt,
+    version: record.version,
+  };
+}
+
+function queryList(req: Request, key: string): string[] {
+  const value = req.query?.[key];
+  const items = Array.isArray(value) ? value : [value];
+  return items.flatMap((item) => (typeof item === "string" && item.trim() ? [item.trim()] : []));
+}
+
+/** Most connectors one readiness request may name; each costs a hash and a host probe. */
+const MAX_READINESS_CONNECTORS = 50;
+
+/** Every connector an owner could be offered browser setup for: published, installed or developer-local. */
+async function readinessCandidateKeys(
+  service: ConnectorInstallService,
+  catalog: readonly ConnectorCatalogEntry[] | null
+): Promise<string[]> {
+  const [installed, local] = await Promise.all([
+    (service.installedConnectorIds?.() ?? service.status().then((records) => records.map((r) => r.connectorId))).catch(
+      () => []
+    ),
+    (service.listLocalSources?.() ?? Promise.resolve([])).catch(() => []),
+  ]);
+  return [
+    ...new Set([
+      ...(catalog ?? []).map((entry) => entry.connector_id),
+      ...installed,
+      ...local.map((record) => record.connectorKey),
+    ]),
+  ].sort();
+}
+
+function bodyString(req: Request, key: string): string | null {
+  const value = req.body?.[key];
+  return typeof value === "string" && value.trim() ? value.trim() : null;
+}
+
+export function mountOwnerConnectorInstall(
+  app: App,
+  options: {
+    readonly service: ConnectorInstallService;
+    readonly requireOwner: MiddlewareHandler;
+    readonly requireToken: MiddlewareHandler;
+    readonly handleError: (res: unknown, error: unknown) => void;
+    /**
+     * Called after any mutation that can change which implementation a
+     * connector runs (install, update, uninstall, local-source changes), so
+     * cached owner summaries stop reporting the old `connector_implementation`.
+     */
+    readonly onImplementationChanged?: () => void;
+    readonly pdppError: PdppErrorFn;
+    /** The server-owned browser-setup verdict, shared with the template list and the enrollment route. */
+    readonly readinessResolver: BrowserEnrollmentReadinessResolver;
+    readonly catalogReadTimeoutMs?: number;
+    /** Host-wide prerequisites for Add before an artifact's own requirements can be checked. */
+    readonly setupAvailability?: () => { browser: boolean; credential_storage: boolean };
+  }
+): void {
+  const guarded = [options.requireToken, options.requireOwner] as const;
+  const implementationChanged = (): void => {
+    options.onImplementationChanged?.();
+  };
+  const catalogHandler: Handler = async (req, res) => {
+    const bounded = req.query?.bounded === "1";
+    let read: ReturnType<NonNullable<ConnectorInstallService["catalogView"]>> | undefined;
+    try {
+      read = options.service.catalogView?.({ retainUntilObserved: bounded, ...(typeof req.query?.retry === "string" ? { retryToken: req.query.retry } : {}) }) ??
+        options.service.catalog().then((entries) => ({ entries, fetchedAt: null, fresh: true }));
+      const view = bounded ? await waitForCatalogRead(read, options.catalogReadTimeoutMs) : await read;
+      if (view === "loading") {
+        res.status(202).json({ catalog_loading: true, data: [], object: "connector_install_catalog" });
+        return;
+      }
+      if (bounded) { options.service.releaseCatalogView?.(read); }
+      res.json({
+        data: view.entries.map(projectCatalogEntry),
+        ...(view.fetchedAt ? { fetched_at: view.fetchedAt } : {}),
+        fresh: view.fresh,
+        object: "connector_install_catalog",
+        ...(options.setupAvailability ? { setup_availability: options.setupAvailability() } : {}),
+      });
+    } catch (error) {
+      if (isRegistryUnreachable(error)) {
+        options.pdppError(res, 503, "registry_unreachable", OFFLINE_CATALOG_MESSAGE);
+        return;
+      }
+      if (bounded && read) { options.service.releaseCatalogView?.(read); }
+      options.handleError(res, error);
+    }
+  };
+  const statusHandler: Handler = async (_req, res) => {
+    try {
+      res.json({ data: (await options.service.status()).map(projectStatus), object: "connector_install_status" });
+    } catch (error) {
+      options.handleError(res, error);
+    }
+  };
+  const installHandler = (mode: "add" | "pinned"): Handler => async (req, res) => {
+    try {
+      const connectorId = req.body?.connector_id;
+      const digest = req.body?.digest;
+      if (typeof connectorId !== "string" || connectorId.trim() === "") {
+        options.pdppError(res, 400, "invalid_request", "connector_id is required", "connector_id");
+        return;
+      }
+      if (typeof digest !== "string" || !DIGEST.test(digest)) {
+        options.pdppError(res, 400, "invalid_request", "digest must be a sha256 digest", "digest");
+        return;
+      }
+      const installed = await options.service.install(connectorId, digest, mode);
+      implementationChanged();
+      res.status(201).json({ data: projectStatus(installed), object: "connector_install" });
+    } catch (error) {
+      if (error instanceof ConnectorAddInstallRefusal) {
+        options.pdppError(res, 409, error.code, error.message, "digest");
+        return;
+      }
+      if (isRegistryUnreachable(error)) {
+        options.pdppError(res, 503, "registry_unreachable", OFFLINE_INSTALL_MESSAGE);
+        return;
+      }
+      options.handleError(res, error);
+    }
+  };
+  const updateHandler: Handler = async (req, res) => {
+    try {
+      const connectorId = req.body?.connector_id;
+      if (typeof connectorId !== "string" || connectorId.trim() === "") {
+        options.pdppError(res, 400, "invalid_request", "connector_id is required", "connector_id");
+        return;
+      }
+      const updated = await options.service.update(connectorId);
+      implementationChanged();
+      res.json({ data: projectStatus(updated), object: "connector_install" });
+    } catch (error) {
+      if (isRegistryUnreachable(error)) {
+        options.pdppError(res, 503, "registry_unreachable", OFFLINE_INSTALL_MESSAGE);
+        return;
+      }
+      options.handleError(res, error);
+    }
+  };
+  const uninstallHandler: Handler = async (req, res) => {
+    const connectorKey = bodyString(req, "connector_key");
+    if (!connectorKey) {
+      options.pdppError(res, 400, "invalid_request", "connector_key is required", "connector_key");
+      return;
+    }
+    try {
+      await options.service.uninstall(connectorKey);
+      implementationChanged();
+      res.json({ data: { connector_key: connectorKey, uninstalled: true }, object: "connector_uninstall" });
+    } catch (error) {
+      options.handleError(res, error);
+    }
+  };
+  const localSourcesHandler: Handler = async (_req, res) => {
+    try {
+      const records = options.service.listLocalSources ? await options.service.listLocalSources() : [];
+      res.json({ data: records.map(projectLocalSource), object: "connector_install_local_sources" });
+    } catch (error) {
+      options.handleError(res, error);
+    }
+  };
+  const localAddHandler: Handler = async (req, res) => {
+    try {
+      const sourcePath = bodyString(req, "source_path");
+      if (!sourcePath) {
+        options.pdppError(res, 400, "invalid_request", "source_path is required", "source_path");
+        return;
+      }
+      if (!options.service.addLocalSource) {
+        options.pdppError(res, 501, "unsupported", "Developer local sources are unavailable.", "source_path");
+        return;
+      }
+      const added = await options.service.addLocalSource(sourcePath);
+      implementationChanged();
+      res.status(201).json({ data: projectLocalSource(added), object: "connector_install_local_source" });
+    } catch (error) {
+      options.handleError(res, error);
+    }
+  };
+  const localReloadHandler: Handler = async (req, res) => {
+    try {
+      const sourceId = bodyString(req, "source_id");
+      if (!sourceId) {
+        options.pdppError(res, 400, "invalid_request", "source_id is required", "source_id");
+        return;
+      }
+      if (!options.service.reloadLocalSource) {
+        options.pdppError(res, 501, "unsupported", "Developer local sources are unavailable.", "source_id");
+        return;
+      }
+      const reloaded = await options.service.reloadLocalSource(sourceId);
+      implementationChanged();
+      res.json({ data: projectLocalSource(reloaded), object: "connector_install_local_source" });
+    } catch (error) {
+      options.handleError(res, error);
+    }
+  };
+  const localRemoveHandler: Handler = async (req, res) => {
+    try {
+      const sourceId = bodyString(req, "source_id");
+      if (!sourceId) {
+        options.pdppError(res, 400, "invalid_request", "source_id is required", "source_id");
+        return;
+      }
+      if (!options.service.removeLocalSource) {
+        options.pdppError(res, 501, "unsupported", "Developer local sources are unavailable.", "source_id");
+        return;
+      }
+      await options.service.removeLocalSource(sourceId);
+      implementationChanged();
+      res.json({ data: { removed: true, source_id: sourceId }, object: "connector_install_local_source" });
+    } catch (error) {
+      options.handleError(res, error);
+    }
+  };
+  const localSelectHandler: Handler = async (req, res) => {
+    try {
+      const connectorKey = bodyString(req, "connector_key");
+      const rawSourceId = req.body?.source_id;
+      const sourceId = rawSourceId === null ? null : typeof rawSourceId === "string" ? rawSourceId.trim() : undefined;
+      if (!connectorKey || sourceId === undefined) {
+        options.pdppError(res, 400, "invalid_request", "connector_key and source_id are required", "connector_key");
+        return;
+      }
+      if (!options.service.selectLocalSource) {
+        options.pdppError(res, 501, "unsupported", "Developer local sources are unavailable.", "connector_key");
+        return;
+      }
+      await options.service.selectLocalSource(connectorKey, sourceId || null);
+      implementationChanged();
+      res.json({ data: { connector_key: connectorKey, selected_source_id: sourceId || null }, object: "connector_install_local_source" });
+    } catch (error) {
+      options.handleError(res, error);
+    }
+  };
+  // One projection per connector: `connector_id` (repeatable) names them; with
+  // none named, every published, installed or developer-local connector.
+  const readinessHandler: Handler = async (req, res) => {
+    try {
+      const requested = queryList(req, "connector_id");
+      if (requested.length > MAX_READINESS_CONNECTORS) {
+        options.pdppError(
+          res,
+          400,
+          "invalid_request",
+          `at most ${MAX_READINESS_CONNECTORS} connector_id values per request`,
+          "connector_id"
+        );
+        return;
+      }
+      const catalog = requested.length > 0 ? undefined
+        : await (options.readinessResolver.readCatalog?.() ?? readReadinessCatalog(() => options.service.catalog()));
+      const keys = requested.length > 0 ? requested :
+        await readinessCandidateKeys(options.service, catalog === "loading" ? null : catalog ?? null);
+      res.json({
+        ...(catalog === "loading" ? { catalog_loading: true } :
+          requested.length === 0 ? { catalog_available: catalog !== null } : {}),
+        data: (await options.readinessResolver.resolveMany(keys, catalog)).map(toReadinessWire),
+        object: "connector_browser_enrollment_readiness",
+      });
+    } catch (error) {
+      options.handleError(res, error);
+    }
+  };
+  app.get("/v1/owner/connector-install/catalog", ...guarded, catalogHandler);
+  app.get("/v1/owner/connector-install/readiness", ...guarded, readinessHandler);
+  app.get("/v1/owner/connector-install/status", ...guarded, statusHandler);
+  app.get("/v1/owner/connector-install/local-sources", ...guarded, localSourcesHandler);
+  app.post("/v1/owner/connector-install/install", ...guarded, installHandler("pinned"));
+  app.post("/v1/owner/connector-install/install-for-add", ...guarded, installHandler("add"));
+  app.post("/v1/owner/connector-install/update", ...guarded, updateHandler);
+  app.post("/v1/owner/connector-install/uninstall", ...guarded, uninstallHandler);
+  app.post("/v1/owner/connector-install/local-sources/add", ...guarded, localAddHandler);
+  app.post("/v1/owner/connector-install/local-sources/reload", ...guarded, localReloadHandler);
+  app.post("/v1/owner/connector-install/local-sources/remove", ...guarded, localRemoveHandler);
+  app.post("/v1/owner/connector-install/local-sources/select", ...guarded, localSelectHandler);
+}

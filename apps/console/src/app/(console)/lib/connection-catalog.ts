@@ -14,6 +14,8 @@
  * into the compact catalog shape this page renders.
  */
 
+import { formatConnectorNameForDisplay } from "@pdpp/display";
+
 import {
   buildConnectionSetupPlan,
   type ConnectorCatalogDisposition,
@@ -25,12 +27,14 @@ import {
   canonicalConnectorKey,
   classifyConnectorIntentModality,
   connectorKeyFromManifest,
-  enrollmentKeyForCanonicalKey,
-  isKnownScaffoldConnector,
   manualUploadSetupFromManifest,
+  type ProofProvenance,
   type StaticSecretSetupFieldLike,
   staticSecretCredentialCaptureFromManifest,
 } from "pdpp-reference-implementation/connection-setup-plan";
+import type { ConnectorInstallCatalogEntry } from "./connector-install-contract.ts";
+import { type ConnectorReadiness, parseConnectorReadiness } from "./connector-readiness-contract.ts";
+import { isSinglePastedKey } from "./credential-setup-kind.ts";
 
 /**
  * Minimal manifest shape the catalog reads. The real `ConnectorManifest`
@@ -59,12 +63,24 @@ export interface CatalogManifestLike {
       proof_gate?: string | null;
       /** Manifest-authored explanation for the current lifecycle tier. */
       rationale?: string | null;
-      tier?: "supported" | "preview" | "development" | null;
+      /** "unknown" is set only for an install-catalog entry that declared no tier. */
+      tier?: "supported" | "preview" | "development" | "unknown" | null;
+    } | null;
+    /** Proof claims read by the shared setup planner; see `ConnectorManifestLike`. */
+    proven?: {
+      local_collector?: unknown;
+      provider_auth_lifecycle?: unknown;
+      static_secret_live?: { proven?: unknown } | null;
     } | null;
   } | null;
   connector_id: string;
   connector_key?: string | null;
   display_name?: string | null;
+  icon?: {
+    color?: string | null;
+    kind?: string | null;
+    svg?: string | null;
+  } | null;
   external_docs?: readonly { label?: string | null; url?: string | null }[] | null;
   name?: string | null;
   runtime_requirements?: { bindings?: Record<string, unknown> | null } | null;
@@ -75,6 +91,7 @@ export interface CatalogManifestLike {
       fields?: readonly StaticSecretSetupFieldLike[] | null;
       kind?: string | null;
       label?: string | null;
+      required?: boolean | null;
       submit_label?: string | null;
     } | null;
     deployment_config?: readonly string[] | null;
@@ -100,6 +117,54 @@ export interface CatalogManifestLike {
   } | null;
 }
 
+function catalogManifestFromInstallEntry(entry: ConnectorInstallCatalogEntry): CatalogManifestLike {
+  const connectorId = entry.catalog_connector_id ?? entry.connector_id;
+  return {
+    capabilities: {
+      public_listing: { tier: entry.tier ?? "unknown" },
+    },
+    connector_id: connectorId,
+    connector_key: entry.connector_key,
+    display_name: entry.display_name ?? entry.connector_key,
+    runtime_requirements: { bindings: entry.bindings },
+    setup: entry.setup_modality ? { modality: entry.setup_modality } : null,
+  };
+}
+
+function latestInstallCatalogManifests(
+  installCatalog: readonly ConnectorInstallCatalogEntry[]
+): CatalogManifestLike[] {
+  const byKey = new Map<string, ConnectorInstallCatalogEntry>();
+  for (const entry of installCatalog) {
+    const key = canonicalConnectorKey(entry.connector_key);
+    const previous = byKey.get(key);
+    if (!previous || entry.latest || !previous.latest) {
+      byKey.set(key, entry);
+    }
+  }
+  return [...byKey.values()].map(catalogManifestFromInstallEntry);
+}
+
+function mergeAvailabilityManifests(
+  runtimeCatalogManifests: readonly CatalogManifestLike[],
+  manifests: readonly CatalogManifestLike[]
+): CatalogManifestLike[] {
+  const byKey = new Map<string, CatalogManifestLike>();
+  const put = (manifest: CatalogManifestLike) => {
+    const key = cleanManifestText(manifest.connector_key) ?? cleanManifestText(manifest.connector_id);
+    if (key) {
+      byKey.set(canonicalConnectorKey(key), manifest);
+    }
+  };
+  for (const manifest of runtimeCatalogManifests) {
+    put(manifest);
+  }
+  for (const manifest of manifests) {
+    put(manifest);
+  }
+  return [...byKey.values()];
+}
+
 /**
  * Server-owned capability projection returned by the owner-template route.
  * Local manifests are joined only for display/help/documentation fields; these
@@ -109,6 +174,8 @@ export interface CatalogManifestLike {
  * for that separate API capability.
  */
 export interface OwnerConnectorTemplateLike {
+  /** Staged deployments may expose only the canonical connector URI identity. */
+  connector_id?: string | null;
   connector_key?: string | null;
   connector_modality?: string | null;
   display_name?: string | null;
@@ -119,12 +186,12 @@ export interface OwnerConnectorTemplateLike {
     svg?: string | null;
   } | null;
   /**
-   * Server-owned fact, meaningful only for Development-tier entries: true when
-   * the connector-conformance roster names this connector a KNOWN scaffold
-   * (unconditional `SKIP_RESULT`, no real collection). A scaffold must never
-   * render an add action, even inside a Development disclosure.
+   * Server-owned browser-setup verdict (`connector-readiness.ts`): whether the
+   * owner can connect now, or the specific reason not. Null or absent for a
+   * template that is not browser-bound. Parsed at the catalog boundary; never
+   * derived from the key, the tier or a roster.
    */
-  is_known_scaffold?: boolean | null;
+  connector_readiness?: unknown;
   public_listing?: {
     /** Owner-facing reason this connector is not offered as a runnable card yet, when declared. */
     proof_gate?: string | null;
@@ -160,6 +227,13 @@ export interface OwnerConnectorTemplateLike {
 export type CatalogModality = ConnectorIntentModality;
 
 export type PublicConnectorTier = "supported" | "preview" | "development";
+
+/**
+ * The tier a catalog entry carries. "unknown" means no source declared one
+ * (an install-catalog entry published without `tier`); it is not a claim that
+ * the connector is in development.
+ */
+export type CatalogPublicTier = PublicConnectorTier | "unknown";
 
 /**
  * What the console can honestly do with this connector today:
@@ -229,12 +303,12 @@ export interface ConnectorCatalogEntry {
   /** Optional manifest-declared brand glyph; absent renders the Monogram fallback (see ConnectorIcon). */
   icon?: OwnerConnectorTemplateLike["icon"];
   /**
-   * Meaningful only for Development-tier entries: true when the connector is
-   * a KNOWN scaffold (unconditional `SKIP_RESULT`, no real collection) rather
-   * than real-but-unproven. Drives whether a Development disclosure card may
-   * ever render an add action for this entry.
+   * The server's browser-setup verdict for this connector, or null when the
+   * server gave none (not browser-bound, or the entry was built without the
+   * server's templates). Null permits no setup action beyond what the planner's
+   * disposition already grants.
    */
-  isKnownScaffold: boolean;
+  readiness: ConnectorReadiness | null;
   /**
    * Manifest-authored explanation for the current lifecycle tier
    * (`public_listing.rationale` or `public_listing.proof_gate`, in that
@@ -256,17 +330,23 @@ export interface ConnectorCatalogEntry {
   /** Proof gate blocking support, if any. */
   proofGate: string | null;
   /** Server-owned public-listing state. */
-  publicTier: PublicConnectorTier;
+  publicTier: CatalogPublicTier;
   /** Existing capability rationale used for owner context where no setup copy exists. */
   refreshPolicyRationale: string | null;
   /** Server-owned registration state. */
   registrationStatus?: string | null;
+  /** Some browser services require saved sign-in details to start. */
+  requiresCredentialStorage?: true;
+  /** The declared sign-in details consist of one key or token. */
+  singlePastedKey?: true;
   /** Optional runbook path surfaced in advanced/details copy. */
   runbookPath: string | null;
   /** Manifest-authored setup description, when the setup modality provides one. */
   setupDescription: string | null;
   /** Manifest-authored setup help text, when the setup modality provides one. */
   setupHelpText: string | null;
+  /** Manifest-authored help link for obtaining an export. */
+  setupHelpUrl?: string | null;
   /** The owner setup modality selected by the shared planner. */
   setupModality: ConnectorSetupModality;
   /** Support state selected by the shared planner. */
@@ -307,12 +387,18 @@ function listingNoteFromPublicListing(
 function setupCopyFromManifest(manifest: CatalogManifestLike): {
   description: string | null;
   helpText: string | null;
+  helpUrl: string | null;
+  requiresCredentialStorage: boolean;
+  singlePastedKey: boolean;
 } {
   const uploadSetup = manualUploadSetupFromManifest(manifest);
   const credentialSetup = staticSecretCredentialCaptureFromManifest(manifest);
   return {
     description: uploadSetup?.description ?? credentialSetup?.description ?? null,
     helpText: uploadSetup?.helpText ?? null,
+    helpUrl: uploadSetup?.helpUrl ?? null,
+    requiresCredentialStorage: credentialSetup?.required === true,
+    singlePastedKey: credentialSetup !== null && isSinglePastedKey(credentialSetup),
   };
 }
 
@@ -342,14 +428,23 @@ function acquisitionPathsFromManifest(manifest: CatalogManifestLike): ConnectorA
 }
 
 /**
- * Build the pure manifest/planner projection used by tests and demo data. The
- * live Add Source page uses `buildOwnerConnectorCatalog` so local manifests
- * cannot supply registration, listing, proof, readiness, or action authority.
+ * Build the manifest/planner projection. `proofProvenance` is the caller's
+ * explicit statement of where `manifests` came from, and it defaults to null:
+ * a manifest read from presentation data (local JSON, the signed install
+ * catalog) cannot attest its own `capabilities.proven.*` claims, so with no
+ * provenance the planner ignores them and the entry describes no proven setup
+ * path. Pass "registered_catalog" only for manifests the server read from its
+ * registered catalog (tests over shipped snapshots do this).
+ *
+ * The live Add Source page goes through `buildOwnerConnectorCatalog`, which
+ * takes setup authority from the server-projected template `setup_plan` and
+ * uses this function only for presentation-only fallbacks, with no provenance.
  */
 export function buildConnectorCatalog(
   manifests: readonly CatalogManifestLike[],
   configuredProviderAuthConnectorKeys: readonly string[] = [],
-  deploymentEnv?: Readonly<Record<string, string | undefined>>
+  deploymentEnv?: Readonly<Record<string, string | undefined>>,
+  proofProvenance: ProofProvenance | null = null
 ): ConnectorCatalogEntry[] {
   const entries: ConnectorCatalogEntry[] = [];
   for (const manifest of manifests) {
@@ -367,6 +462,7 @@ export function buildConnectorCatalog(
       connectorKey,
       configuredProviderAuthConnectorKeys,
       manifest,
+      proofProvenance,
       ...(deploymentEnv ? { deploymentEnv } : {}),
     });
     const setupCopy = setupCopyFromManifest(manifest);
@@ -374,26 +470,34 @@ export function buildConnectorCatalog(
       acquisitionPaths: acquisitionPathsFromManifest(manifest),
       connectorKey,
       deploymentReadiness: plan.deploymentReadiness,
-      displayName: displayNameFor(manifest, connectorKey),
+      displayName: formatConnectorNameForDisplay({ displayName: displayNameFor(manifest, connectorKey), connectorId: connectorKey }),
       disposition: plan.catalogDisposition,
       externalDocs: externalDocsFromManifest(manifest),
-      isKnownScaffold: isKnownScaffoldConnector(connectorKey),
+      icon: manifest.icon ?? null,
       listingNote: listingNoteFromPublicListing(manifest.capabilities?.public_listing),
       modality: plan.connectorModality,
       nextStepKind: plan.nextStepKind,
       proofGate: plan.proofGate,
       publicTier: manifest.capabilities?.public_listing?.tier ?? "development",
+      readiness: null,
       refreshPolicyRationale: cleanManifestText(manifest.capabilities?.refresh_policy?.rationale),
+      ...(plan.connectorModality === "browser_bound" && setupCopy.requiresCredentialStorage
+        ? { requiresCredentialStorage: true }
+        : {}),
       runbookPath: plan.runbookPath,
+      ...(setupCopy.singlePastedKey ? { singlePastedKey: true } : {}),
       setupDescription: setupCopy.description,
       setupHelpText: setupCopy.helpText,
-      setupModality: plan.setupModality,
+      setupHelpUrl: setupCopy.helpUrl,
+      setupModality: plan.setupModality === "unsupported" && manifest.setup?.modality === "static_secret"
+        ? "static_secret"
+        : plan.setupModality,
       supportState: plan.supportState,
     };
     if (plan.enrollmentKey) {
       entry.enrollmentKey = plan.enrollmentKey;
     } else if (entry.disposition === "local_collector_enroll" || entry.disposition === "browser_collector_manual") {
-      entry.enrollmentKey = enrollmentKeyForCanonicalKey(connectorKey);
+      entry.enrollmentKey = connectorKey;
     }
     entries.push(entry);
   }
@@ -425,6 +529,7 @@ const CATALOG_NEXT_STEPS = new Set<ConnectorSetupNextStepKind>([
   "provide_import_file",
   "manual_runbook",
   "unsupported",
+  "unchecked",
 ]);
 const CATALOG_SUPPORT_STATES = new Set<ConnectorSetupSupportState>([
   "supported",
@@ -432,13 +537,16 @@ const CATALOG_SUPPORT_STATES = new Set<ConnectorSetupSupportState>([
   "proof_gated",
   "unsupported",
   "needs_deployment_config",
+  "unchecked",
 ]);
 const CATALOG_READINESS_STATES = new Set<ConnectorSetupDeploymentReadiness["state"]>([
   "not_applicable",
   "ready",
   "needs_config",
+  "unchecked",
 ]);
 const CATALOG_DISPOSITIONS = new Set<CatalogDisposition>([
+  "setup_unchecked",
   "local_collector_enroll",
   "local_collector_unproven",
   "browser_collector_manual",
@@ -504,22 +612,35 @@ function actionableOwnerActionFromTemplate(
 /**
  * Build the live catalog from the authenticated server projection. A template
  * with missing authority fields is dropped rather than reconstructed from a
- * local manifest. Local data is a display/help/docs join only.
+ * local manifest. When the authenticated server has no registered templates,
+ * the manifest catalog is the fresh-instance listing fallback; no template is
+ * synthesized, and the install snapshot remains a separate lifecycle input.
  */
 export function buildOwnerConnectorCatalog(
   manifests: readonly CatalogManifestLike[],
-  templates: readonly OwnerConnectorTemplateLike[]
+  templates: readonly OwnerConnectorTemplateLike[],
+  installCatalog: readonly ConnectorInstallCatalogEntry[] = []
 ): ConnectorCatalogEntry[] {
   const manifestsByKey = new Map<string, CatalogManifestLike>();
-  for (const manifest of manifests) {
-    if (manifest.connector_id) {
-      manifestsByKey.set(canonicalConnectorKey(manifest.connector_id), manifest);
+  const runtimeCatalogManifests = latestInstallCatalogManifests(installCatalog);
+  const availabilityManifests = mergeAvailabilityManifests(runtimeCatalogManifests, manifests);
+  for (const manifest of availabilityManifests) {
+    for (const identity of [manifest.connector_key, manifest.connector_id]) {
+      const cleanIdentity = cleanManifestText(identity);
+      if (cleanIdentity) {
+        manifestsByKey.set(canonicalConnectorKey(cleanIdentity), manifest);
+      }
     }
+  }
+
+  if (templates.length === 0) {
+    return buildConnectorCatalog(availabilityManifests);
   }
 
   const entries: ConnectorCatalogEntry[] = [];
   for (const template of templates) {
-    const connectorKey = cleanManifestText(template.connector_key);
+    const templateConnectorKey = cleanManifestText(template.connector_key);
+    const templateIdentity = templateConnectorKey ?? cleanManifestText(template.connector_id);
     const setupPlan = template.setup_plan;
     // Development-tier entries flow through as catalog entries so the owner
     // running this instance can see what exists and self-test it -- they are
@@ -534,7 +655,7 @@ export function buildOwnerConnectorCatalog(
     // the other development connectors on his own instance. The flag remains
     // authoritative for the owner-actionable/disposition decisions above; it is
     // only its use as a LISTING gate here that this replaces.
-    if (!connectorKey || template.registration_status !== "registered") {
+    if (!templateIdentity || template.registration_status !== "registered") {
       continue;
     }
     const disposition = setupPlan?.catalog_disposition;
@@ -557,7 +678,8 @@ export function buildOwnerConnectorCatalog(
       continue;
     }
 
-    const localManifest = manifestsByKey.get(canonicalConnectorKey(connectorKey));
+    const localManifest = manifestsByKey.get(canonicalConnectorKey(templateIdentity));
+    const connectorKey = templateConnectorKey ?? cleanManifestText(localManifest?.connector_key) ?? canonicalConnectorKey(templateIdentity);
     const manifestForCopy = localManifest ?? { connector_id: connectorKey };
     const proofGate = typeof setupPlan.proof_gate === "string" ? setupPlan.proof_gate : null;
     const enrollmentKey = cleanManifestText(setupPlan.enrollment_key) ?? undefined;
@@ -575,14 +697,10 @@ export function buildOwnerConnectorCatalog(
       acquisitionPaths: acquisitionPathsFromManifest(manifestForCopy),
       connectorKey: canonicalConnectorKey(connectorKey),
       deploymentReadiness,
-      displayName: cleanManifestText(template.display_name) ?? displayNameFor(manifestForCopy, connectorKey),
+      displayName: formatConnectorNameForDisplay({ displayName: cleanManifestText(template.display_name) ?? displayNameFor(manifestForCopy, connectorKey), connectorId: connectorKey }),
       disposition,
       externalDocs: externalDocsFromManifest(manifestForCopy),
-      icon: template.icon ?? null,
-      isKnownScaffold:
-        typeof template.is_known_scaffold === "boolean"
-          ? template.is_known_scaffold
-          : isKnownScaffoldConnector(connectorKey),
+      icon: template.icon ?? localManifest?.icon ?? null,
       listingNote: listingNoteFromPublicListing(template.public_listing),
       modality: connectorModality,
       nextStepKind,
@@ -591,11 +709,17 @@ export function buildOwnerConnectorCatalog(
       ownerActionUrl: capability.url,
       proofGate,
       publicTier: template.public_listing?.tier ?? "development",
+      readiness: parseConnectorReadiness(template.connector_readiness),
       refreshPolicyRationale: cleanManifestText(localManifest?.capabilities?.refresh_policy?.rationale),
       registrationStatus: template.registration_status,
+      ...(connectorModality === "browser_bound" && setupCopy.requiresCredentialStorage
+        ? { requiresCredentialStorage: true }
+        : {}),
       runbookPath: cleanManifestText(setupPlan.runbook_path),
+      ...(setupCopy.singlePastedKey ? { singlePastedKey: true } : {}),
       setupDescription: setupCopy.description,
       setupHelpText: setupCopy.helpText,
+      setupHelpUrl: setupCopy.helpUrl,
       setupModality,
       supportState,
     };
@@ -603,6 +727,31 @@ export function buildOwnerConnectorCatalog(
       entry.enrollmentKey = enrollmentKey;
     }
     entries.push(entry);
+  }
+
+  // Templates ENRICH the catalog; they never gate it. A manifest-known or
+  // signed-runtime-catalog connector the owner has not connected yet must still
+  // be offered on /sources/add — the page's whole job is offering connectors to
+  // add. Before this, a single registered template collapsed the list to just
+  // that connector.
+  const coveredKeys = new Set<string>();
+  for (const covered of entries) {
+    for (const identity of [covered.connectorKey]) {
+      const cleanIdentity = cleanManifestText(identity);
+      if (cleanIdentity) {
+        coveredKeys.add(canonicalConnectorKey(cleanIdentity));
+      }
+    }
+  }
+  for (const manifestOnlyEntry of buildConnectorCatalog(availabilityManifests)) {
+    const identities = [manifestOnlyEntry.connectorKey]
+      .map((identity) => cleanManifestText(identity))
+      .filter((identity): identity is string => Boolean(identity))
+      .map((identity) => canonicalConnectorKey(identity));
+    if (identities.some((identity) => coveredKeys.has(identity))) {
+      continue;
+    }
+    entries.push(manifestOnlyEntry);
   }
   entries.sort((a, b) => a.displayName.localeCompare(b.displayName));
   return entries;
@@ -620,10 +769,12 @@ export function isOwnerActionableEntry(entry: ConnectorCatalogEntry): boolean {
   if (entry.ownerActionable !== undefined) {
     return entry.ownerActionable;
   }
-  // `buildConnectorCatalog` remains a pure manifest/planner projection for
-  // tests and demo data. Its static-secret and provider branches still fail
-  // closed on the planner's proof fields; live pages must use the owner
-  // projection above, which also supplies registration and listing authority.
+  // Entries without an owner-session verdict come from `buildConnectorCatalog`
+  // (tests, demo data, and the owner catalog's presentation-only fallbacks).
+  // Their static-secret and provider branches fail closed on the planner's
+  // proof fields, and those fields stay set unless the caller passed proof
+  // provenance. Live registration and listing authority only comes from the
+  // owner projection above.
   if (entry.setupModality === "static_secret" || entry.disposition === "provider_auth_connect") {
     return entry.supportState === "supported" && entry.proofGate === null;
   }

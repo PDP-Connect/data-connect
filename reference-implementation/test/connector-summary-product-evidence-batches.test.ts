@@ -6,10 +6,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-// biome-ignore lint/correctness/noUnresolvedImports: Biome cannot model the package export.
-import Database from "better-sqlite3";
+import Database from "./helpers/sqlite-driver.ts";
 import { closeDb, initDb } from "../server/db.ts";
-import { readCommittedLocalCoverageDiagnosticsByConnectionIds } from "../server/records.ts";
 import {
   listRetainedSizeConnectionsByInstanceIds,
   listRetainedSizeStreamsByInstanceIds,
@@ -49,7 +47,6 @@ function readAll(ids: readonly string[]) {
   return Promise.all([
     Promise.resolve(acquisition.listByConnectionIds(ids, { limit: 5 })),
     credentials.getMetadataByInstanceIds(ids),
-    readCommittedLocalCoverageDiagnosticsByConnectionIds(ids),
     listSourceInstanceHeartbeatsByConnectionIds(ids),
     listRetainedSizeConnectionsByInstanceIds(ids),
     listRetainedSizeStreamsByInstanceIds(ids),
@@ -69,7 +66,7 @@ test("product-evidence SQLite reads stay page-bounded and chunk above the bind f
   withTempDb(async () => {
     const one = await countRawPrepareCalls(() => readAll(["cin_0"]));
     const many = await countRawPrepareCalls(() => readAll(Array.from({ length: 1001 }, (_, index) => `cin_${index}`)));
-    // Six axes each issue one query at N=1 and two chunks at N=1001. The
+    // Five axes each issue one query at N=1 and two chunks at N=1001. The
     // growth is therefore bounded by the number of axes, never the number of
     // connection ids; a per-connection read would be roughly 1000x larger.
     assert.ok(many.calls <= one.calls + 8, `expected chunk-bounded SQL, got N=1:${one.calls}, N=1001:${many.calls}`);

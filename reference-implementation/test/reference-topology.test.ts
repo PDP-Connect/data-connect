@@ -89,6 +89,8 @@ test("reference topology in composed mode with no configured origin does not lea
   });
 
   assert.equal(topology.mode, REFERENCE_MODE_COMPOSED);
+  assert.equal(topology.asInternalUrl, "http://127.0.0.1:7662");
+  assert.equal(topology.rsInternalUrl, "http://127.0.0.1:7663");
   assert.equal(topology.browserOrigin, DEFAULT_REFERENCE_BROWSER_ORIGIN, "advisory browserOrigin keeps its default");
   assert.equal(topology.asPublicUrl, "", "asPublicUrl must not inherit the browser-origin placeholder");
   assert.equal(topology.rsPublicUrl, "", "rsPublicUrl must not inherit the browser-origin placeholder");
@@ -107,4 +109,32 @@ test("reference browser origin uses the browser-visible request origin before co
     }),
     "http://localhost:3012"
   );
+});
+
+test("unsupported explicit topology modes fail before public hints are considered", () => {
+  for (const hints of [{}, { asPublicUrl: "https://reference.example.test" }]) {
+    assert.throws(() => resolveReferenceTopology({
+      explicitMode: "compsoed",
+      env: {},
+      ...hints,
+    }), /explicit reference mode/i);
+  }
+});
+
+test("unsupported ambient topology modes fail only when that source is consulted", () => {
+  const env = { PDPP_REFERENCE_MODE: "compsoed", AS_PUBLIC_URL: "https://reference.example.test" };
+  assert.throws(() => resolveReferenceMode({ env }), /PDPP_REFERENCE_MODE/);
+  assert.equal(resolveReferenceMode({ env, ignoreAmbient: true }), "direct");
+  assert.equal(resolveReferenceMode({ env, explicitMode: " DIRECT " }), "direct");
+  assert.equal(resolveReferenceMode({ env, asPublicUrl: "https://reference.example.test" }), "composed");
+});
+
+test("blank and missing modes keep the existing inference and defaults", () => {
+  assert.equal(resolveReferenceMode({ env: {} }), "direct");
+  assert.equal(resolveReferenceMode({ explicitMode: "  ", env: { PDPP_REFERENCE_MODE: " " } }), "direct");
+  assert.equal(resolveReferenceMode({
+    explicitMode: " ",
+    env: { PDPP_REFERENCE_MODE: " ", AS_PUBLIC_URL: "https://reference.example.test" },
+  }), "composed");
+  assert.equal(resolveReferenceMode({ env: { PDPP_REFERENCE_MODE: " CoMpOsEd " } }), "composed");
 });

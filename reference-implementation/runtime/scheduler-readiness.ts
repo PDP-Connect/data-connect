@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import { access } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -33,10 +34,9 @@ interface RuntimeRequirements {
    * from, so scheduler-readiness can preflight them WITHOUT hardcoding which
    * connector uses which path or env var — the connector declares its own
    * home directory and path layout, the RI just checks whatever it declared.
-   * Mirrors the same override contract the connector's own code already
-   * implements (e.g. packages/polyfill-connectors/connectors/codex/index.ts's
-   * CODEX_HOME/CODEX_SESSIONS_DIR/CODEX_STATE_DB); this module reads that
-   * contract generically instead of re-deriving it by connector name.
+   * Mirrors the override contract declared by the installed connector profile;
+   * this module reads that contract generically instead of re-deriving it by
+   * connector name or depending on a locally vendored source path.
    */
   readonly local_paths?: {
     /** Env var overriding the connector's home directory (e.g. "CODEX_HOME"). */
@@ -117,6 +117,15 @@ function requiredBindingEnabled(manifest: SchedulerManifest, binding: string): b
 }
 
 function browserSurfaceConfigured(): boolean {
+  // Host capability provider: the server leases a browser from the loopback
+  // agent before dispatching the connector, so the endpoint is the admission
+  // signal rather than a CDP URL known at scheduler-check time.
+  if (
+    process.env.PDPP_BROWSER_SURFACE_MODE?.trim() === "host" &&
+    process.env.PDPP_BROWSER_SURFACE_HOST_ENDPOINT?.trim()
+  ) {
+    return true;
+  }
   // Direct CDP URL — connector receives the URL in env and talks to it directly.
   if (process.env.PDPP_BROWSER_SURFACE_REMOTE_CDP_URL?.trim()) {
     return true;
@@ -148,11 +157,23 @@ function browserSurfaceConfigured(): boolean {
   if (process.env.PDPP_RUNTIME_BROWSER === "1" && process.env.DISPLAY?.trim()) {
     return true;
   }
-  // Explicit opt-in for unmanaged/bring-your-own browser setups.
-  if (process.env.PDPP_ALLOW_UNMANAGED_BROWSER_SCHEDULES === "1") {
-    return true;
-  }
   return false;
+}
+
+/**
+ * Core's image excludes the connector package, so the runtime keeps its own
+ * container check (the same two signals as the connector runtime).
+ */
+function inContainer(): boolean {
+  return process.env.PDPP_FORCE_CONTAINER === "1" || existsSync("/.dockerenv");
+}
+
+/** The launcher can open a local browser outside a container even without a managed surface. */
+export function attendedBrowserHostAvailable(): boolean {
+  return !inContainer() ||
+    browserSurfaceConfigured() ||
+    process.env.PDPP_ALLOW_HEADED_CONTAINER_BROWSER === "1" ||
+    process.env.PDPP_BROWSER_HEADLESS?.trim() === "1";
 }
 
 /**
@@ -197,8 +218,11 @@ async function checkFirstPartyLocalSourceReadiness(manifest: SchedulerManifest):
   return `required local source path(s) are missing or unreadable: ${missing.join(", ")}`;
 }
 
-export async function defaultReadinessChecker(schedule: ConnectorSchedule): Promise<SchedulerReadinessResult> {
-  const requirements = getRuntimeRequirements(schedule.manifest);
+async function checkHostRequirements(
+  manifest: SchedulerManifest,
+  options: { readonly unattendedBrowser: boolean }
+): Promise<SchedulerReadinessResult> {
+  const requirements = getRuntimeRequirements(manifest);
   for (const tool of requirements.external_tools || []) {
     // biome-ignore lint/performance/noAwaitInLoops: Work is intentionally sequential to preserve ordering and state transitions.
     if (!(await runDetectCommand(tool))) {
@@ -206,17 +230,43 @@ export async function defaultReadinessChecker(schedule: ConnectorSchedule): Prom
     }
   }
 
-  if (requiredBindingEnabled(schedule.manifest, "browser") && !browserSurfaceConfigured()) {
+  if (
+    options.unattendedBrowser && requiredBindingEnabled(manifest, "browser") &&
+    !browserSurfaceConfigured() && process.env.PDPP_ALLOW_UNMANAGED_BROWSER_SCHEDULES !== "1"
+  ) {
     return {
       ready: false,
       reason: "required browser runtime is not configured for unattended scheduled runs",
     };
   }
 
-  const localSourceReason = await checkFirstPartyLocalSourceReadiness(schedule.manifest);
+  const localSourceReason = await checkFirstPartyLocalSourceReadiness(manifest);
   if (localSourceReason) {
     return { ready: false, reason: localSourceReason };
   }
 
   return { ready: true };
+}
+
+/**
+ * Whether this host can run a connector unattended, on a schedule: external
+ * tools, a configured browser surface, and local source paths. The scheduler
+ * asks this before an automatic run.
+ */
+export function checkManifestHostReadiness(manifest: SchedulerManifest): Promise<SchedulerReadinessResult> {
+  return checkHostRequirements(manifest, { unattendedBrowser: true });
+}
+
+/**
+ * Whether this host can run a connector the owner is watching, as in account
+ * setup: external tools and local source paths. It does not require the
+ * unattended browser surface; the launcher opens a local headed browser for an
+ * attended run outside a container.
+ */
+export function checkAttendedEnrollmentHostReadiness(manifest: SchedulerManifest): Promise<SchedulerReadinessResult> {
+  return checkHostRequirements(manifest, { unattendedBrowser: false });
+}
+
+export function defaultReadinessChecker(schedule: ConnectorSchedule): Promise<SchedulerReadinessResult> {
+  return checkManifestHostReadiness(schedule.manifest);
 }

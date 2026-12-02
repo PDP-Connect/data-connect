@@ -20,6 +20,22 @@ Published from [PDP-Connect/data-connect](https://github.com/PDP-Connect/data-co
 
 ## Protocol rollout
 
+Protocol version `0.0.3` adds the `BLOB` event and the `BLOB` protocol
+capability. A connector declaring that capability writes and closes a regular JSON file in the
+host-provided spool, then emits a `BLOB` descriptor immediately before the
+matching `RECORD`. The host validates the descriptor, bytes, and record
+binding before accepting that record. `validateHostBlobMessage` checks the
+wire descriptor at the untyped boundary. `recordKeysEqual` defines binding:
+scalar and compound keys are distinct, and compound member order matters.
+A runtime must advertise `BLOB` only after it can durably ingest the bytes.
+The signed profile's `host_blob_write` declaration separately limits streams,
+spool size, and host permission; protocol capability negotiation does not grant it.
+The reference runtime (`reference-implementation/runtime`) advertises it and
+stores each blob through the server blob store. The local collector does not
+advertise it and rejects any BLOB it sees. Merging this PR would trigger a
+semantic-release minor publication; the consumer runtime must be ready before
+merge.
+
 Protocol version `0.0.2` (the `CONNECTOR_PROTOCOL_VERSION` constant exported
 from `connector-runtime-protocol.ts`, tracked independently of this package's
 own release version) adds the `STREAM_EVIDENCE` wire message. It is a breaking
@@ -47,11 +63,24 @@ arrives as `unknown` JSON.
 | new connector emitting `STREAM_EVIDENCE` | old fail-closed runtime | incompatible; pre-spawn gate rejects it |
 | new connector | new runtime advertising `STREAM_EVIDENCE` | compatible |
 
-Connectors declare required protocol capabilities with
-`protocol_capabilities`. The runtime advertises `protocolVersion` and
-`protocolCapabilities`, and rejects missing capabilities before spawning a
-connector. `SKIP_RESULT.boundary_claim` is optional, does not require a
-protocol capability, and is disclosure-only: it never affects, reduces, or
+Connectors declare protocol capabilities with `protocol_capabilities`. The
+runtime advertises `protocolVersion` and `protocolCapabilities`, and rejects
+unknown names and missing required capabilities before spawning a connector
+(`unsupportedRequiredProtocolCapabilities`). `DETAIL_COVERAGE_KEY_SETS` and
+`RUN_COVERAGE_V1` are elective: a runtime that does not advertise either still
+starts the connector. Store evidence is a separately versioned extension
+(`coverage.version: 1`) that applies to base profiles `0.1.0`, `0.2.0`, and
+`0.3.0`; declaring `RUN_COVERAGE_V1` does not make a runtime conformant to a
+base profile it does not implement. This runtime accepts base profiles `0.1.0`
+and `0.2.0`, and refuses `0.3.0` until it implements the full profile. A
+manifest that declares `DETAIL_COVERAGE_KEY_SETS` or `OBSERVATION` must use
+base profile `0.2.0` on this runtime, while a stream that declares `coverage_stores` must also
+declare `RUN_COVERAGE_V1` (`collectionProfileDeclarationError`). The collector
+requests `START.run_coverage_version` only when the manifest declares the
+extension, uses a supported base profile, inventories every requested stream,
+and the effective scope is bound in `collection_scope`.
+`SKIP_RESULT.boundary_claim` is optional, does not require a protocol
+capability, and is disclosure-only: it never affects, reduces, or
 excludes anything from the servable denominator, coverage calculation, or
 connection/system health rollup, even when an independently recorded
 coverage horizon agrees with it.

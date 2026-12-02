@@ -3,6 +3,7 @@
 
 import { allowUnboundedReadAcknowledged, exec, getOne, referenceQueries, writeTransaction } from "../../lib/db.ts";
 import { postgresQuery, withPostgresTransaction } from "../postgres-storage.ts";
+import { createConfigPrecedenceResolver } from "./config-precedence-resolver.ts";
 import { createCredentialCipherFromEnv } from "./credential-encryption.ts";
 
 interface ProviderAppConfigRow {
@@ -22,6 +23,7 @@ interface ProviderAppConfigStoreRead {
 }
 
 interface ProviderAppConfigStoreRun {
+  insertIfAbsent: (row: ProviderAppConfigRow) => Promise<void>;
   delete: (args: { identityGroup: string; logicalKey: string }) => Promise<void>;
   upsert: (row: ProviderAppConfigRow) => Promise<void>;
   /** All rows commit together or none do -- see `ProviderAppConfigStore.setMany`. */
@@ -48,6 +50,7 @@ export interface ProviderAppConfigSetManyEntry {
 }
 
 export interface ProviderAppConfigStore {
+  getOrCreate: (args: { identityGroup: string; logicalKey: string; create: () => string }) => Promise<string>;
   delete: (args: { identityGroup: string; logicalKey: string }) => Promise<void>;
   get: (args: { identityGroup: string; logicalKey: string }) => Promise<string | null>;
   listConfiguredKeys: (identityGroup: string) => Promise<readonly string[]>;
@@ -153,6 +156,16 @@ function buildStore({
   }
 
   return {
+    async getOrCreate({ identityGroup, logicalKey, create }) {
+      assertKeyArgs({ identityGroup, logicalKey });
+      const c = cipher();
+      const existing = await read.getRaw({ identityGroup, logicalKey });
+      if (existing) return c.open(existing.sealed_value);
+      await run.insertIfAbsent({ identity_group: identityGroup, logical_key: logicalKey, sealed_value: c.seal(create()), updated_at: new Date().toISOString() });
+      const saved = await read.getRaw({ identityGroup, logicalKey });
+      if (!saved) throw new Error("Configuration could not be kept.");
+      return c.open(saved.sealed_value);
+    },
     async delete({ identityGroup, logicalKey }: { identityGroup: string; logicalKey: string }) {
       assertKeyArgs({ identityGroup, logicalKey });
       await run.delete({ identityGroup, logicalKey });
@@ -253,6 +266,10 @@ export function createSqliteProviderAppConfigStore({
       },
     },
     run: {
+      insertIfAbsent(row) {
+        exec(referenceQueries.providerAppConfigInsertIfAbsent, [row.identity_group, row.logical_key, row.sealed_value, row.updated_at]);
+        return Promise.resolve();
+      },
       delete({ identityGroup, logicalKey }: { identityGroup: string; logicalKey: string }) {
         exec(referenceQueries.providerAppConfigDeleteByIdentityGroupAndLogicalKey, [identityGroup, logicalKey]);
         return Promise.resolve();
@@ -322,6 +339,9 @@ export function createPostgresProviderAppConfigStore({
       },
     },
     run: {
+      async insertIfAbsent(row) {
+        await postgresQuery("INSERT INTO provider_app_config(identity_group, logical_key, sealed_value, updated_at) VALUES($1, $2, $3, $4) ON CONFLICT(identity_group, logical_key) DO NOTHING", [row.identity_group, row.logical_key, row.sealed_value, row.updated_at]);
+      },
       async delete({ identityGroup, logicalKey }: { identityGroup: string; logicalKey: string }): Promise<void> {
         await postgresQuery("DELETE FROM provider_app_config WHERE identity_group = $1 AND logical_key = $2", [
           identityGroup,
@@ -380,6 +400,13 @@ export type DeploymentConfigResolver = (args: {
  * deploys where the DB has never been configured -- it is consulted only
  * when the store has no value. Callers of the returned function never see
  * or handle env var names beyond the `envAlias` they pass in.
+ *
+ * This is one `identityGroup`-scoped instance of the general config
+ * precedence rule in `config-precedence-resolver.ts` -- kept as its own
+ * function (rather than inlined at call sites) because every caller here
+ * already has an `identityGroup` and thinks in `logicalKey` terms, not the
+ * generic resolver's flat `key`. No provider-app-config key is
+ * platform-owned, so the exception list is always empty here.
  */
 export function createDeploymentConfigResolver({
   env = process.env,
@@ -397,14 +424,10 @@ export function createDeploymentConfigResolver({
     identityGroup: string;
     logicalKey: string;
   }) => {
-    // store.get() returns null for an unset key or the sealed value it was
-    // given -- set() already rejects an empty-string value before sealing,
-    // so a non-null result here is never blank and needs no further check.
-    const fromStore = await store.get({ identityGroup, logicalKey });
-    if (fromStore !== null) {
-      return fromStore;
-    }
-    const fromEnv = envAlias ? env[envAlias] : undefined;
-    return typeof fromEnv === "string" && fromEnv.trim() ? fromEnv.trim() : null;
+    const resolver = createConfigPrecedenceResolver({
+      env,
+      getStoredValue: (key) => store.get({ identityGroup, logicalKey: key }),
+    });
+    return resolver(envAlias === undefined ? { key: logicalKey } : { envAlias, key: logicalKey });
   };
 }

@@ -3,6 +3,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { buttonClass } from "./button.tsx";
 import { Section, StatusBadge } from "@pdpp/operator-ui/components/primitives";
 import type { StatusVocabulary } from "@pdpp/operator-ui/components/status-vocabularies";
 import { useEffect, useState } from "react";
@@ -32,10 +33,31 @@ import {
 export function DeploymentReadinessPanel({ inputs }: { inputs: ServerInputs }) {
   const browserOrigin = useBrowserOrigin();
   const refreshTokenProbe = useRefreshTokenAdvertisement();
+  const [originAction, setOriginAction] = useState<"idle" | "copied" | "failed">("idle");
+
+  const useObservedOrigin = () => {
+    if (!browserOrigin || !navigator.clipboard?.writeText) {
+      setOriginAction("failed");
+      return;
+    }
+    void navigator.clipboard
+      .writeText(`PDPP_REFERENCE_ORIGIN=${browserOrigin}`)
+      .then(() => setOriginAction("copied"))
+      .catch(() => setOriginAction("failed"));
+  };
 
   const rows: ReadinessRow[] = [
     ownerPasswordRow(inputs),
-    referenceOriginRow(inputs, browserOrigin),
+    referenceOriginRow(
+      inputs,
+      browserOrigin,
+      browserOrigin
+        ? {
+            label: originAction === "copied" ? "Origin copied" : "Use this origin",
+            onClick: useObservedOrigin,
+          }
+        : undefined
+    ),
     storageBackendRow(inputs),
     embeddingCacheRow(inputs),
     refreshTokenRow(refreshTokenProbe),
@@ -121,13 +143,13 @@ function verdictPresentation(verdict: Verdict): { label: string; body: string; t
       return {
         body: "Owner gate, origin, storage, embeddings, and refresh-token metadata all check out.",
         label: "Ready to share with Claude / ChatGPT",
-        toneClass: "border-[color:var(--success)]/30 bg-[color:var(--success-wash)] text-[color:var(--success)]",
+        toneClass: "border-[color:var(--success)]/30 bg-[color:var(--success-wash)] text-success",
       };
     case "attention":
       return {
         body: "Some rows are usable but suboptimal. Read the hints below.",
         label: "Attention needed before sharing",
-        toneClass: "border-[color:var(--warning)]/30 bg-[color:var(--warning-wash)] text-[color:var(--warning)]",
+        toneClass: "border-[color:var(--warning)]/30 bg-[color:var(--warning-wash)] text-warning",
       };
     case "blocked":
       return {
@@ -159,7 +181,12 @@ function ReadinessRowItem({ row }: { row: ReadinessRow }) {
         <StatusChip status={row.status} />
       </div>
       <p className="pdpp-body text-muted-foreground">{row.detail}</p>
-      {row.hint ? <p className="pdpp-caption text-muted-foreground/80">Hint: {row.hint}</p> : null}
+      {row.hint ? <p className="pdpp-caption text-muted-foreground">Hint: {row.hint}</p> : null}
+      {row.action ? (
+        <button className={buttonClass({ tone: "filled" })} onClick={row.action.onClick} type="button">
+          {row.action.label}
+        </button>
+      ) : null}
     </li>
   );
 }

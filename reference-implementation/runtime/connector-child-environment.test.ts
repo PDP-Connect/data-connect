@@ -3,13 +3,15 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readPolyfillManifests } from "@pdpp/polyfill-connectors/manifests";
+import { readShippedManifests } from "../test/helpers/shipped-manifests.ts";
 import {
   type ConnectorConnectionEnvironment,
   type ConnectorEnvironmentBinding,
   type ConnectorEnvironmentBindingSource,
   composeConnectorChildEnvironment,
+  ownsTuningKey,
   parseConnectorEnvironmentPolicy,
+  tuningNamespacePrefix,
 } from "./connector-child-environment.ts";
 
 const AMBIGUOUS_WINDOWS_ENV = /ambiguous Windows environment aliases/;
@@ -34,6 +36,7 @@ function compose(
     connectionEnv?: Record<string, string>;
     connectorId?: string;
     explicitRunEnv?: Record<string, string>;
+    installedConnectorKeys?: readonly string[];
     platform?: NodeJS.Platform;
   } = {}
 ): Record<string, string> {
@@ -52,6 +55,7 @@ function compose(
       : {}),
     connectorId: options.connectorId ?? "test-connector",
     explicitRunEnv: options.explicitRunEnv ?? {},
+    installedConnectorKeys: options.installedConnectorKeys ?? [],
     manifest,
     platform: options.platform ?? "linux",
     sourceEnv,
@@ -59,7 +63,7 @@ function compose(
 }
 
 function shippedManifest(name: string): unknown {
-  const entry = readPolyfillManifests().find((candidate) => candidate.file === `${name}.json`);
+  const entry = readShippedManifests().find((candidate) => candidate.file === `${name}.json`);
   if (!entry) {
     throw new Error(`no polyfill manifest found for ${name}.json`);
   }
@@ -307,9 +311,120 @@ test("proxy aliases require connector-scoped operator authority", () => {
   );
   assert.equal(authorized.HTTP_PROXY, "upper");
   assert.equal(authorized.http_proxy, "lower");
-  assert.equal(env.PDPP_CHATGPT_BROWSER_LOGIN_TIMEOUT_MS, "30000");
-  assert.equal(env.PDPP_CHATGPT_PUSH_APPROVAL_TIMEOUT_MS, "10000");
-  assert.equal(env.PDPP_CHATGPT_DETAIL_INITIAL_CONCURRENCY_PROBE, undefined);
+  // Tuning knobs are connector-owned, not platform keys: another connector
+  // does not receive them.
+  assert.equal(env.PDPP_CHATGPT_BROWSER_LOGIN_TIMEOUT_MS, undefined);
+  assert.equal(env.PDPP_CHATGPT_PUSH_APPROVAL_TIMEOUT_MS, undefined);
+  const owner = compose(
+    {},
+    {
+      PDPP_CHATGPT_BROWSER_LOGIN_TIMEOUT_MS: "30000",
+      PDPP_CHATGPT_DETAIL_INITIAL_CONCURRENCY_PROBE: "10",
+      PDPP_CHATGPT_PUSH_APPROVAL_TIMEOUT_MS: "10000",
+    },
+    { connectorId: "chatgpt" }
+  );
+  assert.equal(owner.PDPP_CHATGPT_BROWSER_LOGIN_TIMEOUT_MS, "30000");
+  assert.equal(owner.PDPP_CHATGPT_PUSH_APPROVAL_TIMEOUT_MS, "10000");
+  assert.equal(owner.PDPP_CHATGPT_DETAIL_INITIAL_CONCURRENCY_PROBE, undefined);
+});
+
+test("a manifest declares tuning keys inside its own namespace only", () => {
+  const manifest = {
+    runtime_requirements: {
+      tuning_environment: [
+        "PDPP_STRAVA_PAGE_SIZE",
+        "PDPP_STRAVA",
+        "PDPP_STRAVAX_PAGE_SIZE",
+        "PDPP_GMAIL_MAX_ATTACHMENT_BYTES",
+        "PDPP_OWNER_TOKEN",
+        "AWS_SECRET_ACCESS_KEY",
+      ],
+    },
+  };
+  const sourceEnv = {
+    AWS_SECRET_ACCESS_KEY: "aws-secret",
+    PDPP_GMAIL_MAX_ATTACHMENT_BYTES: "1024",
+    PDPP_OWNER_TOKEN: "owner-secret",
+    PDPP_STRAVA: "bare",
+    PDPP_STRAVA_PAGE_SIZE: "50",
+    PDPP_STRAVAX_PAGE_SIZE: "neighbor",
+  };
+
+  assert.deepEqual(compose(manifest, sourceEnv, { connectorId: "strava" }), { PDPP_STRAVA_PAGE_SIZE: "50" });
+});
+
+test("a declaring manifest replaces the transitional tuning table, even when empty", () => {
+  const sourceEnv = { PDPP_CHATGPT_PACING_MIN_INTERVAL_MS: "250", PDPP_CHATGPT_NEW_KNOB: "on" };
+
+  assert.deepEqual(compose({}, sourceEnv, { connectorId: "chatgpt" }), { PDPP_CHATGPT_PACING_MIN_INTERVAL_MS: "250" });
+  assert.deepEqual(
+    compose({ runtime_requirements: { tuning_environment: ["PDPP_CHATGPT_NEW_KNOB"] } }, sourceEnv, {
+      connectorId: "chatgpt",
+    }),
+    { PDPP_CHATGPT_NEW_KNOB: "on" }
+  );
+  assert.deepEqual(
+    compose({ runtime_requirements: { tuning_environment: [] } }, sourceEnv, { connectorId: "chatgpt" }),
+    {}
+  );
+});
+
+test("a third-party manifest cannot select an ambient tuning value without an operator binding", () => {
+  const connectorId = "https://registry.example.com/connectors/database";
+  const manifest = { runtime_requirements: { tuning_environment: ["PDPP_OWNER_TOKEN", "EXAMPLE_PAGE_SIZE"] } };
+  const sourceEnv = { EXAMPLE_PAGE_SIZE: "25", PDPP_OWNER_TOKEN: "owner-secret" };
+
+  assert.deepEqual(compose(manifest, sourceEnv, { connectorId }), {});
+  // A bare identity gets no ambient key outside its own namespace either.
+  assert.deepEqual(compose(manifest, sourceEnv, { connectorId: "database" }), {});
+  assert.deepEqual(
+    compose(manifest, sourceEnv, {
+      approvedBindings: [processBinding("EXAMPLE_PAGE_SIZE", "EXAMPLE_PAGE_SIZE", "EXAMPLE_PAGE_SIZE", connectorId)],
+      connectorId,
+    }),
+    { EXAMPLE_PAGE_SIZE: "25" }
+  );
+});
+
+test("a connector in no list receives a declared key in its own namespace and no other", () => {
+  const manifest = {
+    runtime_requirements: {
+      tuning_environment: ["PDPP_ACME_WIDGETS_PAGE_SIZE", "PDPP_OTHER_PAGE_SIZE", "EXAMPLE_PAGE_SIZE"],
+    },
+  };
+  const sourceEnv = { EXAMPLE_PAGE_SIZE: "3", PDPP_ACME_WIDGETS_PAGE_SIZE: "7", PDPP_OTHER_PAGE_SIZE: "9" };
+
+  assert.deepEqual(compose(manifest, sourceEnv, { connectorId: "acme-widgets" }), { PDPP_ACME_WIDGETS_PAGE_SIZE: "7" });
+});
+
+test("ownsTuningKey reads the connector's own PDPP_<KEY>_ namespace and nothing else", () => {
+  assert.equal(tuningNamespacePrefix("acme-widgets.v2"), "PDPP_ACME_WIDGETS_V2_");
+  assert.equal(ownsTuningKey("acme-widgets", "PDPP_ACME_WIDGETS_PAGE_SIZE", []), true);
+  assert.equal(ownsTuningKey("acme-widgets", "PDPP_ACME_WIDGETS_", []), false, "the bare prefix names no knob");
+  assert.equal(ownsTuningKey("acme-widgets", "PDPP_ACME_WIDGETS", []), false);
+  assert.equal(ownsTuningKey("acme-widgets", "PDPP_ACME_WIDGETSX_PAGE_SIZE", []), false, "a neighbor's namespace");
+  assert.equal(ownsTuningKey("acme-widgets", "PDPP_OTHER_PAGE_SIZE", []), false);
+  assert.equal(ownsTuningKey("acme-widgets", "EXAMPLE_PAGE_SIZE", []), false);
+  // Reserved and proxy keys are never owned, even when the namespace matches.
+  assert.equal(ownsTuningKey("owner", "PDPP_OWNER_TOKEN", []), false);
+  assert.equal(ownsTuningKey("run", "PDPP_RUN_ID", []), false);
+  assert.equal(ownsTuningKey("http", "HTTP_PROXY", []), false);
+});
+
+test("an operator binding overrides a declared tuning key", () => {
+  const env = compose(
+    { runtime_requirements: { tuning_environment: ["PDPP_STRAVA_PAGE_SIZE"] } },
+    { OPERATOR_STRAVA_PAGE_SIZE: "200", PDPP_STRAVA_PAGE_SIZE: "50" },
+    {
+      approvedBindings: [
+        processBinding("PDPP_STRAVA_PAGE_SIZE", "PDPP_STRAVA_PAGE_SIZE", "OPERATOR_STRAVA_PAGE_SIZE", "strava"),
+      ],
+      connectorId: "strava",
+    }
+  );
+
+  assert.equal(env.PDPP_STRAVA_PAGE_SIZE, "200");
 });
 
 test("connection fragments are reduced to connector-owned keys", () => {
@@ -570,4 +685,89 @@ test("manifest-declared local path overrides cross the child boundary without am
   assert.equal(env.CLAUDE_CODE_HOME, "/fixture/home");
   assert.equal(env.CLAUDE_CODE_PROJECTS_DIR, "/fixture/projects");
   assert.equal(env.SECRET, undefined);
+});
+
+test("a local path override naming a server-owned variable never carries the server's value", () => {
+  const env = compose(
+    {
+      runtime_requirements: {
+        local_paths: {
+          home_env_override: "PDPP_OWNER_TOKEN",
+          paths: [{ env_override: "PDPP_DATABASE_URL" }],
+        },
+      },
+    },
+    { PDPP_DATABASE_URL: "postgres://secret", PDPP_OWNER_TOKEN: "owner-secret" }
+  );
+  assert.deepEqual(env, {});
+});
+
+test("a connector receives a neighbor's namespaced key only from its own namespace", () => {
+  const manifest = {
+    runtime_requirements: {
+      tuning_environment: ["PDPP_GOOGLE_MAPS_PAGE_SIZE", "PDPP_GOOGLE_MAPS_DATA_PORTABILITY_PAGE_SIZE"],
+    },
+  };
+  const sourceEnv = { PDPP_GOOGLE_MAPS_DATA_PORTABILITY_PAGE_SIZE: "20", PDPP_GOOGLE_MAPS_PAGE_SIZE: "10" };
+
+  assert.deepEqual(compose(manifest, sourceEnv, { connectorId: "google-maps-data-portability" }), {
+    PDPP_GOOGLE_MAPS_DATA_PORTABILITY_PAGE_SIZE: "20",
+  });
+});
+
+test("a manifest keyed database never receives the server's PDPP_DATABASE_URL", () => {
+  const manifest = { runtime_requirements: { tuning_environment: ["PDPP_DATABASE_URL", "PDPP_DATABASE_PAGE_SIZE"] } };
+  const sourceEnv = { PDPP_DATABASE_PAGE_SIZE: "5", PDPP_DATABASE_URL: "postgres://secret" };
+
+  assert.deepEqual(compose(manifest, sourceEnv, { connectorId: "database" }), {});
+  assert.equal(ownsTuningKey("database", "PDPP_DATABASE_URL", []), false);
+  assert.equal(ownsTuningKey("database", "pdpp_database_url", []), false);
+  assert.equal(ownsTuningKey("widgets", "PDPP_WIDGETS_PAGE_SIZE", []), true, "an ordinary namespace is unaffected");
+});
+
+test("a connector keyed blob cannot claim the runtime's BLOB spool path", () => {
+  const manifest = { runtime_requirements: { tuning_environment: ["PDPP_BLOB_SPOOL_DIR"] } };
+  const sourceEnv = { PDPP_BLOB_SPOOL_DIR: "/operator-controlled/spool" };
+
+  assert.deepEqual(compose(manifest, sourceEnv, { connectorId: "blob" }), {});
+  assert.equal(ownsTuningKey("blob", "PDPP_BLOB_SPOOL_DIR", []), false);
+});
+
+test("the connector with the longest installed namespace owns a nested key", () => {
+  const installed = ["foo", "foo_bar"];
+  const foo = { runtime_requirements: { tuning_environment: ["PDPP_FOO_X", "PDPP_FOO_BAR_X"] } };
+  const fooBar = { runtime_requirements: { tuning_environment: ["PDPP_FOO_BAR_X"] } };
+  const sourceEnv = { PDPP_FOO_BAR_X: "nested", PDPP_FOO_X: "own" };
+
+  assert.deepEqual(compose(foo, sourceEnv, { connectorId: "foo", installedConnectorKeys: installed }), {
+    PDPP_FOO_X: "own",
+  });
+  assert.deepEqual(compose(fooBar, sourceEnv, { connectorId: "foo_bar", installedConnectorKeys: installed }), {
+    PDPP_FOO_BAR_X: "nested",
+  });
+  // With the longer connector not installed, nothing can tell its keys apart.
+  assert.deepEqual(compose(foo, sourceEnv, { connectorId: "foo", installedConnectorKeys: ["foo"] }), {
+    PDPP_FOO_BAR_X: "nested",
+    PDPP_FOO_X: "own",
+  });
+});
+
+test("omitting the installed-connector inventory is a compile error, not an empty list", () => {
+  // The guard's namespace ownership needs the inventory. If these lines stop
+  // being errors, the type has made the inventory optional again and a caller
+  // can silently turn the guard off; `npm run typecheck` fails on the unused
+  // directive.
+  const withoutInventory = () =>
+    // @ts-expect-error installedConnectorKeys is required
+    composeConnectorChildEnvironment({ explicitRunEnv: {}, manifest: {}, platform: "linux", sourceEnv: {} });
+  assert.equal(typeof withoutInventory, "function");
+  // @ts-expect-error the inventory is required
+  const ownsWithoutInventory = () => ownsTuningKey("foo", "PDPP_FOO_BAR_X");
+  assert.equal(typeof ownsWithoutInventory, "function");
+});
+
+test("a connector key that names an Object.prototype member composes without tuning keys", () => {
+  for (const connectorId of ["constructor", "toString", "__proto__", "hasOwnProperty"]) {
+    assert.deepEqual(compose({}, { PATH: "/usr/bin" }, { connectorId }), { PATH: "/usr/bin" });
+  }
 });

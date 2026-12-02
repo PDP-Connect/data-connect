@@ -4,16 +4,60 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  COLLECTION_PROFILE_VERSIONS,
   CONNECTOR_PROTOCOL_CAPABILITIES,
   CONNECTOR_PROTOCOL_VERSION,
+  collectionProfileDeclarationError,
+  DETAIL_COVERAGE_KEY_SETS_CAPABILITY,
+  HOST_BLOB_CAPABILITY,
   isConnectorProtocolCapabilityArray,
+  OBSERVATION_CAPABILITY,
   type RuntimeContinuationFact,
+  recordKeysEqual,
   STREAM_EVIDENCE_CAPABILITY,
   selectAuthoritativeContinuation,
   selectAuthoritativeSkip,
+  unsupportedRequiredProtocolCapabilities,
+  validateHostBlobMessage,
   validateStreamEvidenceCounts,
 } from "./connector-runtime-protocol.ts";
 import { type EmittedMessage, parseJsonlLine, type SkipResultBoundaryClaim, stringifyForJsonl } from "./index.ts";
+
+test("BLOB validates a bounded closed-file descriptor with no record data", () => {
+  const blob: EmittedMessage = {
+    file: "blob-1.json",
+    key: "conversation-1",
+    mime_type: "application/json",
+    sha256: "a".repeat(64),
+    size_bytes: 32,
+    stream: "conversations",
+    type: "BLOB",
+  };
+  assert.doesNotThrow(() => validateHostBlobMessage(blob));
+  for (const change of [
+    { file: "../escape" },
+    { file: "a..b" },
+    { file: "/absolute" },
+    { file: `a${"b".repeat(128)}` },
+    { size_bytes: 0 },
+    { size_bytes: 33_554_433 },
+    { sha256: "A".repeat(64) },
+    { key: "" },
+    { key: [] },
+    { key: ["part", ""] },
+    { key: ["part", 4] },
+    { stream: "" },
+    { data: { secret: "inline" } },
+  ]) {
+    assert.throws(() => validateHostBlobMessage({ ...blob, ...change }), /invalid BLOB/);
+  }
+  assert.doesNotThrow(() => validateHostBlobMessage({ ...blob, key: ["account", "conversation-1"] }));
+  assert.equal(recordKeysEqual("a", ["a"]), false);
+  assert.equal(recordKeysEqual(["a", "b"], ["b", "a"]), false);
+  assert.equal(recordKeysEqual(["a", "b"], ["a", "b"]), true);
+  assert.equal(HOST_BLOB_CAPABILITY, "BLOB");
+  assert.equal(isConnectorProtocolCapabilityArray(["BLOB"]), true);
+});
 
 const CONTINUATION: RuntimeContinuationFact = {
   boundary: "uidvalidity-123",
@@ -237,7 +281,7 @@ test("the protocol wire-version constant is independent of the package release v
   // message shapes change); package.json's version tracks release cadence
   // and is owned by semantic-release. They are unrelated numbers that happen
   // to look similar today — this package must never assert they're equal.
-  assert.equal(CONNECTOR_PROTOCOL_VERSION, "0.0.2");
+  assert.equal(CONNECTOR_PROTOCOL_VERSION, "0.0.3");
   assert.equal(STREAM_EVIDENCE_CAPABILITY, "STREAM_EVIDENCE");
 });
 
@@ -283,4 +327,67 @@ test("isConnectorProtocolCapabilityArray rejects non-array values", () => {
   assert.equal(isConnectorProtocolCapabilityArray("STREAM_EVIDENCE"), false);
   assert.equal(isConnectorProtocolCapabilityArray({}), false);
   assert.equal(isConnectorProtocolCapabilityArray(42), false);
+});
+
+// Collection Profile Section 3.4: DETAIL_COVERAGE_KEY_SETS (since 0.2.0) and
+// OBSERVATION (since 0.2.0) are portable capability names. A connector that
+// declares one must not fail the vocabulary check.
+test("the capability vocabulary knows DETAIL_COVERAGE_KEY_SETS and OBSERVATION", () => {
+  assert.equal(DETAIL_COVERAGE_KEY_SETS_CAPABILITY, "DETAIL_COVERAGE_KEY_SETS");
+  assert.equal(OBSERVATION_CAPABILITY, "OBSERVATION");
+  assert.equal(isConnectorProtocolCapabilityArray(["DETAIL_COVERAGE_KEY_SETS"]), true);
+  assert.equal(isConnectorProtocolCapabilityArray(["OBSERVATION"]), true);
+  assert.deepEqual([...CONNECTOR_PROTOCOL_CAPABILITIES].sort(), [
+    "BLOB",
+    "DETAIL_COVERAGE_KEY_SETS",
+    "OBSERVATION",
+    "RUN_COVERAGE_V1",
+    "STREAM_EVIDENCE",
+  ]);
+});
+
+// RUN_COVERAGE_V1 is an elective extension. A runtime that lacks it still
+// starts the connector and omits store evidence for the run.
+test("RUN_COVERAGE_V1 is known and elective", () => {
+  assert.equal(isConnectorProtocolCapabilityArray(["RUN_COVERAGE_V1"]), true);
+  assert.deepEqual(unsupportedRequiredProtocolCapabilities(["RUN_COVERAGE_V1"], []), []);
+  assert.deepEqual(unsupportedRequiredProtocolCapabilities(["RUN_COVERAGE_V1"], ["RUN_COVERAGE_V1"]), []);
+});
+
+// Elective capabilities never block spawn. Every other declared capability
+// is required: a runtime that does not advertise it must not start the
+// connector.
+test("elective capabilities never block spawn; a required one needs advertisement", () => {
+  assert.deepEqual(unsupportedRequiredProtocolCapabilities(["DETAIL_COVERAGE_KEY_SETS"], []), []);
+  assert.deepEqual(
+    unsupportedRequiredProtocolCapabilities(
+      ["DETAIL_COVERAGE_KEY_SETS", "RUN_COVERAGE_V1", "OBSERVATION", "STREAM_EVIDENCE", "BLOB"],
+      new Set(["STREAM_EVIDENCE"] as const)
+    ),
+    ["OBSERVATION", "BLOB"]
+  );
+  assert.deepEqual(unsupportedRequiredProtocolCapabilities(["OBSERVATION"], ["OBSERVATION"]), []);
+  assert.deepEqual(unsupportedRequiredProtocolCapabilities([], []), []);
+});
+
+// protocol_version names the supported base profile; RUN_COVERAGE_V1 is an
+// elective extension over either accepted base.
+test("collectionProfileDeclarationError gates base versions and coverage declarations", () => {
+  assert.deepEqual([...COLLECTION_PROFILE_VERSIONS], ["0.1.0", "0.2.0"]);
+  assert.equal(collectionProfileDeclarationError("0.1.0", undefined), null);
+  assert.equal(collectionProfileDeclarationError("0.1.0", []), null);
+  assert.equal(collectionProfileDeclarationError("0.1.0", ["STREAM_EVIDENCE", "BLOB"]), null);
+  assert.equal(collectionProfileDeclarationError("0.1.0", ["RUN_COVERAGE_V1"], true), null);
+  assert.equal(collectionProfileDeclarationError("0.2.0", undefined), null);
+  assert.equal(collectionProfileDeclarationError("0.2.0", ["DETAIL_COVERAGE_KEY_SETS", "OBSERVATION"]), null);
+  assert.equal(collectionProfileDeclarationError("0.2.0", ["STREAM_EVIDENCE"]), null);
+  assert.equal(collectionProfileDeclarationError("0.2.0", ["RUN_COVERAGE_V1"], true), null);
+  assert.match(String(collectionProfileDeclarationError("0.3.0", ["RUN_COVERAGE_V1"])), /protocol_version/);
+  assert.match(String(collectionProfileDeclarationError("0.1.0", ["DETAIL_COVERAGE_KEY_SETS"])), /0\.2\.0/);
+  assert.match(String(collectionProfileDeclarationError("0.1.0", ["OBSERVATION"])), /OBSERVATION/);
+  assert.match(String(collectionProfileDeclarationError("0.1.0", [], true)), /coverage_stores.*RUN_COVERAGE_V1/);
+  assert.match(String(collectionProfileDeclarationError(undefined, [])), /protocol_version/);
+  assert.match(String(collectionProfileDeclarationError("0.2.0", ["FORGED"])), /protocol_capabilities/);
+  assert.match(String(collectionProfileDeclarationError("0.2.0", null)), /protocol_capabilities/);
+  assert.match(String(collectionProfileDeclarationError("0.2.0", "OBSERVATION")), /protocol_capabilities/);
 });

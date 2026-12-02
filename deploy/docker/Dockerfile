@@ -7,7 +7,7 @@
 # this repo's npm workspaces (pdpp uses pnpm) and its own path layout
 # (reference-implementation/vendor/* here, packages/* there).
 
-ARG NODE_VERSION=24.19.0-bookworm-slim@sha256:3638d9a6fe4030bd716be989438248074489337ba3275657f93595428be4fc03
+ARG NODE_VERSION=24.22.1-bookworm-slim@sha256:55fb5f5a527ea2c5c4a95f963e48ef90aa38c7b346054fdc8ee9957a2b55d205
 
 FROM node:${NODE_VERSION} AS base
 
@@ -44,24 +44,28 @@ COPY reference-implementation/vendor/list-envelope/package.json reference-implem
 COPY reference-implementation/vendor/mcp-server/package.json reference-implementation/vendor/mcp-server/package.json
 COPY reference-implementation/vendor/operator-ui/package.json reference-implementation/vendor/operator-ui/package.json
 COPY reference-implementation/vendor/read-core/package.json reference-implementation/vendor/read-core/package.json
-# reference-implementation depends on @pdpp/reference-contract and
-# @pdpp/polyfill-connectors via `file:./vendor/*.tgz` (Move B's interim,
-# pre-registry-publish pin — see reference-implementation/vendor/README.md).
-# npm resolves and unpacks these tarballs during install, so they must be
-# present before the manifest-only install below runs.
-COPY reference-implementation/vendor/*.tgz reference-implementation/vendor/
+# The reference implementation keeps the reference-contract tarball as a
+# local compatibility dependency. Connector implementations are not copied
+# into this image; production installs resolve them from the signed catalog.
+COPY reference-implementation/vendor/pdpp-reference-contract-0.1.0.tgz reference-implementation/vendor/
 
 # --allow-git=all: this repo declares a git-sourced devDependency
 # (@opendatalabs/data-connectors-tools); the manifest-only tree above is
 # enough for npm to resolve it. --ignore-scripts here for the same reason
 # as the Patchright env vars: native rebuilds happen explicitly below, after
 # the full source tree exists, not against a manifest-only skeleton.
-RUN npm install --allow-git=all --ignore-scripts \
+RUN npm install --allow-git=all --omit=dev --ignore-scripts \
   && npm rebuild better-sqlite3 esbuild onnxruntime-node protobufjs
 
 FROM deps AS source
 
 COPY . .
+
+# The host tree retains the conformance tarball for local tests and packaging,
+# but the production image must not carry that connector bundle or its source
+# artifact. The reference-contract tarball remains because it is a direct RI
+# compatibility dependency.
+RUN rm -f /app/reference-implementation/vendor/pdpp-polyfill-connectors-0.0.1.tgz
 
 # mcp-server ships as dist/-built output (not source-resolved), and depends
 # on both vendor/cli and vendor/read-core (also dist/-built) -- mcp-server's
@@ -73,11 +77,19 @@ RUN npm run build --workspace=packages/connector-protocol --workspace=packages/c
   && npm run build --workspace=reference-implementation/vendor/read-core \
   && npm run build --workspace=reference-implementation/vendor/mcp-server
 
+# Build the hosted console against the completed workspace tree. The console's
+# standalone output traces its workspace dependencies, so it must be built
+# after the reference and shared-package outputs above exist.
+FROM source AS console-builder
+
+RUN npm run build --workspace=apps/console
+
 FROM base AS reference
 
 ARG PDPP_REFERENCE_REVISION=unknown
 
 ENV NODE_ENV=production \
+    PDPP_OWNER_AUTH_REQUIRED=1 \
     AS_PORT=7662 \
     RS_PORT=7663 \
     PDPP_RS_URL=http://127.0.0.1:7663 \
@@ -92,15 +104,9 @@ COPY --from=source /app /app
 
 EXPOSE 7662 7663
 
-# --import tsx, not plain `node`: the moved server's vendored
-# @pdpp/polyfill-connectors dependency ships raw TypeScript source under
-# node_modules (see reference-implementation/vendor/README.md), and Node
-# refuses to strip types from any file there by policy — a bare `node
-# server/index.ts` crashes at the first import from that package with
-# ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING. Confirmed live: this exact
-# crash reproduced with a bare `node` CMD in this image before this fix.
-# Matches PDP-Connect/pdpp's own real production entrypoint (deploy/railway/
-# core-supervisor.ts), which is invoked the same way for the same reason.
+# --import tsx is required because the reference server is TypeScript. The
+# runtime connector package is intentionally absent from this image; installed
+# catalog artifacts provide executable connector entrypoints at run time.
 CMD ["sh", "-c", "export AS_PORT=\"${PORT:-${AS_PORT:-7662}}\"; export PDPP_RS_URL=\"${PDPP_RS_URL:-http://127.0.0.1:${RS_PORT:-7663}}\"; exec node --import tsx reference-implementation/server/index.ts"]
 
 # Dedicated browsers stage, cached independently of source changes: only a
@@ -109,27 +115,57 @@ FROM base AS browsers
 
 ARG TARGETARCH
 
+# Browser-capable runtime stages inherit this explicit capability marker. The
+# reference runtime checks it together with DISPLAY before allowing headed
+# connector launches; Xvfb alone is not sufficient.
+ENV PDPP_RUNTIME_BROWSER=1
+
+# The image owns where Chromium lives. Patchright reads PLAYWRIGHT_BROWSERS_PATH
+# once at module load and expects <path>/chromium-<revision>/.../chrome, so the
+# install below and every runtime stage built on this one (reference-browser,
+# core) must agree on one fixed path. /opt/patchright-browsers matches the
+# deployed env and deploy/docker/check-image-secrets.sh. The install is
+# asserted against the revision the pinned Patchright expects, so a version bump
+# that leaves the browser behind fails the build. The server also falls back to
+# this path when a deploy env points at one without the executable (see
+# reference-implementation/runtime/browser-executable.ts).
+# PDPP_BROWSER_CHANNEL=chromium makes every Patchright launch, headed or
+# headless, use this full Chromium. Without a channel, a headless launch runs
+# Chrome Headless Shell, a separate build that ignores managed policy such as
+# the CA distrust list below, so the install also leaves that build out.
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/patchright-browsers \
+    PDPP_BROWSER_CHANNEL=chromium
+
 RUN apt-get update \
   && apt-get install -y --no-install-recommends xvfb \
   && rm -rf /var/lib/apt/lists/* \
   && test -x /usr/bin/Xvfb
 
-COPY packages/polyfill-connectors/package.json /tmp/polyfill-connectors-package.json
+COPY reference-implementation/package.json /tmp/reference-implementation-package.json
 
 WORKDIR /tmp/patchright-install
 
-# The vendored reference-implementation/vendor/pdpp-polyfill-connectors-*.tgz
-# is the package version actually loaded at runtime (see vendor/README.md);
-# its Patchright dependency is what must match here, not this repo's own
-# top-level packages/polyfill-connectors (a different, native package with
-# no direct runtime relationship to reference-implementation's server).
-COPY reference-implementation/vendor/*.tgz /tmp/patchright-install/vendor/
-RUN PATCHRIGHT_VERSION="$(tar -xzO -f /tmp/patchright-install/vendor/pdpp-polyfill-connectors-0.0.1.tgz package/package.json | node --input-type=module -e "import { readFileSync } from 'node:fs'; const version = JSON.parse(readFileSync(0, 'utf8')).dependencies.patchright; if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error('Patchright dependency must be exact, got: ' + version); process.stdout.write(version)")" \
+# Keep the browser layer tied to the direct runtime dependency, not to a
+# connector package that is absent from the production image.
+RUN PATCHRIGHT_VERSION="$(node --input-type=module -e "import { readFileSync } from 'node:fs'; const packageJson = JSON.parse(readFileSync('/tmp/reference-implementation-package.json', 'utf8')); const version = packageJson.dependencies.patchright; if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error('Patchright dependency must be exact, got: ' + version); process.stdout.write(version)")" \
   && echo '{"name":"patchright-installer","private":true,"version":"0.0.0"}' > package.json \
   && npm install --no-save --ignore-scripts "patchright@${PATCHRIGHT_VERSION}" \
-  && npx patchright install --with-deps chromium \
-  && test -n "$(find /root/.cache/ms-playwright -type f \( -path '*/chrome-linux64/chrome' -o -path '*/chrome-linux/chrome' \) -print -quit)" \
+  && npx patchright install --with-deps --no-shell chromium \
+  && EXPECTED_REVISION="$(node -e "const b = require('./node_modules/patchright-core/browsers.json').browsers.find((entry) => entry.name === 'chromium'); if (!b) process.exit(1); process.stdout.write(b.revision)")" \
+  && case "$(dpkg --print-architecture)" in amd64) CHROME_BIN=chrome-linux64/chrome ;; arm64) CHROME_BIN=chrome-linux-arm64/chrome ;; *) echo "unsupported architecture for Patchright Chromium" >&2; exit 1 ;; esac \
+  && test -x "${PLAYWRIGHT_BROWSERS_PATH}/chromium-${EXPECTED_REVISION}/${CHROME_BIN}" \
+  && if ls -d "${PLAYWRIGHT_BROWSERS_PATH}"/chromium_headless_shell-* 2>/dev/null; then echo "Chrome Headless Shell must not be installed" >&2; exit 1; fi \
   && rm -rf /tmp/patchright-install
+
+# Chromium reads CA distrust policy from a machine policy directory chosen by
+# its branding: Chrome for Testing (Patchright's amd64 build) reads
+# /etc/opt/chrome_for_testing, a Chromium-branded build reads /etc/chromium.
+# Install the policy in both so a branding change cannot silently drop it. See
+# docker/chrome-policy/README.md.
+RUN --mount=type=bind,source=docker/chrome-policy/distrusted-cas.json,target=/tmp/pdpp-distrusted-cas.json \
+  for dir in /etc/opt/chrome_for_testing/policies/managed /etc/chromium/policies/managed; do \
+    install -D -o root -g root -m 0644 /tmp/pdpp-distrusted-cas.json "${dir}/pdpp-distrusted-cas.json" || exit 1; \
+  done
 
 WORKDIR /app
 
@@ -138,6 +174,7 @@ FROM browsers AS reference-browser
 ARG PDPP_REFERENCE_REVISION=unknown
 
 ENV NODE_ENV=production \
+    PDPP_OWNER_AUTH_REQUIRED=1 \
     AS_PORT=7662 \
     RS_PORT=7663 \
     PDPP_REFERENCE_OPERATIONAL_DEFAULTS=1 \
@@ -150,3 +187,21 @@ EXPOSE 7662 7663
 CMD ["node", "--import", "tsx", "reference-implementation/server/index.ts"]
 
 FROM reference-browser AS core
+
+# One public service owns port 3000. The reference AS/RS stay on loopback and
+# are reached through the console's existing route handlers and proxy.
+ENV HOSTNAME=0.0.0.0 \
+    PORT=3000 \
+    PDPP_AS_URL=http://127.0.0.1:7662 \
+    PDPP_RS_URL=http://127.0.0.1:7663
+
+COPY --from=console-builder /app/apps/console/.next/standalone /console
+COPY --from=console-builder /app/apps/console/.next/static /console/apps/console/.next/static
+COPY --from=console-builder /app/apps/console/public /console/apps/console/public
+
+EXPOSE 3000
+
+# `tsx` is required for the reference server because its vendored connector
+# package contains TypeScript source. The supervisor is PID 1 so it can own
+# Xvfb, the AS/RS process, and the public Next.js console together.
+CMD ["node", "--import", "tsx", "/app/deploy/railway/core-supervisor.ts"]

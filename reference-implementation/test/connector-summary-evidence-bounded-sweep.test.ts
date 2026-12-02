@@ -37,9 +37,8 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import test from "node:test";
-// biome-ignore lint/correctness/noUnresolvedImports: Biome resolver cannot model this installed package export
-import Database from "better-sqlite3";
+import test, { mock } from "node:test";
+import Database from "./helpers/sqlite-driver.ts";
 import { reconcileConnectorSummaryEvidence } from "../server/connector-summary-evidence-engine.ts";
 import {
   runBoundedSummaryEvidenceSweep,
@@ -219,6 +218,29 @@ test(
 );
 
 test(
+  "a non-null resume cursor repairs the next page without recreating an earlier sentinel",
+  withTempDb(async () => {
+    const ids = seedConnections(5);
+    const first = await runBoundedSummaryEvidenceSweep({ maxDurationMs: 60_000, maxPages: 1, pageSize: 2 });
+    assert.equal(first.resumeAfterId, ids[1]);
+    assert.ok(first.resumeAfterId);
+    const db = getDb();
+    const exists = (id: string | undefined) => Boolean(db
+      .prepare("SELECT 1 FROM connector_summary_evidence WHERE connector_instance_id = ?").get(id ?? ""));
+    assert.ok(exists(ids[0]));
+    assert.equal(exists(ids[2]), false);
+    db.prepare("DELETE FROM connector_summary_evidence WHERE connector_instance_id = ?").run(ids[0]);
+
+    const second = await runBoundedSummaryEvidenceSweep({
+      afterId: first.resumeAfterId, maxDurationMs: 60_000, maxPages: 1, pageSize: 2,
+    });
+    assert.equal(second.resumeAfterId, ids[3]);
+    assert.ok(exists(ids[2]) && exists(ids[3]), "the resumed page durably creates the next rows");
+    assert.equal(exists(ids[0]), false, "an ignored cursor would recreate the first-page sentinel");
+  })
+);
+
+test(
   "a sweep that genuinely covers the complete set in one call runs complete-set orphan pruning",
   withTempDb(async () => {
     seedConnections(5);
@@ -353,14 +375,29 @@ test(
         "the receipt does not invent a per-phase time budget"
       );
 
+      const remainingDirty = () => Number(getDb()
+        .prepare("SELECT COUNT(*) AS n FROM connector_summary_evidence WHERE dirty = 1")
+        .get<{ n: number }>()?.n ?? 0);
+      assert.ok(remainingDirty() > 0, "the deferred first page still has durable work");
+
       delete process.env.PDPP_TEST_REPAIR_CANDIDATE_SQLITE_DELAY_MS;
-      const restart = await runBoundedSummaryEvidenceSweep({
-        afterId: first.resumeAfterId,
-        maxDurationMs: 300,
-        pageSize: 25,
-      });
+      // The restarted walk must finish within its budget. A frozen clock keeps
+      // that budget from running out on a busy machine; the test is about the
+      // cursor being accepted, not about how fast this host is.
+      mock.timers.enable({ apis: ["Date"] });
+      let restart: Awaited<ReturnType<typeof runBoundedSummaryEvidenceSweep>>;
+      try {
+        restart = await runBoundedSummaryEvidenceSweep({
+          afterId: first.resumeAfterId,
+          maxDurationMs: 300,
+          pageSize: 25,
+        });
+      } finally {
+        mock.timers.reset();
+      }
       assert.equal(restart.incomplete, false, "a restarted maintenance process accepts the advanced durable cursor");
       assert.equal(restart.resumeAfterId, null, "the completed resumed walk clears the cursor normally");
+      assert.equal(remainingDirty(), 0, "the resumed first page durably repairs the deferred rows");
       assert.equal(
         observations.filter(
           (receipt) => receipt.incomplete && receipt.terminalFoldParticipants > 0 && receipt.terminalFoldZeroProgress

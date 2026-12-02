@@ -8,6 +8,7 @@ import {
   loadOwnerConnectorInstanceGroupsSqlite,
   resolveCanonicalConnectorInstanceId,
 } from "../connector-instance-canonicalization.ts";
+import { assertRemoteControlSupported } from "../connector-instance-placement.ts";
 
 // Type definitions
 interface ConnectorInstance {
@@ -176,6 +177,17 @@ import {
   withConnectorInstanceControlPlaneWrite,
   withConnectorInstanceWrite,
 } from "../connector-instance-write-coordinator.ts";
+import {
+  assertConnectorLifecycleAvailable,
+  connectorLifecycleDataDir,
+  withConnectorLifecycleLock,
+  withConnectorLifecycleLockSync,
+} from "../connector-lifecycle-lock.ts";
+import {
+  type ManualImportSetForSourceDeletion,
+  manualImportSetsForSourceDeletionSql,
+  removeManualImportSetDirectories,
+} from "../manual-import-set-deletion.ts";
 import type { PostgresTransactionClient } from "../postgres-storage.ts";
 import { postgresQuery, withPostgresTransaction } from "../postgres-storage.ts";
 import {
@@ -376,26 +388,10 @@ const GROUPED_FRAGMENT_EXCLUSION_SQLITE = `
       )
   )`;
 
-// A revoked retired-setup-shell row (`RETIRED_SETUP_SHELL_BINDING_KINDS`) is
-// excluded everywhere by the shared owner-visible predicate above, because a
-// SUCCESSFUL run promotes the connection to its own `active` row elsewhere —
-// the shell is then a spent artifact of setup mechanics, not a connection the
-// owner needs to see. But when every run against that shell failed (or none
-// ran at all past enrollment), no other row exists to represent the attempt:
-// the shell IS the owner's only record of trying, and the shared predicate's
-// blanket exclusion makes a repeatedly-attempted, never-connected source
-// invisible on the one surface — Sources — where the owner would look for it.
-// This ORs a `NOT EXISTS (successful run)` escape onto the shared exclusion,
-// Sources-page-only, replacing the retired-setup-shell predicate's exact
-// text so it cannot drift from `RETIRED_SETUP_SHELL_BINDING_KINDS` above.
-const NEVER_SUCCEEDED_SETUP_SHELL_ESCAPE_SQLITE =
-  "AND (status <> 'revoked' OR COALESCE(json_extract(source_binding_json, '$.kind'), '') NOT IN ('browser_enrollment_shell', 'static_secret_draft', 'manual_upload_draft') OR NOT EXISTS (\n    SELECT 1 FROM run_history\n    WHERE run_history.connector_instance_id = connector_instances.connector_instance_id\n      AND run_history.status = 'succeeded'\n  ))";
-
 export const SQLITE_SOURCES_VISIBLE_IDENTITY_PAGE_UNFILTERED_SQL =
   SQLITE_OWNER_VISIBLE_IDENTITY_PAGE_UNFILTERED_SQL.replace(
-    "AND (status <> 'revoked' OR COALESCE(json_extract(source_binding_json, '$.kind'), '') NOT IN ('browser_enrollment_shell', 'static_secret_draft', 'manual_upload_draft'))",
-    NEVER_SUCCEEDED_SETUP_SHELL_ESCAPE_SQLITE
-  ).replace("\n  AND (\n    ? IS NULL", `${GROUPED_FRAGMENT_EXCLUSION_SQLITE}\n  AND (\n    ? IS NULL`);
+    "\n  AND (\n    ? IS NULL", `${GROUPED_FRAGMENT_EXCLUSION_SQLITE}\n  AND (\n    ? IS NULL`
+  );
 
 export const SQLITE_OWNER_VISIBLE_IDENTITY_PAGE_FILTERED_SQL = `
 SELECT connector_instance_id, owner_subject_id, connector_id, display_name, status,
@@ -430,7 +426,7 @@ LIMIT ?`;
 // `idx_connector_instances_owner_identity_page` on both
 // `owner_subject_id`/`connector_id`, rather than falling back to an
 // owner-only scan the way the old `OR`-shaped predicate did.
-export const SQLITE_OWNER_VISIBLE_IDENTITY_PAGE_SET_SQL = `
+const SQLITE_OWNER_VISIBLE_IDENTITY_SET = `
 SELECT connector_instance_id, owner_subject_id, connector_id, display_name, status,
        source_kind, source_binding_key, source_binding_json, created_at, updated_at, revoked_at
 FROM connector_instances
@@ -443,7 +439,9 @@ WHERE owner_subject_id = ?
   AND connector_id NOT LIKE '%pg_canonical_%'
   AND connector_id NOT LIKE '%pg_expand_%'
   AND connector_id NOT LIKE '%pg_lexical_backfill_%'
-  AND (status <> 'revoked' OR COALESCE(json_extract(source_binding_json, '$.kind'), '') NOT IN ('browser_enrollment_shell', 'static_secret_draft', 'manual_upload_draft'))
+  AND (status <> 'revoked' OR COALESCE(json_extract(source_binding_json, '$.kind'), '') NOT IN ('browser_enrollment_shell', 'static_secret_draft', 'manual_upload_draft'))`;
+
+export const SQLITE_OWNER_VISIBLE_IDENTITY_PAGE_SET_SQL = `${SQLITE_OWNER_VISIBLE_IDENTITY_SET}
   AND (
     ? IS NULL
     OR connector_id > ?
@@ -535,11 +533,10 @@ export function isExpectedMissingConnectorInstance(err: unknown): boolean {
 }
 
 // Thrown by `deleteConnection` when the cascade is refused for a typed reason
-// (an in-flight run holds the active-run lease, or the connection is a
-// default-account binding whose deterministic id would silently re-materialize
-// — see Decision 1). The route maps `code` to the HTTP status via
-// `codeToStatus` (connection_run_active → 409, default_account_delete_unsupported
-// → 409). Distinct from ConnectorInstanceResolutionError so a delete-refusal is
+// (an in-flight run holds the active-run lease, or the connection is the
+// canonical identity of grouped fragments). The route maps `code` to the HTTP
+// status via `codeToStatus` (connection_run_active → 409,
+// connection_is_grouping_canonical → 409). Distinct from ConnectorInstanceResolutionError so a delete-refusal is
 // never confused with a not-found/ownership outcome.
 export class ConnectorInstanceDeleteError extends Error {
   code: string;
@@ -555,18 +552,21 @@ export class ConnectorInstanceDeleteError extends Error {
 // Shared precondition check for `deleteConnection` on both backends. Resolves
 // the row, verifies owner ownership BEFORE any mutation (foreign/unknown id →
 // connector_instance_not_found, which the route maps to 404 without leaking
-// existence — invariant I5), refuses an in-flight active run (I7), and refuses a
-// default-account binding whose deterministic id would re-materialize (I6,
-// Decision 1 fallback: typed-unsupported rather than a half-built tombstone).
-// Returns the resolved instance when the delete may proceed.
+// existence — invariant I5), and refuses an in-flight active run (I7). A
+// default-account binding IS deletable: the tombstone written by the cascade
+// blocks the next implicit `ensureDefaultAccountConnection` from silently
+// re-materializing it, and only an explicit owner connect clears that tombstone
+// (`clearDefaultAccountTombstone`). Returns the resolved instance when the delete may proceed.
 function assertDeletableConnection(
   instance: ConnectorInstance | null,
   {
+    activeRunId = null,
     connectorInstanceId,
     ownerSubjectId,
     hasActiveRun,
     inboundFragmentCount = 0,
   }: {
+    activeRunId?: string | null;
     connectorInstanceId: string;
     ownerSubjectId: string;
     hasActiveRun: boolean;
@@ -586,7 +586,9 @@ function assertDeletableConnection(
     throw new ConnectorInstanceDeleteError(
       "connection_run_active",
       `Connection '${connectorInstanceId}' has an active collection run; stop or await the run before deleting.`,
-      { connectorInstanceId, ownerSubjectId }
+      // `active_run_id` is surfaced on the wire so the console can offer to
+      // cancel exactly that run before retrying the delete.
+      { active_run_id: activeRunId, connectorInstanceId, ownerSubjectId }
     );
   }
   if (inboundFragmentCount > 0) {
@@ -606,23 +608,6 @@ function assertDeletableConnection(
       "connection_is_grouping_canonical",
       `Connection '${connectorInstanceId}' is the canonical identity for ${inboundFragmentCount} grouped fragment connection(s); deleting it would orphan their records on every summary surface. Ungroup those fragments first, then delete this connection.`,
       { connectorInstanceId, inboundFragmentCount, ownerSubjectId }
-    );
-  }
-  if (instance.sourceKind === "account" && instance.sourceBindingKey === DEFAULT_ACCOUNT_SOURCE_BINDING_KEY) {
-    // The default-account id is deterministic, so a hard row delete would be
-    // silently re-materialized to active (with zero records) by the next
-    // `ensureDefaultAccountConnection` read. A tombstone ledger now exists
-    // (see fix-owner-delete-resurrection) and WOULD block that
-    // materialization the same way it blocks device-exporter re-enroll — but
-    // default-account delete stays typed-unsupported regardless, rather than
-    // changing this route's behavior as a side effect of the tombstone fix.
-    // Device-collected and explicit (non-default) account connections have
-    // non-deterministic binding keys and are deletable. See
-    // add-owner-connection-delete-contract Decision 1.
-    throw new ConnectorInstanceDeleteError(
-      "default_account_delete_unsupported",
-      `Connection '${connectorInstanceId}' is a default-account binding; deleting it is not supported, because the deterministic default-account id would otherwise be resolved outside the normal upsert path. Revoke it instead, or re-initiate to replace it.`,
-      { connectorId: instance.connectorId, connectorInstanceId, ownerSubjectId }
     );
   }
   return instance;
@@ -1211,7 +1196,7 @@ export async function resolveOwnerConnectorInstanceNamespace({
  * account. Keeping that policy here prevents run creators from treating a
  * connector type (or another owner's deterministic id) as a capability.
  */
-export function admitOwnerRunConnection({
+export async function admitOwnerRunConnection({
   allowDraft = false,
   ownerSubjectId,
   connectorId,
@@ -1229,7 +1214,7 @@ export function admitOwnerRunConnection({
   displayName?: string | null;
   now?: string;
 }): Promise<ConnectorInstanceNamespace> {
-  return resolveOwnerConnectorInstanceNamespace({
+  const namespace = await resolveOwnerConnectorInstanceNamespace({
     // Explicit selectors never materialize or fall through. The broader
     // resolver still supports legacy read compatibility independently.
     allowDefaultAccount: !connectorInstanceId,
@@ -1241,6 +1226,8 @@ export function admitOwnerRunConnection({
     ownerSubjectId,
     ...(now === undefined ? {} : { now }),
   });
+  assertRemoteControlSupported(namespace);
+  return namespace;
 }
 
 /**
@@ -1276,6 +1263,7 @@ export async function admitOwnerBrowserEnrollmentRunConnection({
     connectorInstanceStore,
     ownerSubjectId,
   });
+  assertRemoteControlSupported(namespace);
   const binding = namespace.sourceBinding;
   const isBrowserEnrollmentShell =
     binding !== null &&
@@ -1361,21 +1349,26 @@ export function createSqliteConnectorInstanceStore() {
         ownerSubjectId,
         now,
         purge,
+        importBaseDir,
       }: {
         ownerSubjectId: string;
         now?: string;
         purge: ConnectorInstanceDeletePurge;
+        importBaseDir?: string;
       }
     ) {
       const instanceLookup = this.get(connectorInstanceId);
       const activeRuns = allowUnboundedReadAcknowledged<ActiveRunRow>(referenceQueries.controllerListActiveRuns);
-      const hasActiveRun = activeRuns.some((run) => run.connector_instance_id === connectorInstanceId);
+      const activeRun = activeRuns.find((run) => run.connector_instance_id === connectorInstanceId);
+      const hasActiveRun = activeRun !== undefined;
+      const activeRunIdForError = activeRun?.run_id ?? null;
       const inboundFragmentCount = Number(
         getOne<{ fragment_count: number }>(referenceQueries.connectorInstanceGroupsCountByCanonical, [
           connectorInstanceId,
         ])?.fragment_count ?? 0
       );
       const instance = assertDeletableConnection(instanceLookup, {
+        activeRunId: activeRunIdForError,
         connectorInstanceId,
         hasActiveRun,
         inboundFragmentCount,
@@ -1386,7 +1379,16 @@ export function createSqliteConnectorInstanceStore() {
       const { streams } = await purge.enumerateStreams(storageTarget);
 
       const stamp = now ?? new Date().toISOString();
-      const { deletedRecordCount, scheduleDeleted, deviceRefsCleared } = writeTransaction(() => {
+      const { deletedRecordCount, scheduleDeleted, deviceRefsCleared, sets } = writeTransaction(() => {
+        // Check the reservation inside the write transaction. A manual run
+        // binds the claim before it can acquire the controller's active lease.
+        const sets = Array.from(iterateDynamicSqlAcknowledged(
+          manualImportSetsForSourceDeletionSql("?"), [connectorInstanceId]
+        )) as unknown as ManualImportSetForSourceDeletion[];
+        const activeImport = sets.find(set => set.in_flight === 1);
+        if (activeImport) {
+          assertDeletableConnection(instance, { activeRunId: activeImport.run_id, connectorInstanceId, hasActiveRun: true, ownerSubjectId });
+        }
         // Record-family + blob + attention purge runs INSIDE this transaction
         // (no inner transaction of its own), so it is atomic with the schedule /
         // device / row deletes below.
@@ -1396,6 +1398,28 @@ export function createSqliteConnectorInstanceStore() {
           connectorInstanceId,
         ]);
         exec(referenceQueries.connectorInstancesDeleteSummaryEvidenceByConnectorInstance, [connectorInstanceId]);
+        // The cursor has no FK to connector_instances, so erase it here: a
+        // re-added connection with the same deterministic id must backfill
+        // from scratch rather than resume the deleted source's cursor.
+        exec(referenceQueries.connectorInstancesDeleteConnectorStateByInstance, [connectorInstanceId]);
+        exec(referenceQueries.connectorInstancesDeleteGrantConnectorStateByInstance, [connectorInstanceId]);
+        // Same reason for every per-connection table with no FK cascade: the
+        // re-added id must not inherit the deleted source's gap queue,
+        // cadence anchor, webhook/device replay receipts, derived projection
+        // rows, or fragment grouping. Kept by design: spine_events,
+        // run_history, grants, tombstones, stream_evidence_run_registry (a
+        // run_id claim must never become reusable), and the browser-surface
+        // replacement ledger.
+        exec(referenceQueries.connectorInstancesDeleteDetailGapsByInstance, [connectorInstanceId]);
+        exec(referenceQueries.connectorInstancesDeleteSchedulerLastRunTimeByInstance, [connectorInstanceId]);
+        exec(referenceQueries.connectorInstancesDeleteSourceWebhookRunReceiptsByInstance, [connectorInstanceId]);
+        exec(referenceQueries.connectorInstancesDeleteDeviceIngestBatchOutcomesByInstance, [connectorInstanceId]);
+        exec(referenceQueries.connectorInstancesDeleteRetainedSizeConnectionByInstance, [connectorInstanceId]);
+        exec(referenceQueries.connectorInstancesDeleteRetainedSizeStreamByInstance, [connectorInstanceId]);
+        exec(referenceQueries.connectorInstancesDeleteRetainedSizeRecordFamilyByInstance, [connectorInstanceId]);
+        exec(referenceQueries.connectorInstancesDeleteSearchIndexDirtyByInstance, [connectorInstanceId]);
+        exec(referenceQueries.connectorInstancesDeleteSummaryEvidenceRepairChunkByInstance, [connectorInstanceId]);
+        exec(referenceQueries.connectorInstanceGroupsDeleteByFragment, [connectorInstanceId]);
         const schedule = exec(referenceQueries.controllerDeleteSchedule, [connectorInstanceId]);
         const device = exec(referenceQueries.deviceExportersClearSourceInstanceConnectorRef, [
           stamp,
@@ -1416,12 +1440,14 @@ export function createSqliteConnectorInstanceStore() {
         exec(referenceQueries.connectorInstancesDeleteById, [connectorInstanceId]);
         return {
           deletedRecordCount: recordCount,
+          sets,
           // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
           deviceRefsCleared: device?.changes ?? 0,
           // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
           scheduleDeleted: (schedule?.changes ?? 0) > 0,
         };
       });
+      await removeManualImportSetDirectories(importBaseDir, sets);
 
       // Post-commit, rebuildable projection teardown. A failure here leaves
       // orphaned (but unreachable — the records are gone) index rows; it does
@@ -1529,9 +1555,35 @@ export function createSqliteConnectorInstanceStore() {
       );
     },
 
+    // Clears the owner-delete tombstone of this owner's default-account
+    // identity for `connectorId`, so the next materialization re-creates the
+    // connection. Call ONLY from an explicit owner connect; implicit paths
+    // (scheduler, ingest) must keep respecting the tombstone. Returns whether a
+    // tombstone existed.
+    clearDefaultAccountTombstone({ ownerSubjectId, connectorId }: { ownerSubjectId: string; connectorId: string }) {
+      const result = exec(referenceQueries.connectorInstancesDeleteTombstoneByBinding, [
+        ownerSubjectId,
+        connectorId,
+        "account",
+        DEFAULT_ACCOUNT_SOURCE_BINDING_KEY,
+      ]);
+      // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
+      return (result?.changes ?? 0) > 0;
+    },
+
+    // Reads the tombstone of one deleted connection id. Used only by the
+    // owner-session browser-profile purge retry.
+    getTombstoneByConnectionId(connectorInstanceId: string): ConnectorInstanceTombstone | null {
+      return mapTombstone(
+        getOne<ConnectorInstanceTombstoneRow>(referenceQueries.connectorInstancesGetTombstoneByConnectionId, [
+          connectorInstanceId,
+        ])
+      );
+    },
+
     // Reads the tombstone (if any) for one identity. Consulted ONLY by
-    // `upsert`'s no-existing-row path; no other read surface in the system
-    // queries this table. See openspec/changes/fix-owner-delete-resurrection.
+    // `upsert`'s no-existing-row path (the purge retry reads by connection id
+    // instead). See openspec/changes/fix-owner-delete-resurrection.
     getTombstoneByBinding({
       ownerSubjectId,
       connectorId,
@@ -1670,6 +1722,16 @@ export function createSqliteConnectorInstanceStore() {
       const hasMore = rows.length > limit;
       const groups = loadOwnerConnectorInstanceGroupsSqlite(ownerSubjectId);
       return { hasMore, rows: rows.slice(0, limit).map((row) => mapInstanceWithGroups(row, groups)) };
+    },
+
+    // Account labels need every visible sibling of the page's services, but
+    // use neither cursor ordering nor the connection groups.
+    listOwnerVisibleAccountBindings(ownerSubjectId: string, serviceIds: readonly string[]): ConnectorInstance[] {
+      if (serviceIds.length === 0) return [];
+      assertConnectorIdentityPageLimit(serviceIds.length);
+      return Array.from(iterateDynamicSqlAcknowledged<ConnectorInstanceRow>(
+        SQLITE_OWNER_VISIBLE_IDENTITY_SET, [ownerSubjectId, JSON.stringify(serviceIds)]
+      )).map(mapInstance);
     },
 
     // Sources-page identity page. A pure recovered historical fragment is NO
@@ -1977,7 +2039,9 @@ export function createSqliteConnectorInstanceStore() {
           normalized.revokedAt,
           normalized.connectorId,
         ]);
-        return this.get(normalized.connectorInstanceId);
+        // A rename preserves the stored id while changing the binding tuple.
+        // ON CONFLICT may therefore update a row with a different derived id.
+        return this.getByBinding(normalized);
       } catch (err) {
         if ((err as { code?: string } | null)?.code !== "SQLITE_CONSTRAINT_PRIMARYKEY") {
           throw err;
@@ -2001,24 +2065,26 @@ export function createSqliteConnectorInstanceStore() {
       }
     },
   };
+  const upsertWithoutLifecycleLock = store.upsert;
+  store.upsert = (record: ConnectorInstanceUpsertRecord) => {
+    const connectorId = normalizeRecord(record).connectorId;
+    const dataDir = connectorLifecycleDataDir();
+    return withConnectorLifecycleLockSync(dataDir, connectorId, () => {
+      assertConnectorLifecycleAvailable(dataDir, connectorId);
+      return upsertWithoutLifecycleLock.call(store, record);
+    });
+  };
   const deleteConnectionUncoordinated = store.deleteConnection;
   store.deleteConnection = (connectorInstanceId, options) =>
     withConnectorInstanceWrite(connectorInstanceId, () =>
       deleteConnectionUncoordinated.call(store, connectorInstanceId, options)
     );
-  // `upsert` is NOT wrapped in write coordination here: better-sqlite3 is
-  // synchronous and single-connection per process, so there is no genuine
-  // multi-process race to close on this backend (unlike Postgres — see the
-  // Postgres arm's `upsert` wrap and its rationale). Wrapping this
-  // synchronous method in the async coordinator would silently change its
-  // sync-\>async calling contract for every existing caller. The tombstone
-  // guard inside `upsert` itself (see `assertIdentityNotTombstoned` above)
-  // is already sufficient here: a single-process, single-connection SQLite
-  // handle can never interleave the tombstone check and the INSERT with a
-  // concurrent delete on a DIFFERENT connection.
+  // The synchronous SQLite write uses the synchronous lifecycle fence. It
+  // fails fast when an async uninstall owns the fence, so it cannot block the
+  // event loop that uninstall needs to finish.
   return Object.assign(store, {
     async upsertForEnrollment(record: ConnectorInstanceUpsertRecord): Promise<ConnectorInstance | null> {
-      return await store.upsert(record);
+      return store.upsert(record);
     },
   });
 }
@@ -2107,19 +2173,10 @@ const GROUPED_FRAGMENT_EXCLUSION_POSTGRES = `
       )
   )`;
 
-// Postgres mirror of `NEVER_SUCCEEDED_SETUP_SHELL_ESCAPE_SQLITE` — same
-// never-succeeded escape, Sources-page-only, for the same reason: a revoked
-// setup shell with no successful run is the owner's only record of the
-// attempt, and must not be as invisible on Sources as a promoted shell
-// correctly is everywhere else.
-const NEVER_SUCCEEDED_SETUP_SHELL_ESCAPE_POSTGRES =
-  "AND (status <> 'revoked' OR COALESCE(source_binding_json->>'kind', '') NOT IN ('browser_enrollment_shell', 'static_secret_draft', 'manual_upload_draft') OR NOT EXISTS (\n    SELECT 1 FROM run_history\n    WHERE run_history.connector_instance_id = connector_instances.connector_instance_id\n      AND run_history.status = 'succeeded'\n  ))";
-
 export const POSTGRES_SOURCES_VISIBLE_IDENTITY_PAGE_UNFILTERED_SQL =
   POSTGRES_OWNER_VISIBLE_IDENTITY_PAGE_UNFILTERED_SQL.replace(
-    "AND (status <> 'revoked' OR COALESCE(source_binding_json->>'kind', '') NOT IN ('browser_enrollment_shell', 'static_secret_draft', 'manual_upload_draft'))",
-    NEVER_SUCCEEDED_SETUP_SHELL_ESCAPE_POSTGRES
-  ).replace("\n  AND (\n    $2::text IS NULL", `${GROUPED_FRAGMENT_EXCLUSION_POSTGRES}\n  AND (\n    $2::text IS NULL`);
+    "\n  AND (\n    $2::text IS NULL", `${GROUPED_FRAGMENT_EXCLUSION_POSTGRES}\n  AND (\n    $2::text IS NULL`
+  );
 
 export const POSTGRES_OWNER_VISIBLE_IDENTITY_PAGE_FILTERED_SQL = `
 SELECT connector_instance_id, owner_subject_id, connector_id, display_name, status,
@@ -2148,7 +2205,7 @@ LIMIT $10`;
 // pattern: a bound `text[]` array, never interpolated SQL, joining into a
 // plain sargable `connector_id = page_connector_ids.connector_id` equality
 // the composite index can seek on.
-export const POSTGRES_OWNER_VISIBLE_IDENTITY_PAGE_SET_SQL = `
+const POSTGRES_OWNER_VISIBLE_IDENTITY_SET = `
 SELECT ci.connector_instance_id, ci.owner_subject_id, ci.connector_id, ci.display_name, ci.status,
        ci.source_kind, ci.source_binding_key, ci.source_binding_json, ci.created_at, ci.updated_at, ci.revoked_at
 FROM connector_instances AS ci
@@ -2162,7 +2219,9 @@ WHERE ci.owner_subject_id = $1
   AND ci.connector_id NOT LIKE '%pg_canonical_%'
   AND ci.connector_id NOT LIKE '%pg_expand_%'
   AND ci.connector_id NOT LIKE '%pg_lexical_backfill_%'
-  AND (ci.status <> 'revoked' OR COALESCE(ci.source_binding_json->>'kind', '') NOT IN ('browser_enrollment_shell', 'static_secret_draft', 'manual_upload_draft'))
+  AND (ci.status <> 'revoked' OR COALESCE(ci.source_binding_json->>'kind', '') NOT IN ('browser_enrollment_shell', 'static_secret_draft', 'manual_upload_draft'))`;
+
+export const POSTGRES_OWNER_VISIBLE_IDENTITY_PAGE_SET_SQL = `${POSTGRES_OWNER_VISIBLE_IDENTITY_SET}
   AND (
     $3::text IS NULL
     OR ci.connector_id > $4
@@ -2244,24 +2303,28 @@ export function createPostgresConnectorInstanceStore() {
         ownerSubjectId,
         now,
         purge,
+        importBaseDir,
       }: {
         ownerSubjectId: string;
         now?: string;
         purge: ConnectorInstanceDeletePurge;
+        importBaseDir?: string;
       }
     ) {
       const instanceLookup = await this.get(connectorInstanceId);
-      const activeRuns = await postgresQuery(
-        "SELECT connector_instance_id FROM controller_active_runs WHERE connector_instance_id = $1",
+      const activeRuns = await postgresQuery<{ run_id: string }>(
+        "SELECT run_id FROM controller_active_runs WHERE connector_instance_id = $1",
         [connectorInstanceId]
       );
       const hasActiveRun = activeRuns.rows.length > 0;
+      const activeRunIdForError = activeRuns.rows[0]?.run_id ?? null;
       const inboundFragments = await postgresQuery<{ fragment_count: string }>(
         "SELECT COUNT(*) AS fragment_count FROM connector_instance_groups WHERE canonical_connector_instance_id = $1",
         [connectorInstanceId]
       );
       const inboundFragmentCount = Number(inboundFragments.rows[0]?.fragment_count ?? 0);
       const instance = assertDeletableConnection(instanceLookup, {
+        activeRunId: activeRunIdForError,
         connectorInstanceId,
         hasActiveRun,
         inboundFragmentCount,
@@ -2272,8 +2335,22 @@ export function createPostgresConnectorInstanceStore() {
       const { streams } = await purge.enumerateStreams(storageTarget);
 
       const stamp = now ?? new Date().toISOString();
-      const { deletedRecordCount, scheduleDeleted, deviceRefsCleared } = await withPostgresTransaction(
+      const { deletedRecordCount, scheduleDeleted, deviceRefsCleared, sets } = await withPostgresTransaction(
         async (client: PostgresTransactionClient) => {
+          // Order table and source locks before inspecting claims. The source
+          // lock fences a publisher attaching a previously unbound claim.
+          await client.query("LOCK TABLE manual_import_sets IN ROW EXCLUSIVE MODE");
+          await client.query("SELECT 1 FROM connector_instances WHERE connector_instance_id = $1 FOR UPDATE", [connectorInstanceId]);
+          // Get row locks in a separate statement so the next read sees any
+          // reservation that committed while those locks were being acquired.
+          await client.query("SELECT set_id FROM manual_import_sets WHERE COALESCE(connection_id, requested_connection_id) = $1 FOR UPDATE", [connectorInstanceId]);
+          const { rows: sets } = await client.query<ManualImportSetForSourceDeletion>(
+            manualImportSetsForSourceDeletionSql("$1"), [connectorInstanceId]
+          );
+          const activeImport = sets.find(set => set.in_flight === 1);
+          if (activeImport) {
+            assertDeletableConnection(instance, { activeRunId: activeImport.run_id, connectorInstanceId, hasActiveRun: true, ownerSubjectId });
+          }
           // Record-family + blob + attention purge runs against the SAME client,
           // so it is atomic with the schedule / device / row deletes below.
           const recordCount = await purge.deleteRecordRowsPostgres(client, connectorInstanceId);
@@ -2284,6 +2361,27 @@ export function createPostgresConnectorInstanceStore() {
           await client.query("DELETE FROM connector_summary_evidence WHERE connector_instance_id = $1", [
             connectorInstanceId,
           ]);
+          // Cursor purge (no FK; see the SQLite arm).
+          await client.query("DELETE FROM connector_state WHERE connector_instance_id = $1", [connectorInstanceId]);
+          await client.query("DELETE FROM grant_connector_state WHERE connector_instance_id = $1", [
+            connectorInstanceId,
+          ]);
+          // Per-connection tables with no FK cascade (see the SQLite arm).
+          for (const table of [
+            "connector_detail_gaps",
+            "scheduler_last_run_times",
+            "source_webhook_run_receipts",
+            "device_ingest_batch_outcomes",
+            "retained_size_connection",
+            "retained_size_stream",
+            "retained_size_record_family",
+            "search_index_dirty",
+            "connector_summary_evidence_repair_chunk",
+            "connector_instance_groups",
+          ]) {
+            // biome-ignore lint/performance/noAwaitInLoops: statements share one transaction client and run in order.
+            await client.query(`DELETE FROM ${table} WHERE connector_instance_id = $1`, [connectorInstanceId]);
+          }
           const schedule = await client.query("DELETE FROM connector_schedules WHERE connector_instance_id = $1", [
             connectorInstanceId,
           ]);
@@ -2311,12 +2409,14 @@ export function createPostgresConnectorInstanceStore() {
           await client.query("DELETE FROM connector_instances WHERE connector_instance_id = $1", [connectorInstanceId]);
           return {
             deletedRecordCount: recordCount,
+            sets,
             deviceRefsCleared: device.rowCount,
             scheduleDeleted: Number(schedule.rowCount ?? 0) > 0,
           };
         },
         { lockConnectorInstanceId: connectorInstanceId }
       );
+      await removeManualImportSetDirectories(importBaseDir, sets);
 
       // Post-commit, rebuildable projection teardown (see SQLite arm).
       await purge.teardownProjection({
@@ -2425,9 +2525,38 @@ export function createPostgresConnectorInstanceStore() {
       return row ? mapInstance(row) : null;
     },
 
+    // Postgres twin of the SQLite `clearDefaultAccountTombstone`.
+    async clearDefaultAccountTombstone({
+      ownerSubjectId,
+      connectorId,
+    }: {
+      ownerSubjectId: string;
+      connectorId: string;
+    }): Promise<boolean> {
+      const result = await postgresQuery(
+        `DELETE FROM connector_instance_tombstones
+         WHERE owner_subject_id = $1 AND connector_id = $2 AND source_kind = $3 AND source_binding_key = $4`,
+        [ownerSubjectId, connectorId, "account", DEFAULT_ACCOUNT_SOURCE_BINDING_KEY]
+      );
+      return Number(result.rowCount ?? 0) > 0;
+    },
+
+    // Postgres twin of the SQLite `getTombstoneByConnectionId`.
+    async getTombstoneByConnectionId(connectorInstanceId: string): Promise<ConnectorInstanceTombstone | null> {
+      const result = await postgresQuery<ConnectorInstanceTombstoneRow>(
+        `SELECT connector_instance_id, owner_subject_id, connector_id, source_kind, source_binding_key, deleted_at
+         FROM connector_instance_tombstones
+         WHERE connector_instance_id = $1
+         LIMIT 1`,
+        [connectorInstanceId]
+      );
+      const row: ConnectorInstanceTombstoneRow | undefined = result.rows[0];
+      return mapTombstone(row);
+    },
+
     // Reads the tombstone (if any) for one identity. Consulted ONLY by
-    // `upsert`'s no-existing-row path; no other read surface in the system
-    // queries this table. See openspec/changes/fix-owner-delete-resurrection.
+    // `upsert`'s no-existing-row path (the purge retry reads by connection id
+    // instead). See openspec/changes/fix-owner-delete-resurrection.
     async getTombstoneByBinding({
       ownerSubjectId,
       connectorId,
@@ -2566,6 +2695,13 @@ export function createPostgresConnectorInstanceStore() {
       const hasMore = rows.length > limit;
       const groups = await loadOwnerConnectorInstanceGroupsPostgres(ownerSubjectId);
       return { hasMore, rows: rows.slice(0, limit).map((row) => mapInstanceWithGroups(row, groups)) };
+    },
+
+    async listOwnerVisibleAccountBindings(ownerSubjectId: string, serviceIds: readonly string[]): Promise<ConnectorInstance[]> {
+      if (serviceIds.length === 0) return [];
+      assertConnectorIdentityPageLimit(serviceIds.length);
+      const result = await postgresQuery(POSTGRES_OWNER_VISIBLE_IDENTITY_SET, [ownerSubjectId, serviceIds]);
+      return (result.rows as ConnectorInstanceRow[]).map(mapInstance);
     },
 
     // Postgres mirror of the SQLite `listSourcesVisibleIdentityPage` arm
@@ -2893,7 +3029,7 @@ export function createPostgresConnectorInstanceStore() {
             // `record_identity_generation` is seeded from the connector's
             // currently persisted manifest, not left at the column default —
             // see the identical rationale in the SQLite arm's `insert.sql`.
-            await client.query(
+            const inserted = await client.query<{ connector_instance_id: string }>(
               `INSERT INTO connector_instances(connector_instance_id, owner_subject_id, connector_id, display_name, status, source_kind, source_binding_key, source_binding_json, created_at, updated_at, revoked_at, record_identity_generation)
                VALUES($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10, $11,
                  COALESCE(
@@ -2906,7 +3042,8 @@ export function createPostgresConnectorInstanceStore() {
                  status = excluded.status,
                  source_binding_json = excluded.source_binding_json,
                  updated_at = excluded.updated_at,
-                 revoked_at = excluded.revoked_at`,
+                 revoked_at = excluded.revoked_at
+               RETURNING connector_instance_id`,
               [
                 normalized.connectorInstanceId,
                 normalized.ownerSubjectId,
@@ -2922,7 +3059,7 @@ export function createPostgresConnectorInstanceStore() {
               ]
             );
             await client.query("RELEASE SAVEPOINT upsert_insert_attempt");
-            return normalized.connectorInstanceId;
+            return inserted.rows[0]!.connector_instance_id;
           } catch (err) {
             if ((err as { code?: string } | null)?.code !== "23505") {
               throw err;
@@ -2997,14 +3134,26 @@ export function createPostgresConnectorInstanceStore() {
   // See openspec/changes/fix-owner-delete-resurrection and
   // harden-connector-instance-write-fence-transaction-native.
   const upsertUncoordinated = store.upsert;
-  store.upsert = (record) =>
-    withConnectorInstanceWrite(normalizeRecord(record).connectorInstanceId, () =>
-      upsertUncoordinated.call(store, record)
-    );
-  return Object.assign(store, {
-    upsertForEnrollment: (record: ConnectorInstanceUpsertRecord) =>
-      withConnectorInstanceControlPlaneWrite(normalizeRecord(record).connectorInstanceId, () =>
+  store.upsert = (record) => {
+    const connectorId = normalizeRecord(record).connectorId;
+    const dataDir = connectorLifecycleDataDir();
+    return withConnectorLifecycleLock(dataDir, connectorId, async () => {
+      assertConnectorLifecycleAvailable(dataDir, connectorId);
+      return await withConnectorInstanceWrite(normalizeRecord(record).connectorInstanceId, () =>
         upsertUncoordinated.call(store, record)
-      ),
+      );
+    });
+  };
+  return Object.assign(store, {
+    upsertForEnrollment: (record: ConnectorInstanceUpsertRecord) => {
+      const connectorId = normalizeRecord(record).connectorId;
+      const dataDir = connectorLifecycleDataDir();
+      return withConnectorLifecycleLock(dataDir, connectorId, async () => {
+        assertConnectorLifecycleAvailable(dataDir, connectorId);
+        return await withConnectorInstanceControlPlaneWrite(normalizeRecord(record).connectorInstanceId, () =>
+          upsertUncoordinated.call(store, record)
+        );
+      });
+    },
   });
 }

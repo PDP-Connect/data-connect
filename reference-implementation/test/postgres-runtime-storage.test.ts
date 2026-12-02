@@ -78,6 +78,8 @@ import {
 } from "../server/stores/connector-instance-store.ts";
 import { createConnectorStateStore } from "../server/stores/connector-state-store.ts";
 import { createSchedulerStore } from "../server/stores/scheduler-store.ts";
+import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 type ManifestLike = Record<string, unknown>;
 
@@ -287,7 +289,8 @@ test("Postgres bootstrap lock contention waits for release without a crash-loop 
   const delays: number[] = [];
   const logs: string[] = [];
   const client = {
-    query: async () => ({ rows: [{ locked: outcomes.shift() ?? false }] }),
+    query: async (sql: string) =>
+      sql.includes("pg_try_advisory_lock") ? { rows: [{ locked: outcomes.shift() ?? false }] } : { rows: [] },
   };
 
   await __acquirePostgresBootstrapLockForTest(client as never, {
@@ -305,6 +308,45 @@ test("Postgres bootstrap lock contention waits for release without a crash-loop 
   assert.equal(outcomes.length, 0);
   assert.ok(logs.some((line) => line.includes("bootstrap lock waiting")));
   assert.ok(logs.some((line) => line.includes("bootstrap lock acquired")));
+});
+
+test("Postgres bootstrap lock loser cancels derived-index maintenance on every failed poll", async () => {
+  const outcomes = [false, false, true];
+  let now = 0;
+  const logs: string[] = [];
+  const cancelQueries: string[] = [];
+  const client = {
+    query: async (sql: string) => {
+      if (sql.includes("pg_try_advisory_lock")) {
+        return { rows: [{ locked: outcomes.shift() ?? false }] };
+      }
+      cancelQueries.push(sql);
+      // A cancel that lands between two maintenance statements has no effect,
+      // so the same holder is signalled again on the next poll.
+      return { rows: [{ cancelled: true, pid: 4242 }] };
+    },
+  };
+
+  await __acquirePostgresBootstrapLockForTest(client as never, {
+    budget: { databaseSizeBytes: 128 * 1024 * 1024, timeoutMs: 10_000 },
+    log: (line) => logs.push(line),
+    now: () => now,
+    sleep: (delayMs) => {
+      now += delayMs;
+      return Promise.resolve();
+    },
+  });
+
+  assert.equal(cancelQueries.length, 2, "one cancel attempt per failed poll");
+  for (const sql of cancelQueries) {
+    assert.match(sql, /mode = 'ShareLock'/, "only shared holders, which are maintenance runs, are cancelled");
+    assert.match(sql, /current_database\(\)/, "only holders in this database are cancelled");
+  }
+  assert.equal(
+    logs.filter((line) => line.includes("cancelled derived-index maintenance in backend pid 4242")).length,
+    1,
+    "each cancelled backend is logged once"
+  );
 });
 
 test("Postgres bootstrap lock loser has one bounded outer deadline", async () => {
@@ -346,7 +388,7 @@ test("polyfill manifest reconciliation defaults on for Postgres deployments", ()
   );
 });
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 
 if (POSTGRES_URL) {
   test("postgres runtime storage initializes through startServer config", async () => {
@@ -550,12 +592,15 @@ if (POSTGRES_URL) {
 
   test("postgres lexical backfill rebuilds partial historical indexes", async () => {
     const suffix = `${Date.now()}_${Math.floor(Math.random() * 1e6)}`;
-    const connectorId = `https://test.pdpp.dev/connectors/pg_lexical_backfill_${suffix}`;
+    const connectorId = `pg_lexical_backfill_${suffix}`;
+    const sourceId = `https://test.pdpp.dev/connectors/${connectorId}`;
     const connectorInstanceId = `cin_pg_lexical_backfill_${suffix}`;
     const stream = "messages";
-    const manifest = {
+    const manifest = withFixtureSourceDeclaration({
       connector_id: connectorId,
+      connector_key: connectorId,
       display_name: "Postgres Lexical Backfill Test",
+      manifest_uri: sourceId,
       protocol_version: "0.1.0",
       streams: [
         {
@@ -584,9 +629,9 @@ if (POSTGRES_URL) {
         },
       ],
       version: "1.0.0",
-    };
+    }, { sourceId });
     const grant = {
-      source: { id: connectorId, kind: "connector" },
+      source: { id: sourceId, kind: "connector" },
       streams: [
         {
           fields: ["id", "text"],
@@ -697,7 +742,7 @@ if (POSTGRES_URL) {
     } finally {
       await postgresQuery("DELETE FROM lexical_search_index WHERE connector_id = $1", [connectorId]);
       await postgresQuery("DELETE FROM lexical_search_meta WHERE connector_id = $1", [connectorId]);
-      await postgresQuery("DELETE FROM lexical_search_snapshots WHERE query = $1", ["Redactable"]);
+      await postgresQuery("DELETE FROM lexical_search_snapshots", []);
       await postgresQuery("DELETE FROM records WHERE connector_id = $1", [connectorId]);
       await postgresQuery("DELETE FROM connector_instances WHERE connector_id = $1", [connectorId]);
       await closePostgresStorage();
@@ -830,14 +875,27 @@ if (POSTGRES_URL) {
         ["b"]
       );
 
+      // Supersede `a` so its version-1 row is no longer the current anchor, then
+      // drop it the way pruning would.
+      await ingestRecord(connectorId, {
+        data: {
+          created_at: "2026-04-01T00:00:00.000Z",
+          "event-time": "2026-04-01T00:00:00.000Z",
+          id: "a",
+          mutable_time: "2026-04-02T12:00:00.000Z",
+          title: "Alpha relaunch",
+        },
+        key: "a",
+        stream,
+      });
       await postgresQuery("DELETE FROM record_changes WHERE connector_id = $1 AND stream = $2 AND version = 1", [
         connectorId,
         stream,
       ]);
-      await assert.rejects(
-        () => queryRecords(connectorId, stream, fullGrant, { changes_since: "beginning" }, manifest),
-        { code: "cursor_expired" }
-      );
+      // `beginning` holds no consumer state, so history pruned below it must not
+      // fail the recovery request; it returns the live records.
+      const afterPrune = await queryRecords(connectorId, stream, fullGrant, { changes_since: "beginning" }, manifest);
+      assert.deepEqual(afterPrune.data.map((row) => row.id).sort(), ["a", "b"]);
     } finally {
       await postgresQuery("DELETE FROM record_changes WHERE connector_id = $1", [connectorId]);
       await postgresQuery("DELETE FROM records WHERE connector_id = $1", [connectorId]);
@@ -1607,6 +1665,9 @@ if (POSTGRES_URL) {
       );
       assert.equal(semanticNextPage.envelope.data.length, 1);
       assert.notEqual(semanticNextPage.envelope.data[0]?.record_key, semanticPage.envelope.data[0]?.record_key);
+      const semanticStored = await postgresQuery<{ query_digest: string }>("SELECT query_digest FROM semantic_search_snapshots");
+      assert.ok(semanticStored.rows.length > 0);
+      assert.ok(semanticStored.rows.every((row) => !row.query_digest.includes("postgres runtime storage")));
       const semanticSnapshot = await postgresQuery("SELECT COUNT(*)::int AS count FROM semantic_search_snapshots");
       assert.ok(Number(semanticSnapshot.rows[0]?.count ?? 0) > 0);
 
@@ -1660,8 +1721,8 @@ if (POSTGRES_URL) {
         "DELETE FROM spine_events WHERE trace_id = ANY($1::text[]) OR client_id = ANY($2::text[]) OR subject_id = $3 OR actor_id = ANY($2::text[]) OR actor_id = $3",
         [[traceId, recordTraceId, runTraceId], cleanupClientIds, ownerSubjectId]
       );
-      await postgresQuery("DELETE FROM lexical_search_snapshots WHERE query = 'postgres'");
-      await postgresQuery("DELETE FROM semantic_search_snapshots WHERE query = 'postgres runtime storage'");
+      await postgresQuery("DELETE FROM lexical_search_snapshots");
+      await postgresQuery("DELETE FROM semantic_search_snapshots");
       await postgresQuery("DELETE FROM controller_active_runs WHERE connector_id = $1", [connectorId]);
       await postgresQuery("DELETE FROM connector_schedules WHERE connector_id = $1", [connectorId]);
       await postgresQuery("DELETE FROM grant_connector_state WHERE connector_id = $1", [connectorId]);
@@ -1837,16 +1898,19 @@ if (POSTGRES_URL) {
   //       #"Counts").
   test("postgres records list honors canonical sort and graded count", async () => {
     const suffix = `${Date.now()}_${Math.floor(Math.random() * 1e6)}`;
-    const connectorId = `https://test.pdpp.dev/connectors/pg_canonical_${suffix}`;
+    const connectorId = `pg_canonical_${suffix}`;
+    const sourceId = `https://test.pdpp.dev/connectors/${connectorId}`;
     const connectorInstanceId = makeDefaultAccountConnectorInstanceId("owner_local", connectorId);
     const stream = "events";
     const grant = {
       streams: [{ fields: ["id", "title", "created_at"], name: stream }],
     };
-    const manifest = {
+    const manifest = withFixtureSourceDeclaration({
       capabilities: { human_interaction: [] },
       connector_id: connectorId,
+      connector_key: connectorId,
       display_name: "Postgres Canonical Contract Test",
+      manifest_uri: sourceId,
       protocol_version: "0.1.0",
       streams: [
         {
@@ -1868,7 +1932,7 @@ if (POSTGRES_URL) {
         },
       ],
       version: "1.0.0",
-    };
+    }, { sourceId });
 
     initDb(":memory:");
     await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL });

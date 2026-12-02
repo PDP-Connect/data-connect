@@ -31,8 +31,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-// biome-ignore lint/correctness/noUnresolvedImports: test-only raw SQLite instrumentation.
-import Database from "better-sqlite3";
+import Database from "./helpers/sqlite-driver.ts";
 
 import { closeDb, getDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
@@ -44,6 +43,7 @@ import {
 } from "../server/postgres-storage.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const OWNER = "owner_local";
 const CONNECTOR_ID = "record-corpus-independence-proof";
@@ -63,7 +63,7 @@ const SMALL_RECORD_COUNT_PER_CONNECTION = 3;
 const LARGE_RECORD_COUNT_PER_CONNECTION = 5000;
 const STREAMS = ["messages", "attachments"] as const;
 const PAGE_LIMIT = 100;
-const POSTGRES_URL = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 
 process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY ??= "record corpus independence cursor key";
 

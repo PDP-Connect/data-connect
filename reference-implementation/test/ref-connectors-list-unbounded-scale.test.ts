@@ -45,8 +45,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-// biome-ignore lint/correctness/noUnresolvedImports: test-only raw SQLite instrumentation.
-import Database from "better-sqlite3";
+import Database from "./helpers/sqlite-driver.ts";
 
 import { closeDb, getDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
@@ -58,6 +57,7 @@ import {
 } from "../server/postgres-storage.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const OWNER = "owner_local";
 const CONNECTOR_ID = "unbounded-scale-proof";
@@ -65,7 +65,7 @@ const SHELL_CONNECTOR_ID = "unbounded-scale-proof-shell";
 const SECRET = "unbounded-scale-proof-secret-must-never-leak";
 const LARGE_OWNER_COUNT = 1000;
 const PAGE_LIMIT = 100;
-const POSTGRES_URL = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 const WRITE_STATEMENT_PATTERN = /^\s*(insert|update|delete)\b/i;
 
 process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY ??= "unbounded scale proof cursor key";

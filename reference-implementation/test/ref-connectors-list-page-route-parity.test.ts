@@ -13,8 +13,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import test from "node:test";
-// biome-ignore lint/correctness/noUnresolvedImports: test-only raw SQLite instrumentation.
-import Database from "better-sqlite3";
+import Database from "./helpers/sqlite-driver.ts";
 
 import { closeDb, getDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
@@ -26,13 +25,14 @@ import {
 } from "../server/postgres-storage.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const OWNER = "owner_local";
 const CONNECTOR_ID = "route-page-proof";
 const SECRET = "route-page-proof-secret-must-never-leak";
 const PAGE_LIMIT = 100;
 const LARGE_OWNER_COUNT = 1000;
-const POSTGRES_URL = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 const CURSOR_PATTERN = /^rcs1\.[A-Za-z0-9_-]+$/;
 const FIRST_ID_PATTERN = /cin_page_0000/;
 const paginationModuleUrl = new URL("../operations/ref-connectors-list/pagination.ts", import.meta.url).href;

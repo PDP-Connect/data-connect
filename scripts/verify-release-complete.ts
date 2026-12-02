@@ -1,8 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-// The postcondition of the whole release pipeline: after any run that
-// produced or converged on a release, ALL THREE lockstep packages are live at
+// The postcondition of the release pipeline: after a run that published a
+// release, EVERY lockstep package (scripts/lockstep-packages.ts) is live at
 // that version.
 //
 // This exists because "the release job exited 0" is not the same claim as
@@ -11,13 +11,13 @@
 // pipeline ever asserted the difference. The tag said the release existed;
 // the registry disagreed; no step was responsible for noticing.
 //
-// So this step makes the lockstep invariant — the three packages share a
+// So this step makes the lockstep invariant — the packages share a
 // version — an ENFORCED postcondition rather than a property the pipeline
 // hopes it maintained. A run that leaves the set incomplete fails here, with
 // the missing packages named, instead of succeeding quietly and leaving the
 // discovery to whoever installs next.
 //
-// It is deliberately the LAST step of both publishing paths, and deliberately
+// It is deliberately the LAST step of the publishing path, and deliberately
 // re-reads the registry rather than trusting anything the publish steps
 // reported about themselves. The maker is not the judge: a publish step
 // asserting its own success is exactly the assumption that failed.
@@ -35,12 +35,8 @@
 // gets the real 30s; a test passes a fast wait and still drives this exact
 // code. Nothing here reads the environment to decide how long to wait.
 
-import {
-  LOCKSTEP_PACKAGES,
-  registryStateFor,
-  RegistryUnknownError,
-  type LockstepPackage,
-} from "./release-registry-state.js"
+import { lockstepPackageNames } from "./lockstep-packages.js"
+import { registryStateFor, RegistryUnknownError } from "./release-registry-state.js"
 
 // 8 attempts sleep 7 times = 210s of waiting, above the ~180s propagation lag
 // measured for this repo's packages. N attempts sleep N-1 times, so a budget
@@ -86,7 +82,7 @@ export interface PropagationWait {
 // Resolves once the package is live, or throws after the propagation budget.
 // An UNKNOWN registry answer is rethrown immediately rather than retried.
 export async function awaitPublished(
-  name: LockstepPackage,
+  name: string,
   version: string,
   wait: PropagationWait = {}
 ): Promise<void> {
@@ -128,10 +124,11 @@ export async function main(wait: PropagationWait = {}): Promise<void> {
     fail("Usage: verify-release-complete.ts <version>")
   }
 
-  log(`asserting all ${LOCKSTEP_PACKAGES.length} lockstep packages are live at ${version}`)
+  const packages = lockstepPackageNames()
+  log(`asserting all ${packages.length} lockstep packages are live at ${version}`)
 
   const missing: string[] = []
-  for (const name of LOCKSTEP_PACKAGES) {
+  for (const name of packages) {
     try {
       await awaitPublished(name, version, wait)
       log(`  ok  ${name}@${version}`)
@@ -150,8 +147,10 @@ export async function main(wait: PropagationWait = {}): Promise<void> {
   if (missing.length > 0) {
     fail(
       `lockstep release ${version} is INCOMPLETE — missing: ${missing.join(", ")}. ` +
-        `The tag claims a release the registry does not hold. Re-run the release workflow on main: ` +
-        `it will converge on this version and publish only what is missing.`
+        `The tag claims a release the registry does not hold. Do not re-run this workflow run: ` +
+        `the tag is already on this commit, so semantic-release finds zero commits since the last ` +
+        `release and resolves no version at all. ${version} stays incomplete. Land the next in-scope ` +
+        `commit on main — or any commit plus a forced dispatch — and the next version supersedes it.`
     )
   }
 

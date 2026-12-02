@@ -98,15 +98,21 @@ interface MonogramProps {
   tinted?: boolean;
 }
 
+const LETTERS_OR_DIGITS_RE = /[\p{L}\p{N}]/gu;
 const WHITESPACE_RE = /\s+/;
 
 /** Derive a 2-letter monogram from a client name. */
 function toMonogram(name: string): string {
-  const words = name.trim().split(WHITESPACE_RE);
-  if (words.length >= 2 && words[0] && words[1]) {
-    return ((words[0][0] ?? "") + (words[1][0] ?? "")).toUpperCase();
-  }
-  return name.slice(0, 2).toUpperCase();
+  const words = name.normalize("NFC").trim().split(WHITESPACE_RE)
+    .map(word => word.match(LETTERS_OR_DIGITS_RE) ?? [])
+    .filter(word => word.length);
+  const letters = words.length >= 2
+    ? [words[0]?.[0], words[1]?.[0]]
+    : words[0]?.slice(0, 2) ?? [];
+  return letters.map(letter => {
+    const upper = letter?.toUpperCase() ?? "";
+    return Array.from(upper).length === 1 ? upper : letter;
+  }).join("") || "?";
 }
 
 // A small fixed palette of readable, distinguishable hues (not a brand color

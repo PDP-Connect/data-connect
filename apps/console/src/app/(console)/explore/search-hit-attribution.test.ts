@@ -51,10 +51,10 @@ test("attributeSearchHit accepts the deprecated connector_instance_id alias", ()
 });
 
 test("attributeSearchHit deduces the single visible connection of a connector type", () => {
-  const visible = [summary({ connection_id: "conn-only", connector_id: "github", display_name: "Tim's GitHub" })];
+  const visible = [summary({ connection_id: "conn-only", connector_id: "github", display_name: "Alex's GitHub" })];
   const result = attributeSearchHit({ connector_id: "github" }, visible);
   assert.equal(result.connectionId, "conn-only");
-  assert.equal(result.connectionDisplayName, "Tim's GitHub");
+  assert.equal(result.connectionDisplayName, "Alex's GitHub");
 });
 
 test("attributeSearchHit refuses to pick an arbitrary first connection when ambiguous", () => {
@@ -196,4 +196,14 @@ test("attributeSearchHit prefers server-provided display_name over summary fallb
   );
   assert.equal(result.connectionId, "conn-personal");
   assert.equal(result.connectionDisplayName, "Server Label");
+});
+
+test("Explore search names hide catalog package suffixes", () => {
+  const visible = [summary({ connection_id: "connection-one", connector_id: "example", connector_display_name: "Example (browser session)" })];
+  assert.equal(attributeSearchHit({ connector_id: "example", connection_id: "connection-one" }, visible).connectionDisplayName, "Example");
+});
+
+test("Explore preserves a non-package search label", () => {
+  const label = "https://example.test/archive";
+  assert.equal(attributeSearchHit({ connector_id: "example", display_name: label }, []).connectionDisplayName, label);
 });

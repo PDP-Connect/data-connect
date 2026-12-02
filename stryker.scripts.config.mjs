@@ -29,12 +29,53 @@
 
 /** @type {import('@stryker-mutator/api/core').PartialStrykerOptions} */
 export default {
-  testRunner: "vitest",
+  // The stock `vitest` runner wrapped by a local plugin. The wrapper exists for
+  // one upstream defect: @stryker-mutator/vitest-runner 10.0.0 joins a test's
+  // suite chain with a single space to build its coverage keys and its
+  // `testNamePattern`, while Vitest 5 matches that pattern against a name
+  // joined with " > ". The pattern matches nothing, per-test coverage comes
+  // back empty, and every mutant re-runs the whole suite -- which times out.
+  // This is stryker-js#6210, open upstream; both packages are already on their
+  // latest releases, so there is no version to move to.
+  //
+  // The repair is two documented extension points, not a patch: this plugin
+  // (Stryker's `plugins` + `PluginKind.TestRunner`), which corrects the test
+  // ids the runner reports, and a Vitest setup file
+  // (`scripts/mutation-falsification/test-identity-setup.ts`), which corrects
+  // the coverage keys the sandbox records.
+  // Stryker matches the two by exact string, so both halves are load-bearing,
+  // and neither is correct without the other: a rewritten coverage key under a
+  // stock runner's space-joined id simply fails to join. They are therefore
+  // paired in each mutation configuration -- this cohort selects
+  // `vite.mutation-scripts.config.ts`, and the client selects its own, so no
+  // cohort running the stock `vitest` runner sees either half. Nothing under
+  // node_modules is modified.
+  plugins: [
+    "@stryker-mutator/vitest-runner",
+    "./scripts/mutation-falsification/vitest-runner-plugin.mjs",
+  ],
+  testRunner: "vitest-6210",
   // The `scripts/` tests run as part of the root Vitest project -- `test.include`
   // in vite.config.ts lists them explicitly -- so the native runner applies and
   // reports per-test identities, which is what `perTest` analysis needs.
   coverageAnalysis: "perTest",
-  vitest: { configFile: "vite.config.ts" },
+  // `related: false` is required, not tuning. The runner defaults to Vitest's
+  // related mode, which selects test files by following the import graph from
+  // the mutated file. This cohort's tests deliberately do not import their
+  // targets: npm-release-signer-workflow.test.ts reads
+  // `scripts/verify-npm-provenance.ts` as source text through `readFileSync`,
+  // and release-atomicity.test.ts reads its workflow the same way. There is no
+  // import edge for related mode to follow, so it selects nothing, the dry run
+  // reports "No tests were found", and Stryker exits before trying a single
+  // mutant -- which is exactly how this cohort came to execute no trials.
+  //
+  // Selecting the whole root suite instead is affordable only because `perTest`
+  // coverage then narrows each mutant to the tests that actually reached it.
+  // That narrowing depends on the stryker-js#6210 repair described above the
+  // `plugins` entry: without it coverage comes back empty and every mutant
+  // re-runs the whole suite, which times out. The two are load-bearing
+  // together.
+  vitest: { configFile: "vite.mutation-scripts.config.ts", related: false },
 
   // Populated from the pull request diff by the workflow; empty means this
   // revision touched no scripts production source.
@@ -46,13 +87,48 @@ export default {
 
   inPlace: false,
 
+  // Fail closed on untested static module initialization. Several script files
+  // are CLIs whose imports define option schemas and constants before tests
+  // reach their exported pure helpers. Static mutants in that top-level code
+  // have no reliable per-test owner and turned into timeout-heavy trials in
+  // this cohort. Stryker marks them ignored rather than killed or survived;
+  // the projection step already treats ignored/incomplete evidence separately
+  // and does not turn it into a pass.
+  ignoreStatic: true,
+
   // Matches the client cohort's exclusions: the sandbox is a copy of the working
   // tree, and nothing here is read by a `scripts/` test. The last three entries
   // are the same developer-machine EISDIR workaround the client configuration
   // documents -- those directories hold local tooling whose entries can be
   // symlinks to directories, and they do not exist on CI.
+  //
+  // The reference implementation is excluded except for the two paths that
+  // `scripts/mutation-falsification/reference-runner-config.test.ts` reads: that
+  // cohort's Stryker configuration, which it imports, and its `test/` tree,
+  // which it scans for reads of ignored directories. A revision that touches
+  // that test selects it here, and with the directory excluded whole its import
+  // failed and rejected the baseline on PR #141. The `/**` form matters: Stryker
+  // re-includes a negated path's parent directories, and only a rule that also
+  // matches the children keeps the rest of the tree out.
+  //
+  // The two connector-dependency-loader files are the third read.
+  // `scripts/ensure-reference-stack.test.js` copies both into its fixture root
+  // (`fixtureRoot()`), and `scripts/ensure-reference-stack.js` lists them as
+  // required staged paths. A revision whose scripts selection is empty runs the
+  // whole root suite -- `related: false`, and no `--testFiles` -- and that test
+  // failed with ENOENT on `lstat` of the loader in the sandbox, which rejected
+  // the baseline of PR #494 and made every mutant in the batch inconclusive.
+  //
+  // The vendored package manifests are the fourth. The release scripts read
+  // the `package.json` of every lockstep package `.releaserc.yaml` publishes,
+  // and some of those roots are under `reference-implementation/vendor/`.
   ignorePatterns: [
-    "reference-implementation",
+    "reference-implementation/**",
+    "!reference-implementation/stryker.config.mjs",
+    "!reference-implementation/test/**",
+    "!reference-implementation/connector-dependency-loader.mjs",
+    "!reference-implementation/connector-dependency-loader-bootstrap.mjs",
+    "!reference-implementation/vendor/*/package.json",
     "src-tauri/target",
     "packages/*/dist",
     "reports",

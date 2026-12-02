@@ -35,7 +35,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { readPolyfillManifests } from "@pdpp/polyfill-connectors/manifests";
+import { readShippedManifests } from "./helpers/shipped-manifests.ts";
 
 import { startServer as startServerUntyped } from "../server/index.ts";
 
@@ -160,7 +160,7 @@ function loadManifest(name: string): ConnectorManifest {
   if (TEST_MANIFESTS_DIR_OVERRIDE) {
     return JSON.parse(readFileSync(join(TEST_MANIFESTS_DIR_OVERRIDE, name), "utf8")) as ConnectorManifest;
   }
-  const entry = readPolyfillManifests().find((candidate) => candidate.file === name);
+  const entry = readShippedManifests().find((candidate) => candidate.file === name);
   if (!entry) {
     throw new Error(`no polyfill manifest found for ${name}`);
   }
@@ -197,7 +197,7 @@ interface TokenBody {
 }
 
 async function issueOwnerToken(asUrl: string, subjectId = "owner_local"): Promise<string> {
-  const clientId = "cli_longview";
+  const clientId = "pdpp_cli";
   const { body: device } = await fetchJson(`${asUrl}/oauth/device_authorization`, {
     body: new URLSearchParams({ client_id: clientId }).toString(),
     headers: { "Content-Type": "application/x-www-form-urlencoded" },

@@ -34,8 +34,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-// biome-ignore lint/correctness/noUnresolvedImports: test-only raw SQLite instrumentation.
-import Database from "better-sqlite3";
+import { decodeConnectorSummaryPageCursor } from "../operations/ref-connectors-list/pagination.ts";
+import Database from "./helpers/sqlite-driver.ts";
 import { reconcileConnectorSummaryEvidence } from "../server/connector-summary-evidence-engine.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import {
@@ -49,6 +49,7 @@ import {
   type ConnectorIdentityInventorySummary,
   getConnectorSummaryForRoute,
   listConnectorSummaryPage,
+  listConnectorSourcesSummaryPage,
 } from "../server/ref-control.ts";
 import {
   createPostgresConnectorInstanceStore,
@@ -56,10 +57,11 @@ import {
 } from "../server/stores/connector-instance-store.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY ??= "identity-inventory-profile test cursor key";
 
-const POSTGRES_URL = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 const SPINE_EVENTS_TABLE_RE = /SPINE_EVENTS/i;
 
 const CONNECTOR_ID = "https://test.pdpp.dev/connectors/identity-inventory-profile";
@@ -73,6 +75,7 @@ const REVOKED_INSTANCE_ID = "cin_identity_revoked";
 const PRE_SWEEP_INSTANCE_ID = "cin_identity_pre_sweep";
 
 const PINNED_KEYS = [
+  "connection_account_label",
   "connection_id",
   "connector_display_name",
   "connector_id",
@@ -442,3 +445,26 @@ withBothBackends(
     );
   }
 );
+
+withBothBackends("identity inventory keeps equal account captions distinct across pages and exact lookups", async () => {
+  await seedConnector();
+  for (const id of [DECLARED_ONLY_INSTANCE_ID, OBSERVED_UNEXPECTED_INSTANCE_ID]) {
+    await seedInstance({ connectorInstanceId: id, displayName: "Household" });
+  }
+  const options = { limit: 1, ownerSubjectId: OWNER_SUBJECT_ID, profile: "identity_inventory" } as const;
+  const first = await listConnectorSummaryPage(null, options);
+  assert.ok(first.next_cursor);
+  const after = decodeConnectorSummaryPageCursor(first.next_cursor, OWNER_SUBJECT_ID);
+  const second = await listConnectorSummaryPage(null, { ...options, after });
+  const sources = await listConnectorSourcesSummaryPage(null, { ...options, limit: 2 });
+  const rows = [...first.data, ...second.data];
+  assert.equal(rows.length, 2);
+  assert.deepEqual(rows.map(row => row.connection_account_label).sort(), [
+    "Household · Account 1", "Household · Account 2",
+  ]);
+  for (const row of rows) {
+    const exact = await getConnectorSummaryForRoute(row.connection_id, null, { profile: options.profile });
+    assert.equal(exact?.connection_account_label, row.connection_account_label);
+    assert.equal(sources.data.find(source => source.connection_id === row.connection_id)?.connection_account_label, row.connection_account_label);
+  }
+});

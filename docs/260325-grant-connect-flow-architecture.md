@@ -6,14 +6,9 @@ updated: 2026-03-25
 
 # Grant + Connect Flow Architecture
 
-## Purpose
-
-Describe the current grant and connect flow as implemented in the app so route
-ownership, canonical inputs, auth handoff, and failure behavior are clear.
-
-This doc is intended to be architectural source of truth for the current flow.
-It replaces older transition docs that described intermediate auth and routing
-models.
+This document records the grant and connect flow in the retired desktop
+interface. For the current approval flow, see the [console consent page](../apps/console/src/app/consent/page.tsx)
+and the [data portability protocol spec](260121-data-portability-protocol-spec.md).
 
 ## Scope
 
@@ -30,6 +25,17 @@ This document does not cover:
 - updater behavior
 - connector implementation internals
 - detailed UI copy or visual design
+
+## Not the same route as the console's `/connect`
+
+`apps/console` (the bundled Next console) has its own `/connect` route
+(`apps/console/src/app/(console)/connect/page.tsx`). It is an unrelated
+contract: MCP/CIMD client setup (issuing `claude mcp add` / `codex mcp add`
+commands and CIMD client identities), not a grant-entry route. It does not
+parse `sessionId`/`secret`, does not claim a Session Relay session, and is
+not reachable from the grant entry route this document describes.
+The two `/connect` routes are intentionally distinct products; do not merge
+or route between them.
 
 ## Core principles
 
@@ -79,22 +85,22 @@ If auth exists but the server is still starting, the grant route enters
 
 ```mermaid
 flowchart TD
-  A["Deep link or direct entry"] --> B["useDeepLink normalizes params"]
+  A["Deep link or direct entry"] --> B["Legacy route normalizes request parameters"]
   B --> C["/connect?sessionId&secret&scopes"]
   C --> D["Optional prefetch: claim session + verify builder"]
   D --> E["Connector/import run"]
   E --> F["/grant?sessionId&secret&scopes"]
-  F --> G["useGrantFlow"]
+  F --> G["Legacy approval flow"]
   G --> H["Claim + verify if not already prefetched"]
   H --> I["Consent screen"]
-  I -->|Cancel| J["denySession (best effort) then navigate home"]
+  I -->|Cancel| J["Attempt to deny the session, then navigate home"]
   I -->|Allow| K{"Auth available?"}
   K -->|No| L["Error with account.vana.org handoff"]
   K -->|Yes| M{"Personal Server ready?"}
   M -->|No| N["preparing-server"]
   N --> M
-  M -->|Yes| O["createGrant"]
-  O --> P["approveSession"]
+  M -->|Yes| O["Create the grant"]
+  O --> P["Approve the session"]
   P --> Q["success"]
 ```
 
@@ -148,11 +154,11 @@ Notes:
 
 ## Auth and deep-link behavior
 
-`useDeepLink` is responsible for normalizing external entry into app routes.
+The retired interface normalized external entry into its own routes.
 
-Current behavior:
+Behavior of the retired interface:
 
-- `vana://connect?...` deep links are normalized into `/connect` or `/grant`
+- grant query params on any route are normalized into `/connect` or `/grant`
 - when `masterKeySig` is present, the app derives the wallet address and restores
   auth state
 - special auth-only session IDs may redirect to a dedicated route such as
@@ -201,7 +207,7 @@ infinite retry loops on expired sessions.
 
 If the user clicks Cancel on the consent screen:
 
-- the app makes a best-effort `denySession` call for real sessions
+- the app attempted to deny real sessions
 - deny failure does not block navigation away
 - the route then navigates home
 
@@ -211,14 +217,3 @@ If the user clicks Cancel on the consent screen:
 - demo sessions skip the real relay/builder/personal-server network path
 - non-grant connect entries may still use app-level context such as `appId`, but
   that is not the canonical contract for real grant sessions
-
-## Where to look
-
-- URL parsing/building: `src/lib/grant-params.ts`
-- Deep-link normalization: `src/hooks/use-deep-link.ts`
-- Connect orchestration: `src/pages/connect/use-connect-page.ts`
-- Grant orchestration: `src/pages/grant/use-grant-flow.ts`
-- Session Relay client: `src/services/sessionRelay.ts`
-- Builder verification: `src/services/builder.ts`
-- Personal Server client: `src/services/personalServer.ts`
-- Pending approval retry: `src/hooks/usePendingApproval.ts`

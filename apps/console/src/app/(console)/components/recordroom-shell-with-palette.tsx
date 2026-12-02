@@ -23,18 +23,23 @@
 
 import { RecordroomShell } from "@pdpp/brand-react";
 import type { ReactNode } from "react";
+import { useAskNavItems } from "./ask-nav.tsx";
 import { useCommandPalette } from "./command-palette.tsx";
+import { LiveStatusStrip } from "./live-provider.tsx";
 
 interface RecordroomShellWithPaletteProps {
   build?: string;
   children: ReactNode;
   host?: string;
+  showLiveStatus?: boolean;
 }
 
-export function RecordroomShellWithPalette({ build, children, host }: RecordroomShellWithPaletteProps) {
+export function RecordroomShellWithPalette({ build, children, showLiveStatus = true }: RecordroomShellWithPaletteProps) {
   const { toggle } = useCommandPalette();
+  const extraNavItems = useAskNavItems();
   return (
-    <RecordroomShell build={build} host={host} onJump={toggle}>
+    <RecordroomShell {...(extraNavItems ? { extraNavItems } : {})} build={build} onJump={toggle}>
+      {showLiveStatus ? <LiveStatusStrip /> : null}
       {children}
     </RecordroomShell>
   );

@@ -19,6 +19,11 @@
  * (see `HOSTED_UI_CSS_PATH` and `HOSTED_UI_CSS`).
  */
 
+import { readFileSync } from "node:fs";
+import { HOSTED_UI_FONT_CSS } from "./hosted-ui-fonts.ts";
+
+import { DATACONNECT_PRODUCT_IDENTITY } from "../vendor/brand-react/src/product-identity.ts";
+
 export const HOSTED_UI_CSS_PATH = "/__pdpp/hosted-ui.css";
 export const HOSTED_UI_BRAND_MARKER = "data-pdpp-hosted-ui";
 export const HOSTED_UI_THEME_COOKIE_NAME = "pdpp-theme";
@@ -27,6 +32,7 @@ type HostedThemeChoice = "light" | "dark" | "system";
 
 interface HostedDocumentArgs {
   body: string;
+  consoleStyle?: boolean;
   providerName: unknown;
   themeChoice?: unknown;
   title: unknown;
@@ -100,21 +106,50 @@ export function escapeHtml(input: unknown): string {
 }
 
 // ─── PDPP mark (server-side SVG) ─────────────────────────────────────────────
-// Geometry mirrors apps/site/src/components/PdppLogo.tsx so the reference
-// pages carry the same mark as the website. Keep in sync.
-
+// Geometry and colors mirror packages/operator-ui/src/components/pdpp-logo.tsx
+// (the canonical light/dark-aware mark) and apps/console/public/brand/
+// pdpp-mark.svg / pdpp-mark-dark.svg so the reference pages carry the exact
+// same mark as the console. Keep all six constants in sync with that file.
 const HUMAN = "oklch(0.52 0.11 45)";
 const PROTOCOL = "oklch(0.58 0.18 253)";
-const COUNTER = "oklch(0.985 0.005 85)";
+const COUNTER_LIGHT = "oklch(0.985 0.005 85)";
+const HUMAN_NIGHT = "oklch(0.72 0.12 45)";
+const PROTOCOL_NIGHT = "oklch(0.74 0.16 253)";
+const COUNTER_NIGHT = "oklch(0.16 0.01 60)";
 
-export function renderPdppMark({ size = 28, title = "PDPP" } = {}) {
+export function renderPdppMark({ size = 28, title = "PDPP", surface = "light" }: { size?: number; title?: string; surface?: "light" | "dark" } = {}) {
+  const safeTitle = escapeHtml(title);
+  const labelAttr = title ? `role="img" aria-label="${safeTitle}"` : 'role="presentation" aria-hidden="true"';
+  const warm = surface === "dark" ? HUMAN_NIGHT : HUMAN;
+  const cool = surface === "dark" ? PROTOCOL_NIGHT : PROTOCOL;
+  const counter = surface === "dark" ? COUNTER_NIGHT : COUNTER_LIGHT;
+  return (
+    `<svg class="hosted-ui-mark" viewBox="0 0 200 200" width="${size}" height="${size}" ${labelAttr}>` +
+    `<path d="M 40 30 L 40 170 L 60 170 L 60 116 L 100 116 Q 105 116 105 110 L 105 30 Z" fill="${warm}"/>` +
+    `<path d="M 105 30 L 105 110 Q 105 116 100 116 L 60 116 L 60 170 L 80 170 L 80 136 L 125 136 Q 155 136 155 103 Q 155 30 105 30 Z" fill="${cool}"/>` +
+    `<circle cx="105" cy="73" r="18" fill="${counter}"/>` +
+    "</svg>"
+  );
+}
+
+// ─── DataConnect mark (server-side SVG) ──────────────────────────────────────
+// Geometry mirrors apps/console/public/brand/dataconnect-mark.svg so the hosted
+// pages carry the same product mark as the console. Keep in sync
+// (test/hosted-ui-theme-and-mark.test.ts compares the two).
+
+export function renderDataConnectMark({ size = 28, title = DATACONNECT_PRODUCT_IDENTITY.name } = {}) {
   const safeTitle = escapeHtml(title);
   const labelAttr = title ? `role="img" aria-label="${safeTitle}"` : 'role="presentation" aria-hidden="true"';
   return (
-    `<svg class="hosted-ui-mark" viewBox="0 0 200 200" width="${size}" height="${size}" ${labelAttr}>` +
-    `<path d="M 40 30 L 40 170 L 60 170 L 60 116 L 100 116 Q 105 116 105 110 L 105 30 Z" fill="${HUMAN}"/>` +
-    `<path d="M 105 30 L 105 110 Q 105 116 100 116 L 60 116 L 60 170 L 80 170 L 80 136 L 125 136 Q 155 136 155 103 Q 155 30 105 30 Z" fill="${PROTOCOL}"/>` +
-    `<circle cx="105" cy="73" r="18" fill="${COUNTER}"/>` +
+    `<svg class="hosted-ui-mark" viewBox="0 0 832 832" width="${size}" height="${size}" ${labelAttr}>` +
+    '<defs><linearGradient id="hosted-ui-dataconnect-mark-bg" x1="416" x2="416" y1="0" y2="832" gradientUnits="userSpaceOnUse">' +
+    '<stop offset="0.100024" stop-color="#304DC0"/>' +
+    '<stop offset="0.578171" stop-color="#121265"/>' +
+    '<stop offset="0.956731" stop-color="#090939"/>' +
+    "</linearGradient></defs>" +
+    '<rect fill="url(#hosted-ui-dataconnect-mark-bg)" height="832" rx="183" width="832"/>' +
+    '<path d="M188.955 197.596C309.404 197.596 407.047 295.552 407.047 416C407.047 536.449 309.404 634.405 188.955 634.405C187.051 634.405 185.153 634.38 183.262 634.332C161.511 633.772 150.635 633.492 140.716 623.315C130.797 613.137 130.797 599.88 130.797 573.367V258.633C130.797 232.12 130.797 218.864 140.716 208.686C150.636 198.508 161.511 198.229 183.262 197.669C185.154 197.621 187.051 197.596 188.955 197.596Z" fill="white"/>' +
+    '<path d="M657.638 634.404C537.19 634.404 439.547 536.449 439.547 416.001C439.547 295.552 537.19 197.596 657.638 197.596C659.542 197.596 661.44 197.621 663.332 197.669C685.082 198.229 695.958 198.509 705.877 208.686C715.797 218.864 715.797 232.121 715.797 258.634L715.797 573.368C715.797 599.88 715.797 613.136 705.877 623.314C695.957 633.492 685.082 633.772 663.331 634.331C661.44 634.379 659.542 634.404 657.638 634.404Z" fill="white"/>' +
     "</svg>"
   );
 }
@@ -124,67 +159,36 @@ export function renderPdppMark({ size = 28, title = "PDPP" } = {}) {
 // hosted-ui layer. No fontsource imports — these pages fall back to system UI
 // until font weights load from the website. Reference-only by design.
 
-export const HOSTED_UI_CSS = `:root {
-  --font-sans: "Geist Variable", "Geist", ui-sans-serif, system-ui, -apple-system, sans-serif;
-  --font-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+// Values below mirror apps/console/src/styles/ink-carbon.css (:root and
+// [data-theme="dark"]) so a hosted page and the console render the same
+// palette, radii, and font stack. Font stack has no web-font fetch — the
+// hosted UI is a security-sensitive first-party surface and does not load
+// third-party font CDNs; it falls back to the closest installed system
+// faces until (if ever) fonts are self-hosted.
+// Font delivery now supersedes the historical system-only notes above: the
+// allowlisted hosted asset adapter serves the shared packaged Inter files.
+const motionTokens = readFileSync(new URL("../vendor/brand/styles/tokens/motion.css", import.meta.url), "utf8");
+const approvalTypeTokens = readFileSync(new URL("../vendor/brand/styles/tokens/approval-type.css", import.meta.url), "utf8");
+const interactionRules = readFileSync(new URL("../vendor/brand/styles/interaction.css", import.meta.url), "utf8");
+// The console's tokens, generated by scripts/generate-hosted-ui-tokens.ts; never hand-set colours here.
+const consoleTokens = readFileSync(new URL("./hosted-ui-tokens.generated.css", import.meta.url), "utf8");
 
-  --background: oklch(0.99 0.002 95);
-  --foreground: oklch(0.13 0 0);
-  --card: oklch(1 0 0);
-  --primary: oklch(0.580 0.172 253.7);
-  --primary-foreground: oklch(0.99 0 0);
-  --muted: oklch(0.96 0 0);
-  --muted-foreground: oklch(0.50 0 0);
-  --destructive: oklch(0.55 0.20 27);
-  --destructive-foreground: oklch(0.99 0 0);
-  --border: oklch(0.94 0 0);
-  --input: oklch(0.91 0 0);
-  --success: oklch(0.52 0.15 150);
-  --warning: oklch(0.62 0.15 70);
-  --human: oklch(0.52 0.09 45);
-  --human-wash: oklch(0.52 0.09 45 / 0.07);
-  --radius: 0.5rem;
-  color-scheme: light;
-}
+export const HOSTED_UI_CSS = `${HOSTED_UI_FONT_CSS}
+${approvalTypeTokens}
+${consoleTokens}
+:root {
+  /* Named faces only where they resolve without a fetch. The stack used to
+   * lead with "Inter" and "JetBrains Mono" while importing neither, so every
+   * hosted page rendered in system UI under a stylesheet that claimed
+   * otherwise. This surface deliberately loads no third-party font CDN — it
+   * is a security-sensitive first-party auth surface — so the honest stack is
+   * the system one, which on the platforms the console targets resolves to
+   * very nearly the same shapes. */
+  --font-sans: var(--approval-font-family);
+  --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
 
-html[data-theme="dark"] {
-  --background: oklch(0.16 0.005 260);
-  --foreground: oklch(0.985 0.004 85);
-  --card: oklch(0.205 0.006 260);
-  --primary: oklch(0.68 0.15 253.7);
-  --primary-foreground: oklch(0.11 0.008 260);
-  --muted: oklch(0.25 0.007 260);
-  --muted-foreground: oklch(0.72 0.01 260);
-  --destructive: oklch(0.70 0.18 27);
-  --destructive-foreground: oklch(0.11 0.008 260);
-  --border: oklch(1 0 0 / 0.12);
-  --input: oklch(1 0 0 / 0.18);
-  --success: oklch(0.70 0.14 150);
-  --warning: oklch(0.78 0.13 78);
-  --human: oklch(0.68 0.10 45);
-  --human-wash: oklch(0.68 0.10 45 / 0.14);
-  color-scheme: dark;
-}
-
-@media (prefers-color-scheme: dark) {
-  html[data-theme="system"] {
-    --background: oklch(0.16 0.005 260);
-    --foreground: oklch(0.985 0.004 85);
-    --card: oklch(0.205 0.006 260);
-    --primary: oklch(0.68 0.15 253.7);
-    --primary-foreground: oklch(0.11 0.008 260);
-    --muted: oklch(0.25 0.007 260);
-    --muted-foreground: oklch(0.72 0.01 260);
-    --destructive: oklch(0.70 0.18 27);
-    --destructive-foreground: oklch(0.11 0.008 260);
-    --border: oklch(1 0 0 / 0.12);
-    --input: oklch(1 0 0 / 0.18);
-    --success: oklch(0.70 0.14 150);
-    --warning: oklch(0.78 0.13 78);
-    --human: oklch(0.68 0.10 45);
-    --human-wash: oklch(0.68 0.10 45 / 0.14);
-    color-scheme: dark;
-  }
+  /* Colours, corners and sizes come from the console's token files through
+   hosted-ui-tokens.generated.css (prepended above); no palette is set here. */
 }
 
 *, *::before, *::after { box-sizing: border-box; }
@@ -200,25 +204,9 @@ html {
 body {
   margin: 0;
   min-height: 100vh;
-  background:
-    radial-gradient(circle at top left, oklch(0.52 0.09 45 / 0.06), transparent 28rem),
-    linear-gradient(180deg, oklch(1 0 0) 0%, var(--background) 14rem);
+  background: var(--background);
   color: var(--foreground);
   font-family: var(--font-sans);
-}
-
-html[data-theme="dark"] body {
-  background:
-    radial-gradient(circle at top left, oklch(0.68 0.10 45 / 0.12), transparent 28rem),
-    linear-gradient(180deg, oklch(0.22 0.006 260) 0%, var(--background) 14rem);
-}
-
-@media (prefers-color-scheme: dark) {
-  html[data-theme="system"] body {
-    background:
-      radial-gradient(circle at top left, oklch(0.68 0.10 45 / 0.12), transparent 28rem),
-      linear-gradient(180deg, oklch(0.22 0.006 260) 0%, var(--background) 14rem);
-  }
 }
 
 a { color: inherit; }
@@ -255,27 +243,21 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   color: var(--muted-foreground);
 }
 
-/* ─── Semantic surfaces (match /pdpp-brand/styles/components.css) ──────────── */
+/* ─── Semantic surfaces (mirrors Ink Carbon's [data-surface] in
+   apps/console/src/app/globals.css — square paper, left-rule accent,
+   no shadow, no rounding) ──────────────────────────────────────── */
 [data-surface="human"] {
-  border-top: 1px solid var(--border);
-  border-right: 1px solid var(--border);
-  border-bottom: 1px solid var(--border);
+  border: 1px solid var(--border);
   border-left: 2px solid var(--human);
-  background-image: linear-gradient(to bottom, var(--human-wash), transparent 35%);
   background-color: var(--card);
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.04), 0 1px 3px rgb(0 0 0 / 0.02);
-  border-radius: 0.75rem;
+  border-radius: var(--radius);
 }
 
 [data-surface="protocol"] {
-  border-top: 1px solid var(--border);
-  border-right: 1px solid var(--border);
-  border-bottom: 1px solid var(--border);
+  border: 1px solid var(--border);
   border-left: 2px solid var(--primary);
-  background-image: linear-gradient(to right, oklch(0.580 0.172 253.7 / 0.04), transparent 70%);
   background-color: var(--card);
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.04), 0 1px 3px rgb(0 0 0 / 0.02);
-  border-radius: 0.75rem;
+  border-radius: var(--radius);
 }
 
 /* ─── Authorship classes (three-class trust model) ──────────────────────
@@ -323,29 +305,40 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   justify-content: center;
   width: 2.5rem;
   height: 2.5rem;
-  border-radius: 0.625rem;
-  background: var(--muted, oklch(0.94 0.005 85));
+  border-radius: var(--radius);
+  background: var(--muted);
   color: var(--muted-foreground);
   font-weight: 600;
   font-size: 0.9375rem;
   letter-spacing: 0.02em;
   flex-shrink: 0;
 }
+.hosted-ui-client-identity-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  min-width: 0;
+}
 .hosted-ui-client-identity-name {
   font-weight: 600;
+  font-size: 1rem;
 }
-.hosted-ui-unverified-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.25rem;
-  padding: 0.125rem 0.5rem;
-  border-radius: 999px;
-  border: 1px solid var(--border);
+.hosted-ui-client-identity-domain {
+  font-size: 0.8125rem;
   color: var(--muted-foreground);
-  font-size: 0.6875rem;
+  overflow-wrap: anywhere;
+}
+/* Trust status as a neutral fact line, not a badge. The unverified state is
+ * unconditional today (no trust registry exists), and a badge that cannot
+ * vary reads as a warning about an app that has done nothing wrong. */
+.hosted-ui-client-trust {
+  margin: 0;
+  font-size: 0.8125rem;
+  color: var(--muted-foreground);
+}
+.hosted-ui-client-trust[data-trust="registered"] {
+  color: var(--human, var(--foreground));
   font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
 }
 .hosted-ui-client-policy-links {
   display: flex;
@@ -376,20 +369,50 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   padding-bottom: 0.25rem;
 }
 
-.hosted-ui-wordmark {
+/* The instance is the header's only identity, so it carries the weight the
+ * PDPP wordmark used to take. */
+.hosted-ui-provider {
   font-weight: 600;
   font-size: 0.9375rem;
   letter-spacing: -0.01em;
   color: var(--foreground);
 }
 
-.hosted-ui-provider {
-  margin-left: auto;
-  font-size: 0.8125rem;
+.hosted-ui-footer {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 1rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--border);
   color: var(--muted-foreground);
+}
+.hosted-ui-footer-attribution-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: inherit;
+  text-decoration: none;
+}
+@media (hover: hover) and (pointer: fine) {
+.hosted-ui-footer-attribution-link:hover .hosted-ui-footer-attribution {
+  text-decoration: underline;
+}
+}
+.hosted-ui-footer-attribution {
+  font-size: 0.75rem;
+  letter-spacing: 0.01em;
 }
 
 .hosted-ui-mark { display: block; }
+
+/* Allow and Cancel as a pair, primary rightmost. */
+.hosted-ui-decision-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.75rem;
+  margin-top: 1.5rem;
+}
 
 .hosted-ui-intro {
   display: flex;
@@ -444,7 +467,7 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
 .hosted-ui-streams li {
   border: 1px solid var(--border);
   background: var(--card);
-  border-radius: 0.5rem;
+  border-radius: var(--radius);
   padding: 0.5rem 0.75rem;
   font-size: 0.8125rem;
 }
@@ -473,13 +496,16 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   align-items: start;
   padding: 0.75rem 0.875rem;
   border: 1px solid var(--border);
-  border-radius: 0.625rem;
+  border-radius: var(--radius);
   background: var(--card);
   cursor: pointer;
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .hosted-ui-option:hover {
   background: var(--muted);
+}
 }
 
 .hosted-ui-option:has(input:checked) {
@@ -527,31 +553,24 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
 }
 
 .hosted-ui-option-meta {
-  font-family: var(--font-mono);
   font-size: 0.75rem;
   line-height: 1.45;
   color: var(--muted-foreground);
   overflow-wrap: anywhere;
 }
 
-/* Compact per-row source-kind badge (FIX 3: presenter clutter) — used
- * instead of the full "Source kind: connector" text line when every row on
- * the picker shares one resolved kind and a single summary line above the
- * list already states it. */
-.hosted-ui-option-source-kind-badge {
-  display: inline-flex;
-  align-items: center;
+/* Per-row provenance, shown ONLY where rows genuinely differ. The uniform
+ * "connector" badge and its "All sources below are connector-backed" summary
+ * are gone: source.kind's audience is the client, and a value identical on
+ * every row carried zero bits while occupying a slot on all of them. What
+ * survives is the mixed-kind case, worded as a consequence for the owner
+ * rather than as the raw enum. */
+.hosted-ui-option-source-kind {
+  display: block;
   margin-top: 0.25rem;
-  padding: 0.0625rem 0.375rem;
-  border-radius: 999px;
-  border: 1px solid var(--border);
+  font-size: 0.75rem;
   color: var(--muted-foreground);
-  font-size: 0.6875rem;
 }
-.hosted-ui-option-source-kind-badge code {
-  font-family: var(--font-mono);
-}
-.hosted-ui-source-kind-summary,
 .hosted-ui-fields-timerange-summary {
   margin: 0 0 0.5rem;
   font-size: 0.8125rem;
@@ -559,14 +578,15 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
 }
 
 .hosted-ui-option-source {
-  border: 1px solid var(--border);
-  border-radius: 0.75rem;
-  padding: 0.25rem 0.75rem 0.75rem;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  padding: 0;
   margin: 0;
-  background: var(--card);
+  background: transparent;
 }
 .hosted-ui-option-source-legend {
-  padding: 0 0.25rem;
+  padding: 0;
   display: block;
   width: 100%;
 }
@@ -574,11 +594,13 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   background: transparent;
   border: none;
   box-shadow: none;
-  padding: 0.5rem 0.25rem;
+  padding: 0.75rem 0;
   margin: 0;
 }
+@media (hover: hover) and (pointer: fine) {
 .hosted-ui-option-source-legend .hosted-ui-option:hover {
   background: transparent;
+}
 }
 .hosted-ui-option-source-legend .hosted-ui-option:has(input:checked) {
   border: none;
@@ -589,7 +611,7 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   display: grid;
   gap: 0.375rem;
   padding: 0.5rem 0.25rem 0.25rem 1.75rem;
-  border-top: 1px dashed var(--border);
+  border-top: 1px solid var(--border);
 }
 
 .hosted-ui-option-streams-empty {
@@ -620,28 +642,30 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
 }
 
 .hosted-ui-access-mode {
+  min-width: 0;
   display: grid;
   gap: 0.375rem;
-  margin: 0 0 1rem;
-  padding: 0.625rem 0.875rem 0.75rem;
-  border: 1px solid var(--border);
-  border-radius: 0.75rem;
-  background: var(--card);
+  margin: 0;
+  padding: 0.75rem 0;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
 }
 .hosted-ui-access-mode-legend {
-  padding: 0 0.25rem;
-  font-size: 0.75rem;
-  font-weight: 500;
-  letter-spacing: 0.025em;
-  text-transform: uppercase;
-  color: var(--muted-foreground);
+  padding: 0;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  letter-spacing: normal;
+  text-transform: none;
+  color: var(--foreground);
 }
 .hosted-ui-access-mode-option {
   display: grid;
   grid-template-columns: auto 1fr;
   gap: 0.625rem;
   align-items: start;
-  padding: 0.375rem 0.25rem;
+  padding: 0.5rem 0;
   cursor: pointer;
   font-size: 0.8125rem;
 }
@@ -663,12 +687,6 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   color: var(--muted-foreground);
 }
 
-.hosted-ui-expiry-note {
-  margin: 0.5rem 0 0;
-  font-size: 0.8125rem;
-  color: var(--muted-foreground);
-}
-
 .hosted-ui-actions {
   display: flex;
   gap: 0.75rem;
@@ -678,37 +696,54 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
 
 .hosted-ui-button {
   appearance: none;
-  border-radius: 0.5rem;
+  border-radius: var(--radius-control);
   padding: 0.625rem 1.125rem;
   font-size: 0.9375rem;
   font-weight: 500;
   line-height: 1.2;
   font-family: inherit;
   cursor: pointer;
+  min-height: 44px;
   border: 1px solid var(--border);
   background: var(--card);
   color: var(--foreground);
-  transition: background-color 150ms, border-color 150ms;
+  transition: none;
 }
+@media (hover: hover) and (pointer: fine) {
 .hosted-ui-button:hover { background: var(--muted); }
-.hosted-ui-button:focus-visible {
-  outline: 2px solid var(--primary);
-  outline-offset: 2px;
 }
 .hosted-ui-button[data-variant="primary"] {
-  background: var(--primary);
-  color: var(--primary-foreground);
+  background: var(--human);
+  color: var(--human-foreground);
   border-color: transparent;
 }
+@media (hover: hover) and (pointer: fine) {
 .hosted-ui-button[data-variant="primary"]:hover {
-  background: oklch(0.52 0.172 253.7);
+  filter: brightness(0.94);
+}
+}
+/* The refusal. Declining is not an error and is not dressed as one — but it
+ * must not read as a second primary either. Copper (--human) is reserved for
+ * the owner's consent act, so Allow is the only filled control in the pair. */
+.hosted-ui-button[data-variant="ghost"] {
+  background: transparent;
+  color: var(--muted-foreground);
+  border-color: var(--border);
+}
+@media (hover: hover) and (pointer: fine) {
+.hosted-ui-button[data-variant="ghost"]:hover {
+  background: var(--muted);
+  color: var(--foreground);
+}
 }
 .hosted-ui-button[data-variant="danger"] {
   color: var(--destructive);
   border-color: var(--border);
 }
+@media (hover: hover) and (pointer: fine) {
 .hosted-ui-button[data-variant="danger"]:hover {
-  background: oklch(0.55 0.20 27 / 0.08);
+  background: color-mix(in oklch, var(--destructive) 8%, transparent);
+}
 }
 
 .hosted-ui-form { display: contents; }
@@ -727,13 +762,13 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   font: inherit;
   padding: 0.625rem 0.75rem;
   border: 1px solid var(--input);
-  border-radius: 0.5rem;
+  border-radius: var(--radius-control);
   background: var(--card);
   color: var(--foreground);
 }
 .hosted-ui-field input:focus-visible {
-  outline: 2px solid var(--primary);
-  outline-offset: 1px;
+
+
   border-color: var(--primary);
 }
 
@@ -747,20 +782,20 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
 }
 
 .hosted-ui-error {
-  border: 1px solid oklch(0.55 0.20 27 / 0.25);
-  background: oklch(0.55 0.20 27 / 0.06);
+  border: 1px solid color-mix(in oklch, var(--destructive) 25%, transparent);
+  background: color-mix(in oklch, var(--destructive) 6%, transparent);
   color: var(--destructive);
   padding: 0.625rem 0.875rem;
-  border-radius: 0.5rem;
+  border-radius: var(--radius);
   font-size: 0.875rem;
 }
 
 .hosted-ui-warning {
-  border: 1px solid oklch(0.78 0.16 78 / 0.45);
-  background: oklch(0.78 0.16 78 / 0.08);
+  border: 1px solid color-mix(in oklch, var(--warning) 45%, transparent);
+  background: color-mix(in oklch, var(--warning) 8%, transparent);
   color: var(--foreground);
   padding: 0.75rem 0.875rem;
-  border-radius: 0.5rem;
+  border-radius: var(--radius);
   font-size: 0.875rem;
   display: flex;
   flex-direction: column;
@@ -771,7 +806,7 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   font-size: 0.8125rem;
   letter-spacing: 0.025em;
   text-transform: uppercase;
-  color: oklch(0.45 0.12 60);
+  color: var(--warning);
 }
 .hosted-ui-warning-body {
   color: var(--foreground);
@@ -785,7 +820,7 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
 .hosted-ui-result-mark {
   width: 2rem;
   height: 2rem;
-  border-radius: 9999px;
+  border-radius: var(--radius);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -794,7 +829,7 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   flex-shrink: 0;
 }
 .hosted-ui-result-mark[data-tone="success"] {
-  background: oklch(0.52 0.15 150 / 0.14);
+  background: color-mix(in oklch, var(--success) 14%, transparent);
   color: var(--success);
 }
 .hosted-ui-result-mark[data-tone="neutral"] {
@@ -802,7 +837,7 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   color: var(--muted-foreground);
 }
 .hosted-ui-result-mark[data-tone="danger"] {
-  background: oklch(0.55 0.20 27 / 0.12);
+  background: color-mix(in oklch, var(--destructive) 12%, transparent);
   color: var(--destructive);
 }
 .hosted-ui-result-body {
@@ -816,7 +851,495 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   font-size: 0.75rem;
   margin-top: 0.5rem;
 }
-`;
+
+/* ─── Disclosure control ────────────────────────────────────────────────
+ * The accordion's disclosure affordance used to be an ::after generated text
+ * ("Choose data" / "Hide data") with no hit target of its own, sharing one
+ * row with a checkbox that does something entirely different: the checkbox
+ * grants the source, the disclosure only reveals its streams. On a phone one
+ * tap had two plausible outcomes, and the generated text could not be
+ * targeted, labelled, or sized.
+ *
+ * It is a real element now, with its own hit area, sitting beside the
+ * checkbox rather than on top of it. */
+.hosted-ui-disclosure {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 0.5rem;
+  border: none;
+  background: transparent;
+  color: var(--muted-foreground);
+  font: inherit;
+  font-size: 0.75rem;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+@media (hover: hover) and (pointer: fine) {
+.hosted-ui-disclosure:hover { color: var(--foreground); }
+}
+.hosted-ui-disclosure-chevron {
+  display: block;
+  transition: none;
+}
+.hosted-ui-option-source[open] .hosted-ui-disclosure-chevron {
+  transform: rotate(90deg);
+}
+.hosted-ui-disclosure-label { white-space: nowrap; }
+
+/* ─── Small screens ─────────────────────────────────────────────────────
+ * There were no width breakpoints at all before this — the only two @media
+ * blocks in the file were prefers-color-scheme. A consent screen is a
+ * thing people reach from a phone, mid-task, from an app that just redirected
+ * them. */
+@media (max-width: 600px) {
+  .hosted-ui-page {
+    padding: 1.5rem 1rem 6.5rem;
+    gap: 1.25rem;
+  }
+
+  /* Full-bleed sheets with 16px gutters: on a narrow viewport the card inset
+   * costs horizontal room the stream labels need more than the border does. */
+  .hosted-ui-surface {
+    padding: 1rem;
+  }
+
+  /* Touch floor. Native checkboxes render ~13-16px; the label row around
+   * them is what the finger actually lands on, so the floor goes there. */
+  .hosted-ui-button,
+  .hosted-ui-option,
+  .hosted-ui-stream-option,
+  .hosted-ui-access-mode-option {
+    min-height: 44px;
+  }
+  .hosted-ui-option,
+  .hosted-ui-stream-option,
+  .hosted-ui-access-mode-option {
+    align-items: center;
+  }
+  .hosted-ui-option input,
+  .hosted-ui-stream-option input,
+  .hosted-ui-access-mode-option input {
+    width: 20px;
+    height: 20px;
+    margin: 0;
+  }
+
+  /* The decision pair stays reachable. Our scope list is far longer than the
+   * five-row scope cards the prior-art corpus ships, so burying Allow and
+   * Cancel past the end of it is the one place a sticky bar earns itself. */
+  .hosted-ui-decision-actions {
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
+    margin: 1.5rem -1rem 0;
+    padding: 0.75rem 1rem;
+    border-top: 1px solid var(--border);
+    background: var(--background);
+  }
+  .hosted-ui-decision-actions .hosted-ui-button {
+    flex: 1 1 auto;
+  }
+
+  /* Bulk controls wrap instead of overflowing. */
+  .hosted-ui-actions {
+    gap: 0.5rem;
+  }
+
+  .hosted-ui-option-streams {
+    padding-left: 1rem;
+  }
+
+  /* Two columns of a max-content label plus prose is a desktop shape. At
+   * 390px it squeezes the value into a ~20ch gutter and wraps every sentence
+   * to five lines. Stack the label above its value instead. */
+  .hosted-ui-kv {
+    grid-template-columns: 1fr;
+    gap: 0.125rem;
+  }
+  .hosted-ui-kv dd + dt {
+    margin-top: 0.625rem;
+  }
+}
+
+/* ─── DataConnect server pages ────────────────────────────────────────
+   Shared by setup, sign-in, approval and device pages. Their palette is the
+   console's own (hosted-ui-tokens.generated.css), the same as every hosted page. */
+.hosted-ui-page.hosted-ui-console-page {
+  max-width: 400px;
+  min-height: 100vh;
+  padding: 2.5rem 1.25rem 3rem;
+  gap: 2rem;
+}
+.hosted-ui-console-page .hosted-ui-header {
+  justify-content: center;
+  gap: 0.625rem;
+  padding: 0;
+}
+.hosted-ui-product-link { display: inline-flex; align-items: center; gap: var(--gap-inline); text-decoration: none; }
+.hosted-ui-console-page .hosted-ui-provider {
+  font-size: 0.9375rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.hosted-ui-console-page .hosted-ui-mark {
+  width: 28px;
+  height: 28px;
+}
+.hosted-ui-console-page .hosted-ui-footer,
+.hosted-ui-console-page .pdpp-eyebrow {
+  display: none;
+}
+.hosted-ui-console-page .hosted-ui-intro {
+  gap: 0.625rem;
+}
+.hosted-ui-console-page .pdpp-display {
+  margin: 0;
+  font-size: 26px;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.022em;
+}
+.hosted-ui-console-page .pdpp-body-lg {
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: 1rem;
+  line-height: 1.5;
+}
+.hosted-ui-console-page .hosted-ui-surface {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.hosted-ui-console-page .hosted-ui-field {
+  gap: 0.5rem;
+  margin-top: 1rem;
+}
+.hosted-ui-console-page .hosted-ui-field label {
+  color: var(--foreground);
+  font-size: 0.8125rem;
+  font-weight: 500;
+}
+.hosted-ui-console-page .hosted-ui-field input {
+  width: 100%;
+  min-height: 42px;
+  border-radius: var(--radius-control);
+  background: var(--card);
+}
+.hosted-ui-console-page .hosted-ui-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0 0.875rem;
+  border-radius: var(--radius-control);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1.2;
+}
+.hosted-ui-console-page .hosted-ui-button[data-variant="primary"] {
+  background: var(--foreground);
+  color: var(--background);
+  border-color: var(--foreground);
+}
+.hosted-ui-console-page .hosted-ui-actions {
+  margin-top: 1.25rem;
+  width: 100%;
+}
+.hosted-ui-console-page .hosted-ui-actions > .hosted-ui-button {
+  width: 100%;
+}
+.hosted-ui-console-page .hosted-ui-consent-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, max-content));
+  gap: 0.75rem;
+}
+.hosted-ui-console-page .hosted-ui-consent-pair .hosted-ui-actions {
+  margin-top: 0;
+}
+.hosted-ui-console-page .hosted-ui-consent-pair .hosted-ui-button {
+  width: 100%;
+}
+.hosted-ui-console-page .hosted-ui-error {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--destructive);
+  font-size: 0.8125rem;
+}
+.hosted-ui-console-page .hosted-ui-kv {
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+.hosted-ui-console-page a.hosted-ui-button {
+  text-decoration: none;
+}
+.hosted-ui-console-page .hosted-ui-result-mark {
+  display: none;
+}
+.hosted-ui-console-page .hosted-ui-details {
+  margin-top: 0.5rem;
+  color: var(--muted-foreground);
+  font-size: 0.8125rem;
+}
+.hosted-ui-console-page .hosted-ui-details > summary {
+  cursor: pointer;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+}
+.hosted-ui-console-page .hosted-ui-details dd {
+  overflow-wrap: anywhere;
+}
+.hosted-ui-console-page .hosted-ui-consent-summary {
+  display: grid;
+  gap: 0.5rem;
+}
+.hosted-ui-console-page .hosted-ui-consent-summary > p {
+  margin: 0.5rem 0 0;
+  color: var(--muted-foreground);
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+.hosted-ui-console-page .hosted-ui-client-trust {
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: 0.8125rem;
+}
+.hosted-ui-console-page .hosted-ui-trust-verified {
+  color: var(--success);
+  font-weight: 500;
+}
+.hosted-ui-console-page .hosted-ui-consent-source {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 44px;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.9375rem;
+}
+.hosted-ui-console-page .hosted-ui-consent-source input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--foreground);
+}
+.hosted-ui-console-page .hosted-ui-batch-sources {
+  display: grid;
+  gap: 0.25rem;
+}
+.hosted-ui-console-page .hosted-ui-consent-source-row {
+  border-bottom: 1px solid var(--border);
+}
+.hosted-ui-console-page .hosted-ui-consent-source-row > .hosted-ui-consent-source {
+  border-bottom: 0;
+}
+.hosted-ui-console-page .hosted-ui-consent-source-row > .hosted-ui-details {
+  margin-top: 0;
+}
+.hosted-ui-console-page .hosted-ui-consent-source-row > .hosted-ui-details > summary {
+  padding-left: 2.5rem;
+}
+.hosted-ui-console-page .hosted-ui-consent-pair > form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.hosted-ui-console-page .hosted-ui-consent-pair > .hosted-ui-actions {
+  margin: 0;
+}
+.hosted-ui-console-page .hosted-ui-consent-pair .hosted-ui-button[data-variant="ghost"] {
+  color: var(--foreground);
+  border-color: var(--border);
+}
+.hosted-ui-console-page .hosted-ui-code {
+  font-family: var(--font-sans);
+  font-size: 0.9375rem;
+  letter-spacing: 0.08em;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 600px) {
+  .hosted-ui-page.hosted-ui-console-page {
+    padding: 1.5rem 1rem 3rem;
+    gap: 1.75rem;
+  }
+  .hosted-ui-console-page .pdpp-display {
+    font-size: 23px;
+  }
+}
+
+@media (max-width: 480px) {
+  .hosted-ui-console-page .hosted-ui-consent-pair {
+    gap: 0.5rem;
+  }
+  .hosted-ui-console-page .hosted-ui-consent-pair .hosted-ui-button {
+    padding-inline: 0.5rem;
+  }
+}
+/* The approval actions follow the decision facts in reading order. */
+.hosted-ui-console-page:has(.hosted-ui-consent-pair) { gap: 20px; }
+.hosted-ui-console-page:has(.hosted-ui-consent-pair) .hosted-ui-warning-title { color: var(--foreground); }
+.hosted-ui-console-page:has(.hosted-ui-consent-pair) :is(button,summary,a,label) { min-height: 44px; align-content: center; }
+.hosted-ui-console-page .hosted-ui-consent-pair .hosted-ui-source-toggles { display: none; }
+.hosted-ui-console-page .hosted-ui-consent-pair .hosted-ui-button { min-height: 44px; }
+.hosted-ui-console-page:has(.hosted-ui-consent-pair) a { display: inline-flex; align-items: center; }
+.hosted-ui-console-page:has(.hosted-ui-consent-pair) input:not([type="checkbox"]) { min-height: 44px; }
+.hosted-ui-console-page:has(.hosted-ui-consent-pair) :is(.hosted-ui-narrow-stream,.hosted-ui-narrow-field) { display: inline-flex; min-height: 44px; align-items: center; gap: 8px; padding-inline: 4px; }
+.hosted-ui-console-page:has(#hosted-ui-final-review) { min-height: 0; gap: 12px; padding-bottom: 24px; }
+.hosted-ui-console-page .hosted-ui-consent-pair > .hosted-ui-source-toggle { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; min-height: 44px; margin: 0; }
+.hosted-ui-console-page .hosted-ui-consent-pair > .hosted-ui-source-toggle input { width: 18px; height: 18px; margin: 0; accent-color: var(--primary); }
+.hosted-ui-client-mark { flex: 0 0 40px; object-fit: contain; padding: 7px; border-radius: 8px; }
+.hosted-ui-reviewed-check { flex: 0 0 18px; }
+.hosted-ui-consent-head { display: flex; align-items: flex-start; gap: 12px; }
+.hosted-ui-consent-head .hosted-ui-client-monogram { flex: 0 0 40px; }
+.hosted-ui-consent-identity .hosted-ui-authorship { border: 0; padding: 0; }
+.hosted-ui-consent-identity { display: flex; flex-direction: column; gap: 8px; }
+
+.hosted-ui-approval-attention {
+  display: flex;
+  align-items: baseline;
+  gap: 0.375rem;
+  color: var(--foreground);
+}
+.hosted-ui-approval-attention::before {
+  content: "";
+  flex: 0 0 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--warning);
+}
+.hosted-ui-consent-source-mark {
+  width: 2rem;
+  height: 2rem;
+  font-size: 0.8125rem;
+}
+[data-approval-field-limit]:empty { display: none; }
+.hosted-ui-approval-copies {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+/* The picker scrolls separately above the decision buttons. Details follow the form. */
+.hosted-ui-console-page:has(.hosted-ui-picker-scroll) {
+  block-size: 100dvh;
+  min-block-size: 0;
+  padding-block-end: env(safe-area-inset-bottom);
+}
+.hosted-ui-console-page > .hosted-ui-surface:has(.hosted-ui-picker-scroll),
+[data-hosted-mcp-picker-form]:has(> .hosted-ui-picker-scroll) {
+  flex: 1;
+  min-block-size: 0;
+}
+[data-hosted-mcp-picker-form]:has(> .hosted-ui-picker-scroll) {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+.hosted-ui-picker-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-stack);
+  overflow-y: auto;
+  scroll-padding-block: var(--pad-block);
+}
+.hosted-ui-picker-scroll > * {
+  flex-shrink: 0;
+}
+.hosted-ui-surface:has(.hosted-ui-picker-scroll) > .hosted-ui-details {
+  max-block-size: 35dvh;
+  overflow: auto;
+}
+.hosted-ui-picker-scroll + .hosted-ui-consent-pair {
+  padding-block: var(--pad-block) var(--pad-sticky-end);
+  background: var(--background);
+  border-top: var(--hairline) solid var(--border);
+}
+.hosted-ui-consent-pair > [data-approval-summary] {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--foreground);
+}
+.hosted-ui-consent-kinds > [data-approval-note] { margin: 0; }
+.hosted-ui-consent-after { display: flex; flex-direction: column; gap: var(--gap-inline); }
+.hosted-ui-consent-source-mark[src] {
+  padding: 4px;
+  object-fit: contain;
+}
+
+/* Approval-only type roles. Other hosted pages retain their existing size scale. */
+.hosted-ui-console-page:has(.hosted-ui-consent-pair) {
+  letter-spacing: var(--approval-tracking);
+  font-feature-settings: var(--approval-font-features);
+  font-variation-settings: var(--approval-font-variations);
+  font-optical-sizing: var(--approval-optical-sizing);
+  font-synthesis: var(--approval-font-synthesis);
+  text-rendering: var(--approval-text-rendering);
+  -webkit-font-smoothing: var(--approval-font-smoothing);
+  font-stretch: var(--approval-font-stretch);
+  font-kerning: var(--approval-font-kerning);
+  font-size: var(--approval-row-size);
+  line-height: var(--approval-row-leading);
+}
+.hosted-ui-console-page:has(.hosted-ui-consent-pair) .pdpp-display {
+  letter-spacing: var(--approval-title-tracking);
+  font-size: var(--approval-title-size);
+  font-weight: var(--approval-title-weight);
+  line-height: var(--approval-title-leading);
+}
+.hosted-ui-console-page:has(.hosted-ui-consent-pair) :is(.pdpp-body,.pdpp-body-lg,.hosted-ui-consent-source) {
+  font-size: var(--approval-row-size);
+  line-height: var(--approval-row-leading);
+}
+.hosted-ui-console-page:has(.hosted-ui-consent-pair) .hosted-ui-consent-identity [data-authorship="client"] p {
+  font-size: var(--approval-intro-size);
+  font-weight: var(--approval-intro-weight);
+  line-height: var(--approval-intro-leading);
+}
+.hosted-ui-console-page:has(.hosted-ui-consent-pair) :is(.hosted-ui-option-title,.hosted-ui-consent-kinds [data-authorship="protocol"] .hosted-ui-consent-source) {
+  font-weight: var(--approval-row-weight);
+}
+.hosted-ui-console-page:has(.hosted-ui-consent-pair) :is(.pdpp-caption,.pdpp-eyebrow,.hosted-ui-kv dt,.hosted-ui-stream-meta,.hosted-ui-client-claim-disclaimer,.hosted-ui-client-identity-domain,.hosted-ui-client-trust,.hosted-ui-client-policy-links) {
+  font-weight: var(--approval-meta-weight);
+  font-size: var(--approval-meta-size);
+  line-height: var(--approval-meta-leading);
+}
+.hosted-ui-console-page:has(.hosted-ui-consent-pair) :is(.hosted-ui-button,.hosted-ui-source-toggle,label) {
+  text-rendering: var(--approval-control-rendering);
+  font-size: var(--approval-control-size);
+  font-weight: var(--approval-control-weight);
+}
+.hosted-ui-console-page .hosted-ui-consent-pair .hosted-ui-button {
+  line-height: var(--approval-action-leading);
+  font-size: var(--approval-action-size);
+  font-weight: var(--approval-action-weight);
+}
+
+/* Match the console approval's task measure and outlined action, without changing other hosted pages. */
+.hosted-ui-console-page:has(.hosted-ui-consent-pair) .hosted-ui-consent-head {
+  align-self: center;
+  width: min(calc(100vw - 32px), 42rem);
+}
+.hosted-ui-console-page:has(.hosted-ui-consent-pair) .hosted-ui-consent-head > .hosted-ui-intro {
+  min-width: 0;
+}
+.hosted-ui-console-page:has(.hosted-ui-consent-pair) .hosted-ui-consent-pair .hosted-ui-button[data-variant="ghost"] {
+  border: 1.5px solid var(--control-border);
+}
+.hosted-ui-console-page:has(.hosted-ui-consent-pair) .hosted-ui-consent-head .hosted-ui-client-monogram {
+  color: oklch(0.55 0.12 var(--pdpp-monogram-hue));
+  background: oklch(0.55 0.12 var(--pdpp-monogram-hue) / 12%);
+  box-shadow: inset 0 0 0 1px oklch(0.55 0.12 var(--pdpp-monogram-hue) / 42%);
+}
+.hosted-ui-console-page:has(.hosted-ui-consent-pair) .hosted-ui-consent-account {
+  display: block;
+  color: var(--muted-foreground);
+  font-size: var(--approval-meta-size);
+  line-height: var(--approval-meta-leading);
+}
+
+` + motionTokens + interactionRules;
 
 // ─── Render helpers ──────────────────────────────────────────────────────────
 
@@ -856,11 +1379,17 @@ export function renderHostedDocument({
   providerName,
   body,
   themeChoice = "system",
+  consoleStyle = false,
 }: HostedDocumentArgs): string {
   const safeTitle = escapeHtml(title);
   const safeThemeChoice = normalizeHostedThemeChoice(themeChoice);
+  // The mark is an inline SVG with hardcoded fills, not CSS-token-driven, so
+  // it can't react to `system` at paint time the way the token sheet does.
+  // Only an explicit `dark` choice gets the night palette; `system` and
+  // `light` both render the light mark (matches the pre-existing default).
+  const markSurface = safeThemeChoice === "dark" ? "dark" : "light";
   return `<!DOCTYPE html>
-<html lang="en" data-theme="${safeThemeChoice}">
+<html lang="en" data-theme="${safeThemeChoice}"${consoleStyle ? ' data-console-style="true"' : ""}>
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
@@ -869,52 +1398,67 @@ export function renderHostedDocument({
 <link rel="stylesheet" href="${HOSTED_UI_CSS_PATH}" />
 </head>
 <body ${HOSTED_UI_BRAND_MARKER}>
-<main class="hosted-ui-page" aria-labelledby="hosted-ui-page-title">
-${renderBrandHeader({ providerName })}
+<main class="hosted-ui-page${consoleStyle ? " hosted-ui-console-page" : ""}" aria-labelledby="hosted-ui-page-title">
+${renderBrandHeader({ providerName, productBrand: consoleStyle })}
 ${body}
+${consoleStyle ? "" : renderBrandFooter({ surface: markSurface })}
 </main>
 </body>
 </html>`;
 }
 
 /**
- * Short text monogram for the operator-facing instance name (e.g. "Tim's
- * Data Server" -> "TD"). Pure text, never an image — this instance has no
- * uploaded-logo concept, and an instance-name monogram is a distinct thing
- * from the per-CLIENT monogram consent rendering uses for untrusted
- * `logo_uri` (see `buildClientMonogram` in as-consent-ui-helpers.ts) — this
- * one identifies the SERVER, not a requesting app.
+ * Brand header: the instance identity, alone.
+ *
+ * This previously rendered a PDPP mark, the wordmark `PDPP`, a monogram
+ * derived from `PDPP_INSTANCE_NAME`, and then the instance name — four marks
+ * for one party, reading at screenshot scale as the unexplained token
+ * "PDPP TD". Two separate errors:
+ *
+ *  - The monogram was unstyled (`hosted-ui-instance-monogram` appeared in the
+ *    markup and never in the stylesheet), so it was bare text beside the
+ *    wordmark. More basically, spec-core.md:676's monogram rule governs the
+ *    CLIENT — it is a safety fallback for an app whose logo must not be
+ *    fetched. Applying it to the operator inverts it: the server is the one
+ *    party on this page whose identity is not in question.
+ *  - Branding consent with the protocol is a category error. Consent screens
+ *    are branded with the party the owner trusts and is accountable to. Here
+ *    that is the instance; PDPP is the plumbing, and plumbing does not get
+ *    the letterhead.
+ *
+ * PDPP survives as a quiet footer attribution (`renderBrandFooter`) — where
+ * Plaid puts its own wordmark on a bank-branded screen.
  */
-function buildInstanceMonogram(name: string): string {
-  const trimmed = name.trim();
-  if (!trimmed) {
-    return "?";
+export function renderBrandHeader({ providerName, productBrand = false }: {
+  providerName: unknown;
+  productBrand?: boolean;
+}): string {
+  const safeProvider = escapeHtml(String(providerName ?? ""));
+  if (productBrand) {
+    return `<header class="hosted-ui-header">
+  <a class="hosted-ui-product-link" href="/">
+    ${renderDataConnectMark({ size: 28, title: "" })}
+    <span class="hosted-ui-provider" aria-label="DataConnect">DataConnect</span>
+  </a>
+</header>`;
   }
-  const letters = trimmed
-    .split(/\s+/)
-    .slice(0, 2)
-    .map((word) => word.charAt(0))
-    .join("")
-    .toUpperCase();
-  return letters || trimmed.charAt(0).toUpperCase();
+  return `<header class="hosted-ui-header">
+  <span class="hosted-ui-provider" aria-label="Provider">${safeProvider}</span>
+</header>`;
 }
 
 /**
- * Brand header: PDPP protocol mark + wordmark (always "PDPP" — the protocol
- * identity, never configurable) + the operator-facing instance name and its
- * derived monogram (PDPP_INSTANCE_NAME, or PDPP_PROVIDER_NAME as a fallback
- * for existing deployments — see `resolveProviderName` in server/index.ts).
+ * Quiet protocol attribution, at the foot of every hosted page. This is where
+ * the PDPP mark belongs: honest about what runs the flow, without competing
+ * with the instance for the header.
  */
-export function renderBrandHeader({ providerName }: { providerName: unknown }): string {
-  const providerNameString = String(providerName ?? "");
-  const safeProvider = escapeHtml(providerNameString);
-  const safeMonogram = escapeHtml(buildInstanceMonogram(providerNameString));
-  return `<header class="hosted-ui-header">
-  ${renderPdppMark({ size: 28 })}
-  <span class="hosted-ui-wordmark">PDPP</span>
-  <span class="hosted-ui-instance-monogram" aria-hidden="true">${safeMonogram}</span>
-  <span class="hosted-ui-provider" aria-label="Provider">${safeProvider}</span>
-</header>`;
+export function renderBrandFooter({ surface = "light" }: { surface?: "light" | "dark" } = {}): string {
+  return `<footer class="hosted-ui-footer">
+  <a class="hosted-ui-footer-attribution-link" href="https://pdpp.dev">
+  ${renderPdppMark({ size: 14, surface })}
+  <span class="hosted-ui-footer-attribution">Secured by PDPP</span>
+  </a>
+</footer>`;
 }
 
 /**
@@ -989,12 +1533,13 @@ export function renderResultState({ tone = "neutral", glyph, title, body, footno
   const safeGlyph = escapeHtml(glyph ?? defaultGlyph);
   const safeTone = escapeHtml(tone);
   const safeTitle = escapeHtml(title ?? "");
+  const titleMarkup = safeTitle ? `<span class="pdpp-heading">${safeTitle}</span>` : "";
   const safeBody = body ? `<p class="pdpp-body">${escapeHtml(body)}</p>` : "";
   const safeFoot = footnote ? `<p class="hosted-ui-footnote">${escapeHtml(footnote)}</p>` : "";
   return `<div class="hosted-ui-result">
   <span class="hosted-ui-result-mark" data-tone="${safeTone}" aria-hidden="true">${safeGlyph}</span>
   <div class="hosted-ui-result-body">
-    <span class="pdpp-heading">${safeTitle}</span>
+    ${titleMarkup}
     ${safeBody}
     ${safeFoot}
   </div>

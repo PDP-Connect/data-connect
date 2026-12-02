@@ -10,9 +10,11 @@
 //   GET  /device          — owner-session-gated verification code entry / approval form
 //   POST /device/approve  — owner-session + CSRF gated device-code approval
 //   POST /device/deny     — owner-session + CSRF gated device-code denial
+//   POST /oauth/owner_bearer — owner-session + CSRF gated one-step owner bearer for the
+//                            console (no pending request is created)
 //
-// Auth posture: all three routes require an owner session. /device/approve and
-// /device/deny additionally require CSRF enforcement.
+// Auth posture: all four routes require an owner session. The POSTs
+// additionally require CSRF enforcement (JSON requests are exempt, owner-csrf.ts).
 //
 // Canonical operation:
 //   operations/as-device-decision/index.ts → approve/deny semantics,
@@ -23,11 +25,13 @@ import {
   executeAsDeviceDecision,
 } from "../../operations/as-device-decision/index.ts";
 import type { RouteArg } from "./_route-contract.ts";
+import { getRegisteredClient } from "../auth.ts";
 
 // ─── Minimal structural types ────────────────────────────────────────────────
 
 interface RouteRequest {
   readonly body?: Record<string, unknown> | null;
+  readonly headers?: { readonly accept?: string };
   readonly query?: Readonly<Record<string, unknown>>;
 }
 
@@ -44,6 +48,77 @@ type RouteHandler = (req: RouteRequest, res: RouteResponse) => Promise<void>;
 interface AppLike {
   get: (path: string, ...args: RouteArg<RouteHandler | MiddlewareFn>[]) => AppLike;
   post: (path: string, ...args: RouteArg<RouteHandler | MiddlewareFn>[]) => AppLike;
+}
+
+function deviceErrorSentence(action: "approve" | "deny", code: string): string {
+  if (code === "owner_session_required") {
+    return "Sign in again to continue.";
+  }
+  if (code === "invalid_grant" || code === "not_found" || code === "expired_token") {
+    return "This request is no longer available.";
+  }
+  return `We could not ${action} this request. Please try again.`;
+}
+
+function replyDeviceError(
+  req: RouteRequest,
+  res: RouteResponse,
+  ctx: MountAsDeviceUiContext,
+  status: number,
+  code: string,
+  message: string,
+  action: "approve" | "deny"
+): void {
+  if (!req.headers?.accept?.includes("text/html")) {
+    ctx.oauthError(res, status, code, message);
+    return;
+  }
+
+  const safeMessage = ctx.ui.escapeHtml(deviceErrorSentence(action, code));
+  res.setHeader("Content-Type", "text/html; charset=utf-8");
+  res.status(status).send(
+    ctx.ui.renderHostedDocument({
+      body: [
+        ctx.ui.renderPageIntro({ title: "Connect a device" }),
+        `<p class="hosted-ui-error" role="alert">${safeMessage}</p>`,
+        // RAISE-RULES 6: a failed state offers "Try again".
+        '<div class="hosted-ui-actions"><a class="hosted-ui-button" href="/device">Try again</a></div>',
+      ].join("\n"),
+      consoleStyle: true,
+      providerName: ctx.providerName,
+      title: "Connect a device",
+    })
+  );
+}
+
+function formatDeviceExpiry(value: unknown): string {
+  let expiresAt: number;
+  if (typeof value === "number") {
+    expiresAt = value < 10_000_000_000 ? value * 1000 : value;
+  } else {
+    expiresAt = Date.parse(String(value ?? ""));
+  }
+  if (!Number.isFinite(expiresAt)) {
+    return "Time unavailable";
+  }
+
+  const seconds = Math.ceil((expiresAt - Date.now()) / 1000);
+  if (seconds <= 0) {
+    return "Expired";
+  }
+  if (seconds < 60) {
+    return "in less than a minute";
+  }
+  const minutes = Math.ceil(seconds / 60);
+  if (minutes < 60) {
+    return `in ${minutes} ${minutes === 1 ? "minute" : "minutes"}`;
+  }
+  const hours = Math.ceil(minutes / 60);
+  if (hours < 24) {
+    return `in ${hours} ${hours === 1 ? "hour" : "hours"}`;
+  }
+  const days = Math.ceil(hours / 24);
+  return `in ${days} ${days === 1 ? "day" : "days"}`;
 }
 
 // ─── Hosted-UI rendering surface (injected to avoid importing .js directly) ──
@@ -64,9 +139,9 @@ export interface HostedUiRenderer {
       }>;
     };
   }) => string;
-  renderHostedDocument: (opts: { title: string; providerName: string; body: string }) => string;
+  renderHostedDocument: (opts: { title: string; providerName: string; body: string; consoleStyle?: boolean }) => string;
   renderKeyValueList: (items: Array<{ label: string; value?: unknown; html?: string }>) => string;
-  renderPageIntro: (opts: { eyebrow: string; title: string; lede?: string }) => string;
+  renderPageIntro: (opts: { eyebrow?: string; title: string; lede?: string }) => string;
   renderResultState: (opts: { tone: string; title: string; body: string }) => string;
   renderSurface: (opts: { surface?: string; children: string }) => string;
 }
@@ -84,6 +159,12 @@ export interface MountAsDeviceUiContext {
   deviceDecision: AsDeviceDecisionDependencies;
   /** Generates a fresh CSRF token and sets it in the response. */
   ensureCsrfToken: (req: RouteRequest, res: RouteResponse) => string;
+  /** Issues a first-party client's owner bearer in one step; throws a typed auth error on refusal. */
+  issueFirstPartyBearer: (
+    clientId: string,
+    subjectId: string,
+    authorizationFence?: { credentialRevision?: string | null; sessionIdHash?: string }
+  ) => Promise<unknown> | unknown;
   /** Looks up a pending device-auth record by user_code; null if not found. */
   getByUserCode: (userCode: string) => Promise<OwnerDeviceAuthPendingRow | null> | OwnerDeviceAuthPendingRow | null;
   /** Writes an OAuth error envelope (`error` / `error_description`). */
@@ -92,6 +173,12 @@ export interface MountAsDeviceUiContext {
   ownerAuthDefaultSubjectId: string;
   /** Whether owner-session auth is enabled on this server instance. */
   ownerAuthEnabled: boolean;
+  /** Reads the active owner session hash and credential revision from server state. */
+  readOwnerAuthorizationFence: (
+    req: RouteRequest
+  ) => Promise<{ credentialRevision?: string | null; sessionIdHash?: string } | null>;
+  /** Test seam for holding the request after authorization capture and before approval persistence. */
+  beforeOwnerDeviceApproval?: () => Promise<void> | void;
   /** The subject ID of the currently signed-in owner. Only valid when ownerAuthEnabled is true. */
   ownerSubjectId: string;
   /** Human-readable display name for the provider (shown in page titles). */
@@ -119,9 +206,8 @@ export function mountAsDeviceUi(app: AppLike, ctx: MountAsDeviceUiContext): void
     if (!(userCode && pending)) {
       const emptyBody = [
         ui.renderPageIntro({
-          eyebrow: "Device verification",
-          lede: "Paste the code shown by the CLI to continue the owner sign-in flow.",
-          title: "Enter verification code",
+          lede: "Enter the code shown on your device.",
+          title: "Connect a device",
         }),
         ui.renderEmptyState({
           form: {
@@ -130,7 +216,7 @@ export function mountAsDeviceUi(app: AppLike, ctx: MountAsDeviceUiContext): void
               {
                 autocomplete: "one-time-code",
                 autofocus: true,
-                label: "User code",
+                label: "Code",
                 name: "user_code",
                 value: userCode || "",
               },
@@ -143,49 +229,58 @@ export function mountAsDeviceUi(app: AppLike, ctx: MountAsDeviceUiContext): void
       res.send(
         ui.renderHostedDocument({
           body: emptyBody,
+          consoleStyle: true,
           providerName: ctx.providerName,
-          title: `${ctx.providerName} — Device verification`,
+          title: "Connect a device",
         })
       );
       return;
     }
 
+    const registeredClient = await getRegisteredClient(pending.client_id).catch(() => null);
+    const registeredName = registeredClient?.metadata.client_name;
+    const appName = typeof registeredName === "string" && registeredName.trim() ? registeredName.trim() : "Unnamed app";
     const facts = ui.renderKeyValueList([
-      { label: "Client", value: pending.client_id },
-      { html: `<span class="hosted-ui-code">${ui.escapeHtml(pending.user_code)}</span>`, label: "User code" },
-      { label: "Expires", value: pending.expires_at },
+      { label: "App", value: appName },
+      { html: `<span class="hosted-ui-code">${ui.escapeHtml(pending.user_code)}</span>`, label: "Code" },
+      { label: "Expires", value: formatDeviceExpiry(pending.expires_at) },
     ]);
+    // RAISE-RULES 1: the raw app ID and the signed-in account ID stay reachable in one folded "Details".
+    const detailRows = [{ html: `<code>${ui.escapeHtml(pending.client_id)}</code>`, label: "App ID" }];
+    if (ctx.ownerAuthEnabled) {
+      detailRows.push({ html: `<code>${ui.escapeHtml(ctx.ownerSubjectId)}</code>`, label: "Account ID" });
+    }
+    const appDetails = `<details class="hosted-ui-details"><summary>Details</summary>
+${ui.renderKeyValueList(detailRows)}
+</details>`;
 
     const ownerBlock = ctx.ownerAuthEnabled
-      ? ui.renderKeyValueList([
-          {
-            html: `<code>${ui.escapeHtml(ctx.ownerSubjectId)}</code> <span class="pdpp-caption">signed-in owner</span>`,
-            label: "Owner subject",
-          },
-        ])
+      ? ""
       : `<div class="hosted-ui-field">
-  <label for="hosted-ui-subject_id">Subject ID</label>
+  <label for="hosted-ui-subject_id">Account name</label>
   <input id="hosted-ui-subject_id" name="subject_id" value="owner_local" type="text" />
 </div>`;
 
     const csrfToken = ctx.ensureCsrfToken(req, res);
     const csrfField = ctx.renderCsrfField(csrfToken);
-    const formOpen = `<form class="hosted-ui-surface" method="POST" action="/device/approve" data-surface="human" aria-label="Approve CLI access">
+    const formOpen = `<form class="hosted-ui-surface" method="POST" action="/device/approve"
+  data-surface="human" aria-label="Connect a device">
   ${csrfField}
   <input type="hidden" name="user_code" value="${ui.escapeHtml(pending.user_code)}" />
   ${facts}
+  ${appDetails}
   ${ownerBlock}
+  <p class="pdpp-body">Allowing this device lets it read and manage your data in DataConnect as you.</p>
   <div class="hosted-ui-actions">
-    <button type="submit" class="hosted-ui-button" data-variant="primary">Approve and issue owner token</button>
-    <button type="submit" class="hosted-ui-button" data-variant="danger" formaction="/device/deny">Deny</button>
+    <button type="submit" class="hosted-ui-button" data-variant="primary">Allow this device</button>
+    <button type="submit" class="hosted-ui-button" formaction="/device/deny">Don't allow</button>
   </div>
 </form>`;
 
     const body = [
       ui.renderPageIntro({
-        eyebrow: "Device verification",
-        lede: "A CLI is asking to sign in on your behalf. Approve only if you started this on a device you trust.",
-        title: `Approve owner access to ${ctx.providerName}`,
+        lede: "Allow only if you started this on a device you trust.",
+        title: "Connect a device",
       }),
       formOpen,
     ].join("\n");
@@ -193,8 +288,9 @@ export function mountAsDeviceUi(app: AppLike, ctx: MountAsDeviceUiContext): void
     res.send(
       ui.renderHostedDocument({
         body,
+        consoleStyle: true,
         providerName: ctx.providerName,
-        title: `${ctx.providerName} — Approve CLI access`,
+        title: "Connect a device",
       })
     );
   };
@@ -210,9 +306,24 @@ export function mountAsDeviceUi(app: AppLike, ctx: MountAsDeviceUiContext): void
     const subjectId = ctx.ownerAuthEnabled
       ? ctx.ownerSubjectId
       : (req.body?.subject_id as string) || ctx.ownerAuthDefaultSubjectId;
+    const authorizationFence = ctx.ownerAuthEnabled ? await ctx.readOwnerAuthorizationFence(req) : null;
+    if (ctx.ownerAuthEnabled && !authorizationFence) {
+      replyDeviceError(
+        req,
+        res,
+        ctx,
+        401,
+        "owner_session_required",
+        "Sign in again to approve device access.",
+        "approve"
+      );
+      return;
+    }
+    await ctx.beforeOwnerDeviceApproval?.();
     const outcome = await executeAsDeviceDecision(
       {
         action: "approve",
+        ...(authorizationFence === null ? {} : { authorizationFence }),
         approvalId: req.body?.approval_id as string | null | undefined,
         subjectId,
         userCode: req.body?.user_code as string | null | undefined,
@@ -223,18 +334,19 @@ export function mountAsDeviceUi(app: AppLike, ctx: MountAsDeviceUiContext): void
       res.send(
         ui.renderHostedDocument({
           body: [
-            ui.renderPageIntro({ eyebrow: "Device verification", title: "Approved" }),
+            ui.renderPageIntro({ title: "Connect a device" }),
             ui.renderSurface({
               children: ui.renderResultState({
-                body: "The CLI can return to polling and complete sign-in now.",
-                title: "CLI access approved",
-                tone: "success",
+                body: "Your device can finish signing in.",
+                title: "Approved",
+                tone: "neutral",
               }),
               surface: "human",
             }),
           ].join("\n"),
+          consoleStyle: true,
           providerName: ctx.providerName,
-          title: `${ctx.providerName} — Device access approved`,
+          title: "Connect a device",
         })
       );
       return;
@@ -245,7 +357,7 @@ export function mountAsDeviceUi(app: AppLike, ctx: MountAsDeviceUiContext): void
     if (outcome.traceId) {
       ctx.setReferenceTraceId(res, outcome.traceId);
     }
-    ctx.oauthError(res, outcome.status, outcome.errorCode, outcome.errorMessage);
+    replyDeviceError(req, res, ctx, outcome.status, outcome.errorCode, outcome.errorMessage, "approve");
   };
 
   const denyHandler: RouteHandler = async (req, res): Promise<void> => {
@@ -266,17 +378,18 @@ export function mountAsDeviceUi(app: AppLike, ctx: MountAsDeviceUiContext): void
       res.send(
         ui.renderHostedDocument({
           body: [
-            ui.renderPageIntro({ eyebrow: "Device verification", title: "Denied" }),
+            ui.renderPageIntro({ title: "Connect a device" }),
             ui.renderSurface({
               children: ui.renderResultState({
-                body: "The CLI will stop polling and report that access was denied.",
-                title: "CLI access denied",
-                tone: "danger",
+                body: "The request was denied. You can return to your device.",
+                title: "Denied",
+                tone: "neutral",
               }),
             }),
           ].join("\n"),
+          consoleStyle: true,
           providerName: ctx.providerName,
-          title: `${ctx.providerName} — Device access denied`,
+          title: "Connect a device",
         })
       );
       return;
@@ -287,7 +400,40 @@ export function mountAsDeviceUi(app: AppLike, ctx: MountAsDeviceUiContext): void
     if (outcome.traceId) {
       ctx.setReferenceTraceId(res, outcome.traceId);
     }
-    ctx.oauthError(res, outcome.status, outcome.errorCode, outcome.errorMessage);
+    replyDeviceError(req, res, ctx, outcome.status, outcome.errorCode, outcome.errorMessage, "deny");
+  };
+
+  // One step for the console's own sign-in: the bearer comes back, or nothing
+  // does, and the request the AS records for it is never pending. Same session,
+  // fence and subject as /device/approve.
+  const ownerBearerHandler: RouteHandler = async (req, res): Promise<void> => {
+    // The person comes from the session, never from the request: no `subject_id`
+    // is accepted, so a body naming one is refused below.
+    const subjectId = ctx.ownerAuthEnabled ? ctx.ownerSubjectId : ctx.ownerAuthDefaultSubjectId;
+    const authorizationFence = ctx.ownerAuthEnabled ? await ctx.readOwnerAuthorizationFence(req) : null;
+    if (ctx.ownerAuthEnabled && !authorizationFence) {
+      ctx.oauthError(res, 401, "owner_session_required", "Sign in again to issue an owner bearer.");
+      return;
+    }
+    // The bearer's client, subject and lifetime are fixed server-side; a body
+    // asking for anything else (a scope, another client's terms) is refused.
+    const asked = Object.keys(req.body ?? {}).filter((key) => key !== "client_id");
+    if (asked.length > 0) {
+      ctx.oauthError(res, 400, "invalid_request", `Unsupported parameter: ${asked[0]}`);
+      return;
+    }
+    try {
+      const bearer = await ctx.issueFirstPartyBearer(
+        String(req.body?.client_id ?? ""),
+        subjectId,
+        authorizationFence ?? undefined
+      );
+      res.setHeader("Content-Type", "application/json");
+      res.status(200).send(JSON.stringify(bearer));
+    } catch (err) {
+      const { code, message } = err as { code?: string; message?: string };
+      ctx.oauthError(res, code === "approval_conflict" ? 409 : 400, code || "invalid_request", message || "Rejected");
+    }
   };
 
   app.get("/device", ctx.requireOwnerSession as RouteArg<RouteHandler | MiddlewareFn>, getHandler);
@@ -302,5 +448,11 @@ export function mountAsDeviceUi(app: AppLike, ctx: MountAsDeviceUiContext): void
     ctx.requireOwnerSession as RouteArg<RouteHandler | MiddlewareFn>,
     ctx.requireCsrf as RouteArg<RouteHandler | MiddlewareFn>,
     denyHandler
+  );
+  app.post(
+    "/oauth/owner_bearer",
+    ctx.requireOwnerSession as RouteArg<RouteHandler | MiddlewareFn>,
+    ctx.requireCsrf as RouteArg<RouteHandler | MiddlewareFn>,
+    ownerBearerHandler
   );
 }

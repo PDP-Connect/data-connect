@@ -8,7 +8,19 @@
  * Manifest declarations are logical needs only; they never name a source
  * environment variable. Reserved names cannot enter through an installation
  * binding or the connection fragment.
+ *
+ * One exception, bounded by identity: a connector may declare
+ * `runtime_requirements.tuning_environment`, the operator tuning knobs it
+ * reads. Each declared key inside the connector's own `PDPP_<KEY>_` namespace
+ * becomes a `process_env` binding for that connector only. A declared key
+ * outside that namespace, a reserved, proxy or server-owned key, or a key inside
+ * the longer namespace of another installed connector, gets no binding.
  */
+import { canonicalConnectorKey } from "../server/connector-key.ts";
+import { isServerOwnedEnvironmentKey } from "../server/server-owned-environment.ts";
+import { type ReconcileOptions, reconcileConnectorBrowsersPath } from "./browser-executable.ts";
+import { UNDECLARED_TUNING_ENVIRONMENT } from "./undeclared-tuning-environment.ts";
+
 const PLATFORM_KEYS = [
   "PATH",
   "PATHEXT",
@@ -72,36 +84,8 @@ const PLATFORM_KEYS = [
   "SLACK_CHANNEL_TYPES",
   "SLACK_SKIP_FILES",
   "SLACK_RECLAIM_UPLOADS",
-  "PDPP_AMAZON_YEARS",
-  "PDPP_AMAZON_SKIP_DETAIL",
   "WHATSAPP_MAX_ARCHIVE_BYTES",
   "WHATSAPP_MAX_MESSAGE_COUNT",
-  "PDPP_GMAIL_ATTACHMENT_BACKFILL_PAGE_BYTES",
-  "PDPP_GMAIL_ATTACHMENT_BACKFILL_WINDOW_UIDS",
-  "PDPP_GMAIL_ATTACHMENT_PROGRESS_MIN_BYTES",
-  "PDPP_GMAIL_ATTACHMENT_PROGRESS_MIN_INTERVAL_MS",
-  "PDPP_GMAIL_ATTACHMENT_RECOVERY_PAGE_BYTES",
-  "PDPP_GMAIL_ATTACHMENT_STALL_TIMEOUT_MS",
-  "PDPP_GMAIL_MAX_ATTACHMENT_BYTES",
-  "PDPP_CHATGPT_BACKEND_FETCH_TIMEOUT_MS",
-  "PDPP_CHATGPT_DETAIL_RATE_LIMIT_STOP_AFTER",
-  "PDPP_CHATGPT_MAX_DETAIL_FETCHES_PER_RUN",
-  "PDPP_CHATGPT_MAX_RUN_WALL_CLOCK_MS",
-  "PDPP_CHATGPT_MAX_TAIL_DEFERRAL_GAPS_PER_RUN",
-  "PDPP_CHATGPT_PACING_BURST_TOLERANCE_MS",
-  "PDPP_CHATGPT_PACING_INITIAL_INTERVAL_MS",
-  "PDPP_CHATGPT_PACING_MAX_INTERVAL_MS",
-  "PDPP_CHATGPT_PACING_MIN_INTERVAL_MS",
-  "PDPP_CHATGPT_PACING_RECOVERY_GAIN",
-  "PDPP_CHATGPT_RETRY_BUDGET_CAPACITY",
-  "PDPP_CHATGPT_RETRY_BUDGET_INITIAL_TOKENS",
-  "PDPP_CHATGPT_CIRCUIT_BREAKER",
-  "PDPP_CHATGPT_PUSH_APPROVAL_TIMEOUT_MS",
-  "PDPP_CHATGPT_BROWSER_LOGIN_TIMEOUT_MS",
-  "PDPP_CODEX_ACTIVE_ROLLOUT_QUIET_MS",
-  "PDPP_IMESSAGE_MAX_ATTACHMENT_BYTES",
-  "PDPP_APPLE_PHOTOS_MAX_PHOTO_BYTES",
-  "PDPP_GOOGLE_TAKEOUT_MAX_PHOTO_BYTES",
 ] as const;
 
 const PROXY_KEYS = ["HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy"] as const;
@@ -110,6 +94,7 @@ const RUN_KEYS = [
   "PDPP_CONNECTOR_ID",
   "PDPP_CONNECTOR_INSTANCE_ID",
   "PDPP_OWNER_TOKEN",
+  "PDPP_BLOB_UPLOAD_TOKEN",
   "PDPP_RS_URL",
   "PDPP_REFERENCE_BASE_URL",
   "PDPP_RUN_ID",
@@ -135,10 +120,20 @@ export interface ConnectorChildEnvironmentInput {
   approvedBindings?: readonly ConnectorEnvironmentBinding[];
   /** Operator-authorized connector IDs that may receive ambient proxy aliases. */
   approvedProxyConnectorIds?: readonly string[];
+  /** Test seam for the browsers-path fallback (see browser-executable.ts). */
+  browserPath?: ReconcileOptions;
   connectionEnv?: ConnectorConnectionEnvironment | null;
   /** The connector identity used to evaluate approvedProxyConnectorIds. */
   connectorId?: string;
   explicitRunEnv: Record<string, string>;
+  /**
+   * Canonical keys of every installed connector, so a key inside nested
+   * namespaces goes to the connector with the longest one. Required: a caller
+   * that cannot say which connectors are installed must not build a run's
+   * environment, because an empty list would silently disable the guard. A
+   * test that means "no other connector" passes `[]` explicitly.
+   */
+  installedConnectorKeys: readonly string[];
   manifest: unknown;
   platform?: NodeJS.Platform;
   sourceEnv?: NodeJS.ProcessEnv;
@@ -386,6 +381,74 @@ function declaredLogicalKeys(manifest: unknown): string[] {
   return [...out];
 }
 
+/**
+ * Tuning keys the connector declares. A manifest that has the field is
+ * authoritative, even when the list is empty. The transitional table only
+ * covers first-party manifests that predate the field.
+ */
+function declaredTuningKeys(manifest: unknown, connectorId: string | undefined): string[] {
+  const declared = record(record(manifest).runtime_requirements).tuning_environment;
+  if (declared !== undefined) {
+    return list(declared)
+      .map(name)
+      .filter((key): key is string => key !== null);
+  }
+  return connectorId !== undefined && Object.hasOwn(UNDECLARED_TUNING_ENVIRONMENT, connectorId)
+    ? [...(UNDECLARED_TUNING_ENVIRONMENT[connectorId] ?? [])]
+    : [];
+}
+
+/**
+ * The environment-key prefix of a connector's own tuning namespace:
+ * `PDPP_<KEY>_`, where `<KEY>` is the canonical connector key upper-cased with
+ * every character outside `A-Z0-9` replaced by `_`.
+ */
+export function tuningNamespacePrefix(connectorKey: string): string {
+  return `PDPP_${connectorKey.toUpperCase().replace(/[^A-Z0-9]/g, "_")}_`;
+}
+
+/**
+ * True when `key` is a tuning key the connector with canonical key
+ * `connectorKey` owns: a key inside its `PDPP_<KEY>_` namespace with a
+ * non-empty remainder. Never owned: reserved, proxy and server-owned names,
+ * and a key inside the longer namespace of another installed connector
+ * (`foo` does not own `PDPP_FOO_BAR_X` while `foo_bar` is installed). Keys
+ * that differ only outside `A-Z0-9` (`acme-widgets`, `acme_widgets`) share one
+ * namespace; while both are installed neither owns a key in it, so one
+ * connector's value never reaches the other. Manifest validation and child
+ * spawn both call this, so they cannot disagree.
+ */
+export function ownsTuningKey(
+  connectorKey: string,
+  key: string,
+  installedConnectorKeys: readonly string[]
+): boolean {
+  if (reserved(key) || proxyKey(key) || isServerOwnedEnvironmentKey(key)) {
+    return false;
+  }
+  const prefix = tuningNamespacePrefix(connectorKey);
+  if (!key.startsWith(prefix) || key.length === prefix.length) {
+    return false;
+  }
+  return !installedConnectorKeys.some((other) => {
+    const otherPrefix = tuningNamespacePrefix(other);
+    return other !== connectorKey && otherPrefix.length >= prefix.length && key.startsWith(otherPrefix);
+  });
+}
+
+function tuningBindings(
+  connectorId: string | undefined,
+  keys: readonly string[],
+  installedConnectorKeys: readonly string[]
+): ConnectorEnvironmentBinding[] {
+  if (connectorId === undefined || canonicalConnectorKey(connectorId) !== connectorId) {
+    return [];
+  }
+  return keys
+    .filter((key) => ownsTuningKey(connectorId, key, installedConnectorKeys))
+    .map((key) => ({ connectorId, logicalKey: key, source: { key, kind: "process_env" }, targetKey: key }));
+}
+
 function connectionValues(
   fragment: ConnectorConnectionEnvironment | null | undefined,
   connectorId: string | undefined,
@@ -550,7 +613,7 @@ function declaredLocalPathValues(
   const out: Record<string, string> = {};
   for (const rawKey of keys) {
     const key = name(rawKey);
-    if (!key || reserved(key)) {
+    if (!key || reserved(key) || isServerOwnedEnvironmentKey(key)) {
       continue;
     }
     const value = sourceValue(source, key, platform);
@@ -624,11 +687,13 @@ export function composeConnectorChildEnvironment(input: ConnectorChildEnvironmen
   const connectionEnv = connectionValues(input.connectionEnv, input.connectorId, proxyAuthorized);
   apply(env, platformValues(source, platform, proxyAuthorized), platform, false);
   apply(env, declaredLocalPathValues(input.manifest, source, platform), platform, false);
+  const tuningKeys = declaredTuningKeys(input.manifest, input.connectorId);
   apply(
     env,
     approvedBindingValues(
-      policy.approvedBindings,
-      declaredLogicalKeys(input.manifest),
+      // Operator bindings come last, so they override a declared tuning key.
+      [...tuningBindings(input.connectorId, tuningKeys, input.installedConnectorKeys), ...policy.approvedBindings],
+      [...declaredLogicalKeys(input.manifest), ...tuningKeys],
       input.connectorId,
       proxyAuthorized,
       source,
@@ -640,5 +705,9 @@ export function composeConnectorChildEnvironment(input: ConnectorChildEnvironmen
   );
   apply(env, connectionEnv, platform, true);
   apply(env, input.explicitRunEnv, platform, false);
+  // Last, so it judges the path the connector would actually receive, whichever
+  // layer supplied it. Replaces a path that lacks the bundled Chromium with the
+  // image's own; leaves a path that has it alone.
+  reconcileConnectorBrowsersPath(env, { platform, ...input.browserPath });
   return env;
 }

@@ -9,16 +9,15 @@
 // at the owner-session capture page, but it never carries the credential itself.
 
 import {
-  isBundledStaticSecretCredentialKind,
-  isFullyBundledStaticSecretCredentialKind,
-} from "@pdpp/polyfill-connectors/static-secret-credential-capture";
-
-import {
   type ConnectorManifestLike,
   expectedStaticSecretCredentialKind,
   type StaticSecretSetupField,
   staticSecretCredentialCaptureFromManifest,
 } from "../connection-setup-plan.ts";
+import {
+  isBundledStaticSecretCredentialKind,
+  isFullyBundledStaticSecretCredentialKind,
+} from "../polyfill-connectors-runtime.ts";
 import {
   assertStaticSecretActiveCredentialReplacementAllowed,
   isStaticSecretBindingUniqueConflict,
@@ -1041,15 +1040,33 @@ async function isPausedHistoricalArchiveTarget(
   );
 }
 
+// The run id the auto-resume step started (or found already active) for this
+// connection, or null when it handed back no real run handle.
+function autoResumeRunId(autoResume: AutoResumeResult | null): string | null {
+  if (autoResume?.status !== "started" && autoResume?.status !== "active_run_exists") {
+    return null;
+  }
+  const runId = (autoResume.confirming_run as { run_id?: unknown } | null)?.run_id;
+  return typeof runId === "string" && runId.length > 0 ? runId : null;
+}
+
 // Runs the resume+first-sync chain and folds its outcome into the response
 // honestly: `failed` never gets papered over as `resumed_and_synced`.
+// When auto-resume already holds a run for this connection, that run IS the
+// first sync: `resumePausedConnectionAfterCredentialCapture` already resumed
+// the row, and calling the hook would only make `runNow` refuse a second run.
 async function resumeArchiveConnectionAfterCapture(
   ctx: MountRefStaticSecretCredentialsContext,
   namespace: ConnectorNamespace,
-  ownerSubjectId: string
+  ownerSubjectId: string,
+  autoResume: AutoResumeResult | null
 ): Promise<ArchiveResumeAndSyncResult> {
   if (typeof ctx.resumeHistoricalArchiveConnectionAndRunFirstSync !== "function") {
     return { kind: "skipped" };
+  }
+  const adoptedRunId = autoResumeRunId(autoResume);
+  if (adoptedRunId) {
+    return { kind: "resumed_and_synced", runId: adoptedRunId };
   }
   try {
     return await ctx.resumeHistoricalArchiveConnectionAndRunFirstSync({
@@ -1141,7 +1158,7 @@ async function storeAndRespond(
   const rotated = Boolean(previous);
   const autoResume = await autoResumeAfterCredentialCapture(ctx, args.namespace, metadata, args.ownerSubjectId);
   const archiveResume: ArchiveResumeAndSyncResult = wasPausedHistoricalArchive
-    ? await resumeArchiveConnectionAfterCapture(ctx, args.namespace, args.ownerSubjectId)
+    ? await resumeArchiveConnectionAfterCapture(ctx, args.namespace, args.ownerSubjectId, autoResume)
     : { kind: "skipped" };
   await emitCaptureAudit(ctx, req, res, {
     connectionId: args.namespace.connectorInstanceId,
@@ -1212,8 +1229,8 @@ async function storeAndRespond(
  *   - still returns 200/201 and a `run_connection` next step, because a
  *     blank optional choice is a VALID, complete setup outcome — the
  *     connector's own manual-sign-in fallback is what makes the run able to
- *     proceed with zero credentials (see `isStaticSecretCaptureOptional` in
- *     `static-secret-injection.ts` for the run-time half of this contract).
+ *     proceed with zero credentials; run-time handling reads the same
+ *     `credential_capture.required` policy from the installed profile.
  * No credential probe runs (there is nothing to probe) and no
  * active-replacement guard runs (there is nothing to replace).
  */

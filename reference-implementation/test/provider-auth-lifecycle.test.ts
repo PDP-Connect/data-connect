@@ -23,12 +23,12 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-
 import { listSpineEventsPage } from "../lib/spine.ts";
-import { PROVIDER_AUTH_LIFECYCLE_PROVEN_CONNECTOR_KEYS } from "../server/connection-setup-plan.ts";
+import { isProviderAuthLifecycleProven } from "../server/connection-setup-plan.ts";
 import { startServer as startServerUntyped } from "../server/index.ts";
 import type { ProviderAuthExchanger } from "../server/routes/ref-provider-auth.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
+import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 
 const REGEXP_1 = /access_token|refresh_token|tok_access|Bearer/i;
 const REGEXP_2 = /secret/i;
@@ -80,66 +80,74 @@ interface JsonBody {
 
 // Synthetic provider OAuth connector registered for all tests.
 // Must have: network binding, oauth auth kind, deployment_config keys.
-const TEST_PROVIDER_MANIFEST = {
-  capabilities: {
-    auth: {
-      deployment_config: ["TEST_PROVIDER_CLIENT_ID", "TEST_PROVIDER_CLIENT_SECRET"],
-      kind: "oauth",
-    },
-    refresh_policy: {
-      background_safe: true,
-      interaction_posture: "credentials",
-      rationale: "Synthetic provider can refresh with stored OAuth tokens.",
-      recommended_interval_seconds: 900,
-      recommended_mode: "automatic",
-    },
-  },
-  connector_id: "test_provider",
-  connector_key: "test_provider",
-  display_name: "Test Provider",
-  manifest_uri: "https://sources.example/test_provider",
-  protocol_version: "0.1.0",
-  runtime_requirements: { bindings: { network: { required: true } } },
-  streams: [
-    {
-      name: "items",
-      primary_key: ["id"],
-      schema: {
-        properties: { id: { type: "string" } },
-        required: ["id"],
-        type: "object",
+const TEST_PROVIDER_MANIFEST = withFixtureSourceDeclaration(
+  {
+    capabilities: {
+      auth: {
+        deployment_config: ["TEST_PROVIDER_CLIENT_ID", "TEST_PROVIDER_CLIENT_SECRET"],
+        kind: "oauth",
       },
-      selection: { fields: true, resources: true },
-      semantics: "mutable_state",
+      proven: { provider_auth_lifecycle: true },
+      refresh_policy: {
+        background_safe: true,
+        interaction_posture: "credentials",
+        rationale: "Synthetic provider can refresh with stored OAuth tokens.",
+        recommended_interval_seconds: 900,
+        recommended_mode: "automatic",
+      },
     },
-  ],
-  version: "1.0.0",
-};
+    connector_id: "test_provider",
+    connector_key: "test_provider",
+    display_name: "Test Provider",
+    manifest_uri: "https://sources.example/test_provider",
+    protocol_version: "0.1.0",
+    runtime_requirements: { bindings: { network: { required: true } } },
+    setup: { modality: "provider_authorization" },
+    streams: [
+      {
+        name: "items",
+        primary_key: ["id"],
+        schema: {
+          properties: { id: { type: "string" } },
+          required: ["id"],
+          type: "object",
+        },
+        selection: { fields: true, resources: true },
+        semantics: "mutable_state",
+      },
+    ],
+    version: "1.0.0",
+  },
+  { sourceId: "https://sources.example/test_provider" }
+);
 
 // A no-oauth connector used to test that non-provider-auth connectors are rejected.
-const NON_OAUTH_MANIFEST = {
-  capabilities: { auth: { kind: "api_key" } },
-  connector_id: "plain_api",
-  connector_key: "plain_api",
-  display_name: "Plain API",
-  manifest_uri: "https://sources.example/plain_api",
-  protocol_version: "0.1.0",
-  runtime_requirements: { bindings: { network: { required: true } } },
-  streams: [
-    {
-      name: "items",
-      primary_key: ["id"],
-      schema: {
-        properties: { id: { type: "string" } },
-        required: ["id"],
-        type: "object",
+const NON_OAUTH_MANIFEST = withFixtureSourceDeclaration(
+  {
+    capabilities: { auth: { kind: "api_key" } },
+    connector_id: "plain_api",
+    connector_key: "plain_api",
+    display_name: "Plain API",
+    manifest_uri: "https://sources.example/plain_api",
+    protocol_version: "0.1.0",
+    runtime_requirements: { bindings: { network: { required: true } } },
+    streams: [
+      {
+        name: "items",
+        primary_key: ["id"],
+        schema: {
+          properties: { id: { type: "string" } },
+          required: ["id"],
+          type: "object",
+        },
+        selection: { fields: true, resources: true },
+        semantics: "mutable_state",
       },
-      selection: { fields: true, resources: true },
-      semantics: "mutable_state",
-    },
-  ],
-  version: "1.0.0",
-};
+    ],
+    version: "1.0.0",
+  },
+  { sourceId: "https://sources.example/plain_api" }
+);
 
 // Minimal exchanger double that records all calls and lets callers inject
 // per-call behavior via callbacks.
@@ -257,12 +265,17 @@ async function withDeploymentEnv<T>(values: Record<string, string>, operation: (
 // so connection-setup-plan.ts's manifest-driven deployment readiness reads
 // ready for test_provider — pass false for a test that specifically wants
 // needs_config (deployment config missing).
+// `trustedProxies` declares which peers may set x-forwarded-* headers. The
+// reachability contract discards those headers from any other peer, so a test
+// that needs a forwarded host to reach the request boundary must declare the
+// loopback address the test client connects from.
 async function withServer(
   exchanger: ProviderAuthExchanger,
   {
     configuredKeys = ["test_provider"],
     deploymentConfigured = true,
-  }: { configuredKeys?: string[]; deploymentConfigured?: boolean },
+    trustedProxies,
+  }: { configuredKeys?: string[]; deploymentConfigured?: boolean; trustedProxies?: string },
   fn: (handles: { asUrl: string; rsUrl: string; server: TestServer }) => Promise<void>
 ): Promise<void> {
   await withDeploymentEnv(deploymentConfigured ? TEST_PROVIDER_DEPLOYMENT_ENV : {}, async () => {
@@ -270,6 +283,7 @@ async function withServer(
       asPort: 0,
       autoEnrollEligibleSchedules: false,
       configuredProviderAuthConnectorKeys: configuredKeys,
+      ...(trustedProxies === undefined ? {} : { trustedProxies }),
       dbPath: ":memory:",
       ownerAuthPassword: "",
       ownerAuthSubjectId: OWNER_SUBJECT_ID,
@@ -318,11 +332,8 @@ async function initiateProviderAuth(
 // Setup planner unit-level check
 // ---------------------------------------------------------------------------
 
-test("PROVIDER_AUTH_LIFECYCLE_PROVEN_CONNECTOR_KEYS includes test_provider", () => {
-  assert.ok(
-    PROVIDER_AUTH_LIFECYCLE_PROVEN_CONNECTOR_KEYS.includes("test_provider"),
-    "test_provider must be in the lifecycle-proven set"
-  );
+test("test_provider's manifest declares the provider-auth lifecycle proven", () => {
+  assert.ok(isProviderAuthLifecycleProven(TEST_PROVIDER_MANIFEST, "registered_catalog"), "test_provider must claim the lifecycle proof");
 });
 
 // ---------------------------------------------------------------------------
@@ -452,7 +463,11 @@ test("callback with unrecognized state does not create a connection", async () =
 
 test("callback whose recomputed redirect_uri differs from the one used at initiate is rejected before code exchange", async () => {
   const exchanger = buildTestExchanger();
-  await withServer(exchanger, {}, async ({ asUrl }) => {
+  // Declare the loopback peer this test connects from as a trusted proxy.
+  // Without it the reachability contract discards the spoofed x-forwarded-host
+  // below, the callback recomputes the legitimate redirect_uri, and the
+  // mismatch branch under test is never reached.
+  await withServer(exchanger, { trustedProxies: "127.0.0.1/32,::1/128" }, async ({ asUrl }) => {
     const session = OPEN_SESSION_COOKIE;
     const { body: initBody } = await initiateProviderAuth(asUrl, session, "test_provider");
     assert.equal(initBody.object, "provider_auth_initiate");
@@ -503,6 +518,54 @@ test("callback whose recomputed redirect_uri matches the one used at initiate pr
     assert.equal(status, 201, `expected 201, got ${status}: ${JSON.stringify(body)}`);
     assert.equal(exchanger.calls.exchange.length, 1);
     assert.equal(exchanger.calls.exchange[0]?.redirectUri, initBody.next_step.redirect_uri);
+  });
+});
+
+// A trusted reverse proxy in front of a loopback-bound server (no declared
+// PDPP_REFERENCE_ORIGIN / AS_PUBLIC_URL -- the plain "run it behind nginx/
+// ngrok on localhost" deployment) presents x-forwarded-host on requests it
+// forwards. Nothing about the DEPLOYMENT changes between the owner's
+// initiate call and the provider's callback a few seconds later, but the
+// proxy is not guaranteed to attach identical forwarding headers to both
+// legs (e.g. it forwards x-forwarded-host on the initial page load but the
+// OAuth callback redirect is a fresh connection the proxy handles with a
+// stripped or defaulted header). Both requests come from the same trusted
+// peer and neither is malicious; the recomputed redirect_uri must still bind
+// to what was actually used at initiate.
+test("callback via a trusted proxy without a forwarded-host header still matches the initiate redirect_uri", async () => {
+  const exchanger = buildTestExchanger();
+  await withServer(exchanger, { trustedProxies: "127.0.0.1/32,::1/128" }, async ({ asUrl }) => {
+    const session = OPEN_SESSION_COOKIE;
+    // The initiate request is forwarded through the trusted proxy, presenting
+    // the deployment's real public host.
+    const initWithProxyHeaders = await fetchJson(`${asUrl}/_ref/connectors/test_provider/provider-auth-initiate`, {
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: session,
+        "x-forwarded-host": "vault.local:8443",
+        "x-forwarded-proto": "https",
+      },
+      method: "POST",
+    });
+    const initiatedRedirectUri = initWithProxyHeaders.body.next_step.redirect_uri;
+    assert.equal(initiatedRedirectUri, "https://vault.local:8443/_ref/provider-auth/callback");
+
+    const stateToken = requiredStateToken(exchanger.calls.initiate[exchanger.calls.initiate.length - 1]?.state);
+
+    // The callback arrives through the same trusted proxy/peer, but this
+    // particular connection did not carry x-forwarded-host (e.g. the proxy's
+    // callback route omits it, or the browser's redirect bypasses the proxy
+    // hop that adds it). The peer is still trusted; nothing forged the
+    // request. The redirect_uri binding recorded at initiate must still hold.
+    const { status, body } = await fetchJson(`${asUrl}/_ref/provider-auth/callback?code=somecode&state=${stateToken}`);
+
+    assert.equal(
+      status,
+      201,
+      `a legitimate callback through a trusted proxy must not be rejected as a redirect_uri mismatch: ${JSON.stringify(body)}`
+    );
+    assert.equal(exchanger.calls.exchange.length, 1, "code exchange must proceed for a stable, legitimate deployment");
+    assert.equal(exchanger.calls.exchange[0]?.redirectUri, initiatedRedirectUri);
   });
 });
 

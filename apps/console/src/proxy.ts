@@ -2,35 +2,50 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { type NextRequest, NextResponse } from "next/server";
-import { OWNER_AUTH_COOKIE_NAME } from "pdpp-reference-implementation/owner-session";
+import { OWNER_AUTH_COOKIE_NAME } from "pdpp-reference-implementation/owner-session-constants";
+import { SERVICE_CHALLENGE_PATH } from "pdpp-reference-implementation/reachability-service-challenge";
 import { resolveReferenceTopology } from "pdpp-reference-implementation/reference-topology";
 import { normalizeDashboardReturnTo } from "@/app/(console)/lib/return-to.ts";
+import { proxyReferenceRequest, proxyServiceChallenge } from "./app/reference-proxy.ts";
+import { isAllowedConsoleHostFor, isAllowedConsoleRequestHost } from "./lib/console-host.ts";
+
+export { isAllowedConsoleHostFor };
 
 const referenceTopology = resolveReferenceTopology();
 const AS_PROXY_TARGET = referenceTopology.asInternalUrl;
 
+function isAllowedConsoleHost(request: NextRequest): boolean {
+  return isAllowedConsoleRequestHost(request.headers.get("host") ?? request.nextUrl.host);
+}
+
 // Optimistic auth gate at the proxy layer (Next.js 16 BFF pattern). When
-// owner-auth is on and the BFF process holds the password, we could HMAC-
-// verify here too — but the documented topology allows split deployments
-// where only the AS holds the password. So proxy does cookie-presence-only
-// for the redirect UX; the DAL ((console)/lib/verify-session.ts) is the
-// authoritative gate that runs before any data leaves the AS.
+// owner-auth uses opaque server-side sessions, so proxy does cookie-presence
+// only for the redirect UX; the DAL ((console)/lib/verify-session.ts) is the
+// authoritative gate that asks the AS before any data leaves the server.
 //
-// We only redirect when owner-auth is plausibly enabled in this process. When
-// `PDPP_OWNER_PASSWORD` is unset, the local-dev open path stays open and the
-// AS remains authoritative for downstream `_ref` / `/v1` requests. This
-// matches the behavior pinned by `gate-ref-reads-when-owner-auth-enabled`.
-const OWNER_AUTH_PROBABLY_ENABLED =
-  typeof process.env.PDPP_OWNER_PASSWORD === "string" && process.env.PDPP_OWNER_PASSWORD.length > 0;
+// Hosted and production console processes must show the sign-in redirect even
+// when only the authorization server has the credential. Keep the password
+// check for local setups that deliberately enable owner auth outside production.
+export function shouldRedirectOwnerToLogin(
+  hasSessionCookie: boolean,
+  env: NodeJS.ProcessEnv = process.env
+): boolean {
+  const ownerAuthProbablyEnabled =
+    env.NODE_ENV === "production" ||
+    (typeof env.PDPP_OWNER_PASSWORD === "string" && env.PDPP_OWNER_PASSWORD.length > 0);
+  return ownerAuthProbablyEnabled && !hasSessionCookie;
+}
 
 // Clean owner-console route prefixes. The console owner control plane lives at
 // top-level nouns off root; the overview is `/`. Removed legacy console-prefix
 // paths are intentionally not routed or redirected.
 const OWNER_ROUTE_PREFIXES = [
+  "/settings",
   "/sources",
   "/syncs",
   "/audit",
   "/explore",
+  "/chat",
   "/grants",
   "/connect",
   "/notifications",
@@ -83,6 +98,33 @@ function resolveReferenceProxyTarget(pathname: string): string | null {
 }
 
 export default function proxy(request: NextRequest) {
+  if (!isAllowedConsoleHost(request)) {
+    return new NextResponse("Host not allowed", { status: 403 });
+  }
+
+  // PAR and pending approvals still use the AS consent shell. The console
+  // page owns challenge requests; preserve that choice when parameters mix.
+  if (
+    request.nextUrl.pathname === "/consent" &&
+    !request.nextUrl.searchParams.has("challenge") &&
+    (request.nextUrl.searchParams.has("request_uri") || request.nextUrl.searchParams.has("approval_id"))
+  ) {
+    return proxyReferenceRequest(request, "as", ["consent"]);
+  }
+
+  // Where a standalone server hosts remote access, the resource server answers
+  // the service challenge, and its answer binds the Host it received. This is
+  // the only proxied path that forwards the public Host unchanged. A desktop
+  // supervisor answers it inside the console process instead (see the rewrite
+  // in next.config), so that case falls through.
+  if (
+    request.nextUrl.pathname === SERVICE_CHALLENGE_PATH &&
+    request.method === "GET" &&
+    process.env.PDPP_MANAGED_DESKTOP_HOST !== "1"
+  ) {
+    return proxyServiceChallenge(request);
+  }
+
   // AS-proxied protocol paths first, so paths that share a prefix with an owner
   // section (notably `/grants/:id/revoke`) are rewritten to the AS rather than
   // caught by the owner-page gate below.
@@ -105,9 +147,8 @@ export default function proxy(request: NextRequest) {
     // render race that previously surfaced raw 401s on logged-out
     // owner hits. The DAL ((console)/lib/verify-session.ts) is
     // the authoritative gate; this is purely UX.
-    if (OWNER_AUTH_PROBABLY_ENABLED) {
       const sessionCookie = request.cookies.get(OWNER_AUTH_COOKIE_NAME);
-      if (!sessionCookie?.value) {
+    if (shouldRedirectOwnerToLogin(Boolean(sessionCookie?.value))) {
         const returnTo = normalizeDashboardReturnTo(`${request.nextUrl.pathname}${request.nextUrl.search}`);
         const loginUrl = new URL("/owner/login", request.nextUrl);
         loginUrl.searchParams.set("return_to", returnTo);
@@ -115,7 +156,6 @@ export default function proxy(request: NextRequest) {
         redirect.headers.set("X-Robots-Tag", "noindex, nofollow");
         return redirect;
       }
-    }
 
     const requestHeaders = new Headers(request.headers);
     requestHeaders.set("x-pdpp-return-to", `${request.nextUrl.pathname}${request.nextUrl.search}`);
@@ -137,7 +177,11 @@ export const config = {
   matcher: [
     // Owner overview at root.
     "/",
+    // First-run setup must pass the same public Host allowlist as other routes.
+    "/setup",
     // Clean owner-console sections (redesign-owner-console-product-experience §10.B).
+    "/settings",
+    "/settings/:path*",
     "/sources",
     "/sources/:path*",
     "/syncs",
@@ -146,6 +190,8 @@ export const config = {
     "/audit/:path*",
     "/explore",
     "/explore/:path*",
+    "/chat",
+    "/chat/:path*",
     "/grants",
     "/grants/:path*",
     "/connect",

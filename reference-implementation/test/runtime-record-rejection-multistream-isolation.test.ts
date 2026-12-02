@@ -6,12 +6,13 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-
+import { cursorAuditFact } from "../runtime/cursor-audit-fact.ts";
 import { loadSyncState, runConnector } from "../runtime/index.ts";
 import { closeDb, getDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
 import { admitOwnerRunConnection } from "../server/stores/connector-instance-store.ts";
+import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 
 const OWNER_SUBJECT_ID = "owner_alice";
 const OWNER_PASSWORD = "runtime-record-rejection-multistream-password";
@@ -110,30 +111,33 @@ function streamSchema() {
 }
 
 function manifest(connectorId: string) {
-  return {
-    connector_id: connectorId,
-    connector_key: connectorId,
-    display_name: "Runtime Record Rejection Multistream Test Connector",
-    manifest_uri: `https://registry.pdpp.dev/connectors/${connectorId}`,
-    protocol_version: "0.1.0",
-    streams: [
-      {
-        name: "stream_a",
-        primary_key: ["id"],
-        schema: streamSchema(),
-        selection: { fields: true, resources: true },
-        semantics: "append_only",
-      },
-      {
-        name: "stream_b",
-        primary_key: ["id"],
-        schema: streamSchema(),
-        selection: { fields: true, resources: true },
-        semantics: "append_only",
-      },
-    ],
-    version: "1.0.0",
-  };
+  return withFixtureSourceDeclaration(
+    {
+      connector_id: connectorId,
+      connector_key: connectorId,
+      display_name: "Runtime Record Rejection Multistream Test Connector",
+      manifest_uri: `https://registry.pdpp.dev/connectors/${connectorId}`,
+      protocol_version: "0.1.0",
+      streams: [
+        {
+          name: "stream_a",
+          primary_key: ["id"],
+          schema: streamSchema(),
+          selection: { fields: true, resources: true },
+          semantics: "append_only",
+        },
+        {
+          name: "stream_b",
+          primary_key: ["id"],
+          schema: streamSchema(),
+          selection: { fields: true, resources: true },
+          semantics: "append_only",
+        },
+      ],
+      version: "1.0.0",
+    },
+    { sourceId: `https://registry.pdpp.dev/connectors/${connectorId}` }
+  );
 }
 
 function runtimeManifest(connectorId: string): Parameters<typeof runConnector>[0]["manifest"] {
@@ -182,7 +186,7 @@ interface TokenBody {
 }
 
 async function issueOwnerToken(asUrl: string, ownerSession: string): Promise<string> {
-  const clientId = "cli_longview";
+  const clientId = "pdpp_cli";
   const { body } = await fetchJson(`${asUrl}/oauth/device_authorization`, {
     body: JSON.stringify({ client_id: clientId }),
     headers: { "Content-Type": "application/json" },
@@ -429,12 +433,12 @@ test("runtime/server SQLite isolates durable record rejections and cursor commit
       .all<{ data_json: string; stream_id: string }>(runId);
     assert.deepEqual(
       stateEvents.map((event) => ({
-        cursor: (JSON.parse(event.data_json) as { cursor?: { cursor?: string } }).cursor?.cursor,
+        cursor_sha256: (JSON.parse(event.data_json) as { cursor_sha256?: string }).cursor_sha256,
         stream: event.stream_id,
       })),
       [
-        { cursor: "after_stream_a_rejection", stream: "stream_a" },
-        { cursor: "after_stream_b_accept", stream: "stream_b" },
+        { cursor_sha256: cursorAuditFact({ cursor: "after_stream_a_rejection" }).cursor_sha256, stream: "stream_a" },
+        { cursor_sha256: cursorAuditFact({ cursor: "after_stream_b_accept" }).cursor_sha256, stream: "stream_b" },
       ]
     );
 

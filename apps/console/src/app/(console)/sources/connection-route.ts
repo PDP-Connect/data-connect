@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { isSetupFailedSource } from "@pdpp/display";
 import { CONNECTOR_SUMMARY_PAGE_SIZE } from "../components/connector-summary-page.tsx";
 import { listConnectorSummaries, type RefConnectorSummary } from "../lib/ref-client.ts";
 
@@ -26,8 +27,15 @@ async function resolveByDisplayNameInFirstPage(routeId: string): Promise<RefConn
   if (!needle) {
     return null;
   }
-  const page = await listConnectorSummaries({ limit: CONNECTOR_SUMMARY_PAGE_SIZE });
-  const matches = page.data.filter((summary) => summary.display_name.trim().toLowerCase() === needle);
+  const page = await listConnectorSummaries({ limit: CONNECTOR_SUMMARY_PAGE_SIZE, sourcesVisibility: true });
+  // The inventory can include failed attempts hidden by the scoped lookup.
+  const exact = page.data.find((summary) => summary.connection_id === routeId || summary.connector_instance_id === routeId);
+  if (exact) {
+    return isSetupFailedSource(exact) ? null : exact;
+  }
+  const matches = page.data.filter((summary) =>
+    !isSetupFailedSource(summary) && summary.display_name.trim().toLowerCase() === needle
+  );
   // Ambiguous (2+ connections sharing a display name) resolves to null, same
   // discipline as the reference's own connector_id ambiguity rule
   // (`resolveUnambiguousConnectionForConnectorId`, ref-control.ts) — never an
@@ -47,13 +55,13 @@ export async function resolveConnectionForRecordsRoute(
   // first; if it does not resolve (wrong owner, deleted, typo'd link), fall
   // through to the normal route-id resolution rather than failing outright.
   if (explicitConnectionId) {
-    const scoped = await listConnectorSummaries({ connectionRouteId: explicitConnectionId });
+    const scoped = await listConnectorSummaries({ connectionRouteId: explicitConnectionId, sourcesVisibility: true });
     const exact = scoped.data.find(
       (summary) =>
         summary.connection_id === explicitConnectionId || summary.connector_instance_id === explicitConnectionId
     );
     if (exact) {
-      return exact;
+      return isSetupFailedSource(exact) ? null : exact;
     }
   }
   // Scope the reference projection to this one route id. The reference resolves
@@ -62,13 +70,13 @@ export async function resolveConnectionForRecordsRoute(
   // hydrates every connector to find one. The local fallback below is defensive
   // for older references; current references should already have made the
   // ambiguity decision before returning data.
-  const response = await listConnectorSummaries({ connectionRouteId: routeId });
+  const response = await listConnectorSummaries({ connectionRouteId: routeId, sourcesVisibility: true });
   const byIdentityOrConnectorId =
     response.data.find((summary) => summary.connection_id === routeId || summary.connector_instance_id === routeId) ??
     response.data.find((summary) => summary.connector_id === routeId) ??
     null;
   if (byIdentityOrConnectorId) {
-    return byIdentityOrConnectorId;
+    return isSetupFailedSource(byIdentityOrConnectorId) ? null : byIdentityOrConnectorId;
   }
   // Neither an exact identity nor a connector_id happened to match the route
   // segment — try it as a display_name (the case a bookmarked/typed
@@ -79,8 +87,4 @@ export async function resolveConnectionForRecordsRoute(
 
 export function connectorInstanceIdForConnection(summary: RefConnectorSummary): string {
   return summary.connector_instance_id ?? summary.connection_id;
-}
-
-export function sourceLabelForConnection(summary: RefConnectorSummary): string {
-  return summary.display_name.trim() || summary.connector_display_name?.trim() || summary.connection_id;
 }

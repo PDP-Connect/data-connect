@@ -4,7 +4,11 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import type { ReactNode } from "react";
+import { isAskEnabled } from "@/lib/ask/ask-flag.ts";
+import { AskNavProvider } from "./components/ask-nav.tsx";
 import { DashboardPaletteProvider } from "./components/dashboard-palette-provider.tsx";
+import { LiveProvider } from "./components/live-provider.tsx";
+import { mintLiveChannelAction } from "./lib/live-channel-actions.ts";
 import { isDashboardEnabled } from "./lib/dashboard-flag.ts";
 
 // Live operator state for a single reference instance — never index.
@@ -28,5 +32,11 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
   if (!isDashboardEnabled()) {
     notFound();
   }
-  return <DashboardPaletteProvider>{children}</DashboardPaletteProvider>;
+  return (
+    <DashboardPaletteProvider>
+      <AskNavProvider enabled={isAskEnabled()}>
+        <LiveProvider mintAction={mintLiveChannelAction}>{children}</LiveProvider>
+      </AskNavProvider>
+    </DashboardPaletteProvider>
+  );
 }

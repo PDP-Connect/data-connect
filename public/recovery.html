@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<!--
+  Copyright The PDP-Connect Contributors
+  SPDX-License-Identifier: Apache-2.0
+
+  Standalone page for vault recovery and startup keychain errors, loaded by
+  open_recovery_window in src-tauri/src/unified.rs. Vite copies it from public/
+  to dist/recovery.html -- WebviewUrl::App
+  paths resolve against the frontendDist asset root, not against
+  tauri.conf.json's bundle.resources (see the doc comment on
+  open_recovery_window in unified.rs for the full investigation).
+
+  Calls invoke() via window.__TAURI__.core.invoke, the vanilla-JS global
+  bridge Tauri 2 injects into app-origin (tauri://localhost) webviews when
+  withGlobalTauri is true in tauri.conf.json (already true, app-wide). This
+  does NOT reintroduce invoke() into the console window: Tauri only injects
+  the global into WebviewUrl::App pages, never into WebviewUrl::External
+  pages like the console's, regardless of withGlobalTauri.
+-->
+<html lang="en" data-theme="system">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>DataConnect — Restore vault access</title>
+    <link rel="stylesheet" href="desktop-ui-tokens.generated.css" />
+    <link rel="stylesheet" href="desktop-window.css" />
+    <style>
+      textarea {
+        min-height: calc(var(--scale-36) * 2);
+        margin-top: var(--gap-form);
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      }
+      button { margin-top: var(--gap-stack); }
+      #error { margin-top: var(--gap-form); }
+    </style>
+  </head>
+  <body>
+    <div id="vault-recovery">
+      <h1>Unlock your data</h1>
+      <p>
+        DataConnect could not find the key that unlocks your data on this computer. If you saved a recovery code
+        from Settings, paste it here.
+      </p>
+      <textarea
+        id="code-input"
+        aria-label="Recovery code"
+        placeholder="XXXX-XXXX-XXXX-XXXX-…"
+        autocapitalize="off"
+        autocomplete="off"
+        spellcheck="false"
+      ></textarea>
+      <div>
+        <button id="submit-button" type="button">Unlock</button>
+      </div>
+    </div>
+    <div id="startup-recovery" hidden>
+      <h1>DataConnect could not start</h1>
+      <p>
+        DataConnect could not load the password and keys it needs to start. Make sure your system keychain
+        is available and unlocked, then reopen DataConnect. If the problem continues, show the log
+        and contact support for help restoring access from a backup.
+      </p>
+      <button id="show-log" type="button">Show the log</button>
+    </div>
+    <div id="error" role="alert"></div>
+    <script>
+      const input = document.getElementById("code-input");
+      const button = document.getElementById("submit-button");
+      const errorBox = document.getElementById("error");
+      const invoke = window.__TAURI__?.core?.invoke;
+      const startupRecovery = new URLSearchParams(window.location.search).has("startup-secrets");
+      document.getElementById("vault-recovery").hidden = startupRecovery;
+      document.getElementById("startup-recovery").hidden = !startupRecovery;
+      if (!startupRecovery) document.title = "DataConnect — Unlock your data";
+
+      function showError(message) {
+        errorBox.textContent = message;
+        errorBox.classList.add("visible");
+      }
+
+      function clearError() {
+        errorBox.textContent = "";
+        errorBox.classList.remove("visible");
+      }
+
+      async function submit() {
+        const code = input.value.trim();
+        clearError();
+        if (!code) {
+          showError("Enter your recovery code.");
+          return;
+        }
+        if (typeof invoke !== "function") {
+          showError("This window cannot reach DataConnect. Restart the app and try again.");
+          return;
+        }
+        button.disabled = true;
+        button.textContent = "Checking…";
+        try {
+          await invoke("import_database_encryption_recovery_code", { code });
+          // On success the Rust side closes this window itself
+          // (finish_bootstrap -> close_recovery_window) once the console is
+          // ready, so there is nothing further to do here.
+        } catch (error) {
+          showError(typeof error === "string" ? error : "That code did not open your vault. Check for a typo and try again.");
+          button.disabled = false;
+          button.textContent = "Unlock";
+        }
+      }
+
+      button.addEventListener("click", () => {
+        void submit();
+      });
+      input.addEventListener("keydown", event => {
+        if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+          void submit();
+        }
+      });
+      document.getElementById("show-log").addEventListener("click", async () => {
+        clearError();
+        try {
+          await invoke("show_startup_recovery_log");
+        } catch {
+          showError("DataConnect could not open the log.");
+        }
+      });
+    </script>
+  </body>
+</html>

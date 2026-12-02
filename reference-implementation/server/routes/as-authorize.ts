@@ -24,22 +24,41 @@
 //   issueOAuthAuthorizationCodeForPackageDeviceCode — issue code for package
 
 import { randomBytes } from "node:crypto";
+import { approvalCopies, approvalDuration, approvalHostedSingleUseDetail, approvalPickerNeedsSource } from "@pdpp/display";
 import type { MiddlewareHandler, RouteArg } from "./_route-contract.ts";
 import type {
   ConsentPickerBinding,
   ConsentPickerCapabilities,
+  ConsentPickerManifest,
   ConsentUiRenderer,
   PendingGrantRequest,
 } from "./as-consent-ui-helpers.ts";
+import { buildAuthorizationResponseUrl } from "../authorization-response.ts";
+import { OWNER_CSRF_FIELD_NAME } from "../owner-csrf.ts";
+import { expandGrantDuration, GRANT_DURATION_OUT_OF_DATE, HOSTED_MCP_DEFAULT_GRANT_EXPIRY_ID, HOSTED_MCP_GRANT_EXPIRY_OPTIONS, refusesGrantDuration, resolveGrantExpiry } from "../hosted-mcp-grant-expiry.ts";
+import { isLocalMcpResource, withHostedMcpGrantVersion } from "../hosted-mcp-grant-version.ts";
+import {
+  type StreamScopeError,
+  type StreamScopeSelection,
+  parseSubmittedStreamScopes,
+  resolveStreamScopeCapability,
+  resolveStreamScopeSelection,
+  scopeFieldsInputName,
+  scopeSinceInputName,
+  scopeUntilInputName,
+} from "../hosted-mcp-stream-scope.ts";
 import {
   ActiveBindingLookupError,
   buildConsentClientDisplay,
+  buildHostedMcpConsentChallengeModel,
   buildHostedMcpAuthorizationDetailForConnector,
   buildHostedMcpAuthorizationDetailsForConnector,
+  computeHostedMcpDecisionDigest,
   computeHostedMcpPickerReviewDigest,
   HOSTED_MCP_PICKER_DEFAULT_ACCESS_MODE,
   HOSTED_MCP_PICKER_SUPPORTED_ACCESS_MODES,
   parseAuthorizeAuthorizationDetails,
+  renderHostedMcpDecisionReview,
   renderHostedMcpSourceSelection,
   requireAuthorizeString,
   requireRegisteredRedirectUri,
@@ -47,19 +66,95 @@ import {
   resolveHostedMcpSourceDescriptor,
   validateAuthorizePkce,
 } from "./as-consent-ui-helpers.ts";
+import type { FetchClientLogoOptions } from "../client-logo-cache.ts";
+import { createConsentChallengeStore, type ConsentChallengeRecord, type ConsentChallengeStore, type NativeConsentReview } from "../stores/consent-challenge-store.ts";
 
 // ─── Minimal structural types ────────────────────────────────────────────────
 
 interface RouteRequest {
+  readonly headers?: Record<string, string | string[] | undefined> | undefined;
   readonly body: Record<string, unknown> | null | undefined;
   ownerAuth?: { subjectId?: string };
+  ownerSession?: { readonly idHash: string };
+  readonly params?: Record<string, unknown>;
   readonly query: Record<string, unknown>;
+  /**
+   * True when this request came through the console's challenge API and so
+   * expects a typed JSON envelope rather than a re-rendered HTML page. Set by
+   * the challenge routes on the body they synthesize, never read from the
+   * wire — a client cannot ask the form path to answer in JSON.
+   */
+  readonly wantsJson?: boolean;
 }
 
 interface RouteResponse {
+  json: (body: unknown) => unknown;
   redirect: (status: number, url: string) => unknown;
   send: (body: string) => unknown;
   status: (status: number) => RouteResponse;
+}
+
+// ─── Consent challenge store (Ory-Hydra-shaped login-and-consent handoff) ────
+//
+// The authorize request pauses here. Everything the owner is about to be
+// asked — which client, which authorize params, which eligibility snapshot —
+// is held server-side under an opaque id, and only that id travels to the
+// console. The console renders the decision and posts it back; the AS keeps
+// the protocol.
+//
+// Holding the params server-side (rather than re-passing them through the
+// browser) is the security property that matters: the owner's browser cannot
+// alter `client_id`, `redirect_uri`, or the PKCE challenge between the
+// authorize request and the approval, because it never carries them.
+//
+const CONSENT_CHALLENGE_TTL_MS = 30 * 60 * 1000;
+
+function challengeIdFromParams(req: RouteRequest): string {
+  const raw = req.params?.challenge;
+  return typeof raw === "string" ? raw : "";
+}
+
+function ownerSubjectIdFromRequest(req: RouteRequest): string {
+  return req.ownerAuth?.subjectId || "owner_local";
+}
+
+// The authorize params the approval path re-reads. `scope` and `resource` ride
+// along untouched so a later change to what the approval consumes does not
+// silently drop a param the client sent.
+const CARRIED_AUTHORIZE_PARAMS = [
+  "client_id",
+  "code_challenge",
+  "code_challenge_method",
+  "redirect_uri",
+  "resource",
+  "response_type",
+  "scope",
+  "state",
+] as const;
+
+function serializeAuthorizeParams(query: Record<string, unknown>): Record<string, string | null> {
+  const params: Record<string, string | null> = {};
+  for (const name of CARRIED_AUTHORIZE_PARAMS) {
+    params[name] = typeof query[name] === "string" ? query[name] : null;
+  }
+  return params;
+}
+
+/**
+ * Where the owner decides. The console renders the consent screen when an
+ * operator or launcher configured its public origin; this server keeps the
+ * protocol. With no configured origin there is no console to send the owner
+ * to, so the caller shows this server's own approval page. Nothing here
+ * guesses an address.
+ */
+function consentConsoleUrl(challenge: string): string | null {
+  const base = (process.env.PDPP_REFERENCE_ORIGIN || process.env.CONSOLE_PUBLIC_URL || "").trim();
+  if (!base) {
+    return null;
+  }
+  const url = new URL("/consent", base);
+  url.searchParams.set("challenge", challenge);
+  return url.toString();
 }
 
 interface ClientResolutionCorrelation {
@@ -158,6 +253,10 @@ export interface MountAsAuthorizeContext {
   asPublicUrl: string | null;
   /** The hosted MCP source picker capabilities (rendering + registry lookups). */
   consentPickerCaps: ConsentPickerCapabilities;
+  /** Durable, owner-bound console consent challenge lifecycle. */
+  consentChallengeStore?: ConsentChallengeStore;
+  /** Safe server-side logo fetch dependencies; test-only overrides keep logo tests offline. */
+  clientLogoFetchOptions?: FetchClientLogoOptions;
   /** Consent store for pending-grant lifecycle. */
   consentStore: ConsentStore;
   /** The consent/authorize UI rendering helpers. */
@@ -167,8 +266,11 @@ export interface MountAsAuthorizeContext {
     authorizationDetails: unknown[];
     clientId: string;
     connectionIds: Array<string | null>;
-    /** `reviewDigest` binds the final-approval digest (AS-conformance #15) onto every child grant's `grant.issued` event. */
-    opts: { reviewDigest?: string | null };
+    /**
+     * `reviewDigest` binds the final-approval digest (AS-conformance #15) onto every child grant's `grant.issued` event.
+     * `grantExpiresAt` is the owner's chosen expiry, applied to continuous child grants.
+     */
+    opts: { reviewDigest?: string | null; grantExpiresAt?: string | null };
     sourceMetadata: Array<{ connector_display_name: string; display_name: string | null }>;
     storageBindings: Array<{ connector_id: string }>;
     subjectId: string;
@@ -203,10 +305,20 @@ export interface MountAsAuthorizeContext {
   ) => unknown;
   /** Provider name for picker HTML rendering. */
   providerName: string;
+  /** Best-effort cleanup for a package created before downstream code issuance failed. */
+  revokeGrantPackage?: (packageId: string, opts?: { request_id?: string | null }) => Promise<unknown>;
   /** CSRF enforcement middleware. */
   requireCsrf: MiddlewareHandler;
   /** Owner-session enforcement middleware. */
   requireOwnerSession: MiddlewareHandler;
+  /**
+   * The RFC 9207 `iss` for authorization responses on this request. Must be
+   * the same value `/.well-known/oauth-authorization-server` reports as
+   * `issuer` for the request.
+   */
+  resolveIssuer: (req: RouteRequest) => string;
+  /** Resolves the same trusted public resource base as RS discovery. */
+  resolveTrustedResourceBase?: () => string | null;
   /** Resolves the public base URL from the request and any explicit override. */
   resolvePublicUrl: (req: RouteRequest, explicitBaseUrl: string | null) => string;
   /** Hosted-MCP selection parsers (from hosted-mcp-selection.js). */
@@ -228,6 +340,22 @@ export interface MountAsAuthorizeContext {
 interface SourceEntryAccumulator {
   authorizationDetails: unknown[];
   connectionIds: Array<string | null>;
+  /**
+   * The exact decision this POST resolved, in the same shape the picker's
+   * review panel displayed and digested. Accumulated from the server's own
+   * manifest re-resolution, never from anything the form supplied beyond the
+   * selections themselves, so the digest comparison in
+   * `rejectIfHostedMcpDecisionUnbound` compares what the owner said they
+   * approved against what would actually be granted.
+   */
+  decisionSources: Array<{
+    sourceKey: string;
+    streams: Array<{
+      fields?: readonly string[] | null;
+      name: string;
+      timeRange?: { since?: string; until?: string } | null;
+    }>;
+  }>;
   seenChildKeys: Set<string>;
   sourceMetadata: Array<{ connector_display_name: string; display_name: string | null }>;
   sourcesWithEmptyStreams: Array<{ connectorId: string; connectionId: string | null; connectorLabel: string }>;
@@ -268,7 +396,9 @@ async function accumulateSourceEntry(
   acc: SourceEntryAccumulator,
   caps: ConsentPickerCapabilities,
   oauthError: MountAsAuthorizeContext["oauthError"],
-  res: RouteResponse
+  res: RouteResponse,
+  /** The raw POST body, read only for this source's per-stream scope inputs. */
+  submittedBody: Record<string, unknown> | null | undefined
 ): Promise<"added" | "skipped" | "rejected"> {
   const { connectorId, connectionId } = selection;
   const manifest = await caps.getConnectorManifest(connectorId).catch(() => null);
@@ -282,11 +412,8 @@ async function accumulateSourceEntry(
     return "rejected";
   }
 
-  const narrowedStreamNames = resolveNarrowedStreams(
-    manifest,
-    caps.hostedMcpSourceKey({ connectionId, connectorId }),
-    streamSelectionsBySource
-  );
+  const sourceKey = caps.hostedMcpSourceKey({ connectionId, connectorId });
+  const narrowedStreamNames = resolveNarrowedStreams(manifest, sourceKey, streamSelectionsBySource);
 
   if (narrowedStreamNames === "deselected") {
     // Owner deliberately unchecked every declared stream — track for the
@@ -348,17 +475,48 @@ async function accumulateSourceEntry(
   // below via acc.connectionIds, so "what the owner saw" and "what is enforced"
   // agree when pinned.
   const pinnedConnectionId = shouldPinSelectedConnection(connectionId, activeBindingCount) ? connectionId : null;
+
+  // Per-stream field/date narrowing, validated against this source's own
+  // declaration before it can reach the grant engine. Rejecting here rather
+  // than downstream means an impossible narrowing surfaces as a correction on
+  // the page the owner is looking at, instead of an opaque 400 after they
+  // pressed Allow. See resolveSubmittedStreamScopes.
+  const scopeResult = resolveSubmittedStreamScopes(manifest, sourceKey, narrowedStreamNames, submittedBody);
+  if ("error" in scopeResult) {
+    oauthError(res, 400, "invalid_request", scopeResult.error.message);
+    return "rejected";
+  }
+
+  // Issue the streams by name, never the wildcard: it would drop the
+  // field/date restrictions validated just above and re-resolve "all streams"
+  // against a declaration that may have changed since this review.
+  const issuedStreamNames = issuedStreamNamesForSource(manifest, narrowedStreamNames);
+  const digestStreams = decisionStreamsForDigest(manifest, sourceKey, issuedStreamNames, submittedBody);
+  if ("error" in digestStreams) {
+    oauthError(res, 400, "invalid_request", digestStreams.error.message);
+    return "rejected";
+  }
+
   acc.authorizationDetails.push(
     buildHostedMcpAuthorizationDetailForConnector(
       connectorId,
-      narrowedStreamNames,
+      issuedStreamNames,
       packageAccessMode,
       pinnedConnectionId,
-      source
+      source,
+      scopeResult.scopes
     )
   );
   acc.storageBindings.push({ connector_id: connectorId });
   acc.connectionIds.push(connectionId || null);
+  // The decision digest names the streams explicitly, because "all of them" is
+  // not a term the owner can review — and because a manifest that gained a
+  // stream between render and submit would otherwise silently widen what "all"
+  // means. These are the same names now issued on the detail above.
+  acc.decisionSources.push({
+    sourceKey: caps.hostedMcpSourceKey({ connectionId, connectorId }),
+    streams: digestStreams.streams,
+  });
   acc.sourceMetadata.push({
     connector_display_name: manifest.display_name || manifest.name || connectorId,
     display_name: caps.projectBindingForWire(matchedBinding as ConsentPickerBinding)?.display_name ?? null,
@@ -366,10 +524,119 @@ async function accumulateSourceEntry(
   return "added";
 }
 
+/**
+ * Validate this source's submitted per-stream narrowing against its own
+ * declaration.
+ *
+ * Only streams that survived selection are considered: a scope submitted for
+ * a stream the owner did not check is ignored rather than rejected, because an
+ * unchecked stream grants nothing and its leftover date input is noise, not an
+ * attempt at anything. A scope for a stream the manifest does not declare is
+ * likewise ignored — `resolveNarrowedStreams` has already bounded the grant to
+ * declared names, so there is nothing for it to attach to.
+ *
+ * An "every stream" selection (`narrowedStreamNames === null`) still resolves
+ * scopes by name, because it is issued under those names rather than the
+ * wildcard — see `issuedStreamNamesForSource`.
+ */
+function resolveSubmittedStreamScopes(
+  manifest: ConsentPickerManifest,
+  sourceKey: string,
+  narrowedStreamNames: string[] | null,
+  body: Record<string, unknown> | null | undefined
+): { error: StreamScopeError } | { scopes: Map<string, StreamScopeSelection> } {
+  const submitted = parseSubmittedStreamScopes(body, sourceKey);
+  const scopes = new Map<string, StreamScopeSelection>();
+  if (submitted.size === 0) {
+    return { scopes };
+  }
+  const selectedNames = narrowedStreamNames ? new Set(narrowedStreamNames) : null;
+  for (const stream of manifest.streams ?? []) {
+    if (selectedNames && !selectedNames.has(stream.name)) {
+      continue;
+    }
+    const streamSubmission = submitted.get(stream.name);
+    if (!streamSubmission) {
+      continue;
+    }
+    const resolved = resolveStreamScopeSelection(stream, streamSubmission);
+    if ("error" in resolved) {
+      return { error: resolved.error };
+    }
+    // Only record an actual narrowing; "everything, all dates" is the default
+    // and stays represented by absence.
+    if (resolved.selection.fields || resolved.selection.timeRange) {
+      scopes.set(stream.name, resolved.selection);
+    }
+  }
+  return { scopes };
+}
+
+function decisionStreamsForDigest(
+  manifest: ConsentPickerManifest,
+  sourceKey: string,
+  issuedStreamNames: string[] | null,
+  body: Record<string, unknown> | null | undefined
+):
+  | { error: StreamScopeError }
+  | {
+      streams: Array<{
+        fields?: readonly string[] | null;
+        name: string;
+        timeRange?: { since?: string; until?: string } | null;
+      }>;
+    } {
+  const selectedNames =
+    issuedStreamNames ??
+    (manifest.streams ?? [])
+      .map((stream) => stream.name)
+      .filter((name): name is string => typeof name === "string");
+  const selectedNameSet = new Set(selectedNames);
+  const submitted = parseSubmittedStreamScopes(body, sourceKey);
+  const streams: Array<{
+    fields?: readonly string[] | null;
+    name: string;
+    timeRange?: { since?: string; until?: string } | null;
+  }> = [];
+  for (const stream of manifest.streams ?? []) {
+    if (!selectedNameSet.has(stream.name)) {
+      continue;
+    }
+    const entry: { fields?: readonly string[] | null; name: string; timeRange?: { since?: string; until?: string } | null } = {
+      name: stream.name,
+    };
+    const streamSubmission = submitted.get(stream.name);
+    if (streamSubmission) {
+      const resolved = resolveStreamScopeSelection(stream, streamSubmission);
+      if ("error" in resolved) {
+        return { error: resolved.error };
+      }
+      if (Array.isArray(streamSubmission.fields)) {
+        const capability = resolveStreamScopeCapability(stream);
+        const permitted = new Set([...capability.requiredFields, ...capability.optionalFields]);
+        entry.fields = [
+          ...new Set([
+            ...streamSubmission.fields
+              .map((field) => field.trim())
+              .filter((field) => permitted.has(field)),
+            ...capability.requiredFields,
+          ]),
+        ].sort();
+      }
+      if (resolved.selection.timeRange) {
+        entry.timeRange = resolved.selection.timeRange;
+      }
+    }
+    streams.push(entry);
+  }
+  return { streams };
+}
+
 // Resolves the narrowed stream name list for a source, accounting for:
-//   (a) no manifest streams  → null (wildcard preserved)
+//   (a) no manifest streams  → null (nothing to narrow)
 //   (b) owner deselected all → "deselected" sentinel
-//   (c) all streams selected → null (canonical wildcard)
+//   (c) all streams selected → null ("no narrowing"; `issuedStreamNamesForSource`
+//                                    resolves it to the declared names)
 //   (d) subset selected      → the filtered list
 // Extracted to reduce cognitive complexity of accumulateSourceEntry.
 function resolveNarrowedStreams(
@@ -394,6 +661,44 @@ function resolveNarrowedStreams(
     return null; // (c)
   }
   return validStreamNames; // (d)
+}
+
+/**
+ * Resolves the stream names the picker issues, expanding an "every stream"
+ * selection to the names the owner actually reviewed.
+ *
+ * The picker never issues the `*` wildcard, for two reasons:
+ *
+ *  1. Narrowing would be lost. `buildHostedMcpAuthorizationDetailForConnector`
+ *     emits a single `{name: "*"}` for a wildcard and keys per-stream scopes by
+ *     name, so a validated field list or date range has nothing to attach to.
+ *     The AS then re-expands `*` against the declaration at issuance and copies
+ *     only `instance_ids` (`resolveCoreSelection` in
+ *     `core-source-authorization.ts`), so a narrowed all-streams approval
+ *     persisted every field with no time bound.
+ *
+ *  2. The grant would not be bound to the reviewed declaration. `*` is resolved
+ *     again after the challenge is consumed, so a stream declared between
+ *     validation and issuance silently widened what "all of them" meant. Naming
+ *     the streams pins the grant to this validated snapshot, matching the
+ *     explicit names the decision digest already covers (see
+ *     `acc.decisionSources` below).
+ *
+ * `null` is returned only when the declaration names no streams, where the
+ * wildcard remains the sole way to express the request. Clients may still send
+ * `*` in their own `authorization_details`; this governs the picker alone.
+ */
+function issuedStreamNamesForSource(
+  manifest: ConsentPickerManifest,
+  narrowedStreamNames: string[] | null
+): string[] | null {
+  if (narrowedStreamNames) {
+    return narrowedStreamNames;
+  }
+  const declaredNames = (manifest.streams ?? [])
+    .map((stream) => stream.name)
+    .filter((name): name is string => typeof name === "string");
+  return declaredNames.length > 0 ? declaredNames : null;
 }
 
 // ─── PAR-redirect helper (extracted to reduce GET handler complexity) ─────────
@@ -433,8 +738,9 @@ async function initiateGrantAndRedirect(
     details = buildHostedMcpAuthorizationDetailsForConnector(connectorId, source);
   }
   const explicitBaseUrl = ctx.asPublicUrl || (ctx.ignoreAmbientPublicUrls ? null : (process.env.AS_PUBLIC_URL ?? null));
+  const hostedMcp = isLocalMcpResource(req.query?.resource, ctx.resolveTrustedResourceBase?.());
   const output = await ctx.consentStore.initiateGrant(
-    { authorization_details: details, client_id: pkce.clientId },
+    { authorization_details: hostedMcp ? withHostedMcpGrantVersion(details) : details, client_id: pkce.clientId },
     { baseUrl: ctx.resolvePublicUrl(req, explicitBaseUrl), nativeManifest: ctx.nativeManifest }
   );
   const deviceCode = ctx.consentStore.parseRequestUri(output.request_uri);
@@ -461,11 +767,13 @@ async function buildSourceAccumulator(
   ownerSubjectId: string,
   caps: ConsentPickerCapabilities,
   oauthError: MountAsAuthorizeContext["oauthError"],
-  res: RouteResponse
+  res: RouteResponse,
+  submittedBody: Record<string, unknown> | null | undefined
 ): Promise<SourceEntryAccumulator | null> {
   const acc: SourceEntryAccumulator = {
     authorizationDetails: [],
     connectionIds: [],
+    decisionSources: [],
     seenChildKeys: new Set(),
     sourceMetadata: [],
     sourcesWithEmptyStreams: [],
@@ -481,7 +789,8 @@ async function buildSourceAccumulator(
       acc,
       caps,
       oauthError,
-      res
+      res,
+      submittedBody
     );
     if (result === "rejected") {
       return null;
@@ -495,6 +804,7 @@ async function buildSourceAccumulator(
 // Stages a package device-code, issues an auth code, and redirects the client.
 // Extracted to reduce cognitive complexity of the POST /oauth/authorize/mcp-package handler.
 async function issuePackageAuthCodeRedirect(
+  req: RouteRequest,
   res: RouteResponse,
   packageResult: PackageGrantResult,
   pkce: {
@@ -506,7 +816,7 @@ async function issuePackageAuthCodeRedirect(
   },
   ctx: Pick<
     MountAsAuthorizeContext,
-    "stageOAuthAuthorizationCodeRequest" | "issueOAuthAuthorizationCodeForPackageDeviceCode" | "oauthError"
+    "stageOAuthAuthorizationCodeRequest" | "issueOAuthAuthorizationCodeForPackageDeviceCode" | "resolveIssuer"
   >
 ): Promise<unknown> {
   const deviceCode = `mcpdev_${randomBytes(16).toString("hex")}`;
@@ -524,14 +834,17 @@ async function issuePackageAuthCodeRedirect(
     token: packageResult.token,
   });
   if (!issued) {
-    return ctx.oauthError(res, 500, "server_error", "Failed to issue authorization code for package");
+    const err = new Error("Failed to issue authorization code for package");
+    Object.assign(err, { code: "server_error" });
+    throw err;
   }
-  const redirectUrl = new URL(issued.redirect_uri);
-  redirectUrl.searchParams.set("code", issued.code);
-  if (issued.state) {
-    redirectUrl.searchParams.set("state", issued.state);
-  }
-  return res.redirect(302, redirectUrl.toString());
+  return res.redirect(
+    302,
+    buildAuthorizationResponseUrl(issued.redirect_uri, ctx.resolveIssuer(req), {
+      code: issued.code,
+      state: issued.state,
+    })
+  );
 }
 
 // Resolves the package access mode from the raw body value.
@@ -559,6 +872,21 @@ function hasSubmittedSelectionInput(raw: unknown): boolean {
   return false;
 }
 
+/**
+ * Rejects a picker submission with an owner-readable reason, in whichever
+ * medium the caller speaks.
+ *
+ * There are two approving surfaces now — the server-rendered form and the
+ * console's challenge API — and they need the SAME rejection decisions
+ * (`decision`, below) delivered two different ways. Re-rendering the picker
+ * HTML into a JSON response would hand the console a page it cannot use; so
+ * the medium is a property of the request, not of the validation.
+ *
+ * `req.wantsJson` is set only by the challenge routes, so the form path's
+ * behavior is byte-identical to before: a 400 carrying the re-rendered picker
+ * with the message inline, CSRF token refreshed, and the owner's inputs
+ * preserved.
+ */
 async function renderHostedMcpPickerValidationPage(
   req: RouteRequest,
   res: RouteResponse,
@@ -566,6 +894,12 @@ async function renderHostedMcpPickerValidationPage(
   message: string,
   client: OAuthClient | null = null
 ): Promise<unknown> {
+  if (req.wantsJson) {
+    // Same status and same owner-facing sentence, as a typed envelope. The
+    // console renders this beside the controls the owner just used, so it
+    // needs the reason, not a replacement page.
+    return res.status(400).json({ error: "invalid_request", error_description: message });
+  }
   // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
   const ownerSubjectId = req?.ownerAuth?.subjectId || "owner_local";
   const csrfToken = ctx.ensureCsrfToken(req, res);
@@ -576,7 +910,11 @@ async function renderHostedMcpPickerValidationPage(
     ctx.providerName,
     ctx.consentPickerCaps,
     ctx.consentUi,
-    { client: client ? toPendingGrantRequestClient(client) : null, validationError: message }
+    {
+      client: client ? toPendingGrantRequestClient(client) : null,
+      registeredRedirectUris: client?.metadata?.redirect_uris ?? [],
+      validationError: message,
+    }
   );
   return res.status(400).send(html);
 }
@@ -598,7 +936,7 @@ function rejectMissingHostedMcpSelection(
     req,
     res,
     ctx,
-    "Select at least one source and one stream inside each selected source before approving.",
+    approvalPickerNeedsSource,
     client
   );
 }
@@ -663,12 +1001,110 @@ async function rejectIfHostedMcpReviewDigestStale(
       req,
       res,
       ctx,
-      "This request changed since you loaded the page — review and approve again.",
+      "This request changed since you loaded the page. Reload this page, review the current request, and approve again.",
       client
     );
     return true;
   }
   return false;
+}
+
+async function renderHostedMcpChallengePicker(
+  req: RouteRequest,
+  res: RouteResponse,
+  ctx: Pick<MountAsAuthorizeContext, "consentPickerCaps" | "consentUi" | "ensureCsrfToken" | "providerName">,
+  challenge: Pick<ConsentChallengeRecord, "authorizeParams" | "client" | "id" | "ownerSubjectId">
+): Promise<unknown> {
+  const client = challenge.client as OAuthClient;
+  return res.send(await renderHostedMcpSourceSelection(
+    challenge.ownerSubjectId,
+    { ...challenge.authorizeParams, consent_challenge: challenge.id },
+    ctx.ensureCsrfToken(req, res),
+    ctx.providerName,
+    ctx.consentPickerCaps,
+    ctx.consentUi,
+    { client: toPendingGrantRequestClient(client), registeredRedirectUris: client.metadata?.redirect_uris ?? [] }
+  ));
+}
+
+type HostedMcpGrant = Parameters<MountAsAuthorizeContext["createHostedMcpGrantPackage"]>[0];
+type HostedMcpPkce = Parameters<MountAsAuthorizeContext["stageOAuthAuthorizationCodeRequest"]>[0];
+type HostedMcpRedirect = Pick<HostedMcpPkce, "clientId" | "codeChallenge" | "codeChallengeMethod" | "redirectUri" | "state">;
+type HostedMcpIssuingContext = Pick<MountAsAuthorizeContext,
+  "createHostedMcpGrantPackage" | "issueOAuthAuthorizationCodeForPackageDeviceCode"
+  | "oauthError" | "resolveIssuer" | "revokeGrantPackage" | "stageOAuthAuthorizationCodeRequest"
+>;
+interface HostedMcpApprovalLifecycle {
+  consumeChallenge: () => Promise<boolean>;
+  releaseChallenge: () => Promise<void>;
+  saveNativeReview?: (review: NativeConsentReview) => Promise<boolean>;
+}
+
+interface NativeMcpDecision {
+  decisionDigest: string;
+  duration: string;
+  grant: HostedMcpGrant;
+  keep: string;
+  reviewDigest: string;
+  sessionIdHash: string | null;
+}
+
+async function renderNativeMcpConfirmation(
+  req: RouteRequest,
+  res: RouteResponse,
+  ctx: Pick<MountAsAuthorizeContext, "consentUi" | "ensureCsrfToken" | "oauthError" | "providerName">,
+  client: OAuthClient,
+  acc: SourceEntryAccumulator,
+  decision: { digest: string; accessMode: string; grant: HostedMcpGrant; grantExpiry: string; redirectUri: string },
+  saveNativeReview: NonNullable<HostedMcpApprovalLifecycle["saveNativeReview"]>
+): Promise<unknown> {
+  const body = req.body ?? {};
+  const expiryOption = HOSTED_MCP_GRANT_EXPIRY_OPTIONS.find(option => option.id === (decision.grantExpiry || HOSTED_MCP_DEFAULT_GRANT_EXPIRY_ID));
+  const duration = decision.accessMode === "continuous" && expiryOption?.days
+    ? `For ${expiryOption.label}.`
+    : decision.accessMode === "single_use"
+      ? approvalHostedSingleUseDetail
+      : approvalDuration(decision.accessMode, decision.grant.opts.grantExpiresAt ?? null);
+  const clientDisplay = buildConsentClientDisplay(toPendingGrantRequestClient(client), ctx.consentUi);
+  const keep = approvalCopies(clientDisplay.displayName);
+  const confirmation: NativeMcpDecision = {
+    decisionDigest: decision.digest,
+    duration,
+    grant: decision.grant,
+    keep,
+    reviewDigest: String(body.review_digest),
+    sessionIdHash: req.ownerSession?.idHash ?? null,
+  };
+  const nonce = randomBytes(32).toString("base64url");
+  if (!(await saveNativeReview({ nonce, decision: confirmation }))) {
+    return ctx.oauthError(res, 404, "not_found", "Unknown or expired consent challenge");
+  }
+  const hidden = [
+    { name: OWNER_CSRF_FIELD_NAME, value: ctx.ensureCsrfToken(req, res) },
+    { name: "consent_challenge", value: String(body.consent_challenge) },
+    { name: "confirmation_nonce", value: nonce },
+  ];
+  const sources = acc.decisionSources.map((source, index) => {
+    const meta = acc.sourceMetadata[index]!;
+    const service = meta.connector_display_name;
+    return {
+      name: meta.display_name ? `${service} · ${meta.display_name}` : service,
+      service,
+      streams: source.streams.map(stream => ({
+        name: stream.name,
+        fields: stream.fields ? [...stream.fields] : null,
+        time_range: stream.timeRange ?? null,
+      })),
+    };
+  });
+  return res.send(renderHostedMcpDecisionReview({
+    client: clientDisplay,
+    duration,
+    hidden,
+    keep,
+    returnTo: decision.redirectUri,
+    sources,
+  }, ctx.providerName, ctx.consentUi));
 }
 
 // Builds the package grant and issues the auth code redirect.
@@ -677,27 +1113,15 @@ async function buildPackageAndRedirect(
   req: RouteRequest,
   res: RouteResponse,
   acc: SourceEntryAccumulator,
-  pkce: {
-    clientId: string;
-    codeChallenge: string;
-    codeChallengeMethod: string;
-    redirectUri: string;
-    state: string | null;
-  },
+  pkce: HostedMcpRedirect,
   ownerSubjectId: string,
-  ctx: Pick<
-    MountAsAuthorizeContext,
-    | "createHostedMcpGrantPackage"
-    | "consentPickerCaps"
-    | "consentUi"
-    | "ensureCsrfToken"
-    | "issueOAuthAuthorizationCodeForPackageDeviceCode"
-    | "oauthError"
-    | "providerName"
-    | "stageOAuthAuthorizationCodeRequest"
+  ctx: HostedMcpIssuingContext & Pick<MountAsAuthorizeContext,
+    "consentPickerCaps" | "consentUi" | "ensureCsrfToken" | "providerName" | "resolveTrustedResourceBase"
   >,
-  client: OAuthClient | null = null
+  client: OAuthClient,
+  approval: HostedMcpApprovalLifecycle & { body: Record<string, unknown>; packageAccessMode: string }
 ): Promise<unknown> {
+  const { body, packageAccessMode } = approval;
   if (acc.sourcesWithEmptyStreams.length > 0) {
     // A checked source without checked streams is ambiguous owner intent. Re-render
     // the picker instead of silently dropping it or returning a raw JSON error.
@@ -707,40 +1131,137 @@ async function buildPackageAndRedirect(
       res,
       ctx,
       labels
-        ? `Choose at least one stream for ${labels}, or clear that source.`
-        : "Choose at least one stream inside each selected source, or clear that source.",
+        ? `Choose data from ${labels}, or clear the source.`
+        : "Choose data from each selected source, or clear the source.",
       client
     );
   }
   if (acc.authorizationDetails.length === 0) {
-    return renderHostedMcpPickerValidationPage(req, res, ctx, "Select at least one source before approving.", client);
+    return renderHostedMcpPickerValidationPage(req, res, ctx, approvalPickerNeedsSource, client);
   }
 
-  // Final-approval artifact completeness + digest binding (grant:873-877,
-  // AS-conformance #15). Scoped down from a full two-step reviewed-confirm
-  // flow (see as-consent-ui-helpers.ts's `computeHostedMcpPickerReviewDigest`
-  // doc comment for why): rather than an interactive round-trip, this
-  // computes a digest over the exact resolved decision — the same
-  // `acc.authorizationDetails` `createHostedMcpGrantPackage` is about to mint,
-  // never client-supplied — and binds it into the audit trail via
-  // `reviewDigest`, which flows into every child grant's `grant.issued` spine
-  // event (see auth.ts). This makes "what was resolved" reconstructable and
-  // auditable without adding a second click to the existing single-step POST.
+  // Approval binding (spec-core.md:873-877, :881-885, AS-conformance #15).
+  //
+  // The owner's submitted `decision_digest` covers the exact terms the review
+  // panel displayed. Recompute it here from the decision this request
+  // independently RESOLVED — the manifests it re-read, the streams it
+  // narrowed to — and require a match before anything is minted. A missing
+  // digest fails closed: an approval that never claimed to have reviewed
+  // anything is exactly the approval that must not mint a grant.
+  //
+  // This is the check the old guard could not perform. `review_digest` covers
+  // the menu of available choices, so checking three streams or thirty
+  // produced the same value; and its handler opened with
+  // `if (!carriedDigest) return false;`, so omitting the field skipped the
+  // check entirely rather than failing.
+  const expiryResult = resolveGrantExpiry(body.grant_expiry, packageAccessMode);
+  if ("error" in expiryResult) {
+    return ctx.oauthError(res, 400, "invalid_request", expiryResult.error);
+  }
+  const submittedDecisionDigest = typeof body.decision_digest === "string" ? body.decision_digest.trim() : "";
+  const grantExpiry = typeof body.grant_expiry === "string" ? body.grant_expiry.trim() : "";
+  const resolvedDecisionDigest = computeHostedMcpDecisionDigest({
+    accessMode: packageAccessMode,
+    clientId: pkce.clientId,
+    grantExpiry,
+    sources: acc.decisionSources,
+  });
+  // The audit-trail digest over the full resolved authorization_details —
+  // richer than the decision digest (it carries resolved instance_ids and the
+  // minted entries verbatim) and bound into every child grant's `grant.issued`
+  // spine event, so "what was resolved" stays reconstructable.
+  // Both picker submissions carry resource from the saved OAuth challenge.
+  const authorizationDetails = isLocalMcpResource(body.resource, ctx.resolveTrustedResourceBase?.())
+    ? withHostedMcpGrantVersion(acc.authorizationDetails)
+    : acc.authorizationDetails;
   const reviewDigest = computeHostedMcpPickerReviewDigest({
-    authorizationDetails: acc.authorizationDetails,
+    authorizationDetails,
     clientId: pkce.clientId,
   });
 
-  const packageResult = await ctx.createHostedMcpGrantPackage({
-    authorizationDetails: acc.authorizationDetails,
+  const grant: HostedMcpGrant = {
+    authorizationDetails,
     clientId: pkce.clientId,
     connectionIds: acc.connectionIds,
-    opts: { reviewDigest },
+    opts: { grantExpiresAt: expiryResult.expiresAt, reviewDigest },
     sourceMetadata: acc.sourceMetadata,
     storageBindings: acc.storageBindings,
     subjectId: ownerSubjectId,
-  });
-  return issuePackageAuthCodeRedirect(res, packageResult, pkce, ctx);
+  };
+
+  // A native form cannot hash its choices. Record the resolved grant when
+  // displaying it, then require its nonce to finalize the pending challenge.
+  if (
+    approval.saveNativeReview && !submittedDecisionDigest && !req.wantsJson && client && body.decision === "allow"
+    && typeof body.consent_challenge === "string" && body.consent_challenge.trim()
+    && typeof body.review_digest === "string" && body.review_digest
+  ) {
+    return renderNativeMcpConfirmation(req, res, ctx, client, acc, {
+      accessMode: packageAccessMode,
+      digest: resolvedDecisionDigest,
+      grant,
+      grantExpiry,
+      redirectUri: pkce.redirectUri,
+    }, approval.saveNativeReview);
+  }
+  if (submittedDecisionDigest !== resolvedDecisionDigest) {
+    return renderHostedMcpPickerValidationPage(
+      req,
+      res,
+      ctx,
+      submittedDecisionDigest
+        ? "This request changed since you reviewed it. Check what you're allowing and approve again."
+        : "We couldn't confirm what you approved. Review this request and approve again.",
+      client
+    );
+  }
+
+  return await issueHostedMcpDecision(req, res, ctx, pkce, grant, approval);
+}
+
+async function issueHostedMcpDecision(
+  req: RouteRequest,
+  res: RouteResponse,
+  ctx: HostedMcpIssuingContext,
+  pkce: HostedMcpRedirect,
+  grant: HostedMcpGrant,
+  approval: HostedMcpApprovalLifecycle
+): Promise<unknown> {
+  // Validate first, then atomically claim the owner-bound transaction before minting.
+  if (!(await approval.consumeChallenge())) {
+    return;
+  }
+
+  // If package creation itself fails, nothing was minted, so the challenge is
+  // released to pending and the owner can retry. Once a package exists, any
+  // downstream auth-code failure must NOT release the challenge: retrying the
+  // same accepted decision would create another package. Instead, best-effort
+  // revoke the created package and leave the challenge terminal.
+  let packageResult: Awaited<ReturnType<MountAsAuthorizeContext["createHostedMcpGrantPackage"]>>;
+  try {
+    packageResult = await ctx.createHostedMcpGrantPackage(grant);
+  } catch (err) {
+    await approval.releaseChallenge();
+    throw err;
+  }
+  try {
+    return await issuePackageAuthCodeRedirect(req, res, packageResult, pkce, ctx);
+  } catch (err) {
+    if (ctx.revokeGrantPackage) {
+      try {
+        await ctx.revokeGrantPackage(packageResult.package_id, { request_id: null });
+      } catch {
+        // Preserve the original issuance failure. The challenge remains
+        // accepted, so the same approval cannot create a second package.
+      }
+    }
+    return ctx.oauthError(
+      res,
+      500,
+      (err as { code?: string }).code || "server_error",
+      (err as Error).message || "Failed to issue authorization code for package"
+    );
+  }
 }
 
 // ─── Request-intake resolution (extracted to reduce POST handler complexity) ─
@@ -807,9 +1328,345 @@ async function resolveMcpPackageIntake(
   return { client, packageAccessMode, selections, streamSelectionsBySource };
 }
 
+async function handleHostedMcpPackageApproval(
+  req: RouteRequest,
+  res: RouteResponse,
+  ctx: MountAsAuthorizeContext,
+  approval: HostedMcpApprovalLifecycle
+): Promise<unknown> {
+  // The server-drawn page posts one `grant_duration`; expand it here, once,
+  // into the two fields everything below already validates and digests.
+  const duration = expandGrantDuration(req.body || {});
+  if (duration && "error" in duration) {
+    return ctx.oauthError(res, 400, "invalid_request", duration.error);
+  }
+  const body: Record<string, unknown> = duration
+    ? { ...req.body, access_mode: duration.accessMode, grant_expiry: duration.grantExpiry }
+    : req.body || {};
+  const clientId = requireAuthorizeString(body, "client_id");
+  const redirectUri = requireAuthorizeString(body, "redirect_uri");
+  const responseType = requireAuthorizeString(body, "response_type");
+  const codeChallenge = requireAuthorizeString(body, "code_challenge");
+  const codeChallengeMethod = requireAuthorizeString(body, "code_challenge_method");
+  const state = typeof body.state === "string" ? body.state : null;
+  validateAuthorizePkce({ codeChallenge, codeChallengeMethod, responseType });
+
+  const intake = await resolveMcpPackageIntake(req, res, body, { clientId, redirectUri }, ctx);
+  if (!intake) {
+    return;
+  }
+  const { client, selections, streamSelectionsBySource, packageAccessMode } = intake;
+
+  // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
+  const ownerSubjectId = req?.ownerAuth?.subjectId || "owner_local";
+
+  if (await rejectIfHostedMcpReviewDigestStale(req, res, body, ownerSubjectId, client, ctx)) {
+    return;
+  }
+
+  const acc = await buildSourceAccumulator(
+    selections,
+    streamSelectionsBySource,
+    packageAccessMode,
+    ownerSubjectId,
+    ctx.consentPickerCaps,
+    ctx.oauthError,
+    res,
+    body
+  );
+  if (!acc) {
+    return;
+  }
+
+  return await buildPackageAndRedirect(
+    req,
+    res,
+    acc,
+    { clientId, codeChallenge, codeChallengeMethod, redirectUri, state },
+    ownerSubjectId,
+    ctx,
+    client,
+    { ...approval, body, packageAccessMode }
+  );
+}
+
+/**
+ * Runs a redirect-issuing handler and captures its redirect instead of
+ * emitting it, so the same handler can serve both a form POST (302) and the
+ * challenge API (`{ redirect_url }` for the console to follow).
+ *
+ * This is what keeps the challenge routes from forking the protocol: accept
+ * and reject run the EXACT approval and refusal code the form POST runs —
+ * every validation, the grant creation, the audit events — and differ only in
+ * how the final redirect reaches the browser. A second implementation of the
+ * mint path is the bug this avoids.
+ *
+ * Errors are not captured: `ctx.oauthError` writes through to the real `res`,
+ * so a rejected approval still produces its own typed envelope and this
+ * returns no URL.
+ */
+function captureRedirectResponse(res: RouteResponse): { response: RouteResponse; redirectUrl: () => string | null } {
+  let redirectUrl: string | null = null;
+  return {
+    redirectUrl: () => redirectUrl,
+    response: {
+      ...res,
+      redirect: (_status: number, url: string) => {
+        redirectUrl = url;
+        return undefined;
+      },
+    },
+  };
+}
+
+function submittedStrings(value: unknown): string[] {
+  if (Array.isArray(value)) {
+    return value.filter((entry): entry is string => typeof entry === "string");
+  }
+  return typeof value === "string" ? [value] : [];
+}
+
+/**
+ * Reads the console's `stream_range` object — `{ "<sourceKey>:<stream>": {
+ * since?, until? } }` — into a map keyed by the model's own stream id.
+ *
+ * Shape-checking only. Whether a date is VALID, whether the stream even has a
+ * time axis to narrow, and whether `since` precedes `until` are all decided
+ * downstream by `resolveStreamScopeSelection` against the manifest's own
+ * declaration; duplicating any of that here would create a second opinion
+ * about the same question.
+ */
+function submittedStreamRanges(value: unknown): Map<string, { since?: string; until?: string }> {
+  const ranges = new Map<string, { since?: string; until?: string }>();
+  if (value === undefined) {
+    return ranges;
+  }
+  if (!(value && typeof value === "object") || Array.isArray(value)) {
+    throw Object.assign(new Error("stream_range must be an object of date ranges"), { code: "invalid_request" });
+  }
+  for (const [streamId, raw] of Object.entries(value as Record<string, unknown>)) {
+    if (!(raw && typeof raw === "object") || Array.isArray(raw)) {
+      throw Object.assign(new Error("Each stream_range must be an object"), { code: "invalid_request" });
+    }
+    if (Object.keys(raw).some((key) => key !== "since" && key !== "until")) {
+      throw Object.assign(new Error("Stream date ranges may contain only since and until"), { code: "invalid_request" });
+    }
+    const { since, until } = raw as { since?: unknown; until?: unknown };
+    if ((since !== undefined && typeof since !== "string") || (until !== undefined && typeof until !== "string")) {
+      throw Object.assign(new Error("Stream date bounds must be strings"), { code: "invalid_request" });
+    }
+    ranges.set(streamId, { since: (since ?? "").trim(), until: (until ?? "").trim() });
+  }
+  return ranges;
+}
+
+function submittedStreamFields(value: unknown): Map<string, string[]> {
+  const fields = new Map<string, string[]>();
+  if (value === undefined) {
+    return fields;
+  }
+  if (!(value && typeof value === "object") || Array.isArray(value)) {
+    throw Object.assign(new Error("stream_fields must be an object of field lists"), { code: "invalid_request" });
+  }
+  for (const [streamId, raw] of Object.entries(value as Record<string, unknown>)) {
+    if (!Array.isArray(raw) || raw.some((field) => typeof field !== "string" || !field.trim())) {
+      throw Object.assign(new Error("Each stream_fields value must be an array of nonempty field names"), {
+        code: "invalid_request",
+      });
+    }
+    fields.set(streamId, raw.map((field: string) => field.trim()));
+  }
+  return fields;
+}
+
+/**
+ * Translates the console's decision into the body the form POST handler
+ * already validates.
+ *
+ * This is a TRANSLATION, not a validation: it maps `source_id` / `stream`
+ * (owner-facing ids the challenge model published) onto the opaque
+ * `selection` / `stream` encodings the approval path expects, and passes
+ * `access_mode`, `grant_expiry`, `grant_duration`, `review_digest`, and
+ * `decision_digest` straight through. Everything that decides whether this approval is
+ * ALLOWED — digest freshness, access-mode vocabulary, expiry bounds, stream
+ * eligibility — is checked downstream against a fresh resolve, exactly as it
+ * is for the form POST.
+ *
+ * Two consequences are deliberate:
+ *
+ *  - A `source_id` or `stream` the model did not publish maps to nothing and
+ *    is dropped, so a tampered id cannot widen the grant. It can only narrow
+ *    it, which the owner is always entitled to do.
+ *
+ *  - `decision_digest` is the CONSOLE's, never recomputed here. The whole
+ *    point of AS-conformance #15 is that the approving surface commits to
+ *    what it displayed and the AS independently recomputes it from what it
+ *    resolved; a server-minted digest would always match its own
+ *    recomputation and bind nothing.
+ */
+async function buildChallengeApprovalBody(
+  challenge: ConsentChallengeRecord,
+  submitted: Record<string, unknown>,
+  ctx: MountAsAuthorizeContext
+): Promise<Record<string, unknown>> {
+  const model = await buildHostedMcpConsentChallengeModel(
+    challenge.id,
+    challenge.ownerSubjectId,
+    ctx.consentPickerCaps,
+    ctx.consentUi,
+    toPendingGrantRequestClient(challenge.client as OAuthClient),
+    challenge.authorizeParams.redirect_uri,
+    ctx.clientLogoFetchOptions
+  );
+  const chosenSourceIds = new Set(submittedStrings(submitted.source_id));
+  const chosenStreamIds = new Set(submittedStrings(submitted.stream));
+  const fields = submittedStreamFields(submitted.stream_fields);
+  const ranges = submittedStreamRanges(submitted.stream_range);
+
+  const selection: string[] = [];
+  const stream: string[] = [];
+  // Per-stream data ranges, emitted as the flat `narrow_since_/narrow_until_`
+  // keys `parseSubmittedStreamScopes` already reads. Translating into the form
+  // vocabulary rather than adding a second one means the console's dates go
+  // through the SAME declaration-checked path as the form's — stamped with the
+  // manifest's own `consent_time_field`, rejected if the stream declares no
+  // time axis — instead of a parallel route that could diverge.
+  const scopeInputs: Record<string, string | string[]> = {};
+  for (const source of model.sources) {
+    if (!chosenSourceIds.has(source.id)) {
+      continue;
+    }
+    selection.push(source.selectionValue);
+    for (const modelStream of source.streams) {
+      if (!chosenStreamIds.has(modelStream.id)) {
+        continue;
+      }
+      stream.push(modelStream.selectionValue);
+      const selectedFields = fields.get(modelStream.id);
+      if (selectedFields) {
+        scopeInputs[scopeFieldsInputName(source.id, modelStream.name)] = selectedFields;
+      }
+      // Keyed by the model's own `stream.id`, so a range for a stream the
+      // owner did not choose is ignored rather than applied — the same
+      // posture resolveSubmittedStreamScopes takes for the form.
+      const range = ranges.get(modelStream.id);
+      if (range?.since) {
+        scopeInputs[scopeSinceInputName(source.id, modelStream.name)] = range.since;
+      }
+      if (range?.until) {
+        scopeInputs[scopeUntilInputName(source.id, modelStream.name)] = range.until;
+      }
+    }
+  }
+
+  return {
+    ...challenge.authorizeParams,
+    ...scopeInputs,
+    access_mode: submitted.access_mode,
+    decision_digest: submitted.decision_digest,
+    // Carried through so the shared expansion in the approval handler sees it
+    // (and refuses it beside either older field) exactly as on the form route.
+    grant_duration: submitted.grant_duration,
+    grant_expiry: submitted.grant_expiry,
+    review_digest: submitted.review_digest,
+    selection,
+    stream,
+  };
+}
+
+// ─── Refusal (RFC 6749 §4.1.2.1) ─────────────────────────────────────────────
+//
+// When the owner declines, the AS MUST redirect back to the client's
+// `redirect_uri` with `error=access_denied` and the original `state`. Before
+// this route existed, the reference implementation could not return an OAuth
+// error to a client at all — both redirect builders set only `code` and
+// `state`, so an owner who refused had no action to take but close the tab,
+// leaving the client waiting for a response that never came.
+//
+// `/consent/deny` does exist, but it operates on a pending-consent row that
+// the picker flow never writes (the picker mints straight from its POST), so
+// it cannot serve this surface. The refusal is validated exactly as hard as
+// an approval: same owner session, same CSRF token, same client and
+// redirect_uri registration checks. An unregistered redirect_uri must never
+// receive a redirect, error or otherwise — that is an open-redirect vector,
+// and the check is what makes it safe to echo the client's own URI back.
+async function handleHostedMcpCancel(
+  req: RouteRequest,
+  res: RouteResponse,
+  ctx: Pick<MountAsAuthorizeContext, "ensureRequestId" | "getRegisteredClient" | "oauthError" | "resolveIssuer">
+): Promise<unknown> {
+  const body = req.body || {};
+  const clientId = requireAuthorizeString(body, "client_id");
+  const redirectUri = requireAuthorizeString(body, "redirect_uri");
+  const state = typeof body.state === "string" ? body.state : null;
+
+  const client = await ctx.getRegisteredClient(clientId, {
+    requestId: ctx.ensureRequestId(res),
+    traceId: null,
+  });
+  if (!client) {
+    return ctx.oauthError(res, 400, "invalid_client", "Unknown client_id");
+  }
+  // Throws `invalid_request` (caught by the route's handler) rather than
+  // redirecting, so a forged redirect_uri never becomes a redirect target.
+  requireRegisteredRedirectUri(client, redirectUri);
+
+  return res.redirect(
+    302,
+    buildAuthorizationResponseUrl(redirectUri, ctx.resolveIssuer(req), {
+      error: "access_denied",
+      error_description: "The owner denied the request",
+      state,
+    })
+  );
+}
+
+// The consent-challenge handlers re-enter the picker handlers with a spread copy
+// of the request. Spreading drops the prototype getters (`protocol`, `hostname`)
+// the issuer resolver reads, so resolve `iss` from the original request.
+function withIssuerOfRequest<T extends Pick<MountAsAuthorizeContext, "resolveIssuer">>(
+  ctx: T,
+  originalReq: RouteRequest
+): T {
+  return { ...ctx, resolveIssuer: () => ctx.resolveIssuer(originalReq) };
+}
+
 // ─── Route mount ─────────────────────────────────────────────────────────────
 
 export function mountAsAuthorize(app: AppLike, ctx: MountAsAuthorizeContext): void {
+  const consentChallengeStore = ctx.consentChallengeStore ?? createConsentChallengeStore();
+
+  async function consumeApprovalChallenge(req: RouteRequest, res: RouteResponse, id: string, nonce?: string): Promise<boolean> {
+    const consumed = await consentChallengeStore.consume(
+      id,
+      ownerSubjectIdFromRequest(req),
+      "accepted",
+      typeof req.body?.decision_digest === "string" ? req.body.decision_digest : null,
+      undefined,
+      nonce
+    );
+    if (!consumed) {
+      ctx.oauthError(res, 404, "not_found", "Unknown or expired consent challenge");
+      return false;
+    }
+    return true;
+  }
+
+  // Undoes `consumeApprovalChallenge` after a failed mint, so the owner's
+  // approval stays retryable. Best-effort by construction: the caller is
+  // already returning a typed failure for the underlying error, and a release
+  // that cannot land must not replace that error with a different one.
+  async function releaseApprovalChallenge(req: RouteRequest, id: string): Promise<void> {
+    try {
+      await consentChallengeStore.release(
+        id,
+        ownerSubjectIdFromRequest(req),
+        typeof req.body?.decision_digest === "string" ? req.body.decision_digest : null
+      );
+    } catch {
+      // Leaves the challenge consumed; the owner starts a new one.
+    }
+  }
   // GET /oauth/authorize
   //
   // Entry point for the OAuth authorization flow. Three paths:
@@ -855,20 +1712,44 @@ export function mountAsAuthorize(app: AppLike, ctx: MountAsAuthorizeContext): vo
         : null;
 
       if (!(authorizationDetails || selectedConnectorId)) {
-        const csrfToken = ctx.ensureCsrfToken(req, res);
+        // The hosted-MCP picker branch: the client named no sources, so the
+        // owner chooses. Park the request under an opaque challenge id and
+        // hand the decision to the console, which renders the consent screen
+        // and posts the result back to the challenge API below.
+        //
+        // No render model is built here. The model is resolved fresh on the
+        // GET the console makes, so what the owner sees reflects their
+        // connections at the moment they look — not at the moment the client
+        // happened to redirect.
         // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
         const ownerSubjectId = req?.ownerAuth?.subjectId || "owner_local";
-        return res.send(
-          await renderHostedMcpSourceSelection(
+        const now = Date.now();
+        const id = `cc_${randomBytes(18).toString("base64url")}`;
+        const authorizeParams = serializeAuthorizeParams(req.query);
+        await consentChallengeStore.create({
+          authorizeParams,
+          client,
+          createdAt: now,
+          expiresAt: now + CONSENT_CHALLENGE_TTL_MS,
+          id,
+          ownerSubjectId,
+          // Source eligibility stays fresh at GET so the review digest can
+          // reject drift. These are the request-bound render inputs,
+          // including the resolved client identity and trust the owner saw.
+          renderModelInputs: {
+            authorizeParams,
+            client,
+            clientDisplay: buildConsentClientDisplay(toPendingGrantRequestClient(client), ctx.consentUi),
             ownerSubjectId,
-            req.query,
-            csrfToken,
-            ctx.providerName,
-            ctx.consentPickerCaps,
-            ctx.consentUi,
-            { client: toPendingGrantRequestClient(client) }
-          )
-        );
+          },
+        });
+        const consoleUrl = consentConsoleUrl(id);
+        if (consoleUrl) {
+          return res.redirect(302, consoleUrl);
+        }
+        // No console is configured: the server's own picker is the approval
+        // page. The form carries the challenge so its POST can issue.
+        return await renderHostedMcpChallengePicker(req, res, ctx, { authorizeParams, client, id, ownerSubjectId });
       }
 
       return await initiateGrantAndRedirect(
@@ -893,6 +1774,92 @@ export function mountAsAuthorize(app: AppLike, ctx: MountAsAuthorizeContext): vo
     }
   });
 
+  // POST /oauth/authorize/mcp-package/cancel
+  //
+  // The owner's refusal. Redirects to the client's registered redirect_uri
+  // with `error=access_denied` and the original `state` (RFC 6749 §4.1.2.1).
+  // Nothing is minted and no grant state is touched — the picker never wrote
+  // any.
+  app.post(
+    "/oauth/authorize/mcp-package/cancel",
+    ctx.requireOwnerSession,
+    ctx.requireCsrf,
+    async (req: RouteRequest, res: RouteResponse) => {
+      try {
+        const id = typeof req.body?.consent_challenge === "string" ? req.body.consent_challenge.trim() : "";
+        if (id) {
+          const challenge = await consentChallengeStore.consume(id, ownerSubjectIdFromRequest(req), "rejected", null);
+          if (!challenge) return ctx.oauthError(res, 404, "not_found", "Unknown or expired consent challenge");
+          return await handleHostedMcpCancel({ ...req, body: challenge.authorizeParams }, res, withIssuerOfRequest(ctx, req));
+        }
+        return await handleHostedMcpCancel(req, res, ctx);
+      } catch (err) {
+        return ctx.oauthError(
+          res,
+          400,
+          (err as { code?: string }).code || "invalid_request",
+          (err as Error).message || "Authorization refusal rejected"
+        );
+      }
+    }
+  );
+
+  app.get("/oauth/authorize/mcp-package", ctx.requireOwnerSession, async (req: RouteRequest, res: RouteResponse) => {
+    const id = typeof req.query.consent_challenge === "string" ? req.query.consent_challenge : "";
+    const challenge = id ? await consentChallengeStore.readPending(id, ownerSubjectIdFromRequest(req)) : null;
+    if (!challenge) return ctx.oauthError(res, 404, "not_found", "Unknown or expired consent challenge");
+    if (req.query.native === "1" && !(await consentChallengeStore.saveNativeReview(id, challenge.ownerSubjectId, { nonce: "required" }))) {
+      return ctx.oauthError(res, 404, "not_found", "Unknown or expired consent challenge");
+    }
+    return await renderHostedMcpChallengePicker(req, res, ctx, challenge);
+  });
+
+  app.post("/oauth/authorize/mcp-package/confirm", ctx.requireOwnerSession, ctx.requireCsrf, async (req: RouteRequest, res: RouteResponse) => {
+    try {
+      const body = req.body ?? {};
+      const id = typeof body.consent_challenge === "string" ? body.consent_challenge.trim() : "";
+      if (!id) return ctx.oauthError(res, 400, "invalid_request", "Review what you want to share before allowing access.");
+      const ownerSubjectId = ownerSubjectIdFromRequest(req);
+      const challenge = await consentChallengeStore.readPending(id, ownerSubjectId);
+      if (!challenge) return ctx.oauthError(res, 404, "not_found", "Unknown or expired consent challenge");
+      // The saved decision fixes the length; a posted length would be ignored, so refuse it.
+      if (refusesGrantDuration(body)) return ctx.oauthError(res, 400, "invalid_request", GRANT_DURATION_OUT_OF_DATE);
+      const review = challenge.nativeReview;
+      const decision = review?.decision as NativeMcpDecision | undefined;
+      const nonce = body.confirmation_nonce;
+      if (
+        !decision || typeof nonce !== "string" || nonce !== review?.nonce
+        || decision.sessionIdHash !== (req.ownerSession?.idHash ?? null)
+      ) {
+        return ctx.oauthError(res, 400, "invalid_request", "Review what you want to share before allowing access.");
+      }
+
+      const params = challenge.authorizeParams;
+      const clientId = requireAuthorizeString(params, "client_id");
+      const redirectUri = requireAuthorizeString(params, "redirect_uri");
+      const client = await ctx.getRegisteredClient(clientId, { requestId: ctx.ensureRequestId(res), traceId: null });
+      if (!client) return ctx.oauthError(res, 400, "invalid_client", "Unknown client_id");
+      requireRegisteredRedirectUri(client, redirectUri);
+      const boundRequest = {
+        ...req,
+        body: { ...params, consent_challenge: id, decision_digest: decision.decisionDigest, review_digest: decision.reviewDigest },
+      };
+      if (await rejectIfHostedMcpReviewDigestStale(boundRequest, res, boundRequest.body, ownerSubjectId, client, ctx)) return;
+      return await issueHostedMcpDecision(req, res, withIssuerOfRequest(ctx, req), {
+        clientId,
+        redirectUri,
+        codeChallenge: requireAuthorizeString(params, "code_challenge"),
+        codeChallengeMethod: requireAuthorizeString(params, "code_challenge_method"),
+        state: params.state ?? null,
+      }, decision.grant, {
+        consumeChallenge: () => consumeApprovalChallenge(boundRequest, res, id, nonce),
+        releaseChallenge: () => releaseApprovalChallenge(boundRequest, id),
+      });
+    } catch (err) {
+      return ctx.oauthError(res, 400, (err as { code?: string }).code || "invalid_request", (err as Error).message || "Hosted MCP confirmation rejected");
+    }
+  });
+
   // POST /oauth/authorize/mcp-package
   //
   // Hosted MCP multi-source consent POST. The picker submits checked
@@ -914,60 +1881,34 @@ export function mountAsAuthorize(app: AppLike, ctx: MountAsAuthorizeContext): vo
     ctx.requireCsrf,
     async (req: RouteRequest, res: RouteResponse) => {
       try {
-        const body = req.body || {};
-        const clientId = requireAuthorizeString(body, "client_id");
-        const redirectUri = requireAuthorizeString(body, "redirect_uri");
-        const responseType = requireAuthorizeString(body, "response_type");
-        const codeChallenge = requireAuthorizeString(body, "code_challenge");
-        const codeChallengeMethod = requireAuthorizeString(body, "code_challenge_method");
-        const state = typeof body.state === "string" ? body.state : null;
-        validateAuthorizePkce({ codeChallenge, codeChallengeMethod, responseType });
-
-        const intake = await resolveMcpPackageIntake(req, res, body, { clientId, redirectUri }, ctx);
-        if (!intake) {
-          return;
+        const id = typeof req.body?.consent_challenge === "string" ? req.body.consent_challenge.trim() : "";
+        const challenge = id ? await consentChallengeStore.readPending(id, ownerSubjectIdFromRequest(req)) : null;
+        if (id && !challenge) {
+          return ctx.oauthError(res, 404, "not_found", "Unknown or expired consent challenge");
         }
-        const { client, selections, streamSelectionsBySource, packageAccessMode } = intake;
-
-        // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
-        const ownerSubjectId = req?.ownerAuth?.subjectId || "owner_local";
-
-        if (await rejectIfHostedMcpReviewDigestStale(req, res, body, ownerSubjectId, client, ctx)) {
-          return;
-        }
-
-        const acc = await buildSourceAccumulator(
-          selections,
-          streamSelectionsBySource,
-          packageAccessMode,
-          ownerSubjectId,
-          ctx.consentPickerCaps,
-          ctx.oauthError,
-          res
-        );
-        if (!acc) {
-          return;
-        }
-
-        // Stage, issue, and redirect — or error if all streams were deselected.
-        //
-        // MUST be awaited (not bare-returned) inside this try block: a
-        // `return somePromise` from a try block resolves the async function
-        // via that promise WITHOUT routing its rejection through this
-        // function's own catch (JS semantics — the catch only sees
-        // synchronous throws and awaited rejections within the try's own
-        // execution). A bare return here let CoreSourceAuthorizationError
-        // (e.g. a stream with zero eligible connector instances) escape
-        // straight past this handler to Fastify's default error handler,
-        // producing a raw 500 instead of the typed 4xx envelope below.
-        return await buildPackageAndRedirect(
-          req,
+        // The compatibility form may still display validation errors without
+        // a challenge, but it cannot issue. Bound requests use stored OAuth
+        // parameters so the form cannot replace the client, callback, or PKCE.
+        const boundRequest = challenge ? { ...req, headers: req.headers, body: { ...req.body, ...challenge.authorizeParams } } : req;
+        return await handleHostedMcpPackageApproval(
+          boundRequest,
           res,
-          acc,
-          { clientId, codeChallenge, codeChallengeMethod, redirectUri, state },
-          ownerSubjectId,
-          ctx,
-          client
+          withIssuerOfRequest(ctx, req),
+          {
+            consumeChallenge: async () => {
+              if (!challenge) {
+                ctx.oauthError(res, 400, "invalid_request", "consent_challenge is required to approve access");
+                return false;
+              }
+              return await consumeApprovalChallenge(boundRequest, res, id);
+            },
+            releaseChallenge: async () => {
+              if (id) await releaseApprovalChallenge(boundRequest, id);
+            },
+            ...(challenge ? {
+              saveNativeReview: review => consentChallengeStore.saveNativeReview(id, challenge.ownerSubjectId, review),
+            } : {}),
+          }
         );
       } catch (err) {
         const { streams } = err as { streams?: readonly string[] };
@@ -977,6 +1918,131 @@ export function mountAsAuthorize(app: AppLike, ctx: MountAsAuthorizeContext): vo
           (err as { code?: string }).code || "invalid_request",
           (err as Error).message || "Hosted MCP package authorization rejected",
           Array.isArray(streams) && streams.length > 0 ? { streams } : undefined
+        );
+      }
+    }
+  );
+
+  // ─── Consent challenge API ─────────────────────────────────────────────────
+  //
+  // The console's half of the handoff. Every route here is owner-session
+  // authenticated, and both mutating routes additionally require CSRF — the
+  // same posture as the form POSTs they stand in for. Owner auth alone is not
+  // enough for a state-changing request reachable from a browser: without the
+  // CSRF check, a page on another origin could drive an approval using the
+  // owner's ambient cookie.
+  //
+  // An unknown, expired, or already-consumed challenge is one answer — 404 —
+  // to anyone holding an id.
+
+  app.get(
+    "/oauth/authorize/consent-challenges/:challenge",
+    ctx.requireOwnerSession,
+    async (req: RouteRequest, res: RouteResponse) => {
+      const challenge = await consentChallengeStore.readPending(
+        challengeIdFromParams(req),
+        ownerSubjectIdFromRequest(req)
+      );
+      if (!challenge) {
+        return ctx.oauthError(res, 404, "not_found", "Unknown or expired consent challenge");
+      }
+      const model = await buildHostedMcpConsentChallengeModel(
+        challenge.id,
+        challenge.ownerSubjectId,
+        ctx.consentPickerCaps,
+        ctx.consentUi,
+        toPendingGrantRequestClient(challenge.client as OAuthClient),
+        challenge.authorizeParams.redirect_uri,
+        ctx.clientLogoFetchOptions
+      );
+      return res.json(model);
+    }
+  );
+
+  app.post(
+    "/oauth/authorize/consent-challenges/:challenge/accept",
+    ctx.requireOwnerSession,
+    ctx.requireCsrf,
+    async (req: RouteRequest, res: RouteResponse) => {
+      const id = challengeIdFromParams(req);
+      try {
+        const submitted = req.body || {};
+        const challenge = await consentChallengeStore.readPending(id, ownerSubjectIdFromRequest(req));
+        if (!challenge) {
+          return ctx.oauthError(res, 404, "not_found", "Unknown or expired consent challenge");
+        }
+        // Resolve and validate before consuming, so invalid decisions can be
+        // corrected. The shared issuer atomically consumes just before minting.
+        const body = await buildChallengeApprovalBody(challenge, submitted, ctx);
+        const { response, redirectUrl } = captureRedirectResponse(res);
+        const boundRequest = { ...req, body, wantsJson: true };
+        await handleHostedMcpPackageApproval(
+          boundRequest,
+          response,
+          withIssuerOfRequest(ctx, req),
+          {
+            consumeChallenge: () => consumeApprovalChallenge(boundRequest, response, id),
+            releaseChallenge: () => releaseApprovalChallenge(boundRequest, id),
+          }
+        );
+        const url = redirectUrl();
+        if (!url) {
+          // The approval path already wrote its own typed error envelope
+          // (stale digest, empty selection, bad expiry, ...) through to the
+          // real response. Returning here leaves that as the reply.
+          return;
+        }
+        return res.json({ redirect_url: url });
+      } catch (err) {
+        const { streams } = err as { streams?: readonly string[] };
+        return ctx.oauthError(
+          res,
+          400,
+          (err as { code?: string }).code || "invalid_request",
+          (err as Error).message || "Consent challenge approval rejected",
+          Array.isArray(streams) && streams.length > 0 ? { streams } : undefined
+        );
+      }
+    }
+  );
+
+  app.post(
+    "/oauth/authorize/consent-challenges/:challenge/reject",
+    ctx.requireOwnerSession,
+    ctx.requireCsrf,
+    async (req: RouteRequest, res: RouteResponse) => {
+      const id = challengeIdFromParams(req);
+      try {
+        const challenge = await consentChallengeStore.consume(
+          id,
+          ownerSubjectIdFromRequest(req),
+          "rejected",
+          null
+        );
+        if (!challenge) {
+          return ctx.oauthError(res, 404, "not_found", "Unknown or expired consent challenge");
+        }
+        // The refusal params are the server's own record of the authorize
+        // request, never the owner's browser: `handleHostedMcpCancel` still
+        // re-resolves the client and re-checks the redirect_uri against its
+        // registration, so this cannot be steered into an open redirect.
+        const { response, redirectUrl } = captureRedirectResponse(res);
+        await handleHostedMcpCancel(
+          { ...req, body: { ...challenge.authorizeParams }, wantsJson: true },
+          response,
+          withIssuerOfRequest(ctx, req)
+        );
+        const url = redirectUrl();
+        if (!url) {
+          return;
+        }
+        return res.json({ redirect_url: url });
+      } catch (err) {
+        return ctx.oauthError(
+          res,
+          400,
+          (err as { code?: string }).code || "invalid_request",
+          (err as Error).message || "Consent challenge refusal rejected"
         );
       }
     }

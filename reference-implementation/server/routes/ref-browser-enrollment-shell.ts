@@ -28,16 +28,18 @@
 //   - No provider secret, browser session cookie, or credential accepted/returned.
 //   - Only browser-bound connectors accepted; static-secret/local-collector
 //     connectors are refused with a typed 409.
+//   - Whether a shell may be created is the server-owned readiness
+//     projection (`connector-readiness.ts`), computed at request time: the
+//     selected artifact must verify and the host must meet its requirements.
+//     The console's picker reads the same projection. A connector that is not
+//     runnable is refused with a typed 409 that names the reason.
 //   - Shells are invisible to every list/count/owner-console surface until enrollment
 //     captures source identity and flips the shell to `active`.
 
 import { randomBytes } from "node:crypto";
 
-import {
-  type ConnectorManifestLike,
-  displayNameForConnector,
-  isBrowserBoundConnector,
-} from "../connection-setup-plan.ts";
+import { type ConnectorManifestLike, displayNameForConnector } from "../connection-setup-plan.ts";
+import { type BrowserEnrollmentReadinessResolver, readinessReasonMessage } from "../connector-readiness.ts";
 import type { CredentialStateChange } from "../stores/connector-instance-credential-store.ts";
 import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract.ts";
 
@@ -149,6 +151,7 @@ export interface MountRefBrowserEnrollmentShellContext {
   handleError: (res: unknown, err: unknown) => void;
   now?: () => string;
   pdppError: PdppErrorFn;
+  readinessResolver: BrowserEnrollmentReadinessResolver;
   requireOwnerSession: MiddlewareHandler;
   resolveRegisteredConnectorManifest: (connectorId: string) => Promise<ConnectorManifestLike>;
   setReferenceTraceId: (res: RouteResponse, traceId: string) => void;
@@ -272,7 +275,8 @@ export function mountRefBrowserEnrollmentShell(app: AppLike, ctx: MountRefBrowse
         // Reject unknown connector before doing anything else (404).
         const manifest = await ctx.resolveRegisteredConnectorManifest(connectorId);
 
-        if (!isBrowserBoundConnector(connectorId)) {
+        const readiness = await ctx.readinessResolver.resolve(connectorId, manifest);
+        if (!readiness.browser_bound) {
           await emitShellAudit(ctx, req, res, {
             connectorId,
             error: { code: "connector_not_browser_bound" },
@@ -285,6 +289,22 @@ export function mountRefBrowserEnrollmentShell(app: AppLike, ctx: MountRefBrowse
             409,
             "connector_not_browser_bound",
             `Connector '${connectorId}' is not browser-bound. Browser enrollment shells are only created for browser-bound connectors.`
+          );
+          return;
+        }
+        if (readiness.action !== "connect") {
+          await emitShellAudit(ctx, req, res, {
+            connectorId,
+            error: { code: "connector_browser_setup_unavailable" },
+            operation: "create",
+            outcome: "failed",
+            ownerSubjectId,
+          });
+          ctx.pdppError(
+            res,
+            409,
+            "connector_browser_setup_unavailable",
+            `Connector '${connectorId}' cannot add an account through browser setup now (${readiness.reason}): ${readinessReasonMessage(readiness.reason)}. Next action: ${readiness.action}.`
           );
           return;
         }

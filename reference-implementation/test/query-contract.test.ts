@@ -23,13 +23,16 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { readPolyfillManifests } from "@pdpp/polyfill-connectors/manifests";
+import { readShippedManifests } from "./helpers/shipped-manifests.ts";
 import { createTraceContext, emitSpineEvent } from "../lib/spine.ts";
 import { canonicalConnectorKey } from "../server/connector-key.ts";
 import { getDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../server/owner-auth.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
+import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
+import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
+import { listedReadableFields } from "./helpers/listed-readable-fields.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REFERENCE_IMPL_DIR = join(__dirname, "..");
@@ -121,6 +124,7 @@ async function withHarness(
     asPort: 0,
     dbPath: ":memory:",
     dynamicClientRegistrationInitialAccessTokens: [TEST_DCR_INITIAL_ACCESS_TOKEN],
+    preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
     quiet: true,
     rsPort: 0,
   });
@@ -165,7 +169,7 @@ async function startGrantRequest(asUrl: string, params: JsonObject) {
           access_mode: params.access_mode,
           purpose_code: params.purpose_code,
           purpose_description: params.purpose_description,
-          source: params.source || { id: params.connector_id, kind: "connector" },
+          source: params.source,
           streams: params.streams,
           type: "https://pdpp.dev/data-access",
         },
@@ -213,11 +217,12 @@ function setUniqueConnectorKey(manifest: JsonObject, key: string): JsonObject {
   manifest.connector_key = key;
   manifest.connector_id = undefined;
   manifest.manifest_uri = undefined;
+  Object.assign(manifest, withFixtureSourceDeclaration(manifest));
   return manifest;
 }
 
 function readGmailManifest() {
-  const entry = readPolyfillManifests().find((candidate) => candidate.file === "gmail.json");
+  const entry = readShippedManifests().find((candidate) => candidate.file === "gmail.json");
   if (!entry) {
     throw new Error("no polyfill manifest found for gmail.json");
   }
@@ -626,7 +631,7 @@ test("connector discovery scopes client tokens to the granted source and streams
       client_id: "longview",
       purpose_code: "https://pdpp.dev/purpose/analytics",
       purpose_description: "schema discovery test",
-      source: { id: spotifyManifest.connector_id, kind: "connector" },
+      source: { id: spotifyManifest.source.id, kind: "connector" },
       streams: [{ fields: ["id", "name", "source_updated_at"], name: "top_artists" }],
     });
     assert.ok(approved.token, `expected issued grant token, got ${JSON.stringify(approved)}`);
@@ -715,7 +720,7 @@ test("schema discovery scopes a client token to its grant source and streams", a
       client_id: "longview",
       purpose_code: "https://pdpp.dev/purpose/analytics",
       purpose_description: "schema discovery client scope",
-      source: { id: spotifyManifest.connector_id, kind: "connector" },
+      source: { id: spotifyManifest.source.id, kind: "connector" },
       streams: [{ fields: ["id", "name", "source_updated_at"], name: "top_artists" }],
     });
     assert.ok(approved.token, "expected client token");
@@ -760,6 +765,7 @@ test("schema discovery returns an empty connector array when no connectors are r
     asPort: 0,
     dbPath: ":memory:",
     dynamicClientRegistrationInitialAccessTokens: [TEST_DCR_INITIAL_ACCESS_TOKEN],
+    preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
     quiet: true,
     rsPort: 0,
   });
@@ -866,7 +872,7 @@ test("stream metadata projects only frozen grant fields for client tokens", asyn
       client_id: "longview",
       purpose_code: "https://pdpp.dev/purpose/analytics",
       purpose_description: "schema discovery test",
-      source: { id: spotifyManifest.connector_id, kind: "connector" },
+      source: { id: spotifyManifest.source.id, kind: "connector" },
       streams: [{ fields: ["id", "name", "source_updated_at"], name: "top_artists" }],
     });
     assert.ok(approved.token, `expected issued grant token, got ${JSON.stringify(approved)}`);
@@ -900,6 +906,7 @@ test("stream metadata projects only frozen grant fields for client tokens", asyn
       connector_id: gmailManifest.connector_id,
       purpose_code: "https://pdpp.dev/purpose/analytics",
       purpose_description: "Plan message queries using a narrowed field set",
+      source: { id: gmailManifest.source.id, kind: "connector" },
       streams: [
         {
           fields: ["id", "thread_id", "received_at", "subject"],
@@ -1041,6 +1048,7 @@ test("stream aggregate enforces grants and declared aggregate fields", async () 
       connector_id: connectorId,
       purpose_code: "https://pdpp.dev/purpose/analytics",
       purpose_description: "aggregation grant safety test",
+      source: { id: spotifyManifest.source.id, kind: "connector" },
       streams: [{ fields: ["id", "name", "source_updated_at"], name: "top_artists" }],
     });
     assert.ok(approved.token);
@@ -1083,6 +1091,7 @@ test("stream aggregate enforces grant resources and time while rejecting client 
       connector_id: connectorId,
       purpose_code: "https://pdpp.dev/purpose/analytics",
       purpose_description: "aggregation resource and time-range safety test",
+      source: { id: spotifyManifest.source.id, kind: "connector" },
       streams: [
         {
           fields: ["id", "name", "popularity", "source_updated_at"],
@@ -1371,6 +1380,54 @@ test("fields projection on an unknown field is rejected under a full-stream gran
   });
 });
 
+test("a wrong field name gets an error that lists only the fields this caller may read", async () => {
+  await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
+    await materializeSpotifyConnection(spotifyManifest.connector_id, "wrong_field_owner");
+    const ownerToken = await issueOwnerToken(asUrl);
+    const approved = await approveGrant(asUrl, "wrong_field_owner", {
+      access_mode: "continuous",
+      client_id: "longview",
+      purpose_code: "https://pdpp.dev/purpose/analytics",
+      purpose_description: "wrong field name test",
+      source: { id: spotifyManifest.source.id, kind: "connector" },
+      streams: [{ fields: ["id", "name"], name: "top_artists" }],
+    });
+    assert.ok(approved.token, `expected issued grant token, got ${JSON.stringify(approved)}`);
+    const read = (token: string, fields: string, scope = "") =>
+      fetchJson(`${rsUrl}/v1/streams/top_artists/records?fields=${fields}${scope}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+    const ownerScope = `&connector_id=${encodeURIComponent(spotifyManifest.connector_id)}`;
+    const schemaFields = async (token: string, scope = "") => {
+      const { body } = await fetchJson(`${rsUrl}/v1/streams/top_artists?${scope}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      return Object.keys(body.field_capabilities);
+    };
+
+    // A parameter name used as a field: the grant's two fields, and the same two the schema lists.
+    const unknown = await read(approved.token, "sort%3F,expand%3F");
+    assert.equal(unknown.body.error.code, "unknown_field", JSON.stringify(unknown.body));
+    assert.deepEqual(listedReadableFields(unknown.body.error.message), ["id", "name"]);
+    assert.deepEqual(listedReadableFields(unknown.body.error.message), await schemaFields(approved.token));
+
+    // A real field outside the grant is not offered back.
+    const denied = await read(approved.token, "popularity");
+    assert.equal(denied.body.error.code, "field_not_granted", JSON.stringify(denied.body));
+    assert.deepEqual(listedReadableFields(denied.body.error.message), ["id", "name"]);
+
+    // The owner is offered the declared fields, the same ones the owner's schema lists.
+    const ownerUnknown = await read(ownerToken, "sort%3F", ownerScope);
+    assert.equal(ownerUnknown.body.error.code, "unknown_field", JSON.stringify(ownerUnknown.body));
+    const declared = Object.keys(
+      (spotifyManifest.streams.find((stream: JsonObject) => stream.name === "top_artists") as JsonObject).schema
+        .properties
+    );
+    assert.deepEqual(listedReadableFields(ownerUnknown.body.error.message), declared);
+    assert.deepEqual(listedReadableFields(ownerUnknown.body.error.message), await schemaFields(ownerToken, ownerScope));
+  });
+});
+
 test("record-detail fields projection on an unknown field is rejected under a full-stream grant", async () => {
   await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
     const ownerToken = await issueOwnerToken(asUrl);
@@ -1405,7 +1462,7 @@ test("fields projection on a manifest-unknown field is rejected under a restrict
       client_id: "longview",
       purpose_code: "https://pdpp.dev/purpose/analytics",
       purpose_description: "projection conformance under a narrowed field grant",
-      source: { id: connectorId, kind: "connector" },
+      source: { id: spotifyManifest.source.id, kind: "connector" },
       streams: [{ fields: ["id", "name", "source_updated_at"], name: "top_artists" }],
     });
     assert.ok(approved.token, `expected grant token, got ${JSON.stringify(approved)}`);
@@ -1436,7 +1493,7 @@ test("fields projection on a declared but ungranted field is rejected under a re
       client_id: "longview",
       purpose_code: "https://pdpp.dev/purpose/analytics",
       purpose_description: "projection conformance under a narrowed field grant",
-      source: { id: connectorId, kind: "connector" },
+      source: { id: spotifyManifest.source.id, kind: "connector" },
       streams: [{ fields: ["id", "name", "source_updated_at"], name: "top_artists" }],
     });
     assert.ok(approved.token, `expected grant token, got ${JSON.stringify(approved)}`);
@@ -1812,6 +1869,19 @@ test("owner expansion hydrates declared has_many relations", async () => {
       },
     ]);
 
+    await Promise.all(
+      ["expand[]=recently_played", "expand[0]=recently_played", "expand=recently_played&expand=recently_played"].map(
+        async (expand) => {
+          const accepted = await fetchJson(
+            `${rsUrl}/v1/streams/saved_tracks/records?connector_id=${encodeURIComponent(connectorId)}&${expand}&expand_limit[recently_played]=1`,
+            { headers: { Authorization: `Bearer ${ownerToken}` } }
+          );
+          assert.equal(accepted.status, 200, `${expand}: ${JSON.stringify(accepted.body)}`);
+          assert.equal(accepted.body.data[0].expanded.recently_played.data[0].id, "play_1");
+        }
+      )
+    );
+
     const { status, body } = await fetchJson(
       `${rsUrl}/v1/streams/saved_tracks/records?connector_id=${encodeURIComponent(connectorId)}&expand=recently_played&expand_limit[recently_played]=1`,
       { headers: { Authorization: `Bearer ${ownerToken}` } }
@@ -1909,6 +1979,7 @@ test("client expansion rejects before related-stream grant evaluation", async ()
       connector_id: connectorId,
       purpose_code: "https://pdpp.dev/purpose/personalization",
       purpose_description: "Read saved tracks only",
+      source: { id: spotifyManifest.source.id, kind: "connector" },
       streams: [
         {
           fields: ["id", "name", "saved_at"],
@@ -2096,6 +2167,7 @@ test("owner Gmail message reads expand hydrated attachments with blob fetch_url"
       connector_id: connectorId,
       purpose_code: "https://pdpp.dev/purpose/personalization",
       purpose_description: "Read Gmail messages with attachment blobs",
+      source: { id: gmailManifest.source.id, kind: "connector" },
       streams: [
         { fields: ["id", "thread_id", "subject", "received_at", "has_attachments"], name: "messages" },
         {
@@ -2151,6 +2223,7 @@ test("gmail message expansion rejects missing child grant and reverse thread rel
       connector_id: connectorId,
       purpose_code: "https://pdpp.dev/purpose/personalization",
       purpose_description: "Read Gmail messages only",
+      source: { id: gmailManifest.source.id, kind: "connector" },
       streams: [{ fields: ["id", "thread_id", "subject", "received_at"], name: "messages" }],
     });
 
@@ -2172,7 +2245,7 @@ test("gmail message expansion rejects missing child grant and reverse thread rel
 });
 
 function readSlackManifest() {
-  const entry = readPolyfillManifests().find((candidate) => candidate.file === "slack.json");
+  const entry = readShippedManifests().find((candidate) => candidate.file === "slack.json");
   if (!entry) {
     throw new Error("no polyfill manifest found for slack.json");
   }
@@ -2304,7 +2377,7 @@ async function seedSlackExpansionFixture(rsUrl: string, ownerToken: string, conn
 }
 
 test("first-party manifests declare only parent-to-child query.expand entries with FK on child", () => {
-  const manifests = readPolyfillManifests()
+  const manifests = readShippedManifests()
     .map(({ file, manifest }) => ({
       manifest: manifest as JsonObject,
       // biome-ignore lint/performance/useTopLevelRegex: test assertion patterns remain colocated with the assertion they explain.
@@ -2370,7 +2443,7 @@ test("first-party manifests declare only parent-to-child query.expand entries wi
 //   openspec/changes/add-record-relationship-navigation/.
 
 function readGithubManifest() {
-  const entry = readPolyfillManifests().find((candidate) => candidate.file === "github.json");
+  const entry = readShippedManifests().find((candidate) => candidate.file === "github.json");
   if (!entry) {
     throw new Error("no polyfill manifest found for github.json");
   }
@@ -2593,6 +2666,7 @@ test("github user expansion rejects requests missing the user_stats grant", asyn
       connector_id: connectorId,
       purpose_code: "https://pdpp.dev/purpose/personalization",
       purpose_description: "Read GitHub profile only",
+      source: { id: githubManifest.source.id, kind: "connector" },
       streams: [{ fields: ["id", "login"], name: "user" }],
     });
 
@@ -2772,6 +2846,7 @@ test("slack message expansion rejects requests missing the child grant", async (
       connector_id: connectorId,
       purpose_code: "https://pdpp.dev/purpose/personalization",
       purpose_description: "Read Slack messages only",
+      source: { id: slackManifest.source.id, kind: "connector" },
       streams: [{ fields: ["id", "channel_id", "sent_at"], name: "messages" }],
     });
 
@@ -2880,6 +2955,7 @@ test("blob upload requires owner authority and validates binding inputs", async 
       connector_id: connectorId,
       purpose_code: "https://pdpp.dev/purpose/personalization",
       purpose_description: "Read saved tracks only",
+      source: { id: spotifyManifest.source.id, kind: "connector" },
       streams: [
         { fields: ["id", "name", "saved_at"], instance_ids: ["cin_query_contract_spotify_blob"], name: "saved_tracks" },
       ],
@@ -2992,6 +3068,7 @@ test("blob upload is content-addressed, idempotent, and fetch-safe through visib
       connector_id: connectorId,
       purpose_code: "https://pdpp.dev/purpose/personalization",
       purpose_description: "Read saved tracks with uploaded blob access",
+      source: { id: spotifyManifest.source.id, kind: "connector" },
       streams: [{ fields: ["id", "name", "saved_at", "blob_ref"], name: "saved_tracks" }],
     });
 
@@ -3084,6 +3161,7 @@ test("blob fetch injects fetch_url and requires blob_ref visibility under the gr
       connector_id: connectorId,
       purpose_code: "https://pdpp.dev/purpose/personalization",
       purpose_description: "Read saved tracks with blob access",
+      source: { id: spotifyManifest.source.id, kind: "connector" },
       streams: [{ fields: ["id", "name", "saved_at", "blob_ref"], name: "saved_tracks" }],
     });
 
@@ -3108,6 +3186,7 @@ test("blob fetch injects fetch_url and requires blob_ref visibility under the gr
       connector_id: connectorId,
       purpose_code: "https://pdpp.dev/purpose/personalization",
       purpose_description: "Read saved tracks without blob access",
+      source: { id: spotifyManifest.source.id, kind: "connector" },
       streams: [{ fields: ["id", "name", "saved_at"], name: "saved_tracks" }],
     });
 
