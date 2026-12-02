@@ -43,6 +43,7 @@ interface TestAuthResponse {
   redirect: (url: string) => void;
   redirectedTo: string | null;
   send: (body: string) => TestAuthResponse;
+  sendNotFound: () => TestAuthResponse;
   setHeader: (name: string, value: string | string[]) => TestAuthResponse;
   status: (code: number) => TestAuthResponse;
   statusCode: number;
@@ -71,6 +72,11 @@ function makeReqRes({ accept }: { accept?: string } = {}): { req: TestAuthReques
     redirectedTo: null,
     send(body) {
       this.body = body;
+      this._sent = true;
+      return this;
+    },
+    sendNotFound() {
+      this.statusCode = 404;
       this._sent = true;
       return this;
     },

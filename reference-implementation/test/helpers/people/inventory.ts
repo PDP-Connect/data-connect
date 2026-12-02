@@ -26,7 +26,9 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 
 const RI_ROOT = new URL("../../../", import.meta.url).pathname;
-const CONSOLE_APP = join(RI_ROOT, "..", "apps", "console", "src", "app");
+const CONSOLE_APP =
+	process.env.PDPP_MUTATION_CONSOLE_APP ??
+	join(RI_ROOT, "..", "apps", "console", "src", "app");
 const HTTP_METHODS = [
 	"GET",
 	"POST",

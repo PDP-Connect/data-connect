@@ -200,6 +200,13 @@
 			"reason": "The hosted picker falls back to owner_local when sign-in is off and multiple people are active.",
 			"slice": "S2",
 			"status": "known_red"
+		},
+		"webhook-transport-removal-window": {
+			"failsWith": "multiple workers sent the same delivery",
+			"file": "people-access-fence.test.ts",
+			"reason": "Two workers can select the same pending delivery before removal and send it twice because selecting does not claim the row.",
+			"slice": "S3",
+			"status": "known_red"
 		}
 	}
 }

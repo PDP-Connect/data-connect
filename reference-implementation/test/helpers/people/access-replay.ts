@@ -49,7 +49,11 @@ export async function replayRoutes(
 		credentialActor("B", world.people.B.subject, "owner_token"),
 	);
 
+	const adminPeople = await asA.as("/owner/people");
+	const adminPerson = (adminPeople.body as { people?: { id: string; isAdmin: boolean }[] } | null)
+		?.people?.find((person) => person.isAdmin);
 	const ids: Record<string, string> = {
+		personId: adminPerson?.id ?? "no-admin-person",
 		clientId: a.app.clientId,
 		connectionId: a.connectionId,
 		connectorId: "gmail",

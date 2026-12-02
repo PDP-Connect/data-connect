@@ -89,6 +89,9 @@ test("inviting stays off through an ownership failure and opens when the same in
 
 test("an admin can list and cancel invites without exposing their secrets or anyone's sources", async () => {
   const { id, token, expiresAt } = await issue("Maya");
+  const page = await request("/owner/people", undefined, admin);
+  const pageBody = await page.json() as { invites: Record<string, unknown>[] };
+  assert.deepEqual(pageBody.invites, [{ name: "Maya", signInName: null, signInMethod: null, role: "person", state: "invited", storageBytes: 0 }]);
   const listed = await request(invitePath, undefined, admin);
   assert.equal(listed.status, 200);
   assert.deepEqual(await listed.json(), { invites: [{ id, name: "Maya", expiresAt }] });
@@ -122,6 +125,17 @@ test("the restore step cancels invites present in the backup", async () => {
   assert.equal((await request(previewPath, { token })).status, 404);
 });
 
+test("an invite holder learns only that a chosen name is taken", async () => {
+  const { token } = await issue("Maya");
+  const taken = await accept(token, "ada");
+  assert.equal(taken.status, 409);
+  assert.deepEqual(await taken.json(), {
+    error: { code: "sign_in_name_taken", message: "That name is taken. Try another." },
+  });
+  assert.equal(taken.headers.get("Set-Cookie"), null, "a refused name starts no session");
+  assert.equal((await request(previewPath, { token })).status, 200, "a taken name leaves the invite usable");
+});
+
 test("only one concurrent acceptance creates a person and gives them their own session", async () => {
   const { token } = await issue("Maya");
   const preview = await request(previewPath, { token });
@@ -130,7 +144,6 @@ test("only one concurrent acceptance creates a person and gives them their own s
   assert.deepEqual(Object.keys(await preview.json() as object).sort(), ["expiresAt", "invitedBy", "name"]);
   assert.equal((await request(previewPath, { token }, admin)).status, 409);
   assert.equal((await accept(token, "maya", admin)).status, 409);
-  assert.equal((await accept(token, "ada")).status, 409, "a taken sign-in name leaves the invite usable");
   const attempts = await Promise.all([accept(token, "maya"), accept(token, "maya-other")]);
   assert.deepEqual(attempts.map((response) => response.status).sort(), [201, 404]);
   const accepted = attempts.find((response) => response.status === 201);
@@ -151,8 +164,8 @@ test("only one concurrent acceptance creates a person and gives them their own s
   assert.ok(await signInAs(world.asUrl, result.signInName, password));
   assert.ok(await signInAs(world.asUrl, "ada", OWNER_PASSWORD));
   const untouched = await issue("Third person");
-  assert.equal((await request(invitePath, undefined, cookie)).status, 403);
-  assert.equal((await request(invitePath, { name: "Third person" }, cookie)).status, 403);
-  assert.equal((await request(`${invitePath}/${untouched.id}/cancel`, {}, cookie)).status, 403);
+  assert.equal((await request(invitePath, undefined, cookie)).status, 404);
+  assert.equal((await request(invitePath, { name: "Third person" }, cookie)).status, 404);
+  assert.equal((await request(`${invitePath}/${untouched.id}/cancel`, {}, cookie)).status, 404);
   assert.equal((await request(previewPath, { token: untouched.token })).status, 200);
 });
