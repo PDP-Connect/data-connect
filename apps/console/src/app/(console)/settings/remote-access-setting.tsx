@@ -63,6 +63,7 @@ import { AllowCard, TurnOnCard, TurningOnChecklist, checklistStep } from "./turn
 import { Button } from "../components/button.tsx";
 import { canRestartDesktop, type DesktopRestartOffer } from "./desktop-restart.ts";
 import { restartDataConnect } from "./failure-recovery.ts";
+import { passwordStatus, usePasswordWindow } from "./password-gate.ts";
 
 type Inventory = ReturnType<typeof projectInventory>;
 type Route = ReturnType<typeof projectRoute> & { stopRequested?: boolean };
@@ -135,9 +136,6 @@ function OffStatusRow({ possiblyLive, framed = false, localOnly = true }: { poss
     </p>
   );
 }
-
-// The fragment Set password leaves for the desktop to carry across its restart.
-const PASSWORD_SET_FRAGMENT = "#remote-access-password-set";
 
 export function RemoteAccessSetting({
   assistantName,
@@ -500,7 +498,7 @@ export function RemoteAccessSetting({
   const mutationBlocked = busy || stale || state.starting;
   // The password is the only gate on an address reachable from the internet,
   // so nothing can be turned on until the owner has chosen one.
-  const passwordMissing = state.passwordSet === false;
+  const passwordMissing = passwordStatus(state) === "missing";
   const [canSetPasswordHere, setCanSetPasswordHere] = useState<boolean | null>(null);
   useEffect(() => {
     if (!passwordMissing) return;
@@ -1023,23 +1021,16 @@ export function RemoteAccessSetting({
   }
 
   // After the desktop restarts for a new password it reopens this page with
-  // PASSWORD_SET_FRAGMENT. Read it after mount (the server render cannot see it),
+  // the password fragment. Read it after mount (the server render cannot see it),
   // bring the card into view, remember it once, then clear the fragment. A plain
   // #remote-access link only scrolls here; it does not mean a password was saved.
-  const [returnedFromPassword, setReturnedFromPassword] = useState(false);
   const sectionRef = useRef<HTMLElement>(null);
-  useEffect(() => {
-    if (window.location.hash !== PASSWORD_SET_FRAGMENT) return;
-    setReturnedFromPassword(true);
-    window.history.replaceState(null, "", window.location.pathname + window.location.search);
-    sectionRef.current?.scrollIntoView?.();
-  }, []);
+  const { returned: returnedFromPassword, openWindow } = usePasswordWindow(openPasswordWindow, () => sectionRef.current?.scrollIntoView?.());
   async function setPassword() {
     // The native shell reads this address before it restarts, so the card is
     // reopened afterwards.
-    window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}${PASSWORD_SET_FRAGMENT}`);
     await change(async () => {
-      const result = await openPasswordWindow();
+      const result = await openWindow();
       if (!result.ok) throw new ReachabilityFailure(publicError("owner_password_required", result.message, "change"));
     }, "change");
   }
