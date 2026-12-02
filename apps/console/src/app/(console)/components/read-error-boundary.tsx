@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { type ReactNode, useEffect, useState } from "react";
+import { isAuthFailure } from "../lib/auth-failure.ts";
 import { ErrorFrame, ErrorPage } from "./error-frame.tsx";
 import { createRetryCounter, nextRetryDelayMs } from "./read-resilient-retry.ts";
 
@@ -47,8 +48,11 @@ export function createReadErrorBoundary(pageName: string, options: ReadErrorOpti
       console.error(error);
     }, [error]);
 
+    // Signed out: retrying cannot help, so the sign-in action shows at once.
+    const signedOut = isAuthFailure(error);
+
     useEffect(() => {
-      if (gaveUp) {
+      if (gaveUp || signedOut) {
         return;
       }
       const delay = nextRetryDelayMs(retryCounter.attempts);
@@ -61,9 +65,9 @@ export function createReadErrorBoundary(pageName: string, options: ReadErrorOpti
         reset();
       }, delay);
       return () => clearTimeout(id);
-    }, [gaveUp, reset]);
+    }, [gaveUp, reset, signedOut]);
 
-    if (!gaveUp) {
+    if (!gaveUp && !signedOut) {
       return <ErrorFrame>{options.loading}</ErrorFrame>;
     }
 

@@ -4,13 +4,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { DATACONNECT_PRODUCT_IDENTITY } from "@pdpp/brand-react/product-identity";
-import { type ReactNode, useEffect, useState } from "react";
-import { isDesktopWebview } from "../settings/desktop-restart.ts";
+import type { ReactNode } from "react";
+import { isAuthFailure } from "../lib/auth-failure.ts";
+import { normalizeDashboardReturnTo } from "../lib/return-to.ts";
 import { buttonClass } from "./button.tsx";
 import { CheckPage } from "./page-kinds.tsx";
 import { RecordroomShellWithPalette } from "./recordroom-shell-with-palette.tsx";
 import { SupportCopy } from "./support-copy.tsx";
 import { buildSupportDetails } from "./support-details.ts";
+import { useDesktopWebview } from "./use-desktop-webview.ts";
 
 /**
  * The one frame every load failure is drawn in: the page header and navigation stay, and the
@@ -34,14 +36,21 @@ export function ErrorPage({
   pageName: string;
 }) {
   // Server checks is for people who run their own server; the desktop app has no such page to send them to.
-  const [desktop, setDesktop] = useState(true);
-  useEffect(() => setDesktop(isDesktopWebview()), []);
+  const desktop = useDesktopWebview();
+  // A sign-in failure is recognised by its code: the way forward is signing in, and Try again would loop.
+  const signedOut = isAuthFailure(error);
   return (
-    <CheckPage title={`${pageName} couldn't load.`} verdict={description}>
+    <CheckPage title={`${pageName} couldn't load.`} verdict={signedOut ? "You were signed out." : description}>
       <div className="rr-g-buttons">
-        <button className={buttonClass({ tone: "filled" })} onClick={onRetry} type="button">
-          Try again
-        </button>
+        {signedOut ? (
+          <a className={buttonClass({ tone: "filled" })} href={signInHref()}>
+            Sign in again
+          </a>
+        ) : (
+          <button className={buttonClass({ tone: "filled" })} onClick={onRetry} type="button">
+            Try again
+          </button>
+        )}
         <a className={buttonClass({ tone: "outlined" })} href="/">
           Back to Home
         </a>
@@ -57,4 +66,9 @@ export function ErrorPage({
       />
     </CheckPage>
   );
+}
+
+function signInHref(): string {
+  const here = typeof window === "undefined" ? "/" : window.location.pathname;
+  return `/owner/login?return_to=${encodeURIComponent(normalizeDashboardReturnTo(here))}`;
 }

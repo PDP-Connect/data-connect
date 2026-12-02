@@ -3,6 +3,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { isAuthFailure } from "../lib/auth-failure.ts";
 import { ErrorFrame, ErrorPage } from "../components/error-frame.tsx";
 import { useEffect, useState } from "react";
 import { createRetryCounter, nextRetryDelayMs } from "../components/read-resilient-retry.ts";
@@ -62,8 +63,10 @@ export default function SettingsError({ error, reset }: { error: Error & { diges
     console.error(error);
   }, [error]);
 
+  const signedOut = isAuthFailure(error);
+
   useEffect(() => {
-    if (gaveUp) {
+    if (gaveUp || signedOut) {
       return;
     }
     const delay = nextRetryDelayMs(retryCounter.attempts);
@@ -76,9 +79,9 @@ export default function SettingsError({ error, reset }: { error: Error & { diges
       reset();
     }, delay);
     return () => clearTimeout(id);
-  }, [gaveUp, reset]);
+  }, [gaveUp, reset, signedOut]);
 
-  if (!gaveUp) {
+  if (!gaveUp && !signedOut) {
     return (
       <ErrorFrame>
         <div data-testid="settings-read-recovering">
