@@ -183,14 +183,14 @@ function ThreadBody({
 		<OpenRecordContext.Provider value={openRecord}>
 			<header className="flex shrink-0 flex-wrap items-center justify-between gap-x-3">
 				<div className="flex items-center gap-2">
-					<span className="rounded-sm bg-secondary px-1.5 py-0.5 text-[11px]">
+					<span className="rr-g-text-small rounded-sm bg-secondary px-1.5 py-0.5">
 						Experimental
 					</span>
 				</div>
 				<div className="flex min-w-0 flex-wrap items-center justify-end gap-x-4">
 					{headerAction}
 					<button
-						className="min-h-11 text-primary text-sm"
+						className="rr-g-text-body min-h-11 text-primary"
 						onClick={() => harness.reset()}
 						type="button"
 					>
@@ -206,7 +206,7 @@ function ThreadBody({
 			>
 				<ThreadPrimitive.Viewport
 					autoScroll={false}
-					className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain pb-4 [overflow-wrap:anywhere] data-[scrolled]:[mask-image:linear-gradient(to_bottom,transparent_1rem,black_1.25rem)]"
+					className="rr-g-wrap-anywhere relative min-h-0 flex-1 overflow-y-auto overscroll-contain pb-4 data-[scrolled]:[mask-image:linear-gradient(to_bottom,transparent_1rem,black_1.25rem)]"
 					data-ask-viewport=""
 					onScroll={(event) => {
 						event.currentTarget.toggleAttribute(
@@ -218,14 +218,14 @@ function ThreadBody({
 					ref={follow.viewport}
 				>
 					<p
-						className="mb-4 text-muted-foreground text-sm"
+						className="rr-g-text-body mb-4 text-muted-foreground"
 						data-ask-caution=""
 					>
 						Chat is new and can be wrong. Check the records under each answer.
 					</p>
 					<ThreadPrimitive.Empty>
 						<div
-							className="space-y-2 pt-12 text-muted-foreground text-sm"
+							className="rr-g-text-body space-y-2 pt-12 text-muted-foreground"
 							data-ask-empty=""
 						>
 							{blocked ? (
@@ -272,12 +272,12 @@ function UserMessage() {
 	}, []);
 	return (
 		<MessagePrimitive.Root
-			className="mb-5 flex justify-end"
+			className="rr-g-text-body mb-5 flex justify-end"
 			data-ask-question=""
 			ref={ref}
-			style={{ scrollMarginTop: "1.25rem" }}
+			style={{ scrollMarginTop: "var(--scale-20)" }}
 		>
-			<div className="max-w-[90%] whitespace-pre-wrap break-words rounded-lg bg-secondary px-4 py-3 text-[15px]">
+			<div className="rr-g-text-body max-w-[90%] whitespace-pre-wrap break-words rounded-lg bg-secondary px-4 py-3">
 				<MessagePrimitive.Parts />
 			</div>
 		</MessagePrimitive.Root>
@@ -401,7 +401,7 @@ function ExchangeView({
 				<WorkingLine loadProgress={loadProgress} />
 			) : null}
 			{words || note ? (
-				<p className="mb-3 text-sm" role="status">
+				<p className="rr-g-text-body mb-3" role="status">
 					{words}
 					{note ? (
 						<span className="block text-muted-foreground" data-ask-note="">
@@ -416,7 +416,7 @@ function ExchangeView({
 				<>
 					<AnswerRecords records={records} />
 					<button
-						className="min-h-11 text-primary text-sm"
+						className="rr-g-text-body min-h-11 text-primary"
 						onClick={onRetry}
 						type="button"
 					>
@@ -430,7 +430,7 @@ function ExchangeView({
 			exchange.message === DOWNLOAD_DECLINED_MESSAGE &&
 			onDownload ? (
 				<button
-					className="min-h-11 rounded-md border border-border bg-primary px-4 font-medium text-primary-foreground text-sm"
+					className="rr-g-text-body min-h-11 rounded-md border border-border bg-primary px-4 font-medium text-primary-foreground"
 					onClick={onDownload}
 					type="button"
 				>
@@ -460,7 +460,7 @@ function notice(exchange: Exchange, foundRecords: boolean): string | null {
 }
 
 const SEND_BUTTON =
-	"min-h-11 min-w-[68px] rounded-md bg-primary px-4 font-medium text-primary-foreground text-sm";
+	"min-h-11 min-w-[68px] rounded-md bg-primary px-4 font-medium text-primary-foreground rr-g-text-body";
 
 function Composer({
 	awaiting,

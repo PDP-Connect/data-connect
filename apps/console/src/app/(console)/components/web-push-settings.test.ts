@@ -88,7 +88,7 @@ const SSR_SAFE_DIAGNOSTIC_NOTIFICATION_PATTERN = /hasWindowFeature\("Notificatio
 const SSR_SAFE_DIAGNOSTIC_SERVICE_WORKER_PATTERN = /hasNavigatorFeature\("serviceWorker"\)/;
 const SVG_CSS_COLOR_FUNCTION_PATTERN = /oklch\(|lab\(|lch\(|color\(/i;
 const DATACONNECT_ICON_PATTERN = /const DATACONNECT_ICON =/;
-const DATACONNECT_ICON_GRADIENT_PATTERN = /stop-color="#304DC0"/;
+const DATACONNECT_ICON_GRADIENT_PATTERN = /stop-color="\$\{LAUNCH_COLORS\.markStart\}"/;
 const DATACONNECT_ICON_WORDMARK_PATTERN = /aria-label="DataConnect"/;
 const ENABLE_CLEARS_TEST_STATUS_PATTERN = /async function enable\(\)[\s\S]*?setBusy\(true\);\s*setTestStatus\(null\);/;
 const DISABLE_CLEARS_TEST_STATUS_PATTERN =
@@ -242,7 +242,7 @@ test("notification availability uses plain words and explains the next step", as
   // Round 4 item 6: the server provides its keys through environment settings.
   assert.match(src, SERVER_NOTIFICATION_SETUP_PATTERN);
   // DIRECTION.md, Notifications: browser support details are folded under Details.
-  assert.match(src, /<summary className="min-h-11 cursor-pointer py-3 text-\[13px\] text-muted-foreground">Notification devices and diagnostics<\/summary>/);
+  assert.match(src, /<summary className="rr-g-text-small min-h-11 cursor-pointer py-3 text-muted-foreground">Notification devices and diagnostics<\/summary>/);
 });
 
 test("notification list states keep visible words plain and show only receiving devices", () => {

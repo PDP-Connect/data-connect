@@ -342,16 +342,16 @@ function RecentSyncRow({
           ) : null}
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block break-words text-[15px] font-medium text-foreground">{entry.connectionName}</span>
-          <span className="block text-[13px] text-muted-foreground">
+          <span className="rr-g-text-body block break-words text-foreground">{entry.connectionName}</span>
+          <span className="rr-g-text-small block text-muted-foreground">
             {visiblePhrase}
           </span>
         </span>
-        <span className="shrink-0 text-right text-[13px] tabular-nums text-muted-foreground">
+        <span className="rr-g-text-small shrink-0 text-right text-muted-foreground tabular-nums">
           <IcTimestamp mode="relative" value={entry.at} />
         </span>
       </Link>
-      <details className="pb-2 pl-11 text-[13px] text-muted-foreground">
+      <details className="rr-g-text-small pb-2 pl-11 text-muted-foreground">
         <summary className="min-h-11 cursor-pointer py-2">Sync information</summary>
         <p>Sync ID: <span className="font-mono">{entry.runId}</span></p>
         {entry.duration ? <p>Duration: {entry.duration}</p> : null}
@@ -417,7 +417,7 @@ function RecentSyncsFilters({ paging }: { paging: RecentSyncsPaging }) {
         </a>
       ) : null}
       {paging.sourceFilterNote ? (
-        <p className="basis-full text-[13px] text-muted-foreground">{paging.sourceFilterNote}</p>
+        <p className="rr-g-text-small basis-full text-muted-foreground">{paging.sourceFilterNote}</p>
       ) : null}
     </div>
   );
@@ -490,7 +490,7 @@ function RecentSyncsSection({
           {paging ? <RecentSyncsPager paging={paging} /> : null}
         </>
       ) : (
-        <div className="border-y border-border/70 py-5 text-[15px] text-muted-foreground">
+        <div className="rr-g-text-body border-border/70 border-y py-5 text-muted-foreground">
           {hasFilter ? "No syncs match these filters." : "Syncs appear here when a data source finishes."}
         </div>
       )}
@@ -714,7 +714,7 @@ export function SyncsView({
       />
 
       <details className="mt-6 border-t border-border/70">
-        <summary className="min-h-11 cursor-pointer py-3 text-[13px] text-muted-foreground">Data source health and setup</summary>
+        <summary className="rr-g-text-small min-h-11 cursor-pointer py-3 text-muted-foreground">Data source health and setup</summary>
         <div className="grid gap-6 pb-4">
           <HealthBandStrip band={model.band} />
           {model.pendingSetupCards.length > 0 || model.failureCards.length > 0 ? (

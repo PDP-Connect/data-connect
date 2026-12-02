@@ -303,7 +303,7 @@ function FlowInspector({
 }) {
   return (
     <details className="rounded-md border border-border bg-card/30">
-      <summary className="cursor-pointer select-none px-4 py-3 font-medium text-sm">
+      <summary className="rr-g-text-body cursor-pointer select-none px-4 py-3 font-medium">
         Show manual bearer wire details
         <span className="pdpp-caption ml-2 text-muted-foreground">
           (real RFC 8628 wire — inspect, debug, or replay outside the dashboard)
@@ -372,7 +372,7 @@ export default async function DeploymentTokensPage({
       >
       {error ? (
         <div className="mb-4">
-          <p className="text-[13px] text-destructive">
+          <p className="rr-g-text-small text-destructive">
             This could not be done. Try again.
           </p>
         </div>
@@ -390,7 +390,7 @@ export default async function DeploymentTokensPage({
       <Link className="underline" href="/deployment/tokens">Create and manage tokens</Link>
 
       <details className="mt-6 border-t border-border/70 pt-4">
-        <summary className="min-h-11 cursor-pointer text-[13px] font-medium text-muted-foreground">
+        <summary className="pdpp-label min-h-11 cursor-pointer text-muted-foreground">
           Token setup and troubleshooting
         </summary>
         <div className="grid gap-5 border-b border-border/70 pb-5">

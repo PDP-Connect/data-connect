@@ -163,6 +163,6 @@ test("the veil's buttons are spaced by the container, not by a text space", () =
 	);
 	assert.match(
 		css,
-		/\.pdpp-stream-notice-actions \{\s*display: flex;\s*justify-content: center;\s*gap: 0\.5rem;/,
+		/\.pdpp-stream-notice-actions \{\s*display: flex;\s*justify-content: center;\s*gap: var\(--scale-8\);/,
 	);
 });
