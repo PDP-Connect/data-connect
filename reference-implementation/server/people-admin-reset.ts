@@ -36,7 +36,7 @@ export async function resetAdminPassword(input: {
 	const person = input.signInName
 		? await input.people.findBySignInName(input.signInName.trim().toLowerCase())
 		: await input.people.findBySubject(input.installOwnerSubjectId);
-	if (!person || person.removedAt !== null) throw new AdminResetRefusedError("unknown_person");
+	if (!person || person.removedAt !== null || person.pausedAt !== null) throw new AdminResetRefusedError("unknown_person");
 	if (!person.isAdmin) throw new AdminResetRefusedError("not_admin");
 	const changed = await input.passwordStore.writeAndRevokeAccess(
 		await createOwnerPasswordVerifier(input.newPassword),

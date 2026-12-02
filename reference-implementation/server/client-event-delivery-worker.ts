@@ -33,6 +33,7 @@ import {
   type QueueRow,
   updateQueueAttempt,
 } from "./stores/client-event-subscription-store.ts";
+import { sqlAll } from "./stores/people-store.ts";
 
 export type HttpTransport = (req: {
   url: string;
@@ -48,6 +49,7 @@ export type HttpTransport = (req: {
 }>;
 
 const RESPONSE_WINDOW_MS = 10_000;
+const LOOKUP_WINDOW_MS = 5_000;
 
 // Injectable seams so the SSRF guard is unit-testable without real DNS, mirroring
 // `fetchCimdDocument`'s `dnsLookupImpl` seam in `cimd.js`. `DnsLookupAll` is
@@ -55,6 +57,7 @@ const RESPONSE_WINDOW_MS = 10_000;
 export interface HttpTransportDeps {
   dnsLookupImpl?: DnsLookupAll;
   isGlobalUnicastAddressImpl?: (ip: string) => boolean;
+  lookupTimeout?: (milliseconds: number) => AbortSignal;
 }
 
 // The sanctioned local-development callback exception, kept in lockstep with
@@ -132,7 +135,19 @@ export const defaultHttpTransport: HttpTransport = async (
   const dnsLookupImpl = deps.dnsLookupImpl ?? (dnsLookup as unknown as DnsLookupAll);
   const isGlobalUnicastAddressImpl = deps.isGlobalUnicastAddressImpl ?? isGlobalUnicastAddress;
   const start = Date.now();
-  const guard = await checkSsrfGuard(url, dnsLookupImpl, isGlobalUnicastAddressImpl);
+  const signal = (deps.lookupTimeout ?? AbortSignal.timeout)(LOOKUP_WINDOW_MS);
+  let onAbort: (() => void) | undefined;
+  const timeout = new Promise<SsrfGuardResult>((resolve) => {
+    onAbort = () => resolve({ kind: "blocked", reason: "DNS resolution timed out" });
+    if (signal.aborted) onAbort();
+    else signal.addEventListener("abort", onAbort, { once: true });
+  });
+  let guard: SsrfGuardResult;
+  try {
+    guard = await Promise.race([checkSsrfGuard(url, dnsLookupImpl, isGlobalUnicastAddressImpl), timeout]);
+  } finally {
+    if (onAbort) signal.removeEventListener("abort", onAbort);
+  }
   if (guard.kind === "blocked") {
     return {
       bodyText: null,
@@ -190,6 +205,7 @@ export const defaultHttpTransport: HttpTransport = async (
 };
 
 export interface DeliveryWorkerOptions {
+  readonly beforeSendForTest?: () => Promise<void>;
   readonly nowMs?: () => number;
   readonly randomJitterFactor?: () => number;
   readonly tickIntervalMs?: number;
@@ -215,27 +231,57 @@ export function createDeliveryWorker(opts: DeliveryWorkerOptions = {}): Delivery
   let stopping = false;
   const store = getDefaultClientEventSubscriptionStore();
 
-  async function processOne(row: QueueRow): Promise<DeliveryOutcome> {
+  async function mayDeliver(row: QueueRow): Promise<boolean> {
+    const [subscription] = await sqlAll<{ status: string }>(
+      `SELECT s.status FROM client_event_subscriptions s
+       LEFT JOIN people p ON p.subject_id = s.subject_id
+       WHERE s.subscription_id = ? AND p.removed_at IS NULL AND p.paused_at IS NULL`,
+      [row.subscription_id]
+    );
+    return subscription?.status === row.subscription_status;
+  }
+
+  async function processOne(row: QueueRow): Promise<DeliveryOutcome | null> {
+    const inactive = new Error("person_inactive_before_send");
     const deliveryDeps: DeliveryDependencies = {
       nowIso: () => new Date(nowMs()).toISOString(),
       nowSeconds: () => Math.floor(nowMs() / 1000),
-      request: transport,
+      request: async (request) => {
+        if (!(await mayDeliver(row))) throw inactive;
+        return transport(request);
+      },
       ...(opts.randomJitterFactor ? { randomJitterFactor: opts.randomJitterFactor } : {}),
     };
-    const outcome = await executeDelivery(
-      {
-        attemptCount: row.attempt_count,
-        callbackUrl: row.callback_url,
-        eventId: row.event_id,
-        eventType: row.event_type,
-        payloadJson: row.payload_json,
-        queueId: row.queue_id,
-        secret: row.secret_text,
-        subscriptionId: row.subscription_id,
-        verificationChallenge: row.verification_challenge,
-      },
-      deliveryDeps
-    );
+    if (!(await mayDeliver(row))) {
+      await dropRow(row, "person_inactive");
+      return null;
+    }
+    await opts.beforeSendForTest?.();
+    let outcome: DeliveryOutcome;
+    try {
+      outcome = await executeDelivery(
+        {
+          attemptCount: row.attempt_count,
+          callbackUrl: row.callback_url,
+          eventId: row.event_id,
+          eventType: row.event_type,
+          payloadJson: row.payload_json,
+          queueId: row.queue_id,
+          secret: row.secret_text,
+          subscriptionId: row.subscription_id,
+          verificationChallenge: row.verification_challenge,
+        },
+        deliveryDeps
+      );
+    } catch (error) {
+      if (error !== inactive) throw error;
+      await dropRow(row, "person_inactive");
+      return null;
+    }
+    if (!(await mayDeliver(row))) {
+      await dropRow(row, "person_inactive");
+      return null;
+    }
     const attemptedAt = new Date(nowMs()).toISOString();
 
     if (outcome.kind === "delivered" || outcome.kind === "verified") {
@@ -249,7 +295,7 @@ export function createDeliveryWorker(opts: DeliveryWorkerOptions = {}): Delivery
         outcome.bodyText
       );
       await updateQueueAttempt(row.queue_id, row.attempt_count + 1, attemptedAt, "delivered", null);
-      if (outcome.kind === "verified") {
+      if (outcome.kind === "verified" && await mayDeliver(row)) {
         await executeVerificationOutcome(row.subscription_id, "verified", {
           nowIso: () => attemptedAt,
           store,
@@ -291,10 +337,12 @@ export function createDeliveryWorker(opts: DeliveryWorkerOptions = {}): Delivery
         outcome.bodyText
       );
       await updateQueueAttempt(row.queue_id, outcome.attemptCount, attemptedAt, "final_failure", outcome.error);
-      await executeRecordDeliveryFailure(row.subscription_id, {
-        nowIso: () => attemptedAt,
-        store,
-      });
+      if (await mayDeliver(row)) {
+        await executeRecordDeliveryFailure(row.subscription_id, {
+          nowIso: () => attemptedAt,
+          store,
+        });
+      }
     } else {
       await insertAttempt(
         row.queue_id,
@@ -306,10 +354,12 @@ export function createDeliveryWorker(opts: DeliveryWorkerOptions = {}): Delivery
         outcome.bodyText
       );
       await updateQueueAttempt(row.queue_id, outcome.attemptCount, attemptedAt, "final_failure", outcome.error);
-      await executeRecordDeliveryFailure(row.subscription_id, {
-        nowIso: () => attemptedAt,
-        store,
-      });
+      if (await mayDeliver(row)) {
+        await executeRecordDeliveryFailure(row.subscription_id, {
+          nowIso: () => attemptedAt,
+          store,
+        });
+      }
     }
     return outcome;
   }
@@ -366,7 +416,12 @@ export function createDeliveryWorker(opts: DeliveryWorkerOptions = {}): Delivery
           await dropRow(row, disposition.reason);
           continue;
         }
-        outcomes.push(await processOne(row));
+        if (!(await mayDeliver(row))) {
+          await dropRow(row, "person_inactive");
+          continue;
+        }
+        const outcome = await processOne(row);
+        if (outcome) outcomes.push(outcome);
       }
       return { attempted: outcomes.length, outcomes };
     } finally {

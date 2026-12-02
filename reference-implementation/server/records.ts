@@ -5,6 +5,7 @@ import { setImmediate as yieldImmediate } from "node:timers/promises";
  * PDPP Resource Server — record storage and grant-enforced query
  */
 import { crashPoint } from "./crash-point.ts";
+import { assertSqliteConnectionOwnerMayWrite } from "./connector-instance-admission.ts";
 import { getDb } from "./db.ts";
 import { assertGrantedManifestReadAuthority, assertManifestReadAuthority } from "./manifest-read-authority.ts";
 import type { ComputedLexicalFields } from "./search.ts";
@@ -1673,6 +1674,7 @@ export function assertSqliteConnectorInstanceWritableWithinTransaction(connector
     (getOne(referenceQueries.connectorInstancesGetById, [connectorInstanceId]) as { status?: string } | null)?.status ??
     null;
   assertConnectorInstanceStatusWritable(status, connectorInstanceId);
+  assertSqliteConnectionOwnerMayWrite(getDb(), connectorInstanceId);
 }
 
 /**

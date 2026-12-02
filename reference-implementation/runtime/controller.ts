@@ -17,6 +17,7 @@
 // come from `server/auth.js` directly; the controller does not re-export
 // them.
 
+import { isPersonDisabled } from "../server/stores/people-store.ts";
 import { randomBytes, randomUUID } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -869,6 +870,7 @@ export interface Controller {
    * See add-owner-run-cancellation-control.
    */
   cancelRun: (runId: string, requestingOwnerSubjectId: string) => Promise<CancelRunResult>;
+  cancelRunsForPerson: (subjectId: string) => void;
   cleanupIdleBrowserSurfaces: () => Promise<BrowserSurfaceProjection[]>;
   clearNeedsHuman: (connectorId: string, options?: ConnectorInstanceOptions) => void;
   deleteSchedule: (connectorId: string, options?: ConnectorInstanceOptions) => Promise<boolean>;
@@ -4554,6 +4556,12 @@ export function createController(opts: ControllerOptions = {}): Controller {
     // connector child. Cleared in finalizeRunCleanup when the run settles.
     const cancellation = new AbortController();
     activeRunCancellations.set(runId, { abort: cancellation, ownerSubjectId: runOwnerSubjectId });
+    try {
+      if (await isPersonDisabled(runOwnerSubjectId)) cancellation.abort();
+    } catch (err) {
+      log.error?.(`could not verify the sync owner's access: ${String(err)}`);
+      cancellation.abort();
+    }
 
     const connectorDisplayName = readManifestDisplayName(manifest) ?? connectorId;
     const baseInteractionHandler = (interaction: unknown) =>
@@ -5048,6 +5056,12 @@ export function createController(opts: ControllerOptions = {}): Controller {
     return { accepted: true, status: response.status };
   }
 
+  function cancelRunsForPerson(subjectId: string): void {
+    for (const run of activeRunCancellations.values()) {
+      if (run.ownerSubjectId === subjectId) run.abort.abort();
+    }
+  }
+
   async function cancelRun(runId: string, requestingOwnerSubjectId: string): Promise<CancelRunResult> {
     const cancellation = activeRunCancellations.get(runId);
     if (!cancellation) {
@@ -5126,6 +5140,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
     blobUploadCredentialHooks: opts.blobUploadCredentialHooks,
     cancelBrowserSurfaceRun: (runId: string) => browserSurface.cancelBrowserSurfaceRun(runId),
     cancelRun,
+    cancelRunsForPerson,
     cleanupIdleBrowserSurfaces: () => browserSurface.cleanupIdleBrowserSurfaces(),
     clearNeedsHuman,
     deleteSchedule,

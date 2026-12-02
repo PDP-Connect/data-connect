@@ -17,8 +17,10 @@ import { verifyDashboardSession } from "./verify-session.ts"
 export async function exportRecoveryKitCode(currentPassword: string): Promise<string> {
   await verifyDashboardSession()
   const session = await getOwnerSessionCookieHeader()
+  // Refuse before any request: the typed password must not leave without an owner session.
+  if (!session) throw new Error("Could not obtain a CSRF token for recovery kit export.")
   let csrf = (await cookies()).get("pdpp_owner_csrf")?.value
-  if (session && !csrf) {
+  if (!csrf) {
     const page = await fetch(`${getAsInternalUrl()}/owner/login`, {
       cache: "no-store", headers: { Cookie: session },
     })
@@ -30,8 +32,8 @@ export async function exportRecoveryKitCode(currentPassword: string): Promise<st
   try {
     response = await fetch(`${getRsInternalUrl()}/v1/owner/recovery-kit/export`, {
       cache: "no-store",
-      body: JSON.stringify({ currentPassword, ...(csrf ? { _csrf: csrf } : {}) }),
-      headers: { "Content-Type": "application/json", ...(session ? { Cookie: `${session}; pdpp_owner_csrf=${csrf}` } : {}) },
+      body: JSON.stringify({ currentPassword, _csrf: csrf }),
+      headers: { "Content-Type": "application/json", Cookie: `${session}; pdpp_owner_csrf=${csrf}` },
       method: "POST",
     })
   } catch (err) {

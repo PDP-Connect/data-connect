@@ -1,0 +1,111 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import assert from "node:assert/strict";
+import { after, before, test } from "node:test";
+import { applyRetainedSizeBlobDelta } from "../server/retained-size-read-model.ts";
+import { createPeopleStore } from "../server/stores/people-store.ts";
+import { type PeopleWorld, startPeopleWorld } from "./helpers/people/world.ts";
+
+let world: PeopleWorld;
+const people = createPeopleStore();
+const path = "/owner/people";
+
+before(async () => { world = await startPeopleWorld(); });
+after(async () => { await world?.close(); });
+
+function request(route: string, cookie?: string, body?: object, accept = "application/json") {
+  return fetch(new URL(route, world.asUrl), {
+    redirect: "manual",
+    ...(body ? { body: JSON.stringify(body), method: "POST" } : {}),
+    headers: {
+      Accept: accept,
+      ...(body ? { "Content-Type": "application/json" } : {}),
+      ...(cookie ? { Cookie: cookie } : {}),
+    },
+  });
+}
+
+test("only an admin's session sees People and its per-person stored bytes", async () => {
+  const { A, B } = world.people;
+  assert.equal((await request(path)).status, 401);
+  const denied = await request(path, B.sessionCookie);
+  const unknown = await request("/owner/people-no-such-route", B.sessionCookie);
+  assert.equal(denied.status, unknown.status);
+  assert.equal((await denied.text()).replace(path, "/owner/people-no-such-route"), await unknown.text());
+  const bearer = await fetch(new URL(path, world.asUrl), {
+    headers: { Authorization: `Bearer ${A.ownerToken}` },
+  });
+  assert.equal(bearer.status, 401);
+  const response = await request(path, A.sessionCookie);
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("Cache-Control"), "no-store");
+  const raw = await response.text();
+  const { people: entries } = JSON.parse(raw);
+  for (const person of [A, B]) {
+    const stored = await people.findBySubject(person.subject);
+    const entry = entries.find((candidate: { name: string }) => candidate.name === stored?.name);
+    assert.ok(entry, person.id);
+    assert.deepEqual(Object.keys(entry).sort(), ["name", "role", "signInMethod", "signInName", "state", "storageBytes"]);
+    assert.equal(entry.signInName, stored?.signInName);
+    assert.equal(entry.signInMethod, "Password");
+    assert.equal(entry.role, person.admin ? "admin" : "person");
+    assert.equal(entry.state, "active");
+    assert.ok(entry.storageBytes > 0, person.id);
+    for (const marker of [person.connectionId, person.recordKey, person.ownerToken, person.app.grantId, person.pushEndpoint]) {
+      assert.ok(!raw.includes(marker), "People exposes totals only");
+    }
+  }
+  const aId = (await people.findBySubject(A.subject))?.name;
+  const bId = (await people.findBySubject(B.subject))?.name;
+  const amount = (items: { name: string; storageBytes: number }[], id: string | undefined) =>
+    items.find((entry) => entry.name === id)?.storageBytes;
+  const aBytes = amount(entries, aId);
+  const bBytes = amount(entries, bId);
+  assert.ok(aBytes && bBytes);
+  await applyRetainedSizeBlobDelta({
+    blobBytesDelta: 731,
+    connectorId: B.connectorId,
+    connectorInstanceId: B.connectionId,
+    stream: "attachments",
+  });
+  const { people: updated } = (await (await request(path, A.sessionCookie)).json()) as {
+    people: { name: string; storageBytes: number }[];
+  };
+  assert.equal(amount(updated, aId), aBytes);
+  assert.equal(amount(updated, bId), bBytes + 731);
+
+  const html = await request(path, A.sessionCookie, undefined, "text/html");
+  assert.equal(html.status, 200);
+  const page = await html.text();
+  assert.doesNotMatch(page, /Last signed in|Webhook sends recorded/iu);
+  assert.match(page, /Sign-in name/u);
+  assert.match(page, /Sign-in method/u);
+  assert.match(page, /Make admin/u);
+  assert.match(page, /queued events are dropped/iu);
+  assert.match(page, /already under way may still be sent/iu);
+  assert.doesNotMatch(page, /nothing more (?:is|will be) sent|no longer sent/iu);
+});
+
+test("a person cannot promote themself and simultaneous demotions leave one active admin", async () => {
+  const { A, B } = world.people;
+  const a = await people.findBySubject(A.subject);
+  const b = await people.findBySubject(B.subject);
+  assert.ok(a && b);
+  const role = (id: string) => `${path}/${id}/role`;
+  assert.equal((await request(role(b.personId), B.sessionCookie, { role: "admin" })).status, 404);
+  assert.equal((await request(role(a.personId), A.sessionCookie, { role: "person" })).status, 409);
+  assert.equal((await request(role(b.personId), A.sessionCookie, { role: "admin" })).status, 204);
+  const responses = await Promise.all([
+    request(role(b.personId), A.sessionCookie, { role: "person" }),
+    request(role(a.personId), B.sessionCookie, { role: "person" }),
+  ]);
+  assert.equal(responses.filter(({ status }) => status === 204).length, 1);
+  assert.ok(responses.some(({ status }) => status === 403 || status === 404));
+  const [afterA, afterB] = await Promise.all([people.findBySubject(A.subject), people.findBySubject(B.subject)]);
+  assert.notEqual(afterA?.isAdmin, afterB?.isAdmin);
+  const winner = afterA?.isAdmin ? A : B;
+  const loser = winner === A ? B : A;
+  assert.equal((await request(path, winner.sessionCookie)).status, 200);
+  assert.equal((await request(path, loser.sessionCookie)).status, 404);
+});

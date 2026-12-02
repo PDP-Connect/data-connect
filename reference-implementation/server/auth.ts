@@ -600,6 +600,7 @@ interface TokenIntrospectionRow extends DbRow {
   package_scenario_id: string | null;
   package_status: string | null;
   package_trace_id: string | null;
+  person_disabled_at: string | number | null;
   refresh_family_active: boolean | number | null;
   refresh_family_id: string | null;
   revoked: boolean | number;
@@ -9220,6 +9221,7 @@ const postgresTokenStore: TokenStore = {
                   )
                 END AS refresh_family_active,
                 t.subject_id, t.client_id, t.token_kind, t.expires_at, t.revoked,
+                COALESCE(p.removed_at, p.paused_at) AS person_disabled_at,
                 g.status AS grant_status,
                 g.grant_id AS persisted_grant_id,
                 g.subject_id AS grant_subject_id,
@@ -9241,6 +9243,7 @@ const postgresTokenStore: TokenStore = {
          FROM tokens t
          LEFT JOIN grants g ON t.grant_id = g.grant_id
          LEFT JOIN grant_packages gp ON t.package_id = gp.package_id
+         LEFT JOIN people p ON t.subject_id = p.subject_id
          WHERE t.token_id = $1`,
       [token]
     ),
@@ -12934,7 +12937,7 @@ export async function introspect(token: unknown): Promise<TokenIntrospectionResu
   }
   const row = await getTokenStore().getIntrospection(token);
 
-  if (!row) {
+  if (!row || row.person_disabled_at !== null) {
     return { active: false };
   }
 
