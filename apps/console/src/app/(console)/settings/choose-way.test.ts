@@ -8,6 +8,7 @@ import * as React from "react";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { otherWays, recommendedWay } from "./choose-way.ts";
+import { pickUsage } from "./prepare-remote-access.ts";
 import { tailscaleFacts } from "./real-gozar-shapes.fixture.ts";
 import type { requestReachability } from "./reachability-client.ts";
 import { publicError } from "./reachability-errors.ts";
@@ -76,6 +77,14 @@ const funnelBlocked = catalogWith({ setup: "present", extra: ["denied"] });
 const caps = {};
 type Inv = Parameters<typeof recommendedWay>[0];
 const inv = (value: unknown) => value as Inv;
+
+test("the console skips a session lifetime the server cannot run", () => {
+  const provider = inv({ providers: [way("localhost-run", {
+    availability: { session: available, attached: available },
+  })] }).providers[0]!;
+  assert.equal(pickUsage(provider, caps), "session");
+  assert.equal(pickUsage(provider, { "runtime.session": { known: true, value: false } }), "attached");
+});
 
 test("without Tailscale the temporary address is recommended", () => {
   assert.equal(recommendedWay(inv(noTailscale), caps)?.providerId, "localhost-run");
