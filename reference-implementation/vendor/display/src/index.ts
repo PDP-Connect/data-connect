@@ -143,3 +143,5 @@ export {
   parseTimestampValue,
   RELATIVE_CUTOFF,
 } from "./time/timestamp.ts";
+
+export { labelOwnerSession } from "./identity/owner-session-label.ts";
