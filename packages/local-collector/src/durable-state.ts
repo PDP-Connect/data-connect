@@ -11,13 +11,11 @@ import {
   mkdirSync,
   openSync,
   readdirSync,
-  readFileSync,
   readSync,
   renameSync,
   rmSync,
   statSync,
   unlinkSync,
-  writeSync,
 } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative } from "node:path";
@@ -205,7 +203,7 @@ function migrateUnderscoreSpelledQueue(
     settleLegacyQueueBesideCanonical(canonicalPath, legacyPath, sourceInstanceId);
     return;
   }
-  const lockPath = `${canonicalPath}.handoff.lock`;
+  const lockPath = handoffLockPath(canonicalPath);
   let lock: MigrationLock;
   try {
     lock = acquireMigrationLock(lockPath);
@@ -593,7 +591,7 @@ function migrateLegacyStore(
 ): string {
   mkdirSync(dirname(canonicalPath), { mode: 0o700, recursive: true });
   const temporaryPath = `${canonicalPath}.migration-${process.pid}-${randomUUID()}.tmp`;
-  const lockPath = `${canonicalPath}.handoff.lock`;
+  const lockPath = handoffLockPath(canonicalPath);
   let lock: MigrationLock | undefined;
   let source: DatabaseSync | undefined;
   try {
@@ -803,16 +801,25 @@ function reconcileLegacyWrites(
   }
 }
 
-/** A migration lock this process took. `content` identifies it, so release removes only this lock. */
+/**
+ * The file the handoff lock is held on. It is not named `.handoff.lock`: released
+ * collectors made that name a plain marker file, and a marker left there by one
+ * that was killed is not a SQLite database, so this lock could not be taken on it.
+ */
+function handoffLockPath(canonicalPath: string): string {
+  return `${canonicalPath}.handoff-lock`;
+}
+
+/** A migration lock this process holds: an open SQLite connection that owns the lock file's exclusive lock. */
 export interface MigrationLock {
-  readonly content: string;
+  readonly database: DatabaseSync;
   readonly path: string;
 }
 
 /**
  * Another process holds a migration lock. This is the one message source for a
- * refused lock: it names the lock file and says what to do, and every migration
- * path lets it through unchanged.
+ * refused lock: it names the lock file, and every migration path lets it
+ * through unchanged.
  */
 export class MigrationLockHeldError extends CollectorStateResolutionError {
   readonly lockPath: string;
@@ -820,7 +827,7 @@ export class MigrationLockHeldError extends CollectorStateResolutionError {
   constructor(lockPath: string, options: ErrorOptions = {}) {
     super(
       "legacy_state_migration_failed",
-      `legacy state handoff is already in progress: ${lockPath} (${describeLockOwner(lockPath)})`,
+      `legacy state handoff is already in progress: another collector holds ${lockPath}; run again once it has finished`,
       options
     );
     this.name = "MigrationLockHeldError";
@@ -829,86 +836,40 @@ export class MigrationLockHeldError extends CollectorStateResolutionError {
 }
 
 /**
- * Take the single-owner lock for a migration. Creation is exclusive, so exactly
- * one process wins. When the file exists the call throws {@link MigrationLockHeldError}.
- * There is deliberately no takeover of a lock whose owner has exited: two
- * processes that both read a dead owner could each remove the file and each take
- * a fresh one, or one could remove the other's fresh lock, and both would
- * enter. The error says whether the recorded owner is still running; if it is
- * not, the operator deletes the file.
- *
- * The file exists before its marker is written. If publishing the marker fails,
- * the file is still this call's own (it created it exclusively), so it is
- * removed before the error is rethrown; left behind it would refuse every later
- * run. `io` lets tests inject those failures.
+ * Take the single-owner lock for a migration: an exclusive SQLite lock on the
+ * lock file, held on an open connection until {@link releaseMigrationLock}.
+ * The operating system drops the lock when the holding process exits, however
+ * it exits, so a collector that is killed cannot leave a lock behind and there
+ * is no marker for two contenders to remove or race over. A second holder gets
+ * {@link MigrationLockHeldError}; it does not wait. The lock file stays on disk
+ * between holders: it is the thing the lock is on, and removing it would let two
+ * processes lock two different files.
  */
-export function acquireMigrationLock(
-  path: string,
-  io: { fsyncSync?: typeof fsyncSync; writeSync?: typeof writeSync } = {}
-): MigrationLock {
-  const content = `${process.pid} ${randomUUID()}\n`;
-  let fd: number;
+export function acquireMigrationLock(path: string): MigrationLock {
+  const database = new DatabaseSync(path, { timeout: 0 });
   try {
-    fd = openSync(path, "wx", 0o600);
+    database.exec("PRAGMA locking_mode = EXCLUSIVE");
+    database.exec("BEGIN EXCLUSIVE");
   } catch (error) {
-    if (isAlreadyExistsError(error)) {
+    database.close();
+    if (isSqliteBusy(error)) {
       throw new MigrationLockHeldError(path, { cause: error });
     }
     throw error;
   }
-  let published = false;
-  try {
-    (io.writeSync ?? writeSync)(fd, content, undefined, "utf8");
-    (io.fsyncSync ?? fsyncSync)(fd);
-    closeSync(fd);
-    published = true;
-  } finally {
-    if (!published) {
-      try {
-        closeSync(fd);
-      } catch {
-        // The descriptor may already be closed; the file is removed either way.
-      }
-      rmSync(path, { force: true });
-    }
-  }
-  return { content, path };
+  return { database, path };
 }
 
-function describeLockOwner(path: string): string {
-  let ownerPid: number;
-  try {
-    ownerPid = Number(readFileSync(path, { encoding: "utf8" }).split(/\s+/)[0]);
-  } catch {
-    return "its owner could not be read";
-  }
-  if (!(Number.isInteger(ownerPid) && ownerPid > 0)) {
-    return "its owner is not recorded; if no collector is running, delete this file and run again";
-  }
-  try {
-    process.kill(ownerPid, 0);
-    return `process ${ownerPid} holds it and is running`;
-  } catch (probeError) {
-    if (isNodeError(probeError) && probeError.code === "ESRCH") {
-      return `process ${ownerPid} held it and is no longer running; if no collector is running, delete this file and run again`;
-    }
-    return `process ${ownerPid} holds it`;
-  }
+/** SQLite reports a lock held elsewhere as SQLITE_BUSY (5), possibly with extended bits above the low byte. */
+function isSqliteBusy(error: unknown): boolean {
+  return typeof error === "object" && error !== null && "errcode" in error && Number(error.errcode) % 256 === 5;
 }
 
-/** Remove the lock only when the file still holds this process's own marker. */
+/** Free the lock by closing the connection that holds it. */
 export function releaseMigrationLock(lock: MigrationLock): void {
-  try {
-    if (readFileSync(lock.path, { encoding: "utf8" }) !== lock.content) {
-      return;
-    }
-  } catch (error) {
-    if (isNotFoundError(error)) {
-      return;
-    }
-    throw error;
+  if (lock.database.isOpen) {
+    lock.database.close();
   }
-  rmSync(lock.path, { force: true });
 }
 
 function installSnapshot(
