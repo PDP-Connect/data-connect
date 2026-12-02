@@ -13,8 +13,8 @@ import { AppsGroups } from "./apps-groups.tsx";
 import { ConnectorDetailsNotice } from "./connector-details-notice.tsx";
 import { denyPendingGroupAction } from "./deny-pending-group-action.ts";
 import { listOwnerIssuedClients } from "../lib/ref-client.ts";
-import { approvalRefused } from "@pdpp/display";
-import { loadApps, loadRefusedAppName } from "./load-apps.ts";
+import { loadApps, loadRefusedApp } from "./load-apps.ts";
+import { RefusalStatus } from "./refusal-status.tsx";
 import { PendingApprovalRow } from "./pending-approval-row.tsx";
 export const dynamic = "force-dynamic";
 /** The time a page is drawn at; named so the clock is read in one place, outside the component. */
@@ -31,7 +31,7 @@ export default async function AppsPage({
   }
   const [{ apps, approvals, connectorDetailsUnavailable }, refusedApp] = await Promise.all([
     loadApps(demo),
-    loadRefusedAppName(query.approval_error ? undefined : query.refused_request),
+    loadRefusedApp(query.approval_error ? undefined : query.refused_request),
   ]);
   const waiting = new Map<string, typeof approvals>();
   for (const approval of approvals) {
@@ -68,7 +68,7 @@ export default async function AppsPage({
           </Link>
         )}
         intro={empty ? "Apps you’ve allowed to read your data." : undefined}
-        state={refusedApp ? <span role="status">{approvalRefused(refusedApp)}</span> : undefined}
+        state={refusedApp ? <RefusalStatus {...refusedApp} /> : undefined}
         technical="/grants/technical"
         title="Apps"
       >

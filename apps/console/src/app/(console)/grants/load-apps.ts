@@ -8,14 +8,20 @@ import { readPersonOffset } from "../history/server-day.ts";
 import { canonicalConnectorKey } from "pdpp-reference-implementation/connection-setup-plan";
 import { findApprovalOutcome, listAppAccess, listAppHistory, listPendingApprovals } from "../lib/ref-client.ts";
 import { isOwnerRecordKind, sourceRecordLabel } from "../lib/source-record-label.ts";
-import { appSourceNamer, appSourceNames, groupGrantAccessByApp } from "./app-access.ts";
+import { appSourceNamer, appSourceNames, groupGrantAccessByApp, pendingApprovalAppName } from "./app-access.ts";
 import { loadGrantConnectorManifests } from "./load-grant-connector-manifests.ts";
 import { loadSourceNames } from "./load-source-names.ts";
-export async function loadRefusedAppName(approvalId: string | undefined): Promise<string | null> {
+export async function loadRefusedApp(approvalId: string | undefined) {
   if (!isConnectRequestId(approvalId)) return null;
   try {
     const outcome = await findApprovalOutcome(approvalId);
-    return outcome?.state === "refused" ? outcome.name || "this app" : null;
+    if (outcome?.state !== "refused") return null;
+    const refusedByOwner = outcome.refusedByOwner === true;
+    return {
+      approvalId,
+      name: pendingApprovalAppName(outcome.name, refusedByOwner ? "this app" : "This app"),
+      refusedByOwner,
+    };
   } catch (error) {
     unstable_rethrow(error);
     return null;

@@ -34,6 +34,7 @@
 import { grantExpiryDateBounds } from "pdpp-reference-implementation/hosted-mcp-grant-expiry";
 import {
   approvalAllowed,
+  approvalRefused,
   approvalCopies,
   approvalDistinctAccounts,
   approvalPurpose,
@@ -620,14 +621,14 @@ export function ConsentUnavailable({
 }: {
   kind: "expired" | "error" | "answered";
   onRetry?: () => void;
-  expiredReview?: { appName: string | null };
+  expiredReview?: { appName: string };
 }) {
   const retry = onRetry ?? (() => window.location.reload());
   return (
     <main className={styles.page} data-state={kind}>
       <DataConnectMark />
       <TaskPage
-        intro={expiredReview ? `Ask ${expiredReview.appName || "the app"} to try again.` : kind === "expired" ? "Go back to the app and connect again." : undefined}
+        intro={expiredReview ? <span className="wrap-anywhere">Ask {expiredReview.appName} to try again.</span> : kind === "expired" ? "Go back to the app and connect again." : undefined}
         submit={
           expiredReview ? <BackToApps /> : kind === "answered" ? (
             <a className={buttonClass({ tone: "outlined" })} href="/grants">See your apps</a>
@@ -1213,10 +1214,14 @@ function BackToApps() {
   return <a className={buttonClass({ tone: "outlined" })} href="/grants">Apps</a>;
 }
 
-export function ConsentFinished({ appName, allowed, reopened = false }: { appName: string; allowed: boolean; reopened?: boolean }) {
+export function ConsentFinished({ appName, allowed, reopened }: {
+  appName: string;
+  allowed: boolean;
+  reopened?: { refusedByOwner: boolean };
+}) {
   const title = allowed
     ? reopened ? approvalAllowed(appName) : `Done. ${appName} can now read what you chose.`
-    : `${appName} was not given access.`;
+    : approvalRefused(appName, reopened?.refusedByOwner === true);
   return (
     <main className={styles.page}>
       <DataConnectMark />

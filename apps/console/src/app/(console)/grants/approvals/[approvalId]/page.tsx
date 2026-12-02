@@ -12,7 +12,7 @@ import {
 } from "../../../lib/ref-client.ts";
 import { approveReviewedPendingApprovalAction, denyPendingApprovalAction } from "../../pending-actions.ts";
 import { DamagedRequestPage } from "../../damaged-request.tsx";
-import { appSourceNamer } from "../../app-access.ts";
+import { appSourceNamer, pendingApprovalAppName } from "../../app-access.ts";
 import { loadGrantConnectorManifests } from "../../load-grant-connector-manifests.ts";
 import { ConsentFinished, ConsentUnavailable } from "../../../../../components/consent-screen/consent-screen-client.tsx";
 import { ApprovalReview, hostedApprovalHref } from "./approval-review.tsx";
@@ -59,10 +59,12 @@ export default async function ApprovalReviewPage({
     const outcome = await findApprovalOutcome(approvalId);
     if (!outcome || outcome.state === "waiting") notFound();
     if (outcome.state === "expired") {
-      return <ConsentUnavailable kind="expired" expiredReview={{ appName: outcome.name }} />;
+      return <ConsentUnavailable kind="expired" expiredReview={{ appName: pendingApprovalAppName(outcome.name, "the app") }} />;
     }
     const allowed = outcome.state === "approved";
-    return <ConsentFinished allowed={allowed} appName={outcome.name || (allowed ? "this app" : "This app")} reopened />;
+    const refusedByOwner = outcome.refusedByOwner === true;
+    const appName = pendingApprovalAppName(outcome.name, allowed || refusedByOwner ? "this app" : "This app");
+    return <ConsentFinished allowed={allowed} appName={appName} reopened={{ refusedByOwner }} />;
   }
   const { manifests: connectorManifests, unavailable: connectorDetailsUnavailable } = manifestRead;
   const connectorIcons = Object.fromEntries(

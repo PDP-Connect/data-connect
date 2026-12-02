@@ -77,8 +77,8 @@ export function approvalAllowed(app: string, source = "your data"): string {
   return `You allowed ${app} to read ${source}.`;
 }
 
-export function approvalRefused(app: string): string {
-  return `You didn't allow ${app}.`;
+export function approvalRefused(app: string, byOwner = true): string {
+  return byOwner ? `You didn't allow ${app}.` : `${app} was not given access.`;
 }
 
 export function approvalReturnTo(host: string | null | undefined, unreadable = false): string {

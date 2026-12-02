@@ -142,7 +142,18 @@ export const UNKNOWN_APP_NAME = "An app that gave no name";
 
 /** Never turn a return host or client id into the name an app gave. */
 export function pendingApprovalAppName(clientName: string | null | undefined, fallback = UNKNOWN_APP_NAME): string {
-  return clientName?.trim() || fallback;
+  const name = clientName?.trim() || fallback;
+  const maxLength = 60;
+  // Advance by code point so the cut cannot leave half of a surrogate pair.
+  let end = 0;
+  let count = 0;
+  for (const character of name) {
+    if (++count === maxLength) {
+      return end + character.length === name.length ? name : `${name.slice(0, end).trimEnd()}…`;
+    }
+    end += character.length;
+  }
+  return name;
 }
 
 /** Complete registrations only: access comes from permissions, never event outcomes. */

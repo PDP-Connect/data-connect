@@ -8,7 +8,9 @@ import { createRequire, Module } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test, type TestContext } from "node:test";
-import React, { Children, isValidElement, type ReactElement, type ReactNode } from "react";
+import React, { act, Children, isValidElement, type ReactElement, type ReactNode } from "react";
+import { createRoot } from "react-dom/client";
+import { JSDOM } from "jsdom";
 import { renderToStaticMarkup } from "react-dom/server";
 import { presentTimelineRecords } from "@pdpp/operator-ui/explore/explore-data-assembler";
 import { projectAppAccess } from "pdpp-reference-implementation/app-access";
@@ -145,14 +147,18 @@ test("Apps shows one manifest outage notice and keeps the grant and pending requ
   assert.equal(html.match(CONNECTOR_DETAILS_NOTICE)?.length, 1);
 });
 
+const longAppName = "W".repeat(500);
+const clippedAppName = `${"W".repeat(59)}…`;
 const refusedRequest = "appr_0123456789abcdef";
-for (const [id, state] of [
+for (const [id, state, name = "Practice Notebook", refusedByOwner = true] of [
   [refusedRequest, "refused"],
+  [refusedRequest, "refused", longAppName],
+  [refusedRequest, "refused", "Practice Notebook", false],
   [refusedRequest, "approved"],
   [refusedRequest, null],
   ["malformed", null],
 ] as const) {
-  test(`Apps checks the refused request before confirming it (${id}, ${state})`, async (t) => {
+  test(`Apps checks the refused request before confirming it (${id}, ${state}, name length ${name.length}, owner refusal ${refusedByOwner})`, async (t) => {
     let reads = 0;
     t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
       switch (new URL(String(input)).pathname) {
@@ -168,7 +174,7 @@ for (const [id, state] of [
           return Response.json({ object: "list", data: [], has_more: false });
         case `/_ref/approvals/${refusedRequest}/outcome`:
           reads++;
-          return state ? Response.json({ state, name: "Practice Notebook", address: null }) : new Response(null, { status: 404 });
+          return state ? Response.json({ state, name, address: null, refusedByOwner: state === "refused" && refusedByOwner }) : new Response(null, { status: 404 });
         default:
           assert.fail(`Unexpected request: ${String(input)}`);
       }
@@ -179,7 +185,28 @@ for (const [id, state] of [
     const html = renderToStaticMarkup(shell.props.children);
     assert.equal(reads, id === refusedRequest ? 1 : 0);
     if (state === "refused") {
-      assert.match(html, /role="status">You didn&#x27;t allow Practice Notebook\.<\/span>/);
+      const displayedName = name === longAppName ? clippedAppName : name;
+      assert.ok(html.includes(refusedByOwner ? `You didn&#x27;t allow ${displayedName}.` : `${displayedName} was not given access.`));
+      assert.ok(!html.includes(longAppName));
+      if (name !== longAppName && refusedByOwner) {
+        const dom = new JSDOM('<div id="root"></div>', {
+          url: `https://console.test/grants?other=1&refused_request=${id}#pending-approvals`,
+        });
+        const previous = { window: globalThis.window, document: globalThis.document, IS_REACT_ACT_ENVIRONMENT: false };
+        Object.assign(globalThis, { window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true });
+        const root = createRoot(dom.window.document.getElementById("root")!);
+        try {
+          const length = dom.window.history.length;
+          await act(async () => root.render(shell.props.children.props.state));
+          assert.equal(dom.window.document.querySelector('[role="status"]')?.textContent, "You didn't allow Practice Notebook.");
+          assert.equal(dom.window.location.href, "https://console.test/grants?other=1#pending-approvals");
+          assert.equal(dom.window.history.length, length);
+        } finally {
+          await act(async () => root.unmount());
+          Object.assign(globalThis, previous);
+          dom.window.close();
+        }
+      }
     } else {
       assert.doesNotMatch(html, /allow Practice Notebook/);
     }
@@ -253,14 +280,18 @@ test("the approval page shows one manifest outage notice and keeps its review ac
 });
 
 
-for (const [state, name, heading, guidance] of [
+for (const [state, name, heading, guidance, refusedByOwner] of [
   ["expired", "Practice Notebook", "This request has run out.", "Ask Practice Notebook to try again."],
   ["expired", null, "This request has run out.", "Ask the app to try again."],
   ["approved", "Practice Notebook", "You allowed Practice Notebook to read your data.", null],
   ["refused", "Practice Notebook", "Practice Notebook was not given access.", null],
+  ["refused", "Practice Notebook", "You didn&#x27;t allow Practice Notebook.", null, true],
+  ["refused", longAppName, `You didn&#x27;t allow ${clippedAppName}.`, null, true],
+  ["approved", longAppName, `You allowed ${clippedAppName} to read your data.`, null],
+  ["expired", longAppName, "This request has run out.", `Ask ${clippedAppName} to try again.`],
   [null, null, null, null],
 ] as const) {
-  test(`a missing live review shows the ${state ?? "unknown request"} outcome (${name ?? "unnamed"})`, async (t) => {
+  test(`a missing live review shows the ${state ?? "unknown request"} outcome (name length ${name?.length ?? 0}, owner refusal ${Boolean(refusedByOwner)})`, async (t) => {
     t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
       switch (new URL(String(input)).pathname) {
         case "/owner/session":
@@ -272,7 +303,7 @@ for (const [state, name, heading, guidance] of [
         case `/_ref/approvals/${approvalId}`:
           return new Response(null, { status: 404 });
         case `/_ref/approvals/${approvalId}/outcome`:
-          return state ? Response.json({ state, name, address: null, clientId: null }) : new Response(null, { status: 404 });
+          return state ? Response.json({ state, name, address: null, clientId: null, refusedByOwner }) : new Response(null, { status: 404 });
         default:
           assert.fail(`Unexpected request: ${String(input)}`);
       }

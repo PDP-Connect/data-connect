@@ -3222,6 +3222,7 @@ export interface ApprovalOutcome {
   name: string | null;
   address: string | null;
   clientId?: string | null;
+  refusedByOwner?: true;
 }
 
 export async function findApprovalOutcome(approvalId: string): Promise<ApprovalOutcome | null> {

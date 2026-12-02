@@ -226,6 +226,7 @@ test("denying a request from review redirects to Apps with its refusal confirmat
   });
   const outcome = await json(`${reference.asUrl}/_ref/approvals/${approvalId}/outcome`);
   assert.equal(outcome.state, "refused");
+  assert.equal(outcome.refusedByOwner, true);
   assert.equal(outcome.name, "Callback App");
   assert.deepEqual(app.calls, []);
 });
