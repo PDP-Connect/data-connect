@@ -465,6 +465,7 @@ const STATIC_ENV_ALLOWLIST: ReadonlyArray<{ readonly name: string; readonly secr
   { name: "PDPP_PROVIDER_CONNECT_VERSION" },
   { name: "PDPP_REFERENCE_MODE" },
   { name: "PDPP_REFERENCE_ORIGIN" },
+  { name: "CONSOLE_PUBLIC_URL" },
   { name: "PDPP_REFERENCE_OPERATIONAL_DEFAULTS" },
   { name: "PDPP_ENABLE_DYNAMIC_CLIENT_REGISTRATION" },
   { name: "PDPP_RECONCILE_POLYFILL_MANIFESTS" },

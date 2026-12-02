@@ -66,7 +66,7 @@ export const coverage = {
   AssistantHandoff: {
     "address unavailable to assistant": ["assistant-address-unreachable"],
     "server address could not be checked": ["assistant-address-unchecked"],
-    "waiting at forwarded public address": ["assistant-waiting"],
+    "waiting at forwarded public address": ["assistant-waiting", "assistant-forwarded-address"],
     "request pending": ["assistant-request-pending"],
     "request allowed": ["assistant-outcome-approved"],
     "request refused": ["assistant-outcome-refused"],

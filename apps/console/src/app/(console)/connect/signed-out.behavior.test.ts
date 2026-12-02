@@ -16,7 +16,7 @@ const require = createRequire(import.meta.url);
 require.cache[require.resolve("server-only")] = { exports: {} } as NodeModule;
 const provider = import("../components/live-provider.tsx");
 const component = import("./refresh-connect.tsx");
-const initial: ConnectModel = { origin: "https://public.example", apps: [], readFailed: false, heldKinds: [], heldSources: [], waited: [] };
+const initial: ConnectModel = { serverAddress: { kind: "public", address: "https://public.example", mcpUrl: "https://public.example/mcp" }, apps: [], readFailed: false, heldKinds: [], heldSources: [], waited: [] };
 
 function responseFor(status: number, extra: { redirected?: boolean; url?: string } = {}): Response {
   const response = new Response("{}", { status });

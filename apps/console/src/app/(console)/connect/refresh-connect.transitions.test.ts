@@ -19,7 +19,7 @@ require.cache[require.resolve("server-only")] = { exports: {} } as NodeModule;
 const provider = import("../components/live-provider.tsx");
 const component = import("./refresh-connect.tsx");
 const initial: ConnectModel = {
-  origin: "https://public.example",
+  serverAddress: { kind: "public", address: "https://public.example", mcpUrl: "https://public.example/mcp" },
   apps: [],
   readFailed: false,
   heldKinds: [],
@@ -249,7 +249,7 @@ test("review saves the request in the current address before navigation", async 
   Object.assign(globalThis, { React, window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true });
   const root = createRoot(dom.window.document.getElementById("root")!);
   try {
-    await act(async () => root.render(React.createElement(ConnectView, { origin: initial.origin, appId: "chatgpt", apps: connectionApps(pending) })));
+    await act(async () => root.render(React.createElement(ConnectView, { serverAddress: initial.serverAddress, appId: "chatgpt", apps: connectionApps(pending) })));
     const link = [...dom.window.document.querySelectorAll("a")].find((item) => item.textContent?.includes("See what it wants to read"));
     assert.ok(link);
     link.addEventListener("click", (event) => event.preventDefault());
