@@ -33,6 +33,7 @@ const riDir: string = "../../../../../../reference-implementation";
 
 let reference: Awaited<ReturnType<typeof startReference>>;
 let app: { calls: string[]; server: Server; url: string };
+let denyPendingApprovalAction: PendingActions["denyPendingApprovalAction"];
 let approveReviewedPendingApprovalAction: PendingActions["approveReviewedPendingApprovalAction"];
 let getPendingApprovalReview: RefClient["getPendingApprovalReview"];
 let listPendingApprovals: RefClient["listPendingApprovals"];
@@ -62,7 +63,7 @@ test.before(async () => {
   delete process.env.PDPP_OWNER_PASSWORD;
   reference = await startReference({});
   app = await startApp();
-  ({ approveReviewedPendingApprovalAction } = await import("./pending-actions.ts"));
+  ({ approveReviewedPendingApprovalAction, denyPendingApprovalAction } = await import("./pending-actions.ts"));
   ({ getPendingApprovalReview, listPendingApprovals } = await import("../lib/ref-client.ts"));
 
   const { canonicalConnectorKeyFromManifest } = (await import(`${riDir}/server/connector-key.ts`)) as {
@@ -135,7 +136,7 @@ async function allowInConsole(approvalId: string): Promise<string> {
   assert.fail("the action must end in a redirect");
 }
 
-test("an app's request allowed in the console sends the browser back to the app with an unused code", async () => {
+async function requestAppAccess() {
   const redirectUri = `${app.url}/callback`;
   const client = await json(`${reference.asUrl}/oauth/register`, {
     body: JSON.stringify({
@@ -181,7 +182,17 @@ test("an app's request allowed in the console sends the browser back to the app 
   const requestUri = new URL(handoff.headers.get("location") ?? "", reference.asUrl).searchParams.get("request_uri");
   assert.ok(requestUri, "authorize hands off to /consent with a request_uri");
 
-  const destination = await allowInConsole(await approvalIdFor(requestUri));
+  const approvalId = await approvalIdFor(requestUri);
+  const pending = await asRequest(null, () => listPendingApprovals());
+  const clientFacts = pending.data.find((item) => item.approval_id === approvalId)?.client;
+  assert.equal(clientFacts?.display_name, "Callback App");
+  assert.equal(clientFacts?.return_host, "127.0.0.1");
+  return { approvalId, clientId, redirectUri, verifier };
+}
+
+test("an app's request allowed in the console sends the browser back to the app with an unused code", async () => {
+  const { approvalId, clientId, redirectUri, verifier } = await requestAppAccess();
+  const destination = await allowInConsole(approvalId);
 
   assert.deepEqual(app.calls, [], "nothing but the person's browser may open the app's redirect_uri");
   const back = new URL(destination);
@@ -202,6 +213,22 @@ test("an app's request allowed in the console sends the browser back to the app 
     method: "POST",
   });
   assert.equal(token.status, 200, `the app can still redeem its code: ${await token.clone().text()}`);
+});
+
+test("denying a request from review redirects to Apps with its refusal confirmation", async () => {
+  const { approvalId } = await requestAppAccess();
+  const form = new FormData();
+  form.set("approval_id", approvalId);
+  form.set("kind", "consent");
+  form.set("deny_confirmation", "yes");
+  await assert.rejects(asRequest(null, () => denyPendingApprovalAction(form)), {
+    url: `/grants?refused_request=${approvalId}`,
+  });
+  const outcome = await json(`${reference.asUrl}/_ref/approvals/${approvalId}/outcome`);
+  assert.equal(outcome.state, "refused");
+  assert.equal(outcome.refusedByOwner, true);
+  assert.equal(outcome.name, "Callback App");
+  assert.deepEqual(app.calls, []);
 });
 
 test("an agent's request allowed in the console hands the waiting agent its access", async () => {

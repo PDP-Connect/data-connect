@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import "server-only";
 import { getPendingApprovalReview, listAppAccess, listPendingApprovals } from "../lib/ref-client.ts";
+import { approvalAppName } from "@pdpp/display";
 import { selectedAssistant } from "./assistants.ts";
 import type { ConnectStatus } from "./connect-status.ts";
 
@@ -28,11 +29,11 @@ export async function loadAppsForConnect(appId: string, requestId?: string | nul
         return;
       }
       const registration = access.data.find((app) => app.client_id === approval.client_id);
-      const known = registration?.client_name?.trim() || "";
+      const known = approvalAppName(registration?.client_name, "");
       const review = await getPendingApprovalReview(approval.approval_id);
       approvalNames[approval.approval_id] =
         review.kind === "consent"
-          ? review.approval_review.client.client_display?.name?.trim() || approval.client?.display_name?.trim() || known
+          ? approvalAppName(review.approval_review.client.client_display?.name, approvalAppName(approval.client?.display_name, known))
           : known;
       if (review.kind === "consent") {
         // The address is the one this server verified, never one read from the client's own id.

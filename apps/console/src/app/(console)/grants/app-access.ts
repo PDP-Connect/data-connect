@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import {
+  approvalAppName,
   formatConnectorNameForDisplay,
   formatRelative,
   humanizeFieldLabel,
@@ -123,13 +124,13 @@ export function appNamesByClientId(
 ): Map<string, string> {
   const names = new Map<string, string>();
   for (const grant of grants) {
-    const name = grant.client?.client_name?.trim();
+    const name = approvalAppName(grant.client?.client_name, "");
     if (grant.client_id && name) {
       names.set(grant.client_id, name);
     }
   }
   for (const client of clients) {
-    const name = client.client_name?.trim();
+    const name = approvalAppName(client.client_name, "");
     if (name && !names.has(client.client_id)) {
       names.set(client.client_id, name);
     }
@@ -137,18 +138,12 @@ export function appNamesByClientId(
   return names;
 }
 
-/**
- * Title for a waiting request. The approval read carries only `client_id`, so
- * the name comes from the app's existing access. No host fallback: an identity
- * made on Connect an app has a `client_id` on this server's own host
- * (`/oauth/client-metadata/…`), and any app can pick a host shaped like a
- * trusted name (`chatgpt.com.example.io`).
- */
 /** The one name every page uses for an app that did not give a usable name. */
 export const UNKNOWN_APP_NAME = "An app that gave no name";
 
-export function pendingApprovalAppName(clientName: string | null | undefined): string {
-  return clientName?.trim() || UNKNOWN_APP_NAME;
+/** Never turn a return host or client id into the name an app gave. */
+export function pendingApprovalAppName(clientName: string | null | undefined, fallback = UNKNOWN_APP_NAME): string {
+  return approvalAppName(clientName, fallback);
 }
 
 /** Complete registrations only: access comes from permissions, never event outcomes. */
@@ -192,7 +187,7 @@ export function groupGrantAccessByApp(
         grantIds: [],
         hrefId: "",
         lastRead: null,
-        name: name || (place === "no address given" ? UNKNOWN_APP_NAME : place),
+        name: pendingApprovalAppName(name, place === "no address given" ? UNKNOWN_APP_NAME : place),
         place,
         verified: true,
         packageIds: [],
@@ -336,9 +331,9 @@ export function groupGrantAccessByApp(
       clientIds: request.client_id ? [request.client_id] : [],
       grantIds: [],
       hrefId: request.approval_id,
-      name: known?.name || UNKNOWN_APP_NAME,
-      place: known?.place || "no address given",
-      verified: known?.verified || false,
+      name: pendingApprovalAppName(request.client ? request.client.display_name : known?.name),
+      place: (request.client ? request.client.return_host : known?.place) || "no address given",
+      verified: request.client ? Boolean(request.client.verified_domain) : known?.verified || false,
       packageIds: [],
       sources: request.grant_preview?.source ? [namePendingSource(request.grant_preview.source) || "your data"] : [],
       sourceAccess: [],

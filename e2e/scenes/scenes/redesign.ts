@@ -50,6 +50,24 @@ export const redesignScenes = [
     pages: [{ path: "/connect?app=chatgpt&request={approval:r}", expect, ...(status === "approved" ? { approveRequest: { as: "r" } } : {}) }],
   })),
   defineScene({
+    id: "app-request-on-apps",
+    title: "Apps names a waiting app and its return address",
+    steps: [steam("a", steamRun(2)), { request: { as: "r", client: "Practice Notebook", source: "steam", streams: ["owned_games"] } }],
+    pages: [{ path: "/grants", expect: "Practice Notebook" }],
+  }),
+  defineScene({
+    id: "app-request-expired-review",
+    title: "An expired request explains what to do from its review link",
+    steps: [steam("a", steamRun(2)), { request: { as: "r", client: "Practice Notebook", source: "steam", streams: ["owned_games"] } }, { clock: "+1h" }],
+    pages: [{ path: "/grants/approvals/{approval:r}", expect: "Ask Practice Notebook to try again." }],
+  }),
+  defineScene({
+    id: "app-request-refused-on-apps",
+    title: "Apps confirms a request was refused",
+    steps: [steam("a", steamRun(2)), { request: { as: "r", client: "Practice Notebook", source: "steam", streams: ["owned_games"] } }],
+    pages: [{ path: "/grants/approvals/{approval:r}", press: "Don't allow", expect: "You didn't allow Practice Notebook." }],
+  }),
+  defineScene({
     id: "assistant-existing-grant",
     title: "An earlier app grant is listed separately",
     publicOrigin,
