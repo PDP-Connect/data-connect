@@ -5,7 +5,7 @@ import { recordCountLabel } from "./record-count-label.ts";
 import { substituteCommandTemplate } from "../../../lib/pdpp-cli-command.ts";
 import { keptSecretWord, savedSecretNoun, savedSecretUpdateLabel } from "./saved-secret-words.ts";
 import { EMPTY_FIRST_SYNC_CHECK, RETRY_AFTER_FAILURE_LABEL, resolveSyncCause, unknownSyncStop, type SyncCause } from "./sync-cause.ts";
-import { formatSourceRowSchedule, isScheduled, lastSuccessfulSync } from "./schedule-words.ts";
+import { formatSourceRowSchedule, isScheduled, lastSuccessfulSync, sourceHasSynced } from "./schedule-words.ts";
 import { personDay } from "../history/day-cut.ts";
 import { formatLocalTime } from "../settings/plain-text.ts";
 import { formatConnectorKeyForDisplay, formatRelative } from "@pdpp/display";
@@ -329,7 +329,7 @@ function fallbackPillRow(source: RefConnectorSummary, options: SourceStatusOptio
   if (label === "Import complete") return { row: 18, words: when ? `Imported ${when}` : "Imported", tone: "plain", action: null , sentence: { text: `${when ? `Imported ${when}` : "Imported"}. This was a one-time import; it does not sync on its own.`, slot: null }, problem: false };
   if (label === "Needs refresh") return refreshRow(source, name, when, options.now);
   if (label === "Not measured") {
-    if (lastSuccessfulSync(source)) return { row: 21, words: when ? `Synced ${when}` : "Synced", tone: "plain", action: null , sentence: { text: `Synced${when ? ` ${when}` : ""}.`, slot: null }, problem: false };
+    if (sourceHasSynced(source)) return { row: 21, words: when ? `Synced ${when}` : "Synced", tone: "plain", action: null , sentence: { text: `Synced${when ? ` ${when}` : ""}.`, slot: null }, problem: false };
     return { row: 23, words: source.source_kind === "manual" ? "Nothing imported yet" : "Not synced yet", tone: "plain", action: syncAction(source) , sentence: { text: source.source_kind === "manual" && !lastSuccessfulSync(source) ? "Nothing imported yet. Add an export to copy your records." : `${(source.source_kind === "manual" ? "Nothing imported yet" : "Not synced yet") .replace(FINAL_STOP, "")}.`, slot: null }, problem: false };
   }
   if (label === "Healthy" || label === "Collected, not independently checked") {
@@ -622,7 +622,7 @@ function matchSourceStatus(source: RefConnectorSummary, options: SourceStatusOpt
     return { row: 20, words: when ? `Synced ${when}` : "Synced", tone: "plain", action: null , sentence: { text: source.local_device_progress?.records_pending === 0 && source.owner_state?.resolver === "needs_owner" ? "No records are waiting to be sent." : `Synced${when ? ` ${when}` : ""}.${source.connection_health.lateness?.state === "late" || source.connection_health.lateness?.state === "overdue" ? " The next sync is late." : ""}`, slot: null }, problem: false };
   }
   if (resolver === "not_measured") {
-    if (lastSuccessfulSync(source)) return { row: 21, words: when ? `Synced ${when}` : "Synced", tone: "plain", action: null , sentence: { text: `Synced${when ? ` ${when}` : ""}.`, slot: null }, problem: false };
+    if (sourceHasSynced(source)) return { row: 21, words: when ? `Synced ${when}` : "Synced", tone: "plain", action: null , sentence: { text: `Synced${when ? ` ${when}` : ""}.`, slot: null }, problem: false };
     return { row: 22, words: source.source_kind === "manual" ? "Nothing imported yet" : "Not synced yet", tone: "plain", action: syncAction(source) , sentence: { text: source.source_kind === "manual" && !lastSuccessfulSync(source) ? "Nothing imported yet. Add an export to copy your records." : `${(source.source_kind === "manual" ? "Nothing imported yet" : "Not synced yet") .replace(FINAL_STOP, "")}.`, slot: null }, problem: false };
   }
 

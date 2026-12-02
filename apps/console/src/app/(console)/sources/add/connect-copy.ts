@@ -56,13 +56,19 @@ export const fileCopy = {
 } as const;
 
 export const programCopy = {
-  lead: "This setup uses the command line.",
+  preparing: "Preparing setup…",
   terminal: "Run this command in a terminal on the computer that has the data.",
+  localTerminal: "Run this command in a terminal on this computer.",
+  localSetup: "Set up on this computer",
+  remoteAccess: "Remote access",
+  remoteRequired: "Other computers can’t use this address. To set up on another computer, open",
+  waitingForSync: "Waiting for the first sync…",
+  synced: (name: string) => `${name} synced.`,
+  startStep: "Run this command in the same terminal to sync for the first time.",
   needsNode: "The command requires Node.js.",
   waiting: "Waiting for it to check in…",
   checkedIn: (name: string) => `${name} checked in.`,
   seeData: "See your data",
-  startStep: "Then start collecting:",
 } as const;
 
 export interface SetupLink {

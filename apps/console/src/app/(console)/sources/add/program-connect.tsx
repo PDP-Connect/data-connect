@@ -8,53 +8,61 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { programCopy } from "./connect-copy.ts";
 import { StartFailed } from "./connect-parts.tsx";
-import { createProgramCommandAction, programCheckedInAction } from "./program-actions.ts";
+import { createProgramCommandAction, type ProgramCommandResult, readProgramProgressAction } from "./program-actions.ts";
 import { Button } from "../../components/button.tsx";
 
 const CHECK_IN_INTERVAL_MS = 3000;
 
 export type ProgramView =
+  | ProgramCommandResult
   | { readonly kind: "preparing" }
-  | { readonly command: string; readonly issuedAt: string; readonly kind: "waiting" }
-  | { readonly command: string; readonly kind: "checked-in" }
-  | { readonly kind: "failed"; readonly message: string };
+  | { readonly command: string; readonly issuedAt: string; readonly kind: "checked-in" }
+  | { readonly connectionId: string; readonly kind: "synced" };
 
 /** What the person sees for a program they run themselves. Pure, so every state renders in a test. */
-export function ProgramConnectBody({ name, onRetry, view }: { name: string; onRetry: () => void; view: ProgramView }) {
+export function ProgramConnectBody({ name, onRetry, onSetupHere, view }: { name: string; onRetry: () => void; onSetupHere: () => void; view: ProgramView }) {
+  const command = view.kind === "waiting" || view.kind === "checked-in" ? view.command : null;
+  let instructions: string | null = null;
+  if (view.kind === "checked-in") instructions = programCopy.startStep;
+  if (view.kind === "waiting") instructions = view.local ? programCopy.localTerminal : programCopy.terminal;
   return (
     <div className="grid max-w-2xl gap-4" data-testid="program-connect">
-      <p className="text-foreground">{programCopy.lead}</p>
-      {view.kind === "failed" ? (
-        <>
-          <StartFailed message={view.message} sentence="The command could not be made. Try again." />
-          <div>
-            <Button tone="filled" onClick={onRetry} type="button">
-              Try again
-            </Button>
-          </div>
-        </>
+      {view.kind === "preparing" ? <p role="status">{programCopy.preparing}</p> : null}
+      {view.kind === "local-only" || view.kind === "remote-required" ? (
+        <p>{programCopy.remoteRequired} <Link href="/settings/remote-access">{programCopy.remoteAccess}</Link>.</p>
       ) : null}
-      {view.kind === "waiting" || view.kind === "checked-in" ? (
-        <p className="text-foreground" data-testid="program-terminal">
-          {programCopy.terminal}
-          {view.command.trimStart().startsWith("npx") ? ` ${programCopy.needsNode}` : ""}
-        </p>
-      ) : null}
-      {view.kind === "waiting" || view.kind === "checked-in" ? (
-        <div className="flex min-w-0 items-center gap-2 rounded-md border border-border/70 bg-muted/30 px-3 py-2">
-          <code className="pdpp-caption min-w-0 flex-1 overflow-x-auto whitespace-nowrap font-mono text-foreground" data-testid="program-command">
-            {view.command}
-          </code>
-          <CopyButton ariaLabel="Copy the command" value={view.command} />
+      {view.kind === "failed" ? <StartFailed message={view.message} sentence="The command could not be made. Try again." /> : null}
+      {view.kind === "local-only" || view.kind === "failed" ? (
+        <div>
+          <Button tone="filled" onClick={view.kind === "local-only" ? onSetupHere : onRetry} type="button">
+            {view.kind === "local-only" ? programCopy.localSetup : "Try again"}
+          </Button>
         </div>
       ) : null}
-      {view.kind === "waiting" ? (
-        <p className="pdpp-caption text-muted-foreground" role="status">{programCopy.waiting}</p>
+      {instructions ? (
+        <p className="text-foreground" data-testid="program-terminal">
+          {instructions}
+          {view.kind === "waiting" && view.command.trimStart().startsWith("npx") ? ` ${programCopy.needsNode}` : ""}
+        </p>
       ) : null}
-      {view.kind === "checked-in" ? (
-        <p className="pdpp-caption text-foreground" role="status">
-          {programCopy.checkedIn(name)}{" "}
-          <Link className="underline underline-offset-2" href="/sources">{programCopy.seeData}</Link>
+      {command ? (
+        <div className="flex min-w-0 items-center gap-2 rounded-md border border-border/70 bg-muted/30 px-3 py-2">
+          <code className="pdpp-caption min-w-0 flex-1 overflow-x-auto whitespace-nowrap font-mono text-foreground" data-testid="program-command">
+            {command}
+          </code>
+          <CopyButton ariaLabel="Copy the command" value={command} />
+        </div>
+      ) : null}
+      {view.kind === "waiting" || view.kind === "checked-in" || view.kind === "synced" ? (
+        <p className="pdpp-caption text-muted-foreground" role="status">
+          {view.kind === "waiting" ? programCopy.waiting : null}
+          {view.kind === "checked-in" ? `${programCopy.checkedIn(name)} ${programCopy.waitingForSync}` : null}
+          {view.kind === "synced" ? (
+            <>
+              {programCopy.synced(name)}{" "}
+              <Link className="underline underline-offset-2" href={`/sources/${encodeURIComponent(view.connectionId)}`}>{programCopy.seeData}</Link>
+            </>
+          ) : null}
         </p>
       ) : null}
     </div>
@@ -63,31 +71,43 @@ export function ProgramConnectBody({ name, onRetry, view }: { name: string; onRe
 
 export function ProgramConnect({ connectorKey, name }: { connectorKey: string; name: string }) {
   const [view, setView] = useState<ProgramView>({ kind: "preparing" });
-  const [attempt, setAttempt] = useState(0);
-  const started = useRef<number | null>(null);
+  const [request, setRequest] = useState({ allowLocal: false });
+  const preparation = useRef<{ connectorKey: string; request: typeof request; result: Promise<ProgramCommandResult> } | null>(null);
+  const issuedAt = view.kind === "waiting" || view.kind === "checked-in" ? view.issuedAt : null;
 
   useEffect(() => {
-    if (started.current === attempt) return;
-    started.current = attempt;
+    let cancelled = false;
     setView({ kind: "preparing" });
-    void createProgramCommandAction(connectorKey).then((result) => {
-      setView(result.ok ? { command: result.command, issuedAt: result.issuedAt, kind: "waiting" } : { kind: "failed", message: result.message });
-    });
-  }, [attempt, connectorKey]);
+    if (preparation.current?.connectorKey !== connectorKey || preparation.current.request !== request) {
+      preparation.current = { connectorKey, request, result: createProgramCommandAction(connectorKey, request.allowLocal) };
+    }
+    void preparation.current.result.then((result) => { if (!cancelled) setView(result); })
+      .catch(() => { if (!cancelled) setView({ kind: "failed", message: "DataConnect could not prepare setup." }); });
+    return () => { cancelled = true; };
+  }, [connectorKey, request]);
 
   useEffect(() => {
-    if (view.kind !== "waiting") return;
-    const { command, issuedAt } = view;
+    if (issuedAt === null) return;
+    let inFlight = false;
+    let cancelled = false;
     const timer = window.setInterval(() => {
-      void programCheckedInAction(connectorKey, issuedAt)
-        .then((seen) => {
-          if (seen) setView({ command, kind: "checked-in" });
+      if (inFlight) return;
+      inFlight = true;
+      void readProgramProgressAction(connectorKey, issuedAt)
+        .then((progress) => {
+          if (cancelled || progress.kind === "not-enrolled") return;
+          setView(progress.kind === "checked-in" ? { ...progress, issuedAt } : progress);
         })
-        .catch(() => undefined);
+        .catch(() => undefined)
+        .finally(() => { inFlight = false; });
     }, CHECK_IN_INTERVAL_MS);
-    return () => window.clearInterval(timer);
-  }, [connectorKey, view]);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [connectorKey, issuedAt]);
 
-  const retry = useCallback(() => setAttempt((value) => value + 1), []);
-  return <ProgramConnectBody name={name} onRetry={retry} view={view} />;
+  const retry = useCallback(() => setRequest(({ allowLocal }) => ({ allowLocal })), []);
+  const setupHere = useCallback(() => setRequest({ allowLocal: true }), []);
+  return <ProgramConnectBody name={name} onRetry={retry} onSetupHere={setupHere} view={view} />;
 }

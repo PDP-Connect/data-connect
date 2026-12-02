@@ -731,6 +731,7 @@ export interface RefConnectorSummary {
   coverage_horizons?: readonly RefCoverageHorizon[];
   display_name: string;
   freshness: Record<string, unknown>;
+  last_device_sync_at?: string | null;
   last_run: RefConnectorRunSummary | null;
   last_successful_run: RefConnectorRunSummary | null;
   scheduled_failure_streak?: number | null;

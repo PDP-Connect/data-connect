@@ -18,7 +18,7 @@ import { familyName, type ServiceEntry, setupCards } from "./setup-services.ts";
 import { requestReachability } from "./reachability-client.ts";
 import { OnCard } from "./on-card.tsx";
 import { type CheckOutcome, createRecheckLoop } from "./recheck-loop.ts";
-import { type Attention, attentionSentence, journalUnreadableWarning, listedRoutes, recheckDelay, routeAttention, routeCardProofLine, routeHeadline, routeSentence } from "./route-display.ts";
+import { hasCurrentRouteProof, type Attention, attentionSentence, journalUnreadableWarning, listedRoutes, recheckDelay, routeAttention, routeCardProofLine, routeHeadline, routeSentence } from "./route-display.ts";
 import {
   type DisplayError,
   Diagnostics,
@@ -573,14 +573,9 @@ export function RemoteAccessSetting({
   const recheckId = recheckTarget && !busy ? recheckTarget.route.handle.id : null;
   const recheckPending = (route: Route) => recheckId === route.handle.id;
   const recheckUnderWay = (route: Route) => rechecking.has(route.handle.id) || recheckPending(route);
-  const hasCurrentProof = (route: Route) => {
-    const until = route.verification.validUntil;
-    return route.verification.status === "verified" && Boolean(route.published) &&
-      until?.known === true && Date.parse(until.value) > Date.now();
-  };
   const shownPhase = (route: Route) => {
     const phase = phaseOf(route);
-    return hasCurrentProof(route) && recheckUnderWay(route) && (phase === "checking" || phase === "stale") ? "verified" : phase;
+    return hasCurrentRouteProof(route) && recheckUnderWay(route) && (phase === "checking" || phase === "stale") ? "verified" : phase;
   };
   const attentionOf = (route: Route): Attention | null =>
     routeAttention(route, {
@@ -598,7 +593,7 @@ export function RemoteAccessSetting({
     });
   const headlineOf = (route: Route) => {
     const headline = routeHeadline(route, shownPhase(route), unsupportedOf(route), attentionOf(route));
-    return headline === "On" && !hasCurrentProof(route) ? "Turning on" : headline;
+    return headline === "On" && !hasCurrentRouteProof(route) ? "Turning on" : headline;
   };
   const routesOff = state.routes.every((route) => headlineOf(route) === "Off");
   const outcome = operation ? operationOutcome(operation) : null;

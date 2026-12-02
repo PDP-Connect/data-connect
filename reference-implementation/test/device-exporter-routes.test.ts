@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import "./helpers/configured-console-origin.ts";
 import { withReauthoredFixtureDeclaration } from "./helpers/fixture-source-declaration.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -335,7 +336,7 @@ function firstRecord(batch: DeviceBatch): DeviceRecordEntry {
   return mustExist(batch.records[0], "batch must carry its first record");
 }
 
-test("any pre-repin local device can ingest its legacy coverage record beside data", async () => {
+test("a pre-repin device can upload a retired kind without including it in owner records", async () => {
   await withServer(async ({ asUrl }) => {
     await runSerial(["codex", "imessage"], async (connectorId) => {
       const device = await enrollDevice(asUrl, `legacy-coverage-${connectorId}`, connectorId);
@@ -370,6 +371,52 @@ test("any pre-repin local device can ingest its legacy coverage record beside da
         0,
         "retired diagnostic records must not leave an unrepairable index scope"
       );
+      const connection = encodeURIComponent(device.connector_instance_id);
+      const read = async <T>(path: string): Promise<T> => {
+        const result = await fetch(`${asUrl}${path}`);
+        assert.equal(result.status, 200, path);
+        return (await result.json()) as T;
+      };
+      const [timeline, kinds, summaries] = await Promise.all([
+        read<{ data: { stream: string }[] }>(`/_ref/explore/records?connection=${connection}`),
+        read<{ data: { streams: string[] }[] }>(`/_ref/connectors?connection=${connection}&profile=identity_inventory`),
+        read<{ data: { total_records: number; stream_records: { stream: string }[] }[] }>(`/_ref/connectors?connection=${connection}`),
+      ]);
+      const summary = mustExist(summaries.data[0], "connection summary");
+      const inventory = mustExist(kinds.data[0], "Explore kind inventory");
+      assert.deepEqual(timeline.data.map((record) => record.stream), ["messages"], "Home and Explore read this feed");
+      assert.ok(inventory.streams.includes("messages"));
+      assert.ok(!inventory.streams.includes("coverage_diagnostics"));
+      assert.ok(summary.stream_records.some((record) => record.stream === "messages"));
+      assert.ok(!summary.stream_records.some((record) => record.stream === "coverage_diagnostics"));
+      assert.equal(summary.total_records, 1);
+
+      const redirectUri = "http://127.0.0.1:9/callback";
+      const client = await postJson(`${asUrl}/oauth/register`, {
+        client_name: "Practice reader",
+        grant_types: ["authorization_code"],
+        redirect_uris: [redirectUri],
+        token_endpoint_auth_method: "none",
+      });
+      assert.equal(client.status, 201);
+      const params = new URLSearchParams({
+        client_id: stringField(bodyOf(client), "client_id"),
+        code_challenge: createHash("sha256").update("practice-picker-verifier".repeat(3)).digest("base64url"),
+        code_challenge_method: "S256",
+        redirect_uri: redirectUri,
+        response_type: "code",
+        scope: "mcp",
+      });
+      const authorization = await fetch(`${asUrl}/oauth/authorize?${params}`, { redirect: "manual" });
+      assert.equal(authorization.status, 302);
+      const redirect = mustExist(authorization.headers.get("location"), "picker redirect");
+      const challenge = mustExist(new URL(redirect, asUrl).searchParams.get("challenge"), "picker challenge");
+      const picker = await read<{ sources: { connectionId: string; streams: { name: string }[] }[] }>(
+        `/oauth/authorize/consent-challenges/${encodeURIComponent(challenge)}`
+      );
+      const pickedSource = mustExist(picker.sources.find((source) => source.connectionId === device.connector_instance_id), "device in app picker");
+      assert.ok(pickedSource.streams.some((kind) => kind.name === "messages"));
+      assert.ok(!pickedSource.streams.some((kind) => kind.name === "coverage_diagnostics"));
       assert.equal(
         selectRow<{ count: number }>(
           "SELECT COUNT(*) AS count FROM records WHERE connector_instance_id = ? AND stream = ?",
@@ -2460,6 +2507,12 @@ test("terminal-run-commits refuses an old connector id as an unknown connector a
       201,
       `the same body with the current key is a first commit: ${JSON.stringify(current.body)}`
     );
+    const summary = await fetch(`${asUrl}/_ref/connectors?connection=${encodeURIComponent(device.connector_instance_id)}`);
+    assert.equal(summary.status, 200);
+    const { data } = await summary.json() as { data: { last_device_sync_at: string | null; total_records: number }[] };
+    const source = mustExist(data[0], "completed device source");
+    assert.equal(source.total_records, 0);
+    assert.ok(source.last_device_sync_at && Number.isFinite(Date.parse(source.last_device_sync_at)));
   });
 });
 
