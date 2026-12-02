@@ -93,7 +93,7 @@ test("without Tailscale the temporary address is recommended", () => {
 test("the stable hosted address names its account requirement", () => {
   const row = otherWays(inv(noTailscale), caps, "localhost-run").flatMap((group) => group.rows)
     .find((item) => item.providerId === "tunnl-gg");
-  assert.equal(row?.line, "Free. Needs a tunnl.gg account for a new installation.");
+  assert.equal(row?.line, "Free. Needs a tunnl.gg account.");
 });
 
 test("Tailscale installed, signed in and not blocked is recommended", () => {
