@@ -402,8 +402,10 @@ export function isTransientSqliteLockError(err: unknown): boolean {
     return false;
   }
   const sqliteError = typeof err === "object" ? (err as SqliteErrorLike) : null;
-  if (sqliteError?.code && TRANSIENT_LOCK_CODES.has(sqliteError.code)) {
-    return true;
+  // An explicit SQLite code is definitive: a nontransient code is never
+  // retried because its message happens to mention a lock.
+  if (typeof sqliteError?.code === "string" && sqliteError.code.length > 0) {
+    return TRANSIENT_LOCK_CODES.has(sqliteError.code);
   }
   const message = typeof sqliteError?.message === "string" ? sqliteError.message : "";
   return message.includes("database is locked") || message.includes("database table is locked");
@@ -414,13 +416,17 @@ export function isTransientSqliteLockError(err: unknown): boolean {
  * Each attempt also observes the connection's busy_timeout; the backoff below
  * adds 1.5s across the default five attempts, not a wall-clock timeout itself.
  */
+const MAX_BUSY_RETRY_ATTEMPTS = 10;
+
 // Normalize the shared retry knobs for the busy-retry helpers. Defaults: 5
 // attempts, 100ms initial backoff doubling to a 1.5s ceiling. Clamps keep the
 // invariants the loop relies on (attempts >= 1, delays non-negative, ceiling
 // never below the floor).
 function normalizeBusyRetryOptions(opts: BusyRetryOptions): NormalizedBusyRetryOptions {
-  const maxAttempts =
-    typeof opts.maxAttempts === "number" && Number.isFinite(opts.maxAttempts) ? Math.max(1, opts.maxAttempts) : 5;
+  const maxAttempts = opts.maxAttempts ?? 5;
+  if (!Number.isInteger(maxAttempts) || maxAttempts < 1 || maxAttempts > MAX_BUSY_RETRY_ATTEMPTS) {
+    throw new RangeError(`maxAttempts must be an integer from 1 to ${MAX_BUSY_RETRY_ATTEMPTS}`);
+  }
   const initialDelayMs =
     typeof opts.initialDelayMs === "number" && Number.isFinite(opts.initialDelayMs)
       ? Math.max(0, opts.initialDelayMs)
@@ -502,7 +508,7 @@ export function runWithSqliteBusyRetrySync<T>(fn: () => T, opts: BusyRetryOption
   }
 }
 
-export function runWithSqliteBusyRetry<T>(fn: () => T | Promise<T>, opts: BusyRetryOptions = {}): Promise<T> {
+export async function runWithSqliteBusyRetry<T>(fn: () => T | Promise<T>, opts: BusyRetryOptions = {}): Promise<T> {
   const cfg = normalizeBusyRetryOptions(opts);
   const sleep = selectBusyRetryWait(opts, false);
 
