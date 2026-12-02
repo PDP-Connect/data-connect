@@ -3,7 +3,7 @@
 		"sign-out-removes-this-browsers-push-registration": {
 			"failsWith": "sign-out left this browser's push registration active",
 			"file": "people-risks.test.ts",
-			"reason": "The browser sign-out form sends only CSRF and leaves the signed-out person\u2019s push registration active.",
+			"reason": "The browser sign-out form sends only CSRF and leaves the signed-out person\u2019s push registration active. This test posts exactly what the form posts today, so it turns green only when the server drops that browser\u2019s registration on a CSRF-only sign-out; if the fix changes what the form sends, change this test with it.",
 			"slice": "S5",
 			"status": "known_red"
 		},
@@ -180,13 +180,6 @@
 			"slice": "S2",
 			"status": "known_red"
 		},
-		"open-install-live-token-stops-when-a-second-person-joins": {
-			"failsWith": "open-install live token or stream survived a second person",
-			"file": "people-live-open.test.ts",
-			"reason": "A live token minted with sign-in off can attach or keep delivering after the install gains a second active person.",
-			"slice": "S2 lane 2",
-			"status": "known_red"
-		},
 		"hosted-open-mode-uses-the-only-active-person": {
 			"failsWith": "hosted picker omitted the custom sole owner's connection",
 			"file": "people-read-open-mode.test.ts",
@@ -199,6 +192,13 @@
 			"file": "people-read-open-mode.test.ts",
 			"reason": "The hosted picker falls back to owner_local when sign-in is off and multiple people are active.",
 			"slice": "S2",
+			"status": "known_red"
+		},
+		"open-install-live-token-stops-when-a-second-person-joins": {
+			"failsWith": "open-install live token or stream survived a second person",
+			"file": "people-live-open.test.ts",
+			"reason": "A live token minted with sign-in off can attach or keep delivering after the install gains a second active person.",
+			"slice": "S2 lane 2",
 			"status": "known_red"
 		},
 		"webhook-transport-removal-window": {

@@ -115,10 +115,10 @@ test("the shipped manifest is well formed", () => {
  * the red set.
  */
 const KNOWN_RED_BASELINE = [
-	"hosted-open-mode-refuses-ambiguous-people",
-	"hosted-open-mode-uses-the-only-active-person",
 	"webhook-transport-removal-window",
 	"open-install-live-token-stops-when-a-second-person-joins",
+	"hosted-open-mode-refuses-ambiguous-people",
+	"hosted-open-mode-uses-the-only-active-person",
 	"console-connection-config-bearer-belongs-to-caller",
 	"console-stream-bearer-belongs-to-caller",
 	"console-lexical-search-bearer-belongs-to-caller",

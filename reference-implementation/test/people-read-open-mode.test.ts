@@ -286,6 +286,8 @@ peopleTest("hosted-open-mode-uses-the-only-active-person", async () => {
 		assert.equal(picker.status, 200, "control: open-mode picker is reachable");
 		const accepted = await acceptHostedPicker(server, picker);
 		assert.ok(picker.text.includes("cin_open_custom") && !picker.text.includes("cin_open_wrong_owner"), `hosted picker omitted the custom sole owner's connection (approval ${accepted})`);
+		// Only reachable once the picker is right: the approval itself must also go through for this person.
+		assert.equal(accepted, 200, `hosted picker omitted the custom sole owner's connection: approval was ${accepted}, not 200`);
 	} finally {
 		await closeTestServer(server);
 		if (first.length > 0) await sqlAll("UPDATE people SET removed_at = ? WHERE subject_id = ? RETURNING subject_id", [first[0]!.removed_at ?? null, FIRST]);
@@ -301,16 +303,22 @@ peopleTest("hosted-open-mode-refuses-ambiguous-people", async () => {
 	if (!(await createPeopleStore().findBySubject(SECOND))) {
 		await createPeopleStore().createPerson({ isAdmin: false, name: "Second", signInName: "second", subjectId: SECOND, verifier: await createOwnerPasswordVerifier("people-open-second-password") });
 	}
-	if (second.length > 0) await sqlAll("UPDATE people SET removed_at = ? WHERE subject_id = ? RETURNING subject_id", [null, SECOND]);
+	// Start with one active person so the control below is unambiguous, then make it two.
+	await sqlAll("UPDATE people SET removed_at = ? WHERE subject_id = ? RETURNING subject_id", [1, SECOND]);
 	try {
 		await connectionFor(first, "cin_hosted_first");
 		await connectionFor(SECOND, "cin_hosted_second");
+		// Control: with one active person the same picker path answers, so a refusal below is about ambiguity, not a broken route.
+		const control = await hostedPicker(server);
+		assert.equal(control.status, 200, "control: the hosted picker answers for the install's only person");
+		assert.ok(control.text.includes("cin_hosted_first"), "control: the only person's connection is offered");
+		await sqlAll("UPDATE people SET removed_at = ? WHERE subject_id = ? RETURNING subject_id", [null, SECOND]);
 		assert.equal((await list(server)).status, 401, "control: ordinary reads refuse ambiguous open mode");
 		const picker = await hostedPicker(server);
 		const accepted = await acceptHostedPicker(server, picker);
 		// The picker itself must refuse; the decision handler's own refusal is pinned separately below.
 		assert.ok([401, 403, 404].includes(picker.status) && accepted !== 200, `hosted picker admitted ambiguous open mode (picker ${picker.status}, approval ${accepted})`);
-		assert.ok(!picker.text.includes("cin_hosted_first") && !picker.text.includes("cin_hosted_second"), "ambiguous picker exposed a person's connection");
+		assert.ok(!picker.text.includes("cin_hosted_first") && !picker.text.includes("cin_hosted_second"), "hosted picker admitted ambiguous open mode: it exposed a person's connection");
 	} finally {
 		await closeTestServer(server);
 		if (second.length > 0) await sqlAll("UPDATE people SET removed_at = ? WHERE subject_id = ? RETURNING subject_id", [second[0]!.removed_at ?? null, SECOND]);
