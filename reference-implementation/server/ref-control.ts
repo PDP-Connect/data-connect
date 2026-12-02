@@ -1720,8 +1720,10 @@ export function canUseConnectorWideRunSummaryFallback(input: {
   // Legacy API/static/manual connectors often emitted connector-wide run events
   // before connection_id existed on the spine. When there is exactly one active
   // visible connection for that connector type, the connector-wide run is the
-  // only honest source of last-run/freshness evidence for that row.
-  return true;
+  // only honest source of last-run/freshness evidence for that row. A run
+  // tagged to another connection is not unscoped: never reclassify it.
+  const tagged = input.summary as SpineSummary & { connector_instance_id?: unknown; connection_id?: unknown };
+  return tagged.connector_instance_id == null && tagged.connection_id == null;
 }
 
 // A connection's retained-size projection is reliable evidence for synthesizing
