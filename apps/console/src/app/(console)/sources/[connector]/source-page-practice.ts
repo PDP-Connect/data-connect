@@ -9,6 +9,7 @@ import {
 	withStatusDemoVariant,
 } from "./source-detail-demo-data.ts";
 import type { ConnectorPageModel } from "./source-page.tsx";
+import { DEVICE_STEPS_LABEL } from "../../lib/source-status-words.ts";
 
 export const SOURCE_PRACTICE_STATES = [
   ...AGREEMENT_STATES.map(state => `agreement-${state}`),
@@ -290,7 +291,7 @@ export function buildSourcePracticeModel(state: string): ConnectorPageModel | nu
     model = buildRecoveryDemoModel(16, true);
     const pending = state === "device-zero-pending" ? 0 : 3;
     const progress = { ...fixtureValue(model.overview.localDeviceProgress), records_pending: pending, outbox_counts: { total: pending, pending, dead_letter: pending } };
-    const deviceAction = { ...fixtureValue(model.connectionPrimaryAction), audience: "owner" as const, surface: { kind: "local_device" as const }, cta: "See what to do on that computer" };
+    const deviceAction = { ...fixtureValue(model.connectionPrimaryAction), audience: "owner" as const, surface: { kind: "local_device" as const }, cta: DEVICE_STEPS_LABEL };
     model.connectionPrimaryAction = deviceAction;
     model.connectionRenderedVerdict = { ...fixtureValue(model.connectionRenderedVerdict), required_actions: [deviceAction] };
     model.source = { ...model.source, source_kind: "local_device", local_device_progress: progress, owner_state: { ...fixtureValue(model.source.owner_state), resolver: "needs_owner" }, rendered_verdict: model.connectionRenderedVerdict, collection_report: [] };

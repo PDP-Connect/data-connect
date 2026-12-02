@@ -13,7 +13,7 @@ const SOURCE_PAGE_FILE = `${HERE}[connector]/source-page.tsx`;
 const STREAM_FACTS_FILE = `${HERE}[connector]/stream-collection-facts.tsx`;
 const NEEDS_YOU_ROWS = /const needsRows = filteredRows\.filter\(instance => instance\.statusWords\.needsYou\)/;
 const OTHER_ROWS = /const otherRows = filteredRows\.filter\(instance => !instance\.statusWords\.needsYou\)/;
-const BOTH_GROUPS_RENDER = /\[needsRows, otherRows\]\.map\([\s\S]*?rows\.map\([\s\S]*?<SourceRow/;
+const BOTH_GROUPS_RENDER = /<NeedsYouLines rows=\{needsRows\}[\s\S]*?otherRows\.map\([\s\S]*?<SourceRow/;
 
 // DIRECTION.md, “Data sources /sources”: every screen uses one list, and each row opens its data source page.
 test("the sources page renders one list and no selected-source panel", async () => {

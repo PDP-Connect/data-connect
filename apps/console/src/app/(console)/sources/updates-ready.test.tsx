@@ -14,7 +14,12 @@ import { buildUpdatesReadyDemo, readUpdatesReadySafely, type UpdatesReadyModel }
 
 Object.assign(globalThis, { React });
 
-function listElement(updates: Promise<UpdatesReadyModel | null | "unavailable">) {
+// The updates line shows only when a data source cannot sync until it is installed again.
+function needingInstall(instances: ReturnType<typeof toSourcesView>) {
+  return instances.map((instance, at) => at === 0 ? { ...instance, needKind: "install" as const, statusWords: { ...instance.statusWords, needsYou: true } } : instance);
+}
+
+function listElement(updates: Promise<UpdatesReadyModel | null | "unavailable">, installNeeded = true) {
   const router = { back() {}, forward() {}, push() {}, replace() {}, refresh() {}, prefetch: async () => {}, hmrRefresh() {} };
   const noopFormAction = async () => {};
   const noopRunNowAction = async () => ({
@@ -25,7 +30,7 @@ function listElement(updates: Promise<UpdatesReadyModel | null | "unavailable">)
   return (
     createElement(AppRouterContext.Provider, { value: router as never },
       createElement(SourcesView, {
-        instances: toSourcesView(buildSourcesDemoSummaries("healthy")),
+        instances: installNeeded ? needingInstall(toSourcesView(buildSourcesDemoSummaries("healthy"))) : toSourcesView(buildSourcesDemoSummaries("healthy")),
         interactive: false,
         reactivateAction: noopFormAction,
         resumeAction: noopFormAction,
@@ -43,8 +48,8 @@ function renderList(updates: Promise<UpdatesReadyModel | null | "unavailable">):
 }
 
 /** Waits for every Suspense boundary, so the update line has really settled. */
-async function prerenderList(updates: Promise<UpdatesReadyModel | null | "unavailable">): Promise<string> {
-  const { prelude } = await prerender(listElement(updates));
+async function prerenderList(updates: Promise<UpdatesReadyModel | null | "unavailable">, installNeeded = true): Promise<string> {
+  const { prelude } = await prerender(listElement(updates, installNeeded));
   return new Response(prelude).text();
 }
 
@@ -68,6 +73,12 @@ test("a settled update read shows its line above the list", async () => {
   assert.match(markup, /Updates are ready for 2 data sources\./);
   assert.ok(markup.indexOf("Data source updates") < markup.indexOf('data-testid="sources-list"'));
   assert.match(markup, /href="\/settings\/packages"[^>]*>View updates</);
+});
+
+test("no update line shows while no data source needs an update to sync", async () => {
+  const markup = await prerenderList(Promise.resolve(buildUpdatesReadyDemo("update-two")), false);
+  assert.match(markup, /data-testid="sources-list"/);
+  assert.doesNotMatch(markup, /Updates are ready/);
 });
 
 // DIRECTION.md, “Data sources /sources”: a rejected update read never replaces or blocks the list.
