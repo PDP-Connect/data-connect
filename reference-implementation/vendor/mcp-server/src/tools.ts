@@ -1837,6 +1837,29 @@ const CONTENT_LADDER_RECORD_LIMIT = 5;
 const CONTENT_LADDER_FIELD_LIMIT = 5;
 const CONTENT_LADDER_WINDOW_LIMIT_CHARS = 4096;
 const CONTENT_LADDER_BINARY_FIELD_LIMIT = 5;
+const MONEY_PREVIEW_CHAR_LIMIT = 1024;
+const CURRENCY_CODE = /^[A-Z]{3}$/;
+
+function formatRecordMoney(record: Json, fieldMoney: JsonObject): string[] {
+  const data = objectValue(objectValue(record)?.data);
+  if (!data) {
+    return [];
+  }
+  return Object.entries(fieldMoney).flatMap(([field, value]) => {
+    const annotation = objectValue(value);
+    const amount = data[field];
+    const unit = annotation?.unit;
+    if (typeof amount !== "number" || !Number.isFinite(amount) || (unit !== "minor" && unit !== "major")) {
+      return [];
+    }
+    const currencyField = stringValue(annotation?.currency_field);
+    const currency =
+      annotation?.currency ?? (currencyField && Object.hasOwn(data, currencyField) ? data[currencyField] : null);
+    const currencyLabel =
+      typeof currency === "string" && CURRENCY_CODE.test(currency) ? currency : "currency unspecified";
+    return [`${formatInlineValue(field)}: ${amount} (${currencyLabel}, ${unit} units)`];
+  });
+}
 
 interface ContentLadderOptions {
   contentLadderConnectionId?: string | undefined;
@@ -2073,6 +2096,13 @@ function toFetchToolResult(response: RsResponse, providerUrl: string, requestedI
   }
   const document = normalizeFetchedDocument(response.body, requestedId, providerUrl);
   const contentLadder = buildFetchContentLadder(response.body, document);
+  const fieldMoney = objectValue(objectValue(objectValue(response.body)?.meta)?.field_money);
+  if (fieldMoney) {
+    const amounts = formatRecordMoney(response.body, fieldMoney).join("\n");
+    if (amounts) {
+      document.metadata.money_amounts = truncateText(amounts, MONEY_PREVIEW_CHAR_LIMIT);
+    }
+  }
   const text = JSON.stringify(document);
   return {
     content: [
@@ -2184,7 +2214,16 @@ function summarizeBody(body: Json, label: string, options: SummarizeBodyOptions 
     return summarizeStreamsDiscovery(body, label);
   }
   if (options.previewRecords) {
-    return callSummarizeRecordEvidence(body, label);
+    const summary = callSummarizeRecordEvidence(body, label);
+    const fieldMoney = objectValue(objectValue(objectValue(body)?.meta)?.field_money);
+    if (!fieldMoney) {
+      return summary;
+    }
+    const amounts = extractRecordRows(body)
+      .slice(0, CONTENT_LADDER_RECORD_LIMIT)
+      .flatMap((record, index) => formatRecordMoney(record, fieldMoney).map((amount) => `record[${index}] ${amount}`))
+      .join("\n");
+    return amounts ? `${summary}\n${truncateText(amounts, MONEY_PREVIEW_CHAR_LIMIT)}` : summary;
   }
   if (Array.isArray(body)) {
     return `${label}: ${body.length} item(s). See structuredContent.data for the canonical envelope.`;
@@ -2598,6 +2637,12 @@ function formatFieldCapabilityFlags(capabilities: Json): string {
   if (typeof capabilitiesObject.role === "string" && capabilitiesObject.role.length > 0) {
     flags.push(`role=${formatInlineValue(capabilitiesObject.role)}`);
   }
+  const money = objectValue(schema?.x_pdpp_money);
+  for (const key of ["unit", "currency", "currency_field", "scope"]) {
+    if (typeof money?.[key] === "string") {
+      flags.push(`${key}=${formatInlineValue(money[key])}`);
+    }
+  }
   if (capabilitiesObject.granted === false) {
     flags.push("g=false");
   }
@@ -2848,7 +2893,7 @@ function formatSearchRecallWarning(body: Json): string {
   if (!recall) {
     return "";
   }
-  if (recall.ranking_scope === "candidate_window" || recall.complete === false) {
+  if (recall.ranking_scope === "candidate_window") {
     const facts: string[] = [];
     if (typeof recall.ranked_candidate_count === "number") {
       facts.push(`ranked_candidate_count=${recall.ranked_candidate_count}`);
@@ -2861,6 +2906,9 @@ function formatSearchRecallWarning(body: Json): string {
     }
     const factsText = facts.length > 0 ? ` (${facts.join(", ")})` : "";
     return ` Recall: results were ranked over a bounded candidate window, not all matches — more matches may exist${factsText}; do not treat this page as exhaustive.`;
+  }
+  if (recall.complete === false) {
+    return " Recall: more matches may exist. The search did not establish a complete count.";
   }
   return "";
 }

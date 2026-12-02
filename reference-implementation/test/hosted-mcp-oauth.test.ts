@@ -632,10 +632,12 @@ async function completeMultiSourcePackageFlow({
   asUrl,
   client,
   connectorIds,
+  selectedFields,
 }: {
   asUrl: string;
   client: RegisteredClient;
   connectorIds: string[];
+  selectedFields?: (source: PickerConsentSource) => string[];
 }): Promise<MultiSourcePackageFlowResult> {
   const verifier = randomBytes(32).toString("base64url");
   const state = "pkg-state-456";
@@ -681,11 +683,14 @@ async function completeMultiSourcePackageFlow({
   // for every eligible source; tests for narrowing build their own decision
   // instead of going through this helper.
   const chosen = everyPickerConsentSource(model);
+  const streamFields = selectedFields && Object.fromEntries(
+    chosen.flatMap(({ source, streams }) => streams.map((stream) => [stream.id, selectedFields(source)]))
+  );
   const approve = await postPickerConsentChallenge(
     asUrl,
     challenge,
     "accept",
-    pickerConsentAcceptBody({ chosen, clientId: client.client_id, model })
+    pickerConsentAcceptBody({ chosen, clientId: client.client_id, model, ...(streamFields ? { streamFields } : {}) })
   );
   if (approve.status !== 200) {
     assert.fail(`expected approval, got ${approve.status}: ${JSON.stringify(approve.body)}`);
@@ -846,6 +851,7 @@ async function startPickerConsentChallenge({
 }
 
 interface PickerConsentStream extends Record<string, unknown> {
+  fields: ConsentChallengeModelStream["fields"];
   fieldsTotal: number;
   id: string;
   label: string;
@@ -923,12 +929,14 @@ function pickerConsentAcceptBody({
   chosen,
   accessMode = "continuous",
   reviewDigest,
+  streamFields,
 }: {
   model: PickerConsentModel;
   clientId: string;
   chosen: Array<{ source: PickerConsentSource; streams: PickerConsentStream[] }>;
   accessMode?: string;
   reviewDigest?: string;
+  streamFields?: Record<string, string[]>;
 }): Record<string, unknown> {
   return {
     access_mode: accessMode,
@@ -938,13 +946,17 @@ function pickerConsentAcceptBody({
       grantExpiry: model.grantExpiry.defaultId,
       sources: chosen.map(({ source, streams }) => ({
         sourceKey: source.id,
-        streamNames: streams.map((stream) => stream.name).sort(),
+        streams: streams.map((stream) => ({
+          fields: digestFieldsForSubmittedSelection(stream, streamFields?.[stream.id]),
+          name: stream.name,
+        })),
       })),
     }),
     grant_expiry: model.grantExpiry.defaultId,
     review_digest: reviewDigest ?? model.reviewDigest,
     source_id: chosen.map(({ source }) => source.id),
     stream: chosen.flatMap(({ streams }) => streams.map((stream) => stream.id)),
+    ...(streamFields ? { stream_fields: streamFields } : {}),
   };
 }
 
@@ -2416,6 +2428,179 @@ test("CIMD native loopback redirect matching ignores only runtime port", async (
 // under multi-source approval, child-grant revocation, and full package
 // revocation. The unit suite in `package-rs-client.test.js` covers the
 // adapter routing in isolation; this suite proves the live wiring.
+
+test("approved purchases expose currency and accurate cross-source search counts through MCP", async (t) => {
+  const server = await startOpenTestServer();
+  const asUrl = `http://localhost:${server.asPort}`;
+  const rsUrl = `http://localhost:${server.rsPort}`;
+  const money = { currency: "EUR", scope: "item", unit: "minor" };
+  async function registerShop(connectorId: string, currency = "EUR", version = "1.0.0") {
+    const manifest = withFixtureSourceDeclaration({
+      capabilities: { human_interaction: [] },
+      connector_id: connectorId,
+      display_name: connectorId,
+      protocol_version: "0.1.0",
+      streams: [
+        {
+          consent_time_field: "bought_on",
+          cursor_field: "bought_on",
+          name: "purchases",
+          primary_key: ["id"],
+          query: {
+            range_filters: { bought_on: ["gte", "lt"] },
+            search: { lexical_fields: ["title"] },
+          },
+          schema: {
+            properties: {
+              bought_on: { format: "date-time", type: "string" },
+              charged: { type: "number", x_pdpp_money: { currency_field: "charged_currency", unit: "major" } },
+              charged_currency: { type: "string" },
+              id: { type: "string" },
+              price_cents: { type: ["integer", "null"], x_pdpp_money: { ...money, currency }, x_pdpp_role: "money" },
+              wholesale: { type: "integer", x_pdpp_money: money },
+              title: { type: "string" },
+            },
+            required: ["id", "title", "bought_on"],
+            type: "object",
+          },
+          selection: { fields: true, resources: true },
+          semantics: "mutable_state",
+        },
+      ],
+      version,
+    });
+    const registration = await fetchJson(`${asUrl}/connectors`, {
+      body: JSON.stringify(manifest),
+      headers: { "Content-Type": "application/json" },
+      method: "POST",
+    });
+    assert.equal(registration.status, 201, JSON.stringify(registration.body));
+    return manifest;
+  }
+  try {
+    for (const connectorId of ["practice-shop-a", "practice-shop-b"]) {
+      const manifest = await registerShop(connectorId);
+      const connectionId = await seedDefaultHostedInstance(manifest);
+      await ingestRecord(
+        { connector_id: connectorId, connector_instance_id: connectionId },
+        {
+          data: {
+            bought_on: "2026-11-02T00:00:00Z",
+            charged: 39,
+            charged_currency: "EUR",
+            id: "headphones",
+            price_cents: 3900,
+            title: "Headphones",
+            wholesale: 100,
+          },
+          key: "headphones",
+          stream: "purchases",
+        }
+      );
+      if (connectorId === "practice-shop-a") {
+        await ingestRecord(
+          { connector_id: connectorId, connector_instance_id: connectionId },
+          {
+            data: { bought_on: "2026-11-03T00:00:00Z", id: "spare", title: "Spare headphones" },
+            key: "spare",
+            stream: "purchases",
+          }
+        );
+      }
+    }
+    const client = await registerAuthCodeClient(asUrl);
+    const { accessToken, packageId } = await completeMultiSourcePackageFlow({
+      asUrl,
+      client,
+      connectorIds: ["practice-shop-a", "practice-shop-b"],
+      selectedFields: (source) => source.selectionValue === encodeHostedMcpSelection({
+        connectionId: defaultHostedInstanceId("practice-shop-a"), connectorId: "practice-shop-a"
+      }) ? ["charged", "price_cents"] : ["charged", "charged_currency", "price_cents"],
+    });
+    const connectionId = defaultHostedInstanceId("practice-shop-a");
+    async function call(name: string, args: Record<string, unknown>) {
+      const response = await postMcpJson(rsUrl, accessToken, {
+        id: 1,
+        jsonrpc: "2.0",
+        method: "tools/call",
+        params: { arguments: args, name },
+      });
+      assert.equal(response.status, 200);
+      return resultOf(response);
+    }
+
+    await t.test("v0.1 approval refuses exact and range filters, while unfiltered reads work", async () => {
+      const pkg = await getGrantPackageAccess(packageId) as GrantPackageAccess | null;
+      assert.ok(pkg);
+      assert.deepEqual(pkg.members.map(({ grant }) => grant.version), ["0.1.0", "0.1.0"]);
+      const source = { connection_id: connectionId, stream: "purchases" };
+      const unfiltered = await call("query_records", source);
+      assert.equal(unfiltered.isError, undefined, JSON.stringify(unfiltered));
+      for (const [name, args] of [
+        ["query_records", { ...source, filter: { title: "Headphones" } }],
+        ["aggregate", { ...source, metric: "count", filter: { bought_on: { gte: "2026-11-01T00:00:00Z" } } }],
+      ] as const) {
+        const result = await call(name, args);
+        assert.equal(result.isError, true);
+        assert.match(JSON.stringify(result.content), /filter\[\.\.\.\] is not supported for client-token reads in PDPP v0\.1/);
+      }
+    });
+
+    await t.test("package counts describe matches across both sources", async () => {
+      const result = await call("search", { q: "headphones" });
+      assert.equal(result.isError, undefined, JSON.stringify(result));
+      const data = structuredContentData(result);
+      assert.equal(data.result_count, 3);
+      const meta = data.meta as { count: number; count_accuracy: string; recall: { sources_searched_count: number } };
+      assert.equal(meta.count, 3);
+      assert.equal(meta.count_accuracy, "exact");
+      assert.equal(meta.recall.sources_searched_count, 2);
+
+      const limited = structuredContentData(await call("search", { limit: 1, q: "headphones" }));
+      assert.equal(limited.result_count, 1);
+      assert.equal(limited.has_more, true);
+      assert.equal((limited.meta as typeof meta).count, 2);
+      assert.equal((limited.meta as typeof meta).count_accuracy, "lower_bound");
+    });
+
+    await t.test("granted schema and record previews retain the declared money meaning", async () => {
+      const source = { connection_id: connectionId, stream: "purchases" };
+      const full = await call("schema", { ...source, detail: "full" });
+      const [stream] = schemaStreamRows(structuredContentData(full));
+      const schema = stream?.schema as { properties: Record<string, unknown> };
+      assert.deepEqual(schema.properties.price_cents, { x_pdpp_money: money, x_pdpp_role: "money" });
+      assert.deepEqual(schema.properties.charged, { x_pdpp_money: { unit: "major" }, x_pdpp_role: "money" });
+      assert.equal(Object.hasOwn(schema.properties, "wholesale"), false);
+      assert.equal(Object.hasOwn(schema.properties, "charged_currency"), false);
+
+      const compact = await call("schema", source);
+      const [compactStream] = schemaStreamRows(structuredContentData(compact));
+      const capabilities = compactStream?.field_capabilities as Record<string, string>;
+      assert.match(capabilities.price_cents ?? "", /unit=minor,currency=EUR/);
+
+      const query = await call("query_records", source);
+      assert.match(JSON.stringify(query.content), /price_cents: 3900 \(EUR, minor units\)/);
+      assert.match(JSON.stringify(query.content), /charged: 39 \(currency unspecified, major units\)/);
+      assert.doesNotMatch(JSON.stringify(query.structuredContent), /wholesale|charged_currency/);
+      const withCurrency = await call("query_records", {
+        ...source, connection_id: defaultHostedInstanceId("practice-shop-b"),
+      });
+      assert.match(JSON.stringify(withCurrency.content), /charged: 39 \(EUR, major units\)/);
+      const fetch = await call("fetch", { fields: ["price_cents"], id: `${connectionId}/purchases:headphones` });
+      assert.match(JSON.stringify(fetch.content), /price_cents: 3900 \(EUR, minor units\)/);
+      assert.deepEqual(JSON.parse(stringField(fetch.structuredContent as Record<string, unknown>, "text")), {
+        price_cents: 3900,
+      });
+
+      await registerShop("practice-shop-a", "USD", "2.0.0");
+      const after = await call("schema", { ...source, detail: "full" });
+      const [afterStream] = schemaStreamRows(structuredContentData(after));
+      assert.deepEqual(afterStream?.schema, stream?.schema);
+    });
+  } finally {
+    await closeServer(server);
+  }
+});
 
 test("multi-source hosted MCP picker issues a package token usable at /mcp with source-tagged reads", async () => {
   const server = await startOpenTestServer();
