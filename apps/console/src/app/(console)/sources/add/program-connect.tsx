@@ -70,10 +70,10 @@ export function ProgramConnectBody({ name, onRetry, onSetupHere, view }: { name:
         <>
           {view.reach === "private-network" ? <p>{programCopy.sameNetwork} {programCopy.otherNetworks} <Link className="underline underline-offset-2" href="/settings/remote-access">{programCopy.remoteAccess}</Link>.</p> : null}
           <div className="grid gap-2">
-            <code className="pdpp-caption break-all rounded-md border border-border/70 bg-muted/30 px-3 py-2 font-mono text-foreground" data-testid="program-command">
+            <code className="pdpp-caption min-w-0 break-words rounded-md border border-border/70 bg-muted/30 px-3 py-2 font-mono text-foreground" data-testid="program-command">
               {view.displayCommand}
             </code>
-            <p className="pdpp-caption text-muted-foreground">{programCopy.enrollmentLifetime(view.expiresInMinutes)}</p>
+            <p className="rr-g-second">{programCopy.enrollmentLifetime(view.expiresInMinutes)}</p>
             <ProgramCopyButton command={view.command} copy={copySetupCommand} failure={programCopy.copySetupFailed} label={programCopy.copySetup} />
           </div>
         </>
