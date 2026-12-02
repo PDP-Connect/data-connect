@@ -296,6 +296,8 @@ export interface RunNowOptions {
    * `deriveCollectionState`.
    */
   fullRefresh?: boolean;
+  /** Read the submitted export independently of the source’s last checkpoint. */
+  manualImport?: boolean;
   /** Atomically clear owner sync state with admission of this full-refresh run. */
   resetState?: boolean;
   manifest?: ConnectorManifest;
@@ -4514,7 +4516,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
             connector_id: admittedConnectorId,
             connector_instance_id: connectorInstanceId,
           })) as { state?: unknown } | null),
-      options.fullRefresh === true
+      options.fullRefresh === true || options.manualImport === true
     );
     const ownerToken = options.ownerToken || (await issueRuntimeOwnerToken(runOwnerSubjectId));
 
@@ -4680,6 +4682,9 @@ export function createController(opts: ControllerOptions = {}): Controller {
           browserSurfaceEnv,
           cancelSignal: cancellation.signal,
           collectionMode,
+          // Use the owner's declared scope, but neither send nor replace the
+          // connector checkpoint when reading a separately submitted export.
+          ...(options.manualImport ? { persistState: false } : {}),
           onInteraction: interactionHandler,
           onInteractionTerminal: createInteractionTimeoutTerminalHandler(opts.beforeInteractionTerminal, runId),
           onProgress: handleAssistanceProgress,

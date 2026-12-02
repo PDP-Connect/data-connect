@@ -275,6 +275,7 @@ export interface MountRefConnectorsContext {
       connectorInstanceId?: string | null;
       force?: boolean;
       fullRefresh?: boolean;
+      manualImport?: boolean;
       runAdmission?: RunAdmission;
       runId?: string;
       resources?: Readonly<Record<string, readonly string[]>>;
@@ -993,7 +994,7 @@ async function executeRunNow(
       ...(audit.ownerSubjectId ? { ownerSubjectId: audit.ownerSubjectId } : {}),
       ...(audit.runAdmission === "collection" ? {} : { runAdmission: audit.runAdmission }),
       ...(resources ? { resources } : {}),
-      ...(importRun ? { runId: importRun.runId } : {}),
+      ...(importRun ? { runId: importRun.runId, manualImport: true } : {}),
     });
   } catch (err) {
     if (importRun) await ctx.undoManualImportRun?.(namespace.connectorInstanceId, importRun.runId);

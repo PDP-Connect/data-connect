@@ -6,10 +6,8 @@ import fs, { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/pro
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { mock } from "node:test";
-import { setTimeout } from "node:timers/promises";
 import { CONNECTOR_ID_RENAME_MIGRATION_ID, migrateRenamedConnectorIdsPostgres, migrateRenamedConnectorIdsSqlite } from "../server/connector-id-rename-migration.ts";
 import { closeDb, initDb } from "../server/db.ts";
-import { manualImportSetRenameRankSql } from "../server/manual-import-set-evidence.ts";
 import { bootstrapPostgresSchema, closePostgresStorage, getPostgresPool, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { cleanExpiredManualUploadStaging, cleanRetryableManualImportSets } from "../server/routes/ref-manual-upload-draft-connection.ts";
 import { createPostgresConnectorInstanceStore, createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
@@ -36,7 +34,7 @@ for (const backend of ["sqlite", "postgres"] as const) {
 
   function withDatabase(
     name: string,
-    run: (query: Query, migrate: () => Promise<{ deferred?: true }>, restart: () => Promise<void>) => Promise<void>
+    run: (query: Query, migrate: () => Promise<unknown>, restart: () => Promise<void>) => Promise<void>
   ) {
     const skip = pg && !configuredPostgresTestUrl ? "PDPP_TEST_POSTGRES_URL unset" : false;
     test(`${backend} ${name}`, { skip }, async () => {
@@ -84,91 +82,39 @@ for (const backend of ["sqlite", "postgres"] as const) {
     });
   }
 
-  for (const survivor of [0, 1]) {
-    const label = survivor === 0 ? "old id" : "canonical id";
-    withDatabase(`rename defers two running imports, then preserves staging under the ${label}`, async (query, migrate) => {
-      const base = await mkdtemp(join(tmpdir(), "rename-staged-"));
-      try {
-        await seedCollision(query, "manual_import_sets");
-        const connectionIds = ["inst_old", "inst_new"];
-        const setIds = ["active-done_old", "active-done_new"];
-        await query("UPDATE run_history SET completed_at = NULL, status = 'running' WHERE run_id = 'run_active-done_new'");
-        for (const id of setIds) {
-          const directory = manualImportSetDirectory(base, id);
-          await mkdir(directory, { recursive: true });
-          await writeFile(join(directory, "export.csv"), id);
-        }
-
-        const assertInput = async (side: number) => {
-          const id = setIds[side]!;
-          assert.equal(await getManualImportSetForRun(connectionIds[side]!, `run_${id}`), id);
-          assert.equal(await readFile(join(manualImportSetDirectory(base, id), "export.csv"), "utf8"), id);
-        };
-        if (pg) {
-          await query(`DELETE FROM storage_migration_ledger WHERE migration_id = '${CONNECTOR_ID_RENAME_MIGRATION_ID}'`);
-          await bootstrapPostgresSchema();
-          assert.deepEqual(
-            await query(`SELECT status FROM storage_migration_ledger WHERE migration_id = '${CONNECTOR_ID_RENAME_MIGRATION_ID}'`),
-            [{ status: "blocked" }]
-          );
-        } else {
-          assert.equal((await migrate()).deferred, true);
-        }
-        await cleanRetryableManualImportSets(base);
-        await assertInput(0);
-        await assertInput(1);
-        assert.deepEqual(await query("SELECT connector_id FROM connectors ORDER BY connector_id"), [
-          { connector_id: "claude-code" }, { connector_id: "claude_code" },
-        ]);
-
-        const completed = 1 - survivor;
-        await query(`UPDATE acquisition_batches SET accepted_count = 1 WHERE batch_id = '${setIds[completed]}'`);
-        await query(`UPDATE run_history SET completed_at = '2026-12-02', status = 'succeeded' WHERE run_id = 'run_${setIds[completed]}'`);
-        if (pg) {
-          await bootstrapPostgresSchema();
-          assert.deepEqual(
-            await query(`SELECT status FROM storage_migration_ledger WHERE migration_id = '${CONNECTOR_ID_RENAME_MIGRATION_ID}'`),
-            [{ status: "complete" }]
-          );
-        } else {
-          assert.equal((await migrate()).deferred, undefined);
-        }
-        await cleanRetryableManualImportSets(base);
-        await assertInput(survivor);
-        await assert.rejects(readFile(join(manualImportSetDirectory(base, setIds[completed]!), "export.csv")), { code: "ENOENT" });
-        assert.equal((await query("SELECT batch_id FROM acquisition_batches WHERE batch_id LIKE 'active-done_%'")).length, 2);
-      } finally {
-        await rm(base, { recursive: true, force: true });
-      }
-    });
-  }
-
-  if (pg) withDatabase("rename waits for a concurrent run reservation before ranking claims", async (query, migrate) => {
-    await seedCollision(query, "manual_import_sets");
-    const writer = await getPostgresPool().connect();
-    await writer.query("BEGIN");
-    let rename: ReturnType<typeof migrate> | undefined;
+  withDatabase("rename preserves both running imports of one export into separate sources", async (query, migrate) => {
+    const base = await mkdtemp(join(tmpdir(), "rename-staged-"));
     try {
-      await writer.query("UPDATE manual_import_sets SET run_id = 'run_raced' WHERE set_id = 'set_new'");
-      rename = migrate();
-      let waiting = false;
-      for (let i = 0; i < 100 && !waiting; i++) {
-        waiting = (await query(`SELECT 1 FROM pg_locks WHERE relation = 'manual_import_sets'::regclass
-          AND mode = 'ExclusiveLock' AND NOT granted`)).length > 0;
-        if (!waiting) await setTimeout(10);
+      await seedCollision(query, "manual_import_sets");
+      await query("UPDATE run_history SET completed_at = NULL, status = 'running' WHERE run_id = 'run_active-done_new'");
+      for (const side of ["old", "new"]) {
+        const id = `active-done_${side}`;
+        const directory = manualImportSetDirectory(base, id);
+        await mkdir(directory, { recursive: true });
+        await writeFile(join(directory, "export.csv"), id);
       }
-      assert.ok(waiting, "the rename must wait for the claim writer");
-      const rank = (await writer.query(`SELECT ${manualImportSetRenameRankSql()} AS rank
-        FROM manual_import_sets WHERE set_id = 'set_new'`)).rows[0]?.rank;
-      assert.equal(rank, 0, "a run reservation owns staging even before history is written");
-      await writer.query("COMMIT");
-      assert.equal((await rename).deferred, undefined);
-      assert.equal(await getManualImportSetForRun("inst_new", "run_raced"), "set_new");
-      assert.deepEqual(await query("SELECT released FROM manual_import_sets WHERE set_id = 'set_old'"), [{ released: 1 }]);
+
+      if (pg) {
+        await query(`DELETE FROM storage_migration_ledger WHERE migration_id = '${CONNECTOR_ID_RENAME_MIGRATION_ID}'`);
+        await bootstrapPostgresSchema();
+        assert.deepEqual(
+          await query(`SELECT status FROM storage_migration_ledger WHERE migration_id = '${CONNECTOR_ID_RENAME_MIGRATION_ID}'`),
+          [{ status: "complete" }]
+        );
+      } else {
+        await migrate();
+      }
+
+      await cleanRetryableManualImportSets(base);
+      for (const side of ["old", "new"]) {
+        const id = `active-done_${side}`;
+        assert.equal(await getManualImportSetForRun(`inst_${side}`, `run_${id}`), id);
+        assert.equal(await readFile(join(manualImportSetDirectory(base, id), "export.csv"), "utf8"), id);
+      }
+      assert.deepEqual(await query("SELECT connector_id FROM connectors"), [{ connector_id: "claude-code" }]);
+      assert.equal((await query("SELECT batch_id FROM acquisition_batches WHERE batch_id LIKE 'active-done_%'")).length, 2);
     } finally {
-      await writer.query("ROLLBACK");
-      writer.release();
-      await rename;
+      await rm(base, { recursive: true, force: true });
     }
   });
 

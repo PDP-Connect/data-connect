@@ -62,6 +62,8 @@ export const fileCopy = {
   chooseStep: "Choose the file",
   button: "Import",
   checkFirst: "Check the file first",
+  alreadyImported: "This export was already imported.",
+  nothingNew: "Nothing new was added.",
   failed: "The file could not be imported.",
   unknownError: "Try again. If the problem continues, choose another export.",
   addTo: (existingName: string) => `Add to ${existingName}`,

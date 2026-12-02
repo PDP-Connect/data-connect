@@ -77,7 +77,8 @@ test("manual-upload form imports directly and offers preview without connector-s
   assert.match(src, REF_RUN_SETUP_ADMISSION);
   assert.match(src, STAGED_CONTENT_TYPE);
   assert.match(src, FILE_INPUT);
-  assert.match(src, MULTIPLE_FILES);
+  assert.doesNotMatch(src, MULTIPLE_FILES);
+  assert.match(src, /manualUploadSingleFileMessage\(/);
   assert.match(src, ACCEPT_ATTR);
   assert.match(src, ACCEPT_EXTENSIONS);
   assert.match(src, SIZE_PREFLIGHT);
