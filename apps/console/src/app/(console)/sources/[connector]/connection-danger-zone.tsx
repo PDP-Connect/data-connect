@@ -10,9 +10,8 @@ import { useId, useState, useTransition, type ReactNode } from "react";
 import { WentWrong } from "../add/connect-parts.tsx";
 import { keptSecretWord } from "../../lib/saved-secret-words.ts";
 import {
-	deleteConnectionAction,
 	resetAndSyncConnectionAction,
-	revokeConnectionAction,
+	removeConnectionInPlaceAction,
 } from "./actions.ts";
 import { ACTION_ERROR_COPY } from "./source-detail-copy.ts";
 import { Field } from "../../components/field.tsx";
@@ -263,6 +262,11 @@ function RemoveForm({
 }) {
 	const [open, setOpen] = useState(initialOpen);
 	const [typed, setTyped] = useState("");
+	const [removalError, setRemovalError] = useState<string | null>(null);
+	async function remove(formData: FormData) {
+		setRemovalError(null);
+		setRemovalError((await removeConnectionInPlaceAction(formData)) ?? null);
+	}
 	const keepOffered = canKeep && !neverConnected;
 	const [picked, setPicked] = useState<RemoveChoice>(keepOffered ? initialChoice : "erase");
 	const choice = keepOffered ? picked : "erase";
@@ -277,6 +281,7 @@ function RemoveForm({
 	const submitLabel = erasing ? (activeRunId ? "Stop the sync and delete" : keepOffered ? "Delete the records and remove" : label) : REMOVE_KEEP_LABEL;
 	const close = () => {
 		setOpen(false);
+		setRemovalError(null);
 		setTyped("");
 		setPicked(initialChoice);
 	};
@@ -304,8 +309,9 @@ function RemoveForm({
 		<ActionRow label={label} sentence={sentence} open={open} destructive={!neverConnected && !keepOffered} onClick={() => setOpen(true)}>
 			{open ? (
 				<ActionQuestion label={label} sentence={sentence} onCancel={close}>
+					{removalError ? <p role="alert">{removalError}</p> : null}
 					{erasing ? (
-						<form action={deleteConnectionAction} className="rr-g-form">
+						<form action={remove} className="rr-g-form">
 							<input name="connection_id" type="hidden" value={connectionId} />
 							{activeRunId ? <input name="cancel_run_id" type="hidden" value={activeRunId} /> : null}
 							<input name="confirm_delete" type="hidden" value={confirmed ? connectionId : ""} />
@@ -323,9 +329,10 @@ function RemoveForm({
 							<QuestionButtons onCancel={close}><PendingButton tone="danger" disabled={!confirmed} type="submit" pendingLabel="Working…">{submitLabel}</PendingButton></QuestionButtons>
 						</form>
 					) : (
-						<form action={revokeConnectionAction} className="rr-g-form">
+						<form action={remove} className="rr-g-form">
 							<input name="connection_id" type="hidden" value={connectionId} />
 							<input name="confirm_revoke" type="hidden" value="yes" />
+							<input name="remove_choice" type="hidden" value="keep" />
 							{choices}
 							<QuestionButtons onCancel={close}><PendingButton tone="outlined" type="submit" pendingLabel="Working…">{submitLabel}</PendingButton></QuestionButtons>
 						</form>
