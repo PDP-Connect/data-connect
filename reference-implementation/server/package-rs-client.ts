@@ -795,7 +795,16 @@ function grantedStreamNames(member: PackageRsMember): Set<string> | null {
 
 function emptySearchResponse(): PackageRsResponse {
   return {
-    body: { data: [], has_more: false, object: "list" },
+    body: {
+      data: [],
+      has_more: false,
+      meta: {
+        count: 0,
+        count_accuracy: "exact",
+        recall: { complete: true, sources_searched_count: 0, truncated: false },
+      },
+      object: "list",
+    },
     contentType: "application/json",
     ok: true,
     requestId: null,
@@ -1104,10 +1113,43 @@ function placeSearchHitsInEnvelope(baseBody: JsonObject, limitedHits: SearchHit[
   }
 }
 
+function packageSearchRecall(results: PackageRsResponse[], mergedHitCount: number, hasCursor: boolean): JsonObject {
+  let sourcesSearched = 0;
+  let truncatedSources = 0;
+  let truncated = false;
+  let complete = !hasCursor;
+  for (const result of results) {
+    const body = responseBody(result);
+    const meta = result.ok && isRecord(body) && isRecord(body.meta) ? body.meta : {};
+    const recall = isRecord(meta.recall) ? meta.recall : {};
+    sourcesSearched += typeof recall.sources_searched_count === "number" ? recall.sources_searched_count : 0;
+    truncatedSources += typeof recall.truncated_source_count === "number" ? recall.truncated_source_count : 0;
+    truncated ||= recall.truncated === true;
+    // Exact child counts describe the whole child snapshot, including hits
+    // off its current page. Only the merged hits have been deduplicated.
+    complete &&=
+      meta.count_accuracy === "exact" && recall.complete === true && meta.count === extractSearchHits(body).length;
+  }
+  const rankingScope = truncated ? "candidate_window" : "unknown";
+  return {
+    count: mergedHitCount,
+    count_accuracy: complete ? "exact" : "lower_bound",
+    recall: {
+      complete,
+      ranking_scope: complete ? "all_matches" : rankingScope,
+      // These are the distinct candidates available to the package merge.
+      ranked_candidate_count: mergedHitCount,
+      ...(sourcesSearched > 0 ? { sources_searched_count: sourcesSearched } : {}),
+      ...(truncatedSources > 0 ? { truncated_source_count: truncatedSources } : {}),
+      truncated,
+    },
+  };
+}
+
 function mergeSearchEnvelopes(
   children: PackageChild[],
   results: PackageRsResponse[],
-  _path: string,
+  path: string,
   query: QueryParams = {}
 ): PackageRsResponse {
   const ok = results.find((r) => r.ok);
@@ -1156,8 +1198,12 @@ function mergeSearchEnvelopes(
   const baseBody: JsonObject = isRecord(rawBody) ? { ...rawBody } : {};
   placeSearchHitsInEnvelope(baseBody, limitedHits, totalScanned);
   baseBody.has_more = truncated || childHasMore || baseBody.has_more === true;
+  const { count: _count, count_accuracy: _accuracy, recall: _recall, ...firstChildMeta } = isRecord(baseBody.meta)
+    ? baseBody.meta
+    : {};
   baseBody.meta = {
-    ...(baseBody.meta || {}),
+    ...firstChildMeta,
+    ...(path === "/v1/search" ? packageSearchRecall(results, dedupedHits.length, Boolean(query.cursor)) : {}),
     package: {
       fanout_limit: requestedLimit,
       member_count: children.length,

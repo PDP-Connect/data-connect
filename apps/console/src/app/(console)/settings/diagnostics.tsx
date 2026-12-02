@@ -4,8 +4,8 @@
 // Plain-words errors with the raw code one click away, and the collapsed
 // Details block that holds host internals. Everything inside `Diagnostics`
 // may show codes and flags; nothing outside it may.
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
-import { Button } from "@/components/ui/button.tsx";
+import { TechnicalDetailsLink } from "../components/technical-details-link.tsx";
+import { createContext, isValidElement, useContext, useEffect, useState, type ReactNode } from "react";
 import { type CopyOutcome, copyFailureLine, copyText } from "./copy-text.ts";
 import { formatLocalTime } from "./plain-text.ts";
 import { type ButtonKind, recoveryFor } from "./failure-recovery.ts";
@@ -18,10 +18,11 @@ import {
   publicError,
   ReachabilityFailure,
 } from "./reachability-errors.ts";
+import { Button } from "../components/button.tsx";
 
 export { ReachabilityFailure };
 
-export const DiagnosticsContext = createContext<{ appVersion?: string }>({});
+export const DiagnosticsContext = createContext<{ appVersion?: string; technical?: boolean }>({});
 
 // What an error's button may do on this card. A button with no handler is not shown.
 export type Recover = {
@@ -30,6 +31,8 @@ export type Recover = {
   onTryAnotherWay: () => void;
   // Reads the host again and prepares again, with no page reload.
   onRefresh: () => void;
+  // Set only where the desktop host can restart itself.
+  onRestart?: () => void;
 };
 export const RecoveryContext = createContext<Recover | null>(null);
 
@@ -71,25 +74,16 @@ export function diagnosticsText(error: DisplayError, appVersion?: string): strin
   ].join("\n");
 }
 
-export function Diagnostics({ children, label = "Details", note }: { children: ReactNode; label?: string; note?: string }) {
-  return (
-    <details className="grid gap-2" data-diagnostics="">
-      <summary className="cursor-pointer text-sm text-muted-foreground underline-offset-4 hover:underline">
-        {note ? (
-          <span className="flex flex-wrap items-center justify-between gap-3">
-            <span className="pdpp-caption">{note}</span>
-            <span className="flex-none text-sm">
-              {label}{" "}
-              <span aria-hidden="true">›</span>
-            </span>
-          </span>
-        ) : (
-          label
-        )}
-      </summary>
-      <div className="grid gap-2">{children}</div>
-    </details>
-  );
+function supportText(node: ReactNode): string {
+  if (typeof node === "string" || typeof node === "number") return String(node);
+  if (Array.isArray(node)) return node.map(supportText).join("\n");
+  if (isValidElement<{ children?: ReactNode }>(node)) return node.props.children === undefined ? JSON.stringify(node.props) : supportText(node.props.children);
+  return "";
+}
+
+export function Diagnostics({ children, label = "Details", note, technicalOnly = false }: { children: ReactNode; label?: string; note?: string; technicalOnly?: boolean }) {
+  const { technical } = useContext(DiagnosticsContext);
+  return !technical && technicalOnly ? null : technical ? <div className="grid gap-2" data-diagnostics=""><h4>{label}</h4>{note ? <p>{note}</p> : null}{children}</div> : <div data-diagnostics=""><CopyButton label="Copy details for support" text={supportText(children)} /></div>;
 }
 
 function CopyButton({ label, text }: { label: string; text: string }) {
@@ -97,7 +91,7 @@ function CopyButton({ label, text }: { label: string; text: string }) {
   const failure = outcome ? copyFailureLine(outcome) : null;
   return (
     <>
-      <Button onClick={() => void copyText(text).then(setOutcome)} type="button" variant="outline">
+      <Button tone="outlined" onClick={() => void copyText(text).then(setOutcome)} type="button">
         {outcome === "copied" ? "Copied" : label}
       </Button>
       {failure ? (
@@ -114,21 +108,24 @@ type PathReport = { paths: { path: string; fixable: boolean }[]; command: string
 // A folder the service refuses because others can write to it. The host repairs
 // the ones inside DataConnect's own directory; for any other it shows the command.
 function StatePathsFix({ recover }: { recover: Recover }) {
-  const [report, setReport] = useState<PathReport | null>(null);
+  const { technical } = useContext(DiagnosticsContext);
+  const [report, setReport] = useState<PathReport | "unavailable" | null>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
   const { request } = recover;
   useEffect(() => {
     let active = true;
     void request("/state-paths").then((result) => {
-      if (active && result.ok) setReport(result.data as PathReport);
+      if (active) setReport(result.ok ? result.data as PathReport : "unavailable");
     });
     return () => {
       active = false;
     };
   }, [request]);
-  const fixable = report?.paths.some((item) => item.fixable) ?? false;
-  const hasUnfixable = report?.paths.some((item) => !item.fixable) ?? false;
+  const paths = report && report !== "unavailable" ? report.paths : [];
+  const command = report && report !== "unavailable" ? report.command : null;
+  const fixable = paths.some((item) => item.fixable);
+  const hasUnfixable = paths.some((item) => !item.fixable);
   async function fix() {
     setBusy(true);
     setFailed(null);
@@ -148,23 +145,30 @@ function StatePathsFix({ recover }: { recover: Recover }) {
   return (
     <div className="grid gap-2">
       {fixable ? (
-        <Button disabled={busy} onClick={() => void fix()} type="button">
+        <Button tone="filled" disabled={busy} onClick={() => void fix()} type="button">
           Fix permissions
         </Button>
       ) : null}
-      {hasUnfixable && report?.command ? (
-        <>
+      {report === "unavailable" || (hasUnfixable && command) ? (
+        technical && command ? <>
           <p className="pdpp-caption">Run this command, then try again:</p>
-          <code className="rounded-lg border bg-muted/40 px-3 py-2 font-mono text-sm break-all">{report.command}</code>
+          <code className="rounded-lg border bg-muted/40 px-3 py-2 font-mono text-sm break-all">{command}</code>
           <div className="flex flex-wrap gap-3">
-            <CopyButton label="Copy command" text={report.command} />
+            <CopyButton label="Copy command" text={command} />
             {fixable ? null : (
-              <Button onClick={recover.onRefresh} type="button" variant="outline">
+              <Button tone="outlined" onClick={recover.onRefresh} type="button">
                 Try again
               </Button>
             )}
           </div>
-        </>
+        </> : <div className="grid gap-2">
+          <p className="pdpp-caption">
+            {report === "unavailable" ? "Check the DataConnect data folder and the folders above it. " : null}
+            Remove write access for other accounts from the affected folder, then try again.
+          </p>
+          {command ? <TechnicalDetailsLink href="/settings/technical" /> : null}
+          {!fixable ? <Button tone="outlined" onClick={recover.onRefresh} type="button">Try again</Button> : null}
+        </div>
       ) : null}
       {failed ? <p className="pdpp-caption">{failed}</p> : null}
     </div>
@@ -172,40 +176,36 @@ function StatePathsFix({ recover }: { recover: Recover }) {
 }
 
 const handlerFor = (kind: ButtonKind, recover: Recover): (() => void) | null =>
-  kind === "try-again" ? recover.onTryAgain : kind === "try-another-way" ? recover.onTryAnotherWay : kind === "review" ? recover.onRefresh : null;
+  kind === "try-again" ? recover.onTryAgain : kind === "try-another-way" ? recover.onTryAnotherWay : kind === "review" ? recover.onRefresh : kind === "restart" ? recover.onRestart ?? null : null;
 
 export function ErrorNotice({ error, action = "turn-on" }: { error: DisplayError; action?: ActionKind }) {
-  const { appVersion } = useContext(DiagnosticsContext);
+  const { appVersion, technical } = useContext(DiagnosticsContext);
   const recover = useContext(RecoveryContext);
   const text = diagnosticsText(error, appVersion);
   const recovery = recoveryFor(error.code, action);
-  const copyOutside = recovery.buttons.some((button) => button.kind === "copy-diagnostics");
   const actions = recovery.buttons.filter((button) => button.kind !== "copy-diagnostics");
+  const nextAction = actions.find((button) => recover && handlerFor(button.kind, recover));
+  const hasStatePathRecovery = !!recover && recovery.buttons.some((button) => button.kind === "fix-permissions");
+  // The last sentence is the next step; everything before it is what failed
+  // (for example "Remote access couldn't turn off. It may still be on.").
+  const sentenceEnd = error.message.lastIndexOf(". ");
+  const failure = sentenceEnd < 0 ? error.message : error.message.slice(0, sentenceEnd + 1);
+  const nextStep = sentenceEnd < 0 ? null : error.message.slice(sentenceEnd + 2);
   return (
-    <div className="grid gap-2 rounded-xl border border-destructive/40 bg-destructive/5 p-4" data-status={recovery.status} role="alert">
-      {recovery.status === "needs-action" ? (
-        <p className="flex items-center gap-2 text-sm font-medium">
-          <span aria-hidden="true" className="size-2.5 flex-none rounded-full bg-amber-500 ring-4 ring-amber-500/15" />
-          Needs your action
-        </p>
-      ) : null}
-      <p className="text-sm text-destructive">{error.message}</p>
+    <div className="rr-g-stack" data-status={recovery.status} role="alert">
+      <p className="rr-g-verdict">{failure}</p>
+      {!nextAction && !hasStatePathRecovery && nextStep ? <p className="rr-g-second">{nextStep}</p> : null}
       {recover && recovery.buttons.some((button) => button.kind === "fix-permissions") ? <StatePathsFix recover={recover} /> : null}
-      <div className="flex flex-wrap gap-3">
-        {copyOutside ? <CopyButton label="Copy diagnostics" text={text} /> : null}
-        {actions.map((button, index) => {
-          const run = recover ? handlerFor(button.kind, recover) : null;
-          return run ? (
-            <Button key={button.kind} onClick={run} type="button" variant={index === 0 ? "default" : "outline"}>
-              {button.label}
-            </Button>
-          ) : null;
-        })}
+      {/* Buttons are the width of their labels (GRAMMAR.md 5). */}
+      <div className="rr-g-buttons">
+        {nextAction && recover ? (
+          <Button tone="filled" onClick={handlerFor(nextAction.kind, recover)!} type="button">
+            {nextAction.label}
+          </Button>
+        ) : null}
+        {/* A technical page already opens with its own Copy details for support. */}
+        {technical ? null : <CopyButton label="Copy details for support" text={text} />}
       </div>
-      <Diagnostics label={copyOutside ? "Details for support" : "Details"}>
-        <pre className="whitespace-pre-wrap break-words">{text}</pre>
-        {copyOutside ? null : <CopyButton label="Copy diagnostics" text={text} />}
-      </Diagnostics>
     </div>
   );
 }

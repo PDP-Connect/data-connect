@@ -15,12 +15,15 @@
  *       specs/reference-implementation-architecture/spec.md
  */
 
-import { IcButton, IcTimestamp } from "@pdpp/brand-react";
-import { formatSourceWithConnectionForDisplay } from "@pdpp/display";
-import { DataList, PageHeader, Section, StatusBadge } from "@pdpp/operator-ui/components/primitives";
+import { navTrail } from "../../../components/navigation-trail.ts";
+import { IcTimestamp } from "@pdpp/brand-react";
+import { approvalAppName, formatRelative } from "@pdpp/display";
+import { DataList, Section, StatusBadge } from "@pdpp/operator-ui/components/primitives";
+import { ThingPage } from "../../../components/page-kinds.tsx";
 import { GRANT_LIFECYCLE_VOCABULARY } from "@pdpp/operator-ui/components/status-vocabularies";
 import type { Metadata } from "next";
 import Link from "next/link";
+import { readServerData, optionalServerData } from "../../../lib/server-read.ts";
 import { notFound } from "next/navigation";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { ConnectorMark } from "@/app/(console)/components/connector-mark.tsx";
@@ -29,17 +32,23 @@ import { ReferenceServerUnreachableError } from "../../../lib/owner-token.ts";
 import {
   type CumulativeClientAccess,
   type GrantPackageChild,
+  listGrants,
   getCumulativeClientAccess,
   getGrantPackage,
 } from "../../../lib/ref-client.ts";
-import { listConnectorManifests } from "../../../lib/rs-client.ts";
+import { loadGrantConnectorManifests } from "../../load-grant-connector-manifests.ts";
+import { ConnectorDetailsNotice } from "../../connector-details-notice.tsx";
 import { technicalClientCaption } from "../../client-caption.ts";
+import { activePackageAccesses, appSourceNamer, UNKNOWN_APP_NAME } from "../../app-access.ts";
+import { loadSourceNames } from "../../load-source-names.ts";
+import { RemovePackageAccess, TechnicalRemovePackage } from "../../remove-access-confirmation.tsx";
 import { revokePackageAction } from "./revoke-action.ts";
+
 
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
-  title: "Grant package",
+  title: "App access",
 };
 
 interface DetailParams {
@@ -59,7 +68,7 @@ export default async function GrantPackageDetailPage({
   const sp = await searchParams;
 
   let pkg: Awaited<ReturnType<typeof getGrantPackage>>;
-  const connectorManifests = await listConnectorManifests().catch(() => []);
+  const { manifests: connectorManifests, unavailable: connectorDetailsUnavailable } = await loadGrantConnectorManifests();
   const connectorIcons = Object.fromEntries(
     connectorManifests.flatMap((manifest) => [
       [manifest.connector_id, manifest.icon] as const,
@@ -72,8 +81,9 @@ export default async function GrantPackageDetailPage({
     if (err instanceof ReferenceServerUnreachableError) {
       return (
         <RecordroomShellWithPalette>
-          <PageHeader title="Grant package" />
+          <ThingPage title="Apps">
           <ServerUnreachable />
+          </ThingPage>
         </RecordroomShellWithPalette>
       );
     }
@@ -84,15 +94,26 @@ export default async function GrantPackageDetailPage({
     notFound();
   }
 
+  const [summaries, namesRead] = await Promise.all([
+    listGrants({ client_id: pkg.client_id, limit: 50 }),
+    readServerData(optionalServerData(loadSourceNames())),
+  ]);
+  const sourceNames = namesRead.available ? namesRead.data ?? undefined : undefined;
+  const appName = approvalAppName(
+    summaries?.data.find((grant) => grant.client?.client_name?.trim())?.client?.client_name,
+    UNKNOWN_APP_NAME
+  );
+  const appSourceName = appSourceNamer(connectorManifests);
+  const activeChildren = activePackageAccesses(pkg.children);
+  const sources = [...new Set(activeChildren.flatMap((child) => appSourceName(child.source, sourceNames) ?? []))];
+  const childIds = new Set(pkg.children.map((child) => child.grant_id));
+  const lastRead = summaries?.data.filter((grant) => childIds.has(grant.grant_id)).map((grant) => grant.last_at).sort().at(-1) ?? null;
+
   // Reference-experimental cumulative per-client view across the lineage this
   // package belongs to (linked by parent_package_id). Best-effort: a failure
   // here must not break the package detail page.
-  let cumulative: CumulativeClientAccess | null = null;
-  try {
-    cumulative = await getCumulativeClientAccess(packageId);
-  } catch {
-    cumulative = null;
-  }
+  const lineageRead = await readServerData(optionalServerData(getCumulativeClientAccess(packageId)));
+  const cumulative: CumulativeClientAccess | null = lineageRead.available ? lineageRead.data : null;
   // Only render the lineage section when the package actually participates in a
   // multi-package lineage; a lone package needs no cumulative pivot.
   const hasLineage = cumulative !== null && (cumulative.package_count > 1 || pkg.parent_package_id !== null);
@@ -107,29 +128,49 @@ export default async function GrantPackageDetailPage({
   // server does not send `persisted_status`.
   const isRevocable = (pkg.persisted_status ?? pkg.status) === "active";
   const childCount = pkg.children.length;
+  const activeChildCount = activeChildren.length;
   const subscriptionsHref = "/event-subscriptions";
+  const relative = (value: string | null) => {
+    if (!value) return "Not available";
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? "Not available" : formatRelative(date, Date.now());
+  };
 
   return (
     <RecordroomShellWithPalette>
-      <div className="pdpp-caption mb-2 text-muted-foreground">
-        <Link className="underline-offset-2 hover:underline" href="/grants/packages">
-          ← Grant packages
-        </Link>
-      </div>
-      <PageHeader title="Grant package" />
+      <ThingPage title={appName} trail={navTrail("/grants", { label: appName })}>
+
+      {connectorDetailsUnavailable ? <ConnectorDetailsNotice /> : null}
 
       {sp.revoke_error ? (
-        <div className="pdpp-caption mb-6 rounded-md border border-destructive/30 border-l-4 border-l-destructive/60 bg-destructive/5 px-4 py-2.5">
-          <span className="font-medium text-destructive">Revoke error:</span> <span>{sp.revoke_error}</span>
-        </div>
+        <p className="rr-g-text-small mb-4 text-destructive">Access could not be removed. Try again.</p>
       ) : null}
 
-      {sp.revoked === "yes" ? (
-        <div className="pdpp-caption mb-6 rounded-md border border-emerald-500/30 border-l-4 border-l-emerald-500/60 bg-emerald-500/5 px-4 py-2.5">
-          <span className="font-medium text-emerald-700 dark:text-emerald-400">Package revoked.</span>{" "}
-          <span>Every child grant has been cascaded to revoked. The package's MCP refresh token is invalidated.</span>
-        </div>
+      {pkg.status === "revoked" ? (
+        <p className="rr-g-text-small mb-4 text-muted-foreground">Access removed.</p>
       ) : null}
+
+      <Section title="What it can read">
+        <dl className="rr-g-text-body grid grid-cols-[8rem_minmax(0,1fr)] gap-x-4 gap-y-2">
+          <dt className="text-muted-foreground">Data</dt><dd>{sources.length ? sources.join(", ") : "Not available"}</dd>
+          <dt className="text-muted-foreground">Since</dt><dd>{relative(pkg.approved_at ?? pkg.created_at)}</dd>
+          <dt className="text-muted-foreground">Last read</dt><dd>{relative(lastRead)}</dd>
+          <dt className="text-muted-foreground">How often</dt><dd>Not shown</dd>
+        </dl>
+      </Section>
+
+      {isRevocable ? (
+        <Section title="Remove access">
+          <RemovePackageAccess
+            action={revokePackageAction}
+            packageId={pkg.package_id}
+            sentence={`${appName} will no longer read your data. It keeps what it already read.`}
+          />
+        </Section>
+      ) : null}
+
+      <details className="mt-5 border-t border-border pt-2">
+        <summary className="rr-g-text-small min-h-11 cursor-pointer text-muted-foreground">Details</summary>
 
       <Section title="Identity">
         <dl className="pdpp-caption grid grid-cols-[8rem_minmax(0,1fr)] gap-x-4 gap-y-1 text-muted-foreground">
@@ -182,7 +223,7 @@ export default async function GrantPackageDetailPage({
       </Section>
 
       <Section
-        description={childCount === 1 ? "1 source-bounded child grant." : `${childCount} source-bounded child grants.`}
+        description={activeChildCount === 1 ? "1 active access." : `${activeChildCount} active accesses.`}
         title="Children"
       >
         {childCount === 0 ? (
@@ -191,13 +232,14 @@ export default async function GrantPackageDetailPage({
           <DataList>
             {pkg.children.map((child) => (
               <li key={child.grant_id}>
-                <ChildRow child={child} connectorIcons={connectorIcons} />
+                <ChildRow child={child} connectorIcons={connectorIcons} sourceLabel={appSourceName(child.source, sourceNames) ?? "Data source not available"} />
               </li>
             ))}
           </DataList>
         )}
       </Section>
 
+      {!lineageRead.available ? <p role="alert">Could not load linked package access. Reload this page to try again.</p> : null}
       {hasLineage && cumulative ? (
         <Section
           description={`Reference-experimental. This client holds ${cumulative.active_child_count} active child grant(s) across ${cumulative.package_count} linked package(s). Each child grant remains independently revocable; the link carries no source authority.`}
@@ -207,7 +249,7 @@ export default async function GrantPackageDetailPage({
             {cumulative.packages.map((member) => (
               <li key={member.package_id}>
                 <Link
-                  className="block px-3 py-2.5 transition-colors hover:bg-muted/40"
+                  className="block px-3 py-2.5 hover:bg-muted/40"
                   href={`/grants/packages/${encodeURIComponent(member.package_id)}`}
                 >
                   <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -248,21 +290,11 @@ export default async function GrantPackageDetailPage({
           description="Revoking the package dispatches one revoke per active child grant and invalidates the package's MCP refresh token only after every child succeeds. If one child fails, the page reports which child did not revoke and leaves the package active."
           title="Revoke"
         >
-          <form action={revokePackageAction} className="flex flex-wrap items-center gap-3">
-            <input name="package_id" type="hidden" value={pkg.package_id} />
-            <label className="pdpp-caption flex items-center gap-2 text-muted-foreground">
-              <input name="confirm_revoke" type="checkbox" value="yes" />
-              <span>
-                Confirm revoke of package <code className="font-mono">{pkg.package_id}</code> and all {childCount} child
-                grants.
-              </span>
-            </label>
-            <IcButton type="submit" variant="destructive">
-              Revoke package
-            </IcButton>
-          </form>
+          <TechnicalRemovePackage action={revokePackageAction} childCount={childCount} packageId={pkg.package_id} />
         </Section>
       ) : null}
+      </details>
+      </ThingPage>
     </RecordroomShellWithPalette>
   );
 }
@@ -270,16 +302,17 @@ export default async function GrantPackageDetailPage({
 function ChildRow({
   child,
   connectorIcons,
+  sourceLabel,
 }: {
+  sourceLabel: string;
   child: GrantPackageChild;
   connectorIcons: Readonly<Record<string, import("@pdpp/brand-react").ConnectorIconLike | null | undefined>>;
 }) {
   const grantHref = `/grants/${encodeURIComponent(child.grant_id)}`;
-  const sourceLabel = describeSource(child.source);
   const memberStatus = child.member_status === child.grant_status ? null : child.member_status;
   const connectorId = child.source?.kind === "connector" ? child.source.connector_id ?? child.source.id : null;
   return (
-    <Link className="block px-3 py-2.5 transition-colors hover:bg-muted/40" href={grantHref}>
+    <Link className="block px-3 py-2.5 hover:bg-muted/40" href={grantHref}>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <code className="pdpp-caption break-all font-medium font-mono text-foreground">{child.grant_id}</code>
         <div className="flex items-center gap-2">
@@ -311,11 +344,4 @@ function ChildRow({
       </div>
     </Link>
   );
-}
-
-function describeSource(source: GrantPackageChild["source"]): string {
-  if (!source) {
-    return "source —";
-  }
-  return `source ${formatSourceWithConnectionForDisplay(source)}`;
 }

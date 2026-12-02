@@ -3,7 +3,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { IcButton, type ConnectorIconLike } from "@pdpp/brand-react"
+import { type ConnectorIconLike } from "@pdpp/brand-react";
 import { useRouter } from "next/navigation"
 import { useCallback, useState, useSyncExternalStore, useTransition } from "react"
 import { ConnectorMark } from "../../components/connector-mark.tsx"
@@ -19,6 +19,7 @@ import {
   removeConnectorLocalSourceAction,
   selectConnectorLocalSourceAction,
 } from "./connector-install-actions.ts"
+import { Button } from "../../components/button.tsx";
 
 function actionError(result: { ok: boolean; message?: string }): string | null {
   return result.ok
@@ -36,6 +37,7 @@ function LocalSourceRow({
   const router = useRouter()
   const [isPending, startTransition] = useTransition()
   const [message, setMessage] = useState<string | null>(null)
+  const [confirmRemove, setConfirmRemove] = useState(false)
   const runAction = useCallback(
     (action: () => Promise<{ ok: boolean; message?: string }>) => {
       setMessage(null)
@@ -53,11 +55,11 @@ function LocalSourceRow({
   )
   return (
     <li
-      className="grid gap-2 rounded-md border border-border/70 bg-muted/10 px-3 py-3"
+      className="grid gap-2 border-b border-border py-3"
       data-testid="local-source-row"
     >
       <div className="flex flex-wrap items-center gap-2">
-        <span className="pdpp-eyebrow rounded border border-status-warning-fg/30 bg-status-warning-bg px-1.5 py-0.5 text-status-warning-fg">
+        <span className="pdpp-caption text-muted-foreground">
           Local
         </span>
         <span className="flex min-w-0 items-center gap-2 pdpp-caption font-medium text-foreground">
@@ -72,8 +74,8 @@ function LocalSourceRow({
           {source.connector_key} · v{source.version}
         </span>
         {source.selected ? (
-          <span className="pdpp-caption text-status-success-fg">
-            Active for runs
+          <span className="pdpp-caption text-muted-foreground">
+          Active
           </span>
         ) : null}
       </div>
@@ -87,8 +89,26 @@ function LocalSourceRow({
         Unsigned developer source. Reload after rebuilding the Collection
         Profile.
       </p>
+      {confirmRemove ? (
+        <div className="grid gap-2 rounded-control border border-border p-3" data-testid="local-source-remove-confirmation">
+          <p className="pdpp-caption">This removes the local data source from DataConnect.</p>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button tone="outlined" disabled={isPending} onClick={() => setConfirmRemove(false)} type="button">Keep</Button>
+            <Button tone="danger"
+              disabled={isPending}
+              onClick={() => {
+                setConfirmRemove(false)
+                runAction(() => removeConnectorLocalSourceAction(source.source_id))
+              }}
+              type="button"
+            >
+              Remove
+            </Button>
+          </div>
+        </div>
+      ) : null}
       <div className="flex flex-wrap items-center gap-2">
-        <IcButton
+        <Button tone="outlined"
           disabled={isPending || source.selected}
           onClick={() =>
             runAction(() =>
@@ -98,46 +118,37 @@ function LocalSourceRow({
               )
             )
           }
-          size="sm"
           type="button"
         >
           Use local
-        </IcButton>
-        <IcButton
+        </Button>
+        <Button tone="outlined"
           disabled={isPending || !source.selected}
           onClick={() =>
             runAction(() =>
               selectConnectorLocalSourceAction(source.connector_key, null)
             )
           }
-          size="sm"
           type="button"
-          variant="ghost"
         >
           Use registry
-        </IcButton>
-        <IcButton
+        </Button>
+        <Button tone="outlined"
           disabled={isPending}
           onClick={() =>
             runAction(() => reloadConnectorLocalSourceAction(source.source_id))
           }
-          size="sm"
           type="button"
-          variant="ghost"
         >
           Reload
-        </IcButton>
-        <IcButton
+        </Button>
+        <Button tone="danger"
           disabled={isPending}
-          onClick={() =>
-            runAction(() => removeConnectorLocalSourceAction(source.source_id))
-          }
-          size="sm"
+          onClick={() => setConfirmRemove(true)}
           type="button"
-          variant="ghost"
         >
           Remove
-        </IcButton>
+        </Button>
         {message ? (
           <span
             aria-live="polite"
@@ -185,7 +196,9 @@ export function LocalConnectorSourcesPanel({
     })
   }
   return (
-    <section className="mt-10 grid gap-3 border-t border-border/80 pt-6" data-testid="local-connector-sources">
+    <details className="mt-8 border-t border-border pt-3" data-testid="local-connector-sources">
+      <summary className="pdpp-caption cursor-pointer text-muted-foreground underline decoration-dotted underline-offset-4">Details</summary>
+    <section className="mt-3 grid gap-3" data-testid="local-connector-sources-panel">
       <div>
         <h2 className="pdpp-caption font-medium text-muted-foreground">
           Developer connector sources
@@ -202,22 +215,20 @@ export function LocalConnectorSourcesPanel({
             Absolute source directory
           </span>
           <input
-            className="min-h-9 rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="min-h-9 rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground outline-none"
             id="developer-connector-source-path"
             onChange={event => setSourcePath(event.target.value)}
             placeholder="/path/to/collection-profile-build"
             value={sourcePath}
           />
         </label>
-        <IcButton
+        <Button tone="outlined"
           disabled={isPending || !sourcePath.trim()}
           onClick={addSource}
-          size="sm"
           type="button"
-          variant="ghost"
         >
           Add local source
-        </IcButton>
+        </Button>
       </div>
       {message ? (
         <p
@@ -240,5 +251,6 @@ export function LocalConnectorSourcesPanel({
         </p>
       )}
     </section>
+    </details>
   )
 }

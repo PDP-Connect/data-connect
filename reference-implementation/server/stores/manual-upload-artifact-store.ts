@@ -129,8 +129,15 @@ interface NormalizedPatch {
  *  server that started them has restarted -- see
  *  listInFlightNotOwnedByEpoch's doc comment. */
 const IN_FLIGHT_STATUSES = ["uploaded", "validating"] as const;
+const STAGING_EXPIRED_ERROR = JSON.stringify({
+  code: "manual_upload_interrupted",
+  message: "This upload expired. Choose the files again to retry.",
+});
 
 export interface SqliteManualUploadArtifactStore {
+  claimExpiredStaging: (artifactId: string, cutoff: string, now: string) => boolean;
+  claimStagedForSet: (artifactId: string, ownerEpoch: string | null) => boolean;
+  deleteInFlight: (artifactId: string) => void;
   claimForSweep: (artifactId: string, currentEpoch: string | null, nowIso: string) => boolean;
   get: (artifactId: string) => ManualUploadArtifact | null;
   insert: (record: ManualUploadArtifactInsert) => ManualUploadArtifact | null;
@@ -140,6 +147,9 @@ export interface SqliteManualUploadArtifactStore {
 }
 
 export interface PostgresManualUploadArtifactStore {
+  claimExpiredStaging: (artifactId: string, cutoff: string, now: string) => Promise<boolean>;
+  claimStagedForSet: (artifactId: string, ownerEpoch: string | null) => Promise<boolean>;
+  deleteInFlight: (artifactId: string) => Promise<void>;
   claimForSweep: (artifactId: string, currentEpoch: string | null, nowIso: string) => Promise<boolean>;
   get: (artifactId: string) => Promise<ManualUploadArtifact | null>;
   insert: (record: ManualUploadArtifactInsert) => Promise<ManualUploadArtifact | null>;
@@ -304,6 +314,32 @@ function postgresNotOwnedByEpoch(
 
 export function createSqliteManualUploadArtifactStore(): SqliteManualUploadArtifactStore {
   return {
+    claimExpiredStaging(artifactId: string, cutoff: string, now: string): boolean {
+      // REVIEWED-DYNAMIC: Expiry and publication compete for the same staged row.
+      return (
+        execDynamicSqlAcknowledged(
+          `UPDATE manual_upload_artifacts SET status = 'failed', updated_at = ?, error_json = ?
+          WHERE artifact_id = ? AND status = 'staged' AND final_path IS NULL AND updated_at <= ?`,
+          [now, STAGING_EXPIRED_ERROR, artifactId, cutoff]
+        ).changes > 0
+      );
+    },
+    deleteInFlight(artifactId: string): void {
+      // REVIEWED-DYNAMIC: Drop an unpublished request's temporary claim after discarding its bytes.
+      execDynamicSqlAcknowledged(
+        "DELETE FROM manual_upload_artifacts WHERE artifact_id = ? AND status IN ('uploaded', 'validating')",
+        [artifactId]
+      );
+    },
+    claimStagedForSet(artifactId: string, ownerEpoch: string | null): boolean {
+      // REVIEWED-DYNAMIC: this compare-and-set protects the bytes backing a staged file.
+      return (
+        execDynamicSqlAcknowledged(
+          "UPDATE manual_upload_artifacts SET status = 'validating', owner_epoch = ? WHERE artifact_id = ? AND status = 'staged' AND final_path IS NULL",
+          [ownerEpoch, artifactId]
+        ).changes > 0
+      );
+    },
     claimForSweep(artifactId: string, currentEpoch: string | null, nowIso: string): boolean {
       const guard = sqliteNotOwnedByEpoch(currentEpoch);
       const result = execDynamicSqlAcknowledged(
@@ -423,6 +459,27 @@ export function createSqliteManualUploadArtifactStore(): SqliteManualUploadArtif
 
 export function createPostgresManualUploadArtifactStore(): PostgresManualUploadArtifactStore {
   return {
+    async claimExpiredStaging(artifactId: string, cutoff: string, now: string): Promise<boolean> {
+      const result = await postgresQuery(
+        `UPDATE manual_upload_artifacts SET status = 'failed', updated_at = $1, error_json = $2::jsonb
+          WHERE artifact_id = $3 AND status = 'staged' AND final_path IS NULL AND updated_at <= $4`,
+        [now, STAGING_EXPIRED_ERROR, artifactId, cutoff]
+      );
+      return (result.rowCount ?? 0) > 0;
+    },
+    async deleteInFlight(artifactId: string): Promise<void> {
+      await postgresQuery(
+        "DELETE FROM manual_upload_artifacts WHERE artifact_id = $1 AND status IN ('uploaded', 'validating')",
+        [artifactId]
+      );
+    },
+    async claimStagedForSet(artifactId: string, ownerEpoch: string | null): Promise<boolean> {
+      const result = await postgresQuery(
+        "UPDATE manual_upload_artifacts SET status = 'validating', owner_epoch = $1 WHERE artifact_id = $2 AND status = 'staged' AND final_path IS NULL",
+        [ownerEpoch, artifactId]
+      );
+      return (result.rowCount ?? 0) > 0;
+    },
     async claimForSweep(artifactId: string, currentEpoch: string | null, nowIso: string): Promise<boolean> {
       const placeholders = IN_FLIGHT_STATUSES.map((_, i) => `$${i + 4}`).join(", ");
       const guard = postgresNotOwnedByEpoch(currentEpoch, `$${IN_FLIGHT_STATUSES.length + 4}`);

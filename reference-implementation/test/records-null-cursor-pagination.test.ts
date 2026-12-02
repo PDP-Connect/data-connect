@@ -32,6 +32,7 @@ import {
 } from "../server/stores/connector-instance-store.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 type Json = Record<string, unknown>;
 interface ListPage {
@@ -268,7 +269,7 @@ test("single-connection list pages through the null-cursor group on SQLite (memo
   }
 });
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 if (POSTGRES_URL) {
   test("single-connection list pages through the null-cursor group on PostgreSQL", async (t) => {
     await withTemporaryPostgresDatabase(

@@ -39,6 +39,7 @@
       "!!**/report.*.json"
     ]
   },
+  "plugins": ["./no-hand-set-font-sizes.grit"],
   "overrides": [
     {
       // Public service-worker JS is a TypeScript-emitted browser artifact.

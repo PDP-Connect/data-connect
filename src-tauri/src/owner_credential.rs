@@ -6,6 +6,9 @@
 //! The OS keychain is the primary store. The app-data file is used only when
 //! the keychain backend is unavailable at runtime, such as headless Linux.
 
+mod startup;
+pub(crate) use startup::load_startup_secrets;
+
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
@@ -13,7 +16,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use tauri::{AppHandle, Manager, Runtime, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager, Runtime, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
 const OWNER_CREDENTIAL_FILE: &str = "owner-credential";
 pub(crate) const OWNER_PASSWORD_OWNER_SET_MARKER_FILE: &str = "owner-password-owner-set.json";
@@ -109,6 +112,48 @@ struct SystemKeyring {
     username: String,
 }
 
+enum KeychainReadError {
+    BackendUnavailable(String),
+    Failed(String),
+}
+
+impl From<KeychainReadError> for String {
+    fn from(error: KeychainReadError) -> Self {
+        match error {
+            KeychainReadError::BackendUnavailable(message) | KeychainReadError::Failed(message) => {
+                message
+            }
+        }
+    }
+}
+
+fn keychain_backend_unavailable(error: &keyring::Error) -> bool {
+    match error {
+        keyring::Error::Invalid(field, _) if field == "platform" => true,
+        #[cfg(target_os = "linux")]
+        keyring::Error::PlatformFailure(cause) => {
+            // Secret Service also uses Unavailable for malformed bus addresses.
+            let Some(secret_service::Error::Zbus(error)) =
+                cause.downcast_ref::<secret_service::Error>()
+            else {
+                return false;
+            };
+            match error {
+                zbus::Error::Connection(error, _) => error.kind() == std::io::ErrorKind::NotFound,
+                zbus::Error::MethodError(name, _, reply) => {
+                    name.as_str() == "org.freedesktop.DBus.Error.ServiceUnknown"
+                        && reply
+                            .header()
+                            .sender()
+                            .is_some_and(|sender| sender.as_str() == "org.freedesktop.DBus")
+                }
+                _ => false,
+            }
+        }
+        _ => false,
+    }
+}
+
 impl SystemKeyring {
     fn new(username: impl Into<String>) -> Self {
         Self {
@@ -116,8 +161,29 @@ impl SystemKeyring {
         }
     }
 
-    fn owner() -> Self {
-        Self::new(OWNER_KEYRING_USERNAME)
+    fn entry(&self) -> Result<keyring::Entry, KeychainReadError> {
+        refuse_keychain_under_test().map_err(KeychainReadError::Failed)?;
+        let entry = keyring::Entry::new(
+            &crate::profile::keyring_service(KEYRING_SERVICE),
+            &self.username,
+        );
+        entry.map_err(|error| {
+            // NoDefaultStore hides all initialization failures. Only the
+            // original cause can establish that the backend is absent.
+            let cause = match error {
+                keyring::Error::NoDefaultStore => keyring::Entry::store_status().as_ref().err(),
+                _ => None,
+            };
+            let message = format!(
+                "could not initialize OS keychain: {}",
+                cause.unwrap_or(&error)
+            );
+            if cause.is_some_and(keychain_backend_unavailable) {
+                KeychainReadError::BackendUnavailable(message)
+            } else {
+                KeychainReadError::Failed(message)
+            }
+        })
     }
 
     fn provider_credential_reference(provider_id: &str) -> Result<Self, String> {
@@ -126,21 +192,19 @@ impl SystemKeyring {
             "{PROVIDER_CREDENTIAL_USERNAME_PREFIX}{provider_id}"
         )))
     }
-}
 
-impl CredentialStore for SystemKeyring {
-    fn load(&mut self) -> Result<Option<String>, String> {
+    fn read<T>(
+        &self,
+        read: impl FnOnce(&keyring::Entry) -> keyring::Result<T>,
+    ) -> Result<Option<T>, KeychainReadError> {
         log::info!("OS keychain load: entry username={}", self.username);
         let started = Instant::now();
-        let result = (|| {
-            refuse_keychain_under_test()?;
-            let entry = keyring::Entry::new(&crate::profile::keyring_service(KEYRING_SERVICE), &self.username)
-                .map_err(|error| format!("could not initialize OS keychain: {error}"))?;
-            match entry.get_password() {
-                Ok(value) => Ok(Some(value)),
-                Err(keyring::Error::NoEntry) => Ok(None),
-                Err(error) => Err(format!("could not read OS keychain: {error}")),
-            }
+        let result = (|| match read(&self.entry()?) {
+            Ok(value) => Ok(Some(value)),
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(error) => Err(KeychainReadError::Failed(format!(
+                "could not read OS keychain: {error}"
+            ))),
         })();
         log::info!(
             "OS keychain load: exit username={} duration_ms={} ok={}",
@@ -151,15 +215,11 @@ impl CredentialStore for SystemKeyring {
         result
     }
 
-    fn save(&mut self, credential: &str) -> Result<(), String> {
+    fn write(&self, write: impl FnOnce(&keyring::Entry) -> keyring::Result<()>) -> Result<(), String> {
         log::info!("OS keychain save: entry username={}", self.username);
         let started = Instant::now();
         let result = (|| {
-            refuse_keychain_under_test()?;
-            let entry = keyring::Entry::new(&crate::profile::keyring_service(KEYRING_SERVICE), &self.username)
-                .map_err(|error| format!("could not initialize OS keychain: {error}"))?;
-            entry
-                .set_password(credential)
+            write(&self.entry()?)
                 .map_err(|error| format!("could not write OS keychain: {error}"))
         })();
         log::info!(
@@ -169,6 +229,17 @@ impl CredentialStore for SystemKeyring {
             result.is_ok()
         );
         result
+    }
+}
+
+impl CredentialStore for SystemKeyring {
+    fn load(&mut self) -> Result<Option<String>, String> {
+        self.read(keyring::Entry::get_password)
+            .map_err(String::from)
+    }
+
+    fn save(&mut self, credential: &str) -> Result<(), String> {
+        self.write(|entry| entry.set_password(credential))
     }
 }
 
@@ -222,23 +293,20 @@ pub(crate) fn configured_owner_password() -> Option<String> {
 
 /// Load the one credential for this app-data path, or create it once.
 pub(crate) fn load_or_create_owner_credential(path: &Path) -> Result<String, String> {
-    let mut store = SystemKeyring::owner();
-    load_or_create_owner_credential_with_store(path, &mut store)
+    startup::with_readable_item(path, OWNER_KEYRING_USERNAME, |store| {
+        load_or_create_owner_credential_with_store(path, store)
+    })?
 }
 
-/// Distinguishes "the key is missing while an encrypted vault exists" (the
-/// one failure the startup recovery flow in `unified.rs` needs to react to
-/// with a recovery window) from every other way loading the key can fail
-/// (keychain I/O errors, a corrupt app-data file, etc., which stay generic
-/// errors). A typed signal here is deliberately narrower than rewriting every
-/// `Result<_, String>` in this file: this is the one call site
-/// (`load_bootstrap_secrets` in `unified.rs`) that needs to branch on the
-/// distinction, so the blast radius of this type is exactly two functions.
+/// Identifies failures that need a vault recovery form or keychain repair
+/// instructions when starting the managed stack.
 #[derive(Debug)]
 pub(crate) enum DatabaseKeyError {
     /// An encrypted SQLite vault exists on disk but no key was found in
     /// either the OS keychain or the app-data fallback file.
     Missing(String),
+    /// Startup could not establish a usable keychain source.
+    StartupSecrets(String),
     Other(String),
 }
 
@@ -248,7 +316,7 @@ impl DatabaseKeyError {
     /// shape, or logging).
     pub(crate) fn into_message(self) -> String {
         match self {
-            Self::Missing(message) | Self::Other(message) => message,
+            Self::Missing(message) | Self::StartupSecrets(message) | Self::Other(message) => message,
         }
     }
 }
@@ -256,7 +324,9 @@ impl DatabaseKeyError {
 impl std::fmt::Display for DatabaseKeyError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Missing(message) | Self::Other(message) => f.write_str(message),
+            Self::Missing(message) | Self::StartupSecrets(message) | Self::Other(message) => {
+                f.write_str(message)
+            }
         }
     }
 }
@@ -268,8 +338,10 @@ pub(crate) fn load_or_create_database_encryption_key(
     path: &Path,
     database_path: &Path,
 ) -> Result<String, DatabaseKeyError> {
-    let mut store = SystemKeyring::new(DATABASE_ENCRYPTION_KEYRING_USERNAME);
-    load_or_create_database_encryption_key_with_store(path, database_path, &mut store)
+    startup::with_readable_item(path, DATABASE_ENCRYPTION_KEYRING_USERNAME, |store| {
+        load_or_create_database_encryption_key_with_store(path, database_path, store)
+    })
+    .map_err(DatabaseKeyError::StartupSecrets)?
 }
 
 /// Replace the durable database encryption key in the OS keychain (with the
@@ -281,8 +353,9 @@ pub(crate) fn save_database_encryption_key(
     credential: &str,
 ) -> Result<(), String> {
     let path = database_encryption_key_path(app)?;
-    let mut store = SystemKeyring::new(DATABASE_ENCRYPTION_KEYRING_USERNAME);
-    save_database_encryption_key_with_store(&path, &mut store, credential)
+    startup::with_item(&path, DATABASE_ENCRYPTION_KEYRING_USERNAME, |store| {
+        save_database_encryption_key_with_store(&path, store, credential)
+    })?
 }
 
 /// Replace the durable instance credential key after a v2 recovery kit has
@@ -292,8 +365,9 @@ pub(crate) fn save_credential_encryption_key(
     credential: &str,
 ) -> Result<(), String> {
     let path = credential_encryption_key_path(app)?;
-    let mut store = SystemKeyring::new(CREDENTIAL_ENCRYPTION_KEYRING_USERNAME);
-    save_credential_encryption_key_with_store(&path, &mut store, credential)
+    startup::with_item(&path, CREDENTIAL_ENCRYPTION_KEYRING_USERNAME, |store| {
+        save_credential_encryption_key_with_store(&path, store, credential)
+    })?
 }
 
 pub(crate) fn generate_recovered_v1_credential_encryption_key() -> Result<String, String> {
@@ -314,30 +388,17 @@ pub(crate) fn load_or_create_credential_encryption_key(
     path: &Path,
     database_path: &Path,
 ) -> Result<String, String> {
-    let mut store = SystemKeyring::new(CREDENTIAL_ENCRYPTION_KEYRING_USERNAME);
-    load_or_create_credential_encryption_key_with_store(path, database_path, &mut store)
+    startup::with_readable_item(path, CREDENTIAL_ENCRYPTION_KEYRING_USERNAME, |store| {
+        load_or_create_credential_encryption_key_with_store(path, database_path, store)
+    })?
 }
 
 /// Durable record that this install's credential key lives in the OS
 /// keychain. It sits next to the key file and is written whenever the
 /// keychain returns or accepts the key.
 ///
-/// A keychain error means different things on different installs. On a
-/// host with no working keychain (file mode, such as headless Linux without
-/// a Secret Service), every keychain call errors and the app-data file is
-/// the real store. On a keychain install, an error is transient (locked,
-/// prompt dismissed, timeout) and the keychain may still hold the key. The
-/// error text cannot separate the two, so this marker does.
-///
-/// Failure modes:
-/// - An install upgraded from a build without the marker has none until
-///   its first start with a working keychain. An outage before that gets
-///   the file-mode behaviour, which is the behaviour before the marker.
-/// - If the marker is lost together with the key file, the install is
-///   treated as file mode and a keychain error reaches the lost-key path.
-/// - If the keychain goes away for good after the marker was written, a
-///   missing key stays a retryable error instead of the lost-key path.
-///   Deleting the marker file restores the file-mode behaviour.
+/// If a later save fails, a stale keychain entry could shadow a new value
+/// written only to the fallback file. This marker keeps that save retryable.
 const CREDENTIAL_KEY_IN_KEYCHAIN_MARKER_FILE: &str = "credential-encryption-key.in-keychain";
 
 fn credential_key_in_keychain_marker(key_path: &Path) -> PathBuf {
@@ -430,8 +491,9 @@ pub(crate) fn save_owner_credential<R: Runtime>(
     credential: &str,
 ) -> Result<(), String> {
     let path = owner_credential_path(app)?;
-    let mut store = SystemKeyring::owner();
-    save_owner_credential_with_store(&path, &mut store, credential)
+    startup::with_item(&path, OWNER_KEYRING_USERNAME, |store| {
+        save_owner_credential_with_store(&path, store, credential)
+    })?
 }
 
 pub(crate) fn owner_password_owner_set_marker_path<R: Runtime>(
@@ -1384,7 +1446,7 @@ fn open_owner_password_window(app: &AppHandle) {
         OWNER_PASSWORD_WINDOW_LABEL,
         WebviewUrl::App("owner-password.html".into()),
     )
-    .title("DataConnect - Set owner password")
+    .title("DataConnect - Set a password")
     .inner_size(520.0, 420.0)
     .min_inner_size(460.0, 360.0)
     .center()
@@ -1392,6 +1454,17 @@ fn open_owner_password_window(app: &AppHandle) {
     .build();
     match result {
         Ok(window) => {
+            let app = app.clone();
+            window.on_window_event(move |event| {
+                if !matches!(event, WindowEvent::Destroyed) {
+                    return;
+                }
+                if let Some(console) = app.get_webview_window(crate::unified::CONSOLE_WINDOW_LABEL) {
+                    let _ = console.eval(
+                        "window.dispatchEvent(new Event('dataconnect:password-window-closed'))",
+                    );
+                }
+            });
             let _ = window.show();
             let _ = window.set_focus();
         }
@@ -1480,8 +1553,9 @@ pub(crate) async fn set_desktop_owner_password<R: Runtime>(
 /// a credential: a status check is not a boot path.
 pub(crate) fn owner_credential_exists(app: &AppHandle) -> Result<bool, String> {
     let path = owner_credential_path(app)?;
-    let mut store = SystemKeyring::owner();
-    owner_credential_exists_with_store(&path, &mut store)
+    startup::with_item(&path, OWNER_KEYRING_USERNAME, |store| {
+        owner_credential_exists_with_store(&path, store)
+    })?
 }
 
 /// Constant-time check of a submitted password against the one owner
@@ -1491,8 +1565,9 @@ pub(crate) fn owner_credential_exists(app: &AppHandle) -> Result<bool, String> {
 /// `owner_credential_exists` first.
 pub(crate) fn verify_owner_credential(app: &AppHandle, submitted: &str) -> Result<bool, String> {
     let path = owner_credential_path(app)?;
-    let mut store = SystemKeyring::owner();
-    verify_owner_credential_with_store(&path, &mut store, submitted)
+    startup::with_item(&path, OWNER_KEYRING_USERNAME, |store| {
+        verify_owner_credential_with_store(&path, store, submitted)
+    })?
 }
 
 fn owner_credential_exists_with_store(
@@ -1705,7 +1780,10 @@ fn load_or_create_secret_with_store_inner(
         Err(error) => Some(error),
     };
 
-    if path.exists() {
+    if path
+        .try_exists()
+        .map_err(|error| format!("Could not inspect the {label} file: {error}"))?
+    {
         let credential = read_secret(path, label)?;
         if keyring_error.is_none() && store.save(&credential).is_ok() {
             log::info!("{label} store: OS keychain");
@@ -1818,14 +1896,12 @@ fn read_secret(path: &Path, label: &str) -> Result<String, String> {
 }
 
 pub(crate) fn database_is_encrypted(path: &Path) -> Result<bool, String> {
-    if !path.exists() {
-        return Ok(false);
-    }
-    if fs::metadata(path)
-        .map_err(|error| format!("Could not inspect the database file: {error}"))?
-        .len()
-        == 0
-    {
+    let metadata = match fs::metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(format!("Could not inspect the database file: {error}")),
+    };
+    if metadata.len() == 0 {
         return Ok(false);
     }
 
@@ -1839,7 +1915,10 @@ pub(crate) fn database_is_encrypted(path: &Path) -> Result<bool, String> {
 }
 
 fn database_contains_sealed_credentials(path: &Path) -> Result<bool, String> {
-    if !path.exists() {
+    if !path
+        .try_exists()
+        .map_err(|error| format!("Could not inspect the database file: {error}"))?
+    {
         return Ok(false);
     }
     if database_is_encrypted(path)? {

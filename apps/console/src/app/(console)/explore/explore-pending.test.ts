@@ -232,7 +232,9 @@ test("W3: the Load-more pending indicator mounts at the BUTTON / insertion point
   const feedDaysIdx = feedBodySrc.indexOf("<FeedDays");
   const skeletonIdx = feedBodySrc.indexOf('<LoadMoreSkeleton label="Loading more records…" />');
   const spinnerIdx = feedBodySrc.indexOf('className="rr-x-loadmore__spinner"');
-  const buttonIdx = feedBodySrc.indexOf('className="rr-x-loadmore"');
+  const buttonIdx = feedBodySrc.indexOf(
+    'className="rr-x-loadmore"\n          disabled={loadMoreDisabled(isPending)}'
+  );
 
   assert.ok(feedDaysIdx >= 0, "FeedBody renders the loaded rows (FeedDays)");
   assert.ok(skeletonIdx >= 0, "FeedBody renders the insertion-point skeleton");
@@ -299,7 +301,7 @@ test("W3: the skeleton is decorative (aria-hidden) with a sibling polite live an
   );
   // It contains no focusable elements → it cannot steal focus from the button.
   const compStart = CANVAS_SRC.indexOf("function LoadMoreSkeleton");
-  const compEnd = CANVAS_SRC.indexOf("function FeedStatusLine");
+  const compEnd = CANVAS_SRC.indexOf("function ExploreScopeLine");
   const compSrc = CANVAS_SRC.slice(compStart, compEnd);
   assert.ok(compStart >= 0 && compEnd > compStart, "LoadMoreSkeleton component bounds located");
   assert.ok(
@@ -337,17 +339,8 @@ test("W3: skeleton shimmer keyframe is gated behind prefers-reduced-motion (no u
   const skelBlock = BRAND_CSS_SRC.indexOf(".rr-x-loadmore-skeleton {");
   assert.ok(skelBlock >= 0, ".rr-x-loadmore-skeleton CSS present");
 
-  // The bar's `animation:` declaration must appear ONLY inside a
-  // prefers-reduced-motion: no-preference block — never as a base rule.
-  const reducedMotionBlocks = BRAND_CSS_SRC.match(/@media \(prefers-reduced-motion: no-preference\) \{[\s\S]*?\n\}/g);
-  assert.ok(reducedMotionBlocks && reducedMotionBlocks.length > 0, "reduced-motion no-preference blocks present");
-  const motionGuarded = reducedMotionBlocks.some(
-    (block) => block.includes(".rr-x-skel-bar") && block.includes("rr-x-row-pending-sweep")
-  );
-  assert.ok(
-    motionGuarded,
-    "the skeleton shimmer (rr-x-row-pending-sweep) must live inside a prefers-reduced-motion: no-preference block"
-  );
+  assert.doesNotMatch(BRAND_CSS_SRC, /@keyframes rr-x-row-pending-sweep|animation:\s*rr-x-row-pending-sweep/,
+    "skeletons must not sweep background paint");
 
   // The base `.rr-x-skel-bar` rule must NOT carry an `animation:` (static fallback).
   const baseSkelBar = BRAND_CSS_SRC.slice(
