@@ -18,6 +18,7 @@ import type { RevokeConnectionFailure } from "./[connector]/actions.ts";
 import type { RunConnectorNowOptions, RunNowResult } from "./actions.ts";
 import { sourcesNeedsLabel, connectorReinstallWords } from "../lib/source-status-words.ts";
 import { NEED_ORDER, needGroupLine, needGroupNames } from "../lib/need-groups.ts";
+import { preserveRemovalConfirmation } from "./preserve-removal-confirmation.ts";
 import { CONTINUE_SETUP_LABEL, REMOVE_KEEP_LABEL, VIEW_SYNC_LABEL } from "./sources-copy.ts";
 import { RETRY_AFTER_FAILURE_LABEL } from "../lib/sync-cause.ts";
 import { SourceRowStatus } from "./source-row-status.tsx";
@@ -390,7 +391,7 @@ function RevokeCeremony({ action, connectionId, onCancel }: { action: RevokeActi
     return (await action(formData)) ?? undefined;
   }, undefined);
   return (
-    <form action={submit} className="rr-s-confirm" data-testid="sources-revoke-ceremony">
+    <form action={submit} className="rr-s-confirm" data-testid="sources-revoke-ceremony" ref={preserveRemovalConfirmation}>
       <input name="connection_id" type="hidden" value={connectionId} />
       <p>This stops future syncs and signs out its saved browser session. Its saved records stay, and apps you allowed can still read them.</p>
       <label><input checked={confirmed} name="confirm_revoke" onChange={(event) => setConfirmed(event.currentTarget.checked)} type="checkbox" value="yes" /> Stop syncing this data source; keep its records.</label>
