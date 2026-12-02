@@ -28,7 +28,10 @@ test("setup never issues a loopback command as an address for another computer",
     assert.equal(minted, 0);
     const local = await createProgramCommandAction("practice", true);
     assert.equal(local.kind, "waiting");
-    assert.ok(local.kind === "waiting" && local.local && local.command.includes(origin.value));
+    assert.ok(local.kind === "waiting" && local.reach === "this-computer" && local.command.includes(origin.value));
+    assert.ok(local.displayCommand.includes("--code ••••••"));
+    assert.ok(!local.displayCommand.includes("practice-code"));
+    assert.equal(local.expiresInMinutes, 15);
     assert.equal(minted, 1);
 
     process.env.PDPP_MANAGED_DESKTOP_HOST = "1";
@@ -41,14 +44,14 @@ test("setup never issues a loopback command as an address for another computer",
       verification: { status: "verified", validUntil: { known: true, value: new Date(Date.now() + 30_000).toISOString() } },
     };
     const remote = await createProgramCommandAction("practice");
-    assert.ok(remote.kind === "waiting" && !remote.local && remote.command.includes(route.origin));
+    assert.ok(remote.kind === "waiting" && remote.reach === "public" && remote.command.includes(route.origin));
     route.verification.validUntil.value = new Date(Date.now() - 30_000).toISOString();
     assert.deepEqual(await createProgramCommandAction("practice"), { kind: "local-only" });
     assert.equal(minted, 2);
 
     origin.value = "http://192.168.8.9:7664";
     const network = await createProgramCommandAction("practice");
-    assert.ok(network.kind === "waiting" && !network.local && network.command.includes(origin.value));
+    assert.ok(network.kind === "waiting" && network.reach === "private-network" && network.command.includes(origin.value));
   } finally {
     if (saved === undefined) delete process.env.PDPP_MANAGED_DESKTOP_HOST;
     else process.env.PDPP_MANAGED_DESKTOP_HOST = saved;

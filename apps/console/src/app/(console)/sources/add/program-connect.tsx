@@ -3,7 +3,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { CopyButton } from "@pdpp/operator-ui/components/copy-button";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { programCopy } from "./connect-copy.ts";
@@ -14,6 +13,28 @@ import { copyText, type CopyOutcome } from "../../settings/copy-text.ts";
 
 const CHECK_IN_INTERVAL_MS = 3000;
 
+function copySetupCommand(command: string): CopyOutcome | Promise<CopyOutcome> {
+  if (window.isSecureContext) {
+    return copyText(command);
+  }
+  // The Clipboard API is unavailable over plain HTTP on a private network.
+  function onCopy(event: ClipboardEvent) {
+    if (!event.clipboardData) {
+      return;
+    }
+    event.clipboardData.setData("text/plain", command);
+    event.preventDefault();
+  }
+  document.addEventListener("copy", onCopy);
+  try {
+    return document.execCommand("copy") ? "copied" : "failed";
+  } catch {
+    return "failed";
+  } finally {
+    document.removeEventListener("copy", onCopy);
+  }
+}
+
 export type ProgramView =
   | ProgramCommandResult
   | { readonly kind: "preparing" }
@@ -22,10 +43,9 @@ export type ProgramView =
 
 /** What the person sees for a program they run themselves. Pure, so every state renders in a test. */
 export function ProgramConnectBody({ name, onRetry, onSetupHere, view }: { name: string; onRetry: () => void; onSetupHere: () => void; view: ProgramView }) {
-  const [copyOutcome, setCopyOutcome] = useState<CopyOutcome | null>(null);
   let instructions: string | null = null;
   if (view.kind === "checked-in") instructions = programCopy.startStep;
-  if (view.kind === "waiting") instructions = view.local ? programCopy.localTerminal : programCopy.terminal;
+  if (view.kind === "waiting") instructions = view.reach === "this-computer" ? programCopy.localTerminal : programCopy.terminal;
   return (
     <div className="grid max-w-2xl gap-4" data-testid="program-connect">
       {view.kind === "preparing" ? <p role="status">{programCopy.preparing}</p> : null}
@@ -47,20 +67,19 @@ export function ProgramConnectBody({ name, onRetry, onSetupHere, view }: { name:
         </p>
       ) : null}
       {view.kind === "waiting" ? (
-        <div className="flex min-w-0 items-center gap-2 rounded-md border border-border/70 bg-muted/30 px-3 py-2">
-          <code className="pdpp-caption min-w-0 flex-1 overflow-x-auto whitespace-nowrap font-mono text-foreground" data-testid="program-command">
-            {view.command}
-          </code>
-          <CopyButton ariaLabel="Copy the command" value={view.command} />
-        </div>
+        <>
+          {view.reach === "private-network" ? <p>{programCopy.sameNetwork} {programCopy.otherNetworks} <Link className="underline underline-offset-2" href="/settings/remote-access">{programCopy.remoteAccess}</Link>.</p> : null}
+          <div className="grid gap-2">
+            <code className="pdpp-caption break-all rounded-md border border-border/70 bg-muted/30 px-3 py-2 font-mono text-foreground" data-testid="program-command">
+              {view.displayCommand}
+            </code>
+            <p className="pdpp-caption text-muted-foreground">{programCopy.enrollmentLifetime(view.expiresInMinutes)}</p>
+            <ProgramCopyButton command={view.command} copy={copySetupCommand} failure={programCopy.copySetupFailed} label={programCopy.copySetup} />
+          </div>
+        </>
       ) : null}
       {view.kind === "checked-in" ? (
-        <div>
-          <Button tone="outlined" onClick={() => void copyText(view.command).then(setCopyOutcome)} type="button">
-            {copyOutcome === "copied" ? programCopy.copied : programCopy.copySync}
-          </Button>
-          {copyOutcome && copyOutcome !== "copied" ? <p role="status">{programCopy.copyFailed}</p> : null}
-        </div>
+        <ProgramCopyButton command={view.command} copy={copyText} failure={programCopy.copyFailed} label={programCopy.copySync} />
       ) : null}
       {view.kind === "waiting" || view.kind === "checked-in" || view.kind === "synced" ? (
         <p className="pdpp-caption text-muted-foreground" role="status">
@@ -74,6 +93,27 @@ export function ProgramConnectBody({ name, onRetry, onSetupHere, view }: { name:
           ) : null}
         </p>
       ) : null}
+    </div>
+  );
+}
+
+function ProgramCopyButton({ command, copy, failure, label }: {
+  command: string;
+  copy: (command: string) => CopyOutcome | Promise<CopyOutcome>;
+  failure: string;
+  label: string;
+}) {
+  const [copied, setCopied] = useState<{ command: string; outcome: CopyOutcome } | null>(null);
+  const outcome = copied?.command === command ? copied.outcome : null;
+  async function copyCommand() {
+    setCopied({ command, outcome: await copy(command) });
+  }
+  return (
+    <div>
+      <Button aria-label={label} tone="outlined" onClick={copyCommand} type="button">
+        {outcome === "copied" ? programCopy.copied : label}
+      </Button>
+      {outcome && outcome !== "copied" ? <p role="status">{failure}</p> : null}
     </div>
   );
 }

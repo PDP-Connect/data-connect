@@ -15,8 +15,10 @@ import { forwardReachability } from "../../settings/reachability-forward.ts";
 import { hasCurrentRouteProof, routeHeadline, type RouteDisplayInput } from "../../settings/route-display.ts";
 import { canonicalConnectorKey } from "pdpp-reference-implementation/connection-setup-plan";
 
+const ENROLLMENT_LIFETIME_MINUTES = 15;
+
 export type ProgramCommandResult =
-  | { command: string; issuedAt: string; kind: "waiting"; local: boolean }
+  | { command: string; displayCommand: string; expiresInMinutes: number; issuedAt: string; kind: "waiting"; reach: "this-computer" | "private-network" | "public" }
   | { kind: "local-only" | "remote-required" }
   | { kind: "failed"; message: string };
 
@@ -43,14 +45,17 @@ export async function createProgramCommandAction(connectorKey: string, allowLoca
     const issuedAt = new Date().toISOString();
     const code = await createDeviceEnrollmentCode({
       connector_id: enrollmentKey,
-      expires_in_seconds: 900,
+      expires_in_seconds: ENROLLMENT_LIFETIME_MINUTES * 60,
       local_binding_name: "this-computer",
     });
+    const setup = { baseUrl: new URL(baseUrl).origin, connectorId: enrollmentKey };
     return {
-      command: pdppLocalCollectorSetupCommand({ baseUrl: new URL(baseUrl).origin, code: code.enrollment_code, connectorId: enrollmentKey }),
+      command: pdppLocalCollectorSetupCommand({ ...setup, code: code.enrollment_code }),
+      displayCommand: pdppLocalCollectorSetupCommand({ ...setup, code: "••••••" }),
+      expiresInMinutes: ENROLLMENT_LIFETIME_MINUTES,
       issuedAt,
       kind: "waiting",
-      local,
+      reach,
     };
   } catch (error) {
     return { kind: "failed", message: error instanceof Error ? error.message : String(error) };
