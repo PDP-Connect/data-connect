@@ -697,6 +697,34 @@ export class LocalDeviceOutbox {
     return row ? rowToItem(row) : null;
   }
 
+  /**
+   * The cursors a budget-stopped scan left for its next run, or null when none
+   * were saved or they were saved against a different `basis` (the state, scope
+   * and connector the scan started from).
+   */
+  readScanResume(input: { basis: string; sourceInstanceId: string }): Record<string, unknown> | null {
+    const row = this.#db
+      .prepare("SELECT basis, cursors_json FROM local_device_scan_resume WHERE source_instance_id = ?")
+      .get(input.sourceInstanceId);
+    if (!isRecord(row) || row.basis !== input.basis || typeof row.cursors_json !== "string") {
+      return null;
+    }
+    const cursors: unknown = JSON.parse(row.cursors_json);
+    return isRecord(cursors) ? cursors : null;
+  }
+
+  saveScanResume(input: { basis: string; cursors: Readonly<Record<string, unknown>>; sourceInstanceId: string }): void {
+    this.#db
+      .prepare(
+        "INSERT OR REPLACE INTO local_device_scan_resume (source_instance_id, basis, cursors_json) VALUES (?, ?, ?)"
+      )
+      .run(input.sourceInstanceId, input.basis, JSON.stringify(input.cursors));
+  }
+
+  clearScanResume(sourceInstanceId: string): void {
+    this.#db.prepare("DELETE FROM local_device_scan_resume WHERE source_instance_id = ?").run(sourceInstanceId);
+  }
+
   deleteSucceeded(id: string): boolean {
     const result = this.#db.prepare("DELETE FROM local_device_outbox WHERE id = ? AND status = 'succeeded'").run(id);
     return Number(result.changes) === 1;
@@ -1464,6 +1492,7 @@ export class LocalDeviceOutbox {
     this.#applySchemaV4();
     this.#applySchemaV5();
     this.#applySchemaV6();
+    this.#applyScanResumeTable();
     if (version < CURRENT_SCHEMA_VERSION) {
       this.#db.exec(`PRAGMA user_version = ${CURRENT_SCHEMA_VERSION}`);
     }
@@ -1619,6 +1648,22 @@ export class LocalDeviceOutbox {
         this.#db.exec(`ALTER TABLE local_device_terminal_coverage_receipts ADD COLUMN ${name} ${type}`);
       }
     }
+  }
+
+  /**
+   * The saved position of a scan the per-run budget stopped. One row per source,
+   * replaced on each stop and removed when the scan finishes, so it never grows.
+   * It is an additive table: an older collector that opens the file ignores it,
+   * so `user_version` stays where it was.
+   */
+  #applyScanResumeTable(): void {
+    this.#db.exec(`
+      CREATE TABLE IF NOT EXISTS local_device_scan_resume (
+        source_instance_id TEXT PRIMARY KEY,
+        basis TEXT NOT NULL,
+        cursors_json TEXT NOT NULL
+      );
+    `);
   }
 
   /** Schema v5 — latest acknowledged coverage survives outbox pruning. */
