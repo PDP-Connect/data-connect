@@ -29,7 +29,7 @@ export function OneSyncView({ model, offset, practice = false }: { model: OneSyn
     : m.outcome === "needs_you" ? (waiting ?? "Needs you to finish signing in.")
     : m.outcome === "could_not_start" ? "DataConnect could not start this sync."
     : m.outcome === "stopped" ? "You stopped this. What was copied before you stopped is kept."
-    : m.outcome === "interrupted" ? "Interrupted when DataConnect restarted."
+    : m.outcome === "interrupted" ? "Stopped when DataConnect closed. What it had copied is kept."
     : m.total && m.total > 0 ? `Copied ${m.total.toLocaleString("en-US")} record${m.total === 1 ? "" : "s"} before the sync failed.`
     : `Failed${took ? ` after ${took}` : ""}.`;
   const cause = resolveSyncCause(m.evidence ?? {reason:m.cause},m.currentSource?.serviceName ?? m.name);

@@ -4983,7 +4983,8 @@ fn decide_console_navigation(url: &tauri::Url, console_origin: &tauri::Url) -> b
 enum NavigationPolicy {
     AllowInternal,
     RestartDesktop,
-    RefuseRestartAttached,
+    QuitDesktop,
+    RefuseDesktopActionAttached,
     OpenExternally,
     /// Attached to a remote server: the page comes from that server, and
     /// the webview gives no signal that the owner clicked, so the owner
@@ -4997,9 +4998,19 @@ fn console_navigation_policy(
     console_origin: &tauri::Url,
     attached: bool,
 ) -> NavigationPolicy {
-    if is_desktop_restart_url(url, console_origin) {
+    if is_console_origin(url, console_origin)
+        && url.path() == "/__desktop/quit"
+        && url.query().is_none()
+        && url.fragment().is_none()
+    {
         if attached {
-            NavigationPolicy::RefuseRestartAttached
+            NavigationPolicy::RefuseDesktopActionAttached
+        } else {
+            NavigationPolicy::QuitDesktop
+        }
+    } else if is_desktop_restart_url(url, console_origin) {
+        if attached {
+            NavigationPolicy::RefuseDesktopActionAttached
         } else {
             NavigationPolicy::RestartDesktop
         }
@@ -5037,11 +5048,18 @@ fn decide_console_navigation_with(
             log::info!("{}", console_navigation_notice(url, "allowed-internal"));
             return true;
         }
+        NavigationPolicy::QuitDesktop => {
+            if let Some(app) = NAVIGATION_DIALOG_APP.get() {
+                app.exit(0);
+            } else {
+                log::warn!("on_navigation: no app handle for quit; not quitting");
+            }
+        }
         NavigationPolicy::RestartDesktop => {
             log::info!("{}", console_navigation_notice(url, "restart-requested"));
             restart();
         }
-        NavigationPolicy::RefuseRestartAttached => {
+        NavigationPolicy::RefuseDesktopActionAttached => {
             log::warn!(
                 "{}",
                 console_navigation_notice(url, "refused (attached server)")
@@ -10202,6 +10220,22 @@ setInterval(() => {}, 1000);
         let asked = asked.lock().unwrap().clone();
         let opened = opened.lock().unwrap().clone();
         (allowed, asked, opened)
+    }
+
+    #[test]
+    fn quit_navigation_is_only_allowed_for_the_local_console() {
+        let console: tauri::Url = "http://127.0.0.1:4310/".parse().unwrap();
+        let quit: tauri::Url = "http://127.0.0.1:4310/__desktop/quit".parse().unwrap();
+        assert_eq!(
+            console_navigation_policy(&quit, &console, false),
+            NavigationPolicy::QuitDesktop
+        );
+        assert_eq!(
+            console_navigation_policy(&quit, &console, true),
+            NavigationPolicy::RefuseDesktopActionAttached
+        );
+        let other: tauri::Url = "http://127.0.0.1:4311/__desktop/quit".parse().unwrap();
+        assert_eq!(console_navigation_policy(&other, &console, false), NavigationPolicy::Refuse);
     }
 
     #[test]
