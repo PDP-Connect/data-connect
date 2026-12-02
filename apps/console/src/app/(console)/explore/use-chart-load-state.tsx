@@ -1,3 +1,6 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
 import { useEffect, useRef, useState } from "react";
 import type { BucketSeries } from "@pdpp/operator-ui/explore/over-time-chart";
 import { Button } from "../components/button.tsx";
