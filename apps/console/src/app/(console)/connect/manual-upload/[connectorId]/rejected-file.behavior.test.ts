@@ -126,8 +126,9 @@ test("server file errors explain the reason and a successful check shows plain f
     const preview = container.querySelector<HTMLButtonElement>('button[value="preview"]');
     assert.ok(input && preview);
     Object.defineProperty(input, "files", { value: [new dom.window.File(["sample"], "activities.csv")] });
-    await act(() => {
+    await act(async () => {
       preview.form?.dispatchEvent(new dom.window.SubmitEvent("submit", { bubbles: true, cancelable: true, submitter: preview }));
+      await Promise.resolve();
     });
     const alert = container.querySelector('[role="alert"]');
     assert.ok(alert?.textContent?.includes("This file doesn’t match the format of a supported export from Strava."));
@@ -135,8 +136,9 @@ test("server file errors explain the reason and a successful check shows plain f
     assert.ok(!alert?.textContent?.includes("/private/path"));
 
     code = null;
-    await act(() => {
+    await act(async () => {
       preview.form?.dispatchEvent(new dom.window.SubmitEvent("submit", { bubbles: true, cancelable: true, submitter: preview }));
+      await Promise.resolve();
     });
     const result = container.querySelector('[data-testid="manual-upload-preview"]')?.textContent ?? "";
     assert.ok(result.includes("activities.csv"));
