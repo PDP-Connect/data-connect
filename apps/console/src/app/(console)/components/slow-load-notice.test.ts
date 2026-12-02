@@ -23,9 +23,10 @@ test("a long read shows a message only after eight seconds", async (t) => {
     for (const key of Object.keys(globals)) Reflect.deleteProperty(globalThis, key);
   });
 
-  await act(() => root.render(createElement(LoadingRegion, { children: "Placeholder", label: "records", showSlowLoad: true })));
+  await act(() => root.render(createElement(LoadingRegion, { children: createElement("h1", null, "Explore"), label: "records", showSlowLoad: true })));
   await act(() => t.mock.timers.tick(7999));
   assert.doesNotMatch(container.textContent ?? "", /taking longer/i);
   await act(() => t.mock.timers.tick(1));
-  assert.match(container.textContent ?? "", /taking longer/i);
+  assert.match(container.textContent ?? "", /Explore.*taking longer/i);
+  assert.equal(container.querySelector("[aria-busy] [role=status]"), null);
 });

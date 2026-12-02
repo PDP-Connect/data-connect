@@ -424,19 +424,22 @@ test("an active retry takes precedence over a stale failure verdict on the sourc
   assert.match(sourceStateSentence(running, options).text, /^Syncing now\./);
 });
 
-test("started time comes only from an active last run", () => {
-  const collecting = { ...healthyState, resolver: "collecting" as const };
-  const lastRun = fixture(11).last_run;
-  assert.ok(lastRun);
-  const notActive = source({
-    owner_state: { ...collecting, evidence_as_of: "2026-11-21T12:00:00.000Z" },
-    last_run: { ...lastRun, started_at: "2026-11-21T12:00:00.000Z", status: "succeeded" },
+test("a run whose process is gone never shows as syncing from an older collecting verdict", () => {
+  const lastRun = fixture(11).last_run!;
+  const stale = source({
+    owner_state: { ...healthyState, resolver: "collecting" },
+    last_run: { ...lastRun, status: "failed", terminal_reason: "orphaned_started_run" },
+    schedule: { ...fixture(12).schedule!, active_run_id: lastRun.run_id! },
   });
-  assert.equal(sourceStateSentence(notActive, { now: NOW, name: "Example source" }).text, "Syncing now.");
+  assert.notEqual(sourceStatusWords(stale, { now: NOW }).row, 11);
+  assert.doesNotMatch(sourceStateSentence(stale, { now: NOW, name: "Example source" }).text, /Syncing now/);
+});
 
-  for (const status of ["pending", "started", "in_progress", "running"]) {
+test("started time comes from the active run", () => {
+  const lastRun = fixture(11).last_run!;
+  for (const status of ["pending", "started", "in_progress"]) {
     const active = source({
-      owner_state: { ...collecting, evidence_as_of: "2026-11-21T12:00:00.000Z" },
+      owner_state: { ...healthyState, resolver: "collecting" },
       last_run: { ...lastRun, started_at: "2026-11-24T11:55:00.000Z", status },
     });
     assert.equal(sourceStateSentence(active, { now: NOW, name: "Example source" }).text, "Syncing now. Started 5 minutes ago.", status);

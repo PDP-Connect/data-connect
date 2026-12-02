@@ -230,11 +230,9 @@ function lifecycleRow(
     requiredAction.target?.kind === "sync" &&
     Boolean(source.connection_health.conditions?.some(condition =>
       condition.type === "AttentionClear" && condition.reason === "otp_required" && condition.status !== "true"));
-  const scheduleRunId = options.scheduleConfirmed === false ? null : source.schedule?.active_run_id;
-  const activeRunId = scheduleRunId ?? (activeRun ? lastRun.run_id : null);
-  const waitingOnActiveRun = waitingForCode && requiredAction.target?.run_id === activeRunId;
-  if (!projection.paused && (activeRun || scheduleRunId) && !waitingOnActiveRun) {
-    return syncingStatus(activeRun ? lastRun.started_at ?? null : null, options.now);
+  const waitingOnActiveRun = waitingForCode && requiredAction.target?.run_id === lastRun?.run_id;
+  if (!projection.paused && activeRun && !waitingOnActiveRun) {
+    return syncingStatus(lastRun.started_at ?? null, options.now);
   }
 
   switch (source.terminal_setup_disposition) {
@@ -334,9 +332,6 @@ function lifecycleRow(
   }
   if (resolver === "setup_in_progress") {
     return { row: 9, words: "Setup in progress", tone: "attention", action: action("continue_setup", "Continue setup", true) , sentence: { text: "Setup is in progress.", slot: null }, problem: true };
-  }
-  if (resolver === "collecting" || (!source.owner_state && projection.renderedStatus.kind === "pending")) {
-    return syncingStatus(lastRun?.status === "running" ? lastRun.started_at : null, options.now);
   }
   return null;
 }

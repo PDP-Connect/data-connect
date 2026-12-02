@@ -36,10 +36,10 @@ export function LoadingRegion({ children, className = "min-w-0", label, showSlow
       <span className="sr-only" role="status">
         Loading {label}…
       </span>
-      {showSlowLoad ? <SlowLoadNotice /> : null}
       <div aria-busy="true" className={className}>
         {children}
       </div>
+      {showSlowLoad ? <SlowLoadNotice /> : null}
     </div>
   );
 }
