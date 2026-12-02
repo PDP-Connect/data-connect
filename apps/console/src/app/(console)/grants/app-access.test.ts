@@ -300,3 +300,11 @@ test("a removed source with a later expiry does not set the app's expiry", () =>
   assert.equal(app?.state, "reading");
   assert.equal(app?.expiresAt, "2026-12-02T00:00:00Z");
 });
+
+test("app and setup guidance use US spelling of recognize", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const apps = await readFile(new URL("./apps-groups.tsx", import.meta.url), "utf8");
+  const setup = await readFile(new URL("../lib/source-setup-presentation.ts", import.meta.url), "utf8");
+  assert.doesNotMatch(apps, /recognis/i);
+  assert.doesNotMatch(setup, /recognis/i);
+});
