@@ -3636,7 +3636,13 @@ export function retainDeclaredSourceIdentity(manifestJson: string, previousManif
   }
   const retainedDeclaredId = declaredCurrentSourceIdOf(manifestRecordOf(previousManifest));
   const declaredSourceId = retainedDeclaredId === sourceIdOfDeclaration(declaration) ? retainedDeclaredId : undefined;
-  if (declaredSourceId === undefined) {
+  const previousDeclaration = sourceDeclarationOf(previousManifest);
+  const previousExtensions = isRecord(previousDeclaration?.extensions) ? previousDeclaration.extensions : undefined;
+  const previousCollection = previousExtensions?.[COLLECTION_PROFILE_URI];
+  if (declaredSourceId === undefined || (
+    isRecord(manifest.source) && manifest.source.id === declaredSourceId &&
+    !(isRecord(previousCollection) && previousCollection.declared_source_id === declaredSourceId)
+  )) {
     return manifestJson;
   }
   manifest.source_declaration = retainDeclaredCollectionSourceIdentity(declaration, declaredSourceId);

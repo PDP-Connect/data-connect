@@ -2132,6 +2132,9 @@ export function validateConnectorManifest(
     skipCursorFieldSortCheck?: boolean;
   } = {}
 ): void {
+  if (Object.hasOwn(manifest, "legacy_source_ids")) {
+    throw invalidConnectorManifest("legacy_source_ids is retired; omit it", code);
+  }
   const hasConnectorId = isNonEmptyString(manifest.connector_id);
   const hasConnectorKey = isNonEmptyString(manifest.connector_key);
   if (!(hasConnectorId || hasConnectorKey)) {

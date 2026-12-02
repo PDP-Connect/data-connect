@@ -25,6 +25,7 @@ import {
 } from "../server/connector-install/index.ts";
 import { getConnectorActivation, listRunnableConnectorActivations } from "../server/connector-install/activation-authority.ts";
 import { installedConnectorManifestRegistration } from "../server/connector-install/manifest-registration.ts";
+import { validateConnectorManifest } from "../server/connector-manifest-validation.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { bootstrapPostgresSchema, closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { queryRecords } from "../server/records.ts";
@@ -55,6 +56,10 @@ test("connector manifests no longer advertise the retired legacy source identity
     readFileSync(new URL("../runtime/connector-manifest.schema.json", import.meta.url), "utf8")
   ) as { properties?: Record<string, unknown> };
   assert.equal("legacy_source_ids" in (schema.properties ?? {}), false);
+});
+
+test("new manifests reject the retired legacy source identities field", () => {
+  assert.throws(() => validateConnectorManifest({ ...profileFor("1.0.0"), legacy_source_ids: [] }), /legacy_source_ids is retired/);
 });
 
 type Backend = "sqlite" | "postgres";
