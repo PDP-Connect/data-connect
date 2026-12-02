@@ -2,18 +2,20 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { getRsInternalUrl } from "../lib/owner-token.ts";
+import { desktopRestartOffer } from "../settings/desktop-restart.ts";
 import { isManagedDesktopHost } from "../settings/settings-host.ts";
 import { getProductIdentity } from "../lib/product-identity.ts";
 import { ServerUnreachableView } from "./server-unreachable-view.tsx";
 
 export function ServerUnreachable() {
   const desktop = isManagedDesktopHost(null);
+  const restart = desktopRestartOffer();
   return (
     <ServerUnreachableView
       appVersion={getProductIdentity().version}
       desktop={desktop}
-      launchId={process.env.PDPP_DESKTOP_LAUNCH_ID ?? ""}
-      restartViaNavigation={process.env.PDPP_DESKTOP_RESTART_VIA_NAVIGATION === "1"}
+      launchId={restart.launchId}
+      restartViaNavigation={restart.viaNavigation}
       url={desktop ? "" : getRsInternalUrl()}
     />
   );

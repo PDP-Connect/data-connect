@@ -18,7 +18,7 @@ test("run refresh pauses in the background, refreshes on return, and stops at co
   let visible = true;
   Object.defineProperty(window.document, "visibilityState", { get: () => visible ? "visible" : "hidden" });
   const refresh = t.mock.fn();
-  const router = { refresh } as React.ContextType<typeof AppRouterContext>;
+  const router = { refresh } as never;
   const root = createRoot(window.document.querySelector("#root")!);
   t.after(async () => {
     await act(() => root.unmount());

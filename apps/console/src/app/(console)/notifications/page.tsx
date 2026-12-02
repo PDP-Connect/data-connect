@@ -9,6 +9,7 @@ import { ReferenceServerUnreachableError } from "../lib/owner-token.ts";
 import { getWebPushConfig, listWebPushSubscriptions } from "../lib/ref-client.ts";
 import type { ReactNode } from "react";
 import { ListPage } from "../components/page-kinds.tsx";
+import { settingsTrail } from "../settings/settings-trail.ts";
 
 export const dynamic = "force-dynamic";
 
@@ -47,7 +48,7 @@ export default async function NotificationsPage({ searchParams }: { searchParams
           <p>
             Couldn’t load notification settings. <a className="text-primary underline" href="/notifications">Try again</a>.
           </p>
-          <SupportCopy details={loadError} />
+          <SupportCopy kind="load_failed" />
         </NotificationsFrame>
       </RecordroomShellWithPalette>
     );
@@ -64,7 +65,7 @@ export default async function NotificationsPage({ searchParams }: { searchParams
 
 function NotificationsFrame({ children }: { children: ReactNode }) {
   return (
-    <ListPage intro="A message on this device when a data source needs you." title="Notifications" >
+    <ListPage intro="A message on this device when a data source needs you." title="Notifications" trail={settingsTrail("Notifications")}>
       {children}
     </ListPage>
   );

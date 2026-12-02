@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ReactNode } from "react";
-import { SlowLoadNotice } from "./slow-load-notice.tsx";
+import { StillLoading } from "./still-loading.tsx";
 
 /**
  * Lightweight content skeletons for App Router `loading.tsx` files.
@@ -39,7 +39,7 @@ export function LoadingRegion({ children, className = "min-w-0", label, showSlow
       <div aria-busy="true" className={className}>
         {children}
       </div>
-      {showSlowLoad ? <SlowLoadNotice /> : null}
+      <StillLoading message={showSlowLoad ? "This is taking longer than usual." : undefined} />
     </div>
   );
 }

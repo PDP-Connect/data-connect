@@ -104,7 +104,7 @@ export function ReenrollButton({
       {state.ok === false ? (
         <div className="mb-2">
           <p className="pdpp-caption text-destructive">Could not make a new setup code. Try again.</p>
-          <SupportCopy details={state.message} />
+          <SupportCopy kind="action_failed" />
         </div>
       ) : null}
       <form action={formAction}>

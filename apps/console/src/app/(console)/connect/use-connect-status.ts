@@ -3,6 +3,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import { useLiveQuery } from "../components/live-provider.tsx";
+import { SignedOutError, assertOwnerResponse } from "../lib/owner-fetch.ts";
 import type { loadLatestAppRead } from "../lib/load-app-records.ts";
 import { selectedAssistant } from "./assistants.ts";
 import { type ConnectStatus, approvedFromWait, connectedRecordKinds, connectionApps, waitedClientIds } from "./connect-status.ts";
@@ -17,9 +18,7 @@ export async function readConnectStatus(appId: string, signal: AbortSignal, requ
     cache: "no-store",
     credentials: "same-origin",
   });
-  if (!response.ok || response.redirected) {
-    throw new Error("Connection status unavailable");
-  }
+  assertOwnerResponse(response, "Connection status unavailable");
   return (await response.json()) as ConnectStatus;
 }
 
@@ -62,7 +61,15 @@ export function useConnectStatus(initial: ConnectModel, appId?: string, practice
         }
         return true;
       },
-      onError: () => setModel((current) => ({ ...current, readFailed: true })),
+      onError: (error) => {
+        // Signed out: say so once and stop asking; every other failure keeps the "couldn't load" state and the backoff.
+        if (error instanceof SignedOutError) {
+          setModel((current) => ({ ...current, signedOut: true }));
+          return "stop";
+        }
+        setModel((current) => ({ ...current, readFailed: true }));
+        return undefined;
+      },
     });
   }, [appId, connected, initial, onStatusRefresh, practice, requestId]);
   return model;
@@ -77,9 +84,7 @@ export function useConnectRead(grantIds: readonly string[]) {
       query.append("grant", id);
     }
     const response = await fetch(`/api/connect-read?${query}`, { cache: "no-store", credentials: "same-origin" });
-    if (!response.ok || response.redirected) {
-      throw new Error("Reading activity unavailable");
-    }
+    assertOwnerResponse(response, "Reading activity unavailable");
     return (await response.json()) as LatestAppRead;
   }, grantIds);
 }
