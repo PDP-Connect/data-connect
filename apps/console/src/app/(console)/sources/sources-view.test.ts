@@ -7,6 +7,7 @@ import test from "node:test";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import React, { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { buttonClass } from "../components/button.tsx";
 import { sourceStatusWords } from "../lib/source-status-words.ts";
 import { SourceRowStatus } from "./source-row-status.tsx";
 import { buildSourcesDemoSummaries, statusSampleConnectionId } from "./sources-demo-data.ts";
@@ -414,6 +415,28 @@ test("attention comes first, unknown counts and list schedules stay out", () => 
   assert.ok(html.indexOf("Needs you") < html.indexOf(needs.displayName));
   assert.ok(html.indexOf(needs.displayName) < html.indexOf(quiet.displayName));
   assert.doesNotMatch(html, /—|Every hour|Manual|<details/);
+});
+
+test("the first status action is filled when the first source has no action", () => {
+  const [base] = seededViews("healthy").instances;
+  assert.ok(base);
+  const status = { ...base.statusWords, needsYou: true, tone: "attention" as const };
+  const html = renderSourcesView([
+    { ...base, id: "waiting", needKind: "waiting", statusWords: { ...status, action: null } },
+    { ...base, id: "sign-in", needKind: "sign_in", statusWords: {
+      ...status, action: { kind: "repair_sign_in", label: "Sign in again", filled: true },
+    } },
+    { ...base, id: "install", needKind: "install", statusWords: {
+      ...status, action: { kind: "install", label: "Reinstall", filled: true },
+    } },
+  ]);
+  const actionlessRow = html.indexOf('data-source-row="waiting"');
+  assert.ok(actionlessRow >= 0 && actionlessRow < html.indexOf('data-source-row="sign-in"'));
+  const actions = [...html.matchAll(/<a class="([^"]*) rr-g-need-action"[^>]*>([^<]+)<\/a>/g)];
+  assert.deepEqual(actions.map(([, style, label]) => [label, style]), [
+    ["Sign in again", buttonClass({ tone: "filled" })],
+    ["Reinstall", buttonClass({ tone: "outlined" })],
+  ]);
 });
 
 test("round-4: the source menu is the row's only navigation affordance", () => {

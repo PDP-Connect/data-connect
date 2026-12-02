@@ -25,8 +25,6 @@ const SOURCE_STATUS_PRIMITIVE = /<SourceStatusText/;
 const ERROR_WORDS = /\{message\}[\s\S]*Try again/;
 const FIRST_RUN_LOGOS = /data\.offeredSources\.map/;
 const SYNC_CONTROL = /SyncNowButton|runConnectorNowAction/;
-const NEED_ACTION_LINK = /className=\{`\$\{buttonClass\(\{ tone: first \? "filled" : "outlined" \}\)\}[^`]*`\}\s*href=\{need\.actionHref\}\s*>\s*\{need\.actionLabel\}/;
-const NEEDS_BOX_STRONG_LINE = /home-needs-heading[\s\S]*rounded-md border border-border-strong/;
 
 test("Home uses the existing reads, limits, and soft-failure boundary", async () => {
   const page = await readFile(PAGE_FILE, "utf8");
@@ -61,12 +59,11 @@ test("Home renders Needs you, Data sources, then Apps that can read your data", 
   assert.match(overview, ERROR_WORDS);
   // Lead decision (deputy-fixes-1 E3): no sync starts from Home; every row action opens the data source's page.
   assert.doesNotMatch(overview, SYNC_CONTROL);
-  // Round 6 (F3): the needed action is the one filled button on the page.
-  assert.match(overview, NEED_ACTION_LINK);
+  assert.match(overview, /<NeedsYou entries=\{data.needs.map\(homeNeedEntry\)\}/);
+  // Home source actions lead to the source; the shared list handles button emphasis.
+  assert.match(overview, /<NeedActionLink href=\{need.actionHref\}>\{need.actionLabel\}/);
   // Lead decision (deputy-fixes-1 E2): the packages list is linked from /grants, not Home.
   assert.doesNotMatch(overview, /Packages/);
-  // DIRECTION.md, Values: the needs-you box uses the "Stronger line (buttons, the needs-you box)".
-  assert.match(overview, NEEDS_BOX_STRONG_LINE);
 });
 
 test("first run uses bundled marks and copy that does not guess the installation host", async () => {
