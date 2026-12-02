@@ -1188,6 +1188,19 @@ test("Home uses the successful app-scoped read time and gives denied-only apps n
   assert.equal(data.apps.find((app) => app.name === "Atlas")?.lastRead, "2 hours ago");
   assert.equal(data.apps.find((app) => app.name === "Beacon")?.lastRead, null);
 });
+test("Home uses the same later client-attributed read as Apps even without a grant on that read", async () => {
+  const { groupGrantAccessByApp, formatAppLastRead } = await import("../../grants/app-access.ts");
+  const { applyAppReading } = await import("../../grants/app-reading.ts");
+  const { appReadsPhrase } = await import("../../grants/app-rows.tsx");
+  const inputs = base({grants:[grant("a","Atlas")]});
+  const lastReads = [{client_id:"Atlas",last_at:"2026-11-24T11:30:00.000Z",sources:[]}];
+  const projectedApps = groupGrantAccessByApp(inputs.appRegistrations!,NOW.getTime()).map(app=>applyAppReading(app,lastReads));
+  const app = projectedApps.find(row=>row.name==="Atlas")!;
+  const home = buildHomeViewModel({...inputs,projectedApps}).apps.find(row=>row.name==="Atlas")!;
+  assert.equal(app.lastRead,lastReads[0]!.last_at);
+  assert.equal(home.lastRead,formatAppLastRead(app.lastRead,NOW.getTime()));
+  assert.equal(home.reads,appReadsPhrase(app));
+});
 test("Home never names apps from opaque or URL identifiers and stopped access is not readable", () => {
   for (const id of ["client_8f7150a998", "https://untrusted.example/oauth/client"]) {
     const inputs = base({ grants: [grant("g", id)] });
@@ -1400,4 +1413,34 @@ test("a source that needs you on a later page of the read is in Needs you, not l
   // A read cut short never says nothing needs the person.
   const cut = buildHomeViewModel(base({ sourcePage: { hasMore: true, kind: "ok", sources: [statusSource(20, "Fine one")] } }));
   assert.notEqual(cut.title, "Nothing needs you");
+});
+
+
+test("Home and Apps show active service access and omit removed connections", async () => {
+  const { groupGrantAccessByApp } = await import("../../grants/app-access.ts");
+  const { appReadsPhrase, appRowData } = await import("../../grants/app-rows.tsx");
+  const { appSourceCount } = await import("../../grants/unused-apps.ts");
+  const inputs = base({ grants: [grant("a", "Atlas")] });
+  const [registration] = inputs.appRegistrations ?? [];
+  assert.ok(registration);
+  const [source] = registration.sources;
+  assert.ok(source);
+  const service = { ...source, source: { ...source.source, connection_id: null }, all_accounts: false, last_read_at: SUCCESS };
+  const removed = { ...source, source: { ...source.source, connection_id: "removed" } };
+  const inventory = new Map([["mail", "Mail"], ["mail2", "Mail 2"]]);
+  for (const sources of [[service], [service, removed]]) {
+    const projectedApps = groupGrantAccessByApp([{ ...registration, sources }], NOW.getTime(), [], inventory);
+    const [app] = projectedApps;
+    const [home] = buildHomeViewModel({ ...inputs, projectedApps }).apps;
+    assert.ok(app && home);
+    assert.equal(home.reads, appReadsPhrase(app));
+    assert.ok(String(appRowData(app, { now: NOW.getTime() }).second).includes(home.reads));
+    assert.equal(home.lastRead, "2 hours ago");
+    assert.equal(app.sourceAccess.length, 1);
+    assert.equal(appSourceCount(app), 1);
+    assert.equal(app.lastRead, SUCCESS);
+  }
+  const projectedApps = groupGrantAccessByApp([{ ...registration, sources: [removed] }], NOW.getTime(), [], inventory);
+  assert.equal(projectedApps[0]?.status, "Removed");
+  assert.equal(buildHomeViewModel({ ...inputs, projectedApps }).apps.length, 0);
 });

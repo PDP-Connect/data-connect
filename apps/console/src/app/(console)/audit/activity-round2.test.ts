@@ -20,6 +20,15 @@ test("access changes resolve service aliases through the shared source name",()=
  assert.equal(sentence,`You allowed ${app.name} to read WhatsApp (web).`);
 });
 
+test("activity names a source by its display name for reads and access changes", () => {
+ const app=buildAppPractice("one").apps.at(0); assert.ok(app);
+ const sources=[{id:"connection",connector:"strava",name:"strava",serviceName:"Strava"}];
+ const change={id:"event",trace_id:"trace",day:"2026-11-25",at:"2026-11-25T12:00:00Z",client_id:"client",change:"allowed",source_id:"strava",source_kind:"connector",connection_id:"connection"} as const;
+ const row={app,client_id:"client",day:change.day,reads:1,across_sources:0,last_at:change.at,permission_refusals:0,sources:[{source_id:"strava",connection_id:"connection",source_kind:"connector",reads:1,records:1,last_at:null}]} as never;
+ assert.equal(changeSentence(change,app,sources),`You allowed ${app.name} to read Strava.`);
+ assert.equal(readSourcesPhrase(row,sources),"Strava");
+});
+
 test("picker offers current apps and every app that once could read, not only those on the one-day page",()=>{
  const base=buildAppPractice("one").apps.at(0) as NonNullable<ReturnType<typeof buildAppPractice>["apps"][number]>;
  const apps=[base,{...base,name:"Read six days ago",hrefId:"former",clientIds:["former"],state:"stopped" as const,neverRead:false},{...base,name:"Never read",hrefId:"never",clientIds:["never"],state:"stopped" as const,neverRead:true},{...base,name:"Waiting",hrefId:"waiting",clientIds:["waiting"],state:"waiting" as const}];

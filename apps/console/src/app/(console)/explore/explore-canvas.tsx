@@ -2679,10 +2679,8 @@ export function ExploreCanvas({
   const [pendingKind, setPendingKind] = useState<PendingKind>(null);
 
   // ── Deferred over-time chart band (the ~7s-Explore fix) ──
-  // The bucket aggregate (`/_ref/explore/records/buckets`) counts the full corpus
-  // by month — a 3.6s scan that BLOCKED first paint when the server component
-  // awaited it. The assembler now returns `data.bucketRequest` (the computed scope,
-  // or null when suppressed: search / relevance_bounded / no targets) WITHOUT
+  // The assembler returns `data.bucketRequest` (the selected source and date scope,
+  // or null when suppressed: no source / search / relevance_bounded / no targets) WITHOUT
   // awaiting the call, and we load the band here post-mount (Linear/Vercel "list
   // instant, chart fills in"). Chart loading does not dim or block the feed.
   const bucketRequestKey = data.bucketRequest ? JSON.stringify(data.bucketRequest) : null;

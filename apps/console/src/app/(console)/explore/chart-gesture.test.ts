@@ -6,7 +6,13 @@ import { test } from "node:test";
 import { JSDOM } from "jsdom";
 import React, { act } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { OverTimeChart } from "./over-time-chart.tsx";
+import { chartHeading, OverTimeChart } from "./over-time-chart.tsx";
+
+test("chart headings describe the actual granularity and range", () => {
+  assert.equal(chartHeading("day", "", ""), "Records per day, last month");
+  assert.equal(chartHeading("month", "2025-01-01", "2026-01-01"), "Records per month, 2025-01-01 – 2026-01-01");
+  assert.equal(chartHeading("year", "2020-01-01", ""), "Records per year, 2020-01-01 – now");
+});
 
 test("captured chart brushes ignore other pointers, cancel without committing and retain click toggle", async () => {
  const dom=new JSDOM('<div id="root"></div>',{url:"http://localhost"});
@@ -64,5 +70,5 @@ test("the daily chart needs seven populated days even when the extent spans more
     }));
   };
   assert.equal(render(6), "");
-  assert.ok(render(7).includes("Records by day"));
+  assert.ok(render(7).includes("Records per day, last month"));
 });

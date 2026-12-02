@@ -296,7 +296,7 @@ function renderLoginPage({ error, returnTo, csrfToken, themeChoice, credentialSo
     <input id="hosted-ui-password" type="password" name="password" autofocus autocomplete="current-password" required />
     ${errorBlock}
     <p class="hosted-ui-muted">${credentialSource === "desktop"
-      ? "Forgot it? Open DataConnect on the computer that runs it. Settings can show or change the password."
+      ? "Forgot it, or never set one? Open DataConnect on this computer, then Settings, then Password and sign-in."
       : "Forgot it? Ask whoever installed DataConnect to set a new one."}</p>
   </div>
   <div class="hosted-ui-actions">

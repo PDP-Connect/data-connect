@@ -1173,8 +1173,22 @@ function sqliteGranularityExpression(input: ExploreRecordBucketQueryInput): stri
 
 function sqliteFetchExploreBucketRows(input: ExploreRecordBucketQueryInput): readonly ExploreRecordBucketSparseRow[] {
   const semExpr = EXPLORE_SEMANTIC_TIME_SQL;
-  const whereParts = ["deleted = 0", `${semExpr} IS NOT NULL`, `${semExpr} <= ?`, SQLITE_OWNER_TIMELINE_KIND];
-  const binds: (string | number)[] = [input.until];
+  const scopedPairs = Boolean(input.connectionIds?.length && input.streams?.length);
+  const hiddenPairs = scopedPairs ? `hidden_pairs AS MATERIALIZED (
+    SELECT source.connector_instance_id, candidate.value AS stream
+    FROM connector_instances AS source
+    JOIN connectors AS registered ON registered.connector_id = source.connector_id
+    CROSS JOIN json_each(?) AS candidate
+    WHERE source.connector_instance_id IN (SELECT value FROM json_each(?))
+      AND source.source_kind = 'local_device'
+      AND NOT EXISTS (SELECT 1 FROM json_each(registered.manifest, '$.streams') AS kind
+        WHERE json_extract(kind.value, '$.name') = candidate.value)
+  ),` : "";
+  const visibility = scopedPairs
+    ? "(connector_instance_id, stream) NOT IN (SELECT connector_instance_id, stream FROM hidden_pairs)"
+    : SQLITE_OWNER_TIMELINE_KIND;
+  const whereParts = ["deleted = 0", `${semExpr} IS NOT NULL`, `${semExpr} <= ?`, visibility];
+  const binds: (string | number)[] = scopedPairs ? [JSON.stringify(input.streams), JSON.stringify(input.connectionIds), input.until] : [input.until];
   if (input.since) {
     whereParts.push(`${semExpr} >= ?`);
     binds.push(input.since);
@@ -1183,7 +1197,7 @@ function sqliteFetchExploreBucketRows(input: ExploreRecordBucketQueryInput): rea
 
   const bucketExpr = sqliteBucketStartExpression("resolved.granularity", "scoped.semantic_time");
   const sql = `
-    WITH scoped AS (
+    WITH ${hiddenPairs} scoped AS (
       SELECT ${semExpr} AS semantic_time
       FROM records
       WHERE ${whereParts.join(" AND ")}
@@ -1263,8 +1277,25 @@ async function postgresFetchExploreBucketRows(
 ): Promise<readonly ExploreRecordBucketSparseRow[]> {
   const semText = EXPLORE_SEMANTIC_TIME_SQL;
   const semTs = `(${semText})::timestamptz`;
-  const whereParts = ["deleted = FALSE", `${semText} IS NOT NULL`, POSTGRES_OWNER_TIMELINE_KIND];
+  const scopedPairs = Boolean(input.connectionIds?.length && input.streams?.length);
   const params: (string | number | readonly string[])[] = [];
+  let hiddenPairs = "";
+  let visibility = POSTGRES_OWNER_TIMELINE_KIND;
+  if (scopedPairs && input.connectionIds && input.streams) {
+    params.push(input.connectionIds, input.streams);
+    hiddenPairs = `hidden_pairs AS MATERIALIZED (
+      SELECT source.connector_instance_id, candidate.stream
+      FROM connector_instances AS source
+      JOIN connectors AS registered ON registered.connector_id = source.connector_id
+      CROSS JOIN unnest($2::text[]) AS candidate(stream)
+      WHERE source.connector_instance_id = ANY($1::text[])
+        AND source.source_kind = 'local_device'
+        AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(registered.manifest->'streams') AS kind
+          WHERE kind->>'name' = candidate.stream)
+    ),`;
+    visibility = "(connector_instance_id, stream) NOT IN (SELECT connector_instance_id, stream FROM hidden_pairs)";
+  }
+  const whereParts = ["deleted = FALSE", `${semText} IS NOT NULL`, visibility];
   params.push(input.until);
   whereParts.push(`${semText} <= $${params.length}`);
   if (input.since) {
@@ -1275,7 +1306,7 @@ async function postgresFetchExploreBucketRows(
   const granularityExpr = postgresGranularityExpression(input, params);
   const bucketExpr = postgresBucketStartExpression("resolved.granularity", "scoped.semantic_ts");
   const sql = `
-    WITH scoped AS (
+    WITH ${hiddenPairs} scoped AS (
       SELECT ${semText} AS semantic_time, ${semTs} AS semantic_ts
       FROM records
       WHERE ${whereParts.join(" AND ")}
