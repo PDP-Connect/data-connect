@@ -322,7 +322,7 @@ export const ADD_SOURCE_COPY = {
   heading: "Add a data source",
   lead: "Choose where to copy data from.",
   loadFailed: "Couldn't load the list of services.",
-  catalogUnreachable: "Couldn't reach the DataConnect service list over the internet.",
+  catalogUnreachable: "DataConnect needs the internet to add a data source. Check your connection, then try again.",
   catalogBusy: "DataConnect is already checking the list of services.",
   catalogLoading: "Checking what can be installed…",
   computerSetup: "On your computer",

@@ -38,3 +38,11 @@ test("a data source page marks its update check unavailable when the catalog tim
   const { buildSourceUpdateModel } = await import("./[connector]/source-update-view-model.ts");
   assert.equal(await buildSourceUpdateModel("spotify", "Spotify", () => readConnectorUpdates({ deadlineMs: 50 })), "unavailable");
 });
+
+test("the add-source deadline expires at ten seconds when a catalog read never answers", async (t) => {
+  const { ADD_SOURCE_READ_DEADLINE_MS, withinDeadline } = await updatesRead;
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const result = assert.rejects(withinDeadline(neverSettles, ADD_SOURCE_READ_DEADLINE_MS), (error: Error) => error.message.includes("did not answer within 10000 ms"));
+  t.mock.timers.tick(10_000);
+  await result;
+});
