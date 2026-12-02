@@ -89,20 +89,21 @@ const waiting = (over: Record<string, unknown>) => ({
   clientIds: ["client-1"], place: "", verified: false, ...over,
 });
 
-test("an unverified same-name pending request keeps the instructions and says it is not verified", () => {
+test("an unverified pending request leads with review and offers setup steps", () => {
   const html = render({ origin: "https://data.example", apps: [waiting({})], appId: "chatgpt" });
   assert.match(html, /says it is ChatGPT · not verified/);
-  assert.match(html, /aria-label="Server address"/);
-  assert.match(html, /Add DataConnect in ChatGPT/);
+  assert.doesNotMatch(html, /aria-label="Server address"|Add DataConnect in ChatGPT/);
+  assert.match(html, /aria-expanded="false"[^>]*>[\s\S]*Show setup steps/);
   assert.ok(!['data-state="done"', "can read your data now"].some(value => html.includes(value)));
   assert.match(html, /class="[^"]*pdpp-btn--lg[^"]*" href="\/grants\/approvals\/request-1"/);
 });
 
-test("a verified pending request shows the address it was verified at and still keeps the instructions", () => {
+test("a verified pending request shows the verified address and offers setup steps", () => {
   const html = render({ origin: "https://data.example", apps: [waiting({ place: "chatgpt.com", verified: true })], appId: "chatgpt" });
   assert.match(html, /ChatGPT · verified at chatgpt\.com/);
   assert.doesNotMatch(html, /says it is/);
-  assert.match(html, /aria-label="Server address"/);
+  assert.doesNotMatch(html, /aria-label="Server address"/);
+  assert.match(html, /Show setup steps/);
   assert.doesNotMatch(html, /data-state="done"/);
 });
 
@@ -364,7 +365,8 @@ test("another app uses sentence case and the generic address step", () => {
 test("a waiting request does not expose unreachable address instructions", () => {
   for (const appId of ["chatgpt", "claude"]) {
     const html = render({ origin: "http://localhost:18700", apps: [waiting({})], appId });
-    assert.match(html, /Get an address/);
+    assert.match(html, /Show setup steps/);
+    assert.doesNotMatch(html, /Get an address/);
     assert.match(html, /href="\/grants\/approvals\/request-1"/);
     assert.doesNotMatch(html, /aria-label="Server address"|paste/i);
   }

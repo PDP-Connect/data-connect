@@ -687,47 +687,6 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   color: var(--muted-foreground);
 }
 
-.hosted-ui-expiry-note {
-  margin: 0.5rem 0 0;
-  font-size: 0.8125rem;
-  color: var(--muted-foreground);
-}
-.hosted-ui-expiry {
-  min-width: 0;
-  display: grid;
-  gap: 0.25rem;
-  margin: 0;
-  padding: 0.75rem 0;
-  border: 0;
-  border-bottom: 1px solid var(--border);
-  border-radius: 0;
-  background: transparent;
-}
-.hosted-ui-expiry-legend {
-  padding: 0;
-  font-size: 0.8125rem;
-  font-weight: 600;
-  color: var(--foreground);
-}
-.hosted-ui-expiry-hint {
-  margin: 0;
-  font-size: 0.8125rem;
-  color: var(--muted-foreground);
-}
-.hosted-ui-expiry-option {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 0.625rem;
-  align-items: center;
-  padding: 0.375rem 0;
-  cursor: pointer;
-  font-size: 0.8125rem;
-}
-.hosted-ui-expiry-option input {
-  margin: 0;
-  accent-color: var(--primary);
-}
-
 .hosted-ui-actions {
   display: flex;
   gap: 0.75rem;
@@ -953,20 +912,17 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   .hosted-ui-button,
   .hosted-ui-option,
   .hosted-ui-stream-option,
-  .hosted-ui-access-mode-option,
-  .hosted-ui-expiry-option {
+  .hosted-ui-access-mode-option {
     min-height: 44px;
   }
   .hosted-ui-option,
   .hosted-ui-stream-option,
-  .hosted-ui-access-mode-option,
-  .hosted-ui-expiry-option {
+  .hosted-ui-access-mode-option {
     align-items: center;
   }
   .hosted-ui-option input,
   .hosted-ui-stream-option input,
-  .hosted-ui-access-mode-option input,
-  .hosted-ui-expiry-option input {
+  .hosted-ui-access-mode-option input {
     width: 20px;
     height: 20px;
     margin: 0;
@@ -1023,6 +979,7 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   gap: 0.625rem;
   padding: 0;
 }
+.hosted-ui-product-link { display: inline-flex; align-items: center; gap: var(--gap-inline); text-decoration: none; }
 .hosted-ui-console-page .hosted-ui-provider {
   font-size: 0.9375rem;
   font-weight: 600;
@@ -1246,14 +1203,14 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   display: flex;
   align-items: baseline;
   gap: 0.375rem;
-  color: var(--warning);
+  color: var(--foreground);
 }
 .hosted-ui-approval-attention::before {
   content: "";
   flex: 0 0 8px;
   height: 8px;
   border-radius: 50%;
-  background: currentColor;
+  background: var(--warning);
 }
 .hosted-ui-consent-source-mark {
   width: 2rem;
@@ -1265,12 +1222,36 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   grid-column: 1 / -1;
   min-width: 0;
 }
-/* The Allow bar, as the console's sticky submit (grammar.css .rr-g-page__submit[data-sticky]):
-   one summary line, then the buttons, kept in view at the bottom of the picker. */
-.hosted-ui-console-page [data-hosted-mcp-picker-form] .hosted-ui-consent-pair {
-  position: sticky;
-  bottom: 0;
-  z-index: 1;
+/* The picker scrolls separately above the decision buttons. Details follow the form. */
+.hosted-ui-console-page:has(.hosted-ui-picker-scroll) {
+  block-size: 100dvh;
+  min-block-size: 0;
+  padding-block-end: env(safe-area-inset-bottom);
+}
+.hosted-ui-console-page > .hosted-ui-surface:has(.hosted-ui-picker-scroll),
+[data-hosted-mcp-picker-form]:has(> .hosted-ui-picker-scroll) {
+  flex: 1;
+  min-block-size: 0;
+}
+[data-hosted-mcp-picker-form]:has(> .hosted-ui-picker-scroll) {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+.hosted-ui-picker-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-stack);
+  overflow-y: auto;
+  scroll-padding-block: var(--pad-block);
+}
+.hosted-ui-picker-scroll > * {
+  flex-shrink: 0;
+}
+.hosted-ui-surface:has(.hosted-ui-picker-scroll) > .hosted-ui-details {
+  max-block-size: 35dvh;
+  overflow: auto;
+}
+.hosted-ui-picker-scroll + .hosted-ui-consent-pair {
   padding-block: var(--pad-block) var(--pad-sticky-end);
   background: var(--background);
   border-top: var(--hairline) solid var(--border);
@@ -1455,8 +1436,10 @@ export function renderBrandHeader({ providerName, productBrand = false }: {
   const safeProvider = escapeHtml(String(providerName ?? ""));
   if (productBrand) {
     return `<header class="hosted-ui-header">
-  ${renderDataConnectMark({ size: 28 })}
-  <span class="hosted-ui-provider" aria-label="DataConnect">DataConnect</span>
+  <a class="hosted-ui-product-link" href="/">
+    ${renderDataConnectMark({ size: 28, title: "" })}
+    <span class="hosted-ui-provider" aria-label="DataConnect">DataConnect</span>
+  </a>
 </header>`;
   }
   return `<header class="hosted-ui-header">

@@ -139,6 +139,12 @@ export type SceneStep =
    */
   | { readonly store: string; readonly why: string; readonly sql: readonly string[] }
 
+/** These scenes run without the desktop service that handles reachability. */
+export const missingBackgroundReachability = {
+  match: "status of 409 \\(Conflict\\) \\[/api/reachability/(?:catalog|state|host-settings|host-capabilities)(?:\\?[^\\]]*)?\\]$",
+  why: "This scene has no desktop background service, so its reachability routes return 409.",
+} satisfies ExpectedConsole
+
 export interface ScenePage {
   /**
    * Path with `{conn:<as>}`, `{run:<as>}` (the last run of that connection), `{trace:<as>}` (that run's
@@ -152,6 +158,8 @@ export interface ScenePage {
   readonly file?: SceneFile
   /** Fail this reference-server read with HTTP 503 while photographing the page. */
   readonly failRead?: string
+  /** Fail this reference-server read only once the page is ready to submit. */
+  readonly failReadBeforePress?: string
   /** Expected fault states are photographed and still checked for their expected text. */
   readonly captureFault?: "error" | "loading-after-eight-seconds" | "server-unavailable"
   /** Hold the first server action so the scene captures the pending form. */
@@ -190,6 +198,7 @@ export interface ExpectedConsole {
 export interface Scene {
   readonly id: string
   readonly title: string
+  readonly timezoneId?: string
   readonly journey?: string
   readonly step?: number
   /**
@@ -199,6 +208,8 @@ export interface Scene {
   readonly image?: "deployed"
   /** Public reverse-proxy address forwarded by the scene browser; the harness serves on loopback. */
   readonly publicOrigin?: string
+  /** Connector releases absent from this world’s catalogue, even if the owner has saved records. */
+  readonly catalogueWithdrawn?: readonly ConnectorKey[]
   /** Set the disposable proof the desktop app gives its own console webview. */
   readonly localDesktop?: boolean
   /**

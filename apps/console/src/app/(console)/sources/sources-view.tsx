@@ -12,11 +12,13 @@ import { Menu } from "@base-ui/react/menu";
 import { Text } from "@pdpp/brand-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Suspense, useCallback, useState, useTransition } from "react";
+import { Suspense, useActionState, useCallback, useState, useTransition } from "react";
 import { ConnectorMark } from "../components/connector-mark.tsx";
+import type { RevokeConnectionFailure } from "./[connector]/actions.ts";
 import type { RunConnectorNowOptions, RunNowResult } from "./actions.ts";
 import { sourcesNeedsLabel, connectorReinstallWords } from "../lib/source-status-words.ts";
 import { NEED_ORDER, needGroupLine, needGroupNames } from "../lib/need-groups.ts";
+import { preserveRemovalConfirmation } from "./preserve-removal-confirmation.ts";
 import { CONTINUE_SETUP_LABEL, REMOVE_KEEP_LABEL, VIEW_SYNC_LABEL } from "./sources-copy.ts";
 import { RETRY_AFTER_FAILURE_LABEL } from "../lib/sync-cause.ts";
 import { SourceRowStatus } from "./source-row-status.tsx";
@@ -33,7 +35,7 @@ interface SourcesViewProps {
   reactivateAction: FormAction;
   resumeAction: FormAction;
   resumeScheduleAction: FormAction;
-  revokeAction: FormAction;
+  revokeAction: RevokeAction;
   runNowAction: RunNowAction;
   runtimeAdvisory?: SourcesRuntimeAdvisory | null;
   updatesReady?: Promise<UpdatesReadyModel | null | "unavailable">;
@@ -45,6 +47,7 @@ type ToastState =
   | { kind: "ok"; message: string; syncHref?: string }
   | { kind: "error"; message: string; setupHref?: string };
 
+type RevokeAction = (formData: FormData) => Promise<RevokeConnectionFailure | void>;
 type FormAction = (formData: FormData) => void | Promise<void>;
 type RunNowAction = (connectorId: string, connectionId?: string | null, options?: RunConnectorNowOptions) => Promise<RunNowResult>;
 
@@ -140,7 +143,7 @@ type RowProps = {
   reactivateAction: FormAction;
   resumeAction: FormAction;
   resumeScheduleAction: FormAction;
-  revokeAction: FormAction;
+  revokeAction: RevokeAction;
   runNowAction: RunNowAction;
 };
 
@@ -176,7 +179,7 @@ function sourceNeedsEntries(rows: SourceInstanceView[], flat: boolean, rowProps:
       id: kind,
       kind,
       name: needGroupLine(kind, sources.length, sources.every((instance) => instance.lastRunFailed)),
-      names: needGroupNames(sources.map((instance) => instance.rowTitle)),
+      names: needGroupNames(sources.map((instance) => instance.displayName)),
       items,
     }];
   });
@@ -198,7 +201,7 @@ function SourceRow({
   reactivateAction: FormAction;
   resumeAction: FormAction;
   resumeScheduleAction: FormAction;
-  revokeAction: FormAction;
+  revokeAction: RevokeAction;
   runNowAction: RunNowAction;
 }) {
   const router = useRouter();
@@ -337,7 +340,7 @@ function SourceRowMenu({ instance, interactive, pending, onSync, onReprocess, re
   resumeAction: FormAction;
   resumeScheduleAction: FormAction;
   reactivateAction: FormAction;
-  revokeAction: FormAction;
+  revokeAction: RevokeAction;
 }) {
   const [confirmingRevoke, setConfirmingRevoke] = useState(false);
   const [confirmingReactivate, setConfirmingReactivate] = useState(false);
@@ -382,16 +385,20 @@ function SourceRowMenu({ instance, interactive, pending, onSync, onReprocess, re
   );
 }
 
-function RevokeCeremony({ action, connectionId, onCancel }: { action: FormAction; connectionId: string; onCancel: () => void }) {
+function RevokeCeremony({ action, connectionId, onCancel }: { action: RevokeAction; connectionId: string; onCancel: () => void }) {
   const [confirmed, setConfirmed] = useState(false);
+  const [failure, submit] = useActionState(async (_previous: RevokeConnectionFailure | undefined, formData: FormData) => {
+    return (await action(formData)) ?? undefined;
+  }, undefined);
   return (
-    <form action={action} className="rr-s-confirm" data-testid="sources-revoke-ceremony">
+    <form action={submit} className="rr-s-confirm" data-testid="sources-revoke-ceremony" ref={preserveRemovalConfirmation}>
       <input name="connection_id" type="hidden" value={connectionId} />
       <p>This stops future syncs and signs out its saved browser session. Its saved records stay, and apps you allowed can still read them.</p>
       <label><input checked={confirmed} name="confirm_revoke" onChange={(event) => setConfirmed(event.currentTarget.checked)} type="checkbox" value="yes" /> Stop syncing this data source; keep its records.</label>
+      {failure ? <p role="alert">Could not check this data source. Its access was not removed.</p> : null}
       <div className="rr-s-confirm__actions">
         <Button onClick={onCancel} type="button" tone="outlined">Keep</Button>
-        <PendingButton disabled={!confirmed} type="submit" tone="danger" pendingLabel="Removing…">{REMOVE_KEEP_LABEL}</PendingButton>
+        <PendingButton disabled={!confirmed} type="submit" tone="danger" pendingLabel="Removing…">{failure ? "Try again" : REMOVE_KEEP_LABEL}</PendingButton>
       </div>
     </form>
   );

@@ -28,10 +28,14 @@ export {
   approvalConfirmation,
   approvalCopies,
   approvalDuration,
+  approvalDurationChoiceLabels,
   approvalDurationWords,
   approvalHeadline,
   approvalLabels,
   approvalPickerNeedsSource,
+  approvalHostedSingleUseDetail,
+  approvalHostedSingleUseLabel,
+  HOSTED_SINGLE_USE_TTL_MS,
   approvalPickerNote,
   approvalPurpose,
   approvalRetention,
@@ -43,6 +47,8 @@ export {
   recordIdentifierDisclosure,
   unverifiedAppWarning,
 } from "./identity/approval-words.ts";
+export { connectionDisplayName, connectionNameDisambiguators, NO_NAME_FALLBACK, sourceAccountLabels, sourceConnectionDisplayName } from "./identity/connection-display-name.ts";
+export type { ConnectionNameRow } from "./identity/connection-display-name.ts";
 export type { ConnectorDisplayInput, SourceDisplayInput } from "./identity/connector-display.ts";
 export {
   deriveSourceDisplayNameFallback,

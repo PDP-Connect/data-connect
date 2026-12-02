@@ -905,6 +905,7 @@ interface ServerOpts {
   agentConnectTtlMs?: number;
   agentDiscoveryOrigin?: string | null;
   connectorInstallService?: ReturnType<typeof createConnectorInstallService>;
+  warmConnectorCatalog?: boolean;
   asIssuer?: string | null;
   asPort?: number;
   asPublicUrl?: string | null;
@@ -8856,6 +8857,11 @@ export async function startServer(
   const webPushConfig = opts.webPushConfig || await resolvePersistentWebPushConfig({ store: createRequestProviderAppConfigStore() });
   const webPushStore = opts.webPushSubscriptionStore || createWebPushSubscriptionStore();
   const connectorInstallService = opts.connectorInstallService ?? createOwnerConnectorInstallService(dependencies.connectorRegistry);
+  if (opts.warmConnectorCatalog) {
+    void connectorInstallService.catalog().catch((err: unknown) =>
+      logger.warn({ err }, "could not warm the connector catalog on startup")
+    );
+  }
   // Reference-internal run-target registry, lifted out of buildAsApp so the
   // controller can hand the same instance the per-run nonce hooks it needs
   // for Mode-A (in-process runtime) streaming registration. The buildAsApp
@@ -11064,6 +11070,7 @@ if (isMainModule(import.meta.url, process.argv[1])) {
   startServer({
     ...(process.env.PDPP_BIND_HOST ? { bindHost: process.env.PDPP_BIND_HOST } : {}),
     logger: cliLogger,
+    warmConnectorCatalog: true,
     // A standalone server process hosts remote access itself; a desktop supervisor, when present, takes precedence.
     reachabilityProfile: "server",
   })

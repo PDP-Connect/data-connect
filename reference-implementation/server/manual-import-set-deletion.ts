@@ -9,7 +9,7 @@ export function manualImportSetsForSourceDeletionSql(parameter: string): string 
   return `SELECT set_id, run_id, CASE
     WHEN released = 0 AND ${MANUAL_IMPORT_SET_IN_FLIGHT} THEN 1 ELSE 0
     END AS in_flight
-    FROM manual_import_sets WHERE connection_id = ${parameter}`;
+    FROM manual_import_sets WHERE COALESCE(connection_id, requested_connection_id) = ${parameter}`;
 }
 
 export interface ManualImportSetForSourceDeletion {

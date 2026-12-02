@@ -12,7 +12,7 @@
  */
 
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
-import { calendarDayAt, recordCalendarDay, type ViewerTimeZone } from "./record-calendar-day.ts";
+import { calendarDayAt, recordCalendarDay, recordTimeValue, type ViewerTimeZone } from "./record-calendar-day.ts";
 
 // ─── Day label ───────────────────────────────────────────────────────────────
 
@@ -73,7 +73,7 @@ export function todayKey(nowMs: number = Date.now(), offset: ViewerTimeZone = 0)
 
 /** The day an entry sits under: the viewer's day cut, or "" when it has no usable time. */
 export function entryDay(entry: ExplorerFeedEntry, offset: ViewerTimeZone = 0): string {
-  const value = entry.eventAt ?? entry.displayAt;
+  const value = recordTimeValue(entry);
   return typeof value === "string" ? recordCalendarDay(value, offset) : "";
 }
 

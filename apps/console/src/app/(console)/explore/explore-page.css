@@ -446,3 +446,11 @@
   overflow-wrap: anywhere;
   white-space: normal;
 }
+
+
+.explore-page .rr-x-chart__bar-fill {
+  min-height: var(--scale-4);
+}
+.explore-page .rr-x-chart__bar.is-empty .rr-x-chart__bar-fill {
+  min-height: var(--hairline);
+}

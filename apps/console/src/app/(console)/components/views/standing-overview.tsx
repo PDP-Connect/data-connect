@@ -78,7 +78,7 @@ function HomeNeedItemRow({ need }: { need: HomeNeedItem }) {
         name={need.kind === "approval" ? `${need.name} is asking to read your data` : need.name}
         second={<>{second}{need.who || need.syncNote ? <span className="rr-g-need-note">{need.who ?? need.syncNote}</span> : null}</>}
       />
-      {need.actionLabel ? <NeedActionLink href={need.actionHref}>{need.actionLabel}</NeedActionLink> : null}
+      {need.actionLabel ? <NeedActionLink href={need.actionHref} label={need.actionLabel === "Review" ? `Review ${need.name}` : undefined}>{need.actionLabel}</NeedActionLink> : null}
     </NeedListRow>
   );
 }
@@ -178,7 +178,7 @@ function SourcesSummary({ data }: { data: HomeData }) {
 }
 
 function AppRow({ app }: { app: HomeData["apps"][number] }) {
-  return <Row href={app.href} name={app.name} second={appHomeReadingLine(app.reads, app.lastRead)} />;
+  return <Row href={app.href} name={app.name} second={[appHomeReadingLine(app.reads, app.lastRead), app.endSoon].filter(Boolean).join(" · ")} />;
 }
 
 function AppsBlock({ data }: { data: HomeData }) {
@@ -216,7 +216,12 @@ function AppsBlock({ data }: { data: HomeData }) {
   );
 }
 
-export function StandingOverview({ data, notice, records = [], recordsSlot, recordsFailed = false, hiddenTodayKinds = [], todayChoicesUnavailable = false, kindSentences, now = Date.now(), sources = [], timezoneOffset = new Date().getTimezoneOffset() }: { data: HomeData; notice?: string; records?: ExplorerFeedEntry[]; recordsSlot?: ReactNode; recordsFailed?: boolean; hiddenTodayKinds?: readonly { connectionId: string; stream: string }[]; todayChoicesUnavailable?: boolean; kindSentences?: ReadonlyMap<string, string>; now?: number; sources?: HistorySource[]; timezoneOffset?: number }) {
+export function StandingOverview({ data, notice, records = [], recordsSlot, recordsFailed = false, hiddenTodayKinds = [], todayChoicesUnavailable = false, kindSentences, now = Date.now(), sources = [], timezoneOffset = null }: { data: HomeData; notice?: string; records?: ExplorerFeedEntry[]; recordsSlot?: ReactNode; recordsFailed?: boolean; hiddenTodayKinds?: readonly { connectionId: string; stream: string }[]; todayChoicesUnavailable?: boolean; kindSentences?: ReadonlyMap<string, string>; now?: number; sources?: HistorySource[]; timezoneOffset?: number | null }) {
+  if (data.serverUnreachable) {
+    return <ListPage title="Today">
+      <ReadFailure href={data.reloadHref} message="Home couldn’t load because DataConnect couldn’t reach your server." />
+    </ListPage>;
+  }
   // Today leads with the next setup action and what it does. Once setup is complete,
   // show what needs attention, recent records, data sources, then app access.
   const addSourceFirst = data.firstRun || data.noSources;
@@ -242,8 +247,8 @@ export function StandingOverview({ data, notice, records = [], recordsSlot, reco
       <div className="rr-g-split">
         <div className="min-w-0">
           <NeedsBlock data={data} />
-          {todayChoicesUnavailable ? <p className="rr-g-second">Couldn't load your Today choices.</p> : null}
-          {todayChoicesUnavailable ? null : recordsSlot ?? <NewRecords entries={records} failed={recordsFailed} hiddenKinds={hiddenTodayKinds} kindSentences={kindSentences} now={now} sources={sources} timezoneOffset={timezoneOffset} />}
+          {todayChoicesUnavailable ? <RowGroup><p className="rr-g-group__note">Couldn't load your Today choices.</p></RowGroup> : null}
+          {todayChoicesUnavailable || addSourceFirst ? null : recordsSlot ?? <NewRecords entries={records} failed={recordsFailed} hiddenKinds={hiddenTodayKinds} kindSentences={kindSentences} now={now} sources={sources} timezoneOffset={timezoneOffset} />}
           {data.needsVisible ? <SourcesSummary data={data} /> : <DataSourcesBlock data={data} />}
         </div>
         <div className="min-w-0">

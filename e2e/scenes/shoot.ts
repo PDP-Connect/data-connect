@@ -21,7 +21,7 @@ import type { DelayProxy } from "./delay-proxy.ts"
 import { type Finding, outlineCheck, type PageFacts, pageChecks, textChecks, unexpectedConsoleErrors } from "./checks.ts"
 import { claimDirectory } from "./claims.ts"
 import { writeGallery } from "./gallery.ts"
-import { publicOriginHeaders } from "./public-origin.ts"
+import { publicOriginHeaders, simulatePublicPostOrigin } from "./public-origin.ts"
 import { observeRows } from "./observe.ts"
 import type { Scene } from "./scene-types.ts"
 import { seededBy } from "./scene-types.ts"
@@ -203,10 +203,12 @@ async function checksOf(page: Page, phone: boolean): Promise<PageFacts> {
   }
 }
 
-/** The checks on a drawn page and its words. A fold is allowed on a technical page (GRAMMAR.md section 7). */
-function ownerChecks(facts: PageFacts, text: string, path: string): Finding[] {
-  const technical = /\/technical(\/|$)/.test(path.split("?")[0] ?? path)
-  return [...facts.findings.filter(item => !(item.rule === "fold-outside-technical" && technical)), ...textChecks(text)]
+/** Technical pages are the designated place for raw answers and their disclosures. */
+export function ownerChecks(facts: PageFacts, text: string, path: string): Finding[] {
+  const findings = [...facts.findings, ...textChecks(text)]
+  if (facts.technical) return findings.filter(item => item.rule !== "fold-outside-technical" && item.rule !== "raw-code")
+  const technicalRoute = /\/technical(\/|$)/.test(path.split("?")[0] ?? path)
+  return technicalRoute ? findings.filter(item => item.rule !== "fold-outside-technical") : findings
 }
 
 /** The whole page as `see` reads it, written beside the picture, and the state's two hashes. */
@@ -235,20 +237,8 @@ async function capture(
   for (const sizeName of options.sizes) {
     for (const theme of options.themes) {
       const viewport = SIZES[sizeName]
-      const context = await browser.newContext({ extraHTTPHeaders: publicOriginHeaders(scene.publicOrigin), colorScheme: theme, deviceScaleFactor: sizeName === "phone" ? 2 : 1, hasTouch: sizeName === "phone", storageState, viewport })
-      if (scene.publicOrigin) {
-        const origin = new URL(scene.publicOrigin).origin
-        // The scene browser connects to loopback. Forward the origin a browser
-        // opening the external address would send with its console action.
-        await context.route(`${stack.baseUrl}/**`, async (route) => {
-          const headers = await route.request().allHeaders()
-          if (!headers["next-action"]) {
-            await route.continue()
-            return
-          }
-          await route.fulfill({ response: await route.fetch({ headers: { ...headers, origin } }) })
-        })
-      }
+      const context = await browser.newContext({ extraHTTPHeaders: publicOriginHeaders(scene.publicOrigin), colorScheme: theme, deviceScaleFactor: sizeName === "phone" ? 2 : 1, hasTouch: sizeName === "phone", storageState, timezoneId: scene.timezoneId, viewport })
+      await simulatePublicPostOrigin(context, stack.baseUrl, scene.publicOrigin)
       await context.addInitScript(NAME_SHIM)
       await context.clock.setFixedTime(new Date(seeded.sceneNow()))
       for (const [index, scenePage] of pages.entries()) {
@@ -333,7 +323,11 @@ async function capture(
               const { name, mimeType, text } = scenePage.file
               await page.locator('input[type="file"]').setInputFiles({ buffer: Buffer.from(text), mimeType, name })
             }
-            if (scenePage.press) await page.getByRole("button", { exact: true, name: scenePage.press }).click()
+            if (scenePage.press) {
+              if (asProxy && scenePage.failReadBeforePress)
+                asProxy.failRead = new RegExp(scenePage.failReadBeforePress)
+              await page.getByRole("button", { exact: true, name: scenePage.press }).click()
+            }
             await waitForSceneText(page, scenePage.expect)
           }
           if (await rejectCapture(page, errors, loading)) {
@@ -521,7 +515,7 @@ async function shootInto(options: ShootOptions): Promise<{ records: ShotRecord[]
       try {
         await runOwnedHarness(
           async ({ root, launch, signal }: { root: string; launch: never; signal: AbortSignal }) => {
-            const stack = await startStack({ deployedImage: current.image === "deployed", localDesktop: current.localDesktop, dials: options.dialsFor?.(current) ?? DEFAULT_DIALS, launch, root, signal }, options.codeRoot)
+            const stack = await startStack({ catalogueWithdrawn: current.catalogueWithdrawn, localDesktop: current.localDesktop, deployedImage: current.image === "deployed", dials: options.dialsFor?.(current) ?? DEFAULT_DIALS, launch, root, signal }, options.codeRoot)
             const owner = await browser.newContext()
             try {
               try {

@@ -11,10 +11,13 @@
  */
 
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import { readShippedManifests } from "./helpers/shipped-manifests.ts";
 
-import { type ConnectorInstallService, createConnectorInstallService } from "../server/connector-install/index.ts";
+import { type ConnectorInstallService, createConnectorInstallService, createFileConnectorInstallStore } from "../server/connector-install/index.ts";
 import { installedConnectorManifestRegistration } from "../server/connector-install/manifest-registration.ts";
 import { createBrowserEnrollmentReadinessResolver } from "../server/connector-readiness.ts";
 import { startServer } from "../server/index.ts";
@@ -289,6 +292,66 @@ function mountedHarness() {
   return {app, res, handlers, result: () => ({status, body})};
 }
 
+for (const outcome of ["verified", "failed"] as const) {
+  test(`a cold catalog stays loading until it has ${outcome}`, { timeout: 5000 }, async () => {
+    const h = mountedHarness();
+    const dataDir = mkdtempSync(join(tmpdir(), "pdpp-cold-catalog-"));
+    let reads = 0;
+    let finishCatalog = () => {};
+    let failCatalog = () => {};
+    const catalog = new Promise<readonly []>((resolve, reject) => {
+      finishCatalog = () => resolve([]);
+      failCatalog = () => reject(new Error("failed catalog verification"));
+    });
+    const service = createConnectorInstallService({
+      dataDir,
+      store: createFileConnectorInstallStore(dataDir),
+      catalogLoader: () => {
+        reads++;
+        return reads === 1 ? catalog : Promise.resolve([]);
+      },
+      registerManifest: async () => undefined,
+    });
+    const warming = service.catalog().catch(() => null);
+    try {
+      mountOwnerConnectorInstall(h.app, {
+        service,
+        catalogReadTimeoutMs: 10,
+        readinessResolver: createBrowserEnrollmentReadinessResolver({ installService: service, catalogTimeoutMs: 10 }),
+        handleError: (_res: unknown, error: unknown) => { throw error; },
+        pdppError: () => { throw new Error("unexpected request rejection"); },
+        requireOwner: () => undefined,
+        requireToken: () => undefined,
+      });
+      await h.handlers.get("/v1/owner/connector-install/readiness")?.({ query: { connector_id: "gmail" } }, h.res);
+      const readiness = (asRecord(h.result().body).data as unknown[]).map(asRecord)[0];
+      assert.equal(readiness?.reason, "catalog_loading");
+      await h.handlers.get("/v1/owner/connector-install/catalog")?.({ query: { bounded: "1" } }, h.res);
+      assert.equal(h.result().status, 202);
+      assert.equal(asRecord(h.result().body).catalog_loading, true);
+      assert.equal(reads, 1, "both readers joined the cold load");
+      if (outcome === "failed") {
+        const request = h.handlers.get("/v1/owner/connector-install/readiness")?.({ query: { connector_id: "gmail" } }, h.res);
+        // Let this request join the same load before settling it.
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        failCatalog();
+        await request;
+        assert.equal((asRecord(h.result().body).data as Record<string, unknown>[])[0]?.reason, "catalog_unavailable");
+      } else {
+        finishCatalog();
+      }
+      await warming;
+      await h.handlers.get("/v1/owner/connector-install/readiness")?.({ query: { connector_id: "gmail" } }, h.res);
+      assert.equal((asRecord(h.result().body).data as Record<string, unknown>[])[0]?.reason, "not_published");
+      assert.equal(reads, outcome === "failed" ? 2 : 1, "a failed load does not poison later reads");
+    } finally {
+      finishCatalog();
+      await warming;
+      rmSync(dataDir, { recursive: true, force: true });
+    }
+  });
+}
+
 for (const failure of ["inspection", "host"] as const) {
   test("mounted shell refuses retryably after " + failure + " failure without creating a shell", async () => {
     const h = mountedHarness();
@@ -369,7 +432,8 @@ for (const mode of ["pending", "rejected", "success"] as const) {
       ? ["fixture-installed","fixture-local","fixture-offered"] : ["fixture-installed","fixture-local"]);
     assert.ok(rows.filter(row=>row.connector_key!=="fixture-offered").every(row=>row.action==="connect"));
     if (mode === "success") assert.equal(rows.find(row=>row.connector_key==="fixture-offered")?.action,"install");
-    assert.equal(body.catalog_available,mode==="success");
+    assert.equal(body.catalog_available, mode === "pending" ? undefined : mode === "success");
+    assert.equal(body.catalog_loading, mode === "pending" ? true : undefined);
     assert.equal(reads,1,"discovery and projection share one bounded catalog observation");
   });
 }

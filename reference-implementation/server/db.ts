@@ -895,8 +895,6 @@ CREATE TABLE IF NOT EXISTS manual_import_sets (
   released INTEGER NOT NULL DEFAULT 0,
   cleaned INTEGER NOT NULL DEFAULT 0
 );
-CREATE UNIQUE INDEX IF NOT EXISTS idx_manual_import_sets_active_hash
-  ON manual_import_sets(owner_subject_id, connector_id, set_hash) WHERE released = 0;
 CREATE INDEX IF NOT EXISTS idx_manual_import_sets_connection
   ON manual_import_sets(connection_id);
 
@@ -6245,13 +6243,15 @@ function migrateRetiredCollectionSourceField(raw: SqliteDatabase): void {
   const done = raw
     .prepare("SELECT 1 FROM storage_migration_ledger WHERE migration_id=? AND status='complete'")
     .get(RETIRED_SOURCE_FIELD_MIGRATION_ID);
-  if (done) return;
+  if (done && !raw.prepare(`SELECT 1 FROM connectors WHERE manifest LIKE '%legacy_source_ids%'
+      UNION ALL SELECT 1 FROM connector_activations WHERE canonical_manifest_json LIKE '%legacy_source_ids%' OR record_json LIKE '%legacy_source_ids%'
+      UNION ALL SELECT 1 FROM connector_installs WHERE record_json LIKE '%legacy_source_ids%' LIMIT 1`).get()) return;
   if (!raw.prepare(`SELECT 1 FROM connectors UNION ALL SELECT 1 FROM connector_activations
       UNION ALL SELECT 1 FROM connector_installs LIMIT 1`).get()) return;
   raw.transaction(() => {
     const now = new Date().toISOString();
     let changedRows = 0;
-    for (const row of raw.prepare("SELECT connector_id,manifest FROM connectors ORDER BY connector_id")
+    for (const row of raw.prepare("SELECT connector_id,manifest FROM connectors WHERE manifest LIKE '%legacy_source_ids%' ORDER BY connector_id")
       .all<{ connector_id: string; manifest: string }>()) {
       const rewritten = rewriteRetiredSourceFieldManifest(row.manifest);
       if (rewritten !== row.manifest) {
@@ -6259,7 +6259,7 @@ function migrateRetiredCollectionSourceField(raw: SqliteDatabase): void {
         changedRows += 1;
       }
     }
-    for (const row of raw.prepare("SELECT connector_id,record_json FROM connector_installs ORDER BY connector_id")
+    for (const row of raw.prepare("SELECT connector_id,record_json FROM connector_installs WHERE record_json LIKE '%legacy_source_ids%' ORDER BY connector_id")
       .all<{ connector_id: string; record_json: string }>()) {
       const record = JSON.parse(row.record_json) as Record<string, unknown>;
       if (record.manifest && typeof record.manifest === "object") {
@@ -6272,7 +6272,7 @@ function migrateRetiredCollectionSourceField(raw: SqliteDatabase): void {
         }
       }
     }
-    for (const row of raw.prepare("SELECT connector_id,record_json,canonical_manifest_json,activation_id FROM connector_activations ORDER BY connector_id")
+    for (const row of raw.prepare("SELECT connector_id,record_json,canonical_manifest_json,activation_id FROM connector_activations WHERE record_json LIKE '%legacy_source_ids%' OR canonical_manifest_json LIKE '%legacy_source_ids%' ORDER BY connector_id")
       .all<{ connector_id: string; record_json: string; canonical_manifest_json: string; activation_id: string }>()) {
       const next = rewriteRetiredSourceFieldActivation(row.record_json, row.canonical_manifest_json);
       if (!next.changed) continue;
@@ -6284,6 +6284,7 @@ function migrateRetiredCollectionSourceField(raw: SqliteDatabase): void {
         .run(next.recordJson, next.canonicalManifestJson, next.manifestRevision, next.activationId, row.connector_id, row.activation_id);
       changedRows += 1;
     }
+    if (done && changedRows === 0) return;
     raw.prepare(`INSERT INTO storage_migration_ledger(migration_id,status,attempt_count,changed_rows,started_at,updated_at,completed_at)
       VALUES(?,'complete',1,?,?,?,?) ON CONFLICT(migration_id) DO UPDATE SET status='complete',attempt_count=attempt_count+1,
       changed_rows=excluded.changed_rows,updated_at=excluded.updated_at,completed_at=excluded.completed_at`)
@@ -6976,6 +6977,12 @@ function buildSqliteSchemaInTransaction(raw: SqliteDatabase, opts: InitDbOptions
       ON acquisition_batches(owner_subject_id, connector_id, artifact_sha256)
       WHERE artifact_sha256 IS NOT NULL AND superseded_by_batch_id IS NULL`);
   }
+  addColumnIfMissing(raw, "manual_import_sets", "requested_connection_id",
+    "TEXT REFERENCES connector_instances(connector_instance_id) ON DELETE CASCADE");
+  raw.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_manual_import_sets_source_hash
+    ON manual_import_sets(COALESCE(connection_id, requested_connection_id), set_hash) WHERE released = 0;
+    DROP INDEX IF EXISTS idx_manual_import_sets_active_hash;
+    DROP INDEX IF EXISTS idx_manual_import_sets_new_source_hash;`);
   const connectorIdRename = migrateRenamedConnectorIdsSqlite(raw);
   const connectorIdRenameSummary = describeConnectorIdRename(connectorIdRename);
   if (connectorIdRenameSummary) {

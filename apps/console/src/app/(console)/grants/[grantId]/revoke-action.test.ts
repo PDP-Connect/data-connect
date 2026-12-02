@@ -56,8 +56,9 @@ mock.module("../../lib/owner-token.ts", {
 });
 mock.module("../../lib/ref-client.ts", {
   namedExports: {
-    getGrantTimeline: async (id: string) => {
-      if (grantReadFailed) throw new Error("offline");
+    getGrantTimeline: async (id: string, options: { signal: AbortSignal }) => {
+      assert.ok(options.signal instanceof AbortSignal);
+      if (grantReadFailed) throw new DOMException("Timed out", "TimeoutError");
       queriedGrants.push(id);
       return missingGrant || timelineMissing ? null : { id };
     },

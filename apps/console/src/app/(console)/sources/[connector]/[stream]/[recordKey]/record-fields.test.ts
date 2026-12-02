@@ -3,6 +3,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { recordDateText, recordFieldEntries } from "./record-fields.ts";
+test("encoding fields stay out of the readable record", () => {
+  assert.deepEqual(recordFieldEntries({ charset: "UTF-8", subject: "Library hours" }, []), [["subject", "Library hours"]]);
+});
+
 test("record fields follow schema order with naming fields first and no empty fields or identifiers", () => {
   assert.deepEqual(recordFieldEntries({ id: "private", blank: "", missing: null, tags: [], title: "Portal", playtime: 0, enabled: false, note: "Two\nlines" }, [{ name: "title", role: "primary-title" }], { note: {}, playtime: {}, title: {}, enabled: {} }), [["title", "Portal"], ["note", "Two\nlines"], ["playtime", 0], ["enabled", false]]);
 });

@@ -23,7 +23,7 @@ export default async function AddSourcePage({ searchParams }: { searchParams: Pr
   let model: ReturnType<typeof buildAddSourceList>;
   let notFresh: Awaited<ReturnType<typeof readAddSourceCatalog>>["catalogNotFresh"];
   try {
-    const read = await readAddSourceCatalog({ checkKeyStorage: true });
+    const read = await readAddSourceCatalog({ boundedCatalog: true, checkKeyStorage: true });
     notFresh = read.catalogNotFresh;
     model = buildAddSourceList(read);
   } catch (err) {

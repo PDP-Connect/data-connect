@@ -24,9 +24,12 @@
  */
 
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
+import { formatConnectorKeyForDisplay } from "@pdpp/display";
 import { BROWSER_SESSION_CONNECTION_PARAM } from "../browser-session-query.ts";
 import { notFound } from "next/navigation";
 import { SignInConnectBody } from "../../../sources/add/connect-bodies.tsx";
+import { browserSetupBlock } from "../../../sources/add/connect-copy.ts";
+import { CannotBeAddedHere } from "../../../sources/add/connect-parts.tsx";
 import { loadServiceContext } from "../../../sources/add/service-context.ts";
 import { loadBrowserConnectSupport } from "../../../lib/load-browser-connect-support.ts";
 import { readServerData, optionalServerData } from "../../../lib/server-read.ts";
@@ -60,8 +63,16 @@ export default async function BrowserSessionConnectPage({
   const { connectorId: rawConnectorId } = await params;
   const connectorId = decodeURIComponent(rawConnectorId);
 
-  // Only browser-bound connectors belong here.
   const browserConnect = await loadBrowserConnectSupport(connectorId);
+  if (browserConnect.blockedReason === "catalog_loading") {
+    const name = formatConnectorKeyForDisplay(connectorId);
+    return (
+      <RecordroomShellWithPalette>
+        <CannotBeAddedHere block={browserSetupBlock(name, browserConnect.blockedReason)} connectorKey={connectorId} name={name} />
+      </RecordroomShellWithPalette>
+    );
+  }
+  // Only browser-bound connectors belong here once their setup type is known.
   if (!browserConnect.browserBound) {
     notFound();
   }

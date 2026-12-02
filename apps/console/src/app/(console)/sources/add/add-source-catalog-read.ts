@@ -15,6 +15,7 @@ import { readInstalledSourceCatalog } from "./installed-source-catalog.ts";
 
 export interface AddSourceCatalogRead {
   readonly catalog: readonly ConnectorCatalogEntry[];
+  readonly catalogLoading?: boolean;
   readonly packageInventoryIncomplete?: boolean;
   /** Set when the list is the server's kept copy; `fetchedAt` is null when there is no copy time. */
   readonly catalogNotFresh: { readonly fetchedAt: string | null } | null;
@@ -37,15 +38,16 @@ export interface AddSourceCatalogRead {
  * the connect page so both judge "can this be connected" from the same facts.
  */
 export async function readAddSourceCatalog({
+  boundedCatalog = false,
   withAccounts = true,
   checkKeyStorage = false,
   connectorKey,
-}: { checkKeyStorage?: boolean; withAccounts?: boolean; connectorKey?: string } = {}): Promise<AddSourceCatalogRead> {
+}: { boundedCatalog?: boolean; checkKeyStorage?: boolean; withAccounts?: boolean; connectorKey?: string } = {}): Promise<AddSourceCatalogRead> {
   // `null` snapshot means a reference server that predates the install routes.
   const [manifests, templates, installSnapshot] = await Promise.all([
     listConnectorManifests(),
     listOwnerConnectorTemplates(),
-    getConnectorInstallSnapshot(),
+    getConnectorInstallSnapshot({ boundedCatalog }),
   ]);
   const connectorIcons = await buildConnectorIconMap(manifests, templates);
   const catalog = buildOwnerConnectorCatalog(manifests, templates, installSnapshot?.catalog ?? []).map((entry) => ({
@@ -65,7 +67,7 @@ export async function readAddSourceCatalog({
       ? { ...lifecycle, browserSetupUnavailable: true }
       : lifecycle;
   };
-  const catalogTransientlyUnavailable = installSnapshot?.catalogUnavailableReason !== undefined;
+  const catalogTransientlyUnavailable = installSnapshot?.catalogUnavailableReason !== undefined || installSnapshot?.catalogLoading === true;
   const candidates = connectorKey
     ? catalog.filter((entry) => connectorLookupKey(entry.connectorKey) === connectorLookupKey(connectorKey))
     : catalog;
@@ -89,6 +91,7 @@ export async function readAddSourceCatalog({
   }
   return {
     catalog,
+    catalogLoading: installSnapshot?.catalogLoading,
     packageInventoryIncomplete: installSnapshot === null || (installSnapshot.skippedEntries ?? 0) > 0,
     catalogNotFresh: catalogTransientlyUnavailable ? null : installSnapshot?.catalogNotFresh ?? null,
     catalogTransientlyUnavailable,

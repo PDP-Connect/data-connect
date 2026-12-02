@@ -265,6 +265,8 @@ export const POSTGRES_TEMPLATE_COLD_REQUIRED_FILES: readonly string[] = [
   "test/local-device-coverage-revision-atomicity.test.ts",
   // Reopens a scratch database to exercise rename receipts and installs a delete-failure trigger.
   "test/manual-import-set-lifecycle.test.ts",
+  // Runs source removal and receipt reuse through a complete server on a fresh database.
+  "test/manual-upload-draft-connection-route.test.ts",
   // Reopens old identity schemas and exercises migration rollback and recovery.
   "test/pairwise-grant-generation.test.ts",
   // Builds a prototype-shaped identity ledger before the real schema bootstrap.

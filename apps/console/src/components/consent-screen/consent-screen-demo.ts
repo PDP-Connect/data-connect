@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { approvalDurationChoiceLabels } from "@pdpp/display";
 import type { ConsentReviewFacts, ConsentScreenModel } from "./consent-screen-model.ts";
 
 export type ConsentDemoState = "normal" | "verified" | "not-verified" | "many" | "one" | "some" | "empty" | "kinds-open" | "picker" | "picker-error" | "review" | "review-unverified";
@@ -107,13 +108,13 @@ export function buildConsentDemoModel(state: ConsentDemoState): ConsentScreenMod
     grantExpiry: {
       defaultId: "90d",
       options: [
-        { days: 90, id: "90d", label: "90 days" },
-        { days: 365, id: "1y", label: "1 year" },
-        { days: null, id: "never", label: "No end date" },
+        { days: 90, id: "90d", label: approvalDurationChoiceLabels["90d"] },
+        { days: 365, id: "1y", label: approvalDurationChoiceLabels["1y"] },
+        { days: null, id: "never", label: approvalDurationChoiceLabels.never },
       ],
     },
     purpose: { code: "personal-assistant", ...(reviewing ? { declared: true } : {}), description: "Read your records to answer questions you ask." },
-    retention: `${clientName} says it keeps the data it reads only as long as needed to answer you.`,
+    retention: `${clientName} says it keeps copies only as long as needed to answer you. DataConnect cannot confirm when it deletes them.`,
     reviewDigest: "demo-only",
     sources: (state === "empty" ? [] : picker ? Array.from({length:34}, (_, index) => DATA_SOURCES[Math.floor(index / 2) % DATA_SOURCES.length]!) : many ? DATA_SOURCES : DATA_SOURCES.slice(0, state === "one" || reviewing ? 1 : 2)).map(sourceModel).map((source, index) => (state === "some" && index === 0) || reviewing ? { ...source, streams: source.streams.map((stream) => ({ ...stream, selected: true })) } : source),
   };

@@ -1,8 +1,10 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import type { PersonClock } from "../history/day-cut.ts";
 import type { ListRowData } from "../components/row.tsx";
 import { StateMark } from "../components/state-mark.tsx";
 import { type AppAccess, formatAppLastRead } from "./app-access.ts";
+import { appAccessEndingSoon } from "./app-access-words.ts";
 import { appSourceCount } from "./unused-apps.ts";
 
 /** Apps that read most recently first; ties and never-read apps by name, with numbers in order (4 before 39). */
@@ -38,10 +40,10 @@ export function appLastReadPhrase(app: Pick<AppAccess, "lastRead">, now: number)
 /** Every row of the list says when the app last read (or that it never did) and what it can read, and ends in a chevron. */
 export function appRowData(
   app: AppAccess,
-  options: { demo?: string | undefined; now: number; stopped?: boolean; markUnverified?: boolean }
+  options: { clock?: PersonClock | null; demo?: string | undefined; now: number; stopped?: boolean; markUnverified?: boolean }
 ): ListRowData {
-  const { demo, now, stopped = false, markUnverified = false } = options;
-  const detail = `${appLastReadPhrase(app, now)} · ${appReadsPhrase(app)}`;
+  const { clock, demo, now, stopped = false, markUnverified = false } = options;
+  const detail = [appLastReadPhrase(app, now), appReadsPhrase(app), appAccessEndingSoon(app, clock, now)].filter(Boolean).join(" · ");
   const second = stopped
     ? `${app.stoppedReason === "expired" ? "Ended" : "Removed"}${app.stoppedAt ? ` ${formatAppLastRead(app.stoppedAt, now)}` : ""}`
     : markUnverified && !app.verified

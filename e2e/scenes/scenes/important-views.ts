@@ -1,14 +1,14 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { defineScene, done } from "../scene-types.ts"
-import { steam, steamRun, venmo, venmoSecurityCheck } from "./kit.ts"
+import { defineScene, done, record } from "../scene-types.ts"
+import { failedDone, hold, skip, steam, steamProfile, steamRun, venmo, venmoSecurityCheck } from "./kit.ts"
 import { largeAccountConnections } from "./large-account.ts"
 
 const removePath = "/sources/{conn:a}"
 const openRemove = {
   role: "button",
-  name: "Remove this data source Stops syncing Steam. You choose whether its saved records stay.",
+  name: "Remove Steam Stops syncing Steam. You choose whether its saved records stay.",
 } as const
 const longAccountNames = [
   "MeadowbrookHouseholdSharedArchiveForReadingAndGames",
@@ -26,7 +26,46 @@ export const importantViewScenes = [
     id: "approval-picker-large",
     title: "An app asks the owner to choose from 34 data sources",
     steps: [...largeAccountConnections, { picker: { as: "p", client: "Scene Assistant" } }],
-    pages: [{ path: "/oauth/authorize?{picker:p}", name: "approval-picker", expect: "34 data sources" }],
+    pages: [
+      { path: "/oauth/authorize?{picker:p}", name: "approval-picker", expect: "34 data sources" },
+      { path: "/oauth/authorize?{picker:p}", name: "24-hours", actions: [{ role: "button", name: "24 hours" }], expect: "It can read for up to 24 hours. After that it has to ask again." },
+    ],
+  }),
+  defineScene({
+    id: "approval-picker-no-sources",
+    title: "An app asks for access before the owner has connected their first data source",
+    steps: [{ picker: { as: "p", client: "Scene Assistant" } }],
+    pages: [{ path: "/oauth/authorize?{picker:p}", name: "empty-picker", expect: "You have no data sources yet" }],
+  }),
+  defineScene({
+    id: "sync-detail-stopped",
+    title: "A sync the owner stopped before it finished",
+    steps: [
+      steam("a", { messages: [steamProfile, hold] }),
+      { cancelRun: "a" },
+    ],
+    pages: [
+      { path: "/syncs/{run:a}", expect: "You stopped this." },
+      { path: "/syncs/{run:a}/technical", expect: "This sync was cancelled." },
+    ],
+  }),
+  defineScene({
+    id: "sync-detail-with-gaps",
+    title: "A sync saved games but could not get friends",
+    steps: [
+      steam("a", steamRun(2)),
+      { run: "a", via: "owner", script: steamRun(2, [skip("friends", "rate_limited", "Steam asked to slow down")]) },
+    ],
+    pages: [{ path: "/syncs/{run:a}", expect: "Not copied: your Steam friends." }],
+  }),
+  defineScene({
+    id: "source-sign-in-expired",
+    title: "A connected data source asks the owner to sign in again",
+    steps: [
+      venmo("a", { messages: [venmoSecurityCheck, record("profile", "u_scene_owner", { id: "u_scene_owner", username: "cedar-studio" }), done(1)] }),
+      { run: "a", via: "owner", script: { messages: [failedDone("session_expired", "Venmo ended the session")] } },
+    ],
+    pages: [{ path: "/sources/{conn:a}", expect: "Venmo asked for a new sign-in." }],
   }),
   defineScene({
     id: "approval-review-unverified",
@@ -73,7 +112,7 @@ export const importantViewScenes = [
       path: "/search",
       failRead: "^/owner/session$",
       captureFault: "error",
-      expect: "This page could not be loaded.",
+      expect: "This page couldn't load.",
     }],
   }),
   defineScene({
@@ -97,12 +136,12 @@ export const importantViewScenes = [
     id: "home-server-unavailable",
     title: "Home cannot reach the server",
     steps: [],
-    pages: [{ path: "/", captureFault: "server-unavailable", expect: "Couldn’t load the Home summary." }],
+    pages: [{ path: "/", captureFault: "server-unavailable", expect: "Home couldn’t load because DataConnect couldn’t reach your server." }],
   }),
   defineScene({
     id: "source-remove-confirm",
     title: "Remove a data source, with each of the two choices selected in turn",
-    steps: [steam("a", steamRun(2)), { clock: "+2d" }],
+    steps: [steam("a", steamRun(2), "Steam"), { clock: "+2d" }],
     pages: [
       { path: removePath, name: "keep-records", actions: [openRemove], expect: "Keep its saved records" },
       {
@@ -110,6 +149,14 @@ export const importantViewScenes = [
         name: "delete-records",
         actions: [openRemove, { role: "radio", name: "Also delete its saved records" }],
         expect: "Delete the records and remove",
+      },
+      {
+        path: removePath,
+        name: "keep-records-read-failed",
+        actions: [openRemove],
+        failReadBeforePress: "^/_ref/connectors[?].*sources_visibility=1",
+        press: "Remove and keep records",
+        expect: "Access could not be removed. Try again.",
       },
     ],
   }),

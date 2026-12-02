@@ -28,7 +28,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { approvalCopies, approvalLabels, unverifiedAppWarning } from "@pdpp/display";
+import { approvalCopies, approvalDurationChoiceLabels, approvalHostedSingleUseDetail, approvalLabels, unverifiedAppWarning } from "@pdpp/display";
 
 import { canonicalConnectorKey } from "../server/connector-key.ts";
 import {
@@ -227,19 +227,11 @@ test("every picker source <details> renders collapsed (no open attribute)", asyn
 
 // ── Acceptance criterion 2: bulk affordances present ─────────────────────────
 
-test("picker exposes Select all / Clear all / Expand all / Collapse all controls", async () => {
+test("picker exposes the two bulk selection controls", async () => {
   const html = await renderPicker();
-  // Stable behavior hooks the picker JS binds to.
-  assert.match(html, /data-hosted-mcp-select-sources/, "select-all hook present");
-  assert.match(html, /data-hosted-mcp-clear-sources/, "clear-all hook present");
-  assert.match(html, /data-hosted-mcp-expand-all/, "expand-all hook present");
-  assert.match(html, /data-hosted-mcp-collapse-all/, "collapse-all hook present");
-  // Owner-facing labels.
-  assert.match(html, />Select every source</, "bulk select is owner-labelled");
-  assert.match(html, />Clear selection</, "bulk clear is owner-labelled");
-  // server-consent.md item 2: owner-facing copy says "types of data".
-  assert.match(html, />Show all types of data</, "expand is owner-labelled");
-  assert.match(html, />Hide all types of data</, "collapse is owner-labelled");
+  assert.match(html, /data-hosted-mcp-select-sources>Select all</);
+  assert.match(html, /data-hosted-mcp-clear-sources>Clear</);
+  assert.doesNotMatch(html, /data-hosted-mcp-(?:expand|collapse)-all|hosted-ui-toolbar-divider/);
   // The 54 per-source buttons are gone: the tri-state parent checkbox already
   // selects and clears its own source, and 27 sources x 2 buttons was the
   // page compensating for a list that should have been shorter.
@@ -318,15 +310,19 @@ test("the source picker keeps its posted field names and values", async () => {
     namedInputs.filter(([name]) => name === "stream").map(([, value]) => value).sort(),
     expectedStreams.sort()
   );
-  assert.deepEqual(namedInputs.filter(([name]) => name === "access_mode"), [
-    ["access_mode", "continuous"],
-    ["access_mode", "single_use"],
+  // One question, one field: the older two fields are no longer drawn.
+  assert.deepEqual(namedInputs.filter(([name]) => name === "grant_duration"), [
+    ["grant_duration", "24h"],
+    ["grant_duration", "90d"],
+    ["grant_duration", "1y"],
+    ["grant_duration", "never"],
   ]);
-  assert.deepEqual(namedInputs.filter(([name]) => name === "grant_expiry"), [
-    ["grant_expiry", "90d"],
-    ["grant_expiry", "1y"],
-    ["grant_expiry", "never"],
-  ]);
+  assert.equal(namedInputs.some(([name]) => name === "access_mode" || name === "grant_expiry"), false);
+  // Each radio names the pair the page script hashes; the server expands the same pair.
+  assert.deepEqual(
+    Array.from(html.matchAll(/name="grant_duration" value="([^"]+)" data-access-mode="([^"]*)" data-grant-expiry="([^"]*)"/g)).map((m) => m.slice(1)),
+    [["24h", "single_use", ""], ["90d", "continuous", "90d"], ["1y", "continuous", "1y"], ["never", "continuous", "never"]]
+  );
 
   assert.match(html, /name="decision" value="cancel" formaction="\/oauth\/authorize\/mcp-package\/cancel" formnovalidate/);
   assert.match(html, /name="decision" value="allow"/);
@@ -518,6 +514,19 @@ test("an active-binding storage failure is not rendered as an unconnected source
     ActiveBindingLookupError,
     "a failed active-binding lookup must remain distinguishable from an honest empty binding list"
   );
+});
+
+test("a connected source with no held types omits its count and retains selectable kinds", async () => {
+  const caps = makeCaps({
+    listRegisteredConnectorIds: async () => [SPOTIFY_ID],
+    listStreamsWithRecords: async () => [],
+  });
+  const [row] = await listHostedMcpPickerRows(caps, "owner_local");
+  assert.ok(row);
+  assert.equal(row.meta, "");
+  const html = await renderPicker(caps);
+  assert.doesNotMatch(html, />0 types of data</);
+  assert.ok(inputsWith(html, "data-hosted-mcp-stream-checkbox").some(input => !/\sdisabled/.test(input)));
 });
 
 // ── Anti-over-correction guard: a HELD connector still renders its real streams ──
@@ -737,15 +746,15 @@ test("picker never states a retention the client did not declare", async () => {
   // this server cannot enforce (spec-core.md:951), while grant expiry is when
   // this server stops honoring the grant — something it does enforce. So the
   // assertion now targets the fabrication rather than the number: any "90
-  // days" on this page must belong to the expiry control.
+  // days" on this page must belong to the duration control.
   const retentionBlock = html.slice(html.indexOf("did not say how long"), html.indexOf("did not say how long") + 400);
   assert.equal(/90\s*days/i.test(retentionBlock), false, "no fabricated retention window in the retention block");
   for (const match of html.matchAll(/90 days/g)) {
-    const context = html.slice(Math.max(0, (match.index ?? 0) - 600), match.index);
+    const context = html.slice(Math.max(0, (match.index ?? 0) - 1200), match.index);
     assert.match(
       context,
-      /data-hosted-mcp-grant-expiry/,
-      "every '90 days' on the page must be the grant-expiry control, never a retention claim"
+      /data-hosted-mcp-grant-duration/,
+      "every '90 days' on the page must be the duration control, never a retention claim"
     );
   }
   assert.equal(html.includes("P90D"), false, "no retention bound is asserted at all");
@@ -753,7 +762,7 @@ test("picker never states a retention the client did not declare", async () => {
   // State the app's retention after the keep sentence and before the owner chooses sources.
   assert.match(
     html,
-    /ChatGPT may keep what it has read, even after you remove access\.[\s\S]*ChatGPT did not say how long it keeps the data it receives\.[\s\S]*aria-label="Data sources"/
+    /ChatGPT may keep what it has already read\.[\s\S]*ChatGPT did not say how long it keeps the data it receives\.[\s\S]*aria-label="Data sources"/
   );
   // Shares the server-authored block with purpose (see above). The class is
   // what carries the spec obligation, not the heading.
@@ -823,13 +832,12 @@ test("source choices render as plain rows, with monospace reserved for Details",
   assert.doesNotMatch(html, /\.hosted-ui-option-preview\s*\{[^}]*font-family:\s*var\(--font-mono\)/);
 });
 
-test("access mode and expiry controls render as plain rows with touch-sized options", () => {
-  // PAGE-RULES 3 and 7: these controls use hairline rows and 44px touch targets.
+test("the duration control renders as plain rows with touch-sized options", () => {
+  // PAGE-RULES 3 and 7: this control uses hairline rows and 44px touch targets.
   assert.match(HOSTED_UI_CSS, /\.hosted-ui-access-mode\s*\{[^}]*border:\s*0;[^}]*border-bottom:\s*1px solid var\(--border\);[^}]*background:\s*transparent;/);
   assert.match(HOSTED_UI_CSS, /\.hosted-ui-access-mode-legend\s*\{[^}]*text-transform:\s*none;/);
   assert.doesNotMatch(HOSTED_UI_CSS, /\.hosted-ui-access-mode-legend\s*\{[^}]*text-transform:\s*uppercase/);
-  assert.match(HOSTED_UI_CSS, /\.hosted-ui-expiry\s*\{[^}]*border:\s*0;[^}]*border-bottom:\s*1px solid var\(--border\);[^}]*background:\s*transparent;/);
-  assert.match(HOSTED_UI_CSS, /\.hosted-ui-expiry-option\s*\{[^}]*min-height:\s*44px/);
+  assert.match(HOSTED_UI_CSS, /\.hosted-ui-access-mode-option\s*\{[^}]*min-height:\s*44px/);
 });
 
 // ── The H1 names the requester and the verb; the URL is not headline material ──
@@ -982,35 +990,26 @@ test("mixed source kinds across rows fall back to a full per-row line, no false 
 
 // ── FIX 4: grant expiry is stated, tied to the access-mode control ───────────
 
-test("picker offers grant expiry as its own control, tied to the access-mode choice", async () => {
+test("picker asks how long as one list, with the same four words as the console", async () => {
   const html = await renderPicker();
-  // Expiry is now a choice with a bounded default rather than a footnote
-  // stating that indefinite access is the only outcome.
-  assert.match(html, /data-hosted-mcp-grant-expiry/, "picker must offer grant expiry as its own control");
-  assert.match(html, /When this access ends/, "the control names what it governs");
-  assert.match(
-    html,
-    /<input type="radio" name="grant_expiry" value="90d" checked \/>/,
-    "the default is bounded, so a forgotten grant closes by itself"
-  );
-  // Expiry is orthogonal to access mode (spec-core.md:889 — grant validity,
-  // data temporal scope, and access pattern must not be conflated). The old
-  // copy restated the mode and contradicted "One-time access" directly above
-  // it.
-  assert.equal(
-    /whichever access mode/i.test(html),
-    false,
-    "the expiry row must not restate the access mode"
-  );
-  // The visible radio choices state duration directly, even before any script runs.
+  assert.match(html, /data-hosted-mcp-grant-duration/, "picker must offer one duration control");
+  assert.doesNotMatch(html, /When this access ends|Access duration|Ongoing access|No end date/);
+  // The labels come from the shared approval words, in this order.
+  const labels = Array.from(html.matchAll(/name="grant_duration" value="[^"]+"[^>]*\/>\s*<span class="hosted-ui-access-mode-body">\s*<span class="hosted-ui-access-mode-label"><bdi>([^<]+)<\/bdi>/g)).map((match) => match[1]);
+  assert.deepEqual(labels, Object.values(approvalDurationChoiceLabels));
+  assert.deepEqual(labels, ["24 hours", "90 days", "1 year", "Until I remove it"]);
+  // The default is bounded, so a forgotten grant closes by itself.
+  assert.match(html, /name="grant_duration" value="90d"[^>]*checked \/>/);
+  assert.equal((html.match(/<input type="radio" name="grant_duration"[^>]*checked/g) ?? []).length, 1);
+  // Without script the page still says what 24 hours means, once.
+  assert.equal(html.split(approvalHostedSingleUseDetail).length - 1, 1);
   const durationIndex = html.indexOf('id="picker-duration-heading"');
-  const accessModeIndex = html.indexOf('class="hosted-ui-access-mode"');
-  const expiryIndex = html.indexOf("data-hosted-mcp-grant-expiry");
+  const controlIndex = html.indexOf("data-hosted-mcp-grant-duration");
   const sourceSelectionIndex = html.indexOf('aria-label="Data sources"');
   const reviewSummaryIndex = html.indexOf("data-hosted-mcp-review-scope></div>");
-  assert.ok(durationIndex >= 0 && durationIndex < accessModeIndex && accessModeIndex < expiryIndex, "the duration controls stay together");
+  assert.ok(durationIndex >= 0 && durationIndex < controlIndex, "the heading names the list");
   assert.doesNotMatch(html, /data-hosted-approval-duration/);
-  assert.ok(expiryIndex < sourceSelectionIndex, "the duration controls precede the source choices");
+  assert.ok(controlIndex < sourceSelectionIndex, "the duration control precedes the source choices");
   assert.ok(sourceSelectionIndex < reviewSummaryIndex, "the summary follows the source choices");
 });
 
@@ -1447,15 +1446,9 @@ test("consent names leave every form, action, method, field name and posted valu
   }
 });
 
-test("picker describes continuing access and shows the selected expiry separately", async () => {
-  const html = await renderPicker();
-  assert.match(html, /name="access_mode" value="continuous" checked/);
-  assert.match(html, /Ongoing access/);
-  assert.match(html, /name="grant_expiry" value="90d" checked/);
-});
 test("N3 hosted HTML displays the shared held-data disclosure",async()=>{
  const html=await renderPicker();
- for(const sentence of ["even after you remove access", "services working on its behalf", "at least once a day", "no maximum delay", "not running", "for good", "derives", "backups", "decline", "not instant physical deletion"]) assert.ok(html.includes(sentence),sentence);
+ for(const sentence of ["Removing access stops new reads", "services working on its behalf", "at least once a day", "no maximum delay", "not running", "for good", "derives", "backups", "decline", "not instant physical deletion"]) assert.ok(html.includes(sentence),sentence);
 });
 test("N6 declaration field text wins and language maps fall back without guessing", async()=>{
  const manifest={display_name:"Spotify",source_declaration:{source:{id:SPOTIFY_ID,kind:"connector"}},streams:[{name:"saved_tracks",description:"Tracks",selection:{fields:true},consent_time_field:"when",schema:{properties:{id:{type:"string"},when:{type:"string",format:"date-time",title:"Schema date",description:"Schema time"},name:{type:"string",title:"Schema name",description:"Schema name meaning"}},required:["id"]},display:{fields:{id:{label:"Record key",meaning:"A stable identifier for this record"},when:{label:"Owner date",meaning:"the day assigned in your local time"},name:{label:{en:"Do not guess"},meaning:{en:"Do not guess meaning"}}}}}]};

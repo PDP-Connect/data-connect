@@ -365,7 +365,7 @@ test("Explore row titles use the human title rule and keep one context line", as
   assert.ok(src.includes("return <RecordRow account={account} entry={entry} hideKind={kindChosen} now={useExploreNow()} />"));
   assert.ok(row.includes("href={`/sources/"));
   assert.ok(row.includes("const second = detail ?? exploreRecordSecond(entry, {"));
-  assert.ok(row.includes("<span title={second}>{second}</span>"));
+  assert.ok(row.includes('<span className="rr-g-record-second" title={second}>{second}</span>'));
   assert.ok(!src.includes("<summary>Details</summary>"));
 });
 
@@ -479,7 +479,7 @@ test("honesty-copy: the raw error for sibling warnings is preserved as server-si
 // message-order-2.md: the shared row now opens the record on every screen.
 test("Explore rows use Today's relative time and amount presentation", async () => {
   const row = await readFile(`${HERE}../components/record-row.tsx`, "utf8");
-  assert.ok(row.includes("entry.eventAt ?? entry.displayAt"));
+  assert.ok(row.includes("recordTimeValue(entry)"));
   assert.ok(row.includes("formatRelative(new Date(displayAt), now)"));
   assert.ok(row.includes("rr-g-record-figure"));
   assert.ok(row.includes("entry.preview.amount"));
@@ -493,7 +493,7 @@ test("Explore desktop row opens the record and the full record link is at the to
   assert.ok(src.includes("return <RecordRow account={account} entry={entry} hideKind={kindChosen} now={useExploreNow()} />"));
   assert.ok(row.includes("href={`/sources/"));
   assert.ok(row.includes("const second = detail ?? exploreRecordSecond(entry, {"));
-  assert.ok(row.includes("<span title={second}>{second}</span>"));
+  assert.ok(row.includes('<span className="rr-g-record-second" title={second}>{second}</span>'));
   assert.ok(!src.includes("<summary>Details</summary>"));
 });
 

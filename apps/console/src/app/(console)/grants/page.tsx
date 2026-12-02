@@ -4,6 +4,7 @@ import { buttonClass } from "../components/button.tsx";
 import { ListPage } from "../components/page-kinds.tsx";
 import { EmptyRows, RowGroup, type ListGroupData } from "../components/row.tsx";
 import Link from "next/link";
+import { DayCut } from "../history/day-cut-client.tsx";
 import { unstable_rethrow } from "next/navigation";
 import { StateMark } from "../components/state-mark.tsx";
 import { RecordroomShellWithPalette } from "../components/recordroom-shell-with-palette.tsx";
@@ -29,7 +30,7 @@ export default async function AppsPage({
   async function denyPracticeAction() {
     "use server";
   }
-  const [{ apps, approvals, connectorDetailsUnavailable }, refusedApp] = await Promise.all([
+  const [{ apps, approvals, clock, connectorDetailsUnavailable }, refusedApp] = await Promise.all([
     loadApps(demo),
     !query.approval_error && query.refused_request ? loadRefusedApp(query.refused_request) : null,
   ]);
@@ -53,8 +54,8 @@ export default async function AppsPage({
       const sharesAppName = apps.some((app) => app.name === name);
       return {
         id: client.client_id,
-        title: sharesAppName ? "Script or tool" : name,
-        second: `${sharesAppName ? `${name} · ` : ""}Can read everything · ${madeDate(client.created_at)}`,
+        title: sharesAppName ? `${name} (script or tool)` : name,
+        second: `${sharesAppName ? "Separate access · " : ""}Can read everything · ${madeDate(client.created_at)}`,
         href: "/deployment/tokens",
       };
     }),
@@ -72,6 +73,7 @@ export default async function AppsPage({
         technical="/grants/technical"
         title="Apps"
       >
+        {apps.some(app => app.state === "reading" && app.sourceAccess.some(source => source.in_force && source.expires_at)) ? <DayCut /> : null}
         {query.approval_error ? (
           <p role="alert">The request could not be updated. Review the request and try again.</p>
         ) : null}
@@ -85,6 +87,7 @@ export default async function AppsPage({
         {!empty && (apps.length > 0 || approvals.length > 0 || keys.length > 0) ? (
           <AppsGroups
             apps={apps}
+            clock={clock}
             fullAccess={fullAccess}
             demo={demo}
             now={now}

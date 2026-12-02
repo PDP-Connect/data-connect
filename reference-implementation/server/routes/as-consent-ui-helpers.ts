@@ -25,6 +25,7 @@ import {
   humanizeFieldLabel,
   approvalDuration,
   approvalDurationWords,
+  approvalHostedSingleUseDetail,
   approvalHeadline,
   approvalLabels,
   approvalPickerNeedsSource,
@@ -41,7 +42,9 @@ import {
 } from "@pdpp/display";
 import { createHash } from "node:crypto";
 import {
+  HOSTED_MCP_DEFAULT_GRANT_DURATION_ID,
   HOSTED_MCP_DEFAULT_GRANT_EXPIRY_ID,
+  HOSTED_MCP_GRANT_DURATION_CHOICES,
   HOSTED_MCP_GRANT_EXPIRY_OPTIONS,
 } from "../hosted-mcp-grant-expiry.ts";
 import {
@@ -1203,13 +1206,12 @@ function buildPickerRowMeta({
   // never manifest cardinality — see `buildConnectorPickerRows`. Every row
   // reaching this function is for a connection the owner actually holds (a
   // connector with zero active bindings renders no row at all), so a
-  // connected-but-not-yet-synced source says "0 streams available": that IS
-  // the true current holdings, and "available" there means "available right
-  // now", not "will exist".
+  // connected-but-not-yet-synced source has no available holdings to count.
   // "Data types", not "streams": `stream` is a protocol noun the owner never
   // agreed to learn, and it means nothing on a screen about sharing data.
-  const availabilityPhrase = streamCount === 1 ? "1 type of data" : `${streamCount} types of data`;
-  parts.push(availabilityPhrase);
+  if (streamCount > 0) {
+    parts.push(streamCount === 1 ? "1 type of data" : `${streamCount} types of data`);
+  }
   // The connector key used to be appended here whenever it differed from the
   // display label — so a row read "5 data types · chase-bank". That is a
   // registry identifier, and its audience is a protocol engineer inspecting a
@@ -3156,35 +3158,6 @@ interface AuthorizeQueryParams {
 }
 
 /**
- * Grant expiry as its own row, never as a restatement of the access mode.
- *
- * `spec-core.md:889` lists grant validity, data temporal scope, and access
- * pattern as three orthogonal concepts that MUST NOT be conflated. The note
- * this replaces — "No expiry — access lasts until you revoke it, whichever
- * access mode you choose above" — restated the mode and contradicted the
- * control directly above it, because under One-time access a grant is
- * consumed at first token issuance rather than lasting until revocation.
- *
- * The default is bounded. Indefinite access is available and explicit, which
- * is the polarity Google uses and the right one: an owner who wants to grant
- * forever should say so, and an owner who does nothing should end up with a
- * window that closes by itself.
- */
-function renderGrantExpiryControl(ui: ConsentUiRenderer): string {
-  const options = HOSTED_MCP_GRANT_EXPIRY_OPTIONS.map((option) => {
-    const checked = option.id === HOSTED_MCP_DEFAULT_GRANT_EXPIRY_ID ? " checked" : "";
-    return `<label class="hosted-ui-expiry-option">
-        <input type="radio" name="grant_expiry" value="${ui.escapeHtml(option.id)}"${checked} />
-        <span class="hosted-ui-expiry-label"><bdi>${ui.escapeHtml(option.label)}</bdi></span>
-      </label>`;
-  }).join("");
-  return `<fieldset class="hosted-ui-expiry" data-hosted-mcp-grant-expiry>
-      <legend class="hosted-ui-expiry-legend">When this access ends</legend>
-      ${options}
-    </fieldset>`;
-}
-
-/**
  * Per-stream scope controls: which fields, and over what dates.
  *
  * Progressive disclosure, closed by default. The common path is unchanged —
@@ -3661,14 +3634,14 @@ export async function renderHostedMcpSourceSelection(
           <details class="hosted-ui-option-source" data-review-name="${ui.escapeHtml(reviewName)}" data-hosted-mcp-source data-source-key="${sourceKey}" data-source-selected="false" data-filter-text="${ui.escapeHtml(filterText)}">
             <summary class="hosted-ui-option-source-legend hosted-ui-option-summary">
               <label class="hosted-ui-option">
-                <input type="checkbox" name="selection" value="${ui.escapeHtml(row.formValue)}" data-hosted-mcp-source-checkbox data-source-selection-mode="streams" data-source-key="${sourceKey}" aria-describedby="${summaryId}"${sourceDisabledAttrs} />
+                <input type="checkbox" name="selection" value="${ui.escapeHtml(row.formValue)}" data-hosted-mcp-source-checkbox data-source-selection-mode="streams" data-source-key="${sourceKey}" ${row.meta ? `aria-describedby="${summaryId}"` : ""}${sourceDisabledAttrs} />
                 <span class="hosted-ui-option-body">
                   <span class="hosted-ui-option-title">
                     ${renderConsentSourceMark(row.connectorTypeLabel, row.icon?.svg, ui)}
                     <span class="hosted-ui-connector-type"><bdi>${ui.escapeHtml(row.connectorTypeLabel)}</bdi></span>${row.connectionName ? `<span class="hosted-ui-connection-name"><bdi>${ui.escapeHtml(row.connectionName)}</bdi></span>` : ""}
                   </span>
                   ${previewBlock}
-                  <span class="hosted-ui-option-meta" id="${summaryId}"><bdi>${ui.escapeHtml(row.meta)}</bdi></span>
+                  ${row.meta ? `<span class="hosted-ui-option-meta" id="${summaryId}"><bdi>${ui.escapeHtml(row.meta)}</bdi></span>` : ""}
                   ${sourceKindBlock}
                 </span>
               </label>
@@ -3783,28 +3756,32 @@ export async function renderHostedMcpSourceSelection(
 
   const bulkControls = rows.length
     ? `<div class="hosted-ui-actions hosted-ui-picker-toolbar" aria-label="Source bulk controls">
-          <button type="button" class="hosted-ui-button" data-hosted-mcp-select-sources>Select every source</button>
-          <button type="button" class="hosted-ui-button" data-hosted-mcp-clear-sources>Clear selection</button>
-          <span class="hosted-ui-toolbar-divider" aria-hidden="true"></span>
-          <button type="button" class="hosted-ui-button" data-hosted-mcp-expand-all>Show all types of data</button>
-          <button type="button" class="hosted-ui-button" data-hosted-mcp-collapse-all>Hide all types of data</button>
+          <button type="button" class="hosted-ui-button" data-hosted-mcp-select-sources>Select all</button>
+          <button type="button" class="hosted-ui-button" data-hosted-mcp-clear-sources>Clear</button>
         </div>`
     : "";
 
+  // One question, one list. Each choice names the (access mode, expiry) pair it
+  // stands for in data attributes so the page script can hash the same terms the
+  // server will resolve; the server reads only `grant_duration`.
+  const durationOptions = HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => {
+    const checked = choice.id === HOSTED_MCP_DEFAULT_GRANT_DURATION_ID ? " checked" : "";
+    const detail = choice.id === "24h"
+      ? `<span class="hosted-ui-access-mode-meta">${ui.escapeHtml(approvalHostedSingleUseDetail)}</span>`
+      : "";
+    return `<label class="hosted-ui-access-mode-option">
+            <input type="radio" name="grant_duration" value="${ui.escapeHtml(choice.id)}" data-access-mode="${ui.escapeHtml(choice.accessMode)}" data-grant-expiry="${ui.escapeHtml(choice.expiryId)}"${checked} />
+            <span class="hosted-ui-access-mode-body">
+              <span class="hosted-ui-access-mode-label"><bdi>${ui.escapeHtml(choice.label)}</bdi></span>
+              ${detail}
+            </span>
+          </label>`;
+  }).join("");
   const accessModeControl = rows.length
     ? `
-        <fieldset class="hosted-ui-access-mode">
-          <legend class="hosted-ui-access-mode-legend">Access duration</legend>
-          <label class="hosted-ui-access-mode-option">
-            <input type="radio" name="access_mode" value="continuous" checked />
-            <span class="hosted-ui-access-mode-label">Ongoing access</span>
-          </label>
-          <label class="hosted-ui-access-mode-option">
-            <input type="radio" name="access_mode" value="single_use" />
-            <span class="hosted-ui-access-mode-label">One-time access</span>
-          </label>
+        <fieldset class="hosted-ui-access-mode" data-hosted-mcp-grant-duration aria-labelledby="picker-duration-heading">
+          ${durationOptions}
         </fieldset>
-        ${renderGrantExpiryControl(ui)}
       `
     : "";
   const duration = rows.length
@@ -3826,12 +3803,6 @@ export async function renderHostedMcpSourceSelection(
   flex: 1 1 auto;
   min-width: 0;
 }
-.hosted-ui-toolbar-divider {
-  width: 1px;
-  align-self: stretch;
-  background: var(--border);
-  margin: 0.125rem 0.25rem;
-}
 .hosted-ui-option-preview {
   display: block;
   font-size: 0.75rem;
@@ -3852,21 +3823,16 @@ export async function renderHostedMcpSourceSelection(
 .hosted-ui-picker-error {
   margin: 0 0 1rem;
 }
-.hosted-ui-picker-duration :is(.hosted-ui-access-mode, .hosted-ui-expiry) {
-  display: flex;
-  flex-wrap: wrap;
-  column-gap: var(--gap-inline);
+.hosted-ui-picker-duration .hosted-ui-access-mode {
   padding-block: 0;
   border: 0;
 }
 .hosted-ui-picker-duration .hosted-ui-access-mode-option {
-  flex: 1;
   align-items: center;
 }
 .hosted-ui-picker-duration .hosted-ui-access-mode-option input {
   margin: 0;
 }
-.hosted-ui-picker-duration:has([name="access_mode"][value="single_use"]:checked) .hosted-ui-expiry,
 [data-hosted-mcp-review]:not(:has([data-hosted-mcp-review-scope] > *)),
 [data-hosted-mcp-picker-form]:has([data-hosted-mcp-stream-checkbox]:checked) [data-hosted-mcp-picker-selection-note] {
   display: none;
@@ -4033,7 +3999,8 @@ export async function renderHostedMcpSourceSelection(
   // sources they never looked at — the exact over-granting the filter is
   // supposed to make less likely, not more.
   const visibleSources = () => sources.filter((source) => !source.hidden);
-  form.querySelector("[data-hosted-mcp-select-sources]")?.addEventListener("click", () => {
+  const selectSources = form.querySelector("[data-hosted-mcp-select-sources]");
+  selectSources?.addEventListener("click", () => {
     for (const source of visibleSources()) {
       const sourceBox = source.querySelector("[data-hosted-mcp-source-checkbox]");
       if (sourceBox?.disabled) continue;
@@ -4046,7 +4013,7 @@ export async function renderHostedMcpSourceSelection(
     form.dispatchEvent(new Event("change"));
   });
   // Clear stays unscoped, deliberately: clearing a row the filter is hiding
-  // can only ever narrow the grant, and an owner who clicks "Clear selection"
+  // can only ever narrow the grant, and an owner who clicks "Clear"
   // means all of it, not "all of it except what I searched away".
   form.querySelector("[data-hosted-mcp-clear-sources]")?.addEventListener("click", () => {
     for (const source of sources) {
@@ -4073,16 +4040,7 @@ export async function renderHostedMcpSourceSelection(
       if (match) shown += 1;
     }
     if (filterEmpty) filterEmpty.hidden = shown > 0;
-  });
-  form.querySelector("[data-hosted-mcp-expand-all]")?.addEventListener("click", () => {
-    for (const source of sources) {
-      source.open = true;
-    }
-  });
-  form.querySelector("[data-hosted-mcp-collapse-all]")?.addEventListener("click", () => {
-    for (const source of sources) {
-      source.open = false;
-    }
+    if (selectSources) selectSources.textContent = needle ? "Select shown" : "Select all";
   });
   // ── The approval artifact: live summary + decision digest ──────────────
   //
@@ -4162,12 +4120,11 @@ export async function renderHostedMcpSourceSelection(
       }
     }
     selected.sort((a, b) => (a.sourceKey < b.sourceKey ? -1 : a.sourceKey > b.sourceKey ? 1 : 0));
-    const modeInput = form.querySelector('input[name="access_mode"]:checked');
-    const expiryInput = form.querySelector('input[name="grant_expiry"]:checked');
+    const durationInput = form.querySelector('input[name="grant_duration"]:checked');
     return {
-      accessMode: modeInput ? modeInput.value : "continuous",
+      accessMode: durationInput ? durationInput.dataset.accessMode : "continuous",
       clientId,
-      grantExpiry: expiryInput ? expiryInput.value : "",
+      grantExpiry: durationInput ? durationInput.dataset.grantExpiry : "",
       sources: selected,
     };
   };
@@ -4214,7 +4171,6 @@ export async function renderHostedMcpSourceSelection(
             const value = scope?.querySelector('input[name^="narrow_' + bound + '_"]')?.value;
             if (value) limits.push(preposition + " " + displayDate(value));
           }
-          if (scope?.dataset.timeLabel && stream.timeRange) limits.push("Dates use " + scope.dataset.timeLabel);
           if (limits.length) addRow(type, limits.join(" · "), "pdpp-caption");
         }
       }
@@ -4339,16 +4295,19 @@ export async function renderHostedMcpSourceSelection(
   const sourceSelection = rows.length
     ? `${sourceFilter}${bulkControls}<div class="hosted-ui-option-group">${options}</div>`
     : options;
+  const introduction = [
+    clientDisplay ? renderConsentIntro(clientDisplay, pickerTitle, ui) : renderConsentPageIntro(pickerTitle, ui),
+    renderSingleConsentIdentity(
+      clientDisplay ?? { displayName: clientName, isUnverified: true, verifiedDomain: null, domainLabel: null },
+      ui,
+      "",
+      approvalReturnTo(hostLabelFromClientId(redirectUri))
+    ),
+  ].join("\n");
 
   return ui.renderHostedDocument({
     body: [
-      clientDisplay ? renderConsentIntro(clientDisplay, pickerTitle, ui) : renderConsentPageIntro(pickerTitle, ui),
-      renderSingleConsentIdentity(
-        clientDisplay ?? { displayName: clientName, isUnverified: true, verifiedDomain: null, domainLabel: null },
-        ui,
-        "",
-        approvalReturnTo(hostLabelFromClientId(redirectUri))
-      ),
+      rows.length ? "" : introduction,
       ui.renderSurface({
         children: `
             ${pickerBehaviorStyles}
@@ -4357,6 +4316,7 @@ export async function renderHostedMcpSourceSelection(
               <input type="hidden" name="review_digest" value="${ui.escapeHtml(reviewSnapshotDigest)}" />
               <input type="hidden" name="decision_digest" value="" data-hosted-mcp-decision-digest />
               ${hidden}
+              ${rows.length ? `<div class="hosted-ui-picker-scroll">${introduction}` : ""}
               ${validationBanner}
               ${duration}
               ${rows.length ? renderAfterYouAllow(renderApprovalCopies(clientName, ui, [buildHostedMcpRetentionSentence(clientName)])) : ""}
@@ -4367,6 +4327,7 @@ export async function renderHostedMcpSourceSelection(
               </section>
               ${reviewPanel}
               ${rows.length ? renderHostedMcpHeldDataDisclosure(clientName, ui) : ""}
+              ${rows.length ? "</div>" : ""}
               ${submit}
             </form>
             ${requestDetails}

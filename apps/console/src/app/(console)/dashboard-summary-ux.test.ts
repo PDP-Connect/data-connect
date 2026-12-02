@@ -18,7 +18,7 @@ const HOME_READS =
   /listAppAccess\(\)[\s\S]*listTraces\(\{ limit: 6 \}\)[\s\S]*listPendingApprovals\(\)[\s\S]*listOwnerIssuedClients\(\)/;
 const BOUNDED_SOURCE_READ =
   /loadHomeSourcePages\(pageState,[\s\S]*listConnectorSummaries\(\{ \.\.\.opts, includeFleetHealth: false, sourcesVisibility: true \}\)/;
-const SOFT_READS = /function safeRead[\s\S]*rethrowControlFlow\(err\)[\s\S]*return \{ issue, value: fallback \}/;
+const SOFT_READS = /function safeRead[\s\S]*rethrowControlFlow\(err\)[\s\S]*return \{ issue, unreachable: err instanceof ReferenceServerUnreachableError, value: fallback \}/;
 const NO_RETIRED_READS = /getFleetHealthVerdict|getGrantPackageCount|listWebPushSubscriptions/;
 const STATUS_ATTRS = /data-source-id=\{[^}]+\} data-status-row=\{[^}]+\}/;
 const SOURCE_STATUS_PRIMITIVE = /<SourceStatusText/;
@@ -61,7 +61,7 @@ test("Home renders Needs you, Data sources, then Apps that can read your data", 
   assert.doesNotMatch(overview, SYNC_CONTROL);
   assert.match(overview, /<NeedsYou entries=\{data.needs.map\(homeNeedEntry\)\}/);
   // Home source actions lead to the source; the shared list handles button emphasis.
-  assert.match(overview, /<NeedActionLink href=\{need.actionHref\}>\{need.actionLabel\}/);
+  assert.match(overview, /<NeedActionLink href=\{need.actionHref\} label=\{need.actionLabel === "Review" \? `Review \$\{need.name\}` : undefined\}>\{need.actionLabel\}/);
   // Lead decision (deputy-fixes-1 E2): the packages list is linked from /grants, not Home.
   assert.doesNotMatch(overview, /Packages/);
 });

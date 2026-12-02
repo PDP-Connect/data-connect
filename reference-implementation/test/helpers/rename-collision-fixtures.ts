@@ -9,17 +9,17 @@ const now = "2026-11-14T00:00:00.000Z";
 export const key = (name: string) => bindingKey({ kind: "local_device", local_binding_name: name });
 
 const manualClaimPairs = [
-  { id: "failed-active", old: "failed", new: "running", winner: "new" },
-  { id: "active-failed", old: "running", new: "failed", winner: "old" },
-  { id: "done-active", old: "succeeded", new: "running", winner: "new" },
-  { id: "active-done", old: "running", new: "succeeded", winner: "old" },
-  { id: "done-done", old: "succeeded", new: "succeeded", winner: "new" },
-  { id: "failed-pending", old: "failed", new: null, winner: "new" },
-  { id: "pending-failed", old: null, new: "failed", winner: "old" },
-  { id: "done-publishing", old: "succeeded", new: "publishing", winner: "new" },
-  { id: "publishing-done", old: "publishing", new: "succeeded", winner: "old" },
-  { id: "done-reserved", old: "succeeded", new: "reserved", winner: "new" },
-  { id: "reserved-done", old: "reserved", new: "succeeded", winner: "old" },
+  { id: "failed-active", old: "failed", new: "running" },
+  { id: "active-failed", old: "running", new: "failed" },
+  { id: "done-active", old: "succeeded", new: "running" },
+  { id: "active-done", old: "running", new: "succeeded" },
+  { id: "done-done", old: "succeeded", new: "succeeded" },
+  { id: "failed-pending", old: "failed", new: null },
+  { id: "pending-failed", old: null, new: "failed" },
+  { id: "done-publishing", old: "succeeded", new: "publishing" },
+  { id: "publishing-done", old: "publishing", new: "succeeded" },
+  { id: "done-reserved", old: "succeeded", new: "reserved" },
+  { id: "reserved-done", old: "reserved", new: "succeeded" },
 ] as const;
 
 async function seedManualClaim(query: Query, setId: string, side: "old" | "new", connector: string, status: string | null) {
@@ -78,17 +78,17 @@ export async function assertCollision(query: Query, table: string): Promise<void
   if (table === "manual_import_sets") {
     const claims = rows.map(row => [row.set_id, Number(row.released), row.connection_id, row.run_id]);
     assert.deepEqual(claims.filter(([id]) => !manualClaimPairs.some(pair => String(id).startsWith(`${pair.id}_`))).sort(), [
-      ["set_new", 1, "inst_new", null],
+      ["set_new", 0, "inst_new", null],
       ["set_old", 0, "inst_old", "run_imported"],
       ["tie_new", 0, "inst_new", null],
-      ["tie_old", 1, "inst_old", null],
+      ["tie_old", 0, "inst_old", null],
       ["unique_old", 0, "inst_old", null],
     ]);
     for (const pair of manualClaimPairs) {
       for (const side of ["old", "new"] as const) {
         const setId = `${pair.id}_${side}`;
         assert.deepEqual(claims.find(([id]) => id === setId), [
-          setId, Number(pair.winner !== side),
+          setId, 0,
           pair[side] === "publishing" ? null : `inst_${side}`,
           pair[side] && pair[side] !== "publishing" ? `run_${setId}` : null,
         ], setId);

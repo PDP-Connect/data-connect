@@ -29,6 +29,7 @@ export interface AddSourceRow {
 }
 
 export interface AddSourceListModel {
+  readonly catalogLoading?: boolean;
   readonly accountsNotInCatalog: boolean;
   readonly catalogTransientlyUnavailable: boolean;
   readonly catalogUnavailableReason?: ConnectorInstallSnapshot["catalogUnavailableReason"];
@@ -42,6 +43,7 @@ export type KeyStorageReadiness =
   | { readonly state: "needs_config"; readonly settings: readonly string[] };
 
 export interface AddSourceListInput {
+  readonly catalogLoading?: boolean;
   readonly existingAccountsUnavailable: boolean;
   readonly catalog: readonly ConnectorCatalogEntry[];
   readonly catalogTransientlyUnavailable: boolean;
@@ -114,6 +116,9 @@ export function addSourceOffer(
     card,
     block: addSourceBlockCopy(entry.displayName, kind, settings),
   });
+  if (entry.readiness?.reason === "catalog_loading") {
+    return { block: browserSetupBlock(entry.displayName, entry.readiness.reason), card };
+  }
   if (entry.deploymentReadiness.state === "unchecked" || card.packageAvailabilityUnknown) return block("unchecked");
   if (entry.disposition === "provider_auth_deployment_blocked" && entry.deploymentReadiness.state === "needs_config") {
     return block("provider-settings");
@@ -283,6 +288,7 @@ export function buildAddSourceList(input: AddSourceListInput): AddSourceListMode
   return {
     accountsNotInCatalog: [...accounts.keys()].some((key) => !groups.has(key)),
     blocked,
+    catalogLoading: input.catalogLoading,
     catalogTransientlyUnavailable: input.catalogTransientlyUnavailable,
     catalogUnavailableReason: input.catalogUnavailableReason,
     existingAccountsUnavailable: input.existingAccountsUnavailable,
@@ -315,6 +321,7 @@ export const ADD_SOURCE_COPY = {
   loadFailed: "Couldn't load the list of services.",
   catalogUnreachable: "Couldn't reach the DataConnect service list over the internet.",
   catalogBusy: "DataConnect is already checking the list of services.",
+  catalogLoading: "Checking what can be installed…",
   computerSetup: "On your computer",
   computerSetupNote: "These run a short command on the computer that has the data.",
   openSetup: "Open setup",

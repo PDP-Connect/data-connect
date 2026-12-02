@@ -14,7 +14,7 @@ export function isTransientConnectorInstallCatalogError(err: unknown): boolean {
   if (
     typeof candidate !== "object" ||
     candidate === null ||
-    candidate.path !== "/v1/owner/connector-install/catalog" ||
+    !isCatalogPath(candidate.path) ||
     candidate.status !== 500 ||
     typeof candidate.body !== "string"
   ) {
@@ -26,13 +26,17 @@ export function isTransientConnectorInstallCatalogError(err: unknown): boolean {
   );
 }
 
+function isCatalogPath(path: unknown): boolean {
+  return typeof path === "string" && path.split("?", 1)[0] === "/v1/owner/connector-install/catalog";
+}
+
 /** The server could not reach the package registry and has no kept list to send. */
 export function isRegistryUnreachableCatalogError(err: unknown): boolean {
   const candidate = err as ResourceServerHttpErrorLike;
   return (
     typeof candidate === "object" &&
     candidate !== null &&
-    candidate.path === "/v1/owner/connector-install/catalog" &&
+    isCatalogPath(candidate.path) &&
     candidate.status === 503
   );
 }

@@ -537,16 +537,34 @@ test("default initial and final approval show duration and the app’s promise a
     const requestUri = await stage(asUrl, [selection("Recommendations")]);
     for (const final of [false, true]) {
       if (final) await finalizeJsonReview(asUrl, requestUri);
-      const html = (await defaultPage(asUrl, requestUri)).replace(/<\/?bdi>/gu, "");
+      const html = await defaultPage(asUrl, requestUri);
+      const { document } = parseHTML(html);
       assert.doesNotMatch(html, /Each record also shows its ID/);
-      assert.match(html, /promises to delete its copy after 30 days/);
-      assert.match(html, /Until you remove it/);
-      assert.match(html, /even after you remove access/);
+      const facts = [
+        ">Who is asking</h2>",
+        ">What it can read</h2>",
+        ">For how long</h2>",
+        "Until you remove it.",
+        ">After you allow</h2>",
+        "Removing access stops new reads. Frozen approval client may keep what it has already read.",
+        "Frozen approval client promises to delete its copy after 30 days.",
+        ">Allow</button>",
+      ];
+      let previous = -1;
+      for (const fact of facts) {
+        const position = html.indexOf(fact, previous + 1);
+        assert.ok(position > previous, `${final ? "final" : "initial"} approval: missing or out of order: ${fact}`);
+        previous = position;
+      }
       const deviceCode = parsePendingConsentRequestUri(requestUri);
       const row = getDb().prepare("SELECT user_code FROM pending_consents WHERE device_code = ?").get<{ user_code: string }>(deviceCode);
       assert.ok(row?.user_code);
       assert.ok(!html.includes(row.user_code));
-      const detail = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(requestUri)}&technical=1`);
+      const technical = document.querySelector('a[href$="technical=1"]');
+      assert.equal(technical?.textContent, "Technical details");
+      const href = technical?.getAttribute("href");
+      assert.ok(href);
+      const detail = await fetch(new URL(href, asUrl));
       assert.equal(detail.status, 200);
       assert.ok((await detail.text()).includes(row.user_code));
     }

@@ -1,9 +1,12 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { formatRelative } from "@pdpp/display";
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
 import { Fragment, type ReactNode } from "react";
-import { isMixedFeedRow } from "../../explore/explore-presentation.ts";
-import { clockLabel, dayLabel, personDay } from "../../history/day-cut.ts";
+import { exploreRecordCalendarDate, isMixedFeedRow } from "../../explore/explore-presentation.ts";
+import { dayLabel } from "../../history/day-cut.ts";
+import { entryDay } from "../../explore/explore-feed-grouping.ts";
+import { recordClockLabel, recordTimeValue, writtenRecordDay } from "../../explore/record-calendar-day.ts";
 import { kindSentenceKey } from "../../lib/kind-sentence.ts";
 import { RecordRow } from "../record-row.tsx";
 import { EmptyRows, RowGroup } from "../row.tsx";
@@ -13,20 +16,20 @@ import { HOME_RECORD_ROW_LIMIT, homeMoreRecords } from "./home-copy.ts";
 export const HOME_RECORD_SAMPLE = 32;
 const SOURCE_DAY_ROW_LIMIT = 2;
 
-function sourceDayKey(entry: ExplorerFeedEntry, day: string): string {
+function sourceDayKey(entry: ExplorerFeedEntry, day: string | null): string {
   return JSON.stringify([entry.connectionId ?? entry.connectorId, day]);
 }
 
-export function homeRecordRows(entries: ExplorerFeedEntry[], offset: number, hiddenKinds: readonly { connectionId: string; stream: string }[] = []) {
+export function homeRecordRows(entries: ExplorerFeedEntry[], offset: number | null, hiddenKinds: readonly { connectionId: string; stream: string }[] = [], timeZone?: string) {
   const hidden = new Set(hiddenKinds.map(choice => JSON.stringify([choice.connectionId, choice.stream])))
-  const eligible = entries.filter(entry => isMixedFeedRow(entry) && Number.isFinite(Date.parse(entry.displayAt)) && !hidden.has(JSON.stringify([entry.connectionId ?? entry.connectorId, entry.stream])))
+  const eligible = entries.filter(entry => isMixedFeedRow(entry) && Number.isFinite(Date.parse(recordTimeValue(entry))) && !hidden.has(JSON.stringify([entry.connectionId ?? entry.connectorId, entry.stream])))
   const sample = eligible.slice(0, HOME_RECORD_SAMPLE)
-    .sort((left, right) => Date.parse(right.displayAt) - Date.parse(left.displayAt));
+    .sort((left, right) => Date.parse(recordTimeValue(right)) - Date.parse(recordTimeValue(left)));
   const groups = new Map<string, { total: number; shown: number; lastShown: ExplorerFeedEntry | null }>();
-  const visible: { day: string; entry: ExplorerFeedEntry; key: string }[] = [];
+  const visible: { day: string | null; entry: ExplorerFeedEntry; key: string }[] = [];
 
   for (const entry of sample) {
-    const day = personDay(entry.displayAt, offset);
+    const day = offset === null ? null : entryDay(entry, timeZone ?? offset);
     const key = sourceDayKey(entry, day);
     let group = groups.get(key);
     if (!group) {
@@ -44,8 +47,8 @@ export function homeRecordRows(entries: ExplorerFeedEntry[], offset: number, hid
   // The response is ordered by record time. A page-level has_more flag cannot
   // say which source or day is missing a record. One extra eligible row can.
   const next = eligible[HOME_RECORD_SAMPLE];
-  const incompleteKey = next && isMixedFeedRow(next) && Number.isFinite(Date.parse(next.displayAt))
-    ? sourceDayKey(next, personDay(next.displayAt, offset)) : null;
+  const incompleteKey = next && isMixedFeedRow(next) && Number.isFinite(Date.parse(recordTimeValue(next)))
+    ? sourceDayKey(next, offset === null ? null : entryDay(next, timeZone ?? offset)) : null;
 
   return visible.map(({ day, entry, key }) => {
     const group = groups.get(key);
@@ -61,7 +64,13 @@ function moreFromName(sources: HistorySource[], entry: ExplorerFeedEntry): strin
   return known ? readSourceName(sources, entry.connectionId ?? null, entry.connectorId) : entry.connectionDisplayName ?? "this data source";
 }
 
-export function NewRecords({ entries, failed, hiddenKinds = [], now, kindSentences, sources = [], timezoneOffset }: {
+function homeRecordTimeLabel(value: string, offset: number | null, timeZone: string | undefined, now: number): string | null {
+  if (offset !== null) return recordClockLabel(value, { offset, timeZone });
+  if (writtenRecordDay(value)) return exploreRecordCalendarDate(value);
+  return Number.isFinite(Date.parse(value)) ? formatRelative(new Date(value), now) : null;
+}
+
+export function NewRecords({ entries, failed, hiddenKinds = [], now, kindSentences, sources = [], timezoneOffset, timeZone }: {
   entries: ExplorerFeedEntry[];
   failed: boolean;
   hiddenKinds?: readonly { connectionId: string; stream: string }[];
@@ -70,10 +79,11 @@ export function NewRecords({ entries, failed, hiddenKinds = [], now, kindSentenc
   kindSentences?: ReadonlyMap<string, string> | undefined;
   /** The data sources, so a line can name a service and add the account only when there are several. */
   sources?: HistorySource[];
-  timezoneOffset: number;
+  timezoneOffset: number | null;
+  timeZone?: string;
 }) {
-  const offset = -timezoneOffset;
-  const rows = homeRecordRows(entries, offset, hiddenKinds);
+  const offset = timezoneOffset === null ? null : -timezoneOffset;
+  const rows = homeRecordRows(entries, offset, hiddenKinds, timeZone);
   let content: ReactNode;
   if (failed) {
     content = <EmptyRows note="Couldn’t load new records." add={{ label: "Try again", href: "/" }} />;
@@ -83,10 +93,10 @@ export function NewRecords({ entries, failed, hiddenKinds = [], now, kindSentenc
   } else {
     content = rows.map(({ day, entry, more, partial }, index) => (
       <Fragment key={JSON.stringify([entry.connectionId ?? entry.connectorId, entry.stream, entry.recordId])}>
-        {day === rows[index - 1]?.day ? null : (
+        {offset === null || day === null || day === rows[index - 1]?.day ? null : (
           <p className="rr-g-record-day">{dayLabel(day, offset, now)}</p>
         )}
-        <RecordRow entry={entry} now={now} clockTime={clockLabel(entry.displayAt, offset)} kindSentence={kindSentences?.get(kindSentenceKey(entry.connectorId, entry.stream))} />
+        <RecordRow entry={entry} now={now} timeLabel={homeRecordTimeLabel(recordTimeValue(entry), offset, timeZone, now)} detail={entry.preview?.author} kindSentence={kindSentences?.get(kindSentenceKey(entry.connectorId, entry.stream))} />
         {more ? (
           <a className="rr-g-row__more hover:underline" href={entry.connectionId ? `/explore?connection=${encodeURIComponent(entry.connectionId)}` : "/explore"}>
             <span className="rr-g-second">{homeMoreRecords(more, moreFromName(sources, entry), partial)}</span>

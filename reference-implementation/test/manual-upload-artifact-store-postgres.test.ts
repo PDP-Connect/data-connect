@@ -107,13 +107,9 @@ if (POSTGRES_URL) {
   test(
     "[postgres] one claim wins before publication and one wins again after an empty run",
     withPostgresFixture(async () => {
-      const identity = { ownerSubjectId: "owner_local", connectorId: CONNECTOR_ID, hash: "same-set" };
-      const initial = await Promise.all(Array.from({ length: 6 }, () => claimManualImportSet(identity)));
-      const winners = initial.filter((id): id is string => id !== null);
-      assert.equal(winners.length, 1);
-      const id = winners[0]!;
-      const otherOwner = await claimManualImportSet({ ...identity, ownerSubjectId: "another-owner" });
-      assert.ok(otherOwner, "a different owner can import the same set");
+      const identity = {
+        ownerSubjectId: "owner_local", connectorId: CONNECTOR_ID, hash: "same-set", targetConnectionId: "cin_pg_set",
+      };
       const now = new Date().toISOString();
       await postgresQuery(
         `INSERT INTO connector_instances(
@@ -121,6 +117,10 @@ if (POSTGRES_URL) {
       ) VALUES ('cin_pg_set', $1, $2, 'File source', 'manual', 'file-source', $3, $3)`,
         [identity.ownerSubjectId, CONNECTOR_ID, now]
       );
+      const initial = await Promise.all(Array.from({ length: 6 }, () => claimManualImportSet(identity)));
+      const winners = initial.filter((id): id is string => id !== null);
+      assert.equal(winners.length, 1);
+      const id = winners[0]!;
       assert.equal(await markManualImportSetReady(id, "cin_pg_set"), true);
       const run = await prepareManualImportRun({
         connectionId: "cin_pg_set",

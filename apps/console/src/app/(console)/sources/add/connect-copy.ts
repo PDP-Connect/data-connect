@@ -6,9 +6,16 @@
  * the design file and the screen can be compared line by line.
  */
 
+import type { ConnectorReadinessReason } from "../../lib/connector-readiness-contract.ts";
 import { type DataHome, dataHomePhrase } from "./data-home.ts";
 
 export const connectHeading = (name: string): string => `Connect ${name}`;
+
+export const installFailureCopy = {
+  diskSpace: "There isn’t enough disk space to install this data source.",
+  download: "DataConnect couldn’t reach the download. Check your internet connection and try again.",
+  releaseChanged: "The release changed. Try again to use the newest version.",
+} as const;
 
 export const gettingReadyCopy = {
   installing: (name: string) => `Installing support for ${name}…`,
@@ -16,7 +23,8 @@ export const gettingReadyCopy = {
   failure: {
     "download-failed": (name: string) => `Couldn't download support for ${name}.`,
     "install-failed": (name: string) => `Couldn't install support for ${name}.`,
-    "release-changed": (name: string) => `A newer version of ${name} is available. Try again to use it.`,
+    "disk-space": () => installFailureCopy.diskSpace,
+    "release-changed": () => installFailureCopy.releaseChanged,
     unconfirmed: (name: string) => `DataConnect hasn't confirmed ${name} is ready.`,
   },
   stillUnconfirmed: "It may still be getting ready. Check again in a moment.",
@@ -29,7 +37,7 @@ export const signInCopy = {
   lead: (name: string) =>
     `If ${name} asks you to sign in or enter a code, do it in the browser.`,
   storage: (name: string, home: DataHome) =>
-    `DataConnect encrypts your password ${dataHomePhrase(home)} and sends it only to ${name}.`,
+    `DataConnect saves your password encrypted ${home === "desktop" ? "on the computer running DataConnect" : dataHomePhrase(home)} so it can sign in to ${name} again.`,
   detailsStep: "Enter your sign-in details",
   signInStep: (name: string) => `Sign in to ${name}`,
   saveSignIn: "Save my sign-in so DataConnect can sign in again without me",
@@ -54,6 +62,8 @@ export const fileCopy = {
   chooseStep: "Choose the file",
   button: "Import",
   checkFirst: "Check the file first",
+  alreadyImported: "This export was already imported.",
+  nothingNew: "Nothing new was added.",
   failed: "The file could not be imported.",
   unknownError: "Try again. If the problem continues, choose another export.",
   addTo: (existingName: string) => `Add to ${existingName}`,
@@ -113,7 +123,7 @@ export const programCopy = {
   remoteRequired: "Other computers can’t use this address. To set up on another computer, open",
   waitingForSync: "Waiting for the first sync…",
   synced: (name: string) => `${name} synced.`,
-  startStep: "Then start syncing in the same terminal.",
+  startStep: "Then start syncing in the same terminal:",
   copySync: "Copy sync command",
   copied: "Copied",
   copyFailed: "Couldn’t copy. Use the sync command shown in your terminal.",
@@ -129,6 +139,7 @@ export interface SetupLink {
 }
 
 export interface AddSourceBlock {
+  readonly autoCheck?: true;
   readonly message: string;
   readonly links: readonly SetupLink[];
   readonly checkAgain: boolean;
@@ -202,13 +213,26 @@ export function addSourceBlockCopy(fullName: string, kind: AddSourceBlockKind, s
 }
 
 /** The same browser readiness reason is used on the sign-in route and during source selection. */
-export function browserSetupBlock(name: string, reason: string | null): AddSourceBlock {
+export function browserSetupBlock(name: string, reason: ConnectorReadinessReason | null): AddSourceBlock {
   switch (reason) {
     case "host_requirement_unmet": return addSourceBlockCopy(name, "browser-host");
     case "artifact_invalid": return addSourceBlockCopy(name, "verification");
     case "not_implemented":
     case "not_published": return addSourceBlockCopy(name, "unsupported-browser");
-    default: return addSourceBlockCopy(name, "unchecked");
+    case "catalog_loading":
+      return { autoCheck: true, checkAgain: true, links: [], message: `Checking whether ${sentenceName(name)} can be added…` };
+    case "catalog_unavailable":
+    case "inspection_unavailable":
+    case "not_browser_bound":
+    case "not_installed":
+    case "runnable":
+    case null:
+      return addSourceBlockCopy(name, "unchecked");
+    default: {
+      // biome-ignore lint/suspicious/noUnusedExpressions: Keep the compile-time check and tolerate newer wire reasons.
+      reason satisfies never;
+      return addSourceBlockCopy(name, "unchecked");
+    }
   }
 }
 

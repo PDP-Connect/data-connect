@@ -5,7 +5,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { scenes } from "./scenes/index.ts"
 import { baselineEntry, captureKey, compareBaseline } from "./verify-console-baseline.ts"
-import { selectViews, verdict } from "./verify-console.ts"
+import { missingSceneCaptures, selectViews, verdict } from "./verify-console.ts"
 
 const consoleApp = "apps/console/src/app"
 const app = `${consoleApp}/(console)`
@@ -68,7 +68,8 @@ test("numbered important views refer to pages in the named scenes", () => {
   for (const view of views) {
     if (!view.scene) continue
     const scene = scenes.find(item => item.id === view.scene)
-    assert.ok(scene?.pages.some(page => page.path === view.path), `#${view.number} ${view.scene} must show ${view.path}`)
+    const path = "scenePath" in view ? view.scenePath : view.path
+    assert.ok(scene?.pages.some(page => page.path === path), `#${view.number} ${view.scene} must show ${path}`)
   }
 })
 
@@ -77,6 +78,27 @@ test("high and medium findings fail, and low findings pass", () => {
   assert.deepEqual(verdict([{ severity: "low" }], []), { blocking: 0, label: "PASS", exitCode: 0 })
   assert.deepEqual(verdict([{ severity: "medium" }], []), { blocking: 1, label: "FAIL", exitCode: 1 })
   assert.deepEqual(verdict([{ severity: "high" }], []), { blocking: 1, label: "FAIL", exitCode: 1 })
+})
+
+test("the checker requires each state at a route, including intentional prolonged loading", () => {
+  const scenes = [{
+    id: "source-removal",
+    pages: [
+      { path: "/sources/123", expect: "Keep its saved records" },
+      { path: "/sources/123", expect: "Delete the records and remove" },
+    ],
+  }, {
+    id: "slow-explore",
+    pages: [{ path: "/explore", expect: "Loading records.", captureFault: "loading-after-eight-seconds" }],
+  }] as const
+  const keep = { scene: "source-removal", page: "/sources/123", loading: false, expect: { text: "Keep its saved records", found: true } }
+  const remove = { ...keep, expect: { text: "Delete the records and remove", found: true } }
+  const slow = { scene: "slow-explore", page: "/explore", loading: true, expect: { text: "Loading records.", found: true } }
+  assert.deepEqual(missingSceneCaptures(scenes, [keep, remove, slow]), [])
+  assert.deepEqual(missingSceneCaptures(scenes, [keep, { ...remove, loading: true }, { ...slow, expect: { ...slow.expect, found: false } }]), [
+    'source-removal: missing settled shot for /sources/123 showing "Delete the records and remove"',
+    'slow-explore: missing prolonged loading shot for /explore showing "Loading records."',
+  ])
 })
 
 test("a capture failure cannot pass, even with zero mechanical findings", () => {

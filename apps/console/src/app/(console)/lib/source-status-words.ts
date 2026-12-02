@@ -221,7 +221,7 @@ function lifecycleRow(
       text = `${name} can't sync while DataConnect can't check the connector catalog. Your records are kept.`;
     }
     const installAction = state === "not_installed" ? action("install", REINSTALL_SOURCE, true) : null;
-    return { row: 4, words: text, tone: "attention", action: installAction, sentence: { text, slot: null }, problem: true };
+    return { row: 4, words: text, tone: state === "not_published" ? "plain" : "attention", action: installAction, sentence: { text, slot: null }, problem: true };
   }
 
   const resolver = source.owner_state?.resolver;
