@@ -2413,7 +2413,7 @@ test("owner connector-install routes register both guards and reject missing ins
       update: async () => assert.fail("should not update"),
     },
   });
-  assert.equal(registrations.size, 11, "the complete owner connector-install route set is registered");
+  assert.equal(registrations.size, 12, "the complete owner connector-install route set is registered");
   for (const [route, handlers] of registrations) {
     assert.equal(handlers.length, 3, `${route} registers two guards and one handler`);
     assert.equal(handlers[0], tokenGuard, `${route} requires an owner token`);
@@ -2437,6 +2437,68 @@ test("owner connector-install routes register both guards and reject missing ins
   assert.equal(status, 400);
   assert.deepEqual(body, { code: "invalid_request", message: "connector_id is required", param: "connector_id" });
 });
+
+for (const tier of ["supported", "preview", "development"] as const) {
+  test(`the Add install route enforces the current digest and the ${tier} tier`, async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "pdpp-add-install-"));
+    const oldDigest = `sha256:${"8".repeat(64)}`;
+    let downloads = 0;
+    try {
+      const service = createConnectorInstallService({
+        catalogLoader: async () => [
+          { ...entry, digest: oldDigest, latest: false, version: "0.9.0" },
+          { ...entry, latest: true, tier },
+        ],
+        dataDir,
+        installArtifact: (root) => {
+          downloads += 1;
+          writeFixture(root);
+        },
+        registerManifest: async () => undefined,
+        store: createFileConnectorInstallStore(dataDir),
+      });
+      type Route = (req: { body: object }, res: { json: () => void; status: (code: number) => unknown }) => Promise<void>;
+      const posts = new Map<string, Route>();
+      let status = 0;
+      let errorCode: string | undefined;
+      mountOwnerConnectorInstall({
+        get() {},
+        post(path: string, ...args: unknown[]) { posts.set(path, args.at(-1) as Route); },
+      } as never, {
+        handleError: (_res, error) => { throw error; },
+        pdppError: (_res, httpStatus, code) => { status = httpStatus; errorCode = code; },
+        readinessResolver: unusedReadinessResolver,
+        requireOwner: () => undefined,
+        requireToken: () => undefined,
+        service,
+      });
+      const install = posts.get("/v1/owner/connector-install/install-for-add");
+      assert.ok(install);
+      const res = {
+        json() {},
+        status(code: number) { status = code; return this; },
+      };
+      await install({ body: { connector_id: "github", digest: oldDigest } }, res);
+      assert.deepEqual({ status, errorCode, downloads }, { status: 409, errorCode: "connector_add_release_changed", downloads: 0 });
+      errorCode = undefined;
+      await install({ body: { connector_id: "github", digest } }, res);
+      if (tier === "development") {
+        assert.deepEqual({ status, errorCode, downloads }, { status: 409, errorCode: "connector_add_not_offered", downloads: 0 });
+        assert.deepEqual(await service.status(), []);
+        const installPinned = posts.get("/v1/owner/connector-install/install");
+        assert.ok(installPinned);
+        await installPinned({ body: { connector_id: "github", digest } }, res);
+        assert.equal(status, 201);
+        assert.equal((await service.status())[0]?.digest, digest);
+      } else {
+        assert.deepEqual({ status, errorCode, downloads }, { status: 201, errorCode: undefined, downloads: 1 });
+        assert.equal((await service.status())[0]?.digest, digest);
+      }
+    } finally {
+      rmSync(dataDir, { force: true, recursive: true });
+    }
+  });
+}
 
 test("owner uninstall route calls the service and returns the completed action", async () => {
   type RegisteredHandler = (

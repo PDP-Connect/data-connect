@@ -16,6 +16,7 @@ export const gettingReadyCopy = {
   failure: {
     "download-failed": (name: string) => `Couldn't download support for ${name}.`,
     "install-failed": (name: string) => `Couldn't install support for ${name}.`,
+    "release-changed": (name: string) => `A newer version of ${name} is available. Try again to use it.`,
     unconfirmed: (name: string) => `DataConnect hasn't confirmed ${name} is ready.`,
   },
   stillUnconfirmed: "It may still be getting ready. Check again in a moment.",

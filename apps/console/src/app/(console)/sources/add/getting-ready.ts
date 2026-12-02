@@ -9,7 +9,7 @@ export interface InstallTarget {
 export type GettingReadyOutcome =
   | { readonly href: string; readonly kind: "ready" }
   | { readonly kind: "blocked" }
-  | { readonly kind: "download-failed" | "install-failed" | "unconfirmed" };
+  | { readonly kind: "download-failed" | "install-failed" | "release-changed" | "unconfirmed" };
 
 export type ReadinessCheck =
   | { readonly href: string; readonly state: "ready" }
@@ -21,7 +21,7 @@ export interface GettingReadyDeps {
   /** On a user retry, read the current state before using any install target. */
   readonly checkFirst?: boolean;
   readonly needsInstall: boolean;
-  readonly install: (target?: InstallTarget) => Promise<{ ok: true } | { downloadFailed?: boolean; message?: string; ok: false }>;
+  readonly install: (target?: InstallTarget) => Promise<{ ok: true } | { downloadFailed?: boolean; releaseChanged?: boolean; message?: string; ok: false }>;
   readonly onChecking?: () => void;
   readonly intervalMs?: number;
   readonly maxWaitMs?: number;
@@ -46,6 +46,9 @@ export async function getServiceReady(deps: GettingReadyDeps): Promise<GettingRe
     if (first?.state === "install" || (!first && deps.needsInstall)) {
       const installed = await deps.install(first?.target);
       if (!installed.ok) {
+        if (installed.releaseChanged) {
+          return { kind: "release-changed" };
+        }
         return { kind: installed.downloadFailed ? "download-failed" : "install-failed" };
       }
     }

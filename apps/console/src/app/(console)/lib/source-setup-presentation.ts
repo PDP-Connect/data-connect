@@ -23,6 +23,7 @@
  * `owner-journey-slvp-realignment-plan-2026-06-10.md`.
  */
 
+import { isAddInstallTarget, isAddInstallTier } from "../../../../../../reference-implementation/server/connector-install/add-install-policy.ts";
 import { type ConnectorCatalogEntry, isExperimentalEntry, isOwnerActionableEntry } from "./connection-catalog.ts";
 import {
   type ConnectorInstallActivationState,
@@ -193,7 +194,7 @@ export function sourceSetupRank(entry: ConnectorCatalogEntry): number {
  * qualifies: a development or undeclared tier is never an add offer.
  */
 function browserSetupAwaitsPackage(entry: ConnectorCatalogEntry): boolean {
-  if (entry.modality !== "browser_bound" || (entry.publicTier !== "supported" && entry.publicTier !== "preview")) {
+  if (entry.modality !== "browser_bound" || !isAddInstallTier(entry.publicTier)) {
     return false;
   }
   if (entry.readiness) {
@@ -629,13 +630,16 @@ export function sourceSetupCardModel(
   const tier = target?.tier ?? lifecycle?.installed?.tier ?? entry.publicTier;
   const setupAwaitsPackage =
     Boolean(target || lifecycle?.installed) &&
-    (entry.publicTier === "supported" || entry.publicTier === "preview") &&
-    (tier === "supported" || tier === "preview") &&
+    isAddInstallTier(entry.publicTier) &&
+    isAddInstallTier(tier) &&
     (browserSetupAwaitsPackage(entry) ||
       (entry.registrationStatus !== "registered" &&
         (entry.disposition === "local_collector_unproven" || declaredFileSetup || declaredKeySetup)));
   const noSetupPath = sourceSetupRowIsUnavailable(entry) && !setupAwaitsPackage;
-  const installModel = lifecycle && !noSetupPath ? connectorInstallRowModel(entry, lifecycle) : null;
+  const packageModel = lifecycle && !noSetupPath ? connectorInstallRowModel(entry, lifecycle) : null;
+  const installModel = packageModel?.action?.kind === "install" && !isAddInstallTarget(target)
+    ? { ...packageModel, action: null }
+    : packageModel;
   const packageAvailabilityUnknown = catalogTransientlyUnavailable && !lifecycle?.installed && !noSetupPath;
   const setupAction = sourceSetupCardAction(entry, installModel?.activationState ?? null, packageAvailabilityUnknown);
   const packageActionAvailable = !packageAvailabilityUnknown && Boolean(installModel?.action);

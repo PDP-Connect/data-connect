@@ -72,6 +72,7 @@ const catalogRow = (key: string, digest = "sha256:aaaa") => ({
   connector_key: key,
   digest,
   latest: true,
+  tier: "supported" as const,
   version: "1.2.3",
 });
 

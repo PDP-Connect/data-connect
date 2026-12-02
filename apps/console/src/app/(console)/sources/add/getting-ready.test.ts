@@ -207,3 +207,19 @@ test("a failed install offers retry without checking registration or exposing di
   assert.ok(html.includes(">Try again<"));
   assert.ok(!html.includes("/server/private/path"));
 });
+
+test("a changed release asks the person to try again before reading the catalog", async () => {
+  const result = await getServiceReady(deps({
+    check: async () => assert.fail("the catalog is checked again only after the person retries"),
+    install: async () => ({ ok: false, releaseChanged: true }),
+  }));
+  assert.ok(result.kind === "release-changed");
+  const { GettingReadyBody } = await bodyModule;
+  const html = renderToStaticMarkup(createElement(GettingReadyBody, {
+    name: "Example",
+    onRetry: () => undefined,
+    view: result,
+  }));
+  assert.ok(visibleText(html).includes("A newer version of Example is available."));
+  assert.ok(html.includes(">Try again<"));
+});

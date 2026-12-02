@@ -44,6 +44,7 @@ import {
   writeConnectorUninstallJournal,
   type ConnectorUninstallRootMove,
 } from "../connector-uninstall-journal.ts";
+import { ADD_RELEASE_CHANGED, ADD_RELEASE_NOT_OFFERED, isAddInstallTarget } from "./add-install-policy.ts";
 import { acquireDirectoryLock, type DirectoryLock } from "./directory-lock.ts";
 import {
   checkConfinedFile,
@@ -1025,6 +1026,16 @@ type ReconciledInstall =
   | { readonly connectorId: string; readonly digest: string; readonly status: "installed" }
   | { readonly connectorId: string; readonly digest: string; readonly status: "failed"; readonly error: unknown };
 
+export class ConnectorAddInstallRefusal extends Error {
+  readonly code: typeof ADD_RELEASE_CHANGED | typeof ADD_RELEASE_NOT_OFFERED;
+
+  constructor(code: ConnectorAddInstallRefusal["code"], message: string) {
+    super(message);
+    this.code = code;
+    this.name = "ConnectorAddInstallRefusal";
+  }
+}
+
 export interface ConnectorInstallService {
   catalog: () => Promise<readonly ConnectorCatalogEntry[]>;
   /** Like `catalog`, plus whether the list is fresh and when it was fetched. */
@@ -1039,7 +1050,7 @@ export interface ConnectorInstallService {
     signal?: AbortSignal,
     onPendingChange?: () => void
   ) => Promise<void>;
-  install: (connectorId: string, digest: string) => Promise<ConnectorInstallRecord>;
+  install: (connectorId: string, digest: string, mode?: "add" | "pinned") => Promise<ConnectorInstallRecord>;
   resolveManifestFromCatalog?: (connectorId: string) => Promise<Record<string, unknown> | null>;
   inspectSelected: (connectorId: string) => Promise<SelectedConnectorArtifact>;
   /** Ids of active installs, read from the store without verifying their bytes. */
@@ -1386,10 +1397,20 @@ export function createConnectorInstallService(options: {
       return error;
     });
   }
-  const install = async (connectorId: string, digest: string): Promise<ConnectorInstallRecord> => {
-    const entry = (await freshCatalog()).find(
-      (candidate) => candidate.connector_id === connectorId && candidate.digest === digest
-    );
+  const install: ConnectorInstallService["install"] = async (connectorId, digest, mode = "pinned") => {
+    const entries = await freshCatalog();
+    if (mode === "add") {
+      const latest = connectorCatalogInstallTarget(entries, connectorId);
+      if (latest && latest.digest !== digest) {
+        throw new ConnectorAddInstallRefusal(ADD_RELEASE_CHANGED, "A newer version of this service is available.");
+      }
+      if (!latest || !isAddInstallTarget(latest)) {
+        throw new ConnectorAddInstallRefusal(ADD_RELEASE_NOT_OFFERED, "This service is no longer available to add.");
+      }
+      assertCatalogEntry(latest, connectorId, digest);
+      return await installEntry(connectorId, latest);
+    }
+    const entry = entries.find((candidate) => candidate.connector_id === connectorId && candidate.digest === digest);
     if (!entry) {
       throw new Error("Connector digest is not present in the verified catalog.");
     }
