@@ -159,6 +159,7 @@ export const largeAccountConnections: readonly SceneStep[] = [
 export const largeAccount = defineScene({
   id: "large-account",
   title: "Large account: 34 data sources, mixed sync failures and 44 apps",
+  catalogueWithdrawn: ["github"],
   steps: [
     ...largeAccountConnections,
     ...appSteps,
@@ -246,7 +247,7 @@ export const largeAccount = defineScene({
   ],
   pages: [
     { path: "/", name: "home", expect: "Shelves are ready for pickup" },
-    { path: "/sources", name: "sources", expect: "Needs you" },
+    { path: "/sources", name: "sources", expect: "GitHub can't sync in this version of DataConnect yet." },
     { path: "/grants", name: "apps", expect: "Notebook Assistant" },
     { path: "/audit", name: "activity", expect: "Notebook Assistant read" },
     { path: "/grants/{grant:app-0}", name: "app-many-sources", expect: "Notebook Assistant" },

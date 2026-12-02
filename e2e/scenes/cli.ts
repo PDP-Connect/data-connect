@@ -359,7 +359,7 @@ async function serve() {
   try {
     await runOwnedHarness(
       async ({ root: scratch, launch, signal }: { root: string; launch: never; signal: AbortSignal }) => {
-        const stack = await startStack({ deployedImage: scene.image === "deployed", dials: dialsFor(scene), launch, root: scratch, signal }, root)
+        const stack = await startStack({ catalogueWithdrawn: scene.catalogueWithdrawn, deployedImage: scene.image === "deployed", dials: dialsFor(scene), launch, root: scratch, signal }, root)
         const owner = await browser.newContext()
         await signIn(owner, stack)
         const seeded = await seedScene(scene, stack, owner)
@@ -450,7 +450,7 @@ async function facts() {
   try {
     await runOwnedHarness(
       async ({ root: scratch, launch, signal }: { root: string; launch: never; signal: AbortSignal }) => {
-        const stack = await startStack({ deployedImage: scene.image === "deployed", dials: dialsFor(scene), launch, root: scratch, signal }, root)
+        const stack = await startStack({ catalogueWithdrawn: scene.catalogueWithdrawn, deployedImage: scene.image === "deployed", dials: dialsFor(scene), launch, root: scratch, signal }, root)
         try {
           const owner = await browser.newContext()
           await signIn(owner, stack)

@@ -135,6 +135,12 @@ export type SceneStep =
    */
   | { readonly store: string; readonly why: string; readonly sql: readonly string[] }
 
+/** These scenes run without the desktop service that handles reachability. */
+export const missingBackgroundReachability = {
+  match: "status of 409 \\(Conflict\\) \\[/api/reachability/(?:catalog|state|host-settings)(?:\\?[^\\]]*)?\\]$",
+  why: "This scene has no desktop background service, so its reachability routes return 409.",
+} satisfies ExpectedConsole
+
 export interface ScenePage {
   /**
    * Path with `{conn:<as>}`, `{run:<as>}` (the last run of that connection), `{trace:<as>}` (that run's
@@ -187,6 +193,8 @@ export interface Scene {
   readonly image?: "deployed"
   /** Public reverse-proxy address forwarded by the scene browser; the harness serves on loopback. */
   readonly publicOrigin?: string
+  /** Connector releases absent from this world’s catalogue, even if the owner has saved records. */
+  readonly catalogueWithdrawn?: readonly ConnectorKey[]
   /**
    * How the world's outside dependencies behave (world/dials.ts), e.g. `{ catalogue: "down" }`.
    * Boot dials (search, password) hold from the start; live dials once the steps are done.
