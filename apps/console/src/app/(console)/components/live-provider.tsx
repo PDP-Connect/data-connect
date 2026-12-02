@@ -256,7 +256,7 @@ function LiveStatusNotice({ state }: { state: LiveState }) {
   if (!message) return null
   return (
     <p
-      className="pdpp-caption mb-6 rounded-md border border-amber-500/30 bg-amber-500/8 px-4 py-2.5 text-amber-700 dark:text-amber-400"
+      className="pdpp-caption mb-6 rounded-md border border-warning/30 bg-warning-tint px-4 py-2.5 text-warning"
       data-live-state={state}
       data-testid="live-status-strip"
       role="status"

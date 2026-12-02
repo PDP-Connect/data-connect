@@ -23,6 +23,7 @@
  * `owner-journey-slvp-realignment-plan-2026-06-10.md`.
  */
 
+import { isAddInstallTarget, isAddInstallTier } from "../../../../../../reference-implementation/server/connector-install/add-install-policy.ts";
 import { type ConnectorCatalogEntry, isExperimentalEntry, isOwnerActionableEntry } from "./connection-catalog.ts";
 import {
   type ConnectorInstallActivationState,
@@ -193,7 +194,7 @@ export function sourceSetupRank(entry: ConnectorCatalogEntry): number {
  * qualifies: a development or undeclared tier is never an add offer.
  */
 function browserSetupAwaitsPackage(entry: ConnectorCatalogEntry): boolean {
-  if (entry.modality !== "browser_bound" || (entry.publicTier !== "supported" && entry.publicTier !== "preview")) {
+  if (entry.modality !== "browser_bound" || !isAddInstallTier(entry.publicTier)) {
     return false;
   }
   if (entry.readiness) {
@@ -597,6 +598,7 @@ export interface SourceSetupCardModel {
   /** Package installed, setup path exists, but the reference has not registered the connector yet. */
   registrationPending: boolean;
   setupAction: SourceSetupAction | null;
+  setupAwaitsPackage: boolean;
   unavailable: boolean;
 }
 
@@ -608,7 +610,7 @@ export function sourceSetupCardModel(
 ): SourceSetupCardModel {
   // No setup path means no reason to install: the package could never be used.
   //
-  // One exception. A local collector's proof is a claim in its installed
+  // A local collector's proof is a claim in its installed
   // manifest. An entry that is not registered yet is built from the package
   // listing alone, which carries no claim, so its disposition reads "unproven"
   // only because nothing has been installed to prove it. Hiding the install
@@ -619,13 +621,25 @@ export function sourceSetupCardModel(
   // allowed only for supported/preview packages: a development package whose
   // manifest proves nothing would be installed and then refused. Replace this
   // tier check with a proof field from the signed catalog when one exists.
-  const proofJudgedAfterInstall =
-    entry.disposition === "local_collector_unproven" &&
-    entry.registrationStatus !== "registered" &&
-    (entry.publicTier === "supported" || entry.publicTier === "preview") &&
-    Boolean(lifecycle?.catalog || lifecycle?.installed);
-  const noSetupPath = sourceSetupRowIsUnavailable(entry) && !proofJudgedAfterInstall;
-  const installModel = lifecycle && !noSetupPath ? connectorInstallRowModel(entry, lifecycle) : null;
+  //
+  // File and key forms need declarations from the full manifest. Browser
+  // setup likewise needs the server's verdict on the installed artifact.
+  const target = lifecycle?.catalog;
+  const declaredFileSetup = entry.disposition === "manual_upload_pending" && target?.setup_modality === "manual_or_upload";
+  const declaredKeySetup = entry.disposition === "api_network_unsupported" && target?.setup_modality === "static_secret";
+  const tier = target?.tier ?? lifecycle?.installed?.tier ?? entry.publicTier;
+  const setupAwaitsPackage =
+    Boolean(target || lifecycle?.installed) &&
+    isAddInstallTier(entry.publicTier) &&
+    isAddInstallTier(tier) &&
+    (browserSetupAwaitsPackage(entry) ||
+      (entry.registrationStatus !== "registered" &&
+        (entry.disposition === "local_collector_unproven" || declaredFileSetup || declaredKeySetup)));
+  const noSetupPath = sourceSetupRowIsUnavailable(entry) && !setupAwaitsPackage;
+  const packageModel = lifecycle && !noSetupPath ? connectorInstallRowModel(entry, lifecycle) : null;
+  const installModel = packageModel?.action?.kind === "install" && !isAddInstallTarget(target)
+    ? { ...packageModel, action: null }
+    : packageModel;
   const packageAvailabilityUnknown = catalogTransientlyUnavailable && !lifecycle?.installed && !noSetupPath;
   const setupAction = sourceSetupCardAction(entry, installModel?.activationState ?? null, packageAvailabilityUnknown);
   const packageActionAvailable = !packageAvailabilityUnknown && Boolean(installModel?.action);
@@ -642,6 +656,7 @@ export function sourceSetupCardModel(
     packageNeedsInstall: packageActionAvailable && installModel?.activationState === "not_installed",
     registrationPending,
     setupAction,
+    setupAwaitsPackage,
     unavailable: !(setupAction || packageActionAvailable || packageAvailabilityUnknown || registrationPending),
   };
 }

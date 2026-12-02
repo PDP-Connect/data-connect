@@ -7,7 +7,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "../../components/button.tsx";
 import { addSourceHref } from "./add-source-list-model.ts";
-import { gettingReadyCopy } from "./connect-copy.ts";
+import { gettingReadyCopy, installFailureCopy } from "./connect-copy.ts";
 import { ConnectWorkingMark } from "./connect-parts.tsx";
 import { installConnectorAction } from "./connector-install-actions.ts";
 import { type GettingReadyOutcome, getServiceReady, type InstallTarget } from "./getting-ready.ts";
@@ -22,15 +22,15 @@ export function GettingReadyBody({ name, onRetry, view }: {
   onRetry: () => void;
   view: GettingReadyView;
 }) {
-  if (view.kind === "download-failed" || view.kind === "unconfirmed") {
-    const downloadFailed = view.kind === "download-failed";
+  if (view.kind !== "installing" && view.kind !== "checking") {
     return (
       <div className="grid max-w-xl gap-3" data-testid="getting-ready-failed" role="alert">
-        <p className="text-foreground">{downloadFailed ? gettingReadyCopy.downloadFailed(name) : gettingReadyCopy.unconfirmed(name)}</p>
-        <p className="text-muted-foreground">{view.detail ?? (downloadFailed ? gettingReadyCopy.nothingInstalled : gettingReadyCopy.stillUnconfirmed)}</p>
+        <p className="text-foreground">{gettingReadyCopy.failure[view.kind](name)}</p>
+        {view.kind === "download-failed" ? <p className="text-muted-foreground">{installFailureCopy.download}</p> : null}
+        {view.kind === "unconfirmed" ? <p className="text-muted-foreground">{gettingReadyCopy.stillUnconfirmed}</p> : null}
         <div>
           <Button tone="filled" onClick={onRetry} type="button">
-            {downloadFailed ? gettingReadyCopy.retry : gettingReadyCopy.checkAgain}
+            {view.kind === "unconfirmed" ? gettingReadyCopy.checkAgain : gettingReadyCopy.retry}
           </Button>
         </div>
       </div>

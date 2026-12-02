@@ -111,9 +111,9 @@ export const pageScenes = [
   defineScene({
     id: "add-source-blocked",
     journey: "add-source",
-    pages: [{ expect: "GitHub", path: "/sources/add/github_browser" }],
+    pages: [{ expect: "is still in testing here", path: "/sources/add/character-ai" }],
     step: 3,
-    steps: [{ register: ["steam", "venmo", "github", "amazon", "chase", "github_browser"] }, { catalog: [{ available: "1.0.0", connector: "steam", installed: "1.0.0" }, { available: "1.0.0", connector: "venmo", installed: "1.0.0" }, { available: "1.0.0", connector: "github", installed: "1.0.0" }, { available: "1.0.0", connector: "amazon", installed: "1.0.0" }, { available: "1.0.0", connector: "chase", installed: "1.0.0" }] }],
+    steps: [],
     title: "Add a data source: a browser-sign-in source this computer cannot set up yet",
   }),
   defineScene({
@@ -148,8 +148,8 @@ export const pageScenes = [
     id: "add-picker-catalog-down",
     journey: "add-source",
     pages: [
-      { expect: "Add a data source", name: "failed-list", path: "/sources/add" },
-      { expect: "Add a data source", name: "failed-search", path: "/sources/add?source_q=unlisted-service" },
+      { expect: "Couldn't reach the DataConnect service list", name: "failed-list", path: "/sources/add" },
+      { expect: "Couldn't reach the DataConnect service list", name: "failed-search", path: "/sources/add?source_q=unlisted-service" },
     ],
     steps: [],
     title: "Add a data source: the service list could not be checked",
@@ -169,6 +169,74 @@ export const pageScenes = [
     pages: [{ expect: "Claude Code", holdFirstAction: true, path: "/sources/add/claude-code" }],
     steps: [],
     title: "Add a data source: waiting for a service download",
+  }),
+  defineScene({
+    id: "add-picker-first-key",
+    journey: "add-source",
+    pages: [{
+      actions: [{ name: "Steam", role: "link" }],
+      expect: "Steam API Key",
+      path: "/sources/add?source_q=Steam",
+    }],
+    steps: [],
+    title: "Add a data source: enter a key after choosing a service on a fresh install",
+  }),
+  defineScene({
+    id: "add-picker-first-signin",
+    journey: "add-source",
+    pages: [
+      { expect: "Venmo", name: "fresh", path: "/sources/add" },
+      { expect: "Installing support for Venmo", holdFirstAction: true, name: "installing", path: "/sources/add/venmo" },
+      {
+        actions: [{ name: "Venmo", role: "link" }],
+        expect: "Connect Venmo",
+        name: "form",
+        path: "/sources/add",
+      },
+    ],
+    steps: [],
+    title: "Add a data source: sign in after choosing a service on a fresh install",
+  }),
+  defineScene({
+    dials: { catalogue: "install-fails" },
+    id: "add-picker-first-signin-failed",
+    journey: "add-source",
+    pages: [{
+      actions: [{ name: "Venmo", role: "link" }],
+      expect: "Couldn't download support for Venmo",
+      name: "failed",
+      path: "/sources/add",
+    }],
+    steps: [],
+    title: "Add a data source: retry a failed first sign-in package download",
+  }),
+  defineScene({
+    id: "add-picker-file-source",
+    journey: "add-source",
+    pages: [
+      { expect: "Import a file", name: "picker", path: "/sources/add?source_q=Strava" },
+      { expect: "Installing", holdFirstAction: true, name: "installing", path: "/sources/add/strava" },
+      {
+        actions: [{ name: "Strava", role: "link" }],
+        expect: "Choose a file",
+        name: "form",
+        path: "/sources/add?source_q=Strava",
+      },
+    ],
+    steps: [],
+    title: "Add a data source: a file source can be installed from the picker",
+  }),
+  defineScene({
+    id: "add-file-rejected",
+    journey: "add-source",
+    pages: [{
+      expect: "This file doesn’t match the format of a supported export from Strava.",
+      file: { mimeType: "text/csv", name: "activities.csv", text: "Date,Description\n2026-11-24,Practice ride\n" },
+      path: "/connect/manual-upload/strava",
+      press: "Import",
+    }],
+    steps: [{ register: ["strava"] }],
+    title: "Add a data source: an uploaded file has the wrong format",
   }),
   defineScene({
     dials: { catalogue: "install-fails" },

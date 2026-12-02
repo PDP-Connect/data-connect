@@ -6,6 +6,7 @@ import { access } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
+import { isRunningInContainer } from "@pdpp/polyfill-connectors/runtime-environment";
 import type { ConnectorSchedule, SchedulerManifest, SchedulerReadinessResult } from "./scheduler-domain-types.ts";
 
 // ─── Automatic-run readiness checks ────────────────────────────────────────
@@ -156,11 +157,15 @@ function browserSurfaceConfigured(): boolean {
   if (process.env.PDPP_RUNTIME_BROWSER === "1" && process.env.DISPLAY?.trim()) {
     return true;
   }
-  // Explicit opt-in for unmanaged/bring-your-own browser setups.
-  if (process.env.PDPP_ALLOW_UNMANAGED_BROWSER_SCHEDULES === "1") {
-    return true;
-  }
   return false;
+}
+
+/** The launcher can open a local browser outside a container even without a managed surface. */
+export function attendedBrowserHostAvailable(): boolean {
+  return !isRunningInContainer() ||
+    browserSurfaceConfigured() ||
+    process.env.PDPP_ALLOW_HEADED_CONTAINER_BROWSER === "1" ||
+    process.env.PDPP_BROWSER_HEADLESS?.trim() === "1";
 }
 
 /**
@@ -217,7 +222,10 @@ async function checkHostRequirements(
     }
   }
 
-  if (options.unattendedBrowser && requiredBindingEnabled(manifest, "browser") && !browserSurfaceConfigured()) {
+  if (
+    options.unattendedBrowser && requiredBindingEnabled(manifest, "browser") &&
+    !browserSurfaceConfigured() && process.env.PDPP_ALLOW_UNMANAGED_BROWSER_SCHEDULES !== "1"
+  ) {
     return {
       ready: false,
       reason: "required browser runtime is not configured for unattended scheduled runs",

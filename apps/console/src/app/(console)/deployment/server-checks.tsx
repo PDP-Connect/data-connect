@@ -100,8 +100,8 @@ function TechnicalServerChecks({ inputs }: { inputs: ServerInputs }) {
           ))}
         </ul>
         <details className="mt-3">
-          <summary className="min-h-11 cursor-pointer text-[13px] text-muted-foreground">Details</summary>
-          <p className="text-[13px] text-muted-foreground">Raw check details are shown above.</p>
+          <summary className="rr-g-text-small min-h-11 cursor-pointer text-muted-foreground">Details</summary>
+          <p className="rr-g-text-small text-muted-foreground">Raw check details are shown above.</p>
         </details>
       </Section>
     </>
@@ -124,9 +124,9 @@ function ReadinessRowItem({ row }: { row: ReadinessRow }) {
 
   return (
     <li className="grid min-w-0 gap-1 py-3 sm:grid-cols-[minmax(9rem,1fr)_minmax(0,2fr)_auto] sm:items-center sm:gap-4">
-      <span className="text-[15px] font-medium text-foreground">{label}</span>
-      <p className="text-[13px] text-muted-foreground">{state.sentence}</p>
-      <span className={`text-[13px] ${state.tone}`}>{state.label}</span>
+      <span className="rr-g-text-body text-foreground">{label}</span>
+      <p className="rr-g-text-small text-muted-foreground">{state.sentence}</p>
+      <span className={`rr-g-text-small ${state.tone}`}>{state.label}</span>
       {row.action ? (
         <div className="sm:col-start-2">
           <button className={buttonClass({ className: "w-fit", tone: "outlined" })} onClick={row.action.onClick} type="button">
@@ -135,9 +135,9 @@ function ReadinessRowItem({ row }: { row: ReadinessRow }) {
         </div>
       ) : null}
       <details className="sm:col-start-2">
-        <summary className="min-h-11 cursor-pointer text-[13px] text-muted-foreground">Details</summary>
-        <p className="break-words text-[13px] text-muted-foreground">{row.detail}</p>
-        {row.hint ? <p className="break-words text-[13px] text-muted-foreground">{row.hint}</p> : null}
+        <summary className="rr-g-text-small min-h-11 cursor-pointer text-muted-foreground">Details</summary>
+        <p className="rr-g-text-small break-words text-muted-foreground">{row.detail}</p>
+        {row.hint ? <p className="rr-g-text-small break-words text-muted-foreground">{row.hint}</p> : null}
       </details>
     </li>
   );

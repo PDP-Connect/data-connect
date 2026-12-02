@@ -56,6 +56,9 @@ function parseOffset(text: string): number {
 }
 
 export async function signIn(context: BrowserContext, stack: Stack): Promise<void> {
+  if (stack.localRevealProof) {
+    await context.addCookies([{ name: "pdpp_owner_credential_reveal", value: stack.localRevealProof, url: stack.baseUrl, httpOnly: true }])
+  }
   const page = await context.newPage()
   await page.goto(`${stack.baseUrl}/owner/login?return_to=%2F`)
   // Still signed in: the login page sends the owner on.
@@ -342,6 +345,10 @@ export async function seedScene(scene: Scene, stack: Stack, context: BrowserCont
     try {
       await page.goto(`${stack.baseUrl}${step.path}`, { waitUntil: "networkidle" })
       for (const [label, value] of Object.entries(step.fill)) await page.getByLabel(label, { exact: false }).first().fill(value)
+      if (step.file) {
+        const { name, mimeType, text } = step.file
+        await page.locator('input[type="file"]').setInputFiles({ buffer: Buffer.from(text), mimeType, name })
+      }
       await Promise.all([
         page.waitForURL(url => !url.pathname.startsWith(step.path.split("?")[0]!), { timeout: 30_000 }),
         page.getByRole("button", { name: step.button }).click(),

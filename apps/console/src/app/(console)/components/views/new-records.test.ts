@@ -30,8 +30,8 @@ const FIGURE = /class="rr-g-record-figure">\$12\.34/;
 const TODAY = />Today</;
 const YESTERDAY = />Yesterday</;
 
-test("Today gives dated records their declared names, authors, amounts and time", () => {
-  const message = { ...named("Shelf delivery", "12:00"), preview: { title: "Shelf delivery", kind: "message" as const, author: "Cedar Books" } };
+test("Today gives dated records their declared names, author or source subtitles, amounts and time", () => {
+  const message = { ...named("Shelf delivery", "12:00"), stream: "messages", recordLabel: "Messages", preview: { title: "Shelf delivery", kind: "message" as const, author: "Practice sender", } };
   const payment = {
     ...named("Workshop deposit", "10:15", "Pay", "2026-11-29"),
     preview: buildRecordPreview("money",
@@ -44,11 +44,13 @@ test("Today gives dated records their declared names, authors, amounts and time"
       { order: "Market pickup", shop: "Cedar Market" },
       null, { shop: "actor", order: "primary-title" }) ?? undefined,
   };
-  const html = show([message, order, payment]);
-  assert.ok(html.includes('href="/sources/Library/owned_games/Shelf%20delivery"'));
-  assert.ok(html.includes("Shelf delivery") && html.includes("Cedar Books"));
+  const html = show([message, order, payment, named("Game night", "09:00", "Games")]);
+  assert.ok(html.includes('href="/sources/Library/messages/Shelf%20delivery"'));
+  assert.ok(html.includes("Shelf delivery"));
+  assert.match(html, /title="Practice sender">Practice sender</);
   assert.ok(html.includes("Workshop deposit") && html.includes("Fern Street Studio"));
   assert.ok(html.includes("Market pickup") && html.includes("Cedar Market"));
+  assert.ok(html.includes("Game night") && html.includes("Owned games · Games"));
   assert.match(html, FIGURE);
   assert.ok(html.includes("12:00") && html.includes("10:15"));
   assert.match(html, TODAY);

@@ -84,15 +84,15 @@ test("a catalog of blocked services shows their reasons and available actions", 
   assert.doesNotMatch(search, /data-testid="add-source-empty"|open the browser Chase needs/);
 });
 
-test("a server with only other-computer services still draws the list, with no heading over nothing", () => {
-  const onlyOtherComputer = buildAddSourceList({
+test("a server with only computer services still draws the list, with no heading over nothing", () => {
+  const onlyComputerSetup = buildAddSourceList({
     catalog: [claudeCode],
     catalogTransientlyUnavailable: false,
     existingAccountsUnavailable: false,
     existingConnectionIds: {},
     lifecycleFor: (entry) => installed(entry.connectorKey),
   });
-  const html = renderToStaticMarkup(React.createElement(AddSourceList, { model: onlyOtherComputer, query: "" }));
+  const html = renderToStaticMarkup(React.createElement(AddSourceList, { model: onlyComputerSetup, query: "" }));
   assert.match(html, /data-testid="add-source-list"/);
   assert.match(html, /Claude Code/);
   assert.match(html, /run a short command on the computer that has the data/);

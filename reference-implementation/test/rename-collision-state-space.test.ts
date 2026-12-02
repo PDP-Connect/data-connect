@@ -132,7 +132,7 @@ test("synthetic rename pairs reuse every unique-key collision policy", async t =
     try {
       for (const shape of syntheticShapes) {
         try {
-          await query("TRUNCATE device_enrollment_codes, device_ingest_credentials, records, connector_state, record_acquisition_provenance, record_changes, connectors, device_exporters, connector_instances, connector_instance_tombstones, connector_observation_runs, acquisition_batches, browser_surface_leases CASCADE");
+          await query("TRUNCATE device_enrollment_codes, device_ingest_credentials, records, connector_state, record_acquisition_provenance, record_changes, connectors, device_exporters, connector_instances, connector_instance_tombstones, connector_observation_runs, acquisition_batches, browser_surface_leases, run_history CASCADE");
           await seedSynthetic(query, shape, true);
           await migrateRenamedConnectorIdsPostgres(client);
           await assertSynthetic(query, shape);
@@ -281,7 +281,7 @@ test("bounded rename state space: two boots, binding invariants and backend pari
       // Receipt v1 recovered synthetic rows before completion; supported writers now use bare connector keys.
       if (complete && "legacy" in shape) continue;
       try {
-        await query("TRUNCATE device_enrollment_codes, device_ingest_credentials, records, connector_state, record_acquisition_provenance, record_changes, connectors, device_exporters, connector_instances, connector_instance_tombstones, connector_observation_runs, acquisition_batches, browser_surface_leases CASCADE");
+        await query("TRUNCATE device_enrollment_codes, device_ingest_credentials, records, connector_state, record_acquisition_provenance, record_changes, connectors, device_exporters, connector_instances, connector_instance_tombstones, connector_observation_runs, acquisition_batches, browser_surface_leases, run_history CASCADE");
         await seed(query, shape, true);
         const original = await records(query);
         const deleted = await deletedSources(query);

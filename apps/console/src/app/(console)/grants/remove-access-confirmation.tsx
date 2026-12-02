@@ -36,8 +36,8 @@ export function RemoveAccessConfirmation({
     if (result) setError(result.message);
   }
   return (
-    <div aria-labelledby={id} aria-modal="true" className="col-span-full rounded-[6px] border border-border-strong p-3" role="alertdialog">
-      <p className="text-[13px] text-foreground" id={id}>
+    <div aria-labelledby={id} aria-modal="true" className="col-span-full rounded-control border border-border-strong p-3" role="alertdialog">
+      <p className="rr-g-text-body text-foreground" id={id}>
         {sentence}
       </p>
       <div className="mt-3 flex flex-wrap gap-2">

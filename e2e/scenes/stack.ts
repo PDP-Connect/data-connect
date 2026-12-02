@@ -42,6 +42,7 @@ export interface Stack {
   readonly dataDir: string
   readonly dbPath: string
   readonly password: string
+  readonly localRevealProof?: string
   readonly clockFile: string
   readonly codeRoot: string
   /** Dials, the call log and the published registry of this world. */
@@ -113,7 +114,7 @@ export function consoleBuildId(codeRoot: string): string | null {
   return existsSync(file) ? readFileSync(file, "utf8").trim() : null
 }
 
-type StackOptions = { root: string; launch: Launch; signal: AbortSignal; deployedImage?: boolean; dials?: Dials }
+type StackOptions = { root: string; launch: Launch; signal: AbortSignal; deployedImage?: boolean; dials?: Dials; localDesktop?: boolean }
 type StartedStack = Stack & { ports: number[]; proxies: DelayProxy[]; diagnostic: () => string }
 
 export async function startStack(options: StackOptions, codeRoot = repoRoot): Promise<StartedStack> {
@@ -131,13 +132,14 @@ export async function startStack(options: StackOptions, codeRoot = repoRoot): Pr
 
 async function startStackOn(
   ports: number[],
-  { root, launch, signal, deployedImage, dials = DEFAULT_DIALS }: StackOptions,
+  { root, launch, signal, deployedImage, dials = DEFAULT_DIALS, localDesktop }: StackOptions,
   codeRoot: string
 ): Promise<StartedStack> {
   const [asPort, rsPort, webPort, asProxyPort, rsProxyPort, cdpPort] = ports
   const dataDir = join(root, "data")
   await mkdir(dataDir, { mode: 0o700, recursive: true })
   const password = randomBytes(24).toString("hex")
+  const localRevealProof = localDesktop ? randomBytes(24).toString("hex") : undefined
   const clockFile = join(dataDir, "clock.json")
   await writeFile(clockFile, JSON.stringify({ offsetMs: 0 }))
   const baseUrl = `http://127.0.0.1:${webPort}`
@@ -161,6 +163,7 @@ async function startStackOn(
     // SCENES_SELF_HOSTED=1 photographs the same scene as a server someone else runs: no desktop app.
     ...(process.env.SCENES_SELF_HOSTED === "1" ? {} : { PDPP_MANAGED_DESKTOP_HOST: "1" }),
     PDPP_OWNER_PASSWORD: password,
+    ...(localRevealProof ? { PDPP_OWNER_CREDENTIAL_REVEAL_PROOF: localRevealProof } : {}),
     PDPP_REFERENCE_MODE: "composed",
     PDPP_REFERENCE_ORIGIN: baseUrl,
     PDPP_RS_URL: `http://127.0.0.1:${rsPort}`,
@@ -237,6 +240,7 @@ async function startStackOn(
     dbPath: shared.PDPP_DB_PATH,
     diagnostic: () => `server:\n${server.diagnostic()}\nconsole:\n${web.diagnostic()}`,
     password,
+    ...(localRevealProof ? { localRevealProof } : {}),
     ports,
     proxies,
     restart,

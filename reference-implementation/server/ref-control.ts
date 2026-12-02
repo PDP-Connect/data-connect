@@ -958,6 +958,10 @@ export interface ConnectorSummary {
   readonly coverage_as_of: LocalCoverageAsOf | null;
   readonly display_name: string;
   readonly freshness: Freshness;
+  /** Last completed collector run or declared record emission, independent of scheduler history. */
+  readonly last_device_sync_at?: string | null;
+  /** Counts of stored kinds hidden from the owner feed because the device profile retired them. */
+  readonly older_record_kinds?: readonly { readonly stream: string; readonly record_count: number }[];
   readonly last_run: ConnectorRunSummary | null;
   readonly last_successful_run: ConnectorRunSummary | null;
   readonly scheduled_failure_streak?: number | null;
@@ -7010,6 +7014,24 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
   // because both the rendered verdict below and the `total_records` projection
   // further down gate on the same fact.
   const recordSnapshotCurrent = evidence ? evidence.record_snapshot.state === "current" : false;
+  const lastDeviceRun = lastSuccessfulRun?.actor_type === LOCAL_DEVICE_ACTOR_TYPE
+    ? lastSuccessfulRun.finished_at ?? lastSuccessfulRun.last_at
+    : null;
+  const lastDeviceRecord = recordSnapshotCurrent && evidence?.manifest_declaration.state === "current"
+    ? evidence.last_record_updated_at
+    : null;
+  const lastDeviceSync = lastDeviceRecord && (!lastDeviceRun || lastDeviceRecord > lastDeviceRun)
+    ? lastDeviceRecord
+    : lastDeviceRun;
+  const declaredDeviceKinds = deviceKindNames(instance, manifest);
+  const olderRecordKinds = declaredDeviceKinds
+    ? (recordSnapshotCurrent && evidence
+      ? evidence.stream_records
+      : projectStreamRecordSummaries(live.byStream))
+      .flatMap(({ stream, record_count }) => record_count && record_count > 0 && !declaredDeviceKinds.has(stream)
+        ? [{ stream, record_count }]
+        : [])
+    : [];
   // The retained-size projection (`live.totalRecords`) is a SPARSE, separately
   // maintained rollup: a connection it has never measured has no
   // `retained_size_stream`/`retained_size_connection` rows at all, and summing
@@ -7026,12 +7048,20 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
   // `retainedRecordsForVerdict` is `null` exactly when nothing measured stands
   // behind a count — the renderer already turns that into honest "unavailable"
   // wording.
+  const ownerLiveStreamRecords = evidence ? [] : ownerStreamRecords(
+    instance,
+    manifest,
+    projectStreamRecordSummariesWithDeclaredZeros(live.byStream, manifest.streams, live.retainedSizeReliable)
+  );
+  const ownerLiveTotalRecords = localDeviceBacked && manifest.streams
+    ? ownerLiveStreamRecords.reduce((count, kind) => count + (kind.record_count ?? 0), 0)
+    : live.totalRecords;
   const retainedRecordsForVerdict: number | null = evidence
     ? // biome-ignore lint/style/noNestedTernary: Mirrors the protocol's compact value selection contract used throughout this projection.
       recordSnapshotCurrent
       ? evidence.total_records
       : null
-    : liveRetainedRecordsOrNull(live);
+    : liveRetainedRecordsOrNull({ ...live, totalRecords: ownerLiveTotalRecords });
   const builtRenderedVerdict = buildRenderedVerdictForSummary({
     // Read exactly as the writer stamped it (owner ruling 2026-08-22, the same
     // discipline as `deriveSetupFailedReason` below): if no record exists this
@@ -7145,7 +7175,7 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
       manifestStreamsByName.get(stream)
     );
   const streamRecords: readonly StreamRecordSummary[] = evidence
-    ? evidence.stream_records.map((entry) => ({
+    ? ownerStreamRecords(instance, manifest, evidence.stream_records).map((entry) => ({
         count_state: downgradePersistedCountState({
           countState: entry.count_state,
           recordCount: entry.record_count,
@@ -7159,8 +7189,8 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
         retained_record_count: entry.retained_record_count,
         stream: entry.stream,
       }))
-    : projectStreamRecordSummariesWithDeclaredZeros(live.byStream, manifest.streams, live.retainedSizeReliable);
-  const totalRecords = evidence ? evidence.total_records : live.totalRecords;
+    : ownerLiveStreamRecords;
+  const totalRecords = evidence ? evidence.total_records : ownerLiveTotalRecords;
   // Same downgrade `streamRecords` above already applies per-stream (Sol
   // P1.3): a non-current record_snapshot means the stored `totalRecords`
   // value predates the failure, so it must never read as an authoritative
@@ -7217,8 +7247,12 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
       storedDisplayName: instance.displayName,
     }),
     freshness,
+    ...(localDeviceBacked ? {
+      last_device_sync_at: lastDeviceSync,
+    } : {}),
     last_run: authoritativeLastRun,
     last_successful_run: authoritativeLastSuccessfulRun,
+    ...(olderRecordKinds.length ? { older_record_kinds: olderRecordKinds } : {}),
     scheduled_failure_streak: input.scheduledFailureStreak,
     local_device_progress: localDeviceProgress,
     // The parse-layer result is authoritative when it says `unavailable`:
@@ -8418,6 +8452,7 @@ export interface ConnectorSummaryEvidenceRow {
   readonly canonical_evidence_revision: string;
   readonly dirty: boolean;
   readonly last_error: string | null;
+  readonly last_record_updated_at?: string | null;
   readonly manifest_declaration: {
     readonly state: "current" | "unavailable" | "failed";
     readonly as_of: string | null;
@@ -8635,6 +8670,22 @@ export function listConnectorSummaries(
   return listAllConnectorSummariesByPaging(controller, options);
 }
 
+function deviceKindNames(instance: ConnectorInstanceRow, manifest: ConnectorManifest): ReadonlySet<string> | null {
+  return isLocalDeviceConnection(instance) && manifest.streams
+    ? new Set(manifest.streams.map((kind) => kind.name))
+    : null;
+}
+
+/** Device compatibility writes may retain records of kinds the active profile has retired. */
+function ownerStreamRecords<T extends { readonly stream: string }>(
+  instance: ConnectorInstanceRow,
+  manifest: ConnectorManifest,
+  records: readonly T[]
+): readonly T[] {
+  const declared = deviceKindNames(instance, manifest);
+  return declared ? records.filter((entry) => declared.has(entry.stream)) : records;
+}
+
 /**
  * Project an already-authorized identity page under the `identity_inventory`
  * profile (Fable ruling §8, R8.1): pure connection identity + stream
@@ -8646,8 +8697,9 @@ export function listConnectorSummaries(
  *
  * Membership authority (R8.2): `streams` is the evidence row's stored
  * declared∪observed union (`stream_records`, excluding `unavailable` entries
- * which mean "not declared and never observed"), read exactly as stored —
- * never re-derived from record tables. No evidence row yet (new connection,
+ * which mean "not declared and never observed"), never re-derived from
+ * record tables. Device kinds must also still be declared by the active
+ * profile. No evidence row yet (new connection,
  * pre-sweep) serves declared-only from the manifest with
  * `membership_state: "pending"`; an evidence row present serves
  * `membership_state: "complete"` regardless of each entry's own
@@ -8701,7 +8753,7 @@ async function projectConnectorIdentityInventoryPage(
     const streams = evidence
       ? [
           ...new Set(
-            evidence.stream_records
+            ownerStreamRecords(instance, manifest, evidence.stream_records)
               .filter((entry) => entry.declaration_state !== "unavailable")
               .map((entry) => entry.stream)
           ),

@@ -679,3 +679,19 @@ test("newest records distinguish an unavailable feed from a confirmed empty feed
     }
   }
 });
+
+test("Browse records is available only when the source has records", async () => {
+  assert.doesNotMatch(visibleOutsideDetails(await renderDemo("status-22")), /Browse records/);
+  assert.match(visibleOutsideDetails(await renderDemo("status-20")), /Browse records/);
+});
+
+test("kept older kinds are disclosed only in the source's technical details", async () => {
+  const { ConnectorPageView, SourceTechnicalDetails } = await import("./source-page.tsx");
+  const model = buildRecoveryDemoModel(16, true);
+  model.source.older_record_kinds = [{ stream: "previous_messages", record_count: 2 }];
+  const technical = renderToStaticMarkup(createElement(SourceTechnicalDetails, { model, now: NOW.toISOString() }));
+  assert.match(technical, /2 older records of kinds this source no longer provides are kept and are not shown\./);
+  assert.match(technical, /previous_messages/);
+  const main = renderToStaticMarkup(createElement(ConnectorPageView, { model, now: NOW.toISOString(), updateDemo: null }));
+  assert.doesNotMatch(main, /previous_messages|older records of kinds/);
+});

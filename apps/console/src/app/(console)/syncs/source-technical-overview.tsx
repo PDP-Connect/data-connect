@@ -131,11 +131,11 @@ export default async function RunsPage({ searchParams }: { searchParams: Promise
       return (
         <RecordroomShellWithPalette>
           <TechnicalPage intro="Ids and logs for whoever is helping you with a problem." title="Technical details for sync history">
-            <p className="text-[15px] text-muted-foreground">
+            <p className="rr-g-text-body text-muted-foreground">
               This could not be loaded. <a className="text-primary underline" href={historyHref("/sources/technical/history", params, {})}>Try again</a>.
             </p>
             <details className="mt-4">
-              <summary className="min-h-11 cursor-pointer py-2 text-[13px] text-muted-foreground">Server connection help</summary>
+              <summary className="rr-g-text-small min-h-11 cursor-pointer py-2 text-muted-foreground">Server connection help</summary>
               <ServerUnreachable />
             </details>
           </TechnicalPage>

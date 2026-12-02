@@ -121,6 +121,9 @@ async function readFacts(
     signedIn: hasResolvedBrowserSurfaceAssistance(signInEvents),
     pendingSignIn,
     recordOutcomes: runStatus?.record_outcomes,
+    recordsEmitted: terminal?.event_type === "run.completed" && typeof terminal.data.records_emitted === "number"
+      ? terminal.data.records_emitted
+      : null,
     copyingStarted: events.some((event) => event.event_type === "run.batch_ingested"),
     timelineComplete: Boolean(timeline && !timeline.truncated && !timeline.next_cursor),
     resultUnavailable: !(timelineRead.available && runStatusRead.available),

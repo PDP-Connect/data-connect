@@ -104,7 +104,9 @@ import {
   withConnectorLifecycleLock,
 } from "./connector-lifecycle-lock.ts";
 import { createFileLocalConnectorSourceStore } from "./connector-install/local-source.ts";
+import { attendedBrowserHostAvailable } from "../runtime/scheduler-readiness.ts";
 import { createBrowserEnrollmentReadinessResolver } from "./connector-readiness.ts";
+import { isCredentialEncryptionConfigured } from "./stores/credential-encryption.ts";
 import { remoteAccessConfigPath } from "./remote-access-store.ts";
 import { createOwnerPasswordCheck } from "./owner-password-check.ts";
 import { ownerPasswordManagedByDesktop } from "./owner-password-owner-set.ts";
@@ -556,6 +558,8 @@ import {
   type ManualUploadDraftSourceBinding,
   mountRefManualUploadDraftConnection,
   promoteManualUploadDraftBinding,
+  cleanExpiredManualUploadStaging,
+  cleanRetryableManualImportSets,
   reconcileAbandonedManualUploadArtifactsAtBoot,
 } from "./routes/ref-manual-upload-draft-connection.ts";
 import {
@@ -678,6 +682,13 @@ import {
   createPostgresManualUploadArtifactStore,
   createSqliteManualUploadArtifactStore,
 } from "./stores/manual-upload-artifact-store.ts";
+import {
+  getManualImportSetForRun,
+  getMostRecentlyImportedSet,
+  manualImportSetDirectory,
+  prepareManualImportRun,
+  undoManualImportRun,
+} from "./stores/manual-import-set-store.ts";
 import { createOwnerDeviceAuthStore } from "./stores/owner-device-auth-store.ts";
 import {
   createPresentationScreenStateStore,
@@ -2815,8 +2826,21 @@ function buildControllerStaticSecretCredentialRejectionMarker() {
   };
 }
 
-function buildControllerManualUploadRunEnvResolver() {
-  return async ({ connectorInstanceId }: { connectorInstanceId: string }) => {
+function manualUploadBaseDirectory(dbPath: string): string {
+  return dbPath === ":memory:" ? path.join(os.tmpdir(), "pdpp-imports") : path.join(path.dirname(dbPath), "imports");
+}
+
+async function getAcquisitionBatchForIngest(connectorInstanceId: string, runId: string | null) {
+  const store = createRequestAcquisitionBatchStore();
+  const setId = runId ? await getManualImportSetForRun(connectorInstanceId, runId) : null;
+  if (setId) return store.get(setId);
+  const [legacyBatch] = await store.listByConnection(connectorInstanceId, { limit: 1, legacyOnly: true });
+  if (legacyBatch && runId && await getMostRecentlyImportedSet(connectorInstanceId)) return null;
+  return legacyBatch ?? null;
+}
+
+function buildControllerManualUploadRunEnvResolver(dbPath: string) {
+  return async ({ connectorInstanceId, runId }: { connectorInstanceId: string; runId?: string }) => {
     const instance = await createRequestConnectorInstanceStore().get(connectorInstanceId);
     const binding = instance?.sourceBinding as Record<string, unknown> | null | undefined;
     if (
@@ -2828,8 +2852,14 @@ function buildControllerManualUploadRunEnvResolver() {
     ) {
       return null;
     }
+    const assignedSetId = runId ? await getManualImportSetForRun(connectorInstanceId, runId) : null;
+    // The existing explicit "Read the files again" action uses the most recent
+    // successful export when the owner did not submit a new set for this run.
+    const setId = assignedSetId ?? (await getMostRecentlyImportedSet(connectorInstanceId));
     return {
-      [binding.import_dir_env_var as string]: binding.import_dir as string,
+      [binding.import_dir_env_var]: setId
+        ? manualImportSetDirectory(manualUploadBaseDirectory(dbPath), setId)
+        : binding.import_dir,
     };
   };
 }
@@ -3098,11 +3128,11 @@ function buildControllerProviderAuthRunEnvResolver() {
   };
 }
 
-function buildConnectionScopedRunEnvResolver() {
+function buildConnectionScopedRunEnvResolver(dbPath: string) {
   const staticSecretResolver = buildControllerStaticSecretRunEnvResolver();
   const providerAuthResolver = buildControllerProviderAuthRunEnvResolver();
-  const manualUploadResolver = buildControllerManualUploadRunEnvResolver();
-  return async (args: { connectorId: string; connectorInstanceId: string; ownerSubjectId: string }) => {
+  const manualUploadResolver = buildControllerManualUploadRunEnvResolver(dbPath);
+  return async (args: { connectorId: string; connectorInstanceId: string; ownerSubjectId: string; runId?: string }) => {
     const staticSecretEnv = await staticSecretResolver(args);
     if (staticSecretEnv !== null) {
       return staticSecretEnv;
@@ -5986,6 +6016,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     deleteConnection: (connectorInstanceId: string, options: unknown) =>
       createRequestConnectorInstanceStore().deleteConnection(connectorInstanceId, {
         ...(options as Record<string, unknown>),
+        importBaseDir: manualUploadBaseDirectory(opts.dbPath || DB_PATH),
         purge: {
           deleteRecordRejectionsPostgres: (client: unknown, id: string, ownerSubjectId: string) =>
             deletePostgresRecordRejectionsForConnectionWithClient(
@@ -6201,8 +6232,18 @@ export function buildAsApp(opts: ServerOpts = {}) {
         return false;
       }
     },
-    runNow: (connectorId: string, options: unknown) =>
-      controller?.runNow(connectorId, options as Parameters<NonNullable<typeof controller>["runNow"]>[1]),
+    prepareManualImportRun,
+    undoManualImportRun,
+    runNow: async (connectorId: string, options: Parameters<NonNullable<typeof controller>["runNow"]>[1]) => {
+      const handle = await controller?.runNow(connectorId, options);
+      if (controller && options?.runId && handle?.run_id === options.runId) {
+        controller
+          .awaitRun(options.runId)
+          .then(() => cleanRetryableManualImportSets(manualUploadBaseDirectory(opts.dbPath || DB_PATH)))
+          .catch((err) => opts.logger?.warn?.({ err }, "manual upload cleanup after run failed"));
+      }
+      return handle;
+    },
     setReferenceTraceId,
     setScheduleEnabled: (connectorId: string, enabled: boolean, options: unknown) =>
       controller?.setScheduleEnabled(
@@ -6471,11 +6512,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
   const connectorInstallService = opts.connectorInstallService ?? createOwnerConnectorInstallService();
 
   {
-    const resolvedDbPath = opts.dbPath || DB_PATH;
-    const importBaseDir =
-      resolvedDbPath === ":memory:"
-        ? path.join(os.tmpdir(), "pdpp-imports")
-        : path.join(path.dirname(resolvedDbPath), "imports");
+    const importBaseDir = manualUploadBaseDirectory(opts.dbPath || DB_PATH);
     mountRefManualUploadDraftConnection(app, {
       canonicalConnectorKey,
       createRequestAcquisitionBatchStore,
@@ -6535,6 +6572,10 @@ export function buildAsApp(opts: ServerOpts = {}) {
     createRequestConnectorInstanceStore,
     getLatestRunHistoryForProductByConnectionId: (connectorInstanceId: string) =>
       getDefaultSchedulerStore().getLatestRunHistoryForProductByConnectionId?.(connectorInstanceId) ?? null,
+    getImportBatchForRun: async (connectorInstanceId: string, runId: string) => {
+      const setId = await getManualImportSetForRun(connectorInstanceId, runId, { includeReleased: true });
+      return setId ? createRequestAcquisitionBatchStore().get(setId) : null;
+    },
     getOwnerSubjectId,
     getProductRunHistoryForConnectionRunId: (connectorInstanceId: string, runId: string) =>
       getDefaultSchedulerStore().getProductRunHistoryForConnectionRunId?.(connectorInstanceId, runId) ?? null,
@@ -7320,10 +7361,7 @@ function buildRsApp(opts: ServerOpts = {}) {
     emitStateRequested,
     getDefaultClientEventSubscriptionStore,
     getDefaultDeliveryWorker,
-    getLatestAcquisitionBatchForConnection: async (connectorInstanceId: string) =>
-      (
-        (await createRequestAcquisitionBatchStore().listByConnection(connectorInstanceId, { limit: 1 })) as unknown[]
-      )[0] ?? null,
+    getAcquisitionBatchForIngest,
     getOwnerTokenSubjectId,
     getSyncState,
     handleError,
@@ -7386,11 +7424,22 @@ function buildRsApp(opts: ServerOpts = {}) {
       runId?: string | null;
       stream: string;
     }) => await markAcceptedRecordRejectionsStale(input),
-    markAcquisitionBatchCommitted: (connectorInstanceId: string, counts: unknown) =>
-      // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
-      (
-        createRequestAcquisitionBatchStore() as unknown as Record<string, (...args: unknown[]) => unknown>
-      ).markCommittedForConnection?.(connectorInstanceId, counts),
+    markAcquisitionBatchCommitted: async (
+      connectorInstanceId: string,
+      counts: {
+        acceptedCount?: number;
+        failedCount?: number;
+        updatedAt?: string;
+      },
+      runId: string | null
+    ) => {
+      const batch = await getAcquisitionBatchForIngest(connectorInstanceId, runId);
+      if (batch)
+        await createRequestAcquisitionBatchStore().markCommittedForConnection(connectorInstanceId, {
+          ...counts,
+          batchId: batch.batchId,
+        });
+    },
     pdppError,
     persistContentAddressedBlob,
     putSyncState,
@@ -8032,6 +8081,7 @@ function buildRsApp(opts: ServerOpts = {}) {
         createRequestConnectorInstanceStore() as unknown as Record<string, (...args: unknown[]) => unknown>
       ).deleteConnection?.(connectorInstanceId, {
         ...(options as Record<string, unknown>),
+        importBaseDir: manualUploadBaseDirectory(opts.dbPath || DB_PATH),
         purge: {
           deleteRecordRejectionsPostgres: (client: unknown, id: string, ownerSubjectId: string) =>
             deletePostgresRecordRejectionsForConnectionWithClient(
@@ -8209,6 +8259,10 @@ function buildRsApp(opts: ServerOpts = {}) {
     requireOwner,
     requireToken,
     service: ownerConnectorInstallService,
+    setupAvailability: () => ({
+      browser: attendedBrowserHostAvailable(),
+      credential_storage: isCredentialEncryptionConfigured(),
+    }),
   } as unknown as Parameters<typeof mountOwnerConnectorInstall>[1]);
 
   // RS owner routes authenticate explicit bearer credentials. Cookie-only
@@ -8642,6 +8696,11 @@ export async function startServer(
     );
   }
 
+  const importBaseDir = manualUploadBaseDirectory(opts.dbPath || DB_PATH);
+  const sweepManualUploadStaging = () =>
+    cleanExpiredManualUploadStaging(importBaseDir, createRequestManualUploadArtifactStore());
+  await sweepManualUploadStaging();
+
   (configureNativeManifest as (m: ConnectorManifest | null) => void)(nativeConfig?.nativeManifest || null);
 
   // Resolve whether polyfill reconciliation is enabled now, but do not run it
@@ -8829,7 +8888,8 @@ export async function startServer(
     invoke: ((args: unknown) => Promise<void>) | null;
     releaseLease: ((args: unknown) => Promise<void>) | null;
   } = { invoke: null, releaseLease: null };
-  const connectionScopedRunEnvResolver = opts.connectionScopedRunEnvResolver ?? buildConnectionScopedRunEnvResolver();
+  const connectionScopedRunEnvResolver =
+    opts.connectionScopedRunEnvResolver ?? buildConnectionScopedRunEnvResolver(opts.dbPath || DB_PATH);
   const controller = createController({
     ...(configuredAsPublicUrl === null ? {} : { asPublicUrl: configuredAsPublicUrl }),
     ...(connectorEnvironmentPolicy.approvedBindings.length > 0
@@ -9683,7 +9743,17 @@ export async function startServer(
       void lease.release();
     }
   }
+  const manualImportCleanup = setInterval(
+    () => {
+      Promise.all([cleanRetryableManualImportSets(importBaseDir), sweepManualUploadStaging()]).catch((err) =>
+        logger.warn({ err }, "manual upload cleanup failed")
+      );
+    },
+    15 * 60 * 1000
+  );
+  manualImportCleanup.unref();
   asServer.once("close", () => {
+    clearInterval(manualImportCleanup);
     releaseDeliveryWorkerLease(0);
   });
   rsServer.once("close", () => {
@@ -10083,7 +10153,7 @@ function logScheduleRefreshSkip(
 }
 
 function createReferenceSchedulerManager({
-  connectionScopedRunEnvResolver = buildConnectionScopedRunEnvResolver(),
+  connectionScopedRunEnvResolver = buildConnectionScopedRunEnvResolver(DB_PATH),
   controller,
   connectorEnvironmentPolicy,
   logger,

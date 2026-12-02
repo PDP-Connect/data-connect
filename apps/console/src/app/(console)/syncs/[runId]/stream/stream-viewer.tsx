@@ -3520,12 +3520,12 @@ function StreamStage({
 
   return (
     <div
-      className="relative flex h-full w-full flex-col bg-black"
+      className="relative flex h-full w-full flex-col bg-media-black"
       data-pdpp-stream-debug={debugEnabled}
       onPointerDownCapture={handleRemotePageTap}
     >
       {wayBackHref ? (
-        <div className="flex shrink-0 items-center gap-2 bg-background px-3 py-1.5 text-[13px] text-foreground" data-pdpp-stream-ui data-testid="stream-way-back">
+        <div className="rr-g-text-body flex shrink-0 items-center gap-2 bg-background px-3 py-1.5 text-foreground" data-pdpp-stream-ui data-testid="stream-way-back">
           <Link className="font-medium underline-offset-4 hover:underline" href={wayBackHref}>← DataConnect</Link>
           <span className="text-muted-foreground">· signing in to {connectorName}</span>
         </div>
@@ -3599,7 +3599,7 @@ function StreamStage({
           ref={setStreamSurfaceNode}
         >
           <div className="pdpp-stream-frame relative flex h-full w-full items-center justify-center">
-            {previewState ? <p className="text-white">Sample page, not a real sign-in</p> : <SurfacePlaceholder display={status.display} />}
+            {previewState ? <p className="text-primary-foreground">Sample page, not a real sign-in</p> : <SurfacePlaceholder display={status.display} />}
             {!previewState && <PictureStalledNotice error={null} onRetry={onRetry} onStop={handleCloseRequest} pictureSeen={pictureSeen} pictureStalled={pictureStalled} pictureUnsupported={pictureUnsupported} />}
           </div>
         </div>
@@ -4818,7 +4818,7 @@ function NekoSurface({
         {showLoadingOverlay ? (
           <div
             aria-hidden="true"
-            className="absolute inset-0 z-20 flex items-center justify-center bg-black text-sm text-white/70"
+            className="rr-g-text-body absolute inset-0 z-20 flex items-center justify-center bg-media-black text-primary-foreground/70"
             data-pdpp-stream-loading
           >
             {status.display === "live" ? "Starting the browser…" : "Opening the browser…"}
@@ -4883,7 +4883,7 @@ function SurfaceNotice({
 }) {
   return (
     <div
-      className="absolute inset-0 z-20 flex items-center justify-center bg-background/95 p-6 text-center text-muted-foreground text-sm"
+      className="rr-g-text-body absolute inset-0 z-20 flex items-center justify-center bg-background/95 p-6 text-center text-muted-foreground"
       data-pdpp-stream-ui
       data-slot={slot}
     >
@@ -4894,7 +4894,7 @@ function SurfaceNotice({
         <div className="pdpp-stream-notice-actions mt-4">
           {actions.map((action) => (
             <button
-              className="rounded-md border border-border bg-background px-3 py-1.5 font-medium text-foreground text-xs hover:bg-muted"
+              className="rr-g-text-small rounded-md border border-border bg-background px-3 py-1.5 font-medium text-foreground hover:bg-muted"
               key={action.label}
               onClick={action.onClick}
               type="button"
@@ -5410,16 +5410,16 @@ function ClipboardSheet({
   return (
     <IcDialog modal onOpenChange={onOpenChange} open={open}>
       <IcDialogPortal>
-        <IcDialogBackdrop className="bg-black/30" data-pdpp-stream-ui />
+        <IcDialogBackdrop className="bg-scrim/60" data-pdpp-stream-ui />
         <IcDialogPopup
           aria-label={`${connectorName} browser clipboard`}
-          className="pdpp-stream-clipboard-sheet fixed inset-x-3 top-auto bottom-3 m-0 flex max-h-[min(55dvh,42rem)] max-w-none translate-x-0 translate-y-0 flex-col gap-4 overflow-hidden rounded-2xl border border-border/80 bg-background p-0 shadow-2xl data-[ending-style]:translate-y-full data-[starting-style]:translate-y-full data-[ending-style]:scale-100 data-[starting-style]:scale-100 sm:right-5 sm:left-auto sm:max-h-[min(82vh,42rem)] sm:w-[28rem]"
+          className="pdpp-stream-clipboard-sheet fixed inset-x-3 top-auto bottom-3 m-0 flex max-h-[min(55dvh,42rem)] max-w-none translate-x-0 translate-y-0 flex-col gap-4 overflow-hidden rounded-2xl border border-border/80 bg-background p-0 shadow-2xl data-[ending-style]:translate-y-full data-[starting-style]:translate-y-full data-[ending-style]:scale-100 data-[starting-style]:scale-100 sm:right-5 sm:left-auto sm:max-h-[min(82vh,42rem)] sm:w-[var(--measure-28)]"
           data-pdpp-stream-ui
         >
           <div className="flex items-start justify-between gap-3 border-border/70 border-b px-4 py-3">
             <div>
               <IcDialogTitle className="text-base">Clipboard</IcDialogTitle>
-              <IcDialogDescription className="mt-1 text-sm">
+              <IcDialogDescription className="rr-g-text-body mt-1">
                 Move text between this device and the streamed browser with an explicit tap.
               </IcDialogDescription>
             </div>
@@ -5461,7 +5461,7 @@ function ClipboardSheet({
                 aria-label={`Text to paste into ${connectorName} browser`}
                 autoCapitalize="off"
                 autoCorrect="off"
-                className="pdpp-stream-clipboard-textarea min-h-24 resize-y rounded-lg border border-border/80 bg-muted/30 p-3 text-foreground text-sm outline-none"
+                className="pdpp-stream-clipboard-textarea rr-g-text-body min-h-24 resize-y rounded-lg border border-border/80 bg-muted/30 p-3 text-foreground outline-none"
                 data-masked={localInputMasked ? "true" : "false"}
                 onChange={(event) => {
                   setLocalText(event.target.value);
@@ -5514,7 +5514,7 @@ function ClipboardSheet({
               </div>
               <textarea
                 aria-label="Text copied from browser"
-                className="min-h-20 resize-y rounded-lg border border-border/80 bg-muted/30 p-3 text-foreground text-sm outline-none"
+                className="rr-g-text-body min-h-20 resize-y rounded-lg border border-border/80 bg-muted/30 p-3 text-foreground outline-none"
                 readOnly
                 // biome-ignore lint/suspicious/noUnnecessaryConditions: the receiver here is a genuinely optional/nullable type per its declared interface; tsc rejects removing this guard.
                 value={remoteClipboard?.text ?? ""}

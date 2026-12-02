@@ -41,7 +41,7 @@ test("an address says where it works: this computer, your own network, or anywhe
 test("address classes at their boundaries", async () => {
   const { addressReach } = await import("./remote-access.ts");
   const table: [string, string][] = [
-    ["http://localhost.:3000", "this-computer"], ["http://127.255.255.254", "this-computer"], ["http://[::1]", "this-computer"],
+    ["http://localhost.:3000", "this-computer"], ["http://test.localhost:3000", "this-computer"], ["http://[::ffff:127.0.0.1]", "this-computer"], ["http://127.255.255.254", "this-computer"], ["http://[::1]", "this-computer"],
     ["http://100.64.0.1", "private-network"], ["http://100.127.255.255", "private-network"], ["http://100.63.255.255", "public"], ["http://100.128.0.1", "public"],
     ["http://169.254.1.1", "private-network"], ["http://172.15.0.1", "public"], ["http://172.16.0.1", "private-network"], ["http://172.31.255.255", "private-network"], ["http://172.32.0.1", "public"],
     ["http://[fe80::1]", "private-network"], ["http://[febf::1]", "private-network"], ["http://[fec0::1]", "public"], ["http://[fc00::1]", "private-network"], ["http://[fdff::1]", "private-network"], ["http://[fe00::1]", "public"],

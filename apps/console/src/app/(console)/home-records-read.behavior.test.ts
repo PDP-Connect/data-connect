@@ -35,7 +35,7 @@ mock.module(new URL("./history/day-cut-client.tsx", import.meta.url).href, { exp
 mock.module(new URL("./lib/owner-token.ts", import.meta.url).href, { exports: { getReferencePublicOrigin: async () => "https://console.example", ReferenceServerUnreachableError: class extends Error {} } });
 mock.module(new URL("./components/views/standing-view-model.ts", import.meta.url).href, { exports: { buildHomeViewModel: () => ({ firstRun: false, noSources: false, activeTokenCount: 1, recordPlaceholderRows: placeholderRows, dataSourceError: false, appError: false, summaryError: false }) } });
 mock.module("@pdpp/operator-ui/explore/explore-data-assembler", { exports: {
-  presentTimelineRecords: async (_rows: unknown[], sources: { connection_id: string }[]) => { presentations++; if (blocked === "presentation") await gate; assert.equal(sources[0]?.connection_id, "account-1"); return _rows.length ? [{ recordId: "record-1", connectorId: "steam", connectionId: "account-1", stream: "owned_games", displayAt: "2026-11-29T12:00:00Z", emittedAt: "2026-11-29T12:00:00Z", displayIsSemantic: false, feedRole: "row" }] : []; },
+  presentTimelineRecords: async (_rows: unknown[], sources: { connection_id: string }[]) => { presentations++; if (blocked === "presentation") await gate; assert.equal(sources[0]?.connection_id, "account-1"); return _rows.length ? [{ recordId: "record-1", connectorId: "steam", connectionId: "account-1", stream: "owned_games", displayAt: "2026-11-29T12:00:00Z", emittedAt: "2026-11-29T12:00:00Z", displayIsSemantic: false, feedRole: "row", preview: { author: "Practice author" } }] : []; },
 } });
 mock.module(new URL("./components/views/standing-overview.tsx", import.meta.url).href, { exports: { StandingOverview: ({ records = [], recordsFailed, recordsSlot }: { records?: unknown[]; recordsFailed: boolean; recordsSlot?: React.ReactNode }) => React.createElement("div", { "data-records": records.length, "data-failed": recordsFailed }, recordsSlot) } });
 mock.module(new URL("./components/views/home-setup.tsx", import.meta.url).href, { exports: { HomeSetup: () => React.createElement("p", null, "Setup") } });
@@ -150,11 +150,13 @@ test("the first Home response shows relative time until the browser reports its 
   const first = await render();
   assert.match(first, /New in your data/);
   assert.match(first, /46 minutes ago/);
+  assert.match(first, /Practice author/);
   assert.doesNotMatch(first, /rr-g-record-day|12:00/);
 
   offsetCookie = "-360";
   const local = await render();
   assert.match(local, /rr-g-record-day">Today</);
   assert.match(local, /06:00/);
+  assert.match(local, /Practice author/);
   assert.doesNotMatch(local, /46 minutes ago|12:00/);
 });

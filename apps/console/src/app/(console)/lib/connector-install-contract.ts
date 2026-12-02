@@ -69,6 +69,11 @@ export interface ConnectorLocalSource {
   readonly version: string;
 }
 
+export interface ConnectorSetupAvailability {
+  readonly browser: boolean;
+  readonly credentialStorage: boolean;
+}
+
 export interface ConnectorInstallCatalogResponse {
   readonly data: readonly ConnectorInstallCatalogEntry[];
   /** When the list was last fetched from the registry, if the server said. */
@@ -76,6 +81,7 @@ export interface ConnectorInstallCatalogResponse {
   /** False when the registry could not be reached and the server sent its kept copy. */
   readonly fresh: boolean;
   readonly object: "connector_install_catalog";
+  readonly setupAvailability?: ConnectorSetupAvailability;
   /** Entries dropped because they failed validation; the rest are still usable. */
   readonly skipped: number;
 }
@@ -95,6 +101,7 @@ export interface ConnectorInstallSnapshot {
   readonly localSources?: readonly ConnectorLocalSource[];
   /** Catalog and status entries that failed validation and were left out. */
   readonly skippedEntries?: number;
+  readonly setupAvailability?: ConnectorSetupAvailability;
   readonly status: readonly ConnectorInstallStatus[];
 }
 
@@ -278,13 +285,21 @@ function readEntries<T>(
 
 export function parseConnectorInstallCatalogResponse(payload: unknown): ConnectorInstallCatalogResponse {
   const { entries, skipped } = readEntries(readData(payload, "connector_install_catalog"), readCatalogEntry);
-  const record = payload as { fetched_at?: unknown; fresh?: unknown };
+  const record = payload as {
+    fetched_at?: unknown;
+    fresh?: unknown;
+    setup_availability?: { browser?: unknown; credential_storage?: unknown } | null;
+  };
+  const availability = record.setup_availability;
   return {
     data: entries,
     fetchedAt: typeof record.fetched_at === "string" ? record.fetched_at : null,
     // A server that predates the field only ever sent fresh lists.
     fresh: record.fresh !== false,
     object: "connector_install_catalog",
+    ...(typeof availability?.browser === "boolean" && typeof availability.credential_storage === "boolean"
+      ? { setupAvailability: { browser: availability.browser, credentialStorage: availability.credential_storage } }
+      : {}),
     skipped,
   };
 }

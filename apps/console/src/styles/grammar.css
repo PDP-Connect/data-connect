@@ -200,6 +200,33 @@
 .rr-g-page__body > * {
   min-width: 0;
 }
+/* biome-ignore lint/correctness/noUnknownFunction: Tailwind v4 resolves theme() during processing. */
+@media (min-width: theme(--breakpoint-sm)) {
+  .rr-g-label-value-grid {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+}
+.rr-g-auto-grid {
+  grid-template-columns: auto 1fr;
+}
+.rr-g-wrap-anywhere {
+  overflow-wrap: anywhere;
+}
+.rr-g-text-body {
+  font-size: var(--text-copy-body);
+  font-weight: var(--weight-copy-body);
+  line-height: var(--leading-copy-body);
+}
+.rr-g-text-small {
+  font-size: var(--text-copy-small);
+  font-weight: var(--weight-copy-small);
+  line-height: var(--leading-copy-small);
+}
+.rr-g-copy-body .pdpp-caption {
+  font-size: var(--text-body);
+  font-weight: var(--text-body--font-weight);
+  line-height: var(--text-body--line-height);
+}
 /* An empty slot (a portal target, a section that rendered nothing) takes no gap. */
 .rr-g-page__body > :empty {
   display: none;

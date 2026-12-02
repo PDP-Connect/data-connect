@@ -26,7 +26,7 @@ export function SourceStateSentenceText({
       data-testid="source-state-sentence"
     >
       <LiveRunStatus active={status.row === 11}>
-        <SourceStatusText className={status.tone === "attention" ? "!text-[length:var(--text-body)]" : "!text-[length:var(--text-body)] !text-foreground"} status={{ ...status, words: statusSentence }} />
+        <SourceStatusText className={status.tone === "attention" ? "" : "!text-foreground"} textSize="body" status={{ ...status, words: statusSentence }} />
       </LiveRunStatus>
       {secondText ? <><span> </span><span className="block pdpp-body text-muted-foreground">{secondText}</span></> : null}
       {sentence.slot === "what_is_kept_and_what_set_up_again_does" ? (

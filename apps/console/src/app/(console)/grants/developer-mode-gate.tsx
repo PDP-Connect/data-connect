@@ -16,7 +16,7 @@ export function DeveloperModeGate({ children }: { children: ReactNode }) {
   const enabled = useDeveloperMode();
   if (enabled) return children;
   return (
-    <p className="text-[13px] text-muted-foreground">
+    <p className="rr-g-text-small text-muted-foreground">
       This page is for developers. Turn on <Link className="text-primary underline-offset-2 hover:underline" href={DEVELOPER_MODE_HREF}>Developer mode</Link> to open it.
     </p>
   );
@@ -25,5 +25,5 @@ export function DeveloperModeGate({ children }: { children: ReactNode }) {
 export function DeveloperModeRequestLink() {
   const enabled = useDeveloperMode();
   if (!enabled) return null;
-  return <Link className="text-[13px] text-primary underline-offset-2 hover:underline" href="/grants/request">Developer request tool</Link>;
+  return <Link className="rr-g-text-body text-primary underline-offset-2 hover:underline" href="/grants/request">Developer request tool</Link>;
 }
