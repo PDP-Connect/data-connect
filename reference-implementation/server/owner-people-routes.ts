@@ -359,6 +359,8 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 		const entries = people.filter((person) => person.purgedAt === null).map((person) => ({
 			id: person.personId,
 			name: person.name,
+			signInName: person.signInName,
+			signInMethod: "Password",
 			isAdmin: person.isAdmin,
 			removedAt: person.removedAt,
 			pausedAt: person.pausedAt,
@@ -369,11 +371,13 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			res.status(200).json({
 				people: entries.map((person) => ({
 					name: person.name,
+					signInName: person.signInName,
+					signInMethod: person.signInMethod,
 					role: person.isAdmin ? "admin" : "person",
 					state: person.removedAt !== null ? "being removed" : person.pausedAt !== null ? "paused" : "active",
 					storageBytes: person.storageBytes,
 				})),
-				invites: invites.map((invite) => ({ name: invite.name, role: "person", state: "invited", storageBytes: 0 })),
+				invites: invites.map((invite) => ({ name: invite.name, signInName: null, signInMethod: null, role: "person", state: "invited", storageBytes: 0 })),
 			});
 			return;
 		}
@@ -409,6 +413,8 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			return `<section class="hosted-ui-surface">
 				<h2>${escapeHtml(person.name)}${person.isAdmin ? " · Admin" : ""}${status}</h2>
 				<dl>
+					<dt>Sign-in name</dt><dd>${escapeHtml(person.signInName ?? "Not set")}</dd>
+					<dt>Sign-in method</dt><dd>${person.signInMethod}</dd>
 					<dt>Space used</dt><dd>${person.storageBytes == null ? "Calculating" : `${numbers.format(person.storageBytes)} bytes`}</dd>
 				</dl>
 				${roleForm}

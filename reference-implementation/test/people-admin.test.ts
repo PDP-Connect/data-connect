@@ -46,7 +46,9 @@ test("only an admin's session sees People and its per-person stored bytes", asyn
     const stored = await people.findBySubject(person.subject);
     const entry = entries.find((candidate: { name: string }) => candidate.name === stored?.name);
     assert.ok(entry, person.id);
-    assert.deepEqual(Object.keys(entry).sort(), ["name", "role", "state", "storageBytes"]);
+    assert.deepEqual(Object.keys(entry).sort(), ["name", "role", "signInMethod", "signInName", "state", "storageBytes"]);
+    assert.equal(entry.signInName, stored?.signInName);
+    assert.equal(entry.signInMethod, "Password");
     assert.equal(entry.role, person.admin ? "admin" : "person");
     assert.equal(entry.state, "active");
     assert.ok(entry.storageBytes > 0, person.id);
@@ -76,7 +78,9 @@ test("only an admin's session sees People and its per-person stored bytes", asyn
   const html = await request(path, A.sessionCookie, undefined, "text/html");
   assert.equal(html.status, 200);
   const page = await html.text();
-  assert.doesNotMatch(page, /Last signed in|Sign-in name|Sign-in method|Webhook sends recorded/iu);
+  assert.doesNotMatch(page, /Last signed in|Webhook sends recorded/iu);
+  assert.match(page, /Sign-in name/u);
+  assert.match(page, /Sign-in method/u);
   assert.match(page, /Make admin/u);
   assert.match(page, /queued events are dropped/iu);
   assert.match(page, /already under way may still be sent/iu);
