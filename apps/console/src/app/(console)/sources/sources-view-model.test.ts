@@ -1883,6 +1883,7 @@ test("list rows use shared status priority and filter by source name or account"
     connector_id: "sample",
     connector_display_name: "Sample",
     display_name: "Bob",
+    last_run: { ...lastRun("started"), finished_at: null },
     owner_state: { evidence_as_of: "2026-11-24T10:00:00Z", owner_of_state: "system", posture: "observed", resolver: "collecting" },
   }));
   const ordinary = toSourceInstanceView(summary({

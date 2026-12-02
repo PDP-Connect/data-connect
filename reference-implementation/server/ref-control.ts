@@ -1622,6 +1622,7 @@ function productRunHistoryToConnectorRunSummary(
   const facts = history.factsJson ?? null;
   const yieldCounts = productRunYieldCounts(history);
   const isLive = Boolean(activeRun && history.runId && activeRun.run_id === history.runId);
+  const orphaned = history.status === "running" && !isLive;
   let status: string = history.status;
   if (status === "running") {
     status = isLive ? "in_progress" : "failed";
@@ -1653,7 +1654,7 @@ function productRunHistoryToConnectorRunSummary(
     scheduler_managed: history.schedulerManaged === true,
     started_at: history.startedAt,
     status,
-    terminal_reason: history.terminalReason ?? null,
+    terminal_reason: orphaned ? "orphaned_started_run" : history.terminalReason ?? null,
     yield_counts_present: yieldCounts.present,
   };
 }

@@ -52,8 +52,8 @@ test("an auth failure is recognised by code or status, never by message text", (
 test("an expired session on a server read shows Sign in again at once, with no Try again and no quiet retry", async (t) => {
   const { root, window } = rig(t);
   const Boundary = createReadErrorBoundary("Data sources", { loading: createElement("p", null, "loading") });
-  const reset = t.mock.fn();
-  await act(() => root.render(createElement(CommandPaletteProvider, { children: createElement(Boundary, { error: signedOut(), reset }) })));
+  const retry = t.mock.fn();
+  await act(() => root.render(createElement(CommandPaletteProvider, { children: createElement(Boundary, { error: signedOut(), retry }) })));
   const links = [...window.document.querySelectorAll("a")];
   const signIn = links.find((a) => a.textContent === "Sign in again");
   assert.ok(signIn, "Sign in again is offered");
@@ -61,14 +61,14 @@ test("an expired session on a server read shows Sign in again at once, with no T
   assert.match(text(window), /You were signed out\./);
   assert.doesNotMatch(text(window), /Try again|loading/);
   await act(() => t.mock.timers.tick(60_000));
-  assert.equal(reset.mock.callCount(), 0, "no retry loop");
+  assert.equal(retry.mock.callCount(), 0, "no retry loop");
 });
 
 test("an expired session during a retry ends at the same sign-in action", async (t) => {
   const { root, window } = rig(t);
   const Boundary = createReadErrorBoundary("Data sources", { loading: createElement("p", null, "loading") });
   const render = (error: Error, key: number) =>
-    root.render(createElement(CommandPaletteProvider, { children: createElement(Boundary, { error, key, reset: () => render(signedOut(), key + 1) }) }));
+    root.render(createElement(CommandPaletteProvider, { children: createElement(Boundary, { error, key, retry: () => render(signedOut(), key + 1) }) }));
   await act(() => render(generic(), 0));
   await act(() => t.mock.timers.tick(300)); // the quiet retry runs and the retried read now finds the session gone
   await act(() => t.mock.timers.tick(600));
@@ -85,7 +85,7 @@ test("a failure that is not an auth failure keeps Try again", async (t) => {
 
 test("the Settings boundary also shows Sign in again for an expired session", async (t) => {
   const { root, window } = rig(t, "http://localhost/settings");
-  await act(() => root.render(createElement(CommandPaletteProvider, { children: createElement(SettingsError, { error: signedOut(), reset: () => {} }) })));
+  await act(() => root.render(createElement(CommandPaletteProvider, { children: createElement(SettingsError, { error: signedOut(), retry: () => {} }) })));
   const signIn = [...window.document.querySelectorAll("a")].find((a) => a.textContent === "Sign in again");
   assert.ok(signIn);
   assert.equal(signIn.getAttribute("href"), "/owner/login?return_to=%2F"); // /settings is not a return route, so it collapses to Home like every sign-in redirect

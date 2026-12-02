@@ -224,3 +224,22 @@ test("search names come from the attributed record body using the feed's roles",
   assert.equal(result.feed[0]?.snippet, "a matched excerpt");
   assert.deepEqual(reads, [["chatgpt", "messages", "message-1", { connectorInstanceId: "bound-instance" }]]);
 });
+
+test("the visible event time can carry a zone without changing the server’s calendar sort key", async () => {
+  const eventTime = "2026-11-25T05:30:00Z";
+  const record = { ...messageRecord(), data: { occurred_at: eventTime }, semantic_time: "2026-11-25" };
+  const manifest = chatgptManifest();
+  const ds = {
+    ...makeDataSource(timelinePage([record])),
+    listConnectorManifests: async () => [{
+      ...manifest,
+      streams: [{
+        name: "messages",
+        schema: { properties: { occurred_at: { type: "string", x_pdpp_role: "event-time" } } },
+      }],
+    }],
+  };
+  const data = await assembleExplorerData({}, ds, "https://rs.test");
+  assert.equal(data.feed[0]?.displayAt, "2026-11-25");
+  assert.equal(data.feed[0]?.eventAt, eventTime);
+});

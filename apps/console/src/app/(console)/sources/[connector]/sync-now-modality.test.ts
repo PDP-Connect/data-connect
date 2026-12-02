@@ -41,8 +41,7 @@ const ACTIVE_SUMMARY_STATUS_HELPER_IMPORT =
   /isActiveConnectorRunSummaryStatus[\s\S]*from "\.\.\/\.\.\/lib\/connector-run-summary-status\.ts"/;
 const ACTIVE_SUMMARY_STATUS_HELPER_CALL =
   /isRunning:[\s\S]*?lastRun != null &&[\s\S]*?isActiveConnectorRunSummaryStatus\(lastRun\.status\)/;
-const ACTIVE_RUN_HREF_FROM_ID =
-  /activeRunHref:\s*activeRunId \? `\/syncs\/\$\{encodeURIComponent\(activeRunId\)\}` : null,/;
+const ACTIVE_RUN_ID_FROM_SUMMARY = /const runningRunId = running \? overview\.lastRun\?\.run_id \?\? null : null/;
 const ALL_SYNCS_LINK = />All sync history</;
 const ACTIONABILITY_PROJECTION = /const actionability = projectSourceActionability\(summary\)/;
 const RENDERED_VERDICT_ACTION_FROM_PROJECTION = /connectionPrimaryAction: actionability\.primaryAction/;
@@ -114,7 +113,7 @@ test("detail page links the latest-sync section to the active sync and full sync
   assert.match(src, ACTIVE_RUN_ID_FROM_SCHEDULE);
   assert.match(src, ACTIVE_SUMMARY_STATUS_HELPER_IMPORT);
   assert.match(src, ACTIVE_SUMMARY_STATUS_HELPER_CALL);
-  assert.match(src, ACTIVE_RUN_HREF_FROM_ID);
+  assert.match(src, ACTIVE_RUN_ID_FROM_SUMMARY);
   assert.match(src, /href=\{`\/syncs\//);
   assert.match(src, /href=\{`\/syncs\//);
   assert.match(src, ALL_SYNCS_LINK);

@@ -102,6 +102,24 @@ test("groupFeedWithBursts: single entry produces one day group with one single",
   assert.equal(groups[0]?.bursts.length, 0);
 });
 
+test("Explore keeps a written day but converts a zoned instant to the viewer’s day", () => {
+  const written = entry({ displayAt: "2026-11-25T00:30:00", recordId: "written" });
+  const zoned = entry({ displayAt: "2026-11-25T00:30:00+00:00", recordId: "instant" });
+  const groups = groupFeedDaysNoBursts([written, zoned], Date.UTC(2026, 11, 12), -360);
+  assert.deepEqual(groups.map(group => [group.day, group.singles[0]?.recordId]), [
+    ["2026-11-25", "written"],
+    ["2026-11-24", "instant"],
+  ]);
+});
+
+test("a zoned record uses Chicago’s offset on the record date", () => {
+  const winter = entry({ displayAt: "2026-11-25T05:30:00Z" });
+  const summer = entry({ displayAt: "2026-06-25T05:30:00Z" });
+  const now = Date.UTC(2026, 11, 12);
+  assert.equal(groupFeedDaysNoBursts([winter], now, "America/Chicago")[0]?.day, "2026-11-24");
+  assert.equal(groupFeedDaysNoBursts([summer], now, "America/Chicago")[0]?.day, "2026-06-25");
+});
+
 test("groupFeedWithBursts: entries across two days produce two day groups", () => {
   const e1 = entry({ displayAt: `${TODAY}T10:00:00Z`, recordId: "r1" });
   const e2 = entry({ displayAt: `${YESTERDAY}T10:00:00Z`, recordId: "r2" });

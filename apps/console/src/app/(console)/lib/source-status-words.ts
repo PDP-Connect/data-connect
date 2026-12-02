@@ -15,6 +15,7 @@ import { sourceRecordLabel, sourceRecordLabelInSentence } from "./source-record-
 import { summarizeOutboxStallRemediation } from "./connection-evidence.ts";
 import { isConnectorNotInstalled } from "./connector-implementation.ts";
 import { projectSourceActionability } from "./source-actionability.ts";
+import { isActiveConnectorRunSummaryStatus } from "./connector-run-summary-status.ts";
 
 export type SourceStatusRow =
   | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12
@@ -181,6 +182,18 @@ export function connectorReinstallWords(name: string, installedFilesInvalid = fa
   return installedFilesInvalid ? `DataConnect couldn't verify the installed files for ${name}. ${installAgain}` : installAgain;
 }
 
+function syncingStatus(startedAt: string | null, now: Date): MatchedStatus {
+  const started = startedAt ? formatWhen(startedAt, now) : null;
+  return {
+    row: 11,
+    words: "Syncing now",
+    tone: "accent",
+    action: null,
+    sentence: { text: `Syncing now.${started ? ` Started ${started}.` : ""}`, slot: null },
+    problem: false,
+  };
+}
+
 function lifecycleRow(
   source: RefConnectorSummary,
   projection: ReturnType<typeof projectSourceActionability>,
@@ -211,6 +224,21 @@ function lifecycleRow(
     return { row: 4, words: text, tone: "attention", action: installAction, sentence: { text, slot: null }, problem: true };
   }
 
+  const resolver = source.owner_state?.resolver;
+  const lastRun = source.last_run;
+  const activeRun = lastRun && isActiveConnectorRunSummaryStatus(lastRun.status);
+  const requiredAction = ownerAction(source);
+  // The server names the pending step in the health conditions (AttentionClear
+  // with reason otp_required). A code is a step for the person, not a failure.
+  const waitingForCode = resolver === "needs_owner" && requiredAction?.surface?.kind === "provider_interaction" &&
+    requiredAction.target?.kind === "sync" &&
+    Boolean(source.connection_health.conditions?.some(condition =>
+      condition.type === "AttentionClear" && condition.reason === "otp_required" && condition.status !== "true"));
+  const waitingOnActiveRun = waitingForCode && requiredAction.target?.run_id === lastRun?.run_id;
+  if (!projection.paused && activeRun && !waitingOnActiveRun) {
+    return syncingStatus(lastRun.started_at ?? null, options.now);
+  }
+
   switch (source.terminal_setup_disposition) {
     case "unverified_missing_counts": {
       const serverAction = ownerAction(source);
@@ -238,7 +266,6 @@ function lifecycleRow(
       return { row: 7, words: firstSyncWords.empty(name).replace(FINAL_STOP, ""), tone: "plain", action: action("review_result", "Review result", false) , sentence: { text: firstSyncWords.empty(name), slot: "what_you_can_do" }, problem: false };
   }
 
-  const resolver = source.owner_state?.resolver;
   if (projection.paused) {
     // A recovered archive usually has no sign-in on this server, so resuming it
     // alone makes the next sync fail. Updating the sign-in resumes it too (the
@@ -253,7 +280,6 @@ function lifecycleRow(
         : action("resume", "Resume", false);
     return { row: 10, words: "Paused", tone: "faint", action: pausedAction , sentence: { text: source.source_kind === "local_device" ? `Paused on ${source.local_device_progress?.device_name ?? "the computer that holds this data"}. Resume it there.` : source.status === "paused" ? `Paused. Your records${options.signInRepairAvailable ? ` and ${keptSecretWord(options.credentialKind)}` : ""} are kept.${when ? ` Last synced ${when}.` : ""}` : `Automatic sync is off.${when ? ` Last synced ${when}.` : ""}`, slot: null }, problem: false };
   }
-  const requiredAction = ownerAction(source);
   if (resolver === "needs_owner" && requiredAction?.kind === "retry_gap") {
     const olderItems = olderItemsStatus(source, options, name);
     if (olderItems && (olderItems.problem || automaticRetry(source, options.now))) {
@@ -268,10 +294,6 @@ function lifecycleRow(
     if (isDevice && source.local_device_progress?.records_pending === 0) {
       return { row: 20, words: "No records are waiting to be sent", tone: "plain", action: null , sentence: { text: "No records are waiting to be sent.", slot: null }, problem: false };
     }
-    // The server names the pending step in the health conditions (AttentionClear
-    // with reason otp_required). A code is a step for the person, not a failure.
-    const waitingForCode = surface === "provider_interaction" && requiredAction?.target?.kind === "sync" &&
-      Boolean(source.connection_health.conditions?.some(c => c.type === "AttentionClear" && c.reason === "otp_required" && c.status !== "true"));
     const unknownStep = !waitingForCode && surface === "provider_interaction" && (!requiredAction?.target || requiredAction.cta === "Complete the requested action");
     const devicePending = source.local_device_progress?.records_pending;
     const deviceName = source.local_device_progress?.device_name;
@@ -314,9 +336,6 @@ function lifecycleRow(
   }
   if (resolver === "setup_in_progress") {
     return { row: 9, words: "Setup in progress", tone: "attention", action: action("continue_setup", "Continue setup", true) , sentence: { text: "Setup is in progress.", slot: null }, problem: true };
-  }
-  if (resolver === "collecting" || (!source.owner_state && projection.renderedStatus.kind === "pending")) {
-    return { row: 11, words: "Syncing now", tone: "accent", action: null , sentence: { text: `Syncing now.${source.last_run && ["pending","started","in_progress","running"].includes(source.last_run.status) && source.last_run.started_at ? ` Started ${formatWhen(source.last_run.started_at, options.now)}.` : ""}`, slot: null }, problem: false };
   }
   return null;
 }

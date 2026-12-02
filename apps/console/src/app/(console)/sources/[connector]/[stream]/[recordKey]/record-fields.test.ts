@@ -29,6 +29,13 @@ test("date-only schema values use the console date formatter", () => {
   assert.equal(recordDateText("2026-01-15", {format:"date"}, undefined, Date.parse("2026-11-28T13:00:00Z")), "Jan 15, 2026");
 });
 
+test("zoned and zoneless event fields show the same day as Explore", () => {
+  const now = Date.UTC(2026, 11, 12);
+  const schema = { format: "date-time" };
+  assert.equal(recordDateText("2026-11-25T00:30:00", schema, undefined, now, "America/Chicago"), "Nov 25, 2026");
+  assert.equal(recordDateText("2026-11-25T00:30:00Z", schema, undefined, now, "America/Chicago"), "Nov 24, 2026");
+});
+
 test("machine enum values stay in technical details while free text and readable choices stay on the record", () => {
   const data = { body_source: "text_plain", size: "large", comment: "text_plain" };
   const properties = { body_source: { enum: ["text_plain", "text_html"] }, size: { enum: ["small", "large"] } };
