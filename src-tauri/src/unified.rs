@@ -5273,8 +5273,12 @@ async fn create_or_update_console_window(
     let blank_url: tauri::Url = "about:blank"
         .parse()
         .map_err(|error| format!("Failed to create blank console URL: {error}"))?;
-    let console_origin_for_navigation = url.clone();
-    let app_for_navigation = app.clone();
+    let initial_origin = url.clone();
+    let navigation_app = app.clone();
+    // A managed restart can pick a new port and reuse this window.
+    let navigation_origin = move || {
+        current_console_origin(&navigation_app).unwrap_or_else(|| initial_origin.clone())
+    };
     let window =
         WebviewWindowBuilder::new(app, CONSOLE_WINDOW_LABEL, WebviewUrl::External(blank_url))
             .title(crate::profile::decorate("DataConnect"))
@@ -5294,14 +5298,7 @@ async fn create_or_update_console_window(
             // exists and why it lives here (set once, on the builder, at
             // the console window's own construction) rather than as
             // anything the page's JS decides.
-            .on_navigation(move |url| {
-                // A managed restart can pick a new port and reuse this window.
-                let current_origin = current_console_origin(&app_for_navigation);
-                decide_console_navigation(
-                    url,
-                    current_origin.as_ref().unwrap_or(&console_origin_for_navigation),
-                )
-            })
+            .on_navigation(move |url| decide_console_navigation(url, &navigation_origin()))
             .build()
             .map_err(|error| format!("Failed to create console window: {error}"))?;
 
@@ -9629,16 +9626,11 @@ setInterval(() => {}, 1000);
         let start = source
             .find("async fn create_or_update_console_window(")
             .expect("create_or_update_console_window must exist");
-        let body = source[start..]
-            .split_once("\n            .build()")
-            .expect("the console window must be built")
-            .0;
-        let navigation = body
-            .split_once(".on_navigation(move |url| {\n")
-            .expect("wire the hook on the window builder")
-            .1;
+        let body = &source[start..];
         assert!(
-            navigation.contains("decide_console_navigation("),
+            body.contains(
+                ".on_navigation(move |url| decide_console_navigation(url, &navigation_origin()))"
+            ),
             "create_or_update_console_window must attach on_navigation unconditionally on \
              the WebviewWindowBuilder -- no cookie, no runtime detection, nothing that can \
              fail closed the way #209's marker cookie did"
