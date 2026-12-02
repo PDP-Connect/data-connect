@@ -3,8 +3,18 @@
 
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
-import fs, { createReadStream, mkdtempSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import fs, {
+  createReadStream,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { readFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
@@ -32,6 +42,58 @@ function sha256Of(buffer: Buffer): string {
 }
 
 describe("LocalDeviceBlobSpool", () => {
+  it("syncs new shard ancestors after publishing the body", async (t) => {
+    const root = makeRoot();
+    const events: string[] = [];
+    const realOpen = fs.openSync;
+    const realSync = fs.fsyncSync;
+    const realRename = fs.renameSync;
+    const dirs = new Map<number, string>();
+    t.mock.method(fs, "openSync", ((path, ...args) => {
+      const fd = realOpen(path, ...args);
+      dirs.set(fd, String(path));
+      return fd;
+    }) as typeof fs.openSync);
+    t.mock.method(fs, "fsyncSync", (fd: number) => {
+      const dir = dirs.get(fd);
+      if (dir) {
+        events.push(`sync:${dir}`);
+      }
+      realSync(fd);
+    });
+    t.mock.method(fs, "renameSync", (from: fs.PathLike, to: fs.PathLike) => {
+      realRename(from, to);
+      events.push("rename");
+    });
+    syncBuiltinESMExports();
+    try {
+      const spool = new LocalDeviceBlobSpool({ root });
+      const first = await spool.put(["first"]);
+      assert.deepEqual(events, [
+        "rename",
+        `sync:${join(root, "objects", first.sha256.slice(0, 2))}`,
+        `sync:${join(root, "objects")}`,
+        `sync:${root}`,
+      ]);
+      events.length = 0;
+      await spool.put(["first"]);
+      assert.deepEqual(events, ["rename", `sync:${join(root, "objects", first.sha256.slice(0, 2))}`]);
+      events.length = 0;
+      const otherRoot = makeRoot();
+      const second = new LocalDeviceBlobSpool({ root: otherRoot });
+      mkdirSync(join(otherRoot, "objects", first.sha256.slice(0, 2)));
+      await second.put(["first"]);
+      assert.deepEqual(events, [
+        "rename",
+        `sync:${join(otherRoot, "objects", first.sha256.slice(0, 2))}`,
+        `sync:${join(otherRoot, "objects")}`,
+        `sync:${otherRoot}`,
+      ]);
+    } finally {
+      t.mock.restoreAll();
+      syncBuiltinESMExports();
+    }
+  });
   it("computes the digest during spooling, with no upload involved", async () => {
     const root = makeRoot();
     const spool = new LocalDeviceBlobSpool({ root });
