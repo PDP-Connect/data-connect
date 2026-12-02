@@ -89,7 +89,7 @@ test("copy again requires confirmation; Cancel makes no request", async () => {
 test("disconnect asks and posts the same fields", async () => {
 	await mounted(async (container) => {
 		assert.equal(container.querySelector("form"), null);
-		await click(container, "Remove this data source");
+		await click(container, "Remove Northwind, work");
 		const form = container.querySelector("form");
 		assert.ok(form);
 		const fields = new dom.window.FormData(form);
@@ -105,7 +105,7 @@ test("a missing connection leaves the refusal on the open form", async () => {
   removalResult = "That access was already removed.";
   try {
     await mounted(async (container) => {
-      await click(container, "Remove this data source");
+      await click(container, "Remove Northwind, work");
       await act(async () => container.querySelector("form")!.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true })));
       assert.equal(container.querySelector('[role="alert"]')?.textContent, removalResult);
       assert.ok(container.querySelector('[role="alertdialog"]'));
@@ -114,7 +114,7 @@ test("a missing connection leaves the refusal on the open form", async () => {
 });
 test("delete confirms by name, then posts the original id and active run", async () => {
 	await mounted(async (container) => {
-		await click(container, "Remove this data source");
+		await click(container, "Remove Northwind, work");
 		await act(async () => container.querySelector<HTMLInputElement>('input[value="erase"]')?.click());
 		const input = container.querySelector<HTMLInputElement>(
 			"#confirm-delete-input",

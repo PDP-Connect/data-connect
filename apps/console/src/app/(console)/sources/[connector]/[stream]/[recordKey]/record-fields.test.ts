@@ -28,3 +28,9 @@ test("the time already shown in the heading is not repeated among fields", () =>
 test("date-only schema values use the console date formatter", () => {
   assert.equal(recordDateText("2026-01-15", {format:"date"}, undefined, Date.parse("2026-11-28T13:00:00Z")), "Jan 15, 2026");
 });
+
+test("machine enum values stay in technical details while free text and readable choices stay on the record", () => {
+  const data = { body_source: "text_plain", size: "large", comment: "text_plain" };
+  const properties = { body_source: { enum: ["text_plain", "text_html"] }, size: { enum: ["small", "large"] } };
+  assert.deepEqual(recordFieldEntries(data, [], properties), [["size", "large"], ["comment", "text_plain"]]);
+});

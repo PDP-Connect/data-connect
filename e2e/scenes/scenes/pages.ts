@@ -269,7 +269,7 @@ export const pageScenes = [
       { expect: "Tokens", name: "tokens", path: "/deployment/tokens" },
       { expect: "Notifications", name: "notifications", path: "/notifications" },
       { expect: "Privacy", name: "privacy", path: "/privacy" },
-      { expectedConsole: [{ match: "status of 409", why: "The scene stack has no background service, so the reachability reads answer 409 and the page says so." }], expect: "technical details", name: "technical", path: "/settings/technical" },
+      { expectedConsole: [{ match: "status of 409", why: "The scene stack has no background service, so the reachability reads answer 409 and the page says so." }], expect: "Technical details for Settings", name: "technical", path: "/settings/technical" },
       { expect: "Collectors", name: "collectors", path: "/device-exporters" },
       { expect: "Webhooks", name: "webhooks", path: "/event-subscriptions" },
       { expect: "Server", name: "server", path: "/deployment" },
