@@ -1265,12 +1265,36 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   grid-column: 1 / -1;
   min-width: 0;
 }
-/* The Allow bar, as the console's sticky submit (grammar.css .rr-g-page__submit[data-sticky]):
-   one summary line, then the buttons, kept in view at the bottom of the picker. */
-.hosted-ui-console-page [data-hosted-mcp-picker-form] .hosted-ui-consent-pair {
-  position: sticky;
-  bottom: 0;
-  z-index: 1;
+/* The picker scrolls separately above the decision buttons. Details follow the form. */
+.hosted-ui-console-page:has(.hosted-ui-picker-scroll) {
+  block-size: 100dvh;
+  min-block-size: 0;
+  padding-block-end: env(safe-area-inset-bottom);
+}
+.hosted-ui-console-page > .hosted-ui-surface:has(.hosted-ui-picker-scroll),
+[data-hosted-mcp-picker-form]:has(> .hosted-ui-picker-scroll) {
+  flex: 1;
+  min-block-size: 0;
+}
+[data-hosted-mcp-picker-form]:has(> .hosted-ui-picker-scroll) {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+.hosted-ui-picker-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-stack);
+  overflow-y: auto;
+  scroll-padding-block: var(--pad-block);
+}
+.hosted-ui-picker-scroll > * {
+  flex-shrink: 0;
+}
+.hosted-ui-surface:has(.hosted-ui-picker-scroll) > .hosted-ui-details {
+  max-block-size: 35dvh;
+  overflow: auto;
+}
+.hosted-ui-picker-scroll + .hosted-ui-consent-pair {
   padding-block: var(--pad-block) var(--pad-sticky-end);
   background: var(--background);
   border-top: var(--hairline) solid var(--border);
