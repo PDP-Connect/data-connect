@@ -395,7 +395,9 @@ function resolveSqliteBusyTimeoutMs(
  * retry on top so we don't re-enter SQLite immediately after a busy
  * failure — backoff gives the sibling process time to finish closing.
  */
-const TRANSIENT_LOCK_CODES = new Set(["SQLITE_BUSY", "SQLITE_LOCKED", "SQLITE_BUSY_SNAPSHOT"]);
+// The whole BUSY and LOCKED result-code family, extended codes included
+// (SQLITE_BUSY_RECOVERY, SQLITE_BUSY_TIMEOUT, SQLITE_LOCKED_SHAREDCACHE, ...).
+const TRANSIENT_LOCK_CODE = /^SQLITE_(?:BUSY|LOCKED)(?:_[A-Z]+)*$/;
 
 export function isTransientSqliteLockError(err: unknown): boolean {
   if (!err) {
@@ -405,7 +407,7 @@ export function isTransientSqliteLockError(err: unknown): boolean {
   // An explicit SQLite code is definitive: a nontransient code is never
   // retried because its message happens to mention a lock.
   if (typeof sqliteError?.code === "string" && sqliteError.code.length > 0) {
-    return TRANSIENT_LOCK_CODES.has(sqliteError.code);
+    return TRANSIENT_LOCK_CODE.test(sqliteError.code);
   }
   const message = typeof sqliteError?.message === "string" ? sqliteError.message : "";
   return message.includes("database is locked") || message.includes("database table is locked");
