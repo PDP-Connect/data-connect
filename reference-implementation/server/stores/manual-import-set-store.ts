@@ -4,6 +4,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { execDynamicSqlAcknowledged, iterateDynamicSqlAcknowledged } from "../../lib/db.ts";
+import { IMPORTED_MANUAL_SET, SUCCESSFUL_IMPORT } from "../manual-import-set-evidence.ts";
 import { isPostgresStorageBackend, postgresQuery } from "../postgres-storage.ts";
 
 export const MANUAL_IMPORT_SET_TTL_MS = 24 * 60 * 60 * 1000;
@@ -58,15 +59,6 @@ async function change(sql: string, args: string[]): Promise<boolean> {
   return execDynamicSqlAcknowledged(sql, args).changes > 0;
 }
 
-// Only the bound terminal run and acknowledged storage can prove an import.
-const SUCCESSFUL_IMPORT = `rh.status IN ('succeeded', 'succeeded_with_gaps')
-    AND rh.completed_at IS NOT NULL AND ab.accepted_count > 0`;
-const IMPORTED = `EXISTS (
-  SELECT 1 FROM run_history rh JOIN acquisition_batches ab ON ab.batch_id = manual_import_sets.set_id
-   WHERE rh.run_id = manual_import_sets.run_id
-     AND rh.connector_instance_id = manual_import_sets.connection_id AND ${SUCCESSFUL_IMPORT}
-)`;
-
 const RETRYABLE = `(
   (expires_at <= ? AND NOT EXISTS (
     SELECT 1 FROM run_history rh WHERE rh.run_id = manual_import_sets.run_id
@@ -77,7 +69,7 @@ const RETRYABLE = `(
      WHERE rh.run_id = manual_import_sets.run_id
        AND rh.connector_instance_id = manual_import_sets.connection_id
        AND rh.completed_at IS NOT NULL
-  ) AND NOT ${IMPORTED})
+  ) AND NOT ${IMPORTED_MANUAL_SET})
 )`;
 
 export async function releaseRetryableImportSets(now = new Date().toISOString(), identity?: SetIdentity) {
@@ -116,7 +108,7 @@ export async function findManualImportSet(identity: SetIdentity, importedOnly = 
   const [set] = await rows<ImportSet>(
     `SELECT set_id, connection_id, run_id FROM manual_import_sets
        WHERE owner_subject_id = ? AND connector_id = ? AND set_hash = ? AND released = 0
-       ${importedOnly ? `AND ${IMPORTED}` : ""}`,
+       ${importedOnly ? `AND ${IMPORTED_MANUAL_SET}` : ""}`,
     [identity.ownerSubjectId, identity.connectorId, identity.hash]
   );
   return set ?? null;

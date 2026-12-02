@@ -13,6 +13,7 @@
 
 import type { PoolClient } from "pg";
 import { makeConnectorInstanceSourceBindingKey } from "./connector-instance-utils.ts";
+import { IMPORTED_MANUAL_SET } from "./manual-import-set-evidence.ts";
 
 export const CONNECTOR_ID_RENAMES: readonly (readonly [oldId: string, newId: string, installOnly?: true])[] = Object.freeze([
   ["apple_contacts", "apple-contacts", true],
@@ -122,7 +123,30 @@ export const HANDLED_CONNECTOR_UNIQUE_KEYS = [
   "connector_instances:connector_id,owner_subject_id,source_binding_key,source_kind",
   "connector_observation_runs:connector_id,recorded_seq",
   "device_source_instances:connector_id,device_id,local_binding_id",
+  "manual_import_sets:connector_id,owner_subject_id,set_hash",
 ] as const;
+
+/**
+ * An owner and connector have one active claim for a set hash. A duplicate
+ * submission uses the existing claim or receives a duplicate response.
+ * A rename carries the claim to the new id. If both spellings have a claim,
+ * keep the imported set first, with the current spelling breaking ties.
+ * Release the other claim for cleanup while preserving its run and receipt.
+ * Foreign keys remove the claim on deletion of its source or connector.
+ */
+function releaseCollidingImportSetsSql(placeholder: (n: number) => string): string {
+  return `UPDATE manual_import_sets SET released = 1 WHERE set_id IN (
+    SELECT set_id FROM (
+      SELECT set_id, ROW_NUMBER() OVER (
+        PARTITION BY owner_subject_id, set_hash
+        ORDER BY CASE WHEN ${IMPORTED_MANUAL_SET} THEN 0 ELSE 1 END,
+                 CASE WHEN connector_id = ${placeholder(1)} THEN 0 ELSE 1 END
+      ) AS claim_rank
+      FROM manual_import_sets
+      WHERE released = 0 AND connector_id IN (${placeholder(2)}, ${placeholder(3)})
+    ) AS ranked_claims WHERE claim_rank > 1
+  )`;
+}
 
 const COLLISION_TABLES = [
   "device_enrollment_codes",
@@ -518,6 +542,12 @@ export function migrateRenamedConnectorIdsSqlite(raw: SqliteLike): ConnectorIdRe
       if (adoptParentSqlite(raw, oldId, newId) === "superseded") {
         supersededParents.add(oldId);
       }
+      if (columns.some(c => c.table === "manual_import_sets")) {
+        try {
+          const result = raw.prepare(releaseCollidingImportSetsSql(() => "?")).run(newId, oldId, newId);
+          countSuperseded(disambiguated, "manual_import_sets", sqliteChanges(result));
+        } catch (err) { throw migrationTableError("manual_import_sets", err); }
+      }
       const data: Record<string, Row[]> = {};
       for (const table of [...COLLISION_TABLES, "device_exporters"]) {
         if (!plannerIds.has(oldId) && !plannerIds.has(newId)) continue;
@@ -704,6 +734,12 @@ export async function migrateRenamedConnectorIdsPostgres(client: PoolClient): Pr
     for (const [oldId, newId] of entries) {
       if ((await adoptParentPostgres(client, oldId, newId)) === "superseded") {
         supersededParents.add(oldId);
+      }
+      if (columns.some(c => c.table === "manual_import_sets")) {
+        try {
+          const result = await client.query(releaseCollidingImportSetsSql(n => `$${n}`), [newId, oldId, newId]);
+          countSuperseded(disambiguated, "manual_import_sets", result.rowCount ?? 0);
+        } catch (err) { throw migrationTableError("manual_import_sets", err); }
       }
       const data: Record<string, Row[]> = {};
       for (const table of [...COLLISION_TABLES, "device_exporters"]) {
