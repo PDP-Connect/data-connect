@@ -78,6 +78,19 @@ describe("LocalDeviceBlobSpool", () => {
       events.length = 0;
       await spool.put(["first"]);
       assert.deepEqual(events, ["rename", `sync:${join(root, "objects", first.sha256.slice(0, 2))}`]);
+      const shard = join(root, "objects", first.sha256.slice(0, 2));
+      fs.renameSync(shard, `${shard}-old`);
+      events.length = 0;
+      await spool.put(["first"]);
+      assert.deepEqual(events, ["rename", `sync:${shard}`, `sync:${join(root, "objects")}`, `sync:${root}`]);
+      const oldRoot = `${root}-old`;
+      fs.renameSync(root, oldRoot);
+      roots.push(oldRoot);
+      mkdirSync(join(root, "objects"), { recursive: true });
+      mkdirSync(join(root, "tmp"));
+      events.length = 0;
+      await spool.put(["first"]);
+      assert.deepEqual(events, ["rename", `sync:${shard}`, `sync:${join(root, "objects")}`, `sync:${root}`]);
       events.length = 0;
       const otherRoot = makeRoot();
       const second = new LocalDeviceBlobSpool({ root: otherRoot });
@@ -93,6 +106,16 @@ describe("LocalDeviceBlobSpool", () => {
       t.mock.restoreAll();
       syncBuiltinESMExports();
     }
+  });
+  it("reclaims malformed and out-of-range temp names without probing a process", async (t) => {
+    const root = makeRoot();
+    const spool = new LocalDeviceBlobSpool({ root });
+    for (const name of ["spool-0-1-x", "spool-999999999999-1-x", "spool-123-foreign", "spool-123-1-x-extra"]) {
+      writeFileSync(join(root, "tmp", name), "orphan");
+    }
+    const probe = t.mock.method(process, "kill");
+    assert.equal(await spool.sweepTemp(0), 4);
+    assert.equal(probe.mock.callCount(), 0);
   });
   it("computes the digest during spooling, with no upload involved", async () => {
     const root = makeRoot();

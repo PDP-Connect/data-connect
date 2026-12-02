@@ -21,7 +21,7 @@ import { pipeline } from "node:stream/promises";
 
 // Multiple spool instances may share a root in this process.
 const activeTempPaths = new Set<string>();
-const TEMP_OWNER = /^spool-(\d+)-(?:([0-9a-f-]+_\d+)-)?/;
+const TEMP_OWNER = /^spool-([1-9]\d*)-(?:([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}_\d+)-)?\d+-[a-z0-9]+$/;
 
 // Linux identifies a process incarnation by boot ID and start tick. On other
 // systems, a live PID is conservatively protected without detecting reuse.
@@ -43,7 +43,7 @@ function hasLiveOwner(name: string): boolean {
     return false;
   }
   const pid = Number(match[1]);
-  if (pid === process.pid) {
+  if (!Number.isSafeInteger(pid) || pid > 2_147_483_647 || pid === process.pid) {
     return false;
   }
   try {
@@ -266,8 +266,8 @@ export function assertSpoolReferenceAuthorityIsComplete(input: {
 
 export class LocalDeviceBlobSpool {
   readonly #root: string;
-  // Cache completed syncs, not ownership; there are at most 256 shards.
-  readonly #syncedShards = new Set<string>();
+  // Cache completed syncs by directory identity, not ownership; at most 256 shards.
+  readonly #syncedShards = new Map<string, string>();
 
   constructor(options: LocalDeviceBlobSpoolOptions) {
     this.#root = options.root;
@@ -357,10 +357,16 @@ export class LocalDeviceBlobSpool {
       // The content is already durable; make the shard's entry for it durable
       // too, followed by any newly created ancestor entries.
       this.#syncDir(shardDir);
-      if (!this.#syncedShards.has(shardDir)) {
+      const identity = [shardDir, this.#objectsDir(), this.#root]
+        .map((path) => {
+          const { dev, ino } = statSync(path, { bigint: true });
+          return `${dev}:${ino}`;
+        })
+        .join("/");
+      if (this.#syncedShards.get(shardDir) !== identity) {
         this.#syncDir(this.#objectsDir());
         this.#syncDir(this.#root);
-        this.#syncedShards.add(shardDir);
+        this.#syncedShards.set(shardDir, identity);
       }
     } catch (error) {
       this.#discardTemp(tempPath);
@@ -574,7 +580,8 @@ export class LocalDeviceBlobSpool {
    * is what publishes content — so reclaiming one can never destroy a durable
    * artifact. Live writers on this host are excluded. A spool shared across
    * hosts cannot use local PID liveness to identify a remote writer safely;
-   * only the age gate applies to remote writers.
+   * only the age gate applies to remote writers. Unknown or malformed names
+   * are also judged by age alone, without a process liveness probe.
    */
   async sweepTemp(olderThanMs = 60 * 60_000): Promise<number> {
     let names: string[];

@@ -29,7 +29,7 @@ it("protects same-host writers and reclaims dead writers; cross-host writers onl
     const removed = await sweeper.sweepTemp(0);
     const survives = existsSync(temp);
     if (process.platform === "linux") {
-      const reused = join(root, "tmp", `spool-${child.pid}-00000000-0000-0000-0000-000000000000_1-old`);
+      const reused = join(root, "tmp", `spool-${child.pid}-00000000-0000-0000-0000-000000000000_1-1-old`);
       writeFileSync(reused, "orphan from another incarnation");
       assert.equal(await sweeper.sweepTemp(0), 1);
       assert.equal(existsSync(reused), false);
