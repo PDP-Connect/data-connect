@@ -257,8 +257,17 @@ async function acceptHostedPicker(server: TestServer, picker: Awaited<ReturnType
 	return response.status;
 }
 
+// SQLite starts each server on a fresh in-memory database; PostgreSQL keeps one
+// database for the whole file. A second person left active (with a password)
+// by an earlier test would turn owner auth on at the next start, so retire
+// them before a test that needs an install with sign-in off.
+async function startWithSignInOff(): Promise<TestServer> {
+	if (postgresUrl) await sqlAll("UPDATE people SET removed_at = ? WHERE subject_id = ? AND removed_at IS NULL RETURNING subject_id", [1, SECOND]);
+	return open();
+}
+
 peopleTest("hosted-open-mode-uses-the-only-active-person", async () => {
-	const server = await open();
+	const server = await startWithSignInOff();
 	const customExists = await createPeopleStore().findBySubject("owner_custom");
 	if (!customExists) {
 		await createPeopleStore().createPerson({ isAdmin: false, name: "Custom", signInName: "custom", subjectId: "owner_custom", verifier: await createOwnerPasswordVerifier("people-custom-owner-password") });
@@ -287,7 +296,7 @@ peopleTest("hosted-open-mode-uses-the-only-active-person", async () => {
 
 peopleTest("hosted-open-mode-refuses-ambiguous-people", async () => {
 	const first = FIRST;
-	const server = await open();
+	const server = await startWithSignInOff();
 	const second = await sqlAll<{ removed_at: string | number | null }>("SELECT removed_at FROM people WHERE subject_id = ?", [SECOND]);
 	if (!(await createPeopleStore().findBySubject(SECOND))) {
 		await createPeopleStore().createPerson({ isAdmin: false, name: "Second", signInName: "second", subjectId: SECOND, verifier: await createOwnerPasswordVerifier("people-open-second-password") });
