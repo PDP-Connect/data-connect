@@ -24,7 +24,7 @@ export const CLEANUP_UNCONFIRMED = "DataConnect couldn't confirm that your addre
 const TRY_AGAIN = "Something changed while we were connecting. Try again.";
 const SERVICE_DOWN = "DataConnect's background service isn't running. On the computer that hosts DataConnect, quit and reopen the desktop app. Reload this page.";
 export const SERVICE_DETAILS = "We couldn't load this service's details. Try again.";
-const ALREADY_WORKING = "Remote access is already changing. Wait a moment, then try again.";
+const CHANGE_BLOCKED = "Remote access can't change right now. Check its status, then try again.";
 const STEP_GONE = "That step is no longer available. Reload this page and try again.";
 const KEYCHAIN = "DataConnect couldn't use your saved sign-in details. Enter them again.";
 
@@ -66,10 +66,10 @@ export const ERROR_MESSAGES: Readonly<Record<string, string>> = {
   host_policy_denied: "This computer's settings don't allow remote access. Ask its administrator to change them.",
   remote_disconnect_acknowledgment_required:
     "This page may disconnect while remote access changes. Try again and confirm when asked.",
-  operation_in_progress: ALREADY_WORKING,
-  operation_conflict: ALREADY_WORKING,
-  operation_superseded: ALREADY_WORKING,
-  configuration_in_use: ALREADY_WORKING,
+  operation_in_progress: CHANGE_BLOCKED,
+  operation_conflict: CHANGE_BLOCKED,
+  operation_superseded: CHANGE_BLOCKED,
+  configuration_in_use: CHANGE_BLOCKED,
   cleanup_debt: "A previous address may still work. Turn it off first, then try again.",
   operation_not_found: STEP_GONE,
   review_not_found: STEP_GONE,

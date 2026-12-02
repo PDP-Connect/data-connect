@@ -1,6 +1,7 @@
 "use client";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import type { DataHome } from "../sources/add/data-home.ts";
 import { type Blocks, type WayRow, otherWays } from "./choose-way.ts";
 import type { Inventory } from "./prepare-remote-access.ts";
 
@@ -50,9 +51,9 @@ function WayChoice({ row, checked, onPick, disabled = false }: { row: WayRow; ch
   );
 }
 
-export function WaysList({ inventory, capabilities, blocks, pickedId, disabled, onPick }: {
-  inventory: Inventory; capabilities: Capabilities; blocks: Blocks; pickedId: string | null; disabled: boolean; onPick: (providerId: string) => void;
+export function WaysList({ home, inventory, capabilities, blocks, pickedId, disabled, onPick }: {
+  home: DataHome; inventory: Inventory; capabilities: Capabilities; blocks: Blocks; pickedId: string | null; disabled: boolean; onPick: (providerId: string) => void;
 }) {
-  const groups = otherWays(inventory, capabilities, null, blocks);
+  const groups = otherWays(inventory, capabilities, null, blocks, home);
   return <fieldset aria-label="Choose a way" className="grid gap-1" disabled={disabled}><legend className="text-sm">Choose a way</legend>{groups.flatMap(group => group.rows).map(row => <WayChoice key={row.providerId} row={row} disabled={disabled} checked={pickedId === row.providerId} onPick={onPick} />)}</fieldset>;
 }

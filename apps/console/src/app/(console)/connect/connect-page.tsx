@@ -16,7 +16,7 @@ import { type ReactNode, useState } from "react";
 import { approvedFromWait } from "./connect-status.ts";
 import { claudeCodeCommand } from "./assistant-instructions.ts";
 import { AssistantRows } from "./assistant-rows.tsx";
-import { assistantNeedsAddress, selectedAssistant } from "./assistants.ts";
+import { assistantNeedsAddress, namedAssistantName, selectedAssistant } from "./assistants.ts";
 import { mcpEndpoint } from "./remote-access.ts";
 import { questionsForKinds } from "./questions.ts";
 import type { LatestAppRead } from "./use-connect-status.ts";
@@ -199,11 +199,12 @@ export function ConnectView({
       </TaskPage>
     );
   }
+  const assistantName = namedAssistantName(assistant);
   const blocked = assistantNeedsAddress(assistant.id, origin);
   const steps: SetupStep[] = [];
   if (blocked)
     steps.push({
-      title: `Get an address ${assistant.name} can reach`,
+      title: `Get an address ${assistantName ?? "the app"} can reach`,
       state: "current",
       content: (
         <>
@@ -256,7 +257,7 @@ export function ConnectView({
     content: blocked && !pending.length ? undefined : requestStatus,
   });
   return (
-    <TaskPage title={`Connect ${assistant.name}`} technical="/connect/technical">
+    <TaskPage title={`Connect ${assistantName ?? "another app"}`} technical="/connect/technical">
       {pending.length ? (
         <>
           <RowGroup label="Review requests">{pendingRows}</RowGroup>
