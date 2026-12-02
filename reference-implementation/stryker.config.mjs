@@ -25,6 +25,12 @@
 // No duration, budget, mutant-count, or admission threshold appears here.
 
 import { readFileSync } from "node:fs"
+import { fileURLToPath } from "node:url"
+
+// The People inventory also scans the console. This cohort mutates only the
+// reference implementation, so scan the console source in the same checkout.
+const consoleApp = fileURLToPath(new URL("../apps/console/src/app", import.meta.url))
+const consoleAppArg = `'${consoleApp.replaceAll("'", "'\\''")}'`
 
 // The workflow writes the tests to run for this attempt, one path per line,
 // derived from the same diff that produced the mutate list, by
@@ -96,7 +102,7 @@ export default {
     // each failing test with its error, and the exit status is kept.
     command:
       `out="$(mktemp)"; ` +
-      `TSX_TSCONFIG_PATH=vendor/brand-react/tsconfig.json node --import tsx --import ./vendor/brand-react/css-stub-register.ts --test ${selectedTestArguments().join(" ")} >"$out" 2>&1; ` +
+      `PDPP_MUTATION_CONSOLE_APP=${consoleAppArg} TSX_TSCONFIG_PATH=vendor/brand-react/tsconfig.json node --import tsx --import ./vendor/brand-react/css-stub-register.ts --test ${selectedTestArguments().join(" ")} >"$out" 2>&1; ` +
       `status=$?; tail -c ${RETAINED_OUTPUT_BYTES} "$out"; rm -f "$out"; exit "$status"`,
   },
 

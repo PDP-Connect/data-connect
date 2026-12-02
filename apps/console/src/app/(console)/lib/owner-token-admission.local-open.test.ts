@@ -50,7 +50,7 @@ test("local-open: the AS admits a cookie-less request, so the owner bearer is av
   );
 });
 
-test("local-open: install settings are readable, but writes require an admin session", async () => {
+test("local-open: install settings are readable, but the single local owner can also change them", async () => {
   const config = await asRequest(null, () => loadAppConfigAction());
   assert.ok(config);
   assert.equal(
@@ -58,6 +58,6 @@ test("local-open: install settings are readable, but writes require an admin ses
     true,
     "the shared owner token reads the install settings",
   );
-  const save = await asRequest(null, () => saveAppConfigAction({ closeToTray: true } as never));
-  assert.equal(save.ok, false);
+  const save = await asRequest(null, () => saveAppConfigAction({ ...config, closeToTray: !config.closeToTray }));
+  assert.equal(save.ok, true);
 });

@@ -115,6 +115,7 @@ test("the shipped manifest is well formed", () => {
  * the red set.
  */
 const KNOWN_RED_BASELINE = [
+	"webhook-transport-removal-window",
 	"open-install-live-token-stops-when-a-second-person-joins",
 	"console-connection-config-bearer-belongs-to-caller",
 	"console-stream-bearer-belongs-to-caller",

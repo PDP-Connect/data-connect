@@ -51,7 +51,7 @@ async function connectorInstallFetch(path: string, init: RequestInit = {}): Prom
   const token = mutation ? null : await getOwnerToken();
   const session = mutation ? await getOwnerSessionCookieHeader() : null;
   let csrf = mutation ? (await cookies()).get("pdpp_owner_csrf")?.value : undefined;
-  if (session && !csrf) {
+  if (mutation && session && !csrf) {
     const page = await fetch(`${getAsInternalUrl()}/owner/login`, { cache: "no-store", headers: { Cookie: session } });
     csrf = page.headers.getSetCookie().find((value) => value.startsWith("pdpp_owner_csrf="))?.split(";", 1)[0]?.slice("pdpp_owner_csrf=".length);
   }
@@ -63,6 +63,7 @@ async function connectorInstallFetch(path: string, init: RequestInit = {}): Prom
       headers: {
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
         ...(session && csrf ? { Cookie: `${session}; pdpp_owner_csrf=${csrf}`, "x-pdpp-csrf": csrf } : {}),
+        ...(session && !mutation ? { Cookie: session } : {}),
         ...(init.body === undefined ? {} : { "content-type": "application/json" }),
         ...init.headers,
       },

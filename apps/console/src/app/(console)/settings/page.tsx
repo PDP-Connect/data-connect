@@ -99,6 +99,11 @@ export default async function SettingsPage() {
             <DesktopPairingSetting />
           </Section>
         ) : null}
+        {ownerSessions.isAdmin ? (
+          <Section title="Server">
+            <a className="underline" href="/owner/people">People</a>
+          </Section>
+        ) : null}
         {managedDesktopHost && ownerPasswordState.isAdmin ? (
           <>
             <Section

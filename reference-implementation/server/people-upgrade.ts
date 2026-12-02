@@ -13,12 +13,13 @@
  * "inviting allowed".
  *
  * The whole run is one transaction that excludes every other writer of the
- * tables it reads (`withFirstInviteFence`): the name, the check and the
+ * tables it reads (`withPeopleWriteFence`): the name, the check and the
  * "inviting allowed" mark commit together or not at all. An interrupted run
  * leaves nothing behind and is safe to run again.
  */
 
 import { isPostgresStorageBackend } from "./postgres-storage.ts";
+import { sqlAll, withSqlitePeopleFence, type SqliteFenceTransaction } from "./stores/people-store.ts";
 import type {
 	FenceTransaction,
 	PeopleStore,
@@ -220,6 +221,39 @@ export async function checkOwnership(
 	);
 	const withRecords = await tx.query<{ id: string }>(DISTINCT_RECORD_SOURCES);
 	const strayRecordSources = withRecords.filter((row) => !ownedSources.has(row.id)).length;
+	return ownershipResult(counts, unowned, strayRecordSources);
+}
+
+function countRowSqlite(tx: SqliteFenceTransaction, sql: string, params: readonly unknown[]): number {
+	return Number(tx.query<{ n: number | string }>(sql, params)[0]?.n ?? 0);
+}
+
+function checkOwnershipSqlite(
+	tx: SqliteFenceTransaction,
+	adminSubject: string,
+): OwnershipCheck {
+	const counts: Record<string, number> = {};
+	const unowned: Record<string, number> = {};
+	for (const root of ROOTS) {
+		counts[root.noun] = (counts[root.noun] ?? 0) + (countRowSqlite(tx, rootCount(root, true), [adminSubject]));
+		unowned[root.noun] = (unowned[root.noun] ?? 0) + (countRowSqlite(tx, rootCount(root, false), [adminSubject]));
+	}
+	counts[SCHEDULE_ROOT.noun] = countRowSqlite(tx, SCHEDULE_ROOT.owned, [adminSubject]);
+	unowned[SCHEDULE_ROOT.noun] = countRowSqlite(tx, SCHEDULE_ROOT.unowned, [adminSubject]);
+	const ownedSources = new Set(
+		(
+			tx.query<{ connector_instance_id: string }>(
+				"SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?",
+				[adminSubject],
+			)
+		).map((row) => row.connector_instance_id),
+	);
+	const withRecords = tx.query<{ id: string }>(DISTINCT_RECORD_SOURCES);
+	const strayRecordSources = withRecords.filter((row) => !ownedSources.has(row.id)).length;
+	return ownershipResult(counts, unowned, strayRecordSources);
+}
+
+function ownershipResult(counts: Record<string, number>, unowned: Record<string, number>, strayRecordSources: number): OwnershipCheck {
 	const found = [
 		...Object.entries(unowned)
 			.filter(([, n]) => n > 0)
@@ -282,7 +316,35 @@ export async function runFirstInviteCheck(
 	options: FirstInviteOptions = {},
 ): Promise<FirstInviteOutcome> {
 	const checkpoint = options.checkpoint ?? (() => undefined);
-	return await people.withFirstInviteFence(OWNERSHIP_TABLES, async (tx) => {
+	if (!isPostgresStorageBackend()) {
+		// Checkpoints may yield; no transaction can remain open on the shared connection.
+		await checkpoint("name_saved");
+		await checkOwnership({ query: sqlAll, exec: async () => { throw new Error("read only"); } }, admin.subjectId);
+		await checkpoint("checked");
+		return await withSqlitePeopleFence((tx): FirstInviteOutcome => {
+			const actor = tx.query<{ sign_in_name: string | null }>(
+				"SELECT sign_in_name FROM people WHERE subject_id = ? AND is_admin = 1 AND removed_at IS NULL AND paused_at IS NULL AND purged_at IS NULL", [admin.subjectId],
+			)[0];
+			if (!actor) throw new Error("person_inactive");
+			const marked = tx.query<{ inviting_allowed_at: number | null }>("SELECT inviting_allowed_at FROM people_install_state WHERE singleton = 1")[0]?.inviting_allowed_at;
+			if (marked != null) {
+				if (actor.sign_in_name !== signInName) return { kind: "name_locked" };
+				return { invitingAllowed: true, kind: "ok", ownership: null, signInName };
+			}
+			if (actor.sign_in_name !== signInName) {
+				if (tx.query("SELECT 1 AS n FROM people WHERE sign_in_name = ? AND subject_id <> ?", [signInName, admin.subjectId]).length) return { kind: "name_taken" };
+				tx.exec("UPDATE people SET sign_in_name = ? WHERE subject_id = ?", [signInName, admin.subjectId]);
+			}
+			const ownership = checkOwnershipSqlite(tx, admin.subjectId);
+			if (ownership.passed) {
+				const now = nowSeconds();
+				tx.exec(`INSERT INTO people_install_state(singleton, inviting_allowed_at) VALUES(1, ?)
+				 ON CONFLICT(singleton) DO UPDATE SET inviting_allowed_at = COALESCE(people_install_state.inviting_allowed_at, ?)`, [now, now]);
+			}
+			return { invitingAllowed: ownership.passed, kind: "ok", ownership, signInName };
+		});
+	}
+	return await people.withPeopleWriteFence(OWNERSHIP_TABLES, async (tx) => {
 		const marked = (
 			await tx.query<{ inviting_allowed_at: number | string | null }>(
 				"SELECT inviting_allowed_at FROM people_install_state WHERE singleton = 1",

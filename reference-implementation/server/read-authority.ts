@@ -238,7 +238,7 @@ async function activePerson(
 			401,
 			"No person stands behind this request.",
 		);
-	if (person.removedAt !== null)
+	if (person.removedAt !== null || person.pausedAt != null)
 		return refuse("person_removed", 401, "This person was removed.");
 	return { isAdmin: person.isAdmin };
 }
@@ -338,7 +338,7 @@ export async function openInstanceSession(
 	onAmbiguous: (activePeople: number) => void,
 ): Promise<{ readonly sub: string } | null> {
 	const active = (await people.list()).filter(
-		(person) => person.removedAt === null,
+		(person) => person.removedAt === null && person.pausedAt == null,
 	);
 	const only = active[0];
 	if (active.length === 1 && only) return { sub: only.subjectId };
