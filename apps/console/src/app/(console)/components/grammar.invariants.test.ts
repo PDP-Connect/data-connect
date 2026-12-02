@@ -208,15 +208,19 @@ function jsxHexColorValues(source: string): string[] {
 	].map((match) => match[0]);
 }
 
+// CSS Values 4 length units, plus the container-relative units from CSS Conditional 5.
+const CSS_LENGTH_OR_PERCENTAGE =
+	/(?<![\w-])[+-]?(?:\d*\.\d+|\d+)(?:e[+-]?\d+)?(?:%|px|cm|mm|q|in|pc|pt|r?(?:em|ex|cap|ch|ic|lh)|[sld]?v(?:w|h|i|b|min|max)|cq(?:w|h|i|b|min|max))(?![\w-])/i;
+
 function rawCssFontSizes(source: string): string[] {
 	const withoutComments = source.replace(/\/\*[\s\S]*?\*\//g, "");
 	return [...withoutComments.matchAll(/font-size\s*:\s*([^;}]+)/gim)]
 		.map((match) => match[1]?.trim() ?? "")
 		.filter(
 			(value) => {
-				if (/^(?:var|inherit|initial|unset|revert)\b/i.test(value)) return false;
-				if (/^(?:calc|clamp|min|max)\s*\(/i.test(value)) {
-					return /(?:\d|\.)\s*(?:px|rem|em|%|vw|vh|ch|ex)\b/i.test(value);
+				if (/^(?:inherit|initial|unset|revert)\b/i.test(value)) return false;
+				if (/^(?:var|calc|clamp|min|max)\s*\(/i.test(value)) {
+					return CSS_LENGTH_OR_PERCENTAGE.test(value);
 				}
 				return true;
 			},
@@ -437,6 +441,19 @@ test("the no-hand-set-style matchers catch bad values and allow tokens", () => {
 	assert.deepEqual(jsxHexColorValues("<svg fill={computedColor} />"), []);
 	assert.equal(staticInlineStyleElements("fixture.tsx", '<div style={{ color: "red" }} />').length, 1);
 	assert.deepEqual(staticInlineStyleElements("fixture.tsx", '<div style={{ color: colorToken }} />'), []);
+});
+
+test("CSS font size checks reject dimensions in fallbacks and computed values", () => {
+	for (const value of [
+		"var(--text-body, 14px)",
+		"var(--text-body, var(--text-small, 90%))",
+		"calc(var(--text-body) + 1dvh)",
+		"min(var(--text-body), 2cqw)",
+		"max(var(--text-body), 1lh)",
+	]) {
+		assert.deepEqual(rawCssFontSizes(`.bad { font-size: ${value}; }`), [`font-size: ${value}`]);
+	}
+	assert.deepEqual(rawCssFontSizes(".good { font-size: var(--text-14px, var(--text-body)); }"), []);
 });
 
 test("what each page reaches adds no more margins, font sizes, lists without Row, folds or filled buttons than its budget", () => {
