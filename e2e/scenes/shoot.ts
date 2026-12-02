@@ -234,7 +234,7 @@ async function capture(
   for (const sizeName of options.sizes) {
     for (const theme of options.themes) {
       const viewport = SIZES[sizeName]
-      const context = await browser.newContext({ extraHTTPHeaders: publicOriginHeaders(scene.publicOrigin), colorScheme: theme, deviceScaleFactor: sizeName === "phone" ? 2 : 1, hasTouch: sizeName === "phone", storageState, viewport })
+      const context = await browser.newContext({ extraHTTPHeaders: publicOriginHeaders(scene.publicOrigin), colorScheme: theme, deviceScaleFactor: sizeName === "phone" ? 2 : 1, hasTouch: sizeName === "phone", storageState, timezoneId: scene.timezoneId, viewport })
       await context.addInitScript(NAME_SHIM)
       await context.clock.setFixedTime(new Date(seeded.sceneNow()))
       for (const [index, scenePage] of pages.entries()) {

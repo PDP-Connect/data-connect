@@ -21,7 +21,7 @@ const GROUP_SENTENCE: Record<NeedKind, string> = {
   sign_in: "need a new sign-in",
   install: "need installing again",
   stopped: "stopped syncing",
-  collector: "have records they could not send",
+  collector: "couldn’t copy records from your devices",
 };
 
 export function needGroupLine(kind: NeedKind, count: number, knownStopped: boolean): string {
@@ -29,11 +29,11 @@ export function needGroupLine(kind: NeedKind, count: number, knownStopped: boole
   return `${count.toLocaleString("en-US")} data sources ${sentence}.`;
 }
 
-/** The first three names, then "N more". */
-export function needGroupNames(names: readonly string[]): string {
-  const shown = names.slice(0, 3);
-  if (names.length > 3) {
-    shown.push(`${(names.length - 3).toLocaleString("en-US")} more`);
+/** The first names that fit the summary, then "N more". */
+export function needGroupNames(names: readonly string[], limit = 3): string {
+  const shown = names.slice(0, limit);
+  if (names.length > limit) {
+    shown.push(`${(names.length - limit).toLocaleString("en-US")} more`);
   }
   return joinHuman(shown);
 }

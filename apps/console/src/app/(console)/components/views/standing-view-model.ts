@@ -5,7 +5,7 @@ import { sourceRecordCount } from "../../lib/source-record-count.ts";
 
 import { formatRelative, humanizeFieldLabel } from "@pdpp/display";
 import { appConnectionIds, appNamesByClientId, appSourceName, groupGrantAccessByApp, pendingApprovalAppName, UNKNOWN_APP_NAME } from "../../grants/app-access.ts";
-import { appReadableSourceCount, pendingClientLine } from "../../grants/app-access-words.ts";
+import { appAccessLines, appReadableSourceCount, pendingClientLine } from "../../grants/app-access-words.ts";
 import { DAMAGED_REQUEST_LINE } from "../../grants/damaged-request-words.ts";
 import type {
   AppAccess,
@@ -21,8 +21,8 @@ import { personDay } from "../../history/day-cut.ts";
 import { lastSuccessfulSync } from "../../lib/schedule-words.ts";
 import { isUpToDateRow, type SourceStatusWords, sourceStatusWords } from "../../lib/source-status-words.ts";
 import { joinHuman } from "../../lib/join-human.ts";
-import { needGroupLine, needKind, NEED_ORDER, sourceActionSurface, groupKnownStopped, type NeedKind as HomeNeedKind } from "../../lib/need-groups.ts";
-import { ADD_SOURCE_INTRO, HOME_REVIEW, homeAllApps, homeLastSyncedLine, homeMoreNeeds, homeNeedsTitle, homeOldestLine, homeServiceNames, homeSourcesSummary } from "./home-copy.ts";
+import { needGroupLine, needGroupNames, needKind, NEED_ORDER, sourceActionSurface, groupKnownStopped, type NeedKind as HomeNeedKind } from "../../lib/need-groups.ts";
+import { ADD_SOURCE_INTRO, HOME_REVIEW, homeAllApps, homeLastSyncedLine, homeMoreNeeds, homeNeedsTitle, homeOldestLine, homeSourcesSummary } from "./home-copy.ts";
 
 
 export interface HomeHrefs {
@@ -59,6 +59,7 @@ export interface HomeReads {
   };
   summary: DatasetSummary | null;
   summaryFailed: boolean;
+  serverUnreachable?: boolean;
   traces: TraceSummary[];
   tracesFailed: boolean;
   tracesHaveMore: boolean;
@@ -156,6 +157,7 @@ export interface HomeData {
   /** Pending rows sized from existing count hints; eight when none is available. */
   recordPlaceholderRows: number;
   summaryError: boolean;
+  serverUnreachable?: boolean;
   reloadHref: string;
   sourcesHref: string;
   showMoreSources: boolean;
@@ -286,11 +288,8 @@ function sourceNeedGroup(kind: HomeNeedKind, sources: PreparedSource[], now: Dat
   if (sorted.length === 1) return [sourceNeedRow(kind, first, now)];
 
   const when = whenOlderThanAWeek(ageAt(first), now);
-  const serviceOf = ({ source }: PreparedSource) => connectionDisplayName(null, source.connector_display_name, source.connector_id);
-  const services = [...new Set(sorted.map(serviceOf))].slice(0, 2);
-  const unnamed = sources.filter((row) => !services.includes(serviceOf(row))).length;
   return [{
-    detail: homeServiceNames(services, unnamed),
+    detail: needGroupNames(sorted.map(({ name }) => name), 2),
     id: `group:${kind}`,
     kind: "group",
     needKind: kind,
@@ -365,16 +364,14 @@ export function buildHomeViewModel(input: HomeInputs): HomeData {
   const dataSources = sortedDataSources.slice(0, HOME_SOURCE_LIMIT);
   const syncingSources = activeSources.filter((source) => source.status.row === 11);
   const sourceReadComplete = input.sourcePage.kind === "ok" && !input.sourcePage.hasMore;
-  const inventory = new Set(preparedSources.map(({ id }) => id));
   const apps = input.grantsFailed ? [] : appGroups
     .filter((app) => app.state === "reading").map((app) => {
-      const access = appConnectionIds(app);
-      const count = sourceReadComplete ? [...access].filter(id => inventory.has(id)).length : access.size;
+      const access = appAccessLines(app);
       return {
         href: input.hrefs.grant(app.hrefId),
         id: app.hrefId,
         name: app.name,
-        reads: appReadableSourceCount(count, sourceReadComplete && count > 0 && count === inventory.size),
+        reads: access.length === 1 ? access[0]! : appReadableSourceCount(appConnectionIds(app).size),
         lastRead: relativeWhen(app.lastRead, input.now),
       };
     });
@@ -501,6 +498,7 @@ export function buildHomeViewModel(input: HomeInputs): HomeData {
     sourceTotalLink,
     subtitle,
     summaryError: input.summaryFailed,
+    serverUnreachable: input.serverUnreachable,
     title,
     tokensHref: input.hrefs.deploymentTokens,
     warning,

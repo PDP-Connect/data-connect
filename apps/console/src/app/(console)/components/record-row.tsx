@@ -30,7 +30,7 @@ export function RecordRow({ entry, now, underDayHeading = false, clockTime, deta
   return (
     <Row
       name={kindSentence && isBareKindTitle(entry) ? <span>{kindSentence}</span> : <span className="rr-g-record-name">{row.title}</span>}
-      second={second === undefined ? undefined : <span title={second}>{second}</span>}
+      second={second === undefined ? undefined : <span className="rr-g-record-second" title={second}>{second}</span>}
       oneLine
       mark={<ConnectorMark connectorId={entry.connectorId} name={row.source} />}
       href={`/sources/${encodeURIComponent(entry.connectionId ?? entry.connectorId)}/${encodeURIComponent(entry.stream)}/${encodeURIComponent(entry.recordId)}`}

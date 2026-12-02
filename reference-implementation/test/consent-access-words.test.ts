@@ -7,7 +7,7 @@ test("consent uses permission expiry, never a data-retention duration, for how l
   assert.equal(consentAccessWords("continuous"), "The end date will be shown when you review this request.");
   assert.equal(consentAccessWords("continuous", null), "Until you remove it.");
   assert.equal(consentAccessWords("continuous", "2027-01-02T12:00:00Z"), "Until 2 Jan 2027.");
-  assert.equal(consentAccessWords("single_use"), "Once.");
+  assert.equal(consentAccessWords("single_use"), "For one session.");
   assert.equal(consentAccessWords("one_time"), "Access duration is not known yet.");
   assert.equal(consentAccessWords(undefined), "Access duration is not known yet.");
 });
@@ -47,7 +47,7 @@ test("the console review, console picker and server pages use the shared approva
     shared.approvalPickerNote,
     shared.approvalReviewNote,
     shared.unverifiedAppWarning,
-    "may keep what it has read, even after you remove access.",
+    "may keep what it has already read.",
   ];
   for (const renderer of renderers) {
     const source = read(renderer);
@@ -93,7 +93,7 @@ test("the Allow bar's summary line is one shared sentence", async () => {
   const { approvalDuration, approvalSummaryLine } = await import("@pdpp/display");
   assert.equal(approvalSummaryLine(2, approvalDuration("continuous", "2027-02-27T00:00:00Z")), "2 data sources · until 27 Feb 2027");
   assert.equal(approvalSummaryLine(1, approvalDuration("continuous", null)), "1 data source · until you remove it");
-  assert.equal(approvalSummaryLine(1, approvalDuration("single_use")), "1 data source · once");
+  assert.equal(approvalSummaryLine(1, approvalDuration("single_use")), "1 data source · for one session");
   // An end not known yet stays under "For how long"; the bar does not repeat it.
   assert.equal(approvalSummaryLine(3, approvalDuration("continuous")), "3 data sources");
 });

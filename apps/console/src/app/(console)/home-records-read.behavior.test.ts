@@ -30,8 +30,9 @@ mock.module(new URL("./components/connector-summary-page.tsx", import.meta.url).
   loadConnectorSummaryPage: async () => { if (blocked === "sources") await gate; return { kind: "ok", items: [{ connection_id: "account-1" }], hasMore: false }; },
 } });
 mock.module(new URL("./sources/add/add-source-catalog-read.ts", import.meta.url).href, { exports: { readAddSourceCatalog: async () => ({ catalog: [], catalogTransientlyUnavailable: false, existingConnectionIds: {}, lifecycleFor: () => null }) } });
+mock.module(new URL("./history/day-cut-client.tsx", import.meta.url).href, { exports: { DayCut: () => null } });
 mock.module(new URL("./history/server-day.ts", import.meta.url).href, { exports: { readPersonOffset: async () => 0 } });
-mock.module(new URL("./lib/owner-token.ts", import.meta.url).href, { exports: { getReferencePublicOrigin: async () => "https://console.example" } });
+mock.module(new URL("./lib/owner-token.ts", import.meta.url).href, { exports: { getReferencePublicOrigin: async () => "https://console.example", ReferenceServerUnreachableError: class extends Error {} } });
 mock.module(new URL("./components/views/standing-view-model.ts", import.meta.url).href, { exports: { buildHomeViewModel: () => ({ firstRun: false, noSources: false, activeTokenCount: 1, recordPlaceholderRows: placeholderRows, dataSourceError: false, appError: false, summaryError: false }) } });
 mock.module("@pdpp/operator-ui/explore/explore-data-assembler", { exports: {
   presentTimelineRecords: async (_rows: unknown[], sources: { connection_id: string }[]) => { presentations++; if (blocked === "presentation") await gate; assert.equal(sources[0]?.connection_id, "account-1"); return _rows.length ? [{ recordId: "record-1", connectorId: "steam", connectionId: "account-1", stream: "owned_games", displayAt: "2026-11-29T12:00:00Z", emittedAt: "2026-11-29T12:00:00Z", displayIsSemantic: false, feedRole: "row" }] : []; },
@@ -40,7 +41,7 @@ mock.module(new URL("./components/views/standing-overview.tsx", import.meta.url)
 mock.module(new URL("./components/views/home-setup.tsx", import.meta.url).href, { exports: { HomeSetup: () => React.createElement("p", null, "Setup") } });
 mock.module(new URL("./components/recordroom-shell-with-palette.tsx", import.meta.url).href, { exports: { RecordroomShellWithPalette: ({ children }: { children: React.ReactNode }) => React.createElement("div", null, children) } });
 async function recordsHtml(result: any) {
-  const slot = result.props.children.props.recordsSlot;
+  const slot = result.props.children[1].props.recordsSlot;
   if (!slot) return renderToStaticMarkup(result);
   const recordComponent = slot.props.children.props.children;
   return renderToStaticMarkup(await recordComponent.type(recordComponent.props));
@@ -99,7 +100,7 @@ test("Home returns its standing sections while newest records remain pending", a
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(settled, true, "standing Home must render before the timeline resolves");
     const result = await pending;
-    const standing = result.props.children;
+    const standing = result.props.children[1];
     assert.ok(standing.props.recordsSlot, "the timeline has its own render boundary");
     assert.match(renderToStaticMarkup(standing.props.recordsSlot.props.children.props.fallback), /aria-busy="true"/);
     assert.equal(presentations, 0);
@@ -125,7 +126,7 @@ for (const count of [0, 3]) {
     gate = new Promise<void>(resolve => { release = resolve; });
     try {
       const result = await Page({ searchParams: Promise.resolve({}) });
-      const fallback = result.props.children.props.recordsSlot.props.children.props.fallback;
+      const fallback = result.props.children[1].props.recordsSlot.props.children.props.fallback;
       if (count === 0) {
         assert.equal(fallback.props.className, undefined);
         assert.match(renderToStaticMarkup(fallback), /Your newest records will appear here\./);

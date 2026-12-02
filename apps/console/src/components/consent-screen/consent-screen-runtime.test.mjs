@@ -185,15 +185,15 @@ test("many-source state keeps search and filters the source rows", () => {
       rejectAction: async () => ({ ok: true, redirectUrl: "" }),
     })
   );
-  fireEvent.click(view.getByRole("checkbox", { name: /^Share\ data\ from\ Source\ 1,/ }));
-  fireEvent.click(view.getByRole("checkbox", { name: /^Share\ data\ from\ Source\ 2,/ }));
-  assert.ok(view.getByRole("checkbox", { name: /^Share\ data\ from\ Source\ 1,/ }).checked);
-  assert.ok(view.getByRole("checkbox", { name: /^Share\ data\ from\ Source\ 2,/ }).checked);
+  fireEvent.click(view.getByRole("checkbox", { name: "person1@example.com" }));
+  fireEvent.click(view.getByRole("checkbox", { name: "person2@example.com" }));
+  assert.ok(view.getByRole("checkbox", { name: "person1@example.com" }).checked);
+  assert.ok(view.getByRole("checkbox", { name: "person2@example.com" }).checked);
   assert.match(view.getByRole("complementary", { name: "Your choice" }).textContent, /2 data sources/);
   const search = view.getByRole("searchbox", { name: "Find a data source" });
   fireEvent.change(search, { target: { value: "Source 12" } });
   assert.ok(view.getByText("1 of 12 data sources match"));
-  assert.ok(view.getByRole("checkbox", { name: /^Share\ data\ from\ Source\ 12,/ }));
+  assert.ok(view.getByRole("checkbox", { name: "person12@example.com" }));
   assert.match(view.getByRole("complementary", { name: "Your choice" }).textContent, /2 data sources/);
   assert.ok(view.getByText("2 more ticked, not shown."));
   assertPlainCopy(view.container);
@@ -245,7 +245,7 @@ test("demo decisions never call a server action", () => {
       },
     })
   );
-  fireEvent.click(view.getByRole("checkbox", { name: /^Share\ data\ from\ Spotify,/ }));
+  fireEvent.click(view.getByRole("checkbox", { name: "Spotify" }));
   fireEvent.click(view.getByRole("button", { name: "Allow" }));
   fireEvent.click(view.getByRole("button", { name: "Don't allow" }));
   assert.equal(accepted, false);
@@ -310,7 +310,7 @@ test("field titles label controls without exposing raw names", async () => {
     rejectAction: async () => ({ ok: true, redirectUrl: "" }),
   };
   const view = render(createElement(ConsentScreen, props));
-  const source = view.getByRole("checkbox", { name: /^Share\ data\ from\ Spotify,/ });
+  const source = view.getByRole("checkbox", { name: "Spotify" });
   fireEvent.click(source);
   await act(async () => {
     fireEvent.click(view.getByRole("button", { name: /^Show kinds of data for/ }));
@@ -340,7 +340,7 @@ async function journey() {
     rejectAction: async () => ({ ok: true, redirectUrl: "" }),
   };
   const view = render(createElement(ConsentScreen, props));
-  fireEvent.click(view.getByRole("checkbox", { name: /^Share\ data\ from\ Spotify,/ }));
+  fireEvent.click(view.getByRole("checkbox", { name: "Spotify" }));
   await act(async () => {
     fireEvent.click(view.getByRole("button", { name: /^Show kinds of data for/ }));
   });
@@ -801,7 +801,7 @@ for (const button of ["Allow", "Don't allow"]) {
           rejectAction: async () => ({ ok: true, redirectUrl: "https://app.example/return?error=access_denied" }),
         })
       );
-      fireEvent.click(view.getByRole("checkbox", { name: /^Share\ data\ from\ Spotify,/ }));
+      fireEvent.click(view.getByRole("checkbox", { name: "Spotify" }));
       await act(async () => {
         fireEvent.click(view.getByRole("button", { name: button }));
       });
@@ -835,7 +835,7 @@ test("a failed decision gives a plain next step and leaves both decisions usable
       },
     })
   );
-  fireEvent.click(view.getByRole("checkbox", { name: /^Share\ data\ from\ Spotify,/ }));
+  fireEvent.click(view.getByRole("checkbox", { name: "Spotify" }));
   await act(async () => {
     fireEvent.click(view.getByRole("button", { name: "Allow" }));
   });
@@ -881,7 +881,7 @@ test("Everything below posts the same decision as ticking each data source", asy
       fireEvent.click(view.getByRole("button", { name: "Select all" }));
     } else {
       for (const name of ["Spotify", "Gmail"]) {
-        fireEvent.click(view.getByRole("checkbox", { name: new RegExp(`^Share data from ${name},`) }));
+        fireEvent.click(view.getByRole("checkbox", { name: name }));
       }
     }
     await act(async () => fireEvent.click(view.getByRole("button", { name: "Allow" })));
@@ -979,8 +979,8 @@ test("bulk search unticks only Alice and reports hidden Bob", async () => {
  sample.sources=Array.from({length:9},(_,i)=>({...sample.sources[0],id:`account-${i}`,account:i===0?"Alice":i===1?"Bob":`Person ${i}`,streams:sample.sources[0].streams.map(s=>({...s,id:`account-${i}:${s.name}`}))}));
  let posted;
  const view=render(createElement(ConsentScreen,{model:sample,acceptAction:async d=>{posted=d;return {ok:false,message:"captured"}},rejectAction:async()=>({ok:true,redirectUrl:""})}));
- fireEvent.click(view.getByRole("checkbox",{name:/Share data from Spotify, Alice/}));
- fireEvent.click(view.getByRole("checkbox",{name:/Share data from Spotify, Bob/}));
+ fireEvent.click(view.getByRole("checkbox",{name:"Alice"}));
+ fireEvent.click(view.getByRole("checkbox",{name:"Bob"}));
  fireEvent.change(view.getByRole("searchbox"),{target:{value:"Alice"}});
  fireEvent.click(view.getByRole("button",{name:"Clear shown"}));
  assert.ok(view.getByText("1 more ticked, not shown."));
@@ -1015,7 +1015,8 @@ test("grouped accounts retain separate choices and account accessible names", as
  let posted;
  const view = render(createElement(ConsentScreen,{model:sample,acceptAction: async d=>{posted=d;return {ok:false,message:"captured"}},rejectAction:async()=>({ok:true,redirectUrl:""})}));
  assert.ok(view.getAllByText("2 data sources").length);
- assert.equal(view.getAllByRole("checkbox",{name:/^Share data from Spotify,/}).length,2);
+ assert.ok(view.getByRole("checkbox", { name: "Second account" }));
+ assert.ok(view.getByRole("checkbox", { name: first.account?.split(" - ").at(-1) }));
  fireEvent.click(view.getByRole("button",{name:"Select all"}));
  await act(async()=>fireEvent.click(view.getByRole("button",{name:"Allow"})));
  assert.deepEqual(posted.sources.map(s=>s.sourceId),[first.id,"second"]);
@@ -1109,7 +1110,7 @@ test("colliding account labels stay attached through filtering, reordering and s
   fireEvent.keyDown(search, { key: "Enter" });
   fireEvent.change(search, { target: { value: "Alpha" } });
   fireEvent.click(view.getByRole("button", { name: "Show all" }));
-  assert.ok(view.getByRole("checkbox", { name: `Share data from Spotify, ${label}` }).checked);
+  assert.ok(view.getByRole("checkbox", { name: label }).checked);
    assert.deepEqual(sample.sources.map(source => source.id), Array.from({ length: 9 }, (_, index) => `account-${index}`));
   assert.deepEqual(reversed.sources.map(source => source.id), [...sample.sources].reverse().map(source => source.id));
 });
@@ -1171,7 +1172,7 @@ function pickerRegressionView(m=pickerRegressionModel(), acceptAction=async()=>(
 test("B2 hidden record types cannot be selected or submitted",async()=>{
  let sent;const v=pickerRegressionView(undefined,async d=>{sent=d;return {ok:true,redirectUrl:""}});
  assert.equal(v.getByRole("button",{name:"Allow"}).disabled,true);
- fireEvent.click(v.getByRole("checkbox",{name:/Share data from/}));
+ fireEvent.click(v.getByRole("checkbox",{name:"Spotify"}));
  await act(async()=>fireEvent.click(v.getByRole("button",{name:"Allow"})));
  assert.ok(!sent.sources[0].streamNames.includes("backup_inventory"));
 });
@@ -1201,7 +1202,7 @@ test("B6 reversed dates show a local error and prevent approval",()=>{
 
 test("separate expand button has aria wiring and never ticks the account",()=>{
  const v=pickerRegressionView(buildConsentDemoModel("one"));
- const tick=v.getByRole("checkbox",{name:/Share data from/});
+ const tick=v.getByRole("checkbox",{name:"Spotify"});
  const expand=v.getByRole("button",{name:/Hide kinds of data for/});
  const panel=document.getElementById(expand.getAttribute("aria-controls"));
  fireEvent.click(expand);assert.equal(tick.checked,false);assert.equal(panel.hidden,true);
@@ -1210,7 +1211,7 @@ test("separate expand button has aria wiring and never ticks the account",()=>{
 });
 test("all parent selection actions preserve visible limits and explicit resets remove them",()=>{
  const v=pickerRegressionView(buildConsentDemoModel("one"));
- const account=v.getByRole("checkbox",{name:/Share data from/});
+ const account=v.getByRole("checkbox",{name:"Spotify"});
  fireEvent.click(account);
  fireEvent.click(v.getAllByRole("button",{name:"Limit fields or dates"})[0]);
  fireEvent.click(v.getByRole("checkbox",{name:"Name"}));
@@ -1229,7 +1230,7 @@ test("all parent selection actions preserve visible limits and explicit resets r
  assert.equal(v.queryByText(/some limited/),null);
 });
 test("every duration posts the displayed terms and custom dates enforce server bounds",async()=>{
- for(const [label,mode,expiry] of [["Just once","single_use","never"],["90 days","continuous","90d"],["1 year","continuous","1y"],["Until I remove it","continuous","never"],["Pick a date","continuous","custom"]]) {
+ for(const [label,mode,expiry] of [["One session","single_use","never"],["90 days","continuous","90d"],["1 year","continuous","1y"],["Until I remove it","continuous","never"],["Pick a date","continuous","custom"]]) {
   let sent;const v=pickerRegressionView(buildConsentDemoModel("one"),async d=>{sent=d;return {ok:false,message:"Captured."}});
   fireEvent.click(v.getByRole("button",{name:"Select all"}));
   fireEvent.click(v.getByRole("button",{name:label}));
@@ -1279,7 +1280,7 @@ test("N7 app, account, data and field text have bidirectional isolation",()=>{
 
 test("record identifiers appear beside the controls that hide fields", () => {
   const v = pickerRegressionView(buildConsentDemoModel("one"));
-  fireEvent.click(v.getByRole("checkbox", { name: /Share data from/ }));
+  fireEvent.click(v.getByRole("checkbox", { name: "Spotify" }));
   assert.equal(v.queryByText(recordIdentifierDisclosure), null);
   fireEvent.click(v.getAllByRole("button", { name: "Limit fields or dates" })[0]);
   assert.equal(v.getByText(recordIdentifierDisclosure).closest("fieldset").querySelector("legend").textContent, "FieldsSelect all·Select none");
@@ -1422,7 +1423,7 @@ test("picker shows the facts it states before Allow even when the selected data 
   }));
 
   fireEvent.click(view.getByRole("button", { name: /^Hide kinds of data/ }));
-  fireEvent.click(view.getByRole("button", { name: "Just once" }));
+  fireEvent.click(view.getByRole("button", { name: "One session" }));
   const allow = view.getByRole("button", { name: "Allow" });
   const walker = document.createTreeWalker(view.container, window.NodeFilter.SHOW_TEXT);
   let visible = "";
@@ -1430,7 +1431,7 @@ test("picker shows the facts it states before Allow even when the selected data 
     if (!node.parentElement.closest("[hidden], details:not([open]), script, style")) visible += node.textContent + " ";
   }
   assert.match(visible.replace(/\s+/g, " "), /1 of 7 kinds/);
-  for (const fact of [fixture.client.name, source.name, "Once.", "may keep what it has read"]) {
+  for (const fact of [fixture.client.name, source.name, "For one session.", "may keep what it has already read"]) {
     assert.ok(visible.includes(fact), `Missing before Allow: ${fact}`);
   }
 });

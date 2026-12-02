@@ -178,6 +178,7 @@ export interface ExpectedConsole {
 export interface Scene {
   readonly id: string
   readonly title: string
+  readonly timezoneId?: string
   readonly journey?: string
   readonly step?: number
   /**

@@ -32,6 +32,8 @@ export {
   approvalHeadline,
   approvalLabels,
   approvalPickerNeedsSource,
+  approvalOneSessionDetail,
+  approvalOneSessionLabel,
   approvalPickerNote,
   approvalPurpose,
   approvalRetention,
@@ -43,6 +45,8 @@ export {
   recordIdentifierDisclosure,
   unverifiedAppWarning,
 } from "./identity/approval-words.ts";
+export { connectionDisplayName, connectionNameDisambiguators, NO_NAME_FALLBACK } from "./identity/connection-display-name.ts";
+export type { ConnectionNameRow } from "./identity/connection-display-name.ts";
 export type { ConnectorDisplayInput, SourceDisplayInput } from "./identity/connector-display.ts";
 export {
   deriveSourceDisplayNameFallback,

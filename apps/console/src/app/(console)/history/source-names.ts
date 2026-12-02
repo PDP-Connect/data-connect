@@ -23,20 +23,8 @@ export function historyKindName(sources: HistorySource[], id: string | null, kin
   return label === kind ? humanizeFieldLabel(kind) : label;
 }
 
-/**
- * A data source as an app's read names it: the service ("Gmail") when the person has one account for
- * it; with several, the service and the account ("Gmail (work-inbox)"), kept whole; rows trim it on screen to tell them apart.
- */
-export function readSourceName(sources: HistorySource[], id: string | null, connector?: string | null): string {
-  const known = sources.find(source => source.id === id);
-  const service = known ? canonicalConnectorKey(known.connector) : connector ? canonicalConnectorKey(connector) : null;
-  const accounts = service ? sources.filter(source => canonicalConnectorKey(source.connector) === service).length : 0;
-  if (!known || accounts <= 1) { return known ? known.serviceName ?? known.name : sourceName(sources, id, connector); }
-  const serviceName = known.serviceName ?? known.name;
-  const parts = known.name.split(" - ");
-  const account = parts.length > 1 ? parts[parts.length - 1]!.trim() : "";
-  return account && account !== serviceName ? `${serviceName} (${account})` : known.name;
-}
+/** Name app reads by the same account label shown on Home and Explore. */
+export const readSourceName = sourceName;
 
 /** The sources Home has already read, in the shape the shared source names take. */
 export function historySourcesOf(rows: readonly { connection_id: string; connector_id: string; connector_display_name?: string | null; display_name: string | null }[]): HistorySource[] {

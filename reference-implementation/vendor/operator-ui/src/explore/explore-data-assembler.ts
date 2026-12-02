@@ -10,6 +10,8 @@ import {
   type DeclaredFieldTypes,
   EMPTY_DECLARED_FIELD_ROLES,
   type FieldRole,
+  connectionDisplayName,
+  connectionNameDisambiguators,
   formatConnectionDisplayName,
   humanizeFieldLabel,
   parseFieldRole,
@@ -201,7 +203,7 @@ function toConnectionFacet(summary: RefConnectorIdentitySummary): ExplorerConnec
 }
 
 function connectorSummaryDisplayName(summary: TimelineSource): string {
-  return formatConnectionDisplayName(summary.display_name, summary.connector_display_name, summary.connector_id);
+  return connectionDisplayName(summary.display_name, summary.connector_display_name, summary.connector_id);
 }
 
 function summaryByConnectionId(
@@ -3034,6 +3036,11 @@ async function loadExploreConnectionsFacet(
     resolveExactSelectedSummaries(selectedConnectionIds, dataSource),
   ]);
   const facetPageSummaries = facetPageResult.error ? [] : facetPageResult.items;
+  const disambiguators = connectionNameDisambiguators(facetPageSummaries);
+  const labelledPage = facetPageSummaries.map((summary) => ({
+    ...summary,
+    display_name: connectionDisplayName(summary.display_name, summary.connector_display_name, summary.connector_id, disambiguators.get(summary.connection_id)),
+  }));
 
   // Merge the exact-selection lookup into the facet page's summaries so every
   // OTHER consumer (record filtering, peek lookups, chart targets) sees a
@@ -3041,12 +3048,12 @@ async function loadExploreConnectionsFacet(
   // including when the facet page itself failed to load. The facet page's
   // own copy wins on id collision (same data, no-op either way).
   const summariesById = new Map(exactSelectedSummaries.map((s) => [s.connection_id, s] as const));
-  for (const s of facetPageSummaries) {
+  for (const s of labelledPage) {
     summariesById.set(s.connection_id, s);
   }
 
   return {
-    connections: facetPageSummaries.map(toConnectionFacet).sort((a, b) => a.displayName.localeCompare(b.displayName)),
+    connections: labelledPage.map(toConnectionFacet).sort((a, b) => a.displayName.localeCompare(b.displayName)),
     connectionsPageError: facetPageResult.error,
     connectionsPageHasMore: facetPageResult.error ? false : facetPageResult.hasMore,
     connectionsPageIsPaged: requestedFacetCursor !== undefined,

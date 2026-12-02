@@ -31,6 +31,6 @@ test("fieldLabels from the manifest win over the fallback", () => {
 });
 
 
-test("a schema description supplies an authored unit without guessing one", () => {
-  assert.deepEqual(manifestFieldLabels({ schema: { properties: { duration: { description: "Time played in minutes" }, other: { type: "number" } } } }), { duration: "Time played in minutes" });
+test("a schema description never becomes a field label", () => {
+  assert.deepEqual(manifestFieldLabels({ schema: { properties: { duration: { description: "Time played in minutes" }, other: { type: "number" } } } }), {});
 });

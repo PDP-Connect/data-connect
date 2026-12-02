@@ -26,7 +26,7 @@ test("the list says what the app's page says, not 'all your data sources'", asyn
   assert.match(list, /app.sources/);
   assert.match(list, /Not verified/);
   const page = await readFile(new URL("./[grantId]/app-page.tsx", import.meta.url), "utf8");
-  assert.match(page, /appAccessKinds/);
+  assert.match(page, /appAccessKindLine/);
 });
 
 test("on an app's page the warning that explains Remove access comes before the button, and 'has not read anything yet' is said once", async () => {
@@ -39,7 +39,7 @@ test("on an app's page the warning that explains Remove access comes before the 
 test("the app's page reads a row's kinds from the same function as the list", async () => {
   const { readFileSync } = await import("node:fs");
   const page = readFileSync(new URL("./[grantId]/app-page.tsx", import.meta.url), "utf8");
-  assert.match(page, /appAccessKinds\(source\)/);
+  assert.match(page, /appAccessKindLine\(source\)/);
   assert.doesNotMatch(page, /isOwnerRecordKind/);
 });
 

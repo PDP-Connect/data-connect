@@ -17,14 +17,19 @@ export function appAccessKinds(row: AppAccess["sourceAccess"][number]): string[]
   return row.kindNames ?? row.kinds.filter((kind) => isOwnerRecordKind(kind, row.source.connector_id ?? "")).map((kind) => sourceRecordLabel(kind));
 }
 
+/** A short description of the kinds a source allows, shared by Home and Apps. */
+export function appAccessKindLine(row: AppAccess["sourceAccess"][number]): string {
+  const kinds = appAccessKinds(row);
+  return kinds.length > 5 ? `${kinds.slice(0, 3).join(", ")} and ${kinds.length - 3} more` : kinds.join(", ");
+}
+
 /** What a reading app can read, in the same words on the list and on its page: "Steam: Your owned games". */
 export function appAccessLines(app: Pick<AppAccess, "sourceAccess">): string[] {
   return app.sourceAccess
     .filter((row) => row.in_force)
     .map((row) => {
       const name = row.name || appSourceName(row.source) || "Data source";
-      const kinds = appAccessKinds(row);
-      const shown = kinds.length > 5 ? `${kinds.slice(0, 3).join(", ")} and ${kinds.length - 3} more` : kinds.join(", ");
+      const shown = appAccessKindLine(row);
       return shown ? `${name}: ${shown}` : name;
     });
 }
@@ -59,10 +64,7 @@ export function pendingClientLine(client: PendingApprovalClient | null | undefin
   return [who, when].filter(Boolean).join(" · ");
 }
 
-export function appReadableSourceCount(count: number, all: boolean): string {
-  if (all) {
-    return "All your data sources";
-  }
+export function appReadableSourceCount(count: number): string {
   if (!count) {
     return "Data source count unavailable";
   }

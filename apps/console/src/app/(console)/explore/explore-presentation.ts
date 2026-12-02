@@ -125,16 +125,13 @@ export function isMixedFeedRow(entry: {feedRole?: string | undefined}, selectedS
   return selectedStreams.length > 0 || !entry.feedRole || entry.feedRole === "row";
 }
 /**
- * The account part of a source's display name: "Gmail - ada@example.com" is the Gmail connector's
- * account "ada@example.com". A name that is only the connector's name has no account part.
+ * The shared source display name, omitted when it would repeat the connector name.
  */
 export function exploreAccountLabel(connectionDisplayName: string | null | undefined, connectorId: string): string | undefined {
   const name = connectionDisplayName?.replace(/\s+/g, " ").trim();
   if (!name) return undefined;
   const connector = exploreKindLabel(connectorId).toLowerCase();
-  const separated = name.split(/\s+[-–—]\s+/);
-  const rest = separated.length > 1 && separated[0]?.toLowerCase() === connector ? separated.slice(1).join(" - ") : name;
-  return rest.toLowerCase() === connector ? undefined : rest;
+  return name.toLowerCase() === connector ? undefined : name;
 }
 
 /**

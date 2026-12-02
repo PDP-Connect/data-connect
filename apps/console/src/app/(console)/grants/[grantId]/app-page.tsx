@@ -1,6 +1,7 @@
 "use client";
 import { navTrail } from "../../components/navigation-trail.ts";
-import { appAccessKinds } from "../app-access-words.ts";
+import { approvalDuration, approvalOneSessionDetail } from "@pdpp/display";
+import { appAccessKindLine } from "../app-access-words.ts";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import Link from "next/link";
@@ -21,9 +22,11 @@ export function AppPage({
   app,
   demo,
   recent,
+  hasSeparateAccess = false,
 }: {
   app: AppAccess;
   demo?: string;
+  hasSeparateAccess?: boolean;
   recent?: Parameters<typeof RecentReading>[0];
 }) {
   const hasRecentReading = Boolean(recent?.rows.length || recent?.records?.length || recent?.recordsFailed);
@@ -114,9 +117,7 @@ export function AppPage({
             const retired = recent?.sources.find((candidate) => candidate.id === connectionId)?.setupFailed === true;
             const sourceHref = retired ? undefined : connectionId ? `/sources/${encodeURIComponent(connectionId)}` : "/sources";
             const name = source.name || appSourceName(source.source) || "Data source";
-            const kinds = appAccessKinds(source);
             const canRead = reading;
-            const lines = [kinds.length > 5 ? `${kinds.slice(0, 3).join(", ")} and ${kinds.length - 3} more` : kinds.join(", ")];
             return (
               <Row
                 action={canRead ? (
@@ -131,7 +132,7 @@ export function AppPage({
                 label="source"
                 mark={<ConnectorMark connectorId={source.source.connector_id || source.source.id} name={name} />}
                 name={sourceHref ? <Link href={sourceHref}>{source.accountNames?.join(", ") || name}</Link> : source.accountNames?.join(", ") || name}
-                second={lines.join(" · ")}
+                second={[appAccessKindLine(source), reading && source.one_session ? approvalDuration("single_use") : ""].filter(Boolean).join(" · ")}
               >
                 {question(
                   key,
@@ -144,9 +145,11 @@ export function AppPage({
               </Row>
             );
           })}
+          {reading && visibleRows.some((source) => source.one_session) ? <p className="rr-g-group__note">{approvalOneSessionDetail}</p> : null}
           {recent && !hasRecentReading ? <p className="rr-g-second">{recentReadingEmptyLine(app)}</p> : null}
         </RowGroup>
       )}
+      {hasSeparateAccess ? <RowGroup><Row href="/deployment/tokens" name="Separate access for scripts and tools" /></RowGroup> : null}
       {recent && hasRecentReading ? <RecentReading {...recent} app={app} demo={demo} /> : null}
       {showRemoveAll ? (
         <RowGroup label="Remove">

@@ -105,7 +105,7 @@ test("empty Activity offers to connect an app only when no external app can read
   assert.ok(!html.includes(link));
 });
 
-test("an Activity entry is one line: the app, what it read, and when; the account only when there are several", () => {
+test("an Activity entry is one line: the app, what it read, and when; the shared name of each data source", () => {
   const base=buildAppPractice("one").apps.at(0) as NonNullable<ReturnType<typeof buildAppPractice>["apps"][number]>;
   const sources=[
     {id:"c1",connector:"gmail",name:"Gmail - one@example.com",serviceName:"Gmail"},
@@ -113,14 +113,14 @@ test("an Activity entry is one line: the app, what it read, and when; the accoun
     {id:"c2",connector:"gmail",name:"Gmail - two@example.com",serviceName:"Gmail"},
   ];
   const row=(ids:string[])=>({app:base,client_id:"x",day:"2026-11-25",reads:3,across_sources:0,last_at:"2026-11-25T12:00:00Z",permission_refusals:0,sources:ids.map(id=>({source_id:id==="s1"?"steam":"gmail",connection_id:id,source_kind:"connector",reads:1,records:1,last_at:null}))}) as never;
-  assert.equal(readSourcesPhrase(row(["s1"]),sources as never),"Steam");
-  assert.equal(readSourcesPhrase(row(["c1"]),sources as never),"Gmail (one@example.com)");
-  assert.equal(readSourcesPhrase(row(["c1","s1"]),sources as never),"Gmail (one@example.com) and Steam");
+  assert.equal(readSourcesPhrase(row(["s1"]),sources as never),"Steam - Game room");
+  assert.equal(readSourcesPhrase(row(["c1"]),sources as never),"Gmail - one@example.com");
+  assert.equal(readSourcesPhrase(row(["c1","s1"]),sources as never),"Gmail - one@example.com and Steam - Game room");
   assert.equal(readSourcesPhrase(row([]),sources as never),null);
   const groups=activityDayGroups({rows:[row(["s1"])],changes:[],apps:[base],sources:sources as never,offset:0});
   assert.equal(groups.length,1);
-  assert.equal(groups[0]?.rows[0]?.title,`${base.name} read Steam · 3 times`);
-  assert.equal(activityDayGroups({rows:[{...(row(["s1"]) as object),reads:1} as never],changes:[],apps:[base],sources:sources as never,offset:0})[0]?.rows[0]?.title,`${base.name} read Steam · 1 time`);
+  assert.equal(groups[0]?.rows[0]?.title,`${base.name} read Steam - Game room · 3 times`);
+  assert.equal(activityDayGroups({rows:[{...(row(["s1"]) as object),reads:1} as never],changes:[],apps:[base],sources:sources as never,offset:0})[0]?.rows[0]?.title,`${base.name} read Steam - Game room · 1 time`);
 });
 
 test("Activity takes one day a page, a week for an app filter, and keeps a person's own count", () => {
@@ -156,6 +156,6 @@ test("a long account name stays whole in the label; the entry wraps", () => {
     { id: "c2", connector: "gmail", name: "Gmail - two@example.com", serviceName: "Gmail" },
   ];
   const label = readSourceName(sources as never, "c1", "gmail");
-  assert.equal(label, "Gmail (avery.rivera-with-a-long-account-name@example.com)");
-  assert.equal(readSourceName(sources as never, "c2", "gmail"), "Gmail (two@example.com)");
+  assert.equal(label, "Gmail - avery.rivera-with-a-long-account-name@example.com");
+  assert.equal(readSourceName(sources as never, "c2", "gmail"), "Gmail - two@example.com");
 });

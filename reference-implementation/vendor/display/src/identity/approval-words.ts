@@ -117,8 +117,11 @@ function approvalDate(value: string): string {
   return Number.isFinite(date.getTime()) ? approvalDateFormat.format(date) : value;
 }
 
+export const approvalOneSessionLabel = "One session";
+export const approvalOneSessionDetail = "The app can read more than once during that session.";
+
 export const approvalDurationWords = {
-  once: "Once.",
+  once: `For ${approvalOneSessionLabel.toLowerCase()}.`,
   ongoing: "Until you remove it.",
   pending: "The end date will be shown when you review this request.",
   dated: "Until",
@@ -153,7 +156,7 @@ export function approvalSummaryLine(count: number, duration: string): string {
 }
 
 export function approvalCopies(app: string): string {
-  return `${app} may keep what it has read, even after you remove access.`;
+  return `Removing access stops new reads. ${app} may keep what it has already read.`;
 }
 
 const RETENTION_DAYS = /^P(\d+)D$/;
@@ -204,9 +207,6 @@ export function approvalSelectionLimits(selection: {
     limits.push(`From ${approvalDate(time.since)} onward.`);
   } else if (time?.until) {
     limits.push(`Through ${approvalDate(time.until)}.`);
-  }
-  if (time?.field && (time.since || time.until)) {
-    limits.push(`Dates use ${humanizeFieldLabel(time.field)}.`);
   }
   return limits.join(" ");
 }

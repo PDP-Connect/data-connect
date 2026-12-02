@@ -21,7 +21,7 @@ function isMachineEnum(value: unknown, schema: unknown): boolean {
 export function recordFieldEntries(data: Record<string, unknown>, capabilities: { name: string; role?: string }[], properties?: Record<string, unknown>, title?: string, headingTimeField?: string) {
   const names = [...new Set([...Object.keys(properties ?? {}), ...Object.keys(data)])];
   const leading = new Set(capabilities.filter(field => ["primary-title", "secondary", "actor", "amount"].includes(field.role ?? "")).map(field => field.name));
-  return names.filter(name => name !== headingTimeField).filter(name => !/^(?:steamid|appid)$|(?:^|_)id$|Id$/.test(name)).sort((a, b) => Number(leading.has(b)) - Number(leading.has(a)))
+  return names.filter(name => name !== headingTimeField && !/^(?:charset|character_set|content_encoding)$/i.test(name)).filter(name => !/^(?:steamid|appid)$|(?:^|_)id$|Id$/.test(name)).sort((a, b) => Number(leading.has(b)) - Number(leading.has(a)))
     .filter(name => (title === undefined || String(data[name]) !== title) && data[name] != null && !(typeof data[name] === "string" && !data[name].trim()) && !(Array.isArray(data[name]) && data[name].length === 0))
     .filter(name => !isMachineEnum(data[name], properties?.[name]))
     .map(name => [name, data[name]] as const);
