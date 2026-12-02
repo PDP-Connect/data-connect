@@ -79,6 +79,7 @@ export default defineConfig(({ mode }) => ({
       "scripts/release-atomicity.test.ts",
       "scripts/release-checkout-history.test.ts",
       "scripts/package-verify-classifier.test.ts",
+      "scripts/reference-classifier.test.ts",
       "scripts/pin-lockstep-dependencies.test.ts",
       "scripts/railway-mcp-query-smoke.test.ts",
       "scripts/stage-pdpp-node.test.mjs",
