@@ -885,7 +885,8 @@ export interface InstalledManifestProvenance {
 
 export type RegisterInstalledManifest = (
   manifest: Record<string, unknown>,
-  provenance: InstalledManifestProvenance
+  provenance: InstalledManifestProvenance,
+  options?: { skipIfAlreadyRegistered?: boolean }
 ) => Promise<unknown>;
 
 function installedManifestProvenance(record: ConnectorInstallRecord): InstalledManifestProvenance {
@@ -1405,6 +1406,12 @@ export function createConnectorInstallService(options: {
               const inspected = await inspectActiveConnector(store, connectorId);
               signal.throwIfAborted();
               if (inspected.status === "active") {
+                // A process can stop after activation but before manifest registration.
+                await options.registerManifest(
+                  inspected.record.manifest,
+                  installedManifestProvenance(inspected.record),
+                  { skipIfAlreadyRegistered: true }
+                );
                 return { record: inspected.record, changed: false };
               }
             }

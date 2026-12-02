@@ -3652,7 +3652,12 @@ export function retainDeclaredSourceIdentity(manifestJson: string, previousManif
 async function persistManifestAndAdvanceGenerations(
   connectorId: string,
   manifestJson: string,
-  options: { queueDerivedRepair?: boolean; replaceAcceptedDigest?: boolean; verifiedSourceDeclaration?: boolean } = {}
+  options: {
+    queueDerivedRepair?: boolean;
+    replaceAcceptedDigest?: boolean;
+    skipIfAlreadyRegistered?: boolean;
+    verifiedSourceDeclaration?: boolean;
+  } = {}
 ): Promise<boolean> {
   const markedAt = new Date().toISOString();
   const identityOptions = { verifiedSourceDeclaration: options.verifiedSourceDeclaration === true };
@@ -3674,6 +3679,13 @@ async function persistManifestAndAdvanceGenerations(
       ).rows[0]?.manifest;
       const identityMove = retainedSourceIdentityChange(connectorId, previous, manifestJson, identityOptions);
       const persistedManifestJson = retainDeclaredSourceIdentity(manifestJson, previous);
+      if (
+        options.skipIfAlreadyRegistered &&
+        previous &&
+        canonicalManifestJson(JSON.stringify(previous)) === canonicalManifestJson(persistedManifestJson)
+      ) {
+        return false;
+      }
       if (identityMove) {
         await moveSourceIdentityPostgres(client, identityMove);
       }
@@ -3750,6 +3762,13 @@ async function persistManifestAndAdvanceGenerations(
       .get<{ manifest?: string }>(connectorId);
     const identityMove = retainedSourceIdentityChange(connectorId, existing?.manifest, manifestJson, identityOptions);
     const persistedManifestJson = retainDeclaredSourceIdentity(manifestJson, existing?.manifest);
+    if (
+      options.skipIfAlreadyRegistered &&
+      existing?.manifest &&
+      canonicalManifestJson(existing.manifest) === canonicalManifestJson(persistedManifestJson)
+    ) {
+      return false;
+    }
     if (identityMove) {
       moveSourceIdentitySqlite(identityMove);
     }
@@ -5753,6 +5772,8 @@ export async function registerConnector(
      */
     replaceAcceptedDigest?: boolean;
     skipDerivedRepair?: boolean;
+    /** Keep existing derived-repair work when this exact manifest is already registered. */
+    skipIfAlreadyRegistered?: boolean;
     skipManifestPersistence?: boolean;
     /**
      * The installer verified the manifest's `source_declaration` against the package it installed.
@@ -5772,6 +5793,7 @@ export async function registerConnector(
     await persistManifestAndAdvanceGenerations(connectorId, JSON.stringify(storedManifest), {
       queueDerivedRepair: options.queueDerivedRepair === true,
       replaceAcceptedDigest: options.replaceAcceptedDigest === true,
+      skipIfAlreadyRegistered: options.skipIfAlreadyRegistered === true,
       verifiedSourceDeclaration: options.verifiedSourceDeclaration === true,
     });
   }

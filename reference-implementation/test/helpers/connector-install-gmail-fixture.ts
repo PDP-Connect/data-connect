@@ -97,6 +97,7 @@ export function gmailInstallService(
     connector_key: GMAIL_CONNECTOR_ID,
     digest: artifact.digest,
     latest: true,
+    tier: "supported",
     version: String(artifact.manifest.version),
   };
   return createConnectorInstallService({
@@ -117,6 +118,6 @@ export function gmailInstallService(
       hooks.onRepair?.(repair);
       return repair;
     },
-    store: createConnectorInstallStore(),
+    store: { ...createConnectorInstallStore(), dataDir },
   });
 }

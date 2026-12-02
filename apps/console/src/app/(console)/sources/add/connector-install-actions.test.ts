@@ -60,6 +60,18 @@ test("the action reports a stale release without installing the new release auto
   assert.equal(request.mock.callCount(), 1);
 });
 
+test("the action returns an install failure when the server cannot register the manifest", async (t) => {
+  t.mock.method(globalThis, "fetch", async () => Response.json(
+    { error: { code: "server_error", message: "Could not register the manifest" } },
+    { status: 500 }
+  ));
+  const { installConnectorAction } = await actions;
+  const result = await installConnectorAction("github", installed.digest);
+  assert.equal(result.ok, false);
+  assert.ok(!("downloadFailed" in result));
+  assert.ok(!("releaseChanged" in result));
+});
+
 test("a request without dashboard access never reaches the install call", async (t) => {
   const request = t.mock.method(globalThis, "fetch", async () => assert.fail("unexpected request"));
   const { installConnectorAction } = await actions;

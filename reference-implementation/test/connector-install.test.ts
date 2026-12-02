@@ -2301,7 +2301,8 @@ test("Add refreshes again when a catalog read started before it acquired the lif
 test("Add succeeds on an already active, verified latest release without reinstalling it", async () => {
   const dataDir = mkdtempSync(join(tmpdir(), "pdpp-add-install-"));
   let downloads = 0;
-  let registrations = 0;
+  let activations = 0;
+  const store = createFileConnectorInstallStore(dataDir);
   try {
     const service = fixtureService(dataDir, {
       catalogLoader: async () => [{ ...entry, latest: true }],
@@ -2309,11 +2310,17 @@ test("Add succeeds on an already active, verified latest release without reinsta
         downloads++;
         writeFixture(root);
       },
-      registerManifest: async () => { registrations++; },
+      store: {
+        ...store,
+        activate: async (record) => {
+          activations++;
+          await store.activate(record);
+        },
+      },
     });
     const first = await service.install("github", digest, "add");
     assert.deepEqual(await service.install("github", digest, "add"), first);
-    assert.deepEqual({ downloads, registrations }, { downloads: 1, registrations: 1 });
+    assert.deepEqual({ downloads, activations }, { downloads: 1, activations: 1 });
     assert.ok(installFenceIsFree(dataDir));
   } finally {
     rmSync(dataDir, { force: true, recursive: true });
