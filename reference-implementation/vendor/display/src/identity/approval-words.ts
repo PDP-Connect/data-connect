@@ -20,6 +20,7 @@ export const unverifiedAppWarning =
 
 /** Under "What it can read" when the person chooses what to share. */
 export const approvalPickerNote = "Anything you leave unticked stays private.";
+export const approvalPickerNeedsSource = "Tick at least one data source.";
 
 /** Under "What it can read" when a request is reviewed as asked (no choices). */
 export const approvalReviewNote = "This request cannot be changed here. Allow it as asked, or don't allow it.";

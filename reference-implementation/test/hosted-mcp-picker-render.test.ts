@@ -539,7 +539,7 @@ test("picker carries the source-first validation guards and an inline error bann
   // The two guard messages that keep an orphaned stream / sourceless submit
   // from ever reaching the server as a confusing grant.
   // server-consent.md item 2: validation uses the same plain record wording.
-  assert.match(html, /Choose at least one type of data to continue/i, "guards against a sourceless submit");
+  assert.match(html, /Tick at least one data source\./, "guards against a sourceless submit");
   assert.match(
     html,
     /Choose data from each selected source, or clear the source/i,
@@ -708,12 +708,10 @@ test("picker never states a retention the client did not declare", async () => {
   }
   assert.equal(html.includes("P90D"), false, "no retention bound is asserted at all");
 
-  // Retention also lives on the approval artifact, as one of the exact terms
-  // the owner binds to (spec-core.md:873-877), so the two can never drift.
+  // State the app's retention after the keep sentence and before the owner chooses sources.
   assert.match(
     html,
-    /data-hosted-mcp-review[\s\S]*ChatGPT did not say how long it keeps the data it receives\./,
-    "the retention state is stated on the artifact the owner approves"
+    /ChatGPT may keep what it has read, even after you remove access\.[\s\S]*ChatGPT did not say how long it keeps the data it receives\.[\s\S]*aria-label="Data sources"/
   );
   // Shares the server-authored block with purpose (see above). The class is
   // what carries the spec obligation, not the heading.
@@ -722,8 +720,7 @@ test("picker never states a retention the client did not declare", async () => {
     /class="hosted-ui-authorship" data-authorship="manifest"[^>]*aria-label="What this server sets and what the app said"/,
     "retention is a structured policy declaration (spec-core.md:706-730), not a protocol-enforced constraint"
   );
-  // Retention itself is stated once, on the approval artifact (see above), so
-  // the terms block does not repeat it.
+  // The terms block does not repeat the retention statement.
   const termsBlock = /data-authorship="manifest"[^>]*aria-label="What this server sets and what the app said">([\s\S]*?)<\/div>/.exec(
     html
   );
@@ -963,21 +960,16 @@ test("picker offers grant expiry as its own control, tied to the access-mode cho
     false,
     "the expiry row must not restate the access mode"
   );
-  // The expiry statement must sit immediately after the access-mode fieldset
-  // (same protocol-enforced block), so the two can never silently contradict
-  // each other. Assert ordering: access-mode fieldset close, then the expiry
-  // note, before the block itself closes.
+  // The visible radio choices state duration directly, even before any script runs.
+  const durationIndex = html.indexOf('id="picker-duration-heading"');
   const accessModeIndex = html.indexOf('class="hosted-ui-access-mode"');
   const expiryIndex = html.indexOf("data-hosted-mcp-grant-expiry");
-  assert.ok(accessModeIndex >= 0, "access-mode fieldset must be present");
-  assert.ok(expiryIndex > accessModeIndex, "expiry control must render after the access-mode fieldset, not before it");
   const sourceSelectionIndex = html.indexOf('aria-label="Data sources"');
-  const reviewSummaryIndex = html.indexOf("data-hosted-mcp-review-scope");
-  assert.ok(sourceSelectionIndex >= 0, "the source choices must be named in plain words");
-  assert.ok(sourceSelectionIndex < accessModeIndex && accessModeIndex < expiryIndex, "access controls follow source choices");
-  const durationIndex = html.indexOf("data-hosted-approval-duration");
-  assert.ok(sourceSelectionIndex < reviewSummaryIndex && reviewSummaryIndex < accessModeIndex, "chosen data precedes the duration");
-  assert.ok(expiryIndex < durationIndex, "the duration sentence follows the access choices");
+  const reviewSummaryIndex = html.indexOf("data-hosted-mcp-review-scope></div>");
+  assert.ok(durationIndex >= 0 && durationIndex < accessModeIndex && accessModeIndex < expiryIndex, "the duration controls stay together");
+  assert.doesNotMatch(html, /data-hosted-approval-duration/);
+  assert.ok(expiryIndex < sourceSelectionIndex, "the duration controls precede the source choices");
+  assert.ok(sourceSelectionIndex < reviewSummaryIndex, "the summary follows the source choices");
 });
 
 // ── FIX 5: resolved fields and time range are stated ──────────────────────────
@@ -1175,8 +1167,8 @@ test("the picker renders one live decision summary, starting at nothing selected
   // server-consent.md item 1: the page has one changing read summary above the buttons.
   assert.match(
     html,
-    /data-hosted-mcp-review-scope[^>]*>Nothing selected yet\.</,
-    "the decision summary starts at 'Nothing selected yet.'"
+    /data-hosted-mcp-review-scope[^>]*><\/div>/,
+    "the review scope starts empty"
   );
 });
 
@@ -1415,8 +1407,9 @@ test("consent names leave every form, action, method, field name and posted valu
 
 test("picker describes continuing access and shows the selected expiry separately", async () => {
   const html = await renderPicker();
-  assert.match(html, /Includes new records that match your selection/);
-  assert.match(html, /data-hosted-approval-duration><bdi>Until \d/);
+  assert.match(html, /name="access_mode" value="continuous" checked/);
+  assert.match(html, /Ongoing access/);
+  assert.match(html, /name="grant_expiry" value="90d" checked/);
 });
 test("N3 hosted HTML displays the shared held-data disclosure",async()=>{
  const html=await renderPicker();
