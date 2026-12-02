@@ -6,6 +6,7 @@
  * the design file and the screen can be compared line by line.
  */
 
+import type { ConnectorReadinessReason } from "../../lib/connector-readiness-contract.ts";
 import { type DataHome, dataHomePhrase } from "./data-home.ts";
 
 export const connectHeading = (name: string): string => `Connect ${name}`;
@@ -136,6 +137,7 @@ export interface SetupLink {
 }
 
 export interface AddSourceBlock {
+  readonly autoCheck?: true;
   readonly message: string;
   readonly links: readonly SetupLink[];
   readonly checkAgain: boolean;
@@ -209,13 +211,26 @@ export function addSourceBlockCopy(fullName: string, kind: AddSourceBlockKind, s
 }
 
 /** The same browser readiness reason is used on the sign-in route and during source selection. */
-export function browserSetupBlock(name: string, reason: string | null): AddSourceBlock {
+export function browserSetupBlock(name: string, reason: ConnectorReadinessReason | null): AddSourceBlock {
   switch (reason) {
     case "host_requirement_unmet": return addSourceBlockCopy(name, "browser-host");
     case "artifact_invalid": return addSourceBlockCopy(name, "verification");
     case "not_implemented":
     case "not_published": return addSourceBlockCopy(name, "unsupported-browser");
-    default: return addSourceBlockCopy(name, "unchecked");
+    case "catalog_loading":
+      return { autoCheck: true, checkAgain: true, links: [], message: `Checking whether ${sentenceName(name)} can be added…` };
+    case "catalog_unavailable":
+    case "inspection_unavailable":
+    case "not_browser_bound":
+    case "not_installed":
+    case "runnable":
+    case null:
+      return addSourceBlockCopy(name, "unchecked");
+    default: {
+      // biome-ignore lint/suspicious/noUnusedExpressions: Keep the compile-time check and tolerate newer wire reasons.
+      reason satisfies never;
+      return addSourceBlockCopy(name, "unchecked");
+    }
   }
 }
 

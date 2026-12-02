@@ -32,7 +32,7 @@ function deferred<T>() {
 let currentRoot: Root;
 let renderRefreshResult: (result: () => string) => void;
 
-async function mount() {
+async function mount(autoCheck = false) {
 	const dom = new JSDOM("<!doctype html><div id=root></div>");
 	const globals = globalThis as Record<string, unknown>;
 	globals.window = dom.window;
@@ -44,13 +44,34 @@ async function mount() {
 	currentRoot = createRoot(container);
 	function Page({ result }: { result: string | (() => string) }) {
 		const plan = typeof result === "string" ? result : result();
-		if (plan === "unchecked") return createElement("div", { role: "status" }, "Couldn't check this source's setup.", createElement(RetrySourceSetup));
+		if (plan === "unchecked") return createElement("div", { role: "status" }, "Couldn't check this source's setup.", createElement(RetrySourceSetup, { autoCheck }));
 		return createElement("p", null, plan === "ready" ? "Sign in to this source" : "Set up this source");
 	}
 	await act(async () => currentRoot.render(createElement(Suspense, { fallback: null }, createElement(Page, { result: "unchecked" }))));
 	renderRefreshResult = (result) => currentRoot.render(createElement(Suspense, { fallback: null }, createElement(Page, { result })));
 	return { container, dom, root: currentRoot };
 }
+
+test("a pending catalog refreshes itself and stops once the list loads", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	let calls = 0;
+	refresh = () => {
+		calls++;
+		renderRefreshResult(() => "ready");
+		return undefined;
+	};
+	const { container, dom, root } = await mount(true);
+	try {
+		assert.equal(container.querySelector("button"), null);
+		await act(async () => t.mock.timers.tick(500));
+		assert.match(container.textContent ?? "", /Sign in to this source/);
+		await act(async () => t.mock.timers.tick(60_000));
+		assert.equal(calls, 1);
+	} finally {
+		await act(async () => root.unmount());
+		dom.window.close();
+	}
+});
 
 for (const result of ["ready", "needs setup"] as const) {
 	test(`Check again stays pending until the refreshed ${result} plan renders`, async () => {

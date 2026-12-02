@@ -20,6 +20,16 @@ function render(element: React.ReactNode) {
 
 const FETCHED_AT = "2026-11-20T15:04:00.000Z";
 
+test("Add presents a pending first catalog read as a check in progress", () => {
+  const model = buildAddSourceList({
+    catalog: [], catalogLoading: true, catalogTransientlyUnavailable: true, existingAccountsUnavailable: false,
+    existingConnectionIds: {}, lifecycleFor: () => null,
+  });
+  const html = render(<AddSourceList model={model} query="" />);
+  assert.match(html, /Checking what can be installed…/);
+  assert.doesNotMatch(html, /load-failed|No services are installed/);
+});
+
 test("the catalog response says whether the list is fresh and when it was fetched", () => {
   const kept = parseConnectorInstallCatalogResponse({
     data: [],

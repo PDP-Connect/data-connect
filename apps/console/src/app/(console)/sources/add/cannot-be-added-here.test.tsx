@@ -30,6 +30,16 @@ test("an unchecked service gives one verdict with a real check action", () => {
   assert.match(html, /<button[^>]*>Check again<\/button>/);
 });
 
+test("a browser setup waiting for the catalog shows progress and starts without a retry click", () => {
+  const html = renderToStaticMarkup(
+    <AppRouterContext.Provider value={{ refresh() {} } as never}>
+      <CannotBeAddedHere block={browserSetupBlock("Example", "catalog_loading")} connectorKey="example" name="Example" />
+    </AppRouterContext.Provider>,
+  );
+  assert.match(html, /role="status">Checking whether Example can be added…/);
+  assert.doesNotMatch(html, /Couldn&#x27;t check|>Check again</);
+});
+
 test("the trail of a Connect page ends with the page itself", () => {
   const html = renderToStaticMarkup(<ConnectTask connectorKey="steam" icon={null} name="Steam" />);
   const trail = html.match(/<nav[^>]*>[\s\S]*?<\/nav>/)?.[0] ?? "";

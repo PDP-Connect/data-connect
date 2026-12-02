@@ -75,6 +75,7 @@ export interface ConnectorSetupAvailability {
 }
 
 export interface ConnectorInstallCatalogResponse {
+  readonly loading?: true;
   readonly data: readonly ConnectorInstallCatalogEntry[];
   /** When the list was last fetched from the registry, if the server said. */
   readonly fetchedAt: string | null;
@@ -95,6 +96,7 @@ export interface ConnectorInstallStatusResponse {
 
 export interface ConnectorInstallSnapshot {
   readonly catalog: readonly ConnectorInstallCatalogEntry[];
+  readonly catalogLoading?: true;
   /** Set when the list is the server's kept copy, not a fresh fetch. */
   readonly catalogNotFresh?: { readonly fetchedAt: string | null };
   readonly catalogUnavailableReason?: "transient_busy" | "registry_unreachable";
@@ -286,6 +288,7 @@ function readEntries<T>(
 export function parseConnectorInstallCatalogResponse(payload: unknown): ConnectorInstallCatalogResponse {
   const { entries, skipped } = readEntries(readData(payload, "connector_install_catalog"), readCatalogEntry);
   const record = payload as {
+    catalog_loading?: unknown;
     fetched_at?: unknown;
     fresh?: unknown;
     setup_availability?: { browser?: unknown; credential_storage?: unknown } | null;
@@ -293,6 +296,7 @@ export function parseConnectorInstallCatalogResponse(payload: unknown): Connecto
   const availability = record.setup_availability;
   return {
     data: entries,
+    ...(record.catalog_loading === true ? { loading: true as const } : {}),
     fetchedAt: typeof record.fetched_at === "string" ? record.fetched_at : null,
     // A server that predates the field only ever sent fresh lists.
     fresh: record.fresh !== false,

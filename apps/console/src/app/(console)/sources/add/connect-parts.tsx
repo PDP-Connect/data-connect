@@ -166,10 +166,10 @@ export function CannotBeAddedHere({
       title={sentenceName(name)}
     >
       <div className="rr-g-stack" data-testid="cannot-be-added-here">
-        <p className="text-foreground">{why.message}</p>
+        <p className="text-foreground" role={why.autoCheck ? "status" : undefined}>{why.message}</p>
         <div className="rr-g-buttons">
           {why.links.map((link, index) => <SourceSetupLink key={link.href} link={link} tone={index === 0 ? "filled" : "outlined"} />)}
-          {why.checkAgain ? <RetrySourceSetup /> : null}
+          {why.checkAgain ? <RetrySourceSetup autoCheck={why.autoCheck} /> : null}
         </div>
       </div>
     </ConnectTask>

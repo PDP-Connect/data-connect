@@ -88,17 +88,18 @@ function warnSkippedCatalogEntries(skipped: number): void {
   }
 }
 
-async function fetchInstallCatalog(): Promise<{
+async function fetchInstallCatalog(boundedCatalog: boolean): Promise<{
   entries: ConnectorInstallCatalogEntry[];
   fetchedAt: string | null;
   fresh: boolean;
+  loading?: true;
   setupAvailability?: ConnectorInstallSnapshot["setupAvailability"];
   skipped: number;
 }> {
-  const payload = await connectorInstallFetch("/v1/owner/connector-install/catalog");
+  const payload = await connectorInstallFetch(`/v1/owner/connector-install/catalog${boundedCatalog ? "?bounded=1" : ""}`);
   const parsed = parseConnectorInstallCatalogResponse(payload);
   warnSkippedCatalogEntries(parsed.skipped);
-  return { entries: [...parsed.data], fetchedAt: parsed.fetchedAt, fresh: parsed.fresh, setupAvailability: parsed.setupAvailability, skipped: parsed.skipped };
+  return { entries: [...parsed.data], fetchedAt: parsed.fetchedAt, fresh: parsed.fresh, loading: parsed.loading, setupAvailability: parsed.setupAvailability, skipped: parsed.skipped };
 }
 
 async function fetchInstallStatus(): Promise<{ entries: ConnectorInstallStatus[]; skipped: number }> {
@@ -141,9 +142,11 @@ export async function getConnectorReadiness(connectorId: string): Promise<Connec
  * One read of the three install facts, or `null` when the server predates the
  * install route family (the page then shows no package facts at all).
  */
-export async function getConnectorInstallSnapshot(): Promise<ConnectorInstallSnapshot | null> {
+export async function getConnectorInstallSnapshot(
+  { boundedCatalog = false }: { boundedCatalog?: boolean } = {}
+): Promise<ConnectorInstallSnapshot | null> {
   try {
-    return await readConnectorInstallSnapshot();
+    return await readConnectorInstallSnapshot(boundedCatalog);
   } catch (err) {
     if (isConnectorInstallRouteUnavailableError(err)) {
       return null;
@@ -152,21 +155,21 @@ export async function getConnectorInstallSnapshot(): Promise<ConnectorInstallSna
   }
 }
 
-async function readConnectorInstallSnapshot(): Promise<ConnectorInstallSnapshot> {
+async function readConnectorInstallSnapshot(boundedCatalog: boolean): Promise<ConnectorInstallSnapshot> {
   let catalogUnavailableReason: ConnectorInstallSnapshot["catalogUnavailableReason"];
   // Settle every leg before judging any of them, so the outcome does not
   // depend on which route answers first.
   const [catalogLeg, statusLeg, localSourcesLeg] = await Promise.allSettled([
-    fetchInstallCatalog().catch((err: unknown) => {
+    fetchInstallCatalog(boundedCatalog).catch((err: unknown) => {
       if (isTransientConnectorInstallCatalogError(err)) {
         catalogUnavailableReason = "transient_busy";
-        return { entries: [], fetchedAt: null, fresh: false, setupAvailability: undefined, skipped: 0 };
+        return { entries: [], fetchedAt: null, fresh: false, loading: undefined, setupAvailability: undefined, skipped: 0 };
       }
       // Offline with no kept list: the services already on this computer
       // still list, so this leg does not decide the page.
       if (isRegistryUnreachableCatalogError(err)) {
         catalogUnavailableReason = "registry_unreachable";
-        return { entries: [], fetchedAt: null, fresh: false, setupAvailability: undefined, skipped: 0 };
+        return { entries: [], fetchedAt: null, fresh: false, loading: undefined, setupAvailability: undefined, skipped: 0 };
       }
       return Promise.reject(err);
     }),
@@ -194,6 +197,7 @@ async function readConnectorInstallSnapshot(): Promise<ConnectorInstallSnapshot>
   const skippedEntries = catalog.skipped + status.skipped;
   return {
     catalog: catalog.entries,
+    ...(catalog.loading ? { catalogLoading: true } : {}),
     ...(catalog.fresh ? {} : { catalogNotFresh: { fetchedAt: catalog.fetchedAt } }),
     ...(catalogUnavailableReason ? { catalogUnavailableReason } : {}),
     localSources: localSourcesLeg.value,

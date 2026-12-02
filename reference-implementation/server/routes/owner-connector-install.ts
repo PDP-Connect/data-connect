@@ -8,7 +8,7 @@ import type {
 } from "../connector-install/index.ts";
 import { ConnectorAddInstallRefusal, isRegistryUnreachable } from "../connector-install/index.ts";
 import type { LocalConnectorSourceRecord } from "../connector-install/local-source.ts";
-import { type BrowserEnrollmentReadinessResolver, readReadinessCatalog, toReadinessWire } from "../connector-readiness.ts";
+import { type BrowserEnrollmentReadinessResolver, readReadinessCatalog, toReadinessWire, waitForCatalogRead } from "../connector-readiness.ts";
 import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract.ts";
 
 interface Request {
@@ -128,6 +128,7 @@ export function mountOwnerConnectorInstall(
     readonly pdppError: PdppErrorFn;
     /** The server-owned browser-setup verdict, shared with the template list and the enrollment route. */
     readonly readinessResolver: BrowserEnrollmentReadinessResolver;
+    readonly catalogReadTimeoutMs?: number;
     /** Host-wide prerequisites for Add before an artifact's own requirements can be checked. */
     readonly setupAvailability?: () => { browser: boolean; credential_storage: boolean };
   }
@@ -136,11 +137,15 @@ export function mountOwnerConnectorInstall(
   const implementationChanged = (): void => {
     options.onImplementationChanged?.();
   };
-  const catalogHandler: Handler = async (_req, res) => {
+  const catalogHandler: Handler = async (req, res) => {
     try {
-      const view = options.service.catalogView
-        ? await options.service.catalogView()
-        : { entries: await options.service.catalog(), fetchedAt: null, fresh: true };
+      const read = options.service.catalogView?.() ??
+        options.service.catalog().then((entries) => ({ entries, fetchedAt: null, fresh: true }));
+      const view = req.query?.bounded === "1" ? await waitForCatalogRead(read, options.catalogReadTimeoutMs) : await read;
+      if (view === "loading") {
+        res.status(202).json({ catalog_loading: true, data: [], object: "connector_install_catalog" });
+        return;
+      }
       res.json({
         data: view.entries.map(projectCatalogEntry),
         ...(view.fetchedAt ? { fetched_at: view.fetchedAt } : {}),
@@ -321,9 +326,11 @@ export function mountOwnerConnectorInstall(
       }
       const catalog = requested.length > 0 ? undefined
         : await (options.readinessResolver.readCatalog?.() ?? readReadinessCatalog(() => options.service.catalog()));
-      const keys = requested.length > 0 ? requested : await readinessCandidateKeys(options.service, catalog ?? null);
+      const keys = requested.length > 0 ? requested :
+        await readinessCandidateKeys(options.service, catalog === "loading" ? null : catalog ?? null);
       res.json({
-        ...(requested.length === 0 ? {catalog_available: catalog !== null} : {}),
+        ...(catalog === "loading" ? { catalog_loading: true } :
+          requested.length === 0 ? { catalog_available: catalog !== null } : {}),
         data: (await options.readinessResolver.resolveMany(keys, catalog)).map(toReadinessWire),
         object: "connector_browser_enrollment_readiness",
       });
