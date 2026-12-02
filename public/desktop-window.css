@@ -1,0 +1,113 @@
+/* Copyright The PDP-Connect Contributors */
+/* SPDX-License-Identifier: Apache-2.0 */
+
+body {
+  margin: 0;
+  padding: var(--page-margin);
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-sans);
+  font-size: var(--text-row);
+  line-height: var(--leading-row);
+  accent-color: var(--primary);
+}
+
+h1 {
+  margin: 0 0 var(--head-gap);
+  font-size: var(--text-title);
+  font-weight: var(--text-title--font-weight);
+  line-height: var(--leading-title);
+  letter-spacing: var(--text-title--letter-spacing);
+}
+
+p {
+  margin: var(--gap-tight) 0;
+  color: var(--muted-foreground);
+}
+
+form {
+  display: grid;
+  gap: var(--gap-stack);
+  margin-top: var(--gap-form);
+}
+
+label {
+  display: grid;
+  gap: var(--gap-label);
+  font-size: var(--text-label);
+  font-weight: var(--weight-label);
+}
+
+input[type="text"],
+input[type="password"],
+textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: var(--field-height);
+  padding: var(--field-pad-block) var(--field-pad-inline);
+  border: var(--hairline) solid var(--control-border);
+  border-radius: var(--radius-control);
+  background: var(--background);
+  color: var(--foreground);
+  font: inherit;
+  font-size: var(--text-row);
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: var(--muted-foreground);
+  opacity: 1;
+}
+
+button {
+  justify-self: start;
+  min-height: var(--button-regular);
+  padding: var(--gap-inline) var(--button-pad);
+  border: var(--hairline) solid var(--primary);
+  border-radius: var(--radius-control);
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font: inherit;
+  font-size: var(--text-button);
+  font-weight: var(--weight-button);
+  cursor: pointer;
+}
+
+button.secondary,
+button.quiet,
+#logs {
+  border-color: var(--control-border);
+  background: var(--background);
+  color: var(--foreground);
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+:focus-visible {
+  outline: var(--focus-width) solid var(--ring);
+  outline-offset: var(--hairline);
+}
+
+.hint {
+  color: var(--muted-foreground);
+  font-size: var(--text-second);
+  line-height: var(--leading-second);
+}
+
+#error {
+  display: none;
+  padding: var(--field-pad-block) var(--field-pad-inline);
+  border: var(--hairline) solid var(--destructive);
+  border-radius: var(--radius-control);
+  background: var(--destructive-tint);
+  color: var(--destructive);
+  font-size: var(--text-second);
+  line-height: var(--leading-second);
+}
+
+#error.visible {
+  display: block;
+}
