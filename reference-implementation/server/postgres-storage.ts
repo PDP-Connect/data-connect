@@ -7704,76 +7704,134 @@ async function migratePostgresRenamedConnectorIds(
 
 const RETIRED_SOURCE_FIELD_MIGRATION_ID = "retired_collection_source_ids_v1";
 
+async function postgresRetiredSourceFieldIds(client: PoolClient): Promise<string[]> {
+  const rows = await client.query<{ connector_id: string; kind: string; manifest: string; record_json: string | null }>(
+    `SELECT connector_id,'connector' AS kind,manifest::text AS manifest,NULL::text AS record_json FROM connectors WHERE manifest::text LIKE '%legacy_source_ids%'
+     UNION ALL SELECT connector_id,'activation',canonical_manifest_json,record_json FROM connector_activations
+       WHERE canonical_manifest_json LIKE '%legacy_source_ids%' OR record_json LIKE '%legacy_source_ids%'
+     UNION ALL SELECT connector_id,'install',record_json,NULL FROM connector_installs WHERE record_json LIKE '%legacy_source_ids%'`
+  );
+  const ids = new Set<string>();
+  for (const row of rows.rows) {
+    if (row.kind === "activation") {
+      if (row.record_json === null) {
+        throw new Error("activation record is missing");
+      }
+      if (rewriteRetiredSourceFieldActivation(row.record_json, row.manifest).changed) {
+        ids.add(row.connector_id);
+      }
+    } else if (row.kind === "connector") {
+      if (rewriteRetiredSourceFieldManifest(row.manifest) !== row.manifest) {
+        ids.add(row.connector_id);
+      }
+    } else {
+      const record = JSON.parse(row.manifest) as Record<string, unknown>;
+      if (record.manifest && typeof record.manifest === "object") {
+        const manifest = JSON.stringify(record.manifest);
+        if (rewriteRetiredSourceFieldManifest(manifest) !== manifest) {
+          ids.add(row.connector_id);
+        }
+      }
+    }
+  }
+  return [...ids].sort();
+}
+
 async function migratePostgresRetiredCollectionSourceField(client: PoolClient): Promise<void> {
   const receipt = await client.query<{ status: string }>(
     "SELECT status FROM storage_migration_ledger WHERE migration_id=$1",
     [RETIRED_SOURCE_FIELD_MIGRATION_ID]
   );
-  if (receipt.rows[0]?.status === "complete") return;
-  const ids = await client.query<{ connector_id: string }>(
-    `SELECT connector_id FROM connectors
-     UNION SELECT connector_id FROM connector_activations
-     UNION SELECT connector_id FROM connector_installs
-     ORDER BY connector_id`
-  );
-  if (ids.rows.length === 0) return;
+  const done = receipt.rows[0]?.status === "complete";
+  let ids = await postgresRetiredSourceFieldIds(client);
+  if (done && ids.length === 0) {
+    return;
+  }
+  if (!done && ids.length === 0) {
+    const exists = await client.query("SELECT 1 FROM connectors UNION ALL SELECT 1 FROM connector_activations UNION ALL SELECT 1 FROM connector_installs LIMIT 1");
+    if (exists.rows.length === 0) {
+      return;
+    }
+  }
   let changedRows = 0;
-  for (const { connector_id: connectorId } of ids.rows) {
-    await client.query("BEGIN");
-    try {
-      await client.query("SELECT pg_advisory_xact_lock(hashtext('connector_source_ownership'))");
-      await client.query("SELECT pg_advisory_xact_lock(hashtext('connector_activation'), hashtext($1))", [connectorId]);
-      const activation = await client.query<{
-        activation_id: string;
-        canonical_manifest_json: string;
-        record_json: string;
-      }>("SELECT activation_id,canonical_manifest_json,record_json FROM connector_activations WHERE connector_id=$1 FOR UPDATE", [connectorId]);
-      const row = activation.rows[0];
-      if (row) {
-        const next = rewriteRetiredSourceFieldActivation(row.record_json, row.canonical_manifest_json);
-        if (next.changed) {
-          await client.query(`INSERT INTO connector_activation_source_identity_evidence
-            (connector_id,old_activation_id,canonical_manifest_json,preserved_at)
-            VALUES($1,$2,$3,clock_timestamp()::text) ON CONFLICT DO NOTHING`,
-          [connectorId, row.activation_id, next.oldCanonicalManifestJson]);
-          await client.query(`UPDATE connector_activations SET record_json=$1,canonical_manifest_json=$2,
-            manifest_revision=$3,activation_id=$4 WHERE connector_id=$5 AND activation_id=$6`,
-          [next.recordJson, next.canonicalManifestJson, next.manifestRevision, next.activationId, connectorId, row.activation_id]);
-          changedRows += 1;
-        }
-      }
-      const registry = await client.query<{ manifest: unknown }>("SELECT manifest FROM connectors WHERE connector_id=$1 FOR UPDATE", [connectorId]);
-      if (registry.rows[0]) {
-        const raw = typeof registry.rows[0].manifest === "string" ? registry.rows[0].manifest : JSON.stringify(registry.rows[0].manifest);
-        const next = rewriteRetiredSourceFieldManifest(raw);
-        if (next !== raw) {
-          await client.query("UPDATE connectors SET manifest=$1::jsonb WHERE connector_id=$2", [next, connectorId]);
-          changedRows += 1;
-        }
-      }
-      const install = await client.query<{ record_json: string }>("SELECT record_json FROM connector_installs WHERE connector_id=$1 FOR UPDATE", [connectorId]);
-      if (install.rows[0]) {
-        const record = JSON.parse(install.rows[0].record_json) as Record<string, unknown>;
-        if (record.manifest && typeof record.manifest === "object") {
-          const before = JSON.stringify(record.manifest);
-          const next = rewriteRetiredSourceFieldManifest(before);
-          if (next !== before) {
-            await client.query("UPDATE connector_installs SET record_json=$1 WHERE connector_id=$2", [JSON.stringify({ ...record, manifest: JSON.parse(next) }), connectorId]);
+  for (;;) {
+    for (const connectorId of ids) {
+      // One client and per-connector locks require serial transactions.
+      // biome-ignore lint/performance/noAwaitInLoops: each transaction must complete before the next begins.
+      await client.query("BEGIN");
+      try {
+        await client.query("SELECT pg_advisory_xact_lock(hashtext('connector_source_ownership'))");
+        await client.query("SELECT pg_advisory_xact_lock(hashtext('connector_activation'), hashtext($1))", [connectorId]);
+        const activation = await client.query<{
+          activation_id: string;
+          canonical_manifest_json: string;
+          record_json: string;
+        }>("SELECT activation_id,canonical_manifest_json,record_json FROM connector_activations WHERE connector_id=$1 FOR UPDATE", [connectorId]);
+        const [row] = activation.rows;
+        if (row) {
+          const next = rewriteRetiredSourceFieldActivation(row.record_json, row.canonical_manifest_json);
+          if (next.changed) {
+            await client.query(`INSERT INTO connector_activation_source_identity_evidence
+              (connector_id,old_activation_id,canonical_manifest_json,preserved_at)
+              VALUES($1,$2,$3,clock_timestamp()::text) ON CONFLICT DO NOTHING`,
+            [connectorId, row.activation_id, next.oldCanonicalManifestJson]);
+            await client.query(`UPDATE connector_activations SET record_json=$1,canonical_manifest_json=$2,
+              manifest_revision=$3,activation_id=$4 WHERE connector_id=$5 AND activation_id=$6`,
+            [next.recordJson, next.canonicalManifestJson, next.manifestRevision, next.activationId, connectorId, row.activation_id]);
             changedRows += 1;
           }
         }
+        const registry = await client.query<{ manifest: unknown }>("SELECT manifest FROM connectors WHERE connector_id=$1 FOR UPDATE", [connectorId]);
+        if (registry.rows[0]) {
+          const raw = typeof registry.rows[0].manifest === "string" ? registry.rows[0].manifest : JSON.stringify(registry.rows[0].manifest);
+          const next = rewriteRetiredSourceFieldManifest(raw);
+          if (next !== raw) {
+            await client.query("UPDATE connectors SET manifest=$1::jsonb WHERE connector_id=$2", [next, connectorId]);
+            changedRows += 1;
+          }
+        }
+        const install = await client.query<{ record_json: string }>("SELECT record_json FROM connector_installs WHERE connector_id=$1 FOR UPDATE", [connectorId]);
+        if (install.rows[0]) {
+          const record = JSON.parse(install.rows[0].record_json) as Record<string, unknown>;
+          if (record.manifest && typeof record.manifest === "object") {
+            const before = JSON.stringify(record.manifest);
+            const next = rewriteRetiredSourceFieldManifest(before);
+            if (next !== before) {
+              await client.query("UPDATE connector_installs SET record_json=$1 WHERE connector_id=$2", [JSON.stringify({ ...record, manifest: JSON.parse(next) }), connectorId]);
+              changedRows += 1;
+            }
+          }
+        }
+        await client.query("COMMIT");
+      } catch (error) {
+        await client.query("ROLLBACK");
+        throw error;
       }
+    }
+    await client.query("BEGIN");
+    try {
+      await client.query("LOCK TABLE connectors, connector_activations, connector_installs IN SHARE ROW EXCLUSIVE MODE");
+      ids = await postgresRetiredSourceFieldIds(client);
+      if (ids.length > 0) {
+        await client.query("ROLLBACK");
+        continue;
+      }
+      if (done && changedRows === 0) {
+        await client.query("COMMIT");
+        return;
+      }
+      await client.query(`INSERT INTO storage_migration_ledger(migration_id,status,attempt_count,changed_rows,started_at,updated_at,completed_at)
+        VALUES($1,'complete',1,$2::bigint,clock_timestamp()::text,clock_timestamp()::text,clock_timestamp()::text)
+        ON CONFLICT(migration_id) DO UPDATE SET status='complete',attempt_count=storage_migration_ledger.attempt_count+1,
+          changed_rows=EXCLUDED.changed_rows,updated_at=EXCLUDED.updated_at,completed_at=EXCLUDED.completed_at`,
+      [RETIRED_SOURCE_FIELD_MIGRATION_ID, changedRows]);
       await client.query("COMMIT");
+      return;
     } catch (error) {
       await client.query("ROLLBACK");
       throw error;
     }
   }
-  await client.query(`INSERT INTO storage_migration_ledger(migration_id,status,attempt_count,changed_rows,started_at,updated_at,completed_at)
-    VALUES($1,'complete',1,$2::bigint,clock_timestamp()::text,clock_timestamp()::text,clock_timestamp()::text)
-    ON CONFLICT(migration_id) DO UPDATE SET status='complete',attempt_count=storage_migration_ledger.attempt_count+1,
-      changed_rows=EXCLUDED.changed_rows,updated_at=EXCLUDED.updated_at,completed_at=EXCLUDED.completed_at`,
-  [RETIRED_SOURCE_FIELD_MIGRATION_ID, changedRows]);
 }
 
 async function migratePostgresLocalDeviceConnectorInstances(

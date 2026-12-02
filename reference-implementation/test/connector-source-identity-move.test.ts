@@ -434,6 +434,49 @@ async function withDataDir(run: (dataDir: string) => Promise<void>): Promise<voi
 }
 
 const SCENARIOS: Array<{ name: string; run: (backend: Backend) => Promise<void> }> = [
+  {
+    name: "boot repairs a legacy connector inserted after the migration receipt",
+    run: (backend) => withDataDir(async (dataDir) => {
+      if (backend === "sqlite") { closeDb(); initDb(join(dataDir, "upgrade.sqlite")); }
+      const fixture = oldActivationFixture("top");
+      await execute(backend, "INSERT INTO connectors(connector_id,manifest) VALUES($1,$2::jsonb)",
+        "INSERT INTO connectors(connector_id,manifest) VALUES(?,?)", [KEY, fixture.canonical]);
+      const reboot = async () => {
+        if (backend === "postgres") { await bootstrapPostgresSchema(); }
+        else { closeDb(); initDb(join(dataDir, "upgrade.sqlite")); }
+      };
+      await reboot();
+      await execute(backend, "INSERT INTO connectors(connector_id,manifest) VALUES($1,$2::jsonb)",
+        "INSERT INTO connectors(connector_id,manifest) VALUES(?,?)", ["late", fixture.canonical]);
+      await execute(backend, "INSERT INTO connector_installs(connector_id,record_json,updated_at) VALUES($1,$2,$3)",
+        "INSERT INTO connector_installs(connector_id,record_json,updated_at) VALUES(?,?,?)", ["late", JSON.stringify(fixture.record), ISSUED_AT]);
+      await execute(backend,
+        "INSERT INTO connector_activations(connector_id,state,record_json,canonical_manifest_json,manifest_revision,activation_id,attempt_id,updated_at) VALUES($1,'active',$2,$3,$4,$5,'late',$6)",
+        "INSERT INTO connector_activations(connector_id,state,record_json,canonical_manifest_json,manifest_revision,activation_id,attempt_id,updated_at) VALUES(?,'active',?,?,?,?,'late',?)",
+        ["late", JSON.stringify(fixture.record), fixture.canonical, fixture.revision, fixture.activationId, ISSUED_AT]);
+      await reboot();
+      const row = backend === "postgres"
+        ? (await postgresQuery<{ manifest: unknown }>("SELECT manifest FROM connectors WHERE connector_id=$1", ["late"])).rows[0]
+        : getDb().prepare("SELECT manifest FROM connectors WHERE connector_id=?").get<{ manifest: unknown }>("late");
+      assert.equal(JSON.stringify(row?.manifest).includes("legacy_source_ids"), false);
+      const activation = backend === "postgres"
+        ? (await postgresQuery("SELECT record_json,canonical_manifest_json FROM connector_activations WHERE connector_id=$1", ["late"])).rows[0]
+        : getDb().prepare("SELECT record_json,canonical_manifest_json FROM connector_activations WHERE connector_id=?").get("late");
+      const install = backend === "postgres"
+        ? (await postgresQuery("SELECT record_json FROM connector_installs WHERE connector_id=$1", ["late"])).rows[0]
+        : getDb().prepare("SELECT record_json FROM connector_installs WHERE connector_id=?").get("late");
+      assert.equal(JSON.stringify(activation).includes("legacy_source_ids"), false);
+      assert.equal(JSON.stringify(install).includes("legacy_source_ids"), false);
+      const ledger = backend === "postgres"
+        ? (await postgresQuery("SELECT * FROM storage_migration_ledger WHERE migration_id=$1", ["retired_collection_source_ids_v1"])).rows[0]
+        : getDb().prepare("SELECT * FROM storage_migration_ledger WHERE migration_id=?").get("retired_collection_source_ids_v1");
+      await reboot();
+      const after = backend === "postgres"
+        ? (await postgresQuery("SELECT * FROM storage_migration_ledger WHERE migration_id=$1", ["retired_collection_source_ids_v1"])).rows[0]
+        : getDb().prepare("SELECT * FROM storage_migration_ledger WHERE migration_id=?").get("retired_collection_source_ids_v1");
+      assert.deepEqual(after, ledger);
+    }),
+  },
   ...(["nested", "top", "both"] as const).map((shape) => ({
     name: `boot migration removes ${shape} retired fields from stored manifests and activations`,
     run: (backend: Backend) => withDataDir(async (dataDir) => {
@@ -719,6 +762,25 @@ const SCENARIOS: Array<{ name: string; run: (backend: Backend) => Promise<void> 
       }),
   },
 ];
+
+test("PostgreSQL: migration processes a legacy connector inserted after its initial scan", { skip: !configuredPostgresTestUrl }, async () => {
+  assert.ok(configuredPostgresTestUrl);
+  await withTemporaryPostgresDatabase({ closeConnections: closePostgresStorage, connectionString: configuredPostgresTestUrl,
+    databaseName: `pdpp_test_identity_move_${Date.now().toString(36)}_${Math.random().toString(16).slice(2, 10)}`, templateName: null }, async (databaseUrl) => {
+    initDb(":memory:");
+    try {
+      await initPostgresStorage({ backend: "postgres", databaseUrl });
+      const fixture = oldActivationFixture("top");
+      await postgresQuery("INSERT INTO connectors(connector_id,manifest) VALUES($1,$2::jsonb)", [KEY, fixture.canonical]);
+      await postgresQuery(`CREATE FUNCTION insert_late_legacy() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN INSERT INTO connectors(connector_id,manifest) VALUES ('late', OLD.manifest) ON CONFLICT DO NOTHING; RETURN NEW; END $$`);
+      await postgresQuery("CREATE TRIGGER insert_late_legacy AFTER UPDATE ON connectors FOR EACH ROW WHEN (OLD.connector_id = 'chatgpt') EXECUTE FUNCTION insert_late_legacy()");
+      await bootstrapPostgresSchema();
+      const late = await postgresQuery<{ manifest: unknown }>("SELECT manifest FROM connectors WHERE connector_id='late'");
+      assert.equal(JSON.stringify(late.rows[0]?.manifest).includes("legacy_source_ids"), false);
+    } finally { await closePostgresStorage(); closeDb(); }
+  });
+});
 
 for (const { name, run } of SCENARIOS) {
   test(`SQLite: ${name}`, async () => {
