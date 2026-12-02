@@ -19,7 +19,8 @@ async function render(view: import("./program-connect.tsx").ProgramView) {
 test("check-in directs the owner to run their first sync, and only sync unlocks the data link", async () => {
   const checkedIn = await render({ kind: "checked-in", command: "practice sync", issuedAt: "2026-12-01" });
   assert.match(checkedIn, /Waiting for the first sync/);
-  assert.match(checkedIn, /practice sync/);
+  assert.match(checkedIn, /Copy sync command/);
+  assert.doesNotMatch(checkedIn, /practice sync/);
   assert.doesNotMatch(checkedIn, /See your data/);
   const synced = await render({ kind: "synced", connectionId: "test" });
   assert.match(synced, /href="\/sources\/test"[^>]*>See your data/);

@@ -10,6 +10,7 @@ import { programCopy } from "./connect-copy.ts";
 import { StartFailed } from "./connect-parts.tsx";
 import { createProgramCommandAction, type ProgramCommandResult, readProgramProgressAction } from "./program-actions.ts";
 import { Button } from "../../components/button.tsx";
+import { copyText, type CopyOutcome } from "../../settings/copy-text.ts";
 
 const CHECK_IN_INTERVAL_MS = 3000;
 
@@ -21,7 +22,7 @@ export type ProgramView =
 
 /** What the person sees for a program they run themselves. Pure, so every state renders in a test. */
 export function ProgramConnectBody({ name, onRetry, onSetupHere, view }: { name: string; onRetry: () => void; onSetupHere: () => void; view: ProgramView }) {
-  const command = view.kind === "waiting" || view.kind === "checked-in" ? view.command : null;
+  const [copyOutcome, setCopyOutcome] = useState<CopyOutcome | null>(null);
   let instructions: string | null = null;
   if (view.kind === "checked-in") instructions = programCopy.startStep;
   if (view.kind === "waiting") instructions = view.local ? programCopy.localTerminal : programCopy.terminal;
@@ -29,7 +30,7 @@ export function ProgramConnectBody({ name, onRetry, onSetupHere, view }: { name:
     <div className="grid max-w-2xl gap-4" data-testid="program-connect">
       {view.kind === "preparing" ? <p role="status">{programCopy.preparing}</p> : null}
       {view.kind === "local-only" || view.kind === "remote-required" ? (
-        <p>{programCopy.remoteRequired} <Link href="/settings/remote-access">{programCopy.remoteAccess}</Link>.</p>
+        <p>{programCopy.remoteRequired} <Link className="underline underline-offset-2" href="/settings/remote-access">{programCopy.remoteAccess}</Link>.</p>
       ) : null}
       {view.kind === "failed" ? <StartFailed message={view.message} sentence="The command could not be made. Try again." /> : null}
       {view.kind === "local-only" || view.kind === "failed" ? (
@@ -45,12 +46,20 @@ export function ProgramConnectBody({ name, onRetry, onSetupHere, view }: { name:
           {view.kind === "waiting" && view.command.trimStart().startsWith("npx") ? ` ${programCopy.needsNode}` : ""}
         </p>
       ) : null}
-      {command ? (
+      {view.kind === "waiting" ? (
         <div className="flex min-w-0 items-center gap-2 rounded-md border border-border/70 bg-muted/30 px-3 py-2">
           <code className="pdpp-caption min-w-0 flex-1 overflow-x-auto whitespace-nowrap font-mono text-foreground" data-testid="program-command">
-            {command}
+            {view.command}
           </code>
-          <CopyButton ariaLabel="Copy the command" value={command} />
+          <CopyButton ariaLabel="Copy the command" value={view.command} />
+        </div>
+      ) : null}
+      {view.kind === "checked-in" ? (
+        <div>
+          <Button tone="outlined" onClick={() => void copyText(view.command).then(setCopyOutcome)} type="button">
+            {copyOutcome === "copied" ? programCopy.copied : programCopy.copySync}
+          </Button>
+          {copyOutcome && copyOutcome !== "copied" ? <p role="status">{programCopy.copyFailed}</p> : null}
         </div>
       ) : null}
       {view.kind === "waiting" || view.kind === "checked-in" || view.kind === "synced" ? (
