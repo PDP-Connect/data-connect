@@ -24,6 +24,7 @@ import { loadSourceNames } from "../../grants/load-source-names.ts";
 import { optionalServerData, readServerData } from "../../lib/server-read.ts";
 import { Row } from "../../components/row.tsx";
 import { keyStorageSetupGuide } from "../../sources/add/connect-copy.ts";
+import { claudeCodeCommand, codexCommand } from "../assistant-instructions.ts";
 import { loadServerAddress } from "../load-server-address.ts";
 import { mcpEndpoint, SAME_COMPUTER_ADDRESS_NOTE, SERVER_ADDRESS_UNCHECKED } from "../remote-access.ts";
 import type { ServerAddress } from "../server-address.ts";
@@ -51,16 +52,9 @@ interface SetupEntry {
 function buildConnectTargets(address: string, mcpUrl: string) {
   return {
     agentEntrypoint: `${address}/llms.txt`,
-    claudeCodeCommand: `claude mcp add --transport http pdpp ${mcpUrl}`,
-    codexCommand: `codex mcp add pdpp --url ${mcpUrl}`,
+    claudeCodeCommand: claudeCodeCommand(mcpUrl, "pdpp"),
+    codexCommand: codexCommand(mcpUrl),
     mcpUrl,
-  };
-}
-
-function buildCimdCommands(mcpUrl: string, clientId: string) {
-  return {
-    claudeCodeCimdCommand: `claude mcp add --transport http --client-id ${clientId} pdpp ${mcpUrl}`,
-    codexCimdCommand: `codex mcp add pdpp --url ${mcpUrl} --oauth-resource ${mcpUrl} --oauth-client-id ${clientId}`,
   };
 }
 
@@ -211,7 +205,6 @@ function SelectedIdentityCommands({
   if (!selected) {
     return null;
   }
-  const cimd = buildCimdCommands(mcpUrl, selected.client_id);
   const entries: SetupEntry[] = [
     {
       body: "Default discovery; use this unless the client asks for an explicit client_id.",
@@ -223,7 +216,7 @@ function SelectedIdentityCommands({
       body: "Pins this local client to the selected stable metadata URL.",
       label: "Claude Code CIMD command",
       title: "Claude Code + CIMD",
-      value: cimd.claudeCodeCimdCommand,
+      value: claudeCodeCommand(mcpUrl, "pdpp", selected.client_id),
     },
     {
       body: "Default discovery for the hosted MCP endpoint.",
@@ -235,7 +228,7 @@ function SelectedIdentityCommands({
       body: "Pins Codex to the selected stable metadata URL.",
       label: "Codex CIMD command",
       title: "Codex + CIMD",
-      value: cimd.codexCimdCommand,
+      value: codexCommand(mcpUrl, selected.client_id),
     },
   ];
   return (

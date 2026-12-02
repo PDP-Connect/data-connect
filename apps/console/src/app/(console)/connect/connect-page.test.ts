@@ -114,9 +114,13 @@ test("a published route is the address copied for each internet assistant and th
 });
 
 test("Claude Code shows only the command with adjacent transport dashes", () => {
-  const html = render({ origin: "https://data.example", apps: [], appId: "claude-code" });
-  assert.match(html, /claude mcp add --transport http/);
+  const address = "https://data.example/tools/mcp";
+  const serverAddress = classifyServerAddress({ mcp_resource: address });
+  const props = { origin: "https://browser.example", apps: [], serverAddress };
+  const html = render({ ...props, appId: "claude-code" });
+  assert.ok(html.includes(`>claude mcp add --transport http dataconnect &#x27;${address}&#x27;</code>`));
   assert.doesNotMatch(html, /aria-label="Server address"/);
+  assert.ok(render({ ...props, appId: "other" }).includes(`>${address}</code>`));
 });
 const NO_QUESTION = /What did I order most recently|>Copy</;
 const NO_APPROVAL = /What did I order most recently|can read your data now/;
