@@ -1,8 +1,10 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { REFERENCE_COLLECTION_PROFILE_SUPPORT } from "../runtime/collection-profile-support.ts";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -10,8 +12,12 @@ import type { SpineEventRecord } from "../lib/spine.ts";
 import type { RuntimeRunConnectorResult } from "../runtime/index.ts";
 import { runConnector } from "../runtime/index.ts";
 import { startServer as startServerUntyped } from "../server/index.ts";
+import { closePostgresStorage, getStorageBackendKind } from "../server/postgres-storage.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
 import { admitOwnerRunConnection } from "../server/stores/connector-instance-store.ts";
+import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
+import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
+import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 
 // Regression coverage for the live runtime path (reference-implementation/runtime/index.ts)
 // used by every real connector run, as distinct from the standalone
@@ -41,6 +47,7 @@ import { admitOwnerRunConnection } from "../server/stores/connector-instance-sto
 // the resolved result directly.
 
 const CHILD_B_STREAM_NAME_PATTERN = /child_b/;
+const STREAMLESS_OMISSION_PATTERN = /an unnamed stream reported an omission \(retryable_skip\)/;
 
 interface ClosableServer {
   asPort: number;
@@ -50,9 +57,11 @@ interface ClosableServer {
 }
 interface StartServerOptions {
   asPort?: number;
+  databaseUrl?: string;
   dbPath?: string;
   quiet?: boolean;
   rsPort?: number;
+  storageBackend?: "postgres";
 }
 const startServer = startServerUntyped as unknown as (opts: StartServerOptions) => Promise<ClosableServer>;
 
@@ -88,14 +97,14 @@ async function fetchJson<T = unknown>(url: string, opts: RequestInit = {}): Prom
 }
 
 async function issueOwnerToken(asUrl: string, subjectId = "u1"): Promise<string> {
-  const clientId = "cli_longview";
+  const clientId = "pdpp_cli";
   const { body: device } = await fetchJson<{ device_code: string; user_code: string }>(
     `${asUrl}/oauth/device_authorization`,
     {
       body: new URLSearchParams({ client_id: clientId }).toString(),
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       method: "POST",
-    }
+    },
   );
   const approveResp = await fetch(`${asUrl}/device/approve`, {
     body: new URLSearchParams({ subject_id: subjectId, user_code: device.user_code }).toString(),
@@ -116,7 +125,7 @@ async function issueOwnerToken(asUrl: string, subjectId = "u1"): Promise<string>
 }
 
 function fakeAdmitRunConnection(
-  ownerSubjectIdDefault = "u1"
+  ownerSubjectIdDefault = "u1",
 ): (input: {
   connectorId: string;
   connectorInstanceId: string | null;
@@ -140,29 +149,32 @@ function fakeAdmitRunConnection(
 // shape that discriminates it: one sibling that fully succeeds, one stream
 // that reports its own certified failure.
 function testManifest(connectorId: string) {
-  return {
-    connector_id: connectorId,
-    display_name: "Runtime stream isolation test",
-    manifest_uri: `https://registry.pdpp.dev/connectors/${connectorId}`,
-    protocol_version: "0.1.0",
-    streams: [
-      {
-        name: "sibling_a",
-        primary_key: ["id"],
-        schema: { properties: { id: { type: "string" } }, required: ["id"], type: "object" },
-        selection: { fields: true, resources: true },
-        semantics: "mutable_state",
-      },
-      {
-        name: "sibling_b",
-        primary_key: ["id"],
-        schema: { properties: { id: { type: "string" } }, required: ["id"], type: "object" },
-        selection: { fields: true, resources: true },
-        semantics: "mutable_state",
-      },
-    ],
-    version: "1.0.0",
-  };
+  return withFixtureSourceDeclaration(
+    {
+      connector_id: connectorId,
+      display_name: "Runtime stream isolation test",
+      manifest_uri: `https://registry.pdpp.dev/connectors/${connectorId}`,
+      protocol_version: "0.1.0",
+      streams: [
+        {
+          name: "sibling_a",
+          primary_key: ["id"],
+          schema: { properties: { id: { type: "string" } }, required: ["id"], type: "object" },
+          selection: { fields: true, resources: true },
+          semantics: "mutable_state",
+        },
+        {
+          name: "sibling_b",
+          primary_key: ["id"],
+          schema: { properties: { id: { type: "string" } }, required: ["id"], type: "object" },
+          selection: { fields: true, resources: true },
+          semantics: "mutable_state",
+        },
+      ],
+      version: "1.0.0",
+    },
+    { sourceId: `https://registry.pdpp.dev/connectors/${connectorId}` }
+  );
 }
 
 type RuntimeManifest = NonNullable<Parameters<typeof runConnector>[0]["manifest"]> & {
@@ -172,18 +184,21 @@ type RuntimeManifest = NonNullable<Parameters<typeof runConnector>[0]["manifest"
 type RuntimeManifestStream = NonNullable<RuntimeManifest["streams"]>[number];
 
 function completeManifest(connectorId: string, streams: RuntimeManifestStream[]): RuntimeManifest {
-  return {
-    connector_id: connectorId,
-    display_name: "Runtime stream isolation test",
-    manifest_uri: `https://registry.pdpp.dev/connectors/${connectorId}`,
-    protocol_version: "0.1.0",
-    streams: streams.map((stream) => ({
-      selection: { fields: true, resources: true },
-      semantics: "mutable_state",
-      ...stream,
-    })),
-    version: "1.0.0",
-  };
+  return withFixtureSourceDeclaration(
+    {
+      connector_id: connectorId,
+      display_name: "Runtime stream isolation test",
+      manifest_uri: `https://registry.pdpp.dev/connectors/${connectorId}`,
+      protocol_version: "0.1.0",
+      streams: streams.map((stream) => ({
+        selection: { fields: true, resources: true },
+        semantics: "mutable_state",
+        ...stream,
+      })),
+      version: "1.0.0",
+    },
+    { sourceId: `https://registry.pdpp.dev/connectors/${connectorId}` }
+  );
 }
 
 function writeConnectorStub(tmpDir: string, script: string): string {
@@ -199,7 +214,7 @@ rl.on('line', (line) => {
   ${script}
 });
 `,
-    "utf8"
+    "utf8",
   );
   return connectorPath;
 }
@@ -240,7 +255,7 @@ test("runConnector commits the untouched sibling's checkpoint when the other str
   process.stdout.write(JSON.stringify({ type: 'DONE', status: 'failed', records_emitted: 1, error: { code: 'stream_collection_failed', message: 'stream collection failed: sibling_b: upstream 500', retryable: true } }) + '\\n');
   rl.close();
   process.exit(1);
-`
+`,
   );
 
   try {
@@ -272,7 +287,7 @@ test("runConnector commits the untouched sibling's checkpoint when the other str
     assert.deepEqual(stateBody.state, { sibling_a: { cursor: "sibling_a_cursor" } });
 
     const { body: runTimeline } = await fetchJson<TraceTimelineBody>(
-      `${asUrl}/_ref/runs/${encodeURIComponent(result.run_id ?? "")}/timeline`
+      `${asUrl}/_ref/runs/${encodeURIComponent(result.run_id ?? "")}/timeline`,
     );
     const eventTypes = (runTimeline.data || []).map((event) => event.event_type);
     assert.ok(eventTypes.includes("run.state_advanced"), "expected the sibling commit to advance state");
@@ -311,7 +326,7 @@ test("runConnector withholds an unrelated DETAIL_COVERAGE shortfall during a cer
   process.stdout.write(JSON.stringify({ type: 'DONE', status: 'failed', records_emitted: 0, error: { code: 'stream_collection_failed', message: 'stream collection failed: sibling_b: upstream 500', retryable: true } }) + '\\n');
   rl.close();
   process.exit(1);
-`
+`,
   );
 
   try {
@@ -337,7 +352,7 @@ test("runConnector withholds an unrelated DETAIL_COVERAGE shortfall during a cer
     assert.deepEqual(stateBody.state, { sibling_a: { cursor: "sibling_a_cursor" } });
 
     const { body: runTimeline } = await fetchJson<TraceTimelineBody>(
-      `${asUrl}/_ref/runs/${encodeURIComponent(result.run_id ?? "")}/timeline`
+      `${asUrl}/_ref/runs/${encodeURIComponent(result.run_id ?? "")}/timeline`,
     );
     const eventTypes = (runTimeline.data || []).map((event) => event.event_type);
     assert.ok(eventTypes.includes("run.stream_skipped"), "the coverage shortfall must be reported");
@@ -365,7 +380,7 @@ test("runConnector withholds the failed stream's cursor even when the child leak
   process.stdout.write(JSON.stringify({ type: 'DONE', status: 'failed', records_emitted: 1, error: { code: 'stream_collection_failed', message: 'stream collection failed: sibling_b: upstream 500', retryable: true } }) + '\\n');
   rl.close();
   process.exit(1);
-`
+`,
   );
 
   try {
@@ -450,7 +465,7 @@ test("runConnector withholds a manifest-declared PARENT state_stream shared with
   process.stdout.write(JSON.stringify({ type: 'DONE', status: 'failed', records_emitted: 1, error: { code: 'stream_collection_failed', message: 'stream collection failed: child_b: upstream 500', retryable: true } }) + '\\n');
   rl.close();
   process.exit(1);
-`
+`,
   );
 
   try {
@@ -529,7 +544,7 @@ test("runConnector rejects a state_stream-declared child that emits its own DETA
   process.stdout.write(JSON.stringify({ type: 'DONE', status: 'failed', records_emitted: 1, error: { code: 'stream_collection_failed', message: 'stream collection failed: child_b: upstream 500', retryable: true } }) + '\\n');
   rl.close();
   process.exit(1);
-`
+`,
   );
 
   try {
@@ -558,7 +573,7 @@ test("runConnector rejects a state_stream-declared child that emits its own DETA
     assert.deepEqual(
       stateBody.state ?? {},
       {},
-      "no checkpoint may advance once the connector violates the static state_stream contract, not even runtime_parent's own STATE"
+      "no checkpoint may advance once the connector violates the static state_stream contract, not even runtime_parent's own STATE",
     );
   } finally {
     rmSync(tmpDir, { force: true, recursive: true });
@@ -615,7 +630,7 @@ test("runConnector withholds every declared parent of a failed shared detail str
   process.stdout.write(JSON.stringify({ type: 'DONE', status: 'failed', records_emitted: 0, error: { code: 'stream_collection_failed', message: 'stream collection failed: sibling_b: upstream 500', retryable: true } }) + '\\n');
   rl.close();
   process.exit(1);
-`
+`,
   );
 
   try {
@@ -640,11 +655,11 @@ test("runConnector withholds every declared parent of a failed shared detail str
     assert.deepEqual(
       stateBody.state ?? {},
       { sibling_a: { cursor: "sibling_a_cursor" } },
-      "every declared parent of the failed detail stream is withheld — including parent_b, which got no live coverage report this run — while an unrelated sibling still commits"
+      "every declared parent of the failed detail stream is withheld — including parent_b, which got no live coverage report this run — while an unrelated sibling still commits",
     );
 
     const { body: runTimeline } = await fetchJson<TraceTimelineBody>(
-      `${asUrl}/_ref/runs/${encodeURIComponent(runId)}/timeline`
+      `${asUrl}/_ref/runs/${encodeURIComponent(runId)}/timeline`,
     );
     const eventTypes = (runTimeline.data || []).map((event) => event.event_type);
     assert.ok(eventTypes.includes("run.failed"));
@@ -674,7 +689,7 @@ test("runConnector discards every staged checkpoint when DONE claims stream_coll
   process.stdout.write(JSON.stringify({ type: 'DONE', status: 'failed', records_emitted: 1, error: { code: 'stream_collection_failed', message: 'stream collection failed: sibling_b: upstream 500', retryable: true } }) + '\\n');
   rl.close();
   process.exit(1);
-`
+`,
   );
 
   try {
@@ -716,7 +731,7 @@ test("runConnector discards every staged checkpoint on an ordinary uncoded faile
   process.stdout.write(JSON.stringify({ type: 'DONE', status: 'failed', records_emitted: 1, error: { message: 'boom', retryable: true } }) + '\\n');
   rl.close();
   process.exit(1);
-`
+`,
   );
 
   try {
@@ -751,7 +766,7 @@ test("runConnector discards every staged checkpoint when the connector crashes w
   process.stdout.write(JSON.stringify({ type: 'STATE', stream: 'sibling_a', cursor: { cursor: 'sibling_a_cursor' } }) + '\\n');
   rl.close();
   process.exit(1);
-`
+`,
   );
 
   try {
@@ -778,3 +793,519 @@ test("runConnector discards every staged checkpoint when the connector crashes w
     await closeServer(server);
   }
 });
+
+// A retryable SKIP_RESULT is a reported omission. On a SUCCESSFUL DONE the
+// runtime previously recorded it only as a known gap and still committed the
+// stream's staged cursor, so the omitted rows sat behind a committed
+// checkpoint with no durable work item to replay them. The stream's cursor
+// must be withheld so the next run starts from the prior checkpoint.
+test("runConnector withholds a stream's cursor after a retryable SKIP_RESULT on a successful DONE, and the next run replays from the prior checkpoint", async () => {
+  const server = await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
+  const asUrl = `http://localhost:${server.asPort}`;
+  const rsUrl = `http://localhost:${server.rsPort}`;
+  const manifest = testManifest("runtime-retryable-skip-withholds-cursor-test");
+  const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-runtime-retryable-skip-"));
+  const startStatePath = join(tmpDir, "start-state.json");
+  const firstRunPath = writeConnectorStub(
+    tmpDir,
+    `
+  process.stdout.write(JSON.stringify({ type: 'RECORD', stream: 'sibling_a', key: 'a-1', data: { id: 'a-1' }, emitted_at: new Date().toISOString() }) + '\\n');
+  process.stdout.write(JSON.stringify({ type: 'STATE', stream: 'sibling_a', cursor: { cursor: 'sibling_a_cursor' } }) + '\\n');
+  process.stdout.write(JSON.stringify({ type: 'RECORD', stream: 'sibling_b', key: 'b-1', data: { id: 'b-1' }, emitted_at: new Date().toISOString() }) + '\\n');
+  process.stdout.write(JSON.stringify({ type: 'STATE', stream: 'sibling_b', cursor: { cursor: 'beyond_withheld_rows' } }) + '\\n');
+  process.stdout.write(JSON.stringify({ type: 'SKIP_RESULT', stream: 'sibling_b', reason: 'upstream_pressure', message: 'withheld rows after 429', recovery_hint: 'retry_by_runtime' }) + '\\n');
+  process.stdout.write(JSON.stringify({ type: 'DONE', status: 'succeeded', records_emitted: 2 }) + '\\n');
+  rl.close();
+  process.exit(0);
+`,
+  );
+
+  try {
+    const registerResp = await fetch(`${asUrl}/connectors`, {
+      body: JSON.stringify(manifest),
+      headers: { "Content-Type": "application/json" },
+      method: "POST",
+    });
+    assert.equal(registerResp.status, 201);
+    const ownerToken = await issueOwnerToken(asUrl);
+
+    const result = await runStub({ asUrl, connectorPath: firstRunPath, manifest, ownerToken, rsUrl });
+    assert.equal(result.status, "succeeded");
+    assert.equal(result.checkpoint_summary?.state_streams_staged, 2);
+    assert.equal(
+      result.checkpoint_summary?.state_streams_committed,
+      1,
+      "the stream that reported a retryable omission must not commit its cursor",
+    );
+
+    const stateResp = await fetch(`${rsUrl}/v1/state/${encodeURIComponent(manifest.connector_id)}`, {
+      headers: { Authorization: `Bearer ${ownerToken}` },
+    });
+    const stateBody = (await stateResp.json()) as { state?: Record<string, unknown> };
+    assert.deepEqual(stateBody.state, { sibling_a: { cursor: "sibling_a_cursor" } });
+
+    // Next run: START carries the committed state. sibling_b has no
+    // checkpoint, so the connector re-collects the omitted rows.
+    const replayPath = join(tmpDir, "replay-connector.mjs");
+    writeFileSync(
+      replayPath,
+      `
+import { writeFileSync } from 'node:fs';
+import { createInterface } from 'node:readline';
+const rl = createInterface({ input: process.stdin, terminal: false });
+rl.on('line', (line) => {
+  const msg = JSON.parse(line);
+  if (msg.type !== 'START') return;
+  writeFileSync(${JSON.stringify(startStatePath)}, JSON.stringify(msg));
+  process.stdout.write(JSON.stringify({ type: 'RECORD', stream: 'sibling_b', key: 'b-2', data: { id: 'b-2' }, emitted_at: new Date().toISOString() }) + '\\n');
+  process.stdout.write(JSON.stringify({ type: 'STATE', stream: 'sibling_b', cursor: { cursor: 'replayed' } }) + '\\n');
+  process.stdout.write(JSON.stringify({ type: 'DONE', status: 'succeeded', records_emitted: 1 }) + '\\n');
+  rl.close();
+  process.exit(0);
+});
+`,
+      "utf8",
+    );
+    const replay = (await runConnector({
+      admitRunConnection: fakeAdmitRunConnection(),
+      collectionMode: "incremental",
+      connectorId: manifest.connector_id,
+      connectorPath: replayPath,
+      manifest,
+      onInteraction: async () => ({}),
+      ownerToken,
+      persistState: true,
+      rsUrl,
+      state: stateBody.state ?? null,
+    })) as RunResult;
+    assert.equal(replay.status, "succeeded");
+    const replayStart = JSON.parse(readFileSync(startStatePath, "utf8")) as {
+      protocol_capabilities?: string[];
+      state?: Record<string, unknown> | null;
+      type: string;
+    };
+    assert.equal(replayStart.type, "START");
+    // START uses the same support declaration as the owner document.
+    assert.deepEqual(replayStart.protocol_capabilities, REFERENCE_COLLECTION_PROFILE_SUPPORT.protocol_capabilities);
+
+    const replayStartState = replayStart.state;
+    assert.ok(
+      !("sibling_b" in (replayStartState ?? {})),
+      "the replay run must start sibling_b from its prior checkpoint",
+    );
+
+    const afterReplay = (await (
+      await fetch(`${rsUrl}/v1/state/${encodeURIComponent(manifest.connector_id)}`, {
+        headers: { Authorization: `Bearer ${ownerToken}` },
+      })
+    ).json()) as { state?: Record<string, unknown> };
+    assert.deepEqual(afterReplay.state, {
+      sibling_a: { cursor: "sibling_a_cursor" },
+      sibling_b: { cursor: "replayed" },
+    });
+  } finally {
+    rmSync(tmpDir, { force: true, recursive: true });
+    await closeServer(server);
+  }
+});
+
+// A retryable SKIP_RESULT that names no stream still omitted rows that some
+// staged cursor owns. Nothing proves which, so no staged cursor may move; the
+// run stays successful and says why each cursor was withheld.
+test("runConnector withholds every staged cursor after a retryable SKIP_RESULT that names no stream", async () => {
+  const server = await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
+  const asUrl = `http://localhost:${server.asPort}`;
+  const rsUrl = `http://localhost:${server.rsPort}`;
+  const manifest = testManifest("runtime-streamless-retryable-skip-test");
+  const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-runtime-streamless-skip-"));
+  const connectorPath = writeConnectorStub(
+    tmpDir,
+    `
+  process.stdout.write(JSON.stringify({ type: 'STATE', stream: 'sibling_a', cursor: { cursor: 'sibling_a_cursor' } }) + '\\n');
+  process.stdout.write(JSON.stringify({ type: 'STATE', stream: 'sibling_b', cursor: { cursor: 'beyond_withheld_rows' } }) + '\\n');
+  process.stdout.write(JSON.stringify({ type: 'SKIP_RESULT', reason: 'upstream_pressure', message: 'withheld rows after 429', recovery_hint: 'retry_by_runtime' }) + '\\n');
+  process.stdout.write(JSON.stringify({ type: 'DONE', status: 'succeeded', records_emitted: 0 }) + '\\n');
+  rl.close();
+  process.exit(0);
+`,
+  );
+
+  try {
+    const registerResp = await fetch(`${asUrl}/connectors`, {
+      body: JSON.stringify(manifest),
+      headers: { "Content-Type": "application/json" },
+      method: "POST",
+    });
+    assert.equal(registerResp.status, 201);
+    const ownerToken = await issueOwnerToken(asUrl);
+
+    const result = await runStub({ asUrl, connectorPath, manifest, ownerToken, rsUrl });
+    assert.equal(result.status, "succeeded");
+    assert.equal(result.checkpoint_summary?.state_streams_staged, 2);
+    assert.equal(
+      result.checkpoint_summary?.state_streams_committed,
+      0,
+      "no staged cursor is proven clear of the omission",
+    );
+    const withheld = (result.known_gaps ?? []).filter((gap) => gap.kind === "checkpoint_withheld");
+    assert.deepEqual(withheld.map((gap) => gap.stream).sort(), ["sibling_a", "sibling_b"]);
+    for (const gap of withheld) {
+      assert.match(String(gap.message), STREAMLESS_OMISSION_PATTERN);
+    }
+  } finally {
+    rmSync(tmpDir, { force: true, recursive: true });
+    await closeServer(server);
+  }
+});
+
+// A SKIP_RESULT{stream_collection_failed} is a promise that the run ends as a
+// failed DONE with the same code. A succeeded DONE after it contradicts the
+// report, so the runtime rejects the envelope instead of committing cursors.
+test("runConnector rejects a succeeded DONE after a stream_collection_failed SKIP_RESULT", async () => {
+  await assert.rejects(
+    runSingleSkipCase("runtime-succeeded-done-after-stream-failure-test", {
+      message: "upstream 500",
+      reason: "stream_collection_failed",
+      stream: "sibling_b",
+    }),
+    /stream_collection_failed requires failed DONE/
+  );
+});
+
+// A connector's `out_of_scope` reason is a claim, not proof. sibling_b is in the
+// requested collection scope (the manifest declares it and nothing narrows it),
+// so a skip with no continuation is an omission from the requested collection.
+// The runtime's own scope decides this, never the reason text or the gap's
+// informational severity.
+test("runConnector withholds an in-scope stream's cursor when the connector claims out_of_scope", async () => {
+  const result = await runSingleSkipCase("runtime-lying-out-of-scope-withholds-cursor-test", {
+    message: "sibling_b is outside the requested collection scope",
+    reason: "out_of_scope",
+    recovery_hint: "not_retriable",
+    stream: "sibling_b",
+  });
+  assert.equal(result.status, "succeeded");
+  assert.equal(result.checkpoint_summary?.state_streams_staged, 2);
+  assert.equal(result.checkpoint_summary?.state_streams_committed, 1);
+  const withheld = (result.known_gaps ?? []).filter((gap) => gap.kind === "checkpoint_withheld");
+  assert.deepEqual(
+    withheld.map((gap) => gap.stream),
+    ["sibling_b"],
+    "an unproven out_of_scope claim must not release the in-scope cursor"
+  );
+});
+
+// There is no runtime-proven optional stream a connector can name in a
+// SKIP_RESULT. A stream the manifest declares unsupported in the default scope
+// is outside the START scope, so the runtime rejects a SKIP_RESULT that names
+// it. A connector therefore cannot use that route to make an omission look
+// optional, and no exemption from the omission guard exists.
+test("runConnector rejects a SKIP_RESULT that names a stream outside the default scope", async () => {
+  await assert.rejects(
+    runSingleSkipCase(
+      "runtime-default-scope-unsupported-skip-test",
+      { message: "this mode does not expose sibling_b", reason: "not_available", stream: "sibling_b" },
+      {
+        future_modes: ["api"],
+        mode: "archive",
+        reason: "external archive does not expose this stream",
+        state: "unsupported_in_mode",
+      }
+    ),
+    /SKIP_RESULT for undeclared stream: sibling_b/
+  );
+});
+
+// The `not_retriable` hint does not permit advancement. A non-informational
+// `not_available` skip with no durable continuation means sibling_b's rows were
+// not collected, so its cursor stays put even though the connector says the
+// source will never expose them. Only the informational reason above releases
+// the cursor. Hint and retryable flag are connector claims (Sections 5.5, 5.11).
+test("runConnector withholds a non-informational SKIP_RESULT cursor even when its hint says not_retriable", async () => {
+  const result = await runSingleSkipCase("runtime-permanent-skip-withholds-cursor-test", {
+    message: "provider never exposes this",
+    reason: "not_available",
+    recovery_hint: "not_retriable",
+    stream: "sibling_b",
+  });
+  assert.equal(result.status, "succeeded");
+  assert.equal(result.checkpoint_summary?.state_streams_staged, 2);
+  assert.equal(result.checkpoint_summary?.state_streams_committed, 1);
+  const withheld = (result.known_gaps ?? []).filter((gap) => gap.kind === "checkpoint_withheld");
+  assert.deepEqual(
+    withheld.map((gap) => gap.stream),
+    ["sibling_b"],
+    "only the stream whose rows went uncollected is withheld"
+  );
+});
+
+/**
+ * Runs one connector that stages cursors for sibling_a and sibling_b, then
+ * emits `skip` for sibling_b on a successful DONE, and returns the run result.
+ */
+async function runSingleSkipCase(
+  connectorId: string,
+  skip: Record<string, unknown>,
+  siblingBAvailability?: Record<string, unknown>
+): Promise<RunResult> {
+  const server = await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
+  const asUrl = `http://localhost:${server.asPort}`;
+  const rsUrl = `http://localhost:${server.rsPort}`;
+  const manifest = testManifest(connectorId);
+  if (siblingBAvailability) {
+    const sibling = manifest.streams.find((stream: { name: string }) => stream.name === "sibling_b");
+    Object.assign(sibling as object, { availability: siblingBAvailability });
+  }
+  const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-runtime-skip-case-"));
+  const connectorPath = writeConnectorStub(
+    tmpDir,
+    `
+  process.stdout.write(JSON.stringify({ type: 'STATE', stream: 'sibling_a', cursor: { cursor: 'sibling_a_cursor' } }) + '\\n');
+  ${siblingBAvailability ? "" : "process.stdout.write(JSON.stringify({ type: 'STATE', stream: 'sibling_b', cursor: { cursor: 'sibling_b_cursor' } }) + '\\n');"}
+  process.stdout.write(JSON.stringify({ type: 'SKIP_RESULT', ...${JSON.stringify(skip)} }) + '\\n');
+  process.stdout.write(JSON.stringify({ type: 'DONE', status: 'succeeded', records_emitted: 0 }) + '\\n');
+  rl.close();
+  process.exit(0);
+`,
+  );
+
+  try {
+    const registerResp = await fetch(`${asUrl}/connectors`, {
+      body: JSON.stringify(manifest),
+      headers: { "Content-Type": "application/json" },
+      method: "POST",
+    });
+    assert.equal(registerResp.status, 201);
+    const ownerToken = await issueOwnerToken(asUrl);
+    return await runStub({ asUrl, connectorPath, manifest, ownerToken, rsUrl });
+  } finally {
+    rmSync(tmpDir, { force: true, recursive: true });
+    await closeServer(server);
+  }
+}
+
+// The scheduler decides whether a failed run still counts toward back-off by
+// reading `connector_error.code` and `checkpoint_summary.commit_status` off the
+// run result (scheduler-backoff.ts, isCertifiedStreamFailureWithCommittedSiblings).
+// Pin that those two facts are what a certified failure with committed siblings
+// reports, and that, for a failed stream that staged a cursor before its
+// SKIP_RESULT, `checkpoint_stalled` still appears on the third consecutive run.
+// The next test covers the shape where the failed stream stages no cursor.
+test("a certified failure with committed siblings reports the scheduler's facts and stalls the failed stream's checkpoint at 3 runs", async () => {
+  const server = await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
+  const asUrl = `http://localhost:${server.asPort}`;
+  const rsUrl = `http://localhost:${server.rsPort}`;
+  const manifest = testManifest("runtime-stream-isolation-certified-stall-test");
+  const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-runtime-stream-isolation-stall-"));
+  const connectorPath = writeConnectorStub(
+    tmpDir,
+    `
+  process.stdout.write(JSON.stringify({ type: 'STATE', stream: 'sibling_a', cursor: { cursor: 'sibling_a_cursor' } }) + '\\n');
+  process.stdout.write(JSON.stringify({ type: 'STATE', stream: 'sibling_b', cursor: { cursor: 'sibling_b_cursor' } }) + '\\n');
+  process.stdout.write(JSON.stringify({ type: 'SKIP_RESULT', stream: 'sibling_b', reason: 'stream_collection_failed', message: 'upstream 500' }) + '\\n');
+  process.stdout.write(JSON.stringify({ type: 'DONE', status: 'failed', records_emitted: 0, error: { code: 'stream_collection_failed', message: 'stream collection failed: sibling_b: upstream 500', retryable: true } }) + '\\n');
+  rl.close();
+  process.exit(1);
+`,
+  );
+
+  try {
+    const registerResp = await fetch(`${asUrl}/connectors`, {
+      body: JSON.stringify(manifest),
+      headers: { "Content-Type": "application/json" },
+      method: "POST",
+    });
+    assert.equal(registerResp.status, 201);
+    const ownerToken = await issueOwnerToken(asUrl);
+
+    const reasons: (string | undefined)[] = [];
+    for (let run = 1; run <= 3; run += 1) {
+      // biome-ignore lint/performance/noAwaitInLoops: the stall streak is defined by run order.
+      const result = await runStub({ asUrl, connectorPath, manifest, ownerToken, rsUrl });
+      assert.equal(result.status, "failed", `run ${run}`);
+      assert.equal(result.connector_error?.code, "stream_collection_failed", `run ${run}`);
+      assert.equal(
+        (result.checkpoint_summary as { commit_status?: string } | undefined)?.commit_status,
+        "partially_committed",
+        `run ${run}: the sibling committed, the failed stream did not`,
+      );
+      assert.equal(result.checkpoint_summary?.state_streams_committed, 1, `run ${run}`);
+      const withheld = (result.known_gaps ?? []).find((gap) => gap.kind === "checkpoint_withheld");
+      reasons.push(withheld?.reason as string | undefined);
+    }
+    assert.deepEqual(reasons, ["checkpoint_withheld", "checkpoint_withheld", "checkpoint_stalled"]);
+  } finally {
+    rmSync(tmpDir, { force: true, recursive: true });
+    await closeServer(server);
+  }
+});
+
+// The natural early-failure shape: the failed stream never reaches a STATE, so
+// it stages no cursor and there is nothing to withhold. `checkpoint_stalled`
+// is a property of a staged-then-withheld cursor, so it does NOT fire here, however
+// many runs repeat. Pin what the owner does see on every run instead: the run is
+// failed and carries the failed stream's SKIP_RESULT gap plus the commit status.
+test("a certified failure whose failed stream stages no cursor reports the failure on every run and never stalls a checkpoint", async () => {
+  const server = await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
+  const asUrl = `http://localhost:${server.asPort}`;
+  const rsUrl = `http://localhost:${server.rsPort}`;
+  const manifest = testManifest("runtime-stream-isolation-certified-natural-shape-test");
+  const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-runtime-stream-isolation-natural-"));
+  const connectorPath = writeConnectorStub(
+    tmpDir,
+    `
+  process.stdout.write(JSON.stringify({ type: 'STATE', stream: 'sibling_a', cursor: { cursor: 'sibling_a_cursor' } }) + '\\n');
+  process.stdout.write(JSON.stringify({ type: 'SKIP_RESULT', stream: 'sibling_b', reason: 'stream_collection_failed', message: 'upstream 500' }) + '\\n');
+  process.stdout.write(JSON.stringify({ type: 'DONE', status: 'failed', records_emitted: 0, error: { code: 'stream_collection_failed', message: 'stream collection failed: sibling_b: upstream 500', retryable: true } }) + '\\n');
+  rl.close();
+  process.exit(1);
+`,
+  );
+
+  try {
+    const registerResp = await fetch(`${asUrl}/connectors`, {
+      body: JSON.stringify(manifest),
+      headers: { "Content-Type": "application/json" },
+      method: "POST",
+    });
+    assert.equal(registerResp.status, 201);
+    const ownerToken = await issueOwnerToken(asUrl);
+
+    for (let run = 1; run <= 4; run += 1) {
+      // biome-ignore lint/performance/noAwaitInLoops: the streak is defined by run order.
+      const result = await runStub({ asUrl, connectorPath, manifest, ownerToken, rsUrl });
+      const gaps = result.known_gaps ?? [];
+      assert.equal(result.status, "failed", `run ${run}`);
+      assert.equal(
+        (result.checkpoint_summary as { commit_status?: string } | undefined)?.commit_status,
+        "committed",
+        `run ${run}: the one staged cursor is the sibling's and it committed`,
+      );
+      assert.deepEqual(
+        gaps.filter((gap) => gap.kind === "checkpoint_withheld"),
+        [],
+        `run ${run}: no staged cursor is withheld, so no checkpoint_withheld or checkpoint_stalled gap`,
+      );
+      const skipGap = gaps.find((gap) => gap.kind === "skip_result");
+      assert.equal(skipGap?.reason, "stream_collection_failed", `run ${run}: the failed stream stays reported`);
+      assert.equal(skipGap?.stream, "sibling_b", `run ${run}`);
+    }
+  } finally {
+    rmSync(tmpDir, { force: true, recursive: true });
+    await closeServer(server);
+  }
+});
+
+const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
+
+// child_c maps to parent_a, and the connector stages parent_a's cursor while
+// child_c's records are still buffered in the runtime (far under the batch
+// size). A failed DONE does not flush, so a STATE that flushed only its own
+// stream would let the certified-failure commit move parent_a past records
+// that never reached the store: the next run starts after them and nothing
+// replays them.
+async function assertChildStoredBeforeParentCommit(
+  storage: Pick<StartServerOptions, "databaseUrl" | "dbPath" | "storageBackend">,
+  expectedBackend: "postgres" | "sqlite",
+): Promise<void> {
+  const server = await startServer({ asPort: 0, quiet: true, rsPort: 0, ...storage });
+  // Each acquired resource closes in its own finally, entered immediately
+  // after the acquisition, so a failure in any later setup step cannot leak it.
+  try {
+    assert.equal(getStorageBackendKind(), expectedBackend, "the run uses the backend under test");
+    const asUrl = `http://localhost:${server.asPort}`;
+    const rsUrl = `http://localhost:${server.rsPort}`;
+    const manifest = completeManifest("runtime-stream-isolation-child-flush-before-parent-commit-test", [
+      {
+        name: "parent_a",
+        primary_key: ["id"],
+        schema: { properties: { id: { type: "string" } }, required: ["id"], type: "object" },
+      },
+      {
+        coverage_strategy: "checkpoint_window",
+        name: "child_c",
+        primary_key: ["id"],
+        schema: { properties: { id: { type: "string" } }, required: ["id"], type: "object" },
+        state_stream: "parent_a",
+      },
+      {
+        name: "sibling_b",
+        primary_key: ["id"],
+        schema: { properties: { id: { type: "string" } }, required: ["id"], type: "object" },
+      },
+    ]);
+    const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-runtime-child-flush-before-parent-commit-"));
+    try {
+      const connectorPath = writeConnectorStub(
+        tmpDir,
+        `
+  process.stdout.write(JSON.stringify({ type: 'RECORD', stream: 'child_c', key: 'c-1', data: { id: 'c-1' }, emitted_at: new Date().toISOString() }) + '\\n');
+  process.stdout.write(JSON.stringify({ type: 'STATE', stream: 'parent_a', cursor: { cursor: 'parent_a_cursor' } }) + '\\n');
+  process.stdout.write(JSON.stringify({ type: 'SKIP_RESULT', stream: 'sibling_b', reason: 'stream_collection_failed', message: 'upstream 500' }) + '\\n');
+  process.stdout.write(JSON.stringify({ type: 'DONE', status: 'failed', records_emitted: 1, error: { code: 'stream_collection_failed', message: 'stream collection failed: sibling_b: upstream 500', retryable: true } }) + '\\n');
+  rl.close();
+  process.exit(1);
+`,
+      );
+
+      const registerResp = await fetch(`${asUrl}/connectors`, {
+        body: JSON.stringify(manifest),
+        headers: { "Content-Type": "application/json" },
+        method: "POST",
+      });
+      assert.equal(registerResp.status, 201);
+      const ownerToken = await issueOwnerToken(asUrl);
+
+      const result = await runStub({ asUrl, connectorPath, manifest, ownerToken, rsUrl });
+      assert.equal(result.status, "failed");
+      assert.equal(result.checkpoint_summary?.state_streams_committed, 1, "parent_a is unaffected by sibling_b");
+
+      const recordsResp = await fetch(
+        `${rsUrl}/v1/streams/child_c/records?connector_id=${encodeURIComponent(manifest.connector_id)}`,
+        { headers: { Authorization: `Bearer ${ownerToken}` } },
+      );
+      const records = (await recordsResp.json()) as { data?: { id?: string }[] };
+      assert.deepEqual(
+        (records.data ?? []).map((record) => record.id),
+        ["c-1"],
+        "the child's record is stored before the parent cursor that passes it commits",
+      );
+
+      const { body: runTimeline } = await fetchJson<TraceTimelineBody>(
+        `${asUrl}/_ref/runs/${encodeURIComponent(result.run_id ?? "")}/timeline`,
+      );
+      const eventTypes = (runTimeline.data || []).map((event) => `${event.event_type}:${event.stream_id ?? ""}`);
+      const ingested = eventTypes.indexOf("run.batch_ingested:child_c");
+      const advanced = eventTypes.indexOf("run.state_advanced:parent_a");
+      assert.ok(ingested >= 0, "the child's batch was ingested");
+      assert.ok(advanced > ingested, "the child's batch is ingested before the parent cursor advances");
+    } finally {
+      rmSync(tmpDir, { force: true, recursive: true });
+    }
+  } finally {
+    await closeServer(server);
+  }
+}
+
+test("runConnector stores a child's buffered records before it commits the parent checkpoint of a certified failure", async () => {
+  await assertChildStoredBeforeParentCommit({ dbPath: ":memory:" }, "sqlite");
+});
+
+if (POSTGRES_URL) {
+  test("runConnector stores a child's buffered records before it commits the parent checkpoint of a certified failure (Postgres)", async () => {
+    await withTemporaryPostgresDatabase(
+      {
+        closeConnections: closePostgresStorage,
+        connectionString: POSTGRES_URL,
+        databaseName: "pdpp_test_child_flush_before_parent_commit",
+      },
+      (databaseUrl) => assertChildStoredBeforeParentCommit({ databaseUrl, storageBackend: "postgres" }, "postgres"),
+    );
+  });
+} else {
+  test("certified-failure child flush ordering on Postgres (skipped: PDPP_TEST_POSTGRES_URL unset)", {
+    skip: true,
+  }, () => {
+    // See the SQLite proof above and the repo's Postgres test convention.
+  });
+}

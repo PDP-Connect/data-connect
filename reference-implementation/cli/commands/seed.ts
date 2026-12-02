@@ -5,11 +5,10 @@ import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { SUPPORTED_SEED_CONNECTOR_KEYS } from "../../connectors/seed/index.ts";
-import { resolveActiveInstallFirstConnectorPath } from "../../runtime/controller.ts";
-import { getActiveConnectorActivationToken } from "../../server/connector-install/activation-authority.ts";
 import { canonicalConnectorKey } from "../../server/connector-key.ts";
 import { initDb } from "../../server/db.ts";
 import { initPostgresStorage, isPostgresStorageBackend, resolveStorageBackend } from "../../server/postgres-storage.ts";
+import { CONSOLE_OWNER_CLIENT_ID } from "../../server/reference-local-defaults.ts";
 import {
   admitOwnerRunConnection,
   createPostgresConnectorInstanceStore,
@@ -84,7 +83,6 @@ function readDefaultConnectors(): string[] {
 }
 
 const DEFAULT_CONNECTORS = readDefaultConnectors();
-const OWNER_BOOTSTRAP_CLIENT = "pdpp-polyfill-owner-bootstrap";
 
 // A connector manifest, loaded from manifests/<name>.json: only the fields
 // this command actually reads are typed; the manifest is otherwise passed
@@ -108,7 +106,6 @@ type RunConnectorFn = (args: {
     ownerSubjectId: string | null;
   }) => Promise<{ connectorId: string; connectorInstanceId: string; ownerSubjectId: string }>;
   connectorPath: string;
-  verifyLaunchAuthority?: () => Promise<void>;
   connectorId: string;
   ownerToken: string;
   manifest: SeedManifest;
@@ -170,12 +167,6 @@ async function seedOneConnector(
     const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as SeedManifest;
 
     await registerManifest(asUrl, manifest);
-    const connectorId = canonicalConnectorKey(manifest.connector_id) ?? manifest.connector_id;
-    const connectorPath = await resolveActiveInstallFirstConnectorPath(connectorId, manifest);
-    if (connectorPath !== SEED_CONNECTOR_PATH) {
-      throw new Error(`Seed connector is unavailable for ${connectorId}; its activation requires operator review`);
-    }
-    const activationToken = await getActiveConnectorActivationToken(connectorId);
 
     const connectorInstanceStore = isPostgresStorageBackend()
       ? createPostgresConnectorInstanceStore()
@@ -208,21 +199,12 @@ async function seedOneConnector(
       // against the SAME canonical key here rather than the raw manifest
       // value — otherwise the store resolves a different connector than the
       // one runConnector actually starts.
-      connectorId,
-      connectorPath,
+      connectorId: canonicalConnectorKey(manifest.connector_id) ?? manifest.connector_id,
+      connectorPath: SEED_CONNECTOR_PATH,
       manifest,
       ownerToken,
       rsUrl,
       state: null,
-      verifyLaunchAuthority: async () => {
-        const currentPath = await resolveActiveInstallFirstConnectorPath(connectorId, manifest);
-        if (
-          currentPath !== connectorPath ||
-          (await getActiveConnectorActivationToken(connectorId)) !== activationToken
-        ) {
-          throw new Error(`Seed connector activation changed before launch for ${connectorId}`);
-        }
-      },
     });
 
     const recordCount = typeof result.records === "number" ? result.records : null;
@@ -386,7 +368,13 @@ async function registerManifest(asUrl: string | true, manifest: SeedManifest): P
     method: "POST",
   });
   const text = await res.text();
-  // 409 on re-register is fine — manifest version unchanged.
+  // 409 on re-register is fine — manifest version unchanged. A 409
+  // declaration_equivocation is not: the content changed under the same version.
+  if (res.status === 409 && text.includes("declaration_equivocation")) {
+    throw new Error(
+      `register manifest rejected: the connector declares different content under an already-registered version. Bump \`version\` in the manifest and seed again. ${text}`
+    );
+  }
   if (res.status !== 201 && res.status !== 200 && res.status !== 409) {
     throw new Error(`register manifest failed ${res.status}: ${text}`);
   }
@@ -402,7 +390,7 @@ interface TokenResponseBody {
 }
 
 async function issueOwnerToken(asUrl: string | true, subjectId: CliFlags["subject"] | string): Promise<string> {
-  const clientId = OWNER_BOOTSTRAP_CLIENT;
+  const clientId = CONSOLE_OWNER_CLIENT_ID;
 
   const deviceRes = await fetch(`${asUrl}/oauth/device_authorization`, {
     body: new URLSearchParams({ client_id: clientId }).toString(),

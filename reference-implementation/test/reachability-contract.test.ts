@@ -7,12 +7,30 @@ import test from "node:test"
 import { resolvePublicUrl } from "../server/metadata.ts"
 import {
   ReachabilityContractError,
+  defaultAsPublicUrl,
   evaluateReachabilityRequest,
   isRemoteOriginRequest,
   parseReachabilityContract,
+  selfCallUrlHostForBindHost,
   validateReachabilityContract,
   type ReachabilityContract,
 } from "../server/reachability-contract.ts"
+
+test("default AS public URL uses only specific loopback bind addresses", () => {
+  assert.equal(defaultAsPublicUrl("127.0.0.1", 7662), "http://127.0.0.1:7662")
+  assert.equal(defaultAsPublicUrl("::1", 7662), "http://[::1]:7662")
+  assert.equal(defaultAsPublicUrl("0.0.0.0", 7662), "http://localhost:7662")
+  assert.equal(defaultAsPublicUrl("::", 7662), "http://localhost:7662")
+  assert.equal(defaultAsPublicUrl("192.0.2.1", 7662), "http://localhost:7662")
+})
+
+test("self-call URL host maps wildcard binds and brackets IPv6 literals", () => {
+  assert.equal(selfCallUrlHostForBindHost("0.0.0.0"), "127.0.0.1")
+  assert.equal(selfCallUrlHostForBindHost("::"), "[::1]")
+  assert.equal(selfCallUrlHostForBindHost("127.0.0.1"), "127.0.0.1")
+  assert.equal(selfCallUrlHostForBindHost("::1"), "[::1]")
+  assert.equal(selfCallUrlHostForBindHost("reference.internal"), "reference.internal")
+})
 
 function request(
   headers: Record<string, string>,
@@ -160,6 +178,19 @@ test("R3d a bind-all posture (0.0.0.0) does not get the loopback Host exemption"
     hosted: true,
   })
   assert.equal(decision?.status, 400)
+  assert.equal(decision?.code, "invalid_host")
+})
+
+test("a wildcard bind accepts its mapped Host only from an actual loopback peer", () => {
+  const contract = hostedContract({
+    PDPP_BIND_HOST: "0.0.0.0",
+    PDPP_TRUSTED_HOSTS: "vault.example",
+  })
+  const selfCall = request({ host: "127.0.0.1:38365" }, "::ffff:127.0.0.1")
+  assert.equal(evaluateReachabilityRequest(selfCall, contract, { hosted: true }), null)
+
+  const remote = request({ host: "127.0.0.1:38365" }, "203.0.113.9")
+  const decision = evaluateReachabilityRequest(remote, contract, { hosted: true })
   assert.equal(decision?.code, "invalid_host")
 })
 

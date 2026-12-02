@@ -1,0 +1,36 @@
+@media (prefers-reduced-motion: no-preference) {
+  @media (hover: hover) and (pointer: fine) {
+    :is(button, [role="button"], input[type="submit"], input[type="button"], summary, .pdpp-btn, .rr-g-inline, .hosted-ui-button):not(:disabled):not([aria-disabled="true"]):active:hover {
+      transform: scale(0.97);
+      transition: transform var(--duration-press) var(--ease-enter);
+    }
+  }
+
+  @media (hover: none), (pointer: coarse) {
+    :is(button, [role="button"], input[type="submit"], input[type="button"], summary, .pdpp-btn, .rr-g-inline, .hosted-ui-button):not(:disabled):not([aria-disabled="true"]):active:not(:focus-visible) {
+      transform: scale(0.97);
+      transition: transform var(--duration-press) var(--ease-enter);
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation: none !important;
+    transition-property: opacity !important;
+    transition-duration: var(--duration-small) !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+:root { --focus-ring: 2px solid var(--ring, var(--primary)); --focus-ring-offset: -2px; }
+:is(button, a[href], input, select, textarea, summary, [tabindex], [role="button"]):focus-visible,
+label:has(input:focus-visible) {
+  outline: var(--focus-ring) !important;
+  outline-offset: var(--focus-ring-offset) !important;
+}
+
+.animate-pulse { animation: craft-pulse var(--duration-pulse) var(--ease-enter) infinite; }
+@keyframes craft-pulse { 50% { opacity: 0.5; } }
+
+.animate-spin { animation: spin var(--duration-spinner) var(--ease-spin) infinite; }

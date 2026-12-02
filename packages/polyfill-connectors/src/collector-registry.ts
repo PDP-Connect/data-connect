@@ -4,12 +4,11 @@
 /**
  * Registry of connectors that support PDPP local (device-side) collection.
  *
- * This is the single source of truth for *which* connectors participate in
- * local collection and *how* — assembled from each connector's own
- * {@link LocalCollectorDefinition}. It intentionally lives in
- * `@pdpp/polyfill-connectors` (which owns the connectors), not in the generic
- * `@pdpp/local-collector` runtime: the connector defines its collector; the
- * runtime discovers definitions.
+ * This is the single source of truth for which connectors participate in
+ * local collection and how. Definitions are runtime metadata; connector code
+ * is installed from signed Collection Profiles. This registry intentionally
+ * stays out of the generic `@pdpp/local-collector` runtime, which discovers
+ * definitions without depending on connector source.
  *
  * Browser-bound connectors are intentionally absent: each gets its own
  * publishability review before being added, and the published `@pdpp/local-collector`
@@ -17,12 +16,6 @@
  */
 
 import type { LocalCollectorDefinition } from "@pdpp/connector-protocol/collector-definition";
-import { applePhotosCollectorDefinition } from "../connectors/apple_photos/collector-definition.ts";
-import { claudeCodeCollectorDefinition } from "../connectors/claude_code/collector-definition.ts";
-import { codexCollectorDefinition } from "../connectors/codex/collector-definition.ts";
-import { googleMessagesCollectorDefinition } from "../connectors/google_messages/collector-definition.ts";
-import { googleTakeoutCollectorDefinition } from "../connectors/google_takeout/collector-definition.ts";
-import { imessageCollectorDefinition } from "../connectors/imessage/collector-definition.ts";
 
 export type {
 	LocalCollectorBinding,
@@ -66,12 +59,87 @@ export type {
  */
 export const LOCAL_COLLECTOR_DEFINITIONS: readonly LocalCollectorDefinition[] =
 	Object.freeze([
-		claudeCodeCollectorDefinition,
-		codexCollectorDefinition,
-		googleTakeoutCollectorDefinition,
-		imessageCollectorDefinition,
-		applePhotosCollectorDefinition,
-		googleMessagesCollectorDefinition,
+		{
+			connector_id: "claude-code",
+			entry: "claude-code",
+			bindings: { filesystem: { required: true } },
+			protocol_capabilities: [],
+			streams: [
+				"sessions",
+				"messages",
+				"attachments",
+				"memory_notes",
+				"skills",
+				"slash_commands",
+				"usage",
+				"file_history",
+				"cache_inventory",
+				"backup_inventory",
+				"config_inventory",
+			],
+			time_scopable_streams: ["sessions", "messages", "attachments"],
+			source_root_scopable_streams: ["sessions", "messages", "attachments"],
+			enforces_source_roots: true,
+		},
+		{
+			connector_id: "codex",
+			entry: "codex",
+			bindings: { filesystem: { required: true } },
+			protocol_capabilities: [],
+			streams: [
+				"sessions",
+				"messages",
+				"function_calls",
+				"rules",
+				"prompts",
+				"skills",
+				"history",
+				"session_index",
+				"shell_snapshots",
+				"config_inventory",
+				"cache_inventory",
+			],
+			time_scopable_streams: ["sessions", "messages", "function_calls"],
+			source_root_scopable_streams: ["sessions", "messages", "function_calls"],
+			enforces_source_roots: true,
+		},
+		{
+			connector_id: "google-takeout",
+			entry: "google-takeout",
+			bindings: { filesystem: { required: true } },
+			protocol_capabilities: [],
+			streams: [
+				"location_history",
+				"youtube_watch_history",
+				"search_history",
+				"photos",
+			],
+			time_scopable_streams: ["location_history", "youtube_watch_history", "search_history", "photos"],
+		},
+		{
+			connector_id: "imessage",
+			entry: "imessage",
+			bindings: { filesystem: { required: true } },
+			protocol_capabilities: [],
+			streams: ["messages", "participants", "attachments"],
+			time_scopable_streams: ["messages"],
+		},
+		{
+			connector_id: "apple-photos",
+			entry: "apple-photos",
+			bindings: { filesystem: { required: true } },
+			protocol_capabilities: [],
+			streams: ["photos"],
+			time_scopable_streams: ["photos"],
+		},
+		{
+			connector_id: "google-messages",
+			entry: "google-messages",
+			bindings: { filesystem: { required: true } },
+			protocol_capabilities: [],
+			streams: ["messages"],
+			time_scopable_streams: ["messages"],
+		},
 	]);
 
 /**
@@ -81,8 +149,7 @@ export const LOCAL_COLLECTOR_DEFINITIONS: readonly LocalCollectorDefinition[] =
  * A connector's definition is the single source of truth for what an
  * unscoped run requests, so every runner in this package reads it from here
  * rather than keeping a table of its own: a hand-copied list drifts
- * silently, and a run that omits `coverage_diagnostics` leaves the drained
- * collector on `coverage_unknown`.
+ * silently. A run requests exactly the released profile's declared streams.
  *
  * Throws for an unknown id rather than returning an empty scope — a runner
  * asking for a connector this registry does not carry is a wiring bug, and

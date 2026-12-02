@@ -6,13 +6,19 @@
 import { revalidatePath } from "next/cache";
 import {
   addConnectorLocalSource,
-  installConnector,
+  ConnectorAddReleaseChangedError,
+  ConnectorDownloadError,
+  installConnectorForAdd,
   reloadConnectorLocalSource,
   removeConnectorLocalSource,
   selectConnectorLocalSource,
   updateConnector,
+  uninstallConnector,
 } from "../../lib/connector-install-client.ts";
+import type { ConnectorUpdateResult } from "../../lib/connector-install-contract.ts";
+import { connectorUpdateFailure } from "../../lib/connector-install-transient.ts";
 import { requireDashboardAccess } from "../../lib/dashboard-access.ts";
+import { installFailureCopy } from "./connect-copy.ts";
 
 export type ConnectorInstallActionResult = { ok: true } | { ok: false; message: string };
 
@@ -23,7 +29,7 @@ function actionMessage(err: unknown): string {
 export async function installConnectorAction(
   connectorId: string,
   digest: string
-): Promise<ConnectorInstallActionResult> {
+): Promise<ConnectorInstallActionResult | { diskSpace?: true; downloadFailed?: true; releaseChanged?: true; message: string; ok: false }> {
   await requireDashboardAccess("/sources/add");
   const normalizedConnectorId = connectorId.trim();
   const normalizedDigest = digest.trim();
@@ -34,28 +40,51 @@ export async function installConnectorAction(
     };
   }
   try {
-    await installConnector({
+    await installConnectorForAdd({
       connectorId: normalizedConnectorId,
       digest: normalizedDigest,
     });
     revalidatePath("/sources/add");
     return { ok: true };
   } catch (err) {
-    return { message: actionMessage(err), ok: false };
+    if (err instanceof ConnectorAddReleaseChangedError) {
+      return { message: installFailureCopy.releaseChanged, ok: false, releaseChanged: true };
+    }
+    if (/ENOSPC|no space left on device/i.test(actionMessage(err))) {
+      return { diskSpace: true, message: installFailureCopy.diskSpace, ok: false };
+    }
+    if (err instanceof ConnectorDownloadError) {
+      return { downloadFailed: true, message: installFailureCopy.download, ok: false };
+    }
+    return { message: "", ok: false };
   }
 }
 
-export async function updateConnectorAction(connectorId: string): Promise<ConnectorInstallActionResult> {
-  await requireDashboardAccess("/sources/add");
+export async function updateConnectorAction(connectorId: string): Promise<ConnectorUpdateResult> {
+  await requireDashboardAccess("/settings/packages");
   const normalizedConnectorId = connectorId.trim();
   if (!normalizedConnectorId) {
     return {
       message: "The connector package target is incomplete. Reload the catalog and try again.",
       ok: false,
+      reason: "no_target",
     };
   }
   try {
-    await updateConnector(normalizedConnectorId);
+    const installed = await updateConnector(normalizedConnectorId);
+    revalidatePath("/sources/add");
+    return { ok: true, version: installed.version };
+  } catch (err) {
+    return { message: actionMessage(err), ok: false, reason: connectorUpdateFailure(err) };
+  }
+}
+
+export async function uninstallConnectorAction(connectorKey: string): Promise<ConnectorInstallActionResult> {
+  await requireDashboardAccess("/sources/add");
+  const normalizedKey = connectorKey.trim();
+  if (!normalizedKey) return { message: "The connector package target is incomplete.", ok: false };
+  try {
+    await uninstallConnector(normalizedKey);
     revalidatePath("/sources/add");
     return { ok: true };
   } catch (err) {

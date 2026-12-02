@@ -20,16 +20,31 @@
  */
 
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 
 import { emitSpineEvent, getRunTerminalEvent, listSpineEventsPage } from "../lib/spine.ts";
-import { __resetControllerInteractionStateForTests, createController } from "../runtime/controller.ts";
+import {
+  __resetControllerInteractionStateForTests,
+  createController,
+  type PendingInteractionProjection,
+} from "../runtime/controller.ts";
 import type { RuntimeRunConnectorResult } from "../runtime/index.ts";
+import { createScheduler } from "../runtime/scheduler.ts";
+import type { RunRecord } from "../runtime/scheduler-domain-types.ts";
+import { resolveRunConnectorOptions } from "../server/connector-run-config.ts";
 import { closeDb, initDb } from "../server/db.ts";
-import type { ActiveRunRecord, SchedulerStore } from "../server/stores/scheduler-store.ts";
+import {
+  createRunManagedConnectorViaController,
+  projectManagedRuntimeFailure,
+} from "../server/scheduler-manager-factory.ts";
+import {
+  type ConfigRevision,
+  getDefaultConnectorInstanceConfigStore,
+} from "../server/stores/connector-instance-config-store.ts";
+import { type ActiveRunRecord, createSqliteSchedulerStore, type SchedulerStore } from "../server/stores/scheduler-store.ts";
 
 const REGEXP_1 = /run_id=run_launch_crash/;
 const REGEXP_2 = /executable missing/;
@@ -44,6 +59,32 @@ const MANIFEST = {
 };
 
 const TERMINAL_EVENT_TYPES = new Set(["run.completed", "run.failed", "run.cancelled", "run.abandoned"]);
+
+test("managed runtime failure projection preserves runtime facts without accepting connector retry claims", () => {
+  const terminalData = {
+    failure_message: "The connector configuration store could not be read.",
+    reason: "store_unreadable",
+    runtime_failure: { retryable: true },
+  };
+  assert.deepEqual(projectManagedRuntimeFailure(terminalData, null), {
+    failure_message: terminalData.failure_message,
+    failure_reason: "store_unreadable",
+    runtime_retryable: true,
+  });
+  assert.equal(
+    projectManagedRuntimeFailure({ ...terminalData, runtime_failure: { retryable: false } }, null).runtime_retryable,
+    false
+  );
+  assert.equal(
+    projectManagedRuntimeFailure({ ...terminalData, runtime_failure: undefined }, null).runtime_retryable,
+    null
+  );
+  assert.equal(projectManagedRuntimeFailure(terminalData, { retryable: true }).runtime_retryable, null);
+  assert.deepEqual(
+    projectManagedRuntimeFailure({ failure_message: 42, reason: 42, runtime_failure: { retryable: "true" } }, null),
+    { failure_message: null, failure_reason: null, runtime_retryable: null }
+  );
+});
 
 function createSchedulerStore(): SchedulerStore {
   const activeRuns = new Map<string, ActiveRunRecord>();
@@ -90,14 +131,150 @@ function fakeAdmitRunConnection(): (input: {
 }
 
 function freshDb(t: TestContext) {
+  const directory = mkdtempSync(join(tmpdir(), "pdpp-launch-failure-"));
   closeDb();
-  initDb(join(mkdtempSync(join(tmpdir(), "pdpp-launch-failure-")), "pdpp.sqlite"));
+  initDb(join(directory, "pdpp.sqlite"));
   __resetControllerInteractionStateForTests();
   t.after(() => {
     __resetControllerInteractionStateForTests();
     closeDb();
+    rmSync(directory, { force: true, recursive: true });
   });
 }
+
+function scheduleConfigLaunches(t: TestContext) {
+  freshDb(t);
+  const connectorInstanceId = "cin_config_launch";
+  const schedulerStore = createSqliteSchedulerStore();
+  const records: RunRecord[] = [];
+  const launches: { at: number; runId: string }[] = [];
+  const manifest = {
+    ...MANIFEST,
+    capabilities: { refresh_policy: { background_safe: true, recommended_mode: "automatic" as const } },
+  };
+  const controller = createController({
+    admitRunConnection: fakeAdmitRunConnection(),
+    connectorPathResolver: () => "fixture-connector.js",
+    logger: { error: () => undefined, warn: () => undefined },
+    runConnectorImpl: async (opts) => {
+      assert.ok(opts.runId);
+      launches.push({ at: Date.now(), runId: opts.runId });
+      await resolveRunConnectorOptions({ connectorInstanceId: opts.connectorInstanceId });
+      await emitSpineEvent({
+        actor_id: CONNECTOR_ID,
+        actor_type: "runtime",
+        data: { connector_instance_id: connectorInstanceId, records_emitted: 0 },
+        event_type: "run.completed",
+        object_id: opts.runId,
+        object_type: "run",
+        run_id: opts.runId,
+        status: "completed",
+      });
+      return { records_emitted: 0, status: "succeeded" };
+    },
+    schedulerStore,
+  });
+  const scheduler = createScheduler({
+    connectors: [
+      {
+        connectorId: CONNECTOR_ID,
+        connectorInstanceId,
+        connectorPath: "fixture-connector.js",
+        intervalMs: 25,
+        manifest,
+        maxRetries: 1,
+        ownerSubjectId: "owner_local",
+        ownerToken: "owner-token",
+      },
+    ],
+    onInteraction: () => undefined,
+    onRunComplete: (record) => records.push(record),
+    readinessChecker: () => ({ ready: true }),
+    runManagedConnectorViaController: createRunManagedConnectorViaController({
+      ...controller,
+      browserSurfaceLeaseManager: { isManagedConnector: () => true },
+      runNow: async (id, opts) => {
+        const handle = await controller.runNow(id, { ...opts, manifest });
+        assert.ok(handle.status);
+        return { ...handle, status: handle.status };
+      },
+    }) ?? null,
+    schedulerStore,
+  });
+  t.after(() => scheduler.stop());
+  return { connectorInstanceId, launches, records, scheduler, schedulerStore };
+}
+
+async function waitForScheduledConfig(check: () => boolean) {
+  const deadline = Date.now() + 3000;
+  while (!check()) {
+    assert.ok(Date.now() < deadline, "scheduled config outcome did not arrive");
+    // biome-ignore lint/performance/noAwaitInLoops: Poll until the scheduler observes the fixture change.
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
+test("an unreadable config store records a typed terminal and retries with scheduler backoff", async (t) => {
+  const { connectorInstanceId, launches, records, scheduler, schedulerStore } = scheduleConfigLaunches(t);
+  t.mock.method(getDefaultConnectorInstanceConfigStore(), "getActiveRevision", () =>
+    Promise.reject(new Error("fixture storage unavailable"))
+  );
+  scheduler.start();
+  await waitForScheduledConfig(() => records.length > 0);
+  scheduler.stop();
+
+  assert.equal(launches.length, 2);
+  const [initial, retry] = launches;
+  assert.ok(initial && retry);
+  assert.ok(retry.at - initial.at >= 950, "the retry uses the normal one-second backoff");
+  const terminal = await getRunTerminalEvent(initial.runId);
+  assert.equal(terminal?.event_type, "run.failed");
+  assert.equal(terminal?.data?.reason, "store_unreadable");
+  assert.equal(records[0]?.attempt, 2);
+  assert.equal(records[0]?.connectorError, null, "a runtime store failure is not a connector terminal claim");
+  const stored = await schedulerStore.getLatestRunHistoryForConnection(connectorInstanceId, "failed");
+  assert.equal(stored?.failureReason, "store_unreadable");
+  assert.equal(stored?.error, "The connector configuration store could not be read.");
+});
+
+test("automatic runs skip an invalid revision once and resume when the active revision changes", async (t) => {
+  const { connectorInstanceId, launches, records, scheduler, schedulerStore } = scheduleConfigLaunches(t);
+  let active = { config: [], revision: 1 } as unknown as ConfigRevision;
+  let reads = 0;
+  t.mock.method(getDefaultConnectorInstanceConfigStore(), "getActiveRevision", () => {
+    reads += 1;
+    // The first due tick sees a usable configuration at preflight. The
+    // launch sees the invalid revision, which must stop the in-tick retries.
+    return Promise.resolve(reads === 1 ? null : active);
+  });
+  scheduler.start();
+  await waitForScheduledConfig(() => records.length >= 2);
+  const [refusal, pending] = records;
+  assert.equal(refusal?.status, "failed");
+  assert.equal(refusal?.failureReason, "invalid_active_config");
+  assert.equal(refusal?.attempt, 1, "the invalid revision does not retry in the same tick");
+  assert.equal(refusal?.connectorError, null, "a runtime config refusal is not a connector terminal claim");
+  assert.equal(pending?.status, "skipped");
+  assert.ok(pending?.error?.includes("invalid_active_config:1"));
+  await waitForScheduledConfig(() => reads >= 5);
+  assert.equal(launches.length, 1);
+  assert.equal(records.length, 2, "repeat ticks do not record the same repair again");
+
+  const [initial] = launches;
+  assert.ok(initial);
+  const terminal = await getRunTerminalEvent(initial.runId);
+  assert.equal(terminal?.event_type, "run.failed");
+  assert.equal(terminal?.data?.reason, "invalid_active_config");
+  assert.ok(String(terminal?.data?.failure_message).includes("Confirm a replacement"));
+  const stored = await schedulerStore.getLatestRunHistoryForConnection(connectorInstanceId, "failed");
+  assert.equal(stored?.error, "Confirm a replacement connector configuration before retrying.");
+
+  active = { ...active, config: {}, revision: 2 };
+  await waitForScheduledConfig(() => records.length >= 3);
+  scheduler.stop();
+  assert.equal(records[2]?.status, "succeeded");
+  assert.equal(launches.length, 2);
+});
 
 function countTerminalEvents(runId: string) {
   const page = listSpineEventsPage("run", runId, { limit: 100 });
@@ -248,6 +425,67 @@ test("post-spawn rejection with a runtime-recorded terminal event is not double-
     "cin_post_spawn",
     "runtime terminal carries the connection identity used by scoped duplicate suppression"
   );
+});
+
+test("resolved OTP clears the controller broker while the run is active and admits the next interaction", async (t) => {
+  freshDb(t);
+
+  let controller!: ReturnType<typeof createController>;
+  const observed: {
+    pendingAfterResolution: PendingInteractionProjection | null;
+    pendingBeforeResolution: PendingInteractionProjection | null;
+    pendingSecondInteraction: PendingInteractionProjection | null;
+    runActiveAfterResolution: boolean;
+  } = {
+    pendingAfterResolution: null,
+    pendingBeforeResolution: null,
+    pendingSecondInteraction: null,
+    runActiveAfterResolution: false,
+  };
+  controller = createController({
+    admitRunConnection: fakeAdmitRunConnection(),
+    connectorPathResolver: () => "/tmp/connector.js",
+    logger: { error: () => undefined, warn: () => undefined },
+    runConnectorImpl: async (opts) => {
+      const firstResponse = opts.onInteraction?.({ kind: "otp", request_id: "otp_first" }) as Promise<unknown>;
+      await new Promise((resolve) => setImmediate(resolve));
+      observed.pendingBeforeResolution = controller.getPendingInteraction("run_otp_broker");
+      opts.onProgress?.({
+        assistance_request_id: "otp_first",
+        status: "resolved",
+        type: "ASSISTANCE_STATUS",
+      });
+      observed.pendingAfterResolution = controller.getPendingInteraction("run_otp_broker");
+      observed.runActiveAfterResolution = Boolean(controller.findActiveRunByRunId("run_otp_broker"));
+      if (observed.pendingAfterResolution) {
+        controller.respondToInteraction("run_otp_broker");
+      }
+      await firstResponse;
+
+      const secondResponse = opts.onInteraction?.({ kind: "otp", request_id: "otp_second" }) as Promise<unknown>;
+      observed.pendingSecondInteraction = controller.getPendingInteraction("run_otp_broker");
+      if (observed.pendingSecondInteraction?.interaction_id === "otp_second") {
+        controller.respondToInteraction("run_otp_broker", { data: { code: "123456" }, status: "success" });
+      }
+      await secondResponse;
+
+      return { records_emitted: 0, status: "succeeded" };
+    },
+    schedulerStore: createSchedulerStore(),
+  });
+
+  await controller.runNow(CONNECTOR_ID, {
+    connectorInstanceId: "cin_otp_broker",
+    manifest: MANIFEST,
+    ownerToken: "owner-token",
+    runId: "run_otp_broker",
+  });
+  await controller.drainActiveRuns(1000);
+
+  assert.equal(observed.pendingBeforeResolution?.interaction_id, "otp_first");
+  assert.equal(observed.pendingAfterResolution, null);
+  assert.equal(observed.runActiveAfterResolution, true, "run remains active after automatic OTP resolution");
+  assert.equal(observed.pendingSecondInteraction?.interaction_id, "otp_second");
 });
 
 // biome-ignore lint/suspicious/useAwait: Async callback preserves the dependency contract and rejection timing.

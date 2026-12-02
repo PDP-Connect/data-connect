@@ -56,6 +56,7 @@ interface CreateCdpCompanionOptions {
 
 interface CreateStreamingCompanionFactoryOptions {
   commandTimeoutMs?: number;
+  fetchImpl?: typeof fetch;
   logger?: unknown;
   openTimeoutMs?: number;
   resolveTargetForInteraction?: ((runId: string, interactionId: string) => string | null) | null;
@@ -66,6 +67,7 @@ type StreamingCompanionFactory = (args: {
   run_id?: string;
   interaction_id?: string;
   browser_session_id: string;
+  target?: { backend: string; cdp_http_url?: string } | null;
 }) => CdpCompanion | null;
 
 const createCdpCompanion = createCdpCompanionUntyped as unknown as (opts: CreateCdpCompanionOptions) => CdpCompanion;
@@ -440,6 +442,62 @@ test("cdp adapter maps wire input events through mapInputEventToCdp", async () =
   await answerInOrder(sock.peer, "Input.dispatchKeyEvent");
   await keyPromise;
 
+  // The viewer sends Remote Surface keyboard payloads unchanged: a physical
+  // key with a modifier-name list, and a soft-keyboard special key as a bare
+  // X11 keysym. Each reaches CDP as one key event with the CDP modifier mask.
+  const keyEvents = () => peer.messages.filter((m) => m.method === "Input.dispatchKeyEvent");
+  async function dispatchKey(event: Record<string, unknown>): Promise<Record<string, unknown> | undefined> {
+    const sent = companion.dispatch(event);
+    const msg = await waitForMessage(peer, "Input.dispatchKeyEvent");
+    msg.__answered = true;
+    peer.deliver({ id: msg.id, result: {} });
+    await sent;
+    return msg.params;
+  }
+  const desktopKey = await dispatchKey({
+    action: "keydown",
+    code: "KeyA",
+    key: "A",
+    modifiers: ["Shift"],
+    type: "keyboard",
+  });
+  assert.equal(desktopKey?.key, "A");
+  assert.equal(desktopKey?.modifiers, 8);
+  const softBackspace = await dispatchKey({
+    action: "keydown",
+    keysym: 0xff_08,
+    modifiers: ["Control", "Shift"],
+    type: "keyboard",
+  });
+  assert.equal(softBackspace?.key, "Backspace");
+  assert.equal(softBackspace?.code, "Backspace");
+  assert.equal(softBackspace?.windowsVirtualKeyCode, 8);
+  assert.equal(softBackspace?.modifiers, 10);
+  const space = await dispatchKey({ action: "keydown", code: "Space", key: " ", modifiers: [], type: "keyboard" });
+  assert.equal(space?.key, " ");
+  assert.equal(space?.code, "Space");
+  assert.equal(space?.modifiers, 0);
+  // The viewer also sends keypress events: one dispatch must reach CDP as
+  // one key event, not fail after passing the schema.
+  const keyEventsBeforeKeypress = keyEvents().length;
+  const keypress = await dispatchKey({
+    action: "keypress",
+    code: "Enter",
+    key: "Enter",
+    keysym: 0xff_0d,
+    modifiers: ["Control", "Meta"],
+    timestamp: 1.5,
+    type: "keyboard",
+  });
+  assert.equal(keyEvents().length, keyEventsBeforeKeypress + 1, "keypress reaches CDP exactly once");
+  assert.equal(keypress?.key, "Enter");
+  assert.equal(keypress?.modifiers, 6);
+  const keyEventsBeforeBlank = keyEvents().length;
+  await assert.rejects(companion.dispatch({ action: "keydown", key: "  ", type: "keyboard" }), {
+    code: "invalid_input",
+  });
+  assert.equal(keyEvents().length, keyEventsBeforeBlank, "a blank key never reaches CDP");
+
   // Viewport resize updates CDP device metrics and restarts the screencast so
   // maxWidth/maxHeight track the operator's current frame.
   const viewportPromise = companion.dispatch({
@@ -580,6 +638,33 @@ test("cdp adapter dispatch() routes a touch tap through Input.dispatchMouseEvent
   await stopAndDrain(companion, sock.peer);
 });
 
+test("cdp adapter rejects oversized and malformed input before emitting CDP commands", async () => {
+  const { FakeSocket, sockets } = makeFakeSocketCtor();
+  const companion = createCdpCompanion({
+    browser_session_id: "bs_bounded_input",
+    WebSocketCtor: FakeSocket,
+    wsUrl: "ws://fake/page",
+  });
+  const startPromise = companion.start();
+  await flush();
+  const sock = findSocket(sockets, "ws://fake/page");
+  assert.ok(sock);
+  await startAndDrainNoViewport(sock.peer);
+  await startPromise;
+  const before = sock.peer.messages.filter((message) => message.method?.startsWith("Input.")).length;
+
+  await assert.rejects(
+    companion.dispatch({ type: "paste", text: "x".repeat(16_385) }),
+    (error: Error & { code?: string }) => error.code === "invalid_input"
+  );
+  await assert.rejects(
+    companion.dispatch({ action: "click", secret: "unexpected", type: "mouse", x: 3, y: 4 }),
+    (error: Error & { code?: string }) => error.code === "invalid_input"
+  );
+  assert.equal(sock.peer.messages.filter((message) => message.method?.startsWith("Input.")).length, before);
+  await stopAndDrain(companion, sock.peer);
+});
+
 test("cdp adapter surfaces CDP error responses via dispatch()", async () => {
   const { FakeSocket, sockets } = makeFakeSocketCtor();
   const companion = createCdpCompanion({
@@ -655,6 +740,68 @@ test("createDefaultStreamingCompanionFactory returns a factory when resolver is 
     WebSocketCtor: FakeSocket,
   });
   assert.equal(typeof factory, "function");
+});
+
+test("host CDP lease streams only the exact registered page and forwards owner input", async () => {
+  const { FakeSocket, sockets } = makeFakeSocketCtor();
+  const requestedUrls: string[] = [];
+  const factory = createDefaultStreamingCompanionFactory({
+    fetchImpl: async (input) => {
+      requestedUrls.push(String(input));
+      return {
+        json: async () => [
+          { targetId: "unrelated", type: "page", webSocketDebuggerUrl: "ws://127.0.0.1:9222/devtools/page/unrelated" },
+          { targetId: "leased", type: "page", webSocketDebuggerUrl: "ws://127.0.0.1:9222/devtools/page/leased-page" },
+        ],
+        ok: true,
+      } as Response;
+    },
+    resolveTargetForInteraction: () => "ws://127.0.0.1:9222/devtools/page/leased-page",
+    WebSocketCtor: FakeSocket as unknown as typeof WebSocket,
+  });
+  assert.ok(factory);
+  const companion = factory({
+    browser_session_id: "bs_host_cdp",
+    interaction_id: "int_host_cdp",
+    run_id: "run_host_cdp",
+    target: { backend: "cdp", cdp_http_url: "http://127.0.0.1:9222" },
+  });
+  assert.ok(companion);
+  const frames: { data: unknown; sessionId: unknown }[] = [];
+  companion.onFrame((frame) => frames.push(frame));
+  const startPromise = companion.start({ height: 480, width: 320 });
+  await flush();
+  assert.deepEqual(requestedUrls, []);
+  const sock = findSocket(sockets, "ws://127.0.0.1:9222/devtools/page/leased-page");
+  assert.ok(sock, "adapter connected to the exact registered page target");
+  await startAndDrainViewport(sock.peer);
+  await startPromise;
+
+  sock.peer.deliver({
+    method: "Page.screencastFrame",
+    params: {
+      data: "ZmFrZQ==",
+      metadata: { device_height: 480, device_width: 320 },
+      sessionId: 17,
+    },
+  });
+  const frameAck = await waitForMessage(sock.peer, "Page.screencastFrameAck");
+  frameAck.__answered = true;
+  sock.peer.deliver({ id: frameAck.id, result: {} });
+  await flush();
+  assert.deepEqual(frames, [
+    { data: "ZmFrZQ==", metadata: { device_height: 480, device_width: 320 }, sessionId: 17 },
+  ]);
+
+  const clickPromise = companion.dispatch({ action: "click", button: 0, type: "mouse", x: 8, y: 9 });
+  await answerInOrder(sock.peer, "Input.dispatchMouseEvent");
+  await answerInOrder(sock.peer, "Input.dispatchMouseEvent");
+  await clickPromise;
+  assert.deepEqual(
+    sock.peer.messages.filter((message) => message.method === "Input.dispatchMouseEvent").map((message) => message.params?.type),
+    ["mousePressed", "mouseReleased"]
+  );
+  await stopAndDrain(companion, sock.peer);
 });
 
 test("resolver-backed companion: returns null companion when run_id or interaction_id is missing", () => {

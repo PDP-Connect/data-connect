@@ -13,7 +13,6 @@
  */
 
 import type { ManualUploadValidationResult } from "@pdpp/polyfill-connectors/manual-upload-validation";
-import type { ParsedCoverageDiagnosticsStateSnapshot } from "@pdpp/polyfill-connectors/local-source-inventory";
 
 export type { ManualUploadValidationResult };
 
@@ -141,72 +140,91 @@ export interface ProviderAuthAdapter {
 }
 
 interface OptionalModuleMap {
-  readonly browserPolicy: Record<string, unknown> | null;
   readonly browserHandoff: Record<string, unknown> | null;
   readonly browserLaunch: Record<string, unknown> | null;
   readonly capture: Record<string, unknown> | null;
   readonly configKinds: Record<string, unknown> | null;
   readonly credentialProbe: Record<string, unknown> | null;
   readonly credentialProbeTransport: Record<string, unknown> | null;
-  readonly coverage: Record<string, unknown> | null;
-  readonly injection: Record<string, unknown> | null;
   readonly manifests: Record<string, unknown> | null;
   readonly manualUpload: Record<string, unknown> | null;
   readonly ntfy: Record<string, unknown> | null;
   readonly options: Record<string, unknown> | null;
-  readonly roster: Record<string, unknown> | null;
 }
 
-const optionalRequire = (() => {
+type OptionalRequire = (specifier: string) => unknown;
+
+/**
+ * Where to resolve the optional package from, in order.
+ *
+ * `import.meta.url` is this file when the RI runs it from source. The console
+ * bundles this module, and webpack replaces `import.meta.url` with the path on
+ * the machine that ran `next build`, which does not exist on the owner's
+ * machine. The packaged console runs with its cwd set to the staged runtime
+ * directory (`writeLauncher` in `scripts/ensure-console-stack.js`), and that
+ * directory's node_modules holds the staged package, so the cwd is the
+ * fallback.
+ */
+const optionalRequires: readonly OptionalRequire[] = (() => {
   if (typeof process === "undefined" || typeof process.getBuiltinModule !== "function") {
-    return null;
+    return [];
   }
   const moduleApi = process.getBuiltinModule("module") as {
     createRequire: (url: string | URL) => NodeRequire;
   };
-  return moduleApi.createRequire(import.meta.url);
+  const pathApi = process.getBuiltinModule("path") as { join: (...segments: string[]) => string };
+  return [moduleApi.createRequire(import.meta.url), moduleApi.createRequire(pathApi.join(process.cwd(), "noop.js"))];
 })();
 
-function requireOptional(specifier: string): Record<string, unknown> | null {
-  if (!optionalRequire) {
-    return null;
-  }
-  try {
-    return optionalRequire(specifier) as Record<string, unknown>;
-  } catch (error) {
-    if (error instanceof Error && "code" in error && (error.code === "ERR_MODULE_NOT_FOUND" || error.code === "MODULE_NOT_FOUND")) {
-      return null;
+function isModuleNotFound(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    "code" in error &&
+    (error.code === "ERR_MODULE_NOT_FOUND" || error.code === "MODULE_NOT_FOUND")
+  );
+}
+
+/**
+ * Returns the module from the first base that resolves `specifier`, or null
+ * when no base does. Errors other than "module not found" propagate.
+ */
+export function requireFromFirstResolvingBase(
+  requires: readonly OptionalRequire[],
+  specifier: string
+): Record<string, unknown> | null {
+  for (const requireFromBase of requires) {
+    try {
+      return requireFromBase(specifier) as Record<string, unknown>;
+    } catch (error) {
+      if (!isModuleNotFound(error)) {
+        throw error;
+      }
     }
-    throw error;
   }
+  return null;
+}
+
+function requireOptional(specifier: string): Record<string, unknown> | null {
+  return requireFromFirstResolvingBase(optionalRequires, specifier);
 }
 
 const optionalModules: OptionalModuleMap = {
   browserHandoff: requireOptional("@pdpp/polyfill-connectors/browser-handoff"),
   browserLaunch: requireOptional("@pdpp/polyfill-connectors/browser-launch"),
-  browserPolicy: requireOptional("@pdpp/polyfill-connectors/browser-surface-policy"),
   capture: requireOptional("@pdpp/polyfill-connectors/static-secret-credential-capture"),
   configKinds: requireOptional("@pdpp/polyfill-connectors/connector-config-option-kind-registry"),
   credentialProbe: requireOptional("@pdpp/polyfill-connectors/credential-probe"),
   credentialProbeTransport: requireOptional("@pdpp/polyfill-connectors/credential-probe-transport"),
-  coverage: requireOptional("@pdpp/polyfill-connectors/local-source-inventory"),
-  injection: requireOptional("@pdpp/polyfill-connectors/static-secret-injection"),
   manifests: requireOptional("@pdpp/polyfill-connectors/manifests"),
   manualUpload: requireOptional("@pdpp/polyfill-connectors/manual-upload-validation"),
   ntfy: requireOptional("@pdpp/polyfill-connectors/ntfy"),
   options: requireOptional("@pdpp/polyfill-connectors/connector-options-schema"),
-  roster: requireOptional("@pdpp/polyfill-connectors/connector-conformance-roster"),
 };
 
 export function readPolyfillManifests(): readonly PolyfillManifestEntry[] {
   const read = optionalModules.manifests?.readPolyfillManifests;
   return typeof read === "function" ? (read() as readonly PolyfillManifestEntry[]) : [];
 }
-
-export const PRODUCTION_READY_CONNECTORS: Readonly<Record<string, { readonly testFile: string }>> =
-  (optionalModules.roster?.PRODUCTION_READY_CONNECTORS as Readonly<Record<string, { readonly testFile: string }>> | undefined) ?? {};
-export const KNOWN_SCAFFOLD_CONNECTORS: readonly string[] =
-  (optionalModules.roster?.KNOWN_SCAFFOLD_CONNECTORS as readonly string[] | undefined) ?? [];
 
 function cleanString(value: unknown): string | null {
   return typeof value === "string" && value.trim() ? value.trim() : null;
@@ -305,44 +323,6 @@ export function connectorOptionsSchema(connectorKey: string | null): ResolvedCon
 // value-import graph, defeating the split. Import it directly from
 // provider-auth-adapter-loader.ts. See that module's header comment.
 
-export function parseCoverageDiagnosticsStateSnapshot(
-  connectorId: string,
-  state: unknown
-): ParsedCoverageDiagnosticsStateSnapshot {
-  const parse = optionalModules.coverage?.parseCoverageDiagnosticsStateSnapshot;
-  return typeof parse === "function"
-    ? (parse(connectorId, state) as ParsedCoverageDiagnosticsStateSnapshot)
-    : {
-        duplicateStores: [],
-        hasAuthoritativeInventory: false,
-        hasCommittedSnapshot: false,
-        malformed: state !== null && state !== undefined,
-        missingStores: [],
-        rows: [],
-        unexpectedStores: [],
-      };
-}
-
-export async function loadStaticSecretInjectionHelpers(): Promise<{
-  readonly buildConnectionScopedSecretEnv: (connectorId: string, recovered: unknown, sourceBinding?: unknown) => Record<string, string>;
-  readonly isStaticSecretCaptureOptional: (connectorId: string) => boolean;
-  readonly isStaticSecretConnector: (connectorId: string) => boolean;
-}> {
-  const module = optionalModules.injection;
-  return {
-    buildConnectionScopedSecretEnv:
-      (module?.buildConnectionScopedSecretEnv as
-        | ((connectorId: string, recovered: unknown, sourceBinding?: unknown) => Record<string, string>)
-        | undefined) ??
-      (() => {
-        throw new Error("Static-secret connector runtime support is unavailable until a connector is installed.");
-      }),
-    isStaticSecretCaptureOptional:
-      (module?.isStaticSecretCaptureOptional as ((connectorId: string) => boolean) | undefined) ?? (() => false),
-    isStaticSecretConnector: (module?.isStaticSecretConnector as ((connectorId: string) => boolean) | undefined) ?? (() => false),
-  };
-}
-
 export async function loadCredentialProbeHelpers(): Promise<{
   readonly createLiveCredentialProbeTransport: (connectorId: string) => object;
   readonly hasCredentialProbe: (connectorId: string) => boolean;
@@ -402,11 +382,6 @@ export function isBundledStaticSecretCredentialKind(kind: string): boolean {
 export function isFullyBundledStaticSecretCredentialKind(kind: string): boolean {
   const value = optionalModules.capture?.isFullyBundledStaticSecretCredentialKind;
   return typeof value === "function" ? value(kind) === true : kind === "secret_bundle";
-}
-
-export function connectorRetainsSurfaceProcess(connectorId: string): boolean {
-  const policy = optionalModules.browserPolicy?.connectorRetainsSurfaceProcess;
-  return typeof policy === "function" ? policy(connectorId) === true : false;
 }
 
 export async function notifyNtfy(args: Record<string, unknown>): Promise<void> {

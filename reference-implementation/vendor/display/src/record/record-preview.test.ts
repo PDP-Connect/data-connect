@@ -1,9 +1,10 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+// Round-6 lead currency correction: units without a declared currency carry no symbol.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildRecordPreview } from "./record-preview.ts";
+import { buildRecordPreview, rowPrimary } from "./record-preview.ts";
 
 test("returns null when no record body is available", () => {
   assert.equal(buildRecordPreview("message", null), null);
@@ -41,7 +42,7 @@ test("builds a role-backed money preview and formats declared currency cents", (
       title: preview?.title,
     },
     {
-      amount: "-$12.45",
+      amount: "-12.45",
       amountPositive: false,
       body: "Lunch",
       kind: "money",
@@ -58,7 +59,7 @@ test("an explicit declared milliunits type divides by 1000", () => {
     { amount: "amount" }
   );
 
-  assert.equal(preview?.amount, "-$12.45");
+  assert.equal(preview?.amount, "-12.45");
 });
 
 test("builds a role-backed message preview", () => {
@@ -166,4 +167,38 @@ test("kinds without role-backed card slots render as generic previews", () => {
     assert.equal(preview?.coordinates, undefined);
     assert.equal(preview?.stats, undefined);
   }
+});
+
+test("declared identifier-named titles use human values and reject identifier values", () => {
+  for (const field of ["id", "user_id", "userId"]) {
+    const human = buildRecordPreview("titled", { [field]: "First appointment" }, undefined,
+      { [field]: "primary-title" });
+    assert.equal(rowPrimary(human, "Titled"), "First appointment");
+
+    const identifier = buildRecordPreview("titled", { [field]: "12345678-1234-1234-1234-123456789abc" }, undefined,
+      { [field]: "primary-title" });
+    assert.equal(rowPrimary(identifier, "Titled"), "Titled");
+  }
+});
+
+test("declared title fields ending in id syllables remain human content", () => {
+  for (const field of ["grid", "paid", "solid"]) {
+    assert.equal(buildRecordPreview("titled", { [field]: "Downtown schedule" }, undefined,
+      { [field]: "primary-title" })?.title, "Downtown schedule");
+  }
+  for (const field of ["id", "ID", "uuid", "guid", "message_id", "messageId", "messageID", "message_uuid", "messageUuid", "messageGUID"]) {
+    assert.equal(buildRecordPreview("titled", { [field]: "Internal key" }, undefined,
+      { [field]: "primary-title" })?.title, "Internal key");
+  }
+  const preview = buildRecordPreview("generic", { grid: "Schedule", paid: true });
+  assert.deepEqual(preview?.fields?.map(field => field.name), ["grid", "paid"]);
+});
+
+
+test("row names reject raw UUID and structured fallbacks but retain an authored kind name", () => {
+  assert.equal(rowPrimary(null, "12345678-1234-1234-1234-123456789abc"), "Record");
+  assert.equal(rowPrimary(null, '{"internal":"value"}'), "Record");
+  assert.equal(rowPrimary(null, '["pop","rock"]'), "Record");
+  assert.equal(rowPrimary(null, "Saved post"), "Saved post");
+  assert.equal(rowPrimary({kind: "titled", title: "Declared name"}, "Saved post"), "Declared name");
 });

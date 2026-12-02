@@ -2,13 +2,24 @@ name: rust-unit-tests
 
 on:
   pull_request:
+    # PRs into the test-engineering integration branch are gated by a local
+    # oracle and review; full CI runs once on the batch PR into main.
+    branches-ignore: [testeng/integration]
     paths:
       - "src-tauri/**"
       - "connectors/**"
       - "pdpp-runtime/**"
+      - "public/startup.html"
       - "reference-implementation/vendor/**"
-      - "reference-implementation/server/autostart-store.ts"
+      - "reference-implementation/server/**"
+      - "reference-implementation/test/fixtures/desktop-recovery-ri-driver.ts"
+      - "reference-implementation/test/fixtures/assistance-message-cases.json"
+      - "reference-implementation/package.json"
+      - "packages/connector-protocol/**"
+      - "packages/collector-runtime/**"
       - "scripts/rust-test-path-filter.test.mjs"
+      - "scripts/ci/webkitgtk-cookie-probe.sh"
+      - "scripts/ci/webkitgtk-cookie-probe-test.sh"
       - "scripts/ensure-pdpp-runtime.js"
       - "scripts/is-main-module.js"
       - "scripts/resolve-connectors.js"
@@ -40,22 +51,43 @@ jobs:
           persist-credentials: false
 
       - name: Setup Node.js
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: "24.21.0"
+          node-version: "24.22.1"
           cache: npm
 
       - name: Check Rust test path filter
         run: node --test scripts/rust-test-path-filter.test.mjs
 
+      - name: Restore connector release archives
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .connector-release-cache
+          key: connector-release-archives-v2-${{ runner.os }}-${{ hashFiles('connectors/lock.json') }}
+
       - name: Install connector tooling
         run: npm ci --ignore-scripts
 
+      - name: Build workspace packages
+        # The real-RI test in src-tauri/src/unified.rs boots
+        # reference-implementation/server/index.ts, which imports these
+        # packages from dist/. --ignore-scripts leaves dist/ unbuilt. Same
+        # build as reference-implementation.yml, plus read-core, whose dist/
+        # that workflow gets from the `prepare` script this job skips.
+        run: |
+          npm --prefix reference-implementation/vendor/read-core run build
+          npm --prefix packages/connector-protocol run build
+          npm --prefix packages/collector-runtime run build
+          npm --prefix reference-implementation/vendor/mcp-server run build
+
       - name: Resolve locked connector fixtures
-        run: node scripts/resolve-connectors.js --install-locked
+        run: node scripts/fetch-connectors.js
 
       - name: Install PDPP runtime fixtures
         run: node scripts/ensure-pdpp-runtime.js
+
+      - name: Test WebKitGTK probe with synthetic fixtures
+        run: bash scripts/ci/webkitgtk-cookie-probe-test.sh
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable
@@ -63,14 +95,14 @@ jobs:
           toolchain: stable
 
       - name: Cache Rust dependencies and build output
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri -> target
 
       - name: Install Linux Tauri dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf xvfb dbus
 
       - name: Test Rust library
         working-directory: src-tauri
@@ -90,4 +122,82 @@ jobs:
             TMPDIR="$test_tmp" TMP="$test_tmp" TEMP="$test_tmp" \
             CARGO_BUILD_JOBS=4 \
             TAURI_CONFIG='{"bundle":{"resources":null,"externalBin":[]}}' \
-            cargo test --lib
+            cargo test --lib -- --exact --skip unified::tests::a_desktop_recovery_start_revokes_owner_sessions_and_bearers_in_the_real_ri
+
+      - name: Prove the real-RI recovery test ran
+        # A skipped test passes silently under cargo test. The step above
+        # skips this one test by exact name; run it here, once, uncaptured
+        # (already compiled above), and require its marker.
+        working-directory: src-tauri
+        run: |
+          set -euo pipefail
+          test_home="$RUNNER_TEMP/dataconnect-rust-test-home"
+          test_tmp="$RUNNER_TEMP/dataconnect-rust-test-tmp"
+          CARGO_HOME="$HOME/.cargo" \
+            RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}" \
+            HOME="$test_home" \
+            XDG_CONFIG_HOME="$test_home/.config" \
+            XDG_DATA_HOME="$test_home/.local/share" \
+            XDG_CACHE_HOME="$test_home/.cache" \
+            TMPDIR="$test_tmp" TMP="$test_tmp" TEMP="$test_tmp" \
+            CARGO_BUILD_JOBS=4 \
+            TAURI_CONFIG='{"bundle":{"resources":null,"externalBin":[]}}' \
+            cargo test --lib -- --exact \
+            unified::tests::a_desktop_recovery_start_revokes_owner_sessions_and_bearers_in_the_real_ri \
+            --nocapture 2>&1 | tee "$RUNNER_TEMP/real-ri-test.log" || {
+            echo "::error::real-RI recovery test did not print its RAN marker (skipped, renamed, or filtered out)"
+            exit 1
+          }
+          grep -q '^REAL-RI RECOVERY TEST RAN$' "$RUNNER_TEMP/real-ri-test.log" || {
+            echo "::error::real-RI recovery test did not print its RAN marker (skipped, renamed, or filtered out)"
+            exit 1
+          }
+
+      - name: Prove the console webview sends the desktop's cookies
+        # The desktop signs the console webview in with cookies set through
+        # wry. WebKitGTK drops a cookie it will not send without an error, so
+        # this ignored test builds a real webview on its own X display and
+        # session bus and checks the Cookie header a local server receives.
+        # Run the already-compiled test binary directly so the bound covers the
+        # run only, not Cargo or compilation. The script keeps raw output in
+        # private scratch and reports only fixed summaries.
+        working-directory: src-tauri
+        run: |
+          set -euo pipefail
+          test_home="$RUNNER_TEMP/dataconnect-rust-test-home"
+          test_tmp="$RUNNER_TEMP/dataconnect-rust-test-tmp"
+          export CARGO_HOME="$HOME/.cargo" \
+            RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}" \
+            HOME="$test_home" \
+            XDG_CONFIG_HOME="$test_home/.config" \
+            XDG_DATA_HOME="$test_home/.local/share" \
+            XDG_CACHE_HOME="$test_home/.cache" \
+            TMPDIR="$test_tmp" TMP="$test_tmp" TEMP="$test_tmp" \
+            CARGO_BUILD_JOBS=4 \
+            CARGO_MANIFEST_DIR="$PWD" \
+            TAURI_CONFIG='{"bundle":{"resources":null,"externalBin":[]}}'
+          test_bin="$(cargo test --lib --no-run --message-format=json 2>/dev/null \
+            | jq -r 'select(.profile.test == true and .executable != null) | .executable' | tail -n 1)"
+          test -x "$test_bin"
+          # Preserve one retry for a bounded stall; no other failure is retried.
+          for attempt in 1 2; do
+            set +e
+            timeout --signal=TERM --kill-after=5s 240s xvfb-run -a dbus-run-session -- \
+              bash ../scripts/ci/webkitgtk-cookie-probe.sh "$test_bin" 2>/dev/null
+            code=$?
+            set -e
+            [ "$code" = 124 ] && [ "$attempt" = 1 ] || break
+            echo "::warning::WebKitGTK cookie test stalled; retrying once."
+          done
+          [ "$code" = 0 ] || {
+            echo "::error::WebKitGTK cookie test failed (exit $code)"
+            exit 1
+          }
+          for test in \
+            a_failed_first_console_navigation_allows_a_clean_retry \
+            a_failed_restart_reopens_a_closed_startup_window \
+            retry_after_restart_failure_restores_the_existing_console; do
+            timeout --signal=TERM --kill-after=5s 60s xvfb-run -a dbus-run-session -- \
+              "$test_bin" --ignored --exact "unified::tests::$test" | tee "$test_tmp/startup-window-test.log"
+            grep -Fq "test unified::tests::$test ... ok" "$test_tmp/startup-window-test.log"
+          done

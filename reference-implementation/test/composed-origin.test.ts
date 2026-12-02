@@ -19,6 +19,7 @@ import {
   createSqliteConnectorInstanceStore,
   makeDefaultAccountConnectorInstanceId,
 } from "../server/stores/connector-instance-store.ts";
+import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 
 const TOP_REGEX_0 = /<input type="hidden" name="_csrf" value="([^"]+)"\s*\/>/;
 const TOP_REGEX_1 = /Longview/;
@@ -44,6 +45,7 @@ interface StartServerOptions {
   connectorPathResolver?: () => string;
   dbPath?: string;
   ownerAuthPassword?: string;
+  preRegisteredPublicClients?: unknown;
   quiet?: boolean;
   referenceMode?: string;
   referenceOrigin?: string;
@@ -504,6 +506,7 @@ const COMPOSED_INGEST_STREAMS = [
     name: "items",
     primary_key: ["id"],
     schema: { properties: { id: { type: "string" } }, required: ["id"], type: "object" },
+    selection: { fields: true, resources: true },
     semantics: "append_only",
   },
 ];
@@ -561,6 +564,7 @@ test("composed controller runs ingest against the internal RS, not the public br
     asPort: 0,
     connectorPathResolver: () => fixture.connectorPath,
     dbPath: ":memory:",
+    preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
     quiet: true,
     referenceMode: "composed",
     referenceOrigin: publicOrigin.origin,
@@ -636,12 +640,15 @@ test("composed browser origin carries metadata, owner session, console, device f
   await ensureConsoleBuild();
   const webPort = await allocatePort();
   const webOrigin = `http://127.0.0.1:${webPort}`;
-  const spotifyManifest = JSON.parse(await readFile(join(REFERENCE_IMPL_DIR, "fixtures/seed-manifests/spotify.json"), "utf8"));
+  const spotifyManifest = JSON.parse(
+    await readFile(join(REFERENCE_IMPL_DIR, "fixtures/seed-manifests/spotify.json"), "utf8")
+  );
 
   const server = await startServer({
     asPort: 0,
     dbPath: ":memory:",
     ownerAuthPassword: OWNER_PASSWORD,
+    preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
     quiet: true,
     referenceMode: "composed",
     referenceOrigin: webOrigin,

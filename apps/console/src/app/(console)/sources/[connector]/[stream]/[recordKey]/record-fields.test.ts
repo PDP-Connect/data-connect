@@ -1,0 +1,53 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+import assert from "node:assert/strict";
+import test from "node:test";
+import { recordDateText, recordFieldEntries } from "./record-fields.ts";
+test("encoding fields stay out of the readable record", () => {
+  assert.deepEqual(recordFieldEntries({ charset: "UTF-8", subject: "Library hours" }, []), [["subject", "Library hours"]]);
+});
+
+test("conversation fields omit empty flags, counts and mailbox labels", () => {
+  const data = { subject: "Plans", participant_emails: ["alex@example.test"], message_count: 2, labels: ["\\Inbox"], unread_count: 0, flagged_count: 0, has_attachments: false };
+  assert.deepEqual(recordFieldEntries(data, [], undefined, "Plans", undefined, true), [["participant_emails", ["alex@example.test"]], ["message_count", 2]]);
+  assert.ok(recordFieldEntries(data, []).some(([name]) => name === "has_attachments"));
+});
+
+test("record fields follow schema order with naming fields first and no empty fields or identifiers", () => {
+  assert.deepEqual(recordFieldEntries({ id: "private", blank: "", missing: null, tags: [], title: "Portal", playtime: 0, enabled: false, note: "Two\nlines" }, [{ name: "title", role: "primary-title" }], { note: {}, playtime: {}, title: {}, enabled: {} }), [["title", "Portal"], ["note", "Two\nlines"], ["playtime", 0], ["enabled", false]]);
+});
+
+
+test("the field that repeats the record name is omitted", () => {
+  assert.deepEqual(recordFieldEntries({ name: "Portal 1", playtime_forever: 60 }, [], undefined, "Portal 1"), [["playtime_forever", 60]]);
+});
+
+test("declared dates and event times use the record's human time, not raw ISO", async () => {
+  const { recordDateText } = await import("./record-fields.ts");
+  const value = "2026-11-28T12:00:00Z";
+  const now = Date.parse("2026-11-28T13:00:00Z");
+  assert.equal(recordDateText(value, {format: "date-time"}, undefined, now), "1 hour ago");
+  assert.equal(recordDateText(value, undefined, "event-time", now), "1 hour ago");
+  assert.equal(recordDateText(value, {}, undefined, now), null);
+  assert.equal(recordDateText("broken", {format: "date-time"}, undefined, now), null);
+});
+
+test("the time already shown in the heading is not repeated among fields", () => {
+  assert.deepEqual(recordFieldEntries({subject: "Hi", sent_at: "2026-11-28T12:00:00Z", received_at: "2026-11-29T12:00:00Z"}, [], undefined, "Hi", "sent_at"), [["received_at", "2026-11-29T12:00:00Z"]]);
+});
+test("date-only schema values use the console date formatter", () => {
+  assert.equal(recordDateText("2026-01-15", {format:"date"}, undefined, Date.parse("2026-11-28T13:00:00Z")), "Jan 15, 2026");
+});
+
+test("zoned and zoneless event fields show the same day as Explore", () => {
+  const now = Date.UTC(2026, 11, 12);
+  const schema = { format: "date-time" };
+  assert.equal(recordDateText("2026-11-25T00:30:00", schema, undefined, now, "America/Chicago"), "Nov 25, 2026");
+  assert.equal(recordDateText("2026-11-25T00:30:00Z", schema, undefined, now, "America/Chicago"), "Nov 24, 2026");
+});
+
+test("machine enum values stay in technical details while free text and readable choices stay on the record", () => {
+  const data = { body_source: "text_plain", size: "large", comment: "text_plain" };
+  const properties = { body_source: { enum: ["text_plain", "text_html"] }, size: { enum: ["small", "large"] } };
+  assert.deepEqual(recordFieldEntries(data, [], properties), [["size", "large"], ["comment", "text_plain"]]);
+});

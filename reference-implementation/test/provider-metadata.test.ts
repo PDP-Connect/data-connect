@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { FIXTURE_PUBLISHER } from "./helpers/fixture-source-declaration.ts";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import type { IncomingHttpHeaders } from "node:http";
@@ -11,6 +12,7 @@ import { createCimdDocument } from "../server/auth.ts";
 import { startServer } from "../server/index.ts";
 import { resolvePublicUrl, resolveSiblingPublicUrl } from "../server/metadata.ts";
 import { PDPP_REFERENCE_REVISION_HEADER } from "../server/reference-revision.ts";
+import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 
 const TEST_DCR_INITIAL_ACCESS_TOKEN = "pdpp-reference-test-initial-access-token";
 const NORTHSTAR_PROVIDER_ID = "https://northstar.example/pdpp";
@@ -19,7 +21,7 @@ const NORTHSTAR_SOURCE_DECLARATION = {
   declaration_version: "reference.native-config.northstar-hr.test",
   display: { name: "Northstar HR" },
   protocol_version: "0.1.0",
-  publisher: { id: "https://pdpp.dev/reference-implementation" },
+  publisher: { id: FIXTURE_PUBLISHER },
   source: { id: NORTHSTAR_PROVIDER_ID, kind: "provider_native" },
   streams: [
     {
@@ -244,7 +246,7 @@ test("ephemeral local servers ignore leaked public-url env when computing metada
     quiet: true,
     rsPort: 0,
   });
-  const asUrl = `http://localhost:${server.asPort}`;
+  const asUrl = `http://127.0.0.1:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
 
   try {
@@ -357,7 +359,7 @@ test("composed mode env drives browser-facing metadata when explicit public urls
 });
 
 // ─── Discovery round-trip: advertised agent URLs must not 404 ───────────────
-// Regression for the Simon/agent discoverability defect: the RS metadata can
+// Regression for the external-agent discoverability defect: the RS metadata can
 // advertise agent-facing docs/skill pointers (`skill`, `skill_catalog`,
 // `llms_txt`, `llms_full_txt`, `mcp.endpoint`). Those routes are served by the
 // console/site Next.js origin, NOT the RS origin. In direct/ephemeral topology
@@ -518,25 +520,28 @@ test("composed mode advertises docs/skill URLs on the docs origin, never the RS 
 // the caller-visible trusted public origin for every URL, and is omitted (not
 // pointed at an untrusted host) otherwise.
 
-function assertOwnerAgentOnboardingBlock(block: JsonObject, { origin }: { origin: string }): void {
+function assertOwnerAgentOnboardingBlock(
+  block: JsonObject,
+  { origin, resource = origin }: { origin: string; resource?: string }
+): void {
   assert.ok(block, "expected pdpp_owner_agent_onboarding block");
   assert.equal(block.advisory, true);
   assert.equal(block.profile, "trusted_owner_agent");
   assert.equal(typeof block.warning, "string");
   assert.ok(block.warning.length > 0, "warning must be non-empty");
   assert.equal(block.authorization_server, origin);
-  assert.equal(block.resource, origin);
+  assert.equal(block.resource, resource);
   assert.equal(block.owner_approval_url, origin);
   assert.equal(block.device_authorization_endpoint, `${origin}/oauth/device_authorization`);
   assert.equal(block.token_endpoint, `${origin}/oauth/token`);
   assert.equal(block.introspection_endpoint, `${origin}/introspect`);
   assert.equal(block.registration_endpoint, `${origin}/oauth/register`);
   assert.equal(block.revocation_path_template, `${origin}/oauth/register/{client_id}`);
-  assert.equal(block.schema_endpoint, `${origin}/v1/schema`);
-  assert.equal(block.schema_compact_endpoint, `${origin}/v1/schema?view=compact`);
-  assert.equal(block.streams_endpoint, `${origin}/v1/streams`);
-  assert.equal(block.query_base, `${origin}/v1`);
-  assert.equal(block.event_subscriptions_endpoint, `${origin}/v1/event-subscriptions`);
+  assert.equal(block.schema_endpoint, `${resource}/v1/schema`);
+  assert.equal(block.schema_compact_endpoint, `${resource}/v1/schema?view=compact`);
+  assert.equal(block.streams_endpoint, `${resource}/v1/streams`);
+  assert.equal(block.query_base, `${resource}/v1`);
+  assert.equal(block.event_subscriptions_endpoint, `${resource}/v1/event-subscriptions`);
   assert.equal(block.mcp_owner_bearer_rejected, true);
   assert.equal(block.pdpp_token_kind, "owner");
 }
@@ -620,7 +625,7 @@ test("direct ephemeral servers omit owner-agent onboarding even when public-url 
   }
 });
 
-test("owner-agent onboarding rebases to the forwarded public origin and never names an untrusted host", async () => {
+test("owner-agent onboarding rebases the AS origin to the forwarded public origin and never names an untrusted host", async () => {
   const trustedOrigin = "https://laptop-dev.example";
   const localOrigin = "http://localhost:3000";
   const server = await startServer({
@@ -643,13 +648,20 @@ test("owner-agent onboarding rebases to the forwarded public origin and never na
       headers: { "x-forwarded-host": "laptop-dev.example", "x-forwarded-proto": "https" },
     });
     assert.equal(trusted.status, 200);
-    assertOwnerAgentOnboardingBlock(trusted.body.pdpp_owner_agent_onboarding, { origin: trustedOrigin });
+    // The AS origin rebases to the trusted forwarded host; the resource is the configured one.
+    assertOwnerAgentOnboardingBlock(trusted.body.pdpp_owner_agent_onboarding, {
+      origin: trustedOrigin,
+      resource: localOrigin,
+    });
 
     const trustedRoot = await fetchJson(`${rsUrl}/`, {
       headers: { "x-forwarded-host": "laptop-dev.example", "x-forwarded-proto": "https" },
     });
     assert.equal(trustedRoot.status, 200);
-    assertOwnerAgentOnboardingBlock(trustedRoot.body.pdpp_owner_agent_onboarding, { origin: trustedOrigin });
+    assertOwnerAgentOnboardingBlock(trustedRoot.body.pdpp_owner_agent_onboarding, {
+      origin: trustedOrigin,
+      resource: localOrigin,
+    });
 
     // Hostile forwarded host: the metadata route rejects rather than emitting a
     // block that advertises the untrusted host.
@@ -669,7 +681,7 @@ test("owner-agent onboarding rebases to the forwarded public origin and never na
   }
 });
 
-test("proxied composed metadata rebases localhost defaults to the forwarded public origin", async () => {
+test("proxied composed metadata rebases the issuer, not the configured resource, to the forwarded public origin", async () => {
   const publicOrigin = "https://laptop-dev.example";
   const localOrigin = "http://localhost:3000";
   const server = await startServer({
@@ -696,9 +708,9 @@ test("proxied composed metadata rebases localhost defaults to the forwarded publ
       headers: forwardedHeaders,
     });
     assert.equal(protectedResource.status, 200);
-    assert.equal(protectedResource.body.resource, publicOrigin);
+    assert.equal(protectedResource.body.resource, localOrigin);
     assert.deepEqual(protectedResource.body.authorization_servers, [publicOrigin]);
-    assert.equal(protectedResource.body.pdpp_core_query_base, `${publicOrigin}/v1`);
+    assert.equal(protectedResource.body.pdpp_core_query_base, `${localOrigin}/v1`);
     assert.equal(
       protectedResource.body.pdpp_agent_discovery.skill,
       `${publicOrigin}/.well-known/skills/pdpp-data-access/SKILL.md`
@@ -922,7 +934,7 @@ test("operator-supplied DCR token remains advertised for public metadata", async
   }
 });
 
-test("provider metadata permits unconfigured local and private-LAN host discovery", async () => {
+test("provider metadata permits unconfigured local and private-LAN issuer discovery but pins the resource", async () => {
   const server = await startServer({
     asPort: 0,
     dbPath: ":memory:",
@@ -946,7 +958,8 @@ test("provider metadata permits unconfigured local and private-LAN host discover
       headers: { host: lanRsHost },
     });
     assert.equal(protectedResource.status, 200);
-    assert.equal(protectedResource.body.resource, `http://${lanRsHost}`);
+    // The resource is the bound loopback address; only the issuer follows the LAN Host.
+    assert.equal(protectedResource.body.resource, rsUrl);
     assert.deepEqual(protectedResource.body.authorization_servers, [`http://192.168.50.10:${server.asPort}`]);
   } finally {
     await closeServer(server);
@@ -985,7 +998,7 @@ test("provider metadata rejects unconfigured public Host and X-Forwarded-Host va
   }
 });
 
-test("PDPP_TRUSTED_HOSTS permits explicit public host-derived metadata allowlisting", async () => {
+test("PDPP_TRUSTED_HOSTS permits explicit public host-derived issuer allowlisting", async () => {
   const previousTrustedHosts = process.env.PDPP_TRUSTED_HOSTS;
   process.env.PDPP_TRUSTED_HOSTS = "pdpp.example.com, *.trusted.example";
   // biome-ignore lint/suspicious/noEvolvingTypes: localized test assertion preserves its explicit contract.
@@ -1019,7 +1032,7 @@ test("PDPP_TRUSTED_HOSTS permits explicit public host-derived metadata allowlist
       },
     });
     assert.equal(protectedResource.status, 200);
-    assert.equal(protectedResource.body.resource, "https://pdpp.example.com");
+    assert.equal(protectedResource.body.resource, rsUrl);
     assert.deepEqual(protectedResource.body.authorization_servers, ["https://pdpp.example.com"]);
   } finally {
     if (server) {
@@ -1053,7 +1066,7 @@ test("provider metadata routes expose current honest capability set", async () =
     quiet: true,
     rsPort: 0,
   });
-  const asUrl = `http://localhost:${server.asPort}`;
+  const asUrl = `http://127.0.0.1:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
 
   try {
@@ -1147,6 +1160,7 @@ test("explicit browser-facing public urls drive metadata, device verification, a
     asPort: 0,
     asPublicUrl: publicOrigin,
     dbPath: ":memory:",
+    preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
     quiet: true,
     rsPort: 0,
     rsPublicUrl: publicOrigin,
@@ -1498,6 +1512,8 @@ test("native provider metadata surfaces the native provider name", async () => {
     nativeManifest,
     quiet: true,
     rsPort: 0,
+    // A provider-native resource must be a stable https identity, so it is configured, not forwarded.
+    rsPublicUrl: "https://northstar.example.test",
     sourceDeclarationUri,
     trustedProxies: "127.0.0.1",
     trustedMetadataHosts: "northstar.example.test",
@@ -1725,12 +1741,26 @@ test("RS 401 responses advertise protected-resource metadata in header and body"
     });
     const invalidBody = (await invalidResp.json()) as JsonObject;
     assert.equal(invalidResp.status, 401);
-    assert.equal(invalidResp.headers.get("www-authenticate"), expectedChallenge);
+    // spec-core §8 "Protected resource metadata": a presented-and-rejected
+    // token MUST carry error="invalid_token"; an absent token MUST NOT.
+    assert.equal(invalidResp.headers.get("www-authenticate"), `${expectedChallenge}, error="invalid_token"`);
     assert.equal(invalidBody.error.resource_metadata, metadataUrl);
     // biome-ignore lint/performance/useTopLevelRegex: localized test assertion preserves its explicit contract.
     assert.match(invalidBody.error.next_step, /pdpp_agent_discovery\.cli/);
     // biome-ignore lint/performance/useTopLevelRegex: localized test assertion preserves its explicit contract.
     assert.doesNotMatch(invalidBody.error.next_step, /npx -y @pdpp\/cli connect/);
+
+    // The same challenge applies on a stream-scoped records-list route.
+    const invalidListResp = await fetch(`${rsUrl}/v1/streams/top_artists/records?limit=1`, {
+      headers: { authorization: "Bearer not-a-real-token" },
+    });
+    const invalidListBody = (await invalidListResp.json()) as JsonObject;
+    assert.equal(invalidListResp.status, 401);
+    assert.equal(invalidListResp.headers.get("www-authenticate"), `${expectedChallenge}, error="invalid_token"`);
+    // The code may be a PDPP extension (spec-core §8 Errors: unknown codes are
+    // opaque); the type stays authentication_error.
+    assert.equal(invalidListBody.error.type, "authentication_error");
+    assert.equal(Object.hasOwn(invalidListBody, "data"), false);
   } finally {
     await closeServer(server);
   }
@@ -1756,6 +1786,30 @@ test("RS 401 metadata challenge uses configured public resource origin", async (
     assert.equal(resp.status, 401);
     assert.equal(resp.headers.get("www-authenticate"), `Bearer resource_metadata="${metadataUrl}"`);
     assert.equal(body.error.resource_metadata, metadataUrl);
+
+    const rejected = await fetch(`${rsUrl}/v1/schema`, { headers: { authorization: "Bearer not-a-real-token" } });
+    const rejectedBody = (await rejected.json()) as JsonObject;
+    assert.equal(rejected.status, 401);
+    assert.equal(
+      rejected.headers.get("www-authenticate"),
+      `Bearer resource_metadata="${metadataUrl}", error="invalid_token"`
+    );
+    assert.equal(rejectedBody.error.resource_metadata, metadataUrl);
+
+    // spec-core §8 L1115 requires resource_metadata on every 401. With a
+    // configured canonical URL, an untrusted Host still gets that URL (never
+    // the Host itself) in both the absent- and rejected-token challenges.
+    const spoofedMissing = await httpRequestJson(`${rsUrl}/v1/schema`, { headers: { host: "attacker.example" } });
+    assert.equal(spoofedMissing.status, 401);
+    assert.equal(spoofedMissing.headers["www-authenticate"], `Bearer resource_metadata="${metadataUrl}"`);
+    const spoofedRejected = await httpRequestJson(`${rsUrl}/v1/schema`, {
+      headers: { authorization: "Bearer not-a-real-token", host: "attacker.example" },
+    });
+    assert.equal(spoofedRejected.status, 401);
+    assert.equal(
+      spoofedRejected.headers["www-authenticate"],
+      `Bearer resource_metadata="${metadataUrl}", error="invalid_token"`
+    );
   } finally {
     await closeServer(server);
   }
@@ -1776,10 +1830,19 @@ test("RS 401 metadata challenge omits untrusted public host-derived origin", asy
       headers: { host: "attacker.example" },
     });
     assert.equal(resp.status, 401);
-    assert.equal(resp.headers["www-authenticate"], undefined);
+    // RFC 6750 §3 still requires a Bearer challenge on every 401; only the
+    // untrusted host-derived resource_metadata URL is withheld.
+    assert.equal(resp.headers["www-authenticate"], "Bearer");
     assert.equal(resp.body.error.code, "authentication_error");
     assert.equal(resp.body.error.resource_metadata, undefined);
     assert.equal(resp.body.error.next_step, undefined);
+
+    const rejected = await httpRequestJson(`${rsUrl}/v1/schema`, {
+      headers: { authorization: "Bearer not-a-real-token", host: "attacker.example" },
+    });
+    assert.equal(rejected.status, 401);
+    assert.equal(rejected.headers["www-authenticate"], 'Bearer error="invalid_token"');
+    assert.equal(rejected.body.error.resource_metadata, undefined);
   } finally {
     await closeServer(server);
   }

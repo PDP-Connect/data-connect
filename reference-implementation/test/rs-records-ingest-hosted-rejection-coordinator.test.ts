@@ -2,19 +2,20 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import test from "node:test";
-
+import test, { type TestContext } from "node:test";
 import { __setConnectorInstanceWritePhaseHookForTest } from "../server/connector-instance-write-coordinator.ts";
 import { closeDb, getDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
 import { closePostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { mountRefRunCancel, type RunCancelResult } from "../server/routes/run-cancel.ts";
+import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const TEST_DCR_INITIAL_ACCESS_TOKEN = "pdpp-reference-test-initial-access-token";
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 const RUN_ID = `${process.pid}_${Date.now()}`;
 const OWNER_PASSWORD = "hosted-rejection-owner-password";
 const CSRF_HIDDEN_FIELD_RE = /<input type="hidden" name="_csrf" value="([^"]+)"\s*\/>/;
@@ -96,7 +97,7 @@ async function loginOwnerSession(asUrl: string): Promise<string> {
 }
 
 async function issueOwnerToken(asUrl: string, subjectId: string): Promise<string> {
-  const clientId = "cli_longview";
+  const clientId = "pdpp_cli";
   const { body: deviceBody } = await fetchJson(`${asUrl}/oauth/device_authorization`, {
     body: new URLSearchParams({ client_id: clientId }).toString(),
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -121,30 +122,43 @@ async function issueOwnerToken(asUrl: string, subjectId: string): Promise<string
 }
 
 function manifest(connectorId: string) {
-  return {
-    connector_id: connectorId,
-    connector_key: connectorId,
-    display_name: "Hosted Rejection Coordinator Test",
-    manifest_uri: `https://registry.pdpp.dev/connectors/${connectorId}`,
-    protocol_version: "0.1.0",
-    streams: [
-      {
-        name: "items",
-        primary_key: ["id"],
-        schema: {
-          properties: {
-            id: { type: "string" },
-            value: { type: "string" },
+  return withFixtureSourceDeclaration(
+    {
+      connector_id: connectorId,
+      connector_key: connectorId,
+      display_name: "Hosted Rejection Coordinator Test",
+      manifest_uri: `https://registry.pdpp.dev/connectors/${connectorId}`,
+      protocol_version: "0.1.0",
+      streams: [
+        {
+          name: "items",
+          primary_key: ["id"],
+          schema: {
+            properties: {
+              id: { type: "string" },
+              value: { type: "string" },
+            },
+            required: ["id"],
+            type: "object",
           },
-          required: ["id"],
-          type: "object",
+          selection: { fields: true, resources: true },
+          semantics: "mutable_state",
         },
-        selection: { fields: true, resources: true },
-        semantics: "mutable_state",
-      },
-    ],
-    version: "1.0.0",
-  };
+      ],
+      version: "1.0.0",
+    },
+    { sourceId: `https://registry.pdpp.dev/connectors/${connectorId}` }
+  );
+}
+
+// Every SQLite scratch folder this file makes; the last test asserts none survive.
+const scratchDirs: string[] = [];
+
+function scratchDbPath(t: TestContext, prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  scratchDirs.push(dir);
+  t.after(() => rmSync(dir, { force: true, recursive: true }));
+  return join(dir, "pdpp.sqlite");
 }
 
 async function withHarness(
@@ -715,8 +729,8 @@ async function cancelRunThroughRouteHarness(args: {
   return { body, status };
 }
 
-test("SQLite hosted ingest rejection coordinator rolls back joined rejection, quota, and audit effects", async () => {
-  const dbPath = join(mkdtempSync(join(tmpdir(), "pdpp-hosted-rejection-sqlite-")), "pdpp.sqlite");
+test("SQLite hosted ingest rejection coordinator rolls back joined rejection, quota, and audit effects", async (t) => {
+  const dbPath = scratchDbPath(t, "pdpp-hosted-rejection-sqlite-");
   const connectorId = `hosted-rejection-sqlite-rollback-${RUN_ID}`;
   const ownerSubjectId = `owner_sqlite_rejection_rollback_${RUN_ID}`;
   let hookCalls = 0;
@@ -739,8 +753,8 @@ test("SQLite hosted ingest rejection coordinator rolls back joined rejection, qu
   );
 });
 
-test("SQLite hosted ingest quota exhaustion is non-2xx and records no receipt, quota, or audit mutation", async () => {
-  const dbPath = join(mkdtempSync(join(tmpdir(), "pdpp-hosted-rejection-sqlite-quota-")), "pdpp.sqlite");
+test("SQLite hosted ingest quota exhaustion is non-2xx and records no receipt, quota, or audit mutation", async (t) => {
+  const dbPath = scratchDbPath(t, "pdpp-hosted-rejection-sqlite-quota-");
   const connectorId = `hosted-rejection-sqlite-quota-${RUN_ID}`;
   const ownerSubjectId = `owner_sqlite_rejection_quota_${RUN_ID}`;
   const previousQuota = process.env[OWNER_QUOTA_ENV];
@@ -763,8 +777,8 @@ test("SQLite hosted ingest quota exhaustion is non-2xx and records no receipt, q
   }
 });
 
-test("SQLite hosted ingest replays response-loss retry with the exact receipt handle", async () => {
-  const dbPath = join(mkdtempSync(join(tmpdir(), "pdpp-hosted-rejection-sqlite-replay-")), "pdpp.sqlite");
+test("SQLite hosted ingest replays response-loss retry with the exact receipt handle", async (t) => {
+  const dbPath = scratchDbPath(t, "pdpp-hosted-rejection-sqlite-replay-");
   const connectorId = `hosted-rejection-sqlite-replay-${RUN_ID}`;
   const ownerSubjectId = `owner_sqlite_rejection_replay_${RUN_ID}`;
   await withHarness({ dbPath }, async ({ asUrl, rsUrl }) => {
@@ -942,8 +956,8 @@ async function runHostedRejectionRevokeRace(args: {
   );
 }
 
-test("SQLite hosted rejection insert loses cleanly when revoke wins before the writable check", async () => {
-  const dbPath = join(mkdtempSync(join(tmpdir(), "pdpp-hosted-rejection-sqlite-revoke-race-")), "pdpp.sqlite");
+test("SQLite hosted rejection insert loses cleanly when revoke wins before the writable check", async (t) => {
+  const dbPath = scratchDbPath(t, "pdpp-hosted-rejection-sqlite-revoke-race-");
   await runHostedRejectionRevokeRace({
     backend: "sqlite",
     connectorId: `hosted-rejection-sqlite-revoke-race-${RUN_ID}`,
@@ -1058,8 +1072,8 @@ async function runHostedRejectionDeleteRace(args: {
   );
 }
 
-test("SQLite hosted rejection insert loses cleanly after serialized delete winner cleanup", async () => {
-  const dbPath = join(mkdtempSync(join(tmpdir(), "pdpp-hosted-rejection-sqlite-delete-race-")), "pdpp.sqlite");
+test("SQLite hosted rejection insert loses cleanly after serialized delete winner cleanup", async (t) => {
+  const dbPath = scratchDbPath(t, "pdpp-hosted-rejection-sqlite-delete-race-");
   await runHostedRejectionDeleteRace({
     backend: "sqlite",
     connectorId: `hosted-rejection-sqlite-delete-race-${RUN_ID}`,
@@ -1160,8 +1174,8 @@ async function runHostedRejectionTerminalRunRace(args: {
   );
 }
 
-test("SQLite hosted rejection insert loses cleanly when its run terminalizes before the writable check", async () => {
-  const dbPath = join(mkdtempSync(join(tmpdir(), "pdpp-hosted-rejection-sqlite-terminal-race-")), "pdpp.sqlite");
+test("SQLite hosted rejection insert loses cleanly when its run terminalizes before the writable check", async (t) => {
+  const dbPath = scratchDbPath(t, "pdpp-hosted-rejection-sqlite-terminal-race-");
   await runHostedRejectionTerminalRunRace({
     backend: "sqlite",
     connectorId: `hosted-rejection-sqlite-terminal-race-${RUN_ID}`,
@@ -1405,8 +1419,8 @@ async function inspectAndDeleteOwnerRejections(args: {
   );
 }
 
-test("SQLite owner rejection inspection is authorized, paged, non-disclosing, fresh-process durable, and delete-cleaned", async () => {
-  const dbPath = join(mkdtempSync(join(tmpdir(), "pdpp-hosted-rejection-sqlite-owner-")), "pdpp.sqlite");
+test("SQLite owner rejection inspection is authorized, paged, non-disclosing, fresh-process durable, and delete-cleaned", async (t) => {
+  const dbPath = scratchDbPath(t, "pdpp-hosted-rejection-sqlite-owner-");
   const ownerSubjectId = `owner_sqlite_rejection_owner_${RUN_ID}`;
   const connectorId = `hosted-rejection-sqlite-owner-${RUN_ID}`;
   const created = await runOwnerInspectionJourney({
@@ -1441,4 +1455,9 @@ test("Postgres owner rejection inspection is authorized, paged, non-disclosing, 
     connectorId,
     ownerSubjectId,
   });
+});
+
+test("SQLite scratch folders are removed when their server closes", () => {
+  assert.ok(scratchDirs.length > 0, "the SQLite cases above create scratch folders");
+  assert.deepEqual(scratchDirs.filter((dir) => existsSync(dir)), []);
 });

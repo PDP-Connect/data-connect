@@ -29,6 +29,26 @@ version. `catalog_connector_id`, `display_name`, `published_at`, `tier`,
 and `setup_modality` are omitted when unavailable. Install accepts only a
 digest that is present in this result.
 
+The server serves its verified in-memory catalog for `PDPP_CONNECTOR_CATALOG_TTL_MS`
+(default 5 minutes) without contacting the registry. Reads within this window keep
+its original `fresh` and `fetched_at` values. Concurrent refreshes share one fetch.
+
+The response also carries `fresh` (boolean) and, when known, `fetched_at`
+(ISO time). If the registry cannot be reached after the cache window, the server
+serves the last verified catalog kept on this computer with `fresh: false` and
+its original `fetched_at`. With a kept list, a refresh waits at most 12 seconds;
+after a reach failure, reads serve the kept list at once for 60 seconds.
+With no kept list, the route answers 503 `registry_unreachable`.
+
+Verification failures, including signature, shape and rollback failures, are errors.
+They never fall back to a kept or cached list and clear the in-memory copy, even
+when a refresh fails inside the cache window. A reach failure does not clear it.
+A kept list never lowers the rollback high-water mark.
+Install, update and manifest resolution always refresh or join a refresh already
+in flight, and never act on a list with `fresh: false`. The joined fetch may have
+started before the request. Install and update answer 503 `registry_unreachable`
+when the registry cannot be reached.
+
 `GET /v1/owner/connector-install/status` returns:
 
 ```json
@@ -54,9 +74,68 @@ digest that is present in this result.
 
 `POST /v1/owner/connector-install/install` accepts
 `{ "connector_id": "github", "digest": "sha256:..." }` and returns one status
-record with HTTP 201. `POST /v1/owner/connector-install/update` accepts
+record with HTTP 201. This is the owner API for installing an explicit pinned
+release, including historical releases. The Add page sends the same request to
+`POST /v1/owner/connector-install/install-for-add`. That operation checks the
+fresh verified catalog and accepts the requested digest only if it is the
+current latest supported or preview release. A superseded digest returns HTTP
+409 with `connector_add_release_changed`. A release the Add page cannot offer
+returns HTTP 409 with `connector_add_not_offered`.
+
+`POST /v1/owner/connector-install/update` accepts
 `{ "connector_id": "github" }` and activates the signed catalog row marked
 `latest`.
+
+Install, update and uninstall run one at a time per data directory, guarded by
+an OS file lock on `<data dir>/.connector-install.lock.db` (an exclusive SQLite
+transaction: fcntl on Linux and macOS, LockFileEx on Windows). A second request
+fails with "Another connector installation is in progress." and names the
+holder's pid from `.connector-install.lock.owner`. The OS releases the lock when
+the holder process ends, so a crashed or restarted server never leaves a lock
+behind, even when the new process has the same pid (normal in a container). An
+older build locked by creating `.connector-install.lock/`. While that directory
+exists, installs stay busy, unless its owner pid is not this server's pid and
+does not exist in this PID namespace, or it has no owner record after 60
+seconds. The server never removes
+it; if no older server uses the data directory, remove it by hand. An install
+or update that passes `PDPP_CONNECTOR_INSTALL_TIMEOUT_MS` (default 5 minutes)
+fails with `connector_install_timeout`. If the deadline passes while the install
+still waits for the connector's lifecycle lock, the wait ends and the lock is
+released. If it passes before manifest registration starts, the install is
+rolled back. If it passes during registration, the install completes late and
+stays installed. This keeps the active artifact and the registered manifest in
+agreement. Once the work has started, the lock stays held until the work stops.
+On SQLite, each connector's lifecycle lock is an OS file lock of the same kind
+in `<database file>.lifecycle-locks/`, so it is shared by exactly the processes
+that share the database. The holder also writes a `connector_lifecycle_locks`
+row. An existing row from an older build, which locks by that row alone, keeps
+the lock busy while its pid is alive in this PID namespace and is not this
+server's pid; it is never deleted.
+
+Run one server per data directory, and stop the old version before you start a
+new one. The locks above exclude a concurrent older build only where it can
+see that build: a live owner pid in this PID namespace.
+
+The response comes once the artifact is activated and the manifest is
+registered. In the same transaction as the manifest, the server queues the
+derived repair for every connection of the connector:
+
+- `record_derived_repair_pending`: one row per stream of the new manifest, to
+  re-derive `cursor_value`, `primary_key_text` and `semantic_time`. On
+  Postgres, `after_record_key` is the resume cursor.
+- `search_index_dirty`: one scope per stream that the old or the new manifest
+  indexes. A stream that lost its search fields thus has its stale index
+  removed.
+
+After the response and outside the lock, the server works through both
+queues. Each statement covers a bounded chunk. Record-column and semantic
+chunks shrink when a statement nears or passes the bulk `statement_timeout`
+(`PDPP_POSTGRES_BULK_STATEMENT_TIMEOUT_MS`, default 15 s). Committed chunks
+stay. If the server stops midway, the queues keep the rest and the maintenance
+sweep resumes them; the semantic index embeds only pairs that are still
+missing. A failure is recorded on its row (`last_error`, `attempts`, backoff)
+and does not roll back the activation. Progress is visible in those two tables
+and in `semantic_search_backfill_progress`.
 
 Artifact identity is `digest`; version is display metadata. Package activation
 is separate from connection setup and never changes
@@ -70,87 +149,3 @@ transport rejects config and profile responses above 1 MiB before activation.
 The pinned core still needs a native config/profile-size option and oracle so
 the bound is owned and proven at the shared installer boundary; the RI wrapper
 is a temporary fail-closed guard for this lane.
-
-## Recover a legacy policy mismatch
-
-An imported legacy install whose registry manifest differs from its installed
-manifest has a `repair_required` activation in the database. It is absent from
-the runnable active list, appears in owner status with `activation_state:
-repair_required`, and install and update refuse it.
-The following offline runbook restores the **installed artifact's** manifest;
-it therefore rolls back any newer registry-only policy. Use it only after an
-operator has compared those two manifests and approved that rollback. If the
-newer policy must remain, publish a signed artifact with that policy and plan
-its replacement separately. Do not delete the activation row to unblock a run.
-
-1. Stop every server process using the database and `PDPP_DATA_DIR`. Back up
-   the database and the full data directory. For SQLite, copy the configured
-   `PDPP_DB_PATH` after shutdown. For PostgreSQL, use `pg_dump --format=custom`
-   against the configured database URL. Keep the backup until status is active.
-2. Inspect `connector_activations.record_json` and `connectors.manifest` for
-   the affected `connector_id`. Confirm the activation has state
-   `repair_required` and reason `Legacy registry and installed artifact
-   disagree`. Review the policy difference and approve restoring the manifest
-   embedded in `record_json`.
-3. From the repository root, set `CONNECTOR_ID`, `PDPP_DATA_DIR`, and either
-   `PDPP_DB_PATH` (SQLite) or `RECOVERY_DATABASE_URL` (PostgreSQL). Run this
-   maintenance command while the server remains stopped:
-
-```bash
-node --import tsx --input-type=module <<'JS'
-import { getConnectorActivation } from './reference-implementation/server/connector-install/activation-authority.ts';
-import { repairPendingConnectorActivations } from './reference-implementation/server/connector-install/index.ts';
-import { registerConnector } from './reference-implementation/server/auth.ts';
-import { closeDb, getDb, initDb } from './reference-implementation/server/db.ts';
-import { closePostgresStorage, initPostgresStorage, postgresQuery } from './reference-implementation/server/postgres-storage.ts';
-
-const id = process.env.CONNECTOR_ID;
-const dataDir = process.env.PDPP_DATA_DIR;
-const postgresUrl = process.env.RECOVERY_DATABASE_URL;
-if (!id || !dataDir || (!postgresUrl && !process.env.PDPP_DB_PATH)) {
-  throw new Error('Set CONNECTOR_ID, PDPP_DATA_DIR, and RECOVERY_DATABASE_URL or PDPP_DB_PATH');
-}
-initDb(postgresUrl ? ':memory:' : process.env.PDPP_DB_PATH);
-try {
-  if (postgresUrl) await initPostgresStorage({ backend: 'postgres', databaseUrl: postgresUrl });
-  const activation = await getConnectorActivation(id);
-  if (activation?.state !== 'repair_required' ||
-      activation.repairReason !== 'Legacy registry and installed artifact disagree') {
-    throw new Error('Expected the imported legacy mismatch; no change made');
-  }
-  await registerConnector(activation.record.manifest);
-  if (postgresUrl) {
-    await postgresQuery(
-      "UPDATE connector_activations SET repair_reason=$1 WHERE connector_id=$2 AND attempt_id=$3 AND state='repair_required'",
-      ['Operator approved legacy manifest restoration', id, activation.attemptId]
-    );
-  } else {
-    getDb().prepare(
-      "UPDATE connector_activations SET repair_reason=? WHERE connector_id=? AND attempt_id=? AND state='repair_required'"
-    ).run('Operator approved legacy manifest restoration', id, activation.attemptId);
-  }
-  const failures = await repairPendingConnectorActivations(
-    (manifest, options) => registerConnector(manifest, options), dataDir, id
-  );
-  const selected = await getConnectorActivation(id);
-  if (failures.length) {
-    const details = failures.map(({ connectorId, error }) => ({
-      connectorId,
-      error: error instanceof Error ? error.message : String(error),
-    }));
-    throw new Error(`Activation repair failed: ${JSON.stringify(details)}; ${id} is ${selected?.state ?? 'missing'}`);
-  }
-  if (selected?.state !== 'active') {
-    throw new Error(`Activation remains blocked: ${id} is ${selected?.state ?? 'missing'}`);
-  }
-  console.log(`Activation active: ${id}`);
-} finally {
-  if (postgresUrl) await closePostgresStorage();
-  closeDb();
-}
-JS
-```
-
-4. Restart the server and check `GET /v1/owner/connector-install/status` for
-   `activation_state: active` and the expected digest. If the command failed,
-   leave the connector blocked and investigate the error before retrying.

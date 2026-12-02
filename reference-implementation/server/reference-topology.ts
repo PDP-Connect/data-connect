@@ -17,8 +17,8 @@ export const REFERENCE_MODE_DIRECT = "direct";
 export const REFERENCE_MODE_COMPOSED = "composed";
 
 export const DEFAULT_REFERENCE_BROWSER_ORIGIN = "http://localhost:3002";
-export const DEFAULT_AS_INTERNAL_URL = "http://localhost:7662";
-export const DEFAULT_RS_INTERNAL_URL = "http://localhost:7663";
+export const DEFAULT_AS_INTERNAL_URL = "http://127.0.0.1:7662";
+export const DEFAULT_RS_INTERNAL_URL = "http://127.0.0.1:7663";
 
 export type ReferenceMode = typeof REFERENCE_MODE_DIRECT | typeof REFERENCE_MODE_COMPOSED;
 
@@ -81,6 +81,9 @@ export function resolveReferenceMode({
   if (normalizedExplicitMode === REFERENCE_MODE_COMPOSED) {
     return REFERENCE_MODE_COMPOSED;
   }
+  if (normalizedExplicitMode !== undefined) {
+    throw new Error("Unsupported explicit reference mode: expected direct or composed.");
+  }
 
   const normalizedAsPublicUrl = readTrimmedValue(asPublicUrl);
   const normalizedRsPublicUrl = readTrimmedValue(rsPublicUrl);
@@ -99,6 +102,9 @@ export function resolveReferenceMode({
   }
   if (ambientMode === REFERENCE_MODE_COMPOSED) {
     return REFERENCE_MODE_COMPOSED;
+  }
+  if (ambientMode !== undefined) {
+    throw new Error("Unsupported PDPP_REFERENCE_MODE: expected direct or composed.");
   }
 
   if (
@@ -158,9 +164,9 @@ export function resolveReferenceTopology({
   // the AS/RS's own protocol-critical `resource_metadata`/issuer URLs. Letting
   // the placeholder leak into those meant an operator who never set
   // PDPP_REFERENCE_ORIGIN (or whose deploy artifact stopped baking a stale
-  // one) still got a boot-time-fixed wrong port baked into `explicitResource`,
-  // silently overriding the correct per-request Host-header derivation that
-  // `resolvePublicUrl` already falls back to when no explicit value exists.
+  // one) still got a boot-time-fixed wrong port baked into the resource address,
+  // silently overriding the bound loopback listener that
+  // `resolveTrustedResourceBase` falls back to when no explicit value exists.
   // Only an EXPLICITLY configured origin (requestOrigin/referenceOrigin/env)
   // is trustworthy enough to become the AS/RS's own advertised base; the bare
   // placeholder is not.

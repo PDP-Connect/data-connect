@@ -1,3 +1,7 @@
+import { groupKnownStopped, needKind, sourceActionSurface } from "../lib/need-groups.ts";
+import { REMOVE_KEEP_LABEL } from "./sources-copy.ts";
+import type { NeedKind } from "../lib/need-groups.ts";
+import { sourceRecordCount } from "../lib/source-record-count.ts";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
@@ -27,10 +31,12 @@
  * a false zero or green.
  */
 
+import type { ConnectorIconLike } from "@pdpp/brand-react";
 import type { FusedSourceStatus, StreamManifestEntry } from "@pdpp/display";
 import {
   deriveSourceDisplayNameFallback,
   formatConnectorNameForDisplay,
+  isSetupInProgressSource,
   isFallbackConnectionLabel,
   streamDisplayLabel,
 } from "@pdpp/display";
@@ -40,6 +46,8 @@ import {
   manualUploadSetupFromManifest,
 } from "pdpp-reference-implementation/connection-setup-plan";
 import { formatStreamCollectionFacts, indexCollectionReportByStream } from "../lib/collection-report.ts";
+import { isConnectorNotInstalled } from "../lib/connector-implementation.ts";
+import { sourceAccountLabels, sourceConnectionDisplayName } from "../lib/connection-display-name.ts";
 import { isActiveConnectorRunSummaryStatus } from "../lib/connector-run-summary-status.ts";
 import type { FormattedNextAction } from "../lib/next-action.ts";
 import type {
@@ -51,6 +59,7 @@ import type {
   RefSchedule,
 } from "../lib/ref-client.ts";
 import { scheduleEnabled, scheduleIntervalSeconds } from "../lib/schedule-evidence.ts";
+import { formatSourceRowSchedule } from "../lib/schedule-words.ts";
 import {
   isArchivedSource,
   isRevokedConnector,
@@ -61,6 +70,7 @@ import {
   type SourcePrimaryVerdictAction,
   type SourceStatusFlag,
 } from "../lib/source-actionability.ts";
+import { ENTER_THE_CODE, manifestCredentialKind, type SourceStatusWords, sourceStatusWords } from "../lib/source-status-words.ts";
 import { formatTotalRecordsLabel, isTotalRecordsAuthoritative } from "../lib/total-records-label.ts";
 import { summarizeVersionChurn } from "../lib/version-churn-summary.ts";
 
@@ -142,8 +152,17 @@ export interface SourceInstanceView {
   archived: boolean;
   /** Stable connection selector for routing + revoke (connection_id). */
   connectionId: string | null;
+  /** Acquisition mode sent by the reference, used to guard server-started syncs. */
+  sourceKind: RefConnectorSummary["source_kind"];
   /** Connector type id (e.g. "gmail"), used for sync + add-source. */
   connectorId: string;
+  /**
+   * The reference reports no implementation to run this connector
+   * (`connector_implementation.state: "not_installed"`), so it cannot sync
+   * until the owner installs it. Marked on the list row; absent evidence is
+   * `false`, never a guess.
+   */
+  connectorNotInstalled: boolean;
   /** The instance-scoped selector the sync action prefers. */
   connectorInstanceId: string | null;
   /** Deep link to the in-app connection detail page (the always-safe target). */
@@ -184,16 +203,21 @@ export interface SourceInstanceView {
    * Sync/Reauthorize controls for a source the owner cannot repair.
    */
   primaryVerdictAction: SourcePrimaryVerdictAction | null;
+  /** The sync where a pending security code is entered; set only while the source waits for one. */
+  codeEntryHref?: string | null;
   revoked: boolean;
-  /**
-   * A revoked retired-setup-shell row that never had a successful run —
-   * repeated failed setup, zero records. Derived from the server's
-   * `source_visibility: "setup_failed"`. Renders in the Sources list's own
-   * "Setup never completed" group and, like `archived`, must never read as
-   * healthy or current, and offers no action implying a connection exists to
-   * resume — the honest next step is a fresh attempt via Add Source.
-   */
+  /** The server classified this connection as a retired setup attempt. */
   setupFailed: boolean;
+  /** A setup that is still waiting for the person to finish it: the list shows it as "Setup unfinished". */
+  setupUnfinished: boolean;
+  /** What the person must do, for grouping the "Needs you" lines the way Home does. */
+  needKind: NeedKind;
+  /** The last run ended in failure, so "stopped" is known and not guessed. */
+  lastRunFailed: boolean;
+  /** The service name, the row title. */
+  rowTitle: string;
+  /** The person's own label or account, drawn quietly under the title; null when it only repeats the service. */
+  rowLabel: string | null;
   /**
    * The server's own honest sentence for WHY this setup failed — e.g. "This
    * setup attempt expired while waiting for you to finish signing in" for a
@@ -209,6 +233,12 @@ export interface SourceInstanceView {
   sourceScope: "active" | "draft" | "paused" | "rejected" | "revoked" | "unknown";
   /** Status flag (dot + Endorse) derived from rendered verdict, with legacy fallback. */
   status: SourceStatusFlag;
+  /** Status words shared with Home and the data source page. */
+  statusWords: SourceStatusWords;
+  /** The schedule label used by the compact list. */
+  scheduleLabel: string;
+  /** The record count as shown in the list's Records column. */
+  recordsLabel: string;
   /** Stream manifest rows for the passport table. */
   streams: SourceStreamManifestRow[];
   /** Total retained records across all streams. */
@@ -235,19 +265,6 @@ export interface DuplicateSourceGroup {
   items: readonly SourceInstanceView[];
   kind: string;
   total: number;
-}
-
-/**
- * One row per connector standing in for every `setupFailed` attempt against
- * it. `representative` is the most recent attempt (rows arrive in
- * `created_at ASC` order from the identity page, so the last item for a
- * connector is the newest) — its status/label are what renders; the others
- * exist only to be counted in `attemptCount`.
- */
-export interface SetupFailedSourceGroup {
-  attemptCount: number;
-  connectorId: string;
-  representative: SourceInstanceView;
 }
 
 export interface SourcesRuntimeAdvisory {
@@ -332,8 +349,54 @@ export function formatConnectorHeaderCount({
  */
 export function reactivateRecordCopy(totalRecords: number, totalRecordsState?: RefCountState): string {
   return isTotalRecordsAuthoritative(totalRecordsState) && totalRecords > 0
-    ? `${totalRecords.toLocaleString()} collected record${totalRecords === 1 ? "" : "s"} are`
-    : "collected records are";
+    ? `${totalRecords.toLocaleString()} saved ${totalRecords === 1 ? "record is" : "records are"}`
+    : "saved records are";
+}
+
+export function formatSourceRowRecords(totalRecords: number, state?: RefCountState): string {
+  if (state === "stale") {
+    return `${totalRecords.toLocaleString()} (not checked lately)`;
+  }
+  return isTotalRecordsAuthoritative(state) ? totalRecords.toLocaleString() : "—";
+}
+
+export { formatSourceRowSchedule };
+
+export type SourceRowMenuItem =
+  | { kind: "sync"; label: "Sync now" }
+  | { kind: "add_export"; href: string; label: "Add another export" }
+  | { kind: "reprocess"; label: "Reprocess all exports" }
+  | { kind: "revoke"; label: typeof REMOVE_KEEP_LABEL }
+  | { kind: "reactivate"; label: "Reactivate" }
+  | { kind: "open"; href: string; label: "Open this data source" };
+
+/** Only actions and destinations belong in the row menu; status words stay on the row. */
+export function sourceRowMenuItems(instance: SourceInstanceView, interactive = true): SourceRowMenuItem[] {
+  const action = instance.statusWords.action;
+  const rowStartsSync = action?.kind === "sync_now" || action?.kind === "retry_first_sync" ||
+    (action?.kind === "server_cta" && instance.primaryVerdictAction?.ownerRunnable &&
+      (instance.primaryVerdictAction.kind === "refresh_now" || instance.primaryVerdictAction.kind === "retry_gap"));
+  const serverActionBelongsElsewhere = instance.primaryVerdictAction !== null || instance.nextAction !== null;
+  const canSyncFromServer = instance.sourceKind !== "manual" && instance.sourceKind !== "local_device" &&
+    !instance.connectorNotInstalled && !instance.revoked && !instance.archived && !instance.setupFailed &&
+    instance.sourceScope !== "paused" && instance.sourceScope !== "draft" && !instance.isRunning;
+  const items: SourceRowMenuItem[] = [];
+
+  if (canSyncFromServer && !rowStartsSync && !serverActionBelongsElsewhere) {
+    items.push({ kind: "sync", label: "Sync now" });
+  }
+  if (instance.manualUploadHref) {
+    items.push({ kind: "add_export", href: instance.manualUploadHref, label: "Add another export" });
+    items.push({ kind: "reprocess", label: "Reprocess all exports" });
+  }
+  if (interactive && instance.connectionId && !instance.revoked && !instance.setupFailed) {
+    items.push({ kind: "revoke", label: REMOVE_KEEP_LABEL });
+  }
+  if (interactive && instance.connectionId && instance.revoked && !instance.setupFailed) {
+    items.push({ kind: "reactivate", label: "Reactivate" });
+  }
+  items.push({ kind: "open", href: instance.detailHref, label: "Open this data source" });
+  return items;
 }
 
 /**
@@ -507,9 +570,10 @@ function streamNamesForSource(
  * centralized `formatTotalRecordsLabel` primitive as every other renderer.
  */
 function formatSourceListFacts(summary: RefConnectorSummary, streamCountOverride: number | null = null): string {
-  const recordCount = Number.isFinite(summary.total_records) ? Math.max(0, Math.floor(summary.total_records)) : 0;
+  const projected = sourceRecordCount(summary);
+  const recordCount = projected.count ?? summary.total_records;
   const recordNoun = recordCount === 1 ? "record" : "records";
-  const recordsLabel = formatTotalRecordsLabel(recordCount, summary.total_records_state, recordNoun);
+  const recordsLabel = formatTotalRecordsLabel(recordCount, projected.state, recordNoun);
   const streamCountRaw = streamCountOverride ?? summary.stream_count ?? summary.streams.length;
   const streamCount = Number.isFinite(streamCountRaw) ? Math.max(0, Math.floor(streamCountRaw)) : 0;
   const streamNoun = streamCount === 1 ? "stream" : "streams";
@@ -541,7 +605,7 @@ function normalizeLabelForContainment(value: string): string {
  */
 const GENERIC_KIND_WORDS: ReadonlySet<string> = new Set(["app", "cli", "desktop", "inc", "web"]);
 
-function listKindForDisplayName(displayName: string, kind: string): string | null {
+export function listKindForDisplayName(displayName: string, kind: string): string | null {
   const display = normalizeLabelForContainment(displayName);
   const kindLabel = normalizeLabelForContainment(kind);
   if (!kindLabel || display.includes(kindLabel)) {
@@ -549,12 +613,12 @@ function listKindForDisplayName(displayName: string, kind: string): string | nul
   }
   // Whole-label containment alone reads the owner's own name for a connection
   // as unrelated to the connector whenever the manifest spells the product more
-  // fully than he does. `peregrine Codex` does not contain `OpenAI Codex CLI`,
-  // so /sources rendered "peregrine Codex OpenAI Codex CLI" — the connector
+  // fully than he does. `workstation Codex` does not contain `OpenAI Codex CLI`,
+  // so /sources rendered "workstation Codex OpenAI Codex CLI" — the connector
   // named twice, once in his words and once in the registry's.
   //
   // Matching on any MEANINGFUL word fixes that without hiding a kind the name
-  // genuinely omits: `peregrine` shares no word with `Signal Desktop`, so that
+  // genuinely omits: `workstation` shares no word with `Signal Desktop`, so that
   // connection still gets its kind and stays legible.
   const displayWords = new Set(display.split(" "));
   const kindWords = kindLabel.split(" ").filter((word) => word.length > 2 && !GENERIC_KIND_WORDS.has(word));
@@ -585,7 +649,13 @@ function sourceScopeForSummary(summary: RefConnectorSummary, revoked: boolean): 
 
 export function toSourceInstanceView(
   summary: RefConnectorSummary,
-  options: { fallbackDisambiguator?: string | null; manifests?: readonly SourceManifestLike[] } = {}
+  options: {
+    connectorIcons?: Readonly<Record<string, ConnectorIconLike | null | undefined>>;
+    accountLabel?: string | null;
+    manifests?: readonly SourceManifestLike[];
+    now?: Date;
+    offset?: number;
+  } = {}
 ): SourceInstanceView {
   const connectorId = summary.connector_id;
   const connectionId = summary.connection_id;
@@ -605,20 +675,19 @@ export function toSourceInstanceView(
   const isLocalDevicePush = summary.source_kind === "local_device";
   const isRunning = summary.last_run !== null && isActiveConnectorRunSummaryStatus(summary.last_run.status);
   const manualUploadHref = manualUploadHrefForSource(summary, options.manifests);
+  const connectorNotInstalled = isConnectorNotInstalled(summary);
   const collectionFactsByStream = new Map(
     [...indexCollectionReportByStream(summary.collection_report)].map(([stream, entry]) => [
       stream,
-      formatStreamCollectionFacts(entry),
+      formatStreamCollectionFacts(entry, {
+        connectorNotInstalled,
+        coverageAsOf: summary.coverage_as_of ?? null,
+      }),
     ])
   );
   const streamRecordsByStream = new Map((summary.stream_records ?? []).map((entry) => [entry.stream, entry]));
   const sourceStreamNames = streamNamesForSource(summary, collectionFactsByStream, streamRecordsByStream);
 
-  const baseDisplayName = formatConnectorNameForDisplay({
-    connectorId,
-    displayName: summary.display_name,
-    name: summary.connector_display_name,
-  });
   const hasFallbackLabel = isFallbackConnectionLabel({
     connectorId,
     displayName: summary.display_name,
@@ -629,10 +698,9 @@ export function toSourceInstanceView(
     displayName: summary.connector_display_name,
     name: summary.connector_display_name,
   });
+  const accountLabel = options.accountLabel ?? sourceAccountLabels([summary]).get(summary.connection_id);
+  const displayName = sourceConnectionDisplayName(summary, accountLabel);
 
-  const displayName = options.fallbackDisambiguator
-    ? `${baseDisplayName} · ${options.fallbackDisambiguator}`
-    : baseDisplayName;
   const listKind = listKindForDisplayName(displayName, kind);
   let accountLine: string;
   if (hasFallbackLabel) {
@@ -646,14 +714,15 @@ export function toSourceInstanceView(
     accountLine = formatSourceListFacts(summary, summary.streams.length);
   }
   const { primaryVerdictAction } = actionability;
+  const manifest = options.manifests
+    ? options.manifests.find((candidate) => manifestMatchesConnectorId(candidate, connectorId))
+    : undefined;
+  const statusWordsNow = sourceStatusWords(summary, { now: options.now ?? new Date(),offset:options.offset,streams: manifest?.streams as StreamManifestEntry[] | undefined,credentialKind: manifestCredentialKind(manifest) });
   const nextAction = primaryVerdictAction?.ownerRunnable ? null : actionability.nextAction;
   const { ownerActionCue } = actionability;
   const status = actionability.renderedStatus;
   const { fusedStatus } = actionability;
 
-  const manifest = options.manifests
-    ? options.manifests.find((candidate) => manifestMatchesConnectorId(candidate, connectorId))
-    : undefined;
   const streamsByName = new Map<string, StreamManifestEntry | undefined>();
   if (manifest?.streams) {
     for (const stream of manifest.streams) {
@@ -713,11 +782,13 @@ export function toSourceInstanceView(
   return {
     accountLine,
     connectionId,
+    sourceKind: summary.source_kind,
     connectorId,
     connectorInstanceId,
+    connectorNotInstalled,
     detailHref: sourceDetailHrefFor(routeId, summary),
     displayName,
-    icon: manifest?.icon ?? null,
+    icon: options.connectorIcons?.[connectorId] ?? manifest?.icon ?? null,
     id: routeId,
     sourceScope,
     isLocalDevicePush,
@@ -731,14 +802,26 @@ export function toSourceInstanceView(
     archived,
     passportFields,
     primaryVerdictAction,
+    codeEntryHref: statusWordsNow.action?.label === ENTER_THE_CODE && actionability.primaryAction?.target?.kind === "sync"
+      ? `/syncs/${encodeURIComponent(actionability.primaryAction.target.run_id)}`
+      : null,
     revoked,
     fusedStatus,
     setupFailed,
+    // A first sync that ran (and found nothing, or could not be verified) is a result, not an unfinished setup.
+    setupUnfinished: isSetupInProgressSource(summary) && !setupFailed && !summary.last_run,
+    needKind: needKind({ actionSurface: sourceActionSurface(summary), source: summary, status: statusWordsNow }),
+    lastRunFailed: summary.last_run?.status === "failed",
+    rowTitle: kind,
+    rowLabel: accountLabel || null,
     setupFailedForwardStatement: setupFailed ? (summary.rendered_verdict?.forward_statement ?? null) : null,
     status,
+    statusWords: statusWordsNow,
+    scheduleLabel: formatSourceRowSchedule(summary.schedule),
+    recordsLabel: formatSourceRowRecords(sourceRecordCount(summary).count ?? 0, sourceRecordCount(summary).state),
     streams,
-    totalRecords: summary.total_records,
-    totalRecordsState: summary.total_records_state,
+    totalRecords: sourceRecordCount(summary).count ?? 0,
+    totalRecordsState: sourceRecordCount(summary).state,
   };
 }
 
@@ -759,7 +842,8 @@ export function buildDuplicateSourceReview(instances: readonly SourceInstanceVie
   const reviews: DuplicateSourceReview[] = [];
   for (const [connectorId, items] of byConnector) {
     const unnamedItems = items.filter((item) => item.needsOwnerLabel);
-    if (items.length <= 1 || unnamedItems.length === 0) {
+    // One account still unnamed beside named ones can already be told apart; the notice is for look-alikes.
+    if (items.length <= 1 || unnamedItems.length === 0 || (unnamedItems.length === 1 && items.length > 1)) {
       continue;
     }
     reviews.push({
@@ -815,44 +899,6 @@ export function collapseDuplicateFallbackSources(instances: readonly SourceInsta
 }
 
 /**
- * Coalesces every `setupFailed` row into ONE row per connector. Unlike
- * {@link collapseDuplicateFallbackSources} (which only groups active
- * duplicates past a minimum count), this ALWAYS collapses — even a single
- * failed attempt renders through this path, so a connector's setup-failure
- * history reads as one row with an attempt count rather than depending on
- * how many times the owner happened to retry. Coalescing UI rows only: the
- * underlying `connector_instances` rows are untouched, and `attemptCount`
- * is a display aggregate, not a merge.
- */
-export function collapseSetupFailedSources(instances: readonly SourceInstanceView[]): {
-  setupFailedGroups: readonly SetupFailedSourceGroup[];
-} {
-  const byConnector = new Map<string, SourceInstanceView[]>();
-  for (const instance of instances) {
-    if (!instance.setupFailed) {
-      continue;
-    }
-    const bucket = byConnector.get(instance.connectorId);
-    if (bucket) {
-      bucket.push(instance);
-    } else {
-      byConnector.set(instance.connectorId, [instance]);
-    }
-  }
-
-  const setupFailedGroups: SetupFailedSourceGroup[] = [];
-  for (const [connectorId, items] of byConnector) {
-    const representative = items.at(-1);
-    if (!representative) {
-      continue;
-    }
-    setupFailedGroups.push({ attemptCount: items.length, connectorId, representative });
-  }
-
-  return { setupFailedGroups: setupFailedGroups.sort((a, b) => a.connectorId.localeCompare(b.connectorId)) };
-}
-
-/**
  * Map a list of summaries into the Sources view, preserving input order.
  *
  * Every summary maps to a row, including archived ones. The list previously
@@ -864,37 +910,35 @@ export function collapseSetupFailedSources(instances: readonly SourceInstanceVie
  */
 export function toSourcesView(
   summaries: RefConnectorSummary[],
-  options: { manifests?: readonly SourceManifestLike[] } = {}
+  options: {
+    connectorIcons?: Readonly<Record<string, ConnectorIconLike | null | undefined>>;
+    manifests?: readonly SourceManifestLike[];
+    now?: Date;
+    offset?: number;
+  } = {}
 ): SourceInstanceView[] {
-  const visibleSummaries = summaries;
-  const fallbackCountByConnector = new Map<string, number>();
-  for (const summary of visibleSummaries) {
-    if (
-      isFallbackConnectionLabel({
-        connectorId: summary.connector_id,
-        displayName: summary.display_name,
-        name: summary.connector_display_name,
-      })
-    ) {
-      fallbackCountByConnector.set(summary.connector_id, (fallbackCountByConnector.get(summary.connector_id) ?? 0) + 1);
-    }
-  }
-  const fallbackOrdinalByConnector = new Map<string, number>();
-  return visibleSummaries.map((summary) => {
-    const isAmbiguousFallback =
-      (fallbackCountByConnector.get(summary.connector_id) ?? 0) > 1 &&
-      isFallbackConnectionLabel({
-        connectorId: summary.connector_id,
-        displayName: summary.display_name,
-        name: summary.connector_display_name,
-      });
-    if (!isAmbiguousFallback) {
-      return toSourceInstanceView(summary, options);
-    }
-    const ordinal = (fallbackOrdinalByConnector.get(summary.connector_id) ?? 0) + 1;
-    fallbackOrdinalByConnector.set(summary.connector_id, ordinal);
-    return toSourceInstanceView(summary, { ...options, fallbackDisambiguator: `account ${ordinal}` });
+  const now = options.now ?? new Date();
+  const viewOptions = { ...options, now };
+  const labels = sourceAccountLabels(summaries);
+  return summaries.map(summary => toSourceInstanceView(summary, {
+    ...viewOptions, accountLabel: labels.get(summary.connection_id),
+  }));
+}
+
+export function orderSourcesForList(instances: readonly SourceInstanceView[]): SourceInstanceView[] {
+  return [...instances].sort((a, b) => {
+    const priority = (instance: SourceInstanceView) =>
+      instance.statusWords.tone === "attention" ? 0 : instance.statusWords.row === 11 ? 1 : 2;
+    return priority(a) - priority(b) || a.displayName.localeCompare(b.displayName);
   });
+}
+
+export function filterSourcesForList(instances: readonly SourceInstanceView[], query: string): SourceInstanceView[] {
+  const needle = query.trim().toLocaleLowerCase();
+  if (!needle) return [...instances];
+  return instances.filter((instance) =>
+    `${instance.displayName} ${instance.accountLine} ${instance.kind}`.toLocaleLowerCase().includes(needle)
+  );
 }
 
 /**
@@ -910,7 +954,7 @@ export function buildSourcesRuntimeAdvisory(
   }
   return {
     headline: runtime.label,
-    note: runtime.message ?? "Saved records remain available. Collection resumes when the reference runtime is back.",
+    note: runtime.message ?? "Saved records remain available. Syncing resumes when DataConnect is back.",
   };
 }
 

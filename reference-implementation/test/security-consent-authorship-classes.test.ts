@@ -32,6 +32,7 @@ import { fileURLToPath } from "node:url";
 import { canonicalConnectorKey } from "../server/connector-key.ts";
 import { startServer } from "../server/index.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
+import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REFERENCE_IMPL_DIR = join(__dirname, "..");
@@ -94,7 +95,13 @@ async function withHarness(
   const spotifyManifest: SpotifyManifest = JSON.parse(
     readFileSync(join(REFERENCE_IMPL_DIR, "fixtures/seed-manifests/spotify.json"), "utf8")
   );
-  const server = (await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 })) as TestServer;
+  const server = (await startServer({
+    asPort: 0,
+    dbPath: ":memory:",
+    preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
+    quiet: true,
+    rsPort: 0,
+  })) as TestServer;
   const asUrl = `http://localhost:${server.asPort}`;
   try {
     const registerResp = await fetch(`${asUrl}/connectors`, {
@@ -260,13 +267,13 @@ test("security: hosted consent renders the three authorship classes distinctly",
         // Protocol facts (access mode is server-enforced) live in the protocol
         // block, not the client block.
         assert.ok(
-          protocolBlock.toLowerCase().includes("continuous"),
+          protocolBlock.includes("Until you remove it."),
           "the enforced access mode SHALL be rendered as a protocol fact"
         );
 
         // Manifest-authored stream names live in the manifest block.
         assert.ok(
-          manifestBlock.includes('<span class="hosted-ui-stream-name">top_artists</span>'),
+          manifestBlock.includes("<bdi>Your most-listened artists</bdi>"),
           "the requested stream name SHALL be rendered in the manifest authorship block"
         );
       });

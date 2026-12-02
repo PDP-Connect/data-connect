@@ -17,7 +17,7 @@
  * registered so the suite remains visible in CI output without failing.
  *
  * Target for local runs:
- *   docker run --rm -d --name pg-pilot -p 55463:5432 \
+ *   docker run --rm -d --name pg-pilot --log-driver none -p 55463:5432 \
  *     -e POSTGRES_USER=pdpp -e POSTGRES_PASSWORD=pdpp \
  *     -e POSTGRES_DB=pdpp_pilot \
  *     pgvector/pgvector:pg16
@@ -32,8 +32,9 @@ import test from "node:test";
 import { makeDefaultAccountConnectorInstanceId } from "../server/stores/connector-instance-store.ts";
 import { CONFORMANCE_CONNECTOR_ID, runAggregationRowsConformance } from "./helpers/aggregation-rows-conformance.ts";
 import { createPostgresAggregationRowsDriver } from "./helpers/postgres-aggregation-rows-driver.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 
 if (POSTGRES_URL) {
   // Instance ids must be unique per run to avoid cross-test pollution when

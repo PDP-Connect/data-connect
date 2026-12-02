@@ -17,9 +17,11 @@
  *   - revoke copy says sources/grants are retained and only future collection
  *     stops, and does NOT claim records are erased;
  *   - delete copy says this connection's records are permanently erased and
- *     cannot be recovered, distinguishes itself from revoke (and points a
- *     default-account owner at revoke), and names the active-run /
- *     default-account refusals;
+ *     cannot be recovered, says plainly that granted apps stay authorized and
+ *     stop receiving this source's data, and no longer claims a default-account
+ *     refusal (default-account connections are deletable);
+ *   - when a run blocks the delete, the same confirmed form cancels that run
+ *     (`cancel_run_id`) and the action retries the delete;
  *   - delete requires reproducing the connection id before the destructive
  *     submit enables (client gating) AND the server action enforces the same
  *     (`confirm_delete === connection_id`), revoke enforces `confirm_revoke`;
@@ -40,37 +42,13 @@ import { fileURLToPath } from "node:url";
 const HERE = fileURLToPath(new URL(".", import.meta.url));
 const DANGER_ZONE_FILE = `${HERE}connection-danger-zone.tsx`;
 const ACTIONS_FILE = `${HERE}actions.ts`;
-const PAGE_FILE = `${HERE}page.tsx`;
+const PAGE_FILE = `${HERE}source-page.tsx`;
 
 const PAGE_RESOLVES_CONNECTION_RE = /resolveConnectionForRecordsRoute/;
 const PAGE_NOT_FOUND_RE = /notFound\(\)/;
 const PAGE_RENDERS_DANGER_ZONE_RE = /<ConnectionDangerZone/;
-const PAGE_ADDRESSES_RESOLVED_RE = /connectionId=\{connectorInstanceId \?\? connectionId\}/;
-
-const DZ_NULL_GUARD_RE = /connectionId === null/;
-const DZ_NULL_GUIDANCE_RE = /nothing to revoke or delete/i;
-const DZ_REVOKE_RETAINED_RE = /retained/i;
-const DZ_REVOKE_FUTURE_RE = /future collection/i;
-const DZ_REVOKE_NO_ERASE_RE = /does not erase anything/i;
-const DZ_DELETE_ERASES_RE = /[Ee]rases this connection's records/;
-/**
- * Delete must distinguish itself from revoke. The copy states this positively —
- * it names the permanence revoke does not carry, and points a default-account
- * owner at revoke instead — rather than the older "this is not revoke" phrasing.
- */
-const DZ_DELETE_PERMANENCE_RE = /[Pp]ermanently erases/;
-const DZ_DELETE_CANNOT_UNDO_RE = /cannot be undone/i;
-const DZ_DELETE_POINTS_AT_REVOKE_RE = /revoke that instead/i;
-const DZ_DELETE_RUN_REFUSAL_RE = /run is in flight|run in flight|a run is in flight/i;
-const DZ_DELETE_DEFAULT_ACCOUNT_RE = /default-account/i;
-const DZ_DELETE_CONFIRMED_RE = /const confirmed = typed === connectionId/;
-const DZ_DELETE_DISABLED_RE = /disabled=\{!confirmed\}/;
-const DZ_DESTRUCTIVE_VARIANT_RE = /variant="destructive"/;
-const DZ_CONFIRM_DELETE_FIELD_RE = /name="confirm_delete"/;
-const DZ_REVOKE_ACTION_RE = /action=\{revokeConnectionAction\}/;
-const DZ_CONFIRM_REVOKE_FIELD_RE = /name="confirm_revoke"/;
 const DZ_CONNECTION_ID_FIELD_RE = /name="connection_id"/;
-const DZ_DELETE_ACTION_RE = /action=\{deleteConnectionAction\}/;
+const DZ_DELETE_ACTION_RE = /action=\{remove\}/;
 
 const ACT_REVOKE_FN_RE = /export async function revokeConnectionAction/;
 const ACT_DELETE_FN_RE = /export async function deleteConnectionAction/;
@@ -79,13 +57,26 @@ const ACT_CONFIRM_REVOKE_RE = /confirm_revoke/;
 const ACT_CONFIRM_REVOKE_GUARD_RE = /confirm !== "yes"/;
 const ACT_CONFIRM_DELETE_GUARD_RE = /confirm !== connectionId/;
 const ACT_CALLS_REVOKE_WRAPPER_RE = /await revokeConnection\(connectionId\)/;
-const ACT_CALLS_DELETE_WRAPPER_RE = /await deleteConnection\(connectionId\)/;
+const ACT_CALLS_DELETE_WRAPPER_RE =
+  /await deleteConnectionWithRunCancel\(connectionId, cancelRunId, \{ cancelRun, deleteConnection \}\)/;
+const ACT_READS_CANCEL_RUN_RE = /formData\.get\("cancel_run_id"\)/;
+const ACT_FORWARDS_BLOCKING_RUN_RE = /dangerZoneHref\(routeId, message, error, blockingRunId\)/;
 const ACT_REVALIDATE_RE = /revalidatePath\("\/sources"\)/;
 const ACT_RUN_ACTIVE_RE = /result\.status === "run_active"/;
 const ACT_DEFAULT_ACCOUNT_RE = /result\.status === "default_account"/;
-const ACT_DELETE_REDIRECT_LIST_RE = /redirect\(recordsListHref\(message \?\? "Connection deleted\."\)\)/;
+const ACT_DELETE_REDIRECT_LIST_RE =
+  /purgeFailed \? recordsListHref\(undefined, deletedMessage, connectionId\) : recordsListHref\(deletedMessage\)/;
 const ACT_REVOKE_REDIRECT_LIST_RE =
-  /redirect\(error \? dangerZoneHref\(routeId, message, error\) : recordsListHref\(message\)\)/;
+  /purgeFailed \? recordsListHref\(undefined, message, connectionId\) : recordsListHref\(message\)/;
+const ACT_PURGE_FAILED_RE = /purgeFailed = result\.profilePurge\?\.status === "failed";/g;
+const ACT_PURGE_SENTENCE_RE = /withPurgeSentence\(message, profilePurgeSentence\(result\.profilePurge\)\)/g;
+const ACT_PURGE_RETRY_FN_RE = /export async function purgeBrowserProfileAction/;
+const ACT_PURGE_RETRY_WRAPPER_RE = /await purgeConnectionBrowserProfile\(connectionId\)/;
+const SOURCES_PAGE_FILE = `${HERE}../page.tsx`;
+const LIST_RETRY_FORM_RE = /error && purgeRetryId \?/;
+const LIST_RETRY_ACTION_RE = /action=\{purgeBrowserProfileAction\}/;
+const LIST_RETRY_LABEL_RE = />\s*Remove saved browser session\s*</;
+const LIST_READS_RETRY_PARAM_RE = /purgeRetryId=\{params\.purge_retry\}/;
 const ACT_DANGER_ANCHOR_RE = /#danger-zone/;
 
 async function read(file: string): Promise<string> {
@@ -97,45 +88,79 @@ test("the danger zone is rendered on the resolved connection detail page", async
   assert.match(page, PAGE_RESOLVES_CONNECTION_RE);
   assert.match(page, PAGE_NOT_FOUND_RE);
   assert.match(page, PAGE_RENDERS_DANGER_ZONE_RE);
-  assert.match(page, PAGE_ADDRESSES_RESOLVED_RE);
+  const sections = [...page.matchAll(/<ConnectionDangerZone\s+section="(manage|remove)"[\s\S]*?\/>/g)];
+  assert.equal(sections.length, 2);
+  assert.match(sections.find((section) => section[1] === "manage")?.[0] ?? "", /connectionId=\{connectorInstanceId \?\? connectionId\}/);
+  assert.match(sections.find((section) => section[1] === "remove")?.[0] ?? "", /connectionId=\{connectionId\}/);
 });
 
 test("a connector with no addressable connection renders disabled guidance, not destructive forms", async () => {
-  const dz = await read(DANGER_ZONE_FILE);
-  assert.match(dz, DZ_NULL_GUARD_RE);
-  assert.match(dz, DZ_NULL_GUIDANCE_RE);
+  const src = await read(DANGER_ZONE_FILE);
+  // With no addressable connection only a result can show; no row and no form is drawn.
+  assert.match(src, /if \(connectionId === null\) \{\s*return section === "manage" \? null : \(/);
 });
 
-test("revoke copy retains records and stops only future collection, never claims erasure", async () => {
-  const dz = await read(DANGER_ZONE_FILE);
-  assert.match(dz, DZ_REVOKE_RETAINED_RE);
-  assert.match(dz, DZ_REVOKE_FUTURE_RE);
-  assert.match(dz, DZ_REVOKE_NO_ERASE_RE);
+test("revoke copy retains records, stops future collection, and says it signs out the browser session", async () => {
+  const src = await read(DANGER_ZONE_FILE);
+  assert.match(src, /Stops syncing and signs DataConnect out of/);
+  assert.match(src, /Your records stay, and apps that can read them still can/);
 });
 
-test("delete copy erases this connection, distinguishes from revoke, names the refusals", async () => {
-  const dz = await read(DANGER_ZONE_FILE);
-  assert.match(dz, DZ_DELETE_ERASES_RE);
-  assert.match(dz, DZ_DELETE_PERMANENCE_RE);
-  assert.match(dz, DZ_DELETE_CANNOT_UNDO_RE);
-  assert.match(dz, DZ_DELETE_POINTS_AT_REVOKE_RE);
-  assert.match(dz, DZ_DELETE_RUN_REFUSAL_RE);
-  assert.match(dz, DZ_DELETE_DEFAULT_ACCOUNT_RE);
+test("the danger zone submits the exact connection without referring to sibling sessions", async () => {
+  const src = await read(DANGER_ZONE_FILE);
+  assert.doesNotMatch(src, /their own browser sessions/);
+  assert.match(src, /connectionId: string \| null/);
+  assert.match(src, /name="connection_id" type="hidden" value=\{connectionId\}/);
+});
+
+test("delete and revoke surface a failed browser-session purge and offer the retry on the Sources list", async () => {
+  const actions = await read(ACTIONS_FILE);
+  assert.equal(actions.match(ACT_PURGE_FAILED_RE)?.length, 2, "both actions read profile_purge");
+  assert.equal(actions.match(ACT_PURGE_SENTENCE_RE)?.length, 2, "both actions add the purge sentence");
+  assert.match(actions, ACT_PURGE_RETRY_FN_RE);
+  assert.match(actions, ACT_PURGE_RETRY_WRAPPER_RE);
+  const list = await read(SOURCES_PAGE_FILE);
+  assert.match(list, LIST_RETRY_FORM_RE);
+  assert.match(list, LIST_RETRY_ACTION_RE);
+  assert.match(list, LIST_RETRY_LABEL_RE);
+  assert.match(list, LIST_READS_RETRY_PARAM_RE);
+});
+
+test("delete copy erases this connection, discloses grants, and offers cancel-run for an in-flight run", async () => {
+  const src = await read(DANGER_ZONE_FILE);
+  assert.match(src, /Deletes DataConnect’s saved copy for/);
+  assert.match(src, /This cannot be undone/);
+  assert.match(src, /Apps keep any copies they already took/);
+  assert.match(src, /Stop the sync and delete/);
+  assert.match(src, /name="cancel_run_id"/);
 });
 
 test("delete requires reproducing the connection id before the destructive submit enables", async () => {
-  const dz = await read(DANGER_ZONE_FILE);
-  assert.match(dz, DZ_DELETE_CONFIRMED_RE);
-  assert.match(dz, DZ_DELETE_DISABLED_RE);
-  assert.match(dz, DZ_DESTRUCTIVE_VARIANT_RE);
-  assert.match(dz, DZ_CONFIRM_DELETE_FIELD_RE);
+  const src = await read(DANGER_ZONE_FILE);
+  assert.match(src, /const confirmed = !erasing \|\| neverConnected \|\| typed === displayName/);
+  assert.match(src, /name="confirm_delete"\s+type="hidden"\s+value=\{confirmed \? connectionId : ""\}/);
+  assert.match(src, /disabled=\{!confirmed\}/);
+  assert.match(await read(ACTIONS_FILE), ACT_CONFIRM_DELETE_GUARD_RE);
+});
+
+test("lifecycle actions use their group title without a bordered red box", async () => {
+  const src = await read(DANGER_ZONE_FILE);
+  // GRAMMAR.md 4: Remove is its own group, labelled, last.
+  assert.match(src, /<RowGroup id="danger-zone" label="Remove">/);
+  assert.doesNotMatch(src, /<details|<summary/);
 });
 
 test("revoke uses a confirm checkbox and the shared revoke action", async () => {
-  const dz = await read(DANGER_ZONE_FILE);
-  assert.match(dz, DZ_REVOKE_ACTION_RE);
-  assert.match(dz, DZ_CONFIRM_REVOKE_FIELD_RE);
-  assert.match(dz, DZ_CONNECTION_ID_FIELD_RE);
+  const src = await read(DANGER_ZONE_FILE);
+  assert.match(src, /action=\{remove\}/);
+  assert.match(src, /name="confirm_revoke" type="hidden" value="yes"/);
+  assert.match(src, /open \? \(\s*<ActionQuestion/);
+  // The confirm offers a choice, and keeping the records is the default.
+  assert.match(src, /import \{ REMOVE_KEEP_LABEL \} from "\.\.\/sources-copy\.ts"/);
+  assert.match(await read(new URL("../sources-copy.ts", import.meta.url).pathname), /REMOVE_KEEP_LABEL = "Remove and keep records"/);
+  assert.match(src, /REMOVE_ERASE_LABEL = "Also delete its saved records"/);
+  assert.match(src, /REMOVE_KEEP_CHOICE = "Keep its saved records"/);
+  assert.match(src, /initialChoice: RemoveChoice/);
 });
 
 test("delete form posts the shared delete action with the connection id", async () => {
@@ -160,6 +185,8 @@ test("server actions re-verify access, enforce confirmation server-side, and cal
 test("the delete action surfaces each typed refusal in place rather than a generic boundary", async () => {
   const actions = await read(ACTIONS_FILE);
   assert.match(actions, ACT_RUN_ACTIVE_RE);
+  assert.match(actions, ACT_READS_CANCEL_RUN_RE);
+  assert.match(actions, ACT_FORWARDS_BLOCKING_RUN_RE);
   assert.match(actions, ACT_DEFAULT_ACCOUNT_RE);
   assert.match(actions, ACT_DELETE_REDIRECT_LIST_RE);
   assert.match(actions, ACT_DANGER_ANCHOR_RE);
@@ -168,4 +195,25 @@ test("the delete action surfaces each typed refusal in place rather than a gener
 test("successful revoke redirects to the visible connections list instead of a now-revoked detail URL", async () => {
   const actions = await read(ACTIONS_FILE);
   assert.match(actions, ACT_REVOKE_REDIRECT_LIST_RE);
+});
+
+test("Copy everything again stays available after a zero-record copy", async () => {
+  const source = await readFile(DANGER_ZONE_FILE, "utf8");
+  assert.doesNotMatch(source, /setupFailed \|\| inactive \|\| !hasRecords/);
+  assert.match(source, /setupFailed \|\| inactive \? null/);
+});
+
+test("on a rejected key the Manage section does not repeat the top button", async () => {
+  const page = await readFile(PAGE_FILE, "utf8");
+  assert.match(page, /topButtonShown=\{sourceStatus\.action\?\.kind === "repair_sign_in"\}/);
+  assert.match(page, /if \(setupFailed \|\| topButtonShown\) return null;/);
+});
+
+// Round 9 (F6): while the connector is not installed, "Copy everything again" cannot run; the page says why instead.
+test("Copy everything again is replaced by its reason while the connector is not installed", async () => {
+  const zone = await readFile(fileURLToPath(new URL("./connection-danger-zone.tsx", import.meta.url)), "utf8");
+  assert.match(zone, /connectorNotInstalled \?/);
+  assert.match(zone, /needs \{serviceName\} to be installed again/);
+  const page = await readFile(fileURLToPath(new URL("./source-page.tsx", import.meta.url)), "utf8");
+  assert.match(page, /<ConnectionDangerZone[^>]*connectorNotInstalled=\{connectorNotInstalled\}/);
 });

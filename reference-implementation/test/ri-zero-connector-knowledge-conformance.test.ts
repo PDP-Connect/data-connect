@@ -46,7 +46,11 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { isExemptDataLoadPath, scanFileDataLoads } from "./helpers/ri-zero-connector-knowledge-data-load-scan.ts";
+import {
+  isExemptDataLoadPath,
+  sanctionedCallSiteExactnessViolations,
+  scanFileDataLoads,
+} from "./helpers/ri-zero-connector-knowledge-data-load-scan.ts";
 import {
   formatViolationInventory,
   manifestDerivedConnectorKeys,
@@ -64,6 +68,67 @@ import {
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const repoRoot = dirname(dirname(__dirname));
+
+test("the pinned observation schema has one exact loader and cannot carry connector identity", () => {
+  const fixtureRoot = mkdtempSync(join(tmpdir(), "ri-protocol-schema-resource-"));
+  const sourceRel = "reference-implementation/runtime/observations.ts";
+  const sourceFile = join(fixtureRoot, sourceRel);
+  const schemaFile = join(dirname(sourceFile), "observation.schema.json");
+  const source = 'import schema from "./observation.schema.json" with { type: "json" };\nexport default schema;\n';
+  try {
+    mkdirSync(dirname(sourceFile), { recursive: true });
+    writeFileSync(sourceFile, source);
+    writeFileSync(schemaFile, JSON.stringify({ enum: ["matched", "absent"] }));
+    assert.deepEqual(scanFileDataLoads(sourceFile, sourceRel, fixtureRoot), [],
+      "the protocol schema is a generic resource, not connector-specific policy");
+
+    writeFileSync(schemaFile, JSON.stringify({ nested: { enum: ["synthetic_provider_identity"] } }));
+    const injected = scanFileDataLoads(sourceFile, sourceRel, fixtureRoot, new Set(["synthetic_provider_identity"]));
+    assert.ok(injected.some((violation) => violation.rule === "hardcoded-connector-literal-in-ri-owned-json"),
+      "sanctioning the schema path must retain the provider-content check");
+
+    writeFileSync(schemaFile, JSON.stringify({ enum: ["matched"] }));
+    const otherRel = "reference-implementation/runtime/other-loader.ts";
+    const otherFile = join(fixtureRoot, otherRel);
+    writeFileSync(otherFile, source);
+    assert.ok(scanFileDataLoads(otherFile, otherRel, fixtureRoot)
+      .some((violation) => violation.rule === "unsanctioned-policy-resource-path"),
+      "a different loader does not inherit the schema exception");
+  } finally {
+    rmSync(fixtureRoot, { force: true, recursive: true });
+  }
+});
+
+test("the pinned connector manifest schema has one exact loader and cannot carry connector identity", () => {
+  const fixtureRoot = mkdtempSync(join(tmpdir(), "ri-manifest-schema-resource-"));
+  const sourceRel = "reference-implementation/runtime/binding-declarations.ts";
+  const sourceFile = join(fixtureRoot, sourceRel);
+  const schemaFile = join(dirname(sourceFile), "connector-manifest.schema.json");
+  const source =
+    'import manifestSchema from "./connector-manifest.schema.json" with { type: "json" };\nexport default manifestSchema;\n';
+  try {
+    mkdirSync(dirname(sourceFile), { recursive: true });
+    writeFileSync(sourceFile, source);
+    writeFileSync(schemaFile, JSON.stringify({ enum: ["browser", "network", "filesystem"] }));
+    assert.deepEqual(scanFileDataLoads(sourceFile, sourceRel, fixtureRoot), [],
+      "the canonical manifest schema is a generic resource, not connector-specific policy");
+
+    writeFileSync(schemaFile, JSON.stringify({ nested: { enum: ["synthetic_provider_identity"] } }));
+    const injected = scanFileDataLoads(sourceFile, sourceRel, fixtureRoot, new Set(["synthetic_provider_identity"]));
+    assert.ok(injected.some((violation) => violation.rule === "hardcoded-connector-literal-in-ri-owned-json"),
+      "sanctioning the manifest schema path must retain the provider-content check");
+
+    writeFileSync(schemaFile, JSON.stringify({ enum: ["browser"] }));
+    const otherRel = "reference-implementation/runtime/other-manifest-loader.ts";
+    const otherFile = join(fixtureRoot, otherRel);
+    writeFileSync(otherFile, source);
+    assert.ok(scanFileDataLoads(otherFile, otherRel, fixtureRoot)
+      .some((violation) => violation.rule === "unsanctioned-policy-resource-path"),
+      "a different loader does not inherit the manifest schema exception");
+  } finally {
+    rmSync(fixtureRoot, { force: true, recursive: true });
+  }
+});
 
 test("manifest-derived connector identity set is non-trivial (sanity check on the derivation itself)", () => {
   const keys = manifestDerivedConnectorKeys({ repoRoot });
@@ -90,6 +155,36 @@ test("falsifiability: the scanner detects a synthetic hardcoded-identity violati
     assert.ok(
       violations.some((v) => v.rule === "hardcoded-connector-identity-literal"),
       "scanner failed to detect a synthetic connector-identity literal — the guard would be a green-path wrapper"
+    );
+  } finally {
+    rmSync(dir, { force: true, recursive: true });
+  }
+});
+
+test("falsifiability: the rename-migration exemption covers one file and one rule", () => {
+  const dir = mkdtempSync(join(tmpdir(), "ri-zero-knowledge-falsifiability-"));
+  try {
+    const file = join(dir, "synthetic-migration.ts");
+    const source = [
+      'export const OLD_IDS = { gmail: "slack" };',
+      'export const URL_FOR_OLD_IDS_IDS = "https://oauth2.example-provider.com/token";',
+      "",
+    ].join("\n");
+    writeFileSync(file, source);
+    const keys = new Set(["gmail", "slack"]);
+    const elsewhere = scanFile(file, "reference-implementation/server/not-the-rename-migration.ts", keys, repoRoot);
+    assert.ok(
+      elsewhere.some((v) => v.rule === "hardcoded-connector-identity-literal"),
+      "an identity literal in any other file must still be flagged"
+    );
+    const exempt = scanFile(file, "reference-implementation/server/connector-id-rename-migration.ts", keys, repoRoot);
+    assert.ok(
+      !exempt.some((v) => v.rule === "hardcoded-connector-identity-literal"),
+      "the rename migration is exempt from the identity-literal rule"
+    );
+    assert.ok(
+      exempt.some((v) => v.rule === "hardcoded-provider-endpoint-url"),
+      "the exemption must not silence any other rule in that file"
     );
   } finally {
     rmSync(dir, { force: true, recursive: true });
@@ -672,6 +767,83 @@ test("falsifiability (P1 fix): parameter-indirection through a same-file helper 
   );
 });
 
+test("a Buffer read decoded before JSON.parse is a data load", () => {
+  withSyntheticProductionFile(
+    "synthetic-decoded-buffer-read.ts",
+    [
+      'import { readFileSync } from "node:fs";',
+      "function readProfile(entry: { path: string }) {",
+      "  const bytes = readFileSync(entry.path);",
+      '  return JSON.parse(bytes.toString("utf8"));',
+      "}",
+      "export { readProfile };",
+      "",
+    ].join("\n"),
+    (relPath) => {
+      const violations = scanFileDataLoads(join(repoRoot, relPath), relPath, repoRoot);
+      assert.ok(
+        violations.some((v) => v.rule === "unresolvable-data-resource-load"),
+        "decoding the bytes before parsing must not hide the load from the scan"
+      );
+    }
+  );
+});
+
+test("a descriptor read outside the reviewed sites is a data load", () => {
+  withSyntheticProductionFile(
+    "synthetic-descriptor-read.ts",
+    [
+      'import { closeSync, openSync, readSync } from "node:fs";',
+      "function readProfile(entry: { path: string }) {",
+      "  const buffer = Buffer.alloc(4096);",
+      '  const fd = openSync(entry.path, "r");',
+      "  const length = readSync(fd, buffer, 0, buffer.length, null);",
+      "  closeSync(fd);",
+      '  return JSON.parse(buffer.subarray(0, length).toString("utf8"));',
+      "}",
+      "export { readProfile };",
+      "",
+    ].join("\n"),
+    (relPath) => {
+      const violations = scanFileDataLoads(join(repoRoot, relPath), relPath, repoRoot);
+      assert.ok(
+        violations.some((v) => v.rule === "unresolvable-data-resource-load"),
+        "reading through a descriptor must not hide the load from the scan"
+      );
+    }
+  );
+});
+
+test("a reviewed host BLOB descriptor read is runtime data, not an RI policy resource", () => {
+  const dir = mkdtempSync(join(tmpdir(), "ri-zero-knowledge-falsifiability-"));
+  try {
+    const file = join(dir, "synthetic-host-blob-spool.ts");
+    writeFileSync(
+      file,
+      [
+        'import { readSync } from "node:fs";',
+        "function readVerifiedSpoolBlob(fd: number, bytes: Buffer, offset: number) {",
+        "  const read = readSync(fd, bytes, offset, Math.min(READ_CHUNK_BYTES, bytes.length - offset), null);",
+        "  return JSON.parse(bytes.subarray(0, read).toString(\"utf8\"));",
+        "}",
+        "",
+      ].join("\n")
+    );
+    const violations = scanFileDataLoads(
+      file,
+      "reference-implementation/runtime/host-blob-spool.ts",
+      repoRoot
+    );
+    assert.deepEqual(
+      violations,
+      [],
+      `the exact reviewed runtime BLOB read must not be classified as an RI policy-resource load: ${JSON.stringify(violations)}`
+    );
+  } finally {
+    rmSync(dir, { force: true, recursive: true });
+  }
+});
+
 test("falsifiability: parameter-indirection does NOT cross-resolve two unrelated same-named parameters in different functions", () => {
   withSyntheticProductionFile(
     "synthetic-helper-indirection-ambiguity-load.ts",
@@ -739,8 +911,7 @@ test("falsifiability: a genuinely unresolvable JSON.parse(readFileSync(...)) cal
 // --- Rule (5) fix: a path argument reached through a PROVEN validated-path
 // helper (safePath/safeLeasePath-shaped) is not "unresolvable" -----------
 //
-// test-accounting/packet.ts:267/580/637 and test-accounting/inventory.ts:719
-// all read through same-file helpers (safePath/safeLeasePath/
+// test-accounting/inventory.ts:719 (and the since-deleted packet.ts) read through same-file helpers (safePath/safeLeasePath/
 // authorityContained) that resolve a REAL root via realpathSync(root),
 // resolve() a candidate against it, and REJECT (fail()) any candidate not
 // prefixed by the real root. The scanner cannot know the ACTUAL file (root
@@ -882,8 +1053,8 @@ test("falsifiability (rule 5 counterweight): a helper missing the reject-on-esca
 // --- Rule (5) widened fix: import.meta.resolve("@pdpp/polyfill-connectors/manifests")
 // as a recognized manifest-root anchor --------------------------------------
 //
-// runtime/controller.ts:1374 and scripts/generate-connector-registry.ts:104
-// both resolve the installed @pdpp/polyfill-connectors package's manifests
+// runtime/controller.ts:1374
+// resolves the installed @pdpp/polyfill-connectors package's manifests
 // directory via `dirname(fileURLToPath(import.meta.resolve(
 // "@pdpp/polyfill-connectors/manifests")))` -- that package is a pinned
 // tarball dependency (node_modules/@pdpp/polyfill-connectors), not a
@@ -1056,6 +1227,16 @@ test("falsifiability: a non-JSON-consuming read of an unresolvable path is corre
   );
 });
 
+test("falsifiability: an imported manifest parser makes an unresolved read a data load", () => {
+  withSyntheticProductionFile("synthetic-manifest-parser.ts", [
+    'import { readFileSync } from "node:fs";',
+    'import { parseManifestJsonText as parseProfile } from "../runtime/binding-declarations.ts";',
+    'export function readProfile(path: string) { const raw = readFileSync(path, "utf8"); return parseProfile(raw); }',
+  ].join("\n"), (relPath) => {
+    assert.ok(scanFileDataLoads(join(repoRoot, relPath), relPath, repoRoot).some((v) => v.rule === "unresolvable-data-resource-load"));
+  });
+});
+
 test("falsifiability: a dynamic manifest-root selection (the legitimate 'pick a manifest by id' shape) is not flagged", () => {
   withSyntheticProductionFile(
     "synthetic-manifest-select.ts",
@@ -1086,13 +1267,13 @@ test("falsifiability: a dynamic manifest-root selection (the legitimate 'pick a 
     }
   );
 
-  const readAtLine = (line: number, readCall: string, jsonFlow: string) =>
+  const readAtLine = (line: number, readCall: string, jsonFlow: string, owner = "readManifestJson") =>
     withSyntheticProductionFile(
       `synthetic-exact-generic-read-${line}.ts`,
       [
         'import { readFile } from "node:fs/promises";',
         ...Array.from({ length: line - 3 }, (_, index) => `// line ${index + 2}`),
-        "async function readManifestJson(path: string) {",
+        `async function ${owner}(path: string) {`,
         `  const raw = ${readCall};`,
         `  ${jsonFlow}`,
         "}",
@@ -1109,13 +1290,18 @@ test("falsifiability: a dynamic manifest-root selection (the legitimate 'pick a 
   assert.deepEqual(
     readAtLine(99, 'await readFile(path, "utf8")', "return JSON.parse(raw);"),
     [],
-    "the reviewed polyfill manifest call site must match its exact current line pin and call shape"
+    "the reviewed polyfill manifest call site must match its content key and call shape"
+  );
+  assert.deepEqual(
+    readAtLine(100, 'await readFile(path, "utf8")', "return JSON.parse(raw);"),
+    [],
+    "moving the identical call one line must keep the exemption: the key is content, not line"
   );
   assert.ok(
-    readAtLine(100, 'await readFile(path, "utf8")', "return JSON.parse(raw);").some(
+    readAtLine(99, 'await readFile(path, "utf8")', "return JSON.parse(raw);", "readOtherJson").some(
       (violation) => violation.rule === "unresolvable-data-resource-load"
     ),
-    "moving the identical call one line must invalidate the exemption and fail closed"
+    "the identical call in a differently named function must invalidate the exemption and fail closed"
   );
   for (const [mutation, readCall, jsonFlow] of [
     ["callee", 'await readFileSync(path, "utf8")', "return JSON.parse(raw);"],
@@ -1125,9 +1311,47 @@ test("falsifiability: a dynamic manifest-root selection (the legitimate 'pick a 
   ] as const) {
     assert.ok(
       readAtLine(99, readCall, jsonFlow).length > 0,
-      `${mutation} mutation at the approved line must fail closed`
+      `${mutation} mutation of the approved call must fail closed`
     );
   }
+});
+
+test("exactness: a sanctioned call copied inside the same function is reported, and an unmatched entry is a dead pin", () => {
+  const hits = new Map<string, number>();
+  withSyntheticProductionFile(
+    "synthetic-duplicated-sanctioned-read.ts",
+    [
+      'import { readFile } from "node:fs/promises";',
+      "async function readManifestJson(path: string) {",
+      '  const raw = await readFile(path, "utf8");',
+      '  const copy = await readFile(path, "utf8");',
+      "  return [JSON.parse(raw), JSON.parse(copy)];",
+      "}",
+      "",
+    ].join("\n"),
+    (relPath) =>
+      scanFileDataLoads(
+        join(repoRoot, relPath),
+        "reference-implementation/server/polyfill-manifest-reconcile.ts",
+        repoRoot,
+        new Set(),
+        new Set(),
+        hits
+      )
+  );
+  const violations = sanctionedCallSiteExactnessViolations(hits);
+  assert.ok(
+    violations.some(
+      (v) =>
+        v.rule === "sanctioned-call-site-matches-multiple-sites" &&
+        v.file === "reference-implementation/server/polyfill-manifest-reconcile.ts"
+    ),
+    `a second identical call in the same function must not be silently sanctioned, got: ${JSON.stringify(violations)}`
+  );
+  assert.ok(
+    violations.some((v) => v.rule === "sanctioned-call-site-matches-no-site"),
+    "entries that this one-file scan never reached must be reported as dead pins"
+  );
 });
 
 test("falsifiability (P3 fix): EXEMPT_DIR_SEGMENTS no longer exempts a nested directory sharing a name at any depth", () => {

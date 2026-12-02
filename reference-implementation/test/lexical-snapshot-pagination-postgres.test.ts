@@ -30,10 +30,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { closeDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
-import { closePostgresStorage } from "../server/postgres-storage.ts";
+import { runConnectorMaintenanceSweep } from "../server/connector-maintenance-sweep.ts";
+import { closePostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const TEST_DCR_INITIAL_ACCESS_TOKEN = "pdpp-reference-test-initial-access-token";
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 
 type StartedServer = Awaited<ReturnType<typeof startServer>>;
 
@@ -137,7 +139,7 @@ async function closeServer(server: StartedServer): Promise<void> {
 }
 
 async function issueOwnerToken(asUrl: string, subjectId = "owner_local"): Promise<string> {
-  const clientId = "cli_longview";
+  const clientId = "pdpp_cli";
   const { body: device } = await fetchJson(`${asUrl}/oauth/device_authorization`, {
     body: new URLSearchParams({ client_id: clientId }).toString(),
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -277,6 +279,9 @@ if (POSTGRES_URL) {
         typeof page1Body.next_cursor === "string" && page1Body.next_cursor.length > 0,
         "page 1 emits a next_cursor (snapshot was persisted)"
       );
+      const stored = await postgresQuery<{ query: string }>("SELECT query_digest AS query FROM lexical_search_snapshots");
+      assert.ok(stored.rows.length > 0);
+      assert.ok(stored.rows.every((row) => row.query !== term), "snapshot must not retain submitted query");
       const page1Keys = page1Body.data.map((r) => r.record_key);
       assert.equal(new Set(page1Keys).size, 3, "page 1 keys are distinct");
       assert.ok(page1Body.next_cursor, "page 1 next_cursor must be present to request page 2");
@@ -299,6 +304,21 @@ if (POSTGRES_URL) {
       for (const r of page2Body.data) {
         assert.ok(!firstKeys.has(r.record_key), `cursor should advance: ${r.record_key} duplicated from page 1`);
       }
+
+      const wrongQuery = await fetchJson(`${rsUrl}/v1/search?q=other&limit=3&cursor=${encodeURIComponent(page1Body.next_cursor)}`, {
+        headers: { Authorization: `Bearer ${ownerToken}` },
+      });
+      assert.equal(wrongQuery.status, 400);
+      await postgresQuery("UPDATE lexical_search_snapshots SET created_at = '2000-01-01 00:00:00'");
+      await postgresQuery("INSERT INTO semantic_search_snapshots(snapshot_id, query_digest, plan_hash, results_json, created_at) VALUES ('expired-semantic', 'digest', 'plan', '[]', '2000-01-01 00:00:00')");
+      const phaseErrors: unknown[] = [];
+      await runConnectorMaintenanceSweep({ onPhaseError: (_phase, error) => phaseErrors.push(error), runEvidenceSweep: async () => undefined });
+      assert.deepEqual(phaseErrors, []);
+      const remaining = await postgresQuery<{ count: number }>("SELECT COUNT(*)::int AS count FROM lexical_search_snapshots");
+      assert.equal(remaining.rows[0]?.count, 0);
+
+      const remainingSemantic = await postgresQuery<{ count: number }>("SELECT COUNT(*)::int AS count FROM semantic_search_snapshots");
+      assert.equal(remainingSemantic.rows[0]?.count, 0);
 
       // Recall facts are a property of the whole ranked snapshot, so a correctly
       // loaded page-2 snapshot reproduces page 1's recall facts verbatim. This

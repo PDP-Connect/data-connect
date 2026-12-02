@@ -28,12 +28,13 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readPolyfillManifests } from "@pdpp/polyfill-connectors/manifests";
+import { readShippedManifests } from "./helpers/shipped-manifests.ts";
 
 import { listSpineEventsPage, type SpineEventRecord } from "../lib/spine.ts";
 import { canonicalConnectorKey } from "../server/connector-key.ts";
 import { startServer } from "../server/index.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
+import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 
 const REGEXP_1 = /owner-agent/i;
 
@@ -85,6 +86,7 @@ async function withServer(fn: (ctx: { asUrl: string; rsUrl: string }) => Promise
     asPort: 0,
     dbPath: ":memory:",
     ownerAuthPassword: "",
+    preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
     quiet: true,
     rsPort: 0,
   })) as StartedServer;
@@ -186,7 +188,7 @@ interface PackageManifest {
 }
 
 function loadManifest(name: string): PackageManifest {
-  const entry = readPolyfillManifests().find((candidate) => candidate.file === `${name}.json`);
+  const entry = readShippedManifests().find((candidate) => candidate.file === `${name}.json`);
   if (!entry) {
     throw new Error(`no polyfill manifest found for ${name}.json`);
   }
@@ -640,7 +642,12 @@ test("owner-agent rename rejects a client grant token with 403", async () => {
     });
     const firstStream = manifest.streams?.[0];
     assert.ok(firstStream, "manifest carries at least one stream");
-    const clientToken = await approveClientGrant(asUrl, manifest.connector_id, firstStream.name, "cin_amazon_personal");
+    const clientToken = await approveClientGrant(
+      asUrl,
+      String((manifest.source as { id: string }).id),
+      firstStream.name,
+      "cin_amazon_personal"
+    );
 
     const {
       status,

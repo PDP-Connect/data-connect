@@ -10,7 +10,7 @@ use super::pdpp_browser::{PdppBrowserBinding, PdppBrowserLease};
 use super::pdpp_collection_state::{
     clear_connection_setup_complete, commit_terminal_run, is_connection_setup_complete,
     load_connection_state, mark_connection_setup_complete, stage_succeeded_run,
-    PdppCollectionConnectionState, DEFAULT_CONNECTION_ID,
+    PdppCollectionConnectionState,
 };
 use super::pdpp_connector::{
     supervise_pdpp_connector, PdppConnectorCommand, PdppEvent, PdppInteractionResponder,
@@ -20,6 +20,7 @@ use super::pdpp_connector::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::fs;
@@ -288,7 +289,7 @@ fn prepare_run(
     let control = register_run(
         &request.run_id,
         &request.connector_id,
-        request.connection_id(),
+        request.connection_id().as_ref(),
     )?;
     Ok(PreparedPdppRun { control, import })
 }
@@ -302,7 +303,7 @@ fn claim_request_import(
         .map(|path| {
             super::pdpp_manual_import::ImportedDirectory::claim(
                 &request.connector_id,
-                request.connection_id(),
+                request.connection_id().as_ref(),
                 path,
             )
         })
@@ -336,14 +337,15 @@ fn start_installed_pdpp_connector_run_impl(
     import: Option<super::pdpp_manual_import::ImportedDirectory>,
 ) -> Result<InstalledPdppRunCompletion, String> {
     validate_request_metadata(&request)?;
+    let connection_id = request.connection_id();
     let resource_dir = app.path().resource_dir().ok();
     let runtime_root = resolve_pdpp_runtime_root(resource_dir.as_deref())?;
     let (resolved, _import) = resolve_connector_for_run(&request, import, || {
         resolve_active_installed_pdpp_connector(&request.connector_id, &runtime_root)
     })?;
     validate_request(&request, &resolved.manifest)?;
-    let saved_state = load_connection_state(&resolved.connector_id, request.connection_id())?;
-    let setup_complete = browser_setup_complete(&resolved, request.connection_id())?;
+    let saved_state = load_connection_state(&resolved.connector_id, connection_id.as_ref())?;
+    let setup_complete = browser_setup_complete(&resolved, connection_id.as_ref())?;
     let secrets = resolve_child_secrets_for_connection(&request, &resolved, setup_complete)?;
     let start_state = persisted_start_state(&request, &saved_state);
     let export_accumulator = Arc::new(Mutex::new(PdppExportAccumulator::default()));
@@ -403,7 +405,7 @@ fn start_installed_pdpp_connector_run_impl(
         commit_terminal_run(
             &result.status,
             &resolved.connector_id,
-            request.connection_id(),
+            connection_id.as_ref(),
             &request.collection_mode,
             &snapshot_reset_streams,
             &records_by_stream,
@@ -414,7 +416,7 @@ fn start_installed_pdpp_connector_run_impl(
         // commit have succeeded. A failed launch, login, cancellation, or
         // timeout must leave the next attempt in owner-attended setup.
         if should_mark_browser_setup_complete(&resolved, &request, &result.status) {
-            mark_connection_setup_complete(&resolved.connector_id, request.connection_id())?;
+            mark_connection_setup_complete(&resolved.connector_id, connection_id.as_ref())?;
         }
         Some(export)
     } else {
@@ -771,7 +773,7 @@ fn validate_request_metadata(request: &StartInstalledPdppConnectorRequest) -> Re
             "PDPP timeoutSeconds must be between 1 and {MAX_TIMEOUT_SECONDS}"
         ));
     }
-    validate_connection_id(request.connection_id())?;
+    validate_connection_id(request.connection_id().as_ref())?;
     Ok(())
 }
 
@@ -787,7 +789,7 @@ fn validate_run_id(run_id: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn validate_connection_id(connection_id: &str) -> Result<(), String> {
+pub(super) fn validate_connection_id(connection_id: &str) -> Result<(), String> {
     if connection_id.is_empty()
         || connection_id.len() > MAX_RUN_ID_BYTES
         || !connection_id
@@ -823,11 +825,16 @@ fn persisted_start_state(
 }
 
 impl StartInstalledPdppConnectorRequest {
-    fn connection_id(&self) -> &str {
+    fn connection_id(&self) -> Cow<'_, str> {
         self.connection_id
             .as_deref()
             .filter(|connection_id| !connection_id.is_empty())
-            .unwrap_or(DEFAULT_CONNECTION_ID)
+            .map(Cow::Borrowed)
+            .unwrap_or_else(|| {
+                Cow::Owned(super::pdpp_connections::legacy_connection_id(
+                    &self.connector_id,
+                ))
+            })
     }
 }
 
@@ -835,11 +842,13 @@ fn resolve_active_installed_pdpp_connector(
     connector_id: &str,
     runtime_root: &Path,
 ) -> Result<ResolvedInstalledPdppConnector, String> {
-    let install = selected_source(connector_id)
-        .map_err(|error| format!("Failed to read developer connector source: {error}"))?
-        .map(|source| as_active_install(&source))
-        .or_else(|| get_active_connector_install(connector_id))
-        .ok_or_else(|| format!("PDPP connector {connector_id} is not installed"))?;
+    let source = selected_source(connector_id)
+        .map_err(|error| format!("Failed to read developer connector source: {error}"))?;
+    let install = match source {
+        Some(source) => as_active_install(&source),
+        None => get_active_connector_install(connector_id)?
+            .ok_or_else(|| format!("PDPP connector {connector_id} is not installed"))?,
+    };
     resolve_installed_pdpp_connector_with_runtime(&install, runtime_root)
 }
 
@@ -1435,6 +1444,7 @@ fn resolve_child_secrets_for_connection(
     resolved: &ResolvedInstalledPdppConnector,
     setup_complete: bool,
 ) -> Result<PdppChildSecrets, String> {
+    let connection_id = request.connection_id();
     if is_manual_upload_connector(&resolved.manifest) {
         if request.github_token.is_some() || request.setup_secrets.is_some() {
             return Err("manual/upload PDPP connectors do not accept credentials".into());
@@ -1445,7 +1455,7 @@ fn resolve_child_secrets_for_connection(
             .ok_or("manual/upload PDPP connector requires importDirectory")?;
         let import_directory = super::pdpp_manual_import::validate_import_directory(
             &resolved.connector_id,
-            request.connection_id(),
+            connection_id.as_ref(),
             import_directory,
         )?;
         let import_env = manual_upload_import_env(&resolved.manifest).ok_or(
@@ -1742,7 +1752,8 @@ fn interaction_sink_for_run(
                 .lock()
                 .map_err(|_| "PDPP interaction registry is unavailable")?
                 .insert(key, responder);
-            let message = redact_secrets(&interaction.message, &secrets);
+            let message =
+                interaction_display_message(&redact_secrets(&interaction.message, &secrets));
             emit_running_status(&app, &run_id, "Waiting for owner interaction...");
             let _ = app.emit(
                 "pdpp-interaction",
@@ -1878,8 +1889,7 @@ fn build_export_data(
     };
     let requested_scopes = projected_scopes.keys().cloned().collect::<Vec<_>>();
     let mut export = projected_scopes;
-    // This is not a serving scope (see METADATA_KEYS in
-    // personalServerIngest.ts). It is the lossless *current* PDPP snapshot.
+    // This metadata is the lossless current PDPP snapshot, outside the serving scopes.
     // A successful full refresh may authoritatively remove a record, so the
     // serving input cannot be the append-only history below.
     export.insert(
@@ -2281,7 +2291,13 @@ fn resolve_node_program_from(executable: &Path, path: Option<&OsStr>) -> Result<
     let executable_dir = executable
         .parent()
         .ok_or("DataConnect executable has no parent directory")?;
-    let bundled = executable_dir.join(BUNDLED_NODE_NAME);
+    let helper =
+        executable_dir.join("../Helpers/DataConnect Helper.app/Contents/MacOS/DataConnect");
+    let bundled = if helper.is_file() {
+        helper
+    } else {
+        executable_dir.join(BUNDLED_NODE_NAME)
+    };
     if bundled.exists() {
         if !bundled.is_file() {
             return Err(format!(
@@ -2436,7 +2452,10 @@ fn sanitize_retained_events(
                 messages.push(SanitizedConnectorMessage {
                     message_type: "INTERACTION".into(),
                     stream: None,
-                    message: Some(redact_secrets(&interaction.message, secrets)),
+                    message: Some(interaction_display_message(&redact_secrets(
+                        &interaction.message,
+                        secrets,
+                    ))),
                 });
             }
             PdppEvent::Record(_)
@@ -2447,6 +2466,51 @@ fn sanitize_retained_events(
         }
     }
     messages
+}
+
+// Keep the whitespace set and transformation order in sync with assistance-message.ts.
+fn interaction_display_message(value: &str) -> String {
+    use regex::Regex;
+    use std::sync::OnceLock;
+    const WS: &str = r"\x{0009}-\x{000D}\x{0020}\x{00A0}\x{1680}\x{2000}-\x{200A}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}\x{FEFF}";
+    static EMAIL: OnceLock<Regex> = OnceLock::new();
+    static SECRET: OnceLock<Regex> = OnceLock::new();
+    static OTP: OnceLock<Regex> = OnceLock::new();
+    static URL: OnceLock<Regex> = OnceLock::new();
+    static KEY: OnceLock<Regex> = OnceLock::new();
+    static ENDPOINT: OnceLock<Regex> = OnceLock::new();
+    let email = EMAIL
+        .get_or_init(|| Regex::new(r"(?i-u:[A-Z0-9._%+-]+@[A-Z0-9-]+(?:\.[A-Z0-9-]+)+)").unwrap());
+    let secret = SECRET.get_or_init(|| Regex::new(&format!(r#"(?i-u:\b(bearer|token|password|passwd|cookie|secret|otp)\b)[{WS}]*[:=][{WS}]*["']?[^"',{WS}}}]+"#)).unwrap());
+    let otp = OTP.get_or_init(|| Regex::new(r"(?-u:\b)[0-9]{6}(?-u:\b)").unwrap());
+    let url = URL.get_or_init(|| {
+        Regex::new(&format!(r#"(?i-u:\b(?:https?|wss?)://)[^{WS}<>"')]+"#)).unwrap()
+    });
+    let key = KEY.get_or_init(|| Regex::new(&format!(r#"(?i-u:\b((?:qr[_-]?)?(?:secret|token|password|passwd|cookie|otp|bearer))\b)[{WS}]*[:=][{WS}]*["']?[^"',{WS}}}]+"#)).unwrap());
+    let endpoint = ENDPOINT.get_or_init(|| Regex::new(&format!(r#"(?i-u:\b((?:cdp|playwright|webrtc|neko)[_-]?(?:url|uri|endpoint|token|secret))\b)[{WS}]*[:=][{WS}]*["']?[^"',{WS}}}]+"#)).unwrap());
+    let masked = email.replace_all(value, "[REDACTED_EMAIL]");
+    let trimmed = masked.trim_matches(assistance_whitespace);
+    if trimmed.is_empty() {
+        return "Owner assistance requested.".to_owned();
+    }
+    let redacted = secret.replace_all(trimmed, "${1}=[REDACTED]");
+    let redacted = otp.replace_all(&redacted, "[REDACTED_OTP]");
+    let bounded = bound_assistance_text(&redacted);
+    let redacted = url.replace_all(&bounded, "[REDACTED_URL]");
+    let redacted = key.replace_all(&redacted, "${1}=[REDACTED]");
+    let redacted = endpoint.replace_all(&redacted, "${1}=[REDACTED]");
+    bound_assistance_text(&redacted)
+}
+
+fn assistance_whitespace(c: char) -> bool {
+    matches!(c, '\u{0009}'..='\u{000D}' | '\u{0020}' | '\u{00A0}' | '\u{1680}' | '\u{2000}'..='\u{200A}' | '\u{2028}' | '\u{2029}' | '\u{202F}' | '\u{205F}' | '\u{3000}' | '\u{FEFF}')
+}
+
+fn bound_assistance_text(value: &str) -> String {
+    if value.chars().count() <= 2000 {
+        return value.to_owned();
+    }
+    format!("{}…", value.chars().take(1999).collect::<String>())
 }
 
 fn redact_secrets(value: &str, secrets: &[String]) -> String {
@@ -2462,9 +2526,20 @@ fn redact_secrets(value: &str, secrets: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::super::pdpp_collection_state::DEFAULT_CONNECTION_ID;
     use tempfile::TempDir;
 
     const CHATGPT_CONNECTOR_INSTALL_ID: &str = "chatgpt-pdpp";
+
+    #[test]
+    fn interaction_instructions_redact_private_values() {
+        let cases: serde_json::Value = serde_json::from_str(include_str!("../../../reference-implementation/test/fixtures/assistance-message-cases.json")).unwrap();
+        for case in cases.as_array().unwrap() {
+            let input = case["input"].as_str().unwrap();
+            let expected = case["expected"].as_str().unwrap();
+            assert_eq!(interaction_display_message(&redact_secrets(input, &[])), expected, "input: {input}");
+        }
+    }
 
     #[test]
     fn registry_identity_is_bound_to_the_install_record_not_package_name_or_domain() {
@@ -2626,6 +2701,43 @@ mod tests {
                 .unwrap_err()
                 .contains("not in the connector manifest"));
             assert!(build_export_data(&resolved, &request, &state, &[]).is_err());
+        }
+    }
+
+    #[test]
+    fn discovered_platform_reports_whether_it_keeps_a_browser_session() {
+        let resource_temp = tempfile::tempdir().unwrap();
+        let runtime = resource_temp.path().join("pdpp-runtime");
+        fs::create_dir_all(runtime.join("node_modules/p-queue")).unwrap();
+        fs::create_dir_all(runtime.join("node_modules/patchright")).unwrap();
+        fs::write(runtime.join("connector-loader.mjs"), "export {};\n").unwrap();
+        fs::write(
+            runtime.join("connector-loader-bootstrap.mjs"),
+            "export {};\n",
+        )
+        .unwrap();
+        fs::write(runtime.join("node_modules/p-queue/package.json"), "{}\n").unwrap();
+        fs::write(runtime.join("node_modules/patchright/package.json"), "{}\n").unwrap();
+        for (bindings, expected) in [
+            (json!({ "network": { "required": true } }), false),
+            (
+                json!({ "network": { "required": true }, "browser": { "required": true } }),
+                true,
+            ),
+        ] {
+            let mut manifest = github_manifest();
+            manifest["runtime_requirements"]["bindings"] = bindings;
+            let (temp, mut install) = install_fixture(manifest, success_script());
+            install.root_path = temp.path().to_string_lossy().into_owned();
+            let platforms = super::super::connector::load_pdpp_platforms_with_resource_dir(
+                [install],
+                Some(resource_temp.path()),
+            );
+            assert_eq!(platforms[0].requires_browser, Some(expected));
+            assert_eq!(
+                serde_json::to_value(&platforms[0]).unwrap()["requiresBrowser"],
+                json!(expected)
+            );
         }
     }
 
@@ -3527,6 +3639,19 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
             timeout_seconds: Some(5),
             import_directory: None,
         }
+    }
+
+    #[test]
+    fn request_connection_id_reuses_legacy_owner_id_unless_an_account_id_is_supplied() {
+        let mut request = request_with_token("test-token");
+        request.connector_id = "chatgpt-pdpp".into();
+        assert_eq!(request.connection_id().into_owned(), "chatgpt-pdpp-owner");
+
+        request.connection_id = Some("connection-account-two".into());
+        assert_eq!(
+            request.connection_id().into_owned(),
+            "connection-account-two"
+        );
     }
 
     fn sorted_env_bytes(environment: &HashMap<String, String>) -> Vec<u8> {
@@ -5163,6 +5288,24 @@ setInterval(() => {}, 1000);
     }
 
     #[test]
+    fn prefers_background_node_helper_without_path() {
+        let ambient_node = PathBuf::from(resolve_node_program().unwrap());
+        let directory = tempfile::tempdir().unwrap();
+        let executable = directory.path().join("Contents/MacOS/dataconnect");
+        let executable_dir = executable.parent().unwrap();
+        let helper =
+            executable_dir.join("../Helpers/DataConnect Helper.app/Contents/MacOS/DataConnect");
+        fs::create_dir_all(executable_dir).unwrap();
+        fs::create_dir_all(helper.parent().unwrap()).unwrap();
+        crate::test_executable::copy(&ambient_node, &helper);
+        fs::write(executable_dir.join(BUNDLED_NODE_NAME), "invalid old runtime").unwrap();
+        assert_eq!(
+            Path::new(&resolve_node_program_from(&executable, None).unwrap()),
+            helper
+        );
+    }
+
+    #[test]
     fn starts_connector_with_bundled_node_and_no_node_on_path() {
         let ambient_node = PathBuf::from(resolve_node_program().unwrap());
         let app_dir = tempfile::tempdir().unwrap();
@@ -5173,7 +5316,7 @@ setInterval(() => {}, 1000);
         });
         fs::write(&fake_app, b"fixture app").unwrap();
         let bundled_node = app_dir.path().join(BUNDLED_NODE_NAME);
-        fs::copy(&ambient_node, &bundled_node).unwrap();
+        crate::test_executable::copy(&ambient_node, &bundled_node);
 
         let resolved_node = resolve_node_program_from(&fake_app, Some(OsStr::new(""))).unwrap();
         assert_eq!(Path::new(&resolved_node), bundled_node);

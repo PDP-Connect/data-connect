@@ -27,7 +27,7 @@ const sampleClient = {
 
 test("ref.clients.list emits {object: list, data: []} when there are no clients", async () => {
   const envelope = await executeRefClientsList({ owner: "true" }, { listOwnerIssuedClients: () => [] });
-  assert.deepEqual(envelope, { data: [], object: "list" });
+  assert.deepEqual(envelope, { data: [], object: "list", has_more: false });
 });
 
 test("ref.clients.list passes dependency entries through unchanged", async () => {

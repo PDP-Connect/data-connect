@@ -24,11 +24,12 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readPolyfillManifests } from "@pdpp/polyfill-connectors/manifests";
+import { readShippedManifests } from "./helpers/shipped-manifests.ts";
 
 import { canonicalConnectorKey } from "../server/connector-key.ts";
 import { startServer } from "../server/index.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
+import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 
 const TOP_LEVEL_REGEX_1 = /test-event/;
 const TOP_LEVEL_REGEX_2 = /resume/;
@@ -112,6 +113,7 @@ async function withServer(
     asPort: 0,
     dbPath: ":memory:",
     ownerAuthPassword: "",
+    preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
     quiet: true,
     rsPort: 0,
     ...startOpts,
@@ -159,7 +161,7 @@ async function issueOwnerToken(asUrl: string, subjectId: string = OWNER_SUBJECT_
 }
 
 function loadManifest(name: string): Record<string, unknown> {
-  const entry = readPolyfillManifests().find((candidate) => candidate.file === `${name}.json`);
+  const entry = readShippedManifests().find((candidate) => candidate.file === `${name}.json`);
   if (!entry) {
     throw new Error(`no polyfill manifest found for ${name}.json`);
   }
@@ -485,7 +487,12 @@ test("owner-agent control entrypoint rejects a client grant token with 403", asy
       sourceBindingKey: "the owner@example.com",
     });
     const streamName = asRecord(asArray(manifest.streams)[0]).name;
-    const clientToken = await approveClientGrant(asUrl, manifest.connector_id, streamName, "cin_amazon_entrypoint");
+    const clientToken = await approveClientGrant(
+      asUrl,
+      String((manifest.source as { id: string }).id),
+      streamName,
+      "cin_amazon_entrypoint"
+    );
     const { status, body } = await fetchJson(`${rsUrl}/v1/owner/control`, {
       headers: { Authorization: `Bearer ${clientToken}` },
     });

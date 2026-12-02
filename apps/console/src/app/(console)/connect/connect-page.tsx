@@ -1,0 +1,340 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+import Link from "next/link";
+import { AppReadRecordRows, AppReadRecordsUnavailable, VISIBLE_READ_RECORDS } from "../components/app-read-records.tsx";
+import { TaskPage } from "../components/page-kinds.tsx";
+import { Row, RowGroup } from "../components/row.tsx";
+import { Steps, type SetupStep } from "../components/steps.tsx";
+import { CopyField } from "../components/copy-field.tsx";
+import { StateMark } from "../components/state-mark.tsx";
+import { SIGNED_OUT_VERDICT, SignInAgainLink } from "../components/signed-out.tsx";
+import { Button, buttonClass } from "../components/button.tsx";
+import { waitingRequestLine } from "../grants/app-access-words.ts";
+import { keyStorageSetupGuide } from "../sources/add/connect-copy.ts";
+import { approvalAppName } from "@pdpp/display";
+import type { AppAccess } from "../grants/app-access.ts";
+import { appSourceCount } from "../grants/unused-apps.ts";
+import { type ReactNode, useState } from "react";
+import { approvedFromWait } from "./connect-status.ts";
+import { claudeCodeCommand } from "./assistant-instructions.ts";
+import { AssistantRows } from "./assistant-rows.tsx";
+import { assistantNeedsAddressKind, localAssistantNames, namedAssistantName, selectedAssistant } from "./assistants.ts";
+import { SAME_COMPUTER_ADDRESS_NOTE, SERVER_ADDRESS_UNCHECKED } from "./remote-access.ts";
+import type { ServerAddress } from "./server-address.ts";
+import { questionsForKinds } from "./questions.ts";
+import type { LatestAppRead } from "./use-connect-status.ts";
+import { QuestionRow } from "./question-row.tsx";
+import type { PasswordStatus } from "../settings/password-gate.ts";
+
+const primaryActionClass = buttonClass({ tone: "filled", size: "large" });
+export function ConnectView({
+  apps,
+  appId,
+  heldKinds = [],
+  latestRead,
+  latestReadFailed = false,
+  moreApprovals = 0,
+  readFailed = false,
+  signedOut = false,
+  remoteAccess,
+  serverAddress,
+  waited = [],
+  outcome,
+  onStartAgain,
+  passwordGate,
+}: {
+  apps: AppAccess[];
+  appId?: string;
+  heldKinds?: string[];
+  latestRead?: LatestAppRead | undefined;
+  latestReadFailed?: boolean;
+  moreApprovals?: number;
+  readFailed?: boolean;
+  /** The owner's session ended while this view stayed open. */
+  signedOut?: boolean;
+  remoteAccess?: ReactNode;
+  serverAddress: ServerAddress;
+  waited?: string[];
+  onStartAgain?: () => void;
+  passwordGate?: { status: PasswordStatus; returned: boolean; setPassword: () => void; checkAgain: () => void; error?: string | null };
+  outcome?: { state: "waiting" | "approved" | "refused" | "expired"; name: string | null; address: string | null; clientId?: string | null } | null;
+}) {
+  const [showSetupSteps, setShowSetupSteps] = useState(false);
+  const assistant = selectedAssistant(appId);
+  const sameComputer = serverAddress.kind === "this-computer";
+  const unknownServer = serverAddress.kind === "unknown";
+  const mcpUrl = serverAddress.mcpUrl;
+  if (signedOut) {
+    return <TaskPage title={SIGNED_OUT_VERDICT} submit={<SignInAgainLink className={primaryActionClass} />} />;
+  }
+  if (outcome?.state === "refused" || outcome?.state === "expired") {
+    const refused = outcome.state === "refused";
+    const startAgainHref = assistant ? `/connect?app=${encodeURIComponent(assistant.id)}` : "/connect";
+    return <TaskPage
+      title={refused ? `You did not allow ${approvalAppName(outcome.name, "this app")}.` : "That request ran out."}
+      intro={refused ? `${approvalAppName(outcome.name, "This app")} can’t read your data. Nothing was shared.` : "Nothing was shared. Start again to send a new request."}
+      submit={<Link className={primaryActionClass} href={startAgainHref} onClick={onStartAgain}>Start again</Link>} />;
+  }
+  if (!assistant)
+    return (
+      <TaskPage
+        title="Connect an app"
+
+        intro="Choose the assistant you use. It reads only what you allow."
+      >
+        <RowGroup label="Your assistant">
+          <AssistantRows sameComputer={sameComputer} />
+        </RowGroup>
+        {unknownServer ? (
+          <RowGroup note={SERVER_ADDRESS_UNCHECKED}>
+            <Row external href={keyStorageSetupGuide} name="Server setup guide" />
+          </RowGroup>
+        ) : null}
+      </TaskPage>
+    );
+  // The assistant chosen here selects instructions only. A request is shown as what it says it is, never matched to it.
+  const approvedApps = approvedFromWait(apps, waited);
+  const accessSummary = (app: AppAccess) => {
+    const names = app.sources.slice(0, 2);
+    const remaining = app.sources.length - names.length;
+    return remaining > 0
+      ? `${names.join(", ")} and ${remaining} more data sources`
+      : names.join(" and ");
+  };
+  const accessRow = (app: AppAccess) => {
+    const place = ["this computer", "no address given", app.name].includes(app.place) ? "" : app.place;
+    return (
+      <Row
+        key={app.hrefId}
+        name={accessSummary(app) || "Review access"}
+        second={[place, app.verified ? "" : "Identity not verified"].filter(Boolean).join(" · ")}
+        href={`/grants/${encodeURIComponent(app.hrefId)}`}
+      />
+    );
+  };
+  const namedApps = apps.filter((app) => app.state === "reading" && app.name.toLowerCase() === assistant.name.toLowerCase());
+  const assistantOrigin = assistant.url ? URL.parse(assistant.url)?.origin ?? null : null;
+  // A name or a return address alone does not establish who runs the app.
+  const namedAppsVerified = assistantOrigin !== null && namedApps.every((app) =>
+    app.verified && app.clientIds.length > 0 && app.clientIds.every((id) => URL.parse(id)?.origin === assistantOrigin));
+  const pending = apps.filter((app) => app.state === "waiting" && app.pendingId);
+  const pendingRows = (
+    <>
+      {pending.map((app) => (
+        <div key={app.pendingId}>
+          <p className="rr-g-second">{waitingRequestLine(app)}</p>
+          <Link className={primaryActionClass} href={`/grants/approvals/${encodeURIComponent(app.pendingId!)}`} onClick={() => {
+            const url = new URL(window.location.href);
+            url.searchParams.set("request", app.pendingId!);
+            window.history.replaceState(window.history.state, "", url);
+          }}>See what it wants to read</Link>
+        </div>
+      ))}
+      {moreApprovals > 0 ? <Row name={`${moreApprovals} more requests`} href="/grants" /> : null}
+    </>
+  );
+  const [approvedApp] = approvedApps;
+  const outcomeClientId = outcome?.state === "approved" ? outcome.clientId : null;
+  const outcomeApp = outcomeClientId
+    ? apps.find((app) => app.state === "reading" && app.clientIds.includes(outcomeClientId))
+    : undefined;
+  // While an approved outcome is shown, only its own app may own the page; another app approved earlier never does.
+  const readApp = outcome?.state === "approved" ? outcomeApp : approvedApp;
+  const connectedSteps = readApp ? <Steps steps={[
+    { title: "Set up DataConnect", state: "done" },
+    { title: `Add DataConnect in ${assistant.name}`, state: "done" },
+    { title: `Choose what ${assistant.name} may read`, state: "done", content: <><p>{readApp.name} can read {appSourceCount(readApp)} data {appSourceCount(readApp) === 1 ? "source" : "sources"}.</p><Link href="/grants">See it in Apps</Link></> },
+  ]} /> : null;
+  if (readApp && latestRead && (!outcome || outcome.state === "approved" && outcomeApp)) {
+    const names = latestRead.sourceNames.slice(0, 2);
+    const otherSources = latestRead.sourceNames.length - names.length;
+    if (otherSources > 0) {
+      names.push(`${otherSources} more data sources`);
+    }
+    const from = names.length ? ` from ${new Intl.ListFormat("en-US").format(names)}` : "";
+    const countLine = `It read ${latestRead.count.toLocaleString("en-US")} ${latestRead.count === 1 ? "record" : "records"}${from}.`;
+    const title = `${readApp.name} just read your data`;
+    const recordsFailed = latestRead.recordsFailed || latestReadFailed;
+    if (!latestRead.records.length && !recordsFailed) {
+      return <TaskPage title={title} intro={countLine}>{connectedSteps}</TaskPage>;
+    }
+    const records = latestRead.records.toSorted((a, b) => b.displayAt.localeCompare(a.displayAt));
+    const more = latestRead.count - Math.min(records.length, VISIBLE_READ_RECORDS);
+    return (
+      <TaskPage
+        title={title}
+        intro={countLine}
+        submit={<Link className={primaryActionClass} href="/">Done</Link>}
+      >
+        {connectedSteps}
+        {records.length ? (
+          <div>
+            <RowGroup>
+              <AppReadRecordRows records={records} now={latestRead.now} />
+            </RowGroup>
+            {more > 0 && !recordsFailed ? <p className="rr-g-group__note">and {more.toLocaleString("en-US")} more</p> : null}
+          </div>
+        ) : null}
+        {recordsFailed ? <AppReadRecordsUnavailable /> : null}
+        <p className="rr-g-second">Everything an app reads is listed in <Link className="underline" href="/audit">Activity</Link>.</p>
+      </TaskPage>
+    );
+  }
+  if (approvedApp || outcome?.state === "approved") {
+    const questions = questionsForKinds(heldKinds);
+    // A fresh load after approval has no wait list, so the outcome's client selects the app.
+    // An approved outcome that names no client lists no app, never one approved earlier.
+    const outcomeApps = outcomeClientId
+      ? apps.filter((app) => app.state === "reading" && app.clientIds.includes(outcomeClientId))
+      : outcome?.state === "approved" ? [] : approvedApps;
+    const readIsBound = outcome?.state !== "approved" || Boolean(outcomeApp?.grantIds.length);
+    const approvedName = outcome?.state === "approved" ? approvalAppName(outcome.name, "This app") : approvedApp?.name || "This app";
+    return (
+      <TaskPage
+        title={`${approvedName} can read your data now`}
+        intro={readIsBound
+          ? questions.length ? "Ask it one of these. This page will show what it reads." : "This page will show what it reads."
+          : "Your data remains under your control."}
+      >
+        {connectedSteps}
+        {questions.length ? (
+          <RowGroup>
+            {questions.map((row) => (
+              <QuestionRow key={row.kind} question={row.question} />
+            ))}
+          </RowGroup>
+        ) : null}
+        {latestReadFailed ? <p className="rr-g-second" role="status">Couldn’t load what it reads.</p> : null}
+        <RowGroup>
+          {assistant.url ? <Row name={`Open ${assistant.name}`} href={assistant.url} external /> : null}
+          {outcomeApps.map((app) => (
+            <Row
+              key={app.hrefId}
+              name="What it can read"
+              second={accessSummary(app)}
+              href={`/grants/${encodeURIComponent(app.hrefId)}`}
+            />
+          ))}
+        </RowGroup>
+        {pendingRows}
+      </TaskPage>
+    );
+  }
+  const assistantName = namedAssistantName(assistant);
+  const blocked = !mcpUrl || assistantNeedsAddressKind(assistant.id, serverAddress.kind);
+  const steps: SetupStep[] = [];
+  const passwordMissing = passwordGate?.status === "missing";
+  if (passwordGate && (passwordGate.status !== "set" || passwordGate.returned)) {
+    steps.push({
+      title: "Set a password",
+      state: passwordGate.status === "set" ? "done" : "current",
+      content: passwordGate.status === "missing" ? (
+        <>
+          <p className="rr-g-second">Your assistant's sign-in page will ask for it.</p>
+          <Button tone="outlined" onClick={passwordGate.setPassword} type="button">Set password</Button>
+          {passwordGate.error ? <p role="alert">{passwordGate.error}</p> : null}
+        </>
+      ) : passwordGate.status === "unknown" ? (
+        <>
+          <p className="rr-g-second">DataConnect could not check whether a password is set.</p>
+          <Button tone="outlined" onClick={passwordGate.checkAgain} type="button">Check again</Button>
+        </>
+      ) : undefined,
+    });
+  }
+  if (blocked) {
+    const explainLoopback = sameComputer && assistant.runsOn === "internet";
+    steps.push({
+      title: unknownServer ? "Check the server address" : `Get an address ${assistantName ?? "the app"} can reach`,
+      state: "current",
+      content: (
+        <>
+          <p className="rr-g-second">
+            An address does not open your data. An app still has to ask, and you still have to allow it.
+          </p>
+          {explainLoopback ? (
+            <>
+              <p className="rr-g-second">{assistant.name} runs on the internet. It cannot reach an address that works only on this computer.</p>
+              <p className="rr-g-second">To use {assistant.name}, give this server an address the internet can reach. The server setup guide shows how. If someone else runs this server, ask them.</p>
+            </>
+          ) : null}
+          {unknownServer ? <p className="rr-g-second">{SERVER_ADDRESS_UNCHECKED}</p> : null}
+          {remoteAccess}
+          {!remoteAccess || explainLoopback ? (
+            <RowGroup note={explainLoopback || unknownServer ? undefined : "If someone else runs this server, ask them."}>
+              <Row external href={keyStorageSetupGuide} name="Server setup guide" />
+            </RowGroup>
+          ) : null}
+          {explainLoopback ? (
+            <p className="rr-g-second">
+              <Link className="underline" href="/connect">{localAssistantNames} on this computer can connect now.</Link>
+            </p>
+          ) : null}
+          {remoteAccess
+            ? <Row name="Other ways" href="/settings/remote-access" />
+            : null}
+        </>
+      ),
+    });
+  }
+  steps.push({
+    title: `Add DataConnect in ${assistant.name}`,
+    state: blocked || passwordMissing ? "later" : "current",
+    content: blocked || passwordMissing || !mcpUrl ? undefined : (
+      <>
+        {sameComputer ? <p className="rr-g-second">{SAME_COMPUTER_ADDRESS_NOTE}</p> : null}
+        <ol className="rr-g-steps">
+          {assistant.steps.map((step) => (
+            <li key={step}>{step.replace("address above", "address below")}</li>
+          ))}
+        </ol>
+        {assistant.id === "claude-code"
+          ? <CopyField value={claudeCodeCommand(mcpUrl)} label="Command" />
+          : <CopyField value={mcpUrl} label="Server address" />}
+        {assistant.url ? <Row name={`Open ${assistant.name}`} href={assistant.url} external /> : null}
+        {assistant.help ? <Row name={`${assistant.name} help`} href={assistant.help} external /> : null}
+      </>
+    ),
+  });
+  let requestStatus = pendingRows;
+  if (readFailed) {
+    requestStatus = (
+      <form action="/connect" method="get">
+        <input name="app" type="hidden" value={assistant.id} />
+        <p><StateMark tone="attention">Couldn’t load app requests.</StateMark></p>
+        <Button tone="outlined" type="submit">Reload</Button>
+      </form>
+    );
+  } else if (!pending.length) {
+    requestStatus = (
+      <>
+        <StateMark tone="accent">Waiting for {assistant.name} to ask to read your data.</StateMark>
+        <p className="rr-g-second">This page updates when {assistant.name} asks.</p>
+      </>
+    );
+  }
+  steps.push({
+    title: `Choose what ${assistant.name} may read`,
+    state: pending.length ? "current" : blocked ? "later" : "waiting",
+    content: blocked && !pending.length ? undefined : requestStatus,
+  });
+  return (
+    <TaskPage title={`Connect ${assistantName ?? "another app"}`} technical="/connect/technical">
+      {pending.length ? (
+        <>
+          <RowGroup label="Review requests">{pendingRows}</RowGroup>
+          <RowGroup>
+            <Row expanded={showSetupSteps} name={showSetupSteps ? "Hide setup steps" : "Show setup steps"} onClick={() => setShowSetupSteps(!showSetupSteps)}>
+              {showSetupSteps ? <Steps steps={steps.slice(0, -1).map((step) => ({ ...step, state: "done" }))} /> : null}
+            </Row>
+          </RowGroup>
+        </>
+      ) : <Steps steps={steps} />}
+      {namedApps.length ? (
+        <RowGroup label={namedAppsVerified ? `${assistant.name} can already read` : `Apps listed as ${assistant.name}`}>
+          {namedApps.map(accessRow)}
+        </RowGroup>
+      ) : null}
+    </TaskPage>
+  );
+}

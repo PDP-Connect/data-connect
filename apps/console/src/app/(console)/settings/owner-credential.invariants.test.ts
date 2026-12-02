@@ -9,32 +9,34 @@ import { fileURLToPath } from "node:url"
 const HERE = fileURLToPath(new URL(".", import.meta.url))
 const SETTING_FILE = `${HERE}owner-credential-setting.tsx`
 const ACTIONS_FILE = `${HERE}owner-credential-actions.ts`
-const PAGE_FILE = `${HERE}page.tsx`
+const PAGE_FILE = `${HERE}sign-in/page.tsx`
 
-test("the settings page mounts the Owner password section with the owner credential component", async () => {
+test("the sign-in page places one Password row under Password and sign-in", async () => {
   const page = await readFile(PAGE_FILE, "utf8")
-  assert.match(page, /export default async function SettingsPage/)
-  assert.match(page, /canShowOwnerCredentialRevealSetting\(\)/)
-  assert.match(page, /Promise\.all\(\[/)
-  assert.match(page, /canShowOwnerCredentialRevealSetting\(\),/)
-  assert.match(page, /showOwnerCredentialReveal \? \(/)
-  assert.match(
-    page,
-    /<OwnerCredentialSetting[\s\S]*linuxLocalOnlyNoPromptNotice=\{linuxLocalOnlyNoPromptNotice\}/
-  )
-  assert.match(page, /title="Owner password"/)
+  const passwordSetting = await readFile(`${HERE}owner-password-setting.tsx`, "utf8")
+  assert.match(page, /export default async function SignInPage/)
+  // Brief settings-pages, decision 1: Owner password is a row under Sign-in.
+  // GRAMMAR.md 3: the row group's label is the heading.
+  assert.equal(page.match(/<RowGroup[^>]*label="Password"/g)?.length, 1)
+  assert.match(page, /title="Password and sign-in"[\s\S]*?id="owner-password"/)
+  assert.doesNotMatch(page, /<OwnerCredentialSetting/)
+  assert.match(passwordSetting, /canReveal \? <OwnerCredentialSetting practice=\{practice\} \/> : null/)
+  assert.doesNotMatch(page, /Sign in from another device, such as your phone over remote access/)
 })
 
-test("the owner password section is hidden unless the desktop generated-credential marker is present", async () => {
+test("reveal is offered only for the RI's desktop source in the desktop's own webview", async () => {
+  const page = await readFile(PAGE_FILE, "utf8")
   const client = await readFile(
     `${HERE}../lib/owner-credential-client.ts`,
     "utf8"
   )
   assert.match(
-    client,
-    /process\.env\.PDPP_OWNER_PASSWORD_SOURCE === "desktop_generated"/
+    page,
+    /canReveal=\{ownerPasswordSource === "desktop" && hasLocalRevealProof\}/
   )
-  assert.match(client, /ownerCredentialRevealProofCookie\(\)\) !== null/)
+  assert.match(page, /hasValidLocalOwnerCredentialRevealProofCookie\(\)/)
+  assert.doesNotMatch(page, /PDPP_OWNER_PASSWORD_SOURCE/)
+  assert.match(client, /timingSafeEqual\(expectedBytes, presentedBytes\)/)
 })
 
 test("the reveal client uses the desktop-set reveal cookie, not request Host, as local provenance", async () => {
@@ -49,7 +51,7 @@ test("the reveal client uses the desktop-set reveal cookie, not request Host, as
     client,
     /ownerCredentialRevealHeadersForCookie\(await ownerCredentialRevealProofCookie\(\)\)/
   )
-  assert.match(client, /hasLocalOwnerCredentialRevealProofCookie/)
+  assert.match(client, /hasValidLocalOwnerCredentialRevealProofCookie/)
   assert.doesNotMatch(client, /headers\(\)/)
   assert.doesNotMatch(client, /requestHeaders\.get\("host"\)/)
   assert.doesNotMatch(client, /x-forwarded-host/)
@@ -76,19 +78,15 @@ test("the reveal client forwards the cookie value as the proof for RI verificati
   assert.match(client, /\[LOCAL_REVEAL_PROOF_HEADER\]: proof/)
 })
 
-test("the warning copy is about screen visibility, not custody of a written-down copy", async () => {
-  // This is the LIVE login credential (typed on other devices routinely),
-  // not an offline backup transcribed once during an incident like the
-  // vault recovery key -- the risk that matters here is who can see the
-  // screen right now, not where a written copy ends up.
+test("the reveal warning is about screen visibility", async () => {
   const setting = await readFile(SETTING_FILE, "utf8")
   const warningMatch = setting.match(
-    /<p className="pdpp-caption text-muted-foreground">\s*([\s\S]*?)\s*<\/p>/
+    /<p className="rr-g-second">\s*([\s\S]*?)\s*<\/p>/
   )
   assert.ok(warningMatch, "expected a rendered warning paragraph")
   const warningText = warningMatch?.[1] ?? ""
-  assert.match(warningText, /sign in from another device/)
   assert.match(warningText, /no one else can see your screen/)
+  assert.doesNotMatch(warningText, /sign in from another device/)
 })
 
 test("the setting goes through the server action, not a direct fetch or invoke() call", async () => {
@@ -123,62 +121,23 @@ test("the action calls the owner-credential client and requires dashboard access
   assert.match(actions, /revealOwnerCredential\(\)/)
 })
 
-test("Linux local-only reveal warning is server-rendered before either action starts", async () => {
+test("the desktop password setting has one shared action target", async () => {
   const page = await readFile(PAGE_FILE, "utf8")
-  const setting = await readFile(SETTING_FILE, "utf8")
-  assert.match(page, /process\.platform === "linux"/)
-  assert.match(page, /polkit is verified/)
-  assert.match(
-    page,
-    /OwnerCredentialSetting[\s\S]*linuxLocalOnlyNoPromptNotice=\{linuxLocalOnlyNoPromptNotice\}/
-  )
-  assert.match(
-    page,
-    /Password changes stay unavailable on Linux until OS re-auth is verified/
-  )
-  assert.match(
-    page,
-    /OwnerPasswordSetting[\s\S]*linuxLocalOnlyNoPromptNotice=\{linuxLocalOnlyNoPromptNotice\}/
-  )
-  assert.match(setting, /linuxLocalOnlyNoPromptNotice/)
-  const passwordSetting = await readFile(
-    `${HERE}owner-password-setting.tsx`,
-    "utf8"
-  )
-  assert.match(
-    passwordSetting,
-    /disabled=\{busy \|\| Boolean\(linuxLocalOnlyNoPromptNotice\)\}/
-  )
-  assert.match(
-    passwordSetting,
-    /Password change is unavailable on Linux until OS re-auth is verified/
-  )
+  const setting = await readFile(`${HERE}owner-password-setting.tsx`, "utf8")
+  // Brief settings-pages, decision 1: keep the owner-password anchor within Sign-in.
+  assert.match(page, /id="owner-password"/)
+  assert.match(page, /title="Password and sign-in"[\s\S]*?id="owner-password"/)
+  assert.match(setting, /Change password/)
+  assert.doesNotMatch(setting, /No OS prompt on Linux yet\./)
 })
 
-test("Linux local-only reveal requires the desktop local proof cookie and change does not use the fallback", async () => {
+test("the verified local proof gates reveal and change before any request is written", async () => {
   const actions = await readFile(`${HERE}owner-password-actions.ts`, "utf8")
-  assert.match(actions, /hasLocalOwnerCredentialRevealProofCookie/)
-  assert.match(actions, /process\.platform === "linux"/)
-  assert.match(actions, /allowLinuxLocalReveal/)
-  assert.match(
-    actions,
-    /Linux owner password changes require verified OS re-authentication/
-  )
-  assert.match(
-    actions,
-    /Open Settings from the local desktop app to reveal the owner password on Linux/
-  )
-  assert.match(
-    actions,
-    /requireOwnerOsReauthGrant\(\{[\s\S]*allowLinuxLocalReveal: true,[\s\S]*\}\)/
-  )
   assert.match(actions, /ownerOsReauthAllowsReveal/)
-  assert.match(actions, /state\.status === "skipped_linux_polkit_unverified"/)
   assert.match(actions, /const reauth = await requireOwnerOsReauthGrant\(\)/)
   assert.ok(
-    actions.indexOf(
-      'process.platform === "linux" && !options.allowLinuxLocalReveal'
-    ) < actions.indexOf("requestOwnerOsReauth(dataDir())"),
-    "Linux password changes must be denied before queuing a no-prompt reauth request"
+    actions.indexOf("hasValidLocalOwnerCredentialRevealProofCookie())") <
+      actions.indexOf("requestOwnerOsReauth(dataDir())"),
+    "the local proof check must run before an OS reauth request is queued"
   )
 })

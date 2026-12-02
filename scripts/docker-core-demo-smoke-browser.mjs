@@ -32,6 +32,10 @@ async function waitForResponse(page, urlPath, method, action) {
   return response;
 }
 
+async function describeOrUnavailable(locator) {
+  return (await locator.innerText({ timeout: 2_000 }).catch(() => "<unavailable>")).replace(/\s+/gu, " ");
+}
+
 function pkceChallenge(verifier) {
   return createHash("sha256").update(verifier).digest("base64url");
 }
@@ -48,7 +52,8 @@ function signClientAssertion({ audience, clientId, privateKey }) {
   return `${signingInput}.${sign("RSA-SHA256", Buffer.from(signingInput), privateKey).toString("base64url")}`;
 }
 
-const browser = await chromium.launch({ headless: true });
+// The image ships no Chrome Headless Shell, so name the full Chromium channel.
+const browser = await chromium.launch({ channel: "chromium", headless: true });
 try {
   const context = await browser.newContext({ ignoreHTTPSErrors: true });
   const page = await context.newPage();
@@ -56,56 +61,75 @@ try {
 
   const setup = await page.goto(`${origin}/setup`, { waitUntil: "domcontentloaded" });
   assert.equal(setup?.status(), 200, "first boot must show the owner setup form");
-  await page.getByLabel("Setup token").fill(setupToken);
-  await page.getByLabel(/New password/).fill(ownerPassword);
+  await page.getByLabel("Setup code").fill(setupToken);
+  await page.getByLabel(/^Password \(15 characters minimum\)/).fill(ownerPassword);
   const claim = await waitForResponse(page, "/setup", "POST", () =>
-    page.getByRole("button", { name: "Claim this install" }).click()
+    page.getByRole("button", { name: "Set up DataConnect" }).click()
   );
   assert.equal(claim.status(), 201, "setup token must claim first sign-in");
 
   await page.goto(`${origin}/owner/login?return_to=%2F`, { waitUntil: "domcontentloaded" });
-  await page.getByLabel("Owner password").fill(ownerPassword);
+  await page.getByLabel("Password", { exact: true }).fill(ownerPassword);
   const login = await waitForResponse(page, "/owner/login", "POST", () =>
     page.getByRole("button", { name: "Sign in" }).click()
   );
   assert.ok(login.status() < 400, `owner sign-in returned ${login.status()}`);
   await page.waitForURL(`${origin}/`, { timeout: 45_000 });
-
-  await page.getByRole("link", { name: "Sources", exact: true }).click();
-  await page.waitForURL("**/sources");
-  await page.getByRole("link", { name: /Add a source/ }).click();
-  await page.waitForURL("**/sources/add");
-  await page.getByTestId("source-setup-list").first().waitFor({ state: "visible" });
   const documentId = await page.evaluate(() => {
     window.__coreSmokeDocumentId = crypto.randomUUID();
     return window.__coreSmokeDocumentId;
   });
 
+  await page.getByRole("link", { name: "Data sources", exact: true }).click();
+  await page.waitForURL("**/sources");
+  await page.getByRole("link", { name: /Add a data source/ }).click();
+  await page.waitForURL("**/sources/add");
+  try {
+    await page.getByTestId("add-source-list").first().waitFor({ state: "visible" });
+  } catch (error) {
+    const text = await page.locator("main").innerText().catch(() => "main text unavailable");
+    throw new Error(`Add-source list did not become visible; page=${text.slice(0, 900)}`, { cause: error });
+  }
+
   const sourceRowIds = await page
-    .locator('[data-testid^="source-setup-"]')
+    .locator('[data-testid^="add-source-row-"]')
     .evaluateAll((rows) => rows.map((row) => row.getAttribute("data-testid")));
+  // The install store reads Core's database, so open it before the first
+  // install check (the checks below run in this process, not in Core).
+  initDb(process.env.PDPP_DB_PATH || "/var/lib/pdpp/pdpp.sqlite");
   for (const connector of ["claude-code", "codex"]) {
-    const sourceRow = page.getByTestId(`source-setup-${connector}`);
+    const sourceRow = page.getByTestId(`add-source-row-${connector}`);
     assert.equal(
       await sourceRow.count(),
       1,
       `runtime source catalog is missing ${connector}; rows=${JSON.stringify(sourceRowIds)}; page=${(await page.locator("main").innerText()).slice(0, 900)}`
     );
-    await sourceRow.waitFor({ state: "visible" });
-    const installRow = sourceRow.getByTestId("connector-install-row");
-    const install = installRow.getByRole("button", { name: "Install", exact: true });
-    await install.waitFor({ state: "visible" });
-    await install.click();
-    await installRow.locator('[role="status"], [role="alert"]').first().waitFor({ state: "visible", timeout: 60_000 });
-    const installResultText = (await installRow.innerText()).replace(/\s+/gu, " ");
-    assert.match(installResultText, /Install complete/, `${connector} install failed: ${installResultText}`);
-    await installRow.getByTestId("connector-package-status").filter({ hasText: /Installed|Active/i }).waitFor({ state: "visible" });
+    // Opening the service installs it automatically, then shows its command.
+    // Observe the ready form and verify the durable install, not an Install
+    // button that no longer exists in the owner flow.
+    const beforeOpening = await inspectActiveConnector(createConnectorInstallStore(), connector);
+    assert.equal(
+      beforeOpening.status,
+      "none",
+      `${connector} must have no install before opening its service; status=${beforeOpening.status}; reason=${"reason" in beforeOpening ? beforeOpening.reason : "none"}`
+    );
+    await sourceRow.getByRole("link").click();
+    await page.waitForURL(`**/sources/add/${connector}`);
+    await page.getByTestId("program-command").waitFor({ state: "visible", timeout: 60_000 });
+    const installed = await inspectActiveConnector(createConnectorInstallStore(), connector);
+    assert.equal(
+      installed.status,
+      "active",
+      `${connector} must have a verified active install; status=${installed.status}; reason=${"reason" in installed ? installed.reason : "none"}`
+    );
+    await page.getByRole("link", { name: "Add a data source", exact: true }).click();
+    await page.waitForURL("**/sources/add");
+    await page.getByTestId("add-source-list").waitFor({ state: "visible" });
   }
 
   // Installing a connector package does not create an owner connection. Seed
   // the same disposable active-instance fixture used by hosted-mcp-oauth.test
   // so the real consent flow has a source with eligible streams to authorize.
-  initDb(process.env.PDPP_DB_PATH || "/var/lib/pdpp/pdpp.sqlite");
   const connectorId = "claude-code";
   const installed = await inspectActiveConnector(createConnectorInstallStore(), connectorId);
   assert.equal(
@@ -129,11 +153,12 @@ try {
   });
 
   const documentIdAfterInstalls = await page.evaluate(() => window.__coreSmokeDocumentId);
-  assert.equal(documentIdAfterInstalls, documentId, "/sources/add must remain on the loaded app document after installs");
+  assert.equal(documentIdAfterInstalls, documentId, "adding services must preserve the loaded app document");
 
   const whatsapp = await page.goto(`${origin}/connect/manual-upload/whatsapp`, { waitUntil: "domcontentloaded" });
   assert.equal(whatsapp?.status(), 200, "WhatsApp manual-upload route must render");
-  await page.getByLabel("Export files").waitFor({ state: "visible" });
+  // The step region is also named "Choose the file"; wait for the file input itself.
+  await page.getByRole("button", { name: /^Choose the file/ }).waitFor({ state: "visible" });
   assert.ok(
     (await page.locator("main").innerText()).match(/WhatsApp|export/i),
     "manual-upload route must render WhatsApp export instructions"
@@ -162,9 +187,49 @@ try {
     200,
     `OAuth request must reach owner consent; body=${(await page.locator("body").innerText()).slice(0, 500)}`
   );
-  await page.getByRole("heading", { name: /wants to read your data/ }).waitFor({ state: "visible" });
-  await page.getByLabel("Share data from Claude Code").check();
-  await page.getByRole("button", { name: "Allow access", exact: true }).click();
+  await page.getByRole("heading", { name: "DataConnect Docker Core smoke wants to read Claude Code", exact: true })
+    .waitFor({ state: "visible" });
+  // A toggle before hydration flips only the DOM checkbox; React then keeps
+  // that DOM value without an onChange, so the selection stays empty and
+  // Allow stays disabled. The consent screen sets data-hydrated from
+  // an effect, which runs only after its handlers are live.
+  await page.locator('[data-hydrated="true"]').waitFor({ state: "attached" });
+  const shareClaudeCode = page.getByRole("checkbox", { name: "Claude Code", exact: true });
+  const allowAccess = page.getByRole("button", { name: "Allow", exact: true });
+  await shareClaudeCode.check();
+  // Allow enables only when React state holds the selection. If a
+  // toggle still did not register, re-toggle from the observed checkbox state.
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      await (await allowAccess.elementHandle()).waitForElementState("enabled", { timeout: 5_000 });
+      break;
+    } catch (err) {
+      if (attempt === 3) {
+        throw new Error(
+          `consent Allow stayed disabled after ${attempt} toggles; checkbox checked=${await shareClaudeCode.isChecked()}`,
+          { cause: err }
+        );
+      }
+      if (await shareClaudeCode.isChecked()) {
+        await shareClaudeCode.uncheck();
+      }
+      await shareClaudeCode.check();
+    }
+  }
+  // acceptConsentChallenge is a Next.js server action posting to this same
+  // /consent page; tie the wait to that response instead of the eventual
+  // full-document redirect so a slow response gives a clear cause, not a bare
+  // waitForURL timeout.
+  let acceptResponse;
+  try {
+    acceptResponse = await waitForResponse(page, "/consent", "POST", () => allowAccess.click());
+  } catch (err) {
+    throw new Error(
+      `consent accept action never completed within its bound; page=${(await describeOrUnavailable(page.locator("body"))).slice(0, 500)}`,
+      { cause: err }
+    );
+  }
+  assert.ok(acceptResponse.ok(), `consent accept action returned ${acceptResponse.status()}`);
   await page.waitForURL(`${redirectUri}**`, { timeout: 45_000 });
   const callback = new URL(page.url());
   assert.equal(callback.searchParams.get("state"), state, "consent callback must preserve state");

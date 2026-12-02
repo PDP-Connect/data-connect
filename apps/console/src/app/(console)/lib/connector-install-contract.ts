@@ -5,11 +5,25 @@
  * Wire types and boundary parsing for the owner connector-install API.
  *
  * The API's `bindings` values are intentionally retained as unknown records:
- * the snapshot defines the field but not its nested availability shape. The
- * presentation layer only treats an explicit `available: false` as a block.
+ * the routes pass through the manifest's `runtime_requirements.bindings`
+ * (`{ required: boolean }` per binding, spec-collection-profile.md), which
+ * claims nothing about availability. The presentation layer blocks Install only
+ * on an explicit availability claim (`false`, or an `available` field that is
+ * not `true`).
+ *
+ * Optional cosmetic strings (`display_name`, `published_at`, ...) of the wrong
+ * type are dropped without dropping the entry: skipping an entry hides a whole
+ * connector, which is worse than a missing label. Identity, digest and tier
+ * fields stay strict.
  */
 
 export type ConnectorInstallTier = "supported" | "preview" | "development";
+
+export type ConnectorUpdateFailure = "registry" | "server" | "busy" | "verification" | "no_target" | "unknown";
+
+export type ConnectorUpdateResult =
+  | { ok: true; version: string }
+  | { ok: false; message: string; reason: ConnectorUpdateFailure };
 
 export interface ConnectorInstallCatalogEntry {
   readonly bindings: Readonly<Record<string, unknown>>;
@@ -28,7 +42,6 @@ export interface ConnectorInstallCatalogEntry {
 export interface ConnectorInstallStatus {
   /** A package may be installed before its first activation/run. */
   readonly activated_at: string | null;
-  readonly activation_state: "active" | "repair_required";
   readonly bindings: Readonly<Record<string, unknown>>;
   readonly config_digest: string;
   readonly connector_id: string;
@@ -38,7 +51,6 @@ export interface ConnectorInstallStatus {
   readonly provenance_sha256: string;
   readonly registry: string;
   readonly repository: string;
-  readonly repair_reason: string | null;
   readonly tier?: ConnectorInstallTier;
   readonly version: string;
 }
@@ -57,20 +69,41 @@ export interface ConnectorLocalSource {
   readonly version: string;
 }
 
+export interface ConnectorSetupAvailability {
+  readonly browser: boolean;
+  readonly credentialStorage: boolean;
+}
+
 export interface ConnectorInstallCatalogResponse {
+  readonly loading?: true;
   readonly data: readonly ConnectorInstallCatalogEntry[];
+  /** When the list was last fetched from the registry, if the server said. */
+  readonly fetchedAt: string | null;
+  /** False when the registry could not be reached and the server sent its kept copy. */
+  readonly fresh: boolean;
   readonly object: "connector_install_catalog";
+  readonly setupAvailability?: ConnectorSetupAvailability;
+  /** Entries dropped because they failed validation; the rest are still usable. */
+  readonly skipped: number;
 }
 
 export interface ConnectorInstallStatusResponse {
   readonly data: readonly ConnectorInstallStatus[];
   readonly object: "connector_install_status";
+  /** Entries dropped because they failed validation; the rest are still usable. */
+  readonly skipped: number;
 }
 
 export interface ConnectorInstallSnapshot {
   readonly catalog: readonly ConnectorInstallCatalogEntry[];
-  readonly catalogUnavailableReason?: "transient_busy";
+  readonly catalogLoading?: true;
+  /** Set when the list is the server's kept copy, not a fresh fetch. */
+  readonly catalogNotFresh?: { readonly fetchedAt: string | null };
+  readonly catalogUnavailableReason?: "transient_busy" | "registry_unreachable";
   readonly localSources?: readonly ConnectorLocalSource[];
+  /** Catalog and status entries that failed validation and were left out. */
+  readonly skippedEntries?: number;
+  readonly setupAvailability?: ConnectorSetupAvailability;
   readonly status: readonly ConnectorInstallStatus[];
 }
 
@@ -176,13 +209,8 @@ function readStatus(value: unknown, index: number): ConnectorInstallStatus {
   const context = `connector_install_status.data[${index}]`;
   const record = asRecord(value, context);
   const tier = readTier(record, "tier", context);
-  const activationState = record.activation_state ?? "active";
-  if (activationState !== "active" && activationState !== "repair_required") {
-    throw new ConnectorInstallContractError(`${context}.activation_state has an unknown state.`);
-  }
   return {
     activated_at: readNullableString(record, "activated_at", context),
-    activation_state: activationState,
     bindings: readBindings(record, context),
     config_digest: readDigest(record, "config_digest", context),
     connector_id: readString(record, "connector_id", context),
@@ -192,7 +220,6 @@ function readStatus(value: unknown, index: number): ConnectorInstallStatus {
     provenance_sha256: readDigest(record, "provenance_sha256", context),
     registry: readString(record, "registry", context),
     repository: readString(record, "repository", context),
-    repair_reason: readNullableString(record, "repair_reason", context),
     ...(tier ? { tier } : {}),
     version: readString(record, "version", context),
   };
@@ -234,14 +261,56 @@ function readData(payload: unknown, objectName: string): readonly unknown[] {
   return record.data;
 }
 
+/**
+ * Parse each entry on its own so one malformed entry cannot hide every other
+ * connector's package facts. A bad entry is skipped and counted; a bad
+ * envelope (wrong object, non-array data) still throws.
+ */
+function readEntries<T>(
+  rows: readonly unknown[],
+  read: (value: unknown, index: number) => T
+): { entries: T[]; skipped: number } {
+  const entries: T[] = [];
+  let skipped = 0;
+  rows.forEach((row, index) => {
+    try {
+      entries.push(read(row, index));
+    } catch (err) {
+      if (!(err instanceof ConnectorInstallContractError)) {
+        throw err;
+      }
+      skipped += 1;
+    }
+  });
+  return { entries, skipped };
+}
+
 export function parseConnectorInstallCatalogResponse(payload: unknown): ConnectorInstallCatalogResponse {
-  const data = readData(payload, "connector_install_catalog").map(readCatalogEntry);
-  return { data, object: "connector_install_catalog" };
+  const { entries, skipped } = readEntries(readData(payload, "connector_install_catalog"), readCatalogEntry);
+  const record = payload as {
+    catalog_loading?: unknown;
+    fetched_at?: unknown;
+    fresh?: unknown;
+    setup_availability?: { browser?: unknown; credential_storage?: unknown } | null;
+  };
+  const availability = record.setup_availability;
+  return {
+    data: entries,
+    ...(record.catalog_loading === true ? { loading: true as const } : {}),
+    fetchedAt: typeof record.fetched_at === "string" ? record.fetched_at : null,
+    // A server that predates the field only ever sent fresh lists.
+    fresh: record.fresh !== false,
+    object: "connector_install_catalog",
+    ...(typeof availability?.browser === "boolean" && typeof availability.credential_storage === "boolean"
+      ? { setupAvailability: { browser: availability.browser, credentialStorage: availability.credential_storage } }
+      : {}),
+    skipped,
+  };
 }
 
 export function parseConnectorInstallStatusResponse(payload: unknown): ConnectorInstallStatusResponse {
-  const data = readData(payload, "connector_install_status").map(readStatus);
-  return { data, object: "connector_install_status" };
+  const { entries, skipped } = readEntries(readData(payload, "connector_install_status"), readStatus);
+  return { data: entries, object: "connector_install_status", skipped };
 }
 
 export function parseConnectorInstallResponse(payload: unknown): ConnectorInstallStatus {

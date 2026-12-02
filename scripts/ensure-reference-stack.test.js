@@ -3,6 +3,7 @@
 
 import {
   chmodSync,
+  cpSync,
   existsSync,
   mkdtempSync,
   mkdirSync,
@@ -14,11 +15,15 @@ import {
 } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
+import { fileURLToPath } from "node:url"
 import { afterEach, describe, expect, it } from "vitest"
 import {
+  assertBundledNgrok,
   buildManifest,
+  ensureHostDependencies,
   installStagedDependencies,
   launchScript,
+  writeLaunchScript,
   manifestTarget,
   pruneForeignLibcPackages,
   pruneForeignPlatformPrebuilds,
@@ -31,11 +36,15 @@ import {
 import { parseArgs as parseVerifyArgs } from "./verify-reference-stack.mjs"
 
 const temporaryRoots = []
+const projectRoot = dirname(dirname(fileURLToPath(import.meta.url)))
 
 function fixtureRoot() {
   const root = mkdtempSync(join(tmpdir(), "reference-stack-fixture-"))
   temporaryRoots.push(root)
   mkdirSync(join(root, "reference-implementation", "server"), {
+    recursive: true,
+  })
+  mkdirSync(join(root, "reference-implementation", "scripts"), {
     recursive: true,
   })
   mkdirSync(join(root, "node_modules", "tsx"), { recursive: true })
@@ -50,6 +59,23 @@ function fixtureRoot() {
     join(root, "reference-implementation", "server", "index.ts"),
     "export {}\n"
   )
+  writeFileSync(
+    join(root, "reference-implementation", "scripts", "is-main-module.js"),
+    "export function isMainModule() { return true }\n"
+  )
+  for (const file of [
+    "connector-dependency-loader.mjs",
+    "connector-dependency-loader-bootstrap.mjs",
+  ]) {
+    cpSync(
+      join(
+        projectRoot,
+        "reference-implementation",
+        file
+      ),
+      join(root, "reference-implementation", file)
+    )
+  }
   writeFileSync(join(root, "node_modules", "tsx", "package.json"), "{}\n")
   writeFileSync(
     join(root, "node_modules", "patchright", "package.json"),
@@ -72,6 +98,7 @@ function fixtureRoot() {
   )
   mkdirSync(join(root, "scripts"), { recursive: true })
   writeFileSync(join(root, "scripts", "ensure-reference-stack.js"), "// recipe v1\n")
+  writeFileSync(join(root, "scripts", "is-main-module.js"), "// helper v1\n")
   writeFileSync(join(root, "scripts", "stage-generations.js"), "// helper v1\n")
   return root
 }
@@ -139,7 +166,7 @@ function tauriHookFixture() {
         : "so"
   writeFileSync(
     fakeNpm,
-    `import { mkdirSync, writeFileSync } from "node:fs"\nimport { join } from "node:path"\n\nif (process.argv[2] === "install") {\n  const files = [\n    ["node_modules/tsx/package.json", "{}\\n"],\n    ["node_modules/patchright/package.json", "{}\\n"],\n    ["node_modules/better-sqlite3/build/Release/better_sqlite3.node", "sqlite\\n"],\n    ["node_modules/sqlite-vec/build/Release/vec0.${nativeExtension}", "vec\\n"],\n  ]\n  for (const [path, content] of files) {\n    const filePath = join(process.cwd(), path)\n    mkdirSync(join(filePath, ".."), { recursive: true })\n    writeFileSync(filePath, content)\n  }\n}\n`
+    `import { mkdirSync, writeFileSync } from "node:fs"\nimport { join } from "node:path"\n\nif (process.argv[2] === "install") {\n  const files = [\n    ["node_modules/tsx/package.json", "{}\\n"],\n    ["node_modules/patchright/package.json", "{}\\n"],\n    ["node_modules/@ngrok/ngrok/package.json", '{"name": "@ngrok/ngrok", "version": "1.7.0", "main": "fixture.node"}'],\n    ["node_modules/@ngrok/ngrok/fixture.node", "inert fixture"],\n    ["node_modules/@ngrok/ngrok-linux-x64-gnu/package.json", '{"name": "@ngrok/ngrok-linux-x64-gnu", "version": "1.7.0", "main": "fixture.node"}'],\n    ["node_modules/@ngrok/ngrok-linux-x64-gnu/fixture.node", "inert fixture"],\n    ["node_modules/better-sqlite3/build/Release/better_sqlite3.node", "sqlite\\n"],\n    ["node_modules/sqlite-vec/build/Release/vec0.${nativeExtension}", "vec\\n"],\n  ]\n  for (const [path, content] of files) {\n    const filePath = join(process.cwd(), path)\n    mkdirSync(join(filePath, ".."), { recursive: true })\n    writeFileSync(filePath, content)\n  }\n}\n`
   )
 
   return { fakeNpm, nodeBinary, root, target }
@@ -151,6 +178,27 @@ afterEach(() => {
 })
 
 describe("reference stack staging contract", () => {
+  it("refuses missing host dependencies outside CI without running npm", () => {
+    const root = fixtureRoot()
+    const marker = join(root, "npm-ran")
+    const fakeNode = join(root, "fake-node")
+    const fakeNpm = join(root, "fake-npm")
+    writeFileSync(fakeNode, `#!/bin/sh\ntouch "${marker}"\n`, { mode: 0o755 })
+    writeFileSync(fakeNpm, "")
+    const oldCi = process.env.CI
+    const oldNpm = process.env.npm_execpath
+    delete process.env.CI
+    process.env.npm_execpath = fakeNpm
+    try {
+      expect(() => ensureHostDependencies(root, fakeNode)).toThrow(/provision/i)
+      expect(existsSync(marker)).toBe(false)
+    } finally {
+      if (oldCi === undefined) delete process.env.CI
+      else process.env.CI = oldCi
+      if (oldNpm === undefined) delete process.env.npm_execpath
+      else process.env.npm_execpath = oldNpm
+    }
+  })
   it("derives a profile-scoped output root", () => {
     expect(referenceStackRoot("/workspace/data-connect", "release")).toBe(
       "/workspace/data-connect/src-tauri/target/release/reference-stack/ri"
@@ -227,7 +275,7 @@ describe("reference stack staging contract", () => {
     const second = fixtureRoot()
     for (const root of [first, second]) {
       writeFileSync(join(root, "package-lock.json"), '{"lockfileVersion":3}\n')
-      writeFileSync(join(root, "launch.mjs"), launchScript(), { mode: 0o755 })
+      writeLaunchScript(root)
     }
     const firstManifest = buildManifest({
       nodeBinary: process.execPath,
@@ -257,7 +305,7 @@ describe("reference stack staging contract", () => {
   it("records the Tauri target triple when beforeBuildCommand omits --target", () => {
     const root = fixtureRoot()
     writeFileSync(join(root, "package-lock.json"), '{"lockfileVersion":3}\n')
-    writeFileSync(join(root, "launch.mjs"), launchScript(), { mode: 0o755 })
+    writeLaunchScript(root)
     const previous = process.env.TAURI_ENV_TARGET_TRIPLE
     process.env.TAURI_ENV_TARGET_TRIPLE = "x86_64-unknown-linux-gnu"
     try {
@@ -279,7 +327,7 @@ describe("reference stack staging contract", () => {
   it("rejects a changed staged file", () => {
     const root = fixtureRoot()
     writeFileSync(join(root, "package-lock.json"), '{"lockfileVersion":3}\n')
-    writeFileSync(join(root, "launch.mjs"), launchScript(), { mode: 0o755 })
+    writeLaunchScript(root)
     const manifest = buildManifest({
       nodeBinary: process.execPath,
       projectRoot: root,
@@ -297,7 +345,12 @@ describe("reference stack staging contract", () => {
 
   it("keeps the launcher on the shipped Node ABI and disables first-boot downloads", () => {
     const source = launchScript()
-    expect(source).toContain('process.execPath, ["--import", "tsx"')
+    expect(source).toContain(
+      'console.info("[reference-implementation] launch entry started")'
+    )
+    expect(source).toContain('NODE_ENV: "production"')
+    expect(source).toContain('"--import",\n  "tsx"')
+    expect(source).toContain("parent-lifeline.mjs")
     expect(source).toContain("PDPP_DB_PATH")
     expect(source).toContain(
       'PDPP_BIND_HOST: process.env.PDPP_BIND_HOST || "127.0.0.1"'
@@ -437,7 +490,7 @@ describe("reference stack staging contract", () => {
   it("reuses a valid staged root whose manifest matches the current build", () => {
     const root = fixtureRoot()
     writeFileSync(join(root, "package-lock.json"), '{"lockfileVersion":3}\n')
-    writeFileSync(join(root, "launch.mjs"), launchScript(), { mode: 0o755 })
+    writeLaunchScript(root)
     const manifest = buildManifest({
       nodeBinary: process.execPath,
       projectRoot: root,
@@ -491,6 +544,16 @@ describe("reference stack staging contract", () => {
         })
 
         expect(explicitStage.reused).toBe(false)
+        expect(
+          existsSync(
+            join(
+              explicitStage.root,
+              "reference-implementation",
+              "scripts",
+              "is-main-module.js"
+            )
+          )
+        ).toBe(true)
         expect(hookStage).toEqual({
           manifest: explicitStage.manifest,
           reused: true,
@@ -512,7 +575,7 @@ describe("reference stack staging contract", () => {
     // reuse must reject it instead of trusting metadata alone.
     const root = fixtureRoot()
     writeFileSync(join(root, "package-lock.json"), '{"lockfileVersion":3}\n')
-    writeFileSync(join(root, "launch.mjs"), launchScript(), { mode: 0o755 })
+    writeLaunchScript(root)
     const manifest = buildManifest({
       nodeBinary: process.execPath,
       projectRoot: root,
@@ -607,7 +670,7 @@ describe("reference stack staging contract", () => {
     writeFileSync(join(project, "package-lock.json"), '{"lockfileVersion":3}\n')
     const stage = fixtureRoot()
     writeFileSync(join(stage, "package-lock.json"), '{"lockfileVersion":3}\n')
-    writeFileSync(join(stage, "launch.mjs"), launchScript(), { mode: 0o755 })
+    writeLaunchScript(stage)
 
     const manifest = buildManifest({
         nodeBinary: process.execPath,
@@ -638,7 +701,15 @@ describe("reference stack staging contract", () => {
     mkdirSync(join(project, "reference-implementation"), { recursive: true })
     writeFileSync(
       join(project, "reference-implementation", "package.json"),
-      JSON.stringify({ dependencies: { tsx: "^4.23.13" } })
+      JSON.stringify({
+        dependencies: {
+          tsx: "^4.23.13",
+          "portable-archive": "file:vendor/portable.tgz",
+          "@ngrok/ngrok": "1.7.0",
+          "existing-archive": "file:./vendor/existing.tgz",
+        },
+        optionalDependencies: { "@opendatalabs/remote-surface": "^1.5.2" },
+      })
     )
     writeFileSync(
       join(project, "package.json"),
@@ -665,7 +736,10 @@ describe("reference stack staging contract", () => {
       npmRecorderPath,
       `const fs = require("node:fs")
 const invocations = JSON.parse(fs.readFileSync(${JSON.stringify(invocationsPath)}, "utf8"))
-invocations.push(process.argv.slice(2))
+invocations.push({
+  args: process.argv.slice(2),
+  packageJson: JSON.parse(fs.readFileSync("package.json", "utf8")),
+})
 fs.writeFileSync(${JSON.stringify(invocationsPath)}, JSON.stringify(invocations))
 `
     )
@@ -684,9 +758,43 @@ fs.writeFileSync(${JSON.stringify(invocationsPath)}, JSON.stringify(invocations)
     )
 
     const invocations = JSON.parse(readFileSync(invocationsPath, "utf8"))
-    const installArgs = invocations.find(args => args[0] === "install")
-    expect(installArgs).toBeDefined()
-    expect(installArgs).toContain("--allow-git=all")
-    expect(installArgs).not.toContain("--no-package-lock")
+    const install = invocations.find(
+      invocation => invocation.args[0] === "install"
+    )
+    expect(install).toBeDefined()
+    expect(install.packageJson.dependencies["portable-archive"]).toBe("file:reference-implementation/vendor/portable.tgz")
+    expect(install.packageJson.dependencies["existing-archive"]).toBe("file:reference-implementation/vendor/existing.tgz")
+    expect(install.packageJson.dependencies["@ngrok/ngrok"]).toBe("1.7.0")
+    expect(install.packageJson.dependencies["@pdpp/polyfill-connectors"]).toBe(
+      "file:reference-implementation/vendor/pdpp-polyfill-connectors-0.0.1.tgz"
+    )
+    expect(install.args).not.toContain("--omit=optional")
+    expect(install.args).toContain("--allow-git=all")
+    expect(install.args).not.toContain("--no-package-lock")
+    expect(install.packageJson.dependencies["@opendatalabs/remote-surface"]).toBe(
+      "^1.5.2"
+    )
   })
+})
+
+
+describe("bundled ngrok target dependencies", () => {
+  for (const [platform, arch, libc] of [["linux", "x64", "glibc"], ["linux", "arm64", "glibc"], ["darwin", "arm64", null], ["darwin", "x64", null], ["win32", "x64", null]]) {
+    it(`requires the wrapper and native package for ${platform}/${arch}`, () => {
+      const stage = mkdtempSync(join(tmpdir(), "reference-stack-ngrok-"))
+      temporaryRoots.push(stage)
+      const suffix = platform === "linux" ? "-gnu" : platform === "win32" ? "-msvc" : ""
+      const names = ["@ngrok/ngrok", `@ngrok/ngrok-${platform}-${arch}${suffix}`]
+      expect(() => assertBundledNgrok(stage, { platform, arch, libc })).toThrow(/missing/)
+      for (const name of names) {
+        const directory = join(stage, "node_modules", name)
+        mkdirSync(directory, { recursive: true })
+        writeFileSync(join(directory, "package.json"), JSON.stringify({ name, version: "1.7.0", main: "fixture.node" }))
+        writeFileSync(join(directory, "fixture.node"), "inert fixture")
+      }
+      expect(() => assertBundledNgrok(stage, { platform, arch, libc })).not.toThrow()
+      rmSync(join(stage, "node_modules", names[1], "fixture.node"))
+      expect(() => assertBundledNgrok(stage, { platform, arch, libc })).toThrow(/incomplete/)
+    })
+  }
 })

@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { interactionDisplayMessage } from "pdpp-reference-implementation/assistance-message";
 import type { SpineEvent } from "./ref-client.ts";
 
 export type AssistanceProgressPosture = "blocked" | "running" | "waiting_retry";
@@ -236,7 +237,7 @@ function assistanceFromEvent(event: SpineEvent, id: string): CurrentRunAssistanc
     id,
     isLegacyInteraction: false,
     kind: stringField(data.kind) ?? "assistance",
-    message: stringField(data.message) ?? "Waiting for the requested run assistance.",
+    message: stringField(data.message) ? interactionDisplayMessage(data.message) : "Waiting for the requested run assistance.",
     ownerAction: ownerActionField(data.owner_action) ?? "provide_value",
     progressPosture: progressPostureField(data.progress_posture) ?? "blocked",
     responseContract: responseContractField(data.response_contract) ?? "response_required",
@@ -254,7 +255,7 @@ function assistanceFromLegacyInteraction(event: SpineEvent, id: string): Current
     id,
     isLegacyInteraction: true,
     kind,
-    message: stringField(data.message) ?? "Awaiting operator response.",
+    message: stringField(data.message) ? interactionDisplayMessage(data.message) : "Awaiting operator response.",
     ownerAction: isManualAction ? "operate_attachment" : "provide_value",
     progressPosture: "blocked",
     responseContract: "response_required",
@@ -340,7 +341,6 @@ function parseFields(schema: unknown): AssistanceField[] {
             required: requiredFields.has(name),
           };
         })
-        .sort((left, right) => left.name.localeCompare(right.name))
     : [];
 }
 

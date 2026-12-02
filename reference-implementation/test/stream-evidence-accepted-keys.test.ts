@@ -33,6 +33,7 @@ import {
   admitOwnerRunConnection,
   makeDefaultAccountConnectorInstanceId,
 } from "../server/stores/connector-instance-store.ts";
+import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 
 /**
  * The two stub-RS retry tests below drive `runConnector` against a bare
@@ -111,7 +112,7 @@ async function fetchJson<T = Record<string, unknown>>(
 }
 
 async function issueOwnerToken(asUrl: string, subjectId = "test_user"): Promise<string> {
-  const clientId = "cli_longview";
+  const clientId = "pdpp_cli";
   const { body: device } = await fetchJson<{ device_code: string; user_code: string }>(
     `${asUrl}/oauth/device_authorization`,
     {
@@ -158,32 +159,35 @@ function fakeAdmitRunConnection(
 
 /** Gmail-shaped: `messages` (self-mapped) with `message_bodies` a state_stream child. */
 function manifest(connectorId: string) {
-  return {
-    capabilities: { human_interaction: [] },
-    connector_id: connectorId,
-    display_name: connectorId,
-    manifest_uri: `https://sources.example/${connectorId}`,
-    protocol_version: "0.1.0",
-    streams: [
-      {
-        name: "messages",
-        primary_key: ["id"],
-        schema: { properties: { id: { type: "string" } }, required: ["id"], type: "object" },
-        selection: { fields: true, resources: true },
-        semantics: "mutable_state",
-      },
-      {
-        coverage_strategy: "checkpoint_window",
-        name: "message_bodies",
-        primary_key: ["id"],
-        schema: { properties: { id: { type: "string" } }, required: ["id"], type: "object" },
-        selection: { fields: true, resources: true },
-        semantics: "append_only",
-        state_stream: "messages",
-      },
-    ],
-    version: "0.1.0",
-  };
+  return withFixtureSourceDeclaration(
+    {
+      capabilities: { human_interaction: [] },
+      connector_id: connectorId,
+      display_name: connectorId,
+      manifest_uri: `https://sources.example/${connectorId}`,
+      protocol_version: "0.1.0",
+      streams: [
+        {
+          name: "messages",
+          primary_key: ["id"],
+          schema: { properties: { id: { type: "string" } }, required: ["id"], type: "object" },
+          selection: { fields: true, resources: true },
+          semantics: "mutable_state",
+        },
+        {
+          coverage_strategy: "checkpoint_window",
+          name: "message_bodies",
+          primary_key: ["id"],
+          schema: { properties: { id: { type: "string" } }, required: ["id"], type: "object" },
+          selection: { fields: true, resources: true },
+          semantics: "append_only",
+          state_stream: "messages",
+        },
+      ],
+      version: "0.1.0",
+    },
+    { sourceId: `https://sources.example/${connectorId}` }
+  );
 }
 
 /**
@@ -194,36 +198,39 @@ function manifest(connectorId: string) {
  * key every other test in this file uses.
  */
 function compoundKeyManifest(connectorId: string) {
-  return {
-    capabilities: { human_interaction: [] },
-    connector_id: connectorId,
-    display_name: connectorId,
-    manifest_uri: `https://sources.example/${connectorId}`,
-    protocol_version: "0.1.0",
-    streams: [
-      {
-        name: "messages",
-        primary_key: ["id"],
-        schema: { properties: { id: { type: "string" } }, required: ["id"], type: "object" },
-        selection: { fields: true, resources: true },
-        semantics: "mutable_state",
-      },
-      {
-        coverage_strategy: "checkpoint_window",
-        name: "message_bodies",
-        primary_key: ["part_a", "part_b"],
-        schema: {
-          properties: { part_a: { type: "string" }, part_b: { type: "string" } },
-          required: ["part_a", "part_b"],
-          type: "object",
+  return withFixtureSourceDeclaration(
+    {
+      capabilities: { human_interaction: [] },
+      connector_id: connectorId,
+      display_name: connectorId,
+      manifest_uri: `https://sources.example/${connectorId}`,
+      protocol_version: "0.1.0",
+      streams: [
+        {
+          name: "messages",
+          primary_key: ["id"],
+          schema: { properties: { id: { type: "string" } }, required: ["id"], type: "object" },
+          selection: { fields: true, resources: true },
+          semantics: "mutable_state",
         },
-        selection: { fields: true, resources: true },
-        semantics: "append_only",
-        state_stream: "messages",
-      },
-    ],
-    version: "0.1.0",
-  };
+        {
+          coverage_strategy: "checkpoint_window",
+          name: "message_bodies",
+          primary_key: ["part_a", "part_b"],
+          schema: {
+            properties: { part_a: { type: "string" }, part_b: { type: "string" } },
+            required: ["part_a", "part_b"],
+            type: "object",
+          },
+          selection: { fields: true, resources: true },
+          semantics: "append_only",
+          state_stream: "messages",
+        },
+      ],
+      version: "0.1.0",
+    },
+    { sourceId: `https://sources.example/${connectorId}` }
+  );
 }
 
 type RuntimeManifest = Parameters<typeof runConnector>[0]["manifest"];
@@ -650,8 +657,8 @@ test("STREAM_EVIDENCE: a claimed gapped:1 with TWO real distinct durable DETAIL_
       `
   process.stdout.write(JSON.stringify({ type: 'RECORD', stream: 'messages', key: 'm-1', data: { id: 'm-1' }, emitted_at: new Date().toISOString() }) + '\\n');
   process.stdout.write(JSON.stringify({ type: 'STATE', stream: 'messages', cursor: { cursor: 'messages-1' } }) + '\\n');
-  process.stdout.write(JSON.stringify({ type: 'DETAIL_GAP', stream: 'message_bodies', parent_stream: 'messages', record_key: 'm-a', reason: 'temporary_unavailable', retryable: true }) + '\\n');
-  process.stdout.write(JSON.stringify({ type: 'DETAIL_GAP', stream: 'message_bodies', parent_stream: 'messages', record_key: 'm-b', reason: 'temporary_unavailable', retryable: true }) + '\\n');
+  process.stdout.write(JSON.stringify({ type: 'DETAIL_GAP', status: "pending", stream: 'message_bodies', parent_stream: 'messages', record_key: 'm-a', reason: 'temporary_unavailable', retryable: true }) + '\\n');
+  process.stdout.write(JSON.stringify({ type: 'DETAIL_GAP', status: "pending", stream: 'message_bodies', parent_stream: 'messages', record_key: 'm-b', reason: 'temporary_unavailable', retryable: true }) + '\\n');
   // Two REAL, distinct durable gaps exist for message_bodies, but the
   // connector under-claims gapped:1 instead of the honest gapped:2.
   process.stdout.write(JSON.stringify({ type: 'STREAM_EVIDENCE', reference_only: true, stream: 'message_bodies', considered: 2, outcomes: { emitted: 0, unchanged: 0, gapped: 1, unaccounted: 1 } }) + '\\n');
@@ -703,8 +710,8 @@ test("mutation control: an honest gapped:2 matching two real distinct durable DE
       `
   process.stdout.write(JSON.stringify({ type: 'RECORD', stream: 'messages', key: 'm-1', data: { id: 'm-1' }, emitted_at: new Date().toISOString() }) + '\\n');
   process.stdout.write(JSON.stringify({ type: 'STATE', stream: 'messages', cursor: { cursor: 'messages-1' } }) + '\\n');
-  process.stdout.write(JSON.stringify({ type: 'DETAIL_GAP', stream: 'message_bodies', parent_stream: 'messages', record_key: 'm-a', reason: 'temporary_unavailable', retryable: true }) + '\\n');
-  process.stdout.write(JSON.stringify({ type: 'DETAIL_GAP', stream: 'message_bodies', parent_stream: 'messages', record_key: 'm-b', reason: 'temporary_unavailable', retryable: true }) + '\\n');
+  process.stdout.write(JSON.stringify({ type: 'DETAIL_GAP', status: "pending", stream: 'message_bodies', parent_stream: 'messages', record_key: 'm-a', reason: 'temporary_unavailable', retryable: true }) + '\\n');
+  process.stdout.write(JSON.stringify({ type: 'DETAIL_GAP', status: "pending", stream: 'message_bodies', parent_stream: 'messages', record_key: 'm-b', reason: 'temporary_unavailable', retryable: true }) + '\\n');
   process.stdout.write(JSON.stringify({ type: 'STREAM_EVIDENCE', reference_only: true, stream: 'message_bodies', considered: 2, outcomes: { emitted: 0, unchanged: 0, gapped: 2, unaccounted: 0 } }) + '\\n');
   process.stdout.write(JSON.stringify({ type: 'DONE', status: 'succeeded', records_emitted: 1 }) + '\\n');
   rl.close();
@@ -894,7 +901,11 @@ test("STREAM_EVIDENCE: a transient-manifest-drift-skipped stream's dropped batch
   try {
     const m = manifest("stream-evidence-drift-skip");
     await registerManifest(asUrl, m);
-    const driftedManifest = { ...m, streams: m.streams.filter((stream) => stream.name !== "message_bodies") };
+    const driftedManifest = {
+      ...m,
+      version: "drifted",
+      streams: m.streams.filter((stream) => stream.name !== "message_bodies"),
+    };
     const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-stream-evidence-drift-skip-"));
     const connectorPath = writeConnectorStub(
       tmpDir,
@@ -1424,7 +1435,7 @@ test("STREAM_EVIDENCE: a DETAIL_GAP for the same stream after its accepted STREA
   process.stdout.write(JSON.stringify({ type: 'STATE', stream: 'messages', cursor: { cursor: 'messages-1' } }) + '\\n');
   process.stdout.write(JSON.stringify({ type: 'RECORD', stream: 'message_bodies', key: 'm-a', data: { id: 'm-a' }, emitted_at: new Date().toISOString() }) + '\\n');
   process.stdout.write(JSON.stringify({ type: 'STREAM_EVIDENCE', reference_only: true, stream: 'message_bodies', considered: 1, outcomes: { emitted: 1, unchanged: 0, gapped: 0, unaccounted: 0 } }) + '\\n');
-  process.stdout.write(JSON.stringify({ type: 'DETAIL_GAP', stream: 'message_bodies', parent_stream: 'messages', record_key: 'm-b', reason: 'temporary_unavailable', retryable: true }) + '\\n');
+  process.stdout.write(JSON.stringify({ type: 'DETAIL_GAP', status: "pending", stream: 'message_bodies', parent_stream: 'messages', record_key: 'm-b', reason: 'temporary_unavailable', retryable: true }) + '\\n');
   process.stdout.write(JSON.stringify({ type: 'DONE', status: 'succeeded', records_emitted: 2 }) + '\\n');
   rl.close();
   process.exit(0);
@@ -1771,32 +1782,35 @@ const EVICTION_REGRESSION_STREAM_COUNT = 50;
  * children of `messages`, named `body_0`..`body_{N-1}`.
  */
 function manyStateStreamChildrenManifest(connectorId: string) {
-  return {
-    capabilities: { human_interaction: [] },
-    connector_id: connectorId,
-    display_name: connectorId,
-    manifest_uri: `https://sources.example/${connectorId}`,
-    protocol_version: "0.1.0",
-    streams: [
-      {
-        name: "messages",
-        primary_key: ["id"],
-        schema: { properties: { id: { type: "string" } }, required: ["id"], type: "object" },
-        selection: { fields: true, resources: true },
-        semantics: "mutable_state",
-      },
-      ...Array.from({ length: EVICTION_REGRESSION_STREAM_COUNT }, (_, i) => ({
-        coverage_strategy: "checkpoint_window",
-        name: `body_${i}`,
-        primary_key: ["id"],
-        schema: { properties: { id: { type: "string" } }, required: ["id"], type: "object" },
-        selection: { fields: true, resources: true },
-        semantics: "append_only",
-        state_stream: "messages",
-      })),
-    ],
-    version: "0.1.0",
-  };
+  return withFixtureSourceDeclaration(
+    {
+      capabilities: { human_interaction: [] },
+      connector_id: connectorId,
+      display_name: connectorId,
+      manifest_uri: `https://sources.example/${connectorId}`,
+      protocol_version: "0.1.0",
+      streams: [
+        {
+          name: "messages",
+          primary_key: ["id"],
+          schema: { properties: { id: { type: "string" } }, required: ["id"], type: "object" },
+          selection: { fields: true, resources: true },
+          semantics: "mutable_state",
+        },
+        ...Array.from({ length: EVICTION_REGRESSION_STREAM_COUNT }, (_, i) => ({
+          coverage_strategy: "checkpoint_window",
+          name: `body_${i}`,
+          primary_key: ["id"],
+          schema: { properties: { id: { type: "string" } }, required: ["id"], type: "object" },
+          selection: { fields: true, resources: true },
+          semantics: "append_only",
+          state_stream: "messages",
+        })),
+      ],
+      version: "0.1.0",
+    },
+    { sourceId: `https://sources.example/${connectorId}` }
+  );
 }
 
 test("STREAM_EVIDENCE: the cross-invocation run_id registry never evicts — the FIRST of many entries is still rejected as a duplicate after many more are inserted", async () => {
@@ -2057,7 +2071,7 @@ test("STREAM_EVIDENCE: a gap recovered by an EARLIER run then re-deferred THIS r
       `
   process.stdout.write(JSON.stringify({ type: 'RECORD', stream: 'messages', key: 'm-1', data: { id: 'm-1' }, emitted_at: new Date().toISOString() }) + '\\n');
   process.stdout.write(JSON.stringify({ type: 'STATE', stream: 'messages', cursor: { cursor: 'messages-1' } }) + '\\n');
-  process.stdout.write(JSON.stringify({ type: 'DETAIL_GAP', stream: 'message_bodies', parent_stream: 'messages', record_key: 'm-a', reason: 'temporary_unavailable', retryable: true }) + '\\n');
+  process.stdout.write(JSON.stringify({ type: 'DETAIL_GAP', status: "pending", stream: 'message_bodies', parent_stream: 'messages', record_key: 'm-a', reason: 'temporary_unavailable', retryable: true }) + '\\n');
   process.stdout.write(JSON.stringify({ type: 'STREAM_EVIDENCE', reference_only: true, stream: 'message_bodies', considered: 1, outcomes: { emitted: 0, unchanged: 0, gapped: 1, unaccounted: 0 } }) + '\\n');
   process.stdout.write(JSON.stringify({ type: 'DONE', status: 'succeeded', records_emitted: 1 }) + '\\n');
   rl.close();
@@ -2101,7 +2115,7 @@ test("STREAM_EVIDENCE: a new gap discovered and recovered within the SAME run (n
       `
   process.stdout.write(JSON.stringify({ type: 'RECORD', stream: 'messages', key: 'm-1', data: { id: 'm-1' }, emitted_at: new Date().toISOString() }) + '\\n');
   process.stdout.write(JSON.stringify({ type: 'STATE', stream: 'messages', cursor: { cursor: 'messages-1' } }) + '\\n');
-  process.stdout.write(JSON.stringify({ type: 'DETAIL_GAP', stream: 'message_bodies', parent_stream: 'messages', record_key: 'm-a', reason: 'temporary_unavailable', retryable: true }) + '\\n');
+  process.stdout.write(JSON.stringify({ type: 'DETAIL_GAP', status: "pending", stream: 'message_bodies', parent_stream: 'messages', record_key: 'm-a', reason: 'temporary_unavailable', retryable: true }) + '\\n');
   process.stdout.write(JSON.stringify({ type: 'DONE', status: 'succeeded', records_emitted: 1 }) + '\\n');
   rl.close();
   process.exit(0);
@@ -2190,8 +2204,8 @@ test("STREAM_EVIDENCE: mixed recovered/pending/terminal durable gaps reconcile e
   process.stdout.write(JSON.stringify({ type: 'STATE', stream: 'messages', cursor: { cursor: 'messages-1' } }) + '\\n');
   process.stdout.write(JSON.stringify({ type: 'DETAIL_GAP_RECOVERED', stream: 'message_bodies', record_key: 'm-recovered', reference_only: true, gap_id: '${recoveredSeed.gap_id}' }) + '\\n');
   process.stdout.write(JSON.stringify({ type: 'RECORD', stream: 'message_bodies', key: 'm-recovered', data: { id: 'm-recovered' }, emitted_at: new Date().toISOString() }) + '\\n');
-  process.stdout.write(JSON.stringify({ type: 'DETAIL_GAP', stream: 'message_bodies', parent_stream: 'messages', record_key: 'm-pending', reason: 'temporary_unavailable', retryable: true }) + '\\n');
-  process.stdout.write(JSON.stringify({ type: 'DETAIL_GAP', stream: 'message_bodies', parent_stream: 'messages', record_key: 'm-terminal', reason: 'permanent_unavailable', retryable: false }) + '\\n');
+  process.stdout.write(JSON.stringify({ type: 'DETAIL_GAP', status: "pending", stream: 'message_bodies', parent_stream: 'messages', record_key: 'm-pending', reason: 'temporary_unavailable', retryable: true }) + '\\n');
+  process.stdout.write(JSON.stringify({ type: 'DETAIL_GAP', status: "pending", stream: 'message_bodies', parent_stream: 'messages', record_key: 'm-terminal', reason: 'source_unrepresentable', retryable: false }) + '\\n');
   process.stdout.write(JSON.stringify({ type: 'STREAM_EVIDENCE', reference_only: true, stream: 'message_bodies', considered: 3, outcomes: { emitted: 1, unchanged: 0, gapped: 2, unaccounted: 0 } }) + '\\n');
   process.stdout.write(JSON.stringify({ type: 'DONE', status: 'succeeded', records_emitted: 2 }) + '\\n');
   rl.close();
@@ -2243,8 +2257,8 @@ test("mutation control: mixed recovered/pending/terminal gaps reject a gapped co
   process.stdout.write(JSON.stringify({ type: 'STATE', stream: 'messages', cursor: { cursor: 'messages-1' } }) + '\\n');
   process.stdout.write(JSON.stringify({ type: 'DETAIL_GAP_RECOVERED', stream: 'message_bodies', record_key: 'm-recovered', reference_only: true, gap_id: '${recoveredSeed.gap_id}' }) + '\\n');
   process.stdout.write(JSON.stringify({ type: 'RECORD', stream: 'message_bodies', key: 'm-recovered', data: { id: 'm-recovered' }, emitted_at: new Date().toISOString() }) + '\\n');
-  process.stdout.write(JSON.stringify({ type: 'DETAIL_GAP', stream: 'message_bodies', parent_stream: 'messages', record_key: 'm-pending', reason: 'temporary_unavailable', retryable: true }) + '\\n');
-  process.stdout.write(JSON.stringify({ type: 'DETAIL_GAP', stream: 'message_bodies', parent_stream: 'messages', record_key: 'm-terminal', reason: 'permanent_unavailable', retryable: false }) + '\\n');
+  process.stdout.write(JSON.stringify({ type: 'DETAIL_GAP', status: "pending", stream: 'message_bodies', parent_stream: 'messages', record_key: 'm-pending', reason: 'temporary_unavailable', retryable: true }) + '\\n');
+  process.stdout.write(JSON.stringify({ type: 'DETAIL_GAP', status: "pending", stream: 'message_bodies', parent_stream: 'messages', record_key: 'm-terminal', reason: 'source_unrepresentable', retryable: false }) + '\\n');
   process.stdout.write(JSON.stringify({ type: 'STREAM_EVIDENCE', reference_only: true, stream: 'message_bodies', considered: 4, outcomes: { emitted: 1, unchanged: 0, gapped: 3, unaccounted: 0 } }) + '\\n');
   process.stdout.write(JSON.stringify({ type: 'DONE', status: 'succeeded', records_emitted: 2 }) + '\\n');
   rl.close();
@@ -2304,7 +2318,7 @@ test("STREAM_EVIDENCE: a DETAIL_GAP_RECOVERED for the same stream after its acce
       `
   process.stdout.write(JSON.stringify({ type: 'RECORD', stream: 'messages', key: 'm-1', data: { id: 'm-1' }, emitted_at: new Date().toISOString() }) + '\\n');
   process.stdout.write(JSON.stringify({ type: 'STATE', stream: 'messages', cursor: { cursor: 'messages-1' } }) + '\\n');
-  process.stdout.write(JSON.stringify({ type: 'DETAIL_GAP', stream: 'message_bodies', parent_stream: 'messages', record_key: 'm-a', reason: 'temporary_unavailable', retryable: true }) + '\\n');
+  process.stdout.write(JSON.stringify({ type: 'DETAIL_GAP', status: "pending", stream: 'message_bodies', parent_stream: 'messages', record_key: 'm-a', reason: 'temporary_unavailable', retryable: true }) + '\\n');
   process.stdout.write(JSON.stringify({ type: 'STREAM_EVIDENCE', reference_only: true, stream: 'message_bodies', considered: 1, outcomes: { emitted: 0, unchanged: 0, gapped: 1, unaccounted: 0 } }) + '\\n');
   process.stdout.write(JSON.stringify({ type: 'DETAIL_GAP_RECOVERED', stream: 'message_bodies', record_key: 'm-a', reference_only: true, gap_id: '${seeded.gap_id}' }) + '\\n');
   process.stdout.write(JSON.stringify({ type: 'DONE', status: 'succeeded', records_emitted: 1 }) + '\\n');
@@ -2363,41 +2377,44 @@ test("mutation control: a DETAIL_GAP_RECOVERED for a DIFFERENT stream after STRE
   // not per run.
   const { server, asUrl, rsUrl, ownerToken } = await setupServer();
   try {
-    const m = {
-      capabilities: { human_interaction: [] },
-      connector_id: "stream-evidence-recovery-different-stream-ok",
-      display_name: "stream-evidence-recovery-different-stream-ok",
-      manifest_uri: "https://sources.example/stream-evidence-recovery-different-stream-ok",
-      protocol_version: "0.1.0",
-      streams: [
-        {
-          name: "messages",
-          primary_key: ["id"],
-          schema: { properties: { id: { type: "string" } }, required: ["id"], type: "object" },
-          selection: { fields: true, resources: true },
-          semantics: "mutable_state",
-        },
-        {
-          coverage_strategy: "checkpoint_window",
-          name: "message_bodies",
-          primary_key: ["id"],
-          schema: { properties: { id: { type: "string" } }, required: ["id"], type: "object" },
-          selection: { fields: true, resources: true },
-          semantics: "append_only",
-          state_stream: "messages",
-        },
-        {
-          coverage_strategy: "checkpoint_window",
-          name: "message_attachments",
-          primary_key: ["id"],
-          schema: { properties: { id: { type: "string" } }, required: ["id"], type: "object" },
-          selection: { fields: true, resources: true },
-          semantics: "append_only",
-          state_stream: "messages",
-        },
-      ],
-      version: "0.1.0",
-    };
+    const m = withFixtureSourceDeclaration(
+      {
+        capabilities: { human_interaction: [] },
+        connector_id: "stream-evidence-recovery-different-stream-ok",
+        display_name: "stream-evidence-recovery-different-stream-ok",
+        manifest_uri: "https://sources.example/stream-evidence-recovery-different-stream-ok",
+        protocol_version: "0.1.0",
+        streams: [
+          {
+            name: "messages",
+            primary_key: ["id"],
+            schema: { properties: { id: { type: "string" } }, required: ["id"], type: "object" },
+            selection: { fields: true, resources: true },
+            semantics: "mutable_state",
+          },
+          {
+            coverage_strategy: "checkpoint_window",
+            name: "message_bodies",
+            primary_key: ["id"],
+            schema: { properties: { id: { type: "string" } }, required: ["id"], type: "object" },
+            selection: { fields: true, resources: true },
+            semantics: "append_only",
+            state_stream: "messages",
+          },
+          {
+            coverage_strategy: "checkpoint_window",
+            name: "message_attachments",
+            primary_key: ["id"],
+            schema: { properties: { id: { type: "string" } }, required: ["id"], type: "object" },
+            selection: { fields: true, resources: true },
+            semantics: "append_only",
+            state_stream: "messages",
+          },
+        ],
+        version: "0.1.0",
+      },
+      { sourceId: "https://sources.example/stream-evidence-recovery-different-stream-ok" }
+    );
     await registerManifest(asUrl, m as unknown as ReturnType<typeof manifest>);
     const store = getTestDetailGapStore();
     const seeded = await store.upsertPendingGap({

@@ -26,8 +26,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-
 import { RECOVERY_ACTIONS } from "../runtime/connector-gap-bounding.ts";
+import { cursorAuditFact } from "../runtime/cursor-audit-fact.ts";
 import {
   loadSyncState,
   type RuntimeRunConnectorOptions,
@@ -42,6 +42,8 @@ import {
   admitOwnerRunConnection,
   createSqliteConnectorInstanceStore,
 } from "../server/stores/connector-instance-store.ts";
+import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
+import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 
 type TestServer = Awaited<ReturnType<typeof startServer>>;
 
@@ -53,7 +55,7 @@ type TestServer = Awaited<ReturnType<typeof startServer>>;
 const trackedTestServers = new Set<TestServer>();
 
 async function startTestServer(opts: Parameters<typeof startServer>[0] = {}): Promise<TestServer> {
-  const server = await startServer(opts);
+  const server = await startServer({ preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS, ...opts });
   trackedTestServers.add(server);
   return server;
 }
@@ -238,6 +240,17 @@ interface JsonRecord {
 function asRecord(value: unknown): JsonRecord {
   assert.ok(value && typeof value === "object" && !Array.isArray(value), "expected an object payload");
   return value as JsonRecord;
+}
+
+/** Expected `stream:digest` key for a staged/advanced event carrying `{ cursor }`. */
+function cursorEventKey(stream: string, cursor: string): string {
+  return `${stream}:${cursorAuditFact({ cursor }).cursor_sha256}`;
+}
+
+/** Actual `stream:digest` key; also proves the full cursor is no longer embedded. */
+function eventCursorKey(event: { stream_id?: string | null; data: Record<string, unknown> }): string {
+  assert.equal("cursor" in event.data, false, "checkpoint event must not embed the full cursor");
+  return `${event.stream_id}:${event.data.cursor_sha256}`;
 }
 
 function asArray(value: unknown): readonly JsonValue[] {
@@ -699,6 +712,13 @@ const MINIMAL_MANIFEST = {
   version: "1.0.0",
 };
 
+// Section 3.4: an INTERACTION.kind must be declared in capabilities.human_interaction.
+// Tests that emit INTERACTION use this manifest. Undeclared-kind refusal uses MINIMAL_MANIFEST.
+const HUMAN_INTERACTION_MANIFEST = {
+  ...MINIMAL_MANIFEST,
+  capabilities: { human_interaction: ["credentials", "otp", "manual_action"] },
+};
+
 function buildMultiStreamManifest(connectorId = "test-multi-stream") {
   return {
     ...MINIMAL_MANIFEST,
@@ -769,9 +789,9 @@ test("Collection Profile conformance", async (t) => {
     const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-start-capture-"));
     const capturePath = join(tmpDir, "start.json");
     const { connectorPath, cleanup } = createStartCaptureConnector(capturePath);
-    const scope = {
-      streams: [{ fields: ["id"], name: "items", time_range: { since: "2026-01-01T00:00:00Z" } }],
-    };
+    // MINIMAL_MANIFEST's stream has no consent_time_field, so START must not
+    // carry a time_range for it (Collection Profile 5.1).
+    const scope = { streams: [{ fields: ["id"], name: "items" }] };
 
     try {
       const result = await runTestConnector({
@@ -796,7 +816,6 @@ test("Collection Profile conformance", async (t) => {
       assert.deepEqual(captured.bindings, {
         browser: {},
         filesystem: {},
-        interactive: {},
         network: {},
       });
       assert.ok(!("config" in captured), "legacy START.config should be absent");
@@ -1146,6 +1165,34 @@ test("Collection Profile conformance", async (t) => {
     }
   );
 
+  await t.test("runtime rejects explicit START.scope time_range on a stream without a consent_time_field", async () => {
+    const { connectorPath, cleanup } = createTestConnector([{ records_emitted: 0, status: "succeeded", type: "DONE" }]);
+
+    try {
+      await assert.rejects(
+        () =>
+          runTestConnector({
+            collectionMode: "full_refresh",
+            connectorId: "test",
+            connectorPath,
+            manifest: MINIMAL_MANIFEST,
+            onInteraction: async () => ({}),
+            ownerToken: "test",
+            persistState: true,
+            rsUrl: "http://localhost:9999",
+            scope: {
+              streams: [{ name: "items", time_range: { since: "2026-09-05T00:00:00Z" } }],
+            },
+            state: null,
+          }),
+        // biome-ignore lint/performance/useTopLevelRegex: localized test assertion preserves its explicit contract.
+        /START\.scope stream 'items' has no consent_time_field, so it must not include time_range/
+      );
+    } finally {
+      cleanup();
+    }
+  });
+
   await t.test("runtime rejects unresolved START.scope view selectors instead of passing them through", async () => {
     const { connectorPath, cleanup } = createTestConnector([{ records_emitted: 0, status: "succeeded", type: "DONE" }]);
 
@@ -1282,7 +1329,13 @@ test("Collection Profile conformance", async (t) => {
   await t.test(
     "an ordinary hosted run (no providedScope) folds the connection's declared collection_scope.since into every default stream's time_range",
     async () => {
-      const server = await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
+      const server = await startServer({
+        asPort: 0,
+        dbPath: ":memory:",
+        preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
+        quiet: true,
+        rsPort: 0,
+      });
       const { asPort, rsPort } = server;
       const manifest = {
         ...MINIMAL_MANIFEST,
@@ -1295,7 +1348,7 @@ test("Collection Profile conformance", async (t) => {
             schema: {
               properties: {
                 id: { type: "string" },
-                source_updated_at: { type: "string" },
+                source_updated_at: { format: "date-time", type: "string" },
                 value: { type: "string" },
               },
               required: ["value"],
@@ -1347,7 +1400,13 @@ test("Collection Profile conformance", async (t) => {
   await t.test(
     "a declared collection_scope.since is folded ONLY into manifest streams with a non-empty consent_time_field — non-temporal streams stay unscoped",
     async () => {
-      const server = await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
+      const server = await startServer({
+        asPort: 0,
+        dbPath: ":memory:",
+        preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
+        quiet: true,
+        rsPort: 0,
+      });
       const { asPort, rsPort } = server;
       const manifest = {
         ...MINIMAL_MANIFEST,
@@ -1360,7 +1419,7 @@ test("Collection Profile conformance", async (t) => {
             schema: {
               properties: {
                 id: { type: "string" },
-                source_updated_at: { type: "string" },
+                source_updated_at: { format: "date-time", type: "string" },
                 value: { type: "string" },
               },
               required: ["value"],
@@ -1417,9 +1476,159 @@ test("Collection Profile conformance", async (t) => {
   );
 
   await t.test(
+    "a declared collection_scope.since reaches each temporal stream in its consent field's format (Collection Profile 5.1)",
+    async () => {
+      const server = await startServer({
+        asPort: 0,
+        dbPath: ":memory:",
+        preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
+        quiet: true,
+        rsPort: 0,
+      });
+      const { asPort, rsPort } = server;
+      const temporalStream = (name: string, field: Record<string, unknown>) => ({
+        consent_time_field: "occurred",
+        name,
+        primary_key: ["id"],
+        schema: {
+          properties: { id: { type: "string" }, occurred: field, value: { type: "string" } },
+          required: ["value"],
+          type: "object",
+        },
+        semantics: "append_only",
+      });
+      const manifest = {
+        ...MINIMAL_MANIFEST,
+        connector_id: "test-hosted-owner-window-by-format",
+        streams: [
+          temporalStream("dated", { format: "date", type: "string" }),
+          temporalStream("nullable_dated", { format: "date", type: ["string", "null"] }),
+          temporalStream("instants", { format: "date-time", type: "string" }),
+          temporalStream("epoch_seconds", { type: "integer" }),
+          temporalStream("formatless", { type: "string" }),
+        ],
+      };
+      const { ownerToken, connectorId } = await setupConnector(server, asPort, manifest);
+      const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-hosted-owner-window-by-format-"));
+      const capturePath = join(tmpDir, "start.json");
+      const { connectorPath, cleanup } = createStartCaptureConnector(capturePath);
+      // "Since 5 Sep" for an owner in UTC-4.
+      const declaredSince = "2026-09-05T00:00:00-04:00";
+      const storedScope = buildStoredCollectionScope({ since: declaredSince }, "2026-09-06T00:00:00.000Z");
+
+      try {
+        const result = await runTestConnector({
+          collectionMode: "full_refresh",
+          connectorId,
+          connectorPath,
+          manifest,
+          onInteraction: async () => ({}),
+          ownerToken,
+          persistState: true,
+          rsUrl: `http://localhost:${rsPort}`,
+          state: { [COLLECTION_SCOPE_STATE_KEY]: storedScope },
+        });
+
+        assert.equal(result.status, "succeeded");
+        const captured = JSON.parse(readFileSync(capturePath, "utf8"));
+        assert.deepEqual(captured.scope, {
+          streams: [
+            // A date field gets a full-date, the owner's calendar day.
+            { name: "dated", time_range: { since: "2026-09-05" } },
+            { name: "nullable_dated", time_range: { since: "2026-09-05" } },
+            // A date-time field gets the owner's instant unchanged.
+            { name: "instants", time_range: { since: declaredSince } },
+            // A field with no date or date-time format cannot take a bound.
+            { name: "epoch_seconds" },
+            { name: "formatless" },
+          ],
+        });
+      } finally {
+        cleanup();
+        rmSync(tmpDir, { force: true, recursive: true });
+        await closeServer(server);
+      }
+    }
+  );
+
+  await t.test(
+    "a stored legacy collection_scope.since with no offset still runs, read at its earliest instant (+14:00)",
+    async () => {
+      const server = await startServer({
+        asPort: 0,
+        dbPath: ":memory:",
+        preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
+        quiet: true,
+        rsPort: 0,
+      });
+      const { asPort, rsPort } = server;
+      const temporalStream = (name: string, format: string) => ({
+        consent_time_field: "occurred",
+        name,
+        primary_key: ["id"],
+        schema: {
+          properties: { id: { type: "string" }, occurred: { format, type: "string" }, value: { type: "string" } },
+          required: ["value"],
+          type: "object",
+        },
+        semantics: "append_only",
+      });
+      const manifest = {
+        ...MINIMAL_MANIFEST,
+        connector_id: "test-hosted-legacy-offsetless-scope",
+        streams: [temporalStream("dated", "date"), temporalStream("instants", "date-time")],
+      };
+      const { ownerToken, connectorId } = await setupConnector(server, asPort, manifest);
+      const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-hosted-legacy-offsetless-scope-"));
+      const capturePath = join(tmpDir, "start.json");
+      const { connectorPath, cleanup } = createStartCaptureConnector(capturePath);
+      // Written raw, as the route stored it before it required an offset;
+      // buildStoredCollectionScope would canonicalize it.
+      const legacyStoredScope = {
+        declared_at: "2026-09-01T00:00:00.000Z",
+        fingerprint: "since=2026-09-05T08:30:00",
+        scope: { since: "2026-09-05T08:30:00" },
+      };
+
+      try {
+        const result = await runTestConnector({
+          collectionMode: "full_refresh",
+          connectorId,
+          connectorPath,
+          manifest,
+          onInteraction: async () => ({}),
+          ownerToken,
+          persistState: true,
+          rsUrl: `http://localhost:${rsPort}`,
+          state: { [COLLECTION_SCOPE_STATE_KEY]: legacyStoredScope },
+        });
+
+        assert.equal(result.status, "succeeded");
+        const captured = JSON.parse(readFileSync(capturePath, "utf8"));
+        assert.deepEqual(captured.scope, {
+          streams: [
+            { name: "dated", time_range: { since: "2026-09-05" } },
+            { name: "instants", time_range: { since: "2026-09-05T08:30:00+14:00" } },
+          ],
+        });
+      } finally {
+        cleanup();
+        rmSync(tmpDir, { force: true, recursive: true });
+        await closeServer(server);
+      }
+    }
+  );
+
+  await t.test(
     "an ordinary hosted run with no declared collection_scope omits time_range entirely (unscoped, unchanged default behavior)",
     async () => {
-      const server = await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
+      const server = await startServer({
+        asPort: 0,
+        dbPath: ":memory:",
+        preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
+        quiet: true,
+        rsPort: 0,
+      });
       const { asPort, rsPort } = server;
       const manifest = {
         ...MINIMAL_MANIFEST,
@@ -1787,79 +1996,93 @@ test("Collection Profile conformance", async (t) => {
     }
   });
 
-  await t.test("pre-progress ChatGPT failure persists actionable known gap metadata", async () => {
-    const server = await startTestServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
-    const { asPort, rsPort } = server;
-    const { ownerToken, connectorId } = await setupConnector(server, asPort, {
-      ...MINIMAL_MANIFEST,
-      connector_id: "chatgpt",
-    });
-
-    const { connectorPath, cleanup } = createTestConnector([
-      {
-        error: {
-          code: "credential_rejected",
-          message:
-            "chatgpt_preprogress_failure: refresh_credentials: chatgpt_session_failed: apiFetch got 401 on GET /conversation/abc (auth - not retryable)",
-          recovery_hint: "refresh_credentials",
-          retryable: false,
-        },
-        records_emitted: 0,
-        status: "failed",
-        type: "DONE",
-      },
-    ]);
-
-    try {
-      const result = await runTestConnector({
-        collectionMode: "full_refresh",
-        connectorId,
-        connectorPath,
-        manifest: MINIMAL_MANIFEST,
-        onInteraction: async () => ({}),
-        ownerToken,
-        persistState: true,
-        rsUrl: `http://localhost:${rsPort}`,
-        state: null,
+  // Oracle: Collection Profile Section 5.11. The DONE.error.recovery_hint is a
+  // connector claim. `refresh_credentials` never holds in this version, so the gap's
+  // action is `unknown`. The connector's own message stays visible (Section 5.11,
+  // last paragraph). Plausible defect caught: a connector hint becomes an owner
+  // prompt or runtime action. Backend: memory profile, child process.
+  await t.test(
+    "pre-progress ChatGPT failure keeps the connector message and gates its refresh_credentials hint to unknown",
+    async () => {
+      const server = await startTestServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
+      const { asPort, rsPort } = server;
+      const { ownerToken, connectorId } = await setupConnector(server, asPort, {
+        ...MINIMAL_MANIFEST,
+        connector_id: "chatgpt",
       });
 
-      assert.equal(result.status, "failed");
-      assert.equal(result.records_emitted, 0);
-      assert.notDeepEqual(result.known_gaps, [], "pre-progress failure must not persist empty known_gaps");
-      assert.ok(result.known_gaps, "expected known_gaps on the terminal result");
-      const runFailedGap = result.known_gaps.find((gap) => gap.kind === "run_failed");
-      assert.ok(runFailedGap, `expected run_failed known gap, got ${JSON.stringify(result.known_gaps)}`);
-      assert.equal(runFailedGap.reason, "connector_reported_failed");
-      assert.equal(runFailedGap.recovery_hint?.action, "refresh_credentials");
-      // biome-ignore lint/performance/useTopLevelRegex: localized test assertion preserves its explicit contract.
-      assert.match(runFailedGap.message ?? "", /chatgpt_preprogress_failure: refresh_credentials:/);
+      const { connectorPath, cleanup } = createTestConnector([
+        {
+          error: {
+            code: "credential_rejected",
+            message:
+              "chatgpt_preprogress_failure: refresh_credentials: chatgpt_session_failed: apiFetch got 401 on GET /conversation/abc (auth - not retryable)",
+            recovery_hint: "refresh_credentials",
+            retryable: false,
+          },
+          records_emitted: 0,
+          status: "failed",
+          type: "DONE",
+        },
+      ]);
 
-      const asUrl = `http://localhost:${asPort}`;
-      const { body: runTimeline } = await fetchJson<TimelineBody>(
-        `${asUrl}/_ref/runs/${encodeURIComponent(requireRunId(result))}/timeline`
-      );
-      const failedEvent = (runTimeline.data || []).find((event) => event.event_type === "run.failed");
-      assert.ok(failedEvent, "expected a failedEvent timeline event to be present");
-      assert.equal(failedEvent.data.reason, "connector_reported_failed");
-      const failedKnownGaps = knownGapsOf(failedEvent);
-      assert.notDeepEqual(failedKnownGaps, [], "terminal timeline must include durable known gaps");
-      assert.equal(failedKnownGaps[0]?.recovery_hint?.action, "refresh_credentials");
-    } finally {
-      cleanup();
-      await closeServer(server);
+      try {
+        const result = await runTestConnector({
+          collectionMode: "full_refresh",
+          connectorId,
+          connectorPath,
+          manifest: MINIMAL_MANIFEST,
+          onInteraction: async () => ({}),
+          ownerToken,
+          persistState: true,
+          rsUrl: `http://localhost:${rsPort}`,
+          state: null,
+        });
+
+        assert.equal(result.status, "failed");
+        assert.equal(result.records_emitted, 0);
+        assert.notDeepEqual(result.known_gaps, [], "pre-progress failure must not persist empty known_gaps");
+        assert.ok(result.known_gaps, "expected known_gaps on the terminal result");
+        const runFailedGap = result.known_gaps.find((gap) => gap.kind === "run_failed");
+        assert.ok(runFailedGap, `expected run_failed known gap, got ${JSON.stringify(result.known_gaps)}`);
+        assert.equal(runFailedGap.reason, "connector_reported_failed");
+        assert.equal(runFailedGap.recovery_hint?.action, "unknown");
+        // biome-ignore lint/performance/useTopLevelRegex: localized test assertion preserves its explicit contract.
+        assert.match(runFailedGap.message ?? "", /chatgpt_preprogress_failure: refresh_credentials:/);
+
+        const asUrl = `http://localhost:${asPort}`;
+        const { body: runTimeline } = await fetchJson<TimelineBody>(
+          `${asUrl}/_ref/runs/${encodeURIComponent(requireRunId(result))}/timeline`
+        );
+        const failedEvent = (runTimeline.data || []).find((event) => event.event_type === "run.failed");
+        assert.ok(failedEvent, "expected a failedEvent timeline event to be present");
+        assert.equal(failedEvent.data.reason, "connector_reported_failed");
+        const failedKnownGaps = knownGapsOf(failedEvent);
+        assert.notDeepEqual(failedKnownGaps, [], "terminal timeline must include durable known gaps");
+        assert.equal(failedKnownGaps[0]?.recovery_hint?.action, "unknown");
+      } finally {
+        cleanup();
+        await closeServer(server);
+      }
     }
-  });
+  );
 
   await t.test(
-    "recovery_hint is a provider-neutral channel: an arbitrary connector id gets the same hint",
+    "recovery_hint is a provider-neutral channel: an arbitrary connector id is gated identically (manual_action_required -> unknown)",
     async () => {
-      // Proves the RI derives its recovery hint from the typed, manifest-neutral
-      // DONE.error.recovery_hint field alone — never from a connector's private
-      // `code`/message format. A connector id ChatGPT's normalizer has never
-      // seen ("acme-crm") gets the identical `manual_action_required` hint by
-      // declaring the same recovery_hint, with a `code` and message sharing
-      // nothing with ChatGPT's.
-      const server = await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
+      // Oracle: Section 5.11. `manual_action_required` never holds in this version,
+      // so the gate yields `unknown` for any connector id. Provider neutrality is
+      // still the property under test: a connector id ChatGPT's normalizer has never
+      // seen ("acme-crm"), with a `code` and message sharing nothing with ChatGPT's,
+      // must get the same gated result as ChatGPT's identical hint. Plausible defect
+      // caught: a provider-specific allowlist letting one connector's hint through.
+      const server = await startServer({
+        asPort: 0,
+        dbPath: ":memory:",
+        preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
+        quiet: true,
+        rsPort: 0,
+      });
       const { asPort, rsPort } = server;
       const { ownerToken, connectorId } = await setupConnector(server, asPort, {
         ...MINIMAL_MANIFEST,
@@ -1896,7 +2119,7 @@ test("Collection Profile conformance", async (t) => {
         assert.equal(result.status, "failed");
         const runFailedGap = result.known_gaps?.find((gap) => gap.kind === "run_failed");
         assert.ok(runFailedGap, `expected run_failed known gap, got ${JSON.stringify(result.known_gaps)}`);
-        assert.equal(runFailedGap.recovery_hint?.action, "manual_action_required");
+        assert.equal(runFailedGap.recovery_hint?.action, "unknown");
       } finally {
         cleanup();
         await closeServer(server);
@@ -1910,7 +2133,13 @@ test("Collection Profile conformance", async (t) => {
       // An out-of-vocabulary recovery_hint is not silently dropped or trusted —
       // the whole DONE is rejected as a protocol violation, same as any other
       // malformed connector-declared field (see the sibling SKIP_RESULT test).
-      const server = await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
+      const server = await startServer({
+        asPort: 0,
+        dbPath: ":memory:",
+        preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
+        quiet: true,
+        rsPort: 0,
+      });
       const { asPort, rsPort } = server;
       const { ownerToken, connectorId } = await setupConnector(server, asPort, {
         ...MINIMAL_MANIFEST,
@@ -2052,115 +2281,125 @@ test("Collection Profile conformance", async (t) => {
     );
   });
 
-  await t.test("pre-progress browser profile attach race remains runtime-retryable", async () => {
-    const server = await startTestServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
-    const { asPort, rsPort } = server;
-    const { ownerToken, connectorId } = await setupConnector(server, asPort, {
-      ...MINIMAL_MANIFEST,
-      connector_id: "chatgpt",
-    });
-
-    const { connectorPath, cleanup } = createTestConnector([
-      {
-        error: {
-          message:
-            "chatgpt_preprogress_failure: runtime_exception: could not open browser profile: Protocol error (Network.setCacheDisabled): Internal server error, session closed.",
-          retryable: false,
-        },
-        records_emitted: 0,
-        status: "failed",
-        type: "DONE",
-      },
-    ]);
-
-    try {
-      const result = await runTestConnector({
-        collectionMode: "full_refresh",
-        connectorId,
-        connectorPath,
-        manifest: MINIMAL_MANIFEST,
-        onInteraction: async () => ({}),
-        ownerToken,
-        persistState: true,
-        rsUrl: `http://localhost:${rsPort}`,
-        state: null,
+  // Oracle: Section 5.5 forbids inferring a connector-requested action from message
+  // text, and Section 5.11 says a connector's retryable claim is not runtime retry
+  // authority. This DONE.error is connector text ("Protocol error ... session
+  // closed") with no runtime record behind it, so the runtime must not retry from it.
+  // The runtime's own retry policy is covered by the structured-transport tests in
+  // scheduler.test.ts (`scheduler retries runtime ...`). Plausible defect caught: a
+  // substring match on connector text starting an automatic retry.
+  await t.test(
+    "pre-progress browser profile attach race in connector text is not a runtime retry (Section 5.5, 5.11)",
+    async () => {
+      const server = await startTestServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
+      const { asPort, rsPort } = server;
+      const { ownerToken, connectorId } = await setupConnector(server, asPort, {
+        ...MINIMAL_MANIFEST,
+        connector_id: "chatgpt",
       });
 
-      assert.equal(result.status, "failed");
-      assert.ok(result.known_gaps, "expected known_gaps on the terminal result");
-      const runFailedGap = result.known_gaps.find((gap) => gap.kind === "run_failed");
-      assert.ok(runFailedGap, `expected run_failed known gap, got ${JSON.stringify(result.known_gaps)}`);
-      assert.equal(runFailedGap.reason, "connector_reported_failed");
-      assert.equal(runFailedGap.recovery_hint?.action, "retry_by_runtime");
-      assert.equal(runFailedGap.recovery_hint?.retryable, true);
+      const { connectorPath, cleanup } = createTestConnector([
+        {
+          error: {
+            message:
+              "chatgpt_preprogress_failure: runtime_exception: could not open browser profile: Protocol error (Network.setCacheDisabled): Internal server error, session closed.",
+            retryable: false,
+          },
+          records_emitted: 0,
+          status: "failed",
+          type: "DONE",
+        },
+      ]);
 
-      const asUrl = `http://localhost:${asPort}`;
-      const { body: runTimeline } = await fetchJson<TimelineBody>(
-        `${asUrl}/_ref/runs/${encodeURIComponent(requireRunId(result))}/timeline`
-      );
-      const failedEvent = (runTimeline.data || []).find((event) => event.event_type === "run.failed");
-      assert.ok(failedEvent, "expected a failedEvent timeline event to be present");
-      const retryableKnownGaps = knownGapsOf(failedEvent);
-      assert.equal(retryableKnownGaps[0]?.recovery_hint?.action, "retry_by_runtime");
-      assert.equal(retryableKnownGaps[0]?.recovery_hint?.retryable, true);
-    } finally {
-      cleanup();
-      await closeServer(server);
+      try {
+        const result = await runTestConnector({
+          collectionMode: "full_refresh",
+          connectorId,
+          connectorPath,
+          manifest: MINIMAL_MANIFEST,
+          onInteraction: async () => ({}),
+          ownerToken,
+          persistState: true,
+          rsUrl: `http://localhost:${rsPort}`,
+          state: null,
+        });
+
+        assert.equal(result.status, "failed");
+        assert.ok(result.known_gaps, "expected known_gaps on the terminal result");
+        const runFailedGap = result.known_gaps.find((gap) => gap.kind === "run_failed");
+        assert.ok(runFailedGap, `expected run_failed known gap, got ${JSON.stringify(result.known_gaps)}`);
+        assert.equal(runFailedGap.reason, "connector_reported_failed");
+        assert.equal(runFailedGap.recovery_hint?.action, "unknown");
+        assert.equal(runFailedGap.recovery_hint?.retryable, false);
+
+        const asUrl = `http://localhost:${asPort}`;
+        const { body: runTimeline } = await fetchJson<TimelineBody>(
+          `${asUrl}/_ref/runs/${encodeURIComponent(requireRunId(result))}/timeline`
+        );
+        const failedEvent = (runTimeline.data || []).find((event) => event.event_type === "run.failed");
+        assert.ok(failedEvent, "expected a failedEvent timeline event to be present");
+        const retryableKnownGaps = knownGapsOf(failedEvent);
+        assert.equal(retryableKnownGaps[0]?.recovery_hint?.action, "unknown");
+        assert.equal(retryableKnownGaps[0]?.recovery_hint?.retryable, false);
+      } finally {
+        cleanup();
+        await closeServer(server);
+      }
     }
-  });
+  );
 
-  // Precedence matrix for DONE.error.recovery_hint vs. the runtime's
-  // CDP/browser-infrastructure text fallback (isRuntimeRetryableBrowserProfileError):
-  // a present, valid hint is authoritative and MUST win outright, even over
-  // message text that would otherwise match the runtime's own infrastructure
-  // heuristic. That heuristic is a fallback for an ABSENT hint only — see
-  // recoveryHintFromTerminalConnectorError in runtime/index.ts.
+  // Gate matrix for DONE.error.recovery_hint (Collection Profile Section 5.11). Oracle:
+  // the spec's predicate table. In this version only `not_retriable` and `unknown`
+  // hold, so every other hint, present or absent, gates to `unknown`. A connector's
+  // `retryable` flag and its message text never authorize an action or a retry.
+  // Plausible defects caught: (a) an explicit connector hint winning over the gate,
+  // (b) connector CDP/session text restoring an infrastructure retry, (c) a connector
+  // retryable flag starting an automatic retry. The runtime's own retry policy for
+  // runtime-observed failures is tested elsewhere (scheduler.test.ts). Backend:
+  // memory profile, child process per case.
   const SESSION_CLOSED_MESSAGE =
     "chatgpt_preprogress_failure: runtime_exception: could not open browser profile: Protocol error (Network.setCacheDisabled): Internal server error, session closed.";
 
   const RECOVERY_HINT_PRECEDENCE_CASES = [
     {
       connectorErrorOverrides: { recovery_hint: "manual_action_required" },
-      expectedAction: "manual_action_required",
+      expectedAction: "unknown",
       expectedRetryable: false,
       message: "acme_crm_login_expired: session revoked",
-      name: "explicit manual_action_required hint wins over benign message text",
+      name: "explicit manual_action_required hint is an unapproved suggestion and gates to unknown over benign message text",
     },
     {
       connectorErrorOverrides: { recovery_hint: "refresh_credentials" },
-      expectedAction: "refresh_credentials",
+      expectedAction: "unknown",
       expectedRetryable: false,
       message: SESSION_CLOSED_MESSAGE,
-      name: "explicit refresh_credentials hint wins even when the message matches the runtime's CDP/session-closed infrastructure text",
+      name: "explicit refresh_credentials hint is not authorized and gates to unknown even when the message matches the runtime's CDP/session-closed infrastructure text",
     },
     {
       connectorErrorOverrides: { recovery_hint: "manual_action_required" },
-      expectedAction: "manual_action_required",
+      expectedAction: "unknown",
       expectedRetryable: false,
       message: SESSION_CLOSED_MESSAGE,
-      name: "explicit manual_action_required hint wins even when the message matches the runtime's CDP/session-closed infrastructure text",
+      name: "explicit manual_action_required hint is an unapproved suggestion and gates to unknown even when the message matches the runtime's CDP/session-closed infrastructure text",
     },
     {
       connectorErrorOverrides: {},
-      expectedAction: "retry_by_runtime",
-      expectedRetryable: true,
+      expectedAction: "unknown",
+      expectedRetryable: false,
       message: SESSION_CLOSED_MESSAGE,
-      name: "absent hint with the same CDP/session-closed text falls through to the runtime's retryable infrastructure default",
+      name: "absent hint with the same CDP/session-closed text gates to unknown: connector text never restores a runtime retry",
     },
     {
       connectorErrorOverrides: {},
-      expectedAction: "retry_by_runtime",
-      expectedRetryable: true,
+      expectedAction: "unknown",
+      expectedRetryable: false,
       message: "acme_crm_unexpected_shutdown: worker process exited",
-      name: "absent hint with an unrelated retryable failure still falls through to the runtime-retryable default",
+      name: "absent hint with a connector retryable:true claim gates to unknown: the claim never starts a retry",
       retryableFlag: true,
     },
     {
-      // Absent hint, retryable:false, and a message that matches neither the
-      // runtime's infrastructure text nor any of normalizeRecoveryHint's
-      // generic inference vocabulary: recoveryHintFromTerminalConnectorError
-      // returns null and buildKnownGap's own fail-closed inference yields the
-      // non-retryable `unknown` action — never a fabricated retry.
+      // Absent hint, retryable:false, and a message that matches no infrastructure
+      // text. The gate yields the non-retryable `unknown` action, never a retry.
       connectorErrorOverrides: {},
       expectedAction: "unknown",
       expectedRetryable: false,
@@ -2171,8 +2410,14 @@ test("Collection Profile conformance", async (t) => {
 
   for (const testCase of RECOVERY_HINT_PRECEDENCE_CASES) {
     // biome-ignore lint/performance/noAwaitInLoops: Sequential test setup and assertion order is intentional.
-    await t.test(`recovery_hint precedence: ${testCase.name}`, async () => {
-      const server = await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
+    await t.test(`recovery_hint gate: ${testCase.name}`, async () => {
+      const server = await startServer({
+        asPort: 0,
+        dbPath: ":memory:",
+        preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
+        quiet: true,
+        rsPort: 0,
+      });
       const { asPort, rsPort } = server;
       const { ownerToken, connectorId } = await setupConnector(server, asPort, {
         ...MINIMAL_MANIFEST,
@@ -2232,7 +2477,13 @@ test("Collection Profile conformance", async (t) => {
   await t.test(
     "recovery_hint precedence: malformed hint fails closed even when the message matches the runtime's infrastructure text",
     async () => {
-      const server = await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
+      const server = await startServer({
+        asPort: 0,
+        dbPath: ":memory:",
+        preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
+        quiet: true,
+        rsPort: 0,
+      });
       const { asPort, rsPort } = server;
       const { ownerToken, connectorId } = await setupConnector(server, asPort, {
         ...MINIMAL_MANIFEST,
@@ -2567,12 +2818,12 @@ test("Collection Profile conformance", async (t) => {
       assert.equal(stagedEvents.length, 2);
       const [firstStaged, secondStaged] = stagedEvents;
       assert.ok(firstStaged && secondStaged, "expected two staged events");
-      assert.deepEqual(firstStaged.data.cursor, { cursor: "cursor_1" });
-      assert.deepEqual(secondStaged.data.cursor, { cursor: "cursor_2" });
+      assert.equal(eventCursorKey(firstStaged), cursorEventKey(String(firstStaged.stream_id), "cursor_1"));
+      assert.equal(eventCursorKey(secondStaged), cursorEventKey(String(secondStaged.stream_id), "cursor_2"));
 
       const advancedEvent = (runTimeline.data || []).find((event) => event.event_type === "run.state_advanced");
       assert.ok(advancedEvent);
-      assert.deepEqual(advancedEvent.data.cursor, { cursor: "cursor_2" });
+      assert.equal(eventCursorKey(advancedEvent), cursorEventKey(String(advancedEvent.stream_id), "cursor_2"));
     } finally {
       cleanup();
       await closeServer(server);
@@ -2580,7 +2831,7 @@ test("Collection Profile conformance", async (t) => {
   });
 
   await t.test(
-    "STATE currently flushes and stages only the named stream when other streams still have buffered records",
+    "STATE flushes the named stream but leaves unrelated buffered streams alone",
     async () => {
       const server = await startTestServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
       const { asPort, rsPort } = server;
@@ -2658,7 +2909,7 @@ rl.on('line', (line) => {
 
         const otherPage = await fetchRecords(rsPort, connectorId, ownerToken, "", "other_items");
         const otherFound = otherPage.find((record) => record.data?.id === "stream_other_1");
-        assert.ok(!otherFound, "other buffered streams should remain unflushed");
+        assert.ok(!otherFound, "an unrelated stream stays buffered until its own STATE or terminal flush");
 
         const { body: runTimeline } = await fetchJson<TimelineBody>(
           `${asUrl}/_ref/runs/${encodeURIComponent(requireRunId(result))}/timeline`
@@ -2668,7 +2919,7 @@ rl.on('line', (line) => {
         const [firstStaged] = stagedEvents;
         assert.ok(firstStaged, "expected one staged event");
         assert.equal(firstStaged.stream_id, "items");
-        assert.deepEqual(firstStaged.data.cursor, { cursor: "cursor_items_1" });
+        assert.equal(eventCursorKey(firstStaged), cursorEventKey("items", "cursor_items_1"));
 
         const failedEvent = (runTimeline.data || []).find((event) => event.event_type === "run.failed");
         assert.ok(failedEvent);
@@ -2747,12 +2998,18 @@ rl.on('line', (line) => {
         assert.equal(stagedEvents.length, 2);
         assert.equal(advancedEvents.length, 2);
         assert.deepEqual(
-          new Set(stagedEvents.map((event) => `${event.stream_id}:${asRecord(event.data.cursor).cursor}`)),
-          new Set(["items:cursor_items_success", "other_items:cursor_other_success"])
+          new Set(stagedEvents.map((event) => eventCursorKey(event))),
+          new Set([
+            cursorEventKey("items", "cursor_items_success"),
+            cursorEventKey("other_items", "cursor_other_success"),
+          ])
         );
         assert.deepEqual(
-          new Set(advancedEvents.map((event) => `${event.stream_id}:${asRecord(event.data.cursor).cursor}`)),
-          new Set(["items:cursor_items_success", "other_items:cursor_other_success"])
+          new Set(advancedEvents.map((event) => eventCursorKey(event))),
+          new Set([
+            cursorEventKey("items", "cursor_items_success"),
+            cursorEventKey("other_items", "cursor_other_success"),
+          ])
         );
         assert.deepEqual(
           advancedEvents.map((event) => event.data.state_streams_committed as number).sort((a, b) => a - b),
@@ -2850,8 +3107,8 @@ rl.on('line', (line) => {
       assert.equal(stagedEvents.length, 2);
       assert.equal(advancedEvents.length, 0);
       assert.deepEqual(
-        new Set(stagedEvents.map((event) => `${event.stream_id}:${asRecord(event.data.cursor).cursor}`)),
-        new Set(["items:cursor_items_failed", "other_items:cursor_other_failed"])
+        new Set(stagedEvents.map((event) => eventCursorKey(event))),
+        new Set([cursorEventKey("items", "cursor_items_failed"), cursorEventKey("other_items", "cursor_other_failed")])
       );
 
       const failedEvent = (runTimeline.data || []).find((event) => event.event_type === "run.failed");
@@ -2888,6 +3145,8 @@ rl.on('line', (line) => {
               required: ["id"],
               type: "object",
             },
+            selection: { fields: true, resources: true },
+            semantics: "mutable_state",
           },
           {
             name: "other_items",
@@ -2900,6 +3159,8 @@ rl.on('line', (line) => {
               required: ["id"],
               type: "object",
             },
+            selection: { fields: true, resources: true },
+            semantics: "mutable_state",
           },
         ],
         version: "0.1.0",
@@ -3031,7 +3292,10 @@ rl.on('line', (line) => {
         const [firstCommitFailed] = commitFailedEvents;
         assert.ok(firstCommitFailed, "expected one commit-failed event");
         assert.equal(firstCommitFailed.stream_id, "other_items");
-        assert.deepEqual(firstCommitFailed.data.cursor, { cursor: "other_items_cursor_partial_commit" });
+        assert.equal(
+          eventCursorKey(firstCommitFailed),
+          cursorEventKey("other_items", "other_items_cursor_partial_commit")
+        );
         assert.equal(firstCommitFailed.data.state_streams_staged, 2);
         assert.equal(firstCommitFailed.data.state_streams_committed, 1);
         // biome-ignore lint/performance/useTopLevelRegex: localized test assertion preserves its explicit contract.
@@ -3525,55 +3789,53 @@ rl.on('line', (line) => {
     }
   });
 
-  await t.test("runtime satisfies required interactive bindings and advertises them in START", async () => {
-    const manifestWithInteractiveBinding = {
-      ...MINIMAL_MANIFEST,
-      runtime_requirements: {
-        bindings: {
-          interactive: { required: true },
-        },
-      },
-    };
+  await t.test(
+    "START.bindings never advertises interactive, even when the manifest declares human_interaction",
+    async () => {
+      const manifestWithInteractiveBinding = {
+        ...MINIMAL_MANIFEST,
+        capabilities: { human_interaction: ["credentials"] },
+      };
 
-    const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-interactive-binding-capture-"));
-    const capturePath = join(tmpDir, "start.json");
-    const { connectorPath, cleanup } = createStartCaptureConnector(capturePath);
+      const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-interactive-binding-capture-"));
+      const capturePath = join(tmpDir, "start.json");
+      const { connectorPath, cleanup } = createStartCaptureConnector(capturePath);
 
-    try {
-      const result = await runTestConnector({
-        // Bare runtime unit test: no server, no registered connector, an
-        // unreachable rsUrl. A pure-echo admission just needs to clear the
-        // gate so the START.bindings capture under test is reached.
-        admitRunConnection: fakeEchoAdmitRunConnection(),
-        collectionMode: "full_refresh",
-        connectorId: "test",
-        connectorPath,
-        manifest: manifestWithInteractiveBinding,
-        onInteraction: async () => ({
-          data: {},
-          request_id: "unused",
-          status: "success",
-          type: "INTERACTION_RESPONSE",
-        }),
-        ownerToken: "test",
-        persistState: true,
-        rsUrl: "http://localhost:9999",
-        state: null,
-      });
+      try {
+        const result = await runTestConnector({
+          // Bare runtime unit test: no server, no registered connector, an
+          // unreachable rsUrl. A pure-echo admission just needs to clear the
+          // gate so the START.bindings capture under test is reached.
+          admitRunConnection: fakeEchoAdmitRunConnection(),
+          collectionMode: "full_refresh",
+          connectorId: "test",
+          connectorPath,
+          manifest: manifestWithInteractiveBinding,
+          onInteraction: async () => ({
+            data: {},
+            request_id: "unused",
+            status: "success",
+            type: "INTERACTION_RESPONSE",
+          }),
+          ownerToken: "test",
+          persistState: true,
+          rsUrl: "http://localhost:9999",
+          state: null,
+        });
 
-      assert.equal(result.status, "succeeded");
-      const captured = JSON.parse(readFileSync(capturePath, "utf8"));
-      assert.deepEqual(captured.bindings, {
-        browser: {},
-        filesystem: {},
-        interactive: {},
-        network: {},
-      });
-    } finally {
-      cleanup();
-      rmSync(tmpDir, { force: true, recursive: true });
+        assert.equal(result.status, "succeeded");
+        const captured = JSON.parse(readFileSync(capturePath, "utf8"));
+        assert.deepEqual(captured.bindings, {
+          browser: {},
+          filesystem: {},
+          network: {},
+        });
+      } finally {
+        cleanup();
+        rmSync(tmpDir, { force: true, recursive: true });
+      }
     }
-  });
+  );
 
   await t.test(
     "runtime omits interactive from START.bindings when interaction handling is explicitly disabled",
@@ -3656,7 +3918,10 @@ rl.on('line', (line) => {
       assert.equal(skippedEvent.data.message, "Platform returned 429");
       const skippedKnownGap = knownGapOf(skippedEvent);
       assert.equal(skippedKnownGap.kind, "skip_result");
-      assert.equal(skippedKnownGap.recovery_hint?.action, "retry_by_runtime");
+      // Section 5.5: an absent SKIP_RESULT.recovery_hint is not inferred from the
+      // connector's `rate_limited` reason or its message. Gated action: `unknown`
+      // (Section 5.11). The skip fact, message and reason are still recorded below.
+      assert.equal(skippedKnownGap.recovery_hint?.action, "unknown");
 
       const completedEvent = (runTimeline.data || []).find((event) => event.event_type === "run.completed");
       assert.ok(completedEvent, "expected run.completed event");
@@ -4836,7 +5101,10 @@ rl.on('line', (line) => {
       assert.ok(itemsEntry.skipped, "skip fact recorded on the entry");
       const itemsSkipped = asRecord(itemsEntry.skipped);
       assert.equal(itemsSkipped.reason, "partial_export", "skip reason carried verbatim");
-      assert.equal(itemsSkipped.recovery_action, "retry_by_runtime", "normalized recovery action carried");
+      // The connector's `retry_by_runtime` hint is a suggestion. That action never
+      // holds in this version (Section 5.11 predicate table), so the carried action is
+      // `unknown`. The connector's hint is not an authorized runtime retry.
+      assert.equal(itemsSkipped.recovery_action, "unknown", "gated recovery action carried");
       // No coverage verdict: the runtime states the skip, the projection decides.
       assert.equal("coverage" in itemsEntry, false, "no coverage condition on a skipped entry");
       assert.equal("forward_disposition" in itemsEntry, false, "no forward_disposition on a skipped entry");
@@ -4866,6 +5134,7 @@ rl.on('line', (line) => {
         reason: "temporary_unavailable",
         record_key: "i1",
         retryable: true,
+        status: "pending",
         stream: "other_items",
         type: "DETAIL_GAP",
       },
@@ -5572,7 +5841,7 @@ rl.on('line', (line) => {
   await t.test("runtime reports manual-action known gaps without persisting interaction responses", async () => {
     const server = await startTestServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
     const { asPort, rsPort } = server;
-    const { ownerToken, connectorId } = await setupConnector(server, asPort);
+    const { ownerToken, connectorId } = await setupConnector(server, asPort, HUMAN_INTERACTION_MANIFEST);
     const asUrl = `http://localhost:${asPort}`;
 
     const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-manual-gap-"));
@@ -5614,7 +5883,7 @@ rl.on('line', (line) => {
         collectionMode: "full_refresh",
         connectorId,
         connectorPath,
-        manifest: MINIMAL_MANIFEST,
+        manifest: HUMAN_INTERACTION_MANIFEST,
         onInteraction: async () => ({
           data: { otp: "123456", password: "supersecret" },
           request_id: "manual_login",
@@ -6619,7 +6888,7 @@ rl.on('line', (line) => {
   await t.test("INTERACTION round-trip allows connector to continue collecting", async () => {
     const server = await startTestServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
     const { asPort, rsPort } = server;
-    const { ownerToken, connectorId } = await setupConnector(server, asPort);
+    const { ownerToken, connectorId } = await setupConnector(server, asPort, HUMAN_INTERACTION_MANIFEST);
     const asUrl = `http://localhost:${asPort}`;
 
     // Connector that emits INTERACTION, waits for response, then emits RECORD + DONE
@@ -6654,7 +6923,7 @@ rl.on('line', (line) => {
         collectionMode: "full_refresh",
         connectorId,
         connectorPath,
-        manifest: MINIMAL_MANIFEST,
+        manifest: HUMAN_INTERACTION_MANIFEST,
         // biome-ignore lint/suspicious/useAwait: localized test assertion preserves its explicit contract.
         onInteraction: async (message: unknown) => {
           const msg = message as InteractionMessage;
@@ -6741,10 +7010,113 @@ rl.on('line', (line) => {
     }
   });
 
+  await t.test("resolved OTP assistance completes a pending interaction after page advancement", async () => {
+    const server = await startTestServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
+    const { asPort, rsPort } = server;
+    const { ownerToken, connectorId } = await setupConnector(server, asPort, HUMAN_INTERACTION_MANIFEST);
+    const tmpDir = mkdtempSync(join(process.cwd(), ".scratch-otp-manual-"));
+    const connectorPath = join(tmpDir, "connector.mjs");
+    writeFileSync(
+      connectorPath,
+      `
+import { createInterface } from 'readline';
+const rl = createInterface({ input: process.stdin });
+let started = false;
+rl.on('line', (line) => {
+  const msg = JSON.parse(line);
+  if (msg.type === 'START' && !started) {
+    started = true;
+    process.stdout.write(JSON.stringify({ type: 'INTERACTION', request_id: 'otp_manual_1', kind: 'otp', message: 'Enter code', schema: { type: 'object', properties: { code: { type: 'string' } }, required: ['code'] }, timeout_seconds: 300 }) + '\\n');
+    process.stdout.write(JSON.stringify({ type: 'ASSISTANCE_STATUS', assistance_request_id: 'otp_manual_1', status: 'resolved' }) + '\\n');
+  } else if (msg.type === 'INTERACTION_RESPONSE') {
+    process.stdout.write(JSON.stringify({ type: 'ASSISTANCE_STATUS', assistance_request_id: 'otp_manual_1', status: 'resolved' }) + '\\n');
+    process.stdout.write(JSON.stringify({ type: 'DONE', status: 'succeeded', records_emitted: 0 }) + '\\n');
+    rl.close();
+    process.exit(0);
+  }
+});
+`,
+      "utf-8"
+    );
+
+    try {
+      const result = await runTestConnector({
+        collectionMode: "full_refresh",
+        connectorId,
+        connectorPath,
+        manifest: HUMAN_INTERACTION_MANIFEST,
+        onInteraction: async () =>
+          new Promise(() => {
+            // Keep the interaction pending until the connector advances the browser page.
+          }),
+        ownerToken,
+        persistState: true,
+        rsUrl: `http://localhost:${rsPort}`,
+        state: null,
+      });
+      assert.equal(result.status, "succeeded");
+    } finally {
+      rmSync(tmpDir, { force: true, recursive: true });
+      await closeServer(server);
+    }
+  });
+
+  await t.test("late OTP assistance status is ignored after a console response", async () => {
+    const server = await startTestServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
+    const { asPort, rsPort } = server;
+    const { ownerToken, connectorId } = await setupConnector(server, asPort, HUMAN_INTERACTION_MANIFEST);
+    const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-test-otp-late-status-"));
+    const connectorPath = join(tmpDir, "connector.mjs");
+    writeFileSync(
+      connectorPath,
+      `
+import { createInterface } from 'readline';
+const rl = createInterface({ input: process.stdin });
+let started = false;
+rl.on('line', (line) => {
+  const msg = JSON.parse(line);
+  if (msg.type === 'START' && !started) {
+    started = true;
+    process.stdout.write(JSON.stringify({ type: 'INTERACTION', request_id: 'otp_console_first', kind: 'otp', message: 'Enter code', schema: { type: 'object', properties: { code: { type: 'string' } }, required: ['code'] }, timeout_seconds: 300 }) + '\\n');
+  } else if (msg.type === 'INTERACTION_RESPONSE') {
+    process.stdout.write(JSON.stringify({ type: 'ASSISTANCE_STATUS', assistance_request_id: 'otp_console_first', status: 'resolved' }) + '\\n');
+    process.stdout.write(JSON.stringify({ type: 'DONE', status: 'succeeded', records_emitted: 0 }) + '\\n');
+    rl.close();
+    process.exit(0);
+  }
+});
+`,
+      "utf-8"
+    );
+
+    try {
+      const result = await runTestConnector({
+        collectionMode: "full_refresh",
+        connectorId,
+        connectorPath,
+        manifest: HUMAN_INTERACTION_MANIFEST,
+        onInteraction: async (message: unknown) => ({
+          data: { code: "123456" },
+          request_id: (message as InteractionMessage).request_id,
+          status: "success",
+          type: "INTERACTION_RESPONSE",
+        }),
+        ownerToken,
+        persistState: true,
+        rsUrl: `http://localhost:${rsPort}`,
+        state: null,
+      });
+      assert.equal(result.status, "succeeded");
+    } finally {
+      rmSync(tmpDir, { force: true, recursive: true });
+      await closeServer(server);
+    }
+  });
+
   await t.test("browser-surface-backed otp INTERACTION projects streamable assistance with secret input", async () => {
     const server = await startTestServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
     const { asPort, rsPort } = server;
-    const { ownerToken, connectorId } = await setupConnector(server, asPort);
+    const { ownerToken, connectorId } = await setupConnector(server, asPort, HUMAN_INTERACTION_MANIFEST);
     const asUrl = `http://localhost:${asPort}`;
 
     const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-test-interaction-browser-otp-"));
@@ -6789,7 +7161,7 @@ rl.on('line', (line) => {
         collectionMode: "full_refresh",
         connectorId,
         connectorPath,
-        manifest: MINIMAL_MANIFEST,
+        manifest: HUMAN_INTERACTION_MANIFEST,
         // biome-ignore lint/suspicious/useAwait: localized test assertion preserves its explicit contract.
         onInteraction: async (message: unknown) => {
           const msg = message as InteractionMessage;
@@ -6831,6 +7203,53 @@ rl.on('line', (line) => {
       assert.ok(
         !JSON.stringify(runTimeline.data || []).includes("123456"),
         "run timelines should not persist OTP values"
+      );
+
+      const hostResult = await runTestConnector({
+        browserSurfaceEnv: {
+          PDPP_BROWSER_SURFACE_REMOTE_CDP_URL: "http://127.0.0.1:9222",
+          PDPP_BROWSER_SURFACE_REQUIRED: "neko",
+        },
+        collectionMode: "full_refresh",
+        connectorId,
+        connectorPath,
+        manifest: HUMAN_INTERACTION_MANIFEST,
+        // biome-ignore lint/suspicious/useAwait: localized test assertion preserves its explicit contract.
+        onInteraction: async (message: unknown) => {
+          const msg = message as InteractionMessage;
+          assert.equal(msg.kind, "otp");
+          return {
+            data: { code: "654321" },
+            request_id: msg.request_id,
+            status: "success",
+            type: "INTERACTION_RESPONSE",
+          };
+        },
+        ownerToken,
+        persistState: true,
+        rsUrl: `http://localhost:${rsPort}`,
+        state: null,
+      });
+      assert.equal(hostResult.status, "succeeded");
+      const { body: hostTimeline } = await fetchJson<TimelineBody>(
+        `${asUrl}/_ref/runs/${encodeURIComponent(requireRunId(hostResult))}/timeline`
+      );
+      const hostAssistance = (hostTimeline.data || []).find((event) => event.event_type === "run.assistance_requested");
+      assert.ok(hostAssistance, "expected host-mode OTP assistance event");
+      // PDPP_BROWSER_SURFACE_REMOTE_CDP_URL is a real browser-control
+      // capability (hasBrowserSurfaceStream in runtime/index.ts), the same
+      // as the stream-base-url case above, so host-mode OTP also gets the
+      // streaming companion attachment rather than a bare provide_value.
+      assert.equal(hostAssistance.data.owner_action, "operate_attachment");
+      assert.deepEqual(hostAssistance.data.attachments, [{ kind: "browser_surface", role: "streaming_companion" }]);
+      assert.deepEqual(hostAssistance.data.input_schema, {
+        properties: { code: { type: "string" } },
+        required: ["code"],
+        type: "object",
+      });
+      assert.ok(
+        !JSON.stringify(hostTimeline.data || []).includes("654321"),
+        "host-mode run timelines must not persist OTP values"
       );
     } finally {
       rmSync(tmpDir, { force: true, recursive: true });
@@ -7225,7 +7644,7 @@ rl.on('line', (line) => {
   await t.test("runtime rejects connector output emitted while waiting for INTERACTION_RESPONSE", async () => {
     const server = await startTestServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
     const { asPort, rsPort } = server;
-    const { ownerToken, connectorId } = await setupConnector(server, asPort);
+    const { ownerToken, connectorId } = await setupConnector(server, asPort, HUMAN_INTERACTION_MANIFEST);
     const asUrl = `http://localhost:${asPort}`;
 
     const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-test-int-blocked-output-"));
@@ -7272,7 +7691,7 @@ rl.on('line', (line) => {
             collectionMode: "full_refresh",
             connectorId,
             connectorPath,
-            manifest: MINIMAL_MANIFEST,
+            manifest: HUMAN_INTERACTION_MANIFEST,
             onInteraction: async () => new Promise(() => undefined),
             ownerToken,
             persistState: true,
@@ -7324,7 +7743,7 @@ rl.on('line', (line) => {
     async () => {
       const server = await startTestServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
       const { asPort, rsPort } = server;
-      const { ownerToken, connectorId } = await setupConnector(server, asPort);
+      const { ownerToken, connectorId } = await setupConnector(server, asPort, HUMAN_INTERACTION_MANIFEST);
       const asUrl = `http://localhost:${asPort}`;
 
       const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-test-int-blocked-state-"));
@@ -7369,7 +7788,7 @@ rl.on('line', (line) => {
               collectionMode: "incremental",
               connectorId,
               connectorPath,
-              manifest: MINIMAL_MANIFEST,
+              manifest: HUMAN_INTERACTION_MANIFEST,
               onInteraction: async () => new Promise(() => undefined),
               ownerToken,
               persistState: true,
@@ -7424,7 +7843,7 @@ rl.on('line', (line) => {
     async () => {
       const server = await startTestServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
       const { asPort, rsPort } = server;
-      const { ownerToken, connectorId } = await setupConnector(server, asPort);
+      const { ownerToken, connectorId } = await setupConnector(server, asPort, HUMAN_INTERACTION_MANIFEST);
       const asUrl = `http://localhost:${asPort}`;
 
       const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-test-int-blocked-progress-"));
@@ -7469,7 +7888,7 @@ rl.on('line', (line) => {
               collectionMode: "full_refresh",
               connectorId,
               connectorPath,
-              manifest: MINIMAL_MANIFEST,
+              manifest: HUMAN_INTERACTION_MANIFEST,
               onInteraction: async () => new Promise(() => undefined),
               ownerToken,
               persistState: true,
@@ -7520,7 +7939,7 @@ rl.on('line', (line) => {
     async () => {
       const server = await startTestServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
       const { asPort, rsPort } = server;
-      const { ownerToken, connectorId } = await setupConnector(server, asPort);
+      const { ownerToken, connectorId } = await setupConnector(server, asPort, HUMAN_INTERACTION_MANIFEST);
       const asUrl = `http://localhost:${asPort}`;
 
       const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-test-int-blocked-skip-result-"));
@@ -7566,7 +7985,7 @@ rl.on('line', (line) => {
               collectionMode: "full_refresh",
               connectorId,
               connectorPath,
-              manifest: MINIMAL_MANIFEST,
+              manifest: HUMAN_INTERACTION_MANIFEST,
               onInteraction: async () => new Promise(() => undefined),
               ownerToken,
               persistState: true,
@@ -7615,7 +8034,7 @@ rl.on('line', (line) => {
   await t.test("runtime rejects a second INTERACTION emitted while waiting for INTERACTION_RESPONSE", async () => {
     const server = await startTestServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
     const { asPort, rsPort } = server;
-    const { ownerToken, connectorId } = await setupConnector(server, asPort);
+    const { ownerToken, connectorId } = await setupConnector(server, asPort, HUMAN_INTERACTION_MANIFEST);
     const asUrl = `http://localhost:${asPort}`;
 
     const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-test-int-overlap-"));
@@ -7663,7 +8082,7 @@ rl.on('line', (line) => {
             collectionMode: "full_refresh",
             connectorId,
             connectorPath,
-            manifest: MINIMAL_MANIFEST,
+            manifest: HUMAN_INTERACTION_MANIFEST,
             onInteraction: async () => new Promise(() => undefined),
             ownerToken,
             persistState: true,
@@ -7716,7 +8135,7 @@ rl.on('line', (line) => {
     async () => {
       const server = await startTestServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
       const { asPort, rsPort } = server;
-      const { ownerToken, connectorId } = await setupConnector(server, asPort);
+      const { ownerToken, connectorId } = await setupConnector(server, asPort, HUMAN_INTERACTION_MANIFEST);
       const asUrl = `http://localhost:${asPort}`;
 
       const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-test-int-blocked-done-"));
@@ -7761,7 +8180,7 @@ rl.on('line', (line) => {
               collectionMode: "full_refresh",
               connectorId,
               connectorPath,
-              manifest: MINIMAL_MANIFEST,
+              manifest: HUMAN_INTERACTION_MANIFEST,
               onInteraction: async () => new Promise(() => undefined),
               ownerToken,
               persistState: true,
@@ -7810,11 +8229,118 @@ rl.on('line', (line) => {
   );
 
   await t.test(
+    "runtime keeps a failed DONE's error as connector_error when DONE arrives while waiting for INTERACTION_RESPONSE",
+    async () => {
+      const server = await startTestServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
+      const { asPort, rsPort } = server;
+      const { ownerToken, connectorId } = await setupConnector(server, asPort, HUMAN_INTERACTION_MANIFEST);
+      const asUrl = `http://localhost:${asPort}`;
+
+      const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-test-int-blocked-done-error-"));
+      const connectorPath = join(tmpDir, "connector.mjs");
+      writeFileSync(
+        connectorPath,
+        `
+import { createInterface } from 'readline';
+process.on('SIGTERM', () => process.exit(1));
+const rl = createInterface({ input: process.stdin });
+let started = false;
+rl.on('line', (line) => {
+  const msg = JSON.parse(line);
+  if (msg.type === 'START' && !started) {
+    started = true;
+    process.stdout.write(JSON.stringify({
+      type: 'INTERACTION',
+      request_id: 'int_blocked_done_error_1',
+      kind: 'otp',
+      message: 'Enter the code',
+      schema: { type: 'object', properties: { code: { type: 'string' } }, required: ['code'] },
+      timeout_seconds: 300
+    }) + '\\n');
+    setTimeout(() => {
+      process.stdout.write(JSON.stringify({
+        type: 'DONE',
+        status: 'failed',
+        records_emitted: 0,
+        error: {
+          message: 'sign_in_probe_failed: probe page was refused',
+          code: 'sign_in_probe_failed',
+          retryable: false,
+          recovery_hint: 'refresh_credentials'
+        }
+      }) + '\\n');
+    }, 10);
+  }
+});
+`,
+        "utf-8"
+      );
+
+      try {
+        let rejected: RuntimeRunConnectorError | undefined;
+        await assert.rejects(
+          async () => {
+            await runTestConnector({
+              collectionMode: "full_refresh",
+              connectorId,
+              connectorPath,
+              manifest: HUMAN_INTERACTION_MANIFEST,
+              onInteraction: async () => new Promise(() => undefined),
+              ownerToken,
+              persistState: true,
+              rsUrl: `http://localhost:${rsPort}`,
+              state: null,
+            });
+          },
+          (err) => {
+            rejected = asRuntimeError(err);
+            return true;
+          }
+        );
+        assert.ok(rejected);
+        // Still a protocol violation: the connector broke the INTERACTION wait.
+        assert.equal(rejected.message, "Connector emitted DONE while waiting for INTERACTION_RESPONSE");
+        assert.equal(rejected.failure_reason, "connector_protocol_violation");
+        // But the connector's own cause is kept. Its recovery_hint is not:
+        // the runtime terminated the child and owns the recovery action.
+        assert.deepEqual(rejected.connector_error, {
+          code: "sign_in_probe_failed",
+          message: "sign_in_probe_failed: probe page was refused",
+          retryable: false,
+        });
+
+        const { body: runTimeline } = await fetchJson<TimelineBody>(
+          `${asUrl}/_ref/runs/${encodeURIComponent(requireRunId(rejected))}/timeline`
+        );
+        const failedEvent = (runTimeline.data || []).find((event) => event.event_type === "run.failed");
+        assert.ok(failedEvent, "expected run.failed for DONE emitted during an open interaction");
+        assert.equal(failedEvent.data.reason, "connector_protocol_violation");
+        assert.equal(failedEvent.data.failure_message, "Connector emitted DONE while waiting for INTERACTION_RESPONSE");
+        assert.equal(failedEvent.data.connector_error_message, "sign_in_probe_failed: probe page was refused");
+        assert.equal(failedEvent.data.connector_error_code, "sign_in_probe_failed");
+        const runFailedGap = ((failedEvent.data.known_gaps as Record<string, unknown>[] | undefined) || []).find(
+          (gap) => gap.kind === "run_failed"
+        );
+        assert.ok(runFailedGap, "expected a run_failed known gap");
+        assert.equal(runFailedGap.reason, "connector_protocol_violation");
+        assert.notEqual(
+          (runFailedGap.recovery_hint as { action?: string } | undefined)?.action,
+          "refresh_credentials",
+          "a protocol violation must not adopt the connector's recovery_hint"
+        );
+      } finally {
+        rmSync(tmpDir, { force: true, recursive: true });
+        await closeServer(server);
+      }
+    }
+  );
+
+  await t.test(
     "runtime rejects invalid JSONL emitted while waiting for INTERACTION_RESPONSE and does not record completion artifacts",
     async () => {
       const server = await startTestServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
       const { asPort, rsPort } = server;
-      const { ownerToken, connectorId } = await setupConnector(server, asPort);
+      const { ownerToken, connectorId } = await setupConnector(server, asPort, HUMAN_INTERACTION_MANIFEST);
       const asUrl = `http://localhost:${asPort}`;
 
       const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-test-int-blocked-invalid-jsonl-"));
@@ -7855,7 +8381,7 @@ rl.on('line', (line) => {
               collectionMode: "full_refresh",
               connectorId,
               connectorPath,
-              manifest: MINIMAL_MANIFEST,
+              manifest: HUMAN_INTERACTION_MANIFEST,
               onInteraction: async () => new Promise(() => undefined),
               ownerToken,
               persistState: true,
@@ -7907,7 +8433,7 @@ rl.on('line', (line) => {
   await t.test("runtime returns INTERACTION timeout responses when the handler does not answer in time", async () => {
     const server = await startTestServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
     const { asPort, rsPort } = server;
-    const { ownerToken, connectorId } = await setupConnector(server, asPort);
+    const { ownerToken, connectorId } = await setupConnector(server, asPort, HUMAN_INTERACTION_MANIFEST);
     const asUrl = `http://localhost:${asPort}`;
 
     const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-test-int-timeout-"));
@@ -7954,7 +8480,7 @@ rl.on('line', (line) => {
         collectionMode: "full_refresh",
         connectorId,
         connectorPath,
-        manifest: MINIMAL_MANIFEST,
+        manifest: HUMAN_INTERACTION_MANIFEST,
         // biome-ignore lint/suspicious/useAwait: localized test assertion preserves its explicit contract.
         onInteraction: async (message: unknown) => {
           const msg = message as InteractionMessage;
@@ -7993,7 +8519,7 @@ rl.on('line', (line) => {
   await t.test("runtime returns INTERACTION cancelled responses when the handler aborts", async () => {
     const server = await startTestServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
     const { asPort, rsPort } = server;
-    const { ownerToken, connectorId } = await setupConnector(server, asPort);
+    const { ownerToken, connectorId } = await setupConnector(server, asPort, HUMAN_INTERACTION_MANIFEST);
     const asUrl = `http://localhost:${asPort}`;
 
     const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-test-int-cancelled-"));
@@ -8040,7 +8566,7 @@ rl.on('line', (line) => {
         collectionMode: "full_refresh",
         connectorId,
         connectorPath,
-        manifest: MINIMAL_MANIFEST,
+        manifest: HUMAN_INTERACTION_MANIFEST,
         // biome-ignore lint/suspicious/useAwait: localized test assertion preserves its explicit contract.
         onInteraction: async (message: unknown) => {
           const msg = message as InteractionMessage;
@@ -8081,7 +8607,7 @@ rl.on('line', (line) => {
     async () => {
       const server = await startTestServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
       const { asPort, rsPort } = server;
-      const { ownerToken, connectorId } = await setupConnector(server, asPort);
+      const { ownerToken, connectorId } = await setupConnector(server, asPort, HUMAN_INTERACTION_MANIFEST);
       const asUrl = `http://localhost:${asPort}`;
 
       const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-test-int-invalid-response-"));
@@ -8119,7 +8645,7 @@ rl.on('line', (line) => {
               collectionMode: "full_refresh",
               connectorId,
               connectorPath,
-              manifest: MINIMAL_MANIFEST,
+              manifest: HUMAN_INTERACTION_MANIFEST,
               // biome-ignore lint/suspicious/useAwait: localized test assertion preserves its explicit contract.
               onInteraction: async (message: unknown) => {
                 const msg = message as InteractionMessage;
@@ -8481,7 +9007,7 @@ rl.on('line', (line) => {
   });
 
   await t.test(
-    "runtime rejects INTERACTION when START.bindings omit interactive and records no interaction artifacts",
+    "runtime rejects INTERACTION whose kind the manifest does not declare and records no interaction artifacts",
     async () => {
       const server = await startTestServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
       const { asPort, rsPort } = server;
@@ -8533,7 +9059,10 @@ rl.on('line', (line) => {
             rejected = asRuntimeError(err);
             assert.equal(rejected.failure_reason, "connector_protocol_violation");
             // biome-ignore lint/performance/useTopLevelRegex: localized test assertion preserves its explicit contract.
-            assert.match(rejected.message, /START\.bindings omitted interactive/);
+            assert.match(
+              rejected.message,
+              /INTERACTION\.kind not declared in capabilities\.human_interaction: credentials/
+            );
             assert.equal(checkpointSummaryOf(rejected).records_flushed, 0);
             assert.equal(checkpointSummaryOf(rejected).buffered_records_dropped, 0);
             assert.equal(checkpointSummaryOf(rejected).state_streams_staged, 0);
@@ -8553,7 +9082,7 @@ rl.on('line', (line) => {
         const failedEvent = (runTimeline.data || []).find((event) => event.event_type === "run.failed");
         assert.ok(
           failedEvent,
-          "run.failed should be emitted when INTERACTION arrives without an advertised interactive binding"
+          "run.failed should be emitted when INTERACTION names a kind the manifest does not declare"
         );
         assert.equal(failedEvent.data.reason, "connector_protocol_violation");
         assert.equal(failedEvent.data.records_flushed, 0);
@@ -8566,15 +9095,16 @@ rl.on('line', (line) => {
     }
   );
 
-  // ── 8. Failed DONE does not ingest remaining buffered records ──
+  // ── 8. Failed DONE ingests the remaining validated records but commits no STATE ──
 
-  await t.test("DONE(failed) does not flush remaining buffered records", async () => {
+  await t.test("DONE(failed) flushes remaining buffered records but commits no STATE", async () => {
     const server = await startTestServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
     const { asPort, rsPort } = server;
     const { ownerToken, connectorId } = await setupConnector(server, asPort);
 
-    // Connector emits a record then fails — the record should NOT be ingested
-    // (records are flushed only on DONE(succeeded))
+    // Connector emits a record then fails. The record is validated and already
+    // emitted, so it is ingested (as a mid-run batch would be); only STATE is
+    // withheld on a failed run.
     const { connectorPath, cleanup } = createTestConnector([
       {
         data: { id: "should_not_persist", value: "fail" },
@@ -8607,8 +9137,8 @@ rl.on('line', (line) => {
       assert.equal(result.status, "failed");
       assert.equal(checkpointSummaryOf(result).mode, "checkpointed_streaming");
       assert.equal(checkpointSummaryOf(result).commit_status, "not_committed");
-      assert.equal(checkpointSummaryOf(result).records_flushed, 0);
-      assert.equal(checkpointSummaryOf(result).buffered_records_dropped, 1);
+      assert.equal(checkpointSummaryOf(result).records_flushed, 1);
+      assert.equal(checkpointSummaryOf(result).buffered_records_dropped, 0);
       assert.equal(checkpointSummaryOf(result).state_streams_staged, 0);
       assert.equal(checkpointSummaryOf(result).state_streams_committed, 0);
       assert.equal(result.terminal_reason, "connector_reported_failed");
@@ -8617,10 +9147,10 @@ rl.on('line', (line) => {
         retryable: true,
       });
 
-      // Check RS — record should NOT be present
+      // Check RS — the record is present
       const bodyRecords = await fetchRecords(rsPort, connectorId, ownerToken);
       const found = bodyRecords.find((r) => r.data?.id === "should_not_persist");
-      assert.ok(!found, "Records from a failed run should not be ingested");
+      assert.ok(found, "Validated records from a failed run are ingested");
 
       const asUrl = `http://localhost:${asPort}`;
       const { body: runTimeline } = await fetchJson<TimelineBody>(
@@ -8629,8 +9159,8 @@ rl.on('line', (line) => {
       const failedEvent = (runTimeline.data || []).find((event) => event.event_type === "run.failed");
       assert.ok(failedEvent, "run.failed should be emitted when the connector reports DONE(failed)");
       assert.equal(failedEvent.data.reason, "connector_reported_failed");
-      assert.equal(failedEvent.data.records_flushed, 0);
-      assert.equal(failedEvent.data.buffered_records_dropped, 1);
+      assert.equal(failedEvent.data.records_flushed, 1);
+      assert.equal(failedEvent.data.buffered_records_dropped, 0);
       assert.equal(failedEvent.data.state_streams_staged, 0);
       assert.equal(failedEvent.data.state_streams_committed, 0);
       assert.equal(failedEvent.data.checkpoint_commit_status, "not_committed");
@@ -8641,6 +9171,60 @@ rl.on('line', (line) => {
       await closeServer(server);
     }
   });
+
+  await t.test(
+    "DONE.error.message keeps a lowercase error code and still redacts machine secrets and the run's credential",
+    async () => {
+      const server = await startTestServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
+      const { asPort, rsPort } = server;
+      const { ownerToken, connectorId } = await setupConnector(server, asPort);
+      // A lowercase snake_case passphrase is the shape the word rule keeps, so
+      // only identity redaction can catch it.
+      const runCredential = "correct_horse_battery_staple";
+      // Assembled at runtime so secret scanners do not flag the fixture.
+      const machineSecret = ["sk", "live", "51HxYzAbCdEfGhIjKlMnOp"].join("_");
+      const { connectorPath, cleanup } = createTestConnector([
+        {
+          error: {
+            message: `chase_unexpected: additional_browser_page_forbidden: use the owned run page; login failed for ${runCredential}; key ${machineSecret}`,
+            retryable: false,
+          },
+          records_emitted: 0,
+          status: "failed",
+          type: "DONE",
+        },
+      ]);
+
+      try {
+        const result = await runTestConnector({
+          collectionMode: "full_refresh",
+          connectorId,
+          connectorPath,
+          manifest: MINIMAL_MANIFEST,
+          onInteraction: async () => ({}),
+          ownerToken,
+          persistState: true,
+          rsUrl: `http://localhost:${rsPort}`,
+          state: null,
+          staticSecretEnv: { TEST_CONNECTION_PASSWORD: runCredential },
+        });
+        assert.equal(result.status, "failed");
+
+        const { body: runTimeline } = await fetchJson<TimelineBody>(
+          `http://localhost:${asPort}/_ref/runs/${encodeURIComponent(requireRunId(result))}/timeline`
+        );
+        const failedEvent = (runTimeline.data || []).find((event) => event.event_type === "run.failed");
+        assert.ok(failedEvent, "expected run.failed");
+        assert.equal(
+          failedEvent.data.connector_error_message,
+          "chase_unexpected: additional_browser_page_forbidden: use the owned run page; login failed for [REDACTED]; key [REDACTED]"
+        );
+      } finally {
+        cleanup();
+        await closeServer(server);
+      }
+    }
+  );
 
   await t.test("DONE(failed) after staging multiple stream checkpoints still commits none of them", async () => {
     const server = await startTestServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
@@ -8702,8 +9286,11 @@ rl.on('line', (line) => {
       assert.equal(stagedEvents.length, 2);
       assert.equal(advancedEvents.length, 0);
       assert.deepEqual(
-        new Set(stagedEvents.map((event) => `${event.stream_id}:${asRecord(event.data.cursor).cursor}`)),
-        new Set(["items:cursor_items_done_failed", "other_items:cursor_other_done_failed"])
+        new Set(stagedEvents.map((event) => eventCursorKey(event))),
+        new Set([
+          cursorEventKey("items", "cursor_items_done_failed"),
+          cursorEventKey("other_items", "cursor_other_done_failed"),
+        ])
       );
 
       const failedEvent = (runTimeline.data || []).find((event) => event.event_type === "run.failed");
@@ -8784,8 +9371,15 @@ rl.on('line', (line) => {
     }
   );
 
+  // Oracle: Section 5.8 (DONE.error shape) and the owner-visibility rule in Section
+  // 5.11 (the connector's own DONE.error.message stays visible with the diagnosis).
+  // The run fails as connector_protocol_violation. The bounded message is kept, the
+  // unsupported field's VALUE never reaches durable artifacts, and the connector's
+  // retryable claim gives no retry authority. Plausible defect caught: an invalid
+  // envelope's unsupported value (or its retryable:true) leaking into the terminal
+  // record or restarting the run. Backend: memory profile, child process.
   await t.test(
-    "DONE.error with unsupported fields is rejected as a protocol violation before terminal artifacts are recorded as connector failures",
+    "DONE.error with unsupported fields is a protocol violation: the bounded connector message stays visible, the unsupported value and retryable claim do not",
     async () => {
       const server = await startTestServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
       const { asPort, rsPort } = server;
@@ -8824,7 +9418,10 @@ rl.on('line', (line) => {
             assert.equal(checkpointSummaryOf(capturedError).buffered_records_dropped, 0);
             assert.equal(checkpointSummaryOf(capturedError).commit_status, "not_committed");
             assert.equal(capturedError.terminal_reason, "connector_protocol_violation");
-            assert.equal(capturedError.connector_error, null);
+            // The bounded connector message stays visible with the diagnosis (Section 5.11).
+            assert.equal(capturedError.connector_error?.message, "rate limited");
+            // The connector's retryable:true is a claim with no retry authority.
+            assert.notEqual(capturedError.connector_error?.retryable, true);
             return true;
           }
         );
@@ -8838,13 +9435,13 @@ rl.on('line', (line) => {
         assert.equal(failedEvent.data.records_flushed, 0);
         assert.equal(failedEvent.data.buffered_records_dropped, 0);
         assert.equal(failedEvent.data.checkpoint_commit_status, "not_committed");
+        // The connector's bounded message is durable diagnosis (Section 5.11).
+        assert.equal(failedEvent.data.connector_error_message, "rate limited");
+        assert.notEqual(failedEvent.data.connector_error_retryable, true);
+        // The unsupported field's value must never reach a durable artifact.
         assert.ok(
-          !("connector_error_message" in failedEvent.data),
-          "unsupported DONE.error fields must not enter durable artifacts"
-        );
-        assert.ok(
-          !("connector_error_retryable" in failedEvent.data),
-          "unsupported DONE.error fields must not enter durable artifacts"
+          !JSON.stringify(runTimeline).includes("upstream_rate_limit"),
+          "an unsupported DONE.error field's value must not enter durable artifacts"
         );
       } finally {
         cleanup();
@@ -8853,8 +9450,11 @@ rl.on('line', (line) => {
     }
   );
 
+  // Section 5.8: successful DONE cannot carry a terminal connector error. This
+  // contradiction is a protocol failure and must not be published as a valid
+  // connector error. Failed-DONE message preservation is tested separately.
   await t.test(
-    "DONE(succeeded) with terminal error details is rejected as a protocol violation before success artifacts are recorded",
+    "DONE(succeeded) with terminal error details is a protocol violation before success artifacts are recorded",
     async () => {
       const server = await startTestServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
       const { asPort, rsPort } = server;
@@ -8911,14 +9511,8 @@ rl.on('line', (line) => {
         assert.equal(failedEvent.data.records_flushed, 0);
         assert.equal(failedEvent.data.buffered_records_dropped, 0);
         assert.equal(failedEvent.data.checkpoint_commit_status, "not_committed");
-        assert.ok(
-          !("connector_error_message" in failedEvent.data),
-          "contradictory DONE(succeeded)+error details must not enter durable artifacts"
-        );
-        assert.ok(
-          !("connector_error_retryable" in failedEvent.data),
-          "contradictory DONE(succeeded)+error details must not enter durable artifacts"
-        );
+        assert.ok(!("connector_error_message" in failedEvent.data));
+        assert.ok(!("connector_error_retryable" in failedEvent.data));
       } finally {
         cleanup();
         await closeServer(server);
@@ -10975,25 +11569,26 @@ function testSourceIdForConnector(connectorId: string): string {
 }
 
 function withTestSourceDeclaration(manifest: ConnectorManifest): ConnectorManifest {
-  const streams = asArray(manifest.streams).map((stream) => {
-    const streamRecord = asRecord(stream);
-    return {
-      ...streamRecord,
-      selection: {
-        fields: true,
-        resources: true,
+  const declared = asRecord(
+    withFixtureSourceDeclaration(
+      {
+        ...manifest,
+        streams: asArray(manifest.streams).map((stream) => ({
+          ...asRecord(stream),
+          selection: { fields: true, resources: true },
+        })),
       },
-    };
-  });
+      {
+        sourceId: testSourceIdForConnector(manifest.connector_id),
+      }
+    )
+  );
   return {
     ...manifest,
     source_declaration: {
+      ...asRecord(declared.source_declaration),
       declaration_version: `collection-profile-test:${manifest.connector_id}:${manifest.version}`,
-      display: { name: manifest.display_name },
-      protocol_version: manifest.protocol_version,
       publisher: { id: "https://sources.example/publishers/collection-profile-tests" },
-      source: { id: testSourceIdForConnector(manifest.connector_id), kind: "connector" },
-      streams,
     },
   };
 }

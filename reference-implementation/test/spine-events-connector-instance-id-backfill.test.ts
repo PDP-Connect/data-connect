@@ -42,6 +42,7 @@ import { closeDb, getDb, initDb } from "../server/db.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { getConnectorSummaryForRoute } from "../server/ref-control.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 // `getConnectorSummaryEvidence`'s return is genuinely `| null` (an absent
 // connector instance) — every call in this file expects a real row to have
@@ -474,7 +475,7 @@ test(
 
 // ─── Postgres (gated) ───────────────────────────────────────────────────
 
-const POSTGRES_URL = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 
 function postgresUrl(): string {
   assert.ok(POSTGRES_URL, "PostgreSQL test requires PDPP_TEST_POSTGRES_URL");

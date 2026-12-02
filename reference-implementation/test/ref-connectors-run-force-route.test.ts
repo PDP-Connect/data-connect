@@ -10,6 +10,8 @@ const DRAFT_NOT_ADMITTED = /draft connection not admitted/;
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { RunAdmission } from "../runtime/controller.ts";
+import { closeDb, initDb } from "../server/db.ts";
+import { createSqliteConnectorDetailGapStore } from "../server/stores/connector-detail-gap-store.ts";
 import type { MountOwnerConnectionRunContext } from "../server/routes/owner-connection-run.ts";
 import { mountOwnerConnectionRun } from "../server/routes/owner-connection-run.ts";
 import type { MountRefConnectorsContext } from "../server/routes/ref-connectors.ts";
@@ -83,6 +85,7 @@ interface ResumeHookCall {
 function buildHarness(
   mount: MountRefRun,
   harnessOptions: {
+    clearDefaultAccountTombstone?: (input: { connectorId: string; ownerSubjectId: string }) => boolean;
     draftConnectionId?: string;
     resumeHistoricalArchiveConnectionIfPaused?: (input: ResumeHookCall) => Promise<boolean>;
   } = {}
@@ -110,6 +113,9 @@ function buildHarness(
   };
   const ctx: MountRefConnectorsContext = {
     canonicalConnectorKey: (value) => value ?? null,
+    ...(harnessOptions.clearDefaultAccountTombstone
+      ? { clearDefaultAccountTombstone: harnessOptions.clearDefaultAccountTombstone }
+      : {}),
     createRequestConnectorInstanceStore: () => {
       throw new Error("createRequestConnectorInstanceStore is not used by this route family");
     },
@@ -343,7 +349,7 @@ function buildOwnerHarness() {
           body,
           params: { connectionId: "cin_chatgpt", ...params },
           query: {},
-          tokenInfo: { client_id: "cli_longview", pdpp_token_kind: "owner", subject_id: "owner_local" },
+          tokenInfo: { client_id: "pdpp_cli", pdpp_token_kind: "owner", subject_id: "owner_local" },
         },
         res
       );
@@ -428,6 +434,40 @@ test("POST /_ref/connectors/:id/run forwards explicit force override to the cont
   assert.equal(firstEvent.event_type, "owner_agent.connection.run");
   assert.equal(firstEvent.data?.forced, true);
   assert.equal(firstEvent.data?.connection_id, "cin_chatgpt");
+});
+
+test("POST /_ref/connectors/:id/run clears the default-account tombstone, and audits it", async () => {
+  const cleared: { connectorId: string; ownerSubjectId: string }[] = [];
+  const harness = buildHarness(mountRefConnectorRun, {
+    clearDefaultAccountTombstone: (input) => {
+      cleared.push(input);
+      return true;
+    },
+  });
+
+  const res = await harness.invoke({ params: { connectorId: "amazon" } });
+
+  assert.equal(res.statusCode, 202);
+  assert.deepEqual(cleared, [{ connectorId: "amazon", ownerSubjectId: "owner_local" }]);
+  assert.equal(harness.calls.resolveOwnerConnectorNamespace.length, 1);
+  const [firstEvent] = harness.calls.emitSpineEvent;
+  assert.ok(firstEvent);
+  assert.equal((firstEvent.data as Record<string, unknown> | undefined)?.tombstone_cleared, true);
+});
+
+test("POST /_ref/connections/:id/run never clears a tombstone (only the explicit connector connect does)", async () => {
+  let called = false;
+  const harness = buildHarness(mountRefConnectionRun, {
+    clearDefaultAccountTombstone: () => {
+      called = true;
+      return true;
+    },
+  });
+
+  const res = await harness.invoke({ params: { connectorInstanceId: "cin_chatgpt" } });
+
+  assert.equal(res.statusCode, 202);
+  assert.equal(called, false);
 });
 
 test("POST /_ref/connections/:id/run uses the typed draft enrollment admission", async () => {
@@ -767,4 +807,42 @@ test("POST /_ref/connections/:id/run resumes a paused historical_archive row bef
   assert.deepEqual(harness.calls.resumeHistoricalArchiveConnectionIfPaused, [
     { connectorInstanceId: "cin_recovered_archive_setup", ownerSubjectId: "owner_local" },
   ]);
+});
+
+
+test("an explicit older-item retry requeues only recoverable terminal gaps on the requested connection", async () => {
+  initDb(":memory:");
+  try {
+    const store = createSqliteConnectorDetailGapStore();
+    async function terminalGap(connection: string, reason: string, retryable: boolean) {
+      const gap = await store.upsertPendingGap({
+        connectorId: "chatgpt",
+        connectorInstanceId: connection,
+        recordKey: reason,
+        reason,
+        retryable,
+        stream: "messages",
+      });
+      assert.ok(gap);
+      await store.markGapStatus(gap.gap_id, "terminal", { reason });
+      return gap.gap_id;
+    }
+    const parked = await terminalGap("cin_one", "quarantined", true);
+    const exhausted = await terminalGap("cin_one", "retry_exhausted", true);
+    const permanent = await terminalGap("cin_one", "not_found", false);
+    const other = await terminalGap("cin_two", "quarantined", true);
+    const params = { connectorInstanceId: "cin_one" };
+    const harness = buildHarness(mountRefConnectionRun);
+
+    assert.equal((await harness.invoke({ params })).statusCode, 202);
+    assert.equal((await store.getGapById(parked))?.status, "terminal");
+    assert.equal((await harness.invoke({ params, body: { retry_older_items: true } })).statusCode, 202);
+    assert.equal((await store.getGapById(parked))?.status, "pending");
+    assert.equal((await store.getGapById(exhausted))?.status, "pending");
+    assert.equal((await store.getGapById(permanent))?.status, "terminal");
+    assert.equal((await store.getGapById(other))?.status, "terminal");
+    assert.equal(harness.calls.runNow.length, 2);
+  } finally {
+    closeDb();
+  }
 });
