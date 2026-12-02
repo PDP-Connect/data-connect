@@ -301,6 +301,7 @@ interface ArtifactBody {
 // where the endpoint-specific shape varies, matching how the real routes
 // return plain JSON with no shared response schema.
 interface ManualUploadBody {
+  already_imported?: boolean;
   accepted_file_extensions?: string[];
   accepted_file_names?: string[];
   acquisition_methods?: { platform?: string; posture?: string }[];
@@ -314,7 +315,7 @@ interface ManualUploadBody {
   };
   display_name?: string;
   duplicate?: { connection_id?: string } | null;
-  error?: { code?: string; param?: string; message?: string };
+  error?: { code?: string; param?: string; message?: string; already_imported?: boolean };
   help_url?: string;
   label?: string;
   large_file_fallback?: string;
@@ -1325,18 +1326,54 @@ test("abandoned and rejected sets release their uploaded bytes", async () => {
   });
 });
 
-test("the same set submitted concurrently in different file order starts one run, scoped to its source", async () => {
+test("a direct request cannot publish two files for one import", async () => {
+  await withServer(async ({ asUrl }) => {
+    await registerConnector(asUrl, "strava");
+    const cookie = await login(asUrl);
+    const ids = await stagedSetFiles(asUrl, cookie, "strava", [
+      { name: "activities.csv", data: STRAVA_ROWS },
+      { name: "older.csv", data: STRAVA_ROWS.replaceAll("2026", "2025") },
+    ]);
+    const result = await finishSet(asUrl, cookie, "strava", ids);
+    assert.equal(result.status, 400, result.text);
+    assert.match(asBody(result.body).error?.message ?? "", /Strava takes one export file at a time/);
+    assert.equal(getDb().prepare("SELECT COUNT(*) AS count FROM manual_import_sets").get()?.count, 0);
+  });
+});
+
+test("an older export imports despite a saved incremental checkpoint", async () => {
+  await withServer(async ({ asUrl }) => {
+    await registerConnector(asUrl, "strava");
+    const cookie = await login(asUrl);
+    const first = await createDraft(asUrl, cookie, "strava", "activities.csv", STRAVA_ROWS);
+    assert.equal(first.status, 201, first.text);
+    const { connection_id, batch_id } = asBody(first.body);
+    const id = requireConnectionId(connection_id);
+    await runTimelineImport(asUrl, cookie, id, "completed", batch_id);
+    const checkpoint = JSON.stringify({ last_start_time: "2026-11-30T00:00:00Z" });
+    getDb().prepare(`INSERT INTO connector_state(connector_id, connector_instance_id, stream, state_json)
+      VALUES ('strava', ?, 'activities', ?) ON CONFLICT(connector_instance_id, stream)
+      DO UPDATE SET state_json = excluded.state_json`).run(id, checkpoint);
+    const older = STRAVA_ROWS.replaceAll("2026", "2025").replace("1001", "3001").replace("1002", "3002");
+    const next = await createDraft(asUrl, cookie, "strava", "activities.csv", older, { connectionId: id });
+    assert.equal(next.status, 201, next.text);
+    const nextId = asBody(next.body).batch_id;
+    await runTimelineImport(asUrl, cookie, id, "completed", nextId);
+    assert.equal(getDb().prepare("SELECT accepted_count FROM acquisition_batches WHERE batch_id = ?").get(nextId)?.accepted_count, 2);
+    assert.equal(getDb().prepare("SELECT state_json FROM connector_state WHERE connector_instance_id = ? AND stream = 'activities'").get(id)?.state_json, checkpoint);
+  }, { connectorPathResolver: () => process.env.PDPP_REPRO_STRAVA_ENTRYPOINT ??
+    fileURLToPath(import.meta.resolve("@pdpp/polyfill-connectors/connectors/strava")) });
+});
+
+test("the same export submitted concurrently starts one run, scoped to its source", async () => {
   await withServer(
     async ({ asUrl, tmp }) => {
       await registerConnector(asUrl, "google_maps");
       const cookie = await login(asUrl);
-      const files = [
-        { name: "Timeline.json", data: VALID_TIMELINE_BODY },
-        { name: "Records.json", data: VALID_TIMELINE_BODY },
-      ];
+      const files = [{ name: "Timeline.json", data: VALID_TIMELINE_BODY }];
       const [a, b] = await Promise.all([
         stagedSetFiles(asUrl, cookie, "google-maps", files),
-        stagedSetFiles(asUrl, cookie, "google-maps", [...files].reverse()),
+        stagedSetFiles(asUrl, cookie, "google-maps", files),
       ]);
       const replies = await Promise.all([
         finishSet(asUrl, cookie, "google-maps", a),
@@ -1347,11 +1384,12 @@ test("the same set submitted concurrently in different file order starts one run
       assert.equal(replies.filter((reply) => reply.status === 201).length, 1);
       const other = replies.find((reply) => reply !== winner);
       assert.ok(other && (other.status === 409 || other.status === 200), other?.text ?? "Missing duplicate response");
+      if (other.status === 200) assert.equal(asBody(other.body).already_imported, false);
       const { import_set_id: setId, connection_id: connectionId } = asBody(winner.body);
       assert.ok(setId && connectionId);
-      assert.deepEqual(readdirSync(join(tmp, "imports", "_sets", setId)).sort(), ["Records.json", "Timeline.json"]);
+      assert.deepEqual(readdirSync(join(tmp, "imports", "_sets", setId)), ["Timeline.json"]);
 
-      const unrelated = await createDraft(asUrl, cookie, "google-maps", "Timeline.json", VALID_TIMELINE_BODY);
+      const unrelated = await createDraft(asUrl, cookie, "google-maps", "Records.json", VALID_TIMELINE_BODY);
       const unrelatedId = requireConnectionId(asBody(unrelated.body).connection_id);
       assert.equal((await startImport(asUrl, cookie, unrelatedId, setId)).status, 404);
       const runs = await Promise.all([
@@ -1374,7 +1412,7 @@ test("the same set submitted concurrently in different file order starts one run
 });
 
 const fitbitEntrypoint = process.env.PDPP_REPRO_FITBIT_ENTRYPOINT;
-test("published Fitbit joins numbered parts in one set, and a scores-only set stays retryable", {
+test("Fitbit multipart publication is refused and a scores-only export stays retryable", {
   skip: !fitbitEntrypoint && "Set PDPP_REPRO_FITBIT_ENTRYPOINT to the pinned Fitbit collection profile",
 }, async () => {
   await withServer(
@@ -1416,15 +1454,9 @@ test("published Fitbit joins numbered parts in one set, and a scores-only set st
       };
       const staged = await stagedSetFiles(asUrl, cookie, "fitbit", [logs, scores]);
       const joined = await finishSet(asUrl, cookie, "fitbit", staged);
-      assert.equal(joined.status, 201, joined.text);
-      const set = asBody(joined.body);
-      const connectionId = requireConnectionId(set.connection_id);
-      assert.ok(set.import_set_id);
-      await runTimelineImport(asUrl, cookie, connectionId, "completed", set.import_set_id);
-      const row = getDb()
-        .prepare("SELECT record_json FROM records WHERE connector_instance_id = ? AND stream = 'sleep'")
-        .get(connectionId) as { record_json: string };
-      assert.match(row?.record_json ?? "", /"sleep_score":81/);
+      assert.equal(joined.status, 400, joined.text);
+      assert.match(joined.text, /takes one export file at a time/);
+      assert.equal(getDb().prepare("SELECT COUNT(*) AS count FROM manual_import_sets").get()?.count, 0);
 
       const empty = await createDraft(asUrl, cookie, "fitbit", scores.name, scores.data);
       const emptySet = asBody(empty.body);
@@ -1474,6 +1506,7 @@ test("staged duplicate upload points at the existing receipt without creating a 
     const secondDoneBody = asBody(secondDone.body);
     assert.equal(secondDone.status, 200, secondDone.text);
     assert.equal(secondDoneBody.status, "duplicate");
+    assert.equal(secondDoneBody.error?.already_imported, true);
     assert.equal(secondDoneBody.connection_id, firstDoneBody.connection_id);
     assert.equal(secondDoneBody.next_step?.kind, "show_status");
 

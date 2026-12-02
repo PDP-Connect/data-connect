@@ -114,9 +114,9 @@ export async function findClaimedManualImportSetIds(ids: readonly string[]): Pro
   return new Set(claimed.map(({ set_id }) => set_id));
 }
 
-export async function findManualImportSet(identity: SetIdentity, importedOnly = false): Promise<ImportSet | null> {
-  const [set] = await rows<ImportSet>(
-    `SELECT set_id, connection_id, run_id FROM manual_import_sets
+export async function findManualImportSet(identity: SetIdentity, importedOnly = false): Promise<(ImportSet & { imported: number | boolean }) | null> {
+  const [set] = await rows<ImportSet & { imported: number | boolean }>(
+    `SELECT set_id, connection_id, run_id, ${IMPORTED_MANUAL_SET} AS imported FROM manual_import_sets
        WHERE owner_subject_id = ? AND connector_id = ? AND set_hash = ? AND released = 0
        ${importedOnly ? `AND ${IMPORTED_MANUAL_SET}` : ""}`,
     [identity.ownerSubjectId, identity.connectorId, identity.hash]

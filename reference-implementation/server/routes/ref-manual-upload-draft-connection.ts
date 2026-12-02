@@ -28,7 +28,7 @@ import {
   manualUploadSetupFromManifest,
 } from "../connection-setup-plan.ts";
 import { cleanUnclaimedManualImportSets } from "../manual-import-set-deletion.ts";
-import { MAX_MANUAL_IMPORT_FILES, manualUploadMaxBytes } from "../manual-upload-limits.ts";
+import { MAX_MANUAL_IMPORT_FILES, manualUploadMaxBytes, manualUploadSingleFileMessage } from "../manual-upload-limits.ts";
 import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract.ts";
 
 import {
@@ -857,7 +857,7 @@ async function publishManualImportSet(
   artifacts: readonly (Pick<ManualUploadArtifact, "artifactSha256" | "fileName" | "stagingPath" | "validation"> & {
     artifactId?: string;
   })[]
-): Promise<{ batchId: string; connectionId: string | null; duplicate: boolean }> {
+): Promise<{ batchId: string; connectionId: string | null; duplicate: boolean; alreadyImported: boolean }> {
   const pairs = artifacts.map((artifact) => [artifact.fileName, artifact.artifactSha256 ?? ""] as const);
   if (!pairs.length || pairs.some(([, hash]) => !hash) || new Set(pairs.map(([name]) => name)).size !== pairs.length) {
     throw Object.assign(new Error("Choose files with distinct filenames."), { code: "import_file_name_rejected" });
@@ -871,7 +871,12 @@ async function publishManualImportSet(
   const id = await claimManualImportSet(identity);
   if (!id) {
     const existing = await findManualImportSet(identity);
-    return { batchId: existing?.set_id ?? "", connectionId: existing?.connection_id ?? null, duplicate: true };
+    return {
+      batchId: existing?.set_id ?? "",
+      connectionId: existing?.connection_id ?? null,
+      duplicate: true,
+      alreadyImported: Boolean(existing?.imported),
+    };
   }
 
   const directory = manualImportSetDirectory(ctx.importBaseDir, id);
@@ -936,7 +941,7 @@ async function publishManualImportSet(
         });
       })
     );
-    return { batchId: id, connectionId, duplicate: false };
+    return { batchId: id, connectionId, duplicate: false, alreadyImported: false };
   } catch (err) {
     if (await releaseManualImportSet(id)) {
       await rm(directory, { force: true, recursive: true });
@@ -1073,7 +1078,7 @@ async function validateAndStageArtifact(
       await artifactStore.update(args.artifactId, {
         acquisitionBatchId: result.connectionId ? result.batchId : null,
         connectorInstanceId: result.connectionId,
-        error: { code: "import_file_duplicate" },
+        error: { code: "import_file_duplicate", already_imported: result.alreadyImported },
         status: "duplicate",
         validation,
       });
@@ -1607,7 +1612,7 @@ function mountPostManualImportSet(app: AppLike, ctx: MountRefManualUploadDraftCo
         new Set(ids).size !== ids.length ||
         ids.some((id) => typeof id !== "string" || !ARTIFACT_ID_RE.test(id))
       ) {
-        ctx.pdppError(res, 400, "manual_upload_invalid_set", `Choose up to ${MAX_MANUAL_IMPORT_FILES} files for one import.`);
+        ctx.pdppError(res, 400, "manual_upload_invalid_set", "Choose the export file again.");
         return;
       }
       const artifactStore = ctx.createRequestManualUploadArtifactStore();
@@ -1653,6 +1658,17 @@ function mountPostManualImportSet(app: AppLike, ctx: MountRefManualUploadDraftCo
           res.status(200).json({ discarded: true });
           return;
         }
+        const manifest = await resolveManualUploadConnectorManifest(ctx, connectorId);
+        const setup = await requireManualUploadSetup(ctx, req, res, { connectorId, manifest, ownerSubjectId });
+        if (!setup) return;
+        if (pending.length > 1) {
+          await cleanUnpublished();
+          ctx.pdppError(
+            res, 400, "manual_upload_invalid_set",
+            manualUploadSingleFileMessage(displayNameForConnector(connectorId, manifest))
+          );
+          return;
+        }
         const failed = pending.find((artifact) => artifact.status === "failed");
         if (failed) {
           await cleanUnpublished();
@@ -1666,9 +1682,6 @@ function mountPostManualImportSet(app: AppLike, ctx: MountRefManualUploadDraftCo
           return;
         }
 
-        const manifest = await resolveManualUploadConnectorManifest(ctx, connectorId);
-        const setup = await requireManualUploadSetup(ctx, req, res, { connectorId, manifest, ownerSubjectId });
-        if (!setup) return;
         const targetConnectionId = optionalConnectionId(req);
         if (pending.some((artifact) => (artifact.connectorInstanceId ?? null) !== targetConnectionId)) {
           ctx.pdppError(res, 400, "manual_upload_invalid_set", "Choose the files again for this source.");
@@ -1695,6 +1708,7 @@ function mountPostManualImportSet(app: AppLike, ctx: MountRefManualUploadDraftCo
           connection_id: result.connectionId,
           import_set_id: result.batchId,
           duplicate: result.duplicate,
+          already_imported: result.alreadyImported,
         });
       } catch (err) {
         ctx.handleError(res, err);
@@ -1794,6 +1808,7 @@ function mountPostDraftConnection(app: AppLike, ctx: MountRefManualUploadDraftCo
           ownerSubjectId,
         });
         res.status(result.duplicate ? 200 : 201).json({
+          already_imported: result.alreadyImported,
           batch_id: result.batchId,
           connection_id: connectionId,
           connector_id: connectorId,
