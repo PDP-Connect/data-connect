@@ -16,7 +16,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use tauri::{AppHandle, Manager, Runtime, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager, Runtime, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
 const OWNER_CREDENTIAL_FILE: &str = "owner-credential";
 pub(crate) const OWNER_PASSWORD_OWNER_SET_MARKER_FILE: &str = "owner-password-owner-set.json";
@@ -1454,6 +1454,17 @@ fn open_owner_password_window(app: &AppHandle) {
     .build();
     match result {
         Ok(window) => {
+            let app = app.clone();
+            window.on_window_event(move |event| {
+                if !matches!(event, WindowEvent::Destroyed) {
+                    return;
+                }
+                if let Some(console) = app.get_webview_window(crate::unified::CONSOLE_WINDOW_LABEL) {
+                    let _ = console.eval(
+                        "window.dispatchEvent(new Event('dataconnect:password-window-closed'))",
+                    );
+                }
+            });
             let _ = window.show();
             let _ = window.set_focus();
         }

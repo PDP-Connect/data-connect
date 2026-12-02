@@ -50,7 +50,7 @@ const NEKO_SETTLING_MEDIA_DISPLAYABLE_RE =
   /const displayable = nekoMediaSettleSampleHasDisplayableFrame\(sample\)[\s\S]*if \(displayable && !mediaDisplayableRef\.current\) \{[\s\S]*setMediaDisplayable\(true\)[\s\S]*neko\.media\.displayable[\s\S]*if \(result\.status === "settled"\)/;
 const NEKO_STABLE_PRESENTATION_CONTAINER_RECT_RE =
   /stablePresentationContainerRect\(actualContainerRect,\s*presentationViewportInfo\)/;
-const NEKO_LOADING_OVERLAY_CLASS_RE = /className="absolute inset-0 z-20/;
+const NEKO_LOADING_OVERLAY_CLASS_RE = /className="rr-g-text-body absolute inset-0 z-20/;
 const NEKO_LOADING_OVERLAY_DATA_ATTR_RE = /data-pdpp-stream-loading/;
 const NEKO_VISUAL_QUALITY_IGNORES_OCCLUDED_MEDIA_RE =
   /node\.matches\("\[data-pdpp-stream-loading\]"\)[\s\S]*const issues = occluded \? \[\] : classifyVisualQualityIssues\(media\)/;

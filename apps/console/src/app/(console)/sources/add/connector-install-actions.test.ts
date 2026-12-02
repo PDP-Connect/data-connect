@@ -3,12 +3,11 @@
 
 import assert from "node:assert/strict";
 import test, { mock } from "node:test";
-import type { ConnectorInstallCatalogEntry } from "../../lib/connector-install-contract.ts";
+import { connectorInstallStatusFixture } from "../../lib/connector-install-fixtures.ts";
 
-const installed: string[] = [];
-let catalog: ConnectorInstallCatalogEntry[] = [];
+const installed = connectorInstallStatusFixture.data[0];
+const staleDigest = `sha256:${"1".repeat(64)}`;
 
-const noop = async () => undefined;
 let denyAccess = false;
 mock.module("next/cache", { namedExports: { revalidatePath() {} } });
 mock.module("../../lib/dashboard-access.ts", {
@@ -20,82 +19,67 @@ mock.module("../../lib/dashboard-access.ts", {
     },
   },
 });
-mock.module("../../lib/connector-install-client.ts", {
+mock.module("../../lib/verify-session.ts", { namedExports: { verifyDashboardSession: async () => undefined } });
+mock.module("../../lib/owner-token.ts", {
   namedExports: {
-    addConnectorLocalSource: noop,
-    installConnector: async (input: { connectorId: string; digest: string }) => {
-      installed.push(`${input.connectorId}@${input.digest}`);
+    getOwnerToken: async () => "fixture-owner",
+    getRsInternalUrl: () => "http://rs.invalid",
+    ReferenceServerUnreachableError: class extends Error {},
+    ResourceServerHttpError: class extends Error {
+      constructor(_path: string, _status: number, message: string) { super(message); }
     },
-    listConnectorInstallCatalog: async () => catalog,
-    reloadConnectorLocalSource: noop,
-    removeConnectorLocalSource: noop,
-    selectConnectorLocalSource: noop,
-    uninstallConnector: noop,
-    updateConnector: noop,
   },
 });
 const actions = import("./connector-install-actions.ts");
 
-const OLD = `sha256:${"1".repeat(64)}`;
-const NEW = `sha256:${"2".repeat(64)}`;
-
-function row(digest: string, latest: boolean): ConnectorInstallCatalogEntry {
-  return {
-    bindings: {},
-    connector_id: "github",
-    connector_key: "github",
-    digest,
-    latest,
-    version: latest ? "2.0.0" : "1.0.0",
-  };
-}
-
-test("installing a digest that is no longer the latest is refused at click time", async () => {
+test("the Add action sends only the chosen digest to the guarded install operation", async (t) => {
+  const request = t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ data: installed, object: "connector_install" }, { status: 201 }));
   const { installConnectorAction } = await actions;
-  installed.length = 0;
-  catalog = [row(OLD, false), row(NEW, true)];
-  const stale = await installConnectorAction("github", OLD);
-  assert.equal(stale.ok, false);
-  assert.deepEqual(installed, [], "a superseded digest must not reach the install call");
+  assert.deepEqual(await installConnectorAction("github", installed.digest), { ok: true });
+  assert.equal(request.mock.callCount(), 1);
+  assert.deepEqual(request.mock.calls[0]?.arguments, [
+    "http://rs.invalid/v1/owner/connector-install/install-for-add",
+    {
+      body: JSON.stringify({ connector_id: "github", digest: installed.digest }),
+      cache: "no-store",
+      headers: { Authorization: "Bearer fixture-owner", "content-type": "application/json" },
+      method: "POST",
+    },
+  ]);
 });
 
-test("installing the current latest digest goes through", async () => {
+test("the action reports a stale release without installing the new release automatically", async (t) => {
+  const request = t.mock.method(globalThis, "fetch", async () => Response.json(
+    { error: { code: "connector_add_release_changed", message: "A newer version of this service is available." } },
+    { status: 409 }
+  ));
   const { installConnectorAction } = await actions;
-  installed.length = 0;
-  catalog = [row(OLD, false), row(NEW, true)];
-  assert.deepEqual(await installConnectorAction("github", NEW), { ok: true });
-  assert.deepEqual(installed, [`github@${NEW}`]);
+  const result = await installConnectorAction("github", staleDigest);
+  assert.ok(!result.ok && "releaseChanged" in result && result.releaseChanged);
+  assert.equal(request.mock.callCount(), 1);
 });
 
-test("a package that left the catalog is reported as gone, not as superseded", async () => {
+test("the action returns an install failure when the server cannot register the manifest", async (t) => {
+  t.mock.method(globalThis, "fetch", async () => Response.json(
+    { error: { code: "server_error", message: "Could not register the manifest" } },
+    { status: 500 }
+  ));
   const { installConnectorAction } = await actions;
-  installed.length = 0;
-  catalog = [];
-  const result = await installConnectorAction("github", OLD);
+  const result = await installConnectorAction("github", installed.digest);
   assert.equal(result.ok, false);
-  assert.ok(!result.ok);
-  assert.match(result.message, /no longer listed/i);
-  assert.doesNotMatch(result.message, /newer/i);
-  assert.deepEqual(installed, []);
+  assert.ok(!("downloadFailed" in result));
+  assert.ok(!("releaseChanged" in result));
 });
 
-test("a superseded digest is still reported as a newer version", async () => {
+test("a request without dashboard access never reaches the install call", async (t) => {
+  const request = t.mock.method(globalThis, "fetch", async () => assert.fail("unexpected request"));
   const { installConnectorAction } = await actions;
-  catalog = [row(OLD, false), row(NEW, true)];
-  const result = await installConnectorAction("github", OLD);
-  assert.ok(!result.ok);
-  assert.match(result.message, /newer/i);
-});
-
-test("a request without dashboard access never reaches the catalog or the install call", async () => {
-  const { installConnectorAction } = await actions;
-  installed.length = 0;
-  catalog = [row(NEW, true)];
   denyAccess = true;
   try {
-    await assert.rejects(installConnectorAction("github", NEW), /redirect:\/sign-in/);
+    await assert.rejects(installConnectorAction("github", installed.digest), /redirect:\/sign-in/);
   } finally {
     denyAccess = false;
   }
-  assert.deepEqual(installed, []);
+  assert.equal(request.mock.callCount(), 0);
 });

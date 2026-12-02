@@ -10,6 +10,7 @@ import {
 } from "./connector-install-contract.ts";
 
 export interface ConnectorInstallLifecycle {
+  readonly browserSetupUnavailable?: true;
   readonly catalog: ConnectorInstallCatalogEntry | null;
   readonly installed: ConnectorInstallStatus | null;
 }

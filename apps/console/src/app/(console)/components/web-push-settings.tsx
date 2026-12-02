@@ -855,7 +855,7 @@ export function WebPushSettings({
     return <section aria-label="Notification settings" className="grid gap-4">
       {setupNotice ?? (blocked ? <>
         <p>This browser is blocking notifications from DataConnect.</p>
-        <p className="text-sm text-muted-foreground">{notificationSettingsSteps(browserAgent)[0]}<br />{notificationSettingsSteps(browserAgent)[1]}</p>
+        <p className="rr-g-text-body text-muted-foreground">{notificationSettingsSteps(browserAgent)[0]}<br />{notificationSettingsSteps(browserAgent)[1]}</p>
         <Button tone="outlined" disabled={Boolean(practice)} onClick={() => window.location.reload()}>Check again</Button>
       </> : unsupported ? <>
         <p>This browser can’t receive notifications.</p>
@@ -879,11 +879,11 @@ export function WebPushSettings({
     <section aria-label="Notification settings" className="grid gap-4">
       {cleanupNotice}
       {unavailable ? (
-        <p className="text-[15px] text-muted-foreground">
+        <p className="rr-g-text-body text-muted-foreground">
           {unavailableSentence(unavailable, !(config.enabled && config.public_key))}
         </p>
       ) : checking ? (
-        <p aria-live="polite" className="text-[15px] text-muted-foreground" role="status">Checking this device…</p>
+        <p aria-live="polite" className="rr-g-text-body text-muted-foreground" role="status">Checking this device…</p>
       ) : null}
 
       {!unavailable && !checking && !enabled ? (
@@ -904,10 +904,10 @@ export function WebPushSettings({
             const confirming = confirmingEndpoint === subscription.endpoint;
             return (
               <li className="grid gap-2 py-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center" key={subscription.endpoint}>
-                <p className="text-[15px] text-foreground">{label}</p>
+                <p className="rr-g-text-body text-foreground">{label}</p>
                 {confirming ? (
                   <div aria-label={`Turn off notifications for ${label}`} className="grid gap-2 sm:col-span-2" role="alertdialog">
-                    <p className="text-[13px] text-muted-foreground">Turn off notifications for {label}? This device will stop receiving them.</p>
+                    <p className="rr-g-text-small text-muted-foreground">Turn off notifications for {label}? This device will stop receiving them.</p>
                     <div className="flex flex-wrap gap-2">
                       <Button tone="danger" disabled={busy} onClick={() => void disable(subscription.endpoint)} type="button">Turn off</Button>
                       <Button tone="outlined" onClick={() => setConfirmingEndpoint(null)} type="button">Cancel</Button>
@@ -928,7 +928,7 @@ export function WebPushSettings({
           if (event.currentTarget.open) void refreshSubscriptionState();
         }}
       >
-        <summary className="min-h-11 cursor-pointer py-3 text-[13px] text-muted-foreground">Notification devices and diagnostics</summary>
+        <summary className="rr-g-text-small min-h-11 cursor-pointer py-3 text-muted-foreground">Notification devices and diagnostics</summary>
         <WebPushSetupDetails
           busy={busy}
           caveat={caveat}
@@ -1017,7 +1017,7 @@ function WebPushSetupDetails({
           Server environment: <code>PDPP_WEB_PUSH_VAPID_PUBLIC_KEY</code> and <code>PDPP_WEB_PUSH_VAPID_PRIVATE_KEY</code>.
         </p>
       ) : null}
-      <div className="mt-4 grid gap-3 text-[13px] text-muted-foreground md:grid-cols-3">
+      <div className="rr-g-text-small mt-4 grid gap-3 text-muted-foreground md:grid-cols-3">
         <p><strong className="text-foreground">Only owner-action alerts.</strong> Notifications are for sign-ins and syncs that need your attention.</p>
         <p><strong className="text-foreground">Headline only.</strong> The message does not contain private data and brings you back to the console for details.</p>
         <p><strong className="text-foreground">Per device.</strong> Each phone, computer, and app must be enabled separately.</p>
@@ -1026,7 +1026,7 @@ function WebPushSetupDetails({
         <div className="mt-4 grid gap-2 border-border/60 border-t pt-3">
           {confirmingEndpoint === endpoint ? (
             <div aria-label="Remove this browser's old subscription" className="grid gap-2" role="alertdialog">
-              <p className="text-[13px] text-muted-foreground">Remove this browser&apos;s old subscription?</p>
+              <p className="rr-g-text-small text-muted-foreground">Remove this browser&apos;s old subscription?</p>
               <div className="flex gap-2">
                 <Button tone="danger" disabled={busy} onClick={() => onDisable(endpoint)} type="button">Remove subscription</Button>
                 <Button tone="outlined" onClick={onCancelRemoval} type="button">Cancel</Button>

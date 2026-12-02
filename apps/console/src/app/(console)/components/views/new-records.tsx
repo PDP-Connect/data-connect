@@ -86,7 +86,7 @@ export function NewRecords({ entries, failed, hiddenKinds = [], now, kindSentenc
         {day === rows[index - 1]?.day ? null : (
           <p className="rr-g-record-day">{dayLabel(day, offset, now)}</p>
         )}
-        <RecordRow entry={entry} now={now} clockTime={clockLabel(entry.displayAt, offset)} detail={entry.preview?.author} kindSentence={kindSentences?.get(kindSentenceKey(entry.connectorId, entry.stream))} />
+        <RecordRow entry={entry} now={now} clockTime={clockLabel(entry.displayAt, offset)} kindSentence={kindSentences?.get(kindSentenceKey(entry.connectorId, entry.stream))} />
         {more ? (
           <a className="rr-g-row__more hover:underline" href={entry.connectionId ? `/explore?connection=${encodeURIComponent(entry.connectionId)}` : "/explore"}>
             <span className="rr-g-second">{homeMoreRecords(more, moreFromName(sources, entry), partial)}</span>

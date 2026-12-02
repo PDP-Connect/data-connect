@@ -143,13 +143,13 @@ function verdictPresentation(verdict: Verdict): { label: string; body: string; t
       return {
         body: "Owner gate, origin, storage, embeddings, and refresh-token metadata all check out.",
         label: "Ready to share with Claude / ChatGPT",
-        toneClass: "border-[color:var(--success)]/30 bg-[color:var(--success-wash)] text-[color:var(--success)]",
+        toneClass: "border-[color:var(--success)]/30 bg-[color:var(--success-wash)] text-success",
       };
     case "attention":
       return {
         body: "Some rows are usable but suboptimal. Read the hints below.",
         label: "Attention needed before sharing",
-        toneClass: "border-[color:var(--warning)]/30 bg-[color:var(--warning-wash)] text-[color:var(--warning)]",
+        toneClass: "border-[color:var(--warning)]/30 bg-[color:var(--warning-wash)] text-warning",
       };
     case "blocked":
       return {

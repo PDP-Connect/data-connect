@@ -21,7 +21,7 @@ export default function HomeLoading() {
     <RecordroomShellWithPalette>
       <LoadingRegion className="mx-auto max-w-6xl pb-8" label="this page">
         <header className="mb-8">
-          <h1 className="font-semibold text-[23px] leading-tight min-[860px]:text-[26px]">
+          <h1 className="text-title min-[860px]:text-title">
             <Bar className="h-7 w-56 max-w-[70%]" />
           </h1>
           <Bar className="mt-3 h-4 w-40" />

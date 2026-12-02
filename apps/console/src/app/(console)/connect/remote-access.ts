@@ -18,7 +18,7 @@ export function addressReach(origin: string): { kind: AddressKind; phrase: strin
   let host = url.hostname.toLowerCase().replace(/^\[|\]$/g, "");
   host = host.replace(/\.+$/, "");
   if (host === "0.0.0.0" || host === "::" || host === "") return { kind: "unusable", phrase: null };
-  if (host === "localhost" || host === "::1" || host.startsWith("127.")) return { kind: "this-computer", phrase: "only works on this computer" };
+  if (host === "localhost" || host.endsWith(".localhost") || host === "::1" || host.startsWith("127.") || host.startsWith("::ffff:7f")) return { kind: "this-computer", phrase: "only works on this computer" };
   const firstHextet = host.includes(":") ? Number.parseInt(host.split(":")[0] || "0", 16) : Number.NaN;
   const secondOctet = /^100\.(\d+)\./.exec(host)?.[1];
   const privateName =
