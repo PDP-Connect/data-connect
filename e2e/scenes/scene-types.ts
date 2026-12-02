@@ -192,8 +192,6 @@ export interface Scene {
   readonly image?: "deployed"
   /** Public reverse-proxy address forwarded by the scene browser; the harness serves on loopback. */
   readonly publicOrigin?: string
-  /** Configured address the console gives to collectors; browser requests still use loopback. */
-  readonly collectorOrigin?: string
   /** Set the disposable proof the desktop app gives its own console webview. */
   readonly localDesktop?: boolean
   /**

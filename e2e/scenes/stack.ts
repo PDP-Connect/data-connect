@@ -114,7 +114,7 @@ export function consoleBuildId(codeRoot: string): string | null {
   return existsSync(file) ? readFileSync(file, "utf8").trim() : null
 }
 
-type StackOptions = { root: string; launch: Launch; signal: AbortSignal; deployedImage?: boolean; dials?: Dials; localDesktop?: boolean; collectorOrigin?: string }
+type StackOptions = { root: string; launch: Launch; signal: AbortSignal; deployedImage?: boolean; dials?: Dials; localDesktop?: boolean }
 type StartedStack = Stack & { ports: number[]; proxies: DelayProxy[]; diagnostic: () => string }
 
 export async function startStack(options: StackOptions, codeRoot = repoRoot): Promise<StartedStack> {
@@ -132,7 +132,7 @@ export async function startStack(options: StackOptions, codeRoot = repoRoot): Pr
 
 async function startStackOn(
   ports: number[],
-  { root, launch, signal, deployedImage, dials = DEFAULT_DIALS, localDesktop, collectorOrigin }: StackOptions,
+  { root, launch, signal, deployedImage, dials = DEFAULT_DIALS, localDesktop }: StackOptions,
   codeRoot: string
 ): Promise<StartedStack> {
   const [asPort, rsPort, webPort, asProxyPort, rsProxyPort, cdpPort] = ports
@@ -224,7 +224,6 @@ async function startStackOn(
       extraEnv: {
         ...shared,
         NEXT_TELEMETRY_DISABLED: "1",
-        ...(collectorOrigin ? { PDPP_REFERENCE_ORIGIN: collectorOrigin } : {}),
         PDPP_AS_URL: `http://127.0.0.1:${asProxyPort}`,
         PDPP_RS_URL: `http://127.0.0.1:${rsProxyPort}`,
       },

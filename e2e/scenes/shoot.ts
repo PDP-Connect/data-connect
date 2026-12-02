@@ -235,6 +235,19 @@ async function capture(
     for (const theme of options.themes) {
       const viewport = SIZES[sizeName]
       const context = await browser.newContext({ extraHTTPHeaders: publicOriginHeaders(scene.publicOrigin), colorScheme: theme, deviceScaleFactor: sizeName === "phone" ? 2 : 1, hasTouch: sizeName === "phone", storageState, viewport })
+      if (scene.publicOrigin) {
+        const origin = new URL(scene.publicOrigin).origin
+        // The scene browser connects to loopback. Forward the origin a browser
+        // opening the external address would send with its console action.
+        await context.route(`${stack.baseUrl}/**`, async (route) => {
+          const headers = await route.request().allHeaders()
+          if (!headers["next-action"]) {
+            await route.continue()
+            return
+          }
+          await route.fulfill({ response: await route.fetch({ headers: { ...headers, origin } }) })
+        })
+      }
       await context.addInitScript(NAME_SHIM)
       await context.clock.setFixedTime(new Date(seeded.sceneNow()))
       for (const [index, scenePage] of pages.entries()) {
@@ -498,7 +511,7 @@ async function shootInto(options: ShootOptions): Promise<{ records: ShotRecord[]
       try {
         await runOwnedHarness(
           async ({ root, launch, signal }: { root: string; launch: never; signal: AbortSignal }) => {
-            const stack = await startStack({ collectorOrigin: current.collectorOrigin, deployedImage: current.image === "deployed", localDesktop: current.localDesktop, dials: options.dialsFor?.(current) ?? DEFAULT_DIALS, launch, root, signal }, options.codeRoot)
+            const stack = await startStack({ deployedImage: current.image === "deployed", localDesktop: current.localDesktop, dials: options.dialsFor?.(current) ?? DEFAULT_DIALS, launch, root, signal }, options.codeRoot)
             const owner = await browser.newContext()
             try {
               try {
