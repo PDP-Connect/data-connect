@@ -67,9 +67,9 @@ test("the console review, console picker and server pages use the shared approva
   // The purpose sentence and the account line are worded in one place for both programs.
   const reviewModel = read("../../apps/console/src/app/(console)/grants/approvals/[approvalId]/review-consent-model.ts");
   for (const [renderer, source, names] of [
-    [renderers[0]!, read(renderers[0]!), ["approvalPurpose", "approvalAccountLine"]],
+    [renderers[0]!, read(renderers[0]!), ["approvalPurpose", "connectionAccountLabels"]],
     [renderers[1]!, read(renderers[1]!), ["approvalPurpose"]],
-    ["review-consent-model.ts", reviewModel, ["approvalAccountLine"]],
+    ["review-consent-model.ts", reviewModel, ["connectionAccountLabels"]],
   ] as const) {
     const imports = source.split('} from "@pdpp/display";')[0] ?? "";
     for (const name of names) assert.match(imports, new RegExp(`\\b${name}\\b`), `${renderer} imports ${name}`);
@@ -78,10 +78,6 @@ test("the console review, console picker and server pages use the shared approva
     }
   }
   assert.equal(shared.approvalPurpose("Scene Assistant", "Plan meals."), "Scene Assistant says this is for: Plan meals.");
-  assert.equal(shared.approvalAccountLine("Work", "cin_0123456789abcdef", {}), "Work");
-  assert.equal(shared.approvalAccountLine("Work", "cin_0123456789abcdef", { collides: true }), "Work · Account ending in 89abcdef");
-  assert.equal(shared.approvalAccountLine(null, "cin_0123456789abcdef", { several: true }), "Account ending in 89abcdef");
-  assert.equal(shared.approvalAccountLine(null, "cin_0123456789abcdef", {}), "");
   // Only the server page asks for this tick, so only it carries the sentence; any copy of it would drift.
   const server = read(renderers[0]!);
   assert.match(server.split('} from "@pdpp/display";')[0] ?? "", /\bapprovalConfirmation\b/, "the server page imports the confirmation sentence");
@@ -96,4 +92,61 @@ test("the Allow bar's summary line is one shared sentence", async () => {
   assert.equal(approvalSummaryLine(1, approvalDuration("single_use")), "1 data source · once");
   // An end not known yet stays under "For how long"; the bar does not repeat it.
   assert.equal(approvalSummaryLine(3, approvalDuration("continuous")), "3 data sources");
+});
+
+test("approval purpose displays known codes, prefers free text and omits unknown codes and addresses", async () => {
+  const { approvalPurpose } = await import("@pdpp/display");
+  const app = "Practice Reader";
+  const code = "https://pdpp.dev/purpose/personalization";
+  assert.equal(approvalPurpose(app, null, code), "Practice Reader says this is for: to personalize what it shows you.");
+  assert.equal(approvalPurpose(app, null, "assist.search"), "Practice Reader says this is for: to find what you asked for.");
+  assert.equal(approvalPurpose(app, "Plan meals.", code), "Practice Reader says this is for: Plan meals.");
+  assert.equal(approvalPurpose(app, null, "unknown"), "");
+  assert.equal(approvalPurpose(app, null, "https://pdpp.dev/purpose/unknown"), "");
+  assert.equal(approvalPurpose(app, "https://example.test/purpose"), "");
+  assert.equal(approvalPurpose(app, "example.test/purpose"), "");
+  assert.equal(approvalPurpose(app, "", ""), "");
+});
+
+test("account labels prefer sign-in, then saved name, then added date", async () => {
+  const { connectionAccountLabels } = await import("@pdpp/display");
+  const service = "steam";
+  const addedAt = "2026-03-03T12:00:00Z";
+  const labels = connectionAccountLabels([
+    { id: "one", service, addedAt, displayName: "Work", accountIdentity: "practice@example.test" },
+    { id: "two", service, addedAt, displayName: "Work" },
+    { id: "three", service, addedAt, displayName: "Steam" },
+    { id: "cin_to_hide1234", service, displayName: "hide1234" },
+    { id: "cin_legacy5678", service: "mail", displayName: "Account · gacy5678" },
+  ]);
+  assert.deepEqual([...labels.values()], ["practice@example.test", "Work", "added 3 Mar", "", ""]);
+});
+
+test("same-name accounts get stable numbers from the complete account inventory", async () => {
+  const { connectionAccountLabels } = await import("@pdpp/display");
+  const first = { id: "cin_first1234", service: "steam", displayName: "Personal" };
+  const second = { ...first, id: "cin_second5678" };
+  const third = { ...first, id: "cin_third9012" };
+  for (const accounts of [[second, first], [third, second, first]]) {
+    const labels = connectionAccountLabels(accounts);
+    assert.equal(labels.get(first.id), "Personal · Account 1");
+    assert.equal(labels.get(second.id), "Personal · Account 2");
+    if (accounts.length === 3) assert.equal(labels.get(third.id), "Personal · Account 3");
+    assert.deepEqual(labels, connectionAccountLabels([...accounts].reverse()));
+    for (const account of accounts) assert.ok(!labels.get(account.id)?.includes(account.id.slice(-8)));
+  }
+});
+
+test("duplicate labels are numbered by added or first-seen time before id", async () => {
+  const { connectionAccountLabels } = await import("@pdpp/display");
+  const service = "notebook";
+  const displayName = "Work";
+  const labels = connectionAccountLabels([
+    { id: "earliest-id", service, displayName, addedAt: "2026-03-04T12:00:00Z" },
+    { id: "latest-id", service, displayName, firstSeenAt: "2026-03-03T12:00:00Z" },
+    { id: "middle-id", service, displayName },
+  ]);
+  assert.equal(labels.get("latest-id"), "Work · Account 1");
+  assert.equal(labels.get("earliest-id"), "Work · Account 2");
+  assert.equal(labels.get("middle-id"), "Work · Account 3");
 });

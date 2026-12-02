@@ -150,6 +150,19 @@ test("delete confirms by name, then posts the original id and active run", async
 	}, "run_test");
 });
 
+test("the desktop confirmation says where the records will be erased", async () => {
+  const { ConnectionDangerZone } = await component;
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const html = renderToStaticMarkup(createElement(ConnectionDangerZone, {
+    connectionId: "personal",
+    dataHome: "desktop",
+    displayName: "Practice source",
+    initialDialog: "delete",
+  }));
+  assert.match(html, /Erases every record from Practice source on this computer/);
+  assert.doesNotMatch(html, /on your server/);
+});
+
 test("two accounts keep deletion and active-run cancellation scoped to the selected account", async () => {
   const { ConnectionDangerZone } = await component;
   const container = dom.window.document.createElement("div");
@@ -177,7 +190,8 @@ test("two accounts keep deletion and active-run cancellation scoped to the selec
     const fields = new dom.window.FormData(forms[0]);
     assert.equal(fields.get("connection_id"), "personal");
     assert.equal(fields.get("cancel_run_id"), "personal-run");
-    assert.match(container.textContent ?? "", /other.*(account|connection).*session/i);
+    assert.doesNotMatch(container.textContent ?? "", /other.*(account|connection).*session/i);
+    assert.match(container.textContent ?? "", /Erases every record from Personal on your server/);
     assert.match(container.textContent ?? "", /copies they already took/i);
     assert.match(container.textContent ?? "", /future|stop.*receiv|no longer.*read/i);
   } finally {

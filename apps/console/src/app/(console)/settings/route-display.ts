@@ -188,7 +188,7 @@ export function recheckDelay(route: RouteDisplayInput, lifecyclePhase: string | 
  */
 export function journalUnreadableWarning(journalUnreadable?: number, journalScan?: "ok" | "unavailable"): string | null {
   if (journalScan === "unavailable") {
-    return "Remote-access records could not be read after a restart. An earlier address may still work; check your provider.";
+    return "DataConnect couldn’t check its remote access records. Check your provider before setting up an address.";
   }
   return (journalUnreadable ?? 0) > 0
     ? "Some remote-access records could not be read after a restart. An earlier address may still work; check your provider."

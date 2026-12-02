@@ -246,7 +246,7 @@ test("ephemeral local servers ignore leaked public-url env when computing metada
     quiet: true,
     rsPort: 0,
   });
-  const asUrl = `http://localhost:${server.asPort}`;
+  const asUrl = `http://127.0.0.1:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
 
   try {
@@ -1066,7 +1066,7 @@ test("provider metadata routes expose current honest capability set", async () =
     quiet: true,
     rsPort: 0,
   });
-  const asUrl = `http://localhost:${server.asPort}`;
+  const asUrl = `http://127.0.0.1:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
 
   try {

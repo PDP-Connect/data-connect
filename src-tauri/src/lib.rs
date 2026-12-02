@@ -141,12 +141,7 @@ pub fn run() {
             // The deep-link URL is forwarded automatically via the `deep-link`
             // cargo feature.
             #[cfg(desktop)]
-            if let Some(window) = _app.get_webview_window(unified::CONSOLE_WINDOW_LABEL) {
-                let _ = window.show();
-                let _ = window.set_focus();
-            } else {
-                unified::focus_or_bootstrap(_app.clone());
-            }
+            unified::focus_or_bootstrap(_app.clone());
         }))
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())

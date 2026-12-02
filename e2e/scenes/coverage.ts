@@ -134,6 +134,7 @@ export const coverage = {
     "question after Remove access": ["app-remove-confirm"],
     "44 apps, most not read lately": ["large-account"],
     "an app that can read many data sources": ["large-account"],
+    "approval distinguishes accounts with the same name": ["approval-same-account-labels"],
     "connect an app page": ["apps-connect-an-app"],
   } satisfies Record<string, Entry>,
   SignInHelper: {

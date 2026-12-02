@@ -394,7 +394,9 @@ test("settings show one explanation per choice, a narrow number, and only useful
 test("the unmeasured-completeness practice state uses the shared plain sentence and sync button", async () => {
   const document = (await renderDemo("unmeasured-completeness")).window.document;
   assert.match(document.querySelector('[data-testid="source-state-sentence"]')?.textContent ?? "", /^Synced 2 hours ago\.$/);
-  assert.ok([...document.querySelectorAll("button")].some((node) => node.textContent?.trim() === "Sync now"));
+  const sync = [...document.querySelectorAll("button")].find((node) => node.textContent?.trim() === "Sync now");
+  assert.ok(sync?.closest("section")?.textContent?.includes("Manage"));
+  assert.equal(document.querySelector('[data-testid="source-actions"]')?.textContent?.includes("Sync now") ?? false, false);
 });
 
 

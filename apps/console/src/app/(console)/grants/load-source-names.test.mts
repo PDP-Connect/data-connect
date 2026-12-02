@@ -42,5 +42,5 @@ test("an incomplete inventory read fails instead of presenting an empty inventor
 test("unnamed accounts share the source list’s account ordinals across inventory pages", async () => {
   fail = false;
   duplicateLabels = true;
-  assert.deepEqual([...(await loadSourceNames()).values()], ["Gmail · account 1", "Gmail · account 2"]);
+  assert.deepEqual([...(await loadSourceNames()).values()], ["Gmail · Account 2", "Gmail · Account 1"]);
 });

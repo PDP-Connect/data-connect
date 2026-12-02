@@ -19,14 +19,14 @@ export {
   formatOutboxAxis,
 } from "./health/axis-vocabulary.ts";
 export {
-  approvalAccountLine,
+  connectionAccountLabels,
+  type ConnectionAccount,
   approvalAllowed,
   approvalAppName,
   approvalRefused,
   approvalBreadth,
   approvalConfirmation,
   approvalCopies,
-  approvalDistinctAccounts,
   approvalDuration,
   approvalDurationWords,
   approvalHeadline,

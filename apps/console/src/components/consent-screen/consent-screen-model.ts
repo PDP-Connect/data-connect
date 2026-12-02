@@ -59,6 +59,7 @@ export interface ConsentStreamModel {
 
 export interface ConsentSourceModel {
   readonly account: string;
+  readonly accountLabel?: string;
   readonly connectionId?: string | null;
   /** Optional for compatibility with servers predating display identity. */
   readonly connectorId?: string;
@@ -67,13 +68,6 @@ export interface ConsentSourceModel {
   readonly name: string;
   readonly selectionValue: string;
   readonly streams: readonly ConsentStreamModel[];
-}
-
-/** Removes the duplicated source-name prefix from an owner-facing account label. */
-export function sourceAccountLabel(sourceName: string, account: string): string {
-  const normalize = (value: string) => value.replace(/[\p{P}\s]+/gu, "").toLocaleLowerCase();
-  const match = account.match(/^(.+?)\s*-\s*(.*)$/u);
-  return match && normalize(match[1] ?? "") === normalize(sourceName) ? match[2] ?? "" : account;
 }
 
 export function clientPublishedLinks(

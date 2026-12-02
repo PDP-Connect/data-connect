@@ -69,7 +69,7 @@ export const programCopy = {
   remoteRequired: "Other computers can’t use this address. To set up on another computer, open",
   waitingForSync: "Waiting for the first sync…",
   synced: (name: string) => `${name} synced.`,
-  startStep: "Run the sync command in the same terminal.",
+  startStep: "Then start syncing in the same terminal.",
   copySync: "Copy sync command",
   copied: "Copied",
   copyFailed: "Couldn’t copy. Use the sync command shown in your terminal.",

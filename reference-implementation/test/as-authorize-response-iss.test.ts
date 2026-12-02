@@ -16,10 +16,14 @@ import { fileURLToPath } from "node:url";
 import { buildAuthorizationResponseUrl } from "../server/authorization-response.ts";
 import { canonicalConnectorKeyFromManifest } from "../server/connector-key.ts";
 import { startServer } from "../server/index.ts";
+import { basicIntrospectionAuthorization } from "../server/introspection-http.ts";
 import { computeHostedMcpDecisionDigest } from "../server/routes/as-consent-ui-helpers.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { closeTestServer, type TestServer } from "./helpers/close-test-server.ts";
-import { TEST_INTROSPECTION_SERVER_OPTS } from "./helpers/introspection-test-credentials.ts";
+import {
+	TEST_INTROSPECTION_SERVER_OPTS,
+	TEST_RS_INTROSPECTION_CREDENTIALS,
+} from "./helpers/introspection-test-credentials.ts";
 
 const REDIRECT_URI = "https://client.example/callback";
 const REFERENCE_IMPL_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -186,6 +190,92 @@ test("metadata advertises authorization_response_iss_parameter_supported", async
 		assert.equal(body.authorization_response_iss_parameter_supported, true);
 	} finally {
 		await closeTestServer(server);
+	}
+});
+
+test("loopback discovery and authorization use the same issuer", async () => {
+	const server = await startTestServer({ ignoreAmbientPublicUrls: true });
+	try {
+		const { body, status } = await fetchJson(
+			`http://127.0.0.1:${server.rsPort}/.well-known/oauth-protected-resource`,
+		);
+		assert.equal(status, 200);
+		assert.deepEqual(body.authorization_servers, [`http://127.0.0.1:${server.asPort}`]);
+		const asUrl = (body.authorization_servers as string[])[0];
+		assert.ok(asUrl);
+		const issuer = await metadataIssuer(asUrl);
+		assert.equal(issuer, asUrl);
+		const clientId = await registerClient(asUrl);
+		const state = "loopback-discovery";
+		const challenge = await parkConsentChallenge(asUrl, clientId, state);
+		const rejected = await fetchJson(`${asUrl}/oauth/authorize/consent-challenges/${challenge}/reject`, {
+			body: "{}",
+			headers: { Accept: "application/json", "Content-Type": "application/json" },
+			method: "POST",
+		});
+		assert.equal(rejected.status, 200);
+		const redirect = new URL(str(rejected.body, "redirect_url"));
+		assertAuthorizationResponse(redirect, issuer, state);
+		const device = await fetchJson(`${asUrl}/oauth/device_authorization`, {
+			body: new URLSearchParams({ client_id: "pdpp_cli" }),
+			method: "POST",
+		});
+		assert.equal(device.status, 200);
+		const approval = await fetch(`${asUrl}/device/approve`, {
+			body: new URLSearchParams({ user_code: str(device.body, "user_code") }),
+			method: "POST",
+		});
+		assert.equal(approval.status, 200);
+		const token = await fetchJson(`${asUrl}/oauth/token`, {
+			body: new URLSearchParams({
+				client_id: "pdpp_cli",
+				device_code: str(device.body, "device_code"),
+				grant_type: "urn:ietf:params:oauth:grant-type:device_code",
+			}),
+			method: "POST",
+		});
+		assert.equal(token.status, 200);
+		const introspection = await fetchJson(`${asUrl}/introspect`, {
+			body: new URLSearchParams({ token: str(token.body, "access_token") }),
+			headers: { Authorization: basicIntrospectionAuthorization(TEST_RS_INTROSPECTION_CREDENTIALS) },
+			method: "POST",
+		});
+		assert.equal(introspection.status, 200);
+		assert.equal(introspection.body.active, true);
+		assert.equal(introspection.body.iss, issuer);
+	} finally {
+		await closeTestServer(server);
+	}
+});
+
+test("explicit issuer takes precedence over the loopback default", async () => {
+	const asIssuer = "https://issuer.example.test";
+	const server = await startTestServer({ asIssuer, bindHost: "127.0.0.1", ignoreAmbientPublicUrls: true });
+	try {
+		const { body, status } = await fetchJson(`http://127.0.0.1:${server.rsPort}/.well-known/oauth-protected-resource`);
+		assert.equal(status, 200);
+		assert.deepEqual(body.authorization_servers, [asIssuer]);
+	} finally {
+		await closeTestServer(server);
+	}
+});
+
+test("explicit AS public URL is advertised unchanged", async () => {
+	const asPublicUrl = "https://as.example.test";
+	const previous = process.env.AS_PUBLIC_URL;
+	process.env.AS_PUBLIC_URL = asPublicUrl;
+	try {
+		const server = await startTestServer({ ignoreAmbientPublicUrls: false });
+		try {
+			const { body, status } = await fetchJson(`http://127.0.0.1:${server.rsPort}/.well-known/oauth-protected-resource`);
+			assert.equal(status, 200);
+			assert.deepEqual(body.authorization_servers, [asPublicUrl]);
+		} finally {
+			await closeTestServer(server);
+		}
+	} finally {
+		if (previous === undefined) delete process.env.AS_PUBLIC_URL;
+		else process.env.AS_PUBLIC_URL = previous;
 	}
 });
 
