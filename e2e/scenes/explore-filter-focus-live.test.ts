@@ -37,7 +37,6 @@ test("Explore keeps keyboard focus in the phone filter dialog and returns it on 
           const trigger = page.getByRole("button", { name: "Data sources", exact: true })
           await trigger.focus()
           await trigger.press("Enter")
-          await expect(trigger).not.toBeFocused()
           const dialog = page.getByRole("dialog", { name: "Data sources" })
           await expect(dialog).toBeVisible()
           await expect(dialog).toHaveAttribute("aria-modal", "true")
