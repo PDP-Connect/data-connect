@@ -12,7 +12,7 @@ test("practice inputs cover mixed, 32 paused, and empty schedules", () => {
 });
 test("paused prints one sentence; local devices have no schedule choice", () => {
   const rows = buildSchedulePractice("mixed")!;
-  assert.equal(scheduleSentence(rows[4]!), "Paused");
+  assert.equal(scheduleSentence(rows[4]!), "Automatic sync is off");
   assert.equal(scheduleSentence(rows[3]!), "Only when you choose Sync now");
   assert.match(scheduleSentence(rows[5]!), /^Syncs when /);
   assert.equal(scheduleChoices(rows[5]!).length, 0);
@@ -68,4 +68,15 @@ test("the summary line counts with the right plurals and says 'on a schedule'", 
   assert.equal(scheduleSummaryLine(1, 1, false), "1 data source · 1 syncing on a schedule.");
   assert.equal(scheduleSummaryLine(6, 2, false), "6 data sources · 2 syncing on a schedule.");
   assert.equal(scheduleSummaryLine(3, 0, true), "3 data sources · 0 syncing on a schedule on this page.");
+});
+
+test("an overdue source waiting for browser sign-in does not promise a sync", () => {
+  const source = buildSchedulePractice("mixed")![0]!;
+  const waiting = { ...source, owner_state: { resolver: "needs_owner" }, rendered_verdict: { required_actions: [{ audience: "owner", kind: "reauth", surface: { kind: "browser_session" } }] }, schedule: { ...source.schedule!, next_due_at: "2020-01-01T00:00:00Z" } } as unknown as typeof source;
+  assert.equal(scheduleSentence(waiting), "Needs you to sign in again");
+});
+
+test("an owner-paused schedule uses the data source state wording", () => {
+  const source = buildSchedulePractice("mixed")![0]!;
+  assert.equal(scheduleSentence({ ...source, owner_state: { resolver: "owner_paused" } as typeof source.owner_state }), "Automatic sync is off");
 });

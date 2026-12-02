@@ -53,6 +53,8 @@ export interface SourceStatusWords {
 
 const FINAL_STOP = /\.$/;
 const POSSESSIVE_LABEL_PREFIX = /^your\s+/i;
+export const AUTOMATIC_SYNC_OFF = "Automatic sync is off";
+
 const BROWSER_SIGN_IN_SUFFIX = / \(Browser Sign-In\)$/i;
 type MatchedStatus = Omit<SourceStatusWords, "needsYou"> & { sentence: SourceStateSentence; problem: boolean; /** The owner must act, whether or not this page has an action to offer for it. */ needsOwner?: boolean };
 
@@ -278,7 +280,7 @@ function lifecycleRow(
           ? action("resume", "Resume", false)
           : action("repair_credential", "Resume", false)
         : action("resume", "Resume", false);
-    return { row: 10, words: "Paused", tone: "faint", action: pausedAction , sentence: { text: source.source_kind === "local_device" ? `Paused on ${source.local_device_progress?.device_name ?? "the computer that holds this data"}. Resume it there.` : source.status === "paused" ? `Paused. Your records${options.signInRepairAvailable ? ` and ${keptSecretWord(options.credentialKind)}` : ""} are kept.${when ? ` Last synced ${when}.` : ""}` : `Automatic sync is off.${when ? ` Last synced ${when}.` : ""}`, slot: null }, problem: false };
+    return { row: 10, words: "Paused", tone: "faint", action: pausedAction , sentence: { text: source.source_kind === "local_device" ? `Paused on ${source.local_device_progress?.device_name ?? "the computer that holds this data"}. Resume it there.` : source.status === "paused" ? `Paused. Your records${options.signInRepairAvailable ? ` and ${keptSecretWord(options.credentialKind)}` : ""} are kept.${when ? ` Last synced ${when}.` : ""}` : `${AUTOMATIC_SYNC_OFF}.${when ? ` Last synced ${when}.` : ""}`, slot: null }, problem: false };
   }
   if (resolver === "needs_owner" && requiredAction?.kind === "retry_gap") {
     const olderItems = olderItemsStatus(source, options, name);
@@ -555,7 +557,7 @@ function matchSourceStatus(source: RefConnectorSummary, options: SourceStatusOpt
       : reattachAction
         ? action("server_cta", reattachAction.cta, false)
         : null;
-    return { row: 10, words: withWhen("Automatic sync is off"), tone: "faint", action: ownerPausedAction , sentence: { text: source.source_kind === "local_device" ? `Paused on ${source.local_device_progress?.device_name ?? "the computer that holds this data"}. Resume it there.` : source.status === "paused" ? `Paused. Your records${options.signInRepairAvailable ? ` and ${keptSecretWord(options.credentialKind)}` : ""} are kept.${when ? ` Last synced ${when}.` : ""}` : `Automatic sync is off.${when ? ` Last synced ${when}.` : ""}`, slot: null }, problem: false };
+    return { row: 10, words: withWhen(AUTOMATIC_SYNC_OFF), tone: "faint", action: ownerPausedAction , sentence: { text: source.source_kind === "local_device" ? `Paused on ${source.local_device_progress?.device_name ?? "the computer that holds this data"}. Resume it there.` : source.status === "paused" ? `Paused. Your records${options.signInRepairAvailable ? ` and ${keptSecretWord(options.credentialKind)}` : ""} are kept.${when ? ` Last synced ${when}.` : ""}` : `${AUTOMATIC_SYNC_OFF}.${when ? ` Last synced ${when}.` : ""}`, slot: null }, problem: false };
   }
   if (resolver === "blocked_maintainer") {
     if (onlyUnmeasuredCompleteness(source)) {

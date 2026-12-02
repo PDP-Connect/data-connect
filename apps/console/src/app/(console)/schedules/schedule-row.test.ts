@@ -260,3 +260,11 @@ for (const state of ["mixed", "paused", "none"]) {
 test("hourly schedules say about every hour", () => {
   assert.equal(formatIntervalWords(3600), "About every hour");
 });
+
+test("the paused state and resume instruction are separate sentences", async () => {
+  const { buildSchedulePractice } = await import("./schedule-presentation.ts");
+  const { ScheduleRow } = await import("./schedule-row.tsx");
+  const summary = { ...buildSchedulePractice("mixed")![3]!, status: "paused" as const };
+  const html = renderToStaticMarkup(createElement(ScheduleRow, { summary, runsHref: "/syncs", presentation: "plain", practice: true }));
+  assert.match(new JSDOM(html).window.document.body.textContent ?? "", /Paused\. Choose a sync frequency/);
+});
