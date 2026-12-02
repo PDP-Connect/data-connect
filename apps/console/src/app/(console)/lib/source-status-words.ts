@@ -722,6 +722,8 @@ export const firstSyncWords = {
   enterKeyAgain: "Enter key again",
   importComplete: "Import complete.",
   importAgain: "Import another file",
+  emptyImport: "No records were found in this file.",
+  chooseDifferentFile: "Choose a different file",
   importUpdate: "To update this data, import a newer export.",
   resume: "Resume sync",
   setUpAgain: "Set up again",

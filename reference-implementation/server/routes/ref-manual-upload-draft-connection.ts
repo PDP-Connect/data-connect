@@ -13,7 +13,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { closeSync, createWriteStream, openSync } from "node:fs";
-import { mkdir, readFile, rename, rm, stat } from "node:fs/promises";
+import { link, mkdir, readFile, rename, rm, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { finished } from "node:stream/promises";
 import {
@@ -781,6 +781,43 @@ async function removeStagingArtifact(stagingPath: string): Promise<void> {
   await rm(dirname(stagingPath), { force: true, recursive: true }).catch(() => undefined);
 }
 
+/**
+ * Publish the file where connectors read exports. A hard link publishes the
+ * complete staged bytes atomically without overwriting an earlier upload.
+ * Some formats use the basename to recognize or identify the export. Keep
+ * that name in its own folder on a collision so both exports stay readable.
+ */
+async function publishStagedArtifact(
+  stagingPath: string,
+  importDir: string,
+  artifactId: string,
+  fileName: string,
+  acceptedExtensions: readonly string[]
+): Promise<string> {
+  const rootPath = join(importDir, fileName);
+  try {
+    await link(stagingPath, rootPath);
+    return rootPath;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
+      throw error;
+    }
+  }
+
+  const lowerName = fileName.toLowerCase();
+  const extension = acceptedExtensions.find((value) => lowerName.endsWith(value.toLowerCase()));
+  if (extension) {
+    const uniquePath = join(importDir, `${artifactId}${extension}`);
+    await link(stagingPath, uniquePath);
+    return uniquePath;
+  }
+  const artifactDir = join(importDir, artifactId);
+  await mkdir(artifactDir, { recursive: true });
+  const uniquePath = join(artifactDir, fileName);
+  await link(stagingPath, uniquePath);
+  return uniquePath;
+}
+
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: staging is the transaction boundary for validation, dedupe, target-source resolution, file movement, and artifact status updates.
 async function validateAndStageArtifact(
   ctx: MountRefManualUploadDraftConnectionContext,
@@ -886,13 +923,16 @@ async function validateAndStageArtifact(
         }
       );
     }
-    const finalDir = join(connection.importDir, args.artifactId);
-    await mkdir(finalDir, { recursive: true });
-    const finalPath = join(finalDir, args.fileName);
-    await rename(artifact.stagingPath, finalPath);
-    // rename() moves the file out but leaves the now-empty per-artifact
-    // _staging/<connectorId>/<artifactId>/ directory behind -- nothing else
-    // ever removes it.
+    const basenameIdentifiesSource = validation && "source_identity" in validation && validation.source_identity;
+    const exactFileName = args.setup.acceptedFileNames.some((name) => name.toLowerCase() === args.fileName.toLowerCase());
+    const finalPath = await publishStagedArtifact(
+      artifact.stagingPath,
+      connection.importDir,
+      args.artifactId,
+      args.fileName,
+      basenameIdentifiesSource || exactFileName ? [] : args.setup.acceptedFileExtensions
+    );
+    // The destination now owns the bytes; release the temporary staging entry.
     await removeStagingArtifact(artifact.stagingPath);
     const batch = validation?.file_sha256
       ? await acquisitionStore.insertOwnerArtifactBatch({
@@ -935,7 +975,7 @@ async function validateAndStageArtifact(
     // connection-required throw) previously left the staged file AND its
     // per-artifact directory behind with no cleanup at all -- unlike the
     // three success/failed/duplicate branches above. force:true makes this
-    // a safe no-op if rename() already moved the file out before the error.
+    // a safe no-op if publishing already released the staged bytes.
     await removeStagingArtifact(artifact.stagingPath);
     throw err;
   }

@@ -39,6 +39,8 @@ type ApprovalRequestSource = {
   readonly since?: string
 }
 
+type SceneFile = { readonly name: string; readonly text: string; readonly mimeType: string }
+
 export type SceneStep =
   /** Press the real Home setup skip action; its browser cookie survives later pages. */
   | { readonly skipSetup: true }
@@ -98,12 +100,14 @@ export type SceneStep =
    * The owner fills the connector's own setup form in the console and presses its button, as a person
    * does. The scene connector answers the first sync with `first` (a failed DONE is a rejected key).
    * `fill` maps a field's visible label (a substring) to what is typed.
+   * `file` supplies a fictional export to the file input.
    */
   | {
       readonly form: {
         readonly as: string
         readonly button: string
         readonly connector: ConnectorKey
+        readonly file?: SceneFile
         readonly fill: Readonly<Record<string, string>>
         readonly first: Script
         readonly path: string
@@ -144,6 +148,8 @@ export interface ScenePage {
   readonly path: string
   /** Visible text that proves the page shows the scene's state. */
   readonly expect: string
+  /** Choose this fictional export before pressing the page button. */
+  readonly file?: SceneFile
   /** Fail this reference-server read with HTTP 503 while photographing the page. */
   readonly failRead?: string
   /** Press this button before the shot. Each size and theme starts with a fresh world. */

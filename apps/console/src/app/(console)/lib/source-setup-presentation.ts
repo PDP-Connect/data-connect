@@ -597,6 +597,7 @@ export interface SourceSetupCardModel {
   /** Package installed, setup path exists, but the reference has not registered the connector yet. */
   registrationPending: boolean;
   setupAction: SourceSetupAction | null;
+  setupAwaitsPackage: boolean;
   unavailable: boolean;
 }
 
@@ -619,12 +620,17 @@ export function sourceSetupCardModel(
   // allowed only for supported/preview packages: a development package whose
   // manifest proves nothing would be installed and then refused. Replace this
   // tier check with a proof field from the signed catalog when one exists.
-  const proofJudgedAfterInstall =
-    entry.disposition === "local_collector_unproven" &&
+  //
+  // A signed file source likewise needs its full manifest to supply the
+  // import directory declaration. After registration its disposition takes over.
+  const declaredFileSetup = entry.disposition === "manual_upload_pending" &&
+    lifecycle?.catalog?.setup_modality === "manual_or_upload";
+  const setupAwaitsPackage =
     entry.registrationStatus !== "registered" &&
     (entry.publicTier === "supported" || entry.publicTier === "preview") &&
-    Boolean(lifecycle?.catalog || lifecycle?.installed);
-  const noSetupPath = sourceSetupRowIsUnavailable(entry) && !proofJudgedAfterInstall;
+    Boolean(lifecycle?.catalog || lifecycle?.installed) &&
+    (entry.disposition === "local_collector_unproven" || declaredFileSetup);
+  const noSetupPath = sourceSetupRowIsUnavailable(entry) && !setupAwaitsPackage;
   const installModel = lifecycle && !noSetupPath ? connectorInstallRowModel(entry, lifecycle) : null;
   const packageAvailabilityUnknown = catalogTransientlyUnavailable && !lifecycle?.installed && !noSetupPath;
   const setupAction = sourceSetupCardAction(entry, installModel?.activationState ?? null, packageAvailabilityUnknown);
@@ -642,6 +648,7 @@ export function sourceSetupCardModel(
     packageNeedsInstall: packageActionAvailable && installModel?.activationState === "not_installed",
     registrationPending,
     setupAction,
+    setupAwaitsPackage,
     unavailable: !(setupAction || packageActionAvailable || packageAvailabilityUnknown || registrationPending),
   };
 }

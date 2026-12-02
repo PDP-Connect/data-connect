@@ -106,6 +106,22 @@ test("a verified import shows what was copied and how to update it", () => {
   assert.equal(outcome.primary?.label, "Open records");
 });
 
+test("a file sync that found zero records offers to choose a different file", () => {
+  const previous = status();
+  assert.ok(previous.run);
+  const outcome = firstSyncOutcome(status({
+    setup_kind: "manual_upload",
+    setup_material: { ...previous.setup_material, kind: "manual_upload", present: true },
+    status: "draft",
+    run: { ...previous.run, records_emitted: 0, status: "succeeded_with_gaps" },
+  }), "Archive", { ...noCounts, recordsEmitted: 0, runStatus: "succeeded_with_gaps" });
+  assert.equal(outcome.title, "No records were found in this file.");
+  assert.deepEqual(outcome.primary, {
+    href: "/connect/manual-upload/amazon?connection_id=conn_1",
+    label: "Choose a different file",
+  });
+});
+
 test("a verified empty result, missing evidence, and a failed result read each have their own action", () => {
   const empty = firstSyncOutcome(status({ setup_state: "first_sync_verified_empty" }), "Amazon", noCounts);
   const unverified = firstSyncOutcome(status({ setup_state: "first_sync_unverified_zero" }), "Amazon", noCounts, "requested");

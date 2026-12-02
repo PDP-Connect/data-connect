@@ -2,12 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import fsPromises from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { readShippedManifests } from "./helpers/shipped-manifests.ts";
 
 import { listSpineEventsPage, type SpineEventRecord } from "../lib/spine.ts";
@@ -629,6 +631,46 @@ test("staged owner upload returns before validation and exposes durable artifact
   });
 });
 
+const STRAVA_ROWS = [
+  "Activity ID,Activity Date,Activity Name,Activity Type,Activity Description,Elapsed Time,Distance,Moving Time,Elevation Gain,Elapsed Time,Distance",
+  '1001,"Nov 24, 2026, 8:00:00 AM",Lighthouse Loop,Ride,Practice activity,3600,24.80,3180,135,3600,24800',
+  '1002,"Nov 25, 2026, 8:00:00 AM",Meadow Loop,Ride,Practice activity,1800,11.50,1560,40,1800,11500',
+].join("\n");
+
+for (const [connector, stream, fileName, body, count] of [
+  ["strava", "activities", "activities.csv", STRAVA_ROWS, 2],
+  ["whatsapp", "messages", "WhatsApp Chat - Practice.txt", "[6/5/24, 9:15:22 AM] Practice: Hello there", 1],
+  ["google_maps", "timeline_points", "Timeline.json", VALID_TIMELINE_BODY, 1],
+] as const) {
+  test(`staged browser upload reaches the shipped ${connector} connector`, async () => {
+    await withServer(async ({ asUrl }) => {
+      await registerConnector(asUrl, connector);
+      const cookie = await login(asUrl);
+      const staged = await stageUpload(asUrl, cookie, connector.replaceAll("_", "-"), fileName, body);
+      assert.equal(staged.status, 202, staged.text);
+      const artifactId = asBody(staged.body).artifact_id;
+      assert.ok(artifactId);
+      const done = await waitForArtifact(asUrl, cookie, artifactId, ["staged", "failed"]);
+      assert.equal(asBody(done.body).status, "staged", done.text);
+      const row = getDb()
+        .prepare("SELECT source_binding_json FROM connector_instances WHERE connector_instance_id = ?")
+        .get(asBody(done.body).connection_id ?? "") as { source_binding_json: string };
+      const binding = JSON.parse(row.source_binding_json) as { import_dir: string; import_dir_env_var: string };
+      const connectorPath = fileURLToPath(import.meta.resolve(`@pdpp/polyfill-connectors/connectors/${connector}`));
+      const result = spawnSync(process.execPath, [connectorPath], {
+        encoding: "utf8",
+        env: { ...process.env, [binding.import_dir_env_var]: binding.import_dir },
+        input: `${JSON.stringify({ run_id: "run_test_artifact", scope: { streams: [{ name: stream }] }, state: {}, type: "START" })}\n`,
+        timeout: 10_000,
+      });
+      assert.ifError(result.error);
+      assert.equal(result.status, 0, result.stderr);
+      const messages = result.stdout.trim().split("\n").map((line) => JSON.parse(line) as { stream?: string; type: string });
+      assert.equal(messages.filter((message) => message.type === "RECORD" && message.stream === stream).length, count, result.stdout);
+    });
+  });
+}
+
 test("a successfully staged upload leaves no orphaned _staging directory behind", async () => {
   await withServer(async ({ asUrl, tmp }) => {
     await registerConnector(asUrl, "google_maps");
@@ -720,17 +762,17 @@ test("teardown waits for validation cleanup after the artifact reaches failed st
 });
 
 test("a validation filesystem failure rejects teardown after cleanup", async (t) => {
-  const originalRename = fsPromises.rename;
-  const failure = new Error("injected validation rename failure");
+  const originalLink = fsPromises.link;
+  const failure = new Error("injected validation publish failure");
   let tmpPath = "";
-  const renameMock = t.mock.method(
+  const linkMock = t.mock.method(
     fsPromises,
-    "rename",
-    async (...[from, to]: Parameters<typeof fsPromises.rename>) => {
+    "link",
+    async (...[from, to]: Parameters<typeof fsPromises.link>) => {
       if (tmpPath && String(from).startsWith(join(tmpPath, "imports", "_staging"))) {
         throw failure;
       }
-      return await originalRename(from, to);
+      return await originalLink(from, to);
     }
   );
   syncBuiltinESMExports();
@@ -750,7 +792,7 @@ test("a validation filesystem failure rejects teardown after cleanup", async (t)
     );
     assert.equal(existsSync(tmpPath), false, "rejection must still release the test directory");
   } finally {
-    renameMock.mock.restore();
+    linkMock.mock.restore();
     syncBuiltinESMExports();
   }
 });
@@ -813,8 +855,8 @@ test("staged uploads attach multiple files to one explicit manual-upload source"
       asUrl,
       cookie,
       "whatsapp",
-      "WhatsApp Chat - Ghazal.txt",
-      "[6/5/24, 9:15:22 AM] Alice: Hello",
+      "WhatsApp Chat - Practice.txt",
+      "[6/5/24, 9:15:22 AM] Practice: Hello",
       { displayName: "the owner WhatsApp" }
     );
     const firstBody = asBody(first.body);
@@ -831,8 +873,8 @@ test("staged uploads attach multiple files to one explicit manual-upload source"
       asUrl,
       cookie,
       "whatsapp",
-      "WhatsApp Chat - Family.txt",
-      "[6/6/24, 10:15:22 AM] Alice: Second chat",
+      "WhatsApp Chat - Practice.txt",
+      "[6/6/24, 10:15:22 AM] Practice: Second message",
       { connectionId: requireConnectionId(firstDoneBody.connection_id) }
     );
     const secondBody = asBody(second.body);
@@ -848,12 +890,16 @@ test("staged uploads attach multiple files to one explicit manual-upload source"
     const rowCount = (getDb().prepare("SELECT COUNT(*) AS count FROM connector_instances").get() as { count: number })
       .count;
     assert.equal(rowCount, 1, "explicit same-source staged uploads must not create another connection");
-    const artifactCount = (
-      getDb()
-        .prepare("SELECT COUNT(*) AS count FROM manual_upload_artifacts WHERE connector_instance_id = ?")
-        .get(firstDoneBody.connection_id) as { count: number }
-    ).count;
-    assert.equal(artifactCount, 2);
+    const uploads = getDb()
+      .prepare("SELECT final_path FROM manual_upload_artifacts WHERE connector_instance_id = ?")
+      .all(firstDoneBody.connection_id) as { final_path: string }[];
+    assert.equal(uploads.length, 2);
+    assert.equal(new Set(uploads.map(({ final_path }) => final_path)).size, 2);
+    assert.ok(uploads.every(({ final_path }) => final_path.endsWith("/WhatsApp Chat - Practice.txt")));
+    assert.deepEqual(uploads.map(({ final_path }) => readFileSync(final_path, "utf8")).sort(), [
+      "[6/5/24, 9:15:22 AM] Practice: Hello",
+      "[6/6/24, 10:15:22 AM] Practice: Second message",
+    ]);
   });
 });
 
@@ -1015,8 +1061,8 @@ test("WhatsApp zip export with media attaches to an existing manual-upload conne
       asUrl,
       cookie,
       "whatsapp",
-      "WhatsApp Chat - Ghazal.txt",
-      "[6/5/24, 9:15:22 AM] Alice: Hello",
+      "WhatsApp Chat - Practice.txt",
+      "[6/5/24, 9:15:22 AM] Practice: Hello",
       { displayName: "the owner WhatsApp" }
     );
     const firstBody = asBody(first.body);
@@ -1076,8 +1122,8 @@ test("manual upload preview rejects an incompatible target connection before imp
       asUrl,
       cookie,
       "whatsapp",
-      "WhatsApp Chat - Ghazal.txt",
-      "[6/5/24, 9:15:22 AM] Alice: Hello",
+      "WhatsApp Chat - Practice.txt",
+      "[6/5/24, 9:15:22 AM] Practice: Hello",
       { connectionId: requireConnectionId(timelineBody.connection_id) }
     );
     const previewBody = asBody(preview.body);

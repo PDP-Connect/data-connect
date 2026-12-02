@@ -5,6 +5,8 @@ import { test } from "node:test";
 import * as React from "react";
 import { act } from "react";
 import { JSDOM } from "jsdom";
+const INTERNAL_FILE_CHECK_TEXT = /strava_account_export_csv|\bvalid\b|2026-11-24/;
+
 const dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost" });
 Object.assign(globalThis, {
   React,
@@ -63,6 +65,84 @@ test("a rejected file creates no import or receipt and explains the retained cop
     assert.ok(container.querySelector('[role="alert"]'));
     assert.equal(container.querySelector('[data-testid="manual-upload-preview"]'), null);
     assert.equal(container.querySelector('a[href*="/connect/status/"]'), null);
+  } finally {
+    Object.assign(globalThis, { XMLHttpRequest: original });
+    await act(async () => root.unmount());
+    container.remove();
+  }
+});
+
+test("server file errors explain the reason and a successful check shows plain file facts", async () => {
+  const { createRoot } = await import("react-dom/client");
+  const { ManualUploadForm } = await import("./manual-upload-form.tsx");
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  const original = globalThis.XMLHttpRequest;
+  let code: string | null = "import_file_unsupported";
+  Object.assign(globalThis, {
+    XMLHttpRequest: class {
+      upload = {};
+      onload?: () => void;
+      status = 0;
+      responseText = "";
+      open() { return undefined; }
+      setRequestHeader() { return undefined; }
+      send() {
+        this.status = code ? 400 : 200;
+        this.responseText = JSON.stringify(code
+          ? { error: { code, message: "Raw server text from /private/path" } }
+          : {
+            next_step: { kind: "confirm_import" },
+            uploaded_file_name: "activities.csv",
+            validation: {
+              date_range: { start: "2026-11-24T14:00:00Z" },
+              detected_format: "strava_account_export_csv",
+              estimated_records: 2,
+              status: "valid",
+            },
+          });
+        this.onload?.();
+      }
+    },
+  });
+  try {
+    await act(async () =>
+      root.render(
+        React.createElement(ManualUploadForm, {
+          name: "Strava",
+          existingSources: [],
+          setup: {
+            connector_id: "strava",
+            display_name: "Strava",
+            accepted_file_extensions: [".csv"],
+            accepted_file_names: [],
+            validation_expectations: ["Activity export"],
+          },
+        }),
+      ),
+    );
+    const input = container.querySelector<HTMLInputElement>('input[type="file"]');
+    const preview = container.querySelector<HTMLButtonElement>('button[value="preview"]');
+    assert.ok(input && preview);
+    Object.defineProperty(input, "files", { value: [new dom.window.File(["sample"], "activities.csv")] });
+    await act(() => {
+      preview.form?.dispatchEvent(new dom.window.SubmitEvent("submit", { bubbles: true, cancelable: true, submitter: preview }));
+    });
+    const alert = container.querySelector('[role="alert"]');
+    assert.ok(alert?.textContent?.includes("This file doesn’t match the format of a supported export from Strava."));
+    assert.ok(!alert?.textContent?.includes("import_file_unsupported"));
+    assert.ok(!alert?.textContent?.includes("/private/path"));
+
+    code = null;
+    await act(() => {
+      preview.form?.dispatchEvent(new dom.window.SubmitEvent("submit", { bubbles: true, cancelable: true, submitter: preview }));
+    });
+    const result = container.querySelector('[data-testid="manual-upload-preview"]')?.textContent ?? "";
+    assert.ok(result.includes("activities.csv"));
+    assert.ok(result.includes("Activity CSV"));
+    assert.ok(result.includes("2 records"));
+    assert.doesNotMatch(result, INTERNAL_FILE_CHECK_TEXT);
   } finally {
     Object.assign(globalThis, { XMLHttpRequest: original });
     await act(async () => root.unmount());

@@ -58,7 +58,7 @@ const BUDGET: Record<string, readonly [number, number, number, number, number]> 
   "(console)/audit/technical/page.tsx": [11, 4, 1, 0, 1],
   "(console)/connect/browser-session/[connectorId]/launch/page.tsx": [8, 6, 0, 1, 1],
   "(console)/connect/browser-session/[connectorId]/page.tsx": [19, 10, 0, 2, 1],
-  "(console)/connect/manual-upload/[connectorId]/page.tsx": [41, 20, 0, 2, 2],
+  "(console)/connect/manual-upload/[connectorId]/page.tsx": [30, 17, 0, 2, 2],
   "(console)/connect/provider-auth/[connectorId]/page.tsx": [8, 6, 0, 1, 1],
   "(console)/connect/static-secret/[connectorId]/page.tsx": [19, 10, 0, 2, 1],
   "(console)/connect/status/[connectionId]/page.tsx": [10, 6, 0, 1, 2],
