@@ -547,6 +547,7 @@ export interface PeopleWorldOptions {
 	readonly autostartStore?: NonNullable<Parameters<typeof startServer>[0]>["autostartStore"];
 	readonly appConfigStore?: NonNullable<Parameters<typeof startServer>[0]>["appConfigStore"];
 	readonly reachability?: NonNullable<Parameters<typeof startServer>[0]>["reachability"];
+	readonly connectorInstallService?: NonNullable<Parameters<typeof startServer>[0]>["connectorInstallService"];
 	readonly credentialCaptureTest?: boolean;
 	/** Observe A's data before the fixture adds B's data to the same server. */
 	readonly beforeSecondPersonData?: (asUrl: string, a: Person) => Promise<void>;
@@ -667,6 +668,7 @@ export async function startPeopleWorld(
 		quiet: true,
 		rsPort: 0,
 		...(options.reachability ? { reachability: options.reachability } : {}),
+		...(options.connectorInstallService ? { connectorInstallService: options.connectorInstallService } : {}),
 		...(options.appConfigStore ? { appConfigStore: options.appConfigStore } : {}),
 		...(options.autostartStore ? { autostartStore: options.autostartStore } : {}),
 		startClientEventDeliveryWorker: false,
