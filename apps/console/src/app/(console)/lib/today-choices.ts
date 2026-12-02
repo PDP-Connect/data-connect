@@ -11,7 +11,7 @@ export type TodayKindChoices =
 	| { state: "ready"; hidden: HiddenTodayKind[] }
 	| { state: "unavailable" };
 
-/** What Home needs from the owner's Today choices. A failed read hides nothing and says so. */
+/** What Home needs from the owner's Today choices. A failed read leaves the preview out and says so: hiding wins over showing. */
 export function todayHomeInputs(choices: TodayKindChoices): {
 	hiddenTodayKinds: readonly HiddenTodayKind[];
 	todayChoicesUnavailable: boolean;

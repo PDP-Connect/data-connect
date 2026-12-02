@@ -127,6 +127,25 @@ test("a matching lookahead alone can supply one more record", () => {
   assert.ok(!html.includes("Next mail"));
 });
 
+const mailAccount = (id: string, name: string) => ({
+  id, connector: "gmail", name: `Gmail - ${name}`, serviceName: "Gmail",
+});
+
+test("'and N more from' names the service only when the person has one account for it", () => {
+  const sample = [
+    named("Mail a", "12:00", "m1"), named("Mail b", "11:30", "m1"), named("Mail c", "11:00", "m1"),
+  ].map(item => ({ ...item, connectorId: "gmail", connectionDisplayName: "Gmail - avery.rivera-with-a-long-account-name@example.com" }));
+  const render = (sources: ReturnType<typeof mailAccount>[]) => renderToStaticMarkup(
+    React.createElement(NewRecords, { entries: sample, failed: false, now: NOW, sources, timezoneOffset: 0 }),
+  );
+  const one = render([mailAccount("m1", "avery.rivera-with-a-long-account-name@example.com")]);
+  assert.ok(one.includes("and 1 more from Gmail<"), one);
+  assert.ok(!/more from[^<]*avery/.test(one));
+  const several = render([mailAccount("m1", "avery.rivera-with-a-long-account-name@example.com"), mailAccount("m2", "other@example.com")]);
+  assert.ok(several.includes("and 1 more from Gmail (avery.rivera-with-a-long-account-name@example.com)"), several);
+  // The name stays whole in the page; the row trims it on screen with CSS.
+});
+
 test("a long timeline source label keeps its full text available", () => {
   const label = "Archive for weekly purchases and games across family accounts. ".repeat(3);
   const html = renderToStaticMarkup(React.createElement(NewRecords, {

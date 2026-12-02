@@ -8,20 +8,21 @@ import { buttonClass } from "../button.tsx";
 import { ConnectorMark } from "../connector-mark.tsx";
 import { AssistantRows } from "../../connect/assistant-rows.tsx";
 import { SourceStatusText } from "../source-status-text.tsx";
-import { StateMark } from "../state-mark.tsx";
 import { sourceRecordCountLabel } from "../../lib/source-record-count.ts";
 import type { HomeData } from "./standing-view-model.ts";
 import { ADD_SOURCE_INTRO } from "./home-copy.ts";
+import { NeedsBlock } from "./standing-overview.tsx";
 import { SkipSetup } from "./skip-setup.tsx";
 export function HomeSetup({ data }: { data: HomeData }) {
   const noSources = data.firstRun || data.noSources;
-  const sources = [...data.dataSources, ...data.needingSources];
-  const needingSources = data.needingSources.length;
+  // What needs the person is above the steps, in the same box as Today; the step lists only what is fine.
+  const sources = data.dataSources;
   return (
     <TaskPage
       title="Set up DataConnect"
       intro="Connect your data, connect your assistant, then ask it something only your data can answer."
     >
+      <NeedsBlock data={data} />
       <Steps
         steps={[
           {
@@ -43,28 +44,21 @@ export function HomeSetup({ data }: { data: HomeData }) {
               </>
             ) : (
               <>
-                {data.setupSourceCount > 2 ? (
+                {data.setupSourceCount > 2 || sources.length === 0 ? (
                   <Row
-                    name={`${data.setupSourceCount} data sources`}
+                    name={`${data.setupSourceCount} data source${data.setupSourceCount === 1 ? "" : "s"}`}
                     href={data.sourcesHref}
-                    second={needingSources > 0 ? <StateMark tone="attention">{needingSources} need you</StateMark> : undefined}
                   />
-                ) : sources.map((source) => {
-                  const action = source.status.needsYou ? source.status.action?.label : undefined;
-                  return (
-                    <Row
-                      key={source.id}
-                      name={source.name}
-                      href={source.href}
-                      mark={<ConnectorMark connectorId={source.source.connector_id} name={source.name} />}
-                      second={<>
-                        <SourceStatusText status={source.status} />
-                        {action ? ` · ${action}` : null}
-                      </>}
-                      time={action ? undefined : sourceRecordCountLabel(source.source)}
-                    />
-                  );
-                })}
+                ) : sources.map((source) => (
+                  <Row
+                    key={source.id}
+                    name={source.name}
+                    href={source.href}
+                    mark={<ConnectorMark connectorId={source.source.connector_id} name={source.name} />}
+                    second={<SourceStatusText status={source.status} />}
+                    time={sourceRecordCountLabel(source.source)}
+                  />
+                ))}
                 <Row name="Add another" href={data.addSourceHref} add />
               </>
             ),
