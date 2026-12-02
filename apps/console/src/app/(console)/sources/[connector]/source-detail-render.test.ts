@@ -123,6 +123,7 @@ mock.module(new URL("../actions.ts", import.meta.url).href, {
 mock.module(new URL("./actions.ts", import.meta.url).href, {
   namedExports: {
     deleteConnectionAction: async () => {},
+    removeConnectionInPlaceAction: async () => {},
     pauseConnectionAction: async () => {},
     renameConnectionAction: async () => ({ ok: true, display_name: "Name" }),
     resetAndSyncConnectionAction: async () => ({ ok: true }),

@@ -76,3 +76,20 @@ test("read pagination merges consecutive lines across the page boundary",async()
     assert.equal(document.querySelectorAll("li").length,1);assert.ok(document.body.textContent?.includes("100 times"));
   } finally {await act(async()=>root.unmount());Object.assign(globalThis,previous);dom.window.close();}
 });
+
+test("a failed activity page can be retried", async () => {
+  const { ReadDayPager } = await import("../audit/day/read-day-pager.tsx");
+  const dom = new JSDOM('<div id="root"></div>', { url: "https://console.example/audit/day" });
+  const previous = { document: globalThis.document, window: globalThis.window, HTMLElement: globalThis.HTMLElement, Element: globalThis.Element };
+  Object.assign(globalThis, { document: dom.window.document, window: dom.window, HTMLElement: dom.window.HTMLElement, Element: dom.window.Element });
+  const root = createRoot(document.getElementById("root") as HTMLElement);
+  let calls = 0;
+  try {
+    await act(async () => root.render(<ReadDayPager rows={[]} discovery={[]} sources={[]} offset={0} nextCursor="next" loadMore={async () => { if (++calls === 1) throw new Error("offline"); return { rows: [], next: null }; }} />));
+    await act(async () => document.querySelector("button")?.click());
+    assert.equal(document.querySelector("button")?.textContent, "Try again");
+    await act(async () => document.querySelector("button")?.click());
+    assert.equal(calls, 2);
+    assert.equal(document.querySelector("button"), null);
+  } finally { await act(async () => root.unmount()); Object.assign(globalThis, previous); dom.window.close(); }
+});

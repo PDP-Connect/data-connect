@@ -16,7 +16,6 @@
  */
 
 import { navTrail } from "../../../components/navigation-trail.ts";
-import { PendingButton } from "../../../components/pending-button.tsx";
 import { IcTimestamp } from "@pdpp/brand-react";
 import { approvalAppName, formatRelative } from "@pdpp/display";
 import { DataList, Section, StatusBadge } from "@pdpp/operator-ui/components/primitives";
@@ -42,7 +41,7 @@ import { ConnectorDetailsNotice } from "../../connector-details-notice.tsx";
 import { technicalClientCaption } from "../../client-caption.ts";
 import { activePackageAccesses, appSourceNamer, UNKNOWN_APP_NAME } from "../../app-access.ts";
 import { loadSourceNames } from "../../load-source-names.ts";
-import { RemovePackageAccess } from "../../remove-access-confirmation.tsx";
+import { RemovePackageAccess, TechnicalRemovePackage } from "../../remove-access-confirmation.tsx";
 import { revokePackageAction } from "./revoke-action.ts";
 
 
@@ -291,19 +290,7 @@ export default async function GrantPackageDetailPage({
           description="Revoking the package dispatches one revoke per active child grant and invalidates the package's MCP refresh token only after every child succeeds. If one child fails, the page reports which child did not revoke and leaves the package active."
           title="Revoke"
         >
-          <form action={revokePackageAction} className="flex flex-wrap items-center gap-3">
-            <input name="package_id" type="hidden" value={pkg.package_id} />
-            <label className="pdpp-caption flex items-center gap-2 text-muted-foreground">
-              <input name="confirm_revoke" type="checkbox" value="yes" />
-              <span>
-                Confirm revoke of package <code className="font-mono">{pkg.package_id}</code> and all {childCount} child
-                grants.
-              </span>
-            </label>
-            <PendingButton tone="danger" type="submit" pendingLabel="Working…">
-              Revoke package
-            </PendingButton>
-          </form>
+          <TechnicalRemovePackage action={revokePackageAction} childCount={childCount} packageId={pkg.package_id} />
         </Section>
       ) : null}
       </details>

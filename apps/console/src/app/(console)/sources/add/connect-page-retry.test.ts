@@ -136,3 +136,10 @@ test("when the server cannot store keys, the direct setup page keeps the service
   assert.match(html, /Open setup guide/);
   assert.match(html, />Check again</);
 });
+
+test("a malformed source address shows the unavailable recovery", async () => {
+  const { default: ConnectServicePage } = await page;
+  const html = renderToStaticMarkup(await ConnectServicePage({ params: Promise.resolve({ connector: "%broken" }) }));
+  assert.match(html, /This version of DataConnect can&#x27;t add this data source/);
+  assert.match(html, /Choose another/);
+});

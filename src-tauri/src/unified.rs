@@ -4449,7 +4449,7 @@ enum RecoveryPage {
 /// resource-root-relative.
 fn open_recovery_window(app: &AppHandle, page: RecoveryPage) {
     let (path, title) = match page {
-        RecoveryPage::Vault => ("recovery.html", "DataConnect — Restore vault access"),
+        RecoveryPage::Vault => ("recovery.html", "DataConnect — Unlock your data"),
         RecoveryPage::StartupSecrets => (
             "recovery.html?startup-secrets",
             "DataConnect — Could not start",
