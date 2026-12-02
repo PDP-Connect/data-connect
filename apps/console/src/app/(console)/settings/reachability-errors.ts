@@ -22,7 +22,7 @@ export const genericErrorFor = (action: ActionKind): string => GENERIC_BY_ACTION
 
 export const CLEANUP_UNCONFIRMED = "DataConnect couldn't confirm that your address closed. Turn it off again to check.";
 const TRY_AGAIN = "Something changed while we were connecting. Try again.";
-const SERVICE_DOWN = "DataConnect's background service isn't running. Quit and reopen DataConnect.";
+const SERVICE_DOWN = "DataConnect's background service isn't running. On the computer that hosts DataConnect, quit and reopen the desktop app. Reload this page.";
 export const SERVICE_DETAILS = "We couldn't load this service's details. Try again.";
 const ALREADY_WORKING = "Remote access is already changing. Wait a moment, then try again.";
 const STEP_GONE = "That step is no longer available. Reload this page and try again.";

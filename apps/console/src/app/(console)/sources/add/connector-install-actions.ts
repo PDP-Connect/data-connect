@@ -61,7 +61,7 @@ export async function installConnectorAction(
     if (latest.digest !== normalizedDigest) {
       revalidatePath("/sources/add");
       return {
-        message: "A newer package version is available. Reload the catalog and try again.",
+        message: "The release changed. Reload the list of data sources and try again.",
         ok: false,
       };
     }
@@ -72,8 +72,19 @@ export async function installConnectorAction(
     revalidatePath("/sources/add");
     return { ok: true };
   } catch (err) {
-    const message = actionMessage(err);
-    return err instanceof ConnectorDownloadError ? { downloadFailed: true, message, ok: false } : { message, ok: false };
+    const detail = actionMessage(err);
+    console.error("Data source install failed", err instanceof Error ? err.name : "Unexpected error");
+    if (/ENOSPC|no space left on device/i.test(detail)) {
+      return { ok: false, message: "There isn’t enough disk space to install this data source." };
+    }
+    if (err instanceof ConnectorDownloadError) {
+      return {
+        downloadFailed: true,
+        ok: false,
+        message: "DataConnect couldn’t reach the download. Check your internet connection and try again.",
+      };
+    }
+    return { ok: false, message: "" };
   }
 }
 

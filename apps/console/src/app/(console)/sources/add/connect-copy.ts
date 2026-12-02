@@ -26,7 +26,7 @@ export const signInCopy = {
   lead: (name: string) =>
     `If ${name} asks you to sign in or enter a code, do it in the browser.`,
   storage: (name: string, home: DataHome) =>
-    `DataConnect encrypts your password ${dataHomePhrase(home)} and sends it only to ${name}.`,
+    `DataConnect saves your password encrypted ${home === "desktop" ? "on the computer running DataConnect" : dataHomePhrase(home)} so it can sign in to ${name} again.`,
   detailsStep: "Enter your sign-in details",
   signInStep: (name: string) => `Sign in to ${name}`,
   saveSignIn: "Save my sign-in so DataConnect can sign in again without me",

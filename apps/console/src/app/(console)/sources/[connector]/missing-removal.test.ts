@@ -9,9 +9,10 @@ let readFailed = false;
 mock.module("next/cache", { namedExports: { revalidatePath() {} } });
 mock.module("next/navigation", { namedExports: { redirect() { throw new Error("unexpected redirect"); } } });
 mock.module("../../lib/dashboard-access.ts", { namedExports: { requireDashboardAccess: async () => {} } });
-mock.module("../../lib/ref-client.ts", { namedExports: { listConnectorSummaries: async (options: { connectionRouteId: string }) => {
+mock.module("../../lib/ref-client.ts", { namedExports: { listConnectorSummaries: async (options: { connectionRouteId: string; signal: AbortSignal }) => {
   assert.equal(options.connectionRouteId, "missing");
-  if (readFailed) throw new Error("offline");
+  assert.ok(options.signal instanceof AbortSignal);
+  if (readFailed) throw new DOMException("Timed out", "TimeoutError");
   return { data: [] };
 } } });
 const names = ["cancelRun", "deleteConnection", "deleteConnectionSchedule", "deleteConnectorSchedule", "pauseConnection", "pauseConnectionSchedule", "pauseConnectorSchedule", "purgeConnectionBrowserProfile", "reactivateConnection", "resetConnectionState", "resumeConnection", "resumeConnectionSchedule", "resumeConnectorSchedule", "revokeConnection", "runConnectionNow", "runConnectorNow", "saveConnectionSchedule", "saveConnectorSchedule", "setConnectionDisplayName"];

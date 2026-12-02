@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { Metadata } from "next"
+import { LegacyDeveloperModeLink } from "./legacy-developer-mode-link.tsx"
 import { ListPage } from "../components/page-kinds.tsx"
 import { Row, RowGroup } from "../components/row.tsx"
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx"
@@ -43,6 +44,7 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
 
   return (
     <RecordroomShellWithPalette>
+      <LegacyDeveloperModeLink />
       <ListPage technical="/settings/technical" title="Settings">
         <RowGroup label="Access and alerts">
           {managedDesktopHost ? <RemoteAccessRow practiceName={practice?.name} /> : <Row href="/settings/remote-access" name="Remote access" />}

@@ -79,12 +79,12 @@ test("a package that left the catalog is reported as gone, not as superseded", a
   assert.deepEqual(installed, []);
 });
 
-test("a superseded digest is still reported as a newer version", async () => {
+test("a superseded digest tells the person the release changed", async () => {
   const { installConnectorAction } = await actions;
   catalog = [row(OLD, false), row(NEW, true)];
   const result = await installConnectorAction("github", OLD);
   assert.ok(!result.ok);
-  assert.match(result.message, /newer/i);
+  assert.match(result.message, /the release changed/i);
 });
 
 test("a request without dashboard access never reaches the catalog or the install call", async () => {

@@ -127,7 +127,7 @@ test("delete and revoke surface a failed browser-session purge and offer the ret
 
 test("delete copy erases this connection, discloses grants, and offers cancel-run for an in-flight run", async () => {
   const src = await read(DANGER_ZONE_FILE);
-  assert.match(src, /Erases every record from/);
+  assert.match(src, /Deletes DataConnect’s saved copy for/);
   assert.match(src, /This cannot be undone/);
   assert.match(src, /Apps keep any copies they already took/);
   assert.match(src, /Stop the sync and delete/);

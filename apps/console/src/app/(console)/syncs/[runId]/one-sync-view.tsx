@@ -30,6 +30,7 @@ export function OneSyncView({ model, offset, practice = false }: { model: OneSyn
     : m.outcome === "could_not_start" ? "DataConnect could not start this sync."
     : m.outcome === "stopped" ? "You stopped this. What was copied before you stopped is kept."
     : m.outcome === "interrupted" ? "Interrupted when DataConnect restarted."
+    : m.total && m.total > 0 ? `Copied ${m.total.toLocaleString("en-US")} record${m.total === 1 ? "" : "s"} before the sync failed.`
     : `Failed${took ? ` after ${took}` : ""}.`;
   const cause = resolveSyncCause(m.evidence ?? {reason:m.cause},m.currentSource?.serviceName ?? m.name);
   const tone = m.outcome === "failed" || m.outcome === "needs_you" ? "attention" : m.outcome === "syncing" ? "accent" : "none";
@@ -49,7 +50,7 @@ export function OneSyncView({ model, offset, practice = false }: { model: OneSyn
     title={`${m.name}${m.at ? `, ${sentenceDayLabel(personDay(m.at,offset),offset)} at ${clockLabel(m.at,offset)}` : ""}`}
     trail={navTrail("/syncs", { href: sourceHref ?? "/sources", label: m.name })}
   >
-    {m.kinds?.some(kind => kind.count > 0) ? <RowGroup label="What it brought">{m.kinds.filter(kind=>kind.count>0 && isOwnerRecordKind(kind.kind,m.connector)).map(kind => <Row href={`/sources/${encodeURIComponent(m.connection ?? m.connector)}/${encodeURIComponent(kind.kind)}`} key={kind.kind} name={m.kindNames?.[kind.kind] ?? recordKindName(kind.kind)} time={copiedRecords(kind.count)} />)}</RowGroup> : m.total !== null && (["finished","stopped","interrupted"].includes(m.outcome) || m.total > 0) ? <p>{m.total === 0 ? "Nothing to copy." : `Copied ${m.total.toLocaleString("en-US")} record${m.total === 1 ? "" : "s"}.`}</p> : null}
+    {m.kinds?.some(kind => kind.count > 0) ? <RowGroup label="What it brought">{m.kinds.filter(kind=>kind.count>0 && isOwnerRecordKind(kind.kind,m.connector)).map(kind => <Row href={`/sources/${encodeURIComponent(m.connection ?? m.connector)}/${encodeURIComponent(kind.kind)}`} key={kind.kind} name={m.kindNames?.[kind.kind] ?? recordKindName(kind.kind)} time={copiedRecords(kind.count)} />)}</RowGroup> : m.total !== null && (["finished","stopped","interrupted"].includes(m.outcome) || (m.outcome !== "failed" && m.total > 0)) ? <p>{m.total === 0 ? "Nothing to copy." : `Copied ${m.total.toLocaleString("en-US")} record${m.total === 1 ? "" : "s"}.`}</p> : null}
     {m.missing.some(row=>row.name === "records") ? <p>Some records didn’t come.</p> : null}
     {m.missing.some(row=>row.name !== "records") ? <RowGroup label="Didn't come">{m.missing.filter(row=>row.name!=="records").map(row => <Row key={row.name} name={row.name} second="Didn’t come at this sync." />)}</RowGroup> : null}
     {sourceHref ? <RowGroup><Row href={sourceHref} name={`See ${m.name}`} /></RowGroup> : null}

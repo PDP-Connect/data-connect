@@ -319,15 +319,15 @@ function recordsListHref(message?: string, error?: string, purgeRetryId?: string
 }
 
 export async function removeConnectionInPlaceAction(formData: FormData): Promise<string | void> {
+  if (asString(formData.get("remove_choice")) === "erase") return deleteConfirmedConnection(formData, true);
   const connectionId = asString(formData.get("connection_id"));
   await requireDashboardAccess(dangerZoneHref(connectionId));
   try {
-    const summaries = await listConnectorSummaries({ connectionRouteId: connectionId, sourcesVisibility: true });
+    const summaries = await listConnectorSummaries({ connectionRouteId: connectionId, sourcesVisibility: true, signal: AbortSignal.timeout(5_000) });
     if (!connectionForRemoval(summaries.data, connectionId)) return "That access was already removed.";
   } catch {
     return "Access could not be removed. Try again.";
   }
-  if (asString(formData.get("remove_choice")) === "erase") return deleteConnectionAction(formData);
   return revokeConnectionAction(formData);
 }
 
@@ -503,6 +503,10 @@ export async function resumeSetupConnectionAction(formData: FormData) {
  * matching confirmation never erases data.
  */
 export async function deleteConnectionAction(formData: FormData) {
+  return deleteConfirmedConnection(formData, false);
+}
+
+async function deleteConfirmedConnection(formData: FormData, inPlace: boolean) {
   const connectionId = asString(formData.get("connection_id"));
   const routeId = connectionId;
   await requireDashboardAccess(dangerZoneHref(routeId));
@@ -526,10 +530,14 @@ export async function deleteConnectionAction(formData: FormData) {
 
   // The erase choice and the typed name are checked here too, against the name
   // the server resolves for this connection, never one the browser supplies.
-  const summaries = await listConnectorSummaries({ connectionRouteId: connectionId, sourcesVisibility: true }).catch(
-    (err: unknown) => redirect(dangerZoneHref(routeId, undefined, errorMessage(err)))
-  );
+  const summaries = await listConnectorSummaries({ connectionRouteId: connectionId, sourcesVisibility: true, signal: AbortSignal.timeout(5_000) }).catch(() => null);
+  if (!summaries) {
+    const message = "Access could not be removed. Try again.";
+    if (inPlace) return message;
+    redirect(dangerZoneHref(routeId, undefined, message));
+  }
   const summary = connectionForRemoval(summaries.data, connectionId);
+  if (!summary && inPlace) return "That access was already removed.";
   const refusal = deleteRefusal({
     choice: asString(formData.get("remove_choice")),
     typedName: asString(formData.get("typed_name")),

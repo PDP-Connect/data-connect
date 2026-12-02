@@ -249,7 +249,7 @@ test("a background service that is down says so, copies diagnostics, and shows n
   await withScreen(host({ "/catalog": fail("host_supervisor_unavailable") }), async ({ mainText, text, buttons }) => {
     // RAISE rule 6: one failure sentence is followed by its next step.
     assert.match(mainText(), /DataConnect's background service isn't running\./);
-    assert.match(mainText(), /Quit and reopen DataConnect\./);
+    assert.match(mainText(), /On the computer that hosts DataConnect, quit and reopen the desktop app\./);
     assert.doesNotMatch(mainText(), SNAKE);
     assert.ok(buttons().includes("Copy details for support"));
     assert.doesNotMatch(text(), /Code: host_supervisor_unavailable/);
