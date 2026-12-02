@@ -338,7 +338,7 @@ export default async function ConnectPage({ searchParams }: { searchParams: Prom
 
   return (
     <RecordroomShellWithPalette host="this server">
-      <TechnicalPage title="Technical details for connecting an app" trail={navTrail("/connect", { label: "Technical details" })}>
+      <TechnicalPage intro="Addresses and settings for whoever is helping you connect an app." title="Technical details for connecting an app" trail={navTrail("/connect", { label: "Technical details" })}>
 
       <div className="grid gap-2">
         {params.error ? <InlineNotice kind="error" message="The change could not be saved. Try again." /> : null}

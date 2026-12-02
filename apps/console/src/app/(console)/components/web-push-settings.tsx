@@ -928,7 +928,7 @@ export function WebPushSettings({
           if (event.currentTarget.open) void refreshSubscriptionState();
         }}
       >
-        <summary className="min-h-11 cursor-pointer py-3 text-[13px] text-muted-foreground">Details</summary>
+        <summary className="min-h-11 cursor-pointer py-3 text-[13px] text-muted-foreground">Notification devices and diagnostics</summary>
         <WebPushSetupDetails
           busy={busy}
           caveat={caveat}

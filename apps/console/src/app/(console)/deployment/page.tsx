@@ -2,9 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import Link from "next/link";
-import { SCRIPT_ACCESS_LABEL } from "./tokens/script-access-label.ts";
+import { developersTrail } from "../settings/settings-trail.ts";
 import { CheckPage } from "../components/page-kinds.tsx";
-import { Row, RowGroup } from "../components/row.tsx";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { ReferenceServerUnreachableError } from "../lib/owner-token.ts";
 import { extractReadinessInputs } from "../components/deployment-readiness-rows.ts";
@@ -31,7 +30,7 @@ interface DeploymentPageParams {
 export default async function DeploymentPage({ searchParams }: { searchParams: Promise<DeploymentPageParams> }) {
   const params = await searchParams;
   const practice = process.env.NODE_ENV !== "production" && params.demo ? buildServerPractice(params.demo) : null;
-  if (practice) return <RecordroomShellWithPalette><CheckPage technical="/deployment/technical" title="Server checks"><ServerChecks inputs={practice.inputs} practice={practice} /><ServerSettingsRows /></CheckPage></RecordroomShellWithPalette>;
+  if (practice) return <RecordroomShellWithPalette><CheckPage technical="/deployment/technical" title="Server checks" trail={developersTrail({ label: "Server checks" })}><ServerChecks inputs={practice.inputs} practice={practice} /></CheckPage></RecordroomShellWithPalette>;
   let report: DeploymentDiagnostics | null = null;
   let unreachable = false;
   let loadError = "Server checks could not be loaded";
@@ -49,7 +48,7 @@ export default async function DeploymentPage({ searchParams }: { searchParams: P
   if (unreachable || !report) {
     return (
       <RecordroomShellWithPalette>
-        <CheckPage technicalFold={<SupportCopy details={loadError} />} title="Server checks">
+        <CheckPage technicalFold={<SupportCopy kind="load_failed" />} title="Server checks" trail={developersTrail({ label: "Server checks" })}>
           <p>Server checks couldn’t load. <Link href="/deployment">Try again</Link>.</p>
         </CheckPage>
       </RecordroomShellWithPalette>
@@ -60,8 +59,9 @@ export default async function DeploymentPage({ searchParams }: { searchParams: P
     <RecordroomShellWithPalette>
       <CheckPage
         technical="/deployment/technical"
-        technicalFold={params.error ? <SupportCopy details={params.error} /> : null}
+        technicalFold={params.error ? <SupportCopy kind="load_failed" /> : null}
         title="Server checks"
+        trail={developersTrail({ label: "Server checks" })}
       >
         {params.error ? (
           <p role="status">
@@ -71,20 +71,7 @@ export default async function DeploymentPage({ searchParams }: { searchParams: P
         ) : null}
         {params.notice === "dataset_summary_rebuilt" ? <p role="status">The stored data list was rebuilt.</p> : null}
         <ServerChecks desktop={process.env.PDPP_MANAGED_DESKTOP_HOST === "1"} inputs={extractReadinessInputs(report)} />
-        <ServerSettingsRows />
       </CheckPage>
     </RecordroomShellWithPalette>
-  );
-}
-
-/** The two pages Server leads to, as rows. */
-function ServerSettingsRows() {
-  return (
-    <nav aria-label="Server settings">
-      <RowGroup>
-        <Row href="/deployment/provider-apps" name="Sign-in apps for data sources" />
-        <Row href="/deployment/tokens" name={SCRIPT_ACCESS_LABEL} />
-      </RowGroup>
-    </nav>
   );
 }

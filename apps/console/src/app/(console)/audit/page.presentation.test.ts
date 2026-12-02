@@ -13,11 +13,11 @@ const ENTRY_HREF_RE = /href=\{`\/audit\/\$\{encodeURIComponent\(trace\.trace_id\
 test("activity gives compact filters and all four filter fields", async () => {
   const src = await readFile(PAGE, "utf8");
   // DIRECTION.md §The frame and the menu: keep the page's existing address and query behavior.
-  assert.ok(src.includes("function FilterPopover"));
-  assert.ok(src.includes('name="q"'));
-  assert.ok(src.includes('name="status"'));
-  assert.ok(src.includes('name="client_id"'));
-  assert.ok(src.includes('name="provider_id"'));
+  assert.ok(src.includes("<FilterLine"));
+  assert.ok(src.includes('name: "q"'));
+  assert.ok(src.includes('name: "status"'));
+  assert.ok(src.includes('name: "client_id"'));
+  assert.ok(src.includes('name: "provider_id"'));
 });
 
 test("a row opens its entry page at every width, with peek kept at xl", async () => {

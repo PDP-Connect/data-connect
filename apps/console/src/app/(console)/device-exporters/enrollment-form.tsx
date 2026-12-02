@@ -95,7 +95,7 @@ export function EnrollmentForm({
       {state.ok === false ? (
         <div className="mt-3">
           <p className="pdpp-caption text-destructive">Could not create a setup code. Try again.</p>
-          <SupportCopy details={state.message} />
+          <SupportCopy kind="action_failed" />
         </div>
       ) : null}
       {state.ok === true && enrollCommand && runCommand ? (
