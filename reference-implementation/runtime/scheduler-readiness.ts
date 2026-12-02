@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import { access } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-import { isRunningInContainer } from "@pdpp/polyfill-connectors/runtime-environment";
 import type { ConnectorSchedule, SchedulerManifest, SchedulerReadinessResult } from "./scheduler-domain-types.ts";
 
 // ─── Automatic-run readiness checks ────────────────────────────────────────
@@ -160,9 +160,17 @@ function browserSurfaceConfigured(): boolean {
   return false;
 }
 
+/**
+ * Core's image excludes the connector package, so the runtime keeps its own
+ * container check (the same two signals as the connector runtime).
+ */
+function inContainer(): boolean {
+  return process.env.PDPP_FORCE_CONTAINER === "1" || existsSync("/.dockerenv");
+}
+
 /** The launcher can open a local browser outside a container even without a managed surface. */
 export function attendedBrowserHostAvailable(): boolean {
-  return !isRunningInContainer() ||
+  return !inContainer() ||
     browserSurfaceConfigured() ||
     process.env.PDPP_ALLOW_HEADED_CONTAINER_BROWSER === "1" ||
     process.env.PDPP_BROWSER_HEADLESS?.trim() === "1";
