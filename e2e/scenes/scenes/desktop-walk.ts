@@ -14,6 +14,13 @@ const retiredKind = {
 
 export const desktopWalkScenes = [
   defineScene({
+    id: "desktop-collector-network-setup",
+    title: "Add a data source: copy a one-time setup command for the same network",
+    collectorOrigin: "http://192.168.23.7:7664",
+    steps: [],
+    pages: [{ expect: "This command works once and for 15 minutes.", path: collectorPage }],
+  }),
+  defineScene({
     id: "desktop-collector-local-only",
     title: "Add a data source: the command can only work on this computer",
     steps: [],
@@ -39,6 +46,7 @@ export const desktopWalkScenes = [
         actions: localSetup,
         enrollCollector: {
           as: "device",
+          waitForSyncTime: true,
           records: [
             retiredKind,
             { stream: "messages", key: "practice-message", data: { id: "practice-message", session_id: "practice-session", content: practiceMessage, role: "user" } },
@@ -50,7 +58,8 @@ export const desktopWalkScenes = [
       { expect: practiceMessage, path: "/" },
       { expect: practiceMessage, path: "/explore" },
       { expect: "Synced", path: "/sources" },
-      { expect: "Synced", path: "/sources/{conn:device}" },
+      { expect: "Synced 1 minute ago.", path: "/sources/{conn:device}" },
+      { expect: "1 older record of a kind this source no longer provides", path: "/sources/{conn:device}/technical" },
       { expect: "Practice reader", path: "/oauth/authorize?{picker:reader}" },
     ],
   }),

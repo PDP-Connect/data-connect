@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { randomUUID } from "node:crypto"
+import { setTimeout as delay } from "node:timers/promises"
 import type { Page } from "playwright"
 import { hashCanonicalJson } from "../../packages/collector-runtime/src/local-device-envelope.ts"
 import { COLLECTOR_PROTOCOL_VERSION } from "../../reference-implementation/server/collector-protocol.ts"
@@ -11,8 +12,25 @@ import { SceneError, type Stack } from "./stack.ts"
 type PracticeRecords = NonNullable<ScenePage["enrollCollector"]>["records"]
 
 /** Redeem the practice code via the normal device route. The code never reaches the screenshot or log. */
-export async function enrollPracticeCollector(page: Page, stack: Stack, input: PracticeRecords, now: number): Promise<string> {
-  const command = await page.getByTestId("program-command").textContent()
+export async function enrollPracticeCollector(page: Page, stack: Stack, input: PracticeRecords, now: number, waitForSyncTime = false): Promise<string> {
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        writeText(value: string) {
+          Object.defineProperty(window, "__sceneSetupCommand", { configurable: true, value })
+          return Promise.resolve()
+        },
+      },
+    })
+  })
+  await page.getByRole("button", { name: "Copy setup command" }).click()
+  const command = await page.evaluate(() => {
+    const value: string | undefined = Object.getOwnPropertyDescriptor(window, "__sceneSetupCommand")?.value
+    Reflect.deleteProperty(window, "__sceneSetupCommand")
+    Reflect.deleteProperty(navigator, "clipboard")
+    return value
+  })
   const code = command?.match(/--code (\S+)/)?.[1]
   if (!code) throw new SceneError("scene", "Collector setup did not offer an enrollment code", "Select setup on this computer first")
   const headers = { "X-PDPP-Collector-Protocol": COLLECTOR_PROTOCOL_VERSION }
@@ -37,6 +55,16 @@ export async function enrollPracticeCollector(page: Page, stack: Stack, input: P
       },
     })
     if (uploaded.status() !== 201) throw new SceneError("scene", `Practice device upload returned ${uploaded.status()}`, "")
+  }
+  if (waitForSyncTime) {
+    const path = `/_ref/connectors?connection=${encodeURIComponent(device.connector_instance_id)}`
+    const deadline = Date.now() + 75_000
+    while (true) {
+      const summary = await page.request.get(`${stack.asUrl}${path}`)
+      if (summary.ok() && (await summary.json()).data[0]?.last_device_sync_at) break
+      if (Date.now() >= deadline) throw new SceneError("scene", "The collector sync time did not reach the source summary", "")
+      await delay(1000)
+    }
   }
   return device.connector_instance_id
 }

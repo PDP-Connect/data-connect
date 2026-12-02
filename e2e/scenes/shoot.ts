@@ -306,7 +306,7 @@ async function capture(
             }
             if (scenePage.enrollCollector) {
               const entry = scenePage.enrollCollector
-              seeded.connections[entry.as] = await enrollPracticeCollector(page, stack, entry.records, seeded.sceneNow())
+              seeded.connections[entry.as] = await enrollPracticeCollector(page, stack, entry.records, seeded.sceneNow(), entry.waitForSyncTime)
             }
             status = response?.status() ?? null
             if (scenePage.approveRequest) {
@@ -498,7 +498,7 @@ async function shootInto(options: ShootOptions): Promise<{ records: ShotRecord[]
       try {
         await runOwnedHarness(
           async ({ root, launch, signal }: { root: string; launch: never; signal: AbortSignal }) => {
-            const stack = await startStack({ deployedImage: current.image === "deployed", localDesktop: current.localDesktop, dials: options.dialsFor?.(current) ?? DEFAULT_DIALS, launch, root, signal }, options.codeRoot)
+            const stack = await startStack({ collectorOrigin: current.collectorOrigin, deployedImage: current.image === "deployed", localDesktop: current.localDesktop, dials: options.dialsFor?.(current) ?? DEFAULT_DIALS, launch, root, signal }, options.codeRoot)
             const owner = await browser.newContext()
             try {
               try {

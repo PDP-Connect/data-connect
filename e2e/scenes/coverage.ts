@@ -85,6 +85,7 @@ export const coverage = {
     "still loading after eight seconds": ["explore-still-loading"],
     "server unavailable": ["home-server-unavailable"],
     "remove source, keep or delete records": ["source-remove-confirm"],
+    "retained older kinds on source technical details": ["desktop-collector-after-sync"],
     "Activity with two long account names": ["activity-long-account-names"],
   } satisfies Record<string, Entry>,
   AddDataSource: {
@@ -105,6 +106,7 @@ export const coverage = {
     "wrong key rejected at the form": ["add-key-submitted-rejected"],
     "cannot be added here": ["add-source-blocked"],
     "setup in progress": ["add-setup-in-progress"],
+    "collector setup command on a private network": ["desktop-collector-network-setup"],
   } satisfies Record<string, Entry>,
   Settings: {
     "remote access off": { none: "The scene server does not start DataConnect's background service, so Remote access shows \"background service isn't running\" (settings-default)" },

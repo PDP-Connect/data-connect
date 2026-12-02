@@ -159,9 +159,10 @@ export interface ScenePage {
   readonly actions?: readonly { readonly role: "button" | "checkbox" | "radio"; readonly name: string }[]
   /** Send the authorize parameters to the compatibility form to photograph the server picker. */
   readonly pickerForm?: boolean
-  /** Pair the collector with the code on screen, then optionally upload the practice records. */
+  /** Copy the setup command and pair the collector, then optionally upload the practice records. */
   readonly enrollCollector?: {
     readonly as: string
+    readonly waitForSyncTime?: boolean
     readonly records?: readonly { readonly stream: string; readonly key: string; readonly data: Record<string, unknown> }[]
   }
   /**
@@ -191,6 +192,8 @@ export interface Scene {
   readonly image?: "deployed"
   /** Public reverse-proxy address forwarded by the scene browser; the harness serves on loopback. */
   readonly publicOrigin?: string
+  /** Configured address the console gives to collectors; browser requests still use loopback. */
+  readonly collectorOrigin?: string
   /** Set the disposable proof the desktop app gives its own console webview. */
   readonly localDesktop?: boolean
   /**
