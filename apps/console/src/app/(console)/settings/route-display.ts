@@ -21,6 +21,13 @@ export type RouteDisplayInput = {
   stopRequested?: boolean;
 };
 
+/** A route can be offered only while published and verified. */
+export function hasCurrentRouteProof(route: Pick<RouteDisplayInput, "verification"> & { published: string | null }, now = Date.now()): boolean {
+  const until = route.verification.validUntil;
+  return route.verification.status === "verified" && Boolean(route.published) &&
+    until?.known === true && Date.parse(until.value) > now;
+}
+
 /** Why a route needs the owner, when the server's state alone would show On or Off. */
 export type Attention = "lost" | "expired" | "recheck-failed" | "cleanup-unconfirmed";
 
@@ -139,7 +146,7 @@ export function proofLine(
   const { status, vantage, observedAt } = route.verification;
   const age = relativeAge(observedAt, now);
   const when = age ? `checked ${age}` : "check time unknown";
-  const where = vantage === "public" ? "Works from the internet" : "Works on this computer";
+  const where = vantage === "public" ? "Works from the internet" : "Works on your devices";
   const verified = route.presentation ? route.presentation.label === "Verified" : status === "verified";
   const base = verified ? `${where} · ${when}` : `Not confirmed yet · ${when}`;
   return `${options.synthetic ? "Test data: " : ""}${base}`;
@@ -181,7 +188,7 @@ export function recheckDelay(route: RouteDisplayInput, lifecyclePhase: string | 
  */
 export function journalUnreadableWarning(journalUnreadable?: number, journalScan?: "ok" | "unavailable"): string | null {
   if (journalScan === "unavailable") {
-    return "Remote-access records could not be read after a restart. An earlier address may still work; check your provider.";
+    return "DataConnect couldn’t check its remote access records. Check your provider before setting up an address.";
   }
   return (journalUnreadable ?? 0) > 0
     ? "Some remote-access records could not be read after a restart. An earlier address may still work; check your provider."

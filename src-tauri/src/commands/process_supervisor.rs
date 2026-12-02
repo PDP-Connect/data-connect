@@ -577,14 +577,7 @@ impl Supervisor {
         // fail loudly rather than silently reallocate elsewhere (see
         // allocate_loopback_port's doc comment). preferred_port only applies
         // when nothing is pinned.
-        let port = if self.spec.requested_port.is_some() {
-            allocate_loopback_port(adjacent, self.spec.requested_port)?
-        } else {
-            match preferred_port {
-                Some(port) if loopback_port_range_is_free(port, adjacent) => port,
-                _ => allocate_loopback_port(adjacent, None)?,
-            }
-        };
+        let port = pick_loopback_port(adjacent, self.spec.requested_port, preferred_port)?;
         let state = Arc::new(SupervisorState::new());
         let (ready_sender, ready_receiver) = mpsc::channel();
         let thread_state = Arc::clone(&state);
@@ -2183,6 +2176,25 @@ fn process_group_exists(process_group: u32) -> bool {
         return true;
     }
     io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
+}
+
+/// The port `start_on_port` binds for a spec: an owner pin always wins and
+/// fails loudly when taken; otherwise the preferred port when free; otherwise
+/// a fresh one. A caller that must tell another process where this one will
+/// listen before it starts calls this first, then passes the result back as
+/// `preferred_port`.
+pub(crate) fn pick_loopback_port(
+    adjacent: bool,
+    requested_port: Option<u16>,
+    preferred_port: Option<u16>,
+) -> io::Result<u16> {
+    if requested_port.is_some() {
+        return allocate_loopback_port(adjacent, requested_port);
+    }
+    match preferred_port {
+        Some(port) if loopback_port_range_is_free(port, adjacent) => Ok(port),
+        _ => allocate_loopback_port(adjacent, None),
+    }
 }
 
 pub(crate) fn loopback_port_range_is_free(port: u16, adjacent: bool) -> bool {

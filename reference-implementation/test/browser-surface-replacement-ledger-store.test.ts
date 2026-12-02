@@ -33,9 +33,10 @@ import {
   type ReplacementReceiptSelectionOverrideBatchInput,
   SQLITE_BROWSER_SURFACE_REPLACEMENT_LEDGER_SCHEMA,
 } from "../server/stores/browser-surface-replacement-ledger-store.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const NOW = "2026-07-16T12:00:00.000Z";
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 
 interface SelectCurrentInput {
   readonly connection_id: string;

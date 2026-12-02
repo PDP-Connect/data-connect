@@ -55,6 +55,8 @@ interface StartServerOptions {
   asPort?: number;
   dbPath?: string;
   quiet?: boolean;
+  referenceMode?: string;
+  referenceOrigin?: string;
   rsPort?: number;
   semanticRetrievalSupported?: boolean;
 }
@@ -130,6 +132,12 @@ function fixtureProviderAuthManifest(overrides: { readonly redirectUriAlias?: st
     provenance: "polyfill-registered" as const,
   };
 }
+
+test("deployment diagnostics report the desktop console URL as configured", () => {
+  const value = "http://127.0.0.1:41234";
+  const row = buildEnvironmentReport({ CONSOLE_PUBLIC_URL: value }).find((entry) => entry.name === "CONSOLE_PUBLIC_URL");
+  assert.deepEqual(row, { name: "CONSOLE_PUBLIC_URL", provenance: "present", secret: false, value });
+});
 
 test("buildEnvironmentReport redacts explicitly-secret allowlist entries", () => {
   const report = buildEnvironmentReport(
@@ -768,6 +776,8 @@ test("/_ref/deployment returns a structured report with zero participation by de
     asPort: 0,
     dbPath: ":memory:",
     quiet: true,
+    referenceMode: "direct",
+    referenceOrigin: "http://localhost:7662",
     rsPort: 0,
   });
   try {
@@ -775,6 +785,13 @@ test("/_ref/deployment returns a structured report with zero participation by de
       `http://localhost:${server.asPort}/_ref/deployment`
     );
     assert.equal(resp.status, 200);
+
+    const metadata = await fetchJson<{ resource: string }>(
+      `http://localhost:${server.rsPort}/.well-known/oauth-protected-resource/mcp`
+    );
+    assert.equal(metadata.resp.status, 200);
+    assert.equal(body.mcp_resource, metadata.body.resource);
+    assert.equal(body.mcp_resource, `http://localhost:${server.rsPort}/mcp`);
 
     // Structural shape.
     assert.ok(body.semantic);
@@ -1261,4 +1278,99 @@ test("never suggests automatic data deletion (pin for all disk warning variants)
     );
     assert.ok(!w.message.includes("--volumes"), "warning must not recommend deleting Docker volumes");
   }
+});
+
+test("index health names the stuck sources by display name and never by id", () => {
+  const report = buildDeploymentDiagnostics({
+    backend: fakeBackend(),
+    db: { vectorIndexKind: "sqlite-vec" },
+    dbPath: "/tmp/test.sqlite",
+    env: {},
+    indexHealth: {
+      connector_ids: ["https://test.pdpp.dev/connectors/a", "https://test.pdpp.dev/connectors/unknown"],
+      failed_groups: 3,
+      kind: "behind",
+      last_reason: { at: "2026-11-29T10:00:00.000Z", category: "model_unavailable" },
+      parked_groups: 1,
+      source_failures: [
+        { connector_id: "https://test.pdpp.dev/connectors/a", last_reason: { at: "2026-11-29T10:00:00.000Z", category: "model_unavailable" }, parked: false },
+        { connector_id: "https://test.pdpp.dev/connectors/unknown", last_reason: null, parked: true },
+      ],
+    },
+    indexState: "stale",
+    manifests: [{ manifest: manifestWithSemantic(), provenance: "polyfill-registered" }],
+  });
+  // A source with no display name is still named, by its connector's name, never by the stored id.
+  assert.deepEqual(report.semantic.index.health, {
+    behind_sources: ["A", "unknown"],
+    cause: null,
+    cause_detail: null,
+    failed_groups: 3,
+    kind: "behind",
+    last_reason: "the search model did not respond",
+    last_reason_at: "2026-11-29T10:00:00.000Z",
+    parked_groups: 1,
+    source_failures: [
+      { connector_id: "https://test.pdpp.dev/connectors/a", name: "A", reason: "the search model did not respond" },
+      { connector_id: "https://test.pdpp.dev/connectors/unknown", name: "unknown", reason: "Indexing is paused until resumed" },
+    ],
+  });
+});
+
+test("index health lists each stuck source once and always names a blocked source", () => {
+  const base = {
+    backend: fakeBackend(),
+    db: { vectorIndexKind: "sqlite-vec" as const },
+    dbPath: "/tmp/test.sqlite",
+    env: {},
+    indexState: "stale" as const,
+  };
+  const twice = buildDeploymentDiagnostics({
+    ...base,
+    indexHealth: {
+      connector_ids: ["https://test.pdpp.dev/connectors/a", "https://test.pdpp.dev/connectors/a2"],
+      failed_groups: 2,
+      kind: "behind",
+      last_reason: null,
+      parked_groups: 0,
+      source_failures: [
+        { connector_id: "https://test.pdpp.dev/connectors/a", last_reason: null, parked: false },
+        { connector_id: "https://test.pdpp.dev/connectors/a2", last_reason: null, parked: false },
+      ],
+    },
+    manifests: [
+      { manifest: manifestWithSemantic(), provenance: "polyfill-registered" },
+      { manifest: { ...manifestWithSemantic(), connector_id: "https://test.pdpp.dev/connectors/a2" }, provenance: "polyfill-registered" },
+    ],
+  });
+  assert.deepEqual(twice.semantic.index.health?.behind_sources, ["A"]);
+  const noManifest = buildDeploymentDiagnostics({
+    ...base,
+    indexHealth: {
+      connector_ids: ["https://test.pdpp.dev/connectors/slack"],
+      failed_groups: 1,
+      kind: "behind",
+      last_reason: null,
+      parked_groups: 0,
+      source_failures: [{ connector_id: "https://test.pdpp.dev/connectors/slack", last_reason: null, parked: false }],
+    },
+    manifests: [],
+  });
+  assert.deepEqual(noManifest.semantic.index.health?.behind_sources, ["slack"]);
+});
+
+test("index health carries the cause when the setup is broken, and is absent when not computed", () => {
+  const base = {
+    backend: fakeBackend(),
+    db: { vectorIndexKind: "sqlite-vec" as const },
+    dbPath: "/tmp/test.sqlite",
+    env: {},
+    indexState: "stale" as const,
+    manifests: [],
+  };
+  assert.deepEqual(
+    buildDeploymentDiagnostics({ ...base, indexHealth: { cause: "profile_mismatch", detail: "built with a, now using b", kind: "broken" } }).semantic.index.health,
+    { behind_sources: [], cause: "profile_mismatch", cause_detail: "built with a, now using b", failed_groups: 0, kind: "broken", last_reason: null, last_reason_at: null, parked_groups: 0, source_failures: [] }
+  );
+  assert.equal(buildDeploymentDiagnostics(base).semantic.index.health, null);
 });

@@ -8,6 +8,7 @@ import { closeDb, initDb } from "../server/db.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { getRecord as getRecordUntyped, ingestRecord, queryRecords as queryRecordsUntyped } from "../server/records.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 interface StorageTarget {
   connector_id: string;
@@ -56,7 +57,7 @@ function getRecord(
   ) as Promise<ResponseRecord>;
 }
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 
 function manifestFor(connectorId: string, includeNewRequiredFields: boolean): Manifest {
   return withFixtureSourceDeclaration(
@@ -200,6 +201,14 @@ async function runAuthorizationScenario(backend: "sqlite" | "postgres"): Promise
     // current declaration then adds required fields before either backend
     // serves those frozen grants.
     await registerConnector(manifest);
+
+    const parentOnlyGrant = {streams: [{name: "parents", instance_ids: [instanceA], fields: ["title"]}]};
+    await assert.rejects(
+      () => getRecord(targetA, "parents", "parent-1", parentOnlyGrant, manifest, {expand: "featured_child"}),
+      (error: unknown) => error instanceof Error && "code" in error && error.code === "insufficient_scope",
+    );
+    const parentWithoutParts = await getRecord(targetA, "parents", "parent-1", parentOnlyGrant, manifest, {});
+    assert.equal(parentWithoutParts.expanded, undefined);
 
     const wrongChildInstanceGrant = {
       streams: [

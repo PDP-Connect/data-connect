@@ -1,13 +1,15 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import type { ConnectorReadiness } from "./connector-readiness-contract.ts";
+import type { ConnectorReadiness, ConnectorReadinessReason } from "./connector-readiness-contract.ts";
 
 export interface BrowserConnectSupport {
   /** The connector uses the browser-session flow. A bound connector keeps the routes for repair. */
   readonly browserBound: boolean;
   /** The server says the owner can add an account now. */
   readonly canAddAccount: boolean;
+  /** The server's reason when it says an account cannot be added; null when it can, or when there is no verdict. */
+  readonly blockedReason: ConnectorReadinessReason | null;
 }
 
 /**
@@ -29,5 +31,6 @@ export function browserConnectSupportFromReadiness(
   return {
     browserBound: readiness ? readiness.browserBound : deferToOlderServer,
     canAddAccount: readiness ? readiness.action === "connect" : deferToOlderServer,
+    blockedReason: readiness && readiness.action !== "connect" ? readiness.reason : null,
   };
 }

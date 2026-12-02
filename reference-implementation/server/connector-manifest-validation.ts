@@ -1,3 +1,5 @@
+import { parseFeedRole } from "@pdpp/connector-protocol";
+
 import { BindingDeclarationError, normalizeBindingDeclarations } from "../runtime/binding-declarations.ts";
 import { collectionProfileDeclarationProblem } from "../runtime/collection-profile-support.ts";
 // Copyright The PDP-Connect Contributors
@@ -2089,6 +2091,11 @@ function validateManifestStream({
     throw invalidConnectorManifest(`Duplicate stream name: ${streamObj.name as string}`, code);
   }
   seenStreamNames.add(streamObj.name as string);
+  try {
+    parseFeedRole((streamObj.display as { feed_role?: unknown } | undefined)?.feed_role);
+  } catch {
+    throw invalidConnectorManifest(`Stream '${streamObj.name as string}' display.feed_role must be row, part, facet or account`, code);
+  }
   validateStreamAvailabilityDeclaration(streamObj, code);
   validateStreamEvidenceDeclarations(streamObj, code, new Set(manifestStreamsByName.keys()));
 
@@ -2125,9 +2132,11 @@ export function validateConnectorManifest(
     skipCursorFieldSortCheck?: boolean;
   } = {}
 ): void {
+  if (Object.hasOwn(manifest, "legacy_source_ids")) {
+    throw invalidConnectorManifest("legacy_source_ids is retired; omit it", code);
+  }
   const hasConnectorId = isNonEmptyString(manifest.connector_id);
   const hasConnectorKey = isNonEmptyString(manifest.connector_key);
-  declaredLegacySourceIds(manifest);
   if (!(hasConnectorId || hasConnectorKey)) {
     throw invalidConnectorManifest("connector_key or connector_id is required", code);
   }
@@ -2198,14 +2207,4 @@ export function validateConnectorManifest(
     validateManifestStream({ code, manifestStreamsByName, opts, seenStreamNames, stream });
   }
   validateCheckpointDependencyAcyclic(manifestStreamsByName, code);
-}
-
-/** Explicit identities owned by this manifest; provenance never supplies an identity. */
-export function declaredLegacySourceIds(manifest: Record<string, unknown>): readonly string[] {
-  const ids = manifest.legacy_source_ids;
-  if (ids === undefined) return [];
-  if (!Array.isArray(ids) || ids.some((id) => typeof id !== "string" || /\s/.test(id) || !URL.canParse(id)) || new Set(ids).size !== ids.length) {
-    throw invalidConnectorManifest("legacy_source_ids must be a unique array of absolute URIs");
-  }
-  return ids as string[];
 }

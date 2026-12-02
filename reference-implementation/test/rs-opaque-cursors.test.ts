@@ -23,9 +23,10 @@ import {
 import { SqliteDriver } from "../server/sqlite-driver.ts";
 import { openSqliteDatabase } from "../server/sqlite-encryption.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const { Pool } = pg;
-const TEST_POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const TEST_POSTGRES_URL = configuredPostgresTestUrl;
 const TIMEOUT_ORACLE_CHILD = process.env.RS_CURSOR_TIMEOUT_ORACLE_CHILD === "1";
 const CURSOR_FAULT_ORACLE = process.env.RS_CURSOR_FAULT_ORACLE;
 const CURSOR_ISSUER_APP_NAME = "rs_opaque_cursor_test_issuer";
@@ -108,7 +109,7 @@ function postgresTestSkipReason(): string | false {
 async function assertTimeoutOracleSubprocessCompletes(): Promise<void> {
   assert.ok(TEST_POSTGRES_URL, "Postgres URL is required for the subprocess oracle");
   for (const fault of ["batch-observer", "barrier-issuer", "barrier-release-delay"]) {
-    const databaseName = `ri_cursor_fault_${fault.replaceAll("-", "_")}_${process.pid}_${Date.now()}`;
+    const databaseName = `pdpp_test_cursor_fault_${fault.replaceAll("-", "_")}_${crypto.randomBytes(4).toString("hex")}_0`;
     const childEnvironment: NodeJS.ProcessEnv = {
       ...process.env,
       RS_CURSOR_FAULT_DB_NAME: databaseName,
@@ -547,7 +548,7 @@ test("SQLite opaque cursors preserve utility semantics and issue atomically", {
 });
 
 test("Postgres opaque cursors bootstrap cold and issue atomically", { skip: postgresTestSkipReason() }, async () => {
-  const dbName = process.env.RS_CURSOR_FAULT_DB_NAME ?? `ri_cursor_${process.pid}_${Date.now()}`;
+  const dbName = process.env.RS_CURSOR_FAULT_DB_NAME ?? `pdpp_test_cursor_${crypto.randomBytes(4).toString("hex")}_0`;
   let pool: InstanceType<typeof Pool> | null = null;
   let batchBarrier: pg.PoolClient | null = null;
   await withTemporaryPostgresDatabase(

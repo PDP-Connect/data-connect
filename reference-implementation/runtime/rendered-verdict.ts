@@ -1997,7 +1997,7 @@ function buildRequiredActions(
     actions.push({
       affects: [],
       audience: "owner",
-      cta: "Refresh now",
+      cta: "Sync now",
       kind: "refresh_now",
       satisfied_when: { kind: "confirming_run_succeeded" },
       surface: { kind: "runtime_retry" },
@@ -2430,12 +2430,12 @@ function buildForwardStatement(
   if (primary && primary.audience === "owner") {
     switch (primary.kind) {
       case "reauth":
-        return "Reconnect this account and collection resumes.";
+        return "Reconnect this account to sync again.";
       case "add_info":
         if (primary.remediation?.kind === "local_collector_recovery") {
           return primary.remediation.summary;
         }
-        return "Complete the requested action and collection resumes.";
+        return "Finish this step to sync again.";
       case "refresh_now":
         return "Run a refresh to bring this up to date.";
       case "retry_gap":

@@ -1,25 +1,27 @@
 "use client";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { useRef, useState } from "react";
-import { Button } from "@/components/ui/button.tsx";
-import { Input } from "@/components/ui/input.tsx";
+import { Eye, Lock, Timer } from "lucide-react";
+import { type ReactNode, useRef, useState } from "react";
+import { Field } from "../components/field.tsx";
 import { ApprovalDisclosure, ConsentDisclosures, ConsentFacts, PlainDisclosure, readDisclosure, splitFacts, UnknownFactsCount } from "./reachability-consent.tsx";
 import { type Action, type Draft, type FactKind, formatDisclosures, effectLines, type Review, shortFactLines } from "./prepare-remote-access.ts";
 import { plain } from "./plain-text.ts";
+import { Button } from "../components/button.tsx";
 
 // The icon each short fact line carries, as in the approved mockups: who must
 // sign in, who can read traffic, and what it costs or how long it lasts.
-const factIcons: Record<FactKind, string> = {
-  access: "🔒",
-  traffic: "👁",
-  deal: "⏱",
+// Line icons from the bundled set, not emoji (GRAMMAR.md 9).
+const factIcons: Record<FactKind, ReactNode> = {
+  access: <Lock aria-hidden="true" className="rr-g-icon" data-icon="lock" />,
+  traffic: <Eye aria-hidden="true" className="rr-g-icon" data-icon="eye" />,
+  deal: <Timer aria-hidden="true" className="rr-g-icon" data-icon="timer" />,
 };
 
 /** One short fact line with its icon. */
 function FactLineItem({ line }: { line: { kind: FactKind; text: string } }) {
   return (
-    <li className="flex items-start gap-2.5 text-sm">
+    <li className="rr-g-text-body flex items-start gap-2.5">
       <span aria-hidden="true" className="w-4 flex-none text-center text-muted-foreground">
         {factIcons[line.kind]}
       </span>
@@ -88,15 +90,14 @@ export function TurnOnCard({
   const compact = reduced !== null && !readable.unreadable && !unread;
   const shownLines = compact && reduced ? reduced.shown : routeLines;
   const movedLines = compact && reduced ? reduced.rest : [];
-  const detailsOpen = !compact;
   // Everything the service reports that the short lines do not carry, one click away.
   const details = complete ? (
-    <details className="grid gap-2" open={detailsOpen}>
-      <summary className="cursor-pointer text-sm text-muted-foreground">
+    <div className="grid gap-2" data-disclosure="">
+      <h4 className="rr-g-text-body cursor-pointer text-muted-foreground">
         Details · everything {plain(candidate.display.label)} tells us about this connection
-      </summary>
+      </h4>
       <div className="grid gap-3">
-        <p className="pdpp-caption break-words">Connects to: {consent.scope?.query.target}</p>
+        {consent.scope?.query.target ? <p className="pdpp-caption break-words">Connects to: {consent.scope.query.target}</p> : null}
         {consent.scope?.query.expectedOrigin ? (
           <p className="pdpp-caption break-words">Your address will be: {consent.scope.query.expectedOrigin}</p>
         ) : null}
@@ -121,12 +122,12 @@ export function TurnOnCard({
           </div>
         ))}
       </div>
-    </details>
+    </div>
   ) : null;
   return (
     <section aria-label="Turn on" className="grid gap-4">
       {changed ? (
-        <p className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm" role="status">
+        <p className="rr-g-text-body border-border/70 border-y py-3 text-attention" role="status">
           Details of this connection changed: {changed.length > 0 ? changed.map((label) => plain(label)).join(", ") : "see Details"}.
         </p>
       ) : null}
@@ -140,20 +141,20 @@ export function TurnOnCard({
             {!compact
               ? steps.map((step) => (
                   <li className="grid gap-1" key={step.id}>
-                    <span className="text-sm font-medium">{plain(step.label)}</span>
-                    <span className="text-sm text-muted-foreground">{step.disclosure.text}</span>
+                    <span className="rr-g-text-body font-medium">{plain(step.label)}</span>
+                    <span className="rr-g-text-body text-muted-foreground">{step.disclosure.text}</span>
                   </li>
                 ))
               : null}
           </ul>
         </>
       ) : (
-        <p className="text-sm" role="status">
+        <p className="rr-g-text-body" role="status">
           We couldn't load this service's details. Try again.
         </p>
       )}
       <div className="flex flex-wrap gap-3">
-        <Button disabled={busy || !complete} onClick={() => void submit()} type="button">
+        <Button tone="filled" disabled={busy || !complete} onClick={() => void submit()} type="button">
           Turn on remote access
         </Button>
       </div>
@@ -200,39 +201,38 @@ export function AllowCard({
       <h3 className="pdpp-label">{plain(action.label)}</h3>
       <ul className="grid gap-1">
         {effectLines(action).map((line) => (
-          <li className="text-sm" key={line}>
+          <li className="rr-g-text-body" key={line}>
             {plain(line)}
           </li>
         ))}
       </ul>
       {action.consent && complete ? <ApprovalDisclosure actionDisclosure={action.disclosure} consent={action.consent} shown={[action.label, ...effectLines(action)]} /> : null}
       {field ? (
-        <label className="grid gap-2">
-          <span className="text-sm">{plain(field.label)}</span>
-          <Input
+        <Field help={field.help ?? undefined} id="turn-on-field" label={plain(field.label)}>
+          <input
             autoComplete="off"
+            id="turn-on-field"
             onChange={(event) => setValue(event.target.value)}
             placeholder={field.secret ? "Paste it here" : "Type it here"}
             type={field.secret ? "password" : "text"}
             value={value}
           />
-          {field.help ? <span className="pdpp-caption">{field.help}</span> : null}
-        </label>
+        </Field>
       ) : null}
       {complete ? null : (
-        <p className="text-sm" role="status">
+        <p className="rr-g-text-body" role="status">
           We couldn't load this service's details. Try again.
         </p>
       )}
       <div className="flex flex-wrap gap-3">
-        <Button
+        <Button tone="filled"
           disabled={busy || !complete || blocked}
           onClick={() => void allow()}
           type="button"
         >
           Allow
         </Button>
-        <Button disabled={busy} onClick={onOther} type="button" variant="outline">
+        <Button tone="outlined" disabled={busy} onClick={onOther} type="button">
           Choose another way
         </Button>
       </div>
@@ -260,21 +260,21 @@ export function TurningOnChecklist({
   onCancel: () => void;
 }) {
   return (
-    <section aria-label="Turning on" className="grid gap-3 rounded-xl border p-4">
-      <p className="flex items-center gap-2 text-sm font-medium" role="status">
-        <span aria-hidden="true" className="size-2.5 flex-none animate-pulse rounded-full bg-blue-500" />
-        Turning on · This usually takes a few seconds.
+    <section aria-label="Turning on" className="grid gap-3 border-y border-border/70 py-3">
+      <p className="rr-g-text-body" role="status">
+        <span className="text-primary">Turning on</span>
+        <span className="text-muted-foreground"> · This usually takes a few seconds.</span>
       </p>
-      <ol className="grid gap-2.5">
+      <ol className="grid">
         {steps.map((label, index) => {
           const text = index === 1 ? `${label} ${plain(service)}…` : label;
           const mark = index < step ? "✓" : index === step ? "◌" : "○";
           return (
-            <li aria-current={index === step ? "step" : undefined} className="flex items-center gap-2.5 text-sm" key={label}>
+            <li aria-current={index === step ? "step" : undefined} className="rr-g-text-body flex items-center gap-2.5 border-border/70 border-b py-2 last:border-b-0" key={label}>
               <span
                 aria-hidden="true"
-                className={`flex size-5 flex-none items-center justify-center rounded-full text-xs ${
-                  index < step ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400" : index === step ? "text-blue-500" : "text-muted-foreground"
+                className={`rr-g-text-small w-5 flex-none text-center ${
+                  index < step ? "text-primary" : index === step ? "text-attention" : "text-muted-foreground"
                 }`}
               >
                 {mark}
@@ -285,7 +285,7 @@ export function TurningOnChecklist({
         })}
       </ol>
       <div className="flex flex-wrap gap-3">
-        <Button disabled={busy} onClick={onCancel} type="button" variant="outline">
+        <Button tone="outlined" disabled={busy} onClick={onCancel} type="button">
           Cancel
         </Button>
       </div>

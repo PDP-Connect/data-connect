@@ -71,6 +71,29 @@ This adds grant schema 0.2.0 and selection-request `grant_version`.
 The repacked package's `files` allowlist includes `dist`, `src`, `test`, and
 `README.md`, so npm retains compiled output even when `.gitignore` excludes it.
 
+**Update (2026-11-29): approval queue `client` block.** Added one optional property,
+`client`, to `ApprovalItemSchema` (`GET /_ref/approvals` items) in `src/reference/index.ts`,
+`dist/reference/index.js` and `dist/reference/index.d.ts`, and repacked from the previous
+snapshot. Nothing else changed. The same change is needed upstream in
+`PDP-Connect/pdpp` `packages/reference-contract/src/reference/index.ts`, or the next
+re-vendor drops it:
+
+```diff
+     approval_id: { type: "string" },
++    client: {
++      additionalProperties: false,
++      properties: {
++        display_name: { type: ["string", "null"] },
++        registered_at: { type: ["string", "null"] },
++        return_host: { type: ["string", "null"] },
++        verified_domain: { type: ["string", "null"] },
++      },
++      required: ["display_name", "registered_at", "return_host", "verified_domain"],
++      type: ["object", "null"],
++    },
+     client_id: { type: ["string", "null"] },
+```
+
 ## `@pdpp/polyfill-connectors` — pinned tarball, canonical `data-connectors` package (Move B seam closure)
 
 The tarball remains in this repository for host-side conformance tests
@@ -266,3 +289,14 @@ patch from PDP-Connect PR #329. The upstream data-connectors pin predates this s
 `scripts/check-polyfill-connectors-tarball-freshness.mjs` applies the same patch to its
 rebuild before comparing package contents. The installed-package regression test
 `test/connector-runtime-vendored-host-cdp.test.ts` guards the runtime shipped in the app.
+
+## Terminal commit stream ordering
+
+The terminal commit canonicalizer keeps version 1 and sorts stream names by
+UTF-16 code unit before hashing. The collector carries an exact copy of the
+canonicalizer; `local-device-envelope.test.ts` byte-compares it against this
+tarball. The tarball was rebuilt (compile and repack, as described above) from a
+clean merge in `PDP-Connect/pdpp` of `ebca7829c719123277ce03c5e46b50716347eb16`
+(this ordering fix) and `e1e53961af` (`spec/client-query-filters`, the client
+filters snapshot above). Replace it with a build of one pdpp commit once the
+client-filters branch is on `main`.

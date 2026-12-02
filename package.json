@@ -14,9 +14,8 @@
   },
   "scripts": {
     "dev": "vite",
-    "dev:app": "vite --port 5173 --strictPort",
-    "legacy:ui": "vite --mode legacy --open /legacy.html",
-    "build": "tsc -b && vite build",
+    "dev:app": "npm run dev --workspace=apps/console",
+    "build": "tsc -b && vite build && node scripts/check-startup-asset.mjs",
     "prebuild:all": "node scripts/ensure-connectors.js && node scripts/ensure-pdpp-runtime.js && node scripts/ensure-playwright-runner.js && node scripts/ensure-personal-server.js",
     "connectors:resolve": "node scripts/resolve-connectors.js",
     "connectors:install": "npm run connectors:resolve",
@@ -76,8 +75,8 @@
     "@tauri-apps/api": "~2.12.4",
     "@tauri-apps/cli": "~2.12.3",
     "@tauri-apps/plugin-clipboard-manager": "^2.5.0",
-    "@tauri-apps/plugin-http": "^2.8.3",
-    "@tauri-apps/plugin-shell": "^2.5.0",
+    "@tauri-apps/plugin-http": "^2.9.0",
+    "@tauri-apps/plugin-shell": "^2.6.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "lucide-react": "^1.50.0",
@@ -124,7 +123,7 @@
     "semantic-release": "^25.0.9",
     "shadcn": "^4.21.1",
     "sharp": "^0.35.5",
-    "tailwindcss": "^4.1.18",
+    "tailwindcss": "^4.3.3",
     "tsx": "^4.23.15",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
     "typescript-eslint": "^8.71.0",
@@ -135,6 +134,6 @@
     "@huggingface/transformers": {
       "sharp": "^0.35.4"
     },
-    "qs": "^6.15.2"
+    "qs": "^6.16.1"
   }
 }
