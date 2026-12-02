@@ -162,7 +162,7 @@ test("bucket visibility matches the original predicate for every source case", a
   }
 });
 
-test("Postgres bucket visibility matches the original predicate", { skip: !POSTGRES_URL }, async () => {
+test("Postgres bucket visibility matches the original predicate", { skip: POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL unset" }, async () => {
   assert.ok(POSTGRES_URL);
   await withTemporaryPostgresDatabase({ connectionString: POSTGRES_URL, databaseName: "chart_visibility", closeConnections: closePostgresStorage }, async (databaseUrl) => {
     await initPostgresStorage({ backend: "postgres", databaseUrl });
