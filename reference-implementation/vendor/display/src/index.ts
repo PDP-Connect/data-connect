@@ -20,6 +20,9 @@ export {
 } from "./health/axis-vocabulary.ts";
 export {
   approvalAccountLine,
+  approvalAllowed,
+  approvalAppName,
+  approvalRefused,
   approvalBreadth,
   approvalConfirmation,
   approvalCopies,

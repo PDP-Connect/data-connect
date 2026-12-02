@@ -230,20 +230,13 @@ function prepareSources(sources: readonly RefConnectorSummary[], now: Date, href
   }));
 }
 
-const APP_NAME_MAX = 60;
-
-/** An app chooses its own name, so a very long one must not stretch the row. */
-function clipAppName(name: string): string {
-  return name.length > APP_NAME_MAX ? `${name.slice(0, APP_NAME_MAX - 1).trimEnd()}…` : name;
-}
-
 function approvalRow(
   approval: PendingApproval,
   now: Date,
   hrefs: HomeHrefs,
   knownNames: ReadonlyMap<string, string>,
 ): HomeNeedItem {
-  const name = clipAppName(pendingApprovalAppName(knownNames.get(approval.client_id ?? "") ?? approval.client?.display_name));
+  const name = pendingApprovalAppName(knownNames.get(approval.client_id ?? "") ?? approval.client?.display_name);
   const when = relativeWhen(approval.created_at, now);
   const asksFor = approvalReads(approval);
   const review = hrefs.approval(approval.approval_id);

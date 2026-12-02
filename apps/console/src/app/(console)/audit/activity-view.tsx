@@ -11,6 +11,7 @@ import { LEGACY_POLYFILL_OWNER_CLIENT_ID } from "pdpp-reference-implementation/r
 import type { AccessChange } from "../lib/ref-client.ts";
 import type { AppAccess } from "../grants/app-access.ts";
 import { appSourceName } from "../grants/app-access.ts";
+import { approvalAllowed, approvalRefused } from "@pdpp/display";
 import { dayLabel, historyHref, historyTime, visibleDays } from "../history/day-cut.ts";
 import { readSourceName, sourceName, type HistorySource } from "../history/source-names.ts";
 import type { NamedAppDay } from "../history/history-apps.ts";
@@ -61,14 +62,14 @@ export function changeSentence(change: AccessChange, app: AppAccess, sources: Hi
     // An own-sync line that cannot name the source says nothing a person can use: "" means do not show it.
     return knownSource ? `DataConnect's own sync was set up for ${knownSource}.` : "";
   }
-  if (change.change === "not_allowed") { return `You didn't allow ${app.name}.`; }
+  if (change.change === "not_allowed") { return approvalRefused(app.name); }
   if (change.change === "removed") { return knownSource ? `You stopped ${app.name} reading ${knownSource}.` : `You removed ${app.name}'s access.`; }
   if(storedSources.length>1 && app.state === "reading") {
     const current=currentAccessNames(app,sources);
     const reach=current.slice(0,3).join(", ");
-    return `You allowed ${app.name} to read your data. Now it can read ${reach}${current.length>3 ? ` and ${(current.length-3).toLocaleString("en-US")} more` : ""}.`;
+    return `${approvalAllowed(app.name)} Now it can read ${reach}${current.length>3 ? ` and ${(current.length-3).toLocaleString("en-US")} more` : ""}.`;
   }
-  return `You allowed ${app.name} to read ${knownSource ?? "your data"}.`;
+  return approvalAllowed(app.name, knownSource ?? undefined);
 }
 function isOwnerKey(id: string): boolean { return id === LEGACY_POLYFILL_OWNER_CLIENT_ID; }
 export function accessChangeHref(app: AppAccess): string | null {

@@ -1,6 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { refFetch } from "../../(console)/lib/ref-client.ts";
+import { findApprovalOutcome } from "../../(console)/lib/ref-client.ts";
 import { rethrowControlFlow } from "../../(console)/lib/control-flow.ts";
 import { isConnectRequestId } from "../../(console)/lib/connect-request-id.ts";
 
@@ -16,7 +16,8 @@ export async function GET(request: Request): Promise<Response> {
   const id = new URL(request.url).searchParams.get("request");
   if (!isConnectRequestId(id)) return requestUnavailable();
   try {
-    const outcome = await refFetch(`/_ref/approvals/${encodeURIComponent(id)}/outcome`);
+    const outcome = await findApprovalOutcome(id);
+    if (!outcome) return requestUnavailable();
     return Response.json(outcome, { headers: { "cache-control": "no-store" } });
   } catch (error) {
     rethrowControlFlow(error);
