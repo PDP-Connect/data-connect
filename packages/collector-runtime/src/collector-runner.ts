@@ -84,7 +84,8 @@ export const COLLECTOR_STDERR_MAX_BYTES = 256 * 1024;
 
 const COLLECTOR_GAP_DETAILS_MAX_CHARS = 300;
 const KEYED_SECRET_RE =
-  /\b(?<marker>authorization|bearer|token|password|passwd|cookie|secret|otp|api[_-]?key)\b\s*[:=]\s*["']?[^"',\s}]+/giu;
+  // biome-ignore lint/style/useUnicodeRegex: Preserve ASCII word boundaries and case folding for existing input.
+  /\b(?<marker>authorization|bearer|token|password|passwd|cookie|secret|otp|api[_-]?key)\b\s*[:=]\s*["']?[^"',\s}]+/gi;
 const OTP_RE = /\b\d{6}\b/gu;
 const LONG_OPAQUE_RE = /\b[A-Za-z0-9_-]{24,}\b/gu;
 const SCAN_BATCH_LIMIT_DETAIL_RE =
@@ -103,7 +104,8 @@ const CONNECTOR_PROTOCOL_DEBUG_DIR_ENV = "PDPP_DEBUG_CONNECTOR_PROTOCOL_DIR";
  * prose-matching a live error is the wrong layer.
  */
 const TRANSIENT_LOCAL_DEVICE_DEAD_LETTER_CLASS_RE =
-  /^(?:local device request failed: (?:408|429|5\d\d)(?:\b|$)|local device request timed out after\b|fetch failed\b|ECONN|ETIMEDOUT|EAI_AGAIN|ENOTFOUND)/iu;
+  // biome-ignore lint/style/useUnicodeRegex: Preserve ASCII word boundaries and case folding for existing input.
+  /^(?:local device request failed: (?:408|429|5\d\d)(?:\b|$)|local device request timed out after\b|fetch failed\b|ECONN|ETIMEDOUT|EAI_AGAIN|ENOTFOUND)/i;
 
 /**
  * Transport-level error codes that indicate the request never reached (or

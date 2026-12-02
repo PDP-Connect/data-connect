@@ -359,7 +359,7 @@ test("LocalDeviceHttpError surfaces a typed PDPP code from the response envelope
 test("LocalDeviceHttpError preserves redacted credential markers", async () => {
   const server = await startStatusServer(
     400,
-    JSON.stringify({ error: { code: "invalid_request", message: "request token=abc password=def" } })
+    JSON.stringify({ error: { code: "invalid_request", message: "request token=abc password=def Ktoken=xyz" } })
   );
   try {
     const client = new LocalDeviceClient({ baseUrl: server.url });
@@ -367,7 +367,7 @@ test("LocalDeviceHttpError preserves redacted credential markers", async () => {
       () => client.exchangeEnrollment({ enrollment_code: "x" }),
       (err: unknown) => {
         assert.ok(err instanceof LocalDeviceHttpError);
-        assert.equal(err.envelopeMessage, "request token=[REDACTED] password=[REDACTED]");
+        assert.equal(err.envelopeMessage, "request token=[REDACTED] password=[REDACTED] Ktoken=[REDACTED]");
         return true;
       }
     );

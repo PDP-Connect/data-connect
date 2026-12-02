@@ -1719,12 +1719,14 @@ function chunkArray<T>(items: readonly T[], size: number): T[][] {
 }
 
 const DEAD_LETTER_SECRET_RE =
-  /\b(?<marker>authorization|bearer|token|password|passwd|cookie|secret|otp|api[_-]?key)\b\s*[:=]\s*\S+/giu;
+  // biome-ignore lint/style/useUnicodeRegex: Preserve ASCII word boundaries and case folding for existing input.
+  /\b(?<marker>authorization|bearer|token|password|passwd|cookie|secret|otp|api[_-]?key)\b\s*[:=]\s*\S+/gi;
 const DEAD_LETTER_OTP_RE = /\b\d{6}\b/gu;
 const DEAD_LETTER_LONG_OPAQUE_RE = /\b[A-Za-z0-9_-]{24,}\b/gu;
 const DEAD_LETTER_PATH_RE = /(?:\/home|\/Users|\/root)\/[^\s"',)]+|[A-Za-z]:\\Users\\[^\s"',)]+/gu;
 const DEAD_LETTER_URL_RE = /https?:\/\/[^\s"',)]+/giu;
-const DEAD_LETTER_HEX_ID_RE = /\b[0-9a-f]{8,}\b/giu;
+// biome-ignore lint/style/useUnicodeRegex: Preserve ASCII word boundaries and case folding for existing input.
+const DEAD_LETTER_HEX_ID_RE = /\b[0-9a-f]{8,}\b/gi;
 const DEAD_LETTER_NUMBER_RE = /\b\d{4,}\b/gu;
 const DEAD_LETTER_MAX_LENGTH = 160;
 

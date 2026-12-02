@@ -1299,14 +1299,15 @@ test("classifyDeadLetterError preserves status shape and scrubs secrets, paths, 
     "local device request failed: 400 invalid_request"
   );
   assert.equal(
-    classifyDeadLetterError("request token=abc password=def"),
-    "request token=[REDACTED] password=[REDACTED]"
+    classifyDeadLetterError("request token=abc password=def Ktoken=xyz"),
+    "request token=[REDACTED] password=[REDACTED] Ktoken=[REDACTED]"
   );
   // Credential markers are redacted.
   assert.equal(
     classifyDeadLetterError("auth error authorization=Bearer-supersecretvalue123456789 denied").includes("supersecret"),
     false
   );
+  assert.equal(classifyDeadLetterError("Kabcdef123456"), "K[ID]");
   // 6-digit OTP-shaped runs are redacted.
   assert.ok(classifyDeadLetterError("otp mismatch 482913").includes("[REDACTED_OTP]"));
   // Long volatile ids and multi-digit sequence numbers collapse so classes group.

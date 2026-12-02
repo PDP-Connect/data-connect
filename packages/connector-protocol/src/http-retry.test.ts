@@ -436,6 +436,11 @@ test("redactTransportDetail: loose secret key-value forms and emails cannot surv
   assert.match(email, /UND_ERR_HEADERS_TIMEOUT/u, "the safe transport code must remain visible");
 });
 
+test("redactTransportDetail: Unicode word characters next to a credential do not expose it", () => {
+  assert.equal(redactTransportDetail("Ktoken=abc"), "K[redacted-secret]");
+  assert.equal(redactTransportDetail("ſtoken=abc"), "ſ[redacted-secret]");
+});
+
 test("redactTransportDetail: control characters and newlines collapse to one legible line", () => {
   const messy = redactTransportDetail("line one\n\tline  two\u0000\u0007 ECONNRESET");
   // Asserted by code point rather than a regex character class: the lint rule

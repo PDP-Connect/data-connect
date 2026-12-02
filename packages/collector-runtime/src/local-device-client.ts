@@ -347,7 +347,8 @@ function formatLocalDeviceErrorDetail(
 }
 
 const ERROR_DETAIL_SECRET_RE =
-  /\b(?<marker>authorization|bearer|token|password|passwd|cookie|secret|otp|api[_-]?key)\b\s*[:=]\s*["']?[^"',\s}]+/giu;
+  // biome-ignore lint/style/useUnicodeRegex: Preserve ASCII word boundaries and case folding for existing input.
+  /\b(?<marker>authorization|bearer|token|password|passwd|cookie|secret|otp|api[_-]?key)\b\s*[:=]\s*["']?[^"',\s}]+/gi;
 
 function sanitizeErrorDetail(value: string): string {
   const compact = value.replace(ERROR_DETAIL_SECRET_RE, "$<marker>=[REDACTED]").replace(/\s+/gu, " ").trim();

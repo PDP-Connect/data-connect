@@ -3881,6 +3881,57 @@ test("runCollectorConnector preserves terminal local-device dead letters", async
   }
 });
 
+test("runCollectorConnector does not recover a Unicode lookalike of a transient error", async () => {
+  const harness = await startCollectorHarness({ priorState: {} });
+  try {
+    const queuePath = await tempQueuePath();
+    const seededId = seedDeadLetteredRecordBatch({
+      connectorId: "fixture-unicode-dead-letter",
+      error: "local device requeſt failed: 502",
+      queuePath,
+      sourceInstanceId: "src-unicode-dead-letter",
+    });
+    const fixture = await writeFixtureConnector({
+      script: `
+        throw new Error("terminal dead-letter test connector should not spawn");
+      `,
+    });
+
+    const result = await runCollectorConnector({
+      baseUrl: harness.url,
+      connector: {
+        args: [fixture],
+        command: "node",
+        connector_id: "fixture-unicode-dead-letter",
+        protocol_capabilities: [],
+        runtime_requirements: { bindings: {} },
+        streams: ["messages"],
+      },
+      deviceId: "device-1",
+      deviceToken: "device-token",
+      executionRoot: TEST_EXECUTION_ROOT,
+      queuePath,
+      sourceInstanceId: "src-unicode-dead-letter",
+    });
+
+    assert.equal(result.autoRecoveredTransientDeadLetters, 0);
+    assert.equal(result.skippedScanForBacklog, true);
+    assert.equal(result.done, null);
+    assert.equal(result.sentBatches, 0);
+    assert.equal(result.outboxSummary.deadLetter, 1);
+    const after = new LocalDeviceOutbox({ path: queuePath });
+    try {
+      const terminal = after.get(seededId);
+      assert.equal(terminal?.status, "dead_letter");
+      assert.equal(terminal?.last_error, "local device requeſt failed: 502");
+    } finally {
+      after.close();
+    }
+  } finally {
+    await harness.close();
+  }
+});
+
 test("runCollectorConnector rebuilds a rejected terminal commit after a completed pass", async () => {
   const harness = await startCollectorHarness({ priorState: {} });
   try {
@@ -4708,7 +4759,7 @@ test("runCollectorConnector records a connector_child_failure gap when the child
           stream: "messages",
           cursor: "partial-cursor",
         }) + "\\n");
-        process.stderr.write("synthetic child crash token=abc password=def otp=123456 opaque=abcdefghijklmnopqrstuvwxyz123456\\n");
+        process.stderr.write("synthetic child crash token=abc password=def Ktoken=xyz otp=123456 opaque=abcdefghijklmnopqrstuvwxyz123456\\n");
         process.exit(31);
       `,
     });
@@ -4758,7 +4809,7 @@ test("runCollectorConnector records a connector_child_failure gap when the child
       assert.equal(JSON.stringify(payload).includes("token=abc"), false);
       assert.equal(JSON.stringify(payload).includes("123456"), false);
       assert.equal(JSON.stringify(payload).includes("abcdefghijklmnopqrstuvwxyz123456"), false);
-      assert.match(String(payload.details), /token=\[REDACTED\] password=\[REDACTED\]/u);
+      assert.match(String(payload.details), /token=\[REDACTED\] password=\[REDACTED\] Ktoken=\[REDACTED\]/u);
 
       // Checkpoint must NOT have been committed past the unacknowledged
       // records + gap row.
