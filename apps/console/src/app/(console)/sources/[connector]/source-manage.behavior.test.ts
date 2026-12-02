@@ -105,7 +105,7 @@ test("a missing connection leaves the refusal on the open form", async () => {
   removalResult = "That access was already removed.";
   try {
     await mounted(async (container) => {
-      await click(container, "Remove this data source");
+      await click(container, "Remove Northwind, work");
       await act(async () => container.querySelector("form")!.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true })));
       assert.equal(container.querySelector('[role="alert"]')?.textContent, removalResult);
       assert.ok(container.querySelector('[role="alertdialog"]'));
