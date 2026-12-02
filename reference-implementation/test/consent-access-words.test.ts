@@ -64,6 +64,24 @@ test("the console review, console picker and server pages use the shared approva
       }
     }
   }
+  // The purpose sentence and the account line are worded in one place for both programs.
+  const reviewModel = read("../../apps/console/src/app/(console)/grants/approvals/[approvalId]/review-consent-model.ts");
+  for (const [renderer, source, names] of [
+    [renderers[0]!, read(renderers[0]!), ["approvalPurpose", "approvalAccountLine"]],
+    [renderers[1]!, read(renderers[1]!), ["approvalPurpose"]],
+    ["review-consent-model.ts", reviewModel, ["approvalAccountLine"]],
+  ] as const) {
+    const imports = source.split('} from "@pdpp/display";')[0] ?? "";
+    for (const name of names) assert.match(imports, new RegExp(`\\b${name}\\b`), `${renderer} imports ${name}`);
+    for (const typed of ["says this is for:", "It says it will:", "Account ending in"]) {
+      assert.ok(!source.includes(typed), `${renderer} has no copy of "${typed}"`);
+    }
+  }
+  assert.equal(shared.approvalPurpose("Scene Assistant", "Plan meals."), "Scene Assistant says this is for: Plan meals.");
+  assert.equal(shared.approvalAccountLine("Work", "cin_0123456789abcdef", {}), "Work");
+  assert.equal(shared.approvalAccountLine("Work", "cin_0123456789abcdef", { collides: true }), "Work · Account ending in 89abcdef");
+  assert.equal(shared.approvalAccountLine(null, "cin_0123456789abcdef", { several: true }), "Account ending in 89abcdef");
+  assert.equal(shared.approvalAccountLine(null, "cin_0123456789abcdef", {}), "");
   // Only the server page asks for this tick, so only it carries the sentence; any copy of it would drift.
   const server = read(renderers[0]!);
   assert.match(server.split('} from "@pdpp/display";')[0] ?? "", /\bapprovalConfirmation\b/, "the server page imports the confirmation sentence");

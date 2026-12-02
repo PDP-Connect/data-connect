@@ -12,7 +12,7 @@
  */
 
 import type { ConnectorIconLike } from "@pdpp/brand-react";
-import { approvalBreadth, approvalRetention, approvalSelectionLimits, formatRelative, humanizeFieldLabel } from "@pdpp/display";
+import { approvalAccountLine, approvalBreadth, approvalRetention, approvalSelectionLimits, formatRelative, humanizeFieldLabel } from "@pdpp/display";
 import type {
   ConsentReviewFacts,
   ConsentScreenModel,
@@ -84,8 +84,7 @@ function accountLine(
   const candidate = label?.startsWith(`${sourceName} · `) ? label.slice(sourceName.length + 3) : null;
   const accountName = candidate === `Account ${id}` ? null : candidate;
   const showId = typeof storedName === "object" && storedName?.showAccountId;
-  const suffix = id && (showId || (account && !accountName)) ? `Account ending in ${id.slice(-8)}` : null;
-  return [accountName, suffix].filter(Boolean).join(" · ");
+  return approvalAccountLine(accountName, id, { collides: Boolean(showId), several: Boolean(account) });
 }
 
 function streamModel(

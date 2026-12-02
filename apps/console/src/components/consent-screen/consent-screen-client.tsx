@@ -34,6 +34,8 @@
 import { grantExpiryDateBounds } from "pdpp-reference-implementation/hosted-mcp-grant-expiry";
 import {
   approvalCopies,
+  approvalDistinctAccounts,
+  approvalPurpose,
   approvalDuration,
   approvalHeadline,
   approvalLabels,
@@ -423,20 +425,12 @@ function StreamRow({
 }
 
 function sourceShownAccount(source: ConsentSourceModel, sources: readonly ConsentSourceModel[]): string {
-  const accountLabel = sourceAccountLabel(source.name, source.account);
-  const peers = sources.filter(item =>
-    (item.connectorId || item.name) === (source.connectorId || source.name) &&
-    sourceAccountLabel(item.name, item.account) === accountLabel
-  );
-  if (peers.length < 2) return accountLabel;
-  const suffix = (source.connectionId || source.id).slice(-8);
-  const collisions = peers.filter(item => (item.connectionId || item.id).slice(-8) === suffix).sort((a, b) => {
-    const aId = a.connectionId || a.id;
-    const bId = b.connectionId || b.id;
-    return aId < bId ? -1 : aId > bId ? 1 : 0;
-  });
-  const ordinal = collisions.length > 1 ? ` · ${collisions.indexOf(source) + 1}` : "";
-  return `${accountLabel || "Account"} · ${suffix}${ordinal}`;
+  const shown = approvalDistinctAccounts(sources.map(item => ({
+    id: item.connectionId || item.id,
+    label: sourceAccountLabel(item.name, item.account),
+    service: item.connectorId || item.name,
+  })));
+  return shown[sources.indexOf(source)] ?? sourceAccountLabel(source.name, source.account);
 }
 
 function SourceRow({
@@ -695,8 +689,7 @@ function purposeLine(model: ConsentScreenModel): string | undefined {
   if (!purpose.description) {
     return undefined;
   }
-  const said = plainCopy(purpose.description).replace(/[.!?]$/u, "");
-  return `${model.client.name} says this is for: ${said}.`;
+  return approvalPurpose(model.client.name, plainCopy(purpose.description));
 }
 
 export function ConsentScreen({ acceptAction, demoOnly = false, model: inputModel, openKinds = false, dataConnectHost, rejectAction, review }: ConsentScreenProps) {

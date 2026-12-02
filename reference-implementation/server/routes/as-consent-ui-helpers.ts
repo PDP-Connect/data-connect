@@ -16,8 +16,10 @@
 //   test/security-consent-token-handoff.test.js
 
 import {
+  approvalAccountLine,
   approvalBreadth,
   approvalConfirmation,
+  approvalDistinctAccounts,
   approvalCopies,
   humanizeFieldLabel,
   approvalDuration,
@@ -25,6 +27,7 @@ import {
   approvalHeadline,
   approvalLabels,
   approvalPickerNote,
+  approvalPurpose,
   approvalRetention,
   approvalReturnTo,
   approvalReviewNote,
@@ -1457,6 +1460,12 @@ function renderConsentIntro(client: ConsentClientDisplay, title: string, ui: Con
   return `<div class="hosted-ui-consent-head">${mark}${renderConsentPageIntro(title, ui, client.displayName)}</div>`;
 }
 
+/** Each distinct stated purpose, worded as the console words it: the description, else the purpose code. */
+function renderPurposeLines(app: string, requests: ReadonlyArray<{ purpose_description?: string | null; purpose_code?: string | null }>, ui: ConsentUiRenderer): string {
+  const purposes = [...new Set(requests.map(request => request.purpose_description?.trim() || request.purpose_code?.trim() || "").filter(Boolean))];
+  return purposes.map(purpose => `<p class="pdpp-caption"><bdi>${ui.escapeHtml(approvalPurpose(app, purpose))}</bdi></p>`).join("");
+}
+
 export function renderSingleConsentIdentity(
   client: Pick<ConsentClientDisplay, "displayName" | "isUnverified" | "verifiedDomain" | "nameNotice" | "domainLabel">,
   ui: ConsentUiRenderer,
@@ -2249,13 +2258,39 @@ function sourceNameOrFallback(sourceNames: ConsentSourceName[] | undefined, inde
   return name?.trim() || fallback;
 }
 
+/**
+ * Source rows named as the console review names them: "<service> · <account line>" (approvalAccountLine),
+ * then equal labels of one service told apart by the end of their id (approvalDistinctAccounts).
+ * A saved name without " · " names the source only.
+ */
+function sourcesWithAccountLines(rows: ReadonlyArray<{ name: string; service: string; key: string; id: string | null | undefined; collides?: boolean; several?: boolean }>): string[] {
+  const split = rows.map((row) => {
+    // A saved name is "<service> · <account>". The console names the service itself; the server
+    // may only know a source id, so the saved name's own service part is kept when they differ.
+    const at = row.name.indexOf(" · ");
+    const head = at > 0 ? row.name.slice(0, at) : row.name;
+    const accountName = at > 0 ? row.name.slice(at + 3) : null;
+    return { head, line: approvalAccountLine(accountName, row.id, row) };
+  });
+  const shown = approvalDistinctAccounts(split.map((entry, index) => ({ id: rows[index]!.id ?? "", label: entry.line, service: rows[index]!.key })));
+  return split.map((entry, index) => (shown[index] ? `${entry.head} · ${shown[index]}` : entry.head));
+}
+
 function batchAccountNames(cards: PendingConsentCard[], sourceNames?: ConsentSourceName[]): string[] {
-  return cards.map((card, index) => {
+  return sourcesWithAccountLines(cards.map((card, index) => {
     const label = sourceNameOrFallback(sourceNames, index, card.consentDisplay?.sourceName || (card.source?.id ? humanizeStreamLabel(card.source.id) : `Data source ${index + 1}`));
     const service = card.consentDisplay?.sourceName;
-    // The account's own name when the server has one; never a bare account id.
-    return !label.includes(" · ") && service && service !== label ? `${service} · ${label}` : label;
-  });
+    const name = !label.includes(" · ") && service && service !== label ? `${service} · ${label}` : label;
+    const ids = [...new Set((card.resolvedStreams ?? []).flatMap(stream => stream.instance_ids ?? []))];
+    const resolved = sourceNames?.[index];
+    return {
+      collides: typeof resolved === "object" && resolved !== null && resolved.showAccountId,
+      id: ids.length === 1 ? ids[0] : null,
+      key: card.source?.id ?? String(index),
+      name,
+      service: name.split(" · ")[0] ?? name,
+    };
+  }));
 }
 
 function buildBatchSourceCards(
@@ -2624,7 +2659,7 @@ function renderReviewedBatchConsentHtml(
   ].join("\n");
   const body = [
     renderConsentIntro(clientDisplay, title, ui),
-    renderSingleConsentIdentity(clientDisplay, ui, [...new Set(cards.map(card => card.purpose_description).filter(Boolean))].map(purpose => `<p>It says it will: <bdi>${ui.escapeHtml(purpose)}</bdi></p>`).join(""), approvalReturnTo(pending.returnHost, pending.returnHostUnreadable)),
+    renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay.displayName, cards, ui), approvalReturnTo(pending.returnHost, pending.returnHostUnreadable)),
     renderConsentCode(pending, clientDisplay.displayName, ui),
     renderConsentKinds(sources, ui),
     renderBatchDuration(cards, review.expires_at, sources, ui),
@@ -2776,7 +2811,7 @@ function renderBatchConsentHtml(
     .join("\n");
   const body = [
     renderConsentIntro(clientDisplay, title, ui),
-    renderSingleConsentIdentity(clientDisplay, ui, [...new Set(cards.map(card => card.purpose_description).filter(Boolean))].map(purpose => `<p>It says it will: <bdi>${ui.escapeHtml(purpose)}</bdi></p>`).join(""), approvalReturnTo(pending.returnHost, pending.returnHostUnreadable)),
+    renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay.displayName, cards, ui), approvalReturnTo(pending.returnHost, pending.returnHostUnreadable)),
     renderConsentCode(pending, clientDisplay.displayName, ui),
     sourceSelection,
     renderConsentKinds(sources, ui, Boolean(sourceFormId)),
@@ -2870,15 +2905,26 @@ function singleSourceGroups(
 ): ConsentSummarySource[] {
   const accountIds = [...new Set(streams.flatMap(stream => stream.instance_ids ?? []))];
   const multiple = accountIds.length > 1;
-  return (multiple ? accountIds : [null]).map((account, index) => {
+  const groups = multiple ? accountIds : [null];
+  const names = sourcesWithAccountLines(groups.map((account, index) => {
+    const resolved = sourceNames?.[index];
+    return {
+      collides: typeof resolved === "object" && resolved !== null && resolved.showAccountId,
+      id: account ?? accountIds[0],
+      key: sourceId,
+      name: sourceNameOrFallback(sourceNames, index, service),
+      service,
+      several: multiple,
+    };
+  }));
+  return groups.map((account, index) => {
     const ids = account ? [account] : accountIds;
     const resolved = sourceNames?.[index];
     return {
       display,
       iconSvg: typeof resolved === "object" ? resolved?.iconSvg : undefined,
       evidence: ` data-source-id="${ui.escapeHtml(sourceId)}" data-account-ids="${ui.escapeHtml(ids.join(" "))}"`,
-      // The account's own name when the server has one; never a bare account id.
-      name: sourceNameOrFallback(sourceNames, index, service),
+      name: names[index] ?? service,
       service,
       streams: account ? streams.filter(stream => stream.instance_ids?.includes(account)) : streams,
     };
@@ -2921,7 +2967,7 @@ function renderReviewedSingleConsentHtml(
   });
   const body = [
     renderConsentIntro(clientDisplay, title, ui),
-    renderSingleConsentIdentity(clientDisplay, ui, (review.purpose_description ? `<p>It says it will: <bdi>${ui.escapeHtml(review.purpose_description)}</bdi></p>` : "") + buildClientClaimsBlock(review.client_claims, ui), approvalReturnTo(pending.returnHost, pending.returnHostUnreadable)),
+    renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay.displayName, [review], ui) + buildClientClaimsBlock(review.client_claims, ui), approvalReturnTo(pending.returnHost, pending.returnHostUnreadable)),
     renderConsentCode(pending, clientDisplay.displayName, ui),
     renderReviewedSourceProvenance(review, ui),
     renderConsentKinds(groups, ui),
@@ -3085,7 +3131,7 @@ export function renderPendingGrantConsentHtml(
 
   const body = [
     renderConsentIntro(clientDisplay, title, ui),
-    renderSingleConsentIdentity(clientDisplay, ui, (selection.purpose_description ? `<p>It says it will: <bdi>${ui.escapeHtml(selection.purpose_description)}</bdi></p>` : "") + clientClaimsBlock, approvalReturnTo(pending.returnHost, pending.returnHostUnreadable)),
+    renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay.displayName, [selection], ui) + clientClaimsBlock, approvalReturnTo(pending.returnHost, pending.returnHostUnreadable)),
     renderConsentCode(pending, clientDisplay.displayName, ui),
     renderConsentKinds(groups, ui),
     renderApprovalDuration(duration, ui),
