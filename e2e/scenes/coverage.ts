@@ -54,6 +54,7 @@ export const coverage = {
     "one source healthy": ["home-one-healthy"],
     "one needs attention": ["home-one-needs-attention", "home-source-failed"],
     "many sources": ["home-many-sources"],
+    "source check failed with a pending request": ["home-source-check-failed"],
     "sources grouped by required action": ["sources-reinstall-group"],
     "today with records and amounts": ["home-today-three-sources"],
     "setup skipped": ["home-setup-skipped"],

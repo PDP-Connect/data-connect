@@ -169,7 +169,7 @@ function SourcesSummary({ data }: { data: HomeData }) {
       ) : (
         <Row href={data.sourcesHref} name={data.partialSourceCount === null
           ? data.sourcesSummary ?? "All data sources"
-          : `Checked the first ${data.partialSourceCount.toLocaleString("en-US")} data source${data.partialSourceCount === 1 ? "" : "s"}.`} />
+          : `Checked ${data.partialSourceCount.toLocaleString("en-US")} of your data sources.`} />
       )}
     </RowGroup>
   );

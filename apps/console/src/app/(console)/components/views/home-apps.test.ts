@@ -117,7 +117,7 @@ for (const cause of ["first page fails", "later page fails", "page cap reached"]
       assert.match(html, /Couldn't check your data sources\.|Couldn&#x27;t check your data sources\./);
       assert.match(html, /<a[^>]*href="[^"]+"[^>]*>Try again<\/a>/);
     } else {
-      assert.match(html, /Checked the first 1 data source\./);
+      assert.match(html, /Checked 1 of your data sources\./);
     }
   });
 }
