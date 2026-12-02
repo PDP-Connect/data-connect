@@ -151,6 +151,19 @@ test("a caller with no session is refused everywhere", async () => {
 	}
 });
 
+test("a person's owner token without a session is refused everywhere", async () => {
+	for (const route of [...PERSON_ROUTES, ...ADMIN_ROUTES]) {
+		calls.length = 0;
+		const response = await fetch(`${world.rsUrl}/v1/owner/connector-install/${route}`, {
+			body: JSON.stringify(BODIES[route]),
+			headers: { Authorization: `Bearer ${world.people.B.ownerToken}`, "content-type": "application/json" },
+			method: "POST",
+		});
+		assert.ok([401, 403].includes(response.status), `B's token alone on ${route} answered ${response.status}`);
+		assert.deepEqual(calls, [], `B's token alone on ${route} reached the service`);
+	}
+});
+
 test("a person's session without its CSRF header is refused, even for install and update", async () => {
 	for (const route of PERSON_ROUTES) {
 		calls.length = 0;
