@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ReactNode } from "react";
+import { StillLoading } from "./still-loading.tsx";
 
 /**
  * Lightweight content skeletons for App Router `loading.tsx` files.
@@ -38,6 +39,7 @@ export function LoadingRegion({ children, className = "min-w-0", label }: { chil
       <div aria-busy="true" className={className}>
         {children}
       </div>
+      <StillLoading />
     </div>
   );
 }

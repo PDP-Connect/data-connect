@@ -97,9 +97,9 @@ test("unsupported browser-bound deep-link still renders an honest notice", async
 });
 
 // ─── Add-connection landing framing ───────────────────────────────────────
-test("Collectors stays a menu destination without a trail on a selected-connector deep-link", async () => {
+test("Collectors goes back through For developers, with no add-connection trail on a selected-connector deep-link", async () => {
   const src = await read(PAGE_PATH);
-  assert.doesNotMatch(src, /\b(?:trail|breadcrumbs)=/);
+  assert.match(src, /trail=\{developersTrail\(/);
   assert.doesNotMatch(src, /addConnectionBreadcrumbs/);
   assert.match(src, /<CollectorPage>/);
 });

@@ -103,7 +103,7 @@ export default async function RunsPage({ searchParams }: { searchParams: Promise
   if (process.env.NODE_ENV !== "production" && params.demo) {
     return (
       <RecordroomShellWithPalette>
-        <SyncsView title="Data sources technical overview" model={DEMO_SYNCS_MODEL} seeded />
+        <SyncsView title="Technical details for data sources" model={DEMO_SYNCS_MODEL} seeded />
       </RecordroomShellWithPalette>
     );
   }
@@ -130,7 +130,7 @@ export default async function RunsPage({ searchParams }: { searchParams: Promise
     if (err instanceof ReferenceServerUnreachableError) {
       return (
         <RecordroomShellWithPalette>
-          <TechnicalPage title="Sync history">
+          <TechnicalPage intro="Ids and logs for whoever is helping you with a problem." title="Technical details for sync history">
             <p className="text-[15px] text-muted-foreground">
               This could not be loaded. <Link className="text-primary underline" href="/syncs">Try again</Link>.
             </p>
@@ -148,7 +148,7 @@ export default async function RunsPage({ searchParams }: { searchParams: Promise
   if (connectorsPage.kind === "error") {
     return (
       <RecordroomShellWithPalette>
-        <TechnicalPage title="Sync history">
+        <TechnicalPage intro="Ids and logs for whoever is helping you with a problem." title="Technical details for sync history">
           <ConnectorSummaryPageError basePath={SYNCS_PATH} currentParams={params} subject="data sources" />
         </TechnicalPage>
       </RecordroomShellWithPalette>
@@ -184,7 +184,7 @@ export default async function RunsPage({ searchParams }: { searchParams: Promise
     <RecordroomShellWithPalette>
       <LivePoller enabled={liveRunCount > 0} />
       <SyncsView
-          title="Data sources technical overview"
+          title="Technical details for data sources"
         connectorIcons={connectorIcons}
         model={model}
         sourceSummaries={connectorsPage.items}
