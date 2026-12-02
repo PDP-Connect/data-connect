@@ -4,6 +4,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { scenes } from "./scenes/index.ts"
+import { baselineEntry, captureKey, compareBaseline } from "./verify-console-baseline.ts"
 import { selectViews, verdict } from "./verify-console.ts"
 
 const consoleApp = "apps/console/src/app"
@@ -80,4 +81,39 @@ test("high and medium findings fail, and low findings pass", () => {
 
 test("a capture failure cannot pass, even with zero mechanical findings", () => {
   assert.deepEqual(verdict([], ["missing loaded shot"]), { blocking: 0, label: "INCOMPLETE", exitCode: 2 })
+})
+
+test("known findings pass, new findings fail, and fixed entries can be removed", () => {
+  const shot = {
+    loading: false,
+    page: "/settings",
+    scene: "settings-password-desktop",
+    size: { h: 844, name: "phone", w: 390 },
+    theme: "dark",
+  } as const
+  const finding = {
+    element: "An example row",
+    kind: "overflow",
+    layer: "mechanical",
+    page: shot.page,
+    severity: "high",
+    title: "Right edge at 866px",
+    world: shot.scene,
+  }
+  const known = { finding, locator: 'main > [data-testid="old-row"]', shot }
+  const fixed = { ...known, locator: "main > footer" }
+  const elsewhere = { ...known, shot: { ...shot, page: "/settings/sign-in" } }
+  const baseline = [baselineEntry(known), baselineEntry(fixed), baselineEntry(elsewhere)]
+  const checked = [captureKey(shot)]
+
+  const clean = compareBaseline(baseline, [known], checked)
+  assert.equal(clean.skippedBaseline, 1)
+  assert.deepEqual(clean.fixedBaseline, [baselineEntry(fixed)])
+  assert.deepEqual(clean.nextBaseline, [baselineEntry(known), baselineEntry(elsewhere)])
+  assert.equal(verdict(clean.newFindings, []).exitCode, 0)
+
+  const regression = { ...known, locator: "main > textarea" }
+  assert.deepEqual(compareBaseline(baseline, [known, regression], checked).newFindings, [finding])
+  assert.equal(verdict(compareBaseline(baseline, [known, regression], checked).newFindings, []).exitCode, 1)
+  assert.equal(compareBaseline(baseline, [known, known], checked).newFindings.length, 1)
 })

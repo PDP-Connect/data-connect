@@ -2,17 +2,19 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { execFileSync } from "node:child_process"
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, join, relative, resolve } from "node:path"
 import { parseArgs } from "node:util"
+import { claimDirectory } from "./claims.ts"
 import { consoleRoutes, pathMatchesRoute } from "./gates.ts"
 import importantViews from "./important-views.json" with { type: "json" }
-import { mechanicalFindings } from "./judge/mechanical.ts"
+import { mechanicalEvidence } from "./judge/mechanical.ts"
 import type { Scene } from "./scene-types.ts"
 import { scenes } from "./scenes/index.ts"
 import { findChromium, shoot } from "./shoot.ts"
 import { repoRoot, sceneDir } from "./stack.ts"
+import { type BaselineEntry, captureKey, compareBaseline, formatBaseline } from "./verify-console-baseline.ts"
 import { DEFAULT_DIALS, withDials } from "./world/dials.ts"
 
 type View = (typeof importantViews)[number]
@@ -41,7 +43,7 @@ export function selectViews(files: readonly string[], routes: readonly string[],
       if (routes.includes(prefix)) return route === prefix
       return pathMatchesRoute(prefix, route)
     })
-    if (!matches.some(view => view.scene !== null)) return { scope: "all", views: importantViews }
+    if (!matches.some(view => view.scene)) return { scope: "all", views: importantViews }
     for (const view of matches) selected.add(view)
   }
   return { scope: "mapped", views: importantViews.filter(view => selected.has(view)) }
@@ -95,10 +97,10 @@ function plannedScenes(views: readonly View[]): Scene[] {
 async function main() {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
-    options: { all: { type: "boolean" }, build: { type: "boolean" }, help: { type: "boolean" }, out: { type: "string" } },
+    options: { all: { type: "boolean" }, build: { type: "boolean" }, help: { type: "boolean" }, out: { type: "string" }, "update-baseline": { type: "boolean" } },
   })
   if (values.help) {
-    console.log("Usage: npm --prefix e2e run -s verify-console-change -- [--all] [--build] [--out DIR] [REPO_RELATIVE_FILE ...]")
+    console.log("Usage: npm --prefix e2e run -s verify-console-change -- [--all] [--build] [--out DIR] [--update-baseline] [REPO_RELATIVE_FILE ...]")
     return
   }
   const root = resolve(repoRoot)
@@ -115,7 +117,7 @@ async function main() {
 
   console.log(`Checking ${views.length - uncoveredViews.length} important views in ${selectedScenes.length} scenes (${scope})`)
   console.log(`Evidence folder ${out}`)
-  for (const view of uncoveredViews) console.log(`No scene for #${view.number} ${view.view} (${view.path})`)
+  for (const view of uncoveredViews) console.log(`#${view.number} ${view.view} (${view.path}): no scene yet`)
 
   // The scenes doctor handles ordinary source freshness. A deletion or a build input
   // outside src may change the result without advancing a surviving source file's mtime.
@@ -151,6 +153,8 @@ async function main() {
 
   const manifests: string[] = []
   const failures: string[] = []
+  const evidence: ReturnType<typeof mechanicalEvidence> = []
+  const checked: ReturnType<typeof captureKey>[] = []
   let pictures = 0
   for (const shot of shots) {
     if ("error" in shot) {
@@ -163,23 +167,53 @@ async function main() {
     failures.push(...sceneFailures.map(failure => `${profile} ${failure.scene}: ${failure.message}`))
     const captured = new Set(records.filter(record => !record.loading).map(record => `${record.scene}\0${record.page}`))
     const failed = new Set(sceneFailures.map(failure => failure.scene))
+    evidence.push(...mechanicalEvidence(records, dirname(manifest), { skip: [] }))
+    checked.push(...records.filter(record => !failed.has(record.scene) && captured.has(`${record.scene}\0${record.page}`)).map(captureKey))
     for (const scene of selectedScenes)
       for (const page of scene.pages)
         if (!captured.has(`${scene.id}\0${page.path}`) && !failed.has(scene.id))
           failures.push(`${profile} ${scene.id}: no loaded shot for ${page.path}`)
   }
 
-  const findings = manifests.flatMap(manifest => mechanicalFindings(manifest, { skip: [] }))
-  const result = verdict(findings, failures)
+  const baselinePath = join(sceneDir, "known-console-findings.json")
+  const update = values["update-baseline"] && failures.length === 0
+  const release = update ? claimDirectory(sceneDir) : undefined
+  const comparison = (() => {
+    try {
+      const baseline = JSON.parse(readFileSync(baselinePath, "utf8")) as BaselineEntry[]
+      const compared = compareBaseline(baseline, evidence, checked)
+      if (update && compared.fixedBaseline.length) {
+        const temporary = `${baselinePath}.${process.pid}.tmp`
+        try {
+          writeFileSync(temporary, formatBaseline(compared.nextBaseline))
+          renameSync(temporary, baselinePath)
+        } finally {
+          rmSync(temporary, { force: true })
+        }
+      }
+      return compared
+    } finally {
+      release?.()
+    }
+  })()
+  const { fixedBaseline, newFindings, skippedBaseline } = comparison
+  const findings = evidence.map(item => item.finding)
+  const result = verdict(newFindings, failures)
   const report = join(out, "findings.json")
-  writeFileSync(report, `${JSON.stringify({ ...result, files, findings, failures, manifests, uncoveredViews }, null, 2)}\n`)
-  console.log(`${result.label}: ${result.blocking} medium/high, ${findings.length - result.blocking} low, ${failures.length} capture failures, ${pictures} shots`)
+  writeFileSync(report, `${JSON.stringify({ ...result, files, findings, failures, manifests, uncoveredViews, newFindings, skippedBaseline, fixedBaseline }, null, 2)}\n`)
+  console.log(`${result.label}: ${result.blocking} new medium/high, ${newFindings.length - result.blocking} low, ${failures.length} capture failures, ${pictures} shots`)
+  console.log(`Skipped ${skippedBaseline} known baseline findings`)
   const counts = new Map<string, number>()
-  for (const finding of findings) {
+  for (const finding of newFindings) {
     const key = `${finding.severity} ${finding.kind}`
     counts.set(key, (counts.get(key) ?? 0) + 1)
   }
   for (const [key, count] of [...counts].sort()) console.log(`  ${key}: ${count}`)
+  for (const entry of fixedBaseline) {
+    const label = update ? "fixed: removed from baseline" : "fixed: remove with --update-baseline"
+    console.log(`${label}: ${entry.join(" | ")}`)
+  }
+  if (values["update-baseline"] && !update) console.log("Baseline update skipped because a capture failed")
   for (const failure of failures.slice(0, 5)) console.log(`  ${failure}`)
   console.log(`Findings ${report}`)
   for (const manifest of manifests) console.log(`Pictures ${join(dirname(manifest), "index.html")}`)
