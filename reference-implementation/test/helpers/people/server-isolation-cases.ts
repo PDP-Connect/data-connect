@@ -15,6 +15,7 @@ import {
   createRequestManualUploadArtifactStore,
   createRequestRecordRejectionStore,
 } from "../../../server/request-store-factories.ts";
+import { createPeopleStore } from "../../../server/stores/people-store.ts";
 import { getDefaultConnectorObservationStore } from "../../../server/stores/connector-observation-store.ts";
 import { createConsentChallengeStore } from "../../../server/stores/consent-challenge-store.ts";
 import { type ActorRequest, type ActorResponse, actAs, personActor, sendActorRequest } from "./actors.ts";
@@ -615,14 +616,29 @@ export async function runIsolationRow(
   if (listener === "RS") {
     return { family, key, reason: RS_REASON, result: "not-reachable" };
   }
-  if (template === "/owner/people/first-invite" || template.startsWith("/owner/people/invites")) {
+  if (template === "/owner/people/first-invite" || template.startsWith("/owner/people/invites") || template.startsWith("/owner/people/:personId/")) {
     const person = actAs(world, personActor(world, "B"));
-    const response = await person.as(template.replace(":inviteId", "invite_unknown"), {
+    const admin = await createPeopleStore().findBySubject(world.people.A.subject);
+    assert.ok(admin);
+    const path = template.replace(":inviteId", "invite_unknown").replace(":personId", admin.personId);
+    const response = await person.as(path, {
       method,
       ...(method === "POST" ? { body: {} } : {}),
     });
-    assert.equal(response.status, 403, `${key}: a non-admin cannot manage invitations`);
+    assert.equal(response.status, 404, `${key}: a non-admin cannot manage people or invitations`);
     return { family, key, reason: "a non-admin person is refused", result: "not-reachable", statuses: [response.status] };
+  }
+  if (template === "/owner/people") {
+    const person = actAs(world, personActor(world, "B"));
+    const response = await person.as(template, { method });
+    assert.equal(response.status, 404, "a non-admin cannot read the People list");
+    return { family, key, reason: "a non-admin person is refused", result: "not-reachable", statuses: [response.status] };
+  }
+  if (template === "/owner/people/leave") {
+    const admin = actAs(world, personActor(world, "A"));
+    const response = await admin.as(template, { method, body: {} });
+    assert.equal(response.status, 409, "the last admin cannot leave");
+    return { family, key, reason: "last-admin protection refuses the only admin", result: "not-reachable", statuses: [response.status] };
   }
   const noAccess = unavailable(template);
   if (noAccess) {
