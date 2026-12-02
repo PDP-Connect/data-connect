@@ -6,11 +6,17 @@ export class ServerReadTimeoutError extends Error {
   readonly name = "ServerReadTimeoutError";
 }
 
-export async function readServerData<T>(read: Promise<T>): Promise<{ available: true; data: T } | { available: false }> {
+export async function readServerData<T>(
+  read: Promise<T>,
+  isUnavailable?: (error: unknown) => boolean,
+): Promise<{ available: true; data: T } | { available: false }> {
   try { return { available: true, data: await read }; }
   catch (error) {
     unstable_rethrow(error);
     if (error instanceof Error && ["ReferenceServerUnreachableError", "ServerReadTimeoutError"].includes(error.name)) return { available: false };
+    if (isUnavailable?.(error)) {
+      return { available: false };
+    }
     throw error;
   }
 }

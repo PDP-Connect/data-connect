@@ -44,6 +44,7 @@ import {
   readPostgresMigrationLedgerRow,
   RUN_HISTORY_DEVICE_RUN_PROVENANCE_MIGRATION_ID,
 } from "./postgres-migration-ledger.ts";
+import { rewriteRetiredSourceFieldActivation, rewriteRetiredSourceFieldManifest } from "./retired-source-field-migration.ts";
 import {
   assertTestDatabase,
   claimAlreadyAdmittedTestDatabaseChildAttachment,
@@ -1757,6 +1758,14 @@ async function bootstrapPostgresSchemaOnce({
         updated_at TEXT NOT NULL
       );
 
+      CREATE TABLE IF NOT EXISTS connector_activation_source_identity_evidence (
+        connector_id TEXT NOT NULL,
+        old_activation_id TEXT NOT NULL,
+        canonical_manifest_json TEXT NOT NULL,
+        preserved_at TEXT NOT NULL,
+        PRIMARY KEY (connector_id, old_activation_id)
+      );
+
       CREATE TABLE IF NOT EXISTS connector_install_catalog_state (
         id INTEGER PRIMARY KEY CHECK (id = 1),
         catalog_high_water TEXT NOT NULL
@@ -2075,6 +2084,26 @@ async function bootstrapPostgresSchemaOnce({
       CREATE UNIQUE INDEX IF NOT EXISTS idx_pg_acquisition_batches_owner_connector_artifact
         ON acquisition_batches(owner_subject_id, connector_id, artifact_sha256)
         WHERE artifact_sha256 IS NOT NULL;
+
+      CREATE TABLE IF NOT EXISTS manual_import_sets (
+        set_id TEXT PRIMARY KEY,
+        owner_subject_id TEXT NOT NULL,
+        connector_id TEXT NOT NULL REFERENCES connectors(connector_id) ON DELETE CASCADE,
+        set_hash TEXT NOT NULL,
+        connection_id TEXT REFERENCES connector_instances(connector_instance_id) ON DELETE CASCADE,
+        run_id TEXT UNIQUE,
+        expires_at TEXT NOT NULL,
+        released INTEGER NOT NULL DEFAULT 0,
+        cleaned INTEGER NOT NULL DEFAULT 0
+      );
+      ALTER TABLE manual_import_sets ADD COLUMN IF NOT EXISTS requested_connection_id
+        TEXT REFERENCES connector_instances(connector_instance_id) ON DELETE CASCADE;
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_manual_import_sets_source_hash
+        ON manual_import_sets(COALESCE(connection_id, requested_connection_id), set_hash) WHERE released = 0;
+      DROP INDEX IF EXISTS idx_manual_import_sets_active_hash;
+      DROP INDEX IF EXISTS idx_manual_import_sets_new_source_hash;
+      CREATE INDEX IF NOT EXISTS idx_manual_import_sets_connection
+        ON manual_import_sets(connection_id);
 
       CREATE TABLE IF NOT EXISTS manual_upload_artifacts (
         artifact_id TEXT PRIMARY KEY,
@@ -2645,6 +2674,14 @@ async function bootstrapPostgresSchemaOnce({
       );
       CREATE INDEX IF NOT EXISTS idx_owner_sessions_subject_active
         ON owner_sessions(subject_id, revoked_at, expires_at);
+
+      CREATE TABLE IF NOT EXISTS owner_show_on_today_preferences (
+        owner_subject_id TEXT NOT NULL,
+        connection_id TEXT NOT NULL,
+        stream TEXT NOT NULL,
+        show_on_today BOOLEAN NOT NULL,
+        PRIMARY KEY (owner_subject_id, connection_id, stream)
+      );
 
       CREATE TABLE IF NOT EXISTS owner_password_verifier (
         singleton SMALLINT PRIMARY KEY CHECK (singleton = 1),
@@ -3421,7 +3458,7 @@ async function bootstrapPostgresSchemaOnce({
 
       CREATE TABLE IF NOT EXISTS lexical_search_snapshots (
         snapshot_id TEXT PRIMARY KEY,
-        query TEXT NOT NULL,
+        query_digest TEXT NOT NULL,
         plan_hash TEXT NOT NULL,
         results_json JSONB NOT NULL,
         created_at TEXT NOT NULL DEFAULT (now() AT TIME ZONE 'utc')::text
@@ -3450,11 +3487,23 @@ async function bootstrapPostgresSchemaOnce({
       ALTER TABLE semantic_search_blob ADD COLUMN IF NOT EXISTS input_identity TEXT;
       CREATE TABLE IF NOT EXISTS semantic_search_snapshots (
         snapshot_id TEXT PRIMARY KEY,
-        query TEXT NOT NULL,
+        query_digest TEXT NOT NULL,
         plan_hash TEXT NOT NULL,
         results_json JSONB NOT NULL,
         created_at TEXT NOT NULL DEFAULT (now() AT TIME ZONE 'utc')::text
       );
+
+      DO $$
+      DECLARE snapshot_table TEXT;
+      BEGIN
+        FOREACH snapshot_table IN ARRAY ARRAY['lexical_search_snapshots', 'semantic_search_snapshots'] LOOP
+          IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema()
+                     AND table_name = snapshot_table AND column_name = 'query') THEN
+            EXECUTE format('DELETE FROM %I', snapshot_table);
+            EXECUTE format('ALTER TABLE %I RENAME COLUMN query TO query_digest', snapshot_table);
+          END IF;
+        END LOOP;
+      END $$;
 
       CREATE TABLE IF NOT EXISTS semantic_search_meta (
         connector_id TEXT NOT NULL,
@@ -4084,6 +4133,7 @@ async function bootstrapPostgresSchemaOnce({
     // A migration that reads a missing ledger table would have to guess its
     // own completion, which is the defect the ledger exists to remove.
     await ensurePostgresMigrationLedger(client);
+    await migratePostgresRetiredCollectionSourceField(client);
     await client.query(`ALTER TABLE acquisition_batches ADD COLUMN IF NOT EXISTS superseded_by_batch_id TEXT REFERENCES acquisition_batches(batch_id) ON DELETE SET NULL`);
     const batchIndex = await client.query<{ indexdef: string }>("SELECT indexdef FROM pg_indexes WHERE schemaname = current_schema() AND indexname = 'idx_pg_acquisition_batches_owner_connector_artifact'");
     if (!batchIndex.rows[0]?.indexdef.includes("superseded_by_batch_id")) {
@@ -4117,6 +4167,8 @@ async function bootstrapPostgresSchemaOnce({
     await migratePostgresStreamEvidenceRunRegistry(client);
     await migratePostgresSemanticEmbeddingToVector(client, log);
     await ensurePostgresLexicalScopedGinIndex(client, log);
+    await ensurePostgresAppHistoryTimeIndex(client, log);
+    await ensurePostgresClientReadTimeIndex(client, log);
     await ensurePostgresRecordsCanonicalCountIndex(client, log);
     await ensurePostgresRecordsInstanceStreamIdIndex(client, log);
     await ensurePostgresRecordsInstanceDeletedIdIndex(client, log);
@@ -6448,6 +6500,30 @@ async function ensurePostgresLexicalScopedGinIndex(
   log(`[PDPP] Lexical search migration: scoped GIN index ready in ${Math.round((Date.now() - startedAt) / 1000)}s`);
 }
 
+/** Build without blocking writes to an existing, potentially large spine. */
+async function ensurePostgresAppHistoryTimeIndex(client: PoolClient, log: StorageLog = NOOP_STORAGE_LOG): Promise<void> {
+  const existing = await client.query(`SELECT ix.indisvalid AS valid FROM pg_class idx
+    JOIN pg_namespace ns ON ns.oid=idx.relnamespace JOIN pg_index ix ON ix.indexrelid=idx.oid
+    WHERE ns.nspname=current_schema() AND idx.relname='idx_pg_spine_events_app_history_time'`);
+  if (existing.rows[0]?.valid === true) return;
+  if (existing.rows.length) await client.query("DROP INDEX CONCURRENTLY IF EXISTS idx_pg_spine_events_app_history_time");
+  log("[PDPP] Spine migration: building app-history time index");
+  await client.query(`CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_pg_spine_events_app_history_time
+    ON spine_events (occurred_at) WHERE event_type IN ('disclosure.served','query.rejected','consent.approved','consent.denied','grant.issued','grant.revoked','grant_package.issued','grant_package.revoked','client.deleted')`);
+}
+
+/** An interrupted concurrent build leaves an invalid index that must be rebuilt. */
+async function ensurePostgresClientReadTimeIndex(client: PoolClient, log: StorageLog = NOOP_STORAGE_LOG): Promise<void> {
+  const existing = await client.query(`SELECT ix.indisvalid AS valid FROM pg_class idx
+    JOIN pg_namespace ns ON ns.oid=idx.relnamespace JOIN pg_index ix ON ix.indexrelid=idx.oid
+    WHERE ns.nspname=current_schema() AND idx.relname='idx_pg_spine_events_client_read_time'`);
+  if (existing.rows[0]?.valid === true) return;
+  if (existing.rows.length) await client.query("DROP INDEX CONCURRENTLY IF EXISTS idx_pg_spine_events_client_read_time");
+  log("[PDPP] Spine migration: building client read index");
+  await client.query(`CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_pg_spine_events_client_read_time
+    ON spine_events (client_id, occurred_at DESC) WHERE event_type='disclosure.served' AND client_id IS NOT NULL`);
+}
+
 /**
  * Production incident, 2026-08-18 (found chasing a5505bb59/this branch's own
  * discovery-side fix): `repairCandidatePostgres`'s per-connection canonical
@@ -7679,6 +7755,145 @@ async function migratePostgresRenamedConnectorIds(
   const summary = describeConnectorIdRename(result);
   if (summary) {
     log(`[PDPP] ${summary}`);
+  }
+}
+
+const RETIRED_SOURCE_FIELD_MIGRATION_ID = "retired_collection_source_ids_v1";
+const RETIRED_SOURCE_FIELD_MAX_PASSES = 5;
+
+async function postgresRetiredSourceFieldIds(client: PoolClient): Promise<string[]> {
+  const rows = await client.query<{ connector_id: string; kind: string; manifest: string; record_json: string | null }>(
+    `SELECT connector_id,'connector' AS kind,manifest::text AS manifest,NULL::text AS record_json FROM connectors WHERE manifest::text LIKE '%legacy_source_ids%'
+     UNION ALL SELECT connector_id,'activation',canonical_manifest_json,record_json FROM connector_activations
+       WHERE canonical_manifest_json LIKE '%legacy_source_ids%' OR record_json LIKE '%legacy_source_ids%'
+     UNION ALL SELECT connector_id,'install',record_json,NULL FROM connector_installs WHERE record_json LIKE '%legacy_source_ids%'`
+  );
+  const ids = new Set<string>();
+  for (const row of rows.rows) {
+    if (row.kind === "activation") {
+      if (row.record_json === null) {
+        throw new Error("activation record is missing");
+      }
+      if (rewriteRetiredSourceFieldActivation(row.record_json, row.manifest).changed) {
+        ids.add(row.connector_id);
+      }
+    } else if (row.kind === "connector") {
+      if (rewriteRetiredSourceFieldManifest(row.manifest) !== row.manifest) {
+        ids.add(row.connector_id);
+      }
+    } else {
+      const record = JSON.parse(row.manifest) as Record<string, unknown>;
+      if (record.manifest && typeof record.manifest === "object") {
+        const manifest = JSON.stringify(record.manifest);
+        if (rewriteRetiredSourceFieldManifest(manifest) !== manifest) {
+          ids.add(row.connector_id);
+        }
+      }
+    }
+  }
+  return [...ids].sort();
+}
+
+async function migratePostgresRetiredCollectionSourceField(client: PoolClient): Promise<void> {
+  const receipt = await client.query<{ status: string }>(
+    "SELECT status FROM storage_migration_ledger WHERE migration_id=$1",
+    [RETIRED_SOURCE_FIELD_MIGRATION_ID]
+  );
+  const done = receipt.rows[0]?.status === "complete";
+  let ids = await postgresRetiredSourceFieldIds(client);
+  if (done && ids.length === 0) {
+    return;
+  }
+  if (!done && ids.length === 0) {
+    const exists = await client.query("SELECT 1 FROM connectors UNION ALL SELECT 1 FROM connector_activations UNION ALL SELECT 1 FROM connector_installs LIMIT 1");
+    if (exists.rows.length === 0) {
+      return;
+    }
+  }
+  let changedRows = 0;
+  for (let pass = 0; pass < RETIRED_SOURCE_FIELD_MAX_PASSES; pass += 1) {
+    for (const connectorId of ids) {
+      // One client and per-connector locks require serial transactions.
+      // biome-ignore lint/performance/noAwaitInLoops: each transaction must complete before the next begins.
+      await client.query("BEGIN");
+      try {
+        await client.query("SELECT pg_advisory_xact_lock(hashtext('connector_source_ownership'))");
+        await client.query("SELECT pg_advisory_xact_lock(hashtext('connector_activation'), hashtext($1))", [connectorId]);
+        // Match uninstall's install-before-activation row lock order.
+        const install = await client.query<{ record_json: string }>("SELECT record_json FROM connector_installs WHERE connector_id=$1 FOR UPDATE", [connectorId]);
+        const activation = await client.query<{
+          activation_id: string;
+          canonical_manifest_json: string;
+          record_json: string;
+        }>("SELECT activation_id,canonical_manifest_json,record_json FROM connector_activations WHERE connector_id=$1 FOR UPDATE", [connectorId]);
+        const [row] = activation.rows;
+        if (row) {
+          const next = rewriteRetiredSourceFieldActivation(row.record_json, row.canonical_manifest_json);
+          if (next.changed) {
+            await client.query(`INSERT INTO connector_activation_source_identity_evidence
+              (connector_id,old_activation_id,canonical_manifest_json,preserved_at)
+              VALUES($1,$2,$3,clock_timestamp()::text) ON CONFLICT DO NOTHING`,
+            [connectorId, row.activation_id, next.oldCanonicalManifestJson]);
+            await client.query(`UPDATE connector_activations SET record_json=$1,canonical_manifest_json=$2,
+              manifest_revision=$3,activation_id=$4 WHERE connector_id=$5 AND activation_id=$6`,
+            [next.recordJson, next.canonicalManifestJson, next.manifestRevision, next.activationId, connectorId, row.activation_id]);
+            changedRows += 1;
+          }
+        }
+        const registry = await client.query<{ manifest: unknown }>("SELECT manifest FROM connectors WHERE connector_id=$1 FOR UPDATE", [connectorId]);
+        if (registry.rows[0]) {
+          const raw = typeof registry.rows[0].manifest === "string" ? registry.rows[0].manifest : JSON.stringify(registry.rows[0].manifest);
+          const next = rewriteRetiredSourceFieldManifest(raw);
+          if (next !== raw) {
+            await client.query("UPDATE connectors SET manifest=$1::jsonb WHERE connector_id=$2", [next, connectorId]);
+            changedRows += 1;
+          }
+        }
+        if (install.rows[0]) {
+          const record = JSON.parse(install.rows[0].record_json) as Record<string, unknown>;
+          if (record.manifest && typeof record.manifest === "object") {
+            const before = JSON.stringify(record.manifest);
+            const next = rewriteRetiredSourceFieldManifest(before);
+            if (next !== before) {
+              await client.query("UPDATE connector_installs SET record_json=$1 WHERE connector_id=$2", [JSON.stringify({ ...record, manifest: JSON.parse(next) }), connectorId]);
+              changedRows += 1;
+            }
+          }
+        }
+        await client.query("COMMIT");
+      } catch (error) {
+        await client.query("ROLLBACK");
+        throw error;
+      }
+    }
+    await client.query("BEGIN");
+    try {
+      await client.query("SELECT pg_advisory_xact_lock(hashtext('connector_source_ownership'))");
+      // A writer that does not take this advisory lock can insert after the scan;
+      // the boot-time scan repairs that row on the next start, even with a receipt.
+      ids = await postgresRetiredSourceFieldIds(client);
+      if (ids.length > 0) {
+        if (pass === RETIRED_SOURCE_FIELD_MAX_PASSES - 1) {
+          throw new Error(`${RETIRED_SOURCE_FIELD_MIGRATION_ID}: legacy rows were still arriving after ${RETIRED_SOURCE_FIELD_MAX_PASSES} passes`);
+        }
+        await client.query("ROLLBACK");
+        continue;
+      }
+      if (done && changedRows === 0) {
+        await client.query("COMMIT");
+        return;
+      }
+      await client.query(`INSERT INTO storage_migration_ledger(migration_id,status,attempt_count,changed_rows,started_at,updated_at,completed_at)
+        VALUES($1,'complete',1,$2::bigint,clock_timestamp()::text,clock_timestamp()::text,clock_timestamp()::text)
+        ON CONFLICT(migration_id) DO UPDATE SET status='complete',attempt_count=storage_migration_ledger.attempt_count+1,
+          changed_rows=EXCLUDED.changed_rows,updated_at=EXCLUDED.updated_at,completed_at=EXCLUDED.completed_at`,
+      [RETIRED_SOURCE_FIELD_MIGRATION_ID, changedRows]);
+      await client.query("COMMIT");
+      return;
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    }
   }
 }
 

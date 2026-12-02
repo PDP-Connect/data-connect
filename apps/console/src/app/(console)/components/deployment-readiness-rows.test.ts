@@ -111,6 +111,16 @@ test("referenceOriginRow ignores trailing slashes when comparing", () => {
 
 // ─── Storage backend ────────────────────────────────────────────────────────
 
+for (const kind of ["sqlite-vec", "blob-flat"] as const) {
+  test(`storageBackendRow reports unavailable state for ${kind}`, () => {
+    const row = storageBackendRow({ ...baseInputs, vectorIndexKind: kind, vectorIndexState: null });
+    assert.notEqual(row.status, "ok");
+    assert.doesNotMatch(row.detail, /is built/);
+    assert.equal(row.status, "info");
+    assert.match(row.detail, /state is not available/);
+  });
+}
+
 test("storageBackendRow is ok when vector index is built", () => {
   const row = storageBackendRow(baseInputs);
   assert.equal(row.status, "ok");

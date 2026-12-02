@@ -47,6 +47,8 @@ export interface ModelSettings {
 }
 
 export interface Usage {
+	/** Prompt tokens the engine reused from its cache instead of working through; absent when it did not say. */
+	cachedPromptTokens?: number;
 	completionTokens?: number;
 	promptTokens?: number;
 	timeToFirstTokenMs?: number;
@@ -55,10 +57,12 @@ export interface Usage {
 
 export type ModelEvent =
 	| { delta: string; type: "text" }
+	/** The model's own thinking, streamed before or between its words. Shown to the person, never sent back to the model. */
+	| { delta: string; type: "reasoning" }
 	/** `id` is optional: families whose native format has no call ids leave it out and the harness assigns one. */
 	| { arguments: unknown; id?: string; name: string; type: "tool_call" }
 	| { type: "done"; usage: Usage }
-	| { message: string; type: "error" };
+	| { message: string; source: "diagnostic" | "provider"; type: "error"; code?: "context-length-exceeded" };
 
 export interface GenerateInput {
 	messages: readonly ModelMessage[];

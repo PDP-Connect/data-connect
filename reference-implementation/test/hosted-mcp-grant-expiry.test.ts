@@ -21,10 +21,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { approvalDurationChoiceLabels } from "@pdpp/display";
+
 import {
+  HOSTED_MCP_DEFAULT_GRANT_DURATION_ID,
   HOSTED_MCP_DEFAULT_GRANT_EXPIRY_ID,
+  HOSTED_MCP_GRANT_DURATION_CHOICES,
   HOSTED_MCP_GRANT_EXPIRY_OPTIONS,
   describeGrantExpiry,
+  expandGrantDuration,
   findGrantExpiryOption,
   resolveGrantExpiry,
 } from "../server/hosted-mcp-grant-expiry.ts";
@@ -207,4 +212,56 @@ test("console calendar bounds are accepted at end of day and reject the followin
   assert.ok(!("error" in resolveGrantExpiry(bounds.max, "continuous", now)));
   const next = new Date(Date.parse(`${bounds.max}T00:00:00Z`) + 86400000).toISOString().slice(0,10);
   assert.ok("error" in resolveGrantExpiry(next, "continuous", now));
+});
+
+// ── One posted length ────────────────────────────────────────────────────────
+
+test("the four lengths come in the console's order with the shared words", () => {
+  assert.deepEqual(
+    HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => [choice.id, choice.label]),
+    [["24h", "24 hours"], ["90d", "90 days"], ["1y", "1 year"], ["never", "Until I remove it"]]
+  );
+  assert.deepEqual(HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => choice.label), Object.values(approvalDurationChoiceLabels));
+  assert.equal(HOSTED_MCP_DEFAULT_GRANT_DURATION_ID, "90d", "the default stays 90 days");
+});
+
+test("each length expands to the two fields the old form posted, and resolves to the same expiry", () => {
+  const expected = {
+    "24h": { accessMode: "single_use", expiresAt: null, grantExpiry: "" },
+    "90d": { accessMode: "continuous", expiresAt: new Date(NOW + 90 * 86_400_000).toISOString(), grantExpiry: "90d" },
+    "1y": { accessMode: "continuous", expiresAt: new Date(NOW + 365 * 86_400_000).toISOString(), grantExpiry: "1y" },
+    never: { accessMode: "continuous", expiresAt: null, grantExpiry: "never" },
+  } as const;
+  for (const [id, want] of Object.entries(expected)) {
+    const expanded = expandGrantDuration({ grant_duration: id });
+    assert.deepEqual(expanded, { accessMode: want.accessMode, grantExpiry: want.grantExpiry });
+    assert.deepEqual(resolveGrantExpiry(want.grantExpiry, want.accessMode, NOW), { expiresAt: want.expiresAt });
+  }
+});
+
+test("a request without the new field is left to the older two fields", () => {
+  assert.equal(expandGrantDuration({}), null);
+  assert.equal(expandGrantDuration({ access_mode: "single_use", grant_expiry: "never" }), null);
+});
+
+test("an unknown or malformed length is refused, never defaulted", () => {
+  for (const bad of ["", " ", "7d", "once", "single_use", "2030-01-01", "24H", ["24h"], ["24h", "never"], 24, null, {}]) {
+    assert.ok("error" in (expandGrantDuration({ grant_duration: bad }) ?? {}), `${JSON.stringify(bad)} must be refused`);
+  }
+});
+
+test("the new field beside either older field is refused, so no mix can lengthen a grant", () => {
+  for (const older of [
+    { access_mode: "continuous" },
+    { access_mode: "single_use" },
+    { grant_expiry: "90d" },
+    { grant_expiry: "never" },
+    { access_mode: "continuous", grant_expiry: "never" },
+  ]) {
+    for (const id of ["24h", "90d", "1y", "never"]) {
+      assert.ok("error" in (expandGrantDuration({ grant_duration: id, ...older }) ?? {}), `${id} + ${JSON.stringify(older)}`);
+    }
+  }
+  // An older field that was posted empty says nothing, so it does not block the new one.
+  assert.deepEqual(expandGrantDuration({ access_mode: "", grant_duration: "1y", grant_expiry: " " }), { accessMode: "continuous", grantExpiry: "1y" });
 });

@@ -6,499 +6,509 @@
  * right next button. Pure, so every state can be tested without a server.
  */
 
-import { NO_NAME_FALLBACK } from "../../../lib/connection-display-name.ts";
-import { classifyKnownGaps, type KnownGap } from "../../../lib/run-gaps.ts";
-import { RETRY_AFTER_FAILURE_LABEL, emptyFirstSyncWords, resolveSyncCause } from "../../../lib/sync-cause.ts";
 import type { StreamManifestEntry } from "@pdpp/display";
-import { sourceRecordLabel } from "../../../lib/source-record-label.ts";
-import { keptSecretWord } from "../../../lib/saved-secret-words.ts";
-import type {
-	ConnectionSetupStatus,
-	RefSchedule,
-	RunHandleStatus,
-} from "../../../lib/ref-client.ts";
+import { connectionDisplayName, NO_NAME_FALLBACK } from "../../../lib/connection-display-name.ts";
+import type { ConnectionSetupStatus, RefSchedule, RunHandleStatus, RunRecordOutcomes, SpineEvent } from "../../../lib/ref-client.ts";
+import { classifyKnownGaps, type KnownGap } from "../../../lib/run-gaps.ts";
 import { type ScheduleFacts, scheduleState } from "../../../lib/schedule-words.ts";
-import { setupHref, sourceRecordsHref } from "./connect-status-links.ts";
+import { sourceRecordLabel } from "../../../lib/source-record-label.ts";
+import { firstSyncWords as words } from "../../../lib/source-status-words.ts";
+import { RETRY_AFTER_FAILURE_LABEL, resolveSyncCause } from "../../../lib/sync-cause.ts";
+import { resultHref, setupHref, sourceDetailHref, sourceRecordsHref } from "./connect-status-links.ts";
 
-export interface CollectedKind {
-	readonly count: number;
-	/** The kind in the service's own words. */
-	readonly label: string;
-	/** The kind's name on the server, for the link to its records. */
-	readonly stream: string;
+interface CollectedKind {
+  readonly count: number;
+  /** The kind in the service's own words. */
+  readonly label: string;
+  /** The kind's name on the server, for the link to its records. */
+  readonly stream: string;
 }
 
-export type { ScheduleFacts };
+interface MissingKind {
+  readonly stream: string | null;
+  readonly label: string;
+  readonly message: string;
+}
+
+type RetrySchedule = Pick<RefSchedule, "human_attention_needed" | "ineligibility_reason" | "next_due_at">;
+type FirstSyncSchedule = ScheduleFacts & Partial<RetrySchedule>;
 
 export interface FirstSyncFacts {
-	/** The manifest's streams: the same labels the source page uses. */
-	readonly streams?: readonly StreamManifestEntry[];
-	readonly gaps?: readonly KnownGap[];
-	readonly failureReason?: string | null;
-	/** The run's structured connector error, the same evidence the list row gives the cause resolver. */
-	readonly connectorError?: unknown;
-	readonly runStatus?: RunHandleStatus | "succeeded_with_gaps" | null;
-	readonly signedIn?: boolean;
-	/** Kinds with counts from the finished run, or null when the run did not report them. */
-	readonly kinds: readonly { count: number; kind: string }[] | null;
-	/**
-	 * The schedule the data source's own page reads. `null`: the server has none,
-	 * which the Data sources list calls "Manual". `undefined`: the read failed, so
-	 * no sentence is better than a wrong one.
-	 */
-	readonly schedule: ScheduleFacts | null | undefined;
+  /** The manifest's streams: the same labels the source page uses. */
+  readonly streams?: readonly StreamManifestEntry[];
+  readonly gaps?: readonly KnownGap[];
+  readonly gapsTruncated?: boolean;
+  readonly recordOutcomes?: RunRecordOutcomes;
+  readonly recordsEmitted?: number | null;
+  readonly failureReason?: string | null;
+  /** The run's structured connector error, the same evidence the list row gives the cause resolver. */
+  readonly connectorError?: unknown;
+  readonly runStatus?: RunHandleStatus | "succeeded_with_gaps" | null;
+  readonly signedIn?: boolean;
+  readonly pendingSignIn?: "browser" | "credentials" | null;
+  readonly copyingStarted?: boolean;
+  /** The run timeline was read to its end. A cut-off one cannot show that no batch arrived. */
+  readonly timelineComplete?: boolean;
+  readonly resultUnavailable?: boolean;
+  readonly hasRetainedRecords?: boolean;
+  /** True only when the app list was read and no app can read anything yet; unknown keeps today's actions. */
+  readonly noAppConnected?: boolean;
+  /** Records stored so far by a sync that has not finished, per kind. */
+  readonly arrivedSoFar?: readonly { count: number; kind: string }[] | null;
+  readonly startedAt?: string | null;
+  /** Counts of records accepted by storage for this run; null means no positive proof. */
+  readonly kinds: readonly { count: number; kind: string }[] | null;
+  /**
+   * The schedule the data source's own page reads. `null`: the server has none,
+   * which the Data sources list calls "Manual". `undefined`: the read failed, so
+   * no sentence is better than a wrong one.
+   */
+  readonly schedule: FirstSyncSchedule | null | undefined;
 }
 
 export interface OutcomeLink {
-	readonly href: string;
-	readonly label: string;
+  readonly href: string;
+  readonly label: string;
+  /** Drawn as a quiet link, not a button. */
+  readonly quiet?: boolean;
 }
 
-export type FirstSyncOutcome =
-	| {
-			readonly kind: "worked";
-			readonly collected: readonly CollectedKind[];
-			readonly schedule: string | null;
-			readonly primary: OutcomeLink;
-			readonly secondary: OutcomeLink;
-	  }
-	| { readonly kind: "empty"; readonly retry: OutcomeLink }
-	| {
-			readonly kind: "running";
-			readonly watch: OutcomeLink;
-			readonly runId: string | null;
-			readonly signIn: boolean;
-			readonly signedIn: boolean;
-			readonly addAnother: OutcomeLink;
-	  }
-	| {
-			readonly kind: "partial";
-			readonly collected: readonly CollectedKind[];
-			readonly missing: readonly {
-				label: string;
-				message: string;
-				/** What the page says about trying again; null says nothing. */
-				retryNote: string | null;
-				retryable: boolean;
-				/** The cause needs the person (sign-in again), so it cannot retry by itself. */
-				needsPerson: boolean;
-			}[];
-			readonly primary: OutcomeLink;
-			readonly retry: OutcomeLink | null;
-			/** The step the person must take to get the rest, in a phrase ("a new sign-in"); null when none. */
-			readonly step: string | null;
-			readonly technical: OutcomeLink | null;
-	  }
-	| { readonly kind: "needs-you"; readonly next: OutcomeLink }
-	| {
-			readonly kind: "failed";
-			readonly title?: string;
-			readonly secondary?: OutcomeLink;
-			readonly reason: string;
-			readonly retry: OutcomeLink;
-			readonly wentWrong: string | null;
-			readonly technical: OutcomeLink | null;
-	  }
-	| { readonly kind: "paused"; readonly kept: string; readonly open: OutcomeLink }
-	| {
-			readonly kind: "revoked";
-			readonly note: string;
-			readonly open: OutcomeLink;
-			readonly connectAgain: OutcomeLink;
-	  };
+type PrimaryAction = OutcomeLink | { readonly action: "retry" | "resume"; readonly label: string };
 
-const ADD_ANOTHER: OutcomeLink = {
-	href: "/sources/add",
-	label: "Add another data source",
-};
-
-/** A name that starts a sentence: "this data source" becomes "This data source". */
-function atStart(name: string): string {
-	return name.charAt(0).toUpperCase() + name.slice(1);
+export interface FirstSyncOutcome {
+  readonly kind: "worked" | "empty" | "unverified" | "unavailable" | "running" | "partial" | "needs-you" | "failed" | "paused" | "revoked";
+  readonly title: string;
+  readonly step?: string;
+  /** The one filled action. Null while a sync runs: the person has nothing to do. */
+  readonly primary: PrimaryAction | null;
+  readonly secondary?: OutcomeLink;
+  readonly tertiary?: OutcomeLink;
+  readonly collected?: readonly CollectedKind[];
+  readonly missing?: readonly MissingKind[];
+  readonly note?: string | null;
+  readonly technical?: OutcomeLink;
+  readonly progress?: { readonly runId: string | null; readonly label: string; readonly signedIn: boolean; readonly startedAt: string | null };
+  /** The heading over `collected`: records that finished arriving, or records so far. */
+  readonly collectedLabel?: string;
 }
 
-/** "your Venmo data"; with no name at all, just "your data". */
-function yourData(name: string): string {
-	return name === NO_NAME_FALLBACK ? "your data" : `your ${name} data`;
-}
-
-export const outcomeCopy = {
-	connected: (name: string) => `${atStart(name)} is connected.`,
-	emptyHeadline: (name: string) => emptyFirstSyncWords(atStart(name)),
-	partialHeadline: (name: string, step: string | null = null) =>
-		step
-			? `${atStart(name)} needs ${step} to copy the rest.`
-			: `${atStart(name)} is connected, but some of it didn't come.`,
-	runningHeadline: (name: string) => `Copying ${yourData(name)}`,
-	watch: "Watch it",
-	needsYouHeadline: (name: string) =>
-		`${atStart(name)} needs you to finish signing in.`,
-	continue: "Continue setup",
-	failedHeadline: (name: string) => `${atStart(name)} didn't connect.`,
-	failedFallback: "Something went wrong while copying your data.",
-	pausedHeadline: (name: string) => `${atStart(name)} is paused.`,
-	revokedHeadline: (name: string) => `${atStart(name)} was disconnected.`,
-	seeData: (name: string) => `See ${yourData(name)}`,
-	retry: RETRY_AFTER_FAILURE_LABEL,
-} as const;
+const ADD_ANOTHER: OutcomeLink = { href: "/sources/add", label: words.addAnother, quiet: true };
+const CONNECT_APP: OutcomeLink = { href: "/connect", label: words.connectApp };
+const DATA_SOURCES: OutcomeLink = { href: "/sources", label: words.dataSources };
+const KEY_REJECTION_END = /the sign-in\.$/;
+const GENERIC_SERVICE_SUBJECT = /^the service/;
+const TERMINAL_FAILURES = new Set(["failed", "cancelled", "canceled", "abandoned", "expired", "surface_failed", "timed_out"]);
 
 /**
  * "DataConnect checks <Name> every hour." / "... only when you ask." Words come
  * from the same derivation the Data sources list uses for its schedule column,
  * so the two never disagree. Null when the schedule could not be read.
  */
-export function scheduleSentence(
-	name: string,
-	schedule: ScheduleFacts | null | undefined,
-): string | null {
-	const state = scheduleState(schedule);
-	if (state.kind === "manual")
-		return `DataConnect checks ${name} only when you ask.`;
-	if (state.kind === "scheduled")
-		return `DataConnect checks ${name} ${state.every}.`;
-	return null;
+export function scheduleSentence(name: string | null, schedule: FirstSyncFacts["schedule"]): string | null {
+  if (schedule?.ineligibility_reason || schedule?.effective_mode === "paused") {
+    return null;
+  }
+  const state = scheduleState(schedule);
+  if (state.kind === "manual") {
+    return name ? `DataConnect checks ${name} only when you ask.` : "DataConnect checks for new records only when you ask.";
+  }
+  if (state.kind === "scheduled") {
+    return name ? `DataConnect checks ${name} ${state.every}.` : `DataConnect checks for new records ${state.every}.`;
+  }
+  return null;
+}
+
+/** Draft and inactive sources have no schedule the server can read. */
+export function scheduleReadApplies(status: Pick<ConnectionSetupStatus, "status">): boolean {
+  return status.status === "active";
+}
+
+/** The browser may need more than one interaction before sign-in finishes. */
+export function awaitsBrowserLogin(setupState: string | null | undefined): boolean {
+  return setupState === "awaiting_browser_login";
+}
+
+function serviceName(name: string | null | undefined): string | null {
+  const trimmed = name?.trim();
+  return trimmed && trimmed.toLowerCase() !== NO_NAME_FALLBACK ? trimmed : null;
 }
 
 /** A saved username and password is signed in with again; any other saved secret is a key. */
-function savedSecretLabel(status: ConnectionSetupStatus): string {
-	return status.credential.credential_kind === "username_password"
-		? "Sign in again"
-		: "Enter the key again";
+function repairLabel(status: ConnectionSetupStatus): string | null {
+  if (status.setup_kind === "manual_upload") {
+    return words.importAgain;
+  }
+  if (status.setup_kind === "browser_session") {
+    return words.signInAgain;
+  }
+  if (status.setup_kind !== "static_secret") {
+    return null;
+  }
+  return status.credential.credential_kind === "username_password" ? words.signInAgain : words.enterKeyAgain;
 }
 
-/** Prose only: a single token, or one with a code-style word, is not owner text. */
-function plainRemediation(value: string | null | undefined): string | null {
-	const text = value?.trim();
-	return text && /\s/.test(text) && !/\b[a-z0-9]+_[a-z0-9_]+\b/i.test(text) ? text : null;
-}
-
-/** Try again, never a sign-in or key step: only a cause in the credential gets those. */
-function retryLabel(status: ConnectionSetupStatus): string {
-	if (status.setup_kind === "manual_upload") return "Choose another file";
-	return outcomeCopy.retry;
+/** A failed copy uses the existing connection run action when its setup method can run again. */
+function retryAction(status: ConnectionSetupStatus, fallback: OutcomeLink, label: string = RETRY_AFTER_FAILURE_LABEL): PrimaryAction {
+  if (status.setup_kind === "manual_upload") {
+    return { href: setupHref(status), label: words.importAgain };
+  }
+  if (status.setup_kind === "static_secret" && status.credential.present) {
+    return { action: "retry", label };
+  }
+  if (status.setup_kind === "browser_session" && status.status === "active") {
+    return { action: "retry", label };
+  }
+  if (status.setup_kind === "browser_session") {
+    return { href: setupHref(status), label: words.startAgain };
+  }
+  return fallback;
 }
 
 function collectedKinds(facts: FirstSyncFacts): CollectedKind[] {
-	return (facts.kinds ?? [])
-		.filter(({ count }) => count > 0)
-		.map(({ count, kind }) => ({
-			count,
-			label: sourceRecordLabel(kind, facts.streams),
-			stream: kind,
-		}));
+  return (facts.kinds ?? [])
+    .filter(({ count }) => Number.isSafeInteger(count) && count > 0)
+    .map(({ count, kind }) => ({ count, label: sourceRecordLabel(kind, facts.streams), stream: kind }));
 }
 
-const ZERO_STATES = new Set([
-	"first_sync_zero_yield",
-	"first_sync_verified_empty",
-	"first_sync_unverified_zero",
-	"first_sync_unverified_missing_counts",
-]);
+/** The collector's emitted totals describe input. Only ingest success proves arrival. */
+export function getCopiedKinds(events: readonly SpineEvent[], terminal: SpineEvent | null): FirstSyncFacts["kinds"] {
+  const accepted = terminal?.data.records_accepted ?? terminal?.data.records_flushed;
+  if (typeof accepted !== "number" || !Number.isSafeInteger(accepted) || accepted <= 0) {
+    return null;
+  }
+  const byStream = new Map<string, number>();
+  let total = 0;
+  for (const event of events) {
+    if (event.event_type !== "run.batch_ingested") {
+      continue;
+    }
+    const count = event.data.records_accepted ?? event.data.records_flushed;
+    if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 0 || !event.stream_id) {
+      return null;
+    }
+    byStream.set(event.stream_id, (byStream.get(event.stream_id) ?? 0) + count);
+    total += count;
+  }
+  // The terminal total also detects an incomplete timeline. Never label a selected batch as the run's total.
+  return total === accepted ? [...byStream].map(([kind, count]) => ({ count, kind })) : null;
+}
 
-const NEEDS_YOU_STATES = new Set([
-	"awaiting_browser_login",
-	"awaiting_credential",
-]);
+/** What storage has accepted so far. Only a complete timeline counts; a cut-off one would understate. */
+export function getArrivedSoFar(events: readonly SpineEvent[], complete: boolean): FirstSyncFacts["kinds"] {
+  if (!complete) {
+    return null;
+  }
+  const byStream = new Map<string, number>();
+  for (const event of events) {
+    if (event.event_type !== "run.batch_ingested") {
+      continue;
+    }
+    const count = event.data.records_accepted ?? event.data.records_flushed;
+    if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 0 || !event.stream_id) {
+      return null;
+    }
+    byStream.set(event.stream_id, (byStream.get(event.stream_id) ?? 0) + count);
+  }
+  const kinds = [...byStream].filter(([, count]) => count > 0).map(([kind, count]) => ({ count, kind }));
+  return kinds.length ? kinds : null;
+}
 
-const COULD_NOT_COPY = "DataConnect could not copy this.";
-
-/**
- * The cause is the same for every kind of service; the words and the button
- * are the kind's. A file source never gets sign-in words, a saved-key source
- * says "Enter the key again".
- */
-function kindSentence(
-	status: ConnectionSetupStatus,
-	cause: { sentence: string; known: boolean; credentialRejected?: boolean },
+function describeCause(
+  status: ConnectionSetupStatus,
+  cause: ReturnType<typeof resolveSyncCause>,
 ): string {
-	if (!cause.known) return COULD_NOT_COPY;
-	if (cause.credentialRejected && status.setup_kind === "static_secret") {
-		return status.credential.credential_kind === "username_password"
-			? `${cause.sentence} Check the username and password.`
-			: `${cause.sentence.replace(/the sign-in\.$/, "that key.")} Check that all of the key was copied and that it has not expired.`;
-	}
-	return status.setup_kind === "manual_upload" &&
-		/sign[- ]?in/i.test(cause.sentence)
-		? COULD_NOT_COPY
-		: cause.sentence;
+  if (!cause.known || (status.setup_kind === "manual_upload" && cause.needsPerson)) {
+    return words.unknownGap;
+  }
+  const sentence = cause.sentence.replace(GENERIC_SERVICE_SUBJECT, "The service");
+  if (cause.credentialRejected && status.setup_kind === "static_secret") {
+    return status.credential.credential_kind === "username_password"
+      ? `${sentence} Check the username and password.`
+      : `${sentence.replace(KEY_REJECTION_END, "that key.")} Check that all of the key was copied and that it has not expired.`;
+  }
+  return sentence;
 }
 
-function kindActionLabel(
-	status: ConnectionSetupStatus,
-	action: "Sign in again" | "Try again" | null,
-): string | null {
-	if (action === null) return null;
-	if (status.setup_kind === "manual_upload") return "Choose another file";
-	if (status.setup_kind === "static_secret" && action === "Sign in again")
-		return savedSecretLabel(status);
-	return action;
+function partialResult(status: ConnectionSetupStatus, name: string | null, facts: FirstSyncFacts) {
+  const coverage = classifyKnownGaps(facts.gaps ?? []).coverageGaps;
+  const reportedGaps = [status.run?.status, facts.runStatus].includes("succeeded_with_gaps");
+  const rejected = facts.recordOutcomes?.permanently_rejected ?? 0;
+  const unaccounted = Object.entries(facts.recordOutcomes?.unaccounted_by_stream ?? {}).filter(([, count]) => count > 0);
+  if (!(coverage.length || facts.gapsTruncated || reportedGaps || rejected > 0 || unaccounted.length)) {
+    return null;
+  }
+
+  let needsPerson = false;
+  let canRepair = false;
+  let retryable = false;
+  const missingByStream = new Map<string | null, Set<string>>(
+    unaccounted.map(([stream, count]) => [stream, new Set([words.countMissing(count)])]),
+  );
+  for (const gap of coverage) {
+    const cause = resolveSyncCause({ error: gap.message, reason: gap.reason }, name ?? "the service");
+    const stream = gap.stream || null;
+    const message = describeCause(status, cause);
+    const prior = missingByStream.get(stream);
+    const messages = prior ?? new Set<string>();
+    messages.add(message);
+    missingByStream.set(stream, messages);
+    const recovery = gap.recovery_hint?.action;
+    canRepair ||= cause.needsPerson || recovery === "refresh_credentials";
+    needsPerson ||= canRepair || recovery === "manual_action_required";
+    retryable ||= gap.recovery_hint?.action === "retry_by_runtime" && gap.recovery_hint.retryable === true;
+  }
+  if (rejected > 0) {
+    const messages = missingByStream.get(null) ?? new Set<string>();
+    messages.add(words.countRejected(rejected));
+    missingByStream.set(null, messages);
+  }
+  if (!(missingByStream.size > 0) || (facts.gapsTruncated && !missingByStream.has(null))) {
+    missingByStream.set(null, new Set([words.unknownGaps]));
+  }
+  const { schedule } = facts;
+  // A cadence alone is owner intent. The server publishes a next run only when the schedule can run.
+  const willRetry = retryable && !needsPerson && !facts.gapsTruncated && rejected === 0 && status.status === "active" &&
+    schedule?.effective_mode === "automatic" && schedule.enabled === true && !schedule.ineligibility_reason &&
+    schedule.human_attention_needed === false && Boolean(schedule.next_due_at);
+  return {
+    missing: [...missingByStream].map(([stream, messages]): MissingKind => ({
+      label: stream ? sourceRecordLabel(stream, facts.streams) : words.unknownType,
+      message: [...messages].join(" "),
+      stream,
+    })),
+    repair: canRepair ? repairLabel(status) : null,
+    note: willRetry ? words.tryOnSchedule(name) : null,
+  };
 }
 
-function plainGap(gap: KnownGap, name: string, status: ConnectionSetupStatus) {
-	const cause = resolveSyncCause(
-		{ error: gap.message, reason: gap.reason },
-		name,
-	);
-	return {
-		action: cause.known ? cause.action : null,
-		needsPerson: cause.known && cause.needsPerson,
-		sentence: kindSentence(status, cause),
-	};
+function failurePresentation(
+  status: ConnectionSetupStatus,
+  name: string | null,
+  facts: FirstSyncFacts,
+  view: OutcomeLink,
+  copiedRecords: boolean,
+  copiedCount: number,
+): Pick<FirstSyncOutcome, "title" | "primary" | "note"> | null {
+  const reason = facts.failureReason ?? status.last_error?.reason;
+  const stopped = reason === "owner_cancelled" || reason === "owner_cancel_forced";
+  const deferred = facts.runStatus === "deferred";
+  const failed = status.setup_state === "first_sync_failed" ||
+    [facts.runStatus, status.run?.status].some((runStatus) => TERMINAL_FAILURES.has(runStatus ?? ""));
+  if (!(stopped || deferred || failed)) {
+    return null;
+  }
+
+  const copyStarted = facts.signedIn || facts.copyingStarted || copiedRecords;
+  if (stopped) {
+    const wasCopying = copyStarted || (status.run?.run_id && status.setup_kind !== "browser_session");
+    return {
+      title: wasCopying ? words.stopped(name) : words.stoppedSetup,
+      // What the person has: the stored count, or that none was confirmed. Never a guess.
+      note: wasCopying ? (copiedCount > 0 ? words.copiedBeforeStop(copiedCount) : words.noneConfirmedBeforeStop) : null,
+      primary: retryAction(status, view, words.startAgain),
+    };
+  }
+
+  const cause = resolveSyncCause(
+    { connector_error: facts.connectorError, error: facts.failureReason, reason: status.last_error?.reason },
+    name ?? "the service",
+  );
+  const repair = cause.needsPerson && status.setup_kind !== "manual_upload" ? repairLabel(status) : null;
+  // Only a cause the code knows is named; otherwise it says it does not know and what trying again does.
+  let note: string;
+  if (cause.unavailable) {
+    note = words.serviceUnavailable(name);
+  } else if (facts.runStatus === "surface_failed" && !copyStarted) {
+    note = words.browserFailed(name);
+  } else {
+    note = cause.known ? describeCause(status, cause) : words.unknownStop;
+  }
+  // "Nothing was copied" is true only when no batch reached storage; otherwise the outcome stays unproven.
+  let title = words.copyFailed(name);
+  if (copiedRecords) {
+    title = words.partial(name);
+  } else if (!facts.copyingStarted && facts.timelineComplete === true) {
+    title = words.nothingCopied(name);
+  }
+
+  let primary: PrimaryAction = view;
+  if (repair) {
+    primary = { href: setupHref(status, { repair: true }), label: repair };
+  } else if (!cause.slowDown) {
+    primary = retryAction(status, view);
+  }
+  return { title, primary, note: deferred ? words.browserBusy : note };
 }
 
-/**
- * Promise a retry only when a schedule will make it and the cause does not need
- * the person. No schedule at all: say so plainly. Schedule unknown: say nothing.
- */
-function retryNote(
-	name: string,
-	schedule: ScheduleFacts | null | undefined,
-	needsPerson: boolean,
-	retryable: boolean,
-): string | null {
-	if (!retryable || needsPerson || schedule === undefined) return null;
-	if (scheduleState(schedule).kind === "scheduled")
-		return `It will try again the next time DataConnect checks ${name}.`;
-	return `Nothing is scheduled for ${name}, so it will not try again by itself.`;
+function pendingSignInOutcome(status: ConnectionSetupStatus, name: string | null, needsCredentials: boolean): FirstSyncOutcome {
+  const runId = status.run?.run_id;
+  const suffix = needsCredentials ? "?return_to=status#sign-in-details" : "/stream";
+  const href = runId ? `/syncs/${encodeURIComponent(runId)}${suffix}` : setupHref(status, { repair: status.status === "active" });
+  return {
+    kind: "needs-you",
+    step: status.setup_kind === "browser_session" && !needsCredentials ? words.signInStep : undefined,
+    title: needsCredentials ? words.enterDetails(name) : words.finishSignIn(name),
+    primary: { href, label: needsCredentials ? words.enterSignInDetails : words.continueSignIn },
+  };
 }
 
-/** The raw text and codes live on the run's technical page; this is the way there. */
-function technicalLink(runId: string | null | undefined): OutcomeLink | null {
-	return runId
-		? {
-				href: `/syncs/${encodeURIComponent(runId)}/technical`,
-				label: "Technical details",
-			}
-		: null;
+function liveOutcome(status: ConnectionSetupStatus, name: string | null, facts: FirstSyncFacts): FirstSyncOutcome | null {
+  const runId = status.run?.run_id ?? null;
+  const needsCredentials = (facts.pendingSignIn === "credentials" || status.setup_state === "awaiting_credential") &&
+    status.setup_kind !== "manual_upload";
+  const needsBrowser = facts.pendingSignIn === "browser" || awaitsBrowserLogin(status.setup_state);
+  if (needsCredentials || needsBrowser) {
+    return pendingSignInOutcome(status, name, needsCredentials);
+  }
+
+  const serverRunning = status.running || status.setup_state === "first_sync_running";
+  if (!(serverRunning || status.setup_state === "first_sync_pending")) {
+    return null;
+  }
+
+  const browserStarting = facts.runStatus === "waiting_for_browser_surface" || facts.runStatus === "starting_surface";
+  const pastSignIn = status.setup_kind !== "browser_session" || facts.signedIn || facts.copyingStarted;
+  const copying = serverRunning && !browserStarting && Boolean(pastSignIn);
+  const arrived = copying ? collectedKinds({ ...facts, kinds: facts.arrivedSoFar ?? null }) : [];
+  return {
+    kind: "running",
+    title: copying ? words.copying(name) : words.queued(name),
+    // No run yet means no sign-in can be waiting; an unread timeline stays silent.
+    note: !runId || facts.pendingSignIn === null ? words.leave : null,
+    primary: null,
+    secondary: DATA_SOURCES,
+    collected: arrived.length ? arrived : undefined,
+    collectedLabel: words.soFar,
+    progress: {
+      runId: copying ? runId : null,
+      label: copying ? words.copyingProgress : words.queuedProgress,
+      signedIn: copying && facts.signedIn === true,
+      startedAt: facts.startedAt ?? status.run?.started_at ?? null,
+    },
+  };
+}
+
+export function unavailableResult(checkHref: string, secondary?: OutcomeLink, name: string | null = null): FirstSyncOutcome {
+  return { kind: "unavailable", title: words.unavailable(name), note: words.unavailableNote, primary: { href: checkHref, label: words.checkAgain }, secondary };
+}
+
+function savedConnectionOutcome(status: ConnectionSetupStatus, name: string | null, secondary: OutcomeLink): FirstSyncOutcome | null {
+  const state = status.setup_state;
+  if (state !== "paused" && state !== "revoked") {
+    return null;
+  }
+  const account = serviceName(connectionDisplayName(status.display_name, name, status.connector_id));
+  if (state === "revoked") {
+    return {
+      kind: "revoked",
+      title: words.disconnected(account),
+      primary: { href: setupHref({ ...status, status: "revoked" }), label: words.setUpAgain },
+      secondary,
+    };
+  }
+  return {
+    kind: "paused",
+    title: words.paused(account),
+    primary: { action: "resume", label: words.resume },
+    secondary,
+  };
 }
 
 export function firstSyncOutcome(
-	status: ConnectionSetupStatus,
-	name: string,
-	facts: FirstSyncFacts,
+  status: ConnectionSetupStatus,
+  displayName: string,
+  facts: FirstSyncFacts,
+  requestedRunId?: string,
 ): FirstSyncOutcome {
-	const retryHref = setupHref(status);
-	if (status.setup_state === "revoked")
-		return {
-			connectAgain: {
-				href: `/sources/add?source_q=${encodeURIComponent(status.connector_id)}`,
-				label: "Set up again",
-			},
-			kind: "revoked",
-			note: "Your records stay.",
-			open: { href: sourceRecordsHref(status), label: outcomeCopy.seeData(name) },
-		};
-	if (status.setup_state === "paused") {
-		return {
-			kind: "paused",
-			kept: `Paused. Your records and ${keptSecretWord(status.credential.credential_kind)} are kept.`,
-			open: {
-				href: sourceRecordsHref(status),
-				label: outcomeCopy.seeData(name),
-			},
-		};
-	}
-	const reason = facts.failureReason;
-	const stopped =
-		reason === "owner_cancelled" || reason === "owner_cancel_forced";
-	const timedOut =
-		status.setup_kind === "browser_session" &&
-		reason === "assistance_timed_out";
-	const busy =
-		status.setup_kind === "browser_session" &&
-		(facts.runStatus === "deferred" ||
-			facts.runStatus === "waiting_for_browser_surface");
-	if (
-		status.setup_state === "first_sync_failed" ||
-		stopped ||
-		timedOut ||
-		busy
-	) {
-		const neverStarted = status.setup_kind === "browser_session" && facts.runStatus === "surface_failed" &&
-      facts.signedIn !== true && collectedKinds(facts).length === 0 &&
-      (status.run?.records_emitted ?? 0) === 0 && (status.run?.reported_records_emitted ?? 0) === 0;
-    const title = stopped
-			? "You stopped this."
-			: timedOut
-				? `The sign-in to ${name} wasn't finished.`
-				: busy
-					? "DataConnect was busy with another sign-in."
-					: undefined;
-		const cause = title
-			? null
-			: resolveSyncCause(
-					{ connector_error: facts.connectorError, error: facts.failureReason, reason: status.last_error?.reason },
-					name,
-				);
-		const technical = technicalLink(status.run?.run_id);
-		const known = cause?.known === true;
-		return {
-			kind: "failed",
-			technical,
-			title,
-			reason: stopped
-				? "What was copied before you stopped is kept."
-				: timedOut
-					? "Nothing is lost. Start again when you're ready."
-					: busy
-						? ""
-						: neverStarted ? `DataConnect could not open ${name}'s sign-in page.` : known ? kindSentence(status, cause) : outcomeCopy.failedFallback,
-			retry: {
-				href: retryHref,
-				label: stopped
-					? "Start again"
-					: timedOut
-						? `Sign in to ${name}`
-						: (known ? kindActionLabel(status, cause.action) : null) ??
-								retryLabel(status),
-			},
-			secondary:
-				stopped && collectedKinds(facts).length > 0
-					? {
-							href: sourceRecordsHref(status),
-							label: outcomeCopy.seeData(name),
-						}
-					: undefined,
-			// With a run id the raw reason belongs to the technical page only; the
-			// fold stays for a failure that has no run to link to.
-			// The fold holds the server's plain remediation, never the raw reason code.
-			wentWrong:
-				title || technical ? null : plainRemediation(status.last_error?.remediation),
-		};
-	}
-	if (NEEDS_YOU_STATES.has(status.setup_state)) {
-		const runId = status.run?.run_id;
-		const nextHref = runId
-			? `/syncs/${encodeURIComponent(runId)}${status.setup_state === "awaiting_credential" ? "?return_to=status#sign-in-details" : "/stream"}`
-			: retryHref;
-		return {
-			kind: "needs-you",
-			next: { href: nextHref, label: outcomeCopy.continue },
-		};
-	}
-	if (
-		status.setup_state === "first_sync_pending" ||
-		status.setup_state === "first_sync_running" ||
-		status.running
-	) {
-		const runId = status.run?.run_id;
-		const watchHref = runId
-			? `/syncs/${encodeURIComponent(runId)}${status.setup_kind === "browser_session" ? "/stream" : ""}`
-			: "/sources";
-		return {
-			kind: "running",
-			runId: runId ?? null,
-			signIn: status.setup_kind === "browser_session",
-			signedIn: facts.signedIn === true,
-			addAnother: ADD_ANOTHER,
-			watch: { href: watchHref, label: outcomeCopy.watch },
-		};
-	}
-	const collected = collectedKinds(facts);
-	const missing = classifyKnownGaps(facts.gaps ?? []).coverageGaps.map(
-		(gap) => {
-			const plain = plainGap(gap, name, status);
-			return {
-				action: plain.action,
-				label: gap.stream ? sourceRecordLabel(gap.stream, facts.streams) : "Some data",
-				// The service's own text and codes stay on the technical page. A cause we
-				// know gets its plain sentence; any other gets one generic sentence.
-				message: plain.sentence,
-				retryNote: retryNote(name, facts.schedule, plain.needsPerson, gap.recovery_hint?.retryable === true),
-				needsPerson: plain.needsPerson,
-				retryable: gap.recovery_hint?.retryable === true,
-			};
-		},
-	);
-	// What the person can do: sign in again beats try again.
-	const gapAction = missing.some((gap) => gap.action === "Sign in again")
-		? "Sign in again"
-		: missing.some((gap) => gap.action === "Try again")
-			? "Try again"
-			: null;
-	const missingByKind = new Map<string, (typeof missing)[number]>();
-	for (const gap of missing) {
-		const previous = missingByKind.get(gap.label);
-		missingByKind.set(
-			gap.label,
-			previous
-				? {
-						...gap,
-						message:
-							previous.message === gap.message
-								? gap.message
-								: `${previous.message} ${gap.message}`,
-						needsPerson: previous.needsPerson || gap.needsPerson,
-						retryNote: previous.retryNote ?? gap.retryNote,
-						retryable: previous.retryable || gap.retryable,
-					}
-				: gap,
-		);
-	}
-	const step =
-		gapAction === "Sign in again"
-			? kindActionLabel(status, gapAction) === "Sign in again"
-				? "a new sign-in"
-				: "the key again"
-			: null;
-	if (missing.length > 0 || status.run?.status === "succeeded_with_gaps" || facts.runStatus === "succeeded_with_gaps")
-		return {
-			kind: "partial",
-			step,
-			collected,
-			missing: missing.length ? [...missingByKind.values()].map(
-				({ action: _action, ...gap }) => gap,
-			) : [{ label: "Some data", message: "Some data may be missing. Details are not available yet.", retryNote: null, needsPerson: false, retryable: false }],
-			primary: {
-				href: sourceRecordsHref(status),
-				label: outcomeCopy.seeData(name),
-			},
-			retry: gapAction
-				? { href: retryHref, label: kindActionLabel(status, gapAction) ?? gapAction }
-				: missing.some((gap) => gap.retryable)
-					? { href: retryHref, label: retryLabel(status) }
-					: null,
-			technical: technicalLink(status.run?.run_id),
-		};
-	const knownEmpty = facts.kinds !== null && collected.length === 0;
-	if (
-		ZERO_STATES.has(status.setup_state) ||
-		(status.setup_state === "active" && knownEmpty)
-	) {
-		return {
-			kind: "empty",
-			retry: { href: retryHref, label: outcomeCopy.retry },
-		};
-	}
-	return {
-		collected,
-		kind: "worked",
-		primary: {
-			href: sourceRecordsHref(status),
-			label: outcomeCopy.seeData(name),
-		},
-		schedule: scheduleSentence(name, facts.schedule),
-		secondary: { ...ADD_ANOTHER },
-	};
-}
+  const name = serviceName(displayName);
+  const collected = collectedKinds(facts);
+  const records = { href: sourceRecordsHref(status), label: words.openRecords };
+  const open = collected.length ? records : undefined;
+  const retained = open ?? (facts.hasRetainedRecords ? records : undefined);
+  const view = { href: sourceDetailHref(status), label: words.viewSource };
+  const runId = status.run?.run_id ?? null;
+  const technical = runId ? { href: `/syncs/${encodeURIComponent(runId)}/technical`, label: "Technical details" } : undefined;
+  const checkHref = resultHref(status.connection_id, requestedRunId);
 
-export function headlineFor(outcome: FirstSyncOutcome, name: string): string {
-	switch (outcome.kind) {
-		case "worked":
-			return outcomeCopy.connected(name);
-		case "partial":
-			return outcomeCopy.partialHeadline(name, outcome.step);
-		case "empty":
-			return outcomeCopy.emptyHeadline(name);
-		case "running":
-			return outcomeCopy.runningHeadline(name);
-		case "needs-you":
-			return outcomeCopy.needsYouHeadline(name);
-		case "failed":
-			return outcome.title ?? outcomeCopy.failedHeadline(name);
-		case "paused":
-			return outcomeCopy.pausedHeadline(name);
-		case "revoked":
-			return outcomeCopy.revokedHeadline(name);
-	}
+  const saved = savedConnectionOutcome(status, name, retained ?? view);
+  if (saved) {
+    return saved;
+  }
+  if (facts.resultUnavailable) {
+    return unavailableResult(checkHref, retained, name);
+  }
+
+  const failure = failurePresentation(status, name, facts, view, Boolean(open), collected.reduce((sum, kind) => sum + kind.count, 0));
+  if (failure) {
+    return { kind: "failed", ...failure, secondary: retained, collected, technical };
+  }
+
+  const live = liveOutcome(status, name, facts);
+  if (live) {
+    return live;
+  }
+
+  // With no app connected yet, reading the records is not the next step: handing them to an app is.
+  const afterRecords = (records: OutcomeLink, others: readonly OutcomeLink[]): Pick<FirstSyncOutcome, "primary" | "secondary" | "tertiary"> =>
+    facts.noAppConnected
+      ? { primary: CONNECT_APP, secondary: records, tertiary: others[0] }
+      : { primary: records, secondary: others[0] };
+
+  if (!open && status.setup_kind === "manual_upload" && status.setup_material.present && facts.recordsEmitted === 0) {
+    return {
+      kind: "empty",
+      title: words.emptyImport,
+      primary: { href: setupHref(status), label: words.chooseDifferentFile },
+      secondary: retained,
+      technical,
+    };
+  }
+
+  const partial = partialResult(status, name, facts);
+  if (partial) {
+    return {
+      kind: "partial",
+      title: open ? words.partial(name) : words.incomplete(name),
+      collected,
+      missing: partial.missing,
+      note: partial.note,
+      ...(partial.repair || !open
+        ? {
+            primary: partial.repair ? { href: setupHref(status, { repair: true }), label: partial.repair } : view,
+            secondary: partial.repair ? open : undefined,
+          }
+        : afterRecords(open, [])),
+      technical,
+    };
+  }
+  if (open) {
+    return {
+      kind: "worked",
+      title: status.setup_kind === "manual_upload" ? words.importComplete : words.ready(name),
+      collected,
+      note: status.setup_kind === "manual_upload" ? words.importUpdate : scheduleSentence(name, facts.schedule),
+      ...afterRecords(open, [ADD_ANOTHER]),
+    };
+  }
+  if (status.setup_state === "first_sync_verified_empty" || status.terminal_setup_disposition === "verified_empty") {
+    return {
+      kind: "empty",
+      title: words.nothingCopied(name),
+      note: words.empty(name),
+      primary: retryAction(status, view),
+      secondary: ADD_ANOTHER,
+      technical,
+    };
+  }
+  const hasUnverifiedDisposition = status.setup_state === "first_sync_unverified_zero" ||
+    status.setup_state === "first_sync_unverified_missing_counts" || status.setup_state === "first_sync_zero_yield";
+  const reportedZero = status.setup_state === "first_sync_unverified_zero" || status.setup_state === "first_sync_zero_yield";
+  return {
+    kind: "unverified",
+    title: words.noneConfirmed(name),
+    note: reportedZero ? words.unverifiedZero : words.unverifiedNoCount,
+    primary: hasUnverifiedDisposition ? retryAction(status, { href: checkHref, label: words.checkResult }) : { href: checkHref, label: words.checkResult },
+    secondary: retained ?? view,
+    technical,
+  };
 }

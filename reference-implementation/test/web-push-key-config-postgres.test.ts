@@ -10,7 +10,8 @@ import {
 import { createPostgresProviderAppConfigStore } from "../server/stores/provider-app-config-store.ts"
 import { resolvePersistentWebPushConfig } from "../server/web-push-key-config.ts"
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts"
-const databaseUrl = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL)
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+const databaseUrl = dedicatedPostgresTestUrl(configuredPostgresTestUrl)
 test(
   "PostgreSQL notification keys survive restart; concurrent starts agree; environment wins",
   {

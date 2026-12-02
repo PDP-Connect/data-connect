@@ -49,10 +49,19 @@ export const listScenes = [
   defineScene({
     id: "sources-needs-install",
     journey: "data-sources",
-    pages: [{ expect: "Install again", path: "/sources" }],
+    pages: [{ expect: "Reinstall", path: "/sources" }],
     step: 4,
     steps: [steam("a", steamRun(2)), auto("github", "b"), { uninstall: "b" }],
     title: "Data sources: one source needs its program installed again",
+  }),
+  defineScene({
+    id: "sources-reinstall-group",
+    title: "Today and Data sources: two sources need installing again",
+    steps: [steam("a", steamRun(2)), auto("github", "b"), { uninstall: "a" }, { uninstall: "b" }, { skipSetup: true }],
+    pages: [
+      { expect: "2 data sources need installing again.", name: "home", path: "/" },
+      { expect: "2 data sources need installing again.", name: "sources", path: "/sources" },
+    ],
   }),
   defineScene({
     id: "history-empty",
@@ -112,7 +121,10 @@ export const listScenes = [
   defineScene({
     id: "updates-ready-same-name",
     journey: "data-sources",
-    pages: [{ expect: "Updates are ready", name: "sources", path: "/sources" }],
+    pages: [
+      { expect: "You have two Steam accounts", name: "sources", path: "/sources" },
+      { expect: "1.0.0 → 2.0.0", name: "updates", path: "/settings/packages" },
+    ],
     steps: [
       steam("a", steamRun(2)),
       steam("b", steamRun(2), undefined, "76561190000000002"),
@@ -123,7 +135,10 @@ export const listScenes = [
   defineScene({
     id: "updates-ready-four-sources",
     journey: "data-sources",
-    pages: [{ expect: "Updates are ready", name: "sources", path: "/sources" }],
+    pages: [
+      { expect: "You have four Steam accounts", name: "sources", path: "/sources" },
+      { expect: "1.0.0 → 2.0.0", name: "updates", path: "/settings/packages" },
+    ],
     steps: [
       steam("a", steamRun(2)),
       steam("b", steamRun(2), undefined, "76561190000000002"),

@@ -169,6 +169,13 @@ export function storageBackendRow(inputs: ServerInputs): ReadinessRow {
       status: "info",
     };
   }
+  if (inputs.vectorIndexState === null) {
+    return {
+      check: "Storage backend",
+      detail: `Database at ${inputs.databasePath}; search index state is not available (no embedding backend configured).`,
+      status: "info",
+    };
+  }
   return {
     check: "Storage backend",
     detail: `Database at ${inputs.databasePath}; vector index (${inputs.vectorIndexKind ?? "n/a"}) is built.`,

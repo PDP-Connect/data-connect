@@ -8,13 +8,16 @@ import { exploreRecordTitle, exploreRecordSecond } from "./explore-presentation.
 test("round-6: only a declared title names a record", () => {
   for (const preview of [
     {kind: "generic" as const, fields: [{name: "charset", label: "Charset", value: "UTF-8"}]},
-    {kind: "message" as const, body: "Body without a title"},
     {kind: "message" as const, author: "Sender"},
     {kind: "money" as const, amount: "24.00"},
   ]) assert.equal(exploreRecordTitle({stream: "message_bodies", preview}), "Message bodies");
   assert.equal(exploreRecordTitle({stream: "messages", snippet: "Matched words"}), "Messages");
   assert.equal(exploreRecordTitle({stream: "messages", recordLabel: "Email", preview: {kind: "message", title: "A"}}), "A");
   assert.equal(exploreRecordTitle({stream: "messages", recordLabel: "Email"}), "Email");
+});
+test("untitled mail uses its first nonempty text line", () => {
+  assert.equal(exploreRecordTitle({stream: "messages", preview: {kind: "message", body: "\n  Hello Alex  \nNext line"}}), "Hello Alex");
+  assert.equal(exploreRecordTitle({stream: "threads", recordLabel: "Your conversations", preview: {kind: "generic", body: ""}}), "Your conversations");
 });
 test("round-6: empty Gmail body never borrows charset", () => {
   for (const roles of [{body_text: "primary-title"}, {}] as import("@pdpp/display").DeclaredFieldRoles[]) {
@@ -48,12 +51,12 @@ test("round-6: a parent's part links retain the exact parent filter, including a
   assert.deepEqual(partLinksForRecord(streams, {relatedLinks: [{targetStream: "message_bodies", relation: "body", cardinality: "has_one", navigable: false}], reverseChildListLinks: []}), []);
 });
 
-test("round-6: Home fallback admits parts but never accounts or facets", async () => {
-  const {newRecordsForToday} = await import("../components/views/new-records.tsx");
-  const entry = (feedRole: "part" | "account" | "facet" | "row", title?: string) => ({feedRole, stream: "user", displayAt: "2026-11-28T12:00:00Z", preview: {kind: "generic", title}} as import("@pdpp/operator-ui/components/views/explorer-utils").ExplorerFeedEntry);
-  assert.equal(newRecordsForToday([entry("account"), entry("facet")]).length, 0);
-  assert.equal(newRecordsForToday([entry("part")]).length, 1);
-  assert.deepEqual(newRecordsForToday([entry("row"), entry("row", "Sam")]).map(item => item.preview?.title), ["Sam", undefined]);
+test("round-6: Home never promotes parts, accounts or facets", async () => {
+  const {homeRecordRows} = await import("../components/views/new-records.tsx");
+  const entry = (feedRole: "part" | "account" | "facet" | "row", title?: string) => ({feedRole, stream: "user", emittedAt: "2026-11-28T12:00:00Z", displayAt: "2026-11-28T12:00:00Z", preview: {kind: "generic", title}} as import("@pdpp/operator-ui/components/views/explorer-utils").ExplorerFeedEntry);
+  assert.equal(homeRecordRows([entry("account"), entry("facet")], 0).length, 0);
+  assert.equal(homeRecordRows([entry("part")], 0).length, 0);
+  assert.equal(homeRecordRows([entry("row"), entry("row", "Sam")], 0).length, 2);
 });
 
 test("round-6: shared identity marks a title fallback as derived even with body, actor or amount", async () => {
@@ -64,9 +67,9 @@ test("round-6: shared identity marks a title fallback as derived even with body,
 });
 
 test("round-6: declared secondary and actor values stay context even when short or numeric", () => {
-  assert.equal(exploreRecordSecond({stream: "messages", connectionDisplayName: "Mail", preview: {kind: "message", author: "42"}}), "Mail · 42");
-  assert.equal(exploreRecordSecond({stream: "messages", connectionDisplayName: "Mail", preview: {kind: "message", body: "false", author: "Sender"}}), "Mail · false");
-  assert.equal(exploreRecordSecond({stream: "messages", connectionDisplayName: "Mail", snippet: "123"}), "Mail · 123");
+  assert.equal(exploreRecordSecond({stream: "messages", connectionDisplayName: "Mail", preview: {kind: "message", author: "42"}}, {account: "Mail"}), "Mail · 42");
+  assert.equal(exploreRecordSecond({stream: "messages", connectionDisplayName: "Mail", preview: {kind: "message", body: "false", author: "Sender"}}, {account: "Mail"}), "Mail · false");
+  assert.equal(exploreRecordSecond({stream: "messages", connectionDisplayName: "Mail", snippet: "123"}, {account: "Mail"}), "Mail · 123");
 });
 
 test("part links preserve two declared relations to the same stream", async () => {

@@ -23,8 +23,9 @@ import { reconcileSearchIndexDirtyScope } from "../server/search-index-reconcile
 import { configureSemanticBackend } from "../server/search-semantic.ts";
 import { recordSearchIndexDirtyFailure } from "../server/stores/search-index-dirty-store.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 
 const manifestFor = (connectorId: string) => {
   const manifest = {

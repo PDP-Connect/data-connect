@@ -36,6 +36,7 @@ import { closeDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
 import { closePostgresStorage, getStorageBackendKind } from "../server/postgres-storage.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const SEED_CLIENT = {
   client_id: "storage-boundary-smoke-client",
@@ -219,7 +220,7 @@ test("post-listen manifest maintenance failure is isolated from readiness", asyn
   }
 });
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 
 if (POSTGRES_URL) {
   test("Postgres-mode startup reaches readiness without opening the persistent SQLite file", async () => {

@@ -81,25 +81,8 @@ use commands::{get_autostart_enabled, set_autostart_enabled};
 #[cfg(desktop)]
 use commands::export_database_encryption_recovery_code;
 #[cfg(desktop)]
-use unified::import_database_encryption_recovery_code;
+use unified::{import_database_encryption_recovery_code, show_startup_recovery_log};
 use tauri::{ipc::Invoke, Listener, Manager, Runtime};
-
-/// Label of the legacy desktop app's window, declared in tauri.conf.json.
-const LEGACY_MAIN_WINDOW_LABEL: &str = "main";
-
-/// Build the legacy `main` window from its tauri.conf.json declaration.
-fn create_legacy_main_window<R: tauri::Runtime>(app: &tauri::App<R>) -> tauri::Result<()> {
-    let config = app
-        .config()
-        .app
-        .windows
-        .iter()
-        .find(|window| window.label == LEGACY_MAIN_WINDOW_LABEL)
-        .cloned()
-        .ok_or_else(|| std::io::Error::other("tauri.conf.json declares no legacy `main` window"))?;
-    tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?.build()?;
-    Ok(())
-}
 
 /// Size at which the app log rotates. The plugin default (40 KB) held only
 /// minutes of sidecar output.
@@ -122,7 +105,6 @@ fn desktop_log_builder() -> tauri_plugin_log::Builder {
         ))
 }
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // GTK sends the program name as the Wayland app_id; it must equal productName so it matches DataConnect.desktop.
     #[cfg(target_os = "linux")]
@@ -155,26 +137,11 @@ pub fn run() {
     attach::take_session_handoff_from_env();
 
     let builder = tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            // Focus the existing window when a second instance is intercepted.
+        .plugin(tauri_plugin_single_instance::init(|_app, _args, _cwd| {
             // The deep-link URL is forwarded automatically via the `deep-link`
-            // cargo feature — no manual arg parsing needed.
+            // cargo feature.
             #[cfg(desktop)]
-            let window = if unified::is_enabled() {
-                app.get_webview_window(unified::CONSOLE_WINDOW_LABEL)
-            } else {
-                app.get_webview_window("main")
-            };
-            #[cfg(not(desktop))]
-            let window = app.get_webview_window("main");
-            if let Some(window) = window {
-                let _ = window.set_focus();
-            } else {
-                #[cfg(desktop)]
-                if unified::is_enabled() {
-                    unified::focus_or_bootstrap(app.clone());
-                }
-            }
+            unified::focus_or_bootstrap(_app.clone());
         }))
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
@@ -261,7 +228,7 @@ pub fn run() {
             }
 
             #[cfg(desktop)]
-            if unified::is_enabled() {
+            {
                 let app_data_dir = app.path().app_data_dir()?;
                 let resource_dir = app.path().resource_dir().ok();
                 let host = BrowserSurfaceHost::start(app_data_dir, resource_dir)
@@ -272,19 +239,6 @@ pub fn run() {
                 );
                 app.manage(host);
                 unified::setup(app)?;
-            }
-
-            // Runtime composition is decided here, once. The legacy `main`
-            // window is `"create": false` in tauri.conf.json because a
-            // window Tauri builds from config loads the legacy app and mounts
-            // its hooks before this hook runs; hiding it afterwards leaves
-            // that runtime live. It is built only when legacy mode is chosen.
-            #[cfg(desktop)]
-            let legacy = !unified::is_enabled();
-            #[cfg(not(desktop))]
-            let legacy = true;
-            if legacy {
-                create_legacy_main_window(app)?;
             }
 
             // Listen for close window events from connectors
@@ -310,26 +264,19 @@ pub fn run() {
         .run(|app, event| match event {
             tauri::RunEvent::ExitRequested { code, api, .. } => {
                 #[cfg(desktop)]
-                if unified::is_enabled() {
-                    match code {
-                        // The last window closed. Unified mode stays resident
-                        // in the tray; only an explicit exit (tray Quit) stops
-                        // it. The legacy `main` window used to provide this
-                        // by never closing while hidden.
-                        None => api.prevent_exit(),
-                        Some(code) => {
-                            if unified::request_shutdown(app, code) {
-                                api.prevent_exit();
-                            }
+                match code {
+                    // Closing the last window leaves the app running in the tray.
+                    None => api.prevent_exit(),
+                    Some(code) => {
+                        if unified::request_shutdown(app, code) {
+                            api.prevent_exit();
                         }
                     }
                 }
             }
             tauri::RunEvent::Exit => {
                 #[cfg(desktop)]
-                if unified::is_enabled() {
-                    unified::assert_stack_released_at_exit(app);
-                }
+                unified::assert_stack_released_at_exit(app);
                 cleanup_browser_surface_host(app);
                 cleanup_personal_server();
                 cleanup_reference_server();
@@ -351,6 +298,9 @@ pub(crate) fn app_invoke_handler() -> impl Fn(Invoke) -> bool + Send + Sync + 's
     route_invoke(
         runtime_generic_invoke_handler(),
         tauri::generate_handler![
+        unified::startup_window_status,
+        unified::startup_retry,
+        unified::startup_show_logs,
         get_platforms,
         add_developer_connector_source,
         list_developer_connector_sources,
@@ -419,6 +369,8 @@ pub(crate) fn app_invoke_handler() -> impl Fn(Invoke) -> bool + Send + Sync + 's
         export_database_encryption_recovery_code,
         #[cfg(desktop)]
         import_database_encryption_recovery_code,
+        #[cfg(desktop)]
+        show_startup_recovery_log,
         ],
     )
 }
@@ -533,12 +485,10 @@ pub(crate) fn invoke_from_url(
 mod tests {
     use super::*;
 
-    /// Tauri builds every config window marked `create` before the setup
-    /// hook runs, so the legacy frontend would load and mount its hooks even
-    /// in unified mode. Built from the real tauri.conf.json context, the app
-    /// must start with no window at all; the setup hook alone chooses.
+    /// Tauri creates config windows before the setup hook. The app starts with
+    /// no windows so desktop startup can decide when to show one.
     #[test]
-    fn startup_builds_no_window_before_composition_is_chosen() {
+    fn startup_builds_no_window_before_setup() {
         let mut app = tauri::test::mock_builder()
             .build(tauri::generate_context!())
             .expect("build the app from tauri.conf.json");
@@ -574,14 +524,14 @@ mod tests {
         );
     }
 
-    /// The IPC ACL lets every local-origin webview call app commands, so the
-    /// legacy `main` window and the recovery window reach this command too.
+    /// The IPC ACL lets local-origin webviews such as startup and recovery
+    /// reach this command.
     /// Only the password window may pass to the command's authority check.
     #[test]
     fn only_the_password_window_may_save_a_password() {
         let data_root = tempfile::tempdir().expect("tempdir");
         let app = mock_app_with_data_dir(data_root.path());
-        for label in ["main", "recovery"] {
+        for label in ["startup", "recovery"] {
             let window = tauri::WebviewWindowBuilder::new(&app, label, Default::default())
                 .build()
                 .expect("build a local webview");
@@ -714,14 +664,5 @@ mod tests {
             !files.iter().any(|(_, _, has_marker)| *has_marker),
             "the oldest rotated file must be deleted once the budget is full"
         );
-    }
-
-    #[test]
-    fn legacy_mode_still_builds_the_declared_main_window() {
-        let app = tauri::test::mock_builder()
-            .build(tauri::generate_context!())
-            .expect("build the app from tauri.conf.json");
-        create_legacy_main_window(&app).expect("build the legacy window");
-        assert!(app.get_webview_window(LEGACY_MAIN_WINDOW_LABEL).is_some());
     }
 }

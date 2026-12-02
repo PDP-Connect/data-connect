@@ -1,6 +1,7 @@
 "use client";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import type { DataHome } from "../sources/add/data-home.ts";
 import { type Blocks, type WayRow, otherWays } from "./choose-way.ts";
 import type { Inventory } from "./prepare-remote-access.ts";
 
@@ -9,7 +10,7 @@ type Capabilities = Parameters<typeof otherWays>[1];
 function MissingStep({ row }: { row: WayRow }) {
   if (!row.missing) return null;
   return (
-    <span className="text-[13px] text-attention">
+    <span className="rr-g-text-small text-attention">
       {row.missing.text}
       {row.missing.link ? (
         <>
@@ -41,7 +42,7 @@ function WayChoice({ row, checked, onPick, disabled = false }: { row: WayRow; ch
           value={row.providerId}
         />
         <span className="grid gap-1">
-          <span className="text-sm font-medium">{row.title}</span>
+          <span className="rr-g-text-body font-medium">{row.title}</span>
           {row.line ? <span className="pdpp-caption">{row.line}</span> : null}
         </span>
       </span>
@@ -50,9 +51,9 @@ function WayChoice({ row, checked, onPick, disabled = false }: { row: WayRow; ch
   );
 }
 
-export function WaysList({ inventory, capabilities, blocks, pickedId, disabled, onPick }: {
-  inventory: Inventory; capabilities: Capabilities; blocks: Blocks; pickedId: string | null; disabled: boolean; onPick: (providerId: string) => void;
+export function WaysList({ home, inventory, capabilities, blocks, pickedId, disabled, onPick }: {
+  home: DataHome; inventory: Inventory; capabilities: Capabilities; blocks: Blocks; pickedId: string | null; disabled: boolean; onPick: (providerId: string) => void;
 }) {
-  const groups = otherWays(inventory, capabilities, null, blocks);
-  return <fieldset aria-label="Choose a way" className="grid gap-1" disabled={disabled}><legend className="text-sm">Choose a way</legend>{groups.flatMap(group => group.rows).map(row => <WayChoice key={row.providerId} row={row} disabled={disabled} checked={pickedId === row.providerId} onPick={onPick} />)}</fieldset>;
+  const groups = otherWays(inventory, capabilities, null, blocks, home);
+  return <fieldset aria-label="Choose a way" className="grid gap-1" disabled={disabled}><legend className="rr-g-text-body">Choose a way</legend>{groups.flatMap(group => group.rows).map(row => <WayChoice key={row.providerId} row={row} disabled={disabled} checked={pickedId === row.providerId} onPick={onPick} />)}</fieldset>;
 }

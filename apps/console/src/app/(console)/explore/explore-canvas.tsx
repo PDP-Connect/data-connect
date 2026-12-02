@@ -39,10 +39,23 @@
  */
 "use client";
 
+import { useViewerTimeZone } from "./use-viewer-time-zone.ts";
+import { Button } from "../components/button.tsx";
+import { ChosenFilter } from "../components/chosen-filter.tsx";
+import { FilterPill } from "../components/filter-pill.tsx";
 import { RecordRow } from "../components/record-row.tsx";
 import { StateMark } from "../components/state-mark.tsx";
 import { Search } from "lucide-react";
-import { IcInput, type ConnectorIconLike } from "@pdpp/brand-react";
+import {
+  IcDialog,
+  IcDialogBackdrop,
+  IcDialogClose,
+  IcDialogPopup,
+  IcDialogPortal,
+  IcDialogTrigger,
+  IcInput,
+  type ConnectorIconLike,
+} from "@pdpp/brand-react";
 import { humanizeFieldLabel } from "@pdpp/display";
 import {
   type ExplorerConnectionFacet,
@@ -53,8 +66,7 @@ import {
   explorerPeekParam,
   type RecordsExplorerData,
 } from "@pdpp/operator-ui/components/views/records-explorer-view";
-import type { BucketSeries } from "@pdpp/operator-ui/explore/over-time-chart";
-import { descriptorHasMore, descriptorIsTimeOrdered, descriptorNextCursor, legalSortOptions } from "@pdpp/operator-ui/explore/set-descriptor";
+import { descriptorHasMore, descriptorNextCursor, legalSortOptions } from "@pdpp/operator-ui/explore/set-descriptor";
 import Link, { useLinkStatus } from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -62,19 +74,26 @@ import {
   type KeyboardEvent,
   type ReactNode,
   useCallback,
+  createContext,
+  useContext,
   useEffect,
   useMemo,
   useRef,
+  Suspense,
+  use,
   useState,
+  useSyncExternalStore,
   useTransition,
 } from "react";
 import { RecordInspector } from "../components/record-inspector.tsx";
 import { ConnectorMark } from "../components/connector-mark.tsx";
 import { loadExploreBuckets } from "./actions.ts";
+import { ChartLoadNotice, useChartLoadState } from "./use-chart-load-state.tsx";
 import {
   activeRangeKey,
   buildCompleteStreamHref,
   buildRecordDetailHref,
+  exactRecordMatchHref,
   type ExploreRange,
   resolveRowKeyAction,
   sinceForRange,
@@ -144,17 +163,31 @@ import {
 } from "./explore-saved-views.ts";
 import { OverTimeChart } from "./over-time-chart.tsx";
 import {
+  exploreAccountLabel,
   exploreCountLine,
   exploreDataSourceRows,
   EXPLORE_EMPTY_MESSAGE,
   EXPLORE_FAILED_MESSAGE,
   exploreRecordRow,
+  exploreResultsLine,
+  exploreScopeWords,
   isMixedFeedRow,
 } from "./explore-presentation.ts";
 import { useExploreNow } from "./explore-clock.tsx";
 import "./explore-page.css";
 
-const UNDERSCORE_RE = /_/g;
+const PHONE_FILTERS_QUERY = "(max-width: 860px)";
+
+function subscribeToFilterViewport(onChange: () => void) {
+  const media = window.matchMedia(PHONE_FILTERS_QUERY);
+  media.addEventListener("change", onChange);
+  return () => media.removeEventListener("change", onChange);
+}
+
+function usesPhoneFilters() {
+  return window.matchMedia(PHONE_FILTERS_QUERY).matches;
+}
+
 const EXPLORE_PATH_RE = /\/explore\/?$/;
 /** Split a query string on whitespace (used by zero-results token removal). */
 const QUERY_WHITESPACE_RE = /\s+/;
@@ -350,6 +383,11 @@ interface ExploreCanvasProps {
    * server→client boundary. The page passes `dashboardRoutes.section.explore`.
    */
   explorePath: string;
+  /** How many records the one chosen kind of the one chosen source holds, when the page could read it. */
+  /** The chosen kind's record total, read apart from the feed; it may arrive late or be null. */
+  kindTotal?: Promise<number | null> | null;
+  /** Minutes east of UTC: the viewer's day cut, the same value Home reads from the day cookie. */
+  dayOffset?: number;
   /** Display sort order (newest|oldest) read from the URL by the page. */
   order?: SortOrder;
   /**
@@ -723,6 +761,8 @@ interface QueryInputProps {
   connectionCounts: ReadonlyMap<string, number>;
   connections: readonly ExplorerConnectionFacet[];
   draft: string;
+  /** Where "Jump to record" goes; non-null only when exactly one result is that exact record. */
+  exactMatchHref: string | null;
   onCommitQuery: () => void;
   onDraftChange: (value: string) => void;
   onSearchRecordId: (recordId: string) => void;
@@ -785,6 +825,10 @@ function QueryInput(props: QueryInputProps) {
 
   const jump = useCallback(() => {
     if (!jumpId) {
+      return;
+    }
+    if (props.exactMatchHref) {
+      router.push(props.exactMatchHref);
       return;
     }
     // When scoped to exactly one connection+stream, open the record directly;
@@ -913,7 +957,7 @@ function QueryInput(props: QueryInputProps) {
       </div>
 
       {/* Inline "Jump to record" affordance — command-palette style, NOT a 2nd box. */}
-      {jumpId ? (
+      {jumpId && props.exactMatchHref ? (
         <button className="rr-x-queryinput__jump" onClick={jump} onMouseDown={(e) => e.preventDefault()} type="button">
           ↵ Jump to record <span className="rr-x-queryinput__jump-id">{jumpId}</span>
         </button>
@@ -1051,20 +1095,31 @@ function LoadMoreSkeleton({ label }: { label: string }) {
   );
 }
 
-function FeedStatusLine({
-  exactTotal,
-  visibleCount,
-  exactCountIsCurrent,
+// What the page is narrowed to, in words, as one chip with the control that undoes it; the exact
+// count sits beside it when one is known. Nothing is drawn (no empty band) when there is neither.
+/** The kind's record total once it has arrived; nothing while it is on its way or when there is none. */
+function KindTotalCount({ total }: { total: Promise<number | null> }) {
+  const count = use(total);
+  return count === null ? null : <>{`${count.toLocaleString()} ${count === 1 ? "record" : "records"}`}</>;
+}
+
+export function ExploreScopeLine({
+  countLine,
+  kindTotal = null,
+  onClear,
+  scopeWords,
 }: {
-  exactCountIsCurrent: boolean;
-  exactTotal: number | null;
-  visibleCount: number;
+  countLine: string | null;
+  /** Shown beside the chosen words when there is no exact count; it never holds the rows back. */
+  kindTotal?: Promise<number | null> | null;
+  onClear: () => void;
+  scopeWords: string | null;
 }) {
-  return (
-    <p className="rr-x-pulse__note">
-      {exactCountIsCurrent && exactTotal !== null ? exploreCountLine({ exactTotal, pageCount: visibleCount }) : "\u00a0"}
-    </p>
-  );
+  if (scopeWords) {
+    const count = countLine ?? (kindTotal ? <Suspense fallback={null}><KindTotalCount total={kindTotal} /></Suspense> : null);
+    return <ChosenFilter count={count} onClear={onClear} words={scopeWords} />;
+  }
+  return countLine ? <p className="rr-g-second">{countLine}</p> : null;
 }
 
 function ActiveFilterChips({ chips, onClearAll }: { chips: readonly FilterChip[]; onClearAll: () => void }) {
@@ -1114,9 +1169,6 @@ function WarningList({ warnings }: { warnings: readonly ExplorerWarning[] }) {
       {dedupeWarnings(warnings).map((w) => (
         <div className="rr-x-warn" key={`${w.code}:${w.message}`}>
           <span className="rr-x-warn__msg">{w.message}</span>
-          <span className="rr-x-warn__line" title={w.code}>
-            {w.code.replace(UNDERSCORE_RE, " ")}
-          </span>
         </div>
       ))}
     </>
@@ -1307,6 +1359,7 @@ function DateChip({
 
 function FeedControls({
   draft,
+  exactMatchHref,
   order,
   activeRange,
   dateLabel,
@@ -1335,13 +1388,13 @@ function FeedControls({
   onToggleConnection,
   onToggleStream,
   onClearAll,
-  onOpenDataSources,
-  dataSourcesOpen,
+  dataSourcesControl,
   dateInitiallyOpen,
   showTimeSort,
   warnings,
 }: {
   draft: string;
+  exactMatchHref: string | null;
   order: SortOrder;
   activeRange: ExploreRange | "custom";
   dateLabel: string;
@@ -1370,8 +1423,7 @@ function FeedControls({
   onToggleConnection: (id: string) => void;
   onToggleStream: (s: string) => void;
   onClearAll: () => void;
-  onOpenDataSources: () => void;
-  dataSourcesOpen: boolean;
+  dataSourcesControl: ReactNode;
   dateInitiallyOpen?: boolean;
   /**
    * Whether the inline newest/oldest TIME sort is legal for the active set.
@@ -1389,6 +1441,7 @@ function FeedControls({
           connectionCounts={connectionCounts}
           connections={connections}
           draft={draft}
+          exactMatchHref={exactMatchHref}
           onCommitQuery={onCommitQuery}
           onDraftChange={onDraftChange}
           onSearchRecordId={onSearchRecordId}
@@ -1417,9 +1470,7 @@ function FeedControls({
             onClear={onClearRange}
             onPreset={onSetRange}
           />
-          <button aria-controls="explore-data-sources" aria-expanded={dataSourcesOpen} className="rr-x-toolbar-button" onClick={onOpenDataSources} type="button">
-            Data sources
-          </button>
+          {dataSourcesControl}
         </div>
       </div>
 
@@ -1439,71 +1490,37 @@ function FeedControls({
 // sample (relevance_bounded — the candidate-window recall case) we offer the
 // honest chronological escape instead: it does not claim to surface ALL matches.
 
-function SearchHeader({
-  connectorIcons,
+export function SearchHeader({
   data,
   buildSearchSortHref,
-  onSort,
-  streamDoor,
-  query,
-  recordsBasePath,
+  shown,
 }: {
-  connectorIcons: Readonly<Record<string, ConnectorIconLike | null | undefined>>;
   data: RecordsExplorerData;
   buildSearchSortHref: (searchSort: "relevance" | "recent") => string;
-  onSort: (searchSort: "relevance" | "recent") => void;
-  streamDoor: ExplorerStreamDoor | null;
-  query: string;
-  recordsBasePath: string;
+  shown: number;
 }) {
-  const { descriptor } = data;
-  // Exhaustive recall is provable only when the descriptor itself pages to the
-  // end (keyword_pageable / complete_chronological). A relevance_bounded set is
-  // a ranked SAMPLE — never label its escape "all matching records".
-  const recallIsExhaustive = descriptor.kind === "keyword_pageable" || descriptor.kind === "complete_chronological";
-  return (
-    <div className="rr-x-search-header">
-      <span className="rr-x-search-header__title">
-        Search results
-      </span>
-      {/* Most relevant / Most recent sort toggle. "Most recent" is available only
-          when the descriptor can be time-ordered or paged; for relevance_bounded
-          (hybrid / bounded lexical window) there is no honest in-set recency
-          path, so the toggle is replaced by a chronological escape. */}
-      {descriptor.kind === "relevance_bounded" ? (
-        <a className="rr-x-browse-all-escape" href={buildSearchSortHref("recent")}>
-          Browse matching records, newest first
-        </a>
-      ) : (
-        <div className="rr-x-search-sort">
-          <button
-            className={["rr-lens", data.searchSort === "recent" ? "" : "is-on"].filter(Boolean).join(" ")}
-            onClick={() => onSort("relevance")}
-            type="button"
-          >
-            Most relevant
-          </button>
-          <button
-            className={["rr-lens", data.searchSort === "recent" ? "is-on" : ""].filter(Boolean).join(" ")}
-            onClick={() => onSort("recent")}
-            type="button"
-          >
-            Most recent
-          </button>
+  // One line: how many results, and the sort. A bounded sample is ordered by relevance only: it is
+  // never offered a "newest first" sort. Its way out is a quiet link to the chronological list.
+  if (data.descriptor.kind === "relevance_bounded") {
+    return (
+      <div className="rr-g-filters">
+        <p className="rr-g-second">{exploreResultsLine(data.descriptor, shown)}</p>
+        <div className="rr-g-links">
+          <a href={buildSearchSortHref("recent")}>Browse matching records, newest first</a>
         </div>
-      )}
-      {/* Supplemental exhaustive door: only when the descriptor genuinely pages to
-          the end AND is not already time-ordered in-set. A bounded sample never
-          reaches this branch, so it can never claim "all matching records". */}
-      {recallIsExhaustive && !descriptorIsTimeOrdered(descriptor) ? (
-        <a className="rr-x-browse-all-escape" href={buildSearchSortHref("recent")}>
-          Browse all matching records, newest first
-        </a>
-      ) : null}
-      {/* Per-source browse door: "See all in <stream>" for single-entity results. */}
-      {streamDoor ? (
-        <StreamDoorLink connectorIcons={connectorIcons} door={streamDoor} query={query} recordsBasePath={recordsBasePath} />
-      ) : null}
+      </div>
+    );
+  }
+  return (
+    <div className="rr-g-filters">
+      <p className="rr-g-second">{exploreResultsLine(data.descriptor, shown)}</p>
+      <FilterPill
+        label="Sort"
+        options={[
+          { href: buildSearchSortHref("relevance"), label: "Best match", selected: data.searchSort !== "recent" },
+          { href: buildSearchSortHref("recent"), label: "Newest first", selected: data.searchSort === "recent" },
+        ]}
+      />
     </div>
   );
 }
@@ -1595,10 +1612,8 @@ export function FacetRow({
         onClick={onToggle}
         type="button"
       >
-        {/* F8: facet names ellipsis in the 230px rail (…gmail.c…); a native title
-            makes the full connection/stream name recoverable on hover. */}
         <span
-          className={["rr-x-facet__name", mono ? "rr-x-facet__name--mono" : ""].filter(Boolean).join(" ")}
+          className={["rr-x-facet__name", mono ? "rr-x-facet__name--mono" : "", leading ? "rr-x-facet__name--source" : ""].filter(Boolean).join(" ")}
           title={label}
         >
           {leading}
@@ -1699,10 +1714,10 @@ function ConnectionFacets({
       <span className="rr-x-facets__label">Data sources</span>
       {connections.length > 10 || kindCount > 8 ? (
         <input
-          aria-label="Filter data sources and kinds"
+          aria-label="Filter data sources and types of data"
           className="rr-x-facets__search"
           onChange={(event) => setFilter(event.target.value)}
-          placeholder="Find a data source or kind…"
+          placeholder="Find a data source or type of data…"
           type="search"
           value={filter}
         />
@@ -1720,8 +1735,8 @@ function ConnectionFacets({
                 onToggleExclude={() => onToggleExclude(connection.connectionId)}
               />
               {kinds.length ? (
-                <details className="rr-x-source-group" open={selected.includes(connection.connectionId) || Boolean(query)}>
-                  <summary className="rr-x-source-group__summary">{kinds.length === 1 ? "1 kind" : `${kinds.length} kinds`}</summary>
+                <div className="rr-x-source-group">
+                  <span className="rr-g-second">{kinds.length === 1 ? "1 type of data" : `${kinds.length} types of data`}</span>
                   <div className="rr-x-source-group__body">
                     {kinds.map((kind) => (
                       <FacetRow
@@ -1735,11 +1750,11 @@ function ConnectionFacets({
                       />
                     ))}
                   </div>
-                </details>
+                </div>
               ) : null}
             </div>
         ))}
-        {visibleRows.length === 0 ? <span className="rr-x-facets__note">No data sources or kinds match.</span> : null}
+        {connections.length > 0 && visibleRows.length === 0 ? <span className="rr-x-facets__note">No matching data sources or types of data. Try a different search.</span> : null}
         {connections.length === 0 ? <span className="rr-x-facets__note">No data sources yet.</span> : null}
       </div>
     </div>
@@ -1747,6 +1762,12 @@ function ConnectionFacets({
 }
 
 // ─── Feed row ─────────────────────────────────────────────────────
+
+/** What every row's second line needs to know about the page: a kind is chosen; which sources have several accounts. */
+const ExploreRowContext = createContext<{ kindChosen: boolean; multiAccountConnectors: ReadonlySet<string> }>({
+  kindChosen: false,
+  multiAccountConnectors: new Set(),
+});
 
 function FeedRow({
   connectorIcons,
@@ -1767,7 +1788,11 @@ function FeedRow({
   onClearSelection: () => void;
   onArrow: (direction: -1 | 1) => void;
 }) {
-  return <RecordRow entry={entry} now={useExploreNow()} />;
+  const { kindChosen, multiAccountConnectors } = useContext(ExploreRowContext);
+  const account = multiAccountConnectors.has(entry.connectorId)
+    ? (exploreAccountLabel(entry.connectionDisplayName, entry.connectorId) ?? null)
+    : null;
+  return <RecordRow account={account} entry={entry} hideKind={kindChosen} now={useExploreNow()} />;
 }
 
 // ─── Day feed with burst collapse ─────────────────────────────────
@@ -2073,8 +2098,14 @@ function FeedDays({
     const escapeAction = state && zeroResultsProps
       ? buildZeroEscapeActions(chips, zeroResultsProps.loadedCount, zeroResultsProps.explorePath, state, hasFilters)[0]
       : undefined;
+    const searched = state?.query.trim() ?? "";
+    const onlySearched = Boolean(
+      searched && !(state?.connectionIds.length || state?.excludeConnectionIds.length || state?.streams.length || state?.excludeStreams.length || state?.since || state?.until)
+    );
     let emptyAction: ReactNode;
-    if (escapeAction) {
+    if (onlySearched) {
+      emptyAction = <Button onClick={onClearAll} tone="outlined">Clear search</Button>;
+    } else if (escapeAction) {
       emptyAction = <Link className="rr-link" href={escapeAction.href}>{escapeAction.title} →</Link>;
     } else if (hasFilters) {
       emptyAction = <button className="rr-link" onClick={onClearAll} type="button">Clear filters</button>;
@@ -2084,7 +2115,7 @@ function FeedDays({
     }
     return (
       <div className="rr-x-empty">
-        <p className="rr-x-empty__line">{EXPLORE_EMPTY_MESSAGE}</p>
+        <p className="rr-x-empty__line">{searched ? `Nothing matched “${searched}”.` : EXPLORE_EMPTY_MESSAGE}</p>
         {emptyAction}
       </div>
     );
@@ -2210,7 +2241,7 @@ function UpcomingSection({
   const visibleDays = showAllDays ? upcoming : upcoming.slice(0, UPCOMING_PREVIEW_DAYS);
   const hiddenDayCount = upcoming.length - visibleDays.length;
   return (
-    <section aria-label={`${label} (scheduled / future-dated)`} className="rr-x-upcoming">
+    <section aria-label={`${label} records`} className="rr-x-upcoming">
       <button
         aria-expanded={expanded}
         className="rr-x-upcoming__toggle"
@@ -2221,7 +2252,6 @@ function UpcomingSection({
           {expanded ? "▾" : "▸"}
         </span>
         <span className="rr-x-upcoming__count">{label}</span>
-        <span className="rr-x-upcoming__hint">scheduled / future-dated</span>
       </button>
       {expanded ? (
         <div className="rr-x-upcoming__body">
@@ -2285,6 +2315,7 @@ function UpcomingSection({
 function FeedBody({
   connectorIcons,
   data,
+  dayOffset,
   demoState,
   visibleFeed,
   chips,
@@ -2306,6 +2337,8 @@ function FeedBody({
 }: {
   connectorIcons: Readonly<Record<string, ConnectorIconLike | null | undefined>>;
   data: RecordsExplorerData;
+  /** Minutes east of UTC; the day cut Home uses. */
+  dayOffset: number;
   demoState?: ExploreCanvasProps["demoState"];
   /** The CLIENT-FILTERED feed (server slice narrowed by Explore-only operators). */
   visibleFeed: readonly ExplorerFeedEntry[];
@@ -2338,10 +2371,27 @@ function FeedBody({
   // recompute-per-page boundary would skip records crossing it mid-traversal; see
   // docs/research/explore-now-boundary-pinning-prior-art-2026-06-21.md). The future
   // groups are already forward-chronological (soonest first) from the server.
-  const past = useMemo(() => groupFeedWithBursts([...visibleFeed]), [visibleFeed]);
+  // With a kind chosen every row is that kind: no collapsed groups, no group heading, just the days.
+  const kindChosen = data.selectedStreams.length > 0;
+  const now = useExploreNow();
+  const zone = useViewerTimeZone(dayOffset);
+  const past = useMemo(
+    () => (kindChosen ? groupFeedDaysNoBursts([...visibleFeed], now, zone) : groupFeedWithBursts([...visibleFeed], now, zone)),
+    [kindChosen, now, visibleFeed, zone]
+  );
+  const rowContext = useMemo(() => {
+    const perConnector = new Map<string, number>();
+    for (const connection of data.connections) {
+      perConnector.set(connection.connectorId, (perConnector.get(connection.connectorId) ?? 0) + 1);
+    }
+    return {
+      kindChosen,
+      multiAccountConnectors: new Set([...perConnector].filter(([, count]) => count > 1).map(([connectorId]) => connectorId)),
+    };
+  }, [data.connections, kindChosen]);
   // Upcoming is ALREADY a collapsed disclosure — render its loaded records as a flat
   // day-bucketed list, NOT a second burst-collapse layer (the double-"expand" clunk).
-  const upcoming = useMemo(() => groupFeedDaysNoBursts([...data.upcoming]), [data.upcoming]);
+  const upcoming = useMemo(() => groupFeedDaysNoBursts([...data.upcoming], now, zone), [data.upcoming, now, zone]);
   const upcomingCount = data.upcomingTotal;
   const loadMoreCursor =
     descriptorHasMore(data.descriptor) && descriptorNextCursor(data.descriptor)
@@ -2365,6 +2415,7 @@ function FeedBody({
     );
   }
   return (
+    <ExploreRowContext.Provider value={rowContext}>
     <div className="rr-x-days">
       {upcomingCount > 0 ? (
         <UpcomingSection
@@ -2460,6 +2511,7 @@ function FeedBody({
         </button>
       ) : null}
     </div>
+    </ExploreRowContext.Provider>
   );
 }
 
@@ -2607,7 +2659,9 @@ export function ExploreCanvas({
   data,
   demoOpen,
   demoState,
+  dayOffset = 0,
   explorePath,
+  kindTotal = null,
   order = "newest",
   peekRelationships = null,
   recordsBasePath,
@@ -2625,109 +2679,17 @@ export function ExploreCanvas({
   const [pendingKind, setPendingKind] = useState<PendingKind>(null);
 
   // ── Deferred over-time chart band (the ~7s-Explore fix) ──
-  // The bucket aggregate (`/_ref/explore/records/buckets`) counts the full corpus
-  // by month — a 3.6s scan that BLOCKED first paint when the server component
-  // awaited it. The assembler now returns `data.bucketRequest` (the computed scope,
-  // or null when suppressed: search / relevance_bounded / no targets) WITHOUT
+  // The assembler returns `data.bucketRequest` (the selected source and date scope,
+  // or null when suppressed: no source / search / relevance_bounded / no targets) WITHOUT
   // awaiting the call, and we load the band here post-mount (Linear/Vercel "list
-  // instant, chart fills in"). A SEPARATE transition keeps this off the navigation
-  // `isPending` path so fetching the chart never dims/blocks the feed.
-  // The latest request lives in a ref so the effect can read it without taking the
-  // (per-render fresh) object as a dependency — the effect keys on the SERIALIZED
-  // scope below, so it re-fetches only when the structural scope/window changes.
-  const bucketRequestRef = useRef(data.bucketRequest);
-  bucketRequestRef.current = data.bucketRequest;
-  // Stable identity for the request scope: a new SSR render hands a fresh object
-  // each time, so we key on the serialized scope, not object identity. Null when
-  // suppressed (search / relevance_bounded / no targets) — drives the effect.
+  // instant, chart fills in"). Chart loading does not dim or block the feed.
   const bucketRequestKey = data.bucketRequest ? JSON.stringify(data.bucketRequest) : null;
-  // The loaded band is STAMPED with the scope-key it was loaded for, so the render
-  // can prove a series belongs to the CURRENT scope (never paint a prior scope's
-  // bars across a same-route nav, even for the one paint before the effect runs).
-  // `series: null` with a matching key = an honest "loaded, no chart" (a read
-  // fault, or a genuinely empty distribution) — NOT a pending state, so the
-  // skeleton never spins forever. SSR seed: `data.bucketSeries` is always null
-  // now (the assembler defers the load), so the band always starts pending.
-  const [loadedBand, setLoadedBand] = useState<{ key: string; series: BucketSeries | null } | null>(null);
-  const [, startChartTransition] = useTransition();
-  useEffect(() => {
-    // A soft same-route push preserves this component's state across the SSR
-    // re-render. The render gates on `loadedBand.key === bucketRequestKey`, so a
-    // scope change shows the skeleton immediately (the stale band no longer
-    // matches) without a flash — but we still clear here so a mid-flight load for
-    // the OLD scope can't land and stamp itself stale.
-    if (bucketRequestKey === null) {
-      // Suppressed (search / relevance_bounded / no targets): no chart, no request.
-      setLoadedBand(null);
-      return;
-    }
-    const request = bucketRequestRef.current;
-    if (!request) {
-      setLoadedBand(null);
-      return;
-    }
-    let cancelled = false;
-    startChartTransition(() => {
-      loadExploreBuckets(request)
-        // A read fault degrades to a "loaded, no chart" band (series null, current
-        // key) — the skeleton resolves to nothing rather than spinning forever.
-        .catch(() => null)
-        .then((series) => {
-          if (!cancelled) {
-            setLoadedBand({ key: bucketRequestKey, series });
-          }
-        });
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [bucketRequestKey]);
-  // The band to render: only when it was loaded for the CURRENT scope-key. A stale
-  // band (prior scope) or a not-yet-loaded scope ⇒ no chart this paint.
-  const { bucketSeries: demoSeries } = data;
-  let bucketSeries: BucketSeries | null;
-  if (demoState !== undefined) {
-    bucketSeries = demoSeries;
-  } else if (loadedBand && loadedBand.key === bucketRequestKey) {
-    bucketSeries = loadedBand.series;
-  } else {
-    bucketSeries = null;
-  }
-  // Pending = a request is live (non-null key) and no band for THIS key has landed.
-  const bucketBandPending = demoState === undefined && bucketRequestKey !== null && !(loadedBand && loadedBand.key === bucketRequestKey);
+  const chartLoad = useChartLoadState(bucketRequestKey, data.bucketRequest, loadExploreBuckets);
+  const bucketSeries = demoState !== undefined ? data.bucketSeries : chartLoad.status === "loaded" ? chartLoad.series : null;
+  const bucketBandPending = demoState === undefined && (chartLoad.status === "pending" || chartLoad.status === "slow");
 
-  // The facet rail is a <details> that renders CLOSED (feed-first on phones).
-  // On wide viewports we open it so the disclosure state matches the always-
-  // shown desktop rail, and we keep it in sync across resizes. Desktop CSS
-  // force-shows the body regardless, so first paint never hides desktop facets.
-  const railRef = useRef<HTMLDetailsElement | null>(null);
-  const [sourcesSheetOpen, setSourcesSheetOpen] = useState(false);
-  useEffect(() => {
-    let cleanup: (() => void) | undefined;
-    withPresentRef(railRef.current, (rail) => {
-      const mql = window.matchMedia("(min-width: 861px)");
-      const sync = () => {
-        rail.open = mql.matches;
-      };
-      sync();
-      if (demoOpen === "data-sources") {
-        rail.open = true;
-      }
-      mql.addEventListener("change", sync);
-      cleanup = () => mql.removeEventListener("change", sync);
-    });
-    return cleanup;
-  }, [demoOpen]);
-  const openDataSources = useCallback(() => {
-    if (window.matchMedia("(min-width: 861px)").matches) {
-      document.getElementById("explore-data-sources")?.scrollIntoView({ block: "nearest" });
-      return;
-    }
-    withPresentRef(railRef.current, (rail) => {
-      rail.open = !rail.open;
-      setSourcesSheetOpen(rail.open);
-    });
-  }, []);
+  const [sourcesSheetOpen, setSourcesSheetOpen] = useState(demoOpen === "data-sources");
+  const phoneFilters = useSyncExternalStore(subscribeToFilterViewport, usesPhoneFilters, () => false);
 
   // The search input holds local text; server tokens commit on Enter, while
   // client-only operators filter live as you type.
@@ -3089,11 +3051,6 @@ export function ExploreCanvas({
 
   const setOrder = useCallback((next: SortOrder) => navigate({ order: next }), [navigate]);
 
-  const setSearchSort = useCallback(
-    (next: "relevance" | "recent") => navigate({ cursor: undefined, searchSort: next }),
-    [navigate]
-  );
-
   const selectRecord = useCallback(
     (entry: ExplorerFeedEntry) => navigate({ peek: explorerPeekParam(entry) }),
     [navigate]
@@ -3115,6 +3072,13 @@ export function ExploreCanvas({
   // Escape from a focused/selected row: drop the peek param (clears selection +
   // closes the inspector) without disturbing the rest of the query state.
   const clearSelection = useCallback(() => navigate({ peek: undefined }), [navigate]);
+
+  // The scope line's control: drop the chosen kinds and sources (and exclusions); keep the search and the dates.
+  const clearScope = useCallback(() => {
+    const none = { connectionIds: [], excludeConnectionIds: [], excludeStreams: [], streams: [] };
+    setOptimisticSelection(none);
+    navigate(none);
+  }, [navigate, setOptimisticSelection]);
 
   const clearAll = useCallback(() => {
     setDraft("");
@@ -3301,10 +3265,21 @@ export function ExploreCanvas({
       return "Exact record ID is in these results.";
     }
     if (visibleFeed.length === 0) {
-      return "No exact record ID matched in this view. Broaden filters or open the scoped stream.";
+      return "No exact record ID match. Check the ID or clear a filter.";
     }
     return "No exact ID match in this page; showing text matches for that value.";
   }, [data.query, lastRecordIdSearch, visibleFeed]);
+
+  // "Jump to record" is offered only for a single exact match: the committed search is an id and
+  // exactly one record of the whole result set (loaded and upcoming) is that record. A record not
+  // loaded yet is reached by the id search on Enter.
+  const exactMatchHref = useMemo(() => {
+    const id = detectRecordIdJump(draft);
+    if (!id || data.query.trim() !== id) {
+      return null;
+    }
+    return exactRecordMatchHref(recordsBasePath, id, [...data.feed, ...data.upcoming]);
+  }, [draft, data.query, data.feed, data.upcoming, recordsBasePath]);
 
   const buildSearchSortHref = useCallback(
     (searchSort: "relevance" | "recent") =>
@@ -3327,7 +3302,70 @@ export function ExploreCanvas({
   // Empty and failed feed states have no selected record or inspector.
   const feedStateOnly = demoState === "empty" || demoState === "failed" || (visibleFeed.length === 0 && data.upcomingTotal === 0 && !data.peek);
   const hasSelection = !feedStateOnly && data.peek !== null && data.peek !== undefined;
-  return (
+  const filters = (
+    <div className="rr-x-rail__body">
+      {!feedStateOnly && data.fromSearch && data.query && data.streamDoor ? (
+        <StreamDoorLink connectorIcons={connectorIcons} door={data.streamDoor} query={data.query} recordsBasePath={recordsBasePath} />
+      ) : null}
+      <SavedViewTabs
+        allHref={allViewHref}
+        currentHref={currentViewHref}
+        onNavigate={navigateToHref}
+      />
+      {data.connectionsPageError ? (
+        <div className="rr-s-toast" data-tone="error" role="alert">
+          <p>{EXPLORE_FAILED_MESSAGE}</p>
+          <StateMark tone="attention">{data.connectionsPageError}</StateMark>
+          <a href={connectionsFacetRestartHref(explorePath)}>Restart list</a>
+        </div>
+      ) : (
+        <>
+          <ConnectionFacets
+            connectorIcons={connectorIcons}
+            connections={data.connections}
+            groups={streamGroups}
+            countFor={countForConnection}
+            excluded={excludeConnectionIds}
+            onToggle={toggleConnection}
+            onToggleExclude={toggleExcludeConnection}
+            onToggleStream={toggleStream}
+            onToggleExcludeStream={toggleExcludeStream}
+            selected={selectedConnectionIds}
+          />
+          <div className="rr-x-facets__pager">
+            {data.connectionsPageIsPaged ? (
+              <a className="rr-x-facets__restart" href={connectionsFacetRestartHref(explorePath)}>
+                Restart
+              </a>
+            ) : null}
+            {data.connectionsPageHasMore && data.connectionsPageNextCursor ? (
+              <a
+                className="rr-x-facets__more"
+                href={connectionsFacetPageHref(explorePath, data.connectionsPageNextCursor)}
+              >
+                More data sources →
+              </a>
+            ) : null}
+          </div>
+        </>
+      )}
+    </div>
+  );
+
+  const dataSourcesControl = phoneFilters ? (
+    <IcDialogTrigger className="rr-x-toolbar-button" type="button">Data sources</IcDialogTrigger>
+  ) : (
+    <button
+      aria-controls="explore-data-sources"
+      className="rr-x-toolbar-button"
+      onClick={() => document.getElementById("explore-data-sources")?.scrollIntoView({ block: "nearest" })}
+      type="button"
+    >
+      Data sources
+    </button>
+  );
+
+  const canvas = (
     <div className={hasSelection ? "rr-x explore-page has-selection" : "rr-x explore-page"}>
       {/* ── In-page route progress bar ──
           A thin top bar shown while a soft same-route push is in flight (the
@@ -3344,85 +3382,20 @@ export function ExploreCanvas({
           top remains visible). `pendingKind !== "loadmore"` is the explicit gate. */}
       <RouteProgress active={isPending && pendingKind !== "loadmore"} />
 
-      {/* ── Facet rail ──
-          A <details> disclosure so the rail can FOLD on phones (≤860px): the
-          feed is the primary reading surface there. On desktop the disclosure is
-          forced open and its summary chrome is hidden (see components.css). */}
-      <details className="rr-x-rail" onToggle={(event) => setSourcesSheetOpen(event.currentTarget.open)} ref={railRef}>
-        <summary className="rr-x-rail__toggle">
-          <span className="rr-x-rail__toggle-label">Data sources</span>
-        </summary>
-        <button
-          aria-label="Close data sources"
-          className="rr-x-rail__scrim"
-          onClick={() => {
-            withPresentRef(railRef.current, (rail) => {
-              rail.open = false;
-              setSourcesSheetOpen(false);
-            });
-          }}
-          type="button"
-        />
-        <div className="rr-x-rail__body">
-          <SavedViewTabs
-            allHref={allViewHref}
-            currentHref={currentViewHref}
-            onNavigate={navigateToHref}
-          />
-          {data.connectionsPageError ? (
-            <div className="rr-s-toast" data-tone="error" role="alert">
-              <p>{EXPLORE_FAILED_MESSAGE}</p>
-              <StateMark tone="attention">{data.connectionsPageError}</StateMark>
-              <a href={connectionsFacetRestartHref(explorePath)}>Restart list</a>
+      {phoneFilters ? (
+        <IcDialogPortal keepMounted>
+          <IcDialogBackdrop className="rr-x-filter-backdrop" />
+          <IcDialogPopup aria-label="Data sources" aria-modal="true" className="explore-page rr-x-filter-sheet">
+            {filters}
+            {/* P1: sticky close affordance so users aren't trapped in the mobile rail */}
+            <div className="rr-x-rail__close">
+              <IcDialogClose className="rr-lens" type="button">Close filters ✕</IcDialogClose>
             </div>
-          ) : (
-            <>
-              <ConnectionFacets
-                connectorIcons={connectorIcons}
-                connections={data.connections}
-                groups={streamGroups}
-                countFor={countForConnection}
-                excluded={excludeConnectionIds}
-                onToggle={toggleConnection}
-                onToggleExclude={toggleExcludeConnection}
-                onToggleStream={toggleStream}
-                onToggleExcludeStream={toggleExcludeStream}
-                selected={selectedConnectionIds}
-              />
-              <div className="rr-x-facets__pager">
-                {data.connectionsPageIsPaged ? (
-                  <a className="rr-x-facets__restart" href={connectionsFacetRestartHref(explorePath)}>
-                    Restart
-                  </a>
-                ) : null}
-                {data.connectionsPageHasMore && data.connectionsPageNextCursor ? (
-                  <a
-                    className="rr-x-facets__more"
-                    href={connectionsFacetPageHref(explorePath, data.connectionsPageNextCursor)}
-                  >
-                    More data sources →
-                  </a>
-                ) : null}
-              </div>
-            </>
-          )}
-        </div>
-        {/* P1: sticky close affordance so users aren't trapped in the mobile rail */}
-        <div className="rr-x-rail__close">
-          <button
-            className="rr-lens"
-            onClick={() => {
-              withPresentRef(railRef.current, (rail) => {
-                rail.open = false;
-                setSourcesSheetOpen(false);
-              });
-            }}
-            type="button"
-          >
-            Close filters ✕
-          </button>
-        </div>
-      </details>
+          </IcDialogPopup>
+        </IcDialogPortal>
+      ) : (
+        <div className="rr-x-rail">{filters}</div>
+      )}
 
       {/* ── Feed ──
           While any navigation is in flight the region carries aria-busy (so
@@ -3436,7 +3409,18 @@ export function ExploreCanvas({
             not a page title — it never renders as an h1. The page's real, visible
             title (the single h1) is the ListPage head around this canvas (page.tsx). */}
         {feedStateOnly ? null : (
-          <FeedStatusLine exactCountIsCurrent={exactCountIsCurrent} exactTotal={exactTotal} visibleCount={visibleFeed.length} />
+          <ExploreScopeLine
+            countLine={exactCountIsCurrent && exactTotal !== null ? exploreCountLine({ exactTotal, pageCount: visibleFeed.length }) : null}
+            kindTotal={data.query.trim() === "" ? kindTotal : null}
+            onClear={clearScope}
+            scopeWords={exploreScopeWords({
+              connections: data.connections,
+              excludeConnectionIds,
+              excludeStreams,
+              selectedConnectionIds,
+              selectedStreams,
+            })}
+          />
         )}
         <FeedControls
           activeRange={activeRange}
@@ -3450,6 +3434,7 @@ export function ExploreCanvas({
           dateIsActive={dateIsActive}
           dateLabel={dateLabel}
           draft={draft}
+          exactMatchHref={exactMatchHref}
           onClearAll={clearAll}
           onClearRange={clearRange}
           onCommitQuery={commitQuery}
@@ -3466,8 +3451,7 @@ export function ExploreCanvas({
           selectedConnectionIds={selectedConnectionIds}
           selectedStream={selectedStreams.length === 1 ? (selectedStreams[0] ?? null) : null}
           selectedStreams={selectedStreams}
-          onOpenDataSources={openDataSources}
-          dataSourcesOpen={sourcesSheetOpen}
+          dataSourcesControl={dataSourcesControl}
           dateInitiallyOpen={demoOpen === "date"}
           showTimeSort={showTimeSort}
           streamCounts={streamCountsMap}
@@ -3476,16 +3460,8 @@ export function ExploreCanvas({
         />
 
         {/* ── Descriptor-driven search header (escape ramps + recall-honest sort) ── */}
-        {!feedStateOnly && data.fromSearch && data.query ? (
-          <SearchHeader
-            buildSearchSortHref={buildSearchSortHref}
-            connectorIcons={connectorIcons}
-            data={data}
-            onSort={setSearchSort}
-            query={data.query}
-            recordsBasePath={recordsBasePath}
-            streamDoor={data.streamDoor}
-          />
+        {!feedStateOnly && data.fromSearch && data.query && visibleFeed.length > 0 ? (
+          <SearchHeader buildSearchSortHref={buildSearchSortHref} data={data} shown={visibleFeed.length} />
         ) : null}
 
         {/* The redundant feed-level read-request disclosure was REMOVED (feedback
@@ -3526,17 +3502,15 @@ export function ExploreCanvas({
             until={data.until}
           />
         ) : null}
-        {/* While the deferred band loads, hold a height-matched skeleton — but ONLY
-            while genuinely PENDING (a live request for the current scope whose band
-            has not landed). A loaded-but-empty/failed band resolves to null (NOT a
-            forever-spinning skeleton), and search / relevance_bounded / no-targets ⇒
-            null bucketRequest ⇒ no request ⇒ render nothing (prior suppression). */}
+        {/* Keep the band height while the current scope loads. */}
         {!feedStateOnly && bucketBandPending ? <ChartSkeleton /> : null}
+        {!feedStateOnly && demoState === undefined ? <ChartLoadNotice status={chartLoad.status} retry={chartLoad.retry} /> : null}
 
         <FeedBody
           chips={chips}
           chipsPresent={chips.length > 0}
           connectorIcons={connectorIcons}
+          dayOffset={dayOffset}
           data={data}
           demoState={demoState}
           expandedBursts={expandedBursts}
@@ -3583,5 +3557,11 @@ export function ExploreCanvas({
         streamRecordsHref={!feedStateOnly && data.peek ? buildStreamRecordsHref(recordsBasePath, data.peek) : null}
       />
     </div>
+  );
+
+  return (
+    <IcDialog modal open={phoneFilters && sourcesSheetOpen} onOpenChange={setSourcesSheetOpen}>
+      {canvas}
+    </IcDialog>
   );
 }

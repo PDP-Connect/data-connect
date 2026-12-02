@@ -228,6 +228,51 @@ test("what the model writes before a tool call is in the steps, not in the answe
 	await ui.unmount();
 });
 
+test("sending scrolls without animation for people who asked for reduced motion", async () => {
+	const behaviors: Array<string | undefined> = [];
+	const proto = win.HTMLElement.prototype as unknown as {
+		scrollIntoView?: (options?: ScrollIntoViewOptions) => void;
+	};
+	proto.scrollIntoView = (options) => {
+		behaviors.push(options?.behavior);
+	};
+	const asked: string[] = [];
+	const had = Object.getOwnPropertyDescriptor(win, "matchMedia");
+	const stub = (reduce: boolean) =>
+		Object.defineProperty(win, "matchMedia", {
+			configurable: true,
+			value: (query: string) => {
+				asked.push(query);
+				return {
+					addEventListener: () => {},
+					matches: reduce && query === "(prefers-reduced-motion: reduce)",
+					removeEventListener: () => {},
+				};
+			},
+			writable: true,
+		});
+	try {
+		stub(true);
+		const reduced = await mount([{ text: ["One."] }]);
+		await reduced.type("q");
+		await reduced.click("Send");
+		await reduced.settle();
+		await reduced.unmount();
+		assert.deepEqual(behaviors, ["auto"]);
+		stub(false);
+		const normal = await mount([{ text: ["One."] }]);
+		await normal.type("q");
+		await normal.click("Send");
+		await normal.settle();
+		await normal.unmount();
+		assert.deepEqual(behaviors, ["auto", "smooth"]);
+		assert.ok(asked.includes("(prefers-reduced-motion: reduce)"));
+	} finally {
+		if (had) Object.defineProperty(win, "matchMedia", had);
+		else Reflect.deleteProperty(win, "matchMedia");
+	}
+});
+
 test("sending scrolls the new question to the top of the view, and long words may break", async () => {
 	const scrolled: string[] = [];
 	const proto = win.HTMLElement.prototype as unknown as {
@@ -245,13 +290,13 @@ test("sending scrolls the new question to the top of the view, and long words ma
 	await ui.settle();
 	assert.ok(scrolled.some((entry) => entry === "second question|start"));
 	const viewport = ui.container.querySelector("[data-ask-viewport]");
-	assert.match(viewport?.className ?? "", /\[overflow-wrap:anywhere\]/);
+	assert.match(viewport?.className ?? "", /rr-g-wrap-anywhere/);
 	// What the earlier turn leaves above the new question fades out once the thread has scrolled, never a sliced line.
 	assert.match(viewport?.className ?? "", /data-\[scrolled\]:\[mask-image:/);
 	assert.equal(
 		(ui.container.querySelector("[data-ask-question]") as HTMLElement | null)
 			?.style.scrollMarginTop,
-		"1.25rem",
+		"var(--scale-20)",
 	);
 	await ui.unmount();
 });
@@ -363,8 +408,9 @@ test("a question shows the steps, the records, the answer and the details", asyn
 	assert.equal(ui.container.querySelectorAll("[data-ask-steps]").length, 1);
 	const step = ui.container.querySelector('[data-ask-step="search"]');
 	assert.ok(step, "tool step is inside, shown when opened");
-	assert.match(step.textContent ?? "", /search/);
-	assert.match(step.textContent ?? "", /"q":"filters"/);
+	assert.match(step.textContent ?? "", /Searching for "filters"/);
+	assert.match(step.textContent ?? "", /2 records found/);
+	assert.match(step.textContent ?? "", /"q": "filters"/);
 	const rows = [
 		...ui.container.querySelectorAll<HTMLElement>("button[aria-haspopup]"),
 	];
@@ -376,10 +422,10 @@ test("a question shows the steps, the records, the answer and the details", asyn
 		ui.container.querySelector("[data-ask-details]")?.textContent ?? "";
 	assert.match(
 		details,
-		/2 steps · 1 tool calls · 40 prompt tokens over all steps · 10 completion tokens/,
+		/^40 prompt tokens \(reuse not reported\) over all steps · 10 completion tokens/,
 	);
-	assert.match(details, /AI: test-engine/);
-	assert.match(details, /12 steps per question, 6000 characters per result/);
+	assert.doesNotMatch(details, /steps · 1 tool calls|steps per question/);
+	assert.match(details, /AI: test-engine · runs on: unknown/);
 	assert.doesNotMatch(ui.text(), /\bmodel\b|LLM/i);
 	await ui.unmount();
 });
@@ -459,7 +505,12 @@ test("steps that run out show one line, the records found, and Try again sends t
 	const plan = Array.from({ length: 12 }, () => ({
 		calls: [{ arguments: { q: "filters" }, name: "search" }],
 	}));
-	const ui = await mount([...plan, { text: ["Second time: two orders."] }]);
+	// The thirteenth turn is the last one, with no tools; it writes nothing, so the steps still "ran out".
+	const ui = await mount([
+		...plan,
+		{ text: [] },
+		{ text: ["Second time: two orders."] },
+	]);
 	await ui.type("Which filters?");
 	await ui.click("Send");
 	await ui.settle(400);
@@ -471,7 +522,7 @@ test("steps that run out show one line, the records found, and Try again sends t
 	assert.equal(ui.container.querySelectorAll("[data-ask-steps]").length, 1);
 	assert.match(
 		ui.container.querySelector("[data-ask-steps] summary")?.textContent ?? "",
-		/Looked in your records · 12 steps/,
+		/^Stopped after 12 steps$/,
 	);
 	assert.equal(
 		ui.container.querySelectorAll("button[aria-haspopup]").length,
@@ -526,6 +577,7 @@ test("a question that ended for lack of the download says so and offers Download
 					if (replies === 1) {
 						yield {
 							message: "Chat needs the download to answer.",
+							source: "diagnostic" as const,
 							type: "error" as const,
 						};
 						return;
@@ -633,7 +685,7 @@ test("Not right marks the answer and Copy report copies it without anything secr
 	await ui.click("Copy report");
 	assert.equal(copied.length, 1);
 	assert.match(copied[0] ?? "", /Question: How many\?/);
-	assert.match(copied[0] ?? "", /Step: search/);
+	assert.match(copied[0] ?? "", /Step: Searching for "filters"/);
 	assert.match(copied[0] ?? "", /AI test-engine/);
 	assert.doesNotMatch(copied[0] ?? "", /structured|cin_a\/orders/i);
 	await ui.unmount();
@@ -652,7 +704,368 @@ test("an ended session says so in the thread", async () => {
 	await ui.type("go");
 	await ui.click("Send");
 	await ui.settle(100);
-	assert.match(ui.text(), /Chat's access ended/);
+	assert.match(ui.text(), /your access ended; sign in again/);
+	await ui.unmount();
+});
+
+// --- the live trace -------------------------------------------------------
+
+/** A question whose tool call stays in flight until `release()`; `fail()` makes the connection drop instead. */
+async function mountTraced(
+	plan: Plan,
+	options: { failCall?: boolean; failBody?: string } = {},
+) {
+	let release: () => void = () => undefined;
+	const held = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	const ui = await mountWith((m) => {
+		const scripted = m.createScriptedModel(plan, "test-engine");
+		const fake = m.createFakeMcp({
+			call: async () => {
+				await held;
+				return found;
+			},
+			tools: [lookup],
+		});
+		const failing: typeof fake.fetch = (url, init) => {
+			if ((JSON.parse(init.body) as { method?: string }).method !== "tools/call") {
+				return fake.fetch(url, init);
+			}
+			if (options.failBody !== undefined) {
+				return Promise.resolve(new Response(options.failBody, { status: 500 }));
+			}
+			return options.failCall
+				? Promise.reject(new TypeError("Failed to fetch"))
+				: fake.fetch(url, init);
+		};
+		return m.createAskHarness({
+			model: scripted.model,
+			settings: () => ({ thinking: true }),
+			transport: { fetch: failing, url: "/mcp" },
+		});
+	});
+	const trace = () =>
+		ui.container.querySelector<HTMLDetailsElement>("[data-ask-steps]");
+	const outside = () =>
+		[...(ui.container.querySelector("[data-ask-answer]")?.children ?? [])]
+			.filter((child) => child !== trace())
+			.map((child) => child.textContent)
+			.join(" ");
+	return { ...ui, outside, release, trace };
+}
+
+const tracedPlan: Plan = [
+	{
+		calls: [{ arguments: { q: "filters" }, name: "search" }],
+		reasoning: ["The person asks about filters, ", "so I will search."],
+		text: ["Searching your records."],
+	},
+	{ reasoning: ["Two hits."], text: ["You bought two things."] },
+];
+
+test("while a question runs the trace is open: the model's thinking, its words, and the tool call in flight", async () => {
+	const ui = await mountTraced(tracedPlan);
+	await ui.type("Which coffee filters did I buy?");
+	await ui.click("Send");
+	await ui.settle(80);
+	const trace = ui.trace();
+	assert.ok(trace);
+	assert.equal(trace.open, true);
+	assert.match(
+		trace.querySelector("[data-ask-reasoning]")?.textContent ?? "",
+		/The person asks about filters, so I will search\./,
+	);
+	assert.match(trace.textContent ?? "", /Searching your records\./);
+	const step = trace.querySelector('[data-ask-step="search"]');
+	const row = step?.querySelector("summary");
+	assert.match(row?.textContent ?? "", /^Searching for "filters"\d+ s$/);
+	assert.equal(
+		(step?.querySelector("details") as HTMLDetailsElement | null)?.open,
+		false,
+		"the raw call is closed until the row is tapped",
+	);
+	assert.equal(
+		(step?.textContent ?? "").split('"q": "filters"').length - 1,
+		1,
+		"the arguments appear once, in the opened row",
+	);
+	assert.doesNotMatch(ui.outside(), /The person asks|Searching your records/);
+	ui.release();
+	await ui.unmount();
+});
+
+test("once answered the trace folds to its one line, opens again on tap, and the answer stays outside", async () => {
+	const ui = await mountTraced(tracedPlan);
+	await ui.type("Which coffee filters did I buy?");
+	await ui.click("Send");
+	await ui.settle(40);
+	ui.release();
+	await ui.settle(150);
+	const trace = ui.trace();
+	assert.ok(trace);
+	assert.equal(trace.open, false);
+	assert.match(
+		trace.querySelector("summary")?.textContent ?? "",
+		/^Looked in your records · 1 step · \d\.\d s$/,
+	);
+	assert.ok(trace.querySelector("summary > svg"), "the folded line shows it can be opened");
+	assert.match(trace.querySelector("summary")?.className ?? "", /min-h-11/);
+	assert.match(ui.outside(), /You bought two things\./);
+	assert.doesNotMatch(ui.outside(), /The person asks|Two hits/);
+	const reasoning = [...trace.querySelectorAll("[data-ask-reasoning]")].map(
+		(node) => node.textContent,
+	);
+	assert.deepEqual(reasoning, [
+		"The person asks about filters, so I will search.",
+		"Two hits.",
+	]);
+	await ui.act(async () => {
+		trace.querySelector("summary")?.click();
+	});
+	assert.equal(trace.open, true);
+	const details = ui.container.querySelector("[data-ask-details]")?.textContent ?? "";
+	assert.doesNotMatch(details, /steps · 1 tool calls/);
+	assert.doesNotMatch(details, /filters|Two hits/);
+	await ui.unmount();
+});
+
+test("a stopped run keeps its trace open", async () => {
+	const ui = await mountTraced([
+		{ hang: true, reasoning: ["Working out where to look"] },
+	]);
+	await ui.type("q");
+	await ui.click("Send");
+	await ui.settle(40);
+	assert.equal(ui.trace()?.open, true);
+	await ui.click("Stop");
+	await ui.settle();
+	assert.equal(ui.harness.exchanges[0]?.status, "stopped");
+	assert.equal(ui.trace()?.open, true);
+	assert.match(ui.trace()?.textContent ?? "", /Working out where to look/);
+	assert.match(ui.text(), /Stopped\./);
+	await ui.unmount();
+});
+
+test("a failed run keeps its trace open, shows the failed call and what the client knows, and offers Try again", async () => {
+	const ui = await mountTraced(
+		[{ calls: [{ arguments: { q: "filters" }, name: "search" }], reasoning: ["Look it up."] }],
+		{ failCall: true },
+	);
+	await ui.type("q");
+	await ui.click("Send");
+	await ui.settle(120);
+	assert.equal(ui.harness.exchanges[0]?.status, "error");
+	const trace = ui.trace();
+	assert.equal(trace?.open, true);
+	assert.equal(trace?.querySelector("summary")?.textContent, "Stopped after 1 step");
+	assert.doesNotMatch(ui.container.textContent ?? "", /Looked in your records/);
+	const step = trace?.querySelector('[data-ask-step="search"]');
+	assert.equal(
+		step?.querySelector("[data-ask-step-outcome]")?.textContent,
+		"Couldn't read your records: DataConnect could not be reached.",
+	);
+	assert.match(step?.textContent ?? "", /search call: the connection failed before any reply/);
+	assert.doesNotMatch(step?.textContent ?? "", /Running/);
+	assert.equal(
+		ui.container.querySelector("[role=status]")?.textContent,
+		"Couldn't read your records: DataConnect could not be reached.",
+	);
+	assert.doesNotMatch(ui.container.textContent ?? "", /did not answer the initialize/);
+	assert.ok(
+		[...ui.container.querySelectorAll("button")].some(
+			(b) => b.textContent === "Try again",
+		),
+	);
+	await ui.unmount();
+});
+
+test("a call that never ran is not shown as a failure", async () => {
+	const ui = await mountTraced(
+		[
+			{
+				calls: [
+					{ arguments: { q: "first" }, name: "search" },
+					{ arguments: { q: "second" }, name: "search" },
+				],
+			},
+		],
+		{ failCall: true },
+	);
+	await ui.type("q");
+	await ui.click("Send");
+	await ui.settle(120);
+	const steps = [...ui.container.querySelectorAll('[data-ask-step="search"]')];
+	assert.equal(steps.length, 2);
+	assert.equal(
+		steps[0]?.querySelector("[data-ask-step-outcome]")?.textContent,
+		"Couldn't read your records: DataConnect could not be reached.",
+	);
+	assert.equal(
+		steps[1]?.querySelector("[data-ask-step-outcome]")?.textContent,
+		"Not run: the question ended before this step.",
+	);
+	assert.match(steps[0]?.textContent ?? "", /connection failed before any reply/);
+	assert.doesNotMatch(steps[1]?.textContent ?? "", /Couldn't read your records/);
+	assert.match(
+		steps[1]?.querySelector("summary span span")?.parentElement?.className ?? "",
+		/\bsm:flex\b/,
+	);
+	await ui.unmount();
+});
+
+test("a 500 row stays plain and keeps the technical reply in its Detail", async () => {
+	const ui = await mountTraced(
+		[{ calls: [{ arguments: { q: "filters" }, name: "search" }] }],
+		{ failBody: '{"error":"PRIVATE_BODY_SENTINEL"}' },
+	);
+	await ui.type("q");
+	await ui.click("Send");
+	await ui.settle(100);
+	const step = ui.trace()?.querySelector('[data-ask-step="search"]');
+	assert.equal(
+		step?.querySelector("summary [data-ask-step-outcome]")?.textContent,
+		"Couldn't read your records: the server had a problem.",
+	);
+	assert.doesNotMatch(step?.querySelector("summary")?.textContent ?? "", /search call|PRIVATE_BODY_SENTINEL/);
+	assert.match(step?.textContent ?? "", /search call.*PRIVATE_BODY_SENTINEL/);
+	await ui.unmount();
+});
+
+test("Copy report on a failed run carries only our failure code", async () => {
+	const copied: string[] = [];
+	Object.defineProperty(win.navigator, "clipboard", {
+		configurable: true,
+		value: { writeText: async (text: string) => void copied.push(text) },
+	});
+	const ui = await mountTraced(
+		[{ calls: [{ arguments: { q: "filters" }, name: "search" }], reasoning: ["Look it up."] }],
+		{ failCall: true },
+	);
+	await ui.type("q");
+	await ui.click("Send");
+	await ui.settle(120);
+	const detail = ui.harness.exchanges[0]?.parts.find((part) => part.type === "tool");
+	assert.ok(detail?.type === "tool" && detail.text?.length);
+	await ui.click("Not right");
+	await ui.click("Copy report");
+	assert.equal(copied.length, 1);
+	assert.match(copied[0] ?? "", /Detail: could_not_connect/);
+	assert.doesNotMatch(copied[0] ?? "", /search call|connection failed before any reply/);
+	assert.ok(detail.type === "tool" && detail.text?.includes("search call"));
+	await ui.unmount();
+});
+
+test("an unknown model failure shows a plain sentence and keeps its detail in Details", async () => {
+	const ui = await mountTraced([
+		{ error: "provider-private failure text", errorSource: "diagnostic" },
+	]);
+	await ui.type("q");
+	await ui.click("Send");
+	await ui.settle(80);
+	assert.equal(
+		ui.container.querySelector("[role=status]")?.textContent,
+		"Couldn't read your records: something went wrong.",
+	);
+	assert.match(ui.container.querySelector("[data-ask-detail]")?.textContent ?? "", /Detail: provider-private failure text/);
+	assert.doesNotMatch(ui.container.querySelector("[role=status]")?.textContent ?? "", /provider-private/);
+	await ui.unmount();
+});
+
+test("a tool result that is empty is shown as empty, a failed one as failed", async () => {
+	const ui = await mountWith((m) => {
+		const scripted = m.createScriptedModel([
+			{ calls: [{ arguments: { q: "a" }, name: "search" }, { arguments: { q: "b" }, name: "search" }] },
+			{ text: ["Nothing."] },
+		]);
+		let n = 0;
+		const fake = m.createFakeMcp({
+			call: () =>
+				++n === 1
+					? { content: [{ text: "", type: "text" as const }] }
+					: { content: [{ text: "no such stream", type: "text" as const }], isError: true },
+			tools: [lookup],
+		});
+		return m.createAskHarness({
+			model: scripted.model,
+			settings: () => ({ thinking: false }),
+			transport: { fetch: fake.fetch, url: "/mcp" },
+		});
+	});
+	await ui.type("q");
+	await ui.click("Send");
+	await ui.settle(150);
+	const [first, second] = [
+		...ui.container.querySelectorAll('[data-ask-step="search"]'),
+	];
+	assert.match(first?.textContent ?? "", /Nothing came back/);
+	assert.doesNotMatch(first?.textContent ?? "", /Failed/);
+	assert.match(
+		second?.querySelector("[data-ask-step-outcome]")?.textContent ?? "",
+		/Couldn't read your records: something went wrong\./,
+	);
+	assert.match(second?.textContent ?? "", /no such stream/);
+	await ui.unmount();
+});
+
+test("a long reasoning line wraps in the thread's column", async () => {
+	const ui = await mountTraced([{ hang: true, reasoning: ["x".repeat(3000)] }]);
+	await ui.type("q");
+	await ui.click("Send");
+	await ui.settle(40);
+	const line = ui.container.querySelector<HTMLElement>("[data-ask-reasoning]");
+	assert.match(line?.className ?? "", /whitespace-pre-wrap/);
+	assert.match(line?.className ?? "", /break-words|\[overflow-wrap:anywhere\]/);
+	assert.doesNotMatch(line?.className ?? "", /overflow-x|whitespace-nowrap|overflow-auto/);
+	assert.doesNotMatch(line?.className ?? "", /italic/);
+	await ui.click("Stop");
+	await ui.unmount();
+});
+
+test("a latest question answered from a word search says so quietly; from a sorted read it does not", async () => {
+	const searched = await mount([
+		{ calls: [{ arguments: { q: "latest" }, name: "search" }] },
+		{ text: ["Your latest record is a message from June."] },
+	]);
+	await searched.type("What is my latest record?");
+	await searched.click("Send");
+	await searched.settle(150);
+	assert.match(
+		searched.container.querySelector("[data-ask-note]")?.textContent ?? "",
+		/came from a word search, not from records listed by date/,
+	);
+	await searched.unmount();
+
+	const ui = await mountWith((m) => {
+		const scripted = m.createScriptedModel(
+			[
+				{ calls: [{ arguments: { sort: "-emitted_at", stream: "orders" }, name: "query_records" }] },
+				{ text: ["Your latest is the Chemex order."] },
+			],
+			"test-engine",
+		);
+		const fake = m.createFakeMcp({
+			call: () => found,
+			tools: [
+				{
+					annotations: { readOnlyHint: true },
+					description: "List",
+					inputSchema: { properties: { sort: { type: "string" }, stream: { type: "string" } }, required: ["stream"], type: "object" },
+					name: "query_records",
+				},
+			],
+		});
+		return m.createAskHarness({
+			model: scripted.model,
+			settings: () => ({ thinking: false }),
+			transport: { fetch: fake.fetch, url: "/mcp" },
+		});
+	});
+	await ui.type("What is my latest record?");
+	await ui.click("Send");
+	await ui.settle(150);
+	assert.match(ui.text(), /Chemex order/);
+	assert.equal(ui.container.querySelector("[data-ask-note]"), null);
 	await ui.unmount();
 });
 

@@ -8,8 +8,6 @@ export function manifestFieldLabels(
   const labels: Record<string, string> = {};
   for (const [name, property] of Object.entries(stream?.schema?.properties ?? {})) {
     const title = property && typeof property === "object" ? (property as { title?: unknown }).title : undefined;
-    const description = property && typeof property === "object" ? (property as { description?: unknown }).description : undefined;
-    if (typeof description === "string" && description.trim()) labels[name] = description.trim();
     if (typeof title === "string" && title.trim()) labels[name] = title.trim();
   }
   return labels;
