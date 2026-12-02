@@ -9,7 +9,7 @@ const MANUAL_SCHEDULE_LABEL = "Only when you choose Sync now";
 export function scheduleSentence(source: RefConnectorSummary, now = Date.now(), deviceName?: string): string {
   if (source.status === "paused") return "Paused";
   if (source.owner_state?.resolver === "owner_paused") return AUTOMATIC_SYNC_OFF;
-  if (source.owner_state?.resolver === "needs_owner" && source.rendered_verdict?.required_actions.find((action) => action.audience === "owner")?.surface.kind === "browser_session") return "Needs you to sign in again";
+  if (source.owner_state?.resolver === "needs_owner" && source.rendered_verdict?.required_actions.find((action) => action.audience === "owner")?.surface?.kind === "browser_session") return "Needs you to sign in again";
   if (source.source_kind === "local_device") return `Syncs when ${deviceName || "the computer with your data"} sends records`;
   const schedule = source.schedule;
   if (!schedule) return MANUAL_SCHEDULE_LABEL;

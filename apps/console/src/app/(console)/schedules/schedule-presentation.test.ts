@@ -72,7 +72,7 @@ test("the summary line counts with the right plurals and says 'on a schedule'", 
 
 test("an overdue source waiting for browser sign-in does not promise a sync", () => {
   const source = buildSchedulePractice("mixed")![0]!;
-  const waiting = { ...source, owner_state: { resolver: "needs_owner" }, rendered_verdict: { required_actions: [{ audience: "owner", kind: "reauth", surface: { kind: "browser_session" } }] }, schedule: { ...source.schedule!, next_due_at: "2020-01-01T00:00:00Z" } } as unknown as typeof source;
+  const waiting = { ...source, owner_state: { evidence_as_of: "2026-11-24T10:00:00Z", owner_of_state: "owner", posture: "observed", resolver: "needs_owner" }, rendered_verdict: { annotations: [], channel: "calm", detail: {}, forward_statement: "Sign in again.", pill: { label: "Can’t collect", tone: "amber" }, progress: { gaps_drained_last_run: null, headline: "Sign in again.", last_refreshed_at: null, mode: "scheduled", records_committed_last_run: null, retained_records: null }, required_actions: [{ affects: [], audience: "owner", cta: "Sign in again", kind: "reauth", satisfied_when: { kind: "credential_present_and_unrejected" }, surface: { kind: "browser_session" }, terminal: false, urgency: "now" }], streams: [], trace: {} }, schedule: { ...source.schedule!, next_due_at: "2020-01-01T00:00:00Z" } } as unknown as typeof source;
   assert.equal(scheduleSentence(waiting), "Needs you to sign in again");
 });
 
