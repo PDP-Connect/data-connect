@@ -278,13 +278,17 @@ function parsePostgresRecordJson(recordJson: unknown): unknown {
 function sqliteListPartitions(scope?: ExploreTimelineScope): readonly ExploreTimelinePartition[] {
   // REVIEWED-DYNAMIC: SELECT DISTINCT query with no caller-controlled values.
   // No LIMIT: all partitions must be enumerable so every record is reachable.
-  const whereParts = ["deleted = 0", SQLITE_OWNER_TIMELINE_KIND];
+  const whereParts = ["deleted = 0"];
   const binds: (string | number)[] = [];
   appendSqliteScope(whereParts, binds, scope);
   const sql = `
-    SELECT DISTINCT connector_instance_id AS connectorId, connector_id AS connectorType, stream
-    FROM records
-    WHERE ${whereParts.join(" AND ")}
+    SELECT connector_instance_id AS connectorId, connector_id AS connectorType, stream
+    FROM (
+      SELECT DISTINCT connector_instance_id, connector_id, stream
+      FROM records
+      WHERE ${whereParts.join(" AND ")}
+    ) AS records
+    WHERE ${SQLITE_OWNER_TIMELINE_KIND}
   `;
   const results: ExploreTimelinePartition[] = [];
   for (const row of iterateDynamicSqlAcknowledged<{ connectorId: string; connectorType: string; stream: string }>(
@@ -804,7 +808,7 @@ async function postgresListPartitions(scope?: ExploreTimelineScope): Promise<rea
   // column names) is reused byte-identical in both places — Postgres resolves
   // connector_instance_id/stream/deleted against each step's own scan; only the
   // seek predicate needs the outer `t.` qualifier to name the previous row.
-  const whereParts = ["deleted = FALSE", POSTGRES_OWNER_TIMELINE_KIND];
+  const whereParts = ["deleted = FALSE"];
   const params: (string | number | readonly string[])[] = [];
   appendPostgresScope(whereParts, params, scope);
   const whereClause = whereParts.join(" AND ");
@@ -825,8 +829,8 @@ async function postgresListPartitions(scope?: ExploreTimelineScope): Promise<rea
        WHERE t.connector_instance_id IS NOT NULL
      )
      SELECT connector_instance_id AS "connectorId", connector_id AS "connectorType", stream
-     FROM t
-     WHERE connector_instance_id IS NOT NULL`,
+     FROM t AS records
+     WHERE connector_instance_id IS NOT NULL AND ${POSTGRES_OWNER_TIMELINE_KIND}`,
     params
   );
   return result.rows.map((r: { connectorId: string; connectorType: string; stream: string }) => ({
