@@ -4,6 +4,7 @@
 import { rowPrimary, formatCalendarDate, formatInstantAbsolute, formatRelative, humanizeFieldLabel } from "@pdpp/display";
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
 import type { ExplorerConnectionFacet } from "@pdpp/operator-ui/components/views/records-explorer-view";
+import { descriptorHasMore, type SetDescriptor } from "@pdpp/operator-ui/explore/set-descriptor";
 import type { SourceStreamGroup } from "./explore-facet-groups.ts";
 
 export const EXPLORE_LOADING_MESSAGE = "Loading records.";
@@ -75,15 +76,78 @@ export function exploreCountLine(args: {
     : `${args.exactTotal.toLocaleString()} records`;
 }
 
+/**
+ * What the page is narrowed to, in words ("Message bodies · Gmail"), or null when nothing is chosen.
+ * Kinds come first, then sources; a chosen exclusion reads "Not …". Names are the ones the rows show.
+ */
+export function exploreScopeWords(args: {
+  connections: readonly Pick<ExplorerConnectionFacet, "connectionId" | "displayName">[];
+  excludeConnectionIds: readonly string[];
+  excludeStreams: readonly string[];
+  selectedConnectionIds: readonly string[];
+  selectedStreams: readonly string[];
+}): string | null {
+  const sourceNames = (ids: readonly string[]) =>
+    ids.map((id) => args.connections.find((connection) => connection.connectionId === id)?.displayName ?? "Another data source").join(", ");
+  const parts = [
+    args.selectedStreams.map(exploreKindLabel).join(", "),
+    sourceNames(args.selectedConnectionIds),
+    args.excludeStreams.length > 0 ? `Not ${args.excludeStreams.map(exploreKindLabel).join(", ")}` : "",
+    args.excludeConnectionIds.length > 0 ? `Not ${sourceNames(args.excludeConnectionIds)}` : "",
+  ].filter(Boolean);
+  return parts.length > 0 ? parts.join(" · ") : null;
+}
+
+/**
+ * The one line under the search box: how many results. A set that may continue says so rather
+ * than naming a total it does not have; a bounded sample says how many it kept of how many matched.
+ */
+export function exploreResultsLine(descriptor: SetDescriptor, shown: number): string {
+  const noun = (count: number) => `${count.toLocaleString()} ${count === 1 ? "result" : "results"}`;
+  if (descriptor.kind === "filtered_exact") {
+    return noun(descriptor.total);
+  }
+  if (descriptor.kind === "relevance_bounded") {
+    if (typeof descriptor.total === "number" && descriptor.total > shown) {
+      return `Top ${shown.toLocaleString()} of ${noun(descriptor.total)}`;
+    }
+    return noun(typeof descriptor.total === "number" ? descriptor.total : shown);
+  }
+  return descriptorHasMore(descriptor) ? `${shown.toLocaleString()} or more results` : noun(shown);
+}
+
 /** Choosing a kind always keeps it reachable; placement only narrows mixed feeds. */
 export function isMixedFeedRow(entry: {feedRole?: string | undefined}, selectedStreams: readonly string[] = []) {
   return selectedStreams.length > 0 || !entry.feedRole || entry.feedRole === "row";
 }
-export function exploreRecordSecond(entry: Pick<ExplorerFeedEntry, "stream" | "preview" | "recordLabel" | "connectionDisplayName"> & {snippet?: string | undefined}) {
-  const source = entry.connectionDisplayName ?? "Data source";
+/**
+ * The account part of a source's display name: "Gmail - ada@example.com" is the Gmail connector's
+ * account "ada@example.com". A name that is only the connector's name has no account part.
+ */
+export function exploreAccountLabel(connectionDisplayName: string | null | undefined, connectorId: string): string | undefined {
+  const name = connectionDisplayName?.replace(/\s+/g, " ").trim();
+  if (!name) return undefined;
+  const connector = exploreKindLabel(connectorId).toLowerCase();
+  const separated = name.split(/\s+[-–—]\s+/);
+  const rest = separated.length > 1 && separated[0]?.toLowerCase() === connector ? separated.slice(1).join(" - ") : name;
+  return rest.toLowerCase() === connector ? undefined : rest;
+}
+
+/**
+ * A row's one second line. It names the account only when the person has more than one account for
+ * the source (`account`), the kind only when the page does not already say it (`hideKind`), and
+ * otherwise the record's own second fact; nothing when there is none.
+ */
+export function exploreRecordSecond(
+  entry: Pick<ExplorerFeedEntry, "stream" | "preview" | "recordLabel" | "connectionDisplayName"> & {snippet?: string | undefined},
+  options: { account?: string | undefined; hideKind?: boolean } = {}
+): string | undefined {
   const kind = entry.recordLabel ?? exploreKindLabel(entry.stream);
   const named = exploreRecordTitle(entry) !== kind;
   const secondary = entry.preview?.body?.replace(/\s+/g, " ").trim() || (!entry.preview ? entry.snippet?.replace(/\s+/g, " ").trim() : undefined);
-  if (named) return secondary ?? `${exploreKindLabel(entry.stream)} · ${source}`;
-  return [source, secondary ?? entry.preview?.author?.replace(/\s+/g, " ").trim()].filter(Boolean).join(" · ");
+  const own = secondary ?? (named ? undefined : entry.preview?.author?.replace(/\s+/g, " ").trim());
+  const joined = (parts: (string | undefined)[]) => parts.filter(Boolean).join(" · ") || undefined;
+  if (options.hideKind) return joined([options.account, own]);
+  if (named) return own ? joined([options.account, own]) : joined([kind, options.account]);
+  return joined([options.account, own]);
 }

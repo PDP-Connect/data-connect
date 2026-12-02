@@ -24,6 +24,7 @@ import { emitSpineEvent } from "../lib/spine.ts";
 import { createConnectorInstallService, createFileConnectorInstallStore } from "../server/connector-install/index.ts";
 import { canonicalConnectorKeyFromManifest } from "../server/connector-key.ts";
 import { getDb } from "../server/db.ts";
+import { ingestRecord } from "../server/records.ts";
 import { startServer } from "../server/index.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../server/owner-auth.ts";
 import { createSqliteConnectorDetailGapStore } from "../server/stores/connector-detail-gap-store.ts";
@@ -801,5 +802,102 @@ test("GET /_ref/connector-instances canonical connector_id filter matches pre-mi
     const row = body.data?.find((r) => r.connector_instance_id === PRE_MIGRATION_INSTANCE_ID);
     assert.ok(row, "canonical connector_id filter must match pre-migration instance");
     assert.equal(row.connector_id, "spotify");
+  });
+});
+
+// ─── Canonical connection id through delete and revoke ──────────────────────
+//
+// The console posts the `connection_id` it read from the connection list to
+// `DELETE /_ref/connections/:id` and `POST /_ref/connections/:id/revoke`. With
+// two connections, the id taken from the wire for one of them must act on that
+// connection only; the other keeps its row, status and records.
+
+const OTHER_SPOTIFY_INSTANCE_ID = "cin_spotify_other";
+
+async function seedTwoSpotifyConnections(asUrl: string): Promise<{
+  connectorKey: string;
+  keepId: string;
+  targetId: string;
+}> {
+  const manifest = await registerSpotifyManifest(asUrl);
+  const connectorKey = connectorKeyForManifest(manifest);
+  const store = createSqliteConnectorInstanceStore();
+  for (const [id, hint] of [
+    [OTHER_SPOTIFY_INSTANCE_ID, "other"],
+    [SPOTIFY_INSTANCE_ID, "target"],
+  ] as const) {
+    await store.upsert({
+      connectorId: connectorKey,
+      connectorInstanceId: id,
+      createdAt: NOW,
+      displayName: `Spotify - ${hint}`,
+      ownerSubjectId: OWNER_SUBJECT_ID,
+      sourceBinding: { account_hint: hint },
+      sourceBindingKey: `acct_${hint}`,
+      sourceKind: "account",
+      updatedAt: NOW,
+    });
+    await ingestRecord(
+      { connector_id: connectorKey, connector_instance_id: id },
+      { data: { id: `${id}_rec`, name: "track" }, key: `${id}_rec`, stream: "tracks" }
+    );
+  }
+  // Take both ids from the wire, the way the console does.
+  const list = await fetchJson<{ data?: Array<{ connection_id?: string; connector_instance_id?: string; display_name?: string }> }>(
+    `${asUrl}/_ref/connectors?limit=50`
+  );
+  const target = list.body.data?.find((row) => row.display_name === "Spotify - target");
+  const keep = list.body.data?.find((row) => row.display_name === "Spotify - other");
+  assert.ok(target?.connection_id && keep?.connection_id, "the list carries connection_id for both connections");
+  assert.equal(
+    target.connection_id,
+    target.connector_instance_id,
+    "the wire's connection_id and connector_instance_id name the same connection"
+  );
+  return { connectorKey, keepId: keep.connection_id, targetId: target.connection_id };
+}
+
+function recordCount(connectorInstanceId: string): number {
+  return (
+    getDb().prepare("SELECT COUNT(*) AS n FROM records WHERE connector_instance_id = ?").get(connectorInstanceId) as {
+      n: number;
+    }
+  ).n;
+}
+
+test("DELETE /_ref/connections/:connection_id erases that connection and leaves the other with its records", async () => {
+  await withServer(async ({ asUrl }) => {
+    const { keepId, targetId } = await seedTwoSpotifyConnections(asUrl);
+    assert.equal(recordCount(targetId), 1);
+    assert.equal(recordCount(keepId), 1);
+    const del = await fetchJson<RefConnectionEnvelope>(`${asUrl}/_ref/connections/${encodeURIComponent(targetId)}`, {
+      method: "DELETE",
+    });
+    assert.equal(del.status, 200);
+    assert.equal(del.body.connection_id, targetId);
+    const store = createSqliteConnectorInstanceStore();
+    assert.equal(await store.get(targetId), null, "the deleted connection's row is gone");
+    assert.equal(recordCount(targetId), 0, "the deleted connection's records are gone");
+    const kept = await store.get(keepId);
+    assert.ok(kept, "the other connection still exists");
+    assert.equal(kept.status, "active");
+    assert.equal(recordCount(keepId), 1, "the other connection's records are untouched");
+  });
+});
+
+test("POST /_ref/connections/:connection_id/revoke revokes that connection only and keeps every record", async () => {
+  await withServer(async ({ asUrl }) => {
+    const { keepId, targetId } = await seedTwoSpotifyConnections(asUrl);
+    const res = await fetchJson<RefConnectionEnvelope>(
+      `${asUrl}/_ref/connections/${encodeURIComponent(targetId)}/revoke`,
+      { method: "POST" }
+    );
+    assert.equal(res.status, 200);
+    assert.equal(res.body.connection_id, targetId);
+    const store = createSqliteConnectorInstanceStore();
+    assert.equal((await store.get(targetId))?.status, "revoked");
+    assert.equal(recordCount(targetId), 1, "revoke keeps the revoked connection's records");
+    assert.equal((await store.get(keepId))?.status, "active", "the other connection is still active");
+    assert.equal(recordCount(keepId), 1, "the other connection's records are untouched");
   });
 });
