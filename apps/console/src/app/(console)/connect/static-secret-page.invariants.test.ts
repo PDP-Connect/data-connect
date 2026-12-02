@@ -46,7 +46,7 @@ const CONNECTION_NAME_FIELD = /<AccountNameField accounts=\{accounts\} fieldName
 const HELP_URL = /field\.help_url/;
 const OPENS_VIA_SYSTEM_BROWSER = /<OpenExternalLink/;
 const OPEN_HELP_COPY = /keyCopy\.whereToFind/;
-const SECRET_BOUNDARY_COPY = /keyCopy\.storage\(name\)/;
+const SECRET_BOUNDARY_COPY = /keyCopy\.storage\(name, dataHome\(\)\)/;
 const STORAGE_NOT_READY_COPY = /keyCopy\.storageNotReady/;
 const RECONNECT_REPAIR_TITLE = /`Reconnect \$\{name\}`/;
 const RECONNECT_REPAIR_SUBMIT = /reconnecting \? `Reconnect/;
