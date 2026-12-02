@@ -3,8 +3,8 @@
 
 import { readServerData } from "../../lib/server-read.ts";
 import { StateMark } from "../../components/state-mark.tsx";
-import { PendingButton } from "../../components/pending-button.tsx";
-import { IcSelect, IcTimestamp } from "@pdpp/brand-react";
+import { FilterLine } from "../../components/filter-line.tsx";
+import { IcTimestamp } from "@pdpp/brand-react";
 import { grantRowLabel } from "@pdpp/display";
 import { PeekEmpty, PeekPane, PeekTimeline, pivotsFromEnvelope } from "@pdpp/operator-ui/components/peek";
 import { DataList, StatusBadge } from "@pdpp/operator-ui/components/primitives";
@@ -126,93 +126,18 @@ export default async function GrantsPage({ searchParams }: { searchParams: Promi
           </Link>
           <DeveloperModeRequestLink />
         </div>
-        <form action="/grants/technical" method="get" className="flex flex-wrap items-end gap-3 py-3">
-          {params.q ? <input name="q" type="hidden" value={params.q} /> : null}
-          {params.status ? <input name="status" type="hidden" value={params.status} /> : null}
-          <label htmlFor="technical-app">
-            App
-            <IcSelect
-              id="technical-app"
-              name="client_id"
-              defaultValue={params.client_id || ""}
-              options={filterApps.map(([value, label]) => ({ value, label }))}
-              placeholder="All apps"
-            />
-          </label>
-          <label htmlFor="technical-kind">
-            Kind
-            <IcSelect
-              id="technical-kind"
-              name="source_kind"
-              defaultValue={params.source_kind || ""}
-              options={[
-                { value: "connector", label: "Data source" },
-                { value: "provider_native", label: "Built-in source" },
-              ]}
-              placeholder="All kinds"
-            />
-          </label>
-          <label htmlFor="technical-source">
-            Data source
-            <IcSelect
-              id="technical-source"
-              name="source_id"
-              defaultValue={params.source_id || ""}
-              options={filterSources.map(([value, label]) => ({ value, label }))}
-              placeholder="All data sources"
-            />
-          </label>
-          <PendingButton tone="outlined" type="submit" pendingLabel="Working…">
-            Filter
-          </PendingButton>
-        </form>
-        <form
+        <FilterLine
           action="/grants/technical"
-          className="flex flex-wrap items-end gap-2 border-b border-border py-3"
-          method="get"
-        >
-          {params.demo ? <input name="demo" type="hidden" value={params.demo} /> : null}
-          {params.client_id ? <input name="client_id" type="hidden" value={params.client_id} /> : null}
-          {params.source_kind ? <input name="source_kind" type="hidden" value={params.source_kind} /> : null}
-          {params.source_id ? <input name="source_id" type="hidden" value={params.source_id} /> : null}
-          <label className="grid min-w-36 gap-1 text-[13px] text-muted-foreground">
-            Search access
-            <input
-              className="h-10 rounded-[6px] border border-border bg-background px-3 text-foreground"
-              defaultValue={params.q ?? ""}
-              name="q"
-              placeholder="ID contains…"
-              type="search"
-            />
-          </label>
-          <label className="grid min-w-32 gap-1 text-[13px] text-muted-foreground" htmlFor="access-filter-state">
-            State
-            <IcSelect
-              defaultValue={params.status ?? ""}
-              id="access-filter-state"
-              name="status"
-              options={[
-                { label: "Active", value: "issued" },
-                { label: "Removed", value: "revoked" },
-                { label: "Not allowed", value: "denied" },
-                { label: "Failed", value: "failed" },
-                { label: "Waiting", value: "pending" },
-              ]}
-              placeholder="Any state"
-            />
-          </label>
-          <PendingButton tone="outlined" type="submit" pendingLabel="Working…">
-            Filter
-          </PendingButton>
-          {params.q || params.status || params.client_id || params.source_kind || params.source_id ? (
-            <Link
-              className="inline-flex min-h-11 items-center rounded-[6px] border border-border px-3 py-2 text-[13px] text-muted-foreground"
-              href="/grants/technical"
-            >
-              Clear filters
-            </Link>
-          ) : null}
-        </form>
+          clearHref="/grants/technical"
+          fields={[
+            { kind: "search", label: "Search access", name: "q", placeholder: "ID contains…", value: params.q },
+            { kind: "select", label: "App", name: "client_id", options: filterApps.map(([value, label]) => ({ value, label })), placeholder: "All apps", value: params.client_id },
+            { kind: "select", label: "Kind", name: "source_kind", options: [{ value: "connector", label: "Data source" }, { value: "provider_native", label: "Built-in source" }], placeholder: "All kinds", value: params.source_kind },
+            { kind: "select", label: "Data source", name: "source_id", options: filterSources.map(([value, label]) => ({ value, label })), placeholder: "All data sources", value: params.source_id },
+            { kind: "select", label: "State", name: "status", options: [{ label: "Active", value: "issued" }, { label: "Removed", value: "revoked" }, { label: "Not allowed", value: "denied" }, { label: "Failed", value: "failed" }, { label: "Waiting", value: "pending" }], placeholder: "Any state", value: params.status },
+          ]}
+          keep={{ demo: params.demo }}
+        />
         {params.q || params.status || params.client_id || params.source_kind || params.source_id ? (
           <p className="border-b border-border py-2 text-[13px] text-muted-foreground">
             Filtered results{params.status ? ` · state ${params.status}` : ""}
