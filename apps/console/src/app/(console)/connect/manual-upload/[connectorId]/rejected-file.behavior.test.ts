@@ -143,12 +143,15 @@ test("server file errors explain the reason and a successful check shows plain f
     code = null;
     Object.defineProperty(input, "files", {
       configurable: true,
-      value: [new dom.window.File(["replacement"], "activities.csv")],
+      value: [new dom.window.File(["replacement"], "Review <sample>.csv")],
     });
     await act(async () => {
       await Promise.resolve(input.dispatchEvent(new dom.window.Event("change", { bubbles: true })));
     });
     assert.equal(container.querySelector('[role="alert"]'), null);
+    const names = container.querySelector('[data-testid="file-picker-names"]');
+    assert.equal(names?.textContent, "Review <sample>.csv");
+    assert.equal(names?.querySelector("sample"), null);
     const checkReplacement = container.querySelector<HTMLButtonElement>('button[value="preview"]');
     assert.ok(checkReplacement);
     await act(async () => {

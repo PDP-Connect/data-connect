@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { type ReactNode, type SyntheticEvent, useState } from "react";
+import { MAX_MANUAL_IMPORT_FILES } from "../../../../../../../../reference-implementation/server/manual-upload-limits.ts";
 import { FilePicker } from "../../../components/file-picker.tsx";
 import { accountCopy, acceptedFilesLine, fileCopy, fileFormatCopy, fileRejectionCopy, formatBytes } from "../../../sources/add/connect-copy.ts";
 import { StartFailed } from "../../../sources/add/connect-parts.tsx";
@@ -74,7 +75,10 @@ interface ManualUploadArtifactWire {
   connector_id: string;
   error?: { code?: string } | null;
   file_name: string;
-  next_step: { kind: "choose_another_file" | "poll_artifact" | "run_connection" | "show_status"; url: string };
+  next_step: {
+    kind: "choose_another_file" | "complete_set" | "poll_artifact" | "run_connection" | "show_status";
+    url: string;
+  };
   object: "manual_upload_artifact";
   status: "duplicate" | "failed" | "staged" | "uploaded" | "validating";
 }
@@ -252,6 +256,7 @@ function sendRawFile<T>(
      *  compile, not silently downgrade every future caller to that path. */
     contentType: string;
     displayName?: string | null;
+    deferPublication?: boolean;
     onProgress: (percent: number | null) => void;
   }
 ): Promise<T> {
@@ -260,6 +265,7 @@ function sendRawFile<T>(
   if (options.connectionId) {
     url.searchParams.set("connection_id", options.connectionId);
   }
+  if (options.deferPublication) url.searchParams.set("defer_publication", "true");
   if (options.displayName) {
     url.searchParams.set("display_name", options.displayName);
   }
@@ -341,9 +347,9 @@ async function pollArtifactStatus(
   throw new Error("Manual upload validation is still running. Open the source status page to check again.");
 }
 
-async function startImportRun(connectionId: string): Promise<{ run_id?: string | null }> {
+async function startImportRun(connectionId: string, importSetId?: string | null): Promise<{ run_id?: string | null }> {
   const res = await fetch(`/_ref/connections/${encodeURIComponent(connectionId)}/run`, {
-    body: JSON.stringify({ run_admission: "setup" }),
+    body: JSON.stringify({ run_admission: "setup", ...(importSetId ? { import_set_id: importSetId } : {}) }),
     credentials: "same-origin",
     headers: { Accept: "application/json", "Content-Type": "application/json" },
     method: "POST",
@@ -380,6 +386,9 @@ function submitIntent(event: SyntheticEvent<HTMLFormElement>): PreparedSubmissio
 function selectedFilesError(files: File[], setup: ManualUploadSetupForForm): string | null {
   if (files.length === 0) {
     return "Choose at least one import file.";
+  }
+  if (files.length > MAX_MANUAL_IMPORT_FILES) {
+    return `Choose up to ${MAX_MANUAL_IMPORT_FILES} files for one import.`;
   }
   for (const file of files) {
     const rejection = fileRejectedMessage(file, setup);
@@ -473,6 +482,7 @@ async function stageManualUploadFile(
       connectionId: args.connectionId,
       contentType: "application/vnd.pdpp.manual-upload",
       displayName: args.connectionId ? null : args.displayName,
+      deferPublication: args.totalFiles > 1,
       onProgress: (percent) =>
         args.setState(uploadProgress(file, { currentFile, percent, phase: "uploading", totalFiles: args.totalFiles })),
     }
@@ -485,53 +495,78 @@ async function stageManualUploadFile(
   });
 }
 
+async function finishManualImportSet(
+  connectorId: string,
+  target: UploadTarget,
+  artifactIds: string[],
+  discard = false
+): Promise<{ connection_id: string; import_set_id: string; duplicate: boolean }> {
+  const url = new URL(`/_ref/connectors/${encodeURIComponent(connectorId)}/manual-upload-set`, window.location.origin);
+  if (target.connectionId) url.searchParams.set("connection_id", target.connectionId);
+  if (target.displayName) url.searchParams.set("display_name", target.displayName);
+  const result = await fetch(url, {
+    body: JSON.stringify({ artifact_ids: artifactIds, discard }),
+    credentials: "same-origin",
+    headers: { Accept: "application/json", "Content-Type": "application/json" },
+    method: "POST",
+  });
+  const text = await result.text();
+  if (result.status === 401) window.location.href = ownerLoginHref();
+  if (!result.ok) throw rejectionFromResponse(text);
+  return JSON.parse(text);
+}
+
+async function stageImportSet(
+  setup: ManualUploadSetupForForm,
+  files: File[],
+  target: UploadTarget,
+  setState: SetUploadState
+): Promise<{ connectionId: string; importSetId?: string | null; duplicate: boolean }> {
+  const artifactIds: string[] = [];
+  try {
+    for (const [index, file] of files.entries()) {
+      // Upload in sequence so progress tracks the current file and selecting several files stays streaming.
+      // biome-ignore lint/performance/noAwaitInLoops: see comment above.
+      const artifact = await stageManualUploadFile(setup, file, {
+        ...target,
+        index,
+        setState,
+        totalFiles: files.length,
+      });
+      artifactIds.push(artifact.artifact_id);
+      if (artifact.status === "failed") throw new ManualUploadRejected(artifact.error?.code);
+      if (target.connectionId && artifact.connection_id !== target.connectionId) throw new ManualUploadRejected();
+      if (files.length === 1) {
+        if (!artifact.connection_id || (!target.connectionId && artifact.status === "duplicate")) {
+          throw new ManualUploadRejected(artifact.error?.code ?? "import_file_duplicate");
+        }
+        return {
+          connectionId: artifact.connection_id,
+          importSetId: artifact.batch_id,
+          duplicate: artifact.status === "duplicate",
+        };
+      }
+    }
+    const receipt = await finishManualImportSet(setup.connector_id, target, artifactIds);
+    if (target.connectionId && receipt.connection_id !== target.connectionId) throw new ManualUploadRejected();
+    if (!target.connectionId && receipt.duplicate) throw new ManualUploadRejected("import_file_duplicate");
+    return { connectionId: receipt.connection_id, importSetId: receipt.import_set_id, duplicate: receipt.duplicate };
+  } catch (err) {
+    if (files.length > 1 && artifactIds.length > 0) {
+      await finishManualImportSet(setup.connector_id, target, artifactIds, true).catch(() => undefined);
+    }
+    throw err;
+  }
+}
+
 async function importManualUploads(
   setup: ManualUploadSetupForForm,
   files: File[],
   target: UploadTarget,
   setState: SetUploadState
 ): Promise<string> {
-  let { connectionId } = target;
-  let shouldRun = false;
-  let skippedDuplicate = false;
-  for (let index = 0; index < files.length; index += 1) {
-    const file = files[index] as File;
-    // Sequential by necessity: the connectionId resolved from staging file N
-    // (below) is passed into staging file N+1, so files can't upload in
-    // parallel without racing which upload creates the connection.
-    // biome-ignore lint/performance/noAwaitInLoops: see comment above.
-    const artifact = await stageManualUploadFile(setup, file, {
-      connectionId,
-      displayName: target.displayName,
-      index,
-      setState,
-      totalFiles: files.length,
-    });
-    if (artifact.status === "failed") {
-      throw new ManualUploadRejected(artifact.error?.code);
-    }
-    if (artifact.status === "staged" || artifact.status === "duplicate") {
-      if (!artifact.connection_id) {
-        throw new Error("Manual upload did not return a connection id.");
-      }
-      if (connectionId && artifact.connection_id !== connectionId) {
-        throw new Error("The import response names a different data source. Try again.");
-      }
-      if (!connectionId && artifact.status === "duplicate") {
-        // A new source was chosen: a copy already held by another source must not become the destination.
-        skippedDuplicate = true;
-        continue;
-      }
-      connectionId = connectionId ?? artifact.connection_id;
-      shouldRun = shouldRun || artifact.status === "staged";
-    }
-  }
-  if (!connectionId) {
-    throw new ManualUploadRejected(skippedDuplicate ? "import_file_duplicate" : undefined);
-  }
-  if (!shouldRun) {
-    return statusHref(connectionId, null);
-  }
+  const { connectionId, importSetId, duplicate } = await stageImportSet(setup, files, target, setState);
+  if (duplicate && !importSetId) return statusHref(connectionId, null);
   setState({
     ok: null,
     progress: {
@@ -542,7 +577,7 @@ async function importManualUploads(
       totalFiles: files.length,
     },
   });
-  const started = await startImportRun(connectionId);
+  const started = await startImportRun(connectionId, importSetId);
   return statusHref(connectionId, started.run_id ?? null);
 }
 

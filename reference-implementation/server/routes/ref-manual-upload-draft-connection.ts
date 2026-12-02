@@ -13,7 +13,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { closeSync, createWriteStream, openSync } from "node:fs";
-import { link, mkdir, readFile, rename, rm, stat } from "node:fs/promises";
+import { link, mkdir, readFile, readdir, rm, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { finished } from "node:stream/promises";
 import {
@@ -27,8 +27,20 @@ import {
   displayNameForConnector,
   manualUploadSetupFromManifest,
 } from "../connection-setup-plan.ts";
-import { manualUploadMaxBytes } from "../manual-upload-limits.ts";
+import { MAX_MANUAL_IMPORT_FILES, manualUploadMaxBytes } from "../manual-upload-limits.ts";
 import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract.ts";
+
+import {
+  claimManualImportSet,
+  findManualImportSet,
+  MANUAL_IMPORT_SET_TTL_MS,
+  manualImportSetDirectory,
+  manualImportSetHash,
+  markManualImportSetCleaned,
+  markManualImportSetReady,
+  releaseManualImportSet,
+  releaseRetryableImportSets,
+} from "../stores/manual-import-set-store.ts";
 
 const PATH_SEP_RE = /[\\/]/;
 const UNSAFE_FILENAME_CHARS_RE = /[^\w .-]/g;
@@ -90,9 +102,6 @@ interface ConnectorInstanceStore {
   }) => Promise<ConnectorInstance> | ConnectorInstance;
 }
 
-// Written by both createManualUploadDraftConnection and
-// validateAndStageArtifact below; each sets a different subset of the
-// optional fields.
 export interface ManualUploadDraftSourceBinding {
   readonly acquisition_method: "owner_artifact";
   readonly import_dir: string;
@@ -154,14 +163,11 @@ interface AcquisitionBatch {
 }
 
 interface AcquisitionBatchStore {
-  findByArtifactHash: (
-    ownerSubjectId: string,
-    connectorId: string,
-    artifactSha256: string
-  ) => Promise<AcquisitionBatch | null> | AcquisitionBatch | null;
+  get: (id: string) => Promise<AcquisitionBatch | null> | AcquisitionBatch | null;
   insertOwnerArtifactBatch: (record: {
     acquisitionMethod: "owner_artifact";
-    artifactSha256: string;
+    artifactSha256: string | null;
+    batchId?: string;
     connectorId: string;
     connectorInstanceId: string;
     eventTimeEnd?: string | null;
@@ -198,6 +204,7 @@ interface ManualUploadArtifact {
 }
 
 interface ManualUploadArtifactStore {
+  claimStagedForSet: (id: string, ownerEpoch: string | null) => Promise<boolean> | boolean;
   claimForSweep: (artifactId: string, currentEpoch: string | null, nowIso: string) => Promise<boolean> | boolean;
   get: (artifactId: string) => Promise<ManualUploadArtifact | null> | ManualUploadArtifact | null;
   insert: (record: {
@@ -513,7 +520,10 @@ async function stageAcceptedUpload(
     args.setup.validation?.fileBacked ?? false,
     fileName,
     maxFileBytes
-  );
+  ).catch(async (err) => {
+    await removeStagingArtifact(stagingPath);
+    throw err;
+  });
   if (validation && validation.status !== "valid") {
     await rm(stagingDir, { force: true, recursive: true }).catch(() => undefined);
     return await rejectManualUploadRequest(ctx, req, res, {
@@ -637,13 +647,17 @@ async function writeUploadBodyToPath(
 
 function manualUploadArtifactNextStep(artifact: ManualUploadArtifact): Record<string, unknown> {
   const connectionId = artifact.connectorInstanceId ?? null;
-  if (artifact.status === "staged" && connectionId) {
+  if (artifact.status === "staged" && artifact.finalPath && connectionId) {
     return {
       kind: "run_connection",
       method: "POST",
+      body: { run_admission: "setup", import_set_id: artifact.acquisitionBatchId },
       reason: "The import file is staged and ready to run.",
       url: `/_ref/connections/${encodeURIComponent(connectionId)}/run`,
     };
+  }
+  if (artifact.status === "staged") {
+    return { kind: "complete_set" };
   }
   if (artifact.status === "duplicate" && connectionId) {
     return {
@@ -692,17 +706,18 @@ async function createManualUploadDraftConnection(
   args: {
     connectorId: string;
     displayName: string;
+    artifact: Pick<ManualUploadArtifact, "fileName" | "validation">;
     ownerSubjectId: string;
     setup: NonNullable<ReturnType<typeof manualUploadSetupFromManifest>>;
   }
-): Promise<{ connection: ConnectorInstance; importDir: string; sourceBindingKey: string }> {
+): Promise<ConnectorInstance> {
   const store = ctx.createRequestConnectorInstanceStore();
   const sourceBindingKey = `manual_upload_draft_${randomBytes(24).toString("hex")}`;
   const importDir = join(ctx.importBaseDir, safePathSegment(args.connectorId), sourceBindingKey);
 
   const now = ctx.now ? ctx.now() : new Date().toISOString();
   await mkdir(importDir, { recursive: true });
-  const connection = await store.upsert({
+  return store.upsert({
     connectorId: args.connectorId,
     createdAt: now,
     displayName: args.displayName,
@@ -711,6 +726,8 @@ async function createManualUploadDraftConnection(
       acquisition_method: "owner_artifact",
       import_dir: importDir,
       import_dir_env_var: args.setup.importDirEnvVar,
+      import_validation: args.artifact.validation ?? null,
+      uploaded_file_name: args.artifact.fileName,
       kind: "manual_upload_draft",
       staged_upload: true,
     },
@@ -719,7 +736,6 @@ async function createManualUploadDraftConnection(
     status: "draft",
     updatedAt: now,
   });
-  return { connection, importDir, sourceBindingKey };
 }
 
 /**
@@ -750,6 +766,7 @@ async function validateStagedArtifact(
   fileName: string,
   maxFileBytes: number | null
 ): Promise<ManualUploadValidationResult | null> {
+  if (!kind) return null;
   if (fileBacked) {
     const fileSize = args.fileSizeBytes ?? (await stat(args.stagingPath)).size;
     const fd = openSync(args.stagingPath, "r");
@@ -781,41 +798,152 @@ async function removeStagingArtifact(stagingPath: string): Promise<void> {
   await rm(dirname(stagingPath), { force: true, recursive: true }).catch(() => undefined);
 }
 
-/**
- * Publish the file where connectors read exports. A hard link publishes the
- * complete staged bytes atomically without overwriting an earlier upload.
- * Some formats use the basename to recognize or identify the export. Keep
- * that name in its own folder on a collision so both exports stay readable.
- */
-async function publishStagedArtifact(
-  stagingPath: string,
-  importDir: string,
-  artifactId: string,
-  fileName: string,
-  acceptedExtensions: readonly string[]
-): Promise<string> {
-  const rootPath = join(importDir, fileName);
-  try {
-    await link(stagingPath, rootPath);
-    return rootPath;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
-      throw error;
-    }
+async function publishManualImportSet(
+  ctx: MountRefManualUploadDraftConnectionContext,
+  args: {
+    connectorId: string;
+    ownerSubjectId: string;
+    displayNameRaw?: string | null;
+    targetConnectionId?: string | null;
+    manifest: ConnectorManifestLike;
+    setup: NonNullable<ReturnType<typeof manualUploadSetupFromManifest>>;
+  },
+  artifacts: readonly (Pick<ManualUploadArtifact, "artifactSha256" | "fileName" | "stagingPath" | "validation"> & {
+    artifactId?: string;
+  })[]
+): Promise<{ batchId: string; connectionId: string | null; duplicate: boolean }> {
+  const pairs = artifacts.map((artifact) => [artifact.fileName, artifact.artifactSha256 ?? ""] as const);
+  if (!pairs.length || pairs.some(([, hash]) => !hash) || new Set(pairs.map(([name]) => name)).size !== pairs.length) {
+    throw Object.assign(new Error("Choose files with distinct filenames."), { code: "import_file_name_rejected" });
+  }
+  const identity = {
+    ownerSubjectId: args.ownerSubjectId,
+    connectorId: args.connectorId,
+    hash: manualImportSetHash(pairs),
+  };
+  await cleanRetryableManualImportSets(ctx.importBaseDir, undefined, identity);
+  const id = await claimManualImportSet(identity);
+  if (!id) {
+    const existing = await findManualImportSet(identity);
+    return { batchId: existing?.set_id ?? "", connectionId: existing?.connection_id ?? null, duplicate: true };
   }
 
-  const lowerName = fileName.toLowerCase();
-  const extension = acceptedExtensions.find((value) => lowerName.endsWith(value.toLowerCase()));
-  if (extension) {
-    const uniquePath = join(importDir, `${artifactId}${extension}`);
-    await link(stagingPath, uniquePath);
-    return uniquePath;
+  const directory = manualImportSetDirectory(ctx.importBaseDir, id);
+  const artifactStore = ctx.createRequestManualUploadArtifactStore();
+  try {
+    const first = artifacts[0]!;
+    const validation = artifacts.length === 1 ? (first.validation ?? null) : null;
+    const target = args.targetConnectionId
+      ? await loadManualUploadTargetConnection(ctx, {
+          connectorId: args.connectorId,
+          ownerSubjectId: args.ownerSubjectId,
+          targetConnectionId: args.targetConnectionId,
+        })
+      : null;
+
+    await mkdir(directory, { recursive: true, mode: 0o700 });
+    await Promise.all(artifacts.map((artifact) => link(artifact.stagingPath, join(directory, artifact.fileName))));
+    const connection =
+      target ??
+      (await createManualUploadDraftConnection(ctx, {
+        connectorId: args.connectorId,
+        displayName: displayNameFromRequestedOrSuggested(
+          args.displayNameRaw,
+          validation,
+          displayNameForConnector(args.connectorId, args.manifest)
+        ),
+        ownerSubjectId: args.ownerSubjectId,
+        setup: args.setup,
+        artifact: first,
+      }));
+    const connectionId = connection.connectorInstanceId;
+    await ctx.createRequestAcquisitionBatchStore().insertOwnerArtifactBatch({
+      acquisitionMethod: "owner_artifact",
+      artifactSha256: null,
+      batchId: id,
+      connectorId: args.connectorId,
+      connectorInstanceId: connectionId,
+      eventTimeEnd: validation?.date_range.end ?? null,
+      eventTimeStart: validation?.date_range.start ?? null,
+      mediaCoverage: validation && "media_coverage" in validation ? validation.media_coverage : null,
+      ownerSubjectId: args.ownerSubjectId,
+      parsedCount: artifacts.length === 1 && validation ? parsedCountFromValidation(validation) : null,
+      parserVersion: args.manifest.version ?? null,
+      receipt: artifacts.length === 1 && validation ? receiptFromValidation(validation, first.fileName) : null,
+      sourceFormat: validation?.detected_format ?? null,
+      status: "validated",
+      uploadedFileName: artifacts.length === 1 ? first.fileName : null,
+      warnings: validation && "warnings" in validation ? validation.warnings : [],
+    });
+    if (!(await markManualImportSetReady(id, connectionId))) {
+      throw new Error("The import expired before it was ready to run.");
+    }
+    await Promise.all(
+      artifacts.map(async (artifact) => {
+        if (!artifact.artifactId) return;
+        await artifactStore.update(artifact.artifactId, {
+          acquisitionBatchId: id,
+          connectorInstanceId: connectionId,
+          finalPath: join(directory, artifact.fileName),
+          status: "staged",
+          validation: artifact.validation ?? null,
+        });
+      })
+    );
+    return { batchId: id, connectionId, duplicate: false };
+  } catch (err) {
+    if (await releaseManualImportSet(id)) {
+      await rm(directory, { force: true, recursive: true });
+      await markManualImportSetCleaned(id);
+    }
+    throw err;
   }
-  const artifactDir = join(importDir, artifactId);
-  await mkdir(artifactDir, { recursive: true });
-  const uniquePath = join(artifactDir, fileName);
-  await link(stagingPath, uniquePath);
-  return uniquePath;
+}
+
+export async function cleanRetryableManualImportSets(
+  baseDir: string,
+  now?: string,
+  identity?: Parameters<typeof releaseRetryableImportSets>[1]
+): Promise<void> {
+  const released = await releaseRetryableImportSets(now, identity);
+  await Promise.all(
+    released.map(async ({ set_id }) => {
+      await rm(manualImportSetDirectory(baseDir, set_id), { force: true, recursive: true });
+      await markManualImportSetCleaned(set_id);
+    })
+  );
+}
+
+// Includes a browser that closed before finalization and a process that stopped printing the
+// receipt before an artifact row was written. Only directories below the staging tree are eligible.
+export async function cleanExpiredManualUploadStaging(baseDir: string, now = Date.now()): Promise<void> {
+  const staging = join(baseDir, "_staging");
+  const namespaces = await readdir(staging, { withFileTypes: true }).catch((err: NodeJS.ErrnoException) => {
+    if (err.code === "ENOENT") return [];
+    throw err;
+  });
+  await Promise.all(
+    namespaces
+      .filter((entry) => entry.isDirectory())
+      .map(async ({ name }) => {
+        const namespace = join(staging, name);
+        const entries = await readdir(namespace, { withFileTypes: true });
+        await Promise.all(
+          entries
+            .filter((entry) => entry.isDirectory())
+            .map(async (entry) => {
+              const directory = join(namespace, entry.name);
+              const info = await stat(directory).catch((err: NodeJS.ErrnoException) => {
+                if (err.code === "ENOENT") return null;
+                throw err;
+              });
+              if (info && info.mtimeMs <= now - MANUAL_IMPORT_SET_TTL_MS) {
+                await rm(directory, { recursive: true, force: true });
+              }
+            })
+        );
+      })
+  );
 }
 
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: staging is the transaction boundary for validation, dedupe, target-source resolution, file movement, and artifact status updates.
@@ -824,6 +952,7 @@ async function validateAndStageArtifact(
   args: {
     artifactId: string;
     connectorId: string;
+    deferPublication?: boolean;
     displayNameRaw?: string | null;
     fileName: string;
     manifest: ConnectorManifestLike;
@@ -863,106 +992,22 @@ async function validateAndStageArtifact(
       return;
     }
 
-    const acquisitionStore = ctx.createRequestAcquisitionBatchStore();
-    if (validation?.file_sha256) {
-      const existingBatch = await findImportedArtifact(
-        acquisitionStore,
-        args.ownerSubjectId,
-        args.connectorId,
-        validation.file_sha256
-      );
-      if (existingBatch) {
-        await artifactStore.update(args.artifactId, {
-          acquisitionBatchId: existingBatch.batchId,
-          connectorInstanceId: existingBatch.connectorInstanceId,
-          status: "duplicate",
-          validation: {
-            ...validation,
-            remediation:
-              validation.remediation ??
-              "This file was already imported. Review the existing coverage receipt instead of running another import.",
-            status: "duplicate",
-          } as ManualUploadValidationResult,
-        });
-        await removeStagingArtifact(artifact.stagingPath);
-        return;
-      }
+    if (args.deferPublication) {
+      await artifactStore.update(args.artifactId, { status: "staged", validation });
+      return;
     }
 
-    const targetConnection = args.targetConnectionId
-      ? await loadManualUploadTargetConnection(ctx, {
-          connectorId: args.connectorId,
-          ownerSubjectId: args.ownerSubjectId,
-          targetConnectionId: args.targetConnectionId,
-        })
-      : null;
-    const connection =
-      targetConnection === null
-        ? {
-            ...(await createManualUploadDraftConnection(ctx, {
-              connectorId: args.connectorId,
-              displayName: displayNameFromRequestedOrSuggested(
-                args.displayNameRaw,
-                validation,
-                displayNameForConnector(args.connectorId, args.manifest)
-              ),
-              ownerSubjectId: args.ownerSubjectId,
-              setup: args.setup,
-            })),
-            targetConnection: null,
-          }
-        : {
-            connection: targetConnection,
-            importDir: readImportDirFromConnection(targetConnection),
-            targetConnection,
-          };
-    if (!connection.importDir) {
-      throw Object.assign(
-        new Error(`Connection '${args.targetConnectionId}' is missing a manual-upload import directory.`),
-        {
-          code: "manual_upload_connection_required",
-        }
-      );
+    const result = await publishManualImportSet(ctx, args, [{ ...artifact, validation }]);
+    if (result.duplicate) {
+      await artifactStore.update(args.artifactId, {
+        acquisitionBatchId: result.connectionId ? result.batchId : null,
+        connectorInstanceId: result.connectionId,
+        error: { code: "import_file_duplicate" },
+        status: "duplicate",
+        validation,
+      });
     }
-    const basenameIdentifiesSource = validation && "source_identity" in validation && validation.source_identity;
-    const exactFileName = args.setup.acceptedFileNames.some((name) => name.toLowerCase() === args.fileName.toLowerCase());
-    const finalPath = await publishStagedArtifact(
-      artifact.stagingPath,
-      connection.importDir,
-      args.artifactId,
-      args.fileName,
-      basenameIdentifiesSource || exactFileName ? [] : args.setup.acceptedFileExtensions
-    );
-    // The destination now owns the bytes; release the temporary staging entry.
     await removeStagingArtifact(artifact.stagingPath);
-    const batch = validation?.file_sha256
-      ? await acquisitionStore.insertOwnerArtifactBatch({
-          acquisitionMethod: "owner_artifact",
-          artifactSha256: validation.file_sha256,
-          connectorId: args.connectorId,
-          connectorInstanceId: connection.connection.connectorInstanceId,
-          eventTimeEnd: validation.date_range.end,
-          eventTimeStart: validation.date_range.start,
-          mediaCoverage: "media_coverage" in validation ? validation.media_coverage : null,
-          ownerSubjectId: args.ownerSubjectId,
-          parsedCount: parsedCountFromValidation(validation),
-          parserVersion: args.manifest.version ?? null,
-          receipt: receiptFromValidation(validation, args.fileName),
-          sourceFormat: validation.detected_format,
-          status: "validated",
-          uploadedFileName: args.fileName,
-          warnings: "warnings" in validation ? validation.warnings : [],
-        })
-      : null;
-
-    await artifactStore.update(args.artifactId, {
-      // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
-      acquisitionBatchId: batch?.batchId ?? null,
-      connectorInstanceId: connection.connection.connectorInstanceId,
-      finalPath,
-      status: "staged",
-      validation,
-    });
   } catch (err) {
     await artifactStore.update(args.artifactId, {
       error: {
@@ -982,17 +1027,6 @@ async function validateAndStageArtifact(
   }
 }
 
-/** Validation is only a file check. Deduplicate after a sync stores records. */
-async function findImportedArtifact(
-  store: AcquisitionBatchStore,
-  ownerSubjectId: string,
-  connectorId: string,
-  sha256: string
-): Promise<AcquisitionBatch | null> {
-  const batch = await store.findByArtifactHash(ownerSubjectId, connectorId, sha256);
-  return batch && (batch.acceptedCount ?? 0) > 0 ? batch : null;
-}
-
 async function sendValidationPreviewResponse(
   ctx: MountRefManualUploadDraftConnectionContext,
   req: RouteRequest,
@@ -1004,16 +1038,20 @@ async function sendValidationPreviewResponse(
     fileName: string;
     ownerSubjectId: string;
     validation: ManualUploadValidationResult | null;
+    sha256: string;
   }
 ): Promise<void> {
   let duplicateBatch: AcquisitionBatch | null = null;
-  if (args.validation?.file_sha256 && args.validation.status === "valid") {
-    duplicateBatch = await findImportedArtifact(
-      args.acquisitionStore,
-      args.ownerSubjectId,
-      args.connectorId,
-      args.validation.file_sha256
+  if (!args.validation || args.validation.status === "valid") {
+    const set = await findManualImportSet(
+      {
+        connectorId: args.connectorId,
+        ownerSubjectId: args.ownerSubjectId,
+        hash: manualImportSetHash([[args.fileName, args.sha256]]),
+      },
+      true
     );
+    duplicateBatch = set ? await args.acquisitionStore.get(set.set_id) : null;
   }
   await emitManualUploadAudit(ctx, req, res, {
     // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
@@ -1059,190 +1097,6 @@ async function sendValidationPreviewResponse(
             status: "duplicate",
           }
         : args.validation,
-  });
-}
-
-async function maybeSendKnownArtifactResponse(
-  ctx: MountRefManualUploadDraftConnectionContext,
-  req: RouteRequest,
-  res: RouteResponse,
-  args: {
-    acquisitionStore: AcquisitionBatchStore;
-    connectorId: string;
-    displayName: string;
-    fileName: string;
-    ownerSubjectId: string;
-    validation: ManualUploadValidationResult | null;
-  }
-): Promise<boolean> {
-  if (!(args.validation?.file_sha256 && args.validation.status === "valid")) {
-    return false;
-  }
-  const existingBatch = await findImportedArtifact(
-    args.acquisitionStore,
-    args.ownerSubjectId,
-    args.connectorId,
-    args.validation.file_sha256
-  );
-  if (!existingBatch) {
-    return false;
-  }
-  await emitManualUploadAudit(ctx, req, res, {
-    connectionId: existingBatch.connectorInstanceId,
-    connectorId: args.connectorId,
-    operation: "create",
-    outcome: "succeeded",
-    ownerSubjectId: args.ownerSubjectId,
-  });
-  res.status(200).json({
-    batch_id: existingBatch.batchId,
-    connection_id: existingBatch.connectorInstanceId,
-    connector_id: args.connectorId,
-    connector_instance_id: existingBatch.connectorInstanceId,
-    display_name: args.displayName,
-    next_step: {
-      kind: "show_status",
-      method: "GET",
-      reason: "This exact artifact is already known. Review the existing coverage receipt.",
-      url: `/_ref/connections/${encodeURIComponent(existingBatch.connectorInstanceId)}/setup-status`,
-    },
-    object: "manual_upload_known_artifact",
-    receipt: publicBatchReceipt(existingBatch),
-    status: existingBatch.status,
-    uploaded_file_name: args.fileName,
-    validation: {
-      ...args.validation,
-      remediation:
-        args.validation.remediation ??
-        "This file was already imported. Review the existing coverage receipt instead of running another import.",
-      status: "duplicate",
-    },
-  });
-  return true;
-}
-
-async function createAndSendDraftResponse(
-  ctx: MountRefManualUploadDraftConnectionContext,
-  req: RouteRequest,
-  res: RouteResponse,
-  args: {
-    acquisitionStore: AcquisitionBatchStore;
-    connectorId: string;
-    displayName: string;
-    fileName: string;
-    manifest: ConnectorManifestLike;
-    ownerSubjectId: string;
-    setup: NonNullable<ReturnType<typeof manualUploadSetupFromManifest>>;
-    stagingPath: string;
-    targetConnectionId?: string | null;
-    validation: ManualUploadValidationResult | null;
-  }
-): Promise<void> {
-  const store = ctx.createRequestConnectorInstanceStore();
-  const targetConnection = args.targetConnectionId
-    ? await resolveManualUploadTargetConnection(ctx, req, res, {
-        connectorId: args.connectorId,
-        operation: "create",
-        ownerSubjectId: args.ownerSubjectId,
-        store,
-        targetConnectionId: args.targetConnectionId,
-      })
-    : null;
-  if (args.targetConnectionId && !targetConnection) {
-    await removeStagingArtifact(args.stagingPath);
-    return;
-  }
-  const sourceBindingKey =
-    targetConnection?.sourceBindingKey ?? `manual_upload_draft_${randomBytes(24).toString("hex")}`;
-  const importDir =
-    readImportDirFromConnection(targetConnection) ??
-    join(ctx.importBaseDir, safePathSegment(args.connectorId), sourceBindingKey);
-  const now = ctx.now ? ctx.now() : new Date().toISOString();
-  await mkdir(importDir, { recursive: true });
-  // rename() is a same-filesystem metadata move (both stagingPath and
-  // importDir live under ctx.importBaseDir), not a copy -- the staged bytes
-  // are never re-read or re-written here, matching the staged-artifact
-  // route's own rename()-out-of-staging pattern.
-  await rename(args.stagingPath, join(importDir, args.fileName));
-  await removeStagingArtifact(args.stagingPath);
-
-  let instance: ConnectorInstance;
-  if (targetConnection) {
-    instance = targetConnection;
-  } else {
-    try {
-      instance = await store.upsert({
-        connectorId: args.connectorId,
-        createdAt: now,
-        displayName: args.displayName,
-        ownerSubjectId: args.ownerSubjectId,
-        sourceBinding: {
-          acquisition_method: "owner_artifact",
-          import_dir: importDir,
-          import_dir_env_var: args.setup.importDirEnvVar,
-          import_validation: args.validation,
-          kind: "manual_upload_draft",
-          uploaded_file_name: args.fileName,
-        },
-        sourceBindingKey,
-        sourceKind: "manual",
-        status: "draft",
-        updatedAt: now,
-      });
-    } catch (err) {
-      await rm(importDir, { force: true, recursive: true }).catch(() => undefined);
-      throw err;
-    }
-  }
-
-  const connectionId = instance.connectorInstanceId;
-  const responseDisplayName = targetConnection?.displayName ?? args.displayName;
-  const acquisitionBatch = args.validation?.file_sha256
-    ? await args.acquisitionStore.insertOwnerArtifactBatch({
-        acquisitionMethod: "owner_artifact",
-        artifactSha256: args.validation.file_sha256,
-        connectorId: args.connectorId,
-        connectorInstanceId: connectionId,
-        eventTimeEnd: args.validation.date_range.end,
-        eventTimeStart: args.validation.date_range.start,
-        mediaCoverage: "media_coverage" in args.validation ? args.validation.media_coverage : null,
-        ownerSubjectId: args.ownerSubjectId,
-        parsedCount: parsedCountFromValidation(args.validation),
-        parserVersion: args.manifest.version ?? null,
-        receipt: receiptFromValidation(args.validation, args.fileName),
-        sourceFormat: args.validation.detected_format,
-        status: "validated",
-        uploadedFileName: args.fileName,
-        warnings: "warnings" in args.validation ? args.validation.warnings : [],
-      })
-    : null;
-
-  await emitManualUploadAudit(ctx, req, res, {
-    connectionId,
-    connectorId: args.connectorId,
-    operation: "create",
-    outcome: "succeeded",
-    ownerSubjectId: args.ownerSubjectId,
-  });
-  res.status(201).json({
-    // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
-    batch_id: acquisitionBatch?.batchId ?? null,
-    connection_id: connectionId,
-    connector_id: args.connectorId,
-    connector_instance_id: connectionId,
-    display_name: responseDisplayName,
-    next_step: {
-      kind: "run_connection",
-      method: "POST",
-      reason: targetConnection
-        ? "Run this import for the existing manual-upload connection."
-        : "Start the first sync for this manual-upload connection. The connection stays invisible until its first successful ingest.",
-      url: `/_ref/connections/${encodeURIComponent(connectionId)}/run`,
-    },
-    object: "manual_upload_draft_connection",
-    status: instance.status,
-    uploaded_file_name: args.fileName,
-    validation: args.validation,
   });
 }
 
@@ -1467,6 +1321,7 @@ function mountPostValidationPreview(app: AppLike, ctx: MountRefManualUploadDraft
             requestedOrSuggestedDisplayName(req, upload.validation, displayNameForConnector(connectorId, manifest)),
           fileName: upload.fileName,
           ownerSubjectId,
+          sha256: upload.sha256,
           validation: upload.validation,
         });
       } catch (err) {
@@ -1611,6 +1466,7 @@ function mountPostStagedArtifact(app: AppLike, ctx: MountRefManualUploadDraftCon
             validateAndStageArtifact(ctx, {
               artifactId,
               connectorId,
+              deferPublication: firstQueryValue(req.query?.defer_publication) === "true",
               displayNameRaw: rawDisplayName,
               fileName,
               manifest,
@@ -1635,6 +1491,7 @@ function mountPostStagedArtifact(app: AppLike, ctx: MountRefManualUploadDraftCon
         });
         res.status(202).json(publicArtifact(artifact));
       } catch (err) {
+        if (stagingPath) await removeStagingArtifact(stagingPath);
         // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
         if ((err as { code?: unknown })?.code === "manual_upload_too_large" && ownerSubjectId) {
           await rejectManualUploadRequest(ctx, req, res, {
@@ -1661,10 +1518,126 @@ function mountPostStagedArtifact(app: AppLike, ctx: MountRefManualUploadDraftCon
           });
           return;
         }
-        if (stagingPath) {
-          await rm(stagingPath, { force: true }).catch(() => undefined);
-        }
         ctx.handleError(res, err);
+      }
+    }
+  );
+}
+
+function mountPostManualImportSet(app: AppLike, ctx: MountRefManualUploadDraftConnectionContext): void {
+  app.post(
+    "/_ref/connectors/:connectorId/manual-upload-set",
+    ctx.requireOwnerSession,
+    async (req: RouteRequest, res: RouteResponse): Promise<void> => {
+      const rawConnectorId = decodeURIComponent(req.params.connectorId as string);
+      const connectorId = ctx.canonicalConnectorKey(rawConnectorId) ?? rawConnectorId;
+      const ownerSubjectId = ctx.getOwnerSubjectId(req);
+      if (req.is?.("application/json") === false) {
+        ctx.pdppError(res, 415, "manual_upload_invalid_set", "Choose the files again.");
+        return;
+      }
+      const body = req.body as { artifact_ids?: unknown; discard?: unknown } | null;
+      const ids = body?.artifact_ids;
+      if (
+        !Array.isArray(ids) ||
+        !ids.length ||
+        ids.length > MAX_MANUAL_IMPORT_FILES ||
+        new Set(ids).size !== ids.length ||
+        ids.some((id) => typeof id !== "string" || !ARTIFACT_ID_RE.test(id))
+      ) {
+        ctx.pdppError(res, 400, "manual_upload_invalid_set", `Choose up to ${MAX_MANUAL_IMPORT_FILES} files for one import.`);
+        return;
+      }
+      const artifactStore = ctx.createRequestManualUploadArtifactStore();
+      const pending: ManualUploadArtifact[] = [];
+      const locked: ManualUploadArtifact[] = [];
+      const cleanUnpublished = () =>
+        Promise.all(
+          locked.splice(0).map(async (artifact) => {
+            const current = await artifactStore.get(artifact.artifactId);
+            if (current?.status === "validating") await artifactStore.update(artifact.artifactId, { status: "failed" });
+            await removeStagingArtifact(artifact.stagingPath);
+          })
+        );
+      try {
+        const artifacts = await Promise.all(ids.map((id: string) => artifactStore.get(id)));
+        for (const artifact of artifacts) {
+          if (
+            artifact &&
+            artifact.ownerSubjectId === ownerSubjectId &&
+            artifact.connectorId === connectorId &&
+            (artifact.status === "staged" || artifact.status === "failed") &&
+            !artifact.finalPath
+          ) {
+            pending.push(artifact);
+          }
+        }
+        if (pending.length !== ids.length) {
+          ctx.pdppError(res, 404, "manual_upload_artifact_not_found", "Choose the files again.");
+          return;
+        }
+        for (const artifact of pending.sort((a, b) => a.artifactId.localeCompare(b.artifactId))) {
+          if (artifact.status !== "staged") continue;
+          // Acquire in a stable order. A replay or overlapping set cannot remove the winner's bytes.
+          // biome-ignore lint/performance/noAwaitInLoops: the lock order must stay deterministic.
+          if (!(await artifactStore.claimStagedForSet(artifact.artifactId, currentBootEpochId()))) {
+            ctx.pdppError(res, 409, "import_file_duplicate", "These files were already uploaded.");
+            return;
+          }
+          locked.push(artifact);
+        }
+        if (body?.discard === true) {
+          await cleanUnpublished();
+          res.status(200).json({ discarded: true });
+          return;
+        }
+        const failed = pending.find((artifact) => artifact.status === "failed");
+        if (failed) {
+          await cleanUnpublished();
+          const error = failed.error as { code?: string; message?: string } | null;
+          ctx.pdppError(
+            res,
+            400,
+            error?.code ?? "manual_upload_invalid_set",
+            error?.message ?? "Choose a different export."
+          );
+          return;
+        }
+
+        const manifest = await resolveManualUploadConnectorManifest(ctx, connectorId);
+        const setup = await requireManualUploadSetup(ctx, req, res, { connectorId, manifest, ownerSubjectId });
+        if (!setup) return;
+        const targetConnectionId = optionalConnectionId(req);
+        if (pending.some((artifact) => (artifact.connectorInstanceId ?? null) !== targetConnectionId)) {
+          ctx.pdppError(res, 400, "manual_upload_invalid_set", "Choose the files again for this source.");
+          return;
+        }
+        const result = await publishManualImportSet(
+          ctx,
+          {
+            connectorId,
+            ownerSubjectId,
+            manifest,
+            setup,
+            targetConnectionId,
+            displayNameRaw: firstQueryValue(req.query?.display_name),
+          },
+          pending
+        );
+        await cleanUnpublished();
+        if (result.duplicate && !result.connectionId) {
+          ctx.pdppError(res, 409, "import_file_duplicate", "These files were already uploaded.");
+          return;
+        }
+        res.status(result.duplicate ? 200 : 201).json({
+          connection_id: result.connectionId,
+          import_set_id: result.batchId,
+          duplicate: result.duplicate,
+        });
+      } catch (err) {
+        ctx.handleError(res, err);
+      } finally {
+        await cleanUnpublished();
       }
     }
   );
@@ -1713,39 +1686,75 @@ function mountPostDraftConnection(app: AppLike, ctx: MountRefManualUploadDraftCo
           upload.validation,
           displayNameForConnector(connectorId, manifest)
         );
-        const acquisitionStore = ctx.createRequestAcquisitionBatchStore();
-        const known = await maybeSendKnownArtifactResponse(ctx, req, res, {
-          acquisitionStore,
-          connectorId,
-          displayName,
-          fileName: upload.fileName,
-          ownerSubjectId,
-          validation: upload.validation,
-        });
-        if (known) {
-          // Already imported under this hash -- the newly-staged copy is
-          // redundant, not a source of truth for anything. Cleaned up in
-          // `finally` below like every other exit path.
+        const targetConnectionId = optionalConnectionId(req);
+        const target = targetConnectionId
+          ? await resolveManualUploadTargetConnection(ctx, req, res, {
+              connectorId,
+              ownerSubjectId,
+              operation: "create",
+              targetConnectionId,
+              store: ctx.createRequestConnectorInstanceStore(),
+            })
+          : null;
+        if (targetConnectionId && !target) return;
+
+        const result = await publishManualImportSet(
+          ctx,
+          {
+            connectorId,
+            ownerSubjectId,
+            manifest,
+            setup,
+            targetConnectionId,
+            displayNameRaw: displayName,
+          },
+          [
+            {
+              artifactSha256: upload.sha256,
+              fileName: upload.fileName,
+              stagingPath: upload.stagingPath,
+              validation: upload.validation,
+            },
+          ]
+        );
+        const connectionId = result.connectionId;
+        if (result.duplicate && !connectionId) {
+          ctx.pdppError(res, 409, "import_file_duplicate", "This file was already uploaded.");
           return;
         }
-        // createAndSendDraftResponse takes ownership of stagingPath from
-        // here: it rename()s it into the connection's real import
-        // directory (or cleans it up itself if the target-connection
-        // resolution fails) -- clear the local reference so this
-        // function's `finally` does not ALSO try to remove a path that
-        // either no longer exists (moved) or was already removed.
-        stagingPath = null;
-        await createAndSendDraftResponse(ctx, req, res, {
-          acquisitionStore,
+        if (!connectionId) throw new Error("The import did not return a source.");
+        const batch = await ctx.createRequestAcquisitionBatchStore().get(result.batchId);
+        await emitManualUploadAudit(ctx, req, res, {
+          connectionId,
           connectorId,
-          displayName,
-          fileName: upload.fileName,
-          manifest,
+          operation: "create",
+          outcome: "succeeded",
           ownerSubjectId,
-          setup,
-          stagingPath: upload.stagingPath,
-          targetConnectionId: optionalConnectionId(req),
-          validation: upload.validation,
+        });
+        res.status(result.duplicate ? 200 : 201).json({
+          batch_id: result.batchId,
+          connection_id: connectionId,
+          connector_id: connectorId,
+          connector_instance_id: connectionId,
+          display_name: target?.displayName ?? displayName,
+          next_step: result.duplicate
+            ? {
+                kind: "show_status",
+                method: "GET",
+                url: `/_ref/connections/${encodeURIComponent(connectionId)}/setup-status`,
+              }
+            : {
+                kind: "run_connection",
+                method: "POST",
+                body: { run_admission: "setup", import_set_id: result.batchId },
+                url: `/_ref/connections/${encodeURIComponent(connectionId)}/run`,
+              },
+          object: result.duplicate ? "manual_upload_known_artifact" : "manual_upload_draft_connection",
+          receipt: batch ? publicBatchReceipt(batch) : null,
+          status: result.duplicate ? batch?.status : (target?.status ?? "draft"),
+          uploaded_file_name: upload.fileName,
+          validation:
+            result.duplicate && upload.validation ? { ...upload.validation, status: "duplicate" } : upload.validation,
         });
       } catch (err) {
         ctx.handleError(res, err);
@@ -1870,11 +1879,10 @@ function bodyAsBuffer(body: unknown): Buffer | null {
 }
 
 function normalizeFileName(raw: string | null | undefined): string | null {
-  if (!raw || PATH_SEP_RE.test(raw)) {
+  if (!raw || PATH_SEP_RE.test(raw) || /[\x00-\x1f\x7f:]/.test(raw)) {
     return null;
   }
-  const clean = raw.replace(UNSAFE_FILENAME_CHARS_RE, "_").trim();
-  return clean.length > 0 && clean !== "." && clean !== ".." ? clean : null;
+  return raw.trim().length > 0 && raw !== "." && raw !== ".." ? raw : null;
 }
 
 function safePathSegment(raw: string): string {
@@ -1988,6 +1996,7 @@ export function mountRefManualUploadDraftConnection(
   mountGetSetup(app, ctx);
   mountGetStagedArtifact(app, ctx);
   mountPostStagedArtifact(app, ctx);
+  mountPostManualImportSet(app, ctx);
   mountPostValidationPreview(app, ctx);
   mountPostDraftConnection(app, ctx);
 }

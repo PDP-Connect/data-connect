@@ -45,6 +45,13 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { reconcileAbandonedManualUploadArtifactsAtBoot } from "../server/routes/ref-manual-upload-draft-connection.ts";
+import {
+  claimManualImportSet,
+  findManualImportSet,
+  markManualImportSetReady,
+  prepareManualImportRun,
+  releaseRetryableImportSets,
+} from "../server/stores/manual-import-set-store.ts";
 import { createPostgresManualUploadArtifactStore } from "../server/stores/manual-upload-artifact-store.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
@@ -96,6 +103,50 @@ if (POSTGRES_URL) {
       );
     };
   }
+
+  test(
+    "[postgres] one claim wins before publication and one wins again after an empty run",
+    withPostgresFixture(async () => {
+      const identity = { ownerSubjectId: "owner_local", connectorId: CONNECTOR_ID, hash: "same-set" };
+      const initial = await Promise.all(Array.from({ length: 6 }, () => claimManualImportSet(identity)));
+      const winners = initial.filter((id): id is string => id !== null);
+      assert.equal(winners.length, 1);
+      const id = winners[0]!;
+      const otherOwner = await claimManualImportSet({ ...identity, ownerSubjectId: "another-owner" });
+      assert.ok(otherOwner, "a different owner can import the same set");
+      const now = new Date().toISOString();
+      await postgresQuery(
+        `INSERT INTO connector_instances(
+        connector_instance_id, owner_subject_id, connector_id, display_name, source_kind, source_binding_key, created_at, updated_at
+      ) VALUES ('cin_pg_set', $1, $2, 'File source', 'manual', 'file-source', $3, $3)`,
+        [identity.ownerSubjectId, CONNECTOR_ID, now]
+      );
+      assert.equal(await markManualImportSetReady(id, "cin_pg_set"), true);
+      const run = await prepareManualImportRun({
+        connectionId: "cin_pg_set",
+        ownerSubjectId: identity.ownerSubjectId,
+        setId: id,
+      });
+      assert.ok(run?.start);
+      assert.equal(await claimManualImportSet(identity), null);
+      await postgresQuery(
+        `INSERT INTO run_history(run_id, connector_instance_id, connector_id, source_json, status, started_at, completed_at)
+       VALUES ($1, 'cin_pg_set', $2, '{}', 'succeeded', $3, $3)`,
+        [run.runId, CONNECTOR_ID, now]
+      );
+      assert.equal(await findManualImportSet(identity, true), null);
+      const retried = await Promise.all(
+        Array.from({ length: 6 }, async () => {
+          await releaseRetryableImportSets(now, identity);
+          return claimManualImportSet(identity);
+        })
+      );
+      const retryWinners = retried.filter((next): next is string => next !== null);
+      assert.equal(retryWinners.length, 1);
+      assert.notEqual(retryWinners[0], id);
+      assert.equal((await findManualImportSet(identity))?.set_id, retryWinners[0]);
+    })
+  );
 
   function insertArtifact(
     overrides: Partial<Parameters<ReturnType<typeof createPostgresManualUploadArtifactStore>["insert"]>[0]> & {

@@ -131,6 +131,7 @@ interface NormalizedPatch {
 const IN_FLIGHT_STATUSES = ["uploaded", "validating"] as const;
 
 export interface SqliteManualUploadArtifactStore {
+  claimStagedForSet: (artifactId: string, ownerEpoch: string | null) => boolean;
   claimForSweep: (artifactId: string, currentEpoch: string | null, nowIso: string) => boolean;
   get: (artifactId: string) => ManualUploadArtifact | null;
   insert: (record: ManualUploadArtifactInsert) => ManualUploadArtifact | null;
@@ -140,6 +141,7 @@ export interface SqliteManualUploadArtifactStore {
 }
 
 export interface PostgresManualUploadArtifactStore {
+  claimStagedForSet: (artifactId: string, ownerEpoch: string | null) => Promise<boolean>;
   claimForSweep: (artifactId: string, currentEpoch: string | null, nowIso: string) => Promise<boolean>;
   get: (artifactId: string) => Promise<ManualUploadArtifact | null>;
   insert: (record: ManualUploadArtifactInsert) => Promise<ManualUploadArtifact | null>;
@@ -304,6 +306,15 @@ function postgresNotOwnedByEpoch(
 
 export function createSqliteManualUploadArtifactStore(): SqliteManualUploadArtifactStore {
   return {
+    claimStagedForSet(artifactId: string, ownerEpoch: string | null): boolean {
+      // REVIEWED-DYNAMIC: this compare-and-set protects the bytes backing a staged file.
+      return (
+        execDynamicSqlAcknowledged(
+          "UPDATE manual_upload_artifacts SET status = 'validating', owner_epoch = ? WHERE artifact_id = ? AND status = 'staged' AND final_path IS NULL",
+          [ownerEpoch, artifactId]
+        ).changes > 0
+      );
+    },
     claimForSweep(artifactId: string, currentEpoch: string | null, nowIso: string): boolean {
       const guard = sqliteNotOwnedByEpoch(currentEpoch);
       const result = execDynamicSqlAcknowledged(
@@ -423,6 +434,13 @@ export function createSqliteManualUploadArtifactStore(): SqliteManualUploadArtif
 
 export function createPostgresManualUploadArtifactStore(): PostgresManualUploadArtifactStore {
   return {
+    async claimStagedForSet(artifactId: string, ownerEpoch: string | null): Promise<boolean> {
+      const result = await postgresQuery(
+        "UPDATE manual_upload_artifacts SET status = 'validating', owner_epoch = $1 WHERE artifact_id = $2 AND status = 'staged' AND final_path IS NULL",
+        [ownerEpoch, artifactId]
+      );
+      return (result.rowCount ?? 0) > 0;
+    },
     async claimForSweep(artifactId: string, currentEpoch: string | null, nowIso: string): Promise<boolean> {
       const placeholders = IN_FLIGHT_STATUSES.map((_, i) => `$${i + 4}`).join(", ");
       const guard = postgresNotOwnedByEpoch(currentEpoch, `$${IN_FLIGHT_STATUSES.length + 4}`);

@@ -15,6 +15,11 @@ import { readShippedManifests } from "./helpers/shipped-manifests.ts";
 import { listSpineEventsPage, type SpineEventRecord } from "../lib/spine.ts";
 import { getDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
+import {
+  cleanExpiredManualUploadStaging,
+  cleanRetryableManualImportSets,
+} from "../server/routes/ref-manual-upload-draft-connection.ts";
+import { MANUAL_IMPORT_SET_TTL_MS } from "../server/stores/manual-import-set-store.ts";
 
 const OWNER_PASSWORD = "manual-upload-owner-password";
 const OWNER_SUBJECT_ID = "owner_local";
@@ -187,6 +192,7 @@ const VALID_TIMELINE_BODY = JSON.stringify({
 interface UploadOptions {
   connectionId?: string;
   displayName?: string;
+  deferPublication?: boolean;
 }
 
 // biome-ignore lint/suspicious/useAwait: localized test assertion preserves its explicit contract.
@@ -262,6 +268,7 @@ async function stageUpload(
   if (options.displayName) {
     url.searchParams.set("display_name", options.displayName);
   }
+  if (options.deferPublication) url.searchParams.set("defer_publication", "true");
   return fetchJson(url, {
     body,
     headers: {
@@ -297,6 +304,8 @@ interface ManualUploadBody {
   accepted_file_names?: string[];
   acquisition_methods?: { platform?: string; posture?: string }[];
   artifact_id?: string;
+  batch_id?: string;
+  import_set_id?: string;
   connection_id?: string | null;
   connector_id?: string;
   data?: {
@@ -526,7 +535,12 @@ test("owner upload creates an invisible draft with connection-scoped import bind
     assert.equal(binding.import_validation.estimated_points, 1);
     assert.equal(binding.uploaded_file_name, "Timeline.json");
     assert.ok(binding.import_dir.startsWith(join(tmp, "imports", "google-maps")), binding.import_dir);
-    assert.equal(readFileSync(join(binding.import_dir, "Timeline.json"), "utf8"), VALID_TIMELINE_BODY);
+    assert.deepEqual(readdirSync(binding.import_dir), []);
+    assert.ok(createdBody.batch_id);
+    assert.equal(
+      readFileSync(join(tmp, "imports", "_sets", createdBody.batch_id, "Timeline.json"), "utf8"),
+      VALID_TIMELINE_BODY
+    );
 
     const batch = getDb()
       .prepare(
@@ -545,7 +559,7 @@ test("owner upload creates an invisible draft with connection-scoped import bind
     assert.equal(batch.acquisition_method, "owner_artifact");
     assert.equal(batch.connector_instance_id, connectionId);
     // biome-ignore lint/performance/useTopLevelRegex: localized test assertion preserves its explicit contract.
-    assert.match(batch.artifact_sha256, /^[0-9a-f]{64}$/);
+    assert.equal(batch.artifact_sha256, null);
     assert.equal(batch.parsed_count, 1);
     assert.equal(batch.accepted_count, 0);
     assert.equal(batch.status, "validated");
@@ -639,13 +653,20 @@ const STRAVA_ROWS = [
   '1002,"Nov 25, 2026, 8:00:00 AM",Meadow Loop,Ride,Practice activity,1800,11.50,1560,40,1800,11500',
 ].join("\n");
 
+const APPLE_EXPORT = `<?xml version="1.0" encoding="UTF-8"?>
+<HealthData locale="en_US">
+<ExportDate value="2026-09-01 12:00:00 -0500"/>
+<Record type="HKQuantityTypeIdentifierStepCount" sourceName="Practice" unit="count" creationDate="2026-06-05 08:00:00 -0500" startDate="2026-06-05 08:00:00 -0500" endDate="2026-06-05 08:05:00 -0500" value="120"/>
+</HealthData>`;
+
 for (const [connector, stream, fileName, body, count] of [
+  ["apple_health", "activity", "export.xml", APPLE_EXPORT, 1],
   ["strava", "activities", "activities.csv", STRAVA_ROWS, 2],
   ["whatsapp", "messages", "WhatsApp Chat - Practice.txt", "[6/5/24, 9:15:22 AM] Practice: Hello there", 1],
   ["google_maps", "timeline_points", "Timeline.json", VALID_TIMELINE_BODY, 1],
 ] as const) {
   test(`staged browser upload reaches the shipped ${connector} connector`, async () => {
-    await withServer(async ({ asUrl }) => {
+    await withServer(async ({ asUrl, tmp }) => {
       await registerConnector(asUrl, connector);
       const cookie = await login(asUrl);
       const staged = await stageUpload(asUrl, cookie, connector.replaceAll("_", "-"), fileName, body);
@@ -658,10 +679,20 @@ for (const [connector, stream, fileName, body, count] of [
         .prepare("SELECT source_binding_json FROM connector_instances WHERE connector_instance_id = ?")
         .get(asBody(done.body).connection_id ?? "") as { source_binding_json: string };
       const binding = JSON.parse(row.source_binding_json) as { import_dir: string; import_dir_env_var: string };
-      const connectorPath = fileURLToPath(import.meta.resolve(`@pdpp/polyfill-connectors/connectors/${connector}`));
+      const connectorPath =
+        {
+          apple_health: process.env.PDPP_REPRO_APPLE_ENTRYPOINT,
+          strava: process.env.PDPP_REPRO_STRAVA_ENTRYPOINT,
+          whatsapp: process.env.PDPP_REPRO_WHATSAPP_ENTRYPOINT,
+          google_maps: process.env.PDPP_REPRO_MAPS_ENTRYPOINT,
+        }[connector] ?? fileURLToPath(import.meta.resolve(`@pdpp/polyfill-connectors/connectors/${connector}`));
+      const batchId = asBody(done.body).batch_id;
+      assert.ok(batchId);
+      const root = join(tmp, "imports", "_sets", batchId);
+      assert.deepEqual(readdirSync(root), [fileName]);
       const result = spawnSync(process.execPath, [connectorPath], {
         encoding: "utf8",
-        env: { ...process.env, [binding.import_dir_env_var]: binding.import_dir },
+        env: { ...process.env, [binding.import_dir_env_var]: root },
         input: `${JSON.stringify({ run_id: "run_test_artifact", scope: { streams: [{ name: stream }] }, state: {}, type: "START" })}\n`,
         timeout: 10_000,
       });
@@ -933,12 +964,22 @@ test("staged invalid upload fails without creating a source", async () => {
   });
 });
 
-async function runTimelineImport(asUrl: string, cookie: string, connectionId: string, expected: "completed" | "failed") {
-  const run = await fetchJson(`${asUrl}/_ref/connections/${connectionId}/run`, {
-    body: JSON.stringify({ run_admission: "setup" }),
+function startImport(asUrl: string, cookie: string, connectionId: string, setId?: string) {
+  return fetchJson(`${asUrl}/_ref/connections/${connectionId}/run`, {
+    body: JSON.stringify({ run_admission: "setup", import_set_id: setId }),
     headers: { Accept: "application/json", "Content-Type": "application/json", Cookie: cookie },
     method: "POST",
   });
+}
+
+async function runTimelineImport(
+  asUrl: string,
+  cookie: string,
+  connectionId: string,
+  expected: "completed" | "failed",
+  setId?: string
+) {
+  const run = await startImport(asUrl, cookie, connectionId, setId);
   assert.ok(run.resp.ok, run.text);
   const { run_id } = run.body as { run_id: string };
   assert.ok(run_id);
@@ -951,14 +992,126 @@ async function runTimelineImport(asUrl: string, cookie: string, connectionId: st
     const { status } = last.body as { status: string };
     if (status === "completed" || status === "failed") {
       assert.equal(status, expected, last.text);
-      return;
+      return run_id;
     }
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
   assert.fail(`Import did not finish: ${last?.text}`);
 }
 
-const timelineConnectorPath = () => fileURLToPath(import.meta.resolve("@pdpp/polyfill-connectors/connectors/google_maps"));
+const timelineConnectorPath = () =>
+  process.env.PDPP_REPRO_MAPS_ENTRYPOINT ??
+  fileURLToPath(import.meta.resolve("@pdpp/polyfill-connectors/connectors/google_maps"));
+
+test("a colliding viewing-history upload runs the newly uploaded file", async () => {
+  await withServer(
+    async ({ asUrl, tmp }) => {
+      await registerConnector(asUrl, "netflix_export");
+      const cookie = await login(asUrl);
+      const file = "ViewingActivity.csv";
+      const first = await stageUpload(asUrl, cookie, "netflix-export", file, "Title,Date\nEarlier story,2024-01-10");
+      const firstId = asBody(first.body).artifact_id;
+      assert.ok(firstId, first.text);
+      const previous = asBody((await waitForArtifact(asUrl, cookie, firstId, ["staged"])).body);
+      const connectionId = requireConnectionId(previous.connection_id);
+      const binding = getDb()
+        .prepare("SELECT source_binding_json FROM connector_instances WHERE connector_instance_id = ?")
+        .get(connectionId) as { source_binding_json: string };
+      const legacyRoot = (JSON.parse(binding.source_binding_json) as { import_dir: string }).import_dir;
+      const legacy = "Title,Date\nLegacy story,2023-04-30";
+      await fsPromises.writeFile(join(legacyRoot, file), legacy);
+      const contents = "Title,Date\nLater story,2024-01-20";
+      const second = await stageUpload(asUrl, cookie, "netflix-export", file, contents, { connectionId });
+      const secondId = asBody(second.body).artifact_id;
+      assert.ok(secondId, second.text);
+      const latest = asBody((await waitForArtifact(asUrl, cookie, secondId, ["staged"])).body);
+      assert.ok(latest.batch_id);
+
+      const third = await stageUpload(asUrl, cookie, "netflix-export", file, "Title,Date\nAnother story,2024-02-20", {
+        connectionId,
+      });
+      const thirdId = asBody(third.body).artifact_id;
+      assert.ok(thirdId);
+      await waitForArtifact(asUrl, cookie, thirdId, ["staged"]);
+      const runId = await runTimelineImport(asUrl, cookie, connectionId, "completed", latest.batch_id);
+
+      const batches = getDb()
+        .prepare(
+          "SELECT uploaded_file_name, accepted_count FROM acquisition_batches WHERE connector_instance_id = ? ORDER BY created_at"
+        )
+        .all(connectionId);
+      const records = getDb()
+        .prepare("SELECT record_json FROM records WHERE connector_instance_id = ? ORDER BY id")
+        .all(connectionId) as { record_json: string }[];
+      const preview = await validateUpload(asUrl, cookie, "netflix-export", file, contents, { connectionId });
+      assert.deepEqual(
+        batches.map((row) => ({ ...row })),
+        [
+          { uploaded_file_name: file, accepted_count: 0 },
+          { uploaded_file_name: file, accepted_count: 1 },
+          { uploaded_file_name: file, accepted_count: 0 },
+        ]
+      );
+      assert.equal(records.length, 1);
+      assert.ok(records[0]?.record_json.includes("Later story"), JSON.stringify(records));
+      assert.equal(asBody(preview.body).next_step?.kind, "show_status");
+      assert.equal(readFileSync(join(legacyRoot, file), "utf8"), legacy);
+      assert.ok(previous.batch_id);
+      assert.deepEqual(readdirSync(join(tmp, "imports", "_sets", previous.batch_id)), [file]);
+      const status = await fetchJson(`${asUrl}/_ref/connections/${connectionId}/setup-status?run_id=${runId}`, {
+        headers: { Accept: "application/json", Cookie: cookie },
+      });
+      assert.equal(status.status, 200, status.text);
+      assert.equal(
+        (status.body as { import_receipt?: { batch_id?: string } }).import_receipt?.batch_id,
+        latest.batch_id,
+        status.text
+      );
+    },
+    {
+      connectorPathResolver: () =>
+        process.env.PDPP_REPRO_NETFLIX_ENTRYPOINT ??
+        fileURLToPath(import.meta.resolve("@pdpp/polyfill-connectors/connectors/netflix_export")),
+    }
+  );
+});
+
+test("concurrent staging of the same file gives one upload permission to run", async () => {
+  await withServer(
+    async ({ asUrl }) => {
+      await registerConnector(asUrl, "google_maps");
+      const cookie = await login(asUrl);
+      const results = await Promise.all([
+        stageUpload(asUrl, cookie, "google-maps"),
+        stageUpload(asUrl, cookie, "google-maps"),
+      ]);
+      const attempts = await Promise.all(
+        results.map(async (result) => {
+          const artifactId = asBody(result.body).artifact_id;
+          assert.ok(artifactId, result.text);
+          return asBody((await waitForArtifact(asUrl, cookie, artifactId, ["staged", "duplicate"])).body);
+        })
+      );
+      const permitted = attempts.filter((attempt) => attempt.next_step?.kind === "run_connection");
+      for (const attempt of permitted) {
+        // biome-ignore lint/performance/noAwaitInLoops: Wait for each admitted sync to finish before asserting storage.
+        await runTimelineImport(asUrl, cookie, requireConnectionId(attempt.connection_id), "completed");
+      }
+      const stored = getDb()
+        .prepare("SELECT COUNT(*) AS count FROM records WHERE connector_id = 'google-maps'")
+        .get() as { count: number };
+      const connections = getDb().prepare("SELECT COUNT(*) AS count FROM connector_instances").get() as {
+        count: number;
+      };
+      assert.equal(attempts.find((attempt) => attempt.status === "duplicate")?.error?.code, "import_file_duplicate");
+      assert.deepEqual(
+        { ready: permitted.length, connections: connections.count, stored: stored.count },
+        { ready: 1, connections: 1, stored: 1 }
+      );
+    },
+    { connectorPathResolver: () => process.env.PDPP_REPRO_MAPS_ENTRYPOINT ?? timelineConnectorPath() }
+  );
+});
 
 test("a file that passed validation can be uploaded again after a failed sync", async () => {
   let connectorPath = "";
@@ -971,28 +1124,234 @@ test("a file that passed validation can be uploaded again after a failed sync", 
         process.stdin.pause();
         process.exitCode = 1;
       });
-    `);
-    const cookie = await login(asUrl);
-    const first = await stageUpload(asUrl, cookie, "google-maps");
-    const firstId = asBody(first.body).artifact_id;
-    assert.ok(firstId, first.text);
-    const firstDone = asBody((await waitForArtifact(asUrl, cookie, firstId, ["staged"])).body);
-    const connectionId = requireConnectionId(firstDone.connection_id);
-    await runTimelineImport(asUrl, cookie, connectionId, "failed");
-    const batch = () => getDb().prepare("SELECT status, accepted_count FROM acquisition_batches WHERE connector_instance_id = ?").get(connectionId);
-    assert.deepEqual({ ...batch() }, { status: "validated", accepted_count: 0 });
+    `
+      );
+      const cookie = await login(asUrl);
+      const first = await stageUpload(asUrl, cookie, "google-maps");
+      const firstId = asBody(first.body).artifact_id;
+      assert.ok(firstId, first.text);
+      const firstDone = asBody((await waitForArtifact(asUrl, cookie, firstId, ["staged"])).body);
+      const connectionId = requireConnectionId(firstDone.connection_id);
+      await runTimelineImport(asUrl, cookie, connectionId, "failed");
+      const batch = () =>
+        getDb()
+          .prepare(
+            "SELECT status, accepted_count FROM acquisition_batches WHERE connector_instance_id = ? ORDER BY created_at DESC LIMIT 1"
+          )
+          .get(connectionId);
+      assert.deepEqual({ ...batch() }, { status: "validated", accepted_count: 0 });
+      assert.ok(firstDone.batch_id);
+      await cleanRetryableManualImportSets(join(tmp, "imports"));
+      assert.equal(existsSync(join(tmp, "imports", "_sets", firstDone.batch_id)), false);
 
-    const preview = await validateUpload(asUrl, cookie, "google-maps", "Timeline.json", VALID_TIMELINE_BODY, { connectionId });
-    assert.equal(asBody(preview.body).next_step?.kind, "confirm_import", preview.text);
-    const retry = await stageUpload(asUrl, cookie, "google-maps", "Timeline.json", VALID_TIMELINE_BODY, { connectionId });
-    const retryId = asBody(retry.body).artifact_id;
-    assert.ok(retryId, retry.text);
-    const retried = await waitForArtifact(asUrl, cookie, retryId, ["staged", "duplicate", "failed"]);
-    assert.equal(asBody(retried.body).next_step?.kind, "run_connection", retried.text);
-    connectorPath = timelineConnectorPath();
-    await runTimelineImport(asUrl, cookie, connectionId, "completed");
-    assert.deepEqual({ ...batch() }, { status: "committed", accepted_count: 1 });
-  }, { connectorPathResolver: () => connectorPath });
+      const preview = await validateUpload(asUrl, cookie, "google-maps", "Timeline.json", VALID_TIMELINE_BODY, {
+        connectionId,
+      });
+      assert.equal(asBody(preview.body).next_step?.kind, "confirm_import", preview.text);
+      const replies = await Promise.all(
+        Array.from({ length: 2 }, () =>
+          stageUpload(asUrl, cookie, "google-maps", "Timeline.json", VALID_TIMELINE_BODY, { connectionId })
+        )
+      );
+      const retries = await Promise.all(
+        replies.map(async (reply) => {
+          const id = asBody(reply.body).artifact_id;
+          assert.ok(id);
+          return asBody((await waitForArtifact(asUrl, cookie, id, ["staged", "duplicate"])).body);
+        })
+      );
+      assert.deepEqual(retries.map((receipt) => receipt.status).sort(), ["duplicate", "staged"]);
+      connectorPath = timelineConnectorPath();
+      await runTimelineImport(asUrl, cookie, connectionId, "completed");
+      assert.deepEqual({ ...batch() }, { status: "committed", accepted_count: 1 });
+    },
+    { connectorPathResolver: () => connectorPath }
+  );
+});
+
+async function stagedSetFiles(
+  asUrl: string,
+  cookie: string,
+  connectorId: string,
+  files: readonly ZipEntry[],
+  connectionId?: string
+) {
+  return Promise.all(
+    files.map(async ({ name, data }) => {
+      const staged = await stageUpload(asUrl, cookie, connectorId, name, data, {
+        ...(connectionId ? { connectionId } : {}),
+        deferPublication: true,
+      });
+      const id = asBody(staged.body).artifact_id;
+      assert.ok(id, staged.text);
+      await waitForArtifact(asUrl, cookie, id, ["staged", "failed"]);
+      return id;
+    })
+  );
+}
+
+function finishSet(asUrl: string, cookie: string, connectorId: string, ids: string[], connectionId?: string) {
+  const url = new URL(`/_ref/connectors/${connectorId}/manual-upload-set`, asUrl);
+  if (connectionId) url.searchParams.set("connection_id", connectionId);
+  return fetchJson(url, {
+    body: JSON.stringify({ artifact_ids: ids }),
+    headers: { Accept: "application/json", "Content-Type": "application/json", Cookie: cookie },
+    method: "POST",
+  });
+}
+
+test("abandoned and rejected sets release their uploaded bytes", async () => {
+  await withServer(async ({ asUrl, tmp }) => {
+    await registerConnector(asUrl, "google_maps");
+    const cookie = await login(asUrl);
+    const [valid, invalid] = await stagedSetFiles(asUrl, cookie, "google-maps", [
+      { name: "Timeline.json", data: VALID_TIMELINE_BODY },
+      { name: "Records.json", data: '{"not":"timeline"}' },
+    ]);
+    assert.ok(valid && invalid);
+    const root = join(tmp, "imports");
+    const bytes = (id: string) => join(root, "_staging", "google-maps", id);
+    assert.ok(existsSync(bytes(valid)));
+    assert.equal((await finishSet(asUrl, cookie, "google-maps", [valid, invalid])).status, 400);
+    assert.equal(existsSync(bytes(valid)), false);
+    assert.equal(existsSync(bytes(invalid)), false);
+
+    const [abandoned] = await stagedSetFiles(asUrl, cookie, "google-maps", [
+      { name: "Timeline.json", data: VALID_TIMELINE_BODY },
+    ]);
+    assert.ok(abandoned && existsSync(bytes(abandoned)));
+    await cleanExpiredManualUploadStaging(root, Date.now() + MANUAL_IMPORT_SET_TTL_MS + 1000);
+    assert.equal(existsSync(bytes(abandoned)), false);
+
+    const receipt = asBody((await createDraft(asUrl, cookie, "google-maps")).body);
+    assert.ok(receipt.batch_id);
+    const published = join(root, "_sets", receipt.batch_id);
+    assert.ok(existsSync(published));
+    await cleanRetryableManualImportSets(root, new Date(Date.now() + MANUAL_IMPORT_SET_TTL_MS + 1000).toISOString());
+    assert.equal(existsSync(published), false);
+  });
+});
+
+test("the same set submitted concurrently in different file order starts one run, scoped to its source", async () => {
+  await withServer(
+    async ({ asUrl, tmp }) => {
+      await registerConnector(asUrl, "google_maps");
+      const cookie = await login(asUrl);
+      const files = [
+        { name: "Timeline.json", data: VALID_TIMELINE_BODY },
+        { name: "Records.json", data: VALID_TIMELINE_BODY },
+      ];
+      const [a, b] = await Promise.all([
+        stagedSetFiles(asUrl, cookie, "google-maps", files),
+        stagedSetFiles(asUrl, cookie, "google-maps", [...files].reverse()),
+      ]);
+      const replies = await Promise.all([
+        finishSet(asUrl, cookie, "google-maps", a),
+        finishSet(asUrl, cookie, "google-maps", b),
+      ]);
+      const winner = replies.find((reply) => reply.status === 201);
+      assert.ok(winner, JSON.stringify(replies.map(({ text }) => text)));
+      assert.equal(replies.filter((reply) => reply.status === 201).length, 1);
+      const other = replies.find((reply) => reply !== winner);
+      assert.ok(other && (other.status === 409 || other.status === 200), other?.text ?? "Missing duplicate response");
+      const { import_set_id: setId, connection_id: connectionId } = asBody(winner.body);
+      assert.ok(setId && connectionId);
+      assert.deepEqual(readdirSync(join(tmp, "imports", "_sets", setId)).sort(), ["Records.json", "Timeline.json"]);
+
+      const unrelated = await createDraft(asUrl, cookie, "google-maps", "Timeline.json", VALID_TIMELINE_BODY);
+      const unrelatedId = requireConnectionId(asBody(unrelated.body).connection_id);
+      assert.equal((await startImport(asUrl, cookie, unrelatedId, setId)).status, 404);
+      const runs = await Promise.all([
+        startImport(asUrl, cookie, connectionId, setId),
+        startImport(asUrl, cookie, connectionId, setId),
+      ]);
+      assert.ok(
+        runs.every((reply) => reply.status === 202),
+        JSON.stringify(runs.map(({ text }) => text))
+      );
+      assert.equal(new Set(runs.map(({ body }) => (body as { run_id: string }).run_id)).size, 1);
+      await runTimelineImport(asUrl, cookie, connectionId, "completed", setId);
+      const result = getDb()
+        .prepare("SELECT accepted_count FROM acquisition_batches WHERE batch_id = ?")
+        .get(setId) as { accepted_count: number };
+      assert.ok(result.accepted_count > 0);
+    },
+    { connectorPathResolver: timelineConnectorPath }
+  );
+});
+
+const fitbitEntrypoint = process.env.PDPP_REPRO_FITBIT_ENTRYPOINT;
+test("published Fitbit joins numbered parts in one set, and a scores-only set stays retryable", {
+  skip: !fitbitEntrypoint && "Set PDPP_REPRO_FITBIT_ENTRYPOINT to the pinned Fitbit collection profile",
+}, async () => {
+  await withServer(
+    async ({ asUrl, tmp }) => {
+      await registerConnector(asUrl, "fitbit");
+      const cookie = await login(asUrl);
+      const logs = {
+        name: "takeout-20260920T081500Z-1-001.zip",
+        data: makeStoredZip([
+          {
+            name: "Takeout/Fitbit/Global Export Data/sleep-2026-03-14.json",
+            data: JSON.stringify([
+              {
+                logId: 31000000001,
+                dateOfSleep: "2026-03-14",
+                startTime: "2026-03-13T22:47:30.000",
+                endTime: "2026-03-14T06:31:30.000",
+                duration: 27840000,
+                minutesAsleep: 402,
+                minutesAwake: 62,
+                timeInBed: 464,
+                type: "stages",
+                mainSleep: true,
+              },
+            ]),
+          },
+        ]),
+      };
+      const scores = {
+        name: "takeout-20260920T081500Z-1-002.zip",
+        data: makeStoredZip([
+          {
+            name: "Takeout/Fitbit/Sleep Score/sleep_score.csv",
+            data: `sleep_log_entry_id,timestamp,overall_score
+31000000001,2026-03-14T06:31:30Z,81
+`,
+          },
+        ]),
+      };
+      const staged = await stagedSetFiles(asUrl, cookie, "fitbit", [logs, scores]);
+      const joined = await finishSet(asUrl, cookie, "fitbit", staged);
+      assert.equal(joined.status, 201, joined.text);
+      const set = asBody(joined.body);
+      const connectionId = requireConnectionId(set.connection_id);
+      assert.ok(set.import_set_id);
+      await runTimelineImport(asUrl, cookie, connectionId, "completed", set.import_set_id);
+      const row = getDb()
+        .prepare("SELECT record_json FROM records WHERE connector_instance_id = ? AND stream = 'sleep'")
+        .get(connectionId) as { record_json: string };
+      assert.match(row?.record_json ?? "", /"sleep_score":81/);
+
+      const empty = await createDraft(asUrl, cookie, "fitbit", scores.name, scores.data);
+      const emptySet = asBody(empty.body);
+      assert.ok(emptySet.batch_id);
+      await runTimelineImport(
+        asUrl,
+        cookie,
+        requireConnectionId(emptySet.connection_id),
+        "completed",
+        emptySet.batch_id
+      );
+      await cleanRetryableManualImportSets(join(tmp, "imports"));
+      assert.equal(existsSync(join(tmp, "imports", "_sets", emptySet.batch_id)), false);
+      const preview = await validateUpload(asUrl, cookie, "fitbit", scores.name, scores.data);
+      assert.equal(asBody(preview.body).next_step?.kind, "confirm_import");
+      const retry = await createDraft(asUrl, cookie, "fitbit", scores.name, scores.data);
+      assert.equal(retry.status, 201, retry.text);
+    },
+    { connectorPathResolver: () => fitbitEntrypoint! }
+  );
 });
 
 test("staged duplicate upload points at the existing receipt without creating a source", async () => {
@@ -1331,6 +1690,43 @@ test("wrong-source account-report artifacts are rejected before commit instead o
     const rowCount = (getDb().prepare("SELECT COUNT(*) AS count FROM connector_instances").get() as { count: number })
       .count;
     assert.equal(rowCount, 0, "wrong-source artifacts must not create a draft or infer account identity");
+  });
+});
+
+test("staged file upload requires an owner session and a browser-preflighted content type", async () => {
+  await withServer(async ({ asUrl }) => {
+    await registerConnector(asUrl, "google_maps");
+    const url = new URL(`${asUrl}/_ref/connectors/google-maps/manual-upload-staged-artifact?file_name=Timeline.json`);
+    assert.equal((await finishSet(asUrl, "", "google-maps", ["mua_unpublished"])).status, 401);
+    const cookie = await login(asUrl);
+    const simpleFinalize = await fetchJson(`${asUrl}/_ref/connectors/google-maps/manual-upload-set`, {
+      body: JSON.stringify({ artifact_ids: ["mua_unpublished"] }),
+      headers: { Accept: "application/json", "Content-Type": "text/plain", Cookie: cookie },
+      method: "POST",
+    });
+    assert.equal(simpleFinalize.status, 415, simpleFinalize.text);
+
+    const denied = await stageUpload(asUrl, "", "google-maps");
+    assert.equal(denied.status, 401, denied.text);
+    const simple = await fetchJson(url, {
+      body: VALID_TIMELINE_BODY,
+      headers: { Accept: "application/json", "Content-Type": "text/plain", Cookie: cookie },
+      method: "POST",
+    });
+    assert.equal(simple.status, 415, simple.text);
+    const preflight = await fetch(url, {
+      headers: {
+        Origin: "https://unrelated.example",
+        "Access-Control-Request-Method": "POST",
+        "Access-Control-Request-Headers": "content-type",
+      },
+      method: "OPTIONS",
+    });
+    assert.equal(preflight.headers.get("Access-Control-Allow-Origin"), null);
+    const artifactCount = getDb().prepare("SELECT COUNT(*) AS count FROM manual_upload_artifacts").get() as {
+      count: number;
+    };
+    assert.equal(artifactCount.count, 0);
   });
 });
 

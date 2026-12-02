@@ -65,7 +65,7 @@ export function fileRejectionCopy(code: string | undefined, name: string): strin
     case "import_file_required": return "The file is empty. Choose a file that contains your export.";
     case "import_file_name_rejected": return "Choose a file with one of the names or file types listed above.";
     case "import_file_too_large": return "This file is too large to upload. Choose a smaller export.";
-    case "import_file_duplicate": return "This export was already imported. Choose a different export.";
+    case "import_file_duplicate": return "This export was already uploaded. Choose a different export.";
     case "manual_upload_artifact_not_found": return "DataConnect could not find the uploaded file. Choose it again.";
     case "import_file_stale": return "This export contains no newer records. Choose a more recent export.";
     case "import_file_ambiguous_date_order": return "The dates in this file could be read in two ways. Try downloading a new export.";
