@@ -108,8 +108,8 @@ test("each existing list control L1–L21 still has a visible destination", asyn
 test("status actions use their existing handlers and the remaining actions use a real menu", async () => {
   const [view, page, model] = await Promise.all([sourceFile("sources-view.tsx"), sourceFile("page.tsx"), sourceFile("sources-view-model.ts")]);
   assert.match(view, /const action = instance\.statusWords\.action/);
-  // round-4.md: the first needed action is filled; the rest stay outlined.
-  assert.match(view, /const tone = primary \? "filled" : "outlined";/);
+  // The shared Needs you list assigns emphasis. RowAction uses it for the status action.
+  assert.match(view, /const tone = useNeedActionTone\(\);/);
   assert.match(view, /action\.kind === "resume" && instance\.connectionId[\s\S]*action=\{resumeAction\}/);
   assert.match(view, /primaryVerdictAction\?\.kind === "reattach_schedule"[\s\S]*action=\{resumeScheduleAction\}/);
   assert.match(page, /resumeAction=\{resumeConnectionAction\}/);

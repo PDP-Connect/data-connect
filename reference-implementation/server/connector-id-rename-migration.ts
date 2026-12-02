@@ -91,7 +91,8 @@ const quote = (identifier: string): string => `"${identifier.replaceAll('"', '""
  * the current ids, so the current-id row is normally the later write, but a
  * restored or imported store can break that. The tables this applies to
  * hold connector metadata and bookkeeping, not owner records
- * (records are keyed by instance, stream and record key). Observation history
+ * (records are keyed by instance, stream and record key). Activation evidence
+ * is deleted only when the preserved manifest matches. Observation history
  * is handled separately: only byte-equivalent replays may be deleted. A test in
  * retired-connector-id-migration.test.ts lists them, so a new table keyed by
  * connector id fails it until its precedence is decided here. Each deletion
@@ -104,8 +105,13 @@ function dropSupersededRowsSql(c: IdColumn, placeholders: { old: string; new: st
   const t = quote(c.table);
   const col = quote(c.column);
   const sameKey = c.otherKeyColumns.map((k) => `n.${quote(k)} = ${t}.${quote(k)}`).join(" AND ") || "1 = 1";
+  // Evidence may be deduplicated only when the preserved manifest agrees. A conflicting
+  // activation id must fail the subsequent update, leaving both rows untouched.
+  const evidenceMatch = c.table === "connector_activation_source_identity_evidence"
+    ? ` AND n.canonical_manifest_json = ${t}.canonical_manifest_json`
+    : "";
   return `DELETE FROM ${t} WHERE ${col} = ${placeholders.old}
-            AND EXISTS (SELECT 1 FROM ${t} n WHERE n.${col} = ${placeholders.new} AND ${sameKey})`;
+            AND EXISTS (SELECT 1 FROM ${t} n WHERE n.${col} = ${placeholders.new} AND ${sameKey}${evidenceMatch})`;
 }
 
 /** Non-primary UNIQUE keys whose collision policy is explicit below. */

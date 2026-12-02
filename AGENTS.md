@@ -52,6 +52,7 @@ Use skills only when the task matches; explore the code first.
 - ShadCN semantics: invoke shadcn-primitives-wrappers for product wrappers.
 - UI audit: invoke ui-component-audit when asked to audit/fix UI implementation.
 - Text usage edits: when changing usage of `src/components/typography/text.tsx`, read ui-component-audit first (soft default; use judgment).
+- Console changes: use [verify-console-change](.agents/skills/verify-console-change/SKILL.md) for changes under `apps/console/src`.
 - Testing: invoke react-testing when writing/running tests or before commit.
 - Linear: invoke linear skill when asked to create/update tickets or statuses.
 - Commit messages: invoke conventional-commits when creating, reviewing, or fixing commit messages.

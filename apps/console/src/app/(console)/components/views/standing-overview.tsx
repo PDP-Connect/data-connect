@@ -10,6 +10,7 @@ import Link from "next/link";
 import { ConnectorMark } from "../connector-mark.tsx";
 import { NewRecords } from "./new-records.tsx";
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
+import { NeedActionLink, NeedListRow, NeedsYou, type NeedEntry } from "../needs-you.tsx";
 import { Row, RowGroup } from "../row.tsx";
 import { sourceRecordCountLabel } from "../../lib/source-record-count.ts";
 import { ListPage } from "../page-kinds.tsx";
@@ -17,9 +18,8 @@ import { appHomeReadingLine } from "../../grants/app-access-words.ts";
 import { SourceStatusText } from "../source-status-text.tsx";
 import { homeFullAccessLine } from "./home-copy.ts";
 import type { HistorySource } from "../../history/source-names.ts";
-import { HOME_APP_LIMIT, type HomeData, type HomeNeedRow, type HomeSourceRow } from "./standing-view-model.ts";
+import { HOME_APP_LIMIT, type HomeData, type HomeNeedItem, type HomeNeedRow, type HomeSourceRow } from "./standing-view-model.ts";
 
-const SECTION_LABEL = "text-[13px] font-medium text-muted-foreground";
 const SECOND_LINE = "text-[13px] leading-5 text-muted-foreground";
 
 function LogoTile({ iconId, name, size = "small" }: { iconId: string; name: string; size?: "large" | "small" }) {
@@ -65,107 +65,51 @@ function ReadFailure({ href, message }: { href: string; message: string }) {
   );
 }
 
-function NeedLines({ need }: { need: HomeNeedRow }) {
-  if (need.kind === "approval") {
-    return (
-      <>
-        <Text as="p" className="text-[15px] text-foreground leading-5">
-          <strong className="font-medium">{need.name}</strong> is asking to read your data
-        </Text>
-        {need.detail ? (
-          <Text as="p" className={`${SECOND_LINE} mt-0.5 tabular-nums`}>
-            {need.detail}
-          </Text>
-        ) : null}
-        {need.who ? (
-          <Text as="p" className={SECOND_LINE}>
-            {need.who}
-          </Text>
-        ) : null}
-      </>
-    );
-  }
-
+function HomeNeedItemRow({ need }: { need: HomeNeedItem }) {
+  const second = need.status && need.source ? (
+    <span data-source-id={need.source.connection_id} data-status-row={need.status.row}>
+      <SourceStatusText status={need.status} />
+    </span>
+  ) : need.detail;
   return (
-    <>
-      <Text as="p" className="truncate font-medium text-[15px] text-foreground leading-5">
-        {need.name}
-      </Text>
-      <Text as="p" className={SECOND_LINE}>
-        {need.status && need.source ? (
-          <span data-source-id={need.source.connection_id} data-status-row={need.status.row}>
-            <SourceStatusText status={need.status} />
-          </span>
-        ) : need.detail}
-      </Text>
-      {need.syncNote ? (
-        <Text as="p" className={SECOND_LINE}>{need.syncNote}</Text>
-      ) : null}
-    </>
+    <NeedListRow>
+      <Row
+        mark={<LogoTile iconId={need.iconId} name={need.name} />}
+        name={need.kind === "approval" ? `${need.name} is asking to read your data` : need.name}
+        second={<>{second}{need.who || need.syncNote ? <span className="rr-g-need-note">{need.who ?? need.syncNote}</span> : null}</>}
+      />
+      {need.actionLabel ? <NeedActionLink href={need.actionHref}>{need.actionLabel}</NeedActionLink> : null}
+    </NeedListRow>
   );
 }
 
-function NeedRow({ need, first }: { need: HomeNeedRow; first: boolean }) {
-  // Lead decision (home-pictures 4): under 560px the button sits beneath the
-  // text, aligned with it, instead of squeezing the text into a narrow column.
-  return (
-    <div className="grid grid-cols-[2rem_minmax(0,1fr)] items-center gap-x-3 gap-y-2.5 px-3 py-3 min-[560px]:grid-cols-[2rem_minmax(0,1fr)_auto]">
-      <LogoTile iconId={need.iconId} name={need.name} />
-      <div className="min-w-0">
-        <NeedLines need={need} />
-      </div>
-      {need.actionLabel ? (
-        <Link
-          className={`${buttonClass({ tone: first ? "filled" : "outlined" })} col-start-2 justify-self-start min-[560px]:col-start-3 min-[560px]:justify-self-end`}
-          href={need.actionHref}
-        >
-          {need.actionLabel}
-        </Link>
-      ) : null}
-    </div>
-  );
+function homeNeedEntry(need: HomeNeedRow): NeedEntry {
+  if (need.kind !== "group") {
+    return { id: need.id, hasAction: Boolean(need.actionLabel), row: <HomeNeedItemRow need={need} /> };
+  }
+  return {
+    id: need.id,
+    kind: need.needKind,
+    name: need.name,
+    names: need.detail,
+    note: need.syncNote,
+    items: need.items.map((item) => ({ id: item.id, row: <HomeNeedItemRow need={item} /> })),
+  };
 }
 
 export function NeedsBlock({ data }: { data: HomeData }) {
-  if (!data.needsVisible) {
-    return null;
-  }
+  if (!data.needsVisible) return null;
 
   return (
-    <section aria-labelledby="home-needs-heading" className="mb-8">
-      <Text as="h2" className={`${SECTION_LABEL} mb-2`} id="home-needs-heading">
-        Needs you
-      </Text>
-      <div className="overflow-hidden rounded-md border border-border-strong">
-        {data.needs.length > 0 ? (
-          <div className="divide-y divide-border/70">
-            {data.needs.map((need, index) => (
-              <NeedRow first={index === 0} key={need.id} need={need} />
-            ))}
-          </div>
-        ) : null}
-        {data.needsError ? (
-          <div className={data.needs.length > 0 ? "border-border/70 border-t px-3 py-3" : "px-3 py-3"}>
-            <ReadFailure href={data.reloadHref} message="Couldn’t check what needs your attention." />
-          </div>
-        ) : null}
-        {data.moreSourceNeeds ? (
-          <Link className={`${SECOND_LINE} block`} href={data.sourcesHref}>
-            {data.moreSourceNeeds}
-          </Link>
-        ) : null}
-        {data.needsMore ? (
-          <div className={data.needs.length > 0 ? "border-border/70 border-t px-3 py-3" : "px-3 py-3"}>
-            <Link
-              className="text-[13px] text-primary underline-offset-4 hover:underline"
-              href={data.allAppsHref}
-            >
-              All apps
-            </Link>
-          </div>
-        ) : null}
-      </div>
-    </section>
+    <NeedsYou entries={data.needs.map(homeNeedEntry)} id="home-needs-heading" label="Needs you">
+      {data.needsError ? <ReadFailure href={data.reloadHref} message="Couldn’t check what needs your attention." /> : null}
+      {data.moreSourceNeeds ? (
+        <Link className="rr-g-second" href={data.sourcesHref}>{data.moreSourceNeeds}</Link>
+      ) : null}
+      {data.needsMore ? (
+        <Link className="rr-g-second" href={data.allAppsHref}>All apps</Link>
+      ) : null}
+    </NeedsYou>
   );
 }
 
@@ -222,7 +166,13 @@ function DataSourcesBlock({ data }: { data: HomeData }) {
 function SourcesSummary({ data }: { data: HomeData }) {
   return (
     <RowGroup label="Data sources">
-      <Row href={data.sourcesHref} name={data.sourcesSummary ?? "All data sources"} />
+      {data.dataSourceError ? (
+        <ReadFailure href={data.reloadHref} message="Couldn't check your data sources." />
+      ) : (
+        <Row href={data.sourcesHref} name={data.partialSourceCount === null
+          ? data.sourcesSummary ?? "All data sources"
+          : `Checked ${data.partialSourceCount.toLocaleString("en-US")} of your data sources.`} />
+      )}
     </RowGroup>
   );
 }

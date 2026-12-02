@@ -36,6 +36,7 @@ import {
 } from "./connector-instance-utils.ts";
 import { canonicalConnectorKey } from "./connector-key.ts";
 import { RUN_HISTORY_DEVICE_RUN_PROVENANCE_MIGRATION_ID } from "./postgres-migration-ledger.ts";
+import { rewriteRetiredSourceFieldActivation, rewriteRetiredSourceFieldManifest } from "./retired-source-field-migration.ts";
 import { RECORD_REJECTION_GENERATION, recordRejectionReplayKey } from "./record-rejection-replay-key.ts";
 import { SqliteDriver } from "./sqlite-driver.ts";
 import {
@@ -559,6 +560,14 @@ CREATE TABLE IF NOT EXISTS connector_activations (
   repair_reason TEXT,
   repair_error_json TEXT,
   updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS connector_activation_source_identity_evidence (
+  connector_id TEXT NOT NULL,
+  old_activation_id TEXT NOT NULL,
+  canonical_manifest_json TEXT NOT NULL,
+  preserved_at TEXT NOT NULL,
+  PRIMARY KEY (connector_id, old_activation_id)
 );
 
 CREATE TABLE IF NOT EXISTS connector_install_catalog_state (
@@ -6206,6 +6215,58 @@ function migrateSpineEventsConnectorInstanceIdBackfill(
  * pages answer a cost this table does not have. The COMPLETE receipt skips it
  * on later boots.
  */
+const RETIRED_SOURCE_FIELD_MIGRATION_ID = "retired_collection_source_ids_v1";
+
+function migrateRetiredCollectionSourceField(raw: SqliteDatabase): void {
+  const done = raw
+    .prepare("SELECT 1 FROM storage_migration_ledger WHERE migration_id=? AND status='complete'")
+    .get(RETIRED_SOURCE_FIELD_MIGRATION_ID);
+  if (done) return;
+  if (!raw.prepare(`SELECT 1 FROM connectors UNION ALL SELECT 1 FROM connector_activations
+      UNION ALL SELECT 1 FROM connector_installs LIMIT 1`).get()) return;
+  raw.transaction(() => {
+    const now = new Date().toISOString();
+    let changedRows = 0;
+    for (const row of raw.prepare("SELECT connector_id,manifest FROM connectors ORDER BY connector_id")
+      .all<{ connector_id: string; manifest: string }>()) {
+      const rewritten = rewriteRetiredSourceFieldManifest(row.manifest);
+      if (rewritten !== row.manifest) {
+        raw.prepare("UPDATE connectors SET manifest=? WHERE connector_id=?").run(rewritten, row.connector_id);
+        changedRows += 1;
+      }
+    }
+    for (const row of raw.prepare("SELECT connector_id,record_json FROM connector_installs ORDER BY connector_id")
+      .all<{ connector_id: string; record_json: string }>()) {
+      const record = JSON.parse(row.record_json) as Record<string, unknown>;
+      if (record.manifest && typeof record.manifest === "object") {
+        const before = JSON.stringify(record.manifest);
+        const rewritten = rewriteRetiredSourceFieldManifest(before);
+        if (rewritten !== before) {
+          raw.prepare("UPDATE connector_installs SET record_json=? WHERE connector_id=?")
+            .run(JSON.stringify({ ...record, manifest: JSON.parse(rewritten) }), row.connector_id);
+          changedRows += 1;
+        }
+      }
+    }
+    for (const row of raw.prepare("SELECT connector_id,record_json,canonical_manifest_json,activation_id FROM connector_activations ORDER BY connector_id")
+      .all<{ connector_id: string; record_json: string; canonical_manifest_json: string; activation_id: string }>()) {
+      const next = rewriteRetiredSourceFieldActivation(row.record_json, row.canonical_manifest_json);
+      if (!next.changed) continue;
+      raw.prepare(`INSERT OR IGNORE INTO connector_activation_source_identity_evidence
+        (connector_id,old_activation_id,canonical_manifest_json,preserved_at) VALUES(?,?,?,?)`)
+        .run(row.connector_id, row.activation_id, next.oldCanonicalManifestJson, now);
+      raw.prepare(`UPDATE connector_activations SET record_json=?,canonical_manifest_json=?,manifest_revision=?,activation_id=?
+        WHERE connector_id=? AND activation_id=?`)
+        .run(next.recordJson, next.canonicalManifestJson, next.manifestRevision, next.activationId, row.connector_id, row.activation_id);
+      changedRows += 1;
+    }
+    raw.prepare(`INSERT INTO storage_migration_ledger(migration_id,status,attempt_count,changed_rows,started_at,updated_at,completed_at)
+      VALUES(?,'complete',1,?,?,?,?) ON CONFLICT(migration_id) DO UPDATE SET status='complete',attempt_count=attempt_count+1,
+      changed_rows=excluded.changed_rows,updated_at=excluded.updated_at,completed_at=excluded.completed_at`)
+      .run(RETIRED_SOURCE_FIELD_MIGRATION_ID, changedRows, now, now, now);
+  }).immediate();
+}
+
 function migrateRunHistoryDeviceRunProvenance(raw: SqliteDatabase): void {
   if (!(tableColumns(raw, "run_history").length && hasTableColumn(raw, "spine_events", "connector_instance_id"))) {
     return;
@@ -7057,6 +7118,7 @@ CREATE INDEX IF NOT EXISTS idx_blob_bindings_record ON blob_bindings(connector_i
   // connector-summary-read-model.ts exactly: `data.connector_instance_id`
   // first, then `data.connection_id`.
   migrateSpineEventsConnectorInstanceIdBackfill(raw, opts);
+  migrateRetiredCollectionSourceField(raw);
   migrateRunHistoryDeviceRunProvenance(raw);
   // Index gives us a fast lookup-by-approval-id and approximates the
   // UNIQUE constraint on the column (the inline CREATE TABLE form

@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { loadHomeSourcePages } from "../../lib/home-source-pages.ts";
 import { buttonClass } from "../button.tsx";
 import { buildDemoInputs } from "./standing-demo-data.ts";
 import { StandingOverview } from "./standing-overview.tsx";
@@ -26,7 +27,7 @@ const HREFS = {
     source: (id: string) => `/sources/${id}`,
     sources: "/sources",
   };
-const AGE_ON_OWN_LINE = />Library and Photos<\/p>\s*<p[^>]*>Oldest: 100 days ago<\/p>/;
+const AGE_ON_OWN_LINE = /Library and Photos<span class="rr-g-need-note">Oldest: 100 days ago<\/span>/;
 
 Object.assign(globalThis, { React });
 // First-answer brief Part C: name the group and show the sources an app can read.
@@ -57,8 +58,8 @@ test("a grouped action row puts the oldest age below its source names", () => {
   const data = buildHomeViewModel(buildDemoInputs("calm", HREFS));
   data.needsVisible = true;
   data.needs = [{
-    actionHref: "/sources", actionLabel: "Review", detail: "Library and Photos", groupSize: 2,
-    href: "/sources", iconId: "library", id: "group:install", kind: "group",
+    detail: "Library and Photos", items: [],
+    id: "group:install", kind: "group", needKind: "install",
     name: "2 data sources need installing again.", syncNote: "Oldest: 100 days ago",
   }];
   const html = renderToStaticMarkup(React.createElement(StandingOverview, { data }));
@@ -92,6 +93,34 @@ test("while something needs the person Home shows one summary line, not a second
   assert.ok(!html.includes("Add a data source"));
   assert.ok(!html.includes("Showing"));
 });
+
+for (const cause of ["first page fails", "later page fails", "page cap reached"] as const) {
+  test(`Home reports an incomplete source check while an app request needs attention: ${cause}`, async () => {
+    const inputs = buildDemoInputs("decide", HREFS);
+    const [source] = inputs.sourcePage.sources;
+    assert.ok(source);
+    const read = await loadHomeSourcePages({ cursor: undefined }, async ({ cursor }) => {
+      if (cause === "first page fails" || cursor) throw new Error("Source read failed");
+      return { object: "list", data: [source], has_more: true, next_cursor: "next" };
+    }, cause === "page cap reached" ? 1 : 2);
+    assert.equal(read.kind, cause === "first page fails" ? "error" : "ok");
+    const data = buildHomeViewModel({
+      ...inputs,
+      sourcePage: read.kind === "error"
+        ? { kind: "error", hasMore: false, sources: [] }
+        : { kind: "ok", hasMore: read.hasMore, sources: [...read.items] },
+    });
+    const html = renderToStaticMarkup(React.createElement(StandingOverview, { data }));
+    assert.match(html, /is asking to read your data/);
+    assert.doesNotMatch(html, />All data sources</);
+    if (cause === "first page fails") {
+      assert.match(html, /Couldn't check your data sources\.|Couldn&#x27;t check your data sources\./);
+      assert.match(html, /<a[^>]*href="[^"]+"[^>]*>Try again<\/a>/);
+    } else {
+      assert.match(html, /Checked 1 of your data sources\./);
+    }
+  });
+}
 
 test("a sign-in with full access is described as a script or tool that can read everything, linked to Apps", () => {
   const data = buildHomeViewModel(buildDemoInputs("calm", HREFS));
