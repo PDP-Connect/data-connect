@@ -4325,16 +4325,19 @@ export async function renderHostedMcpSourceSelection(
   const sourceSelection = rows.length
     ? `${sourceFilter}${bulkControls}<div class="hosted-ui-option-group">${options}</div>`
     : options;
+  const introduction = [
+    clientDisplay ? renderConsentIntro(clientDisplay, pickerTitle, ui) : renderConsentPageIntro(pickerTitle, ui),
+    renderSingleConsentIdentity(
+      clientDisplay ?? { displayName: clientName, isUnverified: true, verifiedDomain: null, domainLabel: null },
+      ui,
+      "",
+      approvalReturnTo(hostLabelFromClientId(redirectUri))
+    ),
+  ].join("\n");
 
   return ui.renderHostedDocument({
     body: [
-      clientDisplay ? renderConsentIntro(clientDisplay, pickerTitle, ui) : renderConsentPageIntro(pickerTitle, ui),
-      renderSingleConsentIdentity(
-        clientDisplay ?? { displayName: clientName, isUnverified: true, verifiedDomain: null, domainLabel: null },
-        ui,
-        "",
-        approvalReturnTo(hostLabelFromClientId(redirectUri))
-      ),
+      rows.length ? "" : introduction,
       ui.renderSurface({
         children: `
             ${pickerBehaviorStyles}
@@ -4343,6 +4346,7 @@ export async function renderHostedMcpSourceSelection(
               <input type="hidden" name="review_digest" value="${ui.escapeHtml(reviewSnapshotDigest)}" />
               <input type="hidden" name="decision_digest" value="" data-hosted-mcp-decision-digest />
               ${hidden}
+              ${rows.length ? `<div class="hosted-ui-picker-scroll">${introduction}` : ""}
               ${validationBanner}
               ${duration}
               ${rows.length ? renderAfterYouAllow(renderApprovalCopies(clientName, ui, [buildHostedMcpRetentionSentence(clientName)])) : ""}
@@ -4353,6 +4357,7 @@ export async function renderHostedMcpSourceSelection(
               </section>
               ${reviewPanel}
               ${rows.length ? renderHostedMcpHeldDataDisclosure(clientName, ui) : ""}
+              ${rows.length ? "</div>" : ""}
               ${submit}
             </form>
             ${requestDetails}
