@@ -231,6 +231,10 @@ export function readinessReasonMessage(reason: ReadinessReason): string {
       return "this server is not set up to run it yet";
     case "runnable":
       return "it can run";
+    default: {
+      const exhaustive: never = reason;
+      throw new Error(`Unhandled browser readiness reason ${exhaustive}`);
+    }
   }
 }
 

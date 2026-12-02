@@ -22,6 +22,7 @@ export async function serviceReadinessAction(connectorKey: string): Promise<Read
   // from its package is missing: nothing shows it is underway, so ask for a retry.
   if (!entry) return read.catalogTransientlyUnavailable ? { state: "retry" } : { state: "waiting" };
   const { block, card } = addSourceOffer(entry, read.lifecycleFor(entry), read.catalogTransientlyUnavailable, read.keyStorage);
+  if (block?.autoCheck) return { state: "waiting" };
   if (block) return { state: block.links.length ? "blocked" : "retry" };
   if (card.setupAction) return { href: connectPageHref(entry, card.setupAction.href), state: "ready" };
   const install = card.installModel;

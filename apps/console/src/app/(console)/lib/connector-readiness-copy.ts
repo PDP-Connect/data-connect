@@ -32,5 +32,9 @@ export function readinessBlockNote(readiness: ConnectorReadiness | null | undefi
     case "not_installed":
     case "runnable":
       return null;
+    default: {
+      const exhaustive: never = readiness.reason;
+      throw new Error(`Unhandled browser readiness reason ${exhaustive}`);
+    }
   }
 }

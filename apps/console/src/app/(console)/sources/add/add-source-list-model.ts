@@ -116,6 +116,9 @@ export function addSourceOffer(
     card,
     block: addSourceBlockCopy(entry.displayName, kind, settings),
   });
+  if (entry.readiness?.reason === "catalog_loading") {
+    return { block: browserSetupBlock(entry.displayName, entry.readiness.reason), card };
+  }
   if (entry.deploymentReadiness.state === "unchecked" || card.packageAvailabilityUnknown) return block("unchecked");
   if (entry.disposition === "provider_auth_deployment_blocked" && entry.deploymentReadiness.state === "needs_config") {
     return block("provider-settings");

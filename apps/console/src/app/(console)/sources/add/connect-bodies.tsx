@@ -5,6 +5,7 @@ import { type ConnectorIconLike } from "@pdpp/brand-react";
 import type { ReactNode } from "react";
 import { OpenExternalLink } from "@/app/(console)/components/open-external-link.tsx";
 import { BROWSER_SESSION_CONNECTION_PARAM } from "../../connect/browser-session/browser-session-query.ts";
+import type { ConnectorReadinessReason } from "../../lib/connector-readiness-contract.ts";
 import { browserSetupBlock, connectHeading, fileCopy, keyCopy, keyStorageSetupGuide, signInCopy } from "./connect-copy.ts";
 import {
   AccountNameField,
@@ -60,7 +61,7 @@ export function SignInConnectBody({
   repairConnectionId,
   service,
 }: {
-  blockedReason?: string | null | undefined;
+  blockedReason?: ConnectorReadinessReason | null | undefined;
   canConnect: boolean;
   capture: SignInCapture | null;
   captureUnavailable?: boolean;
