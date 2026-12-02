@@ -1,95 +1,74 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { PageHeader, Section } from "@pdpp/operator-ui/components/primitives"
 import type { Metadata } from "next"
+import { LegacyDeveloperModeLink } from "./legacy-developer-mode-link.tsx"
+import { ListPage } from "../components/page-kinds.tsx"
+import { Row, RowGroup } from "../components/row.tsx"
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx"
 import { getProductIdentity } from "@/app/(console)/lib/product-identity.ts"
 import { hasValidLocalOwnerCredentialRevealProofCookie } from "../lib/owner-credential-client.ts"
+import { RemoteAccessRow } from "./remote-access-row.tsx"
+import { isManagedDesktopHost, settingsPracticeFor } from "./settings-host.ts"
+import { NotificationsRow } from "./notifications-row.tsx"
+import { loadSettingsSummary } from "./settings-summary-data.ts"
 import { AboutSection } from "./about-section.tsx"
+import { DesktopPairingSetting } from "./desktop-pairing-setting.tsx"
+import { DesktopSettingsPractice } from "./desktop-settings-practice.tsx"
 import { DesktopSettingsSetting } from "./desktop-settings-setting.tsx"
-import { DeveloperModeSetting } from "./developer-mode-setting.tsx"
-import { RecoveryKeySetting } from "./recovery-key-setting.tsx"
-import { RemoteAccessSetting } from "./remote-access-setting.tsx"
-import { OwnerSessionsSetting } from "./owner-sessions-setting.tsx"
+import { loadOwnerPasswordSet, loadOwnerPasswordSource } from "./owner-password-data.ts"
 import { loadOwnerSessionInventory } from "./owner-sessions-data.ts"
-import { loadOwnerPasswordSource } from "./owner-password-data.ts"
-import { OwnerPasswordSetting } from "./owner-password-setting.tsx"
+import { RecoveryKeySetting } from "./recovery-key-setting.tsx"
 
 export const metadata: Metadata = {
   title: "Settings",
 }
 
-export default async function SettingsPage() {
+export default async function SettingsPage({ searchParams }: { searchParams?: Promise<{ demo?: string }> }) {
+  const demo = (await searchParams)?.demo
+  const practice = settingsPracticeFor(demo)
   const identity = getProductIdentity()
-  const [hasLocalRevealProof, ownerSessions, ownerPasswordSource] =
-    await Promise.all([
+  const managedDesktopHost = isManagedDesktopHost(practice)
+  const [hasLocalRevealProof, ownerSessions, ownerPasswordSource, ownerPasswordSet] =
+    practice ? [practice.revealProof, practice.inventory, practice.passwordSource, practice.passwordSet] as const : await Promise.all([
       hasValidLocalOwnerCredentialRevealProofCookie(),
       loadOwnerSessionInventory(),
       loadOwnerPasswordSource(),
+      loadOwnerPasswordSet(),
     ])
+
+  const signedIn = ownerSessions.enabled ? `${ownerSessions.sessions.length} signed in` : null
+  const signInWords = [ownerPasswordSource ? (ownerPasswordSet ? "Password set" : "No password yet") : null, signedIn].filter(Boolean).join(" · ") || undefined
+
+  const summary = practice ? { tokens: 2, collectors: 4, webhooks: 0, updates: 0, publicAddress: practice.publicAddress } : await loadSettingsSummary()
 
   return (
     <RecordroomShellWithPalette>
-      <main className="mx-auto grid w-full max-w-5xl gap-6 px-4 py-6">
-        <PageHeader
-          description="Control optional features for this browser and the way this Personal Server can be reached."
-          title="Settings"
-        />
-        <Section
-          description="Reveal connector surfaces intended for local development and connector testing."
-          title="Developer mode"
-        >
-          <DeveloperModeSetting />
-        </Section>
-        <Section
-          description="Choose a local-only posture or configure a proxy you control. Remote access always keeps the Personal Server on loopback."
-          title="Remote access"
-        >
-          <RemoteAccessSetting />
-        </Section>
-        {ownerPasswordSource ? (
-          <Section
-            id="owner-password"
-            description={
-              ownerPasswordSource === "env"
-                ? "Change the password used to sign in to this Personal Server."
-                : undefined
-            }
-            title="Owner password"
-          >
-            <OwnerPasswordSetting
-              canReveal={ownerPasswordSource === "desktop" && hasLocalRevealProof}
-              managedDesktop={process.env.PDPP_MANAGED_DESKTOP_HOST === "1"}
-              source={ownerPasswordSource}
-            />
-          </Section>
+      <LegacyDeveloperModeLink />
+      <ListPage technical="/settings/technical" title="Settings">
+        <RowGroup label="Access and alerts">
+          {managedDesktopHost ? <RemoteAccessRow practiceName={practice?.name} /> : <Row href="/settings/remote-access" name="Remote access" />}
+          <Row href="/settings/sign-in" name="Password and sign-in" second={signInWords} />
+          {ownerSessions.enabled ? (practice ? <DesktopPairingSetting practice /> : <DesktopPairingSetting />) : null}
+          <NotificationsRow practice={!!practice} />
+        </RowGroup>
+        <RowGroup label="Updates">
+          <Row external href="https://github.com/PDP-Connect/data-connect/releases" name={`DataConnect ${identity.version}`} second="See the latest version" />
+          <Row href="/settings/packages" name="Data source updates" second={summary.updates === null ? "Could not check" : summary.updates ? `${summary.updates} available` : "All up to date"} />
+        </RowGroup>
+        <RowGroup label="More">
+          <Row href="/settings/developers" name="For developers" second="Tokens, webhooks, server checks and early features" />
+        </RowGroup>
+        {managedDesktopHost && hasLocalRevealProof ? (
+          <RowGroup label="This computer" note="Control how DataConnect starts on the computer that runs it.">
+            {practice ? <DesktopSettingsPractice /> : <DesktopSettingsSetting />}
+            <Row name="Recovery code">
+              {practice ? <RecoveryKeySetting passwordSource={ownerPasswordSource} practice practiceState={practice.recoveryState} /> : <RecoveryKeySetting passwordSource={ownerPasswordSource} />}
+            </Row>
+          </RowGroup>
         ) : null}
-        {ownerSessions.enabled ? (
-          <Section
-            description="Review signed-in devices and command-line tokens. Signing one out blocks its next request."
-            title="Owner sessions"
-          >
-            <OwnerSessionsSetting
-              bearers={ownerSessions.bearers}
-              sessions={ownerSessions.sessions}
-            />
-          </Section>
-        ) : null}
-        <Section
-          description="Control how DataConnect starts on this computer."
-          title="Desktop"
-        >
-          <DesktopSettingsSetting />
-        </Section>
-        <Section
-          description="Export a printable code that can restore access to your Personal Server vault if your system keychain ever loses its key."
-          title="Vault recovery code"
-        >
-          <RecoveryKeySetting />
-        </Section>
-        <AboutSection identity={identity} />
-      </main>
+        <AboutSection />
+      </ListPage>
     </RecordroomShellWithPalette>
   )
 }

@@ -29,6 +29,7 @@
 
 import { createHash } from "node:crypto"
 import ts from "typescript"
+import { isNotAttempted, type NotAttempted } from "./selection-outcome.ts"
 
 /**
  * A production source entry selected for mutation, relative to the cohort root.
@@ -164,6 +165,7 @@ export interface AttemptBound {
 
 export type Completeness =
   | { readonly kind: "complete" }
+  | NotAttempted
   | {
       readonly kind: "partial"
       readonly bound: AttemptBound
@@ -651,11 +653,9 @@ export function classifyForCohort(
   // authored source is the generator and the inputs it reads, and a fault
   // there reaches this file only by regeneration. Mutating it asks whether the
   // suite notices a hand-edit the file's own header forbids. It also cannot
-  // run: the drift check that pins the file
-  // (`reference-implementation/test/connector-registry-manifest-derivation.test.ts`)
-  // compares it byte-for-byte with a fresh regeneration, so Stryker's
-  // instrumented copy fails that check in the baseline and rejects it, as it did
-  // on PR #141.
+  // run: a drift check that pins such a file compares it byte-for-byte with a
+  // fresh regeneration, so Stryker's instrumented copy fails that check in the
+  // baseline and rejects it, as it did on PR #141.
   if (isGeneratedSource(entry.path)) {
     return { selected: false, reason: "generated_source" }
   }
@@ -1149,6 +1149,10 @@ export function exercisedCandidates(
  * A file no candidate test exercises is never sampled: every mutant in it would
  * survive a selection that does not reach it, which is a false survivor rather
  * than evidence.
+ *
+ * When no file can be taken the result is `not_attempted`, and says which of two
+ * facts left it empty: no changed file has a statically traced test, or traced
+ * tests exist and none fits both limits.
  */
 export function sampleAttempt(input: {
   readonly scope: IntentPacket["scope"]
@@ -1167,7 +1171,8 @@ export function sampleAttempt(input: {
       readonly paths: ReadonlySet<SelectedFile>
       readonly tests: readonly SelectedFile[]
       readonly completeness: Extract<Completeness, { kind: "partial" }>
-    } {
+    }
+  | { readonly kind: "not_attempted"; readonly completeness: NotAttempted } {
   const linesOf = (entry: IntentPacket["scope"][number]): number =>
     entry.kind === "whole_file"
       ? input.wholeFileLines(entry.path)
@@ -1178,9 +1183,11 @@ export function sampleAttempt(input: {
   }
 
   const testsOf = new Map<SelectedFile, SelectedFile[]>()
+  const tracedTests = new Set<SelectedFile>()
   for (const test of input.tests) {
     for (const path of input.exercisedBy(test)) {
       testsOf.set(path, [...(testsOf.get(path) ?? []), test])
+      tracedTests.add(test)
     }
   }
 
@@ -1206,6 +1213,20 @@ export function sampleAttempt(input: {
       tests.add(test)
     }
     sampledLines += lines
+  }
+
+  if (paths.size === 0) {
+    return {
+      kind: "not_attempted",
+      completeness: {
+        kind: "not_attempted",
+        reason: tracedTests.size === 0 ? "no_traceable_test" : "no_candidate_fits_bound",
+        bound: input.bound,
+        files: { total: input.scope.length },
+        changedLines: { total: totalLines },
+        tests: { selected: input.tests.length, traced: tracedTests.size },
+      },
+    }
   }
 
   return {
@@ -1280,7 +1301,7 @@ export function freezeIntent(input: {
    */
   readonly sample?: {
     readonly paths: ReadonlySet<SelectedFile>
-    readonly completeness: Extract<Completeness, { kind: "partial" }>
+    readonly completeness: Extract<Completeness, { kind: "partial" | "not_attempted" }>
   }
 }): IntentPacket {
   const selectedPaths: string[] = []
@@ -1393,12 +1414,54 @@ export function freezeIntent(input: {
     scope,
     excluded,
     executionInputs: input.executionInputs,
-    applicability: (mutate.length === 0 ? "not_applicable" : "applicable") as
+    // A `not_attempted` packet has files to mutate and defers every one of them:
+    // it is applicable, and the engine is not run. Reading its empty `mutate` as
+    // "nothing changed" would print the wrong sentence for it.
+    applicability: (mutate.length === 0 && input.sample?.completeness.kind !== "not_attempted"
+      ? "not_applicable"
+      : "applicable") as
       | "applicable"
       | "not_applicable",
     completeness: (input.sample?.completeness ?? { kind: "complete" }) as Completeness,
   }
   return { ...body, intentDigest: digestOf(canonicalJSON(body)) }
+}
+
+/**
+ * Turn a parsed intent file into an {@link IntentPacket}, or say what is wrong with
+ * it. The digest proves the bytes were not edited after freezing; it does not prove
+ * the bytes were ever a packet, so the shape is checked first and the digest second.
+ * This is the one place a packet enters the projection step.
+ */
+export function readIntentPacket(raw: unknown): IntentPacket {
+  const record = typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : {}
+  const completeness = record.completeness as { kind?: unknown } | null | undefined
+  const problems: string[] = []
+  if (typeof record.intentDigest !== "string") {
+    problems.push("intentDigest is not a string")
+  }
+  if (!Array.isArray(record.mutate) || record.mutate.some((entry) => typeof entry !== "string")) {
+    problems.push("mutate is not a list of strings")
+  }
+  if (completeness?.kind === "not_attempted") {
+    if (!isNotAttempted(completeness)) {
+      problems.push(
+        "completeness is not_attempted without a known reason and the counts that go with it"
+      )
+    }
+  } else if (completeness?.kind !== "complete" && completeness?.kind !== "partial") {
+    problems.push("completeness.kind is not complete, partial or not_attempted")
+  }
+  if (problems.length > 0) {
+    throw new Error(`intent packet is malformed: ${problems.join("; ")}`)
+  }
+  const packet = raw as IntentPacket
+  if (!verifyIntentDigest(packet)) {
+    // The packet was edited between freezing and projection. Refusing here is the
+    // point: evidence bound to an intent nobody can vouch for is not evidence.
+    throw new Error(`intent packet digest does not match its contents: ${packet.intentDigest}`)
+  }
+  return packet
 }
 
 export function verifyIntentDigest(packet: IntentPacket): boolean {

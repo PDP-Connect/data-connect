@@ -199,10 +199,36 @@ export function snapshotContentAddressedSourceDeclarationFromLegacyConnectorMani
     ...attribution,
     declarationVersion: `${LEGACY_CONNECTOR_PROJECTION_VERSION_PREFIX}:pending`,
   });
-  const { declaration_version: _declarationVersion, ...content } = provisional;
+  const content: JsonObject = { ...provisional };
+  delete content.declaration_version;
   const digest = createHash("sha256").update(stableJson(content)).digest("hex");
   return snapshotSourceDeclaration({
     ...provisional,
     declaration_version: `${LEGACY_CONNECTOR_PROJECTION_VERSION_PREFIX}:sha256:${digest}`,
   });
+}
+
+/** Retain an admitted current id without applying any legacy-field policy. */
+export function retainDeclaredCollectionSourceIdentity(
+  declarationValue: unknown,
+  declaredSourceId: string
+): SourceDeclaration {
+  const declaration = snapshotSourceDeclaration(declarationValue) as unknown as JsonObject;
+  const extensions = isObject(declaration.extensions) ? declaration.extensions : {};
+  const collection = isObject(extensions[COLLECTION_PROFILE_URI]) ? extensions[COLLECTION_PROFILE_URI] : {};
+  const updated: JsonObject = {
+    ...declaration,
+    extensions: {
+      ...extensions,
+      [COLLECTION_PROFILE_URI]: { ...collection, declared_source_id: declaredSourceId },
+    },
+  };
+  const version = declaration.declaration_version;
+  if (typeof version === "string" && version.startsWith(`${LEGACY_CONNECTOR_PROJECTION_VERSION_PREFIX}:sha256:`)) {
+    const content = { ...updated };
+    delete content.declaration_version;
+    const digest = createHash("sha256").update(stableJson(content)).digest("hex");
+    updated.declaration_version = `${LEGACY_CONNECTOR_PROJECTION_VERSION_PREFIX}:sha256:${digest}`;
+  }
+  return snapshotSourceDeclaration(updated) as unknown as SourceDeclaration;
 }

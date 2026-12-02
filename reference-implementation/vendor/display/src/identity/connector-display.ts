@@ -2,19 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 const LOCAL_DEVICE_PREFIX = "local-device:";
-const REGISTRY_CONNECTOR_HOST = "registry.pdpp.dev";
-const REGISTRY_CONNECTOR_PATH_PREFIX = "/connectors/";
 
 const CONNECTOR_KEY_ALIASES = new Map<string, string>([
   ["amazon", "Amazon"],
   ["chatgpt", "ChatGPT"],
-  ["claude_code", "claude-code"],
   ["claude-code", "claude-code"],
   ["gmail", "Gmail"],
   ["google-maps", "Google Maps"],
-  ["google_maps", "Google Maps"],
   ["google-maps-data-portability", "Google Maps (Data Portability)"],
-  ["google_maps_data_portability", "Google Maps (Data Portability)"],
+  ["github", "GitHub"],
 ]);
 
 export interface ConnectorDisplayInput {
@@ -52,7 +48,7 @@ export function formatConnectorKeyForDisplay(connectorId: string | null | undefi
 
   const fromUrl = connectorKeyFromUrl(raw);
   if (fromUrl) {
-    return fromUrl;
+    return CONNECTOR_KEY_ALIASES.get(fromUrl) ?? CONNECTOR_KEY_ALIASES.get(fromUrl.toLowerCase()) ?? fromUrl;
   }
 
   return formatUnknownConnectorKey(raw);
@@ -68,6 +64,27 @@ export function formatConnectorNameForDisplay(input: ConnectorDisplayInput): str
     return name;
   }
   return formatConnectorKeyForDisplay(input.connectorId);
+}
+
+/**
+ * The one name the product shows for a connection. The server saves the
+ * connector key as a new connection's name, so a saved name equal to the
+ * connector key (in any case) is not a name: use the connector's own display
+ * name, else "this data source".
+ */
+export function formatConnectionDisplayName(
+  connectionName: string | null | undefined,
+  connectorDisplayName: string | null | undefined,
+  connectorId: string | null | undefined
+): string {
+  const connectorKey = normalizeText(connectorId).toLowerCase();
+  const rawSavedName = normalizeText(connectionName) || null;
+  const manifestName = stripConnectorPackageSuffix(normalizeText(connectorDisplayName)) || null;
+  const savedNameIsConnectorKey = rawSavedName !== null && rawSavedName.toLowerCase() === connectorKey;
+  // A "legacy" placeholder, a `local-device:` binding id or a registry URL is
+  // also not a name a person gave this connection.
+  const savedName = savedNameIsConnectorKey || !rawSavedName || isLegacyConnectorLabel(rawSavedName) || rawSavedName.startsWith(LOCAL_DEVICE_PREFIX) || connectorKeyFromUrl(rawSavedName) ? null : rawSavedName;
+  return savedName ?? manifestName ?? "this data source";
 }
 
 /**
@@ -116,8 +133,12 @@ export function formatSourceWithConnectionForDisplay(source: SourceDisplayInput 
   return connectionId ? `${label} (connection ${connectionId})` : label;
 }
 
+export function stripConnectorPackageSuffix(value: string): string {
+  return value.replace(/\s+\((?:browser sign-in|browser session|live session)\)$/i, "");
+}
+
 function displayNameCandidate(value: string | null | undefined): string | null {
-  const raw = normalizeText(value);
+  const raw = stripConnectorPackageSuffix(normalizeText(value));
   if (!raw || isLegacyConnectorLabel(raw) || raw.startsWith(LOCAL_DEVICE_PREFIX) || connectorKeyFromUrl(raw)) {
     return null;
   }
@@ -141,9 +162,6 @@ function connectorKeyFromUrl(value: string): string | null {
     return null;
   }
   const pathPart = url.pathname.split("/").filter(Boolean).at(-1);
-  if (url.hostname === REGISTRY_CONNECTOR_HOST && url.pathname.startsWith(REGISTRY_CONNECTOR_PATH_PREFIX)) {
-    return decodePathPart(pathPart) ?? "unknown connector";
-  }
   return decodePathPart(pathPart) ?? url.hostname;
 }
 

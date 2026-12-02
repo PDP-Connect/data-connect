@@ -14,8 +14,9 @@ import test, { type TestContext } from "node:test";
 import { introspect, registerConnector } from "../server/auth.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 const CONNECTOR_ID = "introspection_fail_closed";
 const DECLARATION_VERSION = "introspection-fail-closed-declaration-v1";
 const INSTANCE_ID = "cin_introspection_fail_closed";
@@ -40,6 +41,7 @@ const MANIFEST = {
         primary_key: ["id"],
         schema: { properties: { id: { type: "string" } }, type: "object" },
         selection: { fields: true, resources: true },
+        semantics: "mutable_state",
       },
     ],
   },
@@ -49,6 +51,7 @@ const MANIFEST = {
       primary_key: ["id"],
       schema: { properties: { id: { type: "string" } }, type: "object" },
       selection: { fields: true, resources: true },
+      semantics: "mutable_state",
     },
   ],
   version: "1.0.0",

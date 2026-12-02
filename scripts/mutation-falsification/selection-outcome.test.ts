@@ -26,7 +26,12 @@ import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { classifySelection, planEngineRun } from "./selection-outcome.ts"
+import {
+  classifySelection,
+  describeNotAttempted,
+  type NotAttempted,
+  planEngineRun,
+} from "./selection-outcome.ts"
 
 const REPOSITORY_ROOT = process.cwd()
 const TOOLING = resolve(REPOSITORY_ROOT, "scripts/mutation-falsification")
@@ -207,6 +212,12 @@ describe("planEngineRun", () => {
   it("starts the engine for a selection and for an explicit whole-cohort run", () => {
     expect(planEngineRun("selected")).toEqual({ run: true })
     expect(planEngineRun("whole_cohort")).toEqual({ run: true })
+  })
+
+  it.each(["no_traceable_test", "no_candidate_fits_bound"])("does not start the engine for %s", (reason) => {
+    const plan = planEngineRun(reason)
+    expect(plan).toMatchObject({ run: false, engineExit: "not_run" })
+    expect(plan.run === false && plan.reason).toContain("whole suite was not run instead")
   })
 
   it("refuses an outcome nobody classified, rather than defaulting to running everything", () => {
@@ -450,9 +461,41 @@ describe("the workflow", () => {
     )
   })
 
+  it("keeps the projection and summary steps running for an attempt whose engine did not start", () => {
+    // The projection step prints `Not applicable: <reason>` and exits 0 for a
+    // `not_attempted` intent, and the summary step prints the receipt's own text.
+    // Both must still run when the observe step was skipped.
+    expect(workflow).toMatch(
+      /- name: Project observations and write the attempt receipt\n\s+if: always\(\) && steps\.intent\.outputs\.applicability == 'applicable'/
+    )
+    expect(workflow).toContain("scripts/mutation-falsification/summarize-receipt.ts")
+  })
+
   it("hands the projection step the engine exit the plan recorded when Stryker did not start", () => {
     expect(workflow).toContain(
       "STRYKER_EXIT: ${{ steps.observe.outputs.stryker_exit || steps.plan.outputs.engine_exit }}"
     )
+  })
+})
+
+describe("describeNotAttempted", () => {
+  const complete: NotAttempted = {
+    kind: "not_attempted",
+    reason: "no_traceable_test",
+    bound: { maxChangedLines: 20, maxTests: 2 },
+    files: { total: 1 },
+    changedLines: { total: 7 },
+    tests: { selected: 1, traced: 0 },
+  }
+
+  it("states the recorded reason", () => {
+    expect(describeNotAttempted(complete)).toContain("no test file selected for this revision")
+  })
+
+  it("states that the reason was not recorded instead of printing undefined", () => {
+    const { reason: _reason, ...withoutReason } = complete
+    const text = describeNotAttempted(withoutReason as unknown as NotAttempted)
+    expect(text).not.toContain("undefined")
+    expect(text).toContain("the attempt recorded no reason")
   })
 })

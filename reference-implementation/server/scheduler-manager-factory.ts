@@ -29,7 +29,6 @@ import type {
 } from "../runtime/scheduler.ts";
 import { createScheduler } from "../runtime/scheduler.ts";
 import { SOURCE_PRESSURE_GAP_REASONS } from "../runtime/scheduler-source-pressure-cooldown.ts";
-import { describeRunConfigFailure } from "./connector-run-config.ts";
 import { getConnectorManifest } from "./auth.ts";
 import { buildConnectionScopedRunEnvResolver } from "./connection-scoped-run-env.ts";
 import { canonicalConnectorKey } from "./connector-key.ts";
@@ -44,6 +43,7 @@ import { admitOwnerRunConnection, isExpectedMissingConnectorInstance } from "./s
 import { getDefaultSchedulerStore } from "./stores/scheduler-store.ts";
 import type { StaticSecretCredentialStore } from "./stores/static-secret-run-credentials.ts";
 import {
+  buildSchedulerPushText,
   createWebPushSubscriptionStore,
   fanoutEscalationWebPush,
   fanoutPendingInteractionWebPush,
@@ -311,16 +311,6 @@ function relevantAttentionRecord(records: readonly Parameters<typeof isAttention
   return null;
 }
 
-function interactionDisplayName(interaction: Interaction): string {
-  if (typeof interaction.connector_display_name === "string" && interaction.connector_display_name.trim()) {
-    return interaction.connector_display_name.trim();
-  }
-  if (typeof interaction.connector_id === "string" && interaction.connector_id.trim()) {
-    return interaction.connector_id.trim();
-  }
-  return "Connector";
-}
-
 // Reports one skipped schedule row at the level its cause deserves. A schedule
 // row naming a connection that no longer exists is expected and fully handled —
 // the row is skipped and the scheduler keeps running — so it reports at debug
@@ -391,7 +381,7 @@ async function projectEscalation(
     if (summary) {
       return {
         connectionUrl: `/sources/${encodeURIComponent(summary.connection_id || routeId)}`,
-        connectorDisplayName: summary.display_name || summary.connector_display_name || connectorId,
+        connectorDisplayName: buildSchedulerPushText({ connector_display_name: summary.connector_display_name, connector_id: connectorId }).connectorDisplayName,
         renderedVerdict:
           summary.rendered_verdict && typeof summary.rendered_verdict === "object" ? summary.rendered_verdict : null,
       };
@@ -410,6 +400,25 @@ type ConnectorPathResolver = (
   manifest: SchedulerManifest,
   options?: { priorityClass: "background" }
 ) => string | null | Promise<string | null>;
+
+/** Both managed adapters preserve the controller's runtime facts without minting a connector error. */
+export function projectManagedRuntimeFailure(
+  terminalData: Record<string, unknown>,
+  connectorError: object | null
+) {
+  const runtimeFailure = terminalData.runtime_failure;
+  return {
+    failure_message: typeof terminalData.failure_message === "string" ? terminalData.failure_message : null,
+    failure_reason: typeof terminalData.reason === "string" ? terminalData.reason : null,
+    runtime_retryable:
+      connectorError === null &&
+      runtimeFailure &&
+      typeof runtimeFailure === "object" &&
+      typeof (runtimeFailure as { retryable?: unknown }).retryable === "boolean"
+        ? (runtimeFailure as { retryable: boolean }).retryable
+        : null,
+  };
+}
 
 function projectManagedControllerTerminalRun(
   handle: ManagedRunHandle,
@@ -443,7 +452,6 @@ function projectManagedControllerTerminalRun(
     typeof terminalData.checkpoint_commit_status === "string"
       ? { commit_status: terminalData.checkpoint_commit_status }
       : null;
-  const failureReason = typeof terminalData.reason === "string" ? terminalData.reason : null;
   const knownGaps = Array.isArray(terminalData.known_gaps)
     ? terminalData.known_gaps.filter((gap): gap is Record<string, unknown> => Boolean(gap && typeof gap === "object"))
     : [];
@@ -451,8 +459,8 @@ function projectManagedControllerTerminalRun(
     typeof terminalData.terminal_reason === "string" ? (terminalData.terminal_reason as TerminalReason) : null;
   return {
     checkpoint_summary: checkpointSummary,
-    connector_error: connectorError ?? describeRunConfigFailure(failureReason),
-    failure_reason: failureReason,
+    connector_error: connectorError,
+    ...projectManagedRuntimeFailure(terminalData, connectorError),
     known_gaps: knownGaps,
     run_id: handle.run_id,
     status: terminalStatus,
@@ -844,7 +852,7 @@ export function createReferenceSchedulerManager({
       },
       onInteraction: async (interaction: unknown) => {
         const interactionRecord: Interaction = isRecord(interaction) ? interaction : {};
-        const connectorDisplayName = interactionDisplayName(interactionRecord);
+        const connectorDisplayName = buildSchedulerPushText(interactionRecord, interactionRecord).connectorDisplayName;
         const runId = typeof interactionRecord.run_id === "string" ? interactionRecord.run_id : null;
         if (runId) {
           try {

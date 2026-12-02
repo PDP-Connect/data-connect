@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import { setImmediate as yieldImmediate } from "node:timers/promises";
-import { parseCoverageDiagnosticsStateSnapshot } from "./polyfill-connectors-runtime.ts";
+import { type FilterField, parseFilterRecordJson } from "./client-request-filters.ts";
 /**
  * PDPP Resource Server — record storage and grant-enforced query
  */
@@ -74,7 +74,6 @@ import {
 } from "./connector-manifest-write-fence.ts";
 import { markConnectorSummaryEvidenceDirty } from "./connector-summary-read-model.ts";
 import { applyDatasetSummaryRecordDelta, markDatasetSummaryProjectionStale } from "./dataset-summary-read-model.ts";
-import { COLLECTION_SCOPE_STATE_KEY, readStoredCollectionScope } from "./local-collection-scope.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-auth.ts";
 import { validateReadQueryKeys } from "./read-query-params.ts";
 import {
@@ -148,6 +147,7 @@ import {
   ConnectorInstanceResolutionError,
   makeDefaultAccountConnectorInstanceId,
 } from "./stores/connector-instance-store.ts";
+import { fieldsNotInGrantMessage, grantFieldNames, readableFieldNamesOfScope } from "./readable-fields.ts";
 import { getDefaultConnectorStateStore } from "./stores/connector-state-store.ts";
 import { advanceSqliteDeviceIngestPrefix } from "./stores/device-exporter-store.ts";
 import { markSearchIndexDirtySqlite, recordSearchIndexDirtyEvidence } from "./stores/search-index-dirty-store.ts";
@@ -305,6 +305,7 @@ interface ManifestStream {
 }
 type RequestParams = Record<string, unknown>;
 interface StreamGrant {
+  filter_fields?: Record<string, FilterField>;
   connection_id?: string;
   fields?: string[] | null;
   instance_ids?: string[];
@@ -594,13 +595,6 @@ interface SqliteDatasetProjectionRow {
   record_json_bytes: number | string;
   stream: string;
 }
-interface CoverageRecordRow {
-  record_json: string;
-}
-interface CoverageGenerationRow {
-  current_generation: number | string | null;
-  state_generation: number | string | null;
-}
 type CodedReadError = Error & {
   available_connections?: unknown[];
   code: string;
@@ -762,7 +756,7 @@ function requireStreamList(value: unknown): StreamListEntry[] {
 }
 
 function parseStoredRecordData(recordJson: string): RecordData {
-  const parsed: unknown = JSON.parse(recordJson);
+  const parsed: unknown = parseFilterRecordJson(recordJson);
   if (!isRecordData(parsed)) {
     throw new Error("[records] stored record_json must contain an object");
   }
@@ -1723,7 +1717,8 @@ export async function ingestRecord(
       }
       return ingestRecordWithinCoordinator(storageTarget, record, { ...options, coordinatorOwnership });
     },
-    options.coordinatorOwnership
+    options.coordinatorOwnership,
+    { phase: "ingest-record" }
   );
 }
 
@@ -3148,10 +3143,13 @@ function coerceStrictOrNull<T>(parsed: T | null, strict: boolean, message: strin
 // using `Intl.DateTimeFormat` so day/week/month/quarter/year boundaries
 // respect the zone and DST without a SQL round trip. Bucket keys are ISO
 // strings: a date (`YYYY-MM-DD`) for day/week/month/quarter/year, and a
-// minute/hour timestamp (`YYYY-MM-DDTHH:MM:00Z`-style, zone-qualified) for the
-// sub-day units. See openspec/changes/add-aggregate-time-buckets-and-distinct.
+// minute/hour timestamp with seconds and the bucket's UTC offset
+// (`YYYY-MM-DDTHH:MM:00-05:00`) for the sub-day units. The offset keeps the
+// repeated wall-clock hour of a DST fall-back in two distinct buckets (the same
+// disambiguation as Elasticsearch `key_as_string` and Postgres `timestamptz`).
+// See openspec/changes/add-aggregate-time-buckets-and-distinct.
 
-function resolveAggregateTimeZone(rawZone: unknown): string {
+export function resolveAggregateTimeZone(rawZone: unknown): string {
   if (!rawZone) {
     return "UTC";
   }
@@ -3223,24 +3221,53 @@ function pad2(n: number): string {
   return String(n).padStart(2, "0");
 }
 
+// UTC offset (`+HH:MM` / `-HH:MM`) of `timeZone` at the instant `epochMs`,
+// derived from the zone's wall-clock parts so it needs no extra Intl surface.
+function zonedOffsetSuffix(epochMs: number, timeZone: string, parts = zonedParts(epochMs, timeZone)): string {
+  const { year, month, day, hour, minute, second } = parts;
+  const wallAsUtcMs = Date.UTC(year, month - 1, day, hour, minute, second);
+  const offsetMinutes = Math.round((wallAsUtcMs - Math.floor(epochMs / 1000) * 1000) / 60_000);
+  const sign = offsetMinutes < 0 ? "-" : "+";
+  const abs = Math.abs(offsetMinutes);
+  return `${sign}${pad2(Math.floor(abs / 60))}:${pad2(abs % 60)}`;
+}
+
 /**
  * Calendar-truncate the instant `value` to the start of its `granularity`
  * bucket in `timeZone`, returning a stable ISO key string. Returns `null`
  * when the value is null or unparseable so the caller can route it to the
  * single null bucket.
  */
-function bucketStartForGranularity(value: unknown, granularity: string, timeZone: string): string | null {
+export function bucketStartForGranularity(value: unknown, granularity: string, timeZone: string): string | null {
   const epochMs = parseDateValue(value);
   if (epochMs === null) {
     return null;
   }
-  const { year, month, day, hour, minute } = zonedParts(epochMs, timeZone);
+  const local = zonedParts(epochMs, timeZone);
+  const { year, month, day, hour, minute, second } = local;
+  const offsetSuffix = () => zonedOffsetSuffix(epochMs, timeZone, local);
 
   switch (granularity) {
     case "minute":
-      return `${year}-${pad2(month)}-${pad2(day)}T${pad2(hour)}:${pad2(minute)}`;
-    case "hour":
-      return `${year}-${pad2(month)}-${pad2(day)}T${pad2(hour)}:00`;
+      return `${year}-${pad2(month)}-${pad2(day)}T${pad2(hour)}:${pad2(minute)}:00${offsetSuffix()}`;
+    case "hour": {
+      const suffix = offsetSuffix();
+      const wholeSecond = Math.floor(epochMs / 1000);
+      let start = wholeSecond - minute * 60 - second;
+      if (zonedOffsetSuffix(start * 1000, timeZone) !== suffix) {
+        // A partial-hour transition can make HH:00 with this offset imaginary.
+        // Find where this offset actually starts between HH:00 and the record.
+        let end = wholeSecond;
+        while (end - start > 1) {
+          const middle = start + Math.floor((end - start) / 2);
+          if (zonedOffsetSuffix(middle * 1000, timeZone) === suffix) end = middle;
+          else start = middle;
+        }
+        const boundary = zonedParts(end * 1000, timeZone);
+        return `${year}-${pad2(month)}-${pad2(day)}T${pad2(hour)}:${pad2(boundary.minute)}:${pad2(boundary.second)}${suffix}`;
+      }
+      return `${year}-${pad2(month)}-${pad2(day)}T${pad2(hour)}:00:00${suffix}`;
+    }
     case "day":
       return `${year}-${pad2(month)}-${pad2(day)}`;
     case "week": {
@@ -4060,7 +4087,7 @@ function fetchVisibleRecordRowsInMemory({
   cursorPosition,
   limit,
   order,
-}: FetchVisibleRecordsArgs): { hasMore: boolean; rows: VisibleRecordRow[]; scanned: number; underread: false } {
+}: FetchVisibleRecordsArgs): { hasMore: boolean; rows: VisibleRecordRow[]; scanned: number } {
   // Access-control pushdown: keep the same WHERE shape the SQL path uses, just
   // without ORDER BY / LIMIT / cursor-seek.
   const whereParts = ["connector_instance_id = ?", "stream = ?", "deleted = 0"];
@@ -4103,7 +4130,7 @@ function fetchVisibleRecordRowsInMemory({
 
   const hasMore = afterCursor.length > limit;
   const rows = hasMore ? afterCursor.slice(0, limit) : afterCursor;
-  return { hasMore, rows, scanned: visible.length, underread: false };
+  return { hasMore, rows, scanned: visible.length };
 }
 
 interface PaginatedSqlParts {
@@ -4182,7 +4209,7 @@ function fetchVisibleRecordRowsPaginated({
   cursorPosition,
   limit,
   order,
-}: FetchVisibleRecordsArgs): { hasMore: boolean; rows: VisibleRecordRow[]; scanned: number; underread: boolean } {
+}: FetchVisibleRecordsArgs): { hasMore: boolean; rows: VisibleRecordRow[]; scanned: number } {
   // Graceful per-stream fallback for manifests whose cursor_field is not
   // compatible with the SQL sort path. Registration-time validation catches
   // this for freshly-registered connectors (see auth.js), but stale DB rows
@@ -4217,16 +4244,12 @@ function fetchVisibleRecordRowsPaginated({
   const orderBySql = `ORDER BY ${orderByParts.join(", ")}`;
 
   // --- SQL LIMIT strategy ---
-  // Post-SQL we run request-side filters in JS. When request-filters reject
-  // rows, we need to keep reading from the driver until we've collected
-  // `limit + 1` post-filter rows. Use iterate() with a generous batch bound —
-  // if the driver's LIMIT cuts us off before filling the page, we re-issue
-  // with the offset advanced. For the no-request-filter case (the overwhelming
-  // majority of traffic) one batch of `limit + 1` is enough.
+  // Request filters run in JS after SQL, so a fixed SQL window could end
+  // before the page fills and report has_more=false while matches remain.
+  // With request filters, read without a limit: iterate() streams rows and
+  // the loop stops after `limit + 1` matches. SQLite treats LIMIT -1 as none.
   const hasRequestFilters = compiledFilters && compiledFilters.length > 0;
-  const sqlLimit = hasRequestFilters
-    ? Math.max(limit * 4, 100) // headroom for rejections
-    : limit + 1;
+  const sqlLimit = hasRequestFilters ? -1 : limit + 1;
 
   const sql = `
     SELECT ${selectParts.join(", ")}
@@ -4261,12 +4284,7 @@ function fetchVisibleRecordRowsPaginated({
   const hasMore = collected.length > limit;
   const rows = hasMore ? collected.slice(0, limit) : collected;
 
-  // If we had request filters AND we exhausted the SQL batch without filling
-  // the page, we under-return (hasMore=false even though more rows may exist
-  // past our sqlLimit window). Acceptable for this tranche: the dashboard
-  // doesn't use request filters in its hot paths. A follow-up slice can
-  // loop the SQL offset forward in that case.
-  return { hasMore, rows, scanned, underread: hasRequestFilters && !hasMore && scanned >= sqlLimit };
+  return { hasMore, rows, scanned };
 }
 
 function buildResponseRecord(
@@ -4739,286 +4757,6 @@ function getSnapshotAtVersion(
 }
 
 /**
- * Stream on which local collectors emit coverage diagnostics. Records on
- * this stream carry `{ id, store, stream, status, reason }`; the reader
- * below projects only the safe `store`/`stream`/`status` triple.
- */
-const LOCAL_COVERAGE_DIAGNOSTICS_STREAM = "coverage_diagnostics";
-
-/**
- * The connection's DECLARED boundary lives in its own reserved
- * `connector_state` row, not inside the coverage snapshot — that snapshot is
- * validated against an exact key set (`fetched_at`/`stores`), so the boundary
- * structurally cannot travel inside it. Both coverage readers therefore project
- * this row alongside the snapshot and surface the fingerprint as its own field.
- *
- * Without it the coverage axis read the declared boundary off the snapshot
- * payload, always resolved `unscoped`, and the staleness comparison that
- * declassifies evidence measured elsewhere trivially agreed — letting a
- * whole-corpus pass prove a narrowed horizon it never enforced.
- */
-function declaredCollectionScopeFingerprint(stateJson: unknown): string {
-  const parsed = typeof stateJson === "string" ? safeJsonParse(stateJson) : stateJson;
-  // Re-wrap under the reserved key so the canonical reader stays the single
-  // authority on what a stored boundary means (it recomputes the fingerprint
-  // from the bounds rather than trusting the stored string).
-  return readStoredCollectionScope({ [COLLECTION_SCOPE_STATE_KEY]: parsed ?? null }).fingerprint;
-}
-
-function safeJsonParse(value: string): unknown {
-  try {
-    return JSON.parse(value);
-  } catch {
-    return null;
-  }
-}
-
-const SAFE_COVERAGE_STATUSES = new Set([
-  "collected",
-  "inventory_only",
-  "excluded",
-  "deferred",
-  "missing",
-  "unsupported",
-  "unaccounted",
-]);
-
-function projectCoverageRow(
-  rawData: unknown
-): { collectionScope: string | null; status: string; store: string; stream: string | null } | null {
-  if (!isRecordData(rawData)) {
-    return null;
-  }
-  const store = typeof rawData.store === "string" && rawData.store ? rawData.store : null;
-  if (!store) {
-    return null;
-  }
-  const status =
-    typeof rawData.status === "string" && SAFE_COVERAGE_STATUSES.has(rawData.status) ? rawData.status : "unaccounted";
-  const stream = typeof rawData.stream === "string" && rawData.stream ? rawData.stream : null;
-  // The boundary this row was measured under, carried on the row itself so it
-  // cannot drift from the coverage it qualifies. Safe: a fingerprint is a
-  // declared bound, never payload.
-  const collectionScope =
-    typeof rawData.collection_scope === "string" && rawData.collection_scope.trim()
-      ? rawData.collection_scope.trim()
-      : null;
-  // Deliberately omit `id`, `reason`, and anything else: the operator
-  // diagnostic only needs the safe store/stream/status triple plus the boundary,
-  // never the reason free-text or any payload.
-  return { collectionScope, status, store, stream };
-}
-
-/**
- * Read the latest `coverage_diagnostics` records for one connector instance
- * and return only the safe `{ store, stream, status }` triple per store.
- *
- * This is the server-side source for Section 5.3 operator completeness
- * diagnostics. It reads live records (the inventory rebuilds them each run,
- * so the live row is the latest), and never returns paths, payloads, the
- * coverage `reason` text, or secrets. Returns an empty array when the
- * instance has no coverage records (a run that never requested the stream).
- */
-export async function listLocalCoverageDiagnostics(storageTarget: RecordStorageTarget) {
-  const connectorId = connectorIdForStorageTarget(storageTarget);
-  const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId);
-  if (!connectorInstanceId) {
-    return [];
-  }
-
-  const byStore = new Map<
-    string,
-    { collectionScope: string | null; status: string; store: string; stream: string | null }
-  >();
-  if (isPostgresStorageBackend()) {
-    const result = await postgresQuery(
-      `SELECT record_key, record_json FROM records
-         WHERE connector_instance_id = $1 AND stream = $2 AND deleted = FALSE
-         ORDER BY record_key ASC`,
-      [connectorInstanceId, LOCAL_COVERAGE_DIAGNOSTICS_STREAM]
-    );
-    for (const row of result.rows) {
-      const projected = projectCoverageRow(
-        typeof row.record_json === "string" ? JSON.parse(row.record_json) : row.record_json
-      );
-      if (projected) {
-        byStore.set(projected.store, projected);
-      }
-    }
-  } else {
-    const rows = getDb()
-      .prepare(
-        `SELECT record_key, record_json FROM records
-           WHERE connector_instance_id = ? AND stream = ? AND deleted = 0
-           ORDER BY record_key ASC`
-      )
-      .all<CoverageRecordRow>(connectorInstanceId, LOCAL_COVERAGE_DIAGNOSTICS_STREAM);
-    for (const row of rows) {
-      const projected = projectCoverageRow(JSON.parse(row.record_json));
-      if (projected) {
-        byStore.set(projected.store, projected);
-      }
-    }
-  }
-
-  return [...byStore.values()].sort((a, b) => a.store.localeCompare(b.store));
-}
-
-/**
- * Read the local coverage proof without laundering malformed or duplicate
- * diagnostic rows into a healthy projection. This is intentionally separate
- * from the operator list above: that surface presents a concise inventory,
- * while the health gate must retain every failure signal.
- */
-export async function readCommittedLocalCoverageDiagnostics(storageTarget: RecordStorageTarget) {
-  const connectorId = connectorIdForStorageTarget(storageTarget);
-  const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId);
-  if (!connectorInstanceId) {
-    return {
-      duplicateStores: [],
-      hasAuthoritativeInventory: false,
-      hasCommittedSnapshot: false,
-      malformed: false,
-      missingStores: [],
-      rows: [],
-      state: null,
-      unexpectedStores: [],
-      updatedAt: null,
-    };
-  }
-  const stateProjection = await getSyncState(storageTarget, {
-    allowedStreams: new Set([LOCAL_COVERAGE_DIAGNOSTICS_STREAM]),
-    grantId: null,
-  });
-  const state = stateProjection.state[LOCAL_COVERAGE_DIAGNOSTICS_STREAM] ?? null;
-  // Read the declared boundary in its OWN projection rather than widening the
-  // one above: that projection's `updated_at` is the MAX over the rows it
-  // matched and stamps the coverage evidence timestamp, so letting an unrelated
-  // scope edit into it would silently freshen coverage proof it never touched.
-  const scopeProjection = await getSyncState(storageTarget, {
-    allowedStreams: new Set([COLLECTION_SCOPE_STATE_KEY]),
-    grantId: null,
-  });
-  const declaredCollectionScope = declaredCollectionScopeFingerprint(
-    scopeProjection.state[COLLECTION_SCOPE_STATE_KEY] ?? null
-  );
-  const generation = isPostgresStorageBackend()
-    ? ((
-        await postgresQuery(
-          `SELECT ci.manifest_generation AS current_generation, cs.manifest_generation AS state_generation
-           FROM connector_instances ci
-           LEFT JOIN connector_state cs
-             ON cs.connector_instance_id = ci.connector_instance_id AND cs.stream = $2
-          WHERE ci.connector_instance_id = $1`,
-          [connectorInstanceId, LOCAL_COVERAGE_DIAGNOSTICS_STREAM]
-        )
-      ).rows[0] ?? null)
-    : (getDb()
-        .prepare(
-          `SELECT ci.manifest_generation AS current_generation, cs.manifest_generation AS state_generation
-         FROM connector_instances ci
-         LEFT JOIN connector_state cs
-           ON cs.connector_instance_id = ci.connector_instance_id AND cs.stream = ?
-        WHERE ci.connector_instance_id = ?`
-        )
-        .get<CoverageGenerationRow>(LOCAL_COVERAGE_DIAGNOSTICS_STREAM, connectorInstanceId) ?? null);
-  const currentGeneration = generation?.current_generation ?? null;
-  const stateGeneration = generation?.state_generation ?? null;
-  return {
-    ...parseCoverageDiagnosticsStateSnapshot(connectorId, state),
-    declaredCollectionScope,
-    manifestGeneration: currentGeneration === null ? null : Number(currentGeneration),
-    state,
-    stateManifestGeneration: stateGeneration === null ? null : Number(stateGeneration),
-    updatedAt: stateProjection.updated_at ?? null,
-  };
-}
-
-/**
- * Page-scoped form of committed local coverage evidence. It reads the same
- * connection-state and manifest-generation facts as the singleton API, but
- * never resolves through connector id (which is not a connection identity).
- */
-export async function readCommittedLocalCoverageDiagnosticsByConnectionIds(connectorInstanceIds: readonly string[]) {
-  const ids = [...new Set(connectorInstanceIds.filter((id) => typeof id === "string" && id.length > 0))];
-  const result = new Map<
-    string,
-    ReturnType<typeof parseCoverageDiagnosticsStateSnapshot> & {
-      declaredCollectionScope: string;
-      manifestGeneration: number | null;
-      state: unknown;
-      stateManifestGeneration: number | null;
-      updatedAt: string | null;
-    }
-  >();
-  if (ids.length === 0) {
-    return result;
-  }
-  interface Row {
-    connector_id: string;
-    connector_instance_id: string;
-    current_generation: number | string | null;
-    scope_state_json: unknown;
-    state_generation: number | string | null;
-    state_json: unknown;
-    updated_at: string | null;
-  }
-  const rows: Row[] = [];
-  // The declared boundary joins as its OWN row alongside the coverage snapshot.
-  // A separate join (rather than widening the coverage one) keeps `updated_at`
-  // the coverage row's own timestamp, so a scope edit can never freshen the
-  // coverage evidence it did not touch.
-  const projection = `SELECT ci.connector_id, ci.connector_instance_id,
-                              ci.manifest_generation AS current_generation,
-                              cs.manifest_generation AS state_generation,
-                              cs.state_json, cs.updated_at,
-                              scope.state_json AS scope_state_json
-                         FROM connector_instances ci
-                         LEFT JOIN connector_state cs
-                           ON cs.connector_instance_id = ci.connector_instance_id
-                          AND cs.stream = '${LOCAL_COVERAGE_DIAGNOSTICS_STREAM}'
-                         LEFT JOIN connector_state scope
-                           ON scope.connector_instance_id = ci.connector_instance_id
-                          AND scope.stream = '${COLLECTION_SCOPE_STATE_KEY}'`;
-  if (isPostgresStorageBackend()) {
-    const query = await postgresQuery<Row>(`${projection} WHERE ci.connector_instance_id = ANY($1::text[])`, [ids]);
-    rows.push(...query.rows);
-  } else {
-    for (let start = 0; start < ids.length; start += 900) {
-      const chunk = ids.slice(start, start + 900);
-      rows.push(
-        ...(getDb()
-          .prepare(`${projection} WHERE ci.connector_instance_id IN (${chunk.map(() => "?").join(", ")})`)
-          .all(...chunk) as Row[])
-      );
-    }
-  }
-  for (const row of rows) {
-    // `row.state_json` is already the `coverage_diagnostics` stream's own
-    // payload — the JOIN's `ON` clause already narrows `cs.stream =
-    // LOCAL_COVERAGE_DIAGNOSTICS_STREAM`, so a matched row's `state_json`
-    // column is that one stream's state, not a wrapper object keyed by
-    // stream name (unlike `getStateSync`'s multi-stream `state` map, which
-    // this function does not build). Re-indexing it a second time here
-    // always missed and returned `null`, which `parseCoverageDiagnosticsStateSnapshot`
-    // then read as "no coverage evidence" — the exact live symptom this
-    // function exists to fix, silently reintroduced because nothing called
-    // this batch path until Perf-2026-07-29 wired it into `computeConnectorSummaries`.
-    const state = row.state_json === null || row.state_json === undefined ? null : row.state_json;
-    const parsedState = typeof state === "string" ? JSON.parse(state) : state;
-    result.set(row.connector_instance_id, {
-      ...parseCoverageDiagnosticsStateSnapshot(row.connector_id, parsedState),
-      declaredCollectionScope: declaredCollectionScopeFingerprint(row.scope_state_json ?? null),
-      manifestGeneration: row.current_generation === null ? null : Number(row.current_generation),
-      state: parsedState,
-      stateManifestGeneration: row.state_generation === null ? null : Number(row.state_generation),
-      updatedAt: row.updated_at ?? null,
-    });
-  }
-  return result;
-}
-
-/**
  * Persist explicit provenance for a rejected internal write against the
  * current manifest generation. It never writes a record: retained history is
  * diagnostic/dormant unless this independent signal says otherwise.
@@ -5294,11 +5032,31 @@ function resolveChangeGroupRecord(
   }
 
   if (!(currentVisible && current?.data && passesRequestFilters(current.data, compiledFilters))) {
+    if (
+      compiledFilters.some((filter) => filter.kind === "client") &&
+      previousVisible &&
+      previous?.data &&
+      passesRequestFilters(previous.data, compiledFilters) &&
+      current
+    ) {
+      const tombstone: ResponseRecord = {
+        object: "record",
+        stream,
+        id: group.record_key,
+        deleted: true,
+        deleted_at: current.emitted_at,
+        emitted_at: current.emitted_at,
+      };
+      decorateRecordWithConnectionIdentity(tombstone, recordIdentity);
+      return tombstone;
+    }
     return null;
   }
 
   const previousProjection =
-    previousVisible && previous?.data ? projectFields(previous.data, effective.fields ?? undefined) : null;
+    previousVisible && previous?.data && passesRequestFilters(previous.data, compiledFilters)
+      ? projectFields(previous.data, effective.fields ?? undefined)
+      : null;
   const currentProjection = projectFields(current.data, effective.fields ?? undefined);
 
   if (previousProjection && JSON.stringify(previousProjection) === JSON.stringify(currentProjection)) {
@@ -5562,7 +5320,7 @@ async function validateQueryRecordsRequest(
   if (Array.isArray(requestParams.fields) && streamGrant.fields) {
     const unauthorized = requestParams.fields.filter((field) => !streamGrant.fields?.includes(field));
     if (unauthorized.length) {
-      throw codedError(`Fields not in grant: ${unauthorized.join(", ")}`, "field_not_granted");
+      throw codedError(fieldsNotInGrantMessage(grantFieldNames(streamGrant)), "field_not_granted");
     }
   }
 
@@ -6372,7 +6130,7 @@ export async function getRecordFieldWindow(
   assertFieldWindowRecordVisible(row, effective);
 
   const fieldClass = classifyFieldType(row.field_type);
-  assertReadableStringField(fieldPath, fieldClass);
+  assertReadableStringField(fieldPath, fieldClass, readableFieldNamesOfScope(effective.fields, mStream));
   const { matchStart, windowOffset } = resolveFieldWindowOffset(selector, fieldPath, row.match_pos);
 
   const window = buildWindowEnvelope({
@@ -8106,6 +7864,13 @@ function compareMergedBuckets(left: AggregateGroup, right: AggregateGroup, isSca
   }
   if (right.key === null) {
     return -1;
+  }
+  // Offset-qualified sub-day keys do not sort chronologically as strings (after a
+  // fall-back east of UTC the later hour carries the smaller offset), so order
+  // time buckets by instant; date-only keys parse as UTC midnight and keep order.
+  const timeCmp = Date.parse(String(left.key)) - Date.parse(String(right.key));
+  if (timeCmp !== 0 && !Number.isNaN(timeCmp)) {
+    return timeCmp;
   }
   return JSON.stringify(left.key).localeCompare(JSON.stringify(right.key));
 }

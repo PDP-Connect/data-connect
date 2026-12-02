@@ -3,13 +3,15 @@
 
 import assert from "node:assert/strict";
 import { execFile as execFileCallback, spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { seedableConnectorsFromManifests } from "../cli/commands/seed.ts";
+import { SUPPORTED_SEED_CONNECTOR_KEYS } from "../connectors/seed/index.ts";
 import { cursorAuditFact } from "../runtime/cursor-audit-fact.ts";
 import { runConnector } from "../runtime/index.ts";
 import { parsePendingConsentRequestUri, registerConnector } from "../server/auth.ts";
@@ -70,13 +72,10 @@ const TOP_LEVEL_REGEX_37 = /Request ID: req_/;
 const TOP_LEVEL_REGEX_38 = /Reference trace ID: trc_/;
 const TOP_LEVEL_REGEX_39 = /malformed or no longer valid/;
 const TOP_LEVEL_REGEX_40 = /Unknown client_id/;
-const TOP_LEVEL_REGEX_42 = /Access Denied/;
-const TOP_LEVEL_REGEX_43 = /Access Denied/;
+const TOP_LEVEL_REGEX_42 = /Nothing was shared/;
+const TOP_LEVEL_REGEX_43 = /Nothing was shared/;
 const TOP_LEVEL_REGEX_44 = /Unsupported request fields: redirect_uri, response_type/;
 const TOP_LEVEL_REGEX_45 = /Selection request is invalid: \/streams\/0 must NOT be valid/;
-const TOP_LEVEL_REGEX_46 = /Grant is malformed or no longer valid/;
-const TOP_LEVEL_REGEX_47 = /Request ID: (req_[A-Za-z0-9]+)/;
-const TOP_LEVEL_REGEX_48 = /Reference trace ID: (trc_[A-Za-z0-9]+)/;
 const TOP_LEVEL_REGEX_49 = /Invalid initial access token/;
 const TOP_LEVEL_REGEX_50 = /Source kind does not match the retained declaration/;
 const TOP_LEVEL_REGEX_51 = /Unknown source/;
@@ -84,9 +83,6 @@ const TOP_LEVEL_REGEX_52 = /Selection request is invalid: .*additional propertie
 const TOP_LEVEL_REGEX_53 = /Registered client:/;
 const TOP_LEVEL_REGEX_54 = /User code: ([A-Z0-9]+)/;
 const TOP_LEVEL_REGEX_55 = /is not scoped to stream saved_tracks/;
-const TOP_LEVEL_REGEX_56 = /Grant is malformed or no longer valid/;
-const TOP_LEVEL_REGEX_57 = /Request ID: (req_[A-Za-z0-9]+)/;
-const TOP_LEVEL_REGEX_58 = /Reference trace ID: (trc_[A-Za-z0-9]+)/;
 const TOP_LEVEL_REGEX_59 = /view and fields are mutually exclusive/;
 const TOP_LEVEL_REGEX_60 = /view and fields are mutually exclusive/;
 const TOP_LEVEL_REGEX_61 = /Invalid or expired token/;
@@ -1689,21 +1685,22 @@ test("PDPP CLI smoke", async (t) => {
 
   await t.test("provider show summarizes discovery metadata from the RS", async () => {
     await withHarness(async ({ asUrl, rsUrl }) => {
+      const advertisedAsUrl = asUrl.replace("http://localhost:", "http://127.0.0.1:");
       const result = await runCli(["provider", "show", "--rs-url", rsUrl, "--format", "json"]);
       assert.ok(result.json, "expected CLI --format json output to parse");
 
       assert.equal(result.json.object, "provider_metadata");
       assert.equal(result.json.resource_server, rsUrl);
-      assert.equal(result.json.authorization_server, asUrl);
-      assert.deepEqual(result.json.authorization_servers_advertised, [asUrl]);
+      assert.equal(result.json.authorization_server, advertisedAsUrl);
+      assert.deepEqual(result.json.authorization_servers_advertised, [advertisedAsUrl]);
       assert.equal(result.json.authorization_server_advertised, true);
       assert.equal(result.json.resource_name, "DataConnect Resource Server");
       assert.equal(result.json.pdpp_self_export_supported, true);
       assert.equal(result.json.device_authorization_supported, true);
       assert.equal(result.json.pushed_authorization_request_supported, true);
-      assert.equal(result.json.pushed_authorization_request_endpoint, `${asUrl}/oauth/par`);
-      assert.equal(result.json.registration_endpoint, `${asUrl}/oauth/register`);
-      assert.equal(result.json.authorization_endpoint, `${asUrl}/oauth/authorize`);
+      assert.equal(result.json.pushed_authorization_request_endpoint, `${advertisedAsUrl}/oauth/par`);
+      assert.equal(result.json.registration_endpoint, `${advertisedAsUrl}/oauth/register`);
+      assert.equal(result.json.authorization_endpoint, `${advertisedAsUrl}/oauth/authorize`);
       assert.deepEqual(result.json.response_types_supported, ["code"]);
       assert.deepEqual(result.json.code_challenge_methods_supported, ["S256"]);
       assert.deepEqual(result.json.token_endpoint_auth_methods_supported, ["none", "private_key_jwt"]);
@@ -3426,7 +3423,7 @@ test("PDPP CLI smoke", async (t) => {
   });
 
   await t.test(
-    "grant revoke failures surface correlation ids and stay inspectable through timeline and trace readers",
+    "malformed grant revocation surfaces correlation ids in timeline and trace readers",
     async () => {
       await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
         const ownerToken = await issueOwnerToken(asUrl, "u1");
@@ -3463,7 +3460,7 @@ test("PDPP CLI smoke", async (t) => {
             approved.grant.grant_id
           );
 
-        const result = await runCliExpectFailure(
+        const result = await runCli(
           ["grant", "revoke", approved.grant.grant_id, "--as-url", asUrl, "--format", "json"],
           {
             PDPP_CLIENT_TOKEN: approved.token,
@@ -3471,12 +3468,11 @@ test("PDPP CLI smoke", async (t) => {
           }
         );
 
-        assert.notEqual(result.code, 0);
-        assert.match(result.stderr, TOP_LEVEL_REGEX_46);
-        const requestId = result.stderr.match(TOP_LEVEL_REGEX_47)?.[1] || null;
-        const traceId = result.stderr.match(TOP_LEVEL_REGEX_48)?.[1] || null;
-        assert.ok(requestId, "grant revoke failure should surface a request id on stderr");
-        assert.ok(traceId, "grant revoke failure should surface a reference trace id on stderr");
+        assert.ok(result.json);
+        const requestId = result.json.request_id;
+        const traceId = result.json.reference_trace_id;
+        assert.ok(requestId);
+        assert.ok(traceId);
 
         const timeline = await runCli([
           "grant",
@@ -3488,26 +3484,24 @@ test("PDPP CLI smoke", async (t) => {
           "json",
         ]);
         assert.ok(timeline.json, "expected CLI --format json output to parse");
-        const rejectedFromTimeline = (timeline.json.data || []).find(
-          (event) => event.event_type === "grant.revoke_rejected" && event.object_id === approved.grant.grant_id
+        const revokedFromTimeline = (timeline.json.data || []).find(
+          (event) => event.event_type === "grant.revoked" && event.object_id === approved.grant.grant_id
         );
         assert.ok(
-          rejectedFromTimeline,
-          "grant timeline should include grant.revoke_rejected for malformed grant revocation"
+          revokedFromTimeline,
+          "grant timeline should include grant.revoked for malformed grant revocation"
         );
-        assert.equal(rejectedFromTimeline.request_id, requestId);
-        assert.equal(rejectedFromTimeline.trace_id, traceId);
-        assert.equal(asRecord(rejectedFromTimeline.data?.error).code, "grant_invalid");
+        assert.equal(revokedFromTimeline.request_id, requestId);
+        assert.equal(revokedFromTimeline.trace_id, traceId);
 
         const trace = await runCli(["trace", "show", traceId, "--as-url", asUrl, "--format", "json"]);
         assert.ok(trace.json, "expected CLI --format json output to parse");
-        const rejectedFromTrace = (trace.json.data || []).find(
-          (event) => event.event_type === "grant.revoke_rejected" && event.object_id === approved.grant.grant_id
+        const revokedFromTrace = (trace.json.data || []).find(
+          (event) => event.event_type === "grant.revoked" && event.object_id === approved.grant.grant_id
         );
-        assert.ok(rejectedFromTrace, "trace show should include grant.revoke_rejected for malformed grant revocation");
-        assert.equal(rejectedFromTrace.request_id, requestId);
-        assert.equal(rejectedFromTrace.trace_id, traceId);
-        assert.equal(asRecord(rejectedFromTrace.data?.error).code, "grant_invalid");
+        assert.ok(revokedFromTrace, "trace show should include grant.revoked for malformed grant revocation");
+        assert.equal(revokedFromTrace.request_id, requestId);
+        assert.equal(revokedFromTrace.trace_id, traceId);
       });
     }
   );
@@ -3984,7 +3978,7 @@ test("PDPP CLI smoke", async (t) => {
   });
 
   await t.test(
-    "grant timeline keeps malformed native revocation rejections provider-first when source identity is still valid",
+    "grant timeline keeps malformed native revocation provider-first when source identity is still valid",
     async () => {
       await withNativeHarness(async ({ asUrl, nativeManifest }) => {
         const approved = await issueNorthstarClientGrant(asUrl, nativeManifest, "cli_owner");
@@ -4003,7 +3997,7 @@ test("PDPP CLI smoke", async (t) => {
             approved.grant.grant_id
           );
 
-        const result = await runCliExpectFailure(
+        const result = await runCli(
           ["grant", "revoke", approved.grant.grant_id, "--as-url", asUrl, "--format", "json"],
           {
             PDPP_CLIENT_TOKEN: approved.token,
@@ -4011,12 +4005,11 @@ test("PDPP CLI smoke", async (t) => {
           }
         );
 
-        assert.notEqual(result.code, 0);
-        assert.match(result.stderr, TOP_LEVEL_REGEX_56);
-        const requestId = result.stderr.match(TOP_LEVEL_REGEX_57)?.[1] || null;
-        const traceId = result.stderr.match(TOP_LEVEL_REGEX_58)?.[1] || null;
-        assert.ok(requestId, "grant revoke failure should surface a request id on stderr");
-        assert.ok(traceId, "grant revoke failure should surface a reference trace id on stderr");
+        assert.ok(result.json);
+        const requestId = result.json.request_id;
+        const traceId = result.json.reference_trace_id;
+        assert.ok(requestId);
+        assert.ok(traceId);
 
         const timeline = await runCli([
           "grant",
@@ -4028,23 +4021,22 @@ test("PDPP CLI smoke", async (t) => {
           "json",
         ]);
         assert.ok(timeline.json, "expected CLI --format json output to parse");
-        const rejectedEvent = (timeline.json.data || []).find(
-          (event) => event.event_type === "grant.revoke_rejected" && event.object_id === approved.grant.grant_id
+        const revokedEvent = (timeline.json.data || []).find(
+          (event) => event.event_type === "grant.revoked" && event.object_id === approved.grant.grant_id
         );
-        assert.ok(rejectedEvent, "grant timeline should include grant.revoke_rejected for malformed native revocation");
-        assert.equal(rejectedEvent.request_id, requestId);
-        assert.equal(rejectedEvent.trace_id, traceId);
-        assert.equal(asRecord(rejectedEvent.data?.source).kind, "provider_native");
-        assert.equal(asRecord(rejectedEvent.data?.source).id, nativeManifest.provider_id);
+        assert.ok(revokedEvent, "grant timeline should include grant.revoked for malformed native revocation");
+        assert.equal(revokedEvent.request_id, requestId);
+        assert.equal(revokedEvent.trace_id, traceId);
+        assert.equal(asRecord(revokedEvent.data?.source).kind, "provider_native");
+        assert.equal(asRecord(revokedEvent.data?.source).id, nativeManifest.provider_id);
         assert.ok(
-          !("connector_id" in (rejectedEvent.data || {})),
-          "native revoke rejection should not expose connector_id"
+          !("connector_id" in (revokedEvent.data || {})),
+          "native revoke event should not expose connector_id"
         );
         assert.ok(
-          !("storage_connector_id" in (rejectedEvent.data || {})),
-          "native revoke rejection should not expose storage connector ids"
+          !("storage_connector_id" in (revokedEvent.data || {})),
+          "native revoke event should not expose storage connector ids"
         );
-        assert.equal(asRecord(rejectedEvent.data?.error).code, "grant_invalid");
       });
     }
   );
@@ -7181,7 +7173,8 @@ rl.on('line', (line) => {
 
   await t.test("run timeline keeps partial checkpoint commit artifacts inspectable", async () => {
     const manifest = {
-      connector_id: "https://registry.pdpp.dev/connectors/cli-run-partial-checkpoint-test",
+      connector_id: "cli-run-partial-checkpoint-test",
+      connector_key: "cli-run-partial-checkpoint-test",
       source_declaration: {
         declaration_version: "cli-run-partial-checkpoint-test-v1",
         display: { name: "CLI Run Partial Checkpoint Test" },
@@ -7318,7 +7311,7 @@ rl.on('line', (line) => {
         return;
       }
 
-      if (req.method === "PUT" && url.pathname === `/v1/state/${encodeURIComponent(manifest.connector_id)}`) {
+      if (req.method === "PUT" && url.pathname === `/v1/state/${encodeURIComponent(canonicalConnectorKey(manifest.connector_id) ?? manifest.connector_id)}`) {
         let body = "";
         for await (const chunk of req) {
           body += chunk;
@@ -9005,4 +8998,38 @@ test("legacy operator aliases emit a deprecation hint pointing at `pdpp ref ...`
       "legacy `pdpp trace show` alias should emit a single deprecation hint on stderr"
     );
   });
+});
+
+test("cli/commands/seed.ts: seedableConnectorsFromManifests intersects manifest presence with the seed connector's own SUPPORTED_SEED_CONNECTOR_KEYS export, not manifest presence alone", () => {
+  const manifests = [
+    { connector_id: "https://registry.pdpp.dev/connectors/acme", connector_key: "acme" },
+    // connector_key present, no top-level connector_id — the shape a custom
+    // manifest without a registry URL can declare.
+    { connector_key: "bravo" },
+    // provider_id-shaped fixtures (no connector_id/connector_key) are
+    // correctly excluded — same rule northstar-hr.json exercises for real.
+    { provider_id: "charlie" },
+    // delta declares a real connector_key but has no fixture logic in
+    // connectors/seed/index.ts — a manifest declaring connector_id/connector_key
+    // is necessary but not sufficient for seedability. If
+    // seedableConnectorsFromManifests fell back to manifest-presence alone
+    // (the over-claim this closes), "delta" would appear here and later fail
+    // at runtime with zero records emitted instead of being excluded up front.
+    { connector_key: "delta" },
+  ];
+
+  assert.deepEqual(seedableConnectorsFromManifests(manifests, ["acme", "bravo"]), ["acme", "bravo"]);
+});
+
+test("cli/commands/seed.ts: seedableConnectorsFromManifests against the real fixtures/seed-manifests/ and the real seed connector export reproduces the historical [github, reddit, spotify] set", () => {
+  const manifestsDir = join(__dirname, "..", "fixtures", "seed-manifests");
+  const manifests = readdirSync(manifestsDir)
+    .filter((file) => file.endsWith(".json"))
+    .map((file) => JSON.parse(readFileSync(join(manifestsDir, file), "utf8")));
+
+  assert.deepEqual(seedableConnectorsFromManifests(manifests, SUPPORTED_SEED_CONNECTOR_KEYS), [
+    "github",
+    "reddit",
+    "spotify",
+  ]);
 });

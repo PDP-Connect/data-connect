@@ -3,7 +3,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { buttonVariants } from "@pdpp/brand-react";
+import { isAuthFailure } from "../lib/auth-failure.ts";
+import { ErrorFrame, ErrorPage } from "../components/error-frame.tsx";
 import { useEffect, useState } from "react";
 import { createRetryCounter, nextRetryDelayMs } from "../components/read-resilient-retry.ts";
 import { DetailLoadingSkeleton } from "../components/route-loading.tsx";
@@ -16,7 +17,7 @@ import { DetailLoadingSkeleton } from "../components/route-loading.tsx";
  * segment-appropriate one, or — if the throw happened above any boundary's
  * mount point — white-screened outright.
  *
- * Confirmed live, 2026-09-19: the actual settings-page hang Tim hit
+ * Confirmed live, 2026-09-19: the actual settings-page hang an owner hit
  * ("Reading the current remote access state…" stuck forever) was NOT a
  * throw this boundary would have caught — the page's own JS chunk 404'd
  * because a live rebuild replaced the console's staged build directory out
@@ -54,7 +55,7 @@ const MAX_QUIET_ATTEMPTS = 5;
  */
 const retryCounter = createRetryCounter();
 
-export default function SettingsError({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
+export default function SettingsError({ error, retry }: { error: Error & { digest?: string }; retry: () => void }) {
   const [gaveUp, setGaveUp] = useState(() => retryCounter.attempts >= MAX_QUIET_ATTEMPTS);
 
   useEffect(() => {
@@ -62,8 +63,10 @@ export default function SettingsError({ error, reset }: { error: Error & { diges
     console.error(error);
   }, [error]);
 
+  const signedOut = isAuthFailure(error);
+
   useEffect(() => {
-    if (gaveUp) {
+    if (gaveUp || signedOut) {
       return;
     }
     const delay = nextRetryDelayMs(retryCounter.attempts);
@@ -73,37 +76,33 @@ export default function SettingsError({ error, reset }: { error: Error & { diges
         setGaveUp(true);
         return;
       }
-      reset();
+      retry();
     }, delay);
     return () => clearTimeout(id);
-  }, [gaveUp, reset]);
+  }, [gaveUp, retry, signedOut]);
 
-  if (!gaveUp) {
+  if (!gaveUp && !signedOut) {
     return (
-      <div data-testid="settings-read-recovering">
-        <DetailLoadingSkeleton label="Settings" />
-      </div>
+      <ErrorFrame>
+        <div data-testid="settings-read-recovering">
+          <DetailLoadingSkeleton label="Settings" />
+        </div>
+      </ErrorFrame>
     );
   }
 
   return (
-    <main className="mx-auto flex min-h-[40vh] max-w-xl flex-col items-start justify-center gap-3 px-6 py-16">
-      <p className="pdpp-eyebrow text-muted-foreground/60 uppercase tracking-widest">Settings</p>
-      <h1 className="pdpp-heading text-foreground">Something went wrong</h1>
-      <p className="pdpp-body max-w-prose text-muted-foreground">
-        This page ran into an unexpected error. Your settings are unchanged — this is a display failure, not a change.
-      </p>
-      <button
-        className={buttonVariants({ size: "sm", variant: "default" })}
-        onClick={() => {
+    <ErrorFrame>
+      <ErrorPage
+        description="Your settings are unchanged. This is a display failure, not a change."
+        error={error}
+        onRetry={() => {
           retryCounter.attempts = 0;
           setGaveUp(false);
-          reset();
+          retry();
         }}
-        type="button"
-      >
-        Try again
-      </button>
-    </main>
+        pageName="Settings"
+      />
+    </ErrorFrame>
   );
 }

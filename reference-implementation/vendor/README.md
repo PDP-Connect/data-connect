@@ -10,8 +10,10 @@ already pins `@pdpp/collector-runtime` and `@pdpp/connector-protocol` from data-
 built with a plain `npm pack`, referenced via a `file:` dependency, with its digest
 recorded below.
 
-`pdpp-reference-contract-0.1.0.tgz` was originally built via `npm pack` from
-`packages/reference-contract` at `PDP-Connect/pdpp` commit
+`pdpp-reference-contract-0.1.0.tgz` was built via `npm pack` from `packages/reference-contract`
+at PDP-Connect/pdpp main merge commit `99b06a77cbc7129c3fe97c0450a830f2a023e6ea` for PR #454
+(merged and re-vendored 2026-10-22). The package bytes are unchanged by the merge, so the
+existing tarball and its recorded SHA-256 remain valid. It replaces the earlier build from
 `0d3deca19186a2185a6a15ab76c71352d10e627e` (`main`, 2026-09-02). SHA-256 is recorded in
 `SHA256SUMS` in this directory.
 
@@ -61,10 +63,41 @@ semver range (e.g. `^0.1.0`), delete this tarball and its `SHA256SUMS` line, run
 install`. No other code changes are needed — the package's public surface (all 9
 `exports` subpaths) is unchanged from the source it was packed from, only compiled.
 
+**Update (2026-11-24): client request filters.** Rebuilt the compiled snapshot from
+`PDP-Connect/pdpp` commit `e1e53961af` (`spec/client-query-filters`), built in a
+scratch directory from a copy of that source. The exports point to compiled JS and
+declarations; source is retained.
+This adds grant schema 0.2.0 and selection-request `grant_version`.
+The repacked package's `files` allowlist includes `dist`, `src`, `test`, and
+`README.md`, so npm retains compiled output even when `.gitignore` excludes it.
+
+**Update (2026-11-29): approval queue `client` block.** Added one optional property,
+`client`, to `ApprovalItemSchema` (`GET /_ref/approvals` items) in `src/reference/index.ts`,
+`dist/reference/index.js` and `dist/reference/index.d.ts`, and repacked from the previous
+snapshot. Nothing else changed. The same change is needed upstream in
+`PDP-Connect/pdpp` `packages/reference-contract/src/reference/index.ts`, or the next
+re-vendor drops it:
+
+```diff
+     approval_id: { type: "string" },
++    client: {
++      additionalProperties: false,
++      properties: {
++        display_name: { type: ["string", "null"] },
++        registered_at: { type: ["string", "null"] },
++        return_host: { type: ["string", "null"] },
++        verified_domain: { type: ["string", "null"] },
++      },
++      required: ["display_name", "registered_at", "return_host", "verified_domain"],
++      type: ["object", "null"],
++    },
+     client_id: { type: ["string", "null"] },
+```
+
 ## `@pdpp/polyfill-connectors` — pinned tarball, canonical `data-connectors` package (Move B seam closure)
 
-The tarball remains in this repository for host-side conformance tests,
-connector-registry generation, and the reference-stack setup helper. It is a
+The tarball remains in this repository for host-side conformance tests
+and the reference-stack setup helper. It is a
 development dependency only. Production Docker builds do not copy or install
 it: the reference implementation reaches its helper surface through an
 optional compatibility boundary, and executable connector implementations
@@ -262,4 +295,8 @@ rebuild before comparing package contents. The installed-package regression test
 The terminal commit canonicalizer keeps version 1 and sorts stream names by
 UTF-16 code unit before hashing. The collector carries an exact copy of the
 canonicalizer; `local-device-envelope.test.ts` byte-compares it against this
-tarball. The source revision is `ebca7829c719123277ce03c5e46b50716347eb16` in `PDP-Connect/pdpp`.
+tarball. The tarball was rebuilt (compile and repack, as described above) from a
+clean merge in `PDP-Connect/pdpp` of `ebca7829c719123277ce03c5e46b50716347eb16`
+(this ordering fix) and `e1e53961af` (`spec/client-query-filters`, the client
+filters snapshot above). Replace it with a build of one pdpp commit once the
+client-filters branch is on `main`.

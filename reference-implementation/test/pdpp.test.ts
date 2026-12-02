@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { FIXTURE_PUBLISHER } from "./helpers/fixture-source-declaration.ts";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -56,9 +57,7 @@ function fakeAdmitRunConnection(
 
 const REGEXP_1 = /Longview/;
 const REGEXP_2 = /concert-recommendation profile/;
-const REGEXP_3 = /top_artists/;
-const REGEXP_4 = /Grant is malformed or no longer valid/;
-const REGEXP_5 = /Grant is malformed or no longer valid/;
+const REGEXP_3 = /Your most-listened artists/;
 const REGEXP_6 = /Client identity/;
 const REGEXP_7 = /https:\/\/pdpp\.example\.test/;
 const REGEXP_8 = /Self-described app name/;
@@ -81,7 +80,9 @@ const REGEXP_25 = /streams\/0\/fields must NOT have fewer than 1 items/;
 const REGEXP_26 = /Unknown client_id/;
 const REGEXP_27 = /malformed or no longer valid/;
 const REGEXP_28 = /malformed or no longer valid/;
-const REGEXP_29 = /Longview wants access to your data/;
+const REGISTERED_LONGVIEW_SPOTIFY_TITLE = /<h1[^>]*><bdi>Registered Longview<\/bdi> wants to read Spotify<\/h1>/;
+const LONGVIEW_SPOTIFY_TITLE = /<h1[^>]*><bdi>Longview<\/bdi> wants to read Spotify<\/h1>/;
+const LONGVIEW_NORTHSTAR_TITLE = /<h1[^>]*><bdi>Longview<\/bdi> wants to read Northstar HR<\/h1>/;
 const REGEXP_30 = /Forged Display Name/;
 const REGEXP_31 = /Updated Longview/;
 const REGEXP_32 = /Persisted Forgery/;
@@ -92,7 +93,7 @@ const REGEXP_36 = /source_binding must include only kind and id/;
 const REGEXP_37 = /source_binding must include only kind and id/;
 const REGEXP_39 = /Unknown client_id/;
 const REGEXP_40 = /Unknown client_id/;
-const REGEXP_41 = /Access Denied/;
+const REGEXP_41 = /Nothing was shared/;
 const REGEXP_42 = /malformed or no longer valid/;
 const REGEXP_43 = /malformed or no longer valid/;
 const REGEXP_44 = /Unknown client_id/;
@@ -100,10 +101,11 @@ const REGEXP_45 = /malformed or no longer valid/;
 const REGEXP_46 = /denied the request/;
 const REGEXP_47 = /malformed or no longer valid/;
 const REGEXP_48 = /malformed or no longer valid/;
-const REGEXP_49 = /Approve owner access/i;
+// The approval form (not the empty code form) is the one that posts to /device/approve.
+const REGEXP_49 = /action="\/device\/approve"/;
 const REGEXP_50 = /Unknown client_id/;
 const REGEXP_51 = /Unknown client_id/;
-const REGEXP_52 = /Approve owner access/i;
+const REGEXP_52 = /action="\/device\/approve"/;
 const REGEXP_53 = /malformed or no longer valid/;
 const REGEXP_54 = /malformed or no longer valid/;
 const REGEXP_55 = /Invalid initial access token/;
@@ -132,14 +134,10 @@ const REGEXP_77 = /Unsupported pending request fields: redirect_uri/;
 const REGEXP_78 = /Unsupported pending request fields: redirect_uri/;
 const REGEXP_79 = /Unsupported pending stream selection fields on 'top_artists': expand/;
 const REGEXP_80 = /Unsupported pending stream selection fields on 'top_artists': expand/;
-const REGEXP_86 = /Access Denied/;
+const REGEXP_86 = /Nothing was shared/;
 const REGEXP_87 = /source\/id must match format "uri"/;
 const REGEXP_89 = /Grant is malformed or no longer valid/;
-const REGEXP_96 = /Grant is malformed or no longer valid/;
-const REGEXP_97 = /Grant is malformed or no longer valid/;
 const REGEXP_98 = /Stream 'missing_stream' is not declared by the current manifest/;
-const REGEXP_101 = /Grant is malformed or no longer valid/;
-const REGEXP_105 = /Grant is malformed or no longer valid/;
 const REGEXP_106 = /source\/id must match format "uri"/;
 const REGEXP_107 = /Selection request is invalid: \/ must NOT have additional properties/;
 const REGEXP_108 = /source_binding is required/;
@@ -1799,7 +1797,7 @@ test("PDPP reference implementation integration", async (t) => {
   });
 
   await t.test(
-    "polyfill persisted grant bindings with unsupported fields are rejected on introspection and revocation",
+    "polyfill persisted grant bindings with unsupported fields are rejected on introspection but can be revoked",
     async () => {
       await withHarness(async ({ asUrl, spotifyManifest }) => {
         const approved = await approveGrant(asUrl, "u1", {
@@ -1833,28 +1831,16 @@ test("PDPP reference implementation integration", async (t) => {
           },
           method: "POST",
         });
-        assert.equal(revokeResp.status, 403);
+        assert.equal(revokeResp.status, 200);
         const revokeRequestId = revokeResp.headers.get("Request-Id");
         const revokeTraceId = revokeResp.headers.get("PDPP-Reference-Trace-Id");
         assert.ok(revokeRequestId?.startsWith("req_"));
         assert.ok(revokeTraceId?.startsWith("trc_"));
-        const revokeBody = parseErrorResponse(await revokeResp.json());
-        assert.equal(revokeBody.error.code, "grant_invalid");
-        assert.match(revokeBody.error.message, REGEXP_4);
-
         const { body: revokedTimeline } = await fetchGrantTimeline(asUrl, approved.grant.grant_id);
         const revokedEvent = revokedTimeline.data.find((event) => event.event_type === "grant.revoked");
-        assert.equal(
-          revokedEvent,
-          undefined,
-          "malformed polyfill persisted grants should not emit degraded grant.revoked artifacts"
-        );
-        const rejectedEvent = revokedTimeline.data.find((event) => event.event_type === "grant.revoke_rejected");
-        assert.ok(rejectedEvent, "malformed polyfill persisted grants should emit grant.revoke_rejected artifacts");
-        assert.equal(rejectedEvent.request_id, revokeRequestId);
-        assert.equal(rejectedEvent.trace_id, revokeTraceId);
-        assert.equal(rejectedEvent.data?.error?.code, "grant_invalid");
-        assert.match(rejectedEvent.data?.error?.message || "", REGEXP_5);
+        assert.ok(revokedEvent);
+        assert.equal(revokedEvent.request_id, revokeRequestId);
+        assert.equal(revokedEvent.trace_id, revokeTraceId);
       });
     }
   );
@@ -1900,7 +1886,7 @@ test("PDPP reference implementation integration", async (t) => {
         streams: [{ name: "top_artists", view: "basic" }],
       });
 
-      const consentResp = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(initiate.request_uri)}`);
+      const consentResp = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(initiate.request_uri)}&technical=1`);
       assert.equal(consentResp.status, 200);
       const consentHtml = await consentResp.text();
       assert.match(consentHtml, REGEXP_6);
@@ -1912,7 +1898,8 @@ test("PDPP reference implementation integration", async (t) => {
       const { body: approved } = await approveGrantSuccess(asUrl, initiate.request_uri, "u1");
 
       assert.equal(approved.grant.client.client_id, clientId);
-      assert.equal(approved.grant.client.client_display, null);
+      // A CIMD grant keeps the name its metadata document gave, so owner pages can name the app later.
+      assert.equal(approved.grant.client.client_display?.name, "Codex");
       assert.equal(approved.grant.client.registration_mode, undefined);
       assert.ok(approved.token);
 
@@ -2009,28 +1996,27 @@ test("PDPP reference implementation integration", async (t) => {
           },
           method: "POST",
         });
-        assert.equal(revokeResp.status, 403);
+        assert.equal(revokeResp.status, 200);
         const revokeRequestId = revokeResp.headers.get("Request-Id");
         const revokeTraceId = revokeResp.headers.get("PDPP-Reference-Trace-Id");
         assert.ok(revokeRequestId?.startsWith("req_"));
         assert.ok(revokeTraceId?.startsWith("trc_"));
 
         const { body: revokedTimeline } = await fetchGrantTimeline(asUrl, approved.grant.grant_id);
-        const rejectedEvent = revokedTimeline.data.find((event) => event.event_type === "grant.revoke_rejected");
-        assert.ok(rejectedEvent, "malformed polyfill persisted grants should emit grant.revoke_rejected artifacts");
-        assert.equal(rejectedEvent.request_id, revokeRequestId);
-        assert.equal(rejectedEvent.trace_id, revokeTraceId);
-        assert.equal(rejectedEvent.data?.source?.kind, "connector");
-        assert.equal(rejectedEvent.data?.source?.id, SPOTIFY_SOURCE_ID);
+        const revokedEvent = revokedTimeline.data.find((event) => event.event_type === "grant.revoked");
+        assert.ok(revokedEvent, "malformed polyfill persisted grants should emit grant.revoked artifacts");
+        assert.equal(revokedEvent.request_id, revokeRequestId);
+        assert.equal(revokedEvent.trace_id, revokeTraceId);
+        assert.equal(revokedEvent.data?.source?.kind, "connector");
+        assert.equal(revokedEvent.data?.source?.id, SPOTIFY_SOURCE_ID);
         assert.ok(
-          !("connector_id" in (rejectedEvent.data || {})),
-          "polyfill revoke rejection should use a source descriptor instead of a raw connector_id field"
+          !("connector_id" in (revokedEvent.data || {})),
+          "polyfill revoke event should use a source descriptor instead of a raw connector_id field"
         );
         assert.ok(
-          !("storage_connector_id" in (rejectedEvent.data || {})),
-          "polyfill revoke rejection should not expose storage connector ids"
+          !("storage_connector_id" in (revokedEvent.data || {})),
+          "polyfill revoke event should not expose storage connector ids"
         );
-        assert.equal(rejectedEvent.data?.error?.code, "grant_invalid");
       });
     }
   );
@@ -2659,7 +2645,7 @@ test("PDPP reference implementation integration", async (t) => {
         const consentResp = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(initiate.request_uri)}`);
         assert.equal(consentResp.status, 200);
         const consentHtml = await consentResp.text();
-        assert.match(consentHtml, REGEXP_29);
+        assert.match(consentHtml, REGISTERED_LONGVIEW_SPOTIFY_TITLE);
         assert.doesNotMatch(consentHtml, REGEXP_30);
 
         const { body: approved } = await approveGrantSuccess(asUrl, initiate.request_uri, "u1");
@@ -2750,7 +2736,7 @@ test("PDPP reference implementation integration", async (t) => {
         });
 
         const consentResp = await fetch(
-          `${asUrl}/consent?request_uri=${encodeURIComponent(initiate.body.request_uri)}`
+          `${asUrl}/consent?request_uri=${encodeURIComponent(initiate.body.request_uri)}&technical=1`
         );
         assert.equal(consentResp.status, 200);
         const consentHtml = await consentResp.text();
@@ -3625,7 +3611,7 @@ test("PDPP reference implementation integration", async (t) => {
         declaration_version: "time-range-test.v1",
         display: { name: "Time Range Test" },
         protocol_version: "0.1.0",
-        publisher: { id: "https://pdpp.dev/reference-implementation" },
+        publisher: { id: FIXTURE_PUBLISHER },
         source: { id: "https://registry.pdpp.dev/connectors/time_range_test", kind: "connector" },
         streams: [
           {
@@ -3942,7 +3928,7 @@ test("PDPP reference implementation integration", async (t) => {
           declaration_version: "time-range-test.v1",
           display: { name: "Time Range Test" },
           protocol_version: "0.1.0",
-          publisher: { id: "https://pdpp.dev/reference-implementation" },
+          publisher: { id: FIXTURE_PUBLISHER },
           source: { id: "https://registry.pdpp.dev/connectors/time_range_test", kind: "connector" },
           streams: [
             {
@@ -4160,7 +4146,7 @@ test("PDPP reference implementation integration", async (t) => {
           `${asUrl}/consent?request_uri=${encodeURIComponent(initiate.body.request_uri)}`
         );
         assert.equal(consentResp.status, 200);
-        assert.match(await consentResp.text(), REGEXP_29);
+        assert.match(await consentResp.text(), LONGVIEW_SPOTIFY_TITLE);
 
         const approveResp = await approveGrantSuccess(asUrl, initiate.body.request_uri, "owner_local");
         assert.equal(approveResp.status, 200);
@@ -4192,7 +4178,7 @@ test("PDPP reference implementation integration", async (t) => {
           `${asUrl}/consent?request_uri=${encodeURIComponent(initiate.body.request_uri)}`
         );
         assert.equal(consentResp.status, 200);
-        assert.match(await consentResp.text(), REGEXP_29);
+        assert.match(await consentResp.text(), LONGVIEW_NORTHSTAR_TITLE);
 
         const approveResp = await approveGrantSuccess(asUrl, initiate.body.request_uri, "employee_1");
         assert.equal(approveResp.status, 200);
@@ -4712,18 +4698,11 @@ test("PDPP reference implementation integration", async (t) => {
           },
           method: "POST",
         });
-        assert.equal(revokeResp.status, 403, JSON.stringify(revokeResp.body));
-        const revokeError = parseErrorResponse(revokeResp.body);
-        assert.equal(revokeError.error.code, "grant_invalid");
-        assert.match(revokeError.error.message, REGEXP_89);
+        assert.equal(revokeResp.status, 200, JSON.stringify(revokeResp.body));
 
         const { body: revokedTimeline } = await fetchGrantTimeline(asUrl, approved.grant.grant_id);
         const revokedEvent = revokedTimeline.data.find((event) => event.event_type === "grant.revoked");
-        assert.equal(
-          revokedEvent,
-          undefined,
-          "malformed native persisted grants should not emit degraded grant.revoked artifacts"
-        );
+        assert.ok(revokedEvent);
       });
     }
   );
@@ -4755,28 +4734,27 @@ test("PDPP reference implementation integration", async (t) => {
           },
           method: "POST",
         });
-        assert.equal(revokeResp.status, 403);
+        assert.equal(revokeResp.status, 200);
         const revokeRequestId = revokeResp.headers.get("Request-Id");
         const revokeTraceId = revokeResp.headers.get("PDPP-Reference-Trace-Id");
         assert.ok(revokeRequestId?.startsWith("req_"));
         assert.ok(revokeTraceId?.startsWith("trc_"));
 
         const { body: revokedTimeline } = await fetchGrantTimeline(asUrl, approved.grant.grant_id);
-        const rejectedEvent = revokedTimeline.data.find((event) => event.event_type === "grant.revoke_rejected");
-        assert.ok(rejectedEvent, "malformed native persisted grants should emit grant.revoke_rejected artifacts");
-        assert.equal(rejectedEvent.request_id, revokeRequestId);
-        assert.equal(rejectedEvent.trace_id, revokeTraceId);
-        assert.equal(rejectedEvent.data?.source?.kind, "provider_native");
-        assert.equal(rejectedEvent.data?.source?.id, nativeManifest.provider_id);
+        const revokedEvent = revokedTimeline.data.find((event) => event.event_type === "grant.revoked");
+        assert.ok(revokedEvent, "malformed native persisted grants should emit grant.revoked artifacts");
+        assert.equal(revokedEvent.request_id, revokeRequestId);
+        assert.equal(revokedEvent.trace_id, revokeTraceId);
+        assert.equal(revokedEvent.data?.source?.kind, "provider_native");
+        assert.equal(revokedEvent.data?.source?.id, nativeManifest.provider_id);
         assert.ok(
-          !("connector_id" in (rejectedEvent.data || {})),
-          "native revoke rejection should not expose connector_id"
+          !("connector_id" in (revokedEvent.data || {})),
+          "native revoke event should not expose connector_id"
         );
         assert.ok(
-          !("storage_connector_id" in (rejectedEvent.data || {})),
-          "native revoke rejection should not expose storage connector ids"
+          !("storage_connector_id" in (revokedEvent.data || {})),
+          "native revoke event should not expose storage connector ids"
         );
-        assert.equal(rejectedEvent.data?.error?.code, "grant_invalid");
       });
     }
   );
@@ -5103,7 +5081,7 @@ test("PDPP reference implementation integration", async (t) => {
   );
 
   await t.test(
-    "native client introspection and revocation reject grants missing structured source bindings",
+    "native client introspection rejects grants missing structured source bindings but revocation succeeds",
     async () => {
       const { dbPath, cleanup } = createTempDbPath();
       const nativeManifest = JSON.parse(
@@ -5176,10 +5154,7 @@ test("PDPP reference implementation integration", async (t) => {
           },
           method: "POST",
         });
-        assert.equal(revokeResp.status, 403, JSON.stringify(revokeResp.body));
-        const revokeError = parseErrorResponse(revokeResp.body);
-        assert.equal(revokeError.error.code, "grant_invalid");
-        assert.match(revokeError.error.message, REGEXP_96);
+        assert.equal(revokeResp.status, 200, JSON.stringify(revokeResp.body));
 
         const { body: timelineAfterRevoke } = await fetchGrantTimeline(asUrl, approved.grant.grant_id);
         // biome-ignore lint/suspicious/noUnnecessaryConditions: Runtime guard protects an untyped external/test boundary.
@@ -5188,8 +5163,8 @@ test("PDPP reference implementation integration", async (t) => {
         ).length;
         assert.equal(
           revokedEventsAfter,
-          revokedEventsBefore,
-          "malformed grants should not emit degraded grant.revoked artifacts"
+          revokedEventsBefore + 1,
+          "revoking malformed grants emits one grant.revoked event"
         );
       } finally {
         await closeServer(server);
@@ -5199,7 +5174,7 @@ test("PDPP reference implementation integration", async (t) => {
   );
 
   await t.test(
-    "polyfill client introspection and revocation reject grants missing structured source bindings",
+    "polyfill client introspection rejects grants missing structured source bindings but revocation succeeds",
     async () => {
       const { dbPath, cleanup } = createTempDbPath();
       const spotifyManifest = JSON.parse(
@@ -5285,10 +5260,7 @@ test("PDPP reference implementation integration", async (t) => {
           },
           method: "POST",
         });
-        assert.equal(revokeResp.status, 403);
-        const revokeError = parseErrorResponse(revokeResp.body);
-        assert.equal(revokeError.error.code, "grant_invalid");
-        assert.match(revokeError.error.message, REGEXP_97);
+        assert.equal(revokeResp.status, 200);
 
         const { body: timelineAfterRevoke } = await fetchGrantTimeline(asUrl, approved.grant.grant_id);
         // biome-ignore lint/suspicious/noUnnecessaryConditions: Runtime guard protects an untyped external/test boundary.
@@ -5297,8 +5269,8 @@ test("PDPP reference implementation integration", async (t) => {
         ).length;
         assert.equal(
           revokedEventsAfter,
-          revokedEventsBefore,
-          "malformed grants should not emit degraded grant.revoked artifacts"
+          revokedEventsBefore + 1,
+          "revoking malformed grants emits one grant.revoked event"
         );
       } finally {
         await closeServer(server);
@@ -5471,10 +5443,7 @@ test("PDPP reference implementation integration", async (t) => {
           },
           method: "POST",
         });
-        assert.equal(revokeResp.status, 403);
-        const revokeError = parseErrorResponse(revokeResp.body);
-        assert.equal(revokeError.error.code, "grant_invalid");
-        assert.match(revokeError.error.message, REGEXP_101);
+        assert.equal(revokeResp.status, 200);
 
         const { body: timelineAfterRevoke } = await fetchGrantTimeline(asUrl, approved.grant.grant_id);
         // biome-ignore lint/suspicious/noUnnecessaryConditions: Runtime guard protects an untyped external/test boundary.
@@ -5483,8 +5452,8 @@ test("PDPP reference implementation integration", async (t) => {
         ).length;
         assert.equal(
           revokedEventsAfter,
-          revokedEventsBefore,
-          "manifest-version drifted grants should not emit degraded grant.revoked artifacts"
+          revokedEventsBefore + 1,
+          "revoking grants with manifest drift emits one grant.revoked event"
         );
       } finally {
         await closeServer(server);
@@ -5607,10 +5576,7 @@ test("PDPP reference implementation integration", async (t) => {
           },
           method: "POST",
         });
-        assert.equal(revokeResp.status, 403);
-        const revokeError = parseErrorResponse(revokeResp.body);
-        assert.equal(revokeError.error.code, "grant_invalid");
-        assert.match(revokeError.error.message, REGEXP_105);
+        assert.equal(revokeResp.status, 200);
 
         const { body: timelineAfterRevoke } = await fetchGrantTimeline(asUrl, approved.grant.grant_id);
         // biome-ignore lint/suspicious/noUnnecessaryConditions: Runtime guard protects an untyped external/test boundary.
@@ -5619,8 +5585,8 @@ test("PDPP reference implementation integration", async (t) => {
         ).length;
         assert.equal(
           revokedEventsAfter,
-          revokedEventsBefore,
-          "manifest-version drifted native grants should not emit degraded grant.revoked artifacts"
+          revokedEventsBefore + 1,
+          "revoking native grants with manifest drift emits one grant.revoked event"
         );
       });
     }
@@ -9231,7 +9197,7 @@ test("PDPP reference implementation integration", async (t) => {
             declaration_version: "cursor-expiry-fixture.v1",
             display: { name: "Cursor expiry fixture" },
             protocol_version: "0.1.0",
-            publisher: { id: "https://pdpp.dev/reference-implementation" },
+            publisher: { id: FIXTURE_PUBLISHER },
             source: { id: "https://registry.pdpp.dev/connectors/cursor-expiry-fixture", kind: "connector" },
             streams: [
               {

@@ -1,0 +1,175 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+import { Row, RowGroup } from "../components/row.tsx"
+import { ConnectorMark } from "../components/connector-mark.tsx"
+import { StateMark } from "../components/state-mark.tsx"
+import {
+  dayLabel,
+  historyHref,
+  historyTime,
+  personDay,
+} from "../history/day-cut.ts"
+import { sourceName, type HistorySource } from "../history/source-names.ts"
+import type { SyncEntry } from "../lib/ref-client.ts"
+import { copiedRecords, resolveSyncCause } from "../lib/sync-cause.ts"
+type FoldedSyncs = {
+  first: SyncEntry
+  checked: number
+  couldNotStart: number
+}
+
+export function HistoryRuns({
+  rows,
+  sources,
+  offset,
+  demo,
+  more = [],
+}: {
+  rows: SyncEntry[]
+  sources: HistorySource[]
+  offset: number
+  demo?: string
+  more?: { day: string; connection_id: string }[]
+}) {
+  const needs = (row: SyncEntry) =>
+    row.outcome === "failed" &&
+    sources.find(source => source.id === row.connection_id)?.currentAnswer
+      ?.needsYou === true
+  const latest = new Map<string, SyncEntry>()
+  for (const row of rows)
+    if (
+      !latest.has(row.connection_id) ||
+      row.at > latest.get(row.connection_id)!.at
+    )
+      latest.set(row.connection_id, row)
+  const attention = [...latest.values()].filter(needs)
+  const days = [...new Set(rows.map(row => personDay(row.at, offset)))]
+    .sort()
+    .reverse()
+  const dayHref = (day: string, connection_id: string) =>
+    historyHref("/syncs/day", {}, {
+      day,
+      connection_id,
+      ...(demo ? { demo: "history-day", fixture: demo } : {}),
+    })
+  const render = (row: SyncEntry, urgent = false) => {
+    const name = sourceName(sources, row.connection_id, row.connector_id)
+    const source = sources.find(source => source.id === row.connection_id)
+    const outcome =
+      row.outcome === "finished"
+        ? copiedRecords(row.records).replace(/^c/, "C")
+        : row.outcome === "failed"
+          ? resolveSyncCause(
+              row.evidence ?? { reason: row.cause },
+              source?.serviceName ?? name
+            ).sentence
+          : {
+              stopped: "Stopped",
+              interrupted: "Interrupted",
+              could_not_start: "Could not start",
+              syncing: "Syncing now",
+            }[row.outcome]
+    return (
+      <Row
+        key={`${row.connection_id}:${row.history_id}`}
+        href={
+          urgent
+            ? `/sources/${encodeURIComponent(row.connection_id)}`
+            : row.id
+              ? historyHref(
+                  `/syncs/${encodeURIComponent(row.id)}`,
+                  {},
+                  demo
+                    ? {
+                        demo: "history-sync",
+                        fixture: demo,
+                        day: personDay(row.at, offset),
+                        connection_id: row.connection_id,
+                      }
+                    : {}
+                )
+              : dayHref(personDay(row.at, offset), row.connection_id)
+        }
+        mark={<ConnectorMark connectorId={row.connector_id} name={name} />}
+        name={name}
+        second={
+          urgent ? (
+            <StateMark tone="attention">
+              {outcome} {source?.currentAnswer?.action?.label}
+            </StateMark>
+          ) : (
+            outcome
+          )
+        }
+        time={historyTime(row.at, offset)}
+        label="sync"
+      />
+    )
+  }
+  return (
+    <>
+      {attention.length ? (
+        <RowGroup label="Needs you">
+          {attention.map(row => render(row, true))}
+        </RowGroup>
+      ) : null}
+      {days.map(day => {
+        const folded = new Map<string, FoldedSyncs>()
+        const visible = rows
+          .filter(row => personDay(row.at, offset) === day)
+          .sort((a, b) => b.at.localeCompare(a.at))
+          .filter(row => {
+            const checked = row.outcome === "finished" && !row.missing?.length
+            const couldNotStart = row.outcome === "could_not_start"
+            if (row.records !== 0 || !(checked || couldNotStart)) return true
+
+            const summary = folded.get(row.connection_id) ??
+              { first: row, checked: 0, couldNotStart: 0 }
+            if (checked) summary.checked += 1
+            if (couldNotStart) summary.couldNotStart += 1
+            folded.set(row.connection_id, summary)
+            return summary.first === row
+          })
+        const partial = new Set(more.filter(row => row.day === day).map(row => row.connection_id))
+        return (
+          <RowGroup key={day} label={dayLabel(day, offset)}>
+            {visible.map(row => {
+              const summary = folded.get(row.connection_id)
+              if (summary?.first !== row) return render(row)
+              const name = sourceName(sources, row.connection_id, row.connector_id)
+              const second = [
+                summary.checked === 1
+                  ? "Checked once · Nothing to copy"
+                  : summary.checked > 1
+                    ? `Checked ${summary.checked.toLocaleString("en-US")} times · Nothing to copy`
+                    : null,
+                summary.couldNotStart
+                  ? `${summary.couldNotStart.toLocaleString("en-US")} could not start`
+                  : null,
+                partial.has(row.connection_id) ? "Latest syncs only" : null,
+              ].filter(Boolean).join(" · ")
+              return (
+                <Row
+                  key={`summary:${row.connection_id}`}
+                  href={dayHref(day, row.connection_id)}
+                  mark={<ConnectorMark connectorId={row.connector_id} name={name} />}
+                  name={name}
+                  second={second}
+                  time={historyTime(row.at, offset)}
+                  label="sync-summary"
+                />
+              )
+            })}
+            {[...partial].filter(connection => !folded.has(connection)).map(connection => (
+              <Row
+                key={connection}
+                name={`All ${sourceName(sources, connection)} syncs`}
+                href={dayHref(day, connection)}
+              />
+            ))}
+          </RowGroup>
+        )
+      })}
+    </>
+  )
+}

@@ -129,6 +129,15 @@ export type SourceWebhookRunAdmission =
   | { readonly kind: "conflict"; readonly receipt: SourceWebhookRunReceipt };
 
 export interface SchedulerRunHistoryRecord {
+  /**
+   * `run_history.actor_type` — the actor_type of the run's terminal spine
+   * event (e.g. `local_device` for a run a device terminal commit recorded).
+   * `null` = provenance not known: the row is still running, predates the
+   * column and is not yet backfilled, or its run has spine events but no
+   * terminal one. The scheduler's own append writes `runtime`.
+   * Selected only by the product readers.
+   */
+  readonly actorType?: string | null;
   readonly attempt: number;
   readonly checkpointSummary: Record<string, unknown> | null;
   readonly completedAt: string;
@@ -296,6 +305,7 @@ export interface SchedulerStore {
   listLatestSettledRunHistoryForProductByConnectionIds?: (
     connectorInstanceIds: readonly string[]
   ) => Promise<readonly ProductRunHistoryRecord[]> | readonly ProductRunHistoryRecord[];
+  listScheduledFailureStreaks?: (ids: readonly string[]) => Promise<readonly { connectionId: string; failures: number }[]> | readonly { connectionId: string; failures: number }[];
   listRunHistory: (
     limit: number
   ) => Promise<readonly SchedulerRunHistoryRecord[]> | readonly SchedulerRunHistoryRecord[];
@@ -374,7 +384,8 @@ const SCHEDULER_RUN_HISTORY_COLUMNS = `
 // `toConnectorRunSummary`-equivalent product readers never need a
 // per-run `readRunTerminalEventData` spine read on GET (G1).
 const PRODUCT_RUN_HISTORY_COLUMNS = `${SCHEDULER_RUN_HISTORY_COLUMNS},
-  facts_json`;
+  facts_json,
+  actor_type`;
 
 // ─── SQLite implementation ──────────────────────────────────────────────────
 
@@ -389,6 +400,7 @@ interface ScheduleSqliteRow {
 }
 
 interface SchedulerRunHistoryRow extends Record<string, unknown> {
+  readonly actor_type?: string | null;
   readonly attempt: number;
   readonly checkpoint_summary_json: unknown;
   readonly completed_at: string;
@@ -453,6 +465,7 @@ function asObjectArray(value: unknown): readonly Record<string, unknown>[] {
 // their own SQL `status <> 'running'` filter to make that narrowing sound.
 function rowToProductRunHistoryRecord(row: SchedulerRunHistoryRow): ProductRunHistoryRecord {
   const record: ProductRunHistoryRecord = {
+    ...(row.actor_type === undefined ? {} : { actorType: row.actor_type }),
     attempt: row.attempt,
     checkpointSummary: asObjectOrNull(parseJsonValue(row.checkpoint_summary_json, null)),
     completedAt: row.completed_at,
@@ -951,6 +964,19 @@ export function createSqliteSchedulerStore(): SchedulerStore {
       );
     },
 
+    listScheduledFailureStreaks(connectorInstanceIds) {
+      const rows: { connectionId: string; failures: number }[] = [];
+      for (const ids of connectionIdChunks(connectorInstanceIds)) {
+        // REVIEWED-DYNAMIC: bound connection IDs scope this history query to the page.
+        const result = iterateDynamicSqlAcknowledged<{ connector_instance_id: string; failures: number }>(`WITH ranked AS (
+              SELECT connector_instance_id, status, SUM(CASE WHEN status = 'succeeded' THEN 1 ELSE 0 END) OVER (PARTITION BY connector_instance_id ORDER BY completed_at DESC, id DESC ROWS UNBOUNDED PRECEDING) AS successes
+              FROM run_history WHERE connector_instance_id IN (${sqliteMembershipPlaceholders(ids)}) AND scheduler_managed AND status <> 'running'
+            ) SELECT connector_instance_id, COUNT(*) AS failures FROM ranked WHERE successes = 0 AND status = 'failed' GROUP BY connector_instance_id`, ids);
+        for (const row of result) rows.push({ connectionId: row.connector_instance_id, failures: row.failures });
+      }
+      return rows;
+    },
+
     listRunHistory(limit) {
       return getMany<SchedulerRunHistoryRow>(referenceQueries.controllerListRunHistory, [], {
         limit,
@@ -1048,6 +1074,9 @@ export function createSqliteSchedulerStore(): SchedulerStore {
 export function createPostgresSchedulerStore(): SchedulerStore {
   // biome-ignore assist/source/useSortedKeys: Store verbs follow the lifecycle order documented by SchedulerStore.
   return {
+    // `actor_type = 'runtime'`: the scheduler's own append is a server run by
+    // construction (see insert-run-history.sql, the SQLite twin). An existing
+    // value, the spine terminal event's actor, is kept; only a NULL is filled.
     async appendRunHistory(record) {
       const connectorInstanceId = requireRunHistoryConnectorInstanceId(record);
       rejectEmptyRunHistoryRunId(record);
@@ -1070,8 +1099,9 @@ export function createPostgresSchedulerStore(): SchedulerStore {
            completed_at,
            error,
            attempt,
-           scheduler_managed
-         ) VALUES($1, $2, $3::jsonb, $4, $5, $6, $7::jsonb, $8::jsonb, $9::jsonb, $10, $11, $12, $13, $14, $15, $16, $17, true)
+           scheduler_managed,
+           actor_type
+         ) VALUES($1, $2, $3::jsonb, $4, $5, $6, $7::jsonb, $8::jsonb, $9::jsonb, $10, $11, $12, $13, $14, $15, $16, $17, true, 'runtime')
          ON CONFLICT(run_id, connector_instance_id) WHERE run_id IS NOT NULL DO UPDATE SET
            source_json = excluded.source_json,
            status = excluded.status,
@@ -1086,7 +1116,8 @@ export function createPostgresSchedulerStore(): SchedulerStore {
            completed_at = excluded.completed_at,
            error = excluded.error,
            attempt = excluded.attempt,
-           scheduler_managed = true`,
+           scheduler_managed = true,
+           actor_type = COALESCE(run_history.actor_type, 'runtime')`,
         [
           connectorInstanceId,
           record.connectorId,
@@ -1478,6 +1509,7 @@ export function createPostgresSchedulerStore(): SchedulerStore {
                   history.attempt,
                   history.scheduler_managed,
                   history.facts_json,
+                  history.actor_type,
                   ROW_NUMBER() OVER (
                     PARTITION BY history.connector_instance_id
                     ORDER BY COALESCE(history.completed_at, history.started_at) DESC, history.id DESC
@@ -1531,6 +1563,7 @@ export function createPostgresSchedulerStore(): SchedulerStore {
                   history.attempt,
                   history.scheduler_managed,
                   history.facts_json,
+                  history.actor_type,
                   ROW_NUMBER() OVER (
                     PARTITION BY history.connector_instance_id
                     ORDER BY COALESCE(history.completed_at, history.started_at) DESC, history.id DESC
@@ -1552,6 +1585,18 @@ export function createPostgresSchedulerStore(): SchedulerStore {
           left.connectorId.localeCompare(right.connectorId) ||
           (left.connectorInstanceId ?? left.connectorId).localeCompare(right.connectorInstanceId ?? right.connectorId)
       );
+    },
+
+    async listScheduledFailureStreaks(connectorInstanceIds) {
+      const rows: { connectionId: string; failures: number }[] = [];
+      for (const ids of connectionIdChunksOfSize(connectorInstanceIds, POSTGRES_CONNECTION_ID_BATCH_SIZE)) {
+        const result = await postgresQuery(`WITH ranked AS (
+          SELECT connector_instance_id, status, SUM(CASE WHEN status = 'succeeded' THEN 1 ELSE 0 END) OVER (PARTITION BY connector_instance_id ORDER BY completed_at DESC, id DESC ROWS UNBOUNDED PRECEDING) AS successes
+          FROM run_history WHERE connector_instance_id = ANY($1::text[]) AND scheduler_managed AND status <> 'running'
+        ) SELECT connector_instance_id, COUNT(*) AS failures FROM ranked WHERE successes = 0 AND status = 'failed' GROUP BY connector_instance_id`, [ids]);
+        for (const row of result.rows) rows.push({ connectionId: String(row.connector_instance_id), failures: Number(row.failures) });
+      }
+      return rows;
     },
 
     async listRunHistory(limit) {
