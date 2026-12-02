@@ -254,6 +254,22 @@ test("subscription access requires the same subject, client and grant", async ()
   await assert.rejects(executeEnqueueTestEvent(actor(), other.subscriptionId, d), notFound);
 });
 
+test("get refuses an empty subject even when the stored subject is empty", async () => {
+  const store = makeInMemoryStore();
+  const d = deps(store);
+  const unknown = actor({ subjectId: "" });
+  const created = await executeCreateSubscription({ actor: unknown, callbackUrl: "https://example.com/hook" }, d);
+  await assert.rejects(executeGetSubscription(unknown, created.subscriptionId, d), { code: "not_found", status: 404 });
+});
+
+test("list omits an empty subject even when the stored subject is empty", async () => {
+  const store = makeInMemoryStore();
+  const d = deps(store);
+  const unknown = actor({ subjectId: "" });
+  await executeCreateSubscription({ actor: unknown, callbackUrl: "https://example.com/hook" }, d);
+  assert.deepEqual((await executeListSubscriptions(unknown, d)).data, []);
+});
+
 test("null-grant owner subscriptions remain subject isolated", async () => {
   const store = makeInMemoryStore();
   const d = deps(store);
