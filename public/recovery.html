@@ -36,10 +36,10 @@
   </head>
   <body>
     <div id="vault-recovery">
-      <h1>Restore vault access</h1>
+      <h1>Unlock your data</h1>
       <p>
-        DataConnect could not find the key to your encrypted Personal Server vault. If you have a recovery code
-        saved from Settings, paste it below to restore access.
+        DataConnect could not find the key that unlocks your data on this computer. If you saved a recovery code
+        from Settings, paste it here.
       </p>
       <textarea
         id="code-input"
@@ -50,7 +50,7 @@
         spellcheck="false"
       ></textarea>
       <div>
-        <button id="submit-button" type="button">Restore access</button>
+        <button id="submit-button" type="button">Unlock</button>
       </div>
     </div>
     <div id="startup-recovery" hidden>
@@ -71,6 +71,7 @@
       const startupRecovery = new URLSearchParams(window.location.search).has("startup-secrets");
       document.getElementById("vault-recovery").hidden = startupRecovery;
       document.getElementById("startup-recovery").hidden = !startupRecovery;
+      if (!startupRecovery) document.title = "DataConnect — Unlock your data";
 
       function showError(message) {
         errorBox.textContent = message;
@@ -103,7 +104,7 @@
         } catch (error) {
           showError(typeof error === "string" ? error : "That code did not open your vault. Check for a typo and try again.");
           button.disabled = false;
-          button.textContent = "Restore access";
+          button.textContent = "Unlock";
         }
       }
 
