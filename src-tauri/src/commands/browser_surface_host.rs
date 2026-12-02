@@ -677,12 +677,6 @@ pub fn release_browser_surface_host_leases<R: tauri::Runtime>(app: &AppHandle<R>
     }
 }
 
-pub fn unified_stack_enabled() -> bool {
-    std::env::var("DATACONNECT_LEGACY_STACK")
-        .map(|value| value != "1")
-        .unwrap_or(true)
-}
-
 fn host_token() -> String {
     format!(
         "{}{}",
