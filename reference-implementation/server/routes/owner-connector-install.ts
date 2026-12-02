@@ -113,7 +113,10 @@ export function mountOwnerConnectorInstall(
   app: App,
   options: {
     readonly service: ConnectorInstallService;
+    /** Uninstall and developer-local sources: an admin's own session. */
     readonly requireAdmin: MiddlewareHandler;
+    /** Install and update, which take only verified catalog artifacts: any signed-in person's own session. */
+    readonly requirePerson: MiddlewareHandler;
     readonly requireOwner: MiddlewareHandler;
     readonly requireToken: MiddlewareHandler;
     readonly handleError: (res: unknown, error: unknown) => void;
@@ -309,8 +312,8 @@ export function mountOwnerConnectorInstall(
   app.get("/v1/owner/connector-install/readiness", ...guarded, readinessHandler);
   app.get("/v1/owner/connector-install/status", ...guarded, statusHandler);
   app.get("/v1/owner/connector-install/local-sources", ...guarded, localSourcesHandler);
-  app.post("/v1/owner/connector-install/install", options.requireAdmin, installHandler);
-  app.post("/v1/owner/connector-install/update", options.requireAdmin, updateHandler);
+  app.post("/v1/owner/connector-install/install", options.requirePerson, installHandler);
+  app.post("/v1/owner/connector-install/update", options.requirePerson, updateHandler);
   app.post("/v1/owner/connector-install/uninstall", options.requireAdmin, uninstallHandler);
   app.post("/v1/owner/connector-install/local-sources/add", options.requireAdmin, localAddHandler);
   app.post("/v1/owner/connector-install/local-sources/reload", options.requireAdmin, localReloadHandler);

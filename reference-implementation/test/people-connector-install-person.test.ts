@@ -1,0 +1,161 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * Who may change which connectors on an install with two people.
+ *
+ * Any signed-in person may install or update a connector from the signed
+ * catalog: the catalog is one signed, pinned list, so the trust comes from the
+ * publisher and the signature check, and adding or refreshing an option
+ * touches nobody's data. Uninstall (it breaks other people's connections) and
+ * local sources (they run unreviewed code from a folder on the server) stay
+ * with an admin. A caller with no session is refused everywhere.
+ *
+ * The service is a recorder: this file tests who is let through to it. What the
+ * real service accepts (only verified catalog artifacts) is tested in
+ * connector-install.test.ts.
+ */
+
+import assert from "node:assert/strict";
+import { after, before, test } from "node:test";
+
+import type { ConnectorInstallRecord, ConnectorInstallService } from "../server/connector-install/index.ts";
+import type { LocalConnectorSourceRecord } from "../server/connector-install/local-source.ts";
+import { type PeopleWorld, type PersonId, startPeopleWorld } from "./helpers/people/world.ts";
+
+const DIGEST = `sha256:${"a".repeat(64)}`;
+const CONNECTOR = "people-install-fixture";
+
+const calls: string[] = [];
+
+const installed = {
+	activatedAt: "2026-01-01T00:00:00.000Z",
+	bindings: {},
+	configDigest: DIGEST,
+	connectorId: CONNECTOR,
+	digest: DIGEST,
+	entrypointPath: "dist/collection-profile.mjs",
+	entrypointSha256: DIGEST,
+	manifest: { connector_id: CONNECTOR },
+	manifestPath: "profile/collection-profile.json",
+	manifestSha256: DIGEST,
+	provenancePath: "provenance.json",
+	provenanceSha256: DIGEST,
+	registry: "ghcr.io",
+	repository: `pdp-connect/connector/${CONNECTOR}`,
+	tier: null,
+	version: "1.0.0",
+} as unknown as ConnectorInstallRecord;
+
+const localSource = {
+	connectorId: CONNECTOR,
+	connectorKey: CONNECTOR,
+	displayName: CONNECTOR,
+	entrypointPath: "dist/collection-profile.mjs",
+	manifestPath: "profile/collection-profile.json",
+	root: "/srv/fixture",
+	selected: false,
+	sourceId: "source-fixture",
+	trust: "developer-local-unsigned",
+	updatedAt: "2026-01-01T00:00:00.000Z",
+	version: "1.0.0",
+} as unknown as LocalConnectorSourceRecord;
+
+const recorder: ConnectorInstallService = {
+	addLocalSource: async () => { calls.push("local-add"); return localSource; },
+	catalog: async () => [],
+	inspectSelected: async () => { throw new Error("unused"); },
+	install: async () => { calls.push("install"); return installed; },
+	listLocalSources: async () => [],
+	reloadLocalSource: async () => { calls.push("local-reload"); return localSource; },
+	removeLocalSource: async () => { calls.push("local-remove"); },
+	selectLocalSource: async () => { calls.push("local-select"); },
+	status: async () => [],
+	uninstall: async () => { calls.push("uninstall"); },
+	update: async () => { calls.push("update"); return installed; },
+};
+
+let world: PeopleWorld;
+
+before(async () => {
+	world = await startPeopleWorld({ connectorInstallService: recorder });
+});
+after(async () => {
+	await world.close();
+});
+
+const BODIES: Record<string, Record<string, unknown>> = {
+	install: { connector_id: CONNECTOR, digest: DIGEST },
+	update: { connector_id: CONNECTOR },
+	uninstall: { connector_key: CONNECTOR },
+	"local-sources/add": { source_path: "/srv/fixture" },
+	"local-sources/reload": { source_id: "source-fixture" },
+	"local-sources/remove": { source_id: "source-fixture" },
+	"local-sources/select": { connector_key: CONNECTOR, source_id: "source-fixture" },
+};
+
+/** The console's call: the person's own session and CSRF pair, as the console forwards them. */
+async function post(person: PersonId | null, route: string, csrf = true) {
+	const headers: Record<string, string> = { "content-type": "application/json" };
+	if (person) {
+		const cookie = world.people[person].sessionCookie;
+		const page = await fetch(`${world.asUrl}/owner/login`, { headers: { Cookie: cookie } });
+		const csrfCookie = page.headers.getSetCookie().find((value) => value.startsWith("pdpp_owner_csrf="))?.split(";")[0];
+		assert.ok(csrfCookie, "control: the sign-in page supplies a CSRF pair");
+		headers.Cookie = `${cookie}; ${csrfCookie}`;
+		if (csrf) headers["x-pdpp-csrf"] = csrfCookie.slice("pdpp_owner_csrf=".length);
+	}
+	const response = await fetch(`${world.rsUrl}/v1/owner/connector-install/${route}`, {
+		body: JSON.stringify(BODIES[route]), headers, method: "POST",
+	});
+	return { status: response.status, text: await response.text() };
+}
+
+const PERSON_ROUTES = ["install", "update"];
+const ADMIN_ROUTES = ["uninstall", "local-sources/add", "local-sources/reload", "local-sources/remove", "local-sources/select"];
+
+test("a non-admin person can install and update a connector from the catalog", async () => {
+	assert.ok(!world.people.B.admin, "control: B is not an admin");
+	for (const route of PERSON_ROUTES) {
+		calls.length = 0;
+		const response = await post("B", route);
+		assert.ok(response.status === 200 || response.status === 201, `B ${route} answered ${response.status}: ${response.text}`);
+		assert.deepEqual(calls, [route], `B ${route} reached the service`);
+	}
+});
+
+test("a non-admin person cannot uninstall a connector or touch local sources", async () => {
+	for (const route of ADMIN_ROUTES) {
+		calls.length = 0;
+		const response = await post("B", route);
+		assert.equal(response.status, 403, `B ${route} answered ${response.status}: ${response.text}`);
+		assert.deepEqual(calls, [], `B ${route} reached the service`);
+	}
+});
+
+test("an admin can do all of them", async () => {
+	for (const route of [...PERSON_ROUTES, ...ADMIN_ROUTES]) {
+		calls.length = 0;
+		const response = await post("A", route);
+		assert.ok(response.status === 200 || response.status === 201, `A ${route} answered ${response.status}: ${response.text}`);
+		assert.equal(calls.length, 1, `A ${route} reached the service`);
+	}
+});
+
+test("a caller with no session is refused everywhere", async () => {
+	for (const route of [...PERSON_ROUTES, ...ADMIN_ROUTES]) {
+		calls.length = 0;
+		const response = await post(null, route);
+		assert.ok([401, 403].includes(response.status), `unsigned ${route} answered ${response.status}: ${response.text}`);
+		assert.deepEqual(calls, [], `unsigned ${route} reached the service`);
+	}
+});
+
+test("a person's session without its CSRF header is refused, even for install and update", async () => {
+	for (const route of PERSON_ROUTES) {
+		calls.length = 0;
+		const response = await post("B", route, false);
+		assert.equal(response.status, 403, `B ${route} without CSRF answered ${response.status}: ${response.text}`);
+		assert.deepEqual(calls, [], `B ${route} without CSRF reached the service`);
+	}
+});

@@ -8177,24 +8177,33 @@ function buildRsApp(opts: ServerOpts = {}) {
   // OCI artifact mutation is intentionally separate from connector-instance
   // setup. The service records executable artifact identity under PDPP_DATA_DIR
   // and registers only a verified installed manifest.
-  const requireInstallAdmin = (req: ReqLike, res: ResLike, next: () => void) => {
-    const auth = opts.recoveryOwnerAuth;
-    if (!auth) return pdppError(res, 401, "no_credential", "Sign in as an admin.");
-    const check = readAuthorityMiddleware<ReadAuthorityRequest & { readAuthority?: ReadAuthority }, ResLike>(
-      { people: createPeopleStore(), readSession: (request) => auth.readOwnerSession(request as unknown as Parameters<typeof auth.readOwnerSession>[0]) },
-      { purpose: "server_page", refuse: (response, refusal) => pdppError(response, refusal.status, refusal.code, refusal.message) },
-    );
-    // The console forwards the CSRF token in a header for these internal requests.
-    const originalBody = req.body;
-    if (req.headers?.["x-pdpp-csrf"]) {
-      req.body = { ...(req.body && typeof req.body === "object" ? req.body : {}), _csrf: req.headers["x-pdpp-csrf"] };
-    }
-    auth.requireCookieMutationCsrf(
-      req as unknown as Parameters<typeof auth.requireCookieMutationCsrf>[0],
-      res as unknown as Parameters<typeof auth.requireCookieMutationCsrf>[1],
-      () => { req.body = originalBody; void Promise.resolve(check(req as ReadAuthorityRequest, res, next)).catch((err) => handleError(res, err as ApiError)); },
-    );
-  };
+  // One guard, two purposes. Both need the caller's own cookie session plus its
+  // CSRF pair (the console forwards the token in a header for these internal
+  // requests). `server_page` then also needs the person to be an admin;
+  // `person_data` accepts any signed-in, active person.
+  const requireSignedInSession = (purpose: "person_data" | "server_page", noCredentialMessage: string) =>
+    (req: ReqLike, res: ResLike, next: () => void) => {
+      const auth = opts.recoveryOwnerAuth;
+      if (!auth) return pdppError(res, 401, "no_credential", noCredentialMessage);
+      const check = readAuthorityMiddleware<ReadAuthorityRequest & { readAuthority?: ReadAuthority }, ResLike>(
+        { people: createPeopleStore(), readSession: (request) => auth.readOwnerSession(request as unknown as Parameters<typeof auth.readOwnerSession>[0]) },
+        { purpose, refuse: (response, refusal) => pdppError(response, refusal.status, refusal.code, refusal.message) },
+      );
+      const originalBody = req.body;
+      if (req.headers?.["x-pdpp-csrf"]) {
+        req.body = { ...(req.body && typeof req.body === "object" ? req.body : {}), _csrf: req.headers["x-pdpp-csrf"] };
+      }
+      auth.requireCookieMutationCsrf(
+        req as unknown as Parameters<typeof auth.requireCookieMutationCsrf>[0],
+        res as unknown as Parameters<typeof auth.requireCookieMutationCsrf>[1],
+        () => { req.body = originalBody; void Promise.resolve(check(req as ReadAuthorityRequest, res, next)).catch((err) => handleError(res, err as ApiError)); },
+      );
+    };
+  const requireInstallAdmin = requireSignedInSession("server_page", "Sign in as an admin.");
+  // Install and update take only verified catalog artifacts (server/connector-install/index.ts
+  // install: digest must be in the verified catalog; update: the catalog's latest), so any
+  // signed-in person may use them. Uninstall and local sources stay with requireInstallAdmin.
+  const requireInstallPerson = requireSignedInSession("person_data", "Sign in.");
 
   mountOwnerConnectorInstall(app, {
     handleError,
@@ -8204,6 +8213,7 @@ function buildRsApp(opts: ServerOpts = {}) {
     pdppError,
     readinessResolver: ownerConnectorReadinessResolver,
     requireAdmin: requireInstallAdmin,
+    requirePerson: requireInstallPerson,
     requireOwner,
     requireToken,
     service: ownerConnectorInstallService,
