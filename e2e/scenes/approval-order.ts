@@ -6,15 +6,21 @@ import { approvalCopies, approvalLabels } from "../../reference-implementation/v
 import type { ScenePage } from "./scene-types.ts"
 
 export async function approvalOrderProblems(page: Page, expected: NonNullable<ScenePage["approvalOrder"]>) {
-  return page.evaluate(({ expected, labels, keepSuffix }) => {
+  const appMarker = "\0"
+  const keepTemplate = approvalCopies(appMarker)
+  const appPosition = keepTemplate.indexOf(appMarker)
+  return page.evaluate(({ expected, labels, keepPrefix, keepSuffix }) => {
     const visible = (element: Element) => element.getClientRects().length > 0
     const read = (element: Element) => element.textContent?.trim() ?? ""
     const sources = [...document.querySelectorAll(
       "[data-account-head], .hosted-ui-consent-account-group > .hosted-ui-consent-source:first-child, [data-hosted-mcp-source] > summary",
     )].filter(visible)
     const duration = [...document.querySelectorAll("h2")].find(element => read(element) === labels.duration)
-    const keep = [...document.querySelectorAll("p")].find(element =>
-      read(element).endsWith(keepSuffix) && visible(element))
+    const keep = [...document.querySelectorAll("p")].find(element => {
+      const text = read(element)
+      return visible(element) && text.startsWith(keepPrefix) && text.endsWith(keepSuffix) &&
+        text.length > keepPrefix.length + keepSuffix.length
+    })
     const buttons = [...document.querySelectorAll("button")].filter(visible)
     const allow = buttons.find(element => read(element) === labels.allow)
     const deny = buttons.find(element => read(element) === labels.deny)
@@ -78,5 +84,10 @@ export async function approvalOrderProblems(page: Page, expected: NonNullable<Sc
       for (const fact of facts) checkOverlap(fact)
     }
     return problems
-  }, { expected, keepSuffix: approvalCopies("").trim(), labels: approvalLabels })
+  }, {
+    expected,
+    keepPrefix: keepTemplate.slice(0, appPosition),
+    keepSuffix: keepTemplate.slice(appPosition + appMarker.length),
+    labels: approvalLabels,
+  })
 }

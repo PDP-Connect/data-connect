@@ -76,8 +76,9 @@ export const coverage = {
     "app detail with latest records": ["app-latest-records"],
   } satisfies Record<string, Entry>,
   Approval: {
-    "picker with one source": ["routes-app-request"],
-    "picker with 34 sources": ["approval-order-picker-large"],
+    "picker with no sources": ["approval-picker-no-sources"],
+    "picker with one source": ["approval-picker-one-unchecked"],
+    "picker with 34 sources": ["approval-picker-large", "approval-order-picker-large"],
     "request for one source": ["routes-app-request"],
     "request for two sources": ["approval-two-sources", "approval-two-accounts"],
   } satisfies Record<string, Entry>,
@@ -161,7 +162,7 @@ export const coverage = {
     13: ["row-13-count-mismatch"],
     14: { none: "Missing optional data: needs a measured (non-grey) verdict; scene runs stay unmeasured (row 21)" },
     15: { none: "Some records stuck: needs pending detail gaps (DETAIL_COVERAGE lanes); not built yet" },
-    16: ["row-16-some-did-not-come", "row-16-first-sync-503", "row-16-key-rejected"],
+    16: ["row-16-some-did-not-come", "row-16-first-sync-503", "row-16-key-rejected", "source-sign-in-expired"],
     17: ["row-17-idle-ten-days"],
     18: { none: "Imported: needs a manual upload source; the upload path is not in the scene format yet" },
     19: { none: "Up to date: needs a measured Healthy verdict; scene runs stay unmeasured (row 21)" },
@@ -200,16 +201,19 @@ export const coverage = {
   } satisfies Record<SourceSetupAvailability, Entry>,
   ScheduleState: {
     scheduled: ["records-browse", "routes-tools"],
-    manual: notYet("a source whose schedule the owner turned off (no step turns a schedule off yet)"),
+    manual: ["source-sign-in-expired"],
     unknown: notYet("a source whose schedule read fails; no dial breaks the schedule read"),
   } satisfies Record<ScheduleState["kind"], Entry>,
   TerminalRunStatus: {
     succeeded: ["sync-detail-succeeded"],
     failed: ["sync-detail-failed"],
     succeeded_with_gaps: notYet("the sync page of row-16-some-did-not-come's last run"),
-    cancelled: notYet("a run the owner stops; the scene format has no stop step"),
+    cancelled: ["sync-detail-stopped"],
     deferred: { none: "A deferred run handle needs the scheduler to defer under load; no scene or dial makes it" },
   } satisfies Record<NonNullable<TerminalRunStatus>, Entry>,
+  SyncDetail: {
+    "some records saved, a kind missing": ["sync-detail-with-gaps"],
+  } satisfies Record<string, Entry>,
   RecentSyncOutcome: {
     ok: ["history-today"],
     failed: ["history-today"],

@@ -323,7 +323,11 @@ async function capture(
               const { name, mimeType, text } = scenePage.file
               await page.locator('input[type="file"]').setInputFiles({ buffer: Buffer.from(text), mimeType, name })
             }
-            if (scenePage.press) await page.getByRole("button", { exact: true, name: scenePage.press }).click()
+            if (scenePage.press) {
+              if (asProxy && scenePage.failReadBeforePress)
+                asProxy.failRead = new RegExp(scenePage.failReadBeforePress)
+              await page.getByRole("button", { exact: true, name: scenePage.press }).click()
+            }
             await waitForSceneText(page, scenePage.expect)
           }
           if (await rejectCapture(page, errors, loading)) {
