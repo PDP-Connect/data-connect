@@ -194,7 +194,7 @@ describe("capability scoping of app commands", () => {
     const document = JSON.parse(
       readFileSync(resolve(process.cwd(), "src-tauri/capabilities/default.json"), "utf-8")
     ) as { windows?: string[] }
-    expect(document.windows).toEqual(["main", "connector-*"])
+    expect(document.windows).toEqual(["connector-*"])
   })
 
   // Every capability file, the exact window patterns it may name, and the
@@ -217,7 +217,7 @@ describe("capability scoping of app commands", () => {
   const ALLOWED_CAPABILITIES: Record<string, AllowedCapability> = {
     "default.json": {
       identifier: "default",
-      windows: ["main", "connector-*"],
+      windows: ["connector-*"],
       permissions: [
         "core:default",
         "core:window:allow-create",
@@ -271,7 +271,7 @@ describe("capability scoping of app commands", () => {
     },
     "mcp-bridge.json": {
       identifier: "mcp-bridge",
-      windows: ["main", "connector-*"],
+      windows: ["connector-*"],
       platforms: ["linux", "macOS"],
       permissions: [
         "mcp-bridge:default",
@@ -384,9 +384,6 @@ describe("capability scoping of app commands", () => {
     'src-tauri/src/lib.rs: "owner-password"',
     'src-tauri/src/lib.rs: "owner-password"',
     'src-tauri/src/lib.rs: label',
-    // Builds the legacy main window from tauri.conf.json, so its label is the
-    // one pinned by the configuration test below.
-    'src-tauri/src/lib.rs: app.handle()',
     'src-tauri/src/owner_credential.rs: OWNER_PASSWORD_WINDOW_LABEL',
     'src-tauri/src/stall_repro.rs: "stall-repro"',
     'src-tauri/src/unified.rs: "owner-password"',
@@ -427,11 +424,11 @@ describe("capability scoping of app commands", () => {
   })
 
   // Windows declared in tauri.conf.json are created without any Rust call.
-  it("tauri.conf.json declares only the main window", () => {
+  it("tauri.conf.json declares no windows", () => {
     const config = JSON.parse(readFileSync(resolve(process.cwd(), "src-tauri/tauri.conf.json"), "utf-8")) as {
       app?: { windows?: Array<{ label?: string }> }
     }
-    expect((config.app?.windows ?? []).map(window => window.label)).toEqual(["main"])
+    expect((config.app?.windows ?? []).map(window => window.label)).toEqual([])
   })
 
   // Tauri refuses an app command from a page that is not the app's own unless
