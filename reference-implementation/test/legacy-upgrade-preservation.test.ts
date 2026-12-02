@@ -27,6 +27,7 @@
  */
 
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -37,10 +38,17 @@ import { registerConnector } from "../server/auth.ts";
 import {
   createConnectorInstallService,
   createFileConnectorInstallStore,
+  reconcileConnectorUninstalls,
 } from "../server/connector-install/index.ts";
 import { createFileLocalConnectorSourceStore } from "../server/connector-install/local-source.ts";
-import { getDb } from "../server/db.ts";
+import { connectorObservationSpellings } from "../server/connector-id-rename-migration.ts";
 import {
+  assertConnectorLifecycleAvailable,
+  markConnectorLifecycleUninstalled,
+} from "../server/connector-lifecycle-lock.ts";
+import { closeDb, getDb } from "../server/db.ts";
+import {
+  assertBootReconcilesMissingInstall,
   assertUpdatePreservesOwnerRows,
   assertUpdateWithoutCatalogEntryCreatesNothing,
   catalogGithubProfile,
@@ -64,11 +72,10 @@ test("a developer-local source preserves the underscore legacy id apple_contacts
   const dataDir = join(dir, "data");
   mkdirSync(join(sourceRoot, "profile"), { recursive: true });
   mkdirSync(join(sourceRoot, "dist"), { recursive: true });
-  // The profile is the O-era manifest unchanged (connector_key apple_contacts).
-  writeFileSync(
-    join(sourceRoot, "profile", "collection-profile.json"),
-    JSON.stringify(legacyManifest("apple_contacts"))
-  );
+  // The profile is the shipped O-era manifest, unmodified. This is an upgrade: the retained historical
+  // registration seeded below already carries the source identity, and add/select must not change it.
+  // A fresh, unmapped local source with the same key would still need an explicit source_declaration.
+  writeFileSync(join(sourceRoot, "profile", "collection-profile.json"), JSON.stringify(legacyManifest("apple_contacts")));
   writeFileSync(join(sourceRoot, "dist", "collection-profile.mjs"), "export default {};\n");
   const localStore = createFileLocalConnectorSourceStore(dataDir);
   const installStore = createFileConnectorInstallStore(dataDir);
@@ -201,4 +208,83 @@ test("install then activation keeps a paused instance paused", async () => {
   } finally {
     rmSync(dir, { force: true, recursive: true });
   }
+});
+
+test("a configured legacy connection gets the pinned catalog install on restart", async () => {
+  const dir = scratchDir("boot-reconcile");
+  try {
+    await assertBootReconcilesMissingInstall(sqliteBackend, dir);
+  } finally {
+    closeDb();
+    rmSync(dir, { force: true, recursive: true });
+  }
+});
+
+test("a legacy connector id resolves the current id's verified install", async () => {
+  const dir = scratchDir("install-alias");
+  try {
+    const store = createFileConnectorInstallStore(dir);
+    const catalog = fakeCatalogFor({
+      ...catalogGithubProfile(),
+      connector_id: "apple-contacts",
+      connector_key: "apple-contacts",
+    });
+    const service = createConnectorInstallService({
+      catalogLoader: async () => [catalog.entry],
+      dataDir: dir,
+      installArtifact: catalog.installArtifact,
+      registerManifest: () => Promise.resolve(),
+      store,
+    });
+    const record = await service.install("apple-contacts", catalog.entry.digest);
+    const path = await resolveActiveInstallFirstConnectorPath(
+      "apple_contacts", undefined, undefined, createFileLocalConnectorSourceStore(dir), store
+    );
+    assert.equal(path, join(record.root, "dist", "collection-profile.mjs"));
+  } finally {
+    rmSync(dir, { force: true, recursive: true });
+  }
+});
+
+test("an uninstall written under the stored connector id blocks the current install id", () => {
+  const dir = scratchDir("alias-uninstall");
+  try {
+    markConnectorLifecycleUninstalled(dir, "apple_contacts");
+    assert.throws(() => assertConnectorLifecycleAvailable(dir, "apple-contacts"), /Connector is not installed/);
+  } finally {
+    rmSync(dir, { force: true, recursive: true });
+  }
+});
+
+test("startup preserves a pre-upgrade uninstall marker under a retired id", async () => {
+  const dir = scratchDir("legacy-uninstall");
+  try {
+    const markerDir = join(dir, ".connector-lifecycle-locks");
+    mkdirSync(markerDir);
+    const oldKey = createHash("sha256").update("apple_contacts").digest("hex");
+    writeFileSync(join(markerDir, `${oldKey}.uninstalled`), "uninstalled");
+    const store = createFileConnectorInstallStore(dir);
+    await reconcileConnectorUninstalls(dir, store, async () => {});
+
+    let catalogReads = 0;
+    const service = createConnectorInstallService({
+      catalogLoader: async () => {
+        catalogReads += 1;
+        return [];
+      },
+      dataDir: dir,
+      registerManifest: async () => {},
+      store,
+    });
+    await service.reconcileMissingInstalls?.(["apple_contacts"], () => assert.fail("uninstalled connector was restored"));
+    assert.equal(catalogReads, 0, "a legacy uninstall must block automatic restoration");
+    assert.equal(service.isConnectorRestorePending?.("apple_contacts"), false);
+    assert.throws(() => assertConnectorLifecycleAvailable(dir, "apple-contacts"), /Connector is not installed/);
+  } finally {
+    rmSync(dir, { force: true, recursive: true });
+  }
+});
+
+test("canonical connector history includes rows under the retired install id", () => {
+  assert.deepEqual(connectorObservationSpellings("apple-contacts"), ["apple-contacts", "apple_contacts"]);
 });

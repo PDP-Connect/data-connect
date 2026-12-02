@@ -6,7 +6,7 @@
  * device-exporters enrollment page.
  *
  * The Sources "Add source" catalog deep-links the supported local-collector set
- * (`?connector=claude_code`/`codex`) into this form.
+ * (`?connector=claude-code`/`codex`) into this form.
  * Browser-bound sources must not be prefilled here: the old proof path required
  * a PDPP source checkout and is not an owner-usable setup flow. They render an
  * honest packaged-path-pending notice until the dashboard browser flow ships.
@@ -31,29 +31,41 @@ function read(relPath: string): Promise<string> {
 
 const PAGE_PATH = "apps/console/src/app/(console)/device-exporters/page.tsx";
 
-const USES_CLASSIFIER = /\bisBrowserBoundConnector\b/;
-const IMPORTS_FROM_MODALITY = /from "\.\.\/lib\/connection-modality\.ts"/;
+const USES_BINDING_SUPPORT = /loadBrowserBoundVerdict\(requestedConnector\)/;
+const NOTICE_ONLY_ON_SERVER_VERDICT =
+  /const browserBoundRequest = requestIsBrowserBound === true \? requestedConnector : undefined;/;
+const IMPORTS_BINDING_SUPPORT = /from "\.\.\/lib\/load-browser-connect-support\.ts"/;
 const DEFAULT_ONLY_LOCAL_COLLECTOR =
-  /const defaultConnectorId = isSupportedLocalCollectorConnector\(requestedConnector\) \? requestedConnector : undefined/;
+  /const defaultConnectorId =\s*resolveLocalCollectorEnrollmentKey\(\s*collectorTemplates,\s*requestedConnector\s*\)/;
+const KEY_LIST_CLASSIFIERS = /\bisBrowserBoundConnector\b|\bisSupportedLocalCollectorConnector\b/;
 const DOES_NOT_USE_SUPPORTED_BROWSER_CLASSIFIER = /\bisSupportedBrowserCollectorConnector\b/;
 const RENDERS_NOTICE = /browserBoundRequest\s*\?\s*\(?\s*<BrowserBoundEnrollmentNotice/;
 const PENDING_BROWSER_TITLE = /Browser setup not available yet/;
 const PACKAGED_PENDING_COPY = /Browser setup is not available in this dashboard yet/;
-const ADD_SOURCE_LINK = /href="\/sources\/add"[\s\S]{0,120}>\s*Add source\s*<\/Link>/;
+const ADD_SOURCE_LINK = /href="\/sources\/add"[\s\S]{0,120}>\s*Add a data source\s*<\/Link>/;
 const CONNECT_APPS_LINK = /href="\/connect"[\s\S]{0,120}>\s*Connect apps\s*<\/Link>/;
 const FORBIDDEN_MONOREPO_COPY = /PDPP monorepo checkout|generated monorepo commands|Manual browser setup/;
 
-test("page classifies a browser-bound deep-link via the shared modality classifier (no scattered key checks)", async () => {
+test("page classifies a browser-bound deep-link from the connector's own bindings (no key list)", async () => {
   const src = await read(PAGE_PATH);
-  // Browser-bound detection must still come from the shared setup classifier, but
-  // the normal enrollment form only admits packaged local collectors.
-  assert.match(src, USES_CLASSIFIER, "page must use the shared isBrowserBoundConnector classifier");
-  assert.match(src, IMPORTS_FROM_MODALITY, "browser-bound symbols must come from the shared source of truth");
+  // Browser-bound detection reads the connector's binding through the shared
+  // loader, but the normal enrollment form only admits packaged local collectors.
+  assert.match(src, USES_BINDING_SUPPORT, "page must read the browser-bound fact from loadBrowserBoundVerdict");
+  assert.match(src, IMPORTS_BINDING_SUPPORT, "the binding loader must be the shared one");
+  assert.doesNotMatch(src, KEY_LIST_CLASSIFIERS, "page must not gate on a connector key list");
   assert.doesNotMatch(
     src,
     DOES_NOT_USE_SUPPORTED_BROWSER_CLASSIFIER,
     "page must not treat proof-run browser collectors as owner-packaged enrollment paths"
   );
+});
+
+test("the verdict is read inside the page's error handling and only a server verdict shows the notice", async () => {
+  const src = await read(PAGE_PATH);
+  const tryAt = src.indexOf("  try {");
+  const lookupAt = src.search(USES_BINDING_SUPPORT);
+  assert.ok(tryAt !== -1 && lookupAt > tryAt, "a failed verdict read must not reject the page before its try block");
+  assert.match(src, NOTICE_ONLY_ON_SERVER_VERDICT, "no verdict must mean no notice");
 });
 
 test("browser-bound deep-links stay out of the packaged local collector form", async () => {
@@ -85,27 +97,9 @@ test("unsupported browser-bound deep-link still renders an honest notice", async
 });
 
 // ─── Add-connection landing framing ───────────────────────────────────────
-//
-// When the owner reaches this page from the Sources "Add source" catalog
-// (a validated `?connector=` deep-link), the page must frame itself as
-// finishing the connector they chose — a "Sources / Add <Connector>"
-// breadcrumb gated on the already-validated `defaultConnectorId` — rather than
-// reading purely as a "Local device exporters" diagnostics console. The bare
-// page (no deep-link) keeps its existing header, so the breadcrumb must be
-// derived from `defaultConnectorId`, not rendered unconditionally.
-
-const BREADCRUMB_GATED_ON_DEFAULT_CONNECTOR = /const addConnectionBreadcrumbs = defaultConnectorId/;
-const BREADCRUMB_LINKS_BACK_TO_SOURCES = /label: "Sources", href: "\/sources"/;
-const BREADCRUMB_NAMES_THE_CHOSEN_CONNECTOR = /label: `Add \$\{formatConnectorKeyForDisplay\(defaultConnectorId\)\}`/;
-const PAGE_HEADER_RENDERS_BREADCRUMB = /breadcrumbs=\{addConnectionBreadcrumbs\}/;
-
-test("a validated add-connection deep-link frames the page as 'Sources / Add <Connector>'", async () => {
+test("Collectors stays a menu destination without a trail on a selected-connector deep-link", async () => {
   const src = await read(PAGE_PATH);
-  // The breadcrumb is derived from the already-validated connector key (never an
-  // arbitrary `?connector=` value) and is only present on a deep-link landing.
-  assert.match(src, BREADCRUMB_GATED_ON_DEFAULT_CONNECTOR);
-  assert.match(src, BREADCRUMB_LINKS_BACK_TO_SOURCES);
-  assert.match(src, BREADCRUMB_NAMES_THE_CHOSEN_CONNECTOR);
-  // And the header actually renders it.
-  assert.match(src, PAGE_HEADER_RENDERS_BREADCRUMB);
+  assert.doesNotMatch(src, /\b(?:trail|breadcrumbs)=/);
+  assert.doesNotMatch(src, /addConnectionBreadcrumbs/);
+  assert.match(src, /<CollectorPage>/);
 });

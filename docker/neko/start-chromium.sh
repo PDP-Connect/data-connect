@@ -44,15 +44,16 @@ fi
 # Match the active n.eko startup screen. A watcher below keeps Chromium aligned
 # when n.eko changes the XRandR mode after the stream attaches.
 SCREEN="${NEKO_DESKTOP_SCREEN:-1440x900@30}"
-SCREEN_WIDTH="${SCREEN%%x*}"
-SCREEN_HEIGHT_WITH_RATE="${SCREEN#*x}"
-SCREEN_HEIGHT="${SCREEN_HEIGHT_WITH_RATE%%@*}"
-case "${SCREEN_WIDTH}:${SCREEN_HEIGHT}" in
-  *[!0-9:]*|:*)
-    SCREEN_WIDTH=1440
-    SCREEN_HEIGHT=900
-    ;;
-esac
+# Accept WIDTHxHEIGHT (positive integers) with an optional, possibly empty,
+# @RATE; anything else falls back to the default size.
+if printf '%s\n' "${SCREEN}" | grep -Eq '^[1-9][0-9]*x[1-9][0-9]*(@[0-9]*)?$'; then
+  SCREEN_WIDTH="${SCREEN%%x*}"
+  SCREEN_HEIGHT="${SCREEN#*x}"
+  SCREEN_HEIGHT="${SCREEN_HEIGHT%%@*}"
+else
+  SCREEN_WIDTH=1440
+  SCREEN_HEIGHT=900
+fi
 WIDTH="${SCREEN_WIDTH}"
 HEIGHT="${SCREEN_HEIGHT}"
 
@@ -157,25 +158,60 @@ ENABLED_FEATURES="${ENABLED_FEATURES:-CDPScreenshotNewSurface}"
   ${CHROMIUM_MOBILE_FLAGS} &
 CHROME_PID=$!
 
-resize_browser_to_active_screen() {
-  screen_size="$(xwininfo -root -display "${DISPLAY}" 2>/dev/null | awk '/Width:/ { width = $2 } /Height:/ { height = $2 } END { if (width && height) print width "x" height }')"
+read_screen_size() {
+  xwininfo -root -display "${DISPLAY}" 2>/dev/null | awk '/Width:/ { width = $2 } /Height:/ { height = $2 } END { if (width && height) print width "x" height }'
+}
+
+# The browser's tab strip is of no use to a person signing in, and on a phone
+# it takes a tenth of the height. Each window sits TAB_STRIP_HEIGHT above the
+# top of the screen, so the strip is off screen and the address bar and the
+# page fill it. The address bar stays: it tells the person which site their
+# password goes to. The height is Chromium's tab strip height at 1x.
+TAB_STRIP_HEIGHT=41
+
+# Keep every visible browser window covering the screen below the tab strip.
+# A window opened after launch (a connector's new tab opens a new window
+# under --app) comes up a pixel or two smaller than the screen, and the
+# window-settle probe then reports the surface unsettled. So compare each
+# visible window on every tick, not only when the screen size changes.
+fit_browser_windows_to_screen() {
+  screen_size="$(read_screen_size)"
   case "${screen_size}" in
-    *[!0-9x]*|x*) return 1 ;;
+    ''|*[!0-9x]*|x*) return ;;
   esac
-  window_ids="$(xdotool search --class RemoteBrowserApp 2>/dev/null || true)"
-  [ -n "${window_ids}" ] || return 1
+  screen_width="${screen_size%x*}"
+  screen_height="${screen_size#*x}"
+  window_ids="$(xdotool search --onlyvisible --class RemoteBrowserApp 2>/dev/null || true)"
   for window_id in ${window_ids}; do
-    xdotool windowsize --sync "${window_id}" "${screen_size%x*}" "${screen_size#*x}" 2>/dev/null || true
+    window_box="$(xwininfo -id "${window_id}" -display "${DISPLAY}" 2>/dev/null | awk '
+      /Absolute upper-left X:/ { x = $4 }
+      /Absolute upper-left Y:/ { y = $4 }
+      /Width:/ { width = $2 }
+      /Height:/ { height = $2 }
+      END { if (width != "" && height != "") print x " " y " " width " " height }')"
+    case "${window_box}" in
+      ''|*[!0-9\ -]*) continue ;;
+    esac
+    set -- ${window_box}
+    window_x="$1"; window_y="$2"; window_width="$3"; window_height="$4"
+    # Only an undersized window leaves part of the screen uncovered. An
+    # oversized one is clipped to the screen and still settles, and Chromium
+    # refuses widths under 500 px (phone screens), so shrinking it would be
+    # retried forever without effect.
+    want_width="${window_width}"
+    if [ "${want_width}" -lt "${screen_width}" ]; then want_width="${screen_width}"; fi
+    want_height="${window_height}"
+    if [ "${want_height}" -lt "$((screen_height + TAB_STRIP_HEIGHT))" ]; then want_height="$((screen_height + TAB_STRIP_HEIGHT))"; fi
+    if [ "${window_x}" != 0 ] || [ "${window_y}" != "-${TAB_STRIP_HEIGHT}" ] \
+      || [ "${want_width}" != "${window_width}" ] || [ "${want_height}" != "${window_height}" ]; then
+      place-window.py "${window_id}" 0 "-${TAB_STRIP_HEIGHT}" "${want_width}" "${want_height}" 2>/dev/null || true
+    fi
   done
 }
 
 trap 'kill "${CHROME_PID}" 2>/dev/null || true; wait "${CHROME_PID}"; exit 0' INT TERM
-last_screen_size=""
 while kill -0 "${CHROME_PID}" 2>/dev/null; do
-  current_screen_size="$(xwininfo -root -display "${DISPLAY}" 2>/dev/null | awk '/Width:/ { width = $2 } /Height:/ { height = $2 } END { if (width && height) print width "x" height }')"
-  if [ -n "${current_screen_size}" ] && [ "${current_screen_size}" != "${last_screen_size}" ] && resize_browser_to_active_screen; then
-    last_screen_size="${current_screen_size}"
-  fi
+  fit_browser_windows_to_screen
   sleep 1
 done
 wait "${CHROME_PID}"

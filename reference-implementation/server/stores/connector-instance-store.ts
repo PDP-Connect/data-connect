@@ -8,6 +8,7 @@ import {
   loadOwnerConnectorInstanceGroupsSqlite,
   resolveCanonicalConnectorInstanceId,
 } from "../connector-instance-canonicalization.ts";
+import { assertRemoteControlSupported } from "../connector-instance-placement.ts";
 
 // Type definitions
 interface ConnectorInstance {
@@ -382,26 +383,10 @@ const GROUPED_FRAGMENT_EXCLUSION_SQLITE = `
       )
   )`;
 
-// A revoked retired-setup-shell row (`RETIRED_SETUP_SHELL_BINDING_KINDS`) is
-// excluded everywhere by the shared owner-visible predicate above, because a
-// SUCCESSFUL run promotes the connection to its own `active` row elsewhere —
-// the shell is then a spent artifact of setup mechanics, not a connection the
-// owner needs to see. But when every run against that shell failed (or none
-// ran at all past enrollment), no other row exists to represent the attempt:
-// the shell IS the owner's only record of trying, and the shared predicate's
-// blanket exclusion makes a repeatedly-attempted, never-connected source
-// invisible on the one surface — Sources — where the owner would look for it.
-// This ORs a `NOT EXISTS (successful run)` escape onto the shared exclusion,
-// Sources-page-only, replacing the retired-setup-shell predicate's exact
-// text so it cannot drift from `RETIRED_SETUP_SHELL_BINDING_KINDS` above.
-const NEVER_SUCCEEDED_SETUP_SHELL_ESCAPE_SQLITE =
-  "AND (status <> 'revoked' OR COALESCE(json_extract(source_binding_json, '$.kind'), '') NOT IN ('browser_enrollment_shell', 'static_secret_draft', 'manual_upload_draft') OR NOT EXISTS (\n    SELECT 1 FROM run_history\n    WHERE run_history.connector_instance_id = connector_instances.connector_instance_id\n      AND run_history.status = 'succeeded'\n  ))";
-
 export const SQLITE_SOURCES_VISIBLE_IDENTITY_PAGE_UNFILTERED_SQL =
   SQLITE_OWNER_VISIBLE_IDENTITY_PAGE_UNFILTERED_SQL.replace(
-    "AND (status <> 'revoked' OR COALESCE(json_extract(source_binding_json, '$.kind'), '') NOT IN ('browser_enrollment_shell', 'static_secret_draft', 'manual_upload_draft'))",
-    NEVER_SUCCEEDED_SETUP_SHELL_ESCAPE_SQLITE
-  ).replace("\n  AND (\n    ? IS NULL", `${GROUPED_FRAGMENT_EXCLUSION_SQLITE}\n  AND (\n    ? IS NULL`);
+    "\n  AND (\n    ? IS NULL", `${GROUPED_FRAGMENT_EXCLUSION_SQLITE}\n  AND (\n    ? IS NULL`
+  );
 
 export const SQLITE_OWNER_VISIBLE_IDENTITY_PAGE_FILTERED_SQL = `
 SELECT connector_instance_id, owner_subject_id, connector_id, display_name, status,
@@ -1204,7 +1189,7 @@ export async function resolveOwnerConnectorInstanceNamespace({
  * account. Keeping that policy here prevents run creators from treating a
  * connector type (or another owner's deterministic id) as a capability.
  */
-export function admitOwnerRunConnection({
+export async function admitOwnerRunConnection({
   allowDraft = false,
   ownerSubjectId,
   connectorId,
@@ -1222,7 +1207,7 @@ export function admitOwnerRunConnection({
   displayName?: string | null;
   now?: string;
 }): Promise<ConnectorInstanceNamespace> {
-  return resolveOwnerConnectorInstanceNamespace({
+  const namespace = await resolveOwnerConnectorInstanceNamespace({
     // Explicit selectors never materialize or fall through. The broader
     // resolver still supports legacy read compatibility independently.
     allowDefaultAccount: !connectorInstanceId,
@@ -1234,6 +1219,8 @@ export function admitOwnerRunConnection({
     ownerSubjectId,
     ...(now === undefined ? {} : { now }),
   });
+  assertRemoteControlSupported(namespace);
+  return namespace;
 }
 
 /**
@@ -1269,6 +1256,7 @@ export async function admitOwnerBrowserEnrollmentRunConnection({
     connectorInstanceStore,
     ownerSubjectId,
   });
+  assertRemoteControlSupported(namespace);
   const binding = namespace.sourceBinding;
   const isBrowserEnrollmentShell =
     binding !== null &&
@@ -2021,7 +2009,9 @@ export function createSqliteConnectorInstanceStore() {
           normalized.revokedAt,
           normalized.connectorId,
         ]);
-        return this.get(normalized.connectorInstanceId);
+        // A rename preserves the stored id while changing the binding tuple.
+        // ON CONFLICT may therefore update a row with a different derived id.
+        return this.getByBinding(normalized);
       } catch (err) {
         if ((err as { code?: string } | null)?.code !== "SQLITE_CONSTRAINT_PRIMARYKEY") {
           throw err;
@@ -2153,19 +2143,10 @@ const GROUPED_FRAGMENT_EXCLUSION_POSTGRES = `
       )
   )`;
 
-// Postgres mirror of `NEVER_SUCCEEDED_SETUP_SHELL_ESCAPE_SQLITE` — same
-// never-succeeded escape, Sources-page-only, for the same reason: a revoked
-// setup shell with no successful run is the owner's only record of the
-// attempt, and must not be as invisible on Sources as a promoted shell
-// correctly is everywhere else.
-const NEVER_SUCCEEDED_SETUP_SHELL_ESCAPE_POSTGRES =
-  "AND (status <> 'revoked' OR COALESCE(source_binding_json->>'kind', '') NOT IN ('browser_enrollment_shell', 'static_secret_draft', 'manual_upload_draft') OR NOT EXISTS (\n    SELECT 1 FROM run_history\n    WHERE run_history.connector_instance_id = connector_instances.connector_instance_id\n      AND run_history.status = 'succeeded'\n  ))";
-
 export const POSTGRES_SOURCES_VISIBLE_IDENTITY_PAGE_UNFILTERED_SQL =
   POSTGRES_OWNER_VISIBLE_IDENTITY_PAGE_UNFILTERED_SQL.replace(
-    "AND (status <> 'revoked' OR COALESCE(source_binding_json->>'kind', '') NOT IN ('browser_enrollment_shell', 'static_secret_draft', 'manual_upload_draft'))",
-    NEVER_SUCCEEDED_SETUP_SHELL_ESCAPE_POSTGRES
-  ).replace("\n  AND (\n    $2::text IS NULL", `${GROUPED_FRAGMENT_EXCLUSION_POSTGRES}\n  AND (\n    $2::text IS NULL`);
+    "\n  AND (\n    $2::text IS NULL", `${GROUPED_FRAGMENT_EXCLUSION_POSTGRES}\n  AND (\n    $2::text IS NULL`
+  );
 
 export const POSTGRES_OWNER_VISIBLE_IDENTITY_PAGE_FILTERED_SQL = `
 SELECT connector_instance_id, owner_subject_id, connector_id, display_name, status,
@@ -2991,7 +2972,7 @@ export function createPostgresConnectorInstanceStore() {
             // `record_identity_generation` is seeded from the connector's
             // currently persisted manifest, not left at the column default —
             // see the identical rationale in the SQLite arm's `insert.sql`.
-            await client.query(
+            const inserted = await client.query<{ connector_instance_id: string }>(
               `INSERT INTO connector_instances(connector_instance_id, owner_subject_id, connector_id, display_name, status, source_kind, source_binding_key, source_binding_json, created_at, updated_at, revoked_at, record_identity_generation)
                VALUES($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10, $11,
                  COALESCE(
@@ -3004,7 +2985,8 @@ export function createPostgresConnectorInstanceStore() {
                  status = excluded.status,
                  source_binding_json = excluded.source_binding_json,
                  updated_at = excluded.updated_at,
-                 revoked_at = excluded.revoked_at`,
+                 revoked_at = excluded.revoked_at
+               RETURNING connector_instance_id`,
               [
                 normalized.connectorInstanceId,
                 normalized.ownerSubjectId,
@@ -3020,7 +3002,7 @@ export function createPostgresConnectorInstanceStore() {
               ]
             );
             await client.query("RELEASE SAVEPOINT upsert_insert_attempt");
-            return normalized.connectorInstanceId;
+            return inserted.rows[0]!.connector_instance_id;
           } catch (err) {
             if ((err as { code?: string } | null)?.code !== "23505") {
               throw err;

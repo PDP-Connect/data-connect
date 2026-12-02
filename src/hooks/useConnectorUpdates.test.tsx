@@ -1,5 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+// @vitest-environment happy-dom
 import { act, renderHook } from "@testing-library/react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { ConnectorUpdateInfo } from "@/types"
@@ -13,6 +14,7 @@ let state = {
     connectorUpdates: [] as ConnectorUpdateInfo[],
     lastUpdateCheck: null as string | null,
     isCheckingUpdates: false,
+    connectorUpdateCheckStatus: "notChecked" as const,
   },
 }
 
@@ -52,6 +54,7 @@ describe("useConnectorUpdates", () => {
         connectorUpdates: [],
         lastUpdateCheck: null,
         isCheckingUpdates: false,
+        connectorUpdateCheckStatus: "notChecked",
       },
     }
     invoke.mockResolvedValue(undefined)

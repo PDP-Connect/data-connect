@@ -6,11 +6,14 @@ import type {
   ConnectorInstallRecord,
   ConnectorInstallService,
 } from "../connector-install/index.ts";
+import { isRegistryUnreachable } from "../connector-install/index.ts";
 import type { LocalConnectorSourceRecord } from "../connector-install/local-source.ts";
+import { type BrowserEnrollmentReadinessResolver, readReadinessCatalog, toReadinessWire } from "../connector-readiness.ts";
 import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract.ts";
 
 interface Request {
   readonly body?: Record<string, unknown>;
+  readonly query?: Record<string, unknown>;
 }
 interface Response {
   json: (body: unknown) => unknown;
@@ -18,6 +21,8 @@ interface Response {
 }
 type Handler = (req: Request, res: Response) => Promise<void>;
 const DIGEST = /^sha256:[0-9a-f]{64}$/;
+const OFFLINE_INSTALL_MESSAGE = "Adding this service needs an internet connection. Try again when this computer is online.";
+const OFFLINE_CATALOG_MESSAGE = "The list of services could not be checked because the registry could not be reached.";
 interface App {
   get: (path: string, ...args: RouteArg<Handler>[]) => App;
   post: (path: string, ...args: RouteArg<Handler>[]) => App;
@@ -73,6 +78,35 @@ function projectLocalSource(record: LocalConnectorSourceRecord): Record<string, 
   };
 }
 
+function queryList(req: Request, key: string): string[] {
+  const value = req.query?.[key];
+  const items = Array.isArray(value) ? value : [value];
+  return items.flatMap((item) => (typeof item === "string" && item.trim() ? [item.trim()] : []));
+}
+
+/** Most connectors one readiness request may name; each costs a hash and a host probe. */
+const MAX_READINESS_CONNECTORS = 50;
+
+/** Every connector an owner could be offered browser setup for: published, installed or developer-local. */
+async function readinessCandidateKeys(
+  service: ConnectorInstallService,
+  catalog: readonly ConnectorCatalogEntry[] | null
+): Promise<string[]> {
+  const [installed, local] = await Promise.all([
+    (service.installedConnectorIds?.() ?? service.status().then((records) => records.map((r) => r.connectorId))).catch(
+      () => []
+    ),
+    (service.listLocalSources?.() ?? Promise.resolve([])).catch(() => []),
+  ]);
+  return [
+    ...new Set([
+      ...(catalog ?? []).map((entry) => entry.connector_id),
+      ...installed,
+      ...local.map((record) => record.connectorKey),
+    ]),
+  ].sort();
+}
+
 function bodyString(req: Request, key: string): string | null {
   const value = req.body?.[key];
   return typeof value === "string" && value.trim() ? value.trim() : null;
@@ -85,17 +119,37 @@ export function mountOwnerConnectorInstall(
     readonly requireOwner: MiddlewareHandler;
     readonly requireToken: MiddlewareHandler;
     readonly handleError: (res: unknown, error: unknown) => void;
+    /**
+     * Called after any mutation that can change which implementation a
+     * connector runs (install, update, uninstall, local-source changes), so
+     * cached owner summaries stop reporting the old `connector_implementation`.
+     */
+    readonly onImplementationChanged?: () => void;
     readonly pdppError: PdppErrorFn;
+    /** The server-owned browser-setup verdict, shared with the template list and the enrollment route. */
+    readonly readinessResolver: BrowserEnrollmentReadinessResolver;
   }
 ): void {
   const guarded = [options.requireToken, options.requireOwner] as const;
+  const implementationChanged = (): void => {
+    options.onImplementationChanged?.();
+  };
   const catalogHandler: Handler = async (_req, res) => {
     try {
+      const view = options.service.catalogView
+        ? await options.service.catalogView()
+        : { entries: await options.service.catalog(), fetchedAt: null, fresh: true };
       res.json({
-        data: (await options.service.catalog()).map(projectCatalogEntry),
+        data: view.entries.map(projectCatalogEntry),
+        ...(view.fetchedAt ? { fetched_at: view.fetchedAt } : {}),
+        fresh: view.fresh,
         object: "connector_install_catalog",
       });
     } catch (error) {
+      if (isRegistryUnreachable(error)) {
+        options.pdppError(res, 503, "registry_unreachable", OFFLINE_CATALOG_MESSAGE);
+        return;
+      }
       options.handleError(res, error);
     }
   };
@@ -118,10 +172,14 @@ export function mountOwnerConnectorInstall(
         options.pdppError(res, 400, "invalid_request", "digest must be a sha256 digest", "digest");
         return;
       }
-      res
-        .status(201)
-        .json({ data: projectStatus(await options.service.install(connectorId, digest)), object: "connector_install" });
+      const installed = await options.service.install(connectorId, digest);
+      implementationChanged();
+      res.status(201).json({ data: projectStatus(installed), object: "connector_install" });
     } catch (error) {
+      if (isRegistryUnreachable(error)) {
+        options.pdppError(res, 503, "registry_unreachable", OFFLINE_INSTALL_MESSAGE);
+        return;
+      }
       options.handleError(res, error);
     }
   };
@@ -132,8 +190,14 @@ export function mountOwnerConnectorInstall(
         options.pdppError(res, 400, "invalid_request", "connector_id is required", "connector_id");
         return;
       }
-      res.json({ data: projectStatus(await options.service.update(connectorId)), object: "connector_install" });
+      const updated = await options.service.update(connectorId);
+      implementationChanged();
+      res.json({ data: projectStatus(updated), object: "connector_install" });
     } catch (error) {
+      if (isRegistryUnreachable(error)) {
+        options.pdppError(res, 503, "registry_unreachable", OFFLINE_INSTALL_MESSAGE);
+        return;
+      }
       options.handleError(res, error);
     }
   };
@@ -145,6 +209,7 @@ export function mountOwnerConnectorInstall(
     }
     try {
       await options.service.uninstall(connectorKey);
+      implementationChanged();
       res.json({ data: { connector_key: connectorKey, uninstalled: true }, object: "connector_uninstall" });
     } catch (error) {
       options.handleError(res, error);
@@ -169,10 +234,9 @@ export function mountOwnerConnectorInstall(
         options.pdppError(res, 501, "unsupported", "Developer local sources are unavailable.", "source_path");
         return;
       }
-      res.status(201).json({
-        data: projectLocalSource(await options.service.addLocalSource(sourcePath)),
-        object: "connector_install_local_source",
-      });
+      const added = await options.service.addLocalSource(sourcePath);
+      implementationChanged();
+      res.status(201).json({ data: projectLocalSource(added), object: "connector_install_local_source" });
     } catch (error) {
       options.handleError(res, error);
     }
@@ -188,10 +252,9 @@ export function mountOwnerConnectorInstall(
         options.pdppError(res, 501, "unsupported", "Developer local sources are unavailable.", "source_id");
         return;
       }
-      res.json({
-        data: projectLocalSource(await options.service.reloadLocalSource(sourceId)),
-        object: "connector_install_local_source",
-      });
+      const reloaded = await options.service.reloadLocalSource(sourceId);
+      implementationChanged();
+      res.json({ data: projectLocalSource(reloaded), object: "connector_install_local_source" });
     } catch (error) {
       options.handleError(res, error);
     }
@@ -208,6 +271,7 @@ export function mountOwnerConnectorInstall(
         return;
       }
       await options.service.removeLocalSource(sourceId);
+      implementationChanged();
       res.json({ data: { removed: true, source_id: sourceId }, object: "connector_install_local_source" });
     } catch (error) {
       options.handleError(res, error);
@@ -227,12 +291,41 @@ export function mountOwnerConnectorInstall(
         return;
       }
       await options.service.selectLocalSource(connectorKey, sourceId || null);
+      implementationChanged();
       res.json({ data: { connector_key: connectorKey, selected_source_id: sourceId || null }, object: "connector_install_local_source" });
     } catch (error) {
       options.handleError(res, error);
     }
   };
+  // One projection per connector: `connector_id` (repeatable) names them; with
+  // none named, every published, installed or developer-local connector.
+  const readinessHandler: Handler = async (req, res) => {
+    try {
+      const requested = queryList(req, "connector_id");
+      if (requested.length > MAX_READINESS_CONNECTORS) {
+        options.pdppError(
+          res,
+          400,
+          "invalid_request",
+          `at most ${MAX_READINESS_CONNECTORS} connector_id values per request`,
+          "connector_id"
+        );
+        return;
+      }
+      const catalog = requested.length > 0 ? undefined
+        : await (options.readinessResolver.readCatalog?.() ?? readReadinessCatalog(() => options.service.catalog()));
+      const keys = requested.length > 0 ? requested : await readinessCandidateKeys(options.service, catalog ?? null);
+      res.json({
+        ...(requested.length === 0 ? {catalog_available: catalog !== null} : {}),
+        data: (await options.readinessResolver.resolveMany(keys, catalog)).map(toReadinessWire),
+        object: "connector_browser_enrollment_readiness",
+      });
+    } catch (error) {
+      options.handleError(res, error);
+    }
+  };
   app.get("/v1/owner/connector-install/catalog", ...guarded, catalogHandler);
+  app.get("/v1/owner/connector-install/readiness", ...guarded, readinessHandler);
   app.get("/v1/owner/connector-install/status", ...guarded, statusHandler);
   app.get("/v1/owner/connector-install/local-sources", ...guarded, localSourcesHandler);
   app.post("/v1/owner/connector-install/install", ...guarded, installHandler);

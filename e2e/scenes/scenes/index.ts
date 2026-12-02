@@ -1,0 +1,21 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+/** Every scene. Order is gallery order. */
+
+import { firstSyncScenes, manifestWithoutDisplay } from "./first-sync.ts"
+import { sourceRowScenes } from "./source-rows.ts"
+import { helperScenes } from "./helper.ts"
+import { pageScenes } from "./pages.ts"
+import { listScenes } from "./lists.ts"
+import { recordPlaceScenes } from "./record-places.ts"
+import { browseScenes } from "./browse.ts"
+import { routeScenes } from "./routes.ts"
+import { worldStateScenes } from "./world-states.ts"
+import { largeAccount } from "./large-account.ts"
+import { redesignScenes } from "./redesign.ts"
+import { unknownFailureScenes } from "./unknown-failure.ts"
+
+export const scenes = [...firstSyncScenes, manifestWithoutDisplay, ...sourceRowScenes, ...listScenes, ...helperScenes, ...pageScenes, ...browseScenes, ...recordPlaceScenes, ...routeScenes, ...worldStateScenes, ...redesignScenes, ...unknownFailureScenes, largeAccount] as const
+
+export type SceneId = (typeof scenes)[number]["id"]

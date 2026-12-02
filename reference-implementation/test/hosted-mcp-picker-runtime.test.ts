@@ -22,6 +22,7 @@
 // above at the level they were actually observed: in-browser behavior.
 
 import assert from "node:assert/strict";
+import { approvalCopies, approvalDuration, approvalLabels, unverifiedAppWarning } from "@pdpp/display";
 import { createHash, randomBytes, webcrypto } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -68,6 +69,7 @@ interface MinimalElement {
   querySelector: (selector: string) => MinimalElement | null;
   querySelectorAll: (selector: string) => Iterable<MinimalElement>;
   readonly textContent: string | null;
+  compareDocumentPosition: (node: MinimalElement) => number;
   /** Present on inputs; the hidden decision-digest field is read through it. */
   value: string;
 }
@@ -102,18 +104,18 @@ async function registerFixture(asUrl: string, fixtureName: string): Promise<Reco
   return manifest;
 }
 
-async function seedActiveFixtureBinding(manifest: Record<string, unknown>): Promise<void> {
+async function seedActiveFixtureBinding(manifest: Record<string, unknown>, account = "fixture"): Promise<void> {
   const connectorId = mustExist(
     typeof manifest.connector_id === "string" ? manifest.connector_id : null,
     "registered fixture must have a connector id"
   );
-  const connectorInstanceId = `cin_picker_${connectorId}`;
+  const connectorInstanceId = `cin_picker_${connectorId}_${account}`;
   const now = new Date().toISOString();
   await createSqliteConnectorInstanceStore().upsert({
     connectorId,
     connectorInstanceId,
     createdAt: now,
-    displayName: `${connectorId} picker fixture`,
+    displayName: `${connectorId} picker ${account}`,
     ownerSubjectId: "owner_local",
     sourceBinding: { fixture: connectorInstanceId },
     sourceBindingKey: connectorInstanceId,
@@ -170,7 +172,7 @@ function mustExist<T>(value: T | null | undefined, description: string): T {
 // proves the picker filters registered sources through owner holdings. Returns a
 // jsdom window with the inline picker script executed, plus helpers to drive and
 // inspect it.
-async function openPickerDom() {
+async function openPickerDom(spotifyAccounts = 1) {
   const server = await startOpenTestServer();
   try {
     const asUrl = `http://localhost:${server.asPort}`;
@@ -178,6 +180,9 @@ async function openPickerDom() {
     const github = await registerFixture(asUrl, "github");
     await registerFixture(asUrl, "reddit");
     await seedActiveFixtureBinding(spotify);
+    for (let index = 1; index < spotifyAccounts; index++) {
+      await seedActiveFixtureBinding(spotify, `account ${index}`);
+    }
     await seedActiveFixtureBinding(github);
     const client = await registerClient(asUrl);
 
@@ -475,6 +480,9 @@ test("picker runtime: decision digest matches the AS payload for expiry, selecte
     });
 
     assert.equal(actual, expected, "browser digest must match the AS recomputation payload");
+    const review = mustExist(p.document.querySelector("[data-hosted-mcp-review-scope]"), "visible selection");
+    assert.match(review.textContent ?? "", /3 of \d+ fields/);
+    assert.match(review.textContent ?? "", /From 1 Jan 2025.*Through 31 Jan 2025/);
   } finally {
     await p.close();
   }
@@ -559,6 +567,80 @@ test("picker runtime: the parent checkbox selects and clears its own source, wit
       "unchecking the parent clears every stream in that source"
     );
     assert.equal(source.dataset.sourceSelected, "false", "the source reads as deselected");
+  } finally {
+    await p.close();
+  }
+});
+
+test("picker runtime: Enter in a field never answers the request", async () => {
+  // Allow is the form's first submit button, so a browser's implicit submit
+  // on Enter would approve. Only a click on Allow or Don't allow may decide.
+  const p = await openPickerDom();
+  try {
+    const KeyboardEvent = (p.dom.window as unknown as {
+      KeyboardEvent: new (type: string, init: { key: string; bubbles: boolean; cancelable: boolean }) => MinimalDomEvent;
+    }).KeyboardEvent;
+    const dateInput = mustExist(p.form.querySelector('input[type="date"]'), "a date field must render");
+    const sourceBox = mustExist(p.sourceBoxes()[0], "a source checkbox must render");
+    for (const field of [dateInput, sourceBox]) {
+      const notPrevented = field.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "Enter" }));
+      assert.equal(notPrevented, false, "Enter in a field is held back from the form's default button");
+    }
+  } finally {
+    await p.close();
+  }
+});
+
+
+test("server picker keeps the five visible facts after closing and filtering two accounts on one service", async () => {
+  const p = await openPickerDom(8);
+  try {
+    const accounts = p.sources().filter(source => source.dataset.reviewName?.startsWith("Spotify")).slice(0, 2);
+    assert.equal(accounts.length, 2);
+    const names: string[] = [];
+    const types: string[] = [];
+    for (const source of accounts) {
+      const stream = mustExist(p.streamsIn(source)[0], "a selectable type");
+      const label = mustExist(stream.closest("label")?.querySelector(".hosted-ui-stream-name")?.textContent, "type label");
+      names.push(mustExist(source.dataset.reviewName, "account label"));
+      types.push(label);
+      stream.checked = true;
+      p.fire(stream, "change");
+      source.open = false;
+    }
+    assert.notEqual(names[0], names[1]);
+    const search = mustExist(p.form.querySelector("[data-hosted-mcp-filter]"), "filter field");
+    search.value = "GitHub";
+    p.fire(search, "input");
+    assert.ok(accounts.every(source => source.hidden && !source.open));
+
+    const select = (name: string, value: string) => {
+      const control = mustExist(p.form.querySelector(`input[name="${name}"][value="${value}"]`), value);
+      control.checked = true;
+      p.fire(control, "change");
+    };
+    const allow = mustExist(p.form.querySelector('button[value="allow"]'), "Allow");
+    const before = (selector: string) => {
+      const element = mustExist(p.document.querySelector(selector), selector);
+      assert.ok(element.compareDocumentPosition(allow) & 4, `${selector} comes before Allow`);
+      assert.equal(element.closest("[hidden], details:not([open])"), null);
+      return element.textContent ?? "";
+    };
+    const identity = before(".hosted-ui-consent-identity");
+    const app = "Hosted MCP picker runtime client";
+    assert.ok(identity.includes(app));
+    assert.ok(identity.includes(unverifiedAppWarning));
+    const selected = before("[data-hosted-mcp-review]");
+    assert.ok(selected.includes(approvalLabels.types));
+    for (const name of [...names, ...types]) assert.ok(selected.includes(name), name);
+    assert.doesNotMatch(selected, /GitHub/);
+    const duration = () => before(".hosted-ui-consent-duration");
+    assert.match(duration(), /Until \d/);
+    select("grant_expiry", "never");
+    assert.ok(duration().includes(approvalDuration("continuous", null)));
+    select("access_mode", "single_use");
+    assert.ok(duration().includes(approvalDuration("single_use")));
+    assert.ok((p.form.textContent ?? "").includes(approvalCopies(app)));
   } finally {
     await p.close();
   }

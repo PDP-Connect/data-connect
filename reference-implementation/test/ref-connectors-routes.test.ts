@@ -14,12 +14,14 @@
  */
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { emitSpineEvent } from "../lib/spine.ts";
+import { createConnectorInstallService, createFileConnectorInstallStore } from "../server/connector-install/index.ts";
 import { canonicalConnectorKeyFromManifest } from "../server/connector-key.ts";
 import { getDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
@@ -55,6 +57,7 @@ interface FetchJsonResult<T> {
 interface RefErrorEnvelope {
   readonly error?: {
     readonly code?: string;
+    readonly connector_id?: string;
     readonly param?: string;
     readonly recovery_admission_reason?: string;
     readonly pending_pressure_gap_count?: number;
@@ -68,6 +71,7 @@ interface RefListEnvelope {
 }
 
 interface RefSourceRow {
+  readonly connector_implementation?: { readonly connector_id?: string; readonly state?: string } | null;
   readonly connector_instance_id?: string;
   readonly last_run?: {
     readonly connector_error?: unknown;
@@ -132,9 +136,13 @@ async function fetchJson<T = unknown>(url: string, opts: RequestInit = {}): Prom
   return { body: body as T, status: resp.status };
 }
 
-async function withServer(fn: (ctx: { asUrl: string; server: RefTestServer }) => Promise<void>): Promise<void> {
+async function withServer(
+  fn: (ctx: { asUrl: string; server: RefTestServer }) => Promise<void>,
+  connectorInstallService?: ReturnType<typeof createConnectorInstallService>
+): Promise<void> {
   const server: RefTestServer = await startServer({
     asPort: 0,
+    ...(connectorInstallService ? { connectorInstallService } : {}),
     connectionScopedRunEnvResolver: resolveCredentialFreeFixtureRunEnv,
     dbPath: ":memory:",
     quiet: true,
@@ -158,6 +166,30 @@ async function registerSpotifyManifest(asUrl: string): Promise<ConnectorManifest
     method: "POST",
   });
   assert.equal(resp.status, 201, `register spotify failed: ${resp.status}`);
+  return manifest;
+}
+
+/**
+ * Registers the Spotify fixture manifest with a version the reference fixture
+ * does not carry. The seed resolver only runs a manifest whose fingerprint
+ * matches the fixture, so with no install record this connector has no
+ * runnable implementation — the production state of every catalog connector
+ * before the owner installs it.
+ */
+async function registerUninstalledSpotifyManifest(asUrl: string): Promise<ConnectorManifest> {
+  const manifest = {
+    ...(JSON.parse(readFileSync(join(REFERENCE_IMPL_DIR, "fixtures/seed-manifests/spotify.json"), "utf8")) as Record<
+      string,
+      unknown
+    >),
+    version: "99.0.0-catalog",
+  } as unknown as ConnectorManifest;
+  const resp = await fetch(`${asUrl}/connectors`, {
+    body: JSON.stringify(manifest),
+    headers: { "Content-Type": "application/json" },
+    method: "POST",
+  });
+  assert.equal(resp.status, 201, `register uninstalled spotify failed: ${resp.status}`);
   return manifest;
 }
 
@@ -424,6 +456,59 @@ test("POST /_ref/connections/:connectorInstanceId/run returns recovery admission
       `next_eligible_at should honor the connector retry floor: ${nextEligibleAt}`
     );
   });
+});
+
+test("POST /_ref/connections/:connectorInstanceId/run refuses an uninstalled connector with connector_not_installed", async () => {
+  await withServer(async ({ asUrl }) => {
+    const manifest = await registerUninstalledSpotifyManifest(asUrl);
+    const connectorId = connectorKeyForManifest(manifest);
+    await seedSpotifyInstance(connectorId);
+
+    const { status, body } = await fetchJson<RefErrorEnvelope>(`${asUrl}/_ref/connections/${SPOTIFY_INSTANCE_ID}/run`, {
+      method: "POST",
+    });
+
+    assert.equal(status, 409);
+    assert.equal(body?.error?.code, "connector_not_installed");
+    assert.equal(body?.error?.connector_id, connectorId);
+  });
+});
+
+test("GET /_ref/connectors reports that a connector is unpublished before any run is attempted", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "ref-summary-catalog-"));
+  const service = createConnectorInstallService({
+    catalogLoader: async () => [],
+    dataDir,
+    registerManifest: () => Promise.resolve(),
+    store: createFileConnectorInstallStore(dataDir),
+  });
+  try {
+    await withServer(async ({ asUrl }) => {
+      const uninstalled = await registerUninstalledSpotifyManifest(asUrl);
+      const connectorId = connectorKeyForManifest(uninstalled);
+      await seedSpotifyInstance(connectorId);
+
+      const url = `${asUrl}/_ref/connectors?limit=50`;
+      const unchecked = await fetchJson<RefListEnvelope>(url);
+      const uncheckedRow = unchecked.body.data?.find((row) => row.connector_instance_id === SPOTIFY_INSTANCE_ID);
+      assert.deepEqual(uncheckedRow?.connector_implementation, { connector_id: connectorId, state: "catalog_unavailable" });
+
+      await service.catalog();
+      const before = await fetchJson<RefListEnvelope>(url);
+      assert.equal(before.status, 200);
+      const uninstalledRow = before.body.data?.find((row) => row.connector_instance_id === SPOTIFY_INSTANCE_ID);
+      assert.deepEqual(uninstalledRow?.connector_implementation, { connector_id: connectorId, state: "not_published" });
+
+      // Re-registering the reference fixture manifest makes the seed connector
+      // runnable again; the summary must follow without a run in between.
+      await registerSpotifyManifest(asUrl);
+      const after = await fetchJson<RefListEnvelope>(`${asUrl}/_ref/connectors?limit=50`);
+      const fixtureRow = after.body.data?.find((row) => row.connector_instance_id === SPOTIFY_INSTANCE_ID);
+      assert.deepEqual(fixtureRow?.connector_implementation, { connector_id: connectorId, state: "built_in" });
+    }, service);
+  } finally {
+    rmSync(dataDir, { force: true, recursive: true });
+  }
 });
 
 test("PUT /_ref/connections/:connectorInstanceId/schedule upserts and returns schedule", async () => {

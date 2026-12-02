@@ -140,3 +140,191 @@ test("canonicalTerminalRunCommitEnvelope has a stable cross-runtime golden hash 
   );
   assert.equal(hashCanonicalJson(canonical), "147b0baeb81e66a5dfb3f0862596d50aeb87fe8a6723306740e9446dddb72648");
 });
+
+test("terminal fixture requires a source identity before canonicalization", () => {
+  const input = {
+    collection_boundary: "unscoped",
+    commit_id: "commit-fixture",
+    connector_id: "connector-fixture",
+    connector_instance_id: "instance-fixture",
+    device_id: "device-fixture",
+    run_id: "run-fixture",
+    state_delta: {},
+    terminal_facts: [],
+    version: 1,
+  } as const;
+  for (const invalid of ["", 7]) {
+    assert.throws(
+      () =>
+        canonicalTerminalRunCommitEnvelope({
+          ...input,
+          source_instance_id: invalid as string,
+        }),
+      /sourceInstanceId must be a non-blank string/
+    );
+  }
+});
+
+const envelopeFixture = {
+  batchId: "fixture-batch",
+  batchSeq: 1,
+  connectorId: "fixture-connector",
+  deviceId: "fixture-device",
+  record: {
+    data: { id: "fixture-record" },
+    emitted_at: "2026-04-30T12:00:00.000Z",
+    key: "fixture-record",
+    stream: "fixture-stream",
+    type: "RECORD" as const,
+  },
+};
+const fixtureSource = "fixture-source";
+
+test("canonical hashing rejects a non-JSON numeric value before returning a digest", () => {
+  assert.throws(() => hashCanonicalJson({ count: 1n }), {
+    message: /BigInt/,
+    name: "TypeError",
+  });
+  assert.match(hashCanonicalJson({ count: "1" }), /^[a-f0-9]{64}$/);
+});
+
+test("record normalization propagates a connector data read failure and accepts a corrected retry", () => {
+  const readFailure = new Error("could not read synthetic connector data");
+  const input = { ...envelopeFixture, sourceInstanceId: fixtureSource };
+  assert.throws(
+    () =>
+      buildLocalDeviceRecordEnvelope({
+        ...input,
+        record: {
+          ...input.record,
+          data: {
+            get id(): string {
+              throw readFailure;
+            },
+          },
+        },
+      }),
+    (error: unknown) => error === readFailure
+  );
+  assert.equal(buildLocalDeviceRecordEnvelope(input).record_key, "fixture-record");
+});
+
+test("local-device builders require a nonblank source instance identity", () => {
+  const envelope = buildLocalDeviceRecordEnvelope({ ...envelopeFixture, sourceInstanceId: fixtureSource });
+  const batchFixture = { ...envelopeFixture, records: [envelope] };
+  for (const candidate of [{}, { sourceInstanceId: "" }, { sourceInstanceId: " \t " }, { sourceInstanceId: 42 }]) {
+    assert.throws(
+      () =>
+        buildLocalDeviceRecordEnvelope({ ...envelopeFixture, ...candidate } as Parameters<
+          typeof buildLocalDeviceRecordEnvelope
+        >[0]),
+      /sourceInstanceId must be a non-blank string/
+    );
+    assert.throws(
+      () =>
+        buildLocalDeviceIngestBatchRequest({ ...batchFixture, ...candidate } as Parameters<
+          typeof buildLocalDeviceIngestBatchRequest
+        >[0]),
+      /sourceInstanceId must be a non-blank string/
+    );
+  }
+});
+
+test("local-device batch identity agrees with every envelope", () => {
+  const first = buildLocalDeviceRecordEnvelope({ ...envelopeFixture, sourceInstanceId: fixtureSource });
+  const batch = { ...envelopeFixture, records: [first], sourceInstanceId: fixtureSource };
+  const valid = buildLocalDeviceIngestBatchRequest(batch);
+  assert.equal(valid.source_instance_id, fixtureSource);
+  assert.equal(valid.batch_id, envelopeFixture.batchId);
+  assert.equal(valid.batch_seq, envelopeFixture.batchSeq);
+  assert.equal(valid.connector_id, envelopeFixture.connectorId);
+  assert.equal(valid.device_id, envelopeFixture.deviceId);
+  for (const mismatch of [{ batchId: "different-batch" }, { batchSeq: 2 }]) {
+    assert.throws(
+      () => buildLocalDeviceIngestBatchRequest({ ...batch, ...mismatch }),
+      /batch (batchId|batchSeq) must match every record envelope/
+    );
+  }
+  assert.equal(valid.body_hash, hashCanonicalJson([first]));
+  assert.throws(
+    () =>
+      buildLocalDeviceIngestBatchRequest({
+        ...batch,
+        records: [first, { ...first, source_instance_id: "fixture-other-source" }],
+      }),
+    /batch sourceInstanceId must match every record envelope/
+  );
+});
+
+test("local-device builders keep a valid source identity byte-for-byte, including surrounding spaces", () => {
+  const spaced = " fixture-source ";
+  const envelope = buildLocalDeviceRecordEnvelope({ ...envelopeFixture, sourceInstanceId: spaced });
+  const plain = buildLocalDeviceRecordEnvelope({ ...envelopeFixture, sourceInstanceId: fixtureSource });
+  assert.deepEqual(envelope, { ...plain, source_instance_id: spaced });
+  const batch = buildLocalDeviceIngestBatchRequest({
+    ...envelopeFixture,
+    records: [envelope],
+    sourceInstanceId: spaced,
+  });
+  assert.equal(batch.source_instance_id, spaced);
+  assert.equal(batch.body_hash, hashCanonicalJson([{ ...plain, source_instance_id: spaced }]));
+});
+
+test("local-device batch commits to envelope order and preserves that order on the wire", () => {
+  const first = buildLocalDeviceRecordEnvelope({ ...envelopeFixture, sourceInstanceId: fixtureSource });
+  const second = buildLocalDeviceRecordEnvelope({
+    ...envelopeFixture,
+    record: { ...envelopeFixture.record, key: "second" },
+    sourceInstanceId: fixtureSource,
+  });
+  const build = (records: readonly (typeof first)[]) =>
+    buildLocalDeviceIngestBatchRequest({ ...envelopeFixture, records, sourceInstanceId: fixtureSource });
+  const forward = build([first, second]);
+  const reverse = build([second, first]);
+  assert.deepEqual(
+    forward.records.map((record) => record.record_key),
+    [first.record_key, "second"]
+  );
+  assert.deepEqual(
+    reverse.records.map((record) => record.record_key),
+    ["second", first.record_key]
+  );
+  assert.notEqual(forward.body_hash, reverse.body_hash);
+});
+
+test("envelope-only metadata changes the batch hash without leaking into records", () => {
+  const envelope = buildLocalDeviceRecordEnvelope({ ...envelopeFixture, sourceInstanceId: fixtureSource });
+  const original = buildLocalDeviceIngestBatchRequest({
+    ...envelopeFixture,
+    records: [envelope],
+    sourceInstanceId: fixtureSource,
+  });
+  const changed = buildLocalDeviceIngestBatchRequest({
+    ...envelopeFixture,
+    records: [{ ...envelope, body_hash: `${envelope.body_hash}-changed` }],
+    sourceInstanceId: fixtureSource,
+  });
+  assert.deepEqual(changed.records, original.records);
+  assert.notEqual(changed.body_hash, original.body_hash);
+});
+
+test("an empty local-device batch has a stable hash and a real empty wire list", () => {
+  const batch = buildLocalDeviceIngestBatchRequest({
+    ...envelopeFixture,
+    records: [],
+    sourceInstanceId: fixtureSource,
+  });
+  assert.deepEqual(batch.records, []);
+  assert.equal(batch.body_hash, hashCanonicalJson([]));
+  assert.equal(batch.source_instance_id, fixtureSource);
+});
+
+test("canonical JSON keeps array order and serializes undefined array slots as null", () => {
+  // Built from entries so the keys stay out of order; canonicalJson must sort them.
+  const unsorted = Object.fromEntries([
+    ["z", 1],
+    ["a", 2],
+  ]);
+  assert.equal(canonicalJson([undefined, unsorted, null]), '[null,{"a":2,"z":1},null]');
+  assert.notEqual(hashCanonicalJson(["a", "b"]), hashCanonicalJson(["b", "a"]));
+});

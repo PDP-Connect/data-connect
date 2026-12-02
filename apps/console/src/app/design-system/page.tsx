@@ -19,50 +19,18 @@
  * from routing, which is why /_design 404s.)
  */
 
-import {
-  Band,
-  BandCell,
-  Body,
-  BodyLg,
-  Caption,
-  Carbon,
-  Copyline,
-  DataRow,
-  DataRowDetail,
-  DataRowMeta,
-  DataRowWho,
-  Display,
-  DisplayMd,
-  Endorse,
-  Eyebrow,
-  Heading,
-  HumanSurface,
-  IcButton,
-  IcField,
-  IcInput,
-  KV,
-  KVRow,
-  Label,
-  Monogram,
-  ProtocolSurface,
-  Scope,
-  Sheet,
-  SheetBody,
-  SheetFoot,
-  SheetHead,
-  SheetSerial,
-  SheetTitle,
-  Table,
-  TableCell,
-  TableHeader,
-  TableHeaderRow,
-  TableRow,
-  Tag,
-  Title,
-  Typed,
-  TypedSm,
-} from "@pdpp/brand-react";
+import { Band, BandCell, Body, BodyLg, Caption, Carbon, Copyline, DataRow, DataRowDetail, DataRowMeta, DataRowWho, Display, DisplayMd, Endorse, Eyebrow, Heading, HumanSurface, IcField, IcInput, KV, KVRow, Label, Monogram, ProtocolSurface, Scope, Sheet, SheetBody, SheetFoot, SheetHead, SheetSerial, SheetTitle, Table, TableCell, TableHeader, TableHeaderRow, TableRow, Tag, Title, Typed, TypedSm } from "@pdpp/brand-react";
 import type { Metadata } from "next";
+import { buttonClass } from "../(console)/components/button.tsx";
+import { navTrail } from "../(console)/components/navigation-trail.ts";
+import { Steps } from "../(console)/components/steps.tsx";
+import { RecordRow } from "../(console)/components/record-row.tsx";
+import { CopyField } from "../(console)/components/copy-field.tsx";
+import { CheckPage, DocumentPage, ListPage, TaskPage, TechnicalPage, ThingPage } from "../(console)/components/page-kinds.tsx";
+import { Field } from "../(console)/components/field.tsx";
+import { EmptyRows, Row, RowGroup } from "../(console)/components/row.tsx";
+import { StateMark } from "../(console)/components/state-mark.tsx";
+import { Button } from "../(console)/components/button.tsx";
 
 export const metadata: Metadata = {
   robots: { follow: false, index: false },
@@ -94,6 +62,181 @@ function Section({ title, children }: { title: string; children: React.ReactNode
   );
 }
 
+// ─── Grammar specimens ────────────────────────────────────────────
+// Every shape in every variant. A page file supplies only what these take.
+
+const Tile = ({ letter }: { letter: string }) => (
+  <span
+    aria-hidden="true"
+    style={{
+      alignItems: "center",
+      background: "var(--muted)",
+      border: "1px solid var(--border)",
+      borderRadius: "26%",
+      display: "inline-flex",
+      fontWeight: 600,
+      justifyContent: "center",
+    }}
+  >
+    {letter}
+  </span>
+);
+
+/** One specimen: what it is, when to use it, then the shape itself. */
+function Spec({ name, use, children }: { name: string; use: string; children: React.ReactNode }) {
+  return (
+    <RowGroup label={name} note={use}>
+      <div className="rr-g-stack">{children}</div>
+    </RowGroup>
+  );
+}
+
+function GrammarSpecimens() {
+  return (
+    <div style={{ display: "grid", gap: "3rem" }}>
+      <Spec name="ListPage" use="A page that lists things (Data sources, Apps, Tokens, Settings). At most one head button: the add.">
+        <ListPage action={<a className={buttonClass()} href="#add">Add a data source</a>} summary="3 sources, 1 needs you" technical="#technical" title="List page">
+          <RowGroup action={<a href="#all">See all</a>} label="Rows: every trailing" note="A group's one optional line under its label.">
+            <Row href="#source" mark={<Tile letter="V" />} name="Link row with a mark" second={<StateMark tone="attention">Sign in again</StateMark>} />
+            <Row href="#time" name="Link row with a time" second="Second line" time="2 hours ago" />
+            <Row action={<Button tone="outlined">Pause</Button>} name="Row with one action" second={<StateMark tone="accent">Syncing now</StateMark>} />
+            <Row control={<input aria-label="Switch" type="checkbox" />} name="Row with a switch" second="Stored in this browser" />
+            <Row external href="#release" name="DataConnect 0.7.63" second="See the latest version" />
+            <Row name="Plain row" second="No trailing" />
+          </RowGroup>
+          <RowGroup label="Empty list, with its add row">
+            <EmptyRows add={{ href: "#create", label: "Create a token" }} note="Tokens you create appear here." />
+          </RowGroup>
+          <RowGroup label="Empty list, nothing to add here">
+            <EmptyRows note="No app has read your data yet." />
+          </RowGroup>
+        </ListPage>
+      </Spec>
+      <Spec name="ThingPage" use="One thing (a source, an app, a sync, a record). Its mark and name, a state line with its one action, then groups; actions are rows, Remove is the last group.">
+        <ThingPage
+          mark={<Tile letter="V" />}
+          state={<><StateMark tone="attention">Needs you: sign in again</StateMark><a className={buttonClass({ tone: "filled" })} href="#sign-in">Sign in again</a></>}
+          technical="#technical"
+          title="Thing page"
+          trail={navTrail("/sources", { label: "Venmo" })}
+        >
+          <RowGroup label="Manage">
+            <Row href="#rename" name="Rename" second="The name shown in DataConnect" />
+            <Row href="#again" name="Copy everything again" second="Starts over. Your records and sign-in are kept while it runs." />
+          </RowGroup>
+          <RowGroup label="Remove">
+            <Row href="#keep" name="Disconnect" second="Syncing stops. Your records stay." />
+            <Row href="#remove" name="Delete Venmo" second="Deletes its records from this computer." tone="danger" />
+          </RowGroup>
+        </ThingPage>
+      </Spec>
+      <Spec name="TaskPage" use="Something the person does once (add a source, a setup step, approve a request). The facts to decide are on the page, never folded; one filled button, last; full width only on a phone.">
+        <TaskPage
+          intro="One sentence about the task."
+          submit={<><Button size="large" tone="filled">Allow</Button><Button size="large" tone="outlined">Don't allow</Button></>}
+          title="Task page"
+          trail={navTrail("/grants")}
+        >
+          <RowGroup label="What will be shared">
+            <Row mark={<Tile letter="G" />} name="Gmail" second="Messages, labels" />
+          </RowGroup>
+          <RowGroup label="Copy field">
+            <CopyField label="Server address" value="https://x.example" />
+          </RowGroup>
+        </TaskPage>
+      </Spec>
+      <Spec name="CheckPage" use="What went wrong or how things stand (Server, What arrived). A one-sentence verdict, then a row per check; a check that is not fine carries its fix as the row's action.">
+        <CheckPage technical="#technical" title="Check page" verdict="One thing needs you: the background service is stopped.">
+          <RowGroup label="Checks">
+            <Row action={<Button tone="outlined">Start it</Button>} name="Background service" second={<StateMark tone="danger">Stopped</StateMark>} />
+            <Row name="Database" second={<StateMark>Fine</StateMark>} />
+          </RowGroup>
+        </CheckPage>
+      </Spec>
+      <Spec name="TechnicalPage" use="The page Technical details opens: ids, raw answers and logs. The one kind that sets raw values in monospace and may fold.">
+        <TechnicalPage title="Technical details" trail={navTrail("/settings", { label: "Technical details" })}>
+          <RowGroup label="Ids">
+            <Row name="Connection" second={<code>conn_8f2a91</code>} />
+          </RowGroup>
+          <RowGroup label="Last answer">
+            <pre>{'{ "status": "ok", "records": 1204 }'}</pre>
+          </RowGroup>
+        </TechnicalPage>
+      </Spec>
+      <Spec name="DocumentPage" use="Something to read (Privacy): headings and paragraphs at reading width.">
+        <DocumentPage title="Document page">
+          <h2>What leaves this computer</h2>
+          <p>Only what you choose to share, with the apps you choose.</p>
+        </DocumentPage>
+      </Spec>
+      <Spec name="Button" use="Regular (36px) for every button; large (44px) only for a Task's one filled button and the action of a needs-you row. Tone: filled is the page's one main action; outlined for the rest; danger for removal; quiet for a toggle or Show all; link for an action inside a sentence. Width is the label's. A link drawn as a button takes buttonClass({ size, tone }).">
+        <div className="rr-g-buttons">
+          <Button size="large" tone="filled">Large filled</Button>
+          <Button size="large" tone="outlined">Large outlined</Button>
+          <Button size="large" tone="danger">Large danger</Button>
+        </div>
+        <div className="rr-g-buttons">
+          <Button tone="filled">Regular filled</Button>
+          <Button tone="outlined">Regular outlined</Button>
+          <Button tone="danger">Remove</Button>
+          <Button tone="quiet">Show all 12</Button>
+          <Button tone="link">Limit what it sees</Button>
+          <Button disabled tone="outlined">Disabled</Button>
+        </div>
+        <div className="rr-g-buttons">
+          <a className={buttonClass({ tone: "filled" })} href="#link">A link drawn filled</a>
+          <a className={buttonClass()} href="#link">A link drawn outlined</a>
+        </div>
+      </Spec>
+      <Spec name="Field" use="Every form: label above, a 40px control, one help line under, the submit right under the fields at the regular size.">
+        <form className="rr-g-form">
+          <Field help="The name shown in DataConnect." id="ds-name" label="Name">
+            <input defaultValue="Venmo personal" id="ds-name" />
+          </Field>
+          <Field id="ds-password" label="Password">
+            <input id="ds-password" placeholder="At least 15 characters" type="password" />
+          </Field>
+          <Field id="ds-select" label="How often">
+            <select defaultValue="hour" id="ds-select"><option value="hour">Every hour</option><option value="day">Every day</option></select>
+          </Field>
+          <Field help="A number is drawn narrow." id="ds-number" label="Days to copy">
+            <input defaultValue={30} id="ds-number" type="number" />
+          </Field>
+          <Field id="ds-text" label="Why are you changing this?">
+            <textarea id="ds-text" rows={2} />
+          </Field>
+          <label className="rr-g-check" htmlFor="ds-check">
+            <input id="ds-check" type="checkbox" />
+            <span>A choice is a box and its sentence on one line.</span>
+          </label>
+          <div className="rr-g-form__submit">
+            <Button tone="filled" type="button">Save</Button>
+            <Button tone="outlined" type="button">Cancel</Button>
+          </div>
+        </form>
+      </Spec>
+      <Spec name="CopyField" use="A value the person copies (an address, a command): the value in tabular type and a small Copy inside the field.">
+        <CopyField label="Server address" value="https://dataconnect.example" />
+      </Spec>
+      <Spec name="StateMark" use="One way to say state: attention (needs you), accent (happening now), danger (only a failure that lost something, and removal), none. Never a typed ! or a bordered box.">
+        <div className="rr-g-buttons">
+          <StateMark tone="attention">Attention</StateMark>
+          <StateMark tone="accent">Accent</StateMark>
+          <StateMark tone="danger">Danger</StateMark>
+          <StateMark>None</StateMark>
+        </div>
+      </Spec>
+      <Spec name="Small marks" use="A filter chip (32px, one height), the page tag above a title, a value shown once to be kept.">
+        <div className="rr-g-buttons">
+          <span className="rr-g-chip">Last 7 days</span>
+          <span className="rr-g-tag">Experimental</span>
+        </div>
+        <pre className="rr-g-code">ABCD-EFGH-IJKL-MNOP</pre>
+      </Spec>
+    </div>
+  );
+}
+
 function ThemePanel({ theme, label }: { theme: "dark" | "light"; label: string }) {
   return (
     <div
@@ -111,6 +254,13 @@ function ThemePanel({ theme, label }: { theme: "dark" | "light"; label: string }
       <div style={{ marginBottom: "2rem" }}>
         <Eyebrow>{label}</Eyebrow>
       </div>
+
+      {/* ─── Grammar: the shapes every page is made of (GRAMMAR.md) ─── */}
+      <Section title="Grammar — page kinds">
+        <GrammarSpecimens />
+        <RowGroup label="Steps"><Steps steps={[{ title: "Add a data source", state: "done" }, { title: "Connect your assistant", state: "current", content: <Row name="ChatGPT" href="/connect?app=chatgpt" /> }, { title: "Ask it something", state: "later" }]} /></RowGroup>
+        <RowGroup label="Record row"><RecordRow now={Date.parse("2026-11-28T12:00:00Z")} entry={{connectorId:"steam",connectionId:"example",connectionDisplayName:"Steam",recordId:"example",stream:"owned_games",kind:"titled",displayIsSemantic:true,displayAt:"2026-11-28T11:58:00Z",emittedAt:"2026-11-28T11:58:00Z",preview:{kind:"titled",title:"Portal 2"}}} /></RowGroup>
+      </Section>
 
       {/* ─── Type scale ─── */}
       <Section title="Type scale">
@@ -154,29 +304,6 @@ function ThemePanel({ theme, label }: { theme: "dark" | "light"; label: string }
         </div>
       </Section>
 
-      {/* ─── Buttons ─── */}
-      <Section title="Buttons">
-        <div style={{ alignItems: "center", display: "flex", flexWrap: "wrap", gap: "0.75rem" }}>
-          <IcButton>Default</IcButton>
-          <IcButton variant="human">Approve 3 streams</IcButton>
-          <IcButton variant="ghost">Cancel</IcButton>
-          <IcButton variant="destructive">Revoke</IcButton>
-        </div>
-        <div style={{ alignItems: "center", display: "flex", flexWrap: "wrap", gap: "0.75rem" }}>
-          <IcButton size="sm">Default sm</IcButton>
-          <IcButton size="sm" variant="human">
-            Approve
-          </IcButton>
-          <IcButton size="sm" variant="ghost">
-            Keep
-          </IcButton>
-          <IcButton size="sm" variant="destructive">
-            Revoke
-          </IcButton>
-          <IcButton disabled>Disabled</IcButton>
-        </div>
-      </Section>
-
       {/* ─── Inputs ─── */}
       <Section title="Inputs + Fields">
         <IcInput placeholder="grant_abc123def456" />
@@ -207,9 +334,9 @@ function ThemePanel({ theme, label }: { theme: "dark" | "light"; label: string }
           </SheetBody>
           <SheetFoot>
             <Copyline />
-            <IcButton size="sm" variant="destructive">
+            <Button tone="danger">
               Revoke
-            </IcButton>
+            </Button>
           </SheetFoot>
         </Sheet>
       </Section>
@@ -234,12 +361,12 @@ function ThemePanel({ theme, label }: { theme: "dark" | "light"; label: string }
             <SheetFoot>
               <Copyline>Carbon pressed — your copy stays here</Copyline>
               <div style={{ display: "flex", gap: "0.5rem" }}>
-                <IcButton size="sm" variant="ghost">
+                <Button tone="outlined">
                   Refuse all
-                </IcButton>
-                <IcButton size="sm" variant="human">
+                </Button>
+                <Button tone="filled">
                   Approve 2 streams
-                </IcButton>
+                </Button>
               </div>
             </SheetFoot>
           </Sheet>

@@ -1,19 +1,24 @@
+import { unstable_rethrow } from "next/navigation";
+import { PendingButton } from "../components/pending-button.tsx";
+import { readPersonOffset } from "../history/server-day.ts";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import type { ReactNode } from "react";
+import { ListPage } from "../components/page-kinds.tsx";
+import { StateMark } from "../components/state-mark.tsx";
 
 /**
- * Sources — the Ink Carbon "loading dock" view.
+ * Sources — the paged data sources list.
  *
- * Reskinned per docs/design-system/ink-carbon/project/recordroom/rr-sources.jsx: a
- * master-detail over the owner's configured source instances. The left list is
- * health-flagged; the right "passport" (a Sheet) carries identity + a KV block
- * + foot actions; below it a stream manifest Table links every stream into
- * Explore. Records are never rendered here — Explore is the one reader.
+ * The page reads one bounded page of summaries and projects each data source
+ * into a row. Row actions and folded groups keep the other list controls close
+ * to the data source they affect. Records are never rendered here — Explore is
+ * the one reader.
  *
  * Data path is REAL: the page fetches exactly ONE bounded page of connector
  * summaries (`listConnectorSummaries({ cursor, limit: 100 })` — never the
  * exhaustive fold) through the existing owner-token `liveDashboardDataSource`,
- * and projects it with the pure `toSourcesView` mapping. A fleet larger than
+ * and projects it with the pure `toSourcesView` mapping. A list larger than
  * one page is reachable via the shared `ConnectorSummaryPager` (a bounded
  * `page_cursor` Next link + explicit Restart; Previous is the browser's own
  * back button, never URL-side history), not by prefetching every page
@@ -27,7 +32,8 @@
  * ceremony without a live server. The live path never imports the fixtures
  * when `demo` is absent.
  */
-import { IcButton } from "@pdpp/brand-react";
+import { Text } from "@pdpp/brand-react";
+import Link from "next/link";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import {
   ConnectorSummaryPageError,
@@ -36,20 +42,32 @@ import {
 } from "../components/connector-summary-page.tsx";
 import { isPagedRequest, parseConnectorSummaryPageState } from "../components/connector-summary-pager.ts";
 import { ServerUnreachable } from "../components/server-unreachable.tsx";
+import { VIEW_SYNC_LABEL } from "./sources-copy.ts";
+import { buildConnectorIconMap } from "../lib/connector-icon-map.ts";
 import { isActiveConnectorRunSummaryStatus } from "../lib/connector-run-summary-status.ts";
 import { liveDashboardDataSource } from "../lib/data-source.ts";
 import { getReferencePublicOrigin, ReferenceServerUnreachableError } from "../lib/owner-token.ts";
 import { listConnectorManifests } from "../lib/rs-client.ts";
-import { purgeBrowserProfileAction, reactivateConnectionAction, revokeConnectionAction } from "./[connector]/actions.ts";
+import {
+  purgeBrowserProfileAction,
+  reactivateConnectionAction,
+  resumeConnectionAction,
+  resumeConnectorScheduleAction,
+  revokeConnectionAction,
+} from "./[connector]/actions.ts";
+import { runConnectorNowAction } from "./actions.ts";
+import { UPDATES_READ_DEADLINE_MS, withinDeadline } from "./connector-updates-read.ts";
+import { readAddSourceCatalog } from "./add/add-source-catalog-read.ts";
 import { RecordsPagePoller } from "./records-page-poller.tsx";
-import { SOURCE_ACCESS_NOTE } from "./sources-copy.ts";
+import { actionEmphasis } from "../lib/action-emphasis.ts";
 import { SourcesView } from "./sources-view.tsx";
 import {
-  buildSourcesChurnAdvisory,
   buildSourcesRuntimeAdvisory,
   type SourcesRuntimeAdvisory,
   toSourcesView,
 } from "./sources-view-model.ts";
+import { buildUpdatesReadyDemo, isUpdatesReadyDemoScenario, readUpdatesReadySafely } from "./updates-ready-model.ts";
+import { buttonClass } from "../components/button.tsx";
 
 const SOURCES_PATH = "/sources";
 const REFERENCE_REVISION = process.env.PDPP_REFERENCE_REVISION?.trim() || undefined;
@@ -65,7 +83,7 @@ function stripScheme(url: string): string {
 async function resolveHost(): Promise<string> {
   try {
     return stripScheme(await getReferencePublicOrigin());
-  } catch {
+  } catch (error) { unstable_rethrow(error);
     return "this server";
   }
 }
@@ -98,36 +116,50 @@ export default async function RecordsIndexPage({
   // DEV-ONLY seeded demo. Gated by NODE_ENV so production never reads fixtures.
   const demoParam = typeof params.demo === "string" ? params.demo : undefined;
   if (process.env.NODE_ENV !== "production" && demoParam) {
-    const { buildSourcesDemoSummaries, buildSourcesDemoChurnRows, isSourcesDemoScenario } = await import(
+    const { buildSourcesDemoSummaries, isSourcesDemoScenario } = await import(
       "./sources-demo-data.ts"
     );
     const scenario = isSourcesDemoScenario(demoParam) ? demoParam : "mixed";
     const instances = toSourcesView(buildSourcesDemoSummaries(scenario));
-    // Seed a churn advisory for the demo so the protocol-toned notice is
-    // screenshot-able without a live version-stats route.
-    const churnAdvisory = buildSourcesChurnAdvisory(buildSourcesDemoChurnRows(scenario));
+    const updatesReadyDemo = isUpdatesReadyDemoScenario(demoParam) ? buildUpdatesReadyDemo(demoParam) : undefined;
     return (
       <RecordroomShellWithPalette host={host}>
-        <SourcesHeader notice={`Seeded demo · ${scenario} · fictional data`} />
+        <SourcesPage notice={`Seeded demo · ${scenario} · fictional data`}>
         {/* interactive=false: the demo never reaches a live server, so the
             mutating Sync/Revoke controls are read-only here. */}
-        <SourcesView churnAdvisory={churnAdvisory} instances={instances} interactive={false} />
+        <SourcesView
+          instances={instances}
+          interactive={false}
+          reactivateAction={reactivateConnectionAction}
+          resumeAction={resumeConnectionAction}
+          resumeScheduleAction={resumeConnectorScheduleAction}
+          revokeAction={revokeConnectionAction}
+          runNowAction={runConnectorNowAction}
+          updatesReadyDemo={updatesReadyDemo}
+        />
+        </SourcesPage>
       </RecordroomShellWithPalette>
     );
   }
 
   let manifests: Awaited<ReturnType<typeof listConnectorManifests>>;
+  let connectorIcons: Awaited<ReturnType<typeof buildConnectorIconMap>>;
   let page: Awaited<ReturnType<typeof fetchSourcesPage>>;
   try {
-    const [pageResult, connectorManifests] = await Promise.all([fetchSourcesPage(pageState), listConnectorManifests()]);
+    const [pageResult, connectorManifests] = await Promise.all([
+      fetchSourcesPage(pageState),
+      listConnectorManifests(),
+    ]);
     page = pageResult;
     manifests = connectorManifests;
+    connectorIcons = await buildConnectorIconMap(manifests, []);
   } catch (err) {
     if (err instanceof ReferenceServerUnreachableError) {
       return (
         <RecordroomShellWithPalette host={host}>
-          <SourcesHeader />
+          <SourcesPage>
           <ServerUnreachable />
+          </SourcesPage>
         </RecordroomShellWithPalette>
       );
     }
@@ -137,15 +169,17 @@ export default async function RecordsIndexPage({
   if (page.kind === "error") {
     return (
       <RecordroomShellWithPalette host={host}>
-        <SourcesHeader error={params.error} message={params.message} purgeRetryId={params.purge_retry} />
-        <ConnectorSummaryPageError basePath={SOURCES_PATH} currentParams={params} message={page.message} />
+        <SourcesPage error={params.error} message={params.message} purgeRetryId={params.purge_retry}>
+        <ConnectorSummaryPageError basePath={SOURCES_PATH} currentParams={params} subject="data sources" />
+        </SourcesPage>
       </RecordroomShellWithPalette>
     );
   }
 
   const summaries = [...page.items];
   const runtimeAdvisory: SourcesRuntimeAdvisory | null = buildSourcesRuntimeAdvisory(page.runtime);
-  const instances = toSourcesView(summaries, { manifests });
+  const instances = toSourcesView(summaries, { connectorIcons, manifests,offset:await readPersonOffset() });
+  const updatesReady = readUpdatesReadySafely(() => withinDeadline(readAddSourceCatalog({ withAccounts: false }), UPDATES_READ_DEADLINE_MS));
   // The poller is mounted unconditionally; `running` (derived from any active
   // run) only selects the fast vs. idle cadence. Named `runningCount` to match
   // the records-poller mount invariant.
@@ -155,13 +189,18 @@ export default async function RecordsIndexPage({
 
   return (
     <RecordroomShellWithPalette host={host}>
-      <SourcesHeader error={params.error} message={params.message} purgeRetryId={params.purge_retry} />
+      <SourcesPage error={params.error} message={params.message} purgeRetryId={params.purge_retry} quietAdd={actionEmphasis(instances.some((instance) => instance.statusWords.needsYou)).optional === "quiet"}>
       <SourcesView
         instances={instances}
         interactive={true}
+        pagingInPlay={isPagedRequest(pageState) || page.hasMore}
         reactivateAction={reactivateConnectionAction}
+        resumeAction={resumeConnectionAction}
+        resumeScheduleAction={resumeConnectorScheduleAction}
         revokeAction={revokeConnectionAction}
+        runNowAction={runConnectorNowAction}
         runtimeAdvisory={runtimeAdvisory}
+        updatesReady={updatesReady}
       />
       <ConnectorSummaryPager
         basePath={SOURCES_PATH}
@@ -171,61 +210,60 @@ export default async function RecordsIndexPage({
         nextCursor={page.nextCursor}
       />
       <RecordsPagePoller running={runningCount > 0} />
+      </SourcesPage>
     </RecordroomShellWithPalette>
   );
 }
 
-function SourcesHeader({
+function SourcesPage({
+  quietAdd = false,
   error,
   message,
   notice,
   purgeRetryId,
+  children,
 }: {
+  quietAdd?: boolean;
   error?: string;
   message?: string;
   notice?: string;
   purgeRetryId?: string;
+  children?: ReactNode;
 }) {
+  // GRAMMAR.md 1: a ListPage; its one head button is the add. Notices are the body's first lines.
   return (
-    <header data-pdpp-reference-revision={REFERENCE_REVISION} style={{ marginBottom: 24, maxWidth: 760 }}>
-      <h1 className="pdpp-heading text-foreground" style={{ margin: "0 0 4px" }}>
-        Sources
-      </h1>
-      <p
-        style={{
-          color: "var(--muted-foreground)",
-          fontFamily: "var(--font-mono)",
-          fontSize: 11,
-          margin: 0,
-        }}
+    <div className="rr-g-contents" data-pdpp-reference-revision={REFERENCE_REVISION}>
+      <ListPage
+        action={<Link className={buttonClass({ tone: quietAdd ? "outlined" : "filled" })} href={`${SOURCES_PATH}/add`}>Add a data source</Link>}
+        intro={notice}
+        title="Data sources"
       >
-        {SOURCE_ACCESS_NOTE}
-      </p>
-      {notice ? (
-        <div className="rr-s-toast" data-tone="ok" role="status" style={{ marginTop: 12 }}>
-          {notice}
-        </div>
-      ) : null}
-      {error ? (
-        <div className="rr-s-toast" data-tone="error" role="status" style={{ marginTop: 12 }}>
-          {error}
-        </div>
-      ) : null}
-      {error && purgeRetryId ? (
-        // The connection is already revoked or deleted; only its saved browser
-        // session is left. The retry runs the same purge again.
-        <form action={purgeBrowserProfileAction} data-testid="sources-purge-retry" style={{ marginTop: 8 }}>
-          <input name="connection_id" type="hidden" value={purgeRetryId} />
-          <IcButton size="sm" type="submit" variant="destructive">
-            Remove saved browser session
-          </IcButton>
-        </form>
-      ) : null}
-      {message && !error ? (
-        <div className="rr-s-toast" data-tone="ok" role="status" style={{ marginTop: 12 }}>
-          {message}
-        </div>
-      ) : null}
-    </header>
+        {error ? (
+          <p role="status"><StateMark tone="attention">{error}</StateMark></p>
+        ) : null}
+        {error && purgeRetryId ? (
+          // The connection is already revoked or deleted; only its saved browser
+          // session is left. The retry runs the same purge again.
+          <form action={purgeBrowserProfileAction} data-testid="sources-purge-retry">
+            <input name="connection_id" type="hidden" value={purgeRetryId} />
+            <PendingButton tone="danger" type="submit" pendingLabel="Removing…">
+              Remove saved browser session
+            </PendingButton>
+          </form>
+        ) : null}
+        {message && !error ? (
+          <p role="status">
+            <SyncStartedNotice message={message} />
+          </p>
+        ) : null}
+        {children}
+      </ListPage>
+    </div>
   );
+}
+
+function SyncStartedNotice({ message }: { message: string }) {
+  const match = /^Run started(?: \(([^)]+)\))?$/.exec(message);
+  if (!match) return message;
+  return <>Sync started.{match[1] ? <> <Link href={`/syncs/${encodeURIComponent(match[1])}`}>{VIEW_SYNC_LABEL}</Link></> : null}</>;
 }

@@ -30,7 +30,7 @@
  * at it.
  *
  * Target for local runs:
- *   docker run --rm -d --name pg-pilot -p 127.0.0.1:55447:5432 \
+ *   docker run --rm -d --name pg-pilot --log-driver none -p 127.0.0.1:55447:5432 \
  *     -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=pw \
  *     -e POSTGRES_DB=pdpp_test \
  *     pgvector/pgvector:pg16
@@ -48,16 +48,9 @@ import { reconcileAbandonedManualUploadArtifactsAtBoot } from "../server/routes/
 import { createPostgresManualUploadArtifactStore } from "../server/stores/manual-upload-artifact-store.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const RAW_POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
-const POSTGRES_URL = dedicatedPostgresTestUrl(RAW_POSTGRES_URL);
-
-if (RAW_POSTGRES_URL && !POSTGRES_URL) {
-  throw new Error(
-    "PDPP_TEST_POSTGRES_URL must be a query- and fragment-free dedicated loopback PostgreSQL test URL " +
-      "(127.0.0.1:55447) -- refusing to run against an unrecognized or production-shaped connection string"
-  );
-}
+const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const CLAIM_CHILD_ENTRYPOINT = join(__dirname, "manual-upload-claim-sweep-postgres-child.ts");
@@ -130,6 +123,41 @@ if (POSTGRES_URL) {
       { ownerEpoch: CURRENT_EPOCH }
     );
   }
+
+  test(
+    "[postgres] file_size_bytes round-trips a size above 2^31 (3_109_689_284 bytes)",
+    withPostgresFixture(async () => {
+      await insertArtifact({
+        artifactId: "mua_pg_large_file",
+        fileSizeBytes: 3_109_689_284,
+      });
+
+      const store = createPostgresManualUploadArtifactStore();
+      const artifact = await store.get("mua_pg_large_file");
+      assert.ok(artifact, "expected the large-file artifact row");
+      assert.equal(artifact.fileSizeBytes, 3109689284);
+    })
+  );
+
+  test(
+    "[postgres] initialization upgrades legacy INTEGER file_size_bytes to BIGINT",
+    withPostgresFixture(async ({ databaseUrl }) => {
+      await postgresQuery(
+        "ALTER TABLE manual_upload_artifacts ALTER COLUMN file_size_bytes TYPE INTEGER"
+      );
+      await closePostgresStorage();
+      await initPostgresStorage({ backend: "postgres", databaseUrl });
+
+      const result = await postgresQuery(
+        `SELECT data_type FROM information_schema.columns
+          WHERE table_schema = current_schema()
+            AND table_name = 'manual_upload_artifacts'
+            AND column_name = 'file_size_bytes'`
+      );
+      assert.equal(result.rows.length, 1);
+      assert.equal(result.rows[0]?.data_type, "bigint");
+    })
+  );
 
   test(
     "[postgres] boot-time sweep terminalizes an orphaned 'validating' artifact (parity with the SQLite oracle)",

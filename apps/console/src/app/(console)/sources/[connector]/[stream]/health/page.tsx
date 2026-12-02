@@ -1,36 +1,33 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { IcTimestamp } from "@pdpp/brand-react";
-import { PageHeader, Section } from "@pdpp/operator-ui/components/primitives";
+import { navTrail } from "../../../../components/navigation-trail.ts";
+import { humanizeFieldLabel } from "@pdpp/display";
+import { CheckPage } from "../../../../components/page-kinds.tsx";
+import { EmptyRows, Row, RowGroup } from "../../../../components/row.tsx";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { Fragment } from "react";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { ConnectorMark } from "@/app/(console)/components/connector-mark.tsx";
 import { ServerUnreachable } from "../../../../components/server-unreachable.tsx";
 import { ReferenceServerUnreachableError, ResourceServerHttpError } from "../../../../lib/owner-token.ts";
 import {
   type ConnectorManifest,
-  type FieldHealth,
   type StreamHealth,
-  listConnectorManifests,
   streamHealth,
 } from "../../../../lib/rs-client.ts";
 import {
   connectorInstanceIdForConnection,
   resolveConnectionForRecordsRoute,
-  sourceLabelForConnection,
 } from "../../../connection-route.ts";
+import { readHealthIconCatalog } from "./health-icon-read.ts";
+import { connectionDisplayName } from "../../../../lib/connection-display-name.ts";
 import { findManifestForConnectorId } from "../../../lib/relationships.ts";
 
 export const dynamic = "force-dynamic";
 
 const DEFAULT_SAMPLE = 2000;
 const MAX_SAMPLE = 20_000;
-
-const TH = "pdpp-eyebrow border-border/70 border-b px-3 py-2 text-left text-muted-foreground";
-const TD = "pdpp-caption border-border/70 border-b px-3 py-2 align-top";
 
 export default async function StreamHealthPage({
   params,
@@ -60,22 +57,27 @@ export default async function StreamHealthPage({
     }
     connectorId = connection.connector_id;
     connectionId = connection.connection_id;
-    sourceLabel = sourceLabelForConnection(connection);
+    sourceLabel = connectionDisplayName(
+      connection.display_name,
+      connection.connector_display_name,
+      connection.connector_id
+    );
     const [manifests, streamHealthResult] = await Promise.all([
-      listConnectorManifests().catch(() => []),
+      readHealthIconCatalog(),
       streamHealth(connectorId, streamName, {
         connectorInstanceId: connectorInstanceIdForConnection(connection),
         sampleSize,
       }),
     ]);
-    connectorIcon = findManifestForConnectorId(manifests, connectorId)?.icon ?? null;
+    connectorIcon = manifests ? findManifestForConnectorId(manifests, connectorId)?.icon ?? null : null;
     health = streamHealthResult;
   } catch (err) {
     if (err instanceof ReferenceServerUnreachableError) {
       return (
         <RecordroomShellWithPalette>
-          <PageHeader title="Stream health" />
+          <CheckPage title="What arrived">
           <ServerUnreachable />
+          </CheckPage>
         </RecordroomShellWithPalette>
       );
     }
@@ -89,6 +91,7 @@ export default async function StreamHealthPage({
       return (
         <StreamHealthUnavailable
           connectionId={connectionId}
+          connectorId={connectorId}
           connectorIcon={connectorIcon}
           sourceLabel={sourceLabel}
           streamName={streamName}
@@ -101,6 +104,7 @@ export default async function StreamHealthPage({
   return (
     <StreamHealthReport
       connectionId={connectionId}
+      connectorId={connectorId}
       connectorIcon={connectorIcon}
       health={health}
       sourceLabel={sourceLabel}
@@ -114,165 +118,65 @@ export default async function StreamHealthPage({
 // render branches live here, in a presentational component.
 function StreamHealthReport({
   connectionId,
+  connectorId,
   connectorIcon,
   health,
   sourceLabel,
   streamName,
 }: {
   connectionId: string;
+  connectorId: string;
   connectorIcon: ConnectorManifest["icon"];
   health: StreamHealth;
   sourceLabel: string;
   streamName: string;
 }) {
-  const { fields, summary, emittedAt, cursorField, cursorRange } = health;
+  const { fields, sampled, totalRecords, limited } = health;
   const streamPath = `/sources/${encodeURIComponent(connectionId)}/${encodeURIComponent(streamName)}`;
+  const checkedCount = sampled.toLocaleString();
+  const absent = fields.filter((field) => field.declared && !field.present).map((field) => humanizeFieldLabel(field.name));
+  const missing = fields.filter((field) => field.present && field.nullCount > 0);
+  const present = fields.filter((field) => field.present && field.nullCount === 0).map((field) => humanizeFieldLabel(field.name));
 
   return (
     <RecordroomShellWithPalette>
-      <PageHeader
-        breadcrumbs={[
-          { href: "/sources", label: "Sources" },
-          { href: `/sources/${encodeURIComponent(connectionId)}`, label: connectionId },
-          { href: streamPath, label: streamName },
-          { label: "health" },
-        ]}
-        count={
-          <>
-            sample {health.sampled.toLocaleString()} / {health.totalRecords.toLocaleString()}
-            {health.limited ? " · sample-based" : ""}
-          </>
-        }
-        description={
+      <CheckPage
+        verdict={`${checkedCount} record${sampled === 1 ? "" : "s"} checked${limited ? ` out of ${totalRecords.toLocaleString()}` : ""}`}
+        title={`${humanizeFieldLabel(streamName)}: what arrived`}
+        trail={navTrail(
+          "/sources",
+          { href: `/sources/${encodeURIComponent(connectionId)}`, label: sourceLabel },
+          { href: streamPath, label: humanizeFieldLabel(streamName) },
+          { label: "What arrived" },
+        )}
+        intro={
           <span className="inline-flex items-center gap-2">
-            <ConnectorMark className="size-5 shrink-0" icon={connectorIcon} name={sourceLabel} />
-            <span>Source {sourceLabel}</span>
+            <ConnectorMark connectorId={connectorId} icon={connectorIcon} name={sourceLabel} />
+            <span>{sourceLabel}</span>
           </span>
         }
-        title={
-          <>
-            <code className="font-mono">{streamName}</code>{" "}
-            <span className="font-normal text-muted-foreground">· health</span>
-          </>
-        }
-      />
-
-      <Section title="Summary">
-        <p className="pdpp-body break-words">
-          <Stat label="declared" n={summary.declared} />
-          <Stat label="present" n={summary.present} />
-          <Stat label="entirely null" n={summary.entirelyNull} warn={summary.entirelyNull > 0} />
-          <Stat label="const-valued" n={summary.constValued} />
-          {summary.declaredButAbsent > 0 && <Stat label="declared-but-absent" n={summary.declaredButAbsent} warn />}
-          {summary.undeclaredPresent > 0 && <Stat label="undeclared-but-present" n={summary.undeclaredPresent} warn />}
-        </p>
-        {health.limited && (
-          <p className="pdpp-caption mt-2 text-muted-foreground">
-            Measured from a {health.sampleLimit.toLocaleString()}-record sample of this{" "}
-            {health.totalRecords.toLocaleString()}-record stream. Raise it with{" "}
-            <code className="rounded bg-muted px-1 font-mono">?sample=N</code> (max {MAX_SAMPLE.toLocaleString()}).
-          </p>
-        )}
-      </Section>
-
-      <Section title="Freshness">
-        <div className="overflow-x-auto rounded-md border border-border/70">
-          <table className="min-w-full">
-            <thead className="bg-muted/40">
-              <tr>
-                <th className={TH}>field</th>
-                <th className={TH}>min</th>
-                <th className={TH}>max</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td className={`${TD} font-mono`}>emitted_at</td>
-                <td className={`${TD} whitespace-nowrap tabular-nums`}>
-                  {emittedAt.min ? <IcTimestamp value={emittedAt.min} /> : <Dash />}
-                </td>
-                <td className={`${TD} whitespace-nowrap tabular-nums`}>
-                  {emittedAt.max ? <IcTimestamp value={emittedAt.max} /> : <Dash />}
-                </td>
-              </tr>
-              {cursorField && (
-                <tr>
-                  <td className={`${TD} font-mono`}>
-                    {cursorField} <span className="text-muted-foreground">(cursor)</span>
-                  </td>
-                  <td className={`${TD} whitespace-nowrap tabular-nums`}>{cursorRange?.min ?? <Dash />}</td>
-                  <td className={`${TD} whitespace-nowrap tabular-nums`}>{cursorRange?.max ?? <Dash />}</td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-        {!cursorField && (
-          <p className="pdpp-caption mt-2 text-muted-foreground italic">
-            This stream tracks freshness by ingestion time only; its manifest declares no cursor field.
-          </p>
-        )}
-      </Section>
-
-      <Section title={`Fields (${fields.length})`}>
-        {fields.length === 0 ? (
-          <p className="pdpp-caption text-muted-foreground italic">No fields in manifest or sample.</p>
+      >
+        {sampled === 0 || fields.length === 0 ? (
+          <RowGroup><EmptyRows note={sampled === 0 ? "No records to check yet." : "No field information is available."} /></RowGroup>
         ) : (
           <>
-            {/* Mobile */}
-            <ul className="divide-y divide-border/70 border-border/70 border-y sm:hidden">
-              {fields.map((f) => (
-                <li className={`px-3 py-3 ${rowBg(f)}`} key={f.name}>
-                  <FieldCard field={f} sampled={health.sampled} />
-                </li>
-              ))}
-            </ul>
-
-            {/* Desktop */}
-            <div className="hidden overflow-x-auto rounded-md border border-border/70 sm:block">
-              <table className="min-w-full">
-                <thead className="bg-muted/40">
-                  <tr>
-                    <th className={TH}>field</th>
-                    <th className={TH}>declared</th>
-                    <th className={TH}>present</th>
-                    <th className={TH}>null %</th>
-                    <th className={TH}>distinct</th>
-                    <th className={TH}>example</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {fields.map((f) => (
-                    <tr className={rowBg(f)} key={f.name}>
-                      <td className={`${TD} whitespace-nowrap font-mono`}>
-                        <span className="break-all font-medium">{f.name}</span>
-                        {flagLabels(f).map((lbl) => (
-                          <Fragment key={lbl}>
-                            {" "}
-                            <span className="text-[color:var(--warning)]">{lbl}</span>
-                          </Fragment>
-                        ))}
-                      </td>
-                      <td className={TD}>{f.declared ? "yes" : <span className="text-muted-foreground">no</span>}</td>
-                      <td className={TD}>{f.present ? "yes" : <span className="text-muted-foreground">no</span>}</td>
-                      <td className={`${TD} whitespace-nowrap tabular-nums`}>{nullPct(f, health.sampled)}</td>
-                      <td className={`${TD} whitespace-nowrap tabular-nums`}>
-                        {f.distinctValues}
-                        {f.distinctCapped ? "+" : ""}
-                      </td>
-                      <td className={`${TD} text-muted-foreground`}>
-                        <span className="block max-w-[24rem] truncate" title={f.sampleValue ?? ""}>
-                          {f.sampleValue ?? ""}
-                        </span>
-                      </td>
-                    </tr>
+            <p>{missing.length || absent.length ? "Some details are missing from these records." : "Every record has all of its details."}</p>
+            {missing.length > 0 ? (
+              <RowGroup label="Missing from some records">
+                <ul className="rr-g-group__body">
+                  {missing.map((field) => (
+                    <li key={field.name}>
+                      <Row name={`${humanizeFieldLabel(field.name)} · missing from ${field.nullCount.toLocaleString()} of ${checkedCount}`} />
+                    </li>
                   ))}
-                </tbody>
-              </table>
-            </div>
+                </ul>
+              </RowGroup>
+            ) : null}
+            {absent.length > 0 ? <p>Missing from every record: {absent.join(", ")}</p> : null}
+            {present.length > 0 ? <p>In every record: {present.join(", ")}</p> : null}
           </>
         )}
-      </Section>
+      </CheckPage>
     </RecordroomShellWithPalette>
   );
 }
@@ -283,136 +187,38 @@ function StreamHealthReport({
 // to the records segment error boundary.
 function StreamHealthUnavailable({
   connectionId,
+  connectorId,
   connectorIcon,
   sourceLabel,
   streamName,
 }: {
   connectionId: string;
+  connectorId: string;
   connectorIcon: ConnectorManifest["icon"];
   sourceLabel: string;
   streamName: string;
 }) {
   return (
     <RecordroomShellWithPalette>
-      <PageHeader
-        breadcrumbs={[
-          { href: "/sources", label: "Sources" },
-          { href: `/sources/${encodeURIComponent(connectionId)}`, label: connectionId },
-          { label: streamName },
-          { label: "health" },
-        ]}
-        description={
+      <CheckPage title={`${humanizeFieldLabel(streamName)}: what arrived`} trail={navTrail("/sources", { href: `/sources/${encodeURIComponent(connectionId)}`, label: sourceLabel }, { label: humanizeFieldLabel(streamName) }, { label: "What arrived" })} intro={
           <span className="inline-flex items-center gap-2">
-            <ConnectorMark className="size-5 shrink-0" icon={connectorIcon} name={sourceLabel} />
-            <span>Source {sourceLabel}</span>
+            <ConnectorMark connectorId={connectorId} icon={connectorIcon} name={sourceLabel} />
+            <span>{sourceLabel}</span>
           </span>
-        }
-        title={
-          <>
-            <code className="font-mono">{streamName}</code>{" "}
-            <span className="font-normal text-muted-foreground">· health</span>
-          </>
-        }
-      />
-      <div className="rounded-md border border-border/70 bg-muted/30 p-4">
+        }>
+      <div className="border-border/70 border-y py-4">
         <p className="pdpp-caption text-foreground">
-          Stream health is not available for <code className="font-mono">{streamName}</code>.
+          Couldn’t check what arrived for {humanizeFieldLabel(streamName)}.
         </p>
         <p className="pdpp-caption mt-2 text-muted-foreground">
-          The connector's current manifest no longer lists <code className="font-mono">{streamName}</code> — it was
-          likely renamed or retired, or this link is a stale entry. Open{" "}
+          Open{" "}
           <Link className="underline underline-offset-2" href={`/sources/${encodeURIComponent(connectionId)}`}>
-            the connection page
+            this data source
           </Link>{" "}
-          for the streams available now.
+          to see what it has now.
         </p>
       </div>
+      </CheckPage>
     </RecordroomShellWithPalette>
-  );
-}
-
-function Stat({ n, label, warn = false }: { n: number; label: string; warn?: boolean }) {
-  return (
-    <>
-      <span className={`font-medium tabular-nums ${warn && n > 0 ? "text-[color:var(--warning)]" : ""}`}>{n}</span>{" "}
-      <span className="text-muted-foreground">{label}</span>
-      {" · "}
-    </>
-  );
-}
-
-function Dash() {
-  return <span className="text-muted-foreground">—</span>;
-}
-
-function nullPct(f: FieldHealth, sampled: number): string {
-  if (sampled === 0) {
-    return "—";
-  }
-  const total = f.nullCount + f.nonNullCount;
-  if (total === 0) {
-    return "—";
-  }
-  const pct = (f.nullCount / total) * 100;
-  return `${pct.toFixed(pct === 100 || pct === 0 ? 0 : 1)}%`;
-}
-
-function flagLabels(f: FieldHealth): string[] {
-  const flags: string[] = [];
-  if (f.declared && !f.present) {
-    flags.push("[absent]");
-  }
-  if (!f.declared && f.present) {
-    flags.push("[undeclared]");
-  }
-  if (f.present && f.nonNullCount === 0) {
-    flags.push("[all-null]");
-  }
-  if (f.nonNullCount > 0 && f.distinctValues === 1) {
-    flags.push("[const]");
-  }
-  return flags;
-}
-
-function rowBg(f: FieldHealth): string {
-  const flagged =
-    (f.declared && !f.present) ||
-    (!f.declared && f.present) ||
-    (f.present && f.nonNullCount === 0) ||
-    (f.nonNullCount > 0 && f.distinctValues === 1);
-  return flagged ? "bg-[color:var(--warning-wash)]" : "";
-}
-
-function FieldCard({ field: f, sampled }: { field: FieldHealth; sampled: number }) {
-  return (
-    <dl className="pdpp-caption grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
-      <dt className="text-muted-foreground">field</dt>
-      <dd className="break-all font-mono">
-        <span className="font-medium">{f.name}</span>
-        {flagLabels(f).map((lbl) => (
-          <Fragment key={lbl}>
-            {" "}
-            <span className="text-[color:var(--warning)]">{lbl}</span>
-          </Fragment>
-        ))}
-      </dd>
-      <dt className="text-muted-foreground">declared</dt>
-      <dd>{f.declared ? "yes" : "no"}</dd>
-      <dt className="text-muted-foreground">present</dt>
-      <dd>{f.present ? "yes" : "no"}</dd>
-      <dt className="text-muted-foreground">null %</dt>
-      <dd className="tabular-nums">{nullPct(f, sampled)}</dd>
-      <dt className="text-muted-foreground">distinct</dt>
-      <dd className="tabular-nums">
-        {f.distinctValues}
-        {f.distinctCapped ? "+" : ""}
-      </dd>
-      {f.sampleValue && (
-        <>
-          <dt className="text-muted-foreground">example</dt>
-          <dd className="break-words text-muted-foreground">{f.sampleValue}</dd>
-        </>
-      )}
-    </dl>
   );
 }

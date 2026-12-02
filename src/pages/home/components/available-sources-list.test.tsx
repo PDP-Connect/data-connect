@@ -1,5 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+// @vitest-environment happy-dom
 import { cleanup, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { ConnectorUpdateInfo, Platform, Run } from "@/types"
@@ -114,6 +115,7 @@ const CONNECTED_PLATFORM: Platform = {
 afterEach(() => {
   cleanup()
   updateState.updates = []
+  updateState.error = null
   updateState.downloadConnector.mockClear()
   updateState.checkForUpdates.mockClear()
   updateState.removeConnectorUpdate.mockClear()
@@ -124,6 +126,17 @@ afterEach(() => {
 })
 
 describe("AvailableSourcesList catalog states", () => {
+  it("shows a failed update check and keeps Refresh available", () => {
+    updateState.error = "Couldn't check for updates"
+
+    render(<AvailableSourcesList {...emptyProps} />)
+
+    expect(screen.getByText(/Couldn[’']t check for updates/)).toBeTruthy()
+    expect(screen.queryByText("All connected (more soon)")).toBeNull()
+    screen.getByRole("button", { name: "Refresh" }).click()
+    expect(updateState.checkForUpdates).toHaveBeenCalledTimes(1)
+  })
+
   it("shows Preview and Development tiers but does not add a Supported chip", () => {
     updateState.updates = [
       makeUpdate("Preview source", { tier: "preview" }),

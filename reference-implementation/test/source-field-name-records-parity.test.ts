@@ -3,7 +3,6 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-
 import { registerConnector } from "../server/auth.ts";
 import { closeDb, initDb } from "../server/db.ts";
 import {
@@ -18,6 +17,8 @@ import {
   ingestRecord,
   queryRecords as queryRecordsUntyped,
 } from "../server/records.ts";
+import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 type ManifestLike = Record<string, unknown>;
 
@@ -75,7 +76,7 @@ const getRecordFieldWindow = getRecordFieldWindowUntyped as (
   params: Record<string, unknown>
 ) => Promise<FieldWindowResult>;
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 const POSTGRES_EVENT_TIME_EXPR = /record_json->>'event-time'/;
 const POSTGRES_FILTER_DOT_EXPR = /record_json->>'filter\.key'/;
 const POSTGRES_QUOTED_EXPR = /record_json->>'say"when'/;
@@ -117,59 +118,62 @@ function fixture(suffix: string) {
   const childStream = "children";
   const parentFields = ["id.with.dot", "event-time", 'say"when', "filter.key", "Unicode 名"];
   const childFields = ["child-id", "child.time", "時刻", "parent.id", 'child "quote"'];
-  const manifest: ManifestLike = {
-    capabilities: { human_interaction: [] },
-    connector_id: connectorId,
-    display_name: "Field-name records parity",
-    manifest_uri: `https://sources.example/${connectorId}`,
-    protocol_version: "0.1.0",
-    streams: [
-      {
-        consent_time_field: 'say"when',
-        cursor_field: "event-time",
-        name: parentStream,
-        primary_key: ["id.with.dot"],
-        query: {
-          aggregations: { count: true },
-          expand: [{ default_limit: 10, max_limit: 10, name: "children" }],
-        },
-        relationships: [{ cardinality: "has_many", foreign_key: "parent.id", name: "children", stream: childStream }],
-        schema: {
-          properties: {
-            "event-time": { format: "date-time", type: "string" },
-            "filter.key": { type: "string" },
-            "id.with.dot": { type: "string" },
-            'say"when': { format: "date-time", type: "string" },
-            "Unicode 名": { type: "string" },
+  const manifest: ManifestLike = withFixtureSourceDeclaration(
+    {
+      capabilities: { human_interaction: [] },
+      connector_id: connectorId,
+      display_name: "Field-name records parity",
+      manifest_uri: `https://sources.example/${connectorId}`,
+      protocol_version: "0.1.0",
+      streams: [
+        {
+          consent_time_field: 'say"when',
+          cursor_field: "event-time",
+          name: parentStream,
+          primary_key: ["id.with.dot"],
+          query: {
+            aggregations: { count: true },
+            expand: [{ default_limit: 10, max_limit: 10, name: "children" }],
           },
-          required: ["id.with.dot"],
-          type: "object",
-        },
-        selection: { fields: true, resources: false },
-        semantics: "mutable_state",
-      },
-      {
-        consent_time_field: "時刻",
-        cursor_field: "child.time",
-        name: childStream,
-        primary_key: ["child-id"],
-        schema: {
-          properties: {
-            'child "quote"': { type: "string" },
-            "child-id": { type: "string" },
-            "child.time": { format: "date-time", type: "string" },
-            "parent.id": { type: "string" },
-            時刻: { format: "date-time", type: "string" },
+          relationships: [{ cardinality: "has_many", foreign_key: "parent.id", name: "children", stream: childStream }],
+          schema: {
+            properties: {
+              "event-time": { format: "date-time", type: "string" },
+              "filter.key": { type: "string" },
+              "id.with.dot": { type: "string" },
+              'say"when': { format: "date-time", type: "string" },
+              "Unicode 名": { type: "string" },
+            },
+            required: ["id.with.dot"],
+            type: "object",
           },
-          required: ["child-id", "parent.id"],
-          type: "object",
+          selection: { fields: true, resources: false },
+          semantics: "mutable_state",
         },
-        selection: { fields: true, resources: false },
-        semantics: "mutable_state",
-      },
-    ],
-    version: "1.0.0",
-  };
+        {
+          consent_time_field: "時刻",
+          cursor_field: "child.time",
+          name: childStream,
+          primary_key: ["child-id"],
+          schema: {
+            properties: {
+              'child "quote"': { type: "string" },
+              "child-id": { type: "string" },
+              "child.time": { format: "date-time", type: "string" },
+              "parent.id": { type: "string" },
+              時刻: { format: "date-time", type: "string" },
+            },
+            required: ["child-id", "parent.id"],
+            type: "object",
+          },
+          selection: { fields: true, resources: false },
+          semantics: "mutable_state",
+        },
+      ],
+      version: "1.0.0",
+    },
+    { sourceId: `https://sources.example/${connectorId}` }
+  );
   const grant = {
     streams: [
       {
@@ -272,13 +276,18 @@ async function seedAndAssert(suffix: string): Promise<void> {
     ["child-1"]
   );
 
-  const changes = await queryRecords(
-    connectorId,
-    parentStream,
-    grant,
-    { changes_since: "beginning", filter: { "filter.key": "include" } },
-    manifest
+  // Filtered changes_since is rejected (no filter-exit representation); the unfiltered feed still reads literal keys.
+  await assert.rejects(
+    queryRecords(
+      connectorId,
+      parentStream,
+      grant,
+      { changes_since: "beginning", filter: { "filter.key": "include" } },
+      manifest
+    ),
+    { code: "invalid_request", message: /filter is not supported with changes_since/ }
   );
+  const changes = await queryRecords(connectorId, parentStream, grant, { changes_since: "beginning" }, manifest);
   assert.deepEqual(
     changes.data.map((row) => row.id),
     ["parent-1"]

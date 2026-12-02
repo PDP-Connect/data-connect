@@ -40,13 +40,14 @@
  *   14.35 — restart + drift: backend identity change → stale, rebuild restores
  */
 
+import { FIXTURE_PUBLISHER } from "./helpers/fixture-source-declaration.ts";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { readPolyfillManifests } from "@pdpp/polyfill-connectors/manifests";
+import { readShippedManifests } from "./helpers/shipped-manifests.ts";
 import { canonicalConnectorKeyFromManifest } from "../server/connector-key.ts";
 import { getDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
@@ -58,9 +59,11 @@ import {
   type makeLocalTransformerBackend,
   makeStubBackend,
   parseSemanticSearchParams,
+  resetVectorIndexForTests,
   resolveSemanticBackendFromEnv,
   resolveSemanticPerConnectorLimit,
   semanticIndexDelete,
+  semanticIndexDeleteByConnectorStream,
 } from "../server/search-semantic.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 
@@ -154,7 +157,7 @@ const MANIFEST_A = {
     declaration_version: "semantic-a-test-declaration-v1",
     display: { name: "Semantic A" },
     protocol_version: "0.1.0",
-    publisher: { id: "https://pdpp.dev/reference-implementation" },
+    publisher: { id: FIXTURE_PUBLISHER },
     source: { id: SEMANTIC_A_SOURCE_ID, kind: "connector" as const },
     streams: [] as unknown[],
   },
@@ -247,7 +250,7 @@ const MANIFEST_B = {
     declaration_version: "semantic-b-test-declaration-v1",
     display: { name: "Semantic B" },
     protocol_version: "0.1.0",
-    publisher: { id: "https://pdpp.dev/reference-implementation" },
+    publisher: { id: FIXTURE_PUBLISHER },
     source: { id: SEMANTIC_B_SOURCE_ID, kind: "connector" as const },
     streams: [] as unknown[],
   },
@@ -1236,6 +1239,12 @@ test("next_cursor round-trips within a session (owner)", async () => {
       "semantic cursors have a distinct prefix to prevent cross-surface reuse"
     );
 
+    const stored = isPostgresStorageBackend()
+      ? (await postgresQuery<{ query: string }>("SELECT query_digest AS query FROM semantic_search_snapshots")).rows
+      : getDb().prepare("SELECT query_digest AS query FROM semantic_search_snapshots").all<{ query: string }>();
+    assert.ok(stored.length > 0);
+    assert.ok(stored.every((row) => row.query !== "common query term"), "snapshot must not retain submitted query");
+
     const page1 = await fetchJson(
       `${rsUrl}/v1/search/semantic?q=${q}&limit=2&cursor=${encodeURIComponent(String(page0Body.next_cursor))}`,
       { headers: { Authorization: `Bearer ${ownerToken}` } }
@@ -1697,6 +1706,64 @@ test("semantic index metadata isolates instances and client search fans in acros
   });
 });
 
+for (const kind of ["sqlite-vec", "blob-flat"] as const) {
+  for (const instanceScoped of [true, false]) {
+    test(`semantic record delete isolates literal streams (${kind}, instance=${instanceScoped})`, async () => {
+      if (isPostgresStorageBackend()) return;
+      const streams = ["a_b", "axb", "a%b", "A_B"];
+      const manifest = structuredClone(MANIFEST_A);
+      const template = MANIFEST_A.streams[0];
+      assert.ok(template);
+      manifest.streams = streams.map((name) => ({ ...structuredClone(template), name }));
+      manifest.source_declaration.streams = manifest.streams;
+      try {
+        await withHarness({}, async ({ asUrl, rsUrl }) => {
+          if (kind === "sqlite-vec") assert.equal(getDb().vectorIndexKind, kind);
+          resetVectorIndexForTests(kind === "blob-flat" ? kind : undefined);
+          const ownerToken = await issueOwnerToken(asUrl);
+          const connectorId = manifest.connector_id;
+          const instances = ["cin_semantic_literal_one", "cin_semantic_literal_two"] as const;
+          for (const instance of instances) {
+            await materializeSemanticConnection(connectorId, instance);
+            for (const stream of streams) {
+              await ingest(rsUrl, ownerToken, connectorId, stream, [
+                { id: "K", title: "literal title", selftext: "literal body", source_created_at: "2026-04-01T00:00:00Z" },
+                { id: "keep", title: "survivor", selftext: "survivor body", source_created_at: "2026-04-01T00:00:00Z" },
+              ], instance);
+            }
+          }
+          const tables = kind === "sqlite-vec"
+            ? ["semantic_search_rowid", "semantic_search_vec"]
+            : ["semantic_search_blob"];
+          const rows = (table: string) => getDb().prepare(
+            `SELECT connector_instance_id, scope_key, record_key FROM ${table} WHERE connector_id = ?
+             ORDER BY connector_instance_id, scope_key, record_key`
+          ).all(connectorId) as Array<{ connector_instance_id: string; scope_key: string; record_key: string }>;
+          for (const table of tables) assert.equal(rows(table).length, 32);
+          for (const target of ["a_b", "a%b"]) {
+            const before = new Map(tables.map((table) => [table, rows(table)]));
+            await semanticIndexDelete({
+              connectorId,
+              connectorInstanceId: instanceScoped ? instances[0] : "",
+              recordKey: "K",
+              stream: target,
+            });
+            for (const table of tables) {
+              const expected = before.get(table)?.filter((row) =>
+                row.record_key !== "K" || JSON.parse(row.scope_key)[0] !== target ||
+                (instanceScoped && row.connector_instance_id !== instances[0])
+              );
+              assert.deepEqual(rows(table), expected, `${table}: literal deletion of ${target}`);
+            }
+          }
+        }, [manifest]);
+      } finally {
+        resetVectorIndexForTests();
+      }
+    });
+  }
+}
+
 test("interrupted semantic backfill with existing meta resumes instead of rebuilding from scratch", async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "pdpp-semantic-meta-resume-"));
   const dbPath = path.join(tmpDir, "pdpp.sqlite");
@@ -2032,7 +2099,7 @@ test("backend identity change flips index_state to stale until rebuild restores"
 // coverage reaches existing records without connector re-ingest.
 
 function loadShippedManifest(name: string): Record<string, unknown> {
-  const entry = readPolyfillManifests().find((candidate) => candidate.file === name);
+  const entry = readShippedManifests().find((candidate) => candidate.file === name);
   if (!entry) {
     throw new Error(`no polyfill manifest found for ${name}`);
   }
@@ -2041,6 +2108,8 @@ function loadShippedManifest(name: string): Record<string, unknown> {
 
 function stripSemanticFields(manifest: Record<string, unknown>): Record<string, unknown> {
   const copy = JSON.parse(JSON.stringify(manifest));
+  // Different content is a different declaration revision (PDPP Core §5).
+  copy.version = `${String(copy.version)}-stripped`;
   for (const streamRaw of asArray(copy.streams)) {
     const stream = asRecord(streamRaw);
     const search = asRecord(asRecord(stream.query).search);
@@ -2454,6 +2523,60 @@ test("semantic backend env resolver refuses production local execution without t
     LOCAL_SUPERVISOR_CONTRACT_ERROR
   );
 });
+
+for (const indexKind of ["sqlite-vec", "blob-flat"] as const) {
+  test(`whole-stream semantic deletion treats underscore and percent literally (${indexKind})`, async (t) => {
+    if (isPostgresStorageBackend()) {
+      t.skip("SQLite backend regression");
+      return;
+    }
+    const streams = ["a_b", "axb", "a%b", "ab"];
+    const manifest = {
+      ...MANIFEST_A,
+      streams: streams.map((name) => ({ ...MANIFEST_A.streams[0], name })),
+    };
+    await withHarness({}, async ({ asUrl, rsUrl }) => {
+      const db = getDb();
+      if (indexKind === "sqlite-vec" && db.vectorIndexKind !== "sqlite-vec") {
+        t.skip("sqlite-vec extension unavailable");
+        return;
+      }
+      resetVectorIndexForTests(indexKind === "blob-flat" ? "blob-flat" : undefined);
+      try {
+        const ownerToken = await issueOwnerToken(asUrl);
+        await materializeSemanticConnection(MANIFEST_A.connector_id, SEMANTIC_A_TEST_INSTANCE_ID);
+        for (const stream of streams) {
+          await ingest(rsUrl, ownerToken, MANIFEST_A.connector_id, stream, [{
+            id: "shared-key",
+            title: `sentinel ${stream}`,
+            selftext: "",
+            source_created_at: "2026-04-01T00:00:00Z",
+          }], SEMANTIC_A_TEST_INSTANCE_ID);
+        }
+        const table = indexKind === "sqlite-vec" ? "semantic_search_rowid" : "semantic_search_blob";
+        const scopeKeys = (tableName: string) => db.prepare(
+          `SELECT scope_key FROM ${tableName} WHERE connector_instance_id = ? ORDER BY scope_key`
+        ).all<{ scope_key: string }>(SEMANTIC_A_TEST_INSTANCE_ID).map((row) => row.scope_key);
+        const expected = (names: string[]) => names.map((name) => JSON.stringify([name, "title"])).sort();
+        assert.deepEqual(scopeKeys(table), expected(streams), "all streams are indexed before deletion");
+        for (const stream of ["a_b", "a%b"]) {
+          await semanticIndexDeleteByConnectorStream({
+            connectorId: MANIFEST_A.connector_id,
+            connectorInstanceId: SEMANTIC_A_TEST_INSTANCE_ID,
+            stream,
+          });
+          streams.splice(streams.indexOf(stream), 1);
+          assert.deepEqual(scopeKeys(table), expected(streams), "only the literal stream sidecars are deleted");
+          if (indexKind === "sqlite-vec") {
+            assert.deepEqual(scopeKeys("semantic_search_vec"), expected(streams), "sibling physical vectors survive");
+          }
+        }
+      } finally {
+        resetVectorIndexForTests();
+      }
+    }, [manifest]);
+  });
+}
 
 test("semantic backend env resolver accepts production local execution once the supervisor restart contract is asserted", () => {
   const backend = resolveSemanticBackendFromEnv({

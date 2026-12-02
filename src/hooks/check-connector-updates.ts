@@ -4,12 +4,12 @@ import { invoke } from "@tauri-apps/api/core"
 import {
   setConnectorUpdates,
   setIsCheckingUpdates,
+  setConnectorUpdateCheckStatus,
   type AppDispatch,
 } from "@/state/store"
-import type { ConnectorUpdateInfo } from "@/types"
+import type { ConnectorUpdateCheckResult } from "@/types"
 
 interface CheckConnectorUpdatesOptions {
-  force?: boolean
   onError?: (error: unknown) => void
 }
 
@@ -17,17 +17,23 @@ export async function checkConnectorUpdates(
   dispatch: AppDispatch,
   options: CheckConnectorUpdatesOptions = {}
 ) {
-  const { force = false, onError } = options
+  const { onError } = options
   dispatch(setIsCheckingUpdates(true))
   try {
-    const updates = await invoke<ConnectorUpdateInfo[]>("check_connector_updates", {
-      force,
-    })
-    dispatch(setConnectorUpdates(updates))
-    return updates
+    const result = await invoke<ConnectorUpdateCheckResult>("check_connector_updates")
+    if (result.status === "couldNotCheck") {
+      dispatch(setConnectorUpdateCheckStatus("couldNotCheck"))
+      onError?.(new Error("Couldn't check for updates"))
+      return result
+    }
+
+    dispatch(setConnectorUpdates(result.updates))
+    dispatch(setConnectorUpdateCheckStatus("checked"))
+    return result
   } catch (error) {
+    dispatch(setConnectorUpdateCheckStatus("couldNotCheck"))
     onError?.(error)
-    return []
+    return { status: "couldNotCheck", reason: "commandFailed" } as const
   } finally {
     dispatch(setIsCheckingUpdates(false))
   }

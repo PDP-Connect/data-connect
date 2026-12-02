@@ -3,10 +3,12 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { IcButton } from "@pdpp/brand-react";
-import { type SyntheticEvent, useState } from "react";
-import { OpenExternalLink } from "@/app/(console)/components/open-external-link.tsx";
-import { connectionNameFieldContract } from "../../../lib/source-setup-form-contract.ts";
+import { type ReactNode, type SyntheticEvent, useState } from "react";
+import { FilePicker } from "../../../components/file-picker.tsx";
+import { accountCopy, acceptedFilesLine, fileCopy, formatBytes } from "../../../sources/add/connect-copy.ts";
+import { StartFailed } from "../../../sources/add/connect-parts.tsx";
+import { Button } from "../../../components/button.tsx";
+import { Field } from "../../../components/field.tsx";
 
 interface ManualUploadSetupForForm {
   accepted_file_extensions: string[];
@@ -111,7 +113,7 @@ function countRows(preview: ManualUploadPreview) {
     ["Estimated participants", preview.estimatedParticipants],
     ["Estimated attachments", preview.estimatedAttachments],
     ["Media coverage", formatMediaCoverage(preview.mediaCoverage)],
-    ["Source DataConnect will use", preview.sourceDisplayName],
+    ["Data source DataConnect will use", preview.sourceDisplayName],
   ].filter(([, value]) => value !== null && value !== undefined && value !== "");
 }
 
@@ -130,21 +132,6 @@ function formatMediaCoverage(value: unknown): string | null {
   return typeof status === "string" && status.length > 0 ? status.replaceAll("_", " ") : null;
 }
 
-function formatBytes(bytes: number): string {
-  const units = ["B", "KB", "MB", "GB"];
-  let value = bytes;
-  // biome-ignore lint/suspicious/noUnnecessaryConditions: the receiver here is a genuinely optional/nullable type per its declared interface; tsc rejects removing this guard.
-  let unit = units[0] ?? "B";
-  for (const nextUnit of units) {
-    unit = nextUnit;
-    if (value < 1024 || nextUnit === units.at(-1)) {
-      break;
-    }
-    value /= 1024;
-  }
-  return `${value >= 10 || unit === "B" ? Math.round(value) : value.toFixed(1)} ${unit}`;
-}
-
 function PreviewCard({ preview }: { preview: ManualUploadPreview }) {
   const rows = countRows(preview);
   const duplicate = preview.nextStep === "show_status";
@@ -152,7 +139,7 @@ function PreviewCard({ preview }: { preview: ManualUploadPreview }) {
     <div className="rounded-md border border-border/80 bg-background px-4 py-3" data-testid="manual-upload-preview">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <p className="pdpp-eyebrow text-muted-foreground">What DataConnect found</p>
+          <p className="pdpp-eyebrow text-muted-foreground">File check</p>
           <p className="pdpp-body mt-1 font-medium text-foreground">{preview.uploadedFileName}</p>
         </div>
         <span className="pdpp-caption rounded-sm bg-muted px-2 py-1 text-muted-foreground">
@@ -170,21 +157,24 @@ function PreviewCard({ preview }: { preview: ManualUploadPreview }) {
         </dl>
       ) : null}
       {preview.warnings && preview.warnings.length > 0 ? (
-        <div className="mt-3 rounded-sm border border-amber-500/30 bg-amber-500/10 px-3 py-2">
-          <p className="pdpp-caption font-medium text-foreground">Warnings</p>
+        <div className="mt-3 rounded-sm border border-attention/30 bg-attention/10 px-3 py-2 text-attention">
           <ul className="mt-1 list-disc space-y-1 pl-4">
             {preview.warnings.map((warning) => (
               <li className="pdpp-caption text-muted-foreground" key={warning}>
-                {warning}
+                {warning.replaceAll(/PDPP/giu, "DataConnect")}
               </li>
             ))}
           </ul>
         </div>
       ) : null}
-      {preview.remediation ? <p className="pdpp-caption mt-3 text-muted-foreground">{preview.remediation}</p> : null}
+      {preview.remediation ? (
+        <p className="pdpp-caption mt-3 text-muted-foreground">
+          {preview.remediation.replaceAll(/PDPP/giu, "DataConnect")}
+        </p>
+      ) : null}
       {duplicate && preview.duplicateConnectionId ? (
         <a
-          className="pdpp-caption mt-3 inline-flex underline decoration-dotted underline-offset-4"
+          className="pdpp-caption mt-3 inline-flex min-h-11 items-center underline decoration-dotted underline-offset-4"
           href={`/connect/status/${encodeURIComponent(preview.duplicateConnectionId)}`}
         >
           Open existing receipt
@@ -214,7 +204,7 @@ function progressPhaseLabel(phase: NonNullable<UploadState["progress"]>["phase"]
 function ProgressCard({ progress }: { progress: NonNullable<UploadState["progress"]> }) {
   const phase = progressPhaseLabel(progress.phase);
   return (
-    <div className="rounded-md border border-border/80 bg-background px-3 py-2" data-testid="manual-upload-progress">
+    <div className="border-b border-border py-3" data-testid="manual-upload-progress">
       <p className="pdpp-caption font-medium text-foreground">
         {phase} {progress.currentFile} of {progress.totalFiles}
       </p>
@@ -298,7 +288,7 @@ function targetFromForm(
   const sourceTarget = new FormData(form).get("source_target");
   if (sourceTarget === "existing") {
     const existing = form.elements.namedItem("existing_connection_id");
-    if (!(existing instanceof HTMLSelectElement && existing.value.trim())) {
+    if (!((existing instanceof HTMLSelectElement || existing instanceof HTMLInputElement) && existing.value.trim())) {
       return { error: "Choose an existing source, or switch back to creating a new source." };
     }
     return { connectionId: existing.value.trim(), displayName: null };
@@ -590,8 +580,8 @@ async function importManualUploads(
   setState: SetUploadState
 ): Promise<string> {
   let { connectionId } = target;
-  let lastConnectionId: string | null = target.connectionId;
   let shouldRun = false;
+  let skippedDuplicate = false;
   for (let index = 0; index < files.length; index += 1) {
     const file = files[index] as File;
     // Sequential by necessity: the connectionId resolved from staging file N
@@ -608,22 +598,31 @@ async function importManualUploads(
     if (artifact.status === "failed") {
       throw new Error(artifactFailureMessage(artifact));
     }
-    if (artifact.status === "staged") {
+    if (artifact.status === "staged" || artifact.status === "duplicate") {
       if (!artifact.connection_id) {
-        throw new Error("Manual upload staged the file but did not return a connection id.");
+        throw new Error("Manual upload did not return a connection id.");
+      }
+      if (connectionId && artifact.connection_id !== connectionId) {
+        throw new Error("The import response names a different data source. Try again.");
+      }
+      if (!connectionId && artifact.status === "duplicate") {
+        // A new source was chosen: a copy already held by another source must not become the destination.
+        skippedDuplicate = true;
+        continue;
       }
       connectionId = connectionId ?? artifact.connection_id;
-      lastConnectionId = artifact.connection_id;
-      shouldRun = true;
-    } else if (artifact.status === "duplicate" && artifact.connection_id) {
-      lastConnectionId = lastConnectionId ?? artifact.connection_id;
+      shouldRun = shouldRun || artifact.status === "staged";
     }
   }
-  if (!lastConnectionId) {
-    throw new Error("Manual upload did not return a connection id.");
+  if (!connectionId) {
+    throw new Error(
+      skippedDuplicate
+        ? "These files were already imported into another source, so nothing was added to a new one."
+        : "Manual upload did not return a connection id."
+    );
   }
   if (!shouldRun) {
-    return statusHref(lastConnectionId, null);
+    return statusHref(connectionId, null);
   }
   setState({
     ok: null,
@@ -635,29 +634,32 @@ async function importManualUploads(
       totalFiles: files.length,
     },
   });
-  const started = await startImportRun(lastConnectionId);
-  return statusHref(lastConnectionId, started.run_id ?? null);
+  const started = await startImportRun(connectionId);
+  return statusHref(connectionId, started.run_id ?? null);
 }
 
 export function ManualUploadForm({
   existingSources,
+  name,
   setup,
   targetConnectionId,
+  note,
 }: {
   existingSources: ExistingManualUploadSource[];
+  /** A sentence that sits just above the buttons (design "File services": the "new here" note). */
+  note?: ReactNode;
+  name: string;
   setup: ManualUploadSetupForForm;
   targetConnectionId?: string | null;
 }) {
   const [state, setState] = useState<UploadState>({ ok: null });
   const [pending, setPending] = useState(false);
-  const accepted = [
-    ...setup.accepted_file_names,
-    ...setup.accepted_file_extensions.map((extension) => `*${extension}`),
-  ];
-  const acceptLabel = accepted.length > 0 ? accepted.join(", ") : "supported export file";
+  const [addToExisting, setAddToExisting] = useState(false);
   const acceptAttribute = [...setup.accepted_file_names, ...setup.accepted_file_extensions].join(",");
   const hasValidator = setup.validation_expectations.length > 0;
-  const connectionName = connectionNameFieldContract(setup.display_name);
+  const choosesTarget = !targetConnectionId && existingSources.length > 0;
+  const firstExisting = existingSources[0];
+  const targetSource = existingSources.find((source) => source.connection_id === targetConnectionId);
 
   async function handleSubmit(event: SyntheticEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -678,126 +680,97 @@ export function ManualUploadForm({
       }
       window.location.href = await importManualUploads(setup, submission.files, submission.target, setState);
     } catch (err) {
-      setState({ message: err instanceof Error ? err.message : "Manual upload setup failed.", ok: false });
+      setState({ message: err instanceof Error ? err.message : "The import did not finish.", ok: false });
     } finally {
       setPending(false);
     }
   }
 
   return (
-    <form className="grid max-w-2xl gap-4 rounded-md border border-border/80 bg-muted/20 p-4" onSubmit={handleSubmit}>
+    <form className="rr-g-form" onSubmit={handleSubmit}>
       <input name="connector_id" type="hidden" value={setup.connector_id} />
       {targetConnectionId ? <input name="connection_id" type="hidden" value={targetConnectionId} /> : null}
-      {targetConnectionId ? (
-        <div className="pdpp-caption rounded-md border border-border/80 bg-background px-3 py-2 text-muted-foreground">
-          This import will be added to the existing source you came from. To keep it separate, return to Add source and
-          create a new source instead.
-        </div>
-      ) : (
-        <div className="pdpp-caption rounded-md border border-border/80 bg-background px-3 py-2 text-muted-foreground">
-          Choose whether this file starts a new source or belongs with one you already created.
-        </div>
-      )}
-      {targetConnectionId ? null : (
-        <fieldset className="grid gap-2 rounded-md border border-border/80 bg-background px-3 py-2">
-          <legend className="pdpp-eyebrow px-1">Import target</legend>
-          <label className="flex gap-2 text-sm">
-            <input defaultChecked name="source_target" type="radio" value="new" />
-            <span>Create a new source for these files</span>
+      {targetConnectionId ? <p>This file will be added to {targetSource?.display_name || "the existing source you came from"}. <a href={`/connect/manual-upload/${encodeURIComponent(setup.connector_id)}`}>{fileCopy.separate}</a></p> : null}
+      {choosesTarget && firstExisting ? (
+        <fieldset className="rr-g-stack">
+          <label className="rr-g-check">
+            <input
+              checked={addToExisting}
+              name="source_target"
+              onChange={() => setAddToExisting(true)}
+              type="radio"
+              value="existing"
+            />
+            <span>{fileCopy.addTo(existingSources.length === 1 ? firstExisting.display_name : name)}</span>
           </label>
-          {existingSources.length > 0 ? (
-            <>
-              <label className="flex gap-2 text-sm">
-                <input name="source_target" type="radio" value="existing" />
-                <span>Add these files to an existing source</span>
-              </label>
-              <label className="grid gap-1" htmlFor="manual-upload-existing-source">
-                <span className="pdpp-caption text-muted-foreground">Existing source</span>
-                <select
-                  className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm"
-                  id="manual-upload-existing-source"
-                  name="existing_connection_id"
-                >
-                  {existingSources.map((source) => (
-                    <option key={source.connection_id} value={source.connection_id}>
-                      {source.display_name} · {source.detail}
-                    </option>
-                  ))}
-                </select>
-                <span className="pdpp-caption text-muted-foreground">
-                  Select this only when the export belongs with that existing source.
-                </span>
-              </label>
-            </>
+          {addToExisting && existingSources.length > 1 ? (
+            <select
+              aria-label={fileCopy.addTo(name)}
+              className="rr-g-select"
+              name="existing_connection_id"
+            >
+              {existingSources.map((source) => (
+                <option key={source.connection_id} value={source.connection_id}>
+                  {source.display_name}
+                </option>
+              ))}
+            </select>
           ) : null}
+          {addToExisting && existingSources.length === 1 ? (
+            <input name="existing_connection_id" type="hidden" value={firstExisting.connection_id} />
+          ) : null}
+          <label className="rr-g-check">
+            <input
+              checked={!addToExisting}
+              name="source_target"
+              onChange={() => setAddToExisting(false)}
+              type="radio"
+              value="new"
+            />
+            <span>{fileCopy.separate}</span>
+          </label>
         </fieldset>
-      )}
-      {targetConnectionId ? null : (
-        <label className="grid gap-1" htmlFor="manual-upload-display-name">
-          <span className="pdpp-eyebrow">{connectionName.label}</span>
+      ) : null}
+      {choosesTarget && !addToExisting ? (
+        <Field id="manual-upload-display-name" label={accountCopy.nameLabel}>
           <input
-            className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
             id="manual-upload-display-name"
-            maxLength={connectionName.maxLength}
-            name={connectionName.name}
-            placeholder={connectionName.placeholder}
+            maxLength={200}
+            name="display_name"
+            placeholder={accountCopy.namePlaceholder(name)}
             type="text"
           />
-          <span className="pdpp-caption text-muted-foreground">{connectionName.helpText}</span>
-        </label>
-      )}
-      <label className="grid gap-1" htmlFor="manual-upload-file">
-        <span className="pdpp-eyebrow">Export files</span>
-        <input
+        </Field>
+      ) : null}
+      <Field
+        help={<span data-testid="accepted-files">{acceptedFilesLine(setup.accepted_file_extensions, setup.accepted_file_names, setup.max_file_bytes)}</span>}
+        id="manual-upload-file"
+        label={<span className="sr-only">{fileCopy.chooseStep}</span>}
+      >
+        <FilePicker
           accept={acceptAttribute || undefined}
-          className="flex min-h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors file:border-0 file:bg-transparent file:font-medium file:text-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
           id="manual-upload-file"
           multiple
           name="import_file"
           required
-          type="file"
         />
-        <span className="pdpp-caption text-muted-foreground">
-          Accepted files: {acceptLabel}
-          {setup.max_file_bytes ? `, up to ${formatBytes(setup.max_file_bytes)} each` : ""}
-          {setup.help_url ? (
-            <>
-              {". "}
-              <OpenExternalLink
-                className="underline decoration-dotted underline-offset-4"
-                href={setup.help_url}
-              >
-                Export instructions in a new tab
-              </OpenExternalLink>
-            </>
-          ) : null}
-        </span>
-        {setup.help_text ? <span className="pdpp-caption text-muted-foreground">{setup.help_text}</span> : null}
-      </label>
-      {hasValidator ? (
-        <div className="pdpp-caption rounded-md border border-border/80 bg-background px-3 py-2 text-muted-foreground">
-          DataConnect validates before committing anything: {setup.validation_expectations.join(", ")}. Only files that pass
-          are imported.
-        </div>
-      ) : null}
+      </Field>
       {state.ok === false && state.message ? (
-        <div className="pdpp-caption rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-destructive">
-          {state.message}
-        </div>
+        <StartFailed message={state.message} sentence="The file could not be imported. Try again." />
       ) : null}
       {state.progress ? <ProgressCard progress={state.progress} /> : null}
       {state.preview ? <PreviewCard preview={state.preview} /> : null}
-      <div className="flex flex-wrap gap-2">
-        <IcButton disabled={pending} name="intent" type="submit" value="import">
-          {pending ? "Importing..." : "Import file"}
-        </IcButton>
-        <IcButton disabled={pending} name="intent" type="submit" value="preview" variant="ghost">
-          {pending ? "Checking..." : "Preview only"}
-        </IcButton>
+      {note}
+      <div className="rr-g-form__submit">
+        <Button tone="filled" disabled={pending} name="intent" type="submit" value="import">
+          {pending ? "Importing…" : fileCopy.button}
+        </Button>
+        {hasValidator ? (
+          <Button tone="outlined" disabled={pending} name="intent" type="submit" value="preview">
+            {pending ? "Checking…" : fileCopy.checkFirst}
+          </Button>
+        ) : null}
       </div>
-      <p className="pdpp-caption text-muted-foreground">
-        Import can accept multiple files into one source. Preview checks one file without committing it.
-      </p>
     </form>
   );
 }

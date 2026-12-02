@@ -320,14 +320,15 @@ export function AvailableSourcesList({
         <Header
           isCheckingUpdates={isCheckingUpdates}
           onRefresh={() => {
-            void checkForUpdates(true)
+            void checkForUpdates()
           }}
         />
-        {updatesError ? <UpdateError message={updatesError} /> : null}
         <div className="action-outset">
           <ActionPanel>
             <Text weight="medium">
-              {isCheckingUpdates
+              {updatesError
+                ? "Couldn't check for updates"
+                : isCheckingUpdates
                 ? "Checking for connectors…"
                 : "All connected (more soon)"}
             </Text>
@@ -343,7 +344,7 @@ export function AvailableSourcesList({
       <Header
         isCheckingUpdates={isCheckingUpdates}
         onRefresh={() => {
-          void checkForUpdates(true)
+          void checkForUpdates()
         }}
       />
       {pendingConnectorIds.size > 0 && hasActiveRuns ? (
@@ -579,7 +580,7 @@ function ApplyingConnectorChangeNotice() {
 function UpdateError({ message }: { message: string }) {
   return (
     <Text as="p" intent="fine" muted truncate title={message}>
-      Connector refresh unavailable · {message}
+      {message}
     </Text>
   )
 }

@@ -53,6 +53,7 @@ declare module "fastify" {
 }
 
 import { publicManifests, referenceManifests } from "@pdpp/reference-contract";
+import { parseManifestJsonText } from "../runtime/binding-declarations.ts";
 import {
   applyRequestValidation,
   applyResponseValidation,
@@ -61,6 +62,8 @@ import {
   isRequestValidationEnforced,
   isResponseCanary,
 } from "./contract-validation.ts";
+import { retainClientFilterEntries } from "./client-request-filters.ts";
+import { recordReceivedHead } from "./continuation-budget.ts";
 import { HOSTED_INGEST_MAX_REQUEST_BYTES } from "./hosted-ingest-limits.ts";
 
 // Header name the reference sets on responses to expose the protocol trace
@@ -163,6 +166,30 @@ function loadQsParser(): QsParser {
 const localRequire = createRequire(import.meta.url);
 const qs = loadQsParser();
 
+/** Flat connector filters bypass qs's array and parameter count limits. */
+export function parseReferenceQuery(value: string): Record<string, unknown> {
+  const pairs = new URLSearchParams(value);
+  const connectorIds = pairs.getAll("connector_id");
+  // Keep every other pair's original encoding for qs, including malformed escapes.
+  const remaining = connectorIds.length
+    ? value
+        .split("&")
+        .filter((pair) => !new URLSearchParams(pair).has("connector_id"))
+        .join("&")
+    : value;
+  const parsed = qs.parse(remaining, { arrayLimit: 64, depth: 8 });
+  if (connectorIds.length > 0) {
+    // Preserve a malformed mixed flat/bracket scope as invalid input for the
+    // operation validator rather than silently choosing either representation.
+    if ([...pairs.keys()].some((key) => key.startsWith("connector_id["))) {
+      parsed.connector_id = { flat: connectorIds, nested: parsed.connector_id };
+    } else {
+      parsed.connector_id = connectorIds.length === 1 ? connectorIds[0] : connectorIds;
+    }
+  }
+  return parsed;
+}
+
 function canResolvePrettyTransport(): boolean {
   try {
     localRequire.resolve("pino-pretty");
@@ -219,7 +246,7 @@ export function buildLogger({
   quiet?: boolean;
   prettyTransportAvailable?: () => boolean;
 } = {}) {
-  return pino(makeLoggerOptions({ quiet, prettyTransportAvailable }));
+  return pino(makeLoggerOptions({ prettyTransportAvailable, quiet }));
 }
 
 export const __test = { makeLoggerOptions };
@@ -352,14 +379,15 @@ function buildFastify({ loggerInstance }: { loggerInstance: FastifyBaseLogger })
       // (filter[field][gte]=..., expand[]=..., expand_limit[rel]=...) per
       // Core §8. Depth bounded to 8 + arrayLimit 64 to close the DoS surface
       // that Express 5's default `simple` parser was tightening.
-      querystringParser: (str) => qs.parse(str, { arrayLimit: 64, depth: 8 }),
+      querystringParser: (str) => retainClientFilterEntries(parseReferenceQuery(str), str),
     },
   });
 
   // Force `Connection: close` on every response. See the note above the
   // Fastify config block. An `onRequest` hook sets it before handlers run so
   // there's no race with streaming replies.
-  fastify.addHook("onRequest", (_request, reply, done) => {
+  fastify.addHook("onRequest", (request, reply, done) => {
+    recordReceivedHead(request.raw);
     reply.header("connection", "close");
     done();
   });
@@ -371,6 +399,12 @@ function buildFastify({ loggerInstance }: { loggerInstance: FastifyBaseLogger })
   // Fastify's default handling.
   fastify.setErrorHandler((error, request, reply) => {
     const { code, statusCode } = error as { readonly code?: unknown; readonly statusCode?: unknown };
+    if (request.url.startsWith("/v1/owner/reachability")) {
+      reply.status(typeof statusCode === "number" && statusCode >= 400 && statusCode < 500 ? statusCode : 500).send({
+        error: { code: "invalid_input", message: "The reachability request could not be read." },
+      });
+      return;
+    }
     if (
       request.url.startsWith("/_ref/source-webhooks/") &&
       (code === "FST_ERR_CTP_BODY_TOO_LARGE" || statusCode === 413)
@@ -389,18 +423,25 @@ function buildFastify({ loggerInstance }: { loggerInstance: FastifyBaseLogger })
     reply.send(error);
   });
 
-  // Emit one structured completion record per request carrying req_id, method,
-  // path, statusCode, responseTime, and — when the handler set it via
-  // setReferenceTraceId() — trace_id. Kept at `info`; this is the baseline
-  // record the spec promises, not a per-status-code shape.
+  // Keep completion fields and correlation at either level. Core §11 leaves
+  // operational logs to local policy; fast successful input and polling reads
+  // use debug so they do not crowd out errors, slow requests, and run lifecycle.
+  // One second is the local slow-request threshold, independent of log rounding.
   // biome-ignore lint/suspicious/useAwait: The async signature is part of this caller-facing contract.
   fastify.addHook("onResponse", async (request, reply) => {
     const traceId = reply.getHeader?.(PDPP_TRACE_ID_HEADER) || request.__pdppTraceId;
-    request.log.info(
+    const elapsedTime = reply.elapsedTime ?? 0;
+    const route = request.routeOptions.url;
+    const isFrequentRequest =
+      (request.method === "POST" && route === "/_ref/run-interaction-streams/:token/input") ||
+      (request.method === "GET" && (route === "/_ref/runs/:runId" || route === "/_ref/runs/:runId/timeline"));
+    const level =
+      isFrequentRequest && reply.statusCode >= 200 && reply.statusCode < 400 && elapsedTime < 1000 ? "debug" : "info";
+    request.log[level](
       {
         method: request.method,
         req_id: request.id,
-        responseTime: Math.round(reply.elapsedTime ?? 0),
+        responseTime: Math.round(elapsedTime),
         statusCode: reply.statusCode,
         url: request.url,
         ...(traceId ? { trace_id: traceId } : {}),
@@ -436,13 +477,18 @@ function buildFastify({ loggerInstance }: { loggerInstance: FastifyBaseLogger })
   // payloads so routes like `POST /grants/:id/revoke` (no body, header still
   // JSON) reach their handlers instead of failing at the transport.
   fastify.removeContentTypeParser("application/json");
-  fastify.addContentTypeParser("application/json", { parseAs: "string" }, (_req, body, done) => {
+  // Routes whose body is a Collection Profile manifest also reject any repeated
+  // object key in the raw text, so last-wins cannot change what gets validated.
+  const duplicateKeyRejectingRoutes = new Set(["POST /connectors"]);
+  fastify.addContentTypeParser("application/json", { parseAs: "string" }, (req, body, done) => {
     if (!body) {
       done(null, {});
       return;
     }
     try {
-      done(null, JSON.parse(typeof body === "string" ? body : body.toString()));
+      const text = typeof body === "string" ? body : body.toString();
+      const routeKey = `${req.method} ${req.routeOptions?.url ?? ""}`;
+      done(null, duplicateKeyRejectingRoutes.has(routeKey) ? parseManifestJsonText(text) : JSON.parse(text));
     } catch (error: unknown) {
       const err = error instanceof Error ? error : new Error(String(error));
       Object.assign(err, { statusCode: 400 });
@@ -1072,7 +1118,7 @@ export function createApp({ logger, __requestValidationAllowlistForTest }: Creat
     }
     await fastify.register(fastifyFormbody, {
       bodyLimit: 100 * 1024 * 1024,
-      parser: (str) => qs.parse(str, { arrayLimit: 64, depth: 8 }),
+      parser: (str) => retainClientFilterEntries(qs.parse(str, { arrayLimit: 64, depth: 8 }), str),
     });
     formbodyRegistered = true;
   }
