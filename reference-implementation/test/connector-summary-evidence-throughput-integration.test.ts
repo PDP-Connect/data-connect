@@ -36,10 +36,11 @@ import { deleteAllRecordsForConnector, ingestRecord } from "../server/records.ts
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const OWNER = "owner_local";
 const NOW = "2026-07-17T00:00:00.000Z";
-const DEDICATED_POSTGRES_URL = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+const DEDICATED_POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 
 function requireDedicatedPostgresUrl(): string {
   const url = DEDICATED_POSTGRES_URL;

@@ -22,7 +22,7 @@
  * for that scope.
  */
 
-import { exec, getOne, iterate, referenceQueries, writeTransaction } from "../../lib/db.ts";
+import { allowUnboundedReadAcknowledged, exec, getOne, iterate, referenceQueries, writeTransaction } from "../../lib/db.ts";
 import { withConnectorInstanceControlPlaneWrite } from "../connector-instance-write-coordinator.ts";
 import type { PostgresTransactionClient } from "../postgres-storage.ts";
 import { isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "../postgres-storage.ts";
@@ -132,7 +132,8 @@ export function clearSearchIndexDirtySync(key: SearchIndexScopeKey, expectedRevi
 // Starvation-avoidance backoff schedule (I5/review): each successive
 // failure pushes next_attempt_at further out, reaching a 24-hour bound for
 // persistent failures. New changed automatic input resets this state; explicit
-// parks and unclassified legacy delays survive changed ingest.
+// parks survive changed ingest. The flag is never NULL: boot reclassifies an old
+// delay as automatic (nothing could park a scope before the flag existed).
 // Values are whole seconds (never sub-second) because SQLite's relative
 // date modifiers ('+N seconds') only support whole-second granularity --
 // the SAME schedule is baked into both queries/search/index-dirty/
@@ -213,12 +214,13 @@ export async function recordSearchIndexDirtyFailure(
  * Diagnostic-only failure message for write-path (non-reconcile) index
  * maintenance failures. Touches `last_error` only: attempts/backoff belong to
  * reconcile attempts, which are fenced on the dirty `revision`. The write path
- * has no revision for its mark, so it must not advance retry state.
+ * has no revision for its mark, so it must not advance retry state. A scope
+ * with nothing dirty, or one the operator parked, keeps its message.
  */
 export async function recordSearchIndexDirtyEvidence(key: SearchIndexScopeKey, error: string): Promise<void> {
   if (isPostgresStorageBackend()) {
     await postgresQuery(
-      "UPDATE search_index_dirty SET last_error = $3 WHERE connector_instance_id = $1 AND stream = $2",
+      "UPDATE search_index_dirty SET last_error = $3 WHERE connector_instance_id = $1 AND stream = $2 AND dirty <> 0 AND operator_parked = 0",
       [key.connectorInstanceId, key.stream, error]
     );
     return;
@@ -335,6 +337,82 @@ export async function listDirtySearchIndexScopes(
     }
   }
   return scopes;
+}
+
+/**
+ * A dirty scope that has failed this many times in a row is blocked for the
+ * owner's purposes: the backoff ladder is past its quick retries (0s, 5s,
+ * 15s), so "search is behind" is no longer a blip.
+ */
+export const SEARCH_INDEX_BLOCKED_AFTER_FAILURES = 3;
+
+/** One connector's dirty scopes ("groups"): how many wait, fail repeatedly, or are parked. */
+export interface SearchIndexBacklogRow {
+  readonly connectorId: string;
+  readonly dirtyGroups: number;
+  readonly failedGroups: number;
+  /** Raw stored message of the most recently retried failed (not parked) group. Never show it; map it to a category. */
+  readonly lastError: string | null;
+  /** Retry time (ISO) of that group: when it last failed, give or take its backoff. */
+  readonly lastErrorAt: string | null;
+  readonly parkedGroups: number;
+}
+
+/**
+ * Per connector with dirty scopes: waiting, failed (this many failures in a
+ * row, not parked) and parked groups, plus the message of the most recently
+ * retried failed one. Ordered by connector id. Read-only; feeds the search
+ * status on the deployment page.
+ */
+export async function listSearchIndexBacklog(): Promise<SearchIndexBacklogRow[]> {
+  type Row = {
+    connector_id: string;
+    dirty_groups: string | number;
+    failed_groups: string | number | null;
+    last_error: string | null;
+    last_error_at: string | null;
+    parked_groups: string | number | null;
+  };
+  let rows: readonly Row[];
+  if (isPostgresStorageBackend()) {
+    // Same statement as queries/search/index-dirty/backlog-by-connector.sql, with $1 for the threshold.
+    const result = await postgresQuery<Row>(
+      `SELECT d.connector_id AS connector_id,
+              COUNT(*) AS dirty_groups,
+              SUM(CASE WHEN d.operator_parked <> 0 THEN 1 ELSE 0 END) AS parked_groups,
+              SUM(CASE WHEN d.operator_parked = 0 AND d.attempts >= $1 THEN 1 ELSE 0 END) AS failed_groups,
+              (SELECT e.last_error FROM search_index_dirty e
+                WHERE e.connector_id = d.connector_id AND e.dirty <> 0
+                  AND e.operator_parked = 0 AND e.attempts >= $1 AND e.last_error IS NOT NULL
+                ORDER BY e.next_attempt_at DESC NULLS LAST, e.connector_instance_id ASC, e.stream ASC LIMIT 1) AS last_error,
+              (SELECT e.next_attempt_at FROM search_index_dirty e
+                WHERE e.connector_id = d.connector_id AND e.dirty <> 0
+                  AND e.operator_parked = 0 AND e.attempts >= $1 AND e.last_error IS NOT NULL
+                ORDER BY e.next_attempt_at DESC NULLS LAST, e.connector_instance_id ASC, e.stream ASC LIMIT 1) AS last_error_at
+       FROM search_index_dirty d
+       WHERE d.dirty <> 0
+       GROUP BY d.connector_id
+       ORDER BY d.connector_id ASC
+       LIMIT 1024`,
+      [SEARCH_INDEX_BLOCKED_AFTER_FAILURES]
+    );
+    rows = result.rows;
+  } else {
+    // REVIEWED-BOUNDED: small_enumeration_table — one row per connector.
+    rows = allowUnboundedReadAcknowledged<Row>(referenceQueries.searchIndexDirtyBacklogByConnector, [
+      SEARCH_INDEX_BLOCKED_AFTER_FAILURES,
+      SEARCH_INDEX_BLOCKED_AFTER_FAILURES,
+      SEARCH_INDEX_BLOCKED_AFTER_FAILURES,
+    ]);
+  }
+  return rows.map((row) => ({
+    connectorId: row.connector_id,
+    dirtyGroups: Number(row.dirty_groups),
+    failedGroups: Number(row.failed_groups ?? 0),
+    lastError: row.last_error,
+    lastErrorAt: row.last_error_at,
+    parkedGroups: Number(row.parked_groups ?? 0),
+  }));
 }
 
 export async function countDirtySearchIndexScopes(): Promise<number> {

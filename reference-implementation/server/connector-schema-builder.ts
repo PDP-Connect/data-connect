@@ -14,16 +14,19 @@
  */
 
 import { listGrantedConnectionsForStream } from "./connection-identity.ts";
+import { grantFieldNames } from "./readable-fields.ts";
 import {
   getLatestConnectorRunSummary,
   getManifestRefreshPolicy,
   getMaximumStalenessSeconds,
 } from "./connector-run-evidence.ts";
 import { deriveReferenceFreshness } from "./freshness.ts";
+import { type MoneyFields, readGrantedMoneyFields } from "./granted-money-fields.ts";
 import { listStreamsByResolvedBindings, resolveReadRequestBindings } from "./records.ts";
 import {
   buildExpandCapabilities,
   buildFieldCapabilities,
+  buildStreamDisplay,
   buildStreamDiscoveryCapabilities,
 } from "./schema-capabilities.ts";
 
@@ -103,6 +106,7 @@ export function buildStreamMetadataEntry({
   freshness = null as ReturnType<typeof buildFreshness> | null,
   grantedConnections = null as unknown[] | null,
   manifestStreamNames = null as Set<string> | null,
+  moneyFields,
 }: {
   manifestStream: Record<string, unknown>;
   streamGrant?: Record<string, unknown> | null;
@@ -110,8 +114,9 @@ export function buildStreamMetadataEntry({
   freshness?: ReturnType<typeof buildFreshness> | null;
   grantedConnections?: unknown[] | null;
   manifestStreamNames?: Set<string> | null;
+  moneyFields?: MoneyFields | undefined;
 }) {
-  const projectedManifestStream = streamGrant ? projectManifestStreamForGrant(streamGrant) : manifestStream;
+  const projectedManifestStream = streamGrant ? projectManifestStreamForGrant(streamGrant, moneyFields) : manifestStream;
   const expandStreamGrant = streamGrant ? { ...streamGrant, grantStreams } : null;
   const entry: Record<string, unknown> = {
     consent_time_field: projectedManifestStream.consent_time_field,
@@ -121,6 +126,7 @@ export function buildStreamMetadataEntry({
       expandStreamGrant as CapabilityStreamGrant,
       manifestStreamNames
     ),
+    display: buildStreamDisplay(manifestStream),
     field_capabilities: buildFieldCapabilities(
       asCapabilityStream(projectedManifestStream),
       streamGrant as CapabilityStreamGrant
@@ -137,6 +143,9 @@ export function buildStreamMetadataEntry({
     views: projectedManifestStream.views || [],
   };
   if (streamGrant) {
+    if (streamGrant.filter_fields) {
+      entry.filter_fields = structuredClone(streamGrant.filter_fields);
+    }
     entry.instance_ids = Array.isArray(streamGrant.instance_ids) ? [...streamGrant.instance_ids] : [];
     if (Array.isArray(streamGrant.resources)) {
       entry.resources = [...streamGrant.resources];
@@ -151,19 +160,21 @@ export function buildStreamMetadataEntry({
   return entry;
 }
 
-function projectManifestStreamForGrant(streamGrant: Record<string, unknown>): Record<string, unknown> {
+function projectManifestStreamForGrant(
+  streamGrant: Record<string, unknown>,
+  moneyFields: MoneyFields | undefined
+): Record<string, unknown> {
   // Resolved grants retain authorization facts, not live schema definitions.
   // Do not copy property schemas, requiredness, $defs, query affordances, or
   // relationships from the current declaration into a client projection.
-  // A future grant shape can retain a typed schema snapshot explicitly; until
-  // then, empty field schemas are the only honest projection.
-  const fields = Array.isArray(streamGrant.fields)
-    ? (streamGrant.fields as unknown[]).filter((field): field is string => typeof field === "string")
-    : [];
-  const grantedFields = new Set(fields);
+  // Money annotations come from the declaration retained at approval.
+  const grantedFields = new Set(grantFieldNames(streamGrant));
   const schema: Record<string, unknown> = {
     additionalProperties: false,
-    properties: Object.fromEntries([...grantedFields].map((field) => [field, {}])),
+    properties: Object.fromEntries([...grantedFields].map((field) => {
+      const money = moneyFields?.get(field);
+      return [field, money ? { x_pdpp_money: money, x_pdpp_role: "money" } : {}];
+    })),
     type: "object",
   };
   const timeConstraint =
@@ -307,6 +318,7 @@ export async function buildConnectorSchemaItem({
   // Streams the loaded manifest declares — lets the expand-capabilities builder
   // distinguish "target stream not granted" from "target stream unknown".
   const manifestStreamNames = new Set(manifestStreamsArr.map((stream) => stream.name as string));
+  const grantedMoney = await readGrantedMoneyFields(grant);
   const freshnessEvidence = await getConnectorFreshnessEvidence({
     manifest,
     storageBinding,
@@ -335,6 +347,7 @@ export async function buildConnectorSchemaItem({
         grantStreams,
         manifestStream,
         manifestStreamNames,
+        moneyFields: grantedMoney.get(streamName),
         streamGrant,
       });
     })

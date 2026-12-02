@@ -50,8 +50,9 @@ import {
 } from "../server/connector-summary-evidence-engine.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const POSTGRES_URL = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 const NOW = "2026-08-28T00:00:00.000Z";
 
 const CONNECTOR_ID = "https://test.pdpp.dev/connectors/midloop-yield";

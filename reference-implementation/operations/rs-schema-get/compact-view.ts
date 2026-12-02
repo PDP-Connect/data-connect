@@ -208,12 +208,23 @@ export function formatFieldCapabilityFlags(capabilities: unknown): string {
   }
   const cap = capabilities as FieldCapability;
   const flags: string[] = [];
-  const type = firstString(typeof cap.type === "string" ? cap.type : undefined, schemaTypeOf(cap.schema));
+  const type = firstString(
+    typeof cap.filter_type === "string" ? cap.filter_type : undefined,
+    typeof cap.type === "string" ? cap.type : undefined,
+    schemaTypeOf(cap.schema)
+  );
   if (type) {
     flags.push(`t=${inlineValue(type)}`);
   }
   if (typeof cap.role === "string" && cap.role.length > 0) {
     flags.push(`role=${inlineValue(cap.role)}`);
+  }
+  const schema = isObject(cap.schema) ? cap.schema : {};
+  const money = isObject(schema.x_pdpp_money) ? schema.x_pdpp_money : {};
+  for (const key of ["unit", "currency", "currency_field", "scope"]) {
+    if (typeof money[key] === "string") {
+      flags.push(`${key}=${inlineValue(money[key])}`);
+    }
   }
   if (cap.granted === false) {
     flags.push("g=false");

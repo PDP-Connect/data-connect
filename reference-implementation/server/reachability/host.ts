@@ -118,6 +118,7 @@ export async function startServerReachability(input: ReachabilityHostInput): Pro
   const hostCapabilities: HostCapabilities = Object.fromEntries(
     Object.entries(SERVER_ROW.capabilities).map(([id, value]) => [id, { known: true, value }] as const)
   );
+  hostCapabilities["runtime.session"] = { known: true, value: SERVER_ROW.usage.has("session") };
   const service = await createReachabilityService(
     {
       hostCapabilities,

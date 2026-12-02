@@ -96,7 +96,7 @@ export function ConnectorCard({ connectorId, displayName, version, streams, prof
                     color: "var(--muted-foreground)",
                     display: "inline-block",
                     transform: expanded[s.name] ? "rotate(90deg)" : "rotate(0deg)",
-                    transition: "transform 150ms",
+
                   }}
                 >
                   &#x203A;

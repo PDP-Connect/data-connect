@@ -12,7 +12,13 @@ import { hasValidLocalOwnerCredentialRevealProofCookie } from "../lib/owner-cred
 function actionMessage(error: unknown): string {
   return error instanceof Error ? error.message : "Owner password operation failed.";
 }
-export async function requestOwnerPasswordWindowAction(): Promise<{ ok: true } | { ok: false; message: string }> {
+
+export async function canOpenOwnerPasswordWindowAction(): Promise<boolean> {
+  await requireDashboardAccess("/settings");
+  return process.env.PDPP_MANAGED_DESKTOP_HOST === "1" && (await hasValidLocalOwnerCredentialRevealProofCookie());
+}
+
+export async function requestOwnerPasswordWindowAction(origin?: "connect"): Promise<{ ok: true } | { ok: false; message: string }> {
   await requireDashboardAccess("/settings");
   if (process.env.PDPP_MANAGED_DESKTOP_HOST !== "1") {
     return {
@@ -37,6 +43,7 @@ export async function requestOwnerPasswordWindowAction(): Promise<{ ok: true } |
     }
     await requestOwnerPasswordWindow(process.env.PDPP_DATA_DIR || "data", {
       purpose: "initial_setup",
+      ...(origin === "connect" ? { origin } : {}),
     });
     return { ok: true };
   } catch (err) {

@@ -1,0 +1,162 @@
+/*
+ * Copyright The PDP-Connect Contributors
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   GRAMMAR TOKENS — the sizes every shape in grammar.css takes, in two tiers.
+
+   Tier 1, the scale: raw values, each written once. Nothing outside this file
+   reads them.
+   Tier 2, the roles: what a value is for ("the space between groups", "a row
+   name's weight"). grammar.css reads only roles; a page reads nothing (it uses
+   the shapes).
+
+   To change the look, change roles here (or override them in one sheet loaded
+   after this one): density is the gap, padding and height roles; the accent is
+   --primary (ink-carbon.css). Colours already take two tiers: brand
+   tokens/primitive.css holds the values, ink-carbon.css the Ink Carbon values,
+   and the shapes read only role names (--foreground, --muted-foreground,
+   --attention, --primary, --border ...).
+
+   Media query widths (560px, 860px) cannot be custom properties; they are the
+   only numbers left in grammar.css.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+@import "../../../../reference-implementation/vendor/brand/styles/tokens/approval-type.css";
+
+:root {
+  --font-sans: var(--approval-font-family);
+  /* ─── Tier 1: the scale ──────────────────────────────────────────────── */
+  --scale-1: 1px;
+  --scale-2: 2px;
+  --scale-3: 3px;
+  --scale-4: 4px;
+  --scale-6: 6px;
+  --scale-8: 8px;
+  --scale-10: 10px;
+  --scale-12: 12px;
+  --scale-14: 14px;
+  --scale-16: 16px;
+  --scale-18: 18px;
+  --scale-20: 20px;
+  --scale-22: 22px;
+  --scale-24: 24px;
+  --scale-32: 32px;
+  --scale-36: 36px;
+  --scale-40: 40px;
+  --scale-44: 44px;
+  --scale-56: 56px;
+  --scale-64: 64px;
+  --type-16: 16px;
+  --wght-400: 400;
+  --wght-500: 500;
+  --measure-7: 7rem;
+  --measure-16: 16rem;
+  --measure-22: 22rem;
+  --measure-28: 28rem;
+  --measure-40: 40rem;
+  --measure-42: 42rem;
+  --measure-64: 64rem;
+  --round-full: 999px;
+
+  /* ─── Tier 2: the roles ──────────────────────────────────────────────── */
+  /* Page: the shell pads the page by --page-margin; a page never adds its own. */
+  --page-margin: var(--scale-32);
+  --page-width: var(--measure-64);
+  --page-width-task: var(--measure-42);
+  --page-width-reading: var(--measure-40);
+  --prose-width: var(--measure-40);
+  --form-width: var(--measure-28);
+  --aside-width: var(--measure-22);
+  --head-gap: var(--scale-8);
+  --group-gap: var(--scale-32);
+  --anchor-offset: var(--scale-64);
+  /* Row: [mark] name / one second line … [trailing]. */
+  --row-min: var(--scale-56);
+  --row-gap: var(--scale-12);
+  --row-pad: var(--scale-8);
+  --row-more-pad: var(--scale-16);
+  --row-mark: var(--scale-32);
+  --thing-mark: var(--scale-40);
+  --steps-indent: var(--scale-20);
+  /* Space inside a shape. */
+  --gap-tight: var(--scale-6);
+  --gap-inline: var(--scale-8);
+  --gap-stack: var(--scale-12);
+  --gap-form: var(--scale-16);
+  --gap-check: var(--scale-10);
+  --gap-label: var(--scale-4);
+  --pad-block: var(--scale-12);
+  --pad-sticky-end: var(--scale-16);
+  --prose-head-gap: var(--scale-20);
+  /* Type: sizes, line heights, weights. */
+  --text-row: var(--approval-row-size);
+  --text-second: var(--approval-meta-size);
+  --text-label: var(--approval-meta-size);
+  --text-copy-body: var(--text-body);
+  --text-copy-small: var(--text-small);
+  --leading-copy-body: var(--text-body--line-height);
+  --leading-copy-small: var(--text-small--line-height);
+  --weight-copy-body: var(--text-body--font-weight);
+  --weight-copy-small: var(--text-small--font-weight);
+  --text-crumb: var(--approval-meta-size);
+  --text-intro: var(--approval-row-size);
+  --text-state: var(--type-16);
+  --leading-second: var(--approval-meta-leading);
+  --leading-row: var(--approval-row-leading);
+  --leading-state: var(--scale-24);
+  --leading-title: var(--approval-title-leading);
+  --weight-plain: var(--wght-400);
+  --weight-name: var(--wght-500);
+  --weight-label: var(--wght-500);
+  --weight-emphasis: var(--wght-500);
+  --weight-title: var(--approval-title-weight);
+  --title-tracking: var(--approval-title-tracking);
+  --underline-offset: var(--scale-4);
+  --underline-offset-tight: var(--scale-3);
+  /* Buttons: two sizes. Chips: one height. */
+  --button-regular: var(--scale-36);
+  --button-large: var(--scale-44);
+  --button-pad: var(--scale-14);
+  --button-large-pad: var(--scale-18);
+  --text-button: var(--approval-control-size);
+  --text-button-large: var(--approval-action-size);
+  --weight-button: var(--approval-control-weight);
+  --weight-button-large: var(--approval-action-weight);
+  --chip: var(--scale-32);
+  --chip-pad: var(--scale-12);
+  /* Forms: one field height; the control's inner space. */
+  --field-height: var(--scale-40);
+  --filter-width: calc(var(--scale-56) * 8);
+  --field-pad-block: var(--scale-8);
+  --field-pad-inline: var(--scale-12);
+  --need-row-text-width: var(--measure-16);
+  --need-row-menu-clearance: var(--scale-40);
+  --field-number-width: var(--measure-7);
+  --select-pad: var(--scale-10);
+  /* Copy field: the value and its small Copy. */
+  --copy-pad: var(--scale-4);
+  --copy-button: var(--scale-32);
+  /* Marks and lines. */
+  --step-line-gap: var(--scale-6);
+  --state-dot: var(--scale-8);
+  --icon: var(--scale-16);
+  --hairline: var(--scale-1);
+  --focus-width: var(--scale-2);
+  --pill: var(--round-full);
+  /* A switch in a row's trailing slot: track, knob, the knob's inset and its travel. */
+  --switch-track-width: var(--scale-44);
+  --switch-track-height: var(--scale-24);
+  --switch-knob: var(--scale-16);
+  --switch-inset: var(--scale-3);
+  --switch-travel: var(--scale-20);
+  /* A touch screen's smallest press area. */
+  --touch-min: var(--scale-44);
+}
+
+@media (max-width: 860px) {
+  :root {
+    --page-margin: var(--scale-16);
+  }
+}

@@ -1,0 +1,509 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * The grammar stays (GRAMMAR.md). Pages used to size and space themselves, so the look reached a
+ * few of them. These checks fail when a page goes back to doing that:
+ *
+ * - every page is drawn by a page kind (ListPage, ThingPage, TaskPage, CheckPage), or is named
+ *   below as exempt (with why) or as not yet moved;
+ * - a moved page's own file sets no margin, no font size and no head of its own;
+ * - nothing anywhere types a "!" before words or puts an emoji in the page;
+ * - what a page reaches does not add margins, font sizes, lists without Row, folds outside the
+ *   technical pages, or filled buttons. Where pages still do, the count is written down per page
+ *   and may only go down (a ratchet): raise none of them; lower one when you move that page.
+ *
+ * Mechanical checks of the drawn page (button heights, row heights, the page margin) belong to the
+ * scenes tool: see CHECKS-FOR-SCENES in the grammar report.
+ */
+
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join, relative } from "node:path";
+import test from "node:test";
+import {
+  createSourceFile,
+  forEachChild,
+  isJsxAttribute,
+  isJsxExpression,
+  isNumericLiteral,
+  isObjectLiteralExpression,
+  isPropertyAssignment,
+  isStringLiteral,
+  type Node,
+  ScriptKind,
+  ScriptTarget,
+} from "typescript";
+import { APP, appFiles, PATTERNS, pageCounts, pages, SRC, sourceFiles, usesPageKind } from "./grammar-source.ts";
+
+/** Pages no kind draws, and why. */
+const EXEMPT: Record<string, string> = {
+  "(console)/connect/static-secret/[connectorId]/status/[connectionId]/page.tsx": "redirect",
+  "(console)/grants/bootstrap/page.tsx": "redirect",
+  "(console)/sources/deployment/page.tsx": "redirect",
+  "(console)/sources/schedules/page.tsx": "redirect",
+  "(console)/sources/stream-playground/page.tsx": "redirect",
+  "(console)/stream-playground/page.tsx": "developer playground for the remote browser surface",
+  "(console)/syncs/[runId]/stream/page.tsx": "live remote browser of a running sync: a full-bleed tool surface",
+  "(console)/grants/request/page.tsx": "operator workbench with several forms, not a person's task",
+};
+
+/** Pages not moved onto a kind yet. Remove a page from here when it moves; never add one. */
+const NOT_YET_MOVED = new Set<string>([
+]);
+
+/** The one inline code sample whose size must remain proportional to surrounding prose. */
+const FONT_SIZE_EXCEPTIONS: Record<string, string> = {
+  "components/ask/answer-markdown.tsx": "Markdown code keeps its relative size within the answer text",
+};
+
+/** Named element/style-attribute exceptions. Line, element, class and property names all match. */
+const INLINE_STYLE_EXCEPTIONS: Record<string, readonly string[]> = {
+	"app/design-system/page.tsx": [
+		"44:section||marginBottom",
+		"46:div||borderBottom,color,fontFamily,fontSize,fontWeight,letterSpacing,marginBottom,paddingBottom,textTransform",
+		"60:div||display,flexDirection,gap",
+		"71:span||alignItems,background,border,borderRadius,display,fontWeight,justifyContent",
+		"96:div||display,gap",
+		'245:div|{theme === "dark" ? "dark" : undefined}|background,color,flex,fontFamily,minWidth,padding',
+		"254:div||marginBottom",
+		"282:div||alignItems,display,flexWrap,gap",
+		"289:div||alignItems,display,flexWrap,gap",
+		"298:div||display,flexWrap,gap",
+		"363:div||display,gap",
+		"378:div||maxWidth",
+		"404:div||display,gap",
+		"511:ProtocolSurface||padding",
+		"516:HumanSurface||padding",
+		"529:div||display,flexDirection,minHeight",
+		"537:div||alignItems,background,borderBottom,display,justifyContent,padding",
+		'546:span|"pdpp-heading"|fontFamily,fontSize,fontWeight',
+		'551:span|"pdpp-typed-sm"|color,fontFamily,fontSize',
+		"558:div||display,flex",
+		"560:div||background,flexShrink,width",
+	],
+	"app/apple-icon.tsx": [
+		"20:div||alignItems,display,height,justifyContent,width",
+	],
+	"app/(console)/syncs/[runId]/stream/stream-viewer.tsx": [
+		'4844:textarea|"absolute h-px w-px overflow-hidden opacity-0"|left,top',
+		'5029:canvas|"absolute inset-0 m-auto block max-h-full max-w-full select-none"|height,width',
+	],
+	"app/(console)/audit/[traceId]/page.tsx": [
+		'197:pre|"pdpp-caption mt-1 max-w-[calc(100vw-3rem)] overflow-x-auto font-mono"|background,border,padding',
+		'244:ol|"mt-2"|listStyle,padding',
+		'395:div|"mb-6"|display,flexWrap,gap',
+		'401:a|"pdpp-caption border border-border text-foreground"|alignItems,display,padding',
+		'419:a|"pdpp-caption border border-border text-foreground"|alignItems,display,padding',
+		'465:div|"pdpp-caption mt-4"|display,justifyContent',
+	],
+	"app/(console)/audit/technical-page.tsx": [
+		'279:ul|"rr-traces-cards sm:hidden"|listStyle,margin,padding',
+		'304:li|"border-border border-b"|padding',
+		'309:TypedSm|"block truncate text-muted-foreground"|marginTop',
+		'312:div|"flex flex-wrap items-center"|gap,marginTop',
+		"332:div||borderTop,display,gap,justifyContent,marginTop,paddingTop",
+		"387:div||borderBottom,borderTop,padding,textAlign",
+		'396:p|"rr-g-text-body text-foreground"|margin',
+		'402:p|"rr-g-text-body text-muted-foreground"|margin',
+		'428:div|"flex items-start justify-between"|gap',
+	],
+	"app/(console)/components/connector-summary-page.tsx": [
+		'201:nav|"rr-connector-pager"|display,gap,marginTop',
+		'231:div|"rr-s-toast"|marginBottom',
+		"232:p||margin",
+	],
+	"components/ask/ask-thread.tsx": [
+		'278:MessagePrimitive.Root|"rr-g-text-body mb-5 flex justify-end"|scrollMarginTop',
+	],
+};
+const INLINE_STYLE_EXCEPTION_REASONS: Record<string, string> = {
+	"app/design-system/page.tsx": "The design-system page shows illustrative samples.",
+	"app/apple-icon.tsx": "Satori requires inline layout styles to render the app icon.",
+	"app/(console)/syncs/[runId]/stream/stream-viewer.tsx": "The hidden editor and canvas need fixed positioning and intrinsic sizing.",
+	"app/(console)/audit/[traceId]/page.tsx": "Trace tables and pivots retain tokenized inline layout properties.",
+	"app/(console)/audit/technical-page.tsx": "Trace cards and pagination retain structural inline geometry.",
+	"app/(console)/components/connector-summary-page.tsx": "The shared pager and failure banner retain tokenized layout properties.",
+	"components/ask/ask-thread.tsx": "The message scroll target uses a tokenized browser scroll offset.",
+};
+
+function staticInlineStyleElements(file: string, source: string): string[] {
+	const parsed = createSourceFile(
+		file,
+		source,
+		ScriptTarget.Latest,
+		true,
+		ScriptKind.TSX,
+	);
+	const styles: string[] = [];
+	const visit = (node: Node) => {
+		if (
+			isJsxAttribute(node) &&
+			node.name.getText(parsed) === "style" &&
+			node.initializer &&
+			isJsxExpression(node.initializer) &&
+			node.initializer.expression &&
+			isObjectLiteralExpression(node.initializer.expression)
+		) {
+			const staticProperties = node.initializer.expression.properties.filter(
+				(property) =>
+					isPropertyAssignment(property) &&
+					(isStringLiteral(property.initializer) ||
+						isNumericLiteral(property.initializer)),
+			);
+			if (staticProperties.length) {
+				const element = node.parent.parent;
+				const attributes = element.attributes.properties;
+				const className = attributes.find(
+					(attribute) =>
+						isJsxAttribute(attribute) &&
+						attribute.name.getText(parsed) === "className",
+				);
+				const line =
+					parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1;
+				const properties = staticProperties
+					.map((property) => property.name?.getText(parsed))
+					.join(",");
+				styles.push(
+					`${line}:${element.tagName.getText(parsed)}|${className && isJsxAttribute(className) ? (className.initializer?.getText(parsed) ?? "") : ""}|${properties}`,
+				);
+			}
+		}
+		forEachChild(node, visit);
+	};
+	visit(parsed);
+	return styles;
+}
+
+const COLOR_UTILITY =
+	"(?:text|bg|border|ring|outline|fill|stroke|decoration|divide|accent|caret|placeholder|from|via|to|shadow)";
+const PALETTE_COLOR =
+	/(?:black|white|red|blue|green|yellow|orange|purple|pink|gray|slate|zinc|neutral|stone|amber|lime|emerald|teal|cyan|sky|indigo|violet|fuchsia|rose)/;
+
+function bracketedHexColors(source: string): string[] {
+	return [
+		...source.matchAll(
+			new RegExp(`\\b${COLOR_UTILITY}-\\[\\s*#[\\da-f]{3,8}\\s*\\]`, "gi"),
+		),
+	].map((match) => match[0]);
+}
+
+function paletteColors(source: string): string[] {
+	const utilities = COLOR_UTILITY;
+	return [
+		...source.matchAll(
+			new RegExp(
+				`\\b${utilities}-${PALETTE_COLOR.source}(?:-\\d{2,3})?(?:/\\d{1,3})?\\b`,
+				"g",
+			),
+		),
+	].map((match) => match[0]);
+}
+
+function jsxHexColorValues(source: string): string[] {
+	return [
+		...source.matchAll(
+			/\b(?:stopColor|fill|stroke|color)\s*=\s*(?:["']#[\da-f]{3,8}["']|\{\s*["']#[\da-f]{3,8}["']\s*\})/gi,
+		),
+	].map((match) => match[0]);
+}
+
+// CSS Values 4 length units, plus the container-relative units from CSS Conditional 5.
+const CSS_LENGTH_OR_PERCENTAGE =
+	/(?<![\w-])[+-]?(?:\d*\.\d+|\d+)(?:e[+-]?\d+)?(?:%|px|cm|mm|q|in|pc|pt|r?(?:em|ex|cap|ch|ic|lh)|[sld]?v(?:w|h|i|b|min|max)|cq(?:w|h|i|b|min|max))(?![\w-])/i;
+
+function rawCssFontSizes(source: string): string[] {
+	const withoutComments = source.replace(/\/\*[\s\S]*?\*\//g, "");
+	return [...withoutComments.matchAll(/font-size\s*:\s*([^;}]+)/gim)]
+		.map((match) => match[1]?.trim() ?? "")
+		.filter(
+			(value) => {
+				if (/^(?:inherit|initial|unset|revert)\b/i.test(value)) return false;
+				if (/^(?:var|calc|clamp|min|max)\s*\(/i.test(value)) {
+					return CSS_LENGTH_OR_PERCENTAGE.test(value);
+				}
+				return true;
+			},
+		)
+		.map((value) => `font-size: ${value}`);
+}
+
+/**
+ * What each page and the files it reaches still do for themselves today:
+ * [own spacing utilities, own font sizes, lists without Row, folds outside technical pages, filled buttons].
+ * The ratchet: a count may go down, never up. A page missing here has a budget of zero for all five.
+ */
+const BUDGET: Record<string, readonly [number, number, number, number, number]> = {
+  // Accepted Privacy proposal: storage and network details are one step away in native disclosures.
+  "(console)/privacy/page.tsx": [0, 0, 0, 1, 0],
+  // First-answer brief B: embeds the existing remote-access component; its inherited counts are recorded here.
+  // Chat embeds its own thread, record sheet and model settings (not yet drawn from shapes); the counts are what they hold today.
+  "(console)/chat/page.tsx": [94, 35, 0, 5, 0],
+  "(console)/connect/page.tsx": [115, 25, 0, 0, 24],
+  // The page now reaches the shared outage component as well as its own timeline panels.
+  "(console)/audit/[traceId]/page.tsx": [18, 8, 1, 0, 0],
+  "(console)/audit/day/page.tsx": [4, 0, 1, 0, 1],
+  "(console)/audit/page.tsx": [1, 0, 0, 0, 1],
+  "(console)/audit/technical/page.tsx": [7, 3, 1, 0, 1],
+  "(console)/connect/browser-session/[connectorId]/launch/page.tsx": [8, 6, 0, 1, 1],
+  "(console)/connect/browser-session/[connectorId]/page.tsx": [19, 10, 0, 1, 1],
+  "(console)/connect/manual-upload/[connectorId]/page.tsx": [30, 17, 0, 1, 2],
+  "(console)/connect/provider-auth/[connectorId]/page.tsx": [8, 6, 0, 1, 1],
+  "(console)/connect/static-secret/[connectorId]/page.tsx": [19, 10, 0, 1, 1],
+  "(console)/connect/status/[connectionId]/page.tsx": [10, 6, 0, 1, 2],
+  "(console)/connect/technical/page.tsx": [38, 14, 3, 0, 1],
+  "(console)/deployment/page.tsx": [5, 0, 1, 2, 0],
+  "(console)/deployment/provider-apps/page.tsx": [1, 0, 0, 0, 0],
+  "(console)/deployment/technical/page.tsx": [41, 10, 2, 1, 3],
+  "(console)/deployment/tokens/page.tsx": [1, 0, 0, 0, 5],
+  "(console)/deployment/tokens/technical/page.tsx": [40, 19, 0, 0, 0],
+  "(console)/device-exporters/page.tsx": [47, 26, 0, 0, 1],
+  "(console)/event-subscriptions/[subscriptionId]/page.tsx": [1, 0, 0, 0, 1],
+  "(console)/event-subscriptions/page.tsx": [1, 0, 0, 0, 1],
+  "(console)/explore/page.tsx": [2, 0, 0, 2, 0],
+  "(console)/grants/[grantId]/page.tsx": [3, 0, 0, 0, 2],
+  "(console)/grants/[grantId]/technical/page.tsx": [3, 0, 0, 0, 0],
+  // The review is the consent screen in review mode, so this page now reaches that screen's counts
+  // (consent/page.tsx below holds the same ones) on top of the facts it keeps in Technical details.
+  "(console)/grants/approvals/[approvalId]/page.tsx": [24, 22, 0, 1, 4],
+  "(console)/grants/packages/[packageId]/page.tsx": [25, 10, 2, 1, 0],
+  "(console)/grants/packages/page.tsx": [5, 3, 1, 0, 0],
+  "(console)/grants/page.tsx": [9, 1, 0, 0, 2],
+  "(console)/grants/request/page.tsx": [37, 23, 0, 3, 2],
+  "(console)/grants/technical/page.tsx": [26, 4, 1, 0, 0],
+  "(console)/notifications/page.tsx": [42, 10, 2, 1, 3],
+  "(console)/page.tsx": [9, 0, 0, 0, 2],
+  "(console)/schedules/page.tsx": [34, 12, 0, 1, 1],
+  "(console)/search/page.tsx": [10, 11, 1, 0, 0],
+  "(console)/settings/packages/page.tsx": [3, 0, 0, 0, 0],
+  "(console)/settings/page.tsx": [18, 13, 0, 0, 2],
+  "(console)/settings/remote-access/page.tsx": [113, 25, 0, 0, 23],
+  "(console)/settings/sign-in/page.tsx": [15, 6, 0, 0, 5],
+  "(console)/settings/technical/page.tsx": [113, 25, 0, 0, 23],
+  "(console)/sources/[connector]/[stream]/[recordKey]/page.tsx": [0, 0, 0, 2, 0],
+  "(console)/sources/[connector]/[stream]/health/page.tsx": [5, 2, 0, 0, 0],
+  "(console)/sources/[connector]/[stream]/page.tsx": [38, 15, 3, 0, 0],
+  "(console)/sources/[connector]/page.tsx": [177, 160, 2, 12, 14],
+  "(console)/sources/[connector]/technical/page.tsx": [177, 160, 2, 12, 14],
+  "(console)/sources/add/[connector]/page.tsx": [17, 8, 0, 1, 2],
+  "(console)/sources/add/page.tsx": [7, 0, 0, 0, 0],
+  "(console)/sources/page.tsx": [2, 0, 0, 0, 2],
+  "(console)/sources/technical/history/page.tsx": [19, 0, 1, 0, 2],
+  "(console)/stream-playground/page.tsx": [53, 26, 0, 1, 8],
+  "(console)/syncs/[runId]/page.tsx": [128, 63, 2, 3, 5],
+  "(console)/syncs/[runId]/stream/page.tsx": [55, 29, 0, 1, 9],
+  "(console)/syncs/[runId]/technical/page.tsx": [116, 57, 2, 1, 1],
+  "(console)/syncs/day/page.tsx": [2, 0, 0, 0, 2],
+  "(console)/syncs/page.tsx": [2, 0, 0, 0, 1],
+  // Long kind descriptions expand with a button, leaving only the existing native disclosures.
+  "consent/page.tsx": [2, 12, 0, 1, 2],
+  "design-system/page.tsx": [0, 1, 1, 0, 7],
+};
+
+const KEYS = ["ownSpacing", "ownFontSize", "listWithoutRow", "fold", "filledButtons"] as const;
+
+test("every page is drawn by a page kind, or is named as exempt or not yet moved", () => {
+  const unnamed = pages().filter((page) => !usesPageKind(page) && !(page in EXEMPT) && !NOT_YET_MOVED.has(page));
+  assert.deepEqual(unnamed, [], "draw these pages with ListPage, ThingPage, TaskPage or CheckPage");
+});
+
+test("the not-yet-moved list only shrinks: a page that now uses a kind leaves it", () => {
+  const moved = [...NOT_YET_MOVED].filter((page) => usesPageKind(page));
+  assert.deepEqual(moved, [], "these pages use a page kind now: remove them from NOT_YET_MOVED");
+  const gone = [...NOT_YET_MOVED].filter((page) => !pages().includes(page));
+  assert.deepEqual(gone, [], "these pages no longer exist: remove them from NOT_YET_MOVED");
+});
+
+/** Moved pages whose own file still holds drawn parts of its own, and why. Shrinks only. */
+const PAGE_FILE_NOT_CLEAN: Record<string, string> = {
+  "(console)/deployment/tokens/technical/page.tsx": "a technical page whose file holds its own panels (setup card, flow inspector); not split yet",
+  "(console)/connect/technical/page.tsx": "a technical page whose file holds its own tables of clients and ids; not split yet",
+  "(console)/grants/[grantId]/technical/page.tsx": "a technical page whose file holds its own record list; not split yet",
+  "(console)/grants/technical/page.tsx": "a technical page whose file holds its own grant table; not split yet",
+  "(console)/audit/[traceId]/page.tsx": "a technical page whose file holds its own timeline panels; not split yet",
+  "(console)/grants/packages/[packageId]/page.tsx": "a developer page whose file holds its own package panels; not split yet",
+  "(console)/grants/packages/page.tsx": "a developer page whose file holds its own package list; not split yet",
+  "(console)/search/page.tsx": "the page file holds its own ID search form and result lists; not split yet",
+  "(console)/sources/[connector]/[stream]/health/page.tsx": "the source mark and unavailable state set their own spacing",
+  "(console)/sources/[connector]/[stream]/page.tsx": "the page file holds the record list and pager; not split yet",
+};
+
+test("a moved page's own file sets no margin, font size or head of its own", () => {
+  const offenders: string[] = [];
+  for (const page of pages().filter((page) => usesPageKind(page) && !page.startsWith("design-system/") && !(page in PAGE_FILE_NOT_CLEAN) && !(page in EXEMPT))) {
+    const source = readFileSync(join(APP, page), "utf8");
+    if ((source.match(PATTERNS.ownSpacing) ?? []).length) offenders.push(`${page}: margin, padding or gap utility`);
+    if ((source.match(PATTERNS.ownFontSize) ?? []).length) offenders.push(`${page}: font size`);
+    if (/<PageHeader\b|<h1\b|\bmax-w-\d|\bmx-auto\b/.test(source)) offenders.push(`${page}: its own head or page width`);
+  }
+  assert.deepEqual(offenders, []);
+  const clean = Object.keys(PAGE_FILE_NOT_CLEAN).filter((page) => {
+    const source = readFileSync(join(APP, page), "utf8");
+    return !(source.match(PATTERNS.ownSpacing) ?? []).length && !(source.match(PATTERNS.ownFontSize) ?? []).length;
+  });
+  assert.deepEqual(clean, [], "these page files are clean now: remove them from PAGE_FILE_NOT_CLEAN");
+});
+
+test('no text starts with a typed "!" and no page carries an emoji', () => {
+  const offenders: string[] = [];
+  for (const file of appFiles()) {
+    const source = readFileSync(file, "utf8");
+    if ((source.match(PATTERNS.bang) ?? []).length) offenders.push(`${relative(APP, file)}: "!" before words (use StateMark)`);
+    if ((source.match(PATTERNS.emoji) ?? []).length) offenders.push(`${relative(APP, file)}: emoji (use a line icon)`);
+  }
+  assert.deepEqual(offenders, []);
+});
+
+test("shared styles use text and color tokens; static inline styles have a named exception", () => {
+	const offenders: string[] = [];
+	const fontExceptionCounts = new Map<string, number>();
+	const seenInlineStyleExceptions = new Map<string, string[]>();
+	for (const file of sourceFiles()) {
+		const path = relative(SRC, file).replaceAll("\\", "/");
+		const source = readFileSync(file, "utf8");
+		if (file.endsWith(".tsx")) {
+			for (const match of source.matchAll(/\btext-\[[^\]]+\]/g)) {
+				if (path in FONT_SIZE_EXCEPTIONS && match[0] === "text-[0.9em]") {
+					fontExceptionCounts.set(
+						path,
+						(fontExceptionCounts.get(path) ?? 0) + 1,
+					);
+				} else {
+					offenders.push(`${path}: ${match[0]} (use a shared text role)`);
+				}
+			}
+			for (const match of jsxHexColorValues(source))
+				offenders.push(`${path}: ${match} (use a named color token)`);
+			for (const match of bracketedHexColors(source))
+				offenders.push(`${path}: ${match} (use a named color token)`);
+			const expectedInlineStyles = INLINE_STYLE_EXCEPTIONS[path] ?? [];
+			const inlineStyles = staticInlineStyleElements(file, source);
+			seenInlineStyleExceptions.set(path, inlineStyles);
+			for (const style of inlineStyles) {
+				if (!expectedInlineStyles.includes(style))
+					offenders.push(
+						`${path}: ${style} (static inline style without an element-scoped exception; ${INLINE_STYLE_EXCEPTION_REASONS[path] ?? "no exception reason"})`,
+					);
+			}
+		}
+		for (const match of paletteColors(source))
+			offenders.push(`${path}: ${match} (use a semantic color token)`);
+		if (file.endsWith(".css")) {
+			const hexColor = /(?:^|[;{])\s*[\w-]+\s*:[^;]*#[\da-f]{3,8}\b/gim;
+			for (const match of source.matchAll(hexColor))
+				offenders.push(`${path}: ${match[0].trim()} (use a named color token)`);
+			for (const match of rawCssFontSizes(source))
+				offenders.push(`${path}: ${match} (use a shared text role)`);
+		}
+	}
+	assert.deepEqual(
+		[...fontExceptionCounts],
+		[["components/ask/answer-markdown.tsx", 1]],
+	);
+	assert.deepEqual(
+		Object.keys(INLINE_STYLE_EXCEPTION_REASONS).sort(),
+		Object.keys(INLINE_STYLE_EXCEPTIONS).sort(),
+	);
+	for (const [path, expected] of Object.entries(INLINE_STYLE_EXCEPTIONS)) {
+		const actual = seenInlineStyleExceptions.get(path) ?? [];
+		assert.deepEqual(
+			actual,
+			expected,
+			`${path}: remove stale inline-style exceptions when the named element or attribute changes`,
+		);
+	}
+	assert.deepEqual(offenders, []);
+});
+
+test("the no-hand-set-style matchers catch bad values and allow tokens", () => {
+	assert.deepEqual(bracketedHexColors('className="ring-[#123456]"'), [
+		"ring-[#123456]",
+	]);
+	assert.deepEqual(bracketedHexColors('className="ring-border"'), []);
+	assert.deepEqual(paletteColors('className="outline-red-500"'), [
+		"outline-red-500",
+	]);
+	assert.deepEqual(paletteColors('className="outline-primary"'), []);
+	assert.deepEqual(rawCssFontSizes(".bad { font-size: .875rem; }"), [
+		"font-size: .875rem",
+	]);
+	assert.deepEqual(
+		rawCssFontSizes(".good { font-size: var(--text-body); }"),
+		[],
+	);
+	assert.deepEqual(rawCssFontSizes(".bad { font-size: clamp(1rem, 2vw, 2rem); }"), [
+		"font-size: clamp(1rem, 2vw, 2rem)",
+	]);
+	assert.deepEqual(rawCssFontSizes(".good { font-size: clamp(var(--text-small), var(--text-body), var(--text-title)); }"), []);
+	assert.deepEqual(jsxHexColorValues('<svg fill={"#123456"} />'), [
+		'fill={"#123456"}',
+	]);
+	assert.deepEqual(jsxHexColorValues("<svg fill={computedColor} />"), []);
+	assert.equal(staticInlineStyleElements("fixture.tsx", '<div style={{ color: "red" }} />').length, 1);
+	assert.deepEqual(staticInlineStyleElements("fixture.tsx", '<div style={{ color: colorToken }} />'), []);
+});
+
+test("CSS font size checks reject dimensions in fallbacks and computed values", () => {
+	for (const value of [
+		"var(--text-body, 14px)",
+		"var(--text-body, var(--text-small, 90%))",
+		"calc(var(--text-body) + 1dvh)",
+		"min(var(--text-body), 2cqw)",
+		"max(var(--text-body), 1lh)",
+	]) {
+		assert.deepEqual(rawCssFontSizes(`.bad { font-size: ${value}; }`), [`font-size: ${value}`]);
+	}
+	assert.deepEqual(rawCssFontSizes(".good { font-size: var(--text-14px, var(--text-body)); }"), []);
+});
+
+test("what each page reaches adds no more margins, font sizes, lists without Row, folds or filled buttons than its budget", () => {
+  const over: string[] = [];
+  const under: string[] = [];
+  for (const page of pages()) {
+    const counts = pageCounts(page);
+    const budget = BUDGET[page] ?? [0, 0, 0, 0, 0];
+    KEYS.forEach((key, index) => {
+      const allowed = budget[index] ?? 0;
+      if (counts[key] > allowed) over.push(`${page}: ${key} ${counts[key]} > ${allowed}`);
+      if (counts[key] < allowed) under.push(`${page}: ${key} ${counts[key]} < ${allowed}`);
+    });
+  }
+  assert.deepEqual(over, [], "a page drew something itself that a shape draws: use the shape");
+  assert.deepEqual(under, [], "a page improved: lower its budget to the new count so it cannot slip back");
+});
+
+test("a page with no budget has at most one filled button and no fold", () => {
+  const offenders = pages()
+    .filter((page) => !(page in BUDGET))
+    .flatMap((page) => {
+      const counts = pageCounts(page);
+      return [
+        ...(counts.filledButtons > 1 ? [`${page}: ${counts.filledButtons} filled buttons`] : []),
+        ...(counts.fold > 0 ? [`${page}: a fold outside Technical details`] : []),
+      ];
+    });
+  assert.deepEqual(offenders, []);
+});
+
+/*
+ * Tokens in two tiers (grammar-tokens.css): the scale holds raw values, each once; a role names
+ * what a value is for and reads only the scale; the shapes (grammar.css) read only roles. So one
+ * sheet that sets roles changes the look everywhere, and no shape holds a literal size or colour.
+ */
+test("the shapes read role tokens only, and roles read the scale only", () => {
+  const styles = join(APP, "..", "styles");
+  const tokens = readFileSync(join(styles, "grammar-tokens.css"), "utf8");
+  const grammar = readFileSync(join(styles, "grammar.css"), "utf8");
+  const declarations = [...tokens.matchAll(/^\s*(--[\w-]+):\s*([^;]+);/gm)].map((m) => ({ name: m[1]!, value: m[2]!.trim() }));
+  const scale = new Set(declarations.filter((d) => /^--(?:scale|type|wght|measure|round|tracking)-/.test(d.name)).map((d) => d.name));
+  const roles = declarations.filter((d) => !scale.has(d.name));
+  const offenders: string[] = [];
+  for (const d of declarations.filter((d) => scale.has(d.name))) if (/var\(/.test(d.value)) offenders.push(`scale ${d.name} reads another token`);
+  for (const d of roles) {
+    if (/\d(?:px|rem|em)\b|^\d+$/.test(d.value) && d.name !== "--leading-title") offenders.push(`role ${d.name} holds a raw value: ${d.value}`);
+  }
+  const body = grammar.replace(/\/\*[\s\S]*?\*\//g, "").replace(/@media[^{]*\{/g, "{");
+  for (const m of body.matchAll(/\b\d+(?:\.\d+)?(?:px|rem|em)\b|#[0-9a-f]{3,8}\b|\boklch\(|\brgba?\(|\bfont-weight:\s*\d/gi)) offenders.push(`grammar.css holds a literal: ${m[0]}`);
+  for (const m of body.matchAll(/var\((--(?:scale|type|wght|measure|round|tracking)-[\w-]+)\)/g)) offenders.push(`grammar.css reads the scale directly: ${m[1]}`);
+  assert.deepEqual(offenders, []);
+});

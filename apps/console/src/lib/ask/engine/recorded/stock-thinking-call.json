@@ -1,0 +1,119 @@
+{
+	"note": "Raw chunks from the engine (webgllm 0.3.13, Chrome, WebGL 2) for the question 'Which coffee filters did I buy?' with the console's six MCP tools. Reasoning-only chunks beyond the first three were dropped to keep the file small. Liquid LFM3 1.7B QAD Q4_0, thinking on, first turn.",
+	"chunks": [
+		{
+			"id": "chatcmpl-WJ26dS5dNwgmIUAjd2gCa5cA",
+			"object": "chat.completion.chunk",
+			"created": 1795982510,
+			"model": "http://127.0.0.1:8123/m/stock/LFM3-1.7B-QAD-Q4_0.gguf",
+			"choices": [
+				{
+					"index": 0,
+					"delta": {
+						"role": "assistant",
+						"reasoning_content": "We"
+					},
+					"finish_reason": null,
+					"logprobs": null
+				}
+			]
+		},
+		{
+			"id": "chatcmpl-WJ26dS5dNwgmIUAjd2gCa5cA",
+			"object": "chat.completion.chunk",
+			"created": 1795982510,
+			"model": "http://127.0.0.1:8123/m/stock/LFM3-1.7B-QAD-Q4_0.gguf",
+			"choices": [
+				{
+					"index": 0,
+					"delta": {
+						"reasoning_content": " need"
+					},
+					"finish_reason": null,
+					"logprobs": null
+				}
+			]
+		},
+		{
+			"id": "chatcmpl-WJ26dS5dNwgmIUAjd2gCa5cA",
+			"object": "chat.completion.chunk",
+			"created": 1795982510,
+			"model": "http://127.0.0.1:8123/m/stock/LFM3-1.7B-QAD-Q4_0.gguf",
+			"choices": [
+				{
+					"index": 0,
+					"delta": {
+						"reasoning_content": " to"
+					},
+					"finish_reason": null,
+					"logprobs": null
+				}
+			]
+		},
+		{
+			"id": "chatcmpl-WJ26dS5dNwgmIUAjd2gCa5cA",
+			"object": "chat.completion.chunk",
+			"created": 1795982510,
+			"model": "http://127.0.0.1:8123/m/stock/LFM3-1.7B-QAD-Q4_0.gguf",
+			"choices": [
+				{
+					"index": 0,
+					"delta": {
+						"tool_calls": [
+							{
+								"index": 0,
+								"id": "call_pis99V35wRSsQleFNV6bMP2A",
+								"type": "function",
+								"function": {
+									"name": "search",
+									"arguments": "{\"q\":\"coffee filter\"}"
+								}
+							}
+						]
+					},
+					"finish_reason": null,
+					"logprobs": null
+				}
+			]
+		},
+		{
+			"id": "chatcmpl-WJ26dS5dNwgmIUAjd2gCa5cA",
+			"object": "chat.completion.chunk",
+			"created": 1795982510,
+			"model": "http://127.0.0.1:8123/m/stock/LFM3-1.7B-QAD-Q4_0.gguf",
+			"choices": [
+				{
+					"index": 0,
+					"delta": {},
+					"finish_reason": "tool_calls",
+					"logprobs": null
+				}
+			]
+		},
+		{
+			"id": "chatcmpl-WJ26dS5dNwgmIUAjd2gCa5cA",
+			"object": "chat.completion.chunk",
+			"created": 1795982510,
+			"model": "http://127.0.0.1:8123/m/stock/LFM3-1.7B-QAD-Q4_0.gguf",
+			"choices": [],
+			"usage": {
+				"prompt_tokens": 4670,
+				"completion_tokens": 184,
+				"total_tokens": 4854,
+				"prompt_tokens_details": {
+					"cached_tokens": 0
+				},
+				"completion_tokens_details": {
+					"reasoning_tokens": 0
+				}
+			},
+			"timings": {
+				"first_token_ms": 1502.4000000953674,
+				"prompt_ms": 1354.5999999046326,
+				"decode_ms": 756.1999998092651,
+				"prompt_tokens_per_second": 3447.512180960269,
+				"decode_tokens_per_second": 241.9994711004466
+			}
+		}
+	]
+}

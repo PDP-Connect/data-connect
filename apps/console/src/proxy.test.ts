@@ -7,7 +7,7 @@ import type { AddressInfo } from "node:net"
 import test from "node:test"
 import { NextRequest } from "next/server"
 import { OWNER_AUTH_COOKIE_NAME } from "pdpp-reference-implementation/owner-session-constants"
-import proxy, { isAllowedConsoleHostFor, shouldRedirectOwnerToLogin } from "./proxy.ts"
+import proxy, { config, isAllowedConsoleHostFor, shouldRedirectOwnerToLogin } from "./proxy.ts"
 
 test("loopback bind host allows any request Host (regression guard: today's default posture)", () => {
   assert.equal(isAllowedConsoleHostFor("127.0.0.1:3001", "", []), true)
@@ -122,6 +122,38 @@ test("settings redirects signed-out owners and lets signed-in owners through", a
   }
 })
 
+test("the /chat page is owner-only like Explore: signed-out owners are sent to sign in and back", async () => {
+  const previousNodeEnv = Object.getOwnPropertyDescriptor(process.env, "NODE_ENV")
+  Object.defineProperty(process.env, "NODE_ENV", {
+    configurable: true,
+    enumerable: true,
+    value: "production",
+    writable: true,
+  })
+  try {
+    for (const route of ["/chat", "/chat/:path*"]) {
+      assert.ok(config.matcher.includes(route), `Next must run the proxy for ${route}`)
+    }
+    for (const path of ["/chat", "/explore"]) {
+      const signedOut = await proxy(routeRequest(path, "console.test"))
+      assert.equal(signedOut.status, 307, path)
+      const location = new URL(signedOut.headers.get("location") ?? "")
+      assert.equal(location.pathname, "/owner/login")
+      assert.equal(location.searchParams.get("return_to"), path)
+
+      const signedIn = await proxy(routeRequest(path, "console.test", "session"))
+      assert.equal(signedIn.status, 200, path)
+      assert.equal(signedIn.headers.get("x-robots-tag"), "noindex, nofollow")
+    }
+  } finally {
+    if (previousNodeEnv) {
+      Object.defineProperty(process.env, "NODE_ENV", previousNodeEnv)
+    } else {
+      Reflect.deleteProperty(process.env, "NODE_ENV")
+    }
+  }
+})
+
 test("public /setup route is matched by the console Host allowlist", async () => {
   const previousHostname = Object.getOwnPropertyDescriptor(process.env, "HOSTNAME")
   const previousTrustedHosts = Object.getOwnPropertyDescriptor(process.env, "PDPP_TRUSTED_HOSTS")
@@ -161,10 +193,16 @@ test("PAR and pending approval consent preserve the AS response and owner sessio
     })
   })
 
-  for (const query of ["request_uri=urn%3Apdpp%3Arequest%3Atest", "approval_id=approval-test"]) {
+  const destinations = [
+    "https://console.example/consent?request_uri=urn%3Apdpp%3Arequest%3Atest",
+    "https://console.example/consent?approval_id=approval-test",
+    "http://127.0.0.1:3001/consent?approval_id=approval-test",
+  ]
+  for (const destination of destinations) {
+    const url = new URL(destination)
     const response = await proxy(
-      new NextRequest(`http://console.test/consent?${query}`, {
-        headers: { cookie: "pdpp_owner_session=test", accept: "text/html" },
+      new NextRequest(url, {
+        headers: { cookie: "pdpp_owner_session=test", accept: "text/html", host: url.host },
       })
     )
     assert.equal(response.status, 302)
@@ -174,12 +212,12 @@ test("PAR and pending approval consent preserve the AS response and owner sessio
     const upstream = requests.at(-1)
     assert.ok(upstream)
     assert.equal(new URL(upstream.url).pathname, "/consent")
-    assert.equal(new URL(upstream.url).search, `?${query}`)
+    assert.equal(new URL(upstream.url).search, url.search)
     assert.equal(upstream.headers.get("cookie"), "pdpp_owner_session=test")
-    assert.equal(upstream.headers.get("x-forwarded-host"), "console.test")
-    assert.equal(upstream.headers.get("x-forwarded-proto"), "http")
+    assert.equal(upstream.headers.get("x-forwarded-host"), url.host)
+    assert.equal(upstream.headers.get("x-forwarded-proto"), url.protocol.slice(0, -1))
   }
-  assert.equal(requests.length, 2)
+  assert.equal(requests.length, destinations.length)
 })
 
 test("challenge consent and incomplete requests stay with the console page", async (t) => {

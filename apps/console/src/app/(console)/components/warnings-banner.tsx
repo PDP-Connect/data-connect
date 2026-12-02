@@ -24,16 +24,16 @@ export function WarningsBanner({ warnings }: { warnings: CanonicalReadWarning[] 
   return (
     <div
       aria-live="polite"
-      className="mb-4 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2"
+      className="mb-4 rounded-md border border-warning/40 bg-warning-tint px-3 py-2"
       role="status"
     >
-      <p className="pdpp-eyebrow mb-1 text-amber-700 dark:text-amber-300">
+      <p className="pdpp-eyebrow mb-1 text-warning">
         {warnings.length === 1 ? "Read warning" : `${warnings.length} read warnings`}
       </p>
       <ul className="pdpp-caption space-y-0.5">
         {warnings.map((w) => (
           <li className="text-foreground" key={warningKey(w)}>
-            <code className="font-mono text-amber-700 dark:text-amber-300">{w.code}</code>
+            <code className="font-mono text-warning">{w.code}</code>
             {w.dropped_parameter ? (
               <>
                 {" "}

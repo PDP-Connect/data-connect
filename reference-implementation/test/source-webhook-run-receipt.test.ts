@@ -21,6 +21,7 @@ import {
   createSqliteSchedulerStore,
   type SchedulerStore,
 } from "../server/stores/scheduler-store.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const CONNECTOR_ID = "source-webhook-receipt-test";
 const CONNECTOR_ALIAS = "source-webhook-receipt-test-legacy-alias";
@@ -259,9 +260,9 @@ test("SQLite source-webhook controller receipt canonicalizes an alias across res
 });
 
 test("Postgres source-webhook controller receipt canonicalizes an alias across response loss and terminal cleanup", {
-  skip: process.env.PDPP_TEST_POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL unset",
+  skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset",
 }, async (t) => {
-  const databaseUrl = process.env.PDPP_TEST_POSTGRES_URL;
+  const databaseUrl = configuredPostgresTestUrl;
   assert.ok(databaseUrl, "Postgres URL is configured when this test runs");
   const sourceIdPrefix = "pg_source_webhook_receipt";
   await initPostgresStorage({ backend: "postgres", databaseUrl });

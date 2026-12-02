@@ -24,13 +24,17 @@ import {
 import { dirname, join, resolve, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { crashPoint } from "../crash-point.ts";
+import { currentConnectorInstallId } from "../connector-id-rename-migration.ts";
+import { assertCurrentStorageGeneration, currentStorageGeneration } from "../storage-generation.ts";
 import { canonicalConnectorKey } from "../connector-key.ts";
 import { BindingDeclarationError, parseManifestJsonText } from "../../runtime/binding-declarations.ts";
 import { snapshotSourceDeclaration } from "../source-declaration.ts";
 import {
   assertConnectorLifecycleAvailable,
   clearConnectorLifecycleUninstalled,
+  isConnectorLifecycleUninstalled,
   markConnectorLifecycleUninstalled,
+  migrateConnectorLifecycleUninstallMarkers,
   withConnectorLifecycleLock,
 } from "../connector-lifecycle-lock.ts";
 import {
@@ -40,14 +44,8 @@ import {
   writeConnectorUninstallJournal,
   type ConnectorUninstallRootMove,
 } from "../connector-uninstall-journal.ts";
+import { ADD_RELEASE_CHANGED, ADD_RELEASE_NOT_OFFERED, isAddInstallTarget } from "./add-install-policy.ts";
 import { acquireDirectoryLock, type DirectoryLock } from "./directory-lock.ts";
-import {
-  discardRepairBackup,
-  installTransactionPrefix,
-  removeFolderOrExplain,
-  replaceRoot,
-  restoreAbandonedRoot,
-} from "./root-swap.ts";
 import {
   checkConfinedFile,
   createFileLocalConnectorSourceStore,
@@ -111,6 +109,41 @@ export interface ConnectorCatalogSnapshot {
   readonly generatedAt?: string;
 }
 
+/** The same published target used by the owner install action. */
+export function connectorCatalogInstallTarget(
+  entries: readonly ConnectorCatalogEntry[],
+  connectorId: string
+): ConnectorCatalogEntry | undefined {
+  return entries.find((entry) => entry.connector_id === connectorId && entry.latest === true);
+}
+
+/** The catalog as served: `fresh` is false when it is the kept copy of an earlier verified fetch. */
+export interface ConnectorCatalogView {
+  readonly entries: readonly ConnectorCatalogEntry[];
+  readonly fetchedAt: string | null;
+  readonly fresh: boolean;
+}
+
+/**
+ * How long one refresh may take before a kept catalog is served instead.
+ * Comparable clients fall back after one failed attempt of 5-60 s, 30 s typical
+ * (Home Assistant, HACS, Homebrew, apt, dnf); divan/software-supply-chain/
+ * when-a-remote-add-on-registry-is-unreachable-shipping-clients-keep-the-last-good-local-catalog-...
+ * Limits a refresh when a kept catalog exists; installs keep the full retry ladder.
+ */
+export const CATALOG_FALLBACK_WAIT_MS = 12_000;
+const CATALOG_OFFER_WAIT_MS = 10_000;
+const CATALOG_FAILURE_HOLD_MS = 30_000;
+
+/**
+ * After a refresh fails to reach the registry, serve the kept catalog at once
+ * for this long instead of waiting again on every read (the clients above
+ * refresh on a schedule, not on every page view).
+ */
+export const CATALOG_RETRY_QUIET_MS = 60_000;
+
+const CATALOG_SNAPSHOT_FILE = "connector-catalog-snapshot.json";
+
 interface InstallerCore {
   DEFAULT_OCI_SIGSTORE_CERTIFICATE_IDENTITY: string;
   fetchCatalog: (options: Record<string, unknown>) => Promise<unknown>;
@@ -138,6 +171,7 @@ export async function reconcileConnectorUninstalls(
   store: ConnectorInstallStore,
   removeActivation: (connectorId: string) => Promise<void>
 ): Promise<void> {
+  migrateConnectorLifecycleUninstallMarkers(dataDir);
   for (const connectorId of listConnectorUninstallJournalIds(dataDir)) {
     await withConnectorLifecycleLock(dataDir, connectorId, async () => {
       const result = await reconcileConnectorUninstallJournal(dataDir, connectorId, {
@@ -426,11 +460,10 @@ function removePublishedRootSafely(root: string, dataDir: string, connectorId: s
   }
   try {
     assertNoSymlinkComponents(root);
+    rmSync(root, { force: true, recursive: true });
   } catch {
     // Never follow a path that became symlinked while compensating a failed install.
-    return;
   }
-  removeFolderOrExplain(root);
 }
 
 function assertStoredRecordMetadata(active: ConnectorInstallRecord): void {
@@ -854,102 +887,54 @@ export interface InstalledManifestProvenance {
 
 export type RegisterInstalledManifest = (
   manifest: Record<string, unknown>,
-  provenance: InstalledManifestProvenance
+  provenance: InstalledManifestProvenance,
+  options?: { skipIfAlreadyRegistered?: boolean }
 ) => Promise<unknown>;
 
 function installedManifestProvenance(record: ConnectorInstallRecord): InstalledManifestProvenance {
   return { sourceDeclarationVerified: record.sourceDeclarationSha256 !== undefined };
 }
 
-/**
- * Retained records are copies of active records, kept when another digest becomes active. Selecting
- * that digest again then reuses its root, which a run may still be using, instead of deleting it and
- * downloading it again. Only a record that was trusted as active is retained: a root that was never
- * active has none, so nothing it contains vouches for itself. The record is read only as a regular
- * file inside the retained directory; a symbolic link reads as absent, because whoever planted it
- * chose the hashes.
- */
-function retainedRecordDir(dataDir: string): string {
-  return join(dataDir, "connectors", ".retained");
-}
-
-function retainedRecordName(connectorId: string, digest: string): string {
-  return `${connectorId}-${digest.replace(":", "-")}.json`;
-}
-
-function retainRecord(dataDir: string, record: ConnectorInstallRecord): void {
-  const dir = retainedRecordDir(dataDir);
-  assertNoSymlinkComponents(dir);
-  mkdirSync(dir, { recursive: true });
-  assertNoSymlinkComponents(dir);
-  const path = join(dir, retainedRecordName(record.connectorId, record.digest));
-  writeFileSync(`${path}.${process.pid}.tmp`, `${JSON.stringify(record)}\n`, { mode: 0o600 });
-  renameSync(`${path}.${process.pid}.tmp`, path);
-}
-
-/** The retained record of `entry`'s digest, verified against the bytes now at `root`; null otherwise. */
-function verifiedRetainedRecord(
+async function reuseExistingInstall(
   root: string,
   entry: ConnectorCatalogEntry,
-  dataDir: string
-): ConnectorInstallRecord | null {
-  try {
-    const dir = retainedRecordDir(dataDir);
-    assertNoSymlinkComponents(dir);
-    const file = checkConfinedFile(dir, retainedRecordName(entry.connector_id, entry.digest), "Retained record");
-    // The record holds the profile (at most MAX_CONFIG_BYTES) and a few short fields.
-    const retained: ConnectorInstallRecord = JSON.parse(readConfinedFile(file, 2 * MAX_CONFIG_BYTES).toString("utf8"));
+  existing: ConnectorInstallRecord | null,
+  previousActive: ConnectorInstallRecord | null,
+  dataDir: string,
+  registerManifest: RegisterInstalledManifest,
+  store: ConnectorInstallStore,
+  signal: AbortSignal
+): Promise<ConnectorInstallRecord> {
+  if (existing) {
     if (
-      retained.digest !== entry.digest ||
-      (entry.config_digest !== undefined && retained.configDigest !== entry.config_digest)
+      existing.digest !== entry.digest ||
+      (entry.config_digest !== undefined && existing.configDigest !== entry.config_digest) ||
+      resolve(existing.root) !== resolve(root)
     ) {
-      return null;
+      throw new Error("Connector digest root already exists without a matching active record.");
     }
-    return verifyStoredRecord(root, { ...retained, root }, dataDir);
-  } catch {
-    return null;
   }
-}
-
-/**
- * Makes a verified record the active install and registers its manifest. Every install path ends here:
- * a fresh publication, the reuse of an active or retained record and a repair. The record's hashes come
- * from a verified artifact or from a record that was trusted as active, never from the folder they
- * describe. The record it replaces is retained. A failure before the registry commits puts the previous
- * active record (or none) back.
- */
-async function activateVerifiedRecord(options: {
-  readonly dataDir: string;
-  readonly previousActive: ConnectorInstallRecord | null;
-  readonly record: ConnectorInstallRecord;
-  readonly registerManifest: RegisterInstalledManifest;
-  readonly signal: AbortSignal;
-  readonly store: ConnectorInstallStore;
-}): Promise<ConnectorInstallRecord> {
-  const { previousActive, record, signal, store } = options;
+  const reusable = existing ?? { ...readVerifiedRecord(root, entry), root };
+  const verified = verifyStoredRecord(root, reusable, dataDir);
+  signal.throwIfAborted();
+  await store.activate(verified);
+  crashPoint("connector-install:after-activate");
   try {
-    const verified = verifyStoredRecord(record.root, record, options.dataDir);
-    signal.throwIfAborted();
-    if (previousActive && previousActive.digest !== verified.digest) {
-      retainRecord(options.dataDir, previousActive);
-    }
-    await store.activate(verified);
-    crashPoint("connector-install:after-activate");
     // Last abort point. registerManifest commits the registry manifest on its
     // own connection; rolling back the activation after that would leave the
     // two disagreeing, so a deadline during or after it lets the install finish.
     signal.throwIfAborted();
-    await options.registerManifest(verified.manifest, installedManifestProvenance(verified));
+    await registerManifest(verified.manifest, installedManifestProvenance(verified));
     crashPoint("connector-install:after-register");
-    return verified;
   } catch (error) {
     if (previousActive) {
       await store.activate(previousActive);
     } else {
-      await store.deactivate(record.connectorId);
+      await store.deactivate(entry.connector_id);
     }
     throw error;
   }
+  return verified;
 }
 
 /**
@@ -968,7 +953,7 @@ type InstallArtifactResult =
   | void;
 
 /** Legacy installers report a config digest string or nothing; the sidecar digest is then optional. */
-type InstallArtifact = (
+export type InstallArtifact = (
   root: string,
   entry: ConnectorCatalogEntry,
   signal: AbortSignal
@@ -984,94 +969,92 @@ function installResultOf(result: InstallArtifactResult): {
   return result ? { configDigest: result.configDigest, sourceDeclarationSha256: result.sourceDeclarationSha256 } : {};
 }
 
-interface PublicationOptions {
+async function installStagedEntry(options: {
   readonly connectorId: string;
   readonly dataDir: string;
   readonly entry: ConnectorCatalogEntry;
   readonly existing: ConnectorInstallRecord | null;
   readonly installArtifact: InstallArtifact;
   readonly registerManifest: RegisterInstalledManifest;
+  readonly replaceOrphan: boolean;
   readonly root: string;
   readonly signal: AbortSignal;
   readonly store: ConnectorInstallStore;
-}
-
-/**
- * Stages the artifact in a transaction beside the root and reads its verified record (rooted at the
- * staged copy), then hands it to `use`. The transaction is removed when `use` settles.
- */
-async function withStagedArtifact<T>(
-  options: PublicationOptions,
-  use: (staged: ConnectorInstallRecord) => Promise<T>
-): Promise<T> {
-  const transaction = mkdtempSync(join(dirname(options.root), installTransactionPrefix(options.root)));
+}): Promise<ConnectorInstallRecord> {
+  const transaction = mkdtempSync(join(dirname(options.root), `.${options.entry.digest.replace(":", "-")}-install-`));
+  const staged = join(transaction, "next");
+  let published = false;
   try {
-    const staged = join(transaction, "next");
     const installed = installResultOf(await options.installArtifact(staged, options.entry, options.signal));
     options.signal.throwIfAborted();
     const verifiedEntry = installed.configDigest
       ? { ...options.entry, config_digest: installed.configDigest }
       : options.entry;
     assertCatalogEntry(verifiedEntry, options.connectorId, options.entry.digest);
-    return await use(readVerifiedRecord(staged, verifiedEntry, installed.sourceDeclarationSha256));
+    const record = readVerifiedRecord(staged, verifiedEntry, installed.sourceDeclarationSha256);
+    if (options.replaceOrphan && existsSync(options.root)) {
+      // The install locks are held and no active record points here. A
+      // stopped install can leave this root behind. Replace it only after
+      // freshly verifying the catalog-pinned download.
+      assertNoSymlinkComponents(options.root);
+      renameSync(options.root, join(transaction, "orphan"));
+    }
+    renameSync(staged, options.root);
+    published = true;
+    const active = { ...record, root: options.root };
+    const verifiedActive = verifyStoredRecord(options.root, active, options.dataDir);
+    await options.store.activate(verifiedActive);
+    crashPoint("connector-install:after-activate");
+    // Last abort point: see reuseExistingInstall.
+    options.signal.throwIfAborted();
+    await options.registerManifest(verifiedActive.manifest, installedManifestProvenance(verifiedActive));
+    crashPoint("connector-install:after-register");
+    return verifiedActive;
+  } catch (error) {
+    if (published) {
+      if (options.existing) {
+        await options.store.activate(options.existing);
+      } else {
+        await options.store.deactivate(options.connectorId);
+      }
+      removePublishedRootSafely(options.root, options.dataDir, options.connectorId, options.entry.digest);
+    }
+    throw error;
   } finally {
     rmSync(transaction, { force: true, recursive: true });
   }
 }
 
-/** Ordinary publication: move the staged copy to the free root, then activate. A failure removes the root. */
-async function publishStaged(
-  staged: ConnectorInstallRecord,
-  options: PublicationOptions
-): Promise<ConnectorInstallRecord> {
-  renameSync(staged.root, options.root);
-  crashPoint("connector-install:after-publish");
-  try {
-    const record = { ...staged, root: options.root };
-    return await activateVerifiedRecord({ ...options, previousActive: options.existing, record });
-  } catch (error) {
-    try {
-      removePublishedRootSafely(options.root, options.dataDir, options.connectorId, options.entry.digest);
-    } catch (removeError) {
-      const removal = removeError instanceof Error ? removeError.message : String(removeError);
-      const original = error instanceof Error ? error.message : String(error);
-      throw new Error(`${original}; ${removal}`, { cause: error });
-    }
-    throw error;
-  }
-}
+type ReconciledInstall =
+  | { readonly connectorId: string; readonly digest: string; readonly status: "installed" }
+  | { readonly connectorId: string; readonly digest: string; readonly status: "failed"; readonly error: unknown };
 
-function prepareConnectorDir(dataDir: string, connectorId: string): string {
-  assertNoSymlinkComponents(dataDir);
-  const connectorsDir = join(dataDir, "connectors");
-  assertNoSymlinkComponents(connectorsDir);
-  mkdirSync(connectorsDir, { recursive: true });
-  const connectorDir = join(connectorsDir, connectorId);
-  assertNoSymlinkComponents(connectorDir);
-  mkdirSync(connectorDir, { recursive: true });
-  assertNoSymlinkComponents(connectorDir);
-  return connectorDir;
-}
+export class ConnectorAddInstallRefusal extends Error {
+  readonly code: typeof ADD_RELEASE_CHANGED | typeof ADD_RELEASE_NOT_OFFERED;
 
-/**
- * A kill during a repair, after the recorded root was moved aside and before the replacement was
- * published, leaves the active record naming a missing root. Put the saved root back before the
- * install looks at the root, so the retry does not depend on a new download.
- */
-function restoreAbandonedActiveRoot(existing: ConnectorInstallRecord | null, connectorDir: string): void {
-  if (!existing || existsSync(existing.root) || resolve(existing.root) !== resolve(connectorDir, existing.digest)) {
-    return;
-  }
-  try {
-    restoreAbandonedRoot(existing.root);
-  } catch {
-    // The install then publishes the verified artifact, as it does for any missing root.
+  constructor(code: ConnectorAddInstallRefusal["code"], message: string) {
+    super(message);
+    this.code = code;
+    this.name = "ConnectorAddInstallRefusal";
   }
 }
 
 export interface ConnectorInstallService {
   catalog: () => Promise<readonly ConnectorCatalogEntry[]>;
-  install: (connectorId: string, digest: string) => Promise<ConnectorInstallRecord>;
+  /** Like `catalog`, plus whether the list is fresh and when it was fetched. */
+  catalogView?: (options?: { retainUntilObserved?: boolean; retryToken?: string }) => Promise<ConnectorCatalogView>;
+  releaseCatalogView?: (read: Promise<ConnectorCatalogView>) => void;
+  /** Last verified catalog for read-only projections. Does not refresh it. */
+  peekVerifiedCatalog?: () => ConnectorCatalogView | null;
+  /** Whether reconciliation has admitted an automatic restore for this connector. */
+  isConnectorRestorePending?: (connectorId: string) => boolean;
+  reconcileMissingInstalls?: (
+    connectorIds: readonly string[],
+    report: (result: ReconciledInstall) => void,
+    signal?: AbortSignal,
+    onPendingChange?: () => void
+  ) => Promise<void>;
+  install: (connectorId: string, digest: string, mode?: "add" | "pinned") => Promise<ConnectorInstallRecord>;
   resolveManifestFromCatalog?: (connectorId: string) => Promise<Record<string, unknown> | null>;
   inspectSelected: (connectorId: string) => Promise<SelectedConnectorArtifact>;
   /** Ids of active installs, read from the store without verifying their bytes. */
@@ -1089,9 +1072,20 @@ export interface ConnectorInstallService {
 export function createConnectorInstallService(options: {
   readonly dataDir?: string;
   readonly store?: ConnectorInstallStore;
-  readonly catalogLoader?: () => Promise<readonly ConnectorCatalogEntry[] | ConnectorCatalogSnapshot>;
+  readonly catalogLoader?: (context?: {
+    /** True for bounded catalog views: make one attempt and give up fast. */
+    readonly bounded: boolean;
+  }) => Promise<readonly ConnectorCatalogEntry[] | ConnectorCatalogSnapshot>;
+  /** Test seam for the in-memory catalog read window. */
+  readonly catalogTtlMs?: number;
+  /** Test seam for CATALOG_FALLBACK_WAIT_MS. */
+  readonly catalogFallbackWaitMs?: number;
+  /** Test seam for CATALOG_RETRY_QUIET_MS. */
+  readonly catalogRetryQuietMs?: number;
   /** Test seam; production always delegates OCI verification to the pinned core. */
   readonly installArtifact?: InstallArtifact;
+  /** Test seam; production fetches and verifies the latest artifact's manifest through the pinned core. */
+  readonly fetchCatalogManifest?: (entry: ConnectorCatalogEntry) => Promise<unknown>;
   readonly localSourceStore?: LocalConnectorSourceStore;
   /** Runs inside the install locks, so it must be bounded: persist the manifest, nothing O(records). */
   readonly registerManifest: RegisterInstalledManifest;
@@ -1118,16 +1112,76 @@ export function createConnectorInstallService(options: {
   // Local sources are owner state, read by the run path from PDPP_DATA_DIR, not
   // preloaded install state: do not follow PDPP_CONNECTOR_PRELOAD_DIR here.
   const localSourceStore = options.localSourceStore || createFileLocalConnectorSourceStore(options.dataDir);
-  let verifiedCatalog: { entries: readonly ConnectorCatalogEntry[]; refreshAt: number } | undefined;
-  let catalogRefresh: Promise<readonly ConnectorCatalogEntry[]> | undefined;
-  const catalogTtlMs = connectorCatalogTtlMs();
-  const loadCatalog = async (): Promise<readonly ConnectorCatalogEntry[]> => {
+  const pendingRestores = new Map<string, { signal: AbortSignal | undefined }>();
+  let catalogRefresh: Promise<ConnectorCatalogView> | undefined;
+  let catalogViewRefresh: Promise<ConnectorCatalogView> | undefined;
+  let catalogViewRetained = false;
+  let catalogViewFailedAt: number | undefined;
+  let catalogViewRetryToken: string | undefined;
+  let catalogViewFallback: ConnectorCatalogView | undefined;
+  let verifiedCatalog: { view: ConnectorCatalogView; refreshAt: number } | undefined;
+  const catalogTtlMs = options.catalogTtlMs ?? connectorCatalogTtlMs();
+  const snapshotPath = join(dataDir, CATALOG_SNAPSHOT_FILE);
+  const fallbackWaitMs = options.catalogFallbackWaitMs ?? CATALOG_FALLBACK_WAIT_MS;
+  const retryQuietMs = options.catalogRetryQuietMs ?? CATALOG_RETRY_QUIET_MS;
+  let quietUntil = 0;
+  let registryReachFailure: unknown;
+  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: One catalog read owns the rollback floor, freshness and fallback decisions.
+  const loadCatalog = async (requireFresh: boolean, bounded = false, signal?: AbortSignal): Promise<ConnectorCatalogView> => {
+    const generation = currentStorageGeneration();
     const release = acquireCatalogStateLock(dataDir);
     try {
       const previousHighWater = await store.getCatalogHighWater();
-      const loaded = options.catalogLoader
-        ? await options.catalogLoader()
-        : await loadCatalogFromPinnedCore(previousHighWater);
+      signal?.throwIfAborted();
+      const keptSnapshot = readCatalogSnapshotFile(dataDir);
+      // The snapshot can advance before its mark write succeeds. Once kept,
+      // its verified timestamp must also prevent a subsequent registry rollback.
+      const rollbackFloor =
+        keptSnapshot?.generatedAt &&
+        Number.isFinite(Date.parse(keptSnapshot.generatedAt)) &&
+        (!previousHighWater ||
+          !Number.isFinite(Date.parse(previousHighWater)) ||
+          Date.parse(keptSnapshot.generatedAt) > Date.parse(previousHighWater))
+          ? keptSnapshot.generatedAt
+          : previousHighWater;
+      const kept = keptWithinHighWater(keptSnapshot, previousHighWater);
+      if (bounded && !requireFresh && kept) {
+        catalogViewFallback = { entries: kept.entries, fetchedAt: kept.fetchedAt, fresh: false };
+      }
+      if (!requireFresh && kept && Date.now() < quietUntil) {
+        return { entries: kept.entries, fetchedAt: kept.fetchedAt, fresh: false };
+      }
+      let loaded: readonly ConnectorCatalogEntry[] | ConnectorCatalogSnapshot;
+      const waitMs = bounded || (kept && !requireFresh) ? fallbackWaitMs : null;
+      try {
+        const read = (isBounded: boolean, deadlineSignal?: AbortSignal) => options.catalogLoader
+          ? options.catalogLoader({ bounded: isBounded })
+          : loadCatalogFromPinnedCore(rollbackFloor, isBounded, bounded && !requireFresh ? CATALOG_OFFER_WAIT_MS : waitMs, deadlineSignal);
+        if (bounded && !requireFresh && signal) {
+          signal.throwIfAborted();
+          loaded = await Promise.race([
+            read(true, signal),
+            new Promise<never>((_, reject) => {
+              signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+            }),
+          ]);
+        } else {
+          loaded = await withinCatalogWait(read, waitMs);
+        }
+      } catch (error) {
+        // Only "could not reach the registry" falls back. A verification
+        // failure (signature, rollback, shape) must still fail.
+        if (!requireFresh && kept && isRegistryUnreachable(error)) {
+          registryReachFailure = error;
+          quietUntil = Date.now() + retryQuietMs;
+          console.error(
+            "[connector-install] Connector catalog refresh failed; serving the last verified copy.",
+            error
+          );
+          return { entries: kept.entries, fetchedAt: kept.fetchedAt, fresh: false };
+        }
+        throw error;
+      }
       const snapshot: ConnectorCatalogSnapshot = Array.isArray(loaded)
         ? { entries: loaded as readonly ConnectorCatalogEntry[] }
         : (loaded as ConnectorCatalogSnapshot);
@@ -1147,115 +1201,189 @@ export function createConnectorInstallService(options: {
         throw new Error("Verified connector catalog has an invalid generated_at timestamp.");
       }
       if (
-        snapshot.generatedAt &&
-        previousHighWater &&
-        Number.isFinite(Date.parse(previousHighWater)) &&
-        Date.parse(snapshot.generatedAt) < Date.parse(previousHighWater)
+        rollbackFloor &&
+        Number.isFinite(Date.parse(rollbackFloor)) &&
+        (!snapshot.generatedAt || Date.parse(snapshot.generatedAt) < Date.parse(rollbackFloor))
       ) {
         throw new Error("Catalog rollback refused by high-water mark.");
       }
+      // Keep the list before raising the mark: a stop between the two leaves a
+      // kept list at least as new as the mark, never older.
+      const fetchedAt = new Date().toISOString();
+      signal?.throwIfAborted();
+      assertCurrentStorageGeneration(generation);
+      writeCatalogSnapshotFile(snapshotPath, {
+        entries: snapshot.entries,
+        fetchedAt,
+        ...(snapshot.generatedAt ? { generatedAt: snapshot.generatedAt } : {}),
+      });
       await store.setCatalogHighWater(highWater);
-      return snapshot.entries;
+      return { entries: snapshot.entries, fetchedAt, fresh: true };
     } finally {
       release();
     }
   };
-  const refreshCatalog = (): Promise<readonly ConnectorCatalogEntry[]> => {
-    // Concurrent callers share one fetch. Only verified output reaches
-    // verifiedCatalog (refreshAt: epoch ms when catalog() fetches again). A
-    // failure throws, so install and update never act on an older copy; it is
-    // logged and moves refreshAt once, whoever started the fetch.
-    catalogRefresh ??= loadCatalog()
-      .then(
-        (entries) => {
-          verifiedCatalog = { entries, refreshAt: Date.now() + catalogTtlMs };
-          return entries;
-        },
-        (error: unknown) => {
-          if (verifiedCatalog) {
-            verifiedCatalog = { entries: verifiedCatalog.entries, refreshAt: Date.now() + catalogTtlMs };
-            console.error(
-              "[connector-install] Connector catalog refresh failed; serving the last verified copy.",
-              error
-            );
+  const refreshCatalog = async (requireFresh = false, bounded = false, signal?: AbortSignal): Promise<ConnectorCatalogView> => {
+    const refresh = catalogRefresh ?? loadCatalog(requireFresh, bounded, signal).then(
+      (view) => {
+        if (view.fresh) {
+          verifiedCatalog = { view, refreshAt: Date.now() + catalogTtlMs };
+          if (catalogViewFailedAt !== undefined) {
+            catalogViewRefresh = undefined;
+            catalogViewRetained = false;
+            catalogViewFailedAt = undefined;
           }
-          throw error;
+          quietUntil = 0;
+          registryReachFailure = undefined;
         }
-      )
-      .finally(() => {
-        catalogRefresh = undefined;
-      });
-    return catalogRefresh;
-  };
-  const catalog = async (): Promise<readonly ConnectorCatalogEntry[]> => {
-    // Read path for GET /v1/owner/connector-install/catalog, which the console
-    // requests on every render of Add a source. If a refresh fails, the last
-    // verified copy keeps being served. The failure is logged once, in refreshCatalog.
-    if (verifiedCatalog && Date.now() < verifiedCatalog.refreshAt) {
-      return verifiedCatalog.entries;
-    }
-    try {
-      return await refreshCatalog();
-    } catch (error) {
-      if (!verifiedCatalog) {
+        return view;
+      },
+      (error: unknown) => {
+        // Verification failures must remain visible even within the read window.
+        if (isRegistryUnreachable(error)) {
+          registryReachFailure = error;
+        } else {
+          verifiedCatalog = undefined;
+          quietUntil = 0;
+        }
         throw error;
       }
-      return verifiedCatalog.entries;
+    );
+    catalogRefresh = refresh;
+    try {
+      return await refresh;
+    } finally {
+      if (catalogRefresh === refresh) {
+        catalogRefresh = undefined;
+      }
     }
+  };
+  const catalogView = ({ retainUntilObserved = false, retryToken }: { retainUntilObserved?: boolean; retryToken?: string } = {}): Promise<ConnectorCatalogView> => {
+    const newRetry = retryToken !== undefined && retryToken !== catalogViewRetryToken;
+    if (retryToken !== undefined) { catalogViewRetryToken = retryToken; }
+    if (catalogViewFailedAt !== undefined && (newRetry || Date.now() - catalogViewFailedAt >= CATALOG_FAILURE_HOLD_MS)) {
+      catalogViewRefresh = undefined;
+      catalogViewRetained = false;
+      catalogViewFailedAt = undefined;
+    }
+    // Add a source reads on every render; a verified memory hit needs no lock or fetch.
+    if (!catalogViewRefresh && verifiedCatalog && Date.now() < verifiedCatalog.refreshAt) {
+      return Promise.resolve(verifiedCatalog.view);
+    }
+    if (retainUntilObserved) { catalogViewRetained = true; }
+    if (!catalogViewRefresh) {
+      catalogViewFallback = undefined;
+      const read = withinCatalogWait(
+        (_bounded, signal) => refreshCatalog(false, true, signal),
+        Math.min(fallbackWaitMs, CATALOG_OFFER_WAIT_MS),
+        () => catalogViewFallback,
+      );
+      catalogViewRefresh = read;
+      const clearUnretained = () => {
+        if (!catalogViewRetained && catalogViewRefresh === read) { catalogViewRefresh = undefined; }
+      };
+      // biome-ignore lint/complexity/noVoid: cleanup handles both outcomes without creating an unhandled rejection.
+      void read.then(clearUnretained, () => {
+        if (catalogViewRetained && catalogViewRefresh === read) {
+          catalogViewFailedAt = Date.now();
+        } else {
+          clearUnretained();
+        }
+      });
+    }
+    return catalogViewRefresh;
+  };
+  const releaseCatalogView = (read: Promise<ConnectorCatalogView>): void => {
+    if (catalogViewRefresh === read) {
+      catalogViewRetained = false;
+      catalogViewRefresh = undefined;
+      catalogViewFailedAt = undefined;
+    }
+  };
+  const catalog = async (): Promise<readonly ConnectorCatalogEntry[]> => (await catalogView()).entries;
+  const freshCatalog = async (lockedInstallSignal?: AbortSignal): Promise<readonly ConnectorCatalogEntry[]> => {
+    if (lockedInstallSignal) {
+      // A refresh already in flight may have fetched its catalog before the
+      // Add request acquired the lifecycle lock.
+      await catalogRefresh?.catch(() => undefined);
+      lockedInstallSignal.throwIfAborted();
+    }
+    let view = await refreshCatalog(true, false, lockedInstallSignal);
+    if (!view.fresh) view = await refreshCatalog(true, false, lockedInstallSignal);
+    if (!view.fresh) throw registryReachFailure;
+    return view.entries;
+  };
+  const addInstallEntry = async (connectorId: string, digest: string, signal: AbortSignal): Promise<ConnectorCatalogEntry> => {
+    const latest = connectorCatalogInstallTarget(await freshCatalog(signal), connectorId);
+    if (latest && latest.digest !== digest) {
+      throw new ConnectorAddInstallRefusal(ADD_RELEASE_CHANGED, "A newer version of this service is available.");
+    }
+    if (!latest || !isAddInstallTarget(latest)) {
+      throw new ConnectorAddInstallRefusal(ADD_RELEASE_NOT_OFFERED, "This service is no longer available to add.");
+    }
+    assertCatalogEntry(latest, connectorId, digest);
+    return latest;
   };
   const installEntryCore = async (
     connectorId: string,
     entry: ConnectorCatalogEntry,
-    signal: AbortSignal
+    existing: ConnectorInstallRecord | null,
+    signal: AbortSignal,
+    replaceOrphan: boolean
   ): Promise<ConnectorInstallRecord> => {
       const root = join(dataDir, "connectors", connectorId, entry.digest);
-      const connectorDir = prepareConnectorDir(dataDir, connectorId);
-      const existing = await store.getActive(connectorId);
-      restoreAbandonedActiveRoot(existing, connectorDir);
-      const publication: PublicationOptions = {
+      if (existsSync(root)) {
+        if (existing && existing.digest === entry.digest && resolve(existing.root) === resolve(root)) {
+          const inspected = await inspectActiveConnector(store, connectorId);
+          if (inspected.status === "active") {
+          return await reuseExistingInstall(
+            root,
+            entry,
+            existing,
+            existing,
+            dataDir,
+            options.registerManifest,
+            store,
+            signal
+          );
+          }
+          removePublishedRootSafely(root, dataDir, connectorId, entry.digest);
+          if (existsSync(root)) {
+            throw new Error("Connector digest root already exists without a matching active record.");
+          }
+        } else if (existing) {
+          return await reuseExistingInstall(
+            root,
+            entry,
+            null,
+            existing,
+            dataDir,
+            options.registerManifest,
+            store,
+            signal
+          );
+        }
+      }
+      assertNoSymlinkComponents(dataDir);
+      const connectorsDir = join(dataDir, "connectors");
+      assertNoSymlinkComponents(connectorsDir);
+      mkdirSync(connectorsDir, { recursive: true });
+      const connectorDir = join(connectorsDir, connectorId);
+      assertNoSymlinkComponents(connectorDir);
+      mkdirSync(connectorDir, { recursive: true });
+      assertNoSymlinkComponents(connectorDir);
+      return await installStagedEntry({
         connectorId,
         dataDir,
         entry,
         existing,
         installArtifact: options.installArtifact ?? installPinnedArtifact,
         registerManifest: options.registerManifest,
+        replaceOrphan,
         root,
         signal,
         store,
-      };
-      const recorded = existing?.digest === entry.digest && resolve(existing.root) === resolve(root);
-      if (recorded && existsSync(root)) {
-        if (entry.config_digest !== undefined && existing.configDigest !== entry.config_digest) {
-          throw new Error("Connector digest root already exists without a matching active record.");
-        }
-        if ((await inspectActiveConnector(store, connectorId)).status === "active") {
-          discardRepairBackup(root);
-          return await activateVerifiedRecord({ ...publication, previousActive: existing, record: existing });
-        }
-        // The recorded root no longer verifies. It is set aside only once the replacement is staged.
-        try {
-          assertNoSymlinkComponents(root);
-        } catch (error) {
-          throw new Error(
-            `The connector folder ${root} is a symbolic link, which the installer will not delete. Remove the link by hand, then install again.`,
-            { cause: error }
-          );
-        }
-        return await withStagedArtifact(publication, (staged) =>
-          replaceRoot(root, () => publishStaged(staged, publication))
-        );
-      }
-      // No active record covers a root found here. An earlier active digest has a retained record;
-      // otherwise a kill between publish and activation left it, and its own bytes cannot vouch for it.
-      const retained = verifiedRetainedRecord(root, entry, dataDir);
-      if (retained) {
-        return await activateVerifiedRecord({ ...publication, previousActive: existing, record: retained });
-      }
-      removePublishedRootSafely(root, dataDir, connectorId, entry.digest);
-      if (existsSync(root)) {
-        throw new Error("Connector digest root already exists without a matching active record.");
-      }
-      return await withStagedArtifact(publication, (staged) => publishStaged(staged, publication));
+      });
   };
   const installTimeoutMs = options.installTimeoutMs ?? connectorInstallTimeoutMs();
   const derivedRepairs = new Map<string, Promise<void>>();
@@ -1279,9 +1407,19 @@ export function createConnectorInstallService(options: {
       if (derivedRepairs.get(record.connectorId) === next) derivedRepairs.delete(record.connectorId);
     });
   };
-  const installEntry = async (connectorId: string, entry: ConnectorCatalogEntry): Promise<ConnectorInstallRecord> => {
+  function installEntry(
+    connectorId: string, target: ConnectorCatalogEntry | { addDigest: string }
+  ): Promise<ConnectorInstallRecord>;
+  function installEntry(
+    connectorId: string, entry: ConnectorCatalogEntry, onlyIfMissing: true, stopSignal?: AbortSignal
+  ): Promise<ConnectorInstallRecord | null>;
+  async function installEntry(
+    connectorId: string, target: ConnectorCatalogEntry | { addDigest: string }, onlyIfMissing = false,
+    stopSignal?: AbortSignal
+  ): Promise<ConnectorInstallRecord | null> {
     const lock = acquireInstallLock(dataDir);
     const deadline = new AbortController();
+    const signal = stopSignal ? AbortSignal.any([deadline.signal, stopSignal]) : deadline.signal;
     // A deadline that passes while the install still waits for the lifecycle
     // lock ends the wait, and the install fence goes with it. Once the work
     // has started, the fence is released only when the work settles: an
@@ -1292,35 +1430,123 @@ export function createConnectorInstallService(options: {
           dataDir,
           connectorId,
           async () => {
-            deadline.signal.throwIfAborted();
-            const record = await installEntryCore(connectorId, entry, deadline.signal);
+            signal.throwIfAborted();
+            const existing = await store.getActive(connectorId);
+            if (onlyIfMissing && (existing || isConnectorLifecycleUninstalled(dataDir, connectorId))) {
+              return { record: null, changed: false };
+            }
+            const entry = "addDigest" in target
+              ? await addInstallEntry(connectorId, target.addDigest, signal)
+              : target;
+            if (
+              "addDigest" in target &&
+              existing?.digest === entry.digest &&
+              resolve(existing.root) === resolve(dataDir, "connectors", connectorId, entry.digest) &&
+              (entry.config_digest === undefined || existing.configDigest === entry.config_digest)
+            ) {
+              const inspected = await inspectActiveConnector(store, connectorId);
+              signal.throwIfAborted();
+              if (inspected.status === "active") {
+                // A process can stop after activation but before manifest registration.
+                await options.registerManifest(
+                  inspected.record.manifest,
+                  installedManifestProvenance(inspected.record),
+                  { skipIfAlreadyRegistered: true }
+                );
+                return { record: inspected.record, changed: false };
+              }
+            }
+            signal.throwIfAborted();
+            const record = await installEntryCore(connectorId, entry, existing, signal, existing === null);
             clearConnectorLifecycleUninstalled(dataDir, connectorId);
-            return record;
+            return { record, changed: true };
           },
-          { signal: deadline.signal }
+          { signal }
         );
       } finally {
         lock.release();
       }
     })();
     // Registered here, outside the lifecycle lock, so the repair never inherits it.
-    work.then(scheduleDerivedRepair, () => undefined);
-    return await settleBeforeDeadline(work, installTimeoutMs, () => {
+    work.then(({ record, changed }) => {
+      if (changed && record) {
+        scheduleDerivedRepair(record);
+      }
+    }, () => undefined);
+    const result = await settleBeforeDeadline(work, installTimeoutMs, () => {
       const error = new ConnectorInstallTimeoutError(connectorId, installTimeoutMs);
       lock.markTimedOut();
       deadline.abort(error);
       return error;
     });
-  };
-  const install = async (connectorId: string, digest: string): Promise<ConnectorInstallRecord> => {
-    const entry = (await refreshCatalog()).find(
-      (candidate) => candidate.connector_id === connectorId && candidate.digest === digest
-    );
+    return result.record;
+  }
+  const install: ConnectorInstallService["install"] = async (connectorId, digest, mode = "pinned") => {
+    if (mode === "add") {
+      return await installEntry(connectorId, { addDigest: digest });
+    }
+    const entries = await freshCatalog();
+    const entry = entries.find((candidate) => candidate.connector_id === connectorId && candidate.digest === digest);
     if (!entry) {
       throw new Error("Connector digest is not present in the verified catalog.");
     }
     assertCatalogEntry(entry, connectorId, digest);
     return await installEntry(connectorId, entry);
+  };
+  const reconcileMissingInstalls: NonNullable<ConnectorInstallService["reconcileMissingInstalls"]> = async (
+    connectorIds, report, signal, onPendingChange
+  ) => {
+    if (connectorIds.length === 0) {
+      return;
+    }
+    const installed = new Set((await store.listActive()).map((record) => currentConnectorInstallId(record.connectorId)));
+    const missing = [...new Set(connectorIds.map(currentConnectorInstallId))].filter(
+      (connectorId) => !(installed.has(connectorId) || isConnectorLifecycleUninstalled(dataDir, connectorId))
+    );
+    if (missing.length === 0) {
+      return;
+    }
+
+    signal?.throwIfAborted();
+    const view = await refreshCatalog(true, true, signal);
+    if (!view.fresh) {
+      throw new Error("A fresh verified connector catalog is required.", { cause: registryReachFailure });
+    }
+
+    // Admit only published targets, including those waiting behind another install.
+    const pending = missing.flatMap((connectorId) => {
+      const entry = connectorCatalogInstallTarget(view.entries, connectorId);
+      return entry ? [{ connectorId, entry }] : [];
+    });
+    const admission = { signal };
+    for (const { connectorId } of pending) pendingRestores.set(connectorId, admission);
+    if (pending.length) onPendingChange?.();
+    try {
+      // The install fence covers one artifact at a time. On failure, leave the
+      // connection alone and let the next boot try the same admission again.
+      for (const { connectorId, entry } of pending) {
+        signal?.throwIfAborted();
+        const { digest } = entry;
+        try {
+          // biome-ignore lint/performance/noAwaitInLoops: Install under the shared one-install-at-a-time fence.
+          const record = await installEntry(connectorId, entry, true, signal);
+          if (record) report({ connectorId, digest, status: "installed" });
+        } catch (error) {
+          report({ connectorId, digest, error, status: "failed" });
+        } finally {
+          if (pendingRestores.get(connectorId) === admission) {
+            pendingRestores.delete(connectorId);
+            onPendingChange?.();
+          }
+        }
+      }
+    } finally {
+      let changed = false;
+      for (const { connectorId } of pending) {
+        if (pendingRestores.get(connectorId) === admission) { pendingRestores.delete(connectorId); changed = true; }
+      }
+      if (changed) onPendingChange?.();
+    }
   };
   const uninstall = async (connectorKey: string): Promise<void> => {
     if (!CONNECTOR_ID.test(connectorKey)) throw new Error("Connector key is invalid.");
@@ -1425,11 +1651,18 @@ export function createConnectorInstallService(options: {
     }
   };
   const resolveManifestFromCatalog = async (connectorId: string): Promise<Record<string, unknown> | null> => {
-    const entry = (await refreshCatalog()).find(
+    const entry = (await freshCatalog()).find(
       (candidate) => candidate.connector_id === connectorId && candidate.latest === true
     );
     if (!entry) {
       return null;
+    }
+    if (options.fetchCatalogManifest) {
+      const fetched = await options.fetchCatalogManifest(entry);
+      if (!isRecord(fetched) || canonicalManifestKey(fetched) !== entry.connector_key) {
+        throw new Error("Signed connector manifest identity does not match the catalog entry.");
+      }
+      return fetched;
     }
     const core = await loadPinnedCore();
     const identityResolver = ({ registry, repository }: { registry: string; repository: string }) => {
@@ -1469,7 +1702,16 @@ export function createConnectorInstallService(options: {
   return {
     addLocalSource: (sourcePath) => localSourceStore.add(sourcePath),
     catalog,
+    catalogView,
+    releaseCatalogView,
+    peekVerifiedCatalog: () => (registryReachFailure ? null : (verifiedCatalog?.view ?? null)),
     install,
+    isConnectorRestorePending: (connectorId) => {
+      const id = currentConnectorInstallId(connectorId);
+      const admission = pendingRestores.get(id);
+      return Boolean(admission && !admission.signal?.aborted && !isConnectorLifecycleUninstalled(dataDir, id));
+    },
+    reconcileMissingInstalls,
     resolveManifestFromCatalog,
     listLocalSources: () => localSourceStore.list(),
     reloadLocalSource: (sourceId) => localSourceStore.reload(sourceId),
@@ -1480,9 +1722,8 @@ export function createConnectorInstallService(options: {
     status: async () => (await listVerifiedActiveConnectors(store)).verified,
     uninstall,
     async update(connectorId) {
-      const entries = await refreshCatalog();
-      const candidates = entries.filter((entry) => entry.connector_id === connectorId);
-      const candidate = candidates.find((entry) => entry.latest === true);
+      const entries = await freshCatalog();
+      const candidate = connectorCatalogInstallTarget(entries, connectorId);
       if (!candidate) {
         throw new Error("Connector has no verified update target.");
       }
@@ -1546,11 +1787,148 @@ async function loadPinnedCore(): Promise<InstallerCore> {
   return (await import(CORE_MODULE)) as InstallerCore;
 }
 
-async function loadCatalogFromPinnedCore(lastAcceptedGeneratedAt: string | null): Promise<ConnectorCatalogSnapshot> {
+interface KeptCatalogSnapshot {
+  readonly entries: readonly ConnectorCatalogEntry[];
+  readonly fetchedAt: string;
+  readonly generatedAt?: string;
+}
+
+/** Reads the kept catalog, re-checking every entry; anything unreadable or invalid counts as none kept. */
+function readCatalogSnapshotFile(dataDir: string): KeptCatalogSnapshot | null {
+  const snapshotFile = join(dataDir, CATALOG_SNAPSHOT_FILE);
+  try {
+    const parsed = JSON.parse(readFileSync(snapshotFile, "utf8")) as Record<string, unknown>;
+    if (
+      !isRecord(parsed) ||
+      !Array.isArray(parsed.entries) ||
+      typeof parsed.fetched_at !== "string" ||
+      !Number.isFinite(Date.parse(parsed.fetched_at))
+    ) {
+      return null;
+    }
+    const entries = parsed.entries as ConnectorCatalogEntry[];
+    for (const entry of entries) {
+      assertCatalogEntry(entry, entry.connector_id, entry.digest);
+    }
+    return {
+      entries,
+      fetchedAt: parsed.fetched_at,
+      ...(typeof parsed.generated_at === "string" ? { generatedAt: parsed.generated_at } : {}),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The kept catalog only if it is not older than the high-water mark; otherwise
+ * serving it would be a rollback (a newer catalog was accepted since it was kept).
+ */
+function keptWithinHighWater(
+  kept: KeptCatalogSnapshot | null,
+  highWater: string | null
+): KeptCatalogSnapshot | null {
+  if (!kept || !highWater) return kept;
+  if (kept.generatedAt && Number.isFinite(Date.parse(highWater))) {
+    return Date.parse(kept.generatedAt) >= Date.parse(highWater) ? kept : null;
+  }
+  const keptMark = kept.entries.map((entry) => entry.digest).sort().join(",");
+  return (kept.generatedAt ?? keptMark) === highWater ? kept : null;
+}
+
+/** Written only after a fetch passed every check; atomic so a crash never leaves half a file. */
+function writeCatalogSnapshotFile(path: string, snapshot: KeptCatalogSnapshot): void {
+  const temp = `${path}.${process.pid}.tmp`;
+  writeFileSync(
+    temp,
+    JSON.stringify({
+      entries: snapshot.entries,
+      fetched_at: snapshot.fetchedAt,
+      ...(snapshot.generatedAt ? { generated_at: snapshot.generatedAt } : {}),
+      schema: 1,
+    })
+  );
+  renameSync(temp, path);
+}
+
+class CatalogWaitExpiredError extends Error {
+  constructor(waitMs: number) {
+    super(`The connector registry did not answer within ${waitMs} ms.`);
+    this.name = "CatalogWaitExpiredError";
+  }
+}
+
+async function withinCatalogWait<T>(run: (bounded: boolean, signal?: AbortSignal) => Promise<T>, waitMs: number | null, onTimeout?: () => T | undefined): Promise<T> {
+  if (waitMs === null) return run(false);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const controller = new AbortController();
+  const expired = new Promise<T>((complete, reject) => {
+    timer = setTimeout(() => {
+      controller.abort(new CatalogWaitExpiredError(waitMs));
+      const fallback = onTimeout?.();
+      if (fallback === undefined) {
+        reject(new CatalogWaitExpiredError(waitMs));
+      } else {
+        complete(fallback);
+      }
+    }, waitMs);
+  });
+  const work = run(true, controller.signal);
+  work.catch(() => undefined);
+  try {
+    return await Promise.race([work, expired]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+const NETWORK_ERROR_CODES = new Set([
+  "ECONNREFUSED",
+  "ECONNRESET",
+  "EAI_AGAIN",
+  "ENETUNREACH",
+  "EHOSTUNREACH",
+  "ENOTFOUND",
+  "ETIMEDOUT",
+  "UND_ERR_CONNECT_TIMEOUT",
+  "UND_ERR_SOCKET",
+]);
+
+/**
+ * True only when the registry could not be asked or did not answer. The pinned
+ * core reports that as OciRegistryError reason "unverifiable" (its fetch
+ * wrapper drops the cause); every rejection it can make about what it did
+ * read has another reason (tampered, misidentified, unsigned, stale-catalog,
+ * invalid-catalog, ...). Raw fetch failures and timeouts also count.
+ */
+export function isRegistryUnreachable(error: unknown): boolean {
+  for (let current: unknown = error, depth = 0; current instanceof Error && depth < 5; depth += 1) {
+    if (current instanceof CatalogWaitExpiredError) return true;
+    if (current.name === "OciRegistryError") {
+      return (current as { reason?: unknown }).reason === "unverifiable";
+    }
+    if (current.name === "AbortError" || current.name === "TimeoutError") return true;
+    if (current instanceof TypeError && current.message === "fetch failed") return true;
+    const code = (current as { code?: unknown }).code;
+    if (typeof code === "string" && NETWORK_ERROR_CODES.has(code)) return true;
+    current = current.cause;
+  }
+  return false;
+}
+
+async function loadCatalogFromPinnedCore(
+  lastAcceptedGeneratedAt: string | null,
+  bounded = false,
+  waitMs: number | null = null,
+  signal?: AbortSignal
+): Promise<ConnectorCatalogSnapshot> {
   const core = await loadPinnedCore();
   const value = (await core.fetchCatalog({
     identity: core.DEFAULT_OCI_SIGSTORE_CERTIFICATE_IDENTITY,
     registry: "ghcr.io",
+    // Catalog views use one attempt; fresh installs retain their retry policy.
+    ...(bounded ? { retryOptions: { attempts: 1 }, timeoutMs: waitMs ?? CATALOG_FALLBACK_WAIT_MS } : {}),
+    ...(signal ? { fetchImpl: (url: string | URL | Request, init?: RequestInit) => fetch(url, { ...init, signal: init?.signal ? AbortSignal.any([signal, init.signal]) : signal }) } : {}),
     ...(lastAcceptedGeneratedAt ? { lastAcceptedGeneratedAt } : {}),
   })) as { catalog?: { generated_at?: string; connectors?: unknown[] } };
   const connectors = value.catalog?.connectors;

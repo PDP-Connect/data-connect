@@ -98,11 +98,23 @@ export async function stopProcess(child) {
   while (groupExists(child.pid) && Date.now() < deadline) await delay(50)
   if (groupExists(child.pid)) signalGroup(child.pid, "SIGKILL")
   // The leader's exit is bounded; completion never waits on stray pipe holders.
-  await Promise.race([child.completion, delay(5000)])
+  await settleOrTimeout(child.completion, 5000)
   const killedDeadline = Date.now() + 3000
   while (groupExists(child.pid) && Date.now() < killedDeadline) await delay(50)
   if (groupExists(child.pid))
     throw new Error(`E2E process group ${child.pid} did not exit`)
+}
+
+async function settleOrTimeout(work, timeoutMs) {
+  let timeout
+  try {
+    await Promise.race([
+      work,
+      new Promise(resolve => { timeout = setTimeout(resolve, timeoutMs) }),
+    ])
+  } finally {
+    clearTimeout(timeout)
+  }
 }
 
 /** Own all mutable state and process groups, including partial startup failures. */
@@ -132,6 +144,9 @@ export async function runOwnedHarness(
       { once: true }
     )
   )
+  // Teardown aborts too, so this rejects on every run. Only the race below
+  // observes it; a start that throws before the race must not leave it unhandled.
+  aborted.catch(() => {})
   try {
     root = await mkdtemp(
       join(process.env.TEST_TMPDIR || tmpdir(), "dataconnect-e2e-")
@@ -209,7 +224,7 @@ export async function runOwnedHarness(
     clearTimeout(timeout)
     const results = await Promise.allSettled(owned.reverse().map(stopProcess))
     // Readiness observes abort; a test process completes once its group exits.
-    if (work) await Promise.race([work.catch(() => {}), delay(1000)])
+    if (work) await settleOrTimeout(work.catch(() => {}), 1000)
     const cleanupErrors = results
       .filter(result => result.status === "rejected")
       .map(result => result.reason)
@@ -265,6 +280,10 @@ const reachabilityModes = new Map([
 async function startStack({ root, launch, signal }, args) {
   const reachabilityMode = reachabilityModes.get(args.find(arg => reachabilityModes.has(arg)))
   args = args.filter(arg => !reachabilityModes.has(arg))
+  // `--console-dev` serves `next dev` so the dev-only `?demo=` routes render;
+  // only look.spec.ts uses it, and only to photograph those routes.
+  const consoleDev = args.includes("--console-dev")
+  args = args.filter(arg => arg !== "--console-dev")
   const data = join(root, "data")
   await mkdir(data, { mode: 0o700 })
   const nonce = randomBytes(24).toString("hex")
@@ -312,19 +331,21 @@ async function startStack({ root, launch, signal }, args) {
   if (reachabilityMode) {
     await requireDiskFloor(process.env, repo, 110_000_000_000)
   }
-  const buildStarted = performance.now()
-  const build = launch([next, "build", "--webpack"], consoleOptions)
-  if ((await build.completion) !== 0)
-    throw new Error(`Console build failed\n${build.diagnostic()}`)
-  console.log(
-    `Console build: ${((performance.now() - buildStarted) / 1000).toFixed(2)}s`
-  )
+  if (!consoleDev) {
+    const buildStarted = performance.now()
+    const build = launch([next, "build", "--webpack"], consoleOptions)
+    if ((await build.completion) !== 0)
+      throw new Error(`Console build failed\n${build.diagnostic()}`)
+    console.log(
+      `Console build: ${((performance.now() - buildStarted) / 1000).toFixed(2)}s`
+    )
+  }
   const web = launch(
-    [next, "start", "--hostname", "127.0.0.1", "--port", String(consolePort)],
+    [next, consoleDev ? "dev" : "start", ...(consoleDev ? ["--webpack"] : []), "--hostname", "127.0.0.1", "--port", String(consolePort)],
     consoleOptions
   )
   console.log(
-    `Console startup (next start): ${await waitReady(`${origin}/owner/login`, web, signal)}s`
+    `Console startup (next ${consoleDev ? "dev" : "start"}): ${await waitReady(`${origin}/owner/login`, web, signal)}s`
   )
   const browser = launch(
     [require.resolve("@playwright/test/cli"), "test", ...args],
@@ -337,6 +358,7 @@ async function startStack({ root, launch, signal }, args) {
         E2E_OWNER_PASSWORD: password,
         E2E_HARNESS_ROOT: root,
         E2E_HARNESS_NONCE: nonce,
+        E2E_CONSOLE_MODE: consoleDev ? "dev" : "production",
       },
     }
   )
@@ -447,7 +469,10 @@ export async function main({
     assertLoopbackOnly(interfaces)
     const stopReceiving = reexeced ? receiveSignals() : () => {}
     try {
-      return await runOwnedHarness(state => startStack(state, args))
+      // `--harness-minutes=N` lifts the 10-minute ceiling for long photo runs.
+      const minutes = Number(args.find(arg => arg.startsWith("--harness-minutes="))?.split("=")[1])
+      args = args.filter(arg => !arg.startsWith("--harness-minutes="))
+      return await runOwnedHarness(state => startStack(state, args), Number.isFinite(minutes) && minutes > 0 ? { timeoutMs: minutes * 60_000 } : {})
     } finally {
       stopReceiving()
     }

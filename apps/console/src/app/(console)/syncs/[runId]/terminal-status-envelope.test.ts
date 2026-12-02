@@ -35,7 +35,7 @@ import {
 } from "./run-terminal-status.ts";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
-const PAGE_FILE = `${HERE}page.tsx`;
+const PAGE_FILE = `${HERE}technical-page.tsx`;
 const REF_CLIENT_FILE = `${HERE}../../lib/ref-client.ts`;
 
 // ── Behavioural: the envelope is the source of truth for liveness ─────────────
@@ -135,7 +135,7 @@ const PAGE_ACTIVE_FROM_RUN_STATUS_RE =
 // The old, buggy derivation (active straight off a single-page event scan) must
 // be gone.
 const PAGE_OLD_ACTIVE_RE = /const active = (getTerminalRunStatus\(events\)|terminalStatus) == null;/;
-const PAGE_POLLER_GATE_RE = /<RunDetailPoller enabled=\{active\} \/>/;
+const PAGE_POLLER_GATE_RE = /<RunDetailPoller enabled=\{active && !sample\} readAt=\{Date\.now\(\)\}>\{page\}/;
 const PAGE_CANCEL_GATE_RE = /\{active \? <CancelRunControl runId=\{runId\} \/> : null\}/;
 const PAGE_DISPLAY_FROM_ENVELOPE_RE = /resolveDisplayTerminalStatus\(\{/;
 const PAGE_DISPLAY_FROM_RUN_STATUS_RE = /mapRunHandleStatusToDisplay\(runStatus\?\.status \?\? null\)/;
