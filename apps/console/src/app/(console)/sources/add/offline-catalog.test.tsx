@@ -105,3 +105,13 @@ test("a failed service read cannot rule out an unmatched search", () => {
   assert.doesNotMatch(html, /No services match/);
   assert.match(html, /Clear search/);
 });
+
+test("the failed list explains when DataConnect cannot reach the service list", () => {
+  const model = buildAddSourceList({
+    catalog: [], existingAccountsUnavailable: false, catalogTransientlyUnavailable: true,
+    catalogUnavailableReason: "registry_unreachable",
+    existingConnectionIds: {}, lifecycleFor: () => null,
+  });
+  const html = render(<AddSourceList model={model} query="" />);
+  assert.match(html, /couldn&#x27;t reach the DataConnect service list over the internet.*Try again/i);
+});

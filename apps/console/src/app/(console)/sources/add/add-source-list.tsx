@@ -91,8 +91,8 @@ export function AddSourceList({
   const developerMode = useDeveloperMode();
   const result = searchAddSourceList(model, searchText, developerMode);
   const nothingToSearch = model.rows.length === 0 && model.blocked.length === 0 && !searchText.trim();
-  const ownComputerRows = result.kind === "rows" ? result.rows.filter((row) => row.group === "other-computer") : [];
-  const mainRows = result.kind === "rows" ? result.rows.filter((row) => row.group !== "other-computer") : [];
+  const computerRows = result.kind === "rows" ? result.rows.filter((row) => row.group === "computer") : [];
+  const mainRows = result.kind === "rows" ? result.rows.filter((row) => row.group !== "computer") : [];
   const allServicesBlocked =
     !searchText.trim() && result.kind === "rows" && result.rows.length === 0 && result.blocked.length > 0;
   return (
@@ -102,7 +102,7 @@ export function AddSourceList({
           <p className="rr-g-second" role="status">{ADD_SOURCE_COPY.stale}</p>
           <RetrySourceSetup tone="plain" />
         </div>
-      ) : model.catalogTransientlyUnavailable ? <AddSourceLoadFailed /> : null}
+      ) : model.catalogTransientlyUnavailable ? <AddSourceLoadFailed reason={model.catalogUnavailableReason} /> : null}
       {model.existingAccountsUnavailable ? <p role="status">{ADD_SOURCE_COPY.accountsUnavailable}</p> : null}
       {model.accountsNotInCatalog ? <p role="status">Some connected sources aren't in this catalog. <Link href="/sources">View Sources</Link></p> : null}
       {nothingToSearch ? null : (
@@ -136,18 +136,18 @@ export function AddSourceList({
               {mainRows.map((row) => <ServiceRow key={row.connectorKey} row={row} />)}
             </ul>
           ) : null}
-          {ownComputerRows.length && !mainRows.length ? (
+          {computerRows.length && !mainRows.length ? (
             <>
-              <p className="rr-g-second">{ADD_SOURCE_COPY.otherComputerNote}</p>
+              <p className="rr-g-second">{ADD_SOURCE_COPY.computerSetupNote}</p>
               <ul className={LIST_COLUMNS} data-testid="add-source-list">
-                {ownComputerRows.map((row) => <ServiceRow key={row.connectorKey} row={row} />)}
+                {computerRows.map((row) => <ServiceRow key={row.connectorKey} row={row} />)}
               </ul>
             </>
           ) : null}
-          {ownComputerRows.length && mainRows.length ? (
-            <RowGroup label={ADD_SOURCE_COPY.otherComputer} note={ADD_SOURCE_COPY.otherComputerNote}>
-              <ul className={LIST_COLUMNS} data-testid="add-source-other-computer">
-                {ownComputerRows.map((row) => <ServiceRow key={row.connectorKey} row={row} />)}
+          {computerRows.length && mainRows.length ? (
+            <RowGroup label={ADD_SOURCE_COPY.computerSetup} note={ADD_SOURCE_COPY.computerSetupNote}>
+              <ul className={LIST_COLUMNS} data-testid="add-source-computer">
+                {computerRows.map((row) => <ServiceRow key={row.connectorKey} row={row} />)}
               </ul>
             </RowGroup>
           ) : null}
@@ -177,10 +177,12 @@ export function AddSourceList({
   );
 }
 
-export function AddSourceLoadFailed({ onRetry }: { onRetry?: () => void } = {}) {
+export function AddSourceLoadFailed({ onRetry, reason }: { onRetry?: () => void; reason?: AddSourceListModel["catalogUnavailableReason"] } = {}) {
+  const words = reason === "registry_unreachable" ? ADD_SOURCE_COPY.catalogUnreachable
+    : reason === "transient_busy" ? ADD_SOURCE_COPY.catalogBusy : ADD_SOURCE_COPY.loadFailed;
   return (
     <div className="rr-g-stack" data-testid="add-source-load-failed">
-      <p className="rr-g-second" role="alert">{ADD_SOURCE_COPY.loadFailed}</p>
+      <p className="rr-g-second" role="alert">{words}</p>
       <div className="rr-g-buttons">
         {onRetry ? (
           <Button onClick={onRetry} tone="outlined" type="button">{ADD_SOURCE_COPY.retry}</Button>
