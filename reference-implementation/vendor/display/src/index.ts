@@ -28,6 +28,7 @@ export {
   approvalDurationWords,
   approvalHeadline,
   approvalLabels,
+  approvalPickerNeedsSource,
   approvalPickerNote,
   approvalPurpose,
   approvalRetention,

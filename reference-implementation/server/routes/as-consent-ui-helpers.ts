@@ -26,6 +26,7 @@ import {
   approvalDurationWords,
   approvalHeadline,
   approvalLabels,
+  approvalPickerNeedsSource,
   approvalPickerNote,
   approvalPurpose,
   approvalRetention,
@@ -1483,8 +1484,8 @@ export function renderSingleConsentIdentity(
 
 export { approvalDuration as consentAccessWords } from "@pdpp/display";
 
-function renderApprovalDuration(text: string, ui: ConsentUiRenderer, controls = ""): string {
-  return `<section class="hosted-ui-consent-duration hosted-ui-surface"><h2 class="pdpp-title">${approvalLabels.duration}</h2><div data-authorship="protocol"><p data-hosted-approval-duration><bdi>${ui.escapeHtml(text)}</bdi></p></div>${controls}</section>`;
+function renderApprovalDuration(text: string, ui: ConsentUiRenderer): string {
+  return `<section class="hosted-ui-consent-duration hosted-ui-surface"><h2 class="pdpp-title">${approvalLabels.duration}</h2><div data-authorship="protocol"><p data-hosted-approval-duration><bdi>${ui.escapeHtml(text)}</bdi></p></div></section>`;
 }
 
 function consentStreamLabel(name: string, display?: ConsentDeclarationDisplay): string {
@@ -2889,6 +2890,38 @@ function renderApprovalCopies(app: string, ui: ConsentUiRenderer, retention: str
     .map(sentence => `<p class="pdpp-body"><bdi>${ui.escapeHtml(sentence)}</bdi></p>`).join("");
 }
 
+export function renderHostedMcpDecisionReview(
+  input: {
+    client: ConsentClientDisplay;
+    duration: string;
+    sources: ConsentSummarySource[];
+    hidden: Array<{ name: string; value: string }>;
+    returnTo: string;
+  },
+  providerName: string,
+  ui: ConsentUiRenderer
+): string {
+  const { client, duration, hidden, returnTo, sources } = input;
+  const title = approvalHeadline(client.displayName, sources.map(source => source.service || source.name));
+  const actions = ui.renderActionRow([
+    { action: "/oauth/authorize/mcp-package", hidden, label: approvalLabels.allow, method: "POST", variant: "primary" },
+    { action: "/oauth/authorize/mcp-package/cancel", hidden, label: approvalLabels.deny, method: "POST", variant: "ghost" },
+  ]);
+  return ui.renderHostedDocument({
+    body: [
+      renderConsentIntro(client, title, ui),
+      renderSingleConsentIdentity(client, ui, "", approvalReturnTo(hostLabelFromClientId(returnTo))),
+      renderConsentKinds(sources, ui),
+      renderApprovalDuration(duration, ui),
+      renderAfterYouAllow(renderApprovalCopies(client.displayName, ui, [buildHostedMcpRetentionSentence(client.displayName)])),
+      renderConsentActionPair(actions),
+    ].join("\n"),
+    consoleStyle: true,
+    providerName,
+    title,
+  });
+}
+
 function renderConsentCode(pending: PendingGrant, app: string, ui: ConsentUiRenderer): string {
   return pending.userCode && pending.request.device_authorization === "issued"
     ? `<p>Check that <bdi>${ui.escapeHtml(app)}</bdi> shows this code: <bdi class="hosted-ui-code">${ui.escapeHtml(pending.userCode)}</bdi></p>`
@@ -3197,7 +3230,6 @@ function renderGrantExpiryControl(ui: ConsentUiRenderer): string {
   }).join("");
   return `<fieldset class="hosted-ui-expiry" data-hosted-mcp-grant-expiry>
       <legend class="hosted-ui-expiry-legend">When this access ends</legend>
-      <p class="hosted-ui-expiry-hint">You can revoke it sooner at any time.</p>
       ${options}
     </fieldset>`;
 }
@@ -3734,13 +3766,9 @@ export async function renderHostedMcpSourceSelection(
   const reviewPanel = rows.length
     ? `<section class="hosted-ui-review" data-hosted-mcp-review aria-live="polite" aria-label="What you're allowing">
           <h2 class="pdpp-title">${approvalLabels.types}</h2>
-          <div class="hosted-ui-review-scope" data-hosted-mcp-review-scope>Nothing selected yet.</div>
+          <div class="hosted-ui-review-scope" data-hosted-mcp-review-scope></div>
         </section>`
     : "";
-  const expiryWords = Object.fromEntries(HOSTED_MCP_GRANT_EXPIRY_OPTIONS.map(option => [
-    option.id,
-    approvalDuration("continuous", option.days ? new Date(Date.now() + option.days * 86_400_000).toISOString() : null),
-  ]));
   // Allow and Don't allow sit together as a pair. Every consent screen in the
   // prior-art corpus has a refusal; this one had 59 buttons and every one of
   // them was affirmative, so the only exit was to close the tab — which
@@ -3751,6 +3779,7 @@ export async function renderHostedMcpSourceSelection(
   // `decision=cancel`; formaction keeps it on the same form without nesting.
   const submit = rows.length
     ? `<div class="hosted-ui-consent-pair hosted-ui-decision-actions">
+          <p data-approval-summary data-hosted-mcp-picker-selection-note>${approvalPickerNeedsSource}</p>
           <button type="submit" class="hosted-ui-button" data-variant="primary" name="decision" value="allow">${approvalLabels.allow}</button>
           <button type="submit" class="hosted-ui-button" data-variant="ghost" name="decision" value="cancel" formaction="/oauth/authorize/mcp-package/cancel" formnovalidate>${approvalLabels.deny}</button>
         </div>`
@@ -3784,7 +3813,7 @@ export async function renderHostedMcpSourceSelection(
   // one message that explains why the page just changed.
   const validationBanner =
     rows.length || validationError
-      ? `<div class="hosted-ui-error hosted-ui-picker-error" role="alert" data-hosted-mcp-picker-error data-default-message="Choose at least one type of data to continue."${validationError ? "" : " hidden"}><bdi>${ui.escapeHtml(validationError)}</bdi></div>`
+      ? `<div class="hosted-ui-error hosted-ui-picker-error" role="alert" data-hosted-mcp-picker-error data-default-message="${approvalPickerNeedsSource}"${validationError ? "" : " hidden"}><bdi>${ui.escapeHtml(validationError)}</bdi></div>`
       : "";
 
   // A filter earns its place only once the list stops being scannable. On
@@ -3821,28 +3850,18 @@ export async function renderHostedMcpSourceSelection(
           <legend class="hosted-ui-access-mode-legend">Access duration</legend>
           <label class="hosted-ui-access-mode-option">
             <input type="radio" name="access_mode" value="continuous" checked />
-            <span class="hosted-ui-access-mode-body">
-              <span class="hosted-ui-access-mode-label">Ongoing access</span>
-              <span class="hosted-ui-access-mode-meta">Includes new records that match your selection.</span>
-            </span>
+            <span class="hosted-ui-access-mode-label">Ongoing access</span>
           </label>
           <label class="hosted-ui-access-mode-option">
             <input type="radio" name="access_mode" value="single_use" />
-            <span class="hosted-ui-access-mode-body">
-              <span class="hosted-ui-access-mode-label">One-time access</span>
-              <span class="hosted-ui-access-mode-meta">The app can start one retrieval.</span>
-            </span>
+            <span class="hosted-ui-access-mode-label">One-time access</span>
           </label>
         </fieldset>
         ${renderGrantExpiryControl(ui)}
       `
     : "";
   const duration = rows.length
-    ? renderApprovalDuration(
-        expiryWords[HOSTED_MCP_DEFAULT_GRANT_EXPIRY_ID] ?? approvalDurationWords.unknown,
-        ui,
-        `<details><summary>Change duration</summary>${accessModeControl}</details>`,
-      )
+    ? `<section class="hosted-ui-picker-duration" aria-labelledby="picker-duration-heading"><h2 class="pdpp-title" id="picker-duration-heading">${approvalLabels.duration}</h2>${accessModeControl}</section>`
     : "";
 
   const pickerBehaviorStyles = rows.length
@@ -3885,6 +3904,28 @@ export async function renderHostedMcpSourceSelection(
 }
 .hosted-ui-picker-error {
   margin: 0 0 1rem;
+}
+.hosted-ui-picker-duration :is(.hosted-ui-access-mode, .hosted-ui-expiry) {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--gap-inline);
+  padding-block: 0;
+  border: 0;
+}
+.hosted-ui-picker-duration .hosted-ui-access-mode-option {
+  flex: 1;
+  align-items: center;
+}
+.hosted-ui-picker-duration .hosted-ui-access-mode-option input {
+  margin: 0;
+}
+.hosted-ui-picker-duration:has([name="access_mode"][value="single_use"]:checked) .hosted-ui-expiry,
+[data-hosted-mcp-review]:not(:has([data-hosted-mcp-review-scope] > *)),
+[data-hosted-mcp-picker-form]:has([data-hosted-mcp-stream-checkbox]:checked) [data-hosted-mcp-picker-selection-note] {
+  display: none;
+}
+[data-hosted-mcp-picker-form]:not(:has([data-hosted-mcp-stream-checkbox]:checked)) [value="allow"] {
+  opacity: 0.55;
 }
 .hosted-ui-picker-filter {
   margin: 0 0 0.75rem;
@@ -4105,8 +4146,7 @@ export async function renderHostedMcpSourceSelection(
   // only ever narrow or fail — it never widens a grant.
   const decisionField = form.querySelector("[data-hosted-mcp-decision-digest]");
   const reviewScope = form.querySelector("[data-hosted-mcp-review-scope]");
-  const reviewDuration = form.querySelector("[data-hosted-approval-duration]");
-  const expiryWords = ${JSON.stringify(expiryWords)};
+  const allow = form.querySelector('button[name="decision"][value="allow"]');
   const formatDate = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "UTC", year: "numeric" });
   const displayDate = value => formatDate.format(new Date(value));
   const addRow = (container, text, className) => {
@@ -4205,9 +4245,9 @@ export async function renderHostedMcpSourceSelection(
     const decision = readDecision();
     const total = decision.sources.reduce((sum, source) => sum + source.streams.length, 0);
     const hasSelection = total > 0;
+    if (allow) allow.disabled = !hasSelection;
     if (reviewScope) {
       reviewScope.replaceChildren();
-      if (!hasSelection) reviewScope.textContent = "Nothing selected yet.";
       for (const selected of decision.sources) {
         const source = sources.find(row => row.dataset.sourceKey === selected.sourceKey);
         if (!source) continue;
@@ -4232,11 +4272,6 @@ export async function renderHostedMcpSourceSelection(
         }
       }
     }
-    if (reviewDuration) {
-      reviewDuration.textContent = decision.accessMode === "single_use"
-        ? ${JSON.stringify(approvalDurationWords.once)}
-        : expiryWords[decision.grantExpiry] || ${JSON.stringify(approvalDurationWords.unknown)};
-    }
     if (!decisionField) return;
     if (!hasSelection) {
       decisionField.value = "";
@@ -4245,8 +4280,7 @@ export async function renderHostedMcpSourceSelection(
     // SubtleCrypto is unavailable outside a secure context (plain HTTP, which
     // is how a local instance is normally reached) and in some embedded
     // webviews. Leaving the field empty there is the correct degradation: the
-    // server rejects an unbound approval and re-renders, so the owner sees an
-    // honest "review this again" rather than a silently unbound grant. It
+    // server renders a confirmation before accepting an unbound form. It
     // must never throw, which would take the whole picker's interaction model
     // down with it.
     if (!(globalThis.crypto && crypto.subtle)) {
@@ -4289,7 +4323,7 @@ export async function renderHostedMcpSourceSelection(
     }
     if (!sourceBoxes().some((sourceBox) => sourceBox.checked)) {
       event.preventDefault();
-      setError(error?.dataset.defaultMessage || "Choose at least one data source to continue.");
+      setError(error?.dataset.defaultMessage || ${JSON.stringify(approvalPickerNeedsSource)});
       return;
     }
     const incomplete = sources.find((source) => {

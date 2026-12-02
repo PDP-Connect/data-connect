@@ -539,7 +539,7 @@ test("picker carries the source-first validation guards and an inline error bann
   // The two guard messages that keep an orphaned stream / sourceless submit
   // from ever reaching the server as a confusing grant.
   // server-consent.md item 2: validation uses the same plain record wording.
-  assert.match(html, /Choose at least one type of data to continue/i, "guards against a sourceless submit");
+  assert.match(html, /Tick at least one data source\./, "guards against a sourceless submit");
   assert.match(
     html,
     /Choose data from each selected source, or clear the source/i,
@@ -960,15 +960,14 @@ test("picker offers grant expiry as its own control, tied to the access-mode cho
     false,
     "the expiry row must not restate the access mode"
   );
-  // The displayed duration and the controls that change it are together above the sources.
-  const durationIndex = html.indexOf("data-hosted-approval-duration");
-  const changeDurationIndex = html.indexOf("<details><summary>Change duration</summary>");
+  // The visible radio choices state duration directly, even before any script runs.
+  const durationIndex = html.indexOf('id="picker-duration-heading"');
   const accessModeIndex = html.indexOf('class="hosted-ui-access-mode"');
   const expiryIndex = html.indexOf("data-hosted-mcp-grant-expiry");
   const sourceSelectionIndex = html.indexOf('aria-label="Data sources"');
-  const reviewSummaryIndex = html.indexOf("data-hosted-mcp-review-scope");
-  assert.ok(durationIndex >= 0 && durationIndex < changeDurationIndex, "the duration is visible before opening its controls");
-  assert.ok(changeDurationIndex < accessModeIndex && accessModeIndex < expiryIndex, "the duration controls stay together");
+  const reviewSummaryIndex = html.indexOf("data-hosted-mcp-review-scope></div>");
+  assert.ok(durationIndex >= 0 && durationIndex < accessModeIndex && accessModeIndex < expiryIndex, "the duration controls stay together");
+  assert.doesNotMatch(html, /data-hosted-approval-duration/);
   assert.ok(expiryIndex < sourceSelectionIndex, "the duration controls precede the source choices");
   assert.ok(sourceSelectionIndex < reviewSummaryIndex, "the summary follows the source choices");
 });
@@ -1168,8 +1167,8 @@ test("the picker renders one live decision summary, starting at nothing selected
   // server-consent.md item 1: the page has one changing read summary above the buttons.
   assert.match(
     html,
-    /data-hosted-mcp-review-scope[^>]*>Nothing selected yet\.</,
-    "the decision summary starts at 'Nothing selected yet.'"
+    /data-hosted-mcp-review-scope[^>]*><\/div>/,
+    "the review scope starts empty"
   );
 });
 
@@ -1408,8 +1407,9 @@ test("consent names leave every form, action, method, field name and posted valu
 
 test("picker describes continuing access and shows the selected expiry separately", async () => {
   const html = await renderPicker();
-  assert.match(html, /Includes new records that match your selection/);
-  assert.match(html, /data-hosted-approval-duration><bdi>Until \d/);
+  assert.match(html, /name="access_mode" value="continuous" checked/);
+  assert.match(html, /Ongoing access/);
+  assert.match(html, /name="grant_expiry" value="90d" checked/);
 });
 test("N3 hosted HTML displays the shared held-data disclosure",async()=>{
  const html=await renderPicker();

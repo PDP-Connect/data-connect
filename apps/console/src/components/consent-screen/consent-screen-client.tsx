@@ -39,6 +39,7 @@ import {
   approvalDuration,
   approvalHeadline,
   approvalLabels,
+  approvalPickerNeedsSource,
   approvalPickerNote,
   approvalReturnTo,
   approvalReviewNote,
@@ -936,7 +937,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
   if (model.sources.length) {
     const count = chosenSources.length;
     if (nothingChosen) {
-      summary = "Tick at least one data source.";
+      summary = approvalPickerNeedsSource;
     } else if (invalidExpiry) {
       summary = "Choose an end date first.";
     } else if (invalidRange) {

@@ -237,7 +237,15 @@ async function capture(
       await context.addInitScript(NAME_SHIM)
       await context.clock.setFixedTime(new Date(seeded.sceneNow()))
       for (const [index, scenePage] of pages.entries()) {
-        const path = fillPath(scenePage.path, seeded)
+        let path = fillPath(scenePage.path, seeded)
+        if (scenePage.pickerForm) {
+          const authorize = new URL(path, stack.baseUrl)
+          authorize.pathname = "/oauth/authorize"
+          const response = await context.request.get(authorize.href, { maxRedirects: 0 })
+          const challenge = new URL(response.headers().location ?? "", stack.baseUrl).searchParams.get("challenge")
+          if (!challenge) throw new SceneError("scene", "The server picker needs a pending approval challenge", "Check the authorize handoff")
+          path = `/oauth/authorize/mcp-package?consent_challenge=${encodeURIComponent(challenge)}`
+        }
         const asProxy = stack.proxies[0]
         if (asProxy) asProxy.failRead = scenePage.failRead ? new RegExp(scenePage.failRead) : undefined
         const pageName = scenePage.name ?? (path.split("/").filter(Boolean).slice(0, 2).join("-").replace(/[^\w-]/g, "") || "home")
@@ -271,20 +279,6 @@ async function capture(
             await page.goto(`${stack.baseUrl}${path}`, { waitUntil: "commit" }).catch(() => null)
             await delay(1500)
           } else {
-            if (scenePage.pickerForm) {
-              // The compatibility form only serves POST. Read a hosted owner form first for its CSRF cookie.
-              await context.request.get(`${stack.baseUrl}/owner/login`)
-              const csrf = (await context.cookies()).find(cookie => cookie.name === "pdpp_owner_csrf")?.value ?? ""
-              await page.route(url => url.pathname === "/oauth/authorize/mcp-package", route => {
-                const params = new URL(route.request().url()).searchParams
-                params.set("_csrf", csrf)
-                return route.continue({
-                  method: "POST",
-                  postData: params.toString(),
-                  headers: { ...route.request().headers(), "content-type": "application/x-www-form-urlencoded" },
-                })
-              }, { times: 1 })
-            }
             if (scenePage.holdFirstAction) {
               let held = false
               await page.route(`${stack.baseUrl}${path}`, route => {

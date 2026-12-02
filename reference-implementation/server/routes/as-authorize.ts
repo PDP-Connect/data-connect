@@ -24,6 +24,7 @@
 //   issueOAuthAuthorizationCodeForPackageDeviceCode — issue code for package
 
 import { randomBytes } from "node:crypto";
+import { approvalDuration, approvalPickerNeedsSource } from "@pdpp/display";
 import type { MiddlewareHandler, RouteArg } from "./_route-contract.ts";
 import type {
   ConsentPickerBinding,
@@ -33,7 +34,8 @@ import type {
   PendingGrantRequest,
 } from "./as-consent-ui-helpers.ts";
 import { buildAuthorizationResponseUrl } from "../authorization-response.ts";
-import { resolveGrantExpiry } from "../hosted-mcp-grant-expiry.ts";
+import { OWNER_CSRF_FIELD_NAME } from "../owner-csrf.ts";
+import { HOSTED_MCP_DEFAULT_GRANT_EXPIRY_ID, HOSTED_MCP_GRANT_EXPIRY_OPTIONS, resolveGrantExpiry } from "../hosted-mcp-grant-expiry.ts";
 import {
   type StreamScopeError,
   type StreamScopeSelection,
@@ -55,6 +57,7 @@ import {
   HOSTED_MCP_PICKER_DEFAULT_ACCESS_MODE,
   HOSTED_MCP_PICKER_SUPPORTED_ACCESS_MODES,
   parseAuthorizeAuthorizationDetails,
+  renderHostedMcpDecisionReview,
   renderHostedMcpSourceSelection,
   requireAuthorizeString,
   requireRegisteredRedirectUri,
@@ -928,7 +931,7 @@ function rejectMissingHostedMcpSelection(
     req,
     res,
     ctx,
-    "Choose at least one data type to continue.",
+    approvalPickerNeedsSource,
     client
   );
 }
@@ -1001,6 +1004,68 @@ async function rejectIfHostedMcpReviewDigestStale(
   return false;
 }
 
+async function renderHostedMcpChallengePicker(
+  req: RouteRequest,
+  res: RouteResponse,
+  ctx: Pick<MountAsAuthorizeContext, "consentPickerCaps" | "consentUi" | "ensureCsrfToken" | "providerName">,
+  challenge: Pick<ConsentChallengeRecord, "authorizeParams" | "client" | "id" | "ownerSubjectId">
+): Promise<unknown> {
+  const client = challenge.client as OAuthClient;
+  return res.send(await renderHostedMcpSourceSelection(
+    challenge.ownerSubjectId,
+    { ...challenge.authorizeParams, consent_challenge: challenge.id },
+    ctx.ensureCsrfToken(req, res),
+    ctx.providerName,
+    ctx.consentPickerCaps,
+    ctx.consentUi,
+    { client: toPendingGrantRequestClient(client), registeredRedirectUris: client.metadata?.redirect_uris ?? [] }
+  ));
+}
+
+function renderNativeMcpConfirmation(
+  req: RouteRequest,
+  res: RouteResponse,
+  ctx: Pick<MountAsAuthorizeContext, "consentUi" | "ensureCsrfToken" | "providerName">,
+  client: OAuthClient,
+  acc: SourceEntryAccumulator,
+  decision: { digest: string; accessMode: string; expiresAt: string | null; redirectUri: string }
+): unknown {
+  const body = req.body ?? {};
+  const expiryId = typeof body.grant_expiry === "string" ? body.grant_expiry.trim() : "";
+  const expiryOption = HOSTED_MCP_GRANT_EXPIRY_OPTIONS.find(option => option.id === (expiryId || HOSTED_MCP_DEFAULT_GRANT_EXPIRY_ID));
+  const duration = decision.accessMode === "continuous" && expiryOption?.days
+    ? `For ${expiryOption.label}.`
+    : approvalDuration(decision.accessMode, decision.expiresAt);
+  const hidden = Object.entries(body).flatMap(([name, value]) => {
+    if (!/^(?:client_id|redirect_uri|state|consent_challenge|review_digest|access_mode|grant_expiry|selection|stream|narrow_(?:fields|since|until)_.+)$/u.test(name)) return [];
+    return submittedStrings(value).map(item => ({ name, value: item }));
+  });
+  hidden.push(
+    { name: OWNER_CSRF_FIELD_NAME, value: ctx.ensureCsrfToken(req, res) },
+    { name: "decision_digest", value: decision.digest },
+  );
+  const sources = acc.decisionSources.map((source, index) => {
+    const meta = acc.sourceMetadata[index]!;
+    const service = meta.connector_display_name;
+    return {
+      name: meta.display_name ? `${service} · ${meta.display_name}` : service,
+      service,
+      streams: source.streams.map(stream => ({
+        name: stream.name,
+        fields: stream.fields ? [...stream.fields] : null,
+        time_range: stream.timeRange ?? null,
+      })),
+    };
+  });
+  return res.send(renderHostedMcpDecisionReview({
+    client: buildConsentClientDisplay(toPendingGrantRequestClient(client), ctx.consentUi),
+    duration,
+    hidden,
+    returnTo: decision.redirectUri,
+    sources,
+  }, ctx.providerName, ctx.consentUi));
+}
+
 // Builds the package grant and issues the auth code redirect.
 // Extracted to reduce cognitive complexity of the POST handler.
 async function buildPackageAndRedirect(
@@ -1056,7 +1121,7 @@ async function buildPackageAndRedirect(
     );
   }
   if (acc.authorizationDetails.length === 0) {
-    return renderHostedMcpPickerValidationPage(req, res, ctx, "Choose at least one data source to continue.", client);
+    return renderHostedMcpPickerValidationPage(req, res, ctx, approvalPickerNeedsSource, client);
   }
 
   // Approval binding (spec-core.md:873-877, :881-885, AS-conformance #15).
@@ -1084,6 +1149,20 @@ async function buildPackageAndRedirect(
     grantExpiry: typeof body.grant_expiry === "string" ? body.grant_expiry.trim() : "",
     sources: acc.decisionSources,
   });
+  // A native form cannot hash its choices. Show the resolved decision with a
+  // digest and require a second submit through the same freshness and binding checks.
+  if (
+    !submittedDecisionDigest && !req.wantsJson && client && body.decision === "allow"
+    && typeof body.consent_challenge === "string" && body.consent_challenge.trim()
+    && typeof body.review_digest === "string" && body.review_digest
+  ) {
+    return renderNativeMcpConfirmation(req, res, ctx, client, acc, {
+      accessMode: packageAccessMode,
+      digest: resolvedDecisionDigest,
+      expiresAt: expiryResult.expiresAt,
+      redirectUri: pkce.redirectUri,
+    });
+  }
   if (submittedDecisionDigest !== resolvedDecisionDigest) {
     return renderHostedMcpPickerValidationPage(
       req,
@@ -1623,20 +1702,7 @@ export function mountAsAuthorize(app: AppLike, ctx: MountAsAuthorizeContext): vo
         }
         // No console is configured: the server's own picker is the approval
         // page. The form carries the challenge so its POST can issue.
-        return res.send(
-          await renderHostedMcpSourceSelection(
-            ownerSubjectId,
-            { ...authorizeParams, consent_challenge: id },
-            ctx.ensureCsrfToken(req, res),
-            ctx.providerName,
-            ctx.consentPickerCaps,
-            ctx.consentUi,
-            {
-              client: toPendingGrantRequestClient(client),
-              registeredRedirectUris: client.metadata?.redirect_uris ?? [],
-            }
-          )
-        );
+        return await renderHostedMcpChallengePicker(req, res, ctx, { authorizeParams, client, id, ownerSubjectId });
       }
 
       return await initiateGrantAndRedirect(
@@ -1673,6 +1739,12 @@ export function mountAsAuthorize(app: AppLike, ctx: MountAsAuthorizeContext): vo
     ctx.requireCsrf,
     async (req: RouteRequest, res: RouteResponse) => {
       try {
+        const id = typeof req.body?.consent_challenge === "string" ? req.body.consent_challenge.trim() : "";
+        if (id) {
+          const challenge = await consentChallengeStore.consume(id, ownerSubjectIdFromRequest(req), "rejected", null);
+          if (!challenge) return ctx.oauthError(res, 404, "not_found", "Unknown or expired consent challenge");
+          return await handleHostedMcpCancel({ ...req, body: challenge.authorizeParams }, res, withIssuerOfRequest(ctx, req));
+        }
         return await handleHostedMcpCancel(req, res, ctx);
       } catch (err) {
         return ctx.oauthError(
@@ -1684,6 +1756,13 @@ export function mountAsAuthorize(app: AppLike, ctx: MountAsAuthorizeContext): vo
       }
     }
   );
+
+  app.get("/oauth/authorize/mcp-package", ctx.requireOwnerSession, async (req: RouteRequest, res: RouteResponse) => {
+    const id = typeof req.query.consent_challenge === "string" ? req.query.consent_challenge : "";
+    const challenge = id ? await consentChallengeStore.readPending(id, ownerSubjectIdFromRequest(req)) : null;
+    if (!challenge) return ctx.oauthError(res, 404, "not_found", "Unknown or expired consent challenge");
+    return await renderHostedMcpChallengePicker(req, res, ctx, challenge);
+  });
 
   // POST /oauth/authorize/mcp-package
   //
