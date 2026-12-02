@@ -22,14 +22,19 @@ import {
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { LocalTransformerExecutorError } from "../server/local-transformer-executor.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
-import { __setRecordIndexFaultHookForTest, ingestRecord } from "../server/records.ts";
+import {
+  __setRecordIndexFaultHookForTest,
+  drainConnectorInstanceIndexWorkForTests,
+  ingestRecord,
+} from "../server/records.ts";
 import { runSearchIndexDirtyReconcileRound } from "../server/search-index-reconcile.ts";
 import { configureSemanticBackend, makeStubBackend, SemanticWorkAdmissionError } from "../server/search-semantic.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const TEST_POSTGRES_URL = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+const TEST_POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 let usingPostgres = false;
 const POSTGRES_SKIP = TEST_POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL is not set";
 const CONNECTOR_ID = "reconcile-not-the-scopes-fault";
@@ -95,6 +100,10 @@ async function ingestDirty(connectorInstanceId: string, subject: string): Promis
       { connector_id: CONNECTOR_ID, connector_instance_id: connectorInstanceId },
       { data: { id: subject, subject }, emitted_at: "2026-08-09T00:00:00.000Z", key: subject, stream: "items" }
     );
+    // The index work runs on a deferred lane after ingestRecord returns. Settle
+    // it while the fault is armed, or a slow lane runs it after the fault is
+    // cleared, indexes the scope fully, and the scope is no longer dirty-and-behind.
+    await drainConnectorInstanceIndexWorkForTests();
   } finally {
     __setRecordIndexFaultHookForTest(null);
   }

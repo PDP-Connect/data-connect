@@ -16,6 +16,7 @@ import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../ser
 import { commitTerminalRun } from "../server/stores/terminal-run-commit-store.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { makeTemporaryDbPath } from "./helpers/temp-dir.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const CONNECTOR_ID = "terminal_restart_fixture";
 const CONNECTOR_INSTANCE_ID = "cin_terminal_restart_fixture";
@@ -25,7 +26,7 @@ const SOURCE_INSTANCE_ID = "src-terminal-restart";
 const CONNECTOR_MANIFEST = { streams: [{ coverage_stores: ["messages"], name: "messages" }] };
 const MANIFEST_FINGERPRINT = fingerprintDeviceAttemptManifest(CONNECTOR_MANIFEST);
 const ARTIFACT_DIGEST = `sha256:${"b".repeat(64)}`;
-const POSTGRES_URL = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 
 type Backend = "postgres" | "sqlite";
 

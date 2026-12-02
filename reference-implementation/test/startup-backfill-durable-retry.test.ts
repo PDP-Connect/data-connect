@@ -24,6 +24,7 @@ import {
   markStartupSearchIndexFailure,
 } from "../server/stores/search-index-dirty-store.ts";
 import { closeTestServer } from "./helpers/close-test-server.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const RETAINED_PG_TABLES = [
   "semantic_search_blob",
@@ -88,17 +89,17 @@ test("actual startup timeout queues retained work and maintenance converges with
       return await stub.embedDocument(text);
     },
   };
-  const pg = Boolean(process.env.PDPP_TEST_POSTGRES_URL);
+  const pg = Boolean(configuredPostgresTestUrl);
   if (pg) {
     await initPostgresStorage({
       backend: "postgres",
-      databaseUrl: process.env.PDPP_TEST_POSTGRES_URL || "",
+      databaseUrl: configuredPostgresTestUrl || "",
     });
   } else {
     initDb(dbPath);
   }
   const attachment = pg
-    ? await createAlreadyAdmittedTestDatabaseChildAttachment(process.env.PDPP_TEST_POSTGRES_URL || "")
+    ? await createAlreadyAdmittedTestDatabaseChildAttachment(configuredPostgresTestUrl || "")
     : undefined;
   await registerConnector(manifest, { backfillRetrievalIndexes: false });
   await ingestRecord(
@@ -127,7 +128,7 @@ test("actual startup timeout queues retained work and maintenance converges with
     storageBackend: pg ? "postgres" : "sqlite",
     ...(pg
       ? {
-          databaseUrl: process.env.PDPP_TEST_POSTGRES_URL || "",
+          databaseUrl: configuredPostgresTestUrl || "",
           testOnlyAlreadyAdmittedPostgresChildAttachment: attachment || "",
         }
       : {}),
@@ -188,11 +189,11 @@ test("actual startup timeout queues retained work and maintenance converges with
 });
 
 test("startup retry preserves history and parks, fences clears, respects pins and deleted state", async () => {
-  const pg = Boolean(process.env.PDPP_TEST_POSTGRES_URL);
+  const pg = Boolean(configuredPostgresTestUrl);
   if (pg) {
     await initPostgresStorage({
       backend: "postgres",
-      databaseUrl: process.env.PDPP_TEST_POSTGRES_URL || "",
+      databaseUrl: configuredPostgresTestUrl || "",
     });
   } else {
     initDb(":memory:");
@@ -379,11 +380,11 @@ test("startup retry preserves history and parks, fences clears, respects pins an
 });
 
 test("one instance that cannot be queued does not leave its siblings without a retry ticket", async () => {
-  const pg = Boolean(process.env.PDPP_TEST_POSTGRES_URL);
+  const pg = Boolean(configuredPostgresTestUrl);
   if (pg) {
     await initPostgresStorage({
       backend: "postgres",
-      databaseUrl: process.env.PDPP_TEST_POSTGRES_URL || "",
+      databaseUrl: configuredPostgresTestUrl || "",
     });
   } else {
     initDb(":memory:");
@@ -473,14 +474,14 @@ async function startOverRetainedRecord({
 }) {
   const dir = mkdtempSync(join(tmpdir(), "startup-retry-"));
   const dbPath = join(dir, "db.sqlite");
-  const pg = Boolean(process.env.PDPP_TEST_POSTGRES_URL);
+  const pg = Boolean(configuredPostgresTestUrl);
   if (pg) {
-    await initPostgresStorage({ backend: "postgres", databaseUrl: process.env.PDPP_TEST_POSTGRES_URL || "" });
+    await initPostgresStorage({ backend: "postgres", databaseUrl: configuredPostgresTestUrl || "" });
   } else {
     initDb(dbPath);
   }
   const attachment = pg
-    ? await createAlreadyAdmittedTestDatabaseChildAttachment(process.env.PDPP_TEST_POSTGRES_URL || "")
+    ? await createAlreadyAdmittedTestDatabaseChildAttachment(configuredPostgresTestUrl || "")
     : undefined;
   await registerConnector(source, { backfillRetrievalIndexes: false });
   await ingestRecord(
@@ -548,7 +549,7 @@ async function startOverRetainedRecord({
     storageBackend: pg ? "postgres" : "sqlite",
     ...(pg
       ? {
-          databaseUrl: process.env.PDPP_TEST_POSTGRES_URL || "",
+          databaseUrl: configuredPostgresTestUrl || "",
           testOnlyAlreadyAdmittedPostgresChildAttachment: attachment || "",
         }
       : {}),
@@ -663,9 +664,9 @@ test("no ticket is queued when no semantic backend is configured or the connecto
 });
 
 test("an instance that has only records, with no binding or index state, still gets a ticket", async () => {
-  const pg = Boolean(process.env.PDPP_TEST_POSTGRES_URL);
+  const pg = Boolean(configuredPostgresTestUrl);
   if (pg) {
-    await initPostgresStorage({ backend: "postgres", databaseUrl: process.env.PDPP_TEST_POSTGRES_URL || "" });
+    await initPostgresStorage({ backend: "postgres", databaseUrl: configuredPostgresTestUrl || "" });
   } else {
     initDb(":memory:");
   }

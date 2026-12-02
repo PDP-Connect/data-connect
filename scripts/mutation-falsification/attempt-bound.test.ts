@@ -170,6 +170,38 @@ describe("sampleAttempt", () => {
     })
   })
 
+  it("says no_traceable_test when no selected test exercises any changed file", () => {
+    const result = sampleAttempt({
+      ...base,
+      tests: ["test/unrelated.test.ts"],
+      exercisedBy: () => [],
+      bound: { maxChangedLines: 20, maxTests: 2 },
+    })
+    expect(result).toEqual({
+      kind: "not_attempted",
+      completeness: {
+        kind: "not_attempted",
+        reason: "no_traceable_test",
+        bound: { maxChangedLines: 20, maxTests: 2 },
+        files: { total: 4 },
+        changedLines: { total: 35 },
+        tests: { selected: 1, traced: 0 },
+      },
+    })
+  })
+
+  it("says no_candidate_fits_bound when tests are traced but no file fits both limits", () => {
+    const result = sampleAttempt({ ...base, bound: { maxChangedLines: 5, maxTests: 3 } })
+    expect(result).toMatchObject({
+      kind: "not_attempted",
+      completeness: {
+        reason: "no_candidate_fits_bound",
+        files: { total: 4 },
+        tests: { selected: 3, traced: 3 },
+      },
+    })
+  })
+
   it("is reproducible for one head and differs across heads", () => {
     const bound = { maxChangedLines: 10, maxTests: 3 }
     const first = sampleAttempt({ ...base, bound })
@@ -410,6 +442,124 @@ describe("run-intent with an attempt bound", () => {
     expect(intent.mutate).toEqual(["server/other.ts:1-1"])
     expect(tests).toEqual(["test/other.test.ts"])
   })
+
+  /** One changed server file of `lines` lines; `exercises` says whether a changed test imports it. */
+  function smallRepository(lines: number, exercises: boolean): string {
+    const directory = mkdtempSync(join(workspace, "repo-"))
+    git(directory, "init", "--quiet", ".")
+    git(directory, "config", "user.email", "control@example.invalid")
+    git(directory, "config", "user.name", "Executed Control")
+    git(directory, "config", "commit.gpgsign", "false")
+    const body = (value: number) =>
+      Array.from({ length: lines }, (_, index) => `export const v${index} = ${value}`).join("\n") +
+      "\n"
+    write(directory, "reference-implementation/server/a.ts", body(1))
+    write(directory, "reference-implementation/stryker.config.mjs", "export default {}\n")
+    git(directory, "add", ".")
+    git(directory, "commit", "--quiet", "-m", "base")
+    write(directory, "reference-implementation/server/a.ts", body(2))
+    write(
+      directory,
+      "reference-implementation/test/a.test.ts",
+      exercises ? 'import { v0 } from "../server/a.ts"\nconsole.log(v0)\n' : "console.log(0)\n"
+    )
+    git(directory, "add", ".")
+    git(directory, "commit", "--quiet", "-m", "head")
+    execFileSync("ln", ["-s", join(REPOSITORY_ROOT, "node_modules"), join(directory, "node_modules")])
+    writeFileSync(join(directory, "package-lock.json"), readFileSync(join(REPOSITORY_ROOT, "package-lock.json")))
+    return directory
+  }
+
+  const TOOLING = resolve(REPOSITORY_ROOT, "scripts/mutation-falsification")
+
+  function runScript(directory: string, script: string, args: string[]): { stdout: string; status: number } {
+    try {
+      const stdout = execFileSync(
+        process.execPath,
+        ["--experimental-strip-types", join(TOOLING, script), ...args],
+        { cwd: directory, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }
+      )
+      return { stdout, status: 0 }
+    } catch (error) {
+      const failure = error as { status?: number; stdout?: string }
+      return { stdout: failure.stdout ?? "", status: failure.status ?? 1 }
+    }
+  }
+
+  const cases = [
+    { reason: "no_traceable_test", lines: 3, exercises: false, says: "no test file selected" },
+    { reason: "no_candidate_fits_bound", lines: 3, exercises: true, says: "tests that exercise the changed production files exist" },
+  ] as const
+
+  for (const { reason, lines, exercises, says } of cases) {
+    it(`freezes a not_attempted intent for ${reason}, skips the engine, and reports Not applicable`, () => {
+      const directory = smallRepository(lines, exercises)
+      const outcome = join(directory, "reports/mutation/reference-implementation/selection-outcome.txt")
+      const { stdout, intent, tests } = runIntent(directory, [
+        "--max-changed-lines",
+        "1",
+        "--max-tests",
+        "1",
+        "--selection-outcome",
+        outcome,
+      ])
+      expect(stdout).toContain("Not applicable:")
+      expect(intent.applicability).toBe("applicable")
+      expect(intent.mutate).toEqual([])
+      expect(intent.completeness).toMatchObject({
+        kind: "not_attempted",
+        reason,
+        files: { total: 1 },
+        changedLines: { total: lines },
+      })
+      expect(verifyIntentDigest(intent)).toBe(true)
+      // No suite fallback: the selection is empty and the outcome names the reason.
+      expect(tests).toEqual([])
+      expect(readFileSync(outcome, "utf8").trim()).toBe(reason)
+
+      const plan = runScript(directory, "plan-engine-run.ts", ["--outcome", outcome])
+      expect(plan.stdout).toBe("run=false\nengine_exit=not_run\n")
+
+      const reports = join(directory, "reports/mutation/reference-implementation")
+      const receiptPath = join(reports, "receipt.json")
+      const projection = runScript(directory, "run-projection.ts", [
+        "--cohort",
+        "reference-implementation",
+        "--intent",
+        join(reports, "intent.json"),
+        "--report",
+        join(reports, "absent-mutation.json"),
+        "--stryker-exit",
+        "not_run",
+        "--out",
+        receiptPath,
+      ])
+      expect(projection.status).toBe(0)
+      expect(projection.stdout).toContain(`Not applicable: ${says}`)
+      expect(projection.stdout).toContain(`0 of 1 changed production files (0 of ${lines} changed lines) attempted`)
+      expect(projection.stdout).not.toMatch(/survived=/)
+
+      const summary = runScript(directory, "summarize-receipt.ts", [receiptPath])
+      expect(summary.stdout).toContain(`Not applicable: ${says}`)
+      expect(summary.stdout).toContain("1 selected test files, ")
+      expect(summary.stdout).not.toMatch(/survived|killed/)
+
+      // The same intent beside an engine that claims to have run is malformed.
+      const mismatch = runScript(directory, "run-projection.ts", [
+        "--cohort",
+        "reference-implementation",
+        "--intent",
+        join(reports, "intent.json"),
+        "--report",
+        join(reports, "absent-mutation.json"),
+        "--stryker-exit",
+        "0",
+        "--out",
+        receiptPath,
+      ])
+      expect(mismatch.status).toBe(1)
+    })
+  }
 
   it("refuses half a bound", () => {
     expect(() => runIntent(repository(), ["--max-changed-lines", "10"])).toThrow()

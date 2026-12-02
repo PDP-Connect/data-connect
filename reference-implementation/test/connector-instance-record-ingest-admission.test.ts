@@ -24,10 +24,11 @@ import {
 } from "../server/stores/connector-instance-store.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const CONNECTOR_ID = "record_ingest_admission_probe";
 const CONNECTOR_URI = "https://registry.pdpp.dev/connectors/record-ingest-admission-probe";
-const DEDICATED_POSTGRES_URL = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+const DEDICATED_POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 const NOW = "2026-08-13T00:00:00.000Z";
 const STREAM = "events";
 

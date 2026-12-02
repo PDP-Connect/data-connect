@@ -1,16 +1,17 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { streamFeedRole, type FeedRole } from "@pdpp/connector-protocol";
+
 import {
   buildRecordPreview,
   classifyRecordKind,
   type DeclaredFieldRoles,
   type DeclaredFieldTypes,
-  deriveSourceDisplayNameFallback,
   EMPTY_DECLARED_FIELD_ROLES,
   type FieldRole,
-  formatConnectorNameForDisplay,
-  isFallbackConnectionLabel,
+  formatConnectionDisplayName,
+  humanizeFieldLabel,
   parseFieldRole,
 } from "@pdpp/display";
 import { validateListEnvelope } from "@pdpp/list-envelope";
@@ -198,17 +199,8 @@ function toConnectionFacet(summary: RefConnectorIdentitySummary): ExplorerConnec
   };
 }
 
-function connectorSummaryDisplayName(summary: RefConnectorIdentitySummary): string {
-  const displayInput = {
-    connectorId: summary.connector_id,
-    displayName: summary.display_name,
-    name: summary.connector_display_name,
-  };
-  const display = formatConnectorNameForDisplay(displayInput);
-  if (isFallbackConnectionLabel(displayInput)) {
-    return deriveSourceDisplayNameFallback(displayInput);
-  }
-  return display;
+function connectorSummaryDisplayName(summary: TimelineSource): string {
+  return formatConnectionDisplayName(summary.display_name, summary.connector_display_name, summary.connector_id);
 }
 
 function summaryByConnectionId(
@@ -566,6 +558,8 @@ export function fieldCapabilitiesFromMetadata(metadata: StreamMetadata | null): 
       name,
       ...(type ? { type } : {}),
       ...(role ? { role } : {}),
+      ...((cap as {currency?: string})?.currency ? {currency: (cap as {currency: string}).currency} : {}),
+      ...((cap as {currency_field?: string})?.currency_field ? {currency_field: (cap as {currency_field: string}).currency_field} : {}),
     };
   });
 }
@@ -573,7 +567,7 @@ export function fieldCapabilitiesFromMetadata(metadata: StreamMetadata | null): 
 function declaredTypesFromCapabilities(
   capabilities: readonly ExplorerFieldCapability[]
 ): DeclaredFieldTypes | undefined {
-  const entries = capabilities.flatMap((cap) => (cap.type ? [[cap.name, cap.type] as const] : []));
+  const entries = capabilities.flatMap((cap) => (cap.type ? [[cap.name, cap.currency || cap.currency_field ? {type: cap.type, currency: cap.currency, currencyField: cap.currency_field} : cap.type] as const] : []));
   return entries.length > 0 ? Object.fromEntries(entries) : undefined;
 }
 
@@ -630,7 +624,9 @@ function manifestFieldCapabilities(
     return {
       granted: true,
       name,
-      ...(type ? { type } : {}),
+      ...(type ? { type: typeof type === "string" ? type : type.type } : {}),
+      ...(type && typeof type !== "string" && type.currency ? {currency: type.currency} : {}),
+      ...(type && typeof type !== "string" && type.currencyField ? {currency_field: type.currencyField} : {}),
     };
   });
 }
@@ -762,9 +758,11 @@ function activitySummaryForFeed(feed: FeedLoadResult): RecordsExplorerData["acti
  * Map one ExploreTimelineRecord from the real /_ref/explore/records endpoint
  * into an ExplorerFeedEntry using manifest metadata for kind/preview hints.
  */
+type TimelineSource = Pick<RefConnectorIdentitySummary, "connection_id" | "connector_id"> & Partial<RefConnectorIdentitySummary>;
+
 function timelineRecordToEntry(
   rec: ExploreTimelinePage["data"][number],
-  filteredSummaries: readonly RefConnectorIdentitySummary[],
+  filteredSummaries: readonly TimelineSource[],
   declaredFieldTypes: ReadonlyMap<string, DeclaredFieldTypes>,
   declaredFieldRoles: ReadonlyMap<string, DeclaredFieldRoles>,
   manifestFieldNames: ReadonlyMap<string, readonly string[]>,
@@ -818,7 +816,7 @@ function timelineRecordToEntry(
   const connectionId = summary?.connection_id ?? rec.connector_instance_id;
   const connectionDisplayName = summary
     ? connectorSummaryDisplayName(summary)
-    : formatConnectorNameForDisplay({ connectorId: rec.connector_id });
+    : formatConnectionDisplayName(null, null, rec.connector_id);
   return {
     blobAffordance: buildBlobAffordance(data, fieldCapabilities) ?? undefined,
     connectionDisplayName,
@@ -831,6 +829,8 @@ function timelineRecordToEntry(
     // slots (rowPrimary/rowSecondary), never the old field-name-guessing summarize().
     kind,
     preview: buildRecordPreview(kind, data, dtypes, droles) ?? undefined,
+    hasNameOrAmountRole: Object.entries(droles).some(([field, role]) =>
+      ["primary-title", "secondary", "actor", "amount"].includes(role) && !/(id|uuid|guid)$/i.test(field)),
     recordId: rec.record_key,
     stream: rec.stream,
   };
@@ -2312,6 +2312,8 @@ async function dispatchFeed(args: {
 }
 
 interface ManifestMetadata {
+  feedRoles: Map<string, FeedRole>;
+  recordLabels: Map<string, string>;
   /**
    * Declared presentation ROLES (field name → role: which card SLOT a field
    * fills), keyed by connector::stream. The manifest-side parallel of
@@ -2350,7 +2352,10 @@ interface ManifestMetadata {
 interface ManifestStream {
   consent_time_field?: unknown;
   cursor_field?: unknown;
-  display?: { label?: string };
+  display?: { label?: string; feed_role?: FeedRole };
+  parent_streams?: string[];
+  query?: { expand?: Array<{ name: string }> };
+  relationships?: Array<{ name: string; stream?: string }>;
   fields?: unknown;
   name: string;
   schema?: { properties?: Record<string, unknown>; fields?: unknown };
@@ -2370,7 +2375,7 @@ function trimmedString(value: unknown): string | null {
  * (`fields[]` / `schema.fields[]`). First declaration of a field name wins;
  * the JSON Schema extension (collected separately) overrides afterwards.
  */
-function collectFieldDeclarations(declarations: unknown, out: Record<string, string>): void {
+function collectFieldDeclarations(declarations: unknown, out: Record<string, DeclaredFieldTypes[string]>): void {
   if (!Array.isArray(declarations)) {
     return;
   }
@@ -2387,7 +2392,7 @@ function collectFieldDeclarations(declarations: unknown, out: Record<string, str
 }
 
 /** Collect declared types from `schema.properties[field].x_pdpp_type`. */
-function collectSchemaExtensionTypes(props: Record<string, unknown> | undefined, out: Record<string, string>): void {
+function collectSchemaExtensionTypes(props: Record<string, unknown> | undefined, out: Record<string, DeclaredFieldTypes[string]>): void {
   if (!(props && typeof props === "object")) {
     return;
   }
@@ -2397,7 +2402,8 @@ function collectSchemaExtensionTypes(props: Record<string, unknown> | undefined,
     }
     const type = trimmedString((schema as { x_pdpp_type?: unknown }).x_pdpp_type);
     if (type) {
-      out[field] = type;
+      const meta = schema as {x_pdpp_currency?: string; x_pdpp_currency_field?: string};
+      out[field] = meta.x_pdpp_currency || meta.x_pdpp_currency_field ? {type, currency: meta.x_pdpp_currency, currencyField: meta.x_pdpp_currency_field} : type;
     }
   }
 }
@@ -2413,7 +2419,7 @@ function collectSchemaExtensionTypes(props: Record<string, unknown> | undefined,
  * keeps the current (heuristic) shape for un-annotated manifests.
  */
 function extractDeclaredFieldTypes(stream: ManifestStream): DeclaredFieldTypes | null {
-  const out: Record<string, string> = {};
+  const out: Record<string, DeclaredFieldTypes[string]> = {};
   collectFieldDeclarations(stream.fields, out);
   collectFieldDeclarations(stream.schema?.fields, out);
   collectSchemaExtensionTypes(stream.schema?.properties, out);
@@ -2468,7 +2474,8 @@ function serverFilterableFieldsForStream(
 ): Set<string> {
   const out = new Set<string>();
   for (const name of fieldNames ?? []) {
-    const declaredType = declaredTypes?.[name]?.toLowerCase();
+    const declaration = declaredTypes?.[name];
+    const declaredType = (typeof declaration === "string" ? declaration : declaration?.type)?.toLowerCase();
     if (declaredType && NON_FILTERABLE_DECLARED_TYPES.has(declaredType)) {
       continue;
     }
@@ -2568,8 +2575,10 @@ export function manifestConnectorKey(manifest: { connector_id: string; connector
   return manifest.connector_id;
 }
 
-async function buildManifestMetadata(dataSource: DashboardDataSource): Promise<ManifestMetadata> {
+async function buildManifestMetadata(dataSource: Pick<DashboardDataSource, "listConnectorManifests">): Promise<ManifestMetadata> {
   const maps = {
+    feedRoles: new Map<string, FeedRole>(),
+    recordLabels: new Map<string, string>(),
     declaredFieldRoles: new Map<string, DeclaredFieldRoles>(),
     declaredFieldTypes: new Map<string, DeclaredFieldTypes>(),
     manifestFieldNames: new Map<string, readonly string[]>(),
@@ -2579,11 +2588,29 @@ async function buildManifestMetadata(dataSource: DashboardDataSource): Promise<M
   };
   for (const manifest of await dataSource.listConnectorManifests()) {
     const connectorKey = manifestConnectorKey(manifest);
+    const summary = (manifest as {mobile?: {pageshim?: {summary?: {stream?: string; singular?: string}}}}).mobile?.pageshim?.summary;
+    if (summary?.stream && summary.singular?.trim()) {
+      maps.recordLabels.set(searchTimestampMetadataKey(connectorKey, summary.stream), humanizeFieldLabel(summary.singular));
+    }
     for (const stream of (manifest.streams ?? []) as ManifestStream[]) {
       indexManifestStream(connectorKey, stream, maps);
+      maps.feedRoles.set(searchTimestampMetadataKey(connectorKey, stream.name), streamFeedRole(stream, manifest.streams as ManifestStream[]));
     }
   }
   return maps;
+}
+
+/** Present a bounded timeline on other owner surfaces with Explore's exact metadata and identity rules. */
+export async function presentTimelineRecords(
+  records: ExploreTimelinePage["data"],
+  sources: readonly TimelineSource[],
+  dataSource: Pick<DashboardDataSource, "listConnectorManifests">,
+): Promise<ExplorerFeedEntry[]> {
+  const meta = await buildManifestMetadata(dataSource);
+  return records.map(record => timelineRecordToEntry(record, sources, meta.declaredFieldTypes,
+    meta.declaredFieldRoles, meta.manifestFieldNames, meta.timestampMetadata)).map(entry => ({...entry,
+      feedRole: meta.feedRoles.get(searchTimestampMetadataKey(entry.connectorId, entry.stream)),
+      recordLabel: meta.recordLabels.get(searchTimestampMetadataKey(entry.connectorId, entry.stream))}));
 }
 
 function resolvePeekConnection(
@@ -3121,6 +3148,25 @@ export async function assembleExplorerData(
     buildPeek(params.peek, summaryByConnectionId(summaries), dataSource, rsBaseUrl),
   ]);
   const { feed: feedResult, lens } = feedDispatch;
+  // Search snapshots carry excerpts, not bodies. Read only this bounded page's
+  // attributed records so their names use the same declared roles as the feed.
+  if (feedResult.fromSearch) {
+    for (let start = 0; start < feedResult.entries.length; start += 8) {
+      await Promise.all(feedResult.entries.slice(start, start + 8).map(async (entry) => {
+        if (!entry.connectionId) return;
+        try {
+          const connection = summaries.find(summary => summary.connection_id === entry.connectionId);
+          const record = await dataSource.getRecord(entry.connectorId, entry.stream, entry.recordId, { connectorInstanceId: connection?.connector_instance_id ?? entry.connectionId });
+          const key = searchTimestampMetadataKey(entry.connectorId, entry.stream);
+          const data = recordData(record.data);
+          const kind = classifyRecordKind(entry.stream, data, declaredFieldTypes.get(key), manifestFieldNames.get(key), declaredFieldRoles.get(key)).kind;
+          entry.preview = buildRecordPreview(kind, data, declaredFieldTypes.get(key), declaredFieldRoles.get(key)) ?? undefined;
+        } catch {
+          // A missing body leaves the honest kind and matched excerpt available.
+        }
+      }));
+    }
+  }
 
   // Over-time chart bucket INPUTS — computed synchronously (the same `chartIsVisible`
   // + `chartTargets` gate the inline load used), but the 3.6s bucket aggregate is NO
@@ -3208,7 +3254,9 @@ export async function assembleExplorerData(
     descriptor: feedResult.descriptor,
     excludeConnectionIds,
     excludeStreams,
-    feed: feedResult.entries,
+    feed: feedResult.entries.map(entry => ({...entry,
+      feedRole: manifestMetadata.feedRoles.get(searchTimestampMetadataKey(entry.connectorId, entry.stream)),
+      recordLabel: manifestMetadata.recordLabels.get(searchTimestampMetadataKey(entry.connectorId, entry.stream))})),
     fromSearch: feedResult.fromSearch,
     hybridUsed: feedResult.hybridUsed,
     lens,

@@ -343,68 +343,80 @@ test("Chromium falls back to a usable window size for malformed n.eko screen dim
   }
 });
 
-test("Chromium resize watcher only grows undersized visible windows", async (t) => {
+test("Chromium window watcher keeps each visible window covering the screen with its tab strip above it", async (t) => {
   const startScript = await readFile(NEKO_CHROMIUM_START, "utf8");
   const lines = startScript.split("\n");
   const start = lines.indexOf("read_screen_size() {");
   const end = lines.findIndex((line, index) => index > start && line.startsWith("trap "));
   assert.ok(start >= 0 && end > start, "resize functions must precede the process trap");
-  const functions = lines.slice(start, end).join("\n");
+  const tabStrip = Number(/^TAB_STRIP_HEIGHT=(\d+)$/m.exec(startScript)?.[1]);
+  assert.ok(tabStrip > 0, "the tab strip height is declared once");
+  const functions = lines.slice(0, end).filter((line) => line.startsWith("TAB_STRIP_HEIGHT=")).concat(lines.slice(start, end)).join("\n");
   assert.ok(functions.includes("fit_browser_windows_to_screen() {"));
+  // Window boxes are "x y width height" as xwininfo reports the absolute position.
+  const placed = (id: string, width: number, height: number) => `${id} 0 -${tabStrip} ${width} ${height}\n`;
   const cases = [
-    { name: "both axes undersized", root: [1440, 900], geometries: ["1438x898"], resized: ["101"] },
-    { name: "height alone undersized", root: [1440, 900], geometries: ["1440x899"], resized: ["101"] },
-    { name: "width alone undersized", root: [1440, 900], geometries: ["1439x900"], resized: ["101"] },
-    { name: "exact size", root: [1440, 900], geometries: ["1440x900"], resized: [] },
-    { name: "phone minimum width", root: [390, 844], geometries: ["500x900"], resized: [] },
-    { name: "oversized desktop", root: [1280, 720], geometries: ["1500x950"], resized: [] },
+    { name: "both axes undersized", root: [1440, 900], boxes: ["0 -41 1438 939"], placed: [placed("101", 1440, 941)] },
+    { name: "height alone undersized", root: [1440, 900], boxes: ["0 -41 1440 940"], placed: [placed("101", 1440, 941)] },
+    { name: "width alone undersized", root: [1440, 900], boxes: ["0 -41 1439 941"], placed: [placed("101", 1440, 941)] },
+    { name: "a new window opens at the top of the screen", root: [1440, 900], boxes: ["0 0 1440 900"], placed: [placed("101", 1440, 941)] },
+    { name: "already placed", root: [1440, 900], boxes: ["0 -41 1440 941"], placed: [] },
+    { name: "phone minimum width", root: [390, 844], boxes: ["0 -41 500 885"], placed: [] },
+    { name: "oversized desktop", root: [1280, 720], boxes: ["0 -41 1500 950"], placed: [] },
     {
-      name: "only the second window is small",
+      name: "only the second window is out of place",
       root: [1440, 900],
-      geometries: ["1440x900", "1438x898"],
-      resized: ["102"],
+      boxes: ["0 -41 1440 941", "0 0 1440 900"],
+      placed: [placed("102", 1440, 941)],
     },
-    { name: "malformed geometry", root: [1440, 900], geometries: ["not-a-size"], resized: [] },
-    { name: "missing geometry", root: [1440, 900], geometries: [""], resized: [] },
-    { name: "missing root-screen width", root: ["", 900], geometries: ["200x200"], resized: [] },
-    { name: "unreadable root-screen height", root: [1440, "unknown"], geometries: ["200x200"], resized: [] },
+    { name: "malformed geometry", root: [1440, 900], boxes: ["not-a-box"], placed: [] },
+    { name: "missing geometry", root: [1440, 900], boxes: [""], placed: [] },
+    { name: "missing root-screen width", root: ["", 900], boxes: ["0 0 200 200"], placed: [] },
+    { name: "unreadable root-screen height", root: [1440, "unknown"], boxes: ["0 0 200 200"], placed: [] },
   ];
 
   for (const scenario of cases) {
     await t.test(scenario.name, async () => {
       const dir = await mkdtemp(join(tmpdir(), "neko-window-resize-"));
       try {
-        const log = join(dir, "windowsize.log");
+        const log = join(dir, "place.log");
         const script = join(dir, "resize.sh");
-        const ids = scenario.geometries.map((_, index) => String(101 + index));
+        const ids = scenario.boxes.map((_, index) => String(101 + index));
         await writeFile(log, "");
         await writeFile(script, `${functions}\nfit_browser_windows_to_screen\n`);
         await writeFile(join(dir, "root"), `  Width: ${scenario.root[0]}\n  Height: ${scenario.root[1]}\n`);
         await writeFile(join(dir, "windows"), `${ids.join("\n")}\n`);
-        for (const [index, geometry] of scenario.geometries.entries()) {
-          await writeFile(join(dir, `geometry-${ids[index]}`), `Window ${ids[index]}\n  Geometry: ${geometry}\n`);
+        for (const [index, box] of scenario.boxes.entries()) {
+          const [x, y, width, height] = box.split(" ");
+          await writeFile(
+            join(dir, `box-${ids[index]}`),
+            box === "" ? "" : `  Absolute upper-left X:  ${x}\n  Absolute upper-left Y:  ${y}\n  Width: ${width}\n  Height: ${height}\n`
+          );
         }
         await writeFile(
           join(dir, "xwininfo"),
-          '#!/bin/sh\n[ "$*" = "-root -display :99" ] || exit 1\ncat "$FIXTURES/root"\n',
+          [
+            "#!/bin/sh",
+            'if [ "$*" = "-root -display :99" ]; then cat "$FIXTURES/root"; exit 0; fi',
+            'if [ "$1" = "-id" ] && [ "$3" = "-display" ] && [ "$4" = ":99" ]; then cat "$FIXTURES/box-$2"; exit 0; fi',
+            "exit 1",
+            "",
+          ].join("\n"),
           { mode: 0o755 }
         );
         await writeFile(
           join(dir, "xdotool"),
           [
             "#!/bin/sh",
-            'case "$1" in',
-            "  search)",
-            '    [ "$*" = "search --onlyvisible --class RemoteBrowserApp" ] || exit 1',
-            '    cat "$FIXTURES/windows" ;;',
-            '  getwindowgeometry) cat "$FIXTURES/geometry-$2" ;;',
-            '  windowsize) printf "%s\\n" "$*" >> "$RESIZE_LOG" ;;',
-            "  *) exit 1 ;;",
-            "esac",
+            '[ "$*" = "search --onlyvisible --class RemoteBrowserApp" ] || exit 1',
+            'cat "$FIXTURES/windows"',
             "",
           ].join("\n"),
           { mode: 0o755 }
         );
+        await writeFile(join(dir, "place-window.py"), '#!/bin/sh\nprintf "%s\\n" "$*" >> "$PLACE_LOG"\n', {
+          mode: 0o755,
+        });
 
         // Run the real functions once, without launching Chromium or the watcher loop.
         const result = spawnSync("/bin/sh", [script], {
@@ -414,7 +426,7 @@ test("Chromium resize watcher only grows undersized visible windows", async (t) 
             PATH: `${dir}:${process.env.PATH ?? "/usr/bin:/bin"}`,
             DISPLAY: ":99",
             FIXTURES: dir,
-            RESIZE_LOG: log,
+            PLACE_LOG: log,
           },
           timeout: 5000,
         });
@@ -422,10 +434,7 @@ test("Chromium resize watcher only grows undersized visible windows", async (t) 
         assert.equal(result.signal, null);
         assert.equal(result.status, 0, result.stderr);
         assert.equal(result.stderr, "");
-        const expected = scenario.resized
-          .map((id) => `windowsize ${id} ${scenario.root[0]} ${scenario.root[1]}\n`)
-          .join("");
-        assert.equal(await readFile(log, "utf8"), expected);
+        assert.equal(await readFile(log, "utf8"), scenario.placed.join(""));
       } finally {
         await rm(dir, { recursive: true, force: true });
       }

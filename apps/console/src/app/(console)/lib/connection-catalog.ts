@@ -337,6 +337,8 @@ export interface ConnectorCatalogEntry {
   setupDescription: string | null;
   /** Manifest-authored setup help text, when the setup modality provides one. */
   setupHelpText: string | null;
+  /** Manifest-authored help link for obtaining an export. */
+  setupHelpUrl?: string | null;
   /** The owner setup modality selected by the shared planner. */
   setupModality: ConnectorSetupModality;
   /** Support state selected by the shared planner. */
@@ -377,12 +379,14 @@ function listingNoteFromPublicListing(
 function setupCopyFromManifest(manifest: CatalogManifestLike): {
   description: string | null;
   helpText: string | null;
+  helpUrl: string | null;
 } {
   const uploadSetup = manualUploadSetupFromManifest(manifest);
   const credentialSetup = staticSecretCredentialCaptureFromManifest(manifest);
   return {
     description: uploadSetup?.description ?? credentialSetup?.description ?? null,
     helpText: uploadSetup?.helpText ?? null,
+    helpUrl: uploadSetup?.helpUrl ?? null,
   };
 }
 
@@ -468,6 +472,7 @@ export function buildConnectorCatalog(
       runbookPath: plan.runbookPath,
       setupDescription: setupCopy.description,
       setupHelpText: setupCopy.helpText,
+      setupHelpUrl: setupCopy.helpUrl,
       setupModality: plan.setupModality,
       supportState: plan.supportState,
     };
@@ -506,6 +511,7 @@ const CATALOG_NEXT_STEPS = new Set<ConnectorSetupNextStepKind>([
   "provide_import_file",
   "manual_runbook",
   "unsupported",
+  "unchecked",
 ]);
 const CATALOG_SUPPORT_STATES = new Set<ConnectorSetupSupportState>([
   "supported",
@@ -513,13 +519,16 @@ const CATALOG_SUPPORT_STATES = new Set<ConnectorSetupSupportState>([
   "proof_gated",
   "unsupported",
   "needs_deployment_config",
+  "unchecked",
 ]);
 const CATALOG_READINESS_STATES = new Set<ConnectorSetupDeploymentReadiness["state"]>([
   "not_applicable",
   "ready",
   "needs_config",
+  "unchecked",
 ]);
 const CATALOG_DISPOSITIONS = new Set<CatalogDisposition>([
+  "setup_unchecked",
   "local_collector_enroll",
   "local_collector_unproven",
   "browser_collector_manual",
@@ -688,6 +697,7 @@ export function buildOwnerConnectorCatalog(
       runbookPath: cleanManifestText(setupPlan.runbook_path),
       setupDescription: setupCopy.description,
       setupHelpText: setupCopy.helpText,
+      setupHelpUrl: setupCopy.helpUrl,
       setupModality,
       supportState,
     };
