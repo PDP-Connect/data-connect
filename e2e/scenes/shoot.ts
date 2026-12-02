@@ -15,6 +15,7 @@ import { type Browser, type BrowserContext, chromium, type Page } from "playwrig
 // @ts-expect-error: plain JavaScript module without types.
 import { runOwnedHarness } from "../harness.mjs"
 import { personDay } from "../../apps/console/src/app/(console)/history/day-cut.ts"
+import { approvalOrderProblems } from "./approval-order.ts"
 import { type Finding, outlineCheck, type PageFacts, pageChecks, textChecks, unexpectedConsoleErrors } from "./checks.ts"
 import { claimDirectory } from "./claims.ts"
 import { writeGallery } from "./gallery.ts"
@@ -271,6 +272,8 @@ async function capture(
             await delay(1500)
           } else {
             if (scenePage.pickerForm) {
+              // The compatibility form only serves POST. Read a hosted owner form first for its CSRF cookie.
+              await context.request.get(`${stack.baseUrl}/owner/login`)
               const csrf = (await context.cookies()).find(cookie => cookie.name === "pdpp_owner_csrf")?.value ?? ""
               await page.route(url => url.pathname === "/oauth/authorize/mcp-package", route => {
                 const params = new URL(route.request().url()).searchParams
@@ -316,6 +319,15 @@ async function capture(
             for (const proxy of stack.proxies) proxy.delayMs = 0
             await page.close()
             continue
+          }
+          if (!loading && sizeName === "phone" && scenePage.expect && scenePage.approvalOrder) {
+            const problems = await approvalOrderProblems(page, scenePage.approvalOrder)
+            if (problems.length) failures.push({
+              code: "approval_order",
+              hint: "Check the order of the approval facts and the decision controls at phone size",
+              message: `${pageName} (${theme}): ${problems.join("; ")}`,
+              scene: scene.id,
+            })
           }
           const facts = await checksOf(page, sizeName === "phone")
           const shots = await captureShots(page, viewport, { first: join(shotsDir, `${base}.png`), full: join(shotsDir, `${base}--full.png`) })

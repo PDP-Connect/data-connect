@@ -454,7 +454,9 @@
         "/consent?request_uri={request:r}",
         "/consent?request_uri={request:reviewed}",
         "/grants/approvals/{approval:reviewed}",
-        "/grants/approvals/{approval:reviewed}?confirm=1"
+        "/grants/approvals/{approval:reviewed}?confirm=1",
+        "/oauth/authorize?{picker:p}",
+        "/oauth/authorize/mcp-package?{picker:p}"
       ],
       "scene": "routes-app-request"
     },
@@ -470,9 +472,17 @@
         "/consent?request_uri={request:r}",
         "/consent?request_uri={request:reviewed}",
         "/oauth/authorize?{picker:p}",
-        "/oauth/authorize/mcp-package?{picker:p}"
+        "/oauth/authorize/mcp-package?{picker:p}",
+        "/grants/approvals/{approval:reviewed}"
       ],
       "scene": "approval-two-accounts"
+    },
+    {
+      "pages": [
+        "/oauth/authorize?{picker:p}",
+        "/oauth/authorize/mcp-package?{picker:p}"
+      ],
+      "scene": "approval-order-picker-large"
     },
     {
       "pages": [

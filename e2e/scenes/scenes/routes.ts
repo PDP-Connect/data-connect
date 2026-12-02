@@ -71,14 +71,17 @@ export const routeScenes = [
     id: "routes-app-request",
     pages: [
       { expect: "Scene Assistant", name: "consent", path: "/consent?request_uri={request:r}" },
-      { expect: "This is what I want to share.", name: "server-review", path: "/consent?request_uri={request:reviewed}" },
-      { expect: "Scene Assistant wants to read Steam", name: "approval", path: "/grants/approvals/{approval:reviewed}" },
+      { expect: "This is what I want to share.", name: "server-review", path: "/consent?request_uri={request:reviewed}", approvalOrder: { mode: "review", sources: 1 } },
+      { expect: "Scene Assistant wants to read Steam", name: "approval", path: "/grants/approvals/{approval:reviewed}", approvalOrder: { mode: "review", sources: 1 } },
       { expect: "Scene Assistant wants to read Steam", name: "console-confirmation", path: "/grants/approvals/{approval:reviewed}?confirm=1" },
+      { expect: "For how long", name: "console-picker", path: "/oauth/authorize?{picker:p}", approvalOrder: { mode: "picker", sources: 1 } },
+      { expect: "For how long", name: "server-picker", path: "/oauth/authorize/mcp-package?{picker:p}", pickerForm: true, approvalOrder: { mode: "picker", sources: 1 } },
     ],
     steps: [
       steam("a", steamRun(2)),
       { request: { as: "r", client: "Scene Assistant", source: "steam", streams: ["owned_games"] } },
       { request: { as: "reviewed", client: "Scene Assistant", source: "steam", streams: ["owned_games"], review: true } },
+      { picker: { as: "p", client: "Scene Assistant" } },
     ],
     title: "Routes: an app asks for Steam data and waits for the owner (the consent page and the pending approval)",
   }),
@@ -93,7 +96,7 @@ export const routeScenes = [
     ],
     pages: [
       { expect: "Scene Assistant", name: "server-request", path: "/consent?request_uri={request:r}" },
-      { expect: "This is what I want to share.", name: "server-review", path: "/consent?request_uri={request:reviewed}" },
+      { expect: "This is what I want to share.", name: "server-review", path: "/consent?request_uri={request:reviewed}", approvalOrder: { mode: "review", sources: 2 } },
     ],
   }),
   defineScene({
@@ -109,8 +112,23 @@ export const routeScenes = [
     pages: [
       { expect: "Scene Assistant", name: "server-request", path: "/consent?request_uri={request:r}" },
       { expect: "This is what I want to share.", name: "server-review", path: "/consent?request_uri={request:reviewed}" },
+      { expect: "Scene Assistant wants to read Steam", name: "console-review", path: "/grants/approvals/{approval:reviewed}", approvalOrder: { mode: "review", sources: 2 } },
       { expect: "Scene Assistant", name: "console-picker", path: "/oauth/authorize?{picker:p}", actions: [{ role: "checkbox", name: "Share data from Steam, Personal" }, { role: "checkbox", name: "Share data from Steam, Work" }] },
       { expect: "Scene Assistant", name: "server-picker", pickerForm: true, path: "/oauth/authorize/mcp-package?{picker:p}", actions: [{ role: "checkbox", name: "Personal" }, { role: "checkbox", name: "Work" }] },
+    ],
+  }),
+  defineScene({
+    id: "approval-order-picker-large",
+    title: "An app asks the owner to choose from 34 data sources",
+    steps: [
+      ...Array.from({ length: 34 }, (_, index) => steam(
+        `source-${index + 1}`, steamRun(1), `Library ${index + 1}`, `765611900000000${String(index + 1).padStart(2, "0")}`,
+      )),
+      { picker: { as: "p", client: "Scene Assistant" } },
+    ],
+    pages: [
+      { expect: "For how long", name: "console-picker", path: "/oauth/authorize?{picker:p}", approvalOrder: { mode: "picker", sources: 34 } },
+      { expect: "For how long", name: "server-picker", path: "/oauth/authorize/mcp-package?{picker:p}", pickerForm: true, approvalOrder: { mode: "picker", sources: 34 } },
     ],
   }),
 ]

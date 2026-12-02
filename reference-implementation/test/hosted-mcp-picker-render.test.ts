@@ -708,12 +708,10 @@ test("picker never states a retention the client did not declare", async () => {
   }
   assert.equal(html.includes("P90D"), false, "no retention bound is asserted at all");
 
-  // Retention also lives on the approval artifact, as one of the exact terms
-  // the owner binds to (spec-core.md:873-877), so the two can never drift.
+  // State the app's retention after the keep sentence and before the owner chooses sources.
   assert.match(
     html,
-    /data-hosted-mcp-review[\s\S]*ChatGPT did not say how long it keeps the data it receives\./,
-    "the retention state is stated on the artifact the owner approves"
+    /ChatGPT may keep what it has read, even after you remove access\.[\s\S]*ChatGPT did not say how long it keeps the data it receives\.[\s\S]*aria-label="Data sources"/
   );
   // Shares the server-authored block with purpose (see above). The class is
   // what carries the spec obligation, not the heading.
@@ -722,8 +720,7 @@ test("picker never states a retention the client did not declare", async () => {
     /class="hosted-ui-authorship" data-authorship="manifest"[^>]*aria-label="What this server sets and what the app said"/,
     "retention is a structured policy declaration (spec-core.md:706-730), not a protocol-enforced constraint"
   );
-  // Retention itself is stated once, on the approval artifact (see above), so
-  // the terms block does not repeat it.
+  // The terms block does not repeat the retention statement.
   const termsBlock = /data-authorship="manifest"[^>]*aria-label="What this server sets and what the app said">([\s\S]*?)<\/div>/.exec(
     html
   );
@@ -963,21 +960,17 @@ test("picker offers grant expiry as its own control, tied to the access-mode cho
     false,
     "the expiry row must not restate the access mode"
   );
-  // The expiry statement must sit immediately after the access-mode fieldset
-  // (same protocol-enforced block), so the two can never silently contradict
-  // each other. Assert ordering: access-mode fieldset close, then the expiry
-  // note, before the block itself closes.
+  // The displayed duration and the controls that change it are together above the sources.
+  const durationIndex = html.indexOf("data-hosted-approval-duration");
+  const changeDurationIndex = html.indexOf("<details><summary>Change duration</summary>");
   const accessModeIndex = html.indexOf('class="hosted-ui-access-mode"');
   const expiryIndex = html.indexOf("data-hosted-mcp-grant-expiry");
-  assert.ok(accessModeIndex >= 0, "access-mode fieldset must be present");
-  assert.ok(expiryIndex > accessModeIndex, "expiry control must render after the access-mode fieldset, not before it");
   const sourceSelectionIndex = html.indexOf('aria-label="Data sources"');
   const reviewSummaryIndex = html.indexOf("data-hosted-mcp-review-scope");
-  assert.ok(sourceSelectionIndex >= 0, "the source choices must be named in plain words");
-  assert.ok(sourceSelectionIndex < accessModeIndex && accessModeIndex < expiryIndex, "access controls follow source choices");
-  const durationIndex = html.indexOf("data-hosted-approval-duration");
-  assert.ok(sourceSelectionIndex < reviewSummaryIndex && reviewSummaryIndex < accessModeIndex, "chosen data precedes the duration");
-  assert.ok(expiryIndex < durationIndex, "the duration sentence follows the access choices");
+  assert.ok(durationIndex >= 0 && durationIndex < changeDurationIndex, "the duration is visible before opening its controls");
+  assert.ok(changeDurationIndex < accessModeIndex && accessModeIndex < expiryIndex, "the duration controls stay together");
+  assert.ok(expiryIndex < sourceSelectionIndex, "the duration controls precede the source choices");
+  assert.ok(sourceSelectionIndex < reviewSummaryIndex, "the summary follows the source choices");
 });
 
 // ── FIX 5: resolved fields and time range are stated ──────────────────────────

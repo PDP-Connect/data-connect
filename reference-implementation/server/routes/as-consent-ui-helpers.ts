@@ -1483,8 +1483,8 @@ export function renderSingleConsentIdentity(
 
 export { approvalDuration as consentAccessWords } from "@pdpp/display";
 
-function renderApprovalDuration(text: string, ui: ConsentUiRenderer): string {
-  return `<section class="hosted-ui-consent-duration hosted-ui-surface"><h2 class="pdpp-title">${approvalLabels.duration}</h2><div data-authorship="protocol"><p data-hosted-approval-duration><bdi>${ui.escapeHtml(text)}</bdi></p></div></section>`;
+function renderApprovalDuration(text: string, ui: ConsentUiRenderer, controls = ""): string {
+  return `<section class="hosted-ui-consent-duration hosted-ui-surface"><h2 class="pdpp-title">${approvalLabels.duration}</h2><div data-authorship="protocol"><p data-hosted-approval-duration><bdi>${ui.escapeHtml(text)}</bdi></p></div>${controls}</section>`;
 }
 
 function consentStreamLabel(name: string, display?: ConsentDeclarationDisplay): string {
@@ -3740,8 +3740,6 @@ export async function renderHostedMcpSourceSelection(
     option.id,
     approvalDuration("continuous", option.days ? new Date(Date.now() + option.days * 86_400_000).toISOString() : null),
   ]));
-  const duration = rows.length ? renderApprovalDuration(expiryWords[HOSTED_MCP_DEFAULT_GRANT_EXPIRY_ID] ?? approvalDurationWords.unknown, ui) : "";
-
   // Allow and Don't allow sit together as a pair. Every consent screen in the
   // prior-art corpus has a refusal; this one had 59 buttons and every one of
   // them was affirmative, so the only exit was to close the tab — which
@@ -3837,6 +3835,13 @@ export async function renderHostedMcpSourceSelection(
         </fieldset>
         ${renderGrantExpiryControl(ui)}
       `
+    : "";
+  const duration = rows.length
+    ? renderApprovalDuration(
+        expiryWords[HOSTED_MCP_DEFAULT_GRANT_EXPIRY_ID] ?? approvalDurationWords.unknown,
+        ui,
+        `<details><summary>Change duration</summary>${accessModeControl}</details>`,
+      )
     : "";
 
   const pickerBehaviorStyles = rows.length
@@ -4371,16 +4376,15 @@ export async function renderHostedMcpSourceSelection(
               <input type="hidden" name="decision_digest" value="" data-hosted-mcp-decision-digest />
               ${hidden}
               ${validationBanner}
+              ${duration}
+              ${rows.length ? renderAfterYouAllow(renderApprovalCopies(clientName, ui, [buildHostedMcpRetentionSentence(clientName)])) : ""}
               <section class="hosted-ui-picker-sources" aria-label="Data sources">
                 <h2 class="pdpp-title">Choose data sources</h2>
                 <p class="pdpp-caption">${approvalPickerNote}</p>
                 ${sourceSelection}
               </section>
               ${reviewPanel}
-              ${accessModeControl}
-              ${duration}
               ${rows.length ? renderHostedMcpHeldDataDisclosure(clientName, ui) : ""}
-              ${rows.length ? renderApprovalCopies(clientName, ui, [buildHostedMcpRetentionSentence(clientName)]) : ""}
               ${submit}
             </form>
             ${requestDetails}
