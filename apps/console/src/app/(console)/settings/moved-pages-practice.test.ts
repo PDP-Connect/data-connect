@@ -62,9 +62,12 @@ for (const demo of settingsPracticeNames) {
     assert.match(text, /Where you.re signed in/);
     assert.match(text, /Signed in on \d+ devices/);
     if (demo === "sessions-thirteen") assert.match(text, /Show all 13/);
-    if (demo === "desktop-fresh") assert.match(text, /DataConnect made a password for you/);
+    if (demo === "desktop-fresh") {
+      assert.match(text, /You haven’t set a password/);
+      assert.ok([...container.querySelectorAll("button")].some(button => button.textContent === "Set a password"));
+    }
     assert.doesNotMatch(text, /Turn on|Your address/);
-    for (const label of ["Show password", "Choose a password", "Change password"]) {
+    for (const label of ["Show password", "Set a password", "Change password"]) {
       const button = [...container.querySelectorAll("button")].find(row => row.textContent === label);
       if (button) await act(async () => button.click());
     }

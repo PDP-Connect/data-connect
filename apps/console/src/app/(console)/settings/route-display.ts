@@ -21,6 +21,13 @@ export type RouteDisplayInput = {
   stopRequested?: boolean;
 };
 
+/** A route can be offered only while published and verified. */
+export function hasCurrentRouteProof(route: Pick<RouteDisplayInput, "verification"> & { published: string | null }, now = Date.now()): boolean {
+  const until = route.verification.validUntil;
+  return route.verification.status === "verified" && Boolean(route.published) &&
+    until?.known === true && Date.parse(until.value) > now;
+}
+
 /** Why a route needs the owner, when the server's state alone would show On or Off. */
 export type Attention = "lost" | "expired" | "recheck-failed" | "cleanup-unconfirmed";
 

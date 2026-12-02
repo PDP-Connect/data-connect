@@ -4,6 +4,7 @@
 import { formatRelative } from "@pdpp/display";
 import type { RefConnectorSummary, RefSchedule } from "./ref-client.ts";
 import { scheduleEnabled, scheduleIntervalSeconds } from "./schedule-evidence.ts";
+import { knownStreamRecordCount } from "./stream-evidence-state.ts";
 
 /**
  * The one answer to "is anything scheduled, and how often". The sources list, the source
@@ -57,7 +58,14 @@ export function isScheduled(schedule: ScheduleFacts | null | undefined): boolean
 
 /** The one "last synced" fact: what Last synced, the status sentences and the overdue Schedule line all read. */
 export function lastSuccessfulSync(source: RefConnectorSummary): string | null {
-  return source.connection_health.last_success_at ?? source.last_successful_run?.last_at ?? null;
+  return source.last_device_sync_at ?? source.connection_health.last_success_at ?? source.last_successful_run?.last_at ?? null;
+}
+
+/** A completed run or a stored record of a kind the active profile declares. */
+export function sourceHasSynced(source: RefConnectorSummary): boolean {
+  return lastSuccessfulSync(source) !== null || (source.stream_records?.some(
+    (kind) => (knownStreamRecordCount(kind) ?? 0) > 0 && source.streams.includes(kind.stream)
+  ) ?? false);
 }
 
 /**

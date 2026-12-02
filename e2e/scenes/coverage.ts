@@ -94,6 +94,7 @@ export const coverage = {
     "still loading after eight seconds": ["explore-still-loading"],
     "server unavailable": ["home-server-unavailable"],
     "remove source, keep or delete records": ["source-remove-confirm"],
+    "retained older kinds on source technical details": ["desktop-collector-after-sync"],
     "Activity with two long account names": ["activity-long-account-names"],
   } satisfies Record<string, Entry>,
   AddDataSource: {
@@ -116,6 +117,7 @@ export const coverage = {
     "wrong key rejected at the form": ["add-key-submitted-rejected"],
     "cannot be added here": ["add-source-blocked"],
     "setup in progress": ["add-setup-in-progress"],
+    "collector setup command on a private network": ["desktop-collector-network-setup"],
   } satisfies Record<string, Entry>,
   Settings: {
     "remote access off": { none: "The scene server does not start DataConnect's background service, so Remote access shows \"background service isn't running\" (settings-default)" },
@@ -164,8 +166,8 @@ export const coverage = {
     18: { none: "Imported: needs a manual upload source; the upload path is not in the scene format yet" },
     19: { none: "Up to date: needs a measured Healthy verdict; scene runs stay unmeasured (row 21)" },
     20: { none: "Synced (measured): needs a measured Healthy verdict; scene runs stay unmeasured (row 21)" },
-    21: ["row-21-not-compared"],
-    22: { none: "Not synced yet: an active source with no success; a first run that ends cancelled lands in row 9 (tried in reach round 4)" },
+    21: ["row-21-not-compared", "desktop-collector-after-sync"],
+    22: ["desktop-collector-before-sync"],
     23: { none: "Status not available (no owner state): the server always sends owner_state" },
     24: { none: "Status not available (final fallback): no server answer reaches it" },
   } satisfies Record<SourceStatusRow, Entry>,
@@ -273,7 +275,7 @@ export const coverage = {
   } satisfies Record<ReadinessStatus, Entry>,
   OwnerPasswordSource: {
     env: ["settings-sections"],
-    desktop: ["settings-password-desktop"],
+    desktop: ["settings-password-desktop", "desktop-password-unset", "desktop-password-chosen"],
     app: notYet("a server whose owner chose a password in the console (no environment password); no dial yet"),
   } satisfies Record<OwnerPasswordSource, Entry>,
   // Found by the review of build B (settings/diagnostics.tsx renders CopyOutcome; remote-access

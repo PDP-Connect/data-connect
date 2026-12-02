@@ -165,6 +165,12 @@ export interface ScenePage {
   readonly actions?: readonly { readonly role: "button" | "checkbox" | "link" | "radio"; readonly name: string }[]
   /** Start an approval challenge and open its server-rendered picker. */
   readonly pickerForm?: boolean
+  /** Copy the setup command and pair the collector, then optionally upload the practice records. */
+  readonly enrollCollector?: {
+    readonly as: string
+    readonly waitForSyncTime?: boolean
+    readonly records?: readonly { readonly stream: string; readonly key: string; readonly data: Record<string, unknown> }[]
+  }
   readonly approvalOrder?: { readonly mode: "picker" | "review"; readonly sources: number }
   /**
    * Console messages this page prints on purpose in this scene, with why. A message that
@@ -193,6 +199,8 @@ export interface Scene {
   readonly image?: "deployed"
   /** Public reverse-proxy address forwarded by the scene browser; the harness serves on loopback. */
   readonly publicOrigin?: string
+  /** Set the disposable proof the desktop app gives its own console webview. */
+  readonly localDesktop?: boolean
   /**
    * How the world's outside dependencies behave (world/dials.ts), e.g. `{ catalogue: "down" }`.
    * Boot dials (search, password) hold from the start; live dials once the steps are done.

@@ -3,6 +3,7 @@
 
 import type { ConnectorIconLike } from "@pdpp/brand-react";
 import type { ConnectorCatalogEntry } from "../../lib/connection-catalog.ts";
+import type { ConnectorInstallSnapshot } from "../../lib/connector-install-contract.ts";
 import type { ConnectorInstallLifecycle } from "../../lib/connector-install-presentation.ts";
 import { connectorInstallHostBlock, connectorLookupKey, isUninstallableCatalogEntry } from "../../lib/connector-install-presentation.ts";
 import { browserBoundWithStoredCredentials, sourceSetupAction, sourceSetupCardModel, type SourceSetupCardModel } from "../../lib/source-setup-presentation.ts";
@@ -11,9 +12,9 @@ import { filterCatalogForDevelopmentVisibility } from "../../lib/source-setup-de
 import { addSourceBlockCopy, browserSetupBlock, type AddSourceBlock, type AddSourceBlockKind, type SetupLink } from "./connect-copy.ts";
 
 /** How a service connects, from what its connector declares; the list is grouped and ordered by it. */
-export type SetupGroup = "sign-in" | "key" | "file" | "unspecified" | "other-computer";
+export type SetupGroup = "sign-in" | "key" | "file" | "unspecified" | "computer";
 
-const SETUP_GROUP_ORDER: Readonly<Record<SetupGroup, number>> = { "sign-in": 0, key: 1, file: 2, unspecified: 3, "other-computer": 4 };
+const SETUP_GROUP_ORDER: Readonly<Record<SetupGroup, number>> = { "sign-in": 0, key: 1, file: 2, unspecified: 3, "computer": 4 };
 
 export interface AddSourceRow {
   readonly accountCount: number;
@@ -30,6 +31,7 @@ export interface AddSourceRow {
 export interface AddSourceListModel {
   readonly accountsNotInCatalog: boolean;
   readonly catalogTransientlyUnavailable: boolean;
+  readonly catalogUnavailableReason?: ConnectorInstallSnapshot["catalogUnavailableReason"];
   readonly existingAccountsUnavailable: boolean;
   readonly blocked: readonly AddSourceRow[];
   readonly rows: readonly AddSourceRow[];
@@ -43,6 +45,7 @@ export interface AddSourceListInput {
   readonly existingAccountsUnavailable: boolean;
   readonly catalog: readonly ConnectorCatalogEntry[];
   readonly catalogTransientlyUnavailable: boolean;
+  readonly catalogUnavailableReason?: ConnectorInstallSnapshot["catalogUnavailableReason"];
   /** Ids of the accounts the person already has, by connector key. */
   readonly existingConnectionIds: Readonly<Record<string, readonly string[]>>;
   /** Saved display name by connector key, for saved services that are no longer in the catalog. */
@@ -168,7 +171,7 @@ export function setupGroup(entry: ConnectorCatalogEntry): SetupGroup {
     case "browser_bound": return "sign-in";
     case "static_secret": return "key";
     case "manual_or_upload": return "file";
-    case "local_collector": return "other-computer";
+    case "local_collector": return "computer";
     default: return "unspecified";
   }
 }
@@ -178,7 +181,7 @@ const SETUP_METHOD: Readonly<Record<SetupGroup, string | null>> = {
   key: "Enter a key",
   file: "Import a file",
   unspecified: null,
-  "other-computer": "Set up on another computer",
+  "computer": "Set up on your computer",
 };
 
 function setupMethod(entry: ConnectorCatalogEntry): string | null {
@@ -281,6 +284,7 @@ export function buildAddSourceList(input: AddSourceListInput): AddSourceListMode
     accountsNotInCatalog: [...accounts.keys()].some((key) => !groups.has(key)),
     blocked,
     catalogTransientlyUnavailable: input.catalogTransientlyUnavailable,
+    catalogUnavailableReason: input.catalogUnavailableReason,
     existingAccountsUnavailable: input.existingAccountsUnavailable,
     rows,
   };
@@ -309,8 +313,10 @@ export const ADD_SOURCE_COPY = {
   heading: "Add a data source",
   lead: "Choose where to copy data from.",
   loadFailed: "Couldn't load the list of services.",
-  otherComputer: "On another computer",
-  otherComputerNote: "These run a short command on the computer that has the data, not on this one.",
+  catalogUnreachable: "Couldn't reach the DataConnect service list over the internet.",
+  catalogBusy: "DataConnect is already checking the list of services.",
+  computerSetup: "On your computer",
+  computerSetupNote: "These run a short command on the computer that has the data.",
   openSetup: "Open setup",
   retry: "Try again",
   searchPlaceholder: "Search for a service",

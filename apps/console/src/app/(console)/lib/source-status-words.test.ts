@@ -1048,3 +1048,18 @@ test("an unknown failure with no scheduled check needs the person immediately", 
   assert.equal(answer.action?.filled, true);
   assert.doesNotMatch(answer.sentence.text, /next check|nothing.*(do|need)/i);
 });
+
+test("a device with stored records of a declared kind has synced even without run history", () => {
+  const before = source({
+    source_kind: "local_device",
+    connection_health: health({ last_success_at: null }),
+    owner_state: { ...healthyState, resolver: "not_measured" },
+    streams: ["messages"],
+  });
+  const diagnostic = { stream: "old_kind", record_count: 1, last_updated: null };
+  const after = { ...before, stream_records: [diagnostic, { ...diagnostic, stream: "messages" }] };
+  assert.equal(sourceStatusWords({ ...before, stream_records: [diagnostic] }, { now: NOW }).words, "Not synced yet");
+  assert.equal(sourceStatusWords(after, { now: NOW }).words, "Synced");
+  assert.equal(sourceStateSentence(after, { name: "Example source", now: NOW }).text, "Synced.");
+  assert.match(sourceStatusWords({ ...before, last_device_sync_at: SUCCESS }, { now: NOW }).words, /^Synced /);
+});

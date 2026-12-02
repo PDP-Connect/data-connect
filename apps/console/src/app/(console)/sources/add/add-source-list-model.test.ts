@@ -34,7 +34,7 @@ test("the list shows only services that can be connected: sign-in, key, file, th
   const model = build();
   assert.deepEqual(
     model.rows.map((row) => `${row.group}:${row.displayName}`),
-    ["sign-in:Amazon", "sign-in:Chase", "key:YNAB", "file:Apple Health", "other-computer:Claude Code"]
+    ["sign-in:Amazon", "sign-in:Chase", "key:YNAB", "file:Apple Health", "computer:Claude Code"]
   );
   assert.equal(model.rows.some((row) => row.connectorKey === whoop.connectorKey), false);
   assert.deepEqual(model.blocked.map((row) => row.displayName), ["WHOOP"]);
