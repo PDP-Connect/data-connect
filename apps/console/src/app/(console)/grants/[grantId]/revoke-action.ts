@@ -7,7 +7,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { getAsInternalUrl, getOwnerToken } from "../../lib/owner-token.ts";
 import { requireDashboardAccess } from "../../lib/dashboard-access.ts";
-import { revokeGrantPackage } from "../../lib/ref-client.ts";
+import { getGrantPackage, getGrantTimeline, listAppAccess, revokeGrantPackage } from "../../lib/ref-client.ts";
 
 function asString(value: FormDataEntryValue | null): string {
   return typeof value === "string" ? value.trim() : "";
@@ -36,6 +36,24 @@ export async function revokeGrantAccessAction(formData: FormData) {
   const grantIds = formIds(formData, "grant_id");
   if (asString(formData.get("confirm_revoke")) !== "yes" || (grantIds.length === 0 && packageIds.length === 0)) {
     redirect(path);
+  }
+
+  try {
+    for (const packageId of packageIds) {
+      if (!await getGrantPackage(packageId)) return { message: "That access was already removed." };
+    }
+    if (grantIds.length) {
+      for (const grantId of grantIds) await getGrantTimeline(grantId, { limit: 1 });
+      // Timelines can be missing or outlive a grant. The access list reads the
+      // owner's grants from storage and can establish whether each still exists.
+      const access = await listAppAccess();
+      const existing = new Set(access.data.flatMap((app) => app.sources.flatMap((source) => source.grant_ids)));
+      if (grantIds.some((grantId) => !existing.has(grantId))) {
+        return { message: "That access was already removed." };
+      }
+    }
+  } catch {
+    return { message: "Access could not be removed. Try again." };
   }
 
   try {
