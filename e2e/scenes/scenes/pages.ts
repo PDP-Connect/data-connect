@@ -12,7 +12,7 @@ export const pageScenes = [
   defineScene({
     id: "home-nothing-connected",
     journey: "home",
-    pages: [{ expect: "Set up DataConnect", path: "/" }],
+    pages: [{ expect: "Set up DataConnect", path: "/" }, { expect: "Claude Code", path: "/sources/add" }],
     step: 1,
     steps: [],
     title: "Home: nothing connected",
