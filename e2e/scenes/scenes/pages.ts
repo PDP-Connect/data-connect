@@ -42,6 +42,21 @@ export const pageScenes = [
     title: "Home: a first sync failed because Steam was not available",
   }),
   defineScene({
+    id: "home-source-check-failed",
+    title: "Today: an app request is visible while the data source check fails",
+    steps: [
+      steam("a", steamRun(2)),
+      { skipSetup: true },
+      { request: { as: "r", client: "Field Journal Assistant", source: "steam", streams: ["owned_games"] } },
+    ],
+    pages: [{
+      expect: "Couldn't check your data sources.",
+      failRead: "^/_ref/connectors[?].*sources_visibility=1",
+      name: "home",
+      path: "/",
+    }],
+  }),
+  defineScene({
     id: "home-many-sources",
     journey: "home",
     pages: [{ expect: "Set up DataConnect", path: "/" }],

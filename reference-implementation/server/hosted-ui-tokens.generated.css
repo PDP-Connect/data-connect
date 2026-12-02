@@ -17,7 +17,7 @@
   --text-heading--font-weight: 700;
   --text-heading--letter-spacing: -0.012em;
   --text-lede--line-height: 1.6;
-  --text-eyebrow: 13px;
+  --text-eyebrow: var(--text-small);
   --text-eyebrow--font-weight: 500;
   --text-eyebrow--letter-spacing: 0;
   --font-eyebrow: var(--font-sans);
@@ -100,6 +100,7 @@
   --wght-400: 400;
   --wght-500: 500;
   --measure-7: 7rem;
+  --measure-16: 16rem;
   --measure-22: 22rem;
   --measure-28: 28rem;
   --measure-40: 40rem;
@@ -135,6 +136,12 @@
   --text-row: var(--approval-row-size);
   --text-second: var(--approval-meta-size);
   --text-label: var(--approval-meta-size);
+  --text-copy-body: var(--text-body);
+  --text-copy-small: var(--text-small);
+  --leading-copy-body: var(--text-body--line-height);
+  --leading-copy-small: var(--text-small--line-height);
+  --weight-copy-body: var(--text-body--font-weight);
+  --weight-copy-small: var(--text-small--font-weight);
   --text-crumb: var(--approval-meta-size);
   --text-intro: var(--approval-row-size);
   --text-state: var(--type-16);
@@ -164,6 +171,8 @@
   --filter-width: calc(var(--scale-56) * 8);
   --field-pad-block: var(--scale-8);
   --field-pad-inline: var(--scale-12);
+  --need-row-text-width: var(--measure-16);
+  --need-row-menu-clearance: var(--scale-40);
   --field-number-width: var(--measure-7);
   --select-pad: var(--scale-10);
   --copy-pad: var(--scale-4);
