@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ReactNode } from "react";
+import { SlowLoadNotice } from "./slow-load-notice.tsx";
 
 /**
  * Lightweight content skeletons for App Router `loading.tsx` files.
@@ -29,12 +30,13 @@ import type { ReactNode } from "react";
  * back changes inside an aria-busy subtree, so a status inside it can go unannounced);
  * the placeholder content sits inside it. Every loading screen is built on this.
  */
-export function LoadingRegion({ children, className = "min-w-0", label }: { children: ReactNode; className?: string; label: string }) {
+export function LoadingRegion({ children, className = "min-w-0", label, showSlowLoad = false }: { children: ReactNode; className?: string; label: string; showSlowLoad?: boolean }) {
   return (
     <div className="min-w-0">
       <span className="sr-only" role="status">
         Loading {label}…
       </span>
+      {showSlowLoad ? <SlowLoadNotice /> : null}
       <div aria-busy="true" className={className}>
         {children}
       </div>
