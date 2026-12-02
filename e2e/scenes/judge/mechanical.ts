@@ -26,7 +26,7 @@ export function mechanicalFindings(manifestPath: string, options: { readonly ski
 
 /** Keep the measured locator alongside the ledger finding for callers that compare captures. */
 export function mechanicalEvidence(shots: readonly ShotRecord[], runDir: string, options: { readonly skip: readonly string[] }) {
-  const out: { finding: NewFinding; shot: ShotRecord; locator: string }[] = []
+  const out: { finding: NewFinding; shot: ShotRecord; locator: string; detail: string }[] = []
   for (const shot of shots) {
     const [scene, variant] = shot.scene.split("~") as [string, string | undefined]
     const dials = variant ? variant.split("~")[0]!.replace("-", "=") : ""
@@ -50,7 +50,7 @@ export function mechanicalEvidence(shots: readonly ShotRecord[], runDir: string,
         title: `${check.rule} (${check.bar}, ${where}): ${check.detail}`,
         world: scene,
       }
-      out.push({ finding, locator: check.selector, shot })
+      out.push({ detail: check.detail, finding, locator: check.selector, shot })
     }
   }
   return out

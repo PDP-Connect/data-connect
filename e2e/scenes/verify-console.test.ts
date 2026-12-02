@@ -100,7 +100,7 @@ test("known findings pass, new findings fail, and fixed entries can be removed",
     title: "Right edge at 866px",
     world: shot.scene,
   }
-  const known = { finding, locator: 'main > [data-testid="old-row"]', shot }
+  const known = { detail: "right edge at 866px, window is 390px", finding, locator: 'main > [data-testid="old-row"]', shot }
   const fixed = { ...known, locator: "main > footer" }
   const elsewhere = { ...known, shot: { ...shot, page: "/settings/sign-in" } }
   const baseline = [baselineEntry(known), baselineEntry(fixed), baselineEntry(elsewhere)]
@@ -116,4 +116,38 @@ test("known findings pass, new findings fail, and fixed entries can be removed",
   assert.deepEqual(compareBaseline(baseline, [known, regression], checked).newFindings, [finding])
   assert.equal(verdict(compareBaseline(baseline, [known, regression], checked).newFindings, []).exitCode, 1)
   assert.equal(compareBaseline(baseline, [known, known], checked).newFindings.length, 1)
+})
+
+test("a known measurement fails when worse beyond rendering jitter", () => {
+  const shot = {
+    loading: false,
+    page: "/",
+    scene: "home-nothing-connected",
+    size: { h: 844, name: "phone", w: 390 },
+    theme: "dark",
+  } as const
+  const checked = [captureKey(shot)]
+  const seen = (kind: string, detail: string) => ({
+    detail,
+    finding: { element: "html", kind, layer: "mechanical", page: shot.page, severity: "high", title: detail, world: shot.scene },
+    locator: "html",
+    shot,
+  })
+  const overflow = (excess: number) => seen("overflow", `page is ${390 + excess}px wide in a 390px window`)
+  const baseline = [baselineEntry(overflow(20))]
+  for (const excess of [10, 20, 21]) {
+    const result = compareBaseline(baseline, [overflow(excess)], checked)
+    assert.equal(verdict(result.newFindings, []).exitCode, 0)
+    assert.equal(result.skippedBaseline, 1)
+  }
+  const worse = compareBaseline(baseline, [overflow(400)], checked)
+  assert.equal(verdict(worse.newFindings, []).exitCode, 1)
+  assert.deepEqual(worse.nextBaseline, baseline)
+  assert.deepEqual(worse.fixedBaseline, [])
+
+  const contrast = (ratio: number) => seen("control-boundary", `border ${ratio.toFixed(2)}:1 against its surroundings (needs 3): "Open"`)
+  const boundaryBaseline = [baselineEntry(contrast(2.5))]
+  for (const [ratio, exitCode] of [[2.8, 0], [2.5, 0], [2.48, 0], [2.3, 1]]) {
+    assert.equal(verdict(compareBaseline(boundaryBaseline, [contrast(ratio)], checked).newFindings, []).exitCode, exitCode)
+  }
 })
