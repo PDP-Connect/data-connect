@@ -19,6 +19,7 @@ import { buildAppPractice } from "../../grants/app-practice.ts";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { RunDetailPoller } from "../../syncs/[runId]/run-detail-poller.tsx";
 import type { StreamManifestEntry } from "@pdpp/display";
 import {
   formatConnectorKeyForDisplay,
@@ -916,6 +917,7 @@ export function ConnectorPageView({
 
   return (
     <RecordroomShellWithPalette>
+      {!practiceState ? <RunDetailPoller enabled={running} /> : null}
       <ThingPage
         count={neverConnected ? undefined : visibleTotal}
         mark={<ConnectorMark connectorId={connectorId} icon={manifest.icon} name={displayName} />}

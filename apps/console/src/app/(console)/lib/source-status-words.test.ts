@@ -248,14 +248,14 @@ test("a paused archive sentence mentions sign-in only when repair is available",
   );
 });
 test("row 11 words an active sync", () => assertRow(11, "Syncing now", "accent"));
-test("a pending rendered status does not outrank the maintainer row when owner state exists", () => {
+test("a queued retry outranks an earlier maintainer verdict", () => {
   const lastRun = fixture(11).last_run;
   assert.ok(lastRun);
   const result = sourceStatusWords(source({
     last_run: { ...lastRun, status: "pending" },
     owner_state: { ...healthyState, resolver: "blocked_maintainer" },
   }), { now: NOW });
-  assert.equal(result.row, 13);
+  assert.equal(result.row, 11);
 });
 test("row 12 words an automatic retry", () => assertRow(12, "Trying again on its own · last synced 2 hours ago", "plain"));
 test("row 13 words a stop DataConnect could not name, with the step", () => assertRow(13, "The last sync stopped and DataConnect doesn’t know why. Your records are kept.", "plain", { kind: "sync_now", label: "Try again", filled: true }));
@@ -415,6 +415,13 @@ test("source page sentences use the same row and named slots for page-owned fact
   assert.deepEqual(sentence(fixture(13)), { text: "The last sync stopped and DataConnect doesn’t know why. Your records are kept.", slot: null });
   assert.deepEqual(sentence(fixture(14)), { text: "Some optional data is missing. Last synced 2 hours ago.", slot: null });
   assert.deepEqual(sentence(fixture(22)), { text: "Nothing imported yet. Add an export to copy your records.", slot: null });
+});
+
+test("an active retry takes precedence over a stale failure verdict on the source page and row", () => {
+  const running = source({ ...fixture(11), owner_state: blockedByMaintainer });
+  const options = { now: NOW, name: "Example source" };
+  assert.equal(sourceStatusWords(running, options).words, "Syncing now");
+  assert.match(sourceStateSentence(running, options).text, /^Syncing now\./);
 });
 
 test("started time comes only from an active last run", () => {
