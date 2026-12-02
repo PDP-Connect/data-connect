@@ -1,6 +1,7 @@
 "use client";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { Text } from "@pdpp/brand-react";
 import { CheckPage, type Crumb, TaskPage } from "../components/page-kinds.tsx";
 import type { HostSettings } from "pdpp-reference-implementation/reachability-host-settings";
 import type {
@@ -73,6 +74,7 @@ type Operation = {
 };
 type State = {
   evidenceSource?: "synthetic" | null;
+  hasAddressHistory?: boolean | null;
   recovery?: { pending: boolean; blockedBy: string | null; actions: string[] };
   journalScan?: "ok" | "unavailable";
   journalUnreadable?: number;
@@ -607,7 +609,9 @@ export function RemoteAccessSetting({
     (!operation ||
       outcome === "did-not-turn-on" ||
       (outcome === "done" && state.routes.length > 0 && operation.kind !== "start"));
-  const readyToPrepare = idle && !passwordMissing && wayId !== null && wayUsage !== null && declined !== wayId;
+  const recoveryPending = state.recovery?.pending === true;
+  const recoveryBlocked = Boolean(state.recovery?.blockedBy);
+  const readyToPrepare = idle && !recoveryPending && !recoveryBlocked && !passwordMissing && wayId !== null && wayUsage !== null && declined !== wayId;
 
   // Preparation for a way pins it. If that replaces a way the owner was on,
   // the old way could no longer be used: say why.
@@ -1103,12 +1107,23 @@ export function RemoteAccessSetting({
   const desktopControlsAbsent = !host.known && host.reason === "host-supervisor-unavailable";
   const hostReasonShown = !host.known && host.reason !== "loading" && !desktopControlsAbsent;
   const localOnly = !desktopControlsAbsent && !(state.lifecycle?.confinement?.known && state.lifecycle.confinement.value === false);
-  const journalWarning = state.recovery?.pending
-    ? "Checking addresses from before the restart. An earlier address may still work."
-    : state.recovery?.blockedBy
-      ? "An earlier address may still work. Check remote access before starting another route."
+  const firstAddress = desktopControlsAbsent && state.hasAddressHistory === false && !state.starting && !operation;
+  const earlierAddress = state.hasAddressHistory === true;
+  const addressWarning = recoveryPending
+    ? earlierAddress
+      ? "Checking addresses from before the restart. An earlier address may still work."
+      : "Checking whether remote access can start."
+    : recoveryBlocked
+      ? earlierAddress
+        ? "An earlier address may still work. Check remote access before starting another route."
+        : "DataConnect couldn't check remote access. Check again before setting up an address."
       : journalUnreadableWarning(state.journalUnreadable, state.journalScan);
-  const possiblyLive = Boolean(journalWarning) || state.lifecycle?.cleanup === "unconfirmed";
+  const cleanupUnconfirmed = state.lifecycle?.cleanup === "unconfirmed" &&
+    (state.lifecycle.reason !== "unknown-possibly-live" || state.lifecycle.handle !== null);
+  const possiblyLive = cleanupUnconfirmed || (earlierAddress && Boolean(addressWarning)) ||
+    (state.journalUnreadable ?? 0) > 0;
+  const permissionsBlocked = (error ?? prepError)?.code === "unsafe_state_path";
+  const showOffStatus = !firstAddress && (possiblyLive || !addressWarning);
   const serviceLabel = wayLabel ?? "the service";
   const done = prep.status === "done" && prep.providerId === wayId ? prep.result : null;
   const content = (
@@ -1219,7 +1234,7 @@ export function RemoteAccessSetting({
         </div>
       ) : null}
       {hostReasonShown && !error ? <p className="text-sm text-muted-foreground" role="status">{ERROR_MESSAGES.host_supervisor_unavailable}</p> : null}
-      {state.lifecycle?.cleanup === "unconfirmed" && visibleRoutes.length === 0 ? (
+      {cleanupUnconfirmed && visibleRoutes.length === 0 ? (
         <p className="text-sm text-muted-foreground" role="status">{CLEANUP_UNCONFIRMED}</p>
       ) : null}
       {inventory || error ? null : (
@@ -1228,19 +1243,20 @@ export function RemoteAccessSetting({
       {inventory?.providers.map(provider => provider.configuration.known === false ? (
         <EarlierSetupCard key={provider.providerId} provider={provider} migration={provider.configuration.migration} request={request} disabled={mutationBlocked} onChange={refresh} />
       ) : null)}
-      {journalWarning ? <p className="text-sm text-muted-foreground" role="status">{journalWarning}</p> : null}
-      {state.recovery?.actions.includes("check") ? (
-        <Button tone="filled" disabled={checkingEarlier || busy} onClick={() => void checkEarlierAddresses()}>Check earlier addresses</Button>
+      {firstAddress ? <Text as="p" role="status" size="small" weight="medium">This server has no address yet.</Text> : null}
+      {addressWarning && (!permissionsBlocked || possiblyLive) ? <p className="text-sm text-muted-foreground" role="status">{addressWarning}</p> : null}
+      {!permissionsBlocked && state.recovery?.actions.includes("check") ? (
+        <Button tone="filled" disabled={checkingEarlier || busy} onClick={() => void checkEarlierAddresses()}>{earlierAddress ? "Check earlier addresses" : "Check remote access"}</Button>
       ) : null}
-      {idle && passwordMissing && visibleRoutes.length === 0 && !operation ? (
+      {showOffStatus && idle && passwordMissing && visibleRoutes.length === 0 && !operation ? (
         <OffStatusRow localOnly={localOnly} possiblyLive={possiblyLive} />
       ) : null}
       {idle && !passwordMissing && !(operation && outcome === "did-not-turn-on") ? (
         <section aria-label="Turn on remote access" className="grid gap-4">
-          {visibleRoutes.length === 0 && !operation && reservations.length === 0 ? <OffStatusRow localOnly={localOnly} possiblyLive={possiblyLive} /> : null}
+          {showOffStatus && visibleRoutes.length === 0 && !operation && reservations.length === 0 ? <OffStatusRow localOnly={localOnly} possiblyLive={possiblyLive} /> : null}
           <div className="grid gap-4">
             <p className="text-sm text-muted-foreground">Choose whether to use DataConnect from your phone or with ChatGPT.</p>
-            {inventory ? <WaysList inventory={inventory} capabilities={capabilities} blocks={blocks} disabled={mutationBlocked} pickedId={wayId} onPick={pickWay} /> : null}
+            {inventory ? <WaysList inventory={inventory} capabilities={capabilities} blocks={blocks} disabled={mutationBlocked || recoveryPending || recoveryBlocked} pickedId={wayId} onPick={pickWay} /> : null}
             {switchNote ? <p className="text-sm text-muted-foreground" role="status">{switchNote}</p> : null}
             {prep.status === "preparing" ? <p className="text-sm text-muted-foreground" role="status">Checking this computer…</p> : null}
             {done?.kind === "allow" && declined !== wayId ? (

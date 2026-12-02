@@ -22,7 +22,7 @@ import { AppAccessList } from "../../grants/app-access-list.tsx";
 import { groupGrantAccessByApp } from "../../grants/app-access.ts";
 import { loadSourceNames } from "../../grants/load-source-names.ts";
 import { optionalServerData, readServerData } from "../../lib/server-read.ts";
-import { needsRemoteAccess } from ".././remote-access.ts";
+import { addressReach } from "../remote-access.ts";
 import { createCimdClientIdentityAction, deleteCimdClientIdentityAction } from ".././actions.ts";
 import { buttonClass } from "../../components/button.tsx";
 
@@ -312,6 +312,7 @@ export default async function ConnectPage({ searchParams }: { searchParams: Prom
     }
   }
   const targets = buildConnectTargets(origin);
+  const { kind: reach } = addressReach(origin);
   const selected =
     identities.find((identity) => identity.document_id === params.client_identity) ?? identities[0] ?? null;
   const notice = noticeText(params.notice);
@@ -354,9 +355,9 @@ export default async function ConnectPage({ searchParams }: { searchParams: Prom
           title="DataConnect address"
           value={targets.mcpUrl}
         />
-        {needsRemoteAccess(origin) ? (
+        {reach === "this-computer" || reach === "private-network" ? (
           <p className="text-[13px] text-muted-foreground">
-            This address is only available on this network. Set up{" "}
+            This address is only on this {reach === "this-computer" ? "computer" : "network"}. Set up{" "}
             <Link className="text-primary underline-offset-2 hover:underline" href="/settings/remote-access">
               Remote access
             </Link>{" "}
