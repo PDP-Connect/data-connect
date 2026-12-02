@@ -106,6 +106,42 @@ if (POSTGRES_URL) {
       });
     });
   }
+  test("activation evidence rename preserves distinct evidence and deduplicates identical manifests", async () => {
+    await withTempDb(POSTGRES_URL, async (url) => {
+      await initPostgresStorage({ backend: "postgres", databaseUrl: url });
+      const pool = getPostgresPool();
+      await pool.query(`INSERT INTO connector_activation_source_identity_evidence VALUES
+        ('claude_code', 'same', 'same manifest', $1),
+        ('claude-code', 'same', 'same manifest', $1),
+        ('claude_code', 'other', 'other manifest', $1)`, [NOW]);
+      const client = await pool.connect();
+      try {
+        const result = await migrateRenamedConnectorIdsPostgres(client);
+        assert.equal(result.supersededRows.connector_activation_source_identity_evidence, 1);
+        const rows = await client.query("SELECT connector_id,old_activation_id,canonical_manifest_json FROM connector_activation_source_identity_evidence ORDER BY old_activation_id");
+        assert.deepEqual(rows.rows, [
+          { connector_id: "claude-code", old_activation_id: "other", canonical_manifest_json: "other manifest" },
+          { connector_id: "claude-code", old_activation_id: "same", canonical_manifest_json: "same manifest" },
+        ]);
+        assert.equal((await migrateRenamedConnectorIdsPostgres(client)).changedRows, 0);
+      } finally { client.release(); }
+    });
+  });
+
+  test("conflicting activation evidence blocks rename and preserves both rows", async () => {
+    await withTempDb(POSTGRES_URL, async (url) => {
+      await initPostgresStorage({ backend: "postgres", databaseUrl: url });
+      const pool = getPostgresPool();
+      await pool.query(`INSERT INTO connector_activation_source_identity_evidence VALUES
+        ('claude_code', 'same', 'old manifest', $1),
+        ('claude-code', 'same', 'new manifest', $1)`, [NOW]);
+      await rearm(pool);
+      await assert.rejects(bootstrapPostgresSchema(), /connector_activation_source_identity_evidence/);
+      assert.equal(await receiptStatus(pool), "blocked");
+      assert.deepEqual(await ids(pool, "connector_activation_source_identity_evidence"), ["claude-code", "claude_code"]);
+    });
+  });
+
   test("binding recovery also survives a pending canonicalization sweep", async () => {
     await withTempDb(POSTGRES_URL, async url => {
       await initPostgresStorage({ backend: "postgres", databaseUrl: url });
