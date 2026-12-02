@@ -465,7 +465,7 @@ test("a second collector that finds the underscore-queue handoff in progress sto
     });
     seedOutbox(underscorePath, SOURCE_A, "legacy-row");
     // This test process is a live owner of the handoff lock.
-    const held = acquireMigrationLock(`${hyphenPath}.handoff-lock`);
+    const held = acquireMigrationLock(`${hyphenPath}.handoff.lock`);
     try {
       assert.throws(
         () => resolveCollectorQueuePath({ connectorId: "claude-code", sourceInstanceId: SOURCE_A, stateRoot }),
@@ -488,7 +488,7 @@ function underscoreQueueFixture(root: string) {
     sourceInstanceId: SOURCE_A,
     stateRoot,
   });
-  return { hyphenPath, lockPath: `${hyphenPath}.handoff-lock`, stateRoot, underscorePath };
+  return { hyphenPath, lockPath: `${hyphenPath}.handoff.lock`, stateRoot, underscorePath };
 }
 
 /**
@@ -619,7 +619,7 @@ test("a held lock on the queue path or the legacy-store path stops with the lock
     const canonicalPath = canonicalCollectorQueuePath({ connectorId: "claude-code", sourceInstanceId: SOURCE_A, stateRoot });
     seedOutbox(packageLegacyPath(installRoot, "collector-runner-queue.sqlite"), SOURCE_A, "legacy-pending");
     mkdirSync(dirname(canonicalPath), { recursive: true });
-    const storeLock = acquireMigrationLock(`${canonicalPath}.handoff-lock`);
+    const storeLock = acquireMigrationLock(`${canonicalPath}.handoff.lock`);
     try {
       assertLockRefusal(
         () =>
@@ -629,7 +629,7 @@ test("a held lock on the queue path or the legacy-store path stops with the lock
             sourceInstanceId: SOURCE_A,
             stateRoot,
           }),
-        `${canonicalPath}.handoff-lock`
+        `${canonicalPath}.handoff.lock`
       );
     } finally {
       releaseMigrationLock(storeLock);
@@ -1162,7 +1162,7 @@ for (const [label, hookName] of [
         readdirSync(dirname(canonicalPath)).some((name) => name.endsWith(".tmp")),
         false
       );
-      releaseMigrationLock(acquireMigrationLock(`${canonicalPath}.handoff-lock`));
+      releaseMigrationLock(acquireMigrationLock(`${canonicalPath}.handoff.lock`));
     });
   });
 }

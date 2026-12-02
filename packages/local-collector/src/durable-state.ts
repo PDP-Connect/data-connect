@@ -203,7 +203,7 @@ function migrateUnderscoreSpelledQueue(
     settleLegacyQueueBesideCanonical(canonicalPath, legacyPath, sourceInstanceId);
     return;
   }
-  const lockPath = handoffLockPath(canonicalPath);
+  const lockPath = `${canonicalPath}.handoff.lock`;
   let lock: MigrationLock;
   try {
     lock = acquireMigrationLock(lockPath);
@@ -591,7 +591,7 @@ function migrateLegacyStore(
 ): string {
   mkdirSync(dirname(canonicalPath), { mode: 0o700, recursive: true });
   const temporaryPath = `${canonicalPath}.migration-${process.pid}-${randomUUID()}.tmp`;
-  const lockPath = handoffLockPath(canonicalPath);
+  const lockPath = `${canonicalPath}.handoff.lock`;
   let lock: MigrationLock | undefined;
   let source: DatabaseSync | undefined;
   try {
@@ -802,13 +802,12 @@ function reconcileLegacyWrites(
 }
 
 /**
- * The file the handoff lock is held on. It is not named `.handoff.lock`: released
- * collectors made that name a plain marker file, and a marker left there by one
- * that was killed is not a SQLite database, so this lock could not be taken on it.
+ * The lock is taken on `<path>.os-lock`, not on `<path>`. Released collectors
+ * made `<path>` a plain marker file, and one left by a collector that was killed
+ * is not a SQLite database, so this lock could not be taken on it. A different
+ * name makes that stuck marker irrelevant without any cleanup code.
  */
-function handoffLockPath(canonicalPath: string): string {
-  return `${canonicalPath}.handoff-lock`;
-}
+const OS_LOCK_SUFFIX = ".os-lock";
 
 /** A migration lock this process holds: an open SQLite connection that owns the lock file's exclusive lock. */
 export interface MigrationLock {
@@ -846,18 +845,19 @@ export class MigrationLockHeldError extends CollectorStateResolutionError {
  * processes lock two different files.
  */
 export function acquireMigrationLock(path: string): MigrationLock {
-  const database = new DatabaseSync(path, { timeout: 0 });
+  const lockFile = `${path}${OS_LOCK_SUFFIX}`;
+  const database = new DatabaseSync(lockFile, { timeout: 0 });
   try {
     database.exec("PRAGMA locking_mode = EXCLUSIVE");
     database.exec("BEGIN EXCLUSIVE");
   } catch (error) {
     database.close();
     if (isSqliteBusy(error)) {
-      throw new MigrationLockHeldError(path, { cause: error });
+      throw new MigrationLockHeldError(lockFile, { cause: error });
     }
     throw error;
   }
-  return { database, path };
+  return { database, path: lockFile };
 }
 
 /** SQLite reports a lock held elsewhere as SQLITE_BUSY (5), possibly with extended bits above the low byte. */
