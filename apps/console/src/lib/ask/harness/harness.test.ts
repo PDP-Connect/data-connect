@@ -829,6 +829,20 @@ test("twenty questions that each look something up stay inside 16k, and nothing 
 	);
 });
 
+test("a lookup whose result was set aside can be run again", async () => {
+	const fake = bigLookup();
+	const call = { arguments: { q: "same" }, name: "lookup" };
+	const { harness, received } = harnessFor(
+		[{ calls: [call] }, { calls: [call] }, { text: ["done"] }],
+		fake.fetch,
+		{ settings: withMemory(8_000, 6_000) },
+	);
+	const result = await ask(harness, "question");
+	assert.equal(result.status, "answered");
+	assert.match(toolMessages(received[1]?.messages ?? [])[0]?.content ?? "", /set aside/);
+	assert.equal(fake.callsTo("lookup").length, 2);
+});
+
 test("large lookups in the current question are set aside before memory full, with every tool call paired", async () => {
 	const fake = bigLookup();
 	const contextTokens = 8_000;

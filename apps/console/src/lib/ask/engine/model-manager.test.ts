@@ -337,6 +337,30 @@ test("choosing a longer memory loads the model again once, with the new length",
 	assert.equal(r.calls.filter((c) => c.startsWith("load ")).length, 2);
 });
 
+test("a memory choice made during loading takes effect after loading", async () => {
+	const { m, r } = await loadedRig();
+	const started = Promise.withResolvers<void>();
+	const finish = Promise.withResolvers<void>();
+	const load = r.deps.host.load;
+	r.deps.host.load = async (ref, options) => {
+		if (options.contextLength === 16_384) {
+			started.resolve();
+			await finish.promise;
+		}
+		await load(ref, options);
+	};
+	const first = m.load();
+	await started.promise;
+	m.setSettings(stock.id, { conversationMemory: "long" });
+	finish.resolve();
+	await first;
+	await tick();
+	await tick();
+	assert.deepEqual(r.calls.filter((c) => c === "unload" || c.startsWith("load ")), [
+		`load ${stock.engineModel} 16384`, "unload", `load ${stock.engineModel} 32768`,
+	]);
+});
+
 test("a memory chosen while the model is not loaded is used by the next load", async () => {
 	const { m, r } = await loadedRig();
 	m.setSettings(stock.id, { conversationMemory: "longest" });
