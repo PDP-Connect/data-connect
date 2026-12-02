@@ -2213,6 +2213,70 @@ for (const path of ["first install", "update"] as const) {
   });
 }
 
+const NEWER_DIGEST = "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd";
+/** The catalog lists a retained older signed version and the current approved one. */
+const twoVersions: ConnectorCatalogEntry[] = [
+  { ...entry, version: "1.0.0" },
+  {
+    ...entry,
+    config_digest: "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    digest: NEWER_DIGEST,
+    latest: true,
+    version: "2.0.0",
+  },
+];
+
+function twoVersionService(dataDir: string) {
+  return fixtureService(dataDir, {
+    catalogLoader: async () => twoVersions,
+    installArtifact: (root, target) => {
+      writeVersionedFixture(root, target.version ?? "0.0.0");
+    },
+  });
+}
+
+test("a person who is not an admin cannot install an older catalog version over the current one", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-connector-install-"));
+  try {
+    const service = twoVersionService(dataDir);
+    assert.equal((await service.install("github", NEWER_DIGEST, { currentVersionOnly: true })).digest, NEWER_DIGEST);
+    await assert.rejects(
+      service.install("github", digest, { currentVersionOnly: true }),
+      { code: "connector_version_not_current" }
+    );
+    assert.equal((await service.status())[0]?.digest, NEWER_DIGEST, "the active version stays on the newer one");
+    assert.equal(existsSync(join(dataDir, "connectors", "github", digest)), false, "the older version was not fetched");
+  } finally {
+    rmSync(dataDir, { force: true, recursive: true });
+  }
+});
+
+test("a person who is not an admin cannot install an older catalog version on a fresh install either", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-connector-install-"));
+  try {
+    const service = twoVersionService(dataDir);
+    await assert.rejects(
+      service.install("github", digest, { currentVersionOnly: true }),
+      { code: "connector_version_not_current" }
+    );
+    assert.deepEqual(await service.status(), []);
+  } finally {
+    rmSync(dataDir, { force: true, recursive: true });
+  }
+});
+
+test("an admin can still install an older catalog version over the current one", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-connector-install-"));
+  try {
+    const service = twoVersionService(dataDir);
+    await service.install("github", NEWER_DIGEST);
+    assert.equal((await service.install("github", digest)).digest, digest);
+    assert.equal((await service.status())[0]?.digest, digest);
+  } finally {
+    rmSync(dataDir, { force: true, recursive: true });
+  }
+});
+
 test("derived-state repair runs after the install returns and its locks are released", async () => {
   const dataDir = mkdtempSync(join(tmpdir(), "pdpp-connector-install-"));
   const repairEntered = deferred();
@@ -2281,6 +2345,7 @@ test("owner connector-install routes register both guards and reject missing ins
     },
     requireAdmin: adminGuard,
     requirePerson: personGuard,
+    callerIsAdmin: async () => true,
     requireOwner: ownerGuard,
     requireToken: tokenGuard,
     service: {
@@ -2347,6 +2412,7 @@ test("owner uninstall route calls the service and returns the completed action",
     pdppError: (_res, status, code) => assert.fail(`${status} ${code}`),
     requireAdmin: () => undefined,
     requirePerson: () => undefined,
+    callerIsAdmin: async () => true,
     requireOwner: () => undefined,
     requireToken: () => undefined,
     service: {
@@ -2404,6 +2470,7 @@ test("owner update route reports an implementation change only after the update 
     pdppError: (_res, status, code) => assert.fail(`${status} ${code}`),
     requireAdmin: () => undefined,
     requirePerson: () => undefined,
+    callerIsAdmin: async () => true,
     requireOwner: () => undefined,
     requireToken: () => undefined,
     service: {
@@ -2458,6 +2525,7 @@ test("owner uninstall route returns the source count refusal", async () => {
     pdppError: (_res, status, code) => assert.fail(`${status} ${code}`),
     requireAdmin: () => undefined,
     requirePerson: () => undefined,
+    callerIsAdmin: async () => true,
     requireOwner: () => undefined,
     requireToken: () => undefined,
     service: {
@@ -2508,6 +2576,7 @@ test("owner catalog route returns the verified catalog projection", async () => 
     pdppError: () => assert.fail("unexpected error"),
     requireAdmin: () => undefined,
     requirePerson: () => undefined,
+    callerIsAdmin: async () => true,
     requireOwner: () => undefined,
     requireToken: () => undefined,
     service: {

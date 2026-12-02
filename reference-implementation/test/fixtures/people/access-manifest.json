@@ -1954,7 +1954,7 @@
 		"RS POST /v1/owner/connector-install/install": {
 			"class": "person",
 			"evidence": "read",
-			"reason": "Any signed-in person may use it: it installs a connector from the signed catalog only (server/connector-install/index.ts), adds or refreshes an option for the whole install, and touches no person's data. Guarded by the caller's own session and CSRF pair (requireInstallPerson, server/index.ts); an unsigned caller is refused (test/people-connector-install-person.test.ts).",
+			"reason": "Any signed-in person may use it: it installs a connector from the signed catalog only (server/connector-install/index.ts), and a person who is not an admin only the catalog's current version (an admin may pick an older one), adds or refreshes an option for the whole install, and touches no person's data. Guarded by the caller's own session and CSRF pair (requireInstallPerson, server/index.ts); an unsigned caller is refused (test/people-connector-install-person.test.ts).",
 			"result": "not_applicable",
 			"readAuthority": "pending:S3"
 		},

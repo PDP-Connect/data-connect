@@ -975,9 +975,18 @@ async function installStagedEntry(options: {
   }
 }
 
+/**
+ * `currentVersionOnly` limits an install to the catalog's current approved target, the one `update` picks.
+ * An install without it may choose any version the verified catalog still lists, which is also the
+ * deliberate rollback path, so the caller must be an admin.
+ */
+export interface ConnectorInstallOptions {
+  readonly currentVersionOnly?: boolean;
+}
+
 export interface ConnectorInstallService {
   catalog: () => Promise<readonly ConnectorCatalogEntry[]>;
-  install: (connectorId: string, digest: string) => Promise<ConnectorInstallRecord>;
+  install: (connectorId: string, digest: string, options?: ConnectorInstallOptions) => Promise<ConnectorInstallRecord>;
   resolveManifestFromCatalog?: (connectorId: string) => Promise<Record<string, unknown> | null>;
   inspectSelected: (connectorId: string) => Promise<SelectedConnectorArtifact>;
   /** Ids of active installs, read from the store without verifying their bytes. */
@@ -1209,7 +1218,14 @@ export function createConnectorInstallService(options: {
       if (derivedRepairs.get(record.connectorId) === next) derivedRepairs.delete(record.connectorId);
     });
   };
-  const installEntry = async (connectorId: string, entry: ConnectorCatalogEntry): Promise<ConnectorInstallRecord> => {
+  /** The target `update` picks: the catalog's entry marked latest for this connector. */
+  const currentCatalogTarget = async (connectorId: string): Promise<ConnectorCatalogEntry | undefined> =>
+    (await refreshCatalog()).find((candidate) => candidate.connector_id === connectorId && candidate.latest === true);
+  const installEntry = async (
+    connectorId: string,
+    entry: ConnectorCatalogEntry,
+    options: ConnectorInstallOptions = {}
+  ): Promise<ConnectorInstallRecord> => {
     const lock = acquireInstallLock(dataDir);
     const deadline = new AbortController();
     // A deadline that passes while the install still waits for the lifecycle
@@ -1223,6 +1239,13 @@ export function createConnectorInstallService(options: {
           connectorId,
           async () => {
             deadline.signal.throwIfAborted();
+            // Checked under the lifecycle lock, against the catalog as it stands now, so a pick that was current
+            // when the request arrived cannot install after it stopped being current.
+            if (options.currentVersionOnly && (await currentCatalogTarget(connectorId))?.digest !== entry.digest) {
+              throw Object.assign(new Error("Only an admin can install a version other than the current one."), {
+                code: "connector_version_not_current",
+              });
+            }
             const record = await installEntryCore(connectorId, entry, deadline.signal);
             clearConnectorLifecycleUninstalled(dataDir, connectorId);
             return record;
@@ -1242,7 +1265,11 @@ export function createConnectorInstallService(options: {
       return error;
     });
   };
-  const install = async (connectorId: string, digest: string): Promise<ConnectorInstallRecord> => {
+  const install = async (
+    connectorId: string,
+    digest: string,
+    options?: ConnectorInstallOptions
+  ): Promise<ConnectorInstallRecord> => {
     const entry = (await refreshCatalog()).find(
       (candidate) => candidate.connector_id === connectorId && candidate.digest === digest
     );
@@ -1250,7 +1277,7 @@ export function createConnectorInstallService(options: {
       throw new Error("Connector digest is not present in the verified catalog.");
     }
     assertCatalogEntry(entry, connectorId, digest);
-    return await installEntry(connectorId, entry);
+    return await installEntry(connectorId, entry, options);
   };
   const uninstall = async (connectorKey: string): Promise<void> => {
     if (!CONNECTOR_ID.test(connectorKey)) throw new Error("Connector key is invalid.");
@@ -1410,9 +1437,7 @@ export function createConnectorInstallService(options: {
     status: async () => (await listVerifiedActiveConnectors(store)).verified,
     uninstall,
     async update(connectorId) {
-      const entries = await refreshCatalog();
-      const candidates = entries.filter((entry) => entry.connector_id === connectorId);
-      const candidate = candidates.find((entry) => entry.latest === true);
+      const candidate = await currentCatalogTarget(connectorId);
       if (!candidate) {
         throw new Error("Connector has no verified update target.");
       }
