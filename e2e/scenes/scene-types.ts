@@ -158,6 +158,8 @@ export interface ScenePage {
   readonly file?: SceneFile
   /** Fail this reference-server read with HTTP 503 while photographing the page. */
   readonly failRead?: string
+  /** Fail this reference-server read only once the page is ready to submit. */
+  readonly failReadBeforePress?: string
   /** Expected fault states are photographed and still checked for their expected text. */
   readonly captureFault?: "error" | "loading-after-eight-seconds" | "server-unavailable"
   /** Hold the first server action so the scene captures the pending form. */

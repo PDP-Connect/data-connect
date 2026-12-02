@@ -12,7 +12,7 @@ import importantViews from "./important-views.json" with { type: "json" }
 import { mechanicalEvidence } from "./judge/mechanical.ts"
 import type { Scene } from "./scene-types.ts"
 import { scenes } from "./scenes/index.ts"
-import { findChromium, shoot } from "./shoot.ts"
+import { findChromium, shoot, type ShotRecord } from "./shoot.ts"
 import { repoRoot, sceneDir } from "./stack.ts"
 import { type BaselineEntry, captureKey, compareBaseline, formatBaseline } from "./verify-console-baseline.ts"
 import { DEFAULT_DIALS, withDials } from "./world/dials.ts"
@@ -78,8 +78,10 @@ function sceneCommand(...args: string[]) {
 
 function plannedScenes(views: readonly View[]): Scene[] {
   const pathsByScene = new Map<string, Set<string>>()
-  for (const { path, scene } of views) {
+  for (const view of views) {
+    const { scene } = view
     if (!scene) continue
+    const path = "scenePath" in view ? view.scenePath : view.path
     const paths = pathsByScene.get(scene) ?? new Set<string>()
     paths.add(path)
     pathsByScene.set(scene, paths)
@@ -92,6 +94,27 @@ function plannedScenes(views: readonly View[]): Scene[] {
     if (missing.length) throw new Error(`Important-view paths missing from ${id}: ${missing.join(", ")}`)
     return { ...scene, pages }
   })
+}
+
+type SceneCapture = Pick<ShotRecord, "scene" | "page" | "loading" | "expect">
+
+export function missingSceneCaptures(
+  scenes: readonly Pick<Scene, "id" | "pages">[],
+  captures: readonly SceneCapture[],
+) {
+  const missing: string[] = []
+  for (const scene of scenes) {
+    for (const page of scene.pages) {
+      const prolonged = page.captureFault === "loading-after-eight-seconds"
+      const found = captures.some(shot => shot.scene === scene.id && shot.page === page.path &&
+        shot.loading === prolonged && shot.expect.text === page.expect && shot.expect.found)
+      if (!found) {
+        const kind = prolonged ? "prolonged loading" : "settled"
+        missing.push(`${scene.id}: missing ${kind} shot for ${page.path} showing ${JSON.stringify(page.expect)}`)
+      }
+    }
+  }
+  return missing
 }
 
 async function main() {
@@ -165,14 +188,12 @@ async function main() {
     manifests.push(manifest)
     pictures += records.length
     failures.push(...sceneFailures.map(failure => `${profile} ${failure.scene}: ${failure.message}`))
-    const captured = new Set(records.filter(record => !record.loading).map(record => `${record.scene}\0${record.page}`))
     const failed = new Set(sceneFailures.map(failure => failure.scene))
     evidence.push(...mechanicalEvidence(records, dirname(manifest), { skip: [] }))
-    checked.push(...records.filter(record => !failed.has(record.scene) && captured.has(`${record.scene}\0${record.page}`)).map(captureKey))
-    for (const scene of selectedScenes)
-      for (const page of scene.pages)
-        if (!captured.has(`${scene.id}\0${page.path}`) && !failed.has(scene.id))
-          failures.push(`${profile} ${scene.id}: no loaded shot for ${page.path}`)
+    const completed = selectedScenes.filter(scene => !failed.has(scene.id))
+    const missing = missingSceneCaptures(completed, records)
+    failures.push(...missing.map(message => `${profile} ${message}`))
+    if (!missing.length) checked.push(...records.filter(record => !failed.has(record.scene)).map(captureKey))
   }
 
   const baselinePath = join(sceneDir, "known-console-findings.json")

@@ -558,6 +558,7 @@
   margin-top: 0;
 }
 .page :global(.rr-g-page__head) { gap: var(--scale-8); }
+.page :global(.rr-g-page__title) { -webkit-line-clamp: none; }
 /* Keep approval type roles above the primitive sheet when Next loads it later. */
 .page :global(.pdpp-btn) { font-size: var(--approval-control-size); font-weight: var(--approval-control-weight); }
 .page :global(.pdpp-btn--lg) { font-size: var(--approval-action-size); font-weight: var(--approval-action-weight); }
@@ -576,7 +577,7 @@
 .decision :global(button) { min-height: var(--scale-44); padding-block: var(--scale-10); }
 .duration { display: flex; flex-direction: column; gap: var(--scale-4); }
 .grantExpiryRow { display: flex; flex-wrap: wrap; gap: var(--scale-8); }
-.chip { min-height: var(--scale-44); padding: var(--scale-8) var(--scale-12); background: transparent; color: var(--foreground); border: var(--scale-1) solid var(--border); border-radius: var(--scale-24); font: inherit; font-size: var(--text-body); cursor: pointer; }
+.chip { min-height: var(--scale-44); padding: var(--scale-8) var(--scale-12); background: transparent; color: var(--foreground); font: inherit; font-size: var(--text-body); cursor: pointer; }
 .chip[aria-pressed=true] { color: var(--primary); border-color: var(--primary); }
 .searchCount, .sourceCount { font-size: var(--text-small); }
 .sourceLabel { display: grid; grid-template-columns: auto minmax(0,1fr); min-height: var(--scale-44); width: 100%; }
@@ -693,7 +694,7 @@
 .heldDataList[hidden] { display: none; }
 
 .page .decision { width: 100%; max-width: 688px; margin-inline: auto; }
-.page .chip { border: var(--scale-1) solid var(--border); border-radius: var(--scale-24); background: transparent; }
+.page .chip { border-radius: var(--scale-24); }
 .page .chip[aria-pressed=true] { border-color: var(--primary); background: var(--accent); color: var(--primary); }
 .bulkLimits { display: flex; align-items: center; gap: var(--scale-4); min-height: var(--scale-44); font-size: var(--approval-meta-size); }
 .streamContent > button { align-items: center; margin: 0; }

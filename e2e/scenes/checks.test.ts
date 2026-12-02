@@ -10,6 +10,7 @@
 import assert from "node:assert/strict"
 import { after, before, test } from "node:test"
 import { type Browser, chromium } from "playwright"
+import { approvalOrderProblems } from "./approval-order.ts"
 import { outlineCheck, pageChecks, textChecks, unexpectedConsoleErrors } from "./checks.ts"
 import { missingBackgroundReachability } from "./scene-types.ts"
 import type { Seeded } from "./seed.ts"
@@ -37,6 +38,26 @@ async function rules(body: string, phone = true, width = 390, path = "/") {
 
 test("a clean page has no findings", async () => {
   assert.deepEqual([...(await rules(CLEAN))], [])
+})
+
+test("approval order finds the keep sentence with the real app name in the middle", async () => {
+  const page = await browser.newPage()
+  try {
+    await page.setContent(`
+      <main>
+        <div data-account-head>Steam</div>
+        <h2>For how long</h2>
+        <p>Removing access stops new reads. Notebook Assistant may keep what it has already read.</p>
+        <div><button>Allow</button><button>Don't allow</button></div>
+      </main>`)
+    await page.evaluate("globalThis.__name = globalThis.__name || ((f) => f)")
+    const expected = { mode: "review", sources: 1 } as const
+    assert.deepEqual(await approvalOrderProblems(page, expected), [])
+    await page.locator("p").evaluate(element => { element.textContent = "Notebook Assistant may keep what it has already read." })
+    assert.notDeepEqual(await approvalOrderProblems(page, expected), [])
+  } finally {
+    await page.close()
+  }
 })
 
 test("capture rejects an error screen even when the scene expects its shell text", async () => {
