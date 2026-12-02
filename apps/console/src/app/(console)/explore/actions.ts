@@ -33,16 +33,16 @@ import { verifyDashboardSession } from "../lib/verify-session.ts";
  *     structural targets the feed shows, computed in the assembler.
  *
  * Owner-gated like every other dashboard action (`verifyDashboardSession` +
- * `getOwnerToken`). A read fault degrades the CHART to null — the feed is already
+ * `getOwnerToken`). A read fault returns a failure for the chart — the feed is already
  * painted and unaffected — so this never throws into a route error boundary.
  */
-export async function loadExploreBuckets(req: ExploreBucketRequest): Promise<BucketSeries | null> {
+export async function loadExploreBuckets(req: ExploreBucketRequest): Promise<{ ok: true; series: BucketSeries | null } | { ok: false }> {
   // Re-assert the suppression gate server-side. The assembler already nulls the
   // request for search / relevance_bounded, but the action is independently
   // callable, so never let a forged request scope the all-corpus aggregate under
   // a search lens (the bars would lie against the matched feed).
   if (!chartIsVisible(req.descriptorKind, req.fromSearch)) {
-    return null;
+    return { ok: true, series: null };
   }
   try {
     await verifyDashboardSession();
@@ -63,11 +63,11 @@ export async function loadExploreBuckets(req: ExploreBucketRequest): Promise<Buc
     });
     // `partial` is false here exactly as the old inline load reported it: the
     // single index-backed call either counts the in-scope set exactly or fails
-    // (→ null), so a returned series is never a silent undercount.
-    return mapBucketsResponseToSeries(response, false);
+    // (→ failure), so a returned series is never a silent undercount.
+    return { ok: true, series: mapBucketsResponseToSeries(response, false) };
   } catch (error) {
       if (!(error instanceof ReferenceServerUnreachableError)) throw error;
-    // Chart degrades to null; the feed (already rendered) is untouched.
-    return null;
+    // The feed (already rendered) is untouched.
+    return { ok: false };
   }
 }
