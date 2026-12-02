@@ -9,14 +9,17 @@ import {
   copyFileSync,
   existsSync,
   lstatSync,
+  mkdtempSync,
   mkdirSync,
   readFileSync,
+  realpathSync,
   readdirSync,
   rmSync,
   statSync,
   writeFileSync,
 } from "node:fs"
 import { spawnSync } from "node:child_process"
+import { homedir } from "node:os"
 import { dirname, join, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { isMainModule } from "./is-main-module.js"
@@ -761,40 +764,71 @@ function verifyVendoredPackages(stageRoot, nodeBinary, importTimeoutMs) {
       specifier.startsWith("file:vendor-packages/")
   )
 
-  for (const [name] of vendoredDependencies) {
-    const packageJsonPath = join(
-      stageRoot,
-      "node_modules",
-      name,
-      "package.json"
-    )
-    if (!existsSync(packageJsonPath)) {
-      fail(
-        `vendored dependency ${name} is missing at ${relative(stageRoot, packageJsonPath)}`
-      )
-    }
+  if (vendoredDependencies.length === 0) return
 
-    const result = spawnSync(
-      resolve(nodeBinary),
-      ["--input-type=module", "-e", `await import(${JSON.stringify(name)})`],
-      { cwd: stageRoot, encoding: "utf8", timeout: importTimeoutMs }
-    )
-    const detail = (
-      result.stderr ||
-      result.stdout ||
-      result.error?.message ||
-      ""
-    ).trim()
-    if (result.error?.code === "ETIMEDOUT") {
-      fail(
-        `vendored dependency ${name} timed out while importing after ${importTimeoutMs} ms (signal ${result.signal || "unknown"})`
-      )
+  const temporaryParent = join(homedir(), ".tmp")
+  mkdirSync(temporaryParent, { recursive: true })
+  const isolatedRoot = mkdtempSync(join(temporaryParent, "pdpp-import-check-"))
+  try {
+    // Node searches ancestor node_modules and legacy home directories for CommonJS.
+    // Refuse a temporary location with an ambient dependency tree.
+    for (let dir = realpathSync(isolatedRoot); ; dir = dirname(dir)) {
+      if (existsSync(join(dir, "node_modules"))) {
+        fail(`temporary import check has an ambient node_modules: ${dir}`)
+      }
+      if (dirname(dir) === dir) break
     }
-    if (result.error || result.status !== 0) {
-      fail(
-        `vendored dependency ${name} failed to import${detail ? `: ${detail}` : ` with status ${result.status}`}`
+    assertNoSymlinks(stageRoot)
+    const isolatedStage = join(isolatedRoot, "stage")
+    cpSync(stageRoot, isolatedStage, { recursive: true })
+    for (const [name] of vendoredDependencies) {
+      const packageJsonPath = join(
+        stageRoot,
+        "node_modules",
+        name,
+        "package.json"
       )
+      if (!existsSync(packageJsonPath)) {
+        fail(
+          `vendored dependency ${name} is missing at ${relative(stageRoot, packageJsonPath)}`
+        )
+      }
+
+      const result = spawnSync(
+        resolve(nodeBinary),
+        ["--input-type=module", "-e", `await import(${JSON.stringify(name)})`],
+        {
+          cwd: isolatedStage,
+          encoding: "utf8",
+          env: {
+            ...process.env,
+            HOME: isolatedRoot,
+            USERPROFILE: isolatedRoot,
+            NODE_PATH: "",
+            NODE_OPTIONS: "",
+          },
+          timeout: importTimeoutMs,
+        }
+      )
+      const detail = (
+        result.stderr ||
+        result.stdout ||
+        result.error?.message ||
+        ""
+      ).trim()
+      if (result.error?.code === "ETIMEDOUT") {
+        fail(
+          `vendored dependency ${name} timed out while importing after ${importTimeoutMs} ms (signal ${result.signal || "unknown"})`
+        )
+      }
+      if (result.error || result.status !== 0) {
+        fail(
+          `vendored dependency ${name} failed to import${detail ? `: ${detail}` : ` with status ${result.status}`}`
+        )
+      }
     }
+  } finally {
+    rmSync(isolatedRoot, { recursive: true, force: true })
   }
 }
 

@@ -38,8 +38,8 @@ import { parseArgs as parseVerifyArgs } from "./verify-reference-stack.mjs"
 const temporaryRoots = []
 const projectRoot = dirname(dirname(fileURLToPath(import.meta.url)))
 
-function fixtureRoot() {
-  const root = mkdtempSync(join(tmpdir(), "reference-stack-fixture-"))
+function fixtureRoot(parent = tmpdir()) {
+  const root = mkdtempSync(join(parent, "reference-stack-fixture-"))
   temporaryRoots.push(root)
   mkdirSync(join(root, "reference-implementation", "server"), {
     recursive: true,
@@ -186,8 +186,8 @@ afterEach(() => {
     rmSync(root, { force: true, recursive: true })
 })
 
-function vendoredPackageFixture({ present, source }) {
-  const root = fixtureRoot()
+function vendoredPackageFixture({ present, source, parent, transitive = false }) {
+  const root = fixtureRoot(parent)
   writeFileSync(
     join(root, "package.json"),
     JSON.stringify({ dependencies: { x: "file:vendor-packages/x" } })
@@ -201,6 +201,7 @@ function vendoredPackageFixture({ present, source }) {
     )
     writeFileSync(join(packageRoot, "index.js"), source)
   }
+  if (transitive) writeDependency(root)
   writeFileSync(join(root, "package-lock.json"), '{"lockfileVersion":3}\n')
   writeLaunchScript(root)
   const manifest = buildManifest({
@@ -214,7 +215,37 @@ function vendoredPackageFixture({ present, source }) {
   return root
 }
 
+function writeDependency(root) {
+  const path = join(root, "node_modules", "transitive-fixture")
+  mkdirSync(path, { recursive: true })
+  writeFileSync(join(path, "package.json"), '{"type":"module","exports":"./index.js"}')
+  writeFileSync(join(path, "index.js"), "export default 1\n")
+}
+
 describe("reference stack staging contract", () => {
+  it("rejects a transitive dependency available only outside the stage", () => {
+    const parent = mkdtempSync(join(tmpdir(), "reference-stack-parent-"))
+    temporaryRoots.push(parent)
+    writeDependency(parent)
+    const root = vendoredPackageFixture({
+      parent,
+      present: true,
+      source: 'import "transitive-fixture"\n',
+    })
+
+    expect(() => verifyReferenceStackRoot(root)).toThrow(/transitive-fixture/)
+  })
+
+  it("loads transitive dependencies present in the stage", () => {
+    const root = vendoredPackageFixture({
+      present: true,
+      source: 'import "transitive-fixture"\n',
+      transitive: true,
+    })
+
+    expect(verifyReferenceStackRoot(root).target).toBe("linux-x64")
+  })
+
   it("fails verification when a vendored package is missing", () => {
     const root = vendoredPackageFixture({ present: false, source: "" })
 
