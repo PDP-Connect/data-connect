@@ -23,11 +23,11 @@ import {
   createConnectorInstallService,
   createFileConnectorInstallStore,
 } from "../server/connector-install/index.ts";
-import { getConnectorActivation, listRunnableConnectorActivations } from "../server/connector-install/activation-authority.ts";
+import { completeConnectorActivation, getConnectorActivation, listRunnableConnectorActivations } from "../server/connector-install/activation-authority.ts";
 import { installedConnectorManifestRegistration } from "../server/connector-install/manifest-registration.ts";
 import { validateConnectorManifest } from "../server/connector-manifest-validation.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
-import { bootstrapPostgresSchema, closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
+import { bootstrapPostgresSchema, closePostgresStorage, getPostgresPool, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { queryRecords } from "../server/records.ts";
 import { rewriteRetiredSourceFieldActivation } from "../server/retired-source-field-migration.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
@@ -434,6 +434,49 @@ async function withDataDir(run: (dataDir: string) => Promise<void>): Promise<voi
 }
 
 const SCENARIOS: Array<{ name: string; run: (backend: Backend) => Promise<void> }> = [
+  {
+    name: "boot repairs a legacy connector inserted after the migration receipt",
+    run: (backend) => withDataDir(async (dataDir) => {
+      if (backend === "sqlite") { closeDb(); initDb(join(dataDir, "upgrade.sqlite")); }
+      const fixture = oldActivationFixture("top");
+      await execute(backend, "INSERT INTO connectors(connector_id,manifest) VALUES($1,$2::jsonb)",
+        "INSERT INTO connectors(connector_id,manifest) VALUES(?,?)", [KEY, fixture.canonical]);
+      const reboot = async () => {
+        if (backend === "postgres") { await bootstrapPostgresSchema(); }
+        else { closeDb(); initDb(join(dataDir, "upgrade.sqlite")); }
+      };
+      await reboot();
+      await execute(backend, "INSERT INTO connectors(connector_id,manifest) VALUES($1,$2::jsonb)",
+        "INSERT INTO connectors(connector_id,manifest) VALUES(?,?)", ["late", fixture.canonical]);
+      await execute(backend, "INSERT INTO connector_installs(connector_id,record_json,updated_at) VALUES($1,$2,$3)",
+        "INSERT INTO connector_installs(connector_id,record_json,updated_at) VALUES(?,?,?)", ["late", JSON.stringify(fixture.record), ISSUED_AT]);
+      await execute(backend,
+        "INSERT INTO connector_activations(connector_id,state,record_json,canonical_manifest_json,manifest_revision,activation_id,attempt_id,updated_at) VALUES($1,'active',$2,$3,$4,$5,'late',$6)",
+        "INSERT INTO connector_activations(connector_id,state,record_json,canonical_manifest_json,manifest_revision,activation_id,attempt_id,updated_at) VALUES(?,'active',?,?,?,?,'late',?)",
+        ["late", JSON.stringify(fixture.record), fixture.canonical, fixture.revision, fixture.activationId, ISSUED_AT]);
+      await reboot();
+      const row = backend === "postgres"
+        ? (await postgresQuery<{ manifest: unknown }>("SELECT manifest FROM connectors WHERE connector_id=$1", ["late"])).rows[0]
+        : getDb().prepare("SELECT manifest FROM connectors WHERE connector_id=?").get<{ manifest: unknown }>("late");
+      assert.equal(JSON.stringify(row?.manifest).includes("legacy_source_ids"), false);
+      const activation = backend === "postgres"
+        ? (await postgresQuery("SELECT record_json,canonical_manifest_json FROM connector_activations WHERE connector_id=$1", ["late"])).rows[0]
+        : getDb().prepare("SELECT record_json,canonical_manifest_json FROM connector_activations WHERE connector_id=?").get("late");
+      const install = backend === "postgres"
+        ? (await postgresQuery("SELECT record_json FROM connector_installs WHERE connector_id=$1", ["late"])).rows[0]
+        : getDb().prepare("SELECT record_json FROM connector_installs WHERE connector_id=?").get("late");
+      assert.equal(JSON.stringify(activation).includes("legacy_source_ids"), false);
+      assert.equal(JSON.stringify(install).includes("legacy_source_ids"), false);
+      const ledger = backend === "postgres"
+        ? (await postgresQuery("SELECT * FROM storage_migration_ledger WHERE migration_id=$1", ["retired_collection_source_ids_v1"])).rows[0]
+        : getDb().prepare("SELECT * FROM storage_migration_ledger WHERE migration_id=?").get("retired_collection_source_ids_v1");
+      await reboot();
+      const after = backend === "postgres"
+        ? (await postgresQuery("SELECT * FROM storage_migration_ledger WHERE migration_id=$1", ["retired_collection_source_ids_v1"])).rows[0]
+        : getDb().prepare("SELECT * FROM storage_migration_ledger WHERE migration_id=?").get("retired_collection_source_ids_v1");
+      assert.deepEqual(after, ledger);
+    }),
+  },
   ...(["nested", "top", "both"] as const).map((shape) => ({
     name: `boot migration removes ${shape} retired fields from stored manifests and activations`,
     run: (backend: Backend) => withDataDir(async (dataDir) => {
@@ -719,6 +762,183 @@ const SCENARIOS: Array<{ name: string; run: (backend: Backend) => Promise<void> 
       }),
   },
 ];
+
+test("PostgreSQL: uninstall can overlap migration row locks", { skip: !configuredPostgresTestUrl, timeout: 15000 }, async () => {
+  assert.ok(configuredPostgresTestUrl);
+  await withTemporaryPostgresDatabase({ closeConnections: closePostgresStorage, connectionString: configuredPostgresTestUrl,
+    databaseName: `pdpp_test_identity_move_${Date.now().toString(36)}_${Math.random().toString(16).slice(2, 10)}`, templateName: null }, async (databaseUrl) => {
+    initDb(":memory:");
+    try {
+      await initPostgresStorage({ backend: "postgres", databaseUrl });
+      const fixture = oldActivationFixture("top");
+      await postgresQuery("INSERT INTO connector_installs(connector_id,record_json,updated_at) VALUES($1,$2,$3)", [KEY, JSON.stringify(fixture.record), ISSUED_AT]);
+      await postgresQuery(`INSERT INTO connector_activations(connector_id,state,record_json,canonical_manifest_json,manifest_revision,activation_id,attempt_id,updated_at)
+        VALUES($1,'active',$2,$3,$4,$5,'attempt',$6)`, [KEY, JSON.stringify(fixture.record), fixture.canonical, fixture.revision, fixture.activationId, ISSUED_AT]);
+      const pool = getPostgresPool();
+      const uninstall = await pool.connect();
+      const connect = pool.connect.bind(pool);
+      let started = false;
+      let blocked = false;
+      let deadlock: unknown;
+      pool.connect = (async () => {
+        const migration = await connect();
+        const query = migration.query.bind(migration);
+        const pid = (await query<{ pid: number }>("SELECT pg_backend_pid() AS pid")).rows[0]!.pid;
+        migration.query = (async (sql: string, ...args: unknown[]) => {
+          if (typeof sql !== "string" || !sql.includes("FOR UPDATE") || !/FROM connector_(installs|activations) WHERE connector_id=\$1/.test(sql)) return query(sql, ...args as []);
+          if (!started) {
+            started = true;
+            await uninstall.query("BEGIN");
+            await uninstall.query("DELETE FROM connector_installs WHERE connector_id=$1", [KEY]);
+          }
+          const pending = query(sql, ...args as []);
+          let settled = false;
+          void pending.then(() => { settled = true; }, (error) => { settled = true; if (error.code === "40P01") deadlock = error; });
+          const deadline = Date.now() + 5000;
+          while (!settled && Date.now() < deadline) {
+            const waiting = await uninstall.query<{ blocked: boolean }>("SELECT cardinality(pg_blocking_pids($1)) > 0 AS blocked", [pid]);
+            if (waiting.rows[0]?.blocked) { blocked = true; break; }
+          }
+          if (blocked) {
+            const deletion = uninstall.query("DELETE FROM connector_activations WHERE connector_id=$1", [KEY]);
+            try { await deletion; await uninstall.query("COMMIT"); }
+            catch (error) { if ((error as { code?: string }).code === "40P01") deadlock = error; await pending.catch(() => {}); throw error; }
+          }
+          return pending;
+        }) as typeof migration.query;
+        return migration;
+      }) as typeof pool.connect;
+      try { await bootstrapPostgresSchema(); assert.equal(blocked, true); if (deadlock) throw deadlock; }
+      finally { pool.connect = connect as typeof pool.connect; await uninstall.query("ROLLBACK"); uninstall.release(); }
+    } finally { await closePostgresStorage(); closeDb(); }
+  });
+});
+
+test("PostgreSQL: uninstall can overlap the migration's final scan", { skip: !configuredPostgresTestUrl, timeout: 15000 }, async () => {
+  assert.ok(configuredPostgresTestUrl);
+  await withTemporaryPostgresDatabase({ closeConnections: closePostgresStorage, connectionString: configuredPostgresTestUrl,
+    databaseName: `pdpp_test_identity_move_${Date.now().toString(36)}_${Math.random().toString(16).slice(2, 10)}`, templateName: null }, async (databaseUrl) => {
+    initDb(":memory:");
+    try {
+      await initPostgresStorage({ backend: "postgres", databaseUrl });
+      const fixture = oldActivationFixture("top");
+      const clean = rewriteRetiredSourceFieldActivation(JSON.stringify(fixture.record), fixture.canonical);
+      await postgresQuery("INSERT INTO connectors(connector_id,manifest) VALUES($1,$2::jsonb)", [KEY, clean.canonicalManifestJson]);
+      await postgresQuery("INSERT INTO connector_installs(connector_id,record_json,updated_at) VALUES($1,$2,$3)", [KEY, clean.recordJson, ISSUED_AT]);
+      await postgresQuery(`INSERT INTO connector_activations(connector_id,state,record_json,canonical_manifest_json,manifest_revision,activation_id,attempt_id,updated_at)
+        VALUES($1,'active',$2,$3,$4,$5,'attempt',$6)`, [KEY, clean.recordJson, clean.canonicalManifestJson, clean.manifestRevision, clean.activationId, ISSUED_AT]);
+      const pool = getPostgresPool();
+      const uninstall = await pool.connect();
+      const connect = pool.connect.bind(pool);
+      let observedFinalScan = false;
+      pool.connect = (async () => {
+        const scan = await connect();
+        const query = scan.query.bind(scan);
+        const pid = (await query<{ pid: number }>("SELECT pg_backend_pid() AS pid")).rows[0]!.pid;
+        let sawCandidateScan = false;
+        scan.query = (async (sql: string, ...args: unknown[]) => {
+          if (typeof sql === "string" && sql.startsWith("SELECT connector_id,'connector' AS kind")) sawCandidateScan = true;
+          if (sawCandidateScan && typeof sql === "string" && (sql.startsWith("LOCK TABLE connectors, connector_activations") || sql === "SELECT pg_advisory_xact_lock(hashtext('connector_source_ownership'))")) {
+            sawCandidateScan = false;
+            observedFinalScan = true;
+            await uninstall.query("BEGIN");
+            await uninstall.query("DELETE FROM connector_installs WHERE connector_id=$1", [KEY]);
+            const pending = query(sql, ...args as []);
+            // Wait until the old table lock blocks, or the new advisory lock succeeds.
+            let settled = false;
+            void pending.then(() => { settled = true; }, () => { settled = true; });
+            const deadline = Date.now() + 5000;
+            while (!settled && Date.now() < deadline) {
+              const waiting = await uninstall.query<{ blocked: boolean }>("SELECT cardinality(pg_blocking_pids($1)) > 0 AS blocked", [pid]);
+              if (waiting.rows[0]?.blocked) break;
+            }
+            const deletion = uninstall.query("DELETE FROM connector_activations WHERE connector_id=$1", [KEY]);
+            void deletion.catch(() => {});
+            try { const result = await pending; await deletion; await uninstall.query("COMMIT"); return result; }
+            catch (error) {
+              await deletion.catch(() => {});
+              await uninstall.query("ROLLBACK");
+              if ((error as { code?: string }).code === "40P01") throw new Error("PostgreSQL 40P01: deadlock detected");
+              throw error;
+            }
+          }
+          return query(sql, ...args as []);
+        }) as typeof scan.query;
+        return scan;
+      }) as typeof pool.connect;
+      try { await bootstrapPostgresSchema(); assert.equal(observedFinalScan, true); }
+      finally { pool.connect = connect as typeof pool.connect; await uninstall.query("ROLLBACK"); uninstall.release(); }
+    } finally { await closePostgresStorage(); closeDb(); }
+  });
+});
+
+test("PostgreSQL: activation repair completes while a connector table lock is held", { skip: !configuredPostgresTestUrl, timeout: 10000 }, async () => {
+  assert.ok(configuredPostgresTestUrl);
+  await withTemporaryPostgresDatabase({ closeConnections: closePostgresStorage, connectionString: configuredPostgresTestUrl,
+    databaseName: `pdpp_test_identity_move_${Date.now().toString(36)}_${Math.random().toString(16).slice(2, 10)}`, templateName: null }, async (databaseUrl) => {
+    initDb(":memory:");
+    try {
+      await initPostgresStorage({ backend: "postgres", databaseUrl });
+      const old = oldActivationFixture("top");
+      const clean = rewriteRetiredSourceFieldActivation(JSON.stringify(old.record), old.canonical);
+      await postgresQuery("INSERT INTO connectors(connector_id,manifest) VALUES($1,$2::jsonb)", [KEY, clean.canonicalManifestJson]);
+      await postgresQuery(`INSERT INTO connector_activations(connector_id,state,record_json,canonical_manifest_json,manifest_revision,activation_id,attempt_id,updated_at)
+        VALUES($1,'repair_required',$2,$3,$4,$5,'repair-test',$6)`,
+      [KEY, clean.recordJson, clean.canonicalManifestJson, clean.manifestRevision, clean.activationId, ISSUED_AT]);
+      const scan = await getPostgresPool().connect();
+      try {
+        await scan.query("BEGIN");
+        await scan.query("LOCK TABLE connectors IN SHARE ROW EXCLUSIVE MODE");
+        await completeConnectorActivation(KEY, "repair-test");
+        await scan.query("LOCK TABLE connector_activations, connector_installs IN SHARE ROW EXCLUSIVE MODE");
+        await scan.query("ROLLBACK");
+      } finally { scan.release(); }
+    } finally { await closePostgresStorage(); closeDb(); }
+  });
+});
+
+test("PostgreSQL: migration fails when legacy connectors keep arriving", { skip: !configuredPostgresTestUrl }, async () => {
+  assert.ok(configuredPostgresTestUrl);
+  await withTemporaryPostgresDatabase({ closeConnections: closePostgresStorage, connectionString: configuredPostgresTestUrl,
+    databaseName: `pdpp_test_identity_move_${Date.now().toString(36)}_${Math.random().toString(16).slice(2, 10)}`, templateName: null }, async (databaseUrl) => {
+    initDb(":memory:");
+    try {
+      await initPostgresStorage({ backend: "postgres", databaseUrl });
+      const fixture = oldActivationFixture("top");
+      await postgresQuery("DELETE FROM storage_migration_ledger WHERE migration_id='retired_collection_source_ids_v1'");
+      await postgresQuery("INSERT INTO connectors(connector_id,manifest) VALUES($1,$2::jsonb)", [KEY, fixture.canonical]);
+      await postgresQuery(`CREATE FUNCTION insert_repeated_legacy() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN IF length(OLD.connector_id) < 14 THEN
+          INSERT INTO connectors(connector_id,manifest) VALUES (OLD.connector_id || 'x', OLD.manifest);
+        END IF; RETURN NEW; END $$`);
+      await postgresQuery("CREATE TRIGGER insert_repeated_legacy AFTER UPDATE ON connectors FOR EACH ROW EXECUTE FUNCTION insert_repeated_legacy()");
+      await assert.rejects(() => bootstrapPostgresSchema(), /retired_collection_source_ids_v1.*legacy rows were still arriving/);
+      const rows = await postgresQuery<{ total: string; legacy: string }>("SELECT count(*) AS total, count(*) FILTER (WHERE manifest::text LIKE '%legacy_source_ids%') AS legacy FROM connectors");
+      assert.deepEqual(rows.rows[0], { total: "6", legacy: "1" });
+      const receipt = await postgresQuery("SELECT status FROM storage_migration_ledger WHERE migration_id='retired_collection_source_ids_v1'");
+      assert.equal(receipt.rowCount, 0);
+    } finally { await closePostgresStorage(); closeDb(); }
+  });
+});
+
+test("PostgreSQL: migration processes a legacy connector inserted after its initial scan", { skip: !configuredPostgresTestUrl }, async () => {
+  assert.ok(configuredPostgresTestUrl);
+  await withTemporaryPostgresDatabase({ closeConnections: closePostgresStorage, connectionString: configuredPostgresTestUrl,
+    databaseName: `pdpp_test_identity_move_${Date.now().toString(36)}_${Math.random().toString(16).slice(2, 10)}`, templateName: null }, async (databaseUrl) => {
+    initDb(":memory:");
+    try {
+      await initPostgresStorage({ backend: "postgres", databaseUrl });
+      const fixture = oldActivationFixture("top");
+      await postgresQuery("INSERT INTO connectors(connector_id,manifest) VALUES($1,$2::jsonb)", [KEY, fixture.canonical]);
+      await postgresQuery(`CREATE FUNCTION insert_late_legacy() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN INSERT INTO connectors(connector_id,manifest) VALUES ('late', OLD.manifest) ON CONFLICT DO NOTHING; RETURN NEW; END $$`);
+      await postgresQuery("CREATE TRIGGER insert_late_legacy AFTER UPDATE ON connectors FOR EACH ROW WHEN (OLD.connector_id = 'chatgpt') EXECUTE FUNCTION insert_late_legacy()");
+      await bootstrapPostgresSchema();
+      const late = await postgresQuery<{ manifest: unknown }>("SELECT manifest FROM connectors WHERE connector_id='late'");
+      assert.equal(JSON.stringify(late.rows[0]?.manifest).includes("legacy_source_ids"), false);
+    } finally { await closePostgresStorage(); closeDb(); }
+  });
+});
 
 for (const { name, run } of SCENARIOS) {
   test(`SQLite: ${name}`, async () => {
