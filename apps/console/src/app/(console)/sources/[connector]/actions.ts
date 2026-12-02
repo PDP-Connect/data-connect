@@ -328,7 +328,8 @@ export async function removeConnectionInPlaceAction(formData: FormData): Promise
     return "Access could not be removed. Try again.";
   }
   if (asString(formData.get("remove_choice")) === "erase") return deleteConnectionAction(formData);
-  return revokeConnectionAction(formData);
+  const failure = await revokeConnectionAction(formData);
+  if (failure === "summary_unavailable") return "Access could not be removed. Try again.";
 }
 
 /**
@@ -341,7 +342,9 @@ export async function removeConnectionInPlaceAction(formData: FormData): Promise
  * Revoke always targets a concrete `connection_id`; a type-only revoke is
  * meaningless when multiple connections share a connector.
  */
-export async function revokeConnectionAction(formData: FormData) {
+export type RevokeConnectionFailure = "summary_unavailable";
+
+export async function revokeConnectionAction(formData: FormData): Promise<RevokeConnectionFailure> {
   const connectionId = asString(formData.get("connection_id"));
   const routeId = connectionId;
   await requireDashboardAccess(dangerZoneHref(routeId));
@@ -356,12 +359,17 @@ export async function revokeConnectionAction(formData: FormData) {
   let message: string | undefined;
   let error: string | undefined;
   let purgeFailed = false;
+  const summaries = await listConnectorSummaries({
+    connectionRouteId: connectionId,
+    sourcesVisibility: true,
+    signal: AbortSignal.timeout(5_000),
+  }).catch(() => null);
+  if (!summaries) return "summary_unavailable";
+  const summary = connectionForRemoval(summaries.data, connectionId);
+  const name = summary
+    ? connectionDisplayName(summary.display_name, summary.connector_display_name, summary.connector_id)
+    : "This data source";
   try {
-    const summaries = await listConnectorSummaries({ connectionRouteId: connectionId, sourcesVisibility: true }).catch(() => null);
-    const summary = summaries && connectionForRemoval(summaries.data, connectionId);
-    const name = summary
-      ? connectionDisplayName(summary.display_name, summary.connector_display_name, summary.connector_id)
-      : "This data source";
     const result = await revokeConnection(connectionId);
     message = `${name} is disconnected. Its records are kept, and apps that could read them still can.`;
     purgeFailed = result.profilePurge?.status === "failed";

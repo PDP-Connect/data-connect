@@ -1923,6 +1923,7 @@ export function listConnectorSummaries(options?: {
   limit?: number;
   profile?: undefined;
   sourcesVisibility?: boolean;
+  signal?: AbortSignal;
 }): Promise<RefConnectorSummariesResponse>;
 export async function listConnectorSummaries(
   options: {
@@ -1945,6 +1946,7 @@ export async function listConnectorSummaries(
      * exclusive with `connectorId`/`profile` server-side.
      */
     sourcesVisibility?: boolean;
+    signal?: AbortSignal;
   } = {}
 ): Promise<
   RefConnectorSummariesResponse | RefConnectorIdentitySummariesResponse | RefConnectorRetainedCountSummariesResponse
@@ -1957,7 +1959,7 @@ export async function listConnectorSummaries(
       connection: options.connectionRouteId,
       profile: options.profile,
       sources_visibility: options.sourcesVisibility ? 1 : undefined,
-    })) as RefConnectorSummariesResponse;
+    }, { signal: options.signal })) as RefConnectorSummariesResponse;
   }
   // Unscoped callers always page — the reference's unbounded compat branch
   // (no `limit`/`cursor`) runs a full per-connection fan-out plus a
