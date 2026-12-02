@@ -117,8 +117,9 @@ test("account labels prefer sign-in, then saved name, then added date", async ()
     { id: "two", service, addedAt, displayName: "Work" },
     { id: "three", service, addedAt, displayName: "Steam" },
     { id: "cin_to_hide1234", service, displayName: "hide1234" },
+    { id: "cin_legacy5678", service: "mail", displayName: "Account · gacy5678" },
   ]);
-  assert.deepEqual([...labels.values()], ["practice@example.test", "Work", "added 3 Mar", ""]);
+  assert.deepEqual([...labels.values()], ["practice@example.test", "Work", "added 3 Mar", "", ""]);
 });
 
 test("same-name accounts get stable numbers from the complete account inventory", async () => {

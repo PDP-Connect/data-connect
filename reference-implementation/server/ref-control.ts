@@ -9164,9 +9164,18 @@ export async function listConnectorSourcesSummaryPage(
   const bindings = serviceNames.size
     ? await listOwnerVisibleConnectorInstances(ownerSubjectId, [...serviceNames.keys()])
     : [];
-  const labels = new Map([...Map.groupBy(bindings, binding => binding.connectorId)].flatMap(([connectorId, accounts]) =>
-    [...labelsForConnectionBindings(connectorId, serviceNames.get(connectorId) ?? connectorId, accounts, projectBindingForWire)]
-  ));
+  const byService = new Map<string, ConnectorInstanceRow[]>();
+  for (const binding of bindings) {
+    const accounts = byService.get(binding.connectorId) ?? [];
+    accounts.push(binding);
+    byService.set(binding.connectorId, accounts);
+  }
+  const labels = new Map<string, string>();
+  for (const [connectorId, accounts] of byService) {
+    for (const [id, label] of labelsForConnectionBindings(
+      connectorId, serviceNames.get(connectorId) ?? connectorId, accounts, projectBindingForWire
+    )) labels.set(id, label);
+  }
   const last = identityPage.rows.at(-1);
   return {
     data: data.map(row => {

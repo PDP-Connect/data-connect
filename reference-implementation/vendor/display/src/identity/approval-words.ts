@@ -52,9 +52,11 @@ function accountTime(value: string | null | undefined): number | null {
 function accountText(value: string | null | undefined, id: string): string {
   const text = value?.trim() ?? "";
   const tail = id.length >= 8 ? id.slice(-8) : id;
-  return text && !URL.canParse(text) && !/^cin_/iu.test(text)
-    && (!id || text !== id && text !== tail && text !== `Account ${id}` && text !== `Account ending in ${tail}`)
-    ? text : "";
+  if (!text || URL.canParse(text) || /^cin_/iu.test(text)) return "";
+  const hasIdentifier = id && text.split(" · ").some(part =>
+    part === id || part === tail || part === `Account ${id}` || part === `Account ending in ${tail}`
+  );
+  return hasIdentifier ? "" : text;
 }
 
 function preferredAccountLabel(account: ConnectionAccount): string {
