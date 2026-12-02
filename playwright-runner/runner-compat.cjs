@@ -53,7 +53,10 @@ function resolveHeadlessResumeUrl(options = {}) {
 function inferLegacyErrorClass(reason) {
   const normalizedReason = String(reason || '').toLowerCase();
 
-  if (/(login|sign in|sign-in|authenticate|authentication|auth|2fa|password|captcha|verification)/.test(normalizedReason)) {
+  // Match stems at a token start (start of string or a non-letter, so "_" and
+  // "-" separators count). "auth(?!or)" keeps author, authored and authority out;
+  // "log ?ins?(?![a-z])" keeps words such as "log ingestion" out.
+  if (/(?:^|[^a-z])(log ?ins?(?![a-z])|sign[ -]?in|authenticat|authoriz|auth(?!or)|oauth|2fa|password|captcha|verification)/.test(normalizedReason)) {
     return 'auth_failed';
   }
   if (/(rate limit|too many requests|429)/.test(normalizedReason)) {

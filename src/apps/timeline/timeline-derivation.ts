@@ -187,7 +187,7 @@ export function filterTimeline(
 function getTimestampCandidates(stream: TimelineStream): TimestampCandidate[] {
   const fields = new Map(stream.fields.map(field => [field.name, field]))
   const candidates = new Map<string, TimestampCandidate>()
-  const addCandidate = (name: string, field?: TimelineField) => {
+  const addCandidate = (name: string, field?: TimelineField, declaredTimestamp = false) => {
     if (candidates.has(name)) {
       return
     }
@@ -198,6 +198,7 @@ function getTimestampCandidates(stream: TimelineStream): TimestampCandidate[] {
     candidates.set(name, {
       name,
       acceptsEpoch:
+        declaredTimestamp ||
         hasDateFormat ||
         knownTimestampFields.has(normalizedName) ||
         normalizedName.includes("timestamp") ||
@@ -206,7 +207,7 @@ function getTimestampCandidates(stream: TimelineStream): TimestampCandidate[] {
   }
 
   for (const fieldName of stream.timestampFields) {
-    addCandidate(fieldName, fields.get(fieldName))
+    addCandidate(fieldName, fields.get(fieldName), true)
   }
   for (const field of stream.fields) {
     if (field.format === "date" || field.format === "date-time") {
@@ -253,7 +254,7 @@ function parseTimestamp(
   const dateOnlyMatch = value.match(dateOnlyPattern)
   if (dateOnlyMatch) {
     const [, year, month, day] = dateOnlyMatch
-    const milliseconds = Date.UTC(Number(year), Number(month) - 1, Number(day))
+    const milliseconds = Date.parse(`${year}-${month}-${day}T00:00:00Z`)
     return isValidCalendarDay(year, month, day, milliseconds)
       ? milliseconds
       : null
@@ -351,7 +352,7 @@ function isValidCalendarDay(
   year: string,
   month: string,
   day: string,
-  milliseconds = Date.UTC(Number(year), Number(month) - 1, Number(day))
+  milliseconds = Date.parse(`${year}-${month}-${day}T00:00:00Z`)
 ): boolean {
   if (!isValidTimestamp(milliseconds)) {
     return false
