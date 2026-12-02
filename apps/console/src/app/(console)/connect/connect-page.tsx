@@ -10,6 +10,7 @@ import { StateMark } from "../components/state-mark.tsx";
 import { SIGNED_OUT_VERDICT, SignInAgainLink } from "../components/signed-out.tsx";
 import { Button, buttonClass } from "../components/button.tsx";
 import { waitingRequestLine } from "../grants/app-access-words.ts";
+import { approvalAppName } from "@pdpp/display";
 import type { AppAccess } from "../grants/app-access.ts";
 import type { ReactNode } from "react";
 import { approvedFromWait } from "./connect-status.ts";
@@ -60,8 +61,8 @@ export function ConnectView({
     const refused = outcome.state === "refused";
     const startAgainHref = assistant ? `/connect?app=${encodeURIComponent(assistant.id)}` : "/connect";
     return <TaskPage
-      title={refused ? `You did not allow ${outcome.name || "this app"}.` : "That request ran out."}
-      intro={refused ? `${outcome.name || "This app"} can’t read your data. Nothing was shared.` : "Nothing was shared. Start again to send a new request."}
+      title={refused ? `You did not allow ${approvalAppName(outcome.name, "this app")}.` : "That request ran out."}
+      intro={refused ? `${approvalAppName(outcome.name, "This app")} can’t read your data. Nothing was shared.` : "Nothing was shared. Start again to send a new request."}
       submit={<Link className={primaryActionClass} href={startAgainHref} onClick={onStartAgain}>Start again</Link>} />;
   }
   if (!assistant)
@@ -166,7 +167,7 @@ export function ConnectView({
       ? apps.filter((app) => app.state === "reading" && app.clientIds.includes(outcomeClientId))
       : outcome?.state === "approved" ? [] : approvedApps;
     const readIsBound = outcome?.state !== "approved" || Boolean(outcomeApp?.grantIds.length);
-    const approvedName = outcome?.state === "approved" ? outcome.name || "This app" : approvedApp?.name || "This app";
+    const approvedName = outcome?.state === "approved" ? approvalAppName(outcome.name, "This app") : approvedApp?.name || "This app";
     return (
       <TaskPage
         title={`${approvedName} can read your data now`}

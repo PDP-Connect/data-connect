@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { SpineEvent } from "../lib/ref-client.ts";
-import { humanizeFieldLabel, traceRowLabel } from "@pdpp/display";
+import { approvalAppName, humanizeFieldLabel, traceRowLabel } from "@pdpp/display";
 import type { TraceSummary } from "../lib/ref-client.ts";
 import { traceKindLabel } from "./trace-kind-label.ts";
 
@@ -16,9 +16,8 @@ export interface TraceEntryTitle {
 
 export function traceAppName(trace: TraceSummary | null): string {
   if (!trace) return "An app";
-  if (trace.client?.client_name) {
-    return trace.client.client_name;
-  }
+  const name = approvalAppName(trace.client?.client_name, "");
+  if (name) return name;
   const label = traceRowLabel(trace);
   return label.startsWith("client ") || label.startsWith("provider ") ? "App" : label;
 }
