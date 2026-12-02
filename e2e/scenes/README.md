@@ -37,6 +37,7 @@ Run from the repository root. Output is JSON when stdout is not a terminal; `--h
 | `dial` | `npm --prefix e2e run -s scenes -- dial w1 catalogue=down` (a world from `up`), or `dial --world-dir <worldDir from serve> catalogue=down` |
 
 `shoot` flags: `--scene a,b`, `--page <regex>`, `--size phone,desktop`, `--theme light,dark`,
+`--device-scale 2` (double screenshot pixel density),
 `--loading` (also photographs the loading screen by holding server answers), `--jobs N`,
 `--out dir` (default `~/.tmp/dc-design/scenes/out`), `--code <checkout>` (another checkout's console
 and server, for example old code), `--dial name=value` (over the scene's own dials), `--then name=value`

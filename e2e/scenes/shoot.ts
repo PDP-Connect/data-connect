@@ -15,6 +15,7 @@ import { type Browser, type BrowserContext, chromium, type Page } from "playwrig
 // @ts-expect-error: plain JavaScript module without types.
 import { runOwnedHarness } from "../harness.mjs"
 import { personDay } from "../../apps/console/src/app/(console)/history/day-cut.ts"
+import { enrollPracticeCollector } from "./practice-collector.ts"
 import { type Finding, outlineCheck, type PageFacts, pageChecks, textChecks, unexpectedConsoleErrors } from "./checks.ts"
 import { claimDirectory } from "./claims.ts"
 import { writeGallery } from "./gallery.ts"
@@ -38,6 +39,7 @@ export interface ShootOptions {
   readonly scenes: readonly Scene[]
   readonly states: Record<string, Record<string, string[]>>
   readonly sizes: readonly SizeName[]
+  readonly deviceScaleFactor?: number
   readonly themes: readonly Theme[]
   readonly pageFilter?: RegExp
   readonly loading: boolean
@@ -232,7 +234,7 @@ async function capture(
   for (const sizeName of options.sizes) {
     for (const theme of options.themes) {
       const viewport = SIZES[sizeName]
-      const context = await browser.newContext({ extraHTTPHeaders: publicOriginHeaders(scene.publicOrigin), colorScheme: theme, hasTouch: sizeName === "phone", storageState, viewport })
+      const context = await browser.newContext({ extraHTTPHeaders: publicOriginHeaders(scene.publicOrigin), colorScheme: theme, hasTouch: sizeName === "phone", deviceScaleFactor: options.deviceScaleFactor ?? 1, storageState, viewport })
       await context.addInitScript(NAME_SHIM)
       await context.clock.setFixedTime(new Date(seeded.sceneNow()))
       for (const [index, scenePage] of pages.entries()) {
@@ -297,6 +299,10 @@ async function capture(
             for (const action of scenePage.actions ?? []) {
               await page.getByRole(action.role, { name: action.name, exact: action.role === "button" }).first().click({ timeout: 8_000 })
               await page.waitForLoadState(waitUntil)
+            }
+            if (scenePage.enrollCollector) {
+              const entry = scenePage.enrollCollector
+              seeded.connections[entry.as] = await enrollPracticeCollector(page, stack, entry.records, seeded.sceneNow())
             }
             status = response?.status() ?? null
             if (scenePage.approveRequest) {
@@ -474,7 +480,7 @@ async function shootInto(options: ShootOptions): Promise<{ records: ShotRecord[]
   const records: ShotRecord[] = []
   const failures: SceneFailure[] = []
   const queue = options.scenes.flatMap(scene => {
-    if (!scene.pages.some(page => page.press || page.approveRequest)) return [{ scene, options, suffix: "" }]
+    if (!scene.pages.some(page => page.press || page.approveRequest || page.enrollCollector)) return [{ scene, options, suffix: "" }]
     return options.sizes.flatMap(size => options.themes.map(theme => ({
       scene,
       options: { ...options, sizes: [size], themes: [theme] },
@@ -488,7 +494,7 @@ async function shootInto(options: ShootOptions): Promise<{ records: ShotRecord[]
       try {
         await runOwnedHarness(
           async ({ root, launch, signal }: { root: string; launch: never; signal: AbortSignal }) => {
-            const stack = await startStack({ deployedImage: current.image === "deployed", dials: options.dialsFor?.(current) ?? DEFAULT_DIALS, launch, root, signal }, options.codeRoot)
+            const stack = await startStack({ deployedImage: current.image === "deployed", localDesktop: current.localDesktop, dials: options.dialsFor?.(current) ?? DEFAULT_DIALS, launch, root, signal }, options.codeRoot)
             const owner = await browser.newContext()
             try {
               try {

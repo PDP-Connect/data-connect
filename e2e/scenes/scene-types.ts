@@ -155,6 +155,11 @@ export interface ScenePage {
   readonly actions?: readonly { readonly role: "button" | "checkbox"; readonly name: string }[]
   /** Send the authorize parameters to the compatibility form to photograph the server picker. */
   readonly pickerForm?: boolean
+  /** Pair the collector with the code on screen, then optionally upload the practice records. */
+  readonly enrollCollector?: {
+    readonly as: string
+    readonly records?: readonly { readonly stream: string; readonly key: string; readonly data: Record<string, unknown> }[]
+  }
   /**
    * Console messages this page prints on purpose in this scene, with why. A message that
    * matches (and whose `requireText`, if any, is on the page) is not a finding.
@@ -182,6 +187,8 @@ export interface Scene {
   readonly image?: "deployed"
   /** Public reverse-proxy address forwarded by the scene browser; the harness serves on loopback. */
   readonly publicOrigin?: string
+  /** Set the disposable proof the desktop app gives its own console webview. */
+  readonly localDesktop?: boolean
   /**
    * How the world's outside dependencies behave (world/dials.ts), e.g. `{ catalogue: "down" }`.
    * Boot dials (search, password) hold from the start; live dials once the steps are done.

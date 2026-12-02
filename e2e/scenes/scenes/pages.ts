@@ -134,8 +134,8 @@ export const pageScenes = [
     id: "add-picker-catalog-down",
     journey: "add-source",
     pages: [
-      { expect: "Add a data source", name: "failed-list", path: "/sources/add" },
-      { expect: "Add a data source", name: "failed-search", path: "/sources/add?source_q=unlisted-service" },
+      { expect: "Couldn't reach the DataConnect service list", name: "failed-list", path: "/sources/add" },
+      { expect: "Couldn't reach the DataConnect service list", name: "failed-search", path: "/sources/add?source_q=unlisted-service" },
     ],
     steps: [],
     title: "Add a data source: the service list could not be checked",
