@@ -16,7 +16,8 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
-const CONSOLE_STYLES = new URL("../../apps/console/src/styles/", import.meta.url);
+const INK_CARBON_CSS = new URL("../../apps/console/src/styles/ink-carbon.css", import.meta.url);
+const GRAMMAR_TOKENS_CSS = new URL("../../apps/console/src/styles/grammar-tokens.css", import.meta.url);
 export const HOSTED_UI_TOKENS_OUTPUT = new URL("../server/hosted-ui-tokens.generated.css", import.meta.url);
 
 const COMMENT = /\/\*[\s\S]*?\*\//gu;
@@ -51,8 +52,8 @@ function indent(lines: readonly string[], depth: number): string {
 
 /** The generated stylesheet, as text. Pure: reads the two token files only. */
 export function buildHostedUiTokensCss(): string {
-  const inkCarbon = readFileSync(new URL("ink-carbon.css", CONSOLE_STYLES), "utf8").replace(COMMENT, "");
-  const grammar = readFileSync(new URL("grammar-tokens.css", CONSOLE_STYLES), "utf8").replace(COMMENT, "");
+  const inkCarbon = readFileSync(INK_CARBON_CSS, "utf8").replace(COMMENT, "");
+  const grammar = readFileSync(GRAMMAR_TOKENS_CSS, "utf8").replace(COMMENT, "");
 
   const light = declarations(blockBody(inkCarbon, ":root").body);
   const dark = declarations(blockBody(inkCarbon, '[data-theme="dark"]').body);
