@@ -763,7 +763,7 @@ const SCENARIOS: Array<{ name: string; run: (backend: Backend) => Promise<void> 
   },
 ];
 
-test("PostgreSQL: uninstall can overlap migration row locks", { skip: !configuredPostgresTestUrl, timeout: 15000 }, async () => {
+test("PostgreSQL: uninstall can overlap migration row locks", { skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset", timeout: 15000 }, async () => {
   assert.ok(configuredPostgresTestUrl);
   await withTemporaryPostgresDatabase({ closeConnections: closePostgresStorage, connectionString: configuredPostgresTestUrl,
     databaseName: `pdpp_test_identity_move_${Date.now().toString(36)}_${Math.random().toString(16).slice(2, 10)}`, templateName: null }, async (databaseUrl) => {
@@ -814,7 +814,7 @@ test("PostgreSQL: uninstall can overlap migration row locks", { skip: !configure
   });
 });
 
-test("PostgreSQL: uninstall can overlap the migration's final scan", { skip: !configuredPostgresTestUrl, timeout: 15000 }, async () => {
+test("PostgreSQL: uninstall can overlap the migration's final scan", { skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset", timeout: 15000 }, async () => {
   assert.ok(configuredPostgresTestUrl);
   await withTemporaryPostgresDatabase({ closeConnections: closePostgresStorage, connectionString: configuredPostgresTestUrl,
     databaseName: `pdpp_test_identity_move_${Date.now().toString(36)}_${Math.random().toString(16).slice(2, 10)}`, templateName: null }, async (databaseUrl) => {
@@ -872,7 +872,7 @@ test("PostgreSQL: uninstall can overlap the migration's final scan", { skip: !co
   });
 });
 
-test("PostgreSQL: activation repair completes while a connector table lock is held", { skip: !configuredPostgresTestUrl, timeout: 10000 }, async () => {
+test("PostgreSQL: activation repair completes while a connector table lock is held", { skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset", timeout: 10000 }, async () => {
   assert.ok(configuredPostgresTestUrl);
   await withTemporaryPostgresDatabase({ closeConnections: closePostgresStorage, connectionString: configuredPostgresTestUrl,
     databaseName: `pdpp_test_identity_move_${Date.now().toString(36)}_${Math.random().toString(16).slice(2, 10)}`, templateName: null }, async (databaseUrl) => {
@@ -897,7 +897,7 @@ test("PostgreSQL: activation repair completes while a connector table lock is he
   });
 });
 
-test("PostgreSQL: migration fails when legacy connectors keep arriving", { skip: !configuredPostgresTestUrl }, async () => {
+test("PostgreSQL: migration fails when legacy connectors keep arriving", { skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset" }, async () => {
   assert.ok(configuredPostgresTestUrl);
   await withTemporaryPostgresDatabase({ closeConnections: closePostgresStorage, connectionString: configuredPostgresTestUrl,
     databaseName: `pdpp_test_identity_move_${Date.now().toString(36)}_${Math.random().toString(16).slice(2, 10)}`, templateName: null }, async (databaseUrl) => {
@@ -921,7 +921,7 @@ test("PostgreSQL: migration fails when legacy connectors keep arriving", { skip:
   });
 });
 
-test("PostgreSQL: migration processes a legacy connector inserted after its initial scan", { skip: !configuredPostgresTestUrl }, async () => {
+test("PostgreSQL: migration processes a legacy connector inserted after its initial scan", { skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset" }, async () => {
   assert.ok(configuredPostgresTestUrl);
   await withTemporaryPostgresDatabase({ closeConnections: closePostgresStorage, connectionString: configuredPostgresTestUrl,
     databaseName: `pdpp_test_identity_move_${Date.now().toString(36)}_${Math.random().toString(16).slice(2, 10)}`, templateName: null }, async (databaseUrl) => {
