@@ -108,7 +108,14 @@ export class RetryExhaustedError extends Error {
  */
 const THROWN_CAUSE_DETAIL_MAX = 120;
 
-// Redaction of third-party transport text lives in ./redact-text.ts (browser-safe, shared with the console).
+/**
+ * Redact third-party transport text. The rules live in ./redact-text.ts (browser-safe, shared with
+ * the console); this stays a published export of `@pdpp/connector-protocol/http-retry` for
+ * connectors that import it.
+ */
+export function redactTransportDetail(text: string): string {
+  return redactFreeText(text);
+}
 
 /**
  * Describe a THROWN transport failure well enough to act on it.

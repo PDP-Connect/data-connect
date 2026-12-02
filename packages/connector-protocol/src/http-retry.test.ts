@@ -8,11 +8,11 @@ import {
   jitteredExponentialDelayMs,
   parseRetryAfterMs,
   RetryExhaustedError,
+  redactTransportDetail,
   retryAfterMsFromHeaders,
   retryHttp,
   TerminalHttpStatusError,
 } from "./http-retry.ts";
-import { redactFreeText as redactTransportDetail } from "./redact-text.ts";
 
 test("parseRetryAfterMs: accepts delta seconds and HTTP dates", () => {
   assert.equal(parseRetryAfterMs("12"), 12_000);
