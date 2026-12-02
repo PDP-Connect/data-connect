@@ -1,10 +1,11 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { rowPrimary, formatCalendarDate, formatInstantAbsolute, formatRelative, humanizeFieldLabel } from "@pdpp/display";
+import { rowPrimary, formatCalendarDate, formatRelative, humanizeFieldLabel } from "@pdpp/display";
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
 import type { ExplorerConnectionFacet } from "@pdpp/operator-ui/components/views/records-explorer-view";
 import { descriptorHasMore, type SetDescriptor } from "@pdpp/operator-ui/explore/set-descriptor";
+import { recordCalendarDay, writtenRecordDay, type ViewerTimeZone } from "./record-calendar-day.ts";
 import type { SourceStreamGroup } from "./explore-facet-groups.ts";
 
 export const EXPLORE_LOADING_MESSAGE = "Loading records.";
@@ -53,23 +54,21 @@ export function exploreRecordRow(entry: Pick<ExplorerFeedEntry, "connectionDispl
   return {
     kind: exploreKindLabel(entry.stream),
     source: entry.connectionDisplayName ?? "Data source",
-    time: exploreRecordTime(entry.displayAt, now, local),
+    time: exploreRecordTime(entry.displayAt, now, local ? Intl.DateTimeFormat().resolvedOptions().timeZone : 0),
     title: exploreRecordTitle(entry),
   };
 }
 
-/**
- * Recent times use relative language. Older records use a calendar date: in UTC
- * where the page is drawn on the server, in the viewer's own zone (`local`) where
- * it is drawn only in the browser.
- */
-export function exploreRecordTime(value: string, now = Date.now(), local = false): string {
+export function exploreRecordCalendarDate(value: string, zone: ViewerTimeZone = 0): string {
+  const day = recordCalendarDay(value, zone);
+  return day ? formatCalendarDate(new Date(`${day}T00:00:00Z`)) : "";
+}
+
+/** Relative times describe instants. A written calendar value stays on its original day. */
+export function exploreRecordTime(value: string, now = Date.now(), zone: ViewerTimeZone = 0): string {
   const date = new Date(value);
-  if (Number.isNaN(date.getTime())) {
-    return "";
-  }
   const withinAWeek = Math.abs(date.getTime() - now) < 7 * 24 * 60 * 60 * 1000;
-  return withinAWeek ? formatRelative(date, now) : local ? formatInstantAbsolute(date, "date", true) : formatCalendarDate(date);
+  return withinAWeek && !writtenRecordDay(value) ? formatRelative(date, now) : exploreRecordCalendarDate(value, zone);
 }
 
 export function exploreCountLine(args: {

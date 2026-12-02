@@ -13,6 +13,7 @@ import { createReadErrorBoundary } from "./components/read-error-boundary.tsx";
 import DeploymentError from "./deployment/error.tsx";
 import DeviceExportersError from "./device-exporters/error.tsx";
 import EventSubscriptionsError from "./event-subscriptions/error.tsx";
+import ExploreError from "./explore/error.tsx";
 import SchedulesError from "./schedules/error.tsx";
 import SourcesError from "./sources/error.tsx";
 import SyncsError from "./syncs/error.tsx";
@@ -57,12 +58,12 @@ for (const [page, Boundary] of pages) {
     });
 
     const renderError = (error: Error, key: number) => {
-      const boundary = createElement(Boundary, { error, key, reset });
+      const boundary = createElement(Boundary, { error, key, retry });
       root.render(createElement(CommandPaletteProvider, { children: boundary }));
     };
     let catches = 0;
-    const reset = t.mock.fn(() => {
-      // Next remounts the fallback when its reset encounters another error.
+    const retry = t.mock.fn(() => {
+      // Next remounts the fallback when its retry encounters another error.
       catches += 1;
       renderError(new Error("Read failed"), catches);
     });
@@ -75,7 +76,7 @@ for (const [page, Boundary] of pages) {
       assert.equal(container.querySelector("h1")?.textContent, "Data sources couldn't load.");
       assert.equal(container.querySelector('[aria-busy="true"]'), null);
       await act(() => t.mock.timers.tick(300));
-      assert.equal(reset.mock.callCount(), 0, "a deterministic request rejection skips quiet retry");
+      assert.equal(retry.mock.callCount(), 0, "a deterministic request rejection skips quiet retry");
     }
 
     await act(() => {
@@ -89,9 +90,9 @@ for (const [page, Boundary] of pages) {
 
     assert.equal(container.querySelector("h1")?.textContent, `${page} couldn't load.`);
     assert.equal(container.querySelector('[aria-busy="true"]'), null);
-    assert.equal(reset.mock.callCount(), 4);
+    assert.equal(retry.mock.callCount(), 4);
     await act(() => t.mock.timers.tick(30_000));
-    assert.equal(reset.mock.callCount(), 4, "the failure view stays put");
+    assert.equal(retry.mock.callCount(), 4, "the failure view stays put");
 
     if (page === "Data sources") {
       assert.equal(container.querySelector('a[href="/deployment"]')?.textContent, "Server checks");
@@ -100,10 +101,10 @@ for (const [page, Boundary] of pages) {
     assert.equal(button?.textContent, "Try again");
     assert.ok(button);
     await act(() => button.click());
-    assert.equal(reset.mock.callCount(), 5);
+    assert.equal(retry.mock.callCount(), 5);
     assert.ok(container.querySelector('[aria-busy="true"]'), "manual retry starts a fresh recovery window");
     await act(() => t.mock.timers.tick(300));
-    assert.equal(reset.mock.callCount(), 6);
+    assert.equal(retry.mock.callCount(), 6);
   });
 }
 
@@ -128,9 +129,9 @@ test("a read failure after a minute of recovery gets the full quiet retry window
   let failures = 0;
   const renderFailure = () => {
     failures += 1;
-    root.render(createElement(CommandPaletteProvider, { children: createElement(Boundary, { error: new Error("Read failed"), key: failures, reset }) }));
+    root.render(createElement(CommandPaletteProvider, { children: createElement(Boundary, { error: new Error("Read failed"), key: failures, retry }) }));
   };
-  const reset = t.mock.fn(renderFailure);
+  const retry = t.mock.fn(renderFailure);
   const delays = [300, 600, 1200, 2400, 4800];
 
   await act(renderFailure);
@@ -152,4 +153,44 @@ test("a read failure after a minute of recovery gets the full quiet retry window
   }
   assert.equal(failures, 10);
   assert.equal(container.querySelector("h1")?.textContent, "Test page couldn't load.");
+});
+
+
+test("Explore retries the read and shows the recovered records", async (t) => {
+  const { window } = new JSDOM("<div id='root'></div>", { url: "http://localhost" });
+  const globals = {
+    Element: window.Element, HTMLElement: window.HTMLElement, MutationObserver: window.MutationObserver,
+    Node: window.Node, React, self: window, window, document: window.document, IS_REACT_ACT_ENVIRONMENT: true,
+  };
+  Object.assign(globalThis, globals);
+  t.mock.method(console, "error", () => {});
+  const container = window.document.getElementById("root");
+  assert.ok(container);
+  const root = createRoot(container);
+  t.after(async () => {
+    await act(() => root.unmount());
+    window.close();
+    for (const key of Object.keys(globals)) Reflect.deleteProperty(globalThis, key);
+  });
+
+  const read = t.mock.fn<() => string>();
+  read.mock.mockImplementationOnce(() => { throw new Error("Read failed"); });
+  read.mock.mockImplementation(() => "Practice record");
+  const error = new Error("Read failed");
+  const showError = () => root.render(createElement(CommandPaletteProvider, { children: createElement(ExploreError, { error, retry }) }));
+  const retry = () => showRead();
+  function showRead() {
+    try {
+      root.render(read());
+    } catch {
+      showError();
+    }
+  }
+
+  await act(showRead);
+  const button = [...container.querySelectorAll("button")].find(candidate => candidate.textContent === "Try again");
+  assert.ok(button);
+  await act(() => button?.click());
+  assert.equal(read.mock.callCount(), 2);
+  assert.equal(container.textContent, "Practice record");
 });

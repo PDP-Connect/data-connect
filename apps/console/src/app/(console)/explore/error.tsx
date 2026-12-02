@@ -21,14 +21,14 @@ import { EXPLORE_FAILED_MESSAGE } from "./explore-presentation.ts";
  * component). Self-contained on purpose — no server-only imports (App Router
  * error boundaries are Client Components).
  */
-export default function ExploreError({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
+export default function ExploreError({ error, retry }: { error: Error & { digest?: string }; retry: () => void }) {
   useEffect(() => {
     console.error(error);
   }, [error]);
 
   return (
     <ErrorFrame>
-      <ErrorPage description={EXPLORE_FAILED_MESSAGE} error={error} onRetry={reset} pageName="Explore" />
+      <ErrorPage description={EXPLORE_FAILED_MESSAGE} error={error} onRetry={retry} pageName="Explore" />
     </ErrorFrame>
   );
 }

@@ -251,6 +251,7 @@ import {
   parseHostedMcpSelections,
   parseHostedMcpStreamSelections,
 } from "./hosted-mcp-selection.ts";
+import { withHostedMcpGrantVersion } from "./hosted-mcp-grant-version.ts";
 import {
   escapeHtml as hostedEscape,
   renderActionRow,
@@ -5032,6 +5033,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
   // same owner-session + CSRF enforcement, same PKCE validation, same
   // consentStore.initiateGrant delegation, same createHostedMcpGrantPackage
   // delegation, same auth-code staging and redirect.
+  const trustedResourceBase = resolveServerTrustedResourceBase(opts);
   mountAsAuthorize(app, {
     asPublicUrl: opts.asPublicUrl || null,
     ...(opts.clientLogoFetchDependencies ? { clientLogoFetchOptions: opts.clientLogoFetchDependencies } : {}),
@@ -5072,6 +5074,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
         }
       : {}),
     resolveIssuer: resolveAsIssuer as unknown as Parameters<typeof mountAsAuthorize>[1]["resolveIssuer"],
+    resolveTrustedResourceBase: trustedResourceBase,
     resolvePublicUrl: resolvePublicUrl as unknown as Parameters<typeof mountAsAuthorize>[1]["resolvePublicUrl"],
     selectionParsers: {
       parseHostedMcpSelections: parseHostedMcpSelections as unknown as Parameters<
@@ -5090,7 +5093,6 @@ export function buildAsApp(opts: ServerOpts = {}) {
   // `split-reference-server-by-route-family` (§6). Behaviour-preserving:
   // same contract metadata, same auth posture (none — public endpoints),
   // same trace-id header wiring, same response envelopes, same status codes.
-  const trustedResourceBase = resolveServerTrustedResourceBase(opts);
   const asDeviceAuthContext = {
     initiateDeviceAuth: (clientId: string, opts2?: Record<string, unknown>) =>
       ownerDeviceAuthStore.initiate(clientId, opts2),
@@ -5115,7 +5117,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
 
       const initiated = await consentStore.initiateGrant(
         {
-          authorization_details: authorizationDetails,
+          authorization_details: withHostedMcpGrantVersion(authorizationDetails),
           client_id: clientId,
         },
         {

@@ -172,7 +172,7 @@ export default async function GrantsPage({ searchParams }: { searchParams: Promi
               })
             )}
           </DataList>
-          {peekUnavailable ? <PeekPane closeHref={listHref(params, { peek: undefined })} openHref={`/grants/${encodeURIComponent(params.peek!)}/technical`} title="Access details"><p role="alert"><StateMark tone="attention">Access details could not be loaded. <Link href={listHref(params)}>Try again</Link>.</StateMark></p></PeekPane> : params.peek && peekEnvelope ? (
+          {peekUnavailable ? <PeekPane closeHref={listHref(params, { peek: undefined })} openHref={`/grants/${encodeURIComponent(params.peek!)}/technical`} title="Access details"><p role="alert"><StateMark tone="attention">Access details could not be loaded. <a href={listHref(params)}>Try again</a>.</StateMark></p></PeekPane> : params.peek && peekEnvelope ? (
             <PeekPane
               closeHref={listHref(params, { peek: undefined })}
               cliCommand={`pdpp ref grant timeline ${params.peek}`}

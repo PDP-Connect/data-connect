@@ -26,13 +26,16 @@ const MARK_TONE: Record<SourceStatusTone, StateTone> = {
 export function SourceStatusText({
   className,
   status,
+  textSize = "small",
 }: {
   className?: string;
   status: Pick<SourceStatusWords, "tone" | "words">;
+  textSize?: "body" | "small";
 }) {
+  const textClass = textSize === "body" ? "rr-g-text-body" : "rr-g-text-small";
   return (
     <StateMark
-      className={["rr-g-text-small tabular-nums", TONE_CLASS[status.tone], className].filter(Boolean).join(" ")}
+      className={[textClass, "tabular-nums", TONE_CLASS[status.tone], className].filter(Boolean).join(" ")}
       tone={MARK_TONE[status.tone]}
     >
       {status.words}

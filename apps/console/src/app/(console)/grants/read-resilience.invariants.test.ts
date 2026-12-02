@@ -14,7 +14,7 @@ test("the Apps boundary gives one plain sentence and a Try again action", async 
   // Brief decision 6: a failed state has one plain sentence and a Try again action.
   assert.match(src, /pageName="Apps"/);
   // The shared error page draws the one filled Try again button and the way back.
-  assert.match(src, /<ErrorPage [^>]*onRetry=\{reset\}/);
+  assert.match(src, /<ErrorPage [^>]*onRetry=\{retry\}/);
   assert.doesNotMatch(src, /setTimeout|retryCounter|ListLoadingSkeleton/);
 });
 
