@@ -1521,6 +1521,17 @@ function buildCorrelationAggregateQuery(
     params.push(filters.until);
     havingParts.push(`MIN(occurred_at) <= $${params.length}`);
   }
+  // Keyset cursor `<last_at>::<id>`, matching the `last_at DESC, id ASC` order below.
+  const cursor = typeof filters.cursor === "string" ? filters.cursor : "";
+  const cursorSeparator = cursor.indexOf("::");
+  if (cursorSeparator > 0) {
+    params.push(cursor.slice(0, cursorSeparator), cursor.slice(cursorSeparator + 2));
+    const lastAtPlaceholder = `$${params.length - 1}`;
+    const idPlaceholder = `$${params.length}`;
+    havingParts.push(
+      `(MAX(occurred_at) < ${lastAtPlaceholder} OR (MAX(occurred_at) = ${lastAtPlaceholder} AND ${column} > ${idPlaceholder}))`
+    );
+  }
   const havingSql = havingParts.length > 0 ? ` HAVING ${havingParts.join(" AND ")}` : "";
   params.push(limit + 1);
   const limitPlaceholder = `$${params.length}`;
@@ -1586,26 +1597,31 @@ export async function postgresListSpineCorrelations(
   }
   const limit = Math.max(1, Math.min(Number(filters.limit) || 50, 500));
 
-  // Page-scope filters (applied after the aggregation): status filter is
-  // applied against the summary's projected run-status, so it must run
-  // after summarizeRows. The SQLite path does the same.
-  const resultRows = await loadCorrelationAggregates(column, filters, limit);
-  const pageRows = resultRows.slice(0, limit);
+  // The status filter runs against the projected run status, so it can only run
+  // after summarizeRows. Scan a window wider than the page, as the SQLite path
+  // does, so finished runs ahead of an in-progress one cannot hide it behind an
+  // empty page. With a status filter `has_more` means "more matches inside the
+  // window", and the cursor comes from the last returned summary, so `has_more`
+  // always carries a cursor that moves forward.
+  const wanted = filters.status ? String(filters.status) : null;
+  const scanLimit = wanted ? limit * 4 : limit;
+  const resultRows = await loadCorrelationAggregates(column, filters, scanLimit);
+  const scannedRows = resultRows.slice(0, scanLimit);
   const eventsById = await fetchRowsForSummaries(
     key,
     column,
-    pageRows.map((row) => row.id)
+    scannedRows.map((row) => row.id)
   );
-  let summaries = await Promise.all(pageRows.map((row) => summarizeRows(row.id, eventsById.get(row.id) || [], row)));
+  let summaries = await Promise.all(
+    scannedRows.map((row) => summarizeRows(row.id, eventsById.get(row.id) || [], row))
+  );
 
-  if (filters.status) {
-    const wanted = String(filters.status);
+  if (wanted) {
     summaries = summaries.filter((s) => s && s.status === wanted);
   }
 
-  summaries = await decorateCorrelationSummaries(key, summaries);
-
-  const hasMore = resultRows.length > limit;
+  const hasMore = wanted ? summaries.length > limit : resultRows.length > limit;
+  summaries = await decorateCorrelationSummaries(key, summaries.slice(0, limit));
   return {
     hasMore,
     nextCursor: hasMore ? encodeSummaryCursor(summaries.at(-1)) : null,

@@ -4,7 +4,7 @@ import { loadHistoryRuns } from "./load-history-runs.ts";
 import { withCurrentSourceState } from "./current-source-state.ts";
 import { syncDayProblem } from "./daily-syncs-view.tsx";
 import { listSyncHistory } from "../lib/ref-client.ts";
-import { currentRuns } from "./current-runs.ts";
+import { currentRunsOrNone } from "./current-runs.ts";
 import { visibleDays, historyRange } from "../history/day-cut.ts";
 import { loadHistorySources } from "../history/load-sources.ts";
 import { readPersonOffset } from "../history/server-day.ts";
@@ -27,6 +27,6 @@ export async function loadSyncHistory(params: Record<string,string | undefined>)
     loadHistorySources(true,offset),
   ]);
   if(history.mode === "days") { history.data=withCurrentSourceState(history.data,sources).filter(row=>params.only_problems!=="true" || syncDayProblem(row)); }
-  const current = (await currentRuns(sources)).filter(row => !params.connection_id || row.connection === params.connection_id);
+  const current = (await currentRunsOrNone(sources)).filter(row => !params.connection_id || row.connection === params.connection_id);
   return { history, sources, now: current, offset, ...await loadHistoryRuns(history.mode === "days" ? history.data : [],offset) };
 }
