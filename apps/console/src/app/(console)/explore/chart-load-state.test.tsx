@@ -16,11 +16,14 @@ test("chart loading, retry, stale scope and valid empty states", async (t) => {
   type Result = { ok: true; series: typeof empty } | { ok: false };
   const calls: Array<{ scope: string; resolve: (value: Result) => void; reject: (error: Error) => void }> = [];
   const load = (scope: string) => new Promise<Result>((resolve, reject) => calls.push({ scope, resolve, reject }));
-  function View({ scope }: { scope: string }) {
+  function View({ scope }: { scope: string | null }) {
     const state = useChartLoadState(scope, scope, load);
     return <><span>{state.status}</span><ChartLoadNotice status={state.status} retry={state.retry} />{state.status === "loaded" ? <output>{JSON.stringify(state.series)}</output> : null}</>;
   }
   try {
+    await act(async () => root.render(<View scope={null} />));
+    assert.equal(calls.length, 0);
+    assert.equal(dom.window.document.body.textContent, "idle");
     await act(async () => root.render(<View scope="a" />));
     await act(async () => t.mock.timers.tick(8000));
     assert.match(dom.window.document.body.textContent!, /The chart is taking longer than expected\./);

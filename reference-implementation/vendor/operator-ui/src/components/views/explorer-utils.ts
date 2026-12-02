@@ -256,6 +256,8 @@ export interface ExplorerStreamSeeAllLink {
  */
 export interface ExploreBucketRequest {
   connections: string[];
+  /** True when the chart uses its default rolling 30-day range. */
+  defaultRange: boolean;
   /** The active set-descriptor kind — carried so the client/action can re-assert the visibility gate. */
   descriptorKind: SetDescriptor["kind"];
   /**
@@ -278,10 +280,9 @@ export interface RecordsExplorerData {
   activitySummary: ExplorerActivitySummary | null;
   /**
    * COMPUTED chart inputs for the DEFERRED (post-mount, client-side) over-time
-   * bucket load, or null when the chart is suppressed (search / relevance_bounded /
-   * no targets). See `ExploreBucketRequest`. The bucket aggregate counts the full
-   * corpus by month (a 3.6s scan that cannot be indexed away at all-scope), so the
-   * server component no longer awaits it on first paint — the feed renders
+   * bucket load, or null when the chart is suppressed (no source / search /
+   * relevance_bounded / no targets). See `ExploreBucketRequest`. The server
+   * component does not await the aggregate on first paint — the feed renders
    * immediately and the canvas fetches the band via the `loadExploreBuckets`
    * action when this is non-null. Null bucketRequest ⇒ no chart, no skeleton, no
    * request — exactly the prior search-suppression contract.
