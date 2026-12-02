@@ -67,7 +67,10 @@ test("non-browser summary matches by connector_instance_id (binds the row)", () 
     true,
     "an api run explicitly tagged to this instance binds directly"
   );
-  // A browser summary tagged to another instance and profile is refused:
+  // A summary tagged to a DIFFERENT instance still falls through to the
+  // legacy-unscoped branch (no profile key) → allowed as a singleton borrow.
+  // So to prove the instance-id arm is real, use a summary with a profile key
+  // that would otherwise refuse it, tagged to the wrong instance:
   assert.equal(
     canUseConnectorWideRunSummaryFallback({
       ...SINGLETON,
@@ -157,49 +160,4 @@ test("the singleton gate precedes any binding match (a perfect match with count 
     false,
     "more than one active visible connection short-circuits before the match check"
   );
-});
-
-test("a run tagged to another connection is never borrowed as unscoped by the singleton fallback", () => {
-  const fallback = (extra: Record<string, unknown>) =>
-    canUseConnectorWideRunSummaryFallback({
-      ...SINGLETON,
-      browserSurfaceProfileKey: null,
-      connectorInstanceId: "cin_target",
-      summary: baseSummary({ id: "r", run_id: "r", ...extra }),
-    });
-  assert.equal(fallback({ connector_instance_id: "cin_other" }), false);
-  assert.equal(fallback({ connection_id: "cin_other" }), false);
-  assert.equal(fallback({ connection_id: null, connector_instance_id: null }), true);
-  assert.equal(fallback({}), true);
-  assert.equal(fallback({ connector_instance_id: "cin_target" }), true);
-});
-
-test("a run whose explicit identities disagree is refused even when one matches", () => {
-  const fallback = (extra: Record<string, unknown>, browserSurfaceProfileKey: string | null = null) =>
-    canUseConnectorWideRunSummaryFallback({
-      ...SINGLETON,
-      browserSurfaceProfileKey,
-      connectorInstanceId: "cin_target",
-      summary: baseSummary({ id: "r", run_id: "r", ...extra }),
-    });
-  assert.equal(fallback({ connection_id: "cin_other", connector_instance_id: "cin_target" }), false);
-  assert.equal(fallback({ connection_id: "cin_target", connector_instance_id: "cin_other" }), false);
-  assert.equal(fallback({ connection_id: "cin_target", connector_instance_id: "cin_target" }), true);
-  // A matching browser profile key does not skip the explicit identity check.
-  assert.equal(
-    fallback({ browser_surface_profile_key: "p:target", connector_instance_id: "cin_other" }, "p:target"),
-    false
-  );
-  assert.equal(
-    fallback(
-      { browser_surface_profile_key: "p:target", connection_id: "cin_other", connector_instance_id: "cin_target" },
-      "p:target"
-    ),
-    false
-  );
-  assert.equal(
-    fallback({ browser_surface_profile_key: "p:target", connector_instance_id: "cin_target" }, "p:target"),
-    true
-  );
-  assert.equal(fallback({ browser_surface_profile_key: "p:target" }, "p:target"), true);
 });

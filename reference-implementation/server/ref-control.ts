@@ -1686,16 +1686,17 @@ function readLocalTerminalCoverage(
   };
 }
 
-// The connection a run explicitly names. `undefined`: the run names none
-// (legacy, unscoped). `null`: its two alias fields disagree, so the run
-// cannot be attributed to any connection.
-function explicitRunConnectionId(summary: SpineSummary): string | null | undefined {
-  const data = summary as SpineSummary & { connector_instance_id?: unknown; connection_id?: unknown };
-  const named = [data.connector_instance_id, data.connection_id].filter((id) => id != null);
-  if (named.length === 0) {
-    return undefined;
+function runSummaryMatchesConnection(
+  summary: SpineSummary,
+  connectorInstanceId: string,
+  browserSurfaceProfileKey: string | null
+): boolean {
+  if (summary.browser_surface_profile_key) {
+    return summary.browser_surface_profile_key === (browserSurfaceProfileKey ?? connectorInstanceId);
   }
-  return named.every((id) => id === named[0]) && typeof named[0] === "string" ? named[0] : null;
+
+  const data = summary as SpineSummary & { connector_instance_id?: unknown; connection_id?: unknown };
+  return data.connector_instance_id === connectorInstanceId || data.connection_id === connectorInstanceId;
 }
 
 export function canUseConnectorWideRunSummaryFallback(input: {
@@ -1707,20 +1708,17 @@ export function canUseConnectorWideRunSummaryFallback(input: {
   if (input.activeVisibleConnectionCount !== 1) {
     return false;
   }
-  // A run that names a connection must name this one, and consistently. A run
-  // tagged to another connection is never reclassified as unscoped.
-  const explicit = explicitRunConnectionId(input.summary);
-  if (explicit === null || (explicit !== undefined && explicit !== input.connectorInstanceId)) {
-    return false;
+  if (runSummaryMatchesConnection(input.summary, input.connectorInstanceId, input.browserSurfaceProfileKey)) {
+    return true;
   }
   // Browser-backed runs carry a profile key when the runtime knows which
   // browser identity produced the run. A mismatched profile belongs to a sibling
   // or an expired setup shell and must not be borrowed by a singleton fallback.
   if (input.summary.browser_surface_profile_key) {
-    return input.summary.browser_surface_profile_key === (input.browserSurfaceProfileKey ?? input.connectorInstanceId);
+    return false;
   }
-  // Explicitly bound to this connection, or a legacy API/static/manual run
-  // emitted before connection_id existed on the spine. With exactly one active
+  // Legacy API/static/manual connectors often emitted connector-wide run events
+  // before connection_id existed on the spine. When there is exactly one active
   // visible connection for that connector type, the connector-wide run is the
   // only honest source of last-run/freshness evidence for that row.
   return true;
@@ -1761,7 +1759,7 @@ function retainedBytesFromConnectionRow(
   };
 }
 
-export function buildRecordProjectionFromRetainedRows(input: {
+function buildRecordProjectionFromRetainedRows(input: {
   readonly retainedBytes: RetainedBytesBreakdown | null;
   readonly retainedSizeReliable: boolean;
   readonly rows: readonly RecordProjectionRow[];
@@ -1771,15 +1769,10 @@ export function buildRecordProjectionFromRetainedRows(input: {
   for (const row of input.rows) {
     const recordCount = Number(row.record_count || 0);
     const lastUpdated = row.last_updated || null;
-    // The same stream can appear once per instance on a connector-wide read:
-    // merge counts and keep the newest non-null timestamp.
-    const prior = byStream.get(row.stream);
-    const priorUpdated = prior?.last_updated ?? null;
-    const streamUpdated = lastUpdated && (!priorUpdated || lastUpdated > priorUpdated) ? lastUpdated : priorUpdated;
     byStream.set(row.stream, {
-      freshness: buildFreshness(streamUpdated),
-      last_updated: streamUpdated,
-      record_count: (prior?.record_count ?? 0) + recordCount,
+      freshness: buildFreshness(lastUpdated),
+      last_updated: lastUpdated,
+      record_count: recordCount,
     });
     if (lastUpdated && (!latest || lastUpdated > latest)) {
       latest = lastUpdated;
