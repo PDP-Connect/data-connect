@@ -16,16 +16,23 @@
 //   test/security-consent-token-handoff.test.js
 
 import {
+  approvalAccountLine,
   approvalBreadth,
+  approvalConfirmation,
+  approvalDistinctAccounts,
   approvalCopies,
   humanizeFieldLabel,
   approvalDuration,
   approvalDurationWords,
   approvalHeadline,
   approvalLabels,
+  approvalPickerNote,
+  approvalPurpose,
   approvalRetention,
   approvalReturnTo,
+  approvalReviewNote,
   approvalSelectionLimits,
+  approvalSummaryLine,
   approvalTypeLabel,
   recordIdentifierDisclosure,
   unverifiedAppWarning,
@@ -1221,7 +1228,7 @@ export function createConsentSourceNameLookup(
       } catch {
         // A failed connection-name read falls back to the known connector label.
       }
-      const name = matchSourceDeclaration ? `${connectorLabel} · Account ${connectionId}` : connectorLabel || null;
+      const name = connectorLabel || null;
       return named(name, showAccountId);
     }
     return named(connectorLabel || null, false);
@@ -1453,6 +1460,12 @@ function renderConsentIntro(client: ConsentClientDisplay, title: string, ui: Con
   return `<div class="hosted-ui-consent-head">${mark}${renderConsentPageIntro(title, ui, client.displayName)}</div>`;
 }
 
+/** Each distinct stated purpose, worded as the console words it: the description, else the purpose code. */
+function renderPurposeLines(app: string, requests: ReadonlyArray<{ purpose_description?: string | null; purpose_code?: string | null }>, ui: ConsentUiRenderer): string {
+  const purposes = [...new Set(requests.map(request => request.purpose_description?.trim() || request.purpose_code?.trim() || "").filter(Boolean))];
+  return purposes.map(purpose => `<p class="pdpp-caption"><bdi>${ui.escapeHtml(approvalPurpose(app, purpose))}</bdi></p>`).join("");
+}
+
 export function renderSingleConsentIdentity(
   client: Pick<ConsentClientDisplay, "displayName" | "isUnverified" | "verifiedDomain" | "nameNotice" | "domainLabel">,
   ui: ConsentUiRenderer,
@@ -1489,7 +1502,6 @@ interface ConsentSummarySource {
   streams: StreamItem[];
   display?: ConsentDeclarationDisplay | undefined;
   index?: number;
-  accountId?: string | null;
   evidence?: string;
   iconSvg?: string | undefined;
 }
@@ -1500,8 +1512,8 @@ function renderConsentSourceMark(name: string, iconSvg: string | null | undefine
     : `<span class="hosted-ui-client-monogram hosted-ui-consent-source-mark" aria-hidden="true">${ui.escapeHtml(buildClientMonogram(name))}</span>`;
 }
 
-function renderConsentKinds(sources: ConsentSummarySource[], ui: ConsentUiRenderer, live = false): string {
-  const groups = sources.map(({ name, service, streams, display, index, accountId, evidence, iconSvg }) => {
+function renderConsentKinds(sources: ConsentSummarySource[], ui: ConsentUiRenderer, live = false, note = live ? "" : approvalReviewNote): string {
+  const groups = sources.map(({ name, service, streams, display, index, evidence, iconSvg }) => {
     const servicePrefix = service ? `${service} · ` : "";
     const account = servicePrefix && name.startsWith(servicePrefix) ? name.slice(servicePrefix.length) : null;
     const source = account ? service || name : name;
@@ -1519,9 +1531,9 @@ function renderConsentKinds(sources: ConsentSummarySource[], ui: ConsentUiRender
       return `<div class="hosted-ui-consent-source" data-approval-type="${ui.escapeHtml(stream.name)}"><span class="hosted-ui-reviewed-check" aria-hidden="true">✓</span><div><div data-authorship="manifest"><bdi>${ui.escapeHtml(consentStreamLabel(stream.name, display))}</bdi></div>${limits}</div></div>`;
     }).join("");
     const breadth = display?.allStreamsCount === streams.length ? renderConsentBreadth(display, ui) : "";
-    return `<div class="hosted-ui-consent-account-group"${index === undefined ? "" : ` data-approval-source="${index}"`}><div class="hosted-ui-consent-source"${evidence ?? ""}>${mark}<div><bdi>${ui.escapeHtml(source)}</bdi>${account ? `<span class="hosted-ui-consent-account"><bdi>${ui.escapeHtml(account)}</bdi></span>` : ""}${accountId ? `<p class="pdpp-caption">Account <bdi>${ui.escapeHtml(accountId)}</bdi></p>` : ""}</div></div>${breadth}${types}</div>`;
+    return `<div class="hosted-ui-consent-account-group"${index === undefined ? "" : ` data-approval-source="${index}"`}><div class="hosted-ui-consent-source"${evidence ?? ""}>${mark}<div><bdi>${ui.escapeHtml(source)}</bdi>${account ? `<span class="hosted-ui-consent-account"><bdi>${ui.escapeHtml(account)}</bdi></span>` : ""}</div></div>${breadth}${types}</div>`;
   }).join("");
-  return `<section class="hosted-ui-consent-kinds hosted-ui-surface" data-surface="human"><h2 class="pdpp-title">${approvalLabels.types}</h2>${groups}${live ? '<p data-hosted-consent-summary hidden>Nothing selected yet.</p>' : ""}</section>`;
+  return `<section class="hosted-ui-consent-kinds hosted-ui-surface" data-surface="human"><h2 class="pdpp-title">${approvalLabels.read}</h2>${note ? `<p class="pdpp-caption" data-approval-note>${ui.escapeHtml(note)}</p>` : ""}${groups}${live ? '<p data-hosted-consent-summary hidden>Nothing selected yet.</p>' : ""}</section>`;
 }
 
 function renderSingleConsentTechnical(children: string, requestUri: string, ui: ConsentUiRenderer, technical: boolean): string {
@@ -1535,12 +1547,29 @@ function renderConsentDetails(children: string): string {
   return `<details class="hosted-ui-details"><summary>${approvalLabels.technical}</summary>${children}</details>`;
 }
 
-function renderConsentActionPair(actions: string, confirmation = "", disclosure = ""): string {
-  return `<div class="hosted-ui-consent-pair">${confirmation}${disclosure ? `<div class="hosted-ui-approval-copies">${disclosure}</div>` : ""}${actions}</div>`;
+/** The Allow bar, as in the console: one summary line, then the buttons. */
+function renderConsentActionPair(actions: string, confirmation = "", summary = ""): string {
+  return `<div class="hosted-ui-consent-pair">${summary ? `<p data-approval-summary><bdi>${escapeSummary(summary)}</bdi></p>` : ""}${confirmation}${actions}</div>`;
+}
+
+function escapeSummary(text: string): string {
+  return text.replace(/&/gu, "&amp;").replace(/</gu, "&lt;").replace(/>/gu, "&gt;");
+}
+
+/** The section after the duration: what the app may keep, its promises, and what happens to data it has read. */
+function renderAfterYouAllow(copies: string, heldData = ""): string {
+  return `<section class="hosted-ui-consent-after hosted-ui-surface"><h2 class="pdpp-title">${approvalLabels.after}</h2><div class="hosted-ui-approval-copies">${copies}</div>${heldData}</section>`;
+}
+
+/** The Allow bar's summary for several sources: one line when they share an end, else the count alone. */
+function batchSummaryLine(cards: PendingConsentCard[], expiresAt: string | null): string {
+  const durations = new Set(cards.map(card => approvalDuration(card.access_mode, expiresAt)));
+  const [only] = durations;
+  return approvalSummaryLine(cards.length, durations.size === 1 && only ? only : approvalDurationWords.unknown);
 }
 
 function renderReviewedConfirmation(): string {
-  return '<label class="hosted-ui-source-toggle"><input form="hosted-ui-final-review" type="checkbox" name="confirm_reviewed_decision" value="1" required /> This is what I want to share.</label>';
+  return `<label class="hosted-ui-source-toggle"><input form="hosted-ui-final-review" type="checkbox" name="confirm_reviewed_decision" value="1" required /> ${approvalConfirmation}</label>`;
 }
 
 interface PendingClientClaims {
@@ -2229,27 +2258,39 @@ function sourceNameOrFallback(sourceNames: ConsentSourceName[] | undefined, inde
   return name?.trim() || fallback;
 }
 
+/**
+ * Source rows named as the console review names them: "<service> · <account line>" (approvalAccountLine),
+ * then equal labels of one service told apart by the end of their id (approvalDistinctAccounts).
+ * A saved name without " · " names the source only.
+ */
+function sourcesWithAccountLines(rows: ReadonlyArray<{ name: string; service: string; key: string; id: string | null | undefined; collides?: boolean; several?: boolean }>): string[] {
+  const split = rows.map((row) => {
+    // A saved name is "<service> · <account>". The console names the service itself; the server
+    // may only know a source id, so the saved name's own service part is kept when they differ.
+    const at = row.name.indexOf(" · ");
+    const head = at > 0 ? row.name.slice(0, at) : row.name;
+    const accountName = at > 0 ? row.name.slice(at + 3) : null;
+    return { head, line: approvalAccountLine(accountName, row.id, row) };
+  });
+  const shown = approvalDistinctAccounts(split.map((entry, index) => ({ id: rows[index]!.id ?? "", label: entry.line, service: rows[index]!.key })));
+  return split.map((entry, index) => (shown[index] ? `${entry.head} · ${shown[index]}` : entry.head));
+}
+
 function batchAccountNames(cards: PendingConsentCard[], sourceNames?: ConsentSourceName[]): string[] {
-  const names = cards.map((card, index) => {
+  return sourcesWithAccountLines(cards.map((card, index) => {
     const label = sourceNameOrFallback(sourceNames, index, card.consentDisplay?.sourceName || (card.source?.id ? humanizeStreamLabel(card.source.id) : `Data source ${index + 1}`));
     const service = card.consentDisplay?.sourceName;
+    const name = !label.includes(" · ") && service && service !== label ? `${service} · ${label}` : label;
     const ids = [...new Set((card.resolvedStreams ?? []).flatMap(stream => stream.instance_ids ?? []))];
-    const shortId = (id: string) => id.length > 12 ? id.slice(-8) : id;
-    const parts = label.split(" · ");
-    if (parts[1]?.startsWith("Account ") && ids.length === 1) parts[1] = `Account ${shortId(ids[0]!)}`;
-    const accountDisplay = sourceNames?.[index];
-    const collides = parts.length > 1 && !parts[1]?.startsWith("Account ") && typeof accountDisplay === "object" && accountDisplay !== null && accountDisplay.showAccountId;
-    let namedAccount = label;
-    if (parts.length > 1) {
-      namedAccount = parts.join(" · ");
-    } else if (service && service !== label) {
-      namedAccount = `${service} · ${label}`;
-    } else if (ids.length) {
-      namedAccount = `${label} · Account ${ids.map(shortId).join(", ")}`;
-    }
-    return { collides, label: namedAccount, ids };
-  });
-  return names.map(entry => entry.collides || names.filter(other => other.label.replace(/\s+/gu, " ") === entry.label.replace(/\s+/gu, " ")).length > 1 ? `${entry.label} · ${entry.ids.map(id => id.slice(-8)).join(", ")}` : entry.label);
+    const resolved = sourceNames?.[index];
+    return {
+      collides: typeof resolved === "object" && resolved !== null && resolved.showAccountId,
+      id: ids.length === 1 ? ids[0] : null,
+      key: card.source?.id ?? String(index),
+      name,
+      service: name.split(" · ")[0] ?? name,
+    };
+  }));
 }
 
 function buildBatchSourceCards(
@@ -2618,12 +2659,12 @@ function renderReviewedBatchConsentHtml(
   ].join("\n");
   const body = [
     renderConsentIntro(clientDisplay, title, ui),
-    renderSingleConsentIdentity(clientDisplay, ui, [...new Set(cards.map(card => card.purpose_description).filter(Boolean))].map(purpose => `<p>It says it will: <bdi>${ui.escapeHtml(purpose)}</bdi></p>`).join(""), approvalReturnTo(pending.returnHost, pending.returnHostUnreadable)),
+    renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay.displayName, cards, ui), approvalReturnTo(pending.returnHost, pending.returnHostUnreadable)),
     renderConsentCode(pending, clientDisplay.displayName, ui),
     renderConsentKinds(sources, ui),
     renderBatchDuration(cards, review.expires_at, sources, ui),
-    renderFinalHeldDataDisclosure(clientDisplay.displayName, ui),
-    renderConsentActionPair(actions, renderReviewedConfirmation(), renderBatchCopies(clientDisplay.displayName, cards, sources, ui)),
+    renderAfterYouAllow(renderBatchCopies(clientDisplay.displayName, cards, sources, ui), renderFinalHeldDataDisclosure(clientDisplay.displayName, ui)),
+    renderConsentActionPair(actions, renderReviewedConfirmation(), batchSummaryLine(cards, review.expires_at)),
     renderConsentDetails(ui.renderSurface({
       ariaLabel: "Reviewed batch decision",
       children: ui.renderKeyValueList([
@@ -2723,7 +2764,8 @@ function renderBatchConsentHtml(
         [buildFinalBatchReviewForm(cards, requestUri, pending.reviewRevision as string, csrfToken, csrfFieldName, ui, sourceNames), denyForm]
           .filter(Boolean)
           .join("\n"),
-        renderReviewedConfirmation()
+        renderReviewedConfirmation(),
+        batchSummaryLine(cards, null),
       )
     : renderConsentActionPair([allowButton, denyForm].filter(Boolean).join("\n"));
 
@@ -2734,7 +2776,7 @@ function renderBatchConsentHtml(
   const sourceSelection = sourceFormId
     ? `<section class="hosted-ui-batch-sources" aria-label="Data sources">
         <h2 class="pdpp-title">Choose data sources</h2>
-        <p class="pdpp-caption">Anything you leave unticked stays private.</p>
+        <p class="pdpp-caption">${approvalPickerNote}</p>
         ${perSourceForm}${sourceCards}
       </section>`
     : "";
@@ -2769,12 +2811,12 @@ function renderBatchConsentHtml(
     .join("\n");
   const body = [
     renderConsentIntro(clientDisplay, title, ui),
-    renderSingleConsentIdentity(clientDisplay, ui, [...new Set(cards.map(card => card.purpose_description).filter(Boolean))].map(purpose => `<p>It says it will: <bdi>${ui.escapeHtml(purpose)}</bdi></p>`).join(""), approvalReturnTo(pending.returnHost, pending.returnHostUnreadable)),
+    renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay.displayName, cards, ui), approvalReturnTo(pending.returnHost, pending.returnHostUnreadable)),
     renderConsentCode(pending, clientDisplay.displayName, ui),
     sourceSelection,
     renderConsentKinds(sources, ui, Boolean(sourceFormId)),
     duration,
-    copies,
+    renderAfterYouAllow(copies),
     actions,
     sourceFormId && !approveAllSuppressed
       ? `<details class="hosted-ui-details"><summary>Allow every data source</summary>${renderConsentKinds(sources.map(({ index: _index, ...source }) => source), ui)}${renderBatchDuration(cards, null, sources, ui)}${renderBatchCopies(clientDisplay.displayName, cards, sources, ui)}${buildApproveAllForm(cards, requestUri, csrfToken, csrfFieldName, ui, sourceNames)}</details>`
@@ -2803,13 +2845,14 @@ function hiddenInputs(fields: Array<{ name: string; value: string }>, ui: Consen
 function buildSingleConsentActions({
   csrfFieldName,
   csrfToken,
-  disclosure,
+  summary,
   pending,
   requestUri,
   ui,
 }: {
   csrfFieldName: string;
-  disclosure: string;
+  /** The Allow bar's one summary line. */
+  summary: string;
   csrfToken: string | null;
   pending: PendingGrant;
   requestUri: string;
@@ -2838,7 +2881,7 @@ ${hiddenInputs(csrfHidden, ui)}<input type="hidden" name="request_uri" value="${
       variant: "ghost",
     },
   ]);
-  return renderConsentActionPair([allowAction, denyAction].join("\n"), pending.reviewRevision ? renderReviewedConfirmation() : "", disclosure);
+  return renderConsentActionPair([allowAction, denyAction].join("\n"), pending.reviewRevision ? renderReviewedConfirmation() : "", summary);
 }
 
 function renderApprovalCopies(app: string, ui: ConsentUiRenderer, retention: string[] = []): string {
@@ -2862,19 +2905,26 @@ function singleSourceGroups(
 ): ConsentSummarySource[] {
   const accountIds = [...new Set(streams.flatMap(stream => stream.instance_ids ?? []))];
   const multiple = accountIds.length > 1;
-  return (multiple ? accountIds : [null]).map((account, index) => {
-    const ids = account ? [account] : accountIds;
-    const name = sourceNameOrFallback(sourceNames, index, service);
+  const groups = multiple ? accountIds : [null];
+  const names = sourcesWithAccountLines(groups.map((account, index) => {
     const resolved = sourceNames?.[index];
-    const repeated = sourceNames?.filter((_, i) => sourceNameOrFallback(sourceNames, i, service).replace(/\s+/gu, " ") === name.replace(/\s+/gu, " ")).length ?? 0;
-    const showId = (typeof resolved === "object" && resolved?.showAccountId) || (multiple && (name === service || repeated > 1));
-    const shortId = ids[0] && ids[0].length > 20 ? ids[0].slice(-8) : ids[0];
     return {
-      accountId: showId ? shortId ?? null : null,
+      collides: typeof resolved === "object" && resolved !== null && resolved.showAccountId,
+      id: account ?? accountIds[0],
+      key: sourceId,
+      name: sourceNameOrFallback(sourceNames, index, service),
+      service,
+      several: multiple,
+    };
+  }));
+  return groups.map((account, index) => {
+    const ids = account ? [account] : accountIds;
+    const resolved = sourceNames?.[index];
+    return {
       display,
       iconSvg: typeof resolved === "object" ? resolved?.iconSvg : undefined,
       evidence: ` data-source-id="${ui.escapeHtml(sourceId)}" data-account-ids="${ui.escapeHtml(ids.join(" "))}"`,
-      name: ids.reduce((label, id) => id.length > 20 ? label.replaceAll(id, id.slice(-8)) : label, name),
+      name: names[index] ?? service,
       service,
       streams: account ? streams.filter(stream => stream.instance_ids?.includes(account)) : streams,
     };
@@ -2903,25 +2953,27 @@ function renderReviewedSingleConsentHtml(
   technical = false
 ): string {
   const clientDisplay = buildConsentClientDisplay(review.client, ui);
+  const service = pending.consentDisplay?.sourceName || (URL.canParse(review.source.id) ? review.source.id : humanizeStreamLabel(review.source.id));
+  const title = approvalHeadline(clientDisplay.displayName, [service]);
+  const groups = singleSourceGroups(review.resolved_streams, service, pending.consentDisplay, sourceNames, review.source.id, ui);
+  const duration = approvalDuration(review.access_mode, review.expires_at);
   const actions = buildSingleConsentActions({
     csrfFieldName,
     csrfToken,
-    disclosure: renderApprovalCopies(clientDisplay.displayName, ui, [approvalRetention(clientDisplay.displayName, review.retention)]),
+    summary: approvalSummaryLine(groups.length, duration),
     pending,
     requestUri,
     ui,
   });
-  const service = pending.consentDisplay?.sourceName || (URL.canParse(review.source.id) ? review.source.id : humanizeStreamLabel(review.source.id));
-  const title = approvalHeadline(clientDisplay.displayName, [service]);
-  const groups = singleSourceGroups(review.resolved_streams, service, pending.consentDisplay, sourceNames, review.source.id, ui);
   const body = [
     renderConsentIntro(clientDisplay, title, ui),
-    renderSingleConsentIdentity(clientDisplay, ui, (review.purpose_description ? `<p>It says it will: <bdi>${ui.escapeHtml(review.purpose_description)}</bdi></p>` : "") + buildClientClaimsBlock(review.client_claims, ui), approvalReturnTo(pending.returnHost, pending.returnHostUnreadable)),
+    renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay.displayName, [review], ui) + buildClientClaimsBlock(review.client_claims, ui), approvalReturnTo(pending.returnHost, pending.returnHostUnreadable)),
     renderConsentCode(pending, clientDisplay.displayName, ui),
     renderReviewedSourceProvenance(review, ui),
     renderConsentKinds(groups, ui),
-    renderApprovalDuration(approvalDuration(review.access_mode, review.expires_at), ui),
-    renderFinalHeldDataDisclosure(clientDisplay.displayName, ui),
+    renderApprovalDuration(duration, ui),
+    renderAfterYouAllow(renderApprovalCopies(clientDisplay.displayName, ui, [approvalRetention(clientDisplay.displayName, review.retention)]), renderFinalHeldDataDisclosure(clientDisplay.displayName, ui)),
+    renderConsentPolicyLinks(clientDisplay, ui),
     actions,
     renderSingleConsentTechnical(ui.renderSurface({
       ariaLabel: "Reviewed consent decision",
@@ -2960,7 +3012,6 @@ function renderReviewedSingleConsentHtml(
       ].join("\n"),
       surface: "human",
     }), requestUri, ui, technical),
-    renderConsentPolicyLinks(clientDisplay, ui),
   ].join("\n");
   return ui.renderHostedDocument({
     body,
@@ -3068,10 +3119,11 @@ export function renderPendingGrantConsentHtml(
   // and described by the resolved manifest (owner-trusted human descriptions).
   const manifestBlock = renderAuthorshipBlock("manifest", "Requested types of data", streamsBlock, ui);
 
+  const duration = approvalDuration(selection.access_mode, pending.resolvedStreams ? null : undefined);
   const actions = buildSingleConsentActions({
     csrfFieldName,
     csrfToken,
-    disclosure: renderApprovalCopies(clientDisplay.displayName, ui, [approvalRetention(clientDisplay.displayName, selection.retention)]),
+    summary: approvalSummaryLine(groups.length, duration),
     pending,
     requestUri,
     ui,
@@ -3079,10 +3131,12 @@ export function renderPendingGrantConsentHtml(
 
   const body = [
     renderConsentIntro(clientDisplay, title, ui),
-    renderSingleConsentIdentity(clientDisplay, ui, (selection.purpose_description ? `<p>It says it will: <bdi>${ui.escapeHtml(selection.purpose_description)}</bdi></p>` : "") + clientClaimsBlock, approvalReturnTo(pending.returnHost, pending.returnHostUnreadable)),
+    renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay.displayName, [selection], ui) + clientClaimsBlock, approvalReturnTo(pending.returnHost, pending.returnHostUnreadable)),
     renderConsentCode(pending, clientDisplay.displayName, ui),
     renderConsentKinds(groups, ui),
-    renderApprovalDuration(approvalDuration(selection.access_mode, pending.resolvedStreams ? null : undefined), ui),
+    renderApprovalDuration(duration, ui),
+    renderAfterYouAllow(renderApprovalCopies(clientDisplay.displayName, ui, [approvalRetention(clientDisplay.displayName, selection.retention)])),
+    renderConsentPolicyLinks(clientDisplay, ui),
     actions,
     renderSingleConsentTechnical(ui.renderSurface({
       ariaLabel: "Consent request",
@@ -3095,7 +3149,6 @@ export function renderPendingGrantConsentHtml(
         .join("\n"),
       surface: "human",
     }), requestUri, ui, technical),
-    renderConsentPolicyLinks(clientDisplay, ui),
   ].join("\n");
 
   return ui.renderHostedDocument({
@@ -4320,7 +4373,7 @@ export async function renderHostedMcpSourceSelection(
               ${validationBanner}
               <section class="hosted-ui-picker-sources" aria-label="Data sources">
                 <h2 class="pdpp-title">Choose data sources</h2>
-                <p class="pdpp-caption">Anything you leave unticked stays private.</p>
+                <p class="pdpp-caption">${approvalPickerNote}</p>
                 ${sourceSelection}
               </section>
               ${reviewPanel}

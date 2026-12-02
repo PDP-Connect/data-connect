@@ -4,8 +4,10 @@ import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explo
 import { Fragment, type ReactNode } from "react";
 import { isMixedFeedRow } from "../../explore/explore-presentation.ts";
 import { clockLabel, dayLabel, personDay } from "../../history/day-cut.ts";
+import { kindSentenceKey } from "../../lib/kind-sentence.ts";
 import { RecordRow } from "../record-row.tsx";
 import { EmptyRows, RowGroup } from "../row.tsx";
+import { readSourceName, type HistorySource } from "../../history/source-names.ts";
 import { HOME_RECORD_ROW_LIMIT, homeMoreRecords } from "./home-copy.ts";
 
 export const HOME_RECORD_SAMPLE = 32;
@@ -54,11 +56,20 @@ export function homeRecordRows(entries: ExplorerFeedEntry[], offset: number, hid
   });
 }
 
-export function NewRecords({ entries, failed, hiddenKinds = [], now, timezoneOffset }: {
+function moreFromName(sources: HistorySource[], entry: ExplorerFeedEntry): string {
+  const known = entry.connectionId !== undefined && sources.some((source) => source.id === entry.connectionId);
+  return known ? readSourceName(sources, entry.connectionId ?? null, entry.connectorId) : entry.connectionDisplayName ?? "this data source";
+}
+
+export function NewRecords({ entries, failed, hiddenKinds = [], now, kindSentences, sources = [], timezoneOffset }: {
   entries: ExplorerFeedEntry[];
   failed: boolean;
   hiddenKinds?: readonly { connectionId: string; stream: string }[];
   now: number;
+  /** The sentence for each kind (by connector and stream) that has a declared name; a record with a bare kind title shows it. */
+  kindSentences?: ReadonlyMap<string, string> | undefined;
+  /** The data sources, so a line can name a service and add the account only when there are several. */
+  sources?: HistorySource[];
   timezoneOffset: number;
 }) {
   const offset = -timezoneOffset;
@@ -75,10 +86,10 @@ export function NewRecords({ entries, failed, hiddenKinds = [], now, timezoneOff
         {day === rows[index - 1]?.day ? null : (
           <p className="rr-g-record-day">{dayLabel(day, offset, now)}</p>
         )}
-        <RecordRow entry={entry} now={now} clockTime={clockLabel(entry.displayAt, offset)} detail={entry.preview?.author} />
+        <RecordRow entry={entry} now={now} clockTime={clockLabel(entry.displayAt, offset)} detail={entry.preview?.author} kindSentence={kindSentences?.get(kindSentenceKey(entry.connectorId, entry.stream))} />
         {more ? (
           <a className="rr-g-row__more hover:underline" href={entry.connectionId ? `/explore?connection=${encodeURIComponent(entry.connectionId)}` : "/explore"}>
-            <span className="rr-g-second">{homeMoreRecords(more, entry.connectionDisplayName ?? "this data source", partial)}</span>
+            <span className="rr-g-second">{homeMoreRecords(more, moreFromName(sources, entry), partial)}</span>
           </a>
         ) : null}
       </Fragment>

@@ -5,8 +5,10 @@ import { humanizeFieldLabel } from "../record/field-label.ts";
 
 export const approvalLabels = {
   identity: "Who is asking",
+  read: "What it can read",
   types: "Types of data",
   duration: "For how long",
+  after: "After you allow",
   allow: "Allow",
   deny: "Don't allow",
   technical: "Technical details",
@@ -15,6 +17,53 @@ export const approvalLabels = {
 
 export const unverifiedAppWarning =
   "DataConnect could not confirm who runs this app. Allow it only if you started this from the app yourself.";
+
+/** Under "What it can read" when the person chooses what to share. */
+export const approvalPickerNote = "Anything you leave unticked stays private.";
+
+/** Under "What it can read" when a request is reviewed as asked (no choices). */
+export const approvalReviewNote = "This request cannot be changed here. Allow it as asked, or don't allow it.";
+
+/** Beside the tick the person sets before allowing a reviewed decision. */
+export const approvalConfirmation = "This is what I want to share.";
+
+/**
+ * The account line under a data source: the account's saved name, plus the end of its id when the
+ * name does not tell it apart. That is when the server knows another account with the same name
+ * (`collides`), or when the request covers several accounts and this one has no name (`several`).
+ * One unnamed account gets no line.
+ */
+export function approvalAccountLine(
+  name: string | null | undefined,
+  id: string | null | undefined,
+  options: { collides?: boolean; several?: boolean } = {},
+): string {
+  const accountName = name?.trim() || null;
+  const suffix = id && (options.collides || (options.several && !accountName)) ? `Account ending in ${id.slice(-8)}` : null;
+  return [accountName, suffix].filter(Boolean).join(" · ");
+}
+
+/**
+ * Account labels drawn side by side. Accounts of one service whose labels match get the end of their
+ * id ("Work · 89abcdef"; "Account · 89abcdef" when unnamed), then a number when those ends match too.
+ */
+export function approvalDistinctAccounts(entries: ReadonlyArray<{ service: string; label: string; id: string }>): string[] {
+  return entries.map((entry) => {
+    const peers = entries.filter(item => item.service === entry.service && item.label === entry.label);
+    if (peers.length < 2) {
+      return entry.label;
+    }
+    const suffix = entry.id.slice(-8);
+    const collisions = peers.filter(item => item.id.slice(-8) === suffix).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    const ordinal = collisions.length > 1 ? ` · ${collisions.indexOf(entry) + 1}` : "";
+    return `${entry.label || "Account"} · ${suffix}${ordinal}`;
+  });
+}
+
+/** The app's stated purpose, as its own claim: "<App> says this is for: <purpose>." */
+export function approvalPurpose(app: string, purpose: string): string {
+  return `${app} says this is for: ${purpose.trim().replace(/[.!?]$/u, "")}.`;
+}
 
 export const recordIdentifierDisclosure =
   "Each record also shows its ID, its type and which data source it came from, even when you hide fields.";
@@ -62,6 +111,20 @@ export function approvalDuration(mode: unknown, expiresAt?: string | null): stri
     return expiresAt === undefined ? approvalDurationWords.pending : approvalDurationWords.ongoing;
   }
   return approvalDurationWords.unknown;
+}
+
+/**
+ * The Allow bar's one summary line: "2 data sources · until 27 Feb 2027".
+ * `duration` is an approvalDuration sentence ("Until 27 Feb 2027.").
+ */
+export function approvalSummaryLine(count: number, duration: string): string {
+  const sources = `${count} data source${count === 1 ? "" : "s"}`;
+  // An end that is not known yet is said under "For how long", not squeezed into this line.
+  if (duration === approvalDurationWords.pending || duration === approvalDurationWords.unknown) {
+    return sources;
+  }
+  const until = duration.replace(/\.$/u, "").replace(/^./u, letter => letter.toLowerCase());
+  return `${sources} · ${until}`;
 }
 
 export function approvalCopies(app: string): string {
