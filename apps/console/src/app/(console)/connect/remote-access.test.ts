@@ -56,5 +56,5 @@ test("the endpoint and the command are built from the origin alone", async () =>
   const { claudeCodeCommand } = await import("./assistant-instructions.ts");
   assert.equal(mcpEndpoint("https://data.example.com/"), "https://data.example.com/mcp");
   assert.equal(mcpEndpoint("https://data.example.com:8443/app?x=1#top"), "https://data.example.com:8443/mcp");
-  assert.match(claudeCodeCommand("https://data.example.com/path?x=1"), /'https:\/\/data\.example\.com\/mcp'$/);
+  assert.match(claudeCodeCommand(mcpEndpoint("https://data.example.com/path?x=1")), /'https:\/\/data\.example\.com\/mcp'$/);
 });

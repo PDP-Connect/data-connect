@@ -115,7 +115,7 @@ export function consoleBuildId(codeRoot: string): string | null {
   return existsSync(file) ? readFileSync(file, "utf8").trim() : null
 }
 
-type StackOptions = { root: string; launch: Launch; signal: AbortSignal; deployedImage?: boolean; dials?: Dials; catalogueWithdrawn?: readonly string[]; localDesktop?: boolean }
+type StackOptions = { advertisedOrigin?: string; root: string; launch: Launch; signal: AbortSignal; deployedImage?: boolean; dials?: Dials; catalogueWithdrawn?: readonly string[]; localDesktop?: boolean }
 type StartedStack = Stack & { ports: number[]; proxies: DelayProxy[]; diagnostic: () => string }
 
 export async function startStack(options: StackOptions, codeRoot = repoRoot): Promise<StartedStack> {
@@ -133,7 +133,7 @@ export async function startStack(options: StackOptions, codeRoot = repoRoot): Pr
 
 async function startStackOn(
   ports: number[],
-  { root, launch, signal, deployedImage, dials = DEFAULT_DIALS, catalogueWithdrawn = [], localDesktop }: StackOptions,
+  { root, launch, signal, deployedImage, dials = DEFAULT_DIALS, catalogueWithdrawn = [], localDesktop, advertisedOrigin }: StackOptions,
   codeRoot: string
 ): Promise<StartedStack> {
   const [asPort, rsPort, webPort, asProxyPort, rsProxyPort, cdpPort] = ports
@@ -165,11 +165,12 @@ async function startStackOn(
     PDPP_DB_PATH: join(dataDir, "scene.sqlite"),
     PDPP_EMBEDDING_DOWNLOAD_ALLOWED: "0",
     // SCENES_SELF_HOSTED=1 photographs the same scene as a server someone else runs: no desktop app.
-    ...(process.env.SCENES_SELF_HOSTED === "1" ? {} : { PDPP_MANAGED_DESKTOP_HOST: "1" }),
+    ...(process.env.SCENES_SELF_HOSTED === "1" ? {} : { PDPP_MANAGED_DESKTOP_HOST: "1", CONSOLE_PUBLIC_URL: baseUrl }),
     PDPP_OWNER_PASSWORD: password,
     ...(localRevealProof ? { PDPP_OWNER_CREDENTIAL_REVEAL_PROOF: localRevealProof } : {}),
     PDPP_REFERENCE_MODE: "composed",
-    PDPP_REFERENCE_ORIGIN: baseUrl,
+    PDPP_REFERENCE_ORIGIN: advertisedOrigin ?? baseUrl,
+    ...(advertisedOrigin ? { PDPP_TRUSTED_HOSTS: `localhost,127.0.0.1,${new URL(advertisedOrigin).hostname}` } : {}),
     PDPP_RS_URL: `http://127.0.0.1:${rsPort}`,
     PDPP_SEMANTIC_EMBEDDING_BACKEND: "stub",
     RS_PORT: String(rsPort),

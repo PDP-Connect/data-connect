@@ -102,7 +102,7 @@ test("schedule sentence distinguishes hourly, daily, manual, and unknown", () =>
 test("a verified import shows what was copied and how to update it", () => {
   const outcome = firstSyncOutcome(status({ setup_kind: "manual_upload" }), "Amazon", withOrders);
   assert.equal(outcome.title, "Import complete.");
-  assert.equal(outcome.note, "To update this data, import a newer export.");
+  assert.equal(outcome.note, "To add more, import another export. Older and newer exports both work.");
   assert.equal(outcome.primary?.label, "Open records");
 });
 

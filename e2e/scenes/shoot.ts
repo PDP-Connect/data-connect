@@ -515,7 +515,7 @@ async function shootInto(options: ShootOptions): Promise<{ records: ShotRecord[]
       try {
         await runOwnedHarness(
           async ({ root, launch, signal }: { root: string; launch: never; signal: AbortSignal }) => {
-            const stack = await startStack({ catalogueWithdrawn: current.catalogueWithdrawn, localDesktop: current.localDesktop, deployedImage: current.image === "deployed", dials: options.dialsFor?.(current) ?? DEFAULT_DIALS, launch, root, signal }, options.codeRoot)
+            const stack = await startStack({ advertisedOrigin: current.advertisedOrigin, catalogueWithdrawn: current.catalogueWithdrawn, localDesktop: current.localDesktop, deployedImage: current.image === "deployed", dials: options.dialsFor?.(current) ?? DEFAULT_DIALS, launch, root, signal }, options.codeRoot)
             const owner = await browser.newContext()
             try {
               try {

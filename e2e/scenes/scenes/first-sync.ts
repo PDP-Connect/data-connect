@@ -43,6 +43,15 @@ export const manifestWithoutDisplay = defineScene({
   title: "Venmo: the console has no local connector manifests (as on a deployed image)",
 })
 
+const stravaExport = {
+  mimeType: "text/csv",
+  name: "activities.csv",
+  text: [
+    "Activity ID,Activity Date,Activity Name,Activity Type,Activity Description,Elapsed Time,Distance,Moving Time,Elevation Gain,Elapsed Time,Distance",
+    '1001,"Nov 24, 2026, 8:00:00 AM",Lighthouse Loop,Ride,Practice activity,3600,24.80,3180,135,3600,24800',
+  ].join("\n"),
+}
+
 export const firstSyncScenes = [
   firstSync("first-sync-worked", "Steam: first sync worked", [steam("a", steamRun(3))], "Steam records were copied.", 1),
   firstSync(
@@ -66,20 +75,33 @@ export const firstSyncScenes = [
         as: "a",
         button: "Import",
         connector: "strava",
-        file: {
-          mimeType: "text/csv",
-          name: "activities.csv",
-          text: [
-            "Activity ID,Activity Date,Activity Name,Activity Type,Activity Description,Elapsed Time,Distance,Moving Time,Elevation Gain,Elapsed Time,Distance",
-            '1001,"Nov 24, 2026, 8:00:00 AM",Lighthouse Loop,Ride,Practice activity,3600,24.80,3180,135,3600,24800',
-          ].join("\n"),
-        },
+        file: stravaExport,
         fill: {},
         first: { messages: [skip("activities", "strava_export_not_recognised", "No export found"), done(0)] },
         path: "/connect/manual-upload/strava",
       },
     },
   ], "No records were found in this file.", 3),
+  firstSync("first-sync-worked-file", "Strava: the import receipt explains how to add records from another export", [
+    {
+      form: {
+        as: "a",
+        button: "Import",
+        connector: "strava",
+        file: stravaExport,
+        fill: {},
+        first: { messages: [
+          record("activities", "1001", {
+            id: "1001", activity_type: "Ride", start_date: "2026-11-24",
+            start_time: "2026-11-24T08:00:00", start_time_basis: "unknown",
+            freshness: "snapshot", distance_m: 24800,
+          }),
+          done(1),
+        ] },
+        path: "/connect/manual-upload/strava",
+      },
+    },
+  ], "Older and newer exports both work.", 3),
   firstSync("first-sync-unverified", "Steam: the run reported zero without proving the account is empty", [steam("a", { messages: [done(0)] })], "No Steam records were confirmed.", 3),
   defineScene({
     id: "first-sync-result-read-failed",

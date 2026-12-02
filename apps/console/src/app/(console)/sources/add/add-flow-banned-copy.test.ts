@@ -153,6 +153,7 @@ test("the key page, in every state, uses none of the banned words, badges or fol
   const base = {
     action: noop,
     blockers: [{ key: "PDPP_CREDENTIAL_ENCRYPTION_KEY" }],
+    credentialKind: "personal_access_token",
     fields: [keyField],
     helpUrl: "https://app.ynab.com/settings/developer",
     keyIsOptional: false,
@@ -192,6 +193,15 @@ test("the key page, in every state, uses none of the banned words, badges or fol
   assert.match(ready, /Get your key YNAB gives you a key that lets DataConnect read your data\. Where to find it/);
   assert.match(ready, /Paste it here/);
   assert.match(ready, /Connect YNAB/);
+  const details = visibleText(renderToStaticMarkup(createElement(KeyConnectBody, {
+    ...base,
+    credentialKind: "username_password",
+    fields: [field("address", "Server address", false), field("username", "Username", true), field("password", "Password", true)],
+  }))).replace(/\s+/g, " ");
+  assert.match(details, /Enter your sign-in details/);
+  assert.match(details, /Sign-in help/);
+  assert.match(details, /Your sign-in details are stored encrypted on (your server|this computer)\. They are sent only to YNAB\./);
+  assert.doesNotMatch(details, /Paste it here|Get your key/);
 });
 
 test("the file page, in every state, uses none of the banned words, badges or folds", async () => {
@@ -227,7 +237,7 @@ test("the file page, in every state, uses none of the banned words, badges or fo
     const html = renderToStaticMarkup(createElement(FileConnectBody, { form, instructions, service: svc }));
     assertClean(html, `file: ${label}`);
     const text = visibleText(html).replace(/\s+/g, " ");
-    assert.match(text, /Apple Health has no sign-in\. You export a file from it and give the file to DataConnect\./);
+    assert.match(text, /DataConnect does not sign in to Apple Health\. You download an export from Apple Health and give the file to DataConnect\./);
     assert.match(text, /1 Export your data/);
     assert.match(text, /2 Choose the file/);
     assert.match(text, /Accepted: \.zip, \.xml, up to 8 GB each\./);

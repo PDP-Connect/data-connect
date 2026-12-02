@@ -22,11 +22,33 @@ export const redesignScenes = [
     }],
   }),
   defineScene({
+    id: "assistant-address-unchecked",
+    title: "Connect ChatGPT: the server address diagnostics could not be read",
+    steps: [],
+    pages: [{
+      path: assistantPath,
+      expect: "Connect ChatGPT",
+      failRead: "^/_ref/deployment$",
+      expectedConsole: [{ match: "status of 409.*\\[/api/reachability/", requireText: "background service isn't running", why: "The desktop practice host has no background service." }],
+    }],
+  }),
+  defineScene({
     id: "assistant-waiting",
+    advertisedOrigin: publicOrigin,
     title: "Connect ChatGPT: a public address forwarded, waiting for the assistant",
     publicOrigin,
     steps: [],
     pages: assistantPage("Waiting for ChatGPT to ask"),
+  }),
+  defineScene({
+    id: "assistant-forwarded-address",
+    title: "Connect ChatGPT: the owner opens localhost but the server advertises a public address",
+    advertisedOrigin: publicOrigin,
+    steps: [],
+    pages: [
+      { path: assistantPath, expect: `${publicOrigin}/mcp` },
+      { path: "/connect/technical", expect: `${publicOrigin}/mcp` },
+    ],
   }),
   defineScene({
     id: "assistant-request-pending",

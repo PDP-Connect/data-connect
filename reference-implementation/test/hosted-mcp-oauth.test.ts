@@ -2126,7 +2126,15 @@ test("/mcp challenges expired grants as invalid tokens", async () => {
 // unproxied client (a raw MCP client, no `x-forwarded-host`) gets the live
 // port back on every unauthenticated/failed-auth 401 challenge — not just
 // after some warm-up request.
-test("/mcp 401 challenge uses the live request port when no origin is configured (composed mode)", async () => {
+test("/mcp 401 challenge uses the live request port when no origin is configured (composed mode)", async (t) => {
+  // The console origin the desktop launcher sets is itself a configured
+  // address, so this test must run without the one the import above supplies.
+  const consoleUrl = process.env.CONSOLE_PUBLIC_URL;
+  delete process.env.CONSOLE_PUBLIC_URL;
+  t.after(() => {
+    if (consoleUrl === undefined) delete process.env.CONSOLE_PUBLIC_URL;
+    else process.env.CONSOLE_PUBLIC_URL = consoleUrl;
+  });
   const server = await startServer({
     asPort: 0,
     dbPath: ":memory:",

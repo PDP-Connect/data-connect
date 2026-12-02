@@ -45,6 +45,7 @@ export const signInCopy = {
 } as const;
 
 export const keyCopy = {
+  picker: "Enter a key",
   lead: (name: string) => `${name} gives you a key that lets DataConnect read your data.`,
   whereToFind: "Where to find it",
   storage: (name: string, home: DataHome) =>
@@ -56,8 +57,16 @@ export const keyCopy = {
   button: connectHeading,
 } as const;
 
+export const savedSignInCopy = {
+  help: "Sign-in help",
+  picker: signInCopy.detailsStep,
+  storage: (name: string, home: DataHome) =>
+    `Your sign-in details are stored encrypted ${dataHomePhrase(home)}. They are sent only to ${name}.`,
+  storageNotReady: "This server is not set up to store sign-in details yet.",
+} as const;
+
 export const fileCopy = {
-  lead: (name: string) => `${name} has no sign-in. You export a file from it and give the file to DataConnect.`,
+  lead: (name: string) => `DataConnect does not sign in to ${name}. You download an export from ${name} and give the file to DataConnect.`,
   exportStep: "Export your data",
   chooseStep: "Choose the file",
   button: "Import",
@@ -186,7 +195,7 @@ export function addSourceBlockCopy(fullName: string, kind: AddSourceBlockKind, s
       return {
         checkAgain: true,
         links: [{ href: keyStorageSetupGuide, label: "Open setup guide" }],
-        message: kind === "key-storage" ? keyCopy.storageNotReady : "This server is not set up to store sign-in details yet.",
+        message: kind === "key-storage" ? keyCopy.storageNotReady : savedSignInCopy.storageNotReady,
         settings,
       };
     case "browser-host":

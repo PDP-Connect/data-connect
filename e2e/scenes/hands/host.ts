@@ -74,7 +74,7 @@ try {
   await runOwnedHarness(
     async ({ root, launch, signal }: { root: string; launch: never; signal: AbortSignal }) => {
       const scene = findWorldScene()
-      const stack = await startStack({ catalogueWithdrawn: scene.catalogueWithdrawn, localDesktop: scene.localDesktop, dials: options.dials, launch, root, signal }, options.codeRoot)
+      const stack = await startStack({ advertisedOrigin: scene.advertisedOrigin, catalogueWithdrawn: scene.catalogueWithdrawn, localDesktop: scene.localDesktop, dials: options.dials, launch, root, signal }, options.codeRoot)
       try {
         const owner = await browser.newContext()
         await signIn(owner, stack)

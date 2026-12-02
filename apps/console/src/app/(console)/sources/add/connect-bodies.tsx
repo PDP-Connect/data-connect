@@ -6,7 +6,8 @@ import type { ReactNode } from "react";
 import { OpenExternalLink } from "@/app/(console)/components/open-external-link.tsx";
 import { BROWSER_SESSION_CONNECTION_PARAM } from "../../connect/browser-session/browser-session-query.ts";
 import type { ConnectorReadinessReason } from "../../lib/connector-readiness-contract.ts";
-import { browserSetupBlock, connectHeading, fileCopy, keyCopy, keyStorageSetupGuide, signInCopy } from "./connect-copy.ts";
+import { isSinglePastedKey } from "../../lib/credential-setup-kind.ts";
+import { browserSetupBlock, connectHeading, fileCopy, keyCopy, keyStorageSetupGuide, savedSignInCopy, signInCopy } from "./connect-copy.ts";
 import {
   AccountNameField,
   CannotBeAddedHere,
@@ -134,6 +135,7 @@ export function SignInConnectBody({
 
 /** Key services (YNAB, Notion, ...). */
 export function KeyConnectBody({
+  credentialKind,
   action,
   blockers,
   connectionId,
@@ -151,6 +153,7 @@ export function KeyConnectBody({
   connectionId?: string | undefined;
   displayNameParam?: string | undefined;
   error?: string | undefined;
+  credentialKind: string;
   fields: readonly CredentialFieldSpec[];
   helpUrl: string | null;
   /** True when the server says a blank submission is valid. */
@@ -162,6 +165,18 @@ export function KeyConnectBody({
 }) {
   const { name } = service;
   const reconnecting = mode !== "new";
+  const isKey = isSinglePastedKey({ kind: credentialKind, fields });
+  const copy = isKey ? keyCopy : savedSignInCopy;
+  const helpLink = helpUrl ? (
+    <OpenExternalLink
+      className="underline decoration-dotted underline-offset-4"
+      href={helpUrl}
+      rel="noopener noreferrer"
+      target="_blank"
+    >
+      {isKey ? keyCopy.whereToFind : savedSignInCopy.help}
+    </OpenExternalLink>
+  ) : null;
   const accounts = connectionId ? [] : service.accounts;
   return (
     <ConnectTask
@@ -181,7 +196,7 @@ export function KeyConnectBody({
         title={reconnecting ? `Reconnect ${name}` : connectHeading(name)}
     >
       <div className="grid max-w-xl gap-4 py-4">
-        {error ? <StartFailed message={error} sentence="The key could not be saved. Try again." /> : null}
+        {error ? <StartFailed message={error} sentence={isKey ? "The key could not be saved. Try again." : "The sign-in details could not be saved. Try again."} /> : null}
         {storageReady ? (
           <>
             <ExistingAccountsNote accounts={accounts} connectorKey={service.connectorKey} />
@@ -194,18 +209,11 @@ export function KeyConnectBody({
               <NewServiceNote name={name} tier={service.tier} />
               <Steps
                 steps={[
-                  ...(helpUrl ? [{
+                  ...(isKey && helpLink ? [{
                     content: (
                       <>
                         <p className="rr-g-second">{keyCopy.lead(name)}</p>
-                        <OpenExternalLink
-                          className="underline decoration-dotted underline-offset-4"
-                          href={helpUrl}
-                          rel="noopener noreferrer"
-                          target="_blank"
-                        >
-                          {keyCopy.whereToFind}
-                        </OpenExternalLink>
+                        {helpLink}
                       </>
                     ),
                     state: "current" as const,
@@ -216,14 +224,15 @@ export function KeyConnectBody({
                       <>
                         {mode === "replace" ? null : <AccountNameField accounts={accounts} fieldName="display_name" name={name} />}
                         <CredentialFields errorId={error ? CONNECT_ERROR_ID : undefined} fields={fields} idPrefix="key" required={!keyIsOptional} />
-                        <p className="pdpp-caption text-muted-foreground">{keyCopy.storage(name, dataHome())}</p>
+                        {isKey ? null : helpLink}
+                        <p className="pdpp-caption text-muted-foreground">{copy.storage(name, dataHome())}</p>
                         <div>
                           <SubmitButton>{reconnecting ? `Reconnect ${name}` : keyCopy.button(name)}</SubmitButton>
                         </div>
                       </>
                     ),
                     state: "current" as const,
-                    title: keyCopy.pasteKey,
+                    title: isKey ? keyCopy.pasteKey : savedSignInCopy.picker,
                   },
                 ]}
               />
@@ -231,7 +240,7 @@ export function KeyConnectBody({
           </>
         ) : (
           <div className="grid gap-2" data-testid="key-storage-not-ready">
-            <p className="text-foreground">{keyCopy.storageNotReady}</p>
+            <p className="text-foreground">{copy.storageNotReady}</p>
             <p className="text-muted-foreground">
               {keyCopy.storageNotReadyNext}{" "}
               The{" "}

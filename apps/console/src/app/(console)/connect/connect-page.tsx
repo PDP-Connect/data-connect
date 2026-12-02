@@ -10,21 +10,22 @@ import { StateMark } from "../components/state-mark.tsx";
 import { SIGNED_OUT_VERDICT, SignInAgainLink } from "../components/signed-out.tsx";
 import { Button, buttonClass } from "../components/button.tsx";
 import { waitingRequestLine } from "../grants/app-access-words.ts";
+import { keyStorageSetupGuide } from "../sources/add/connect-copy.ts";
 import { approvalAppName } from "@pdpp/display";
 import type { AppAccess } from "../grants/app-access.ts";
 import { type ReactNode, useState } from "react";
 import { approvedFromWait } from "./connect-status.ts";
 import { claudeCodeCommand } from "./assistant-instructions.ts";
 import { AssistantRows } from "./assistant-rows.tsx";
-import { assistantNeedsAddress, namedAssistantName, selectedAssistant } from "./assistants.ts";
-import { mcpEndpoint } from "./remote-access.ts";
+import { assistantNeedsAddressKind, namedAssistantName, selectedAssistant } from "./assistants.ts";
+import { SERVER_ADDRESS_UNCHECKED } from "./remote-access.ts";
+import type { ServerAddress } from "./server-address.ts";
 import { questionsForKinds } from "./questions.ts";
 import type { LatestAppRead } from "./use-connect-status.ts";
 import { QuestionRow } from "./question-row.tsx";
 
 const primaryActionClass = buttonClass({ tone: "filled", size: "large" });
 export function ConnectView({
-  origin,
   apps,
   appId,
   heldKinds = [],
@@ -34,11 +35,11 @@ export function ConnectView({
   readFailed = false,
   signedOut = false,
   remoteAccess,
+  serverAddress,
   waited = [],
   outcome,
   onStartAgain,
 }: {
-  origin: string;
   apps: AppAccess[];
   appId?: string;
   heldKinds?: string[];
@@ -49,12 +50,17 @@ export function ConnectView({
   /** The owner's session ended while this view stayed open. */
   signedOut?: boolean;
   remoteAccess?: ReactNode;
+  serverAddress: ServerAddress;
   waited?: string[];
   onStartAgain?: () => void;
   outcome?: { state: "waiting" | "approved" | "refused" | "expired"; name: string | null; address: string | null; clientId?: string | null } | null;
 }) {
   const [showSetupSteps, setShowSetupSteps] = useState(false);
   const assistant = selectedAssistant(appId);
+  const sameComputer = serverAddress.kind === "this-computer";
+  const loopbackServer = sameComputer && !serverAddress.mcpUrl;
+  const unknownServer = serverAddress.kind === "unknown";
+  const mcpUrl = serverAddress.mcpUrl;
   if (signedOut) {
     return <TaskPage title={SIGNED_OUT_VERDICT} submit={<SignInAgainLink className={primaryActionClass} />} />;
   }
@@ -74,8 +80,13 @@ export function ConnectView({
         intro="Choose the assistant you use. It reads only what you allow."
       >
         <RowGroup label="Your assistant">
-          <AssistantRows />
+          <AssistantRows sameComputer={sameComputer && Boolean(mcpUrl)} />
         </RowGroup>
+        {unknownServer ? (
+          <RowGroup note={SERVER_ADDRESS_UNCHECKED}>
+            <Row external href={keyStorageSetupGuide} name="Server setup guide" />
+          </RowGroup>
+        ) : null}
       </TaskPage>
     );
   // The assistant chosen here selects instructions only. A request is shown as what it says it is, never matched to it.
@@ -200,26 +211,44 @@ export function ConnectView({
     );
   }
   const assistantName = namedAssistantName(assistant);
-  const blocked = assistantNeedsAddress(assistant.id, origin);
+  const blocked = !mcpUrl || assistantNeedsAddressKind(assistant.id, serverAddress.kind);
   const steps: SetupStep[] = [];
-  if (blocked)
+  if (blocked) {
+    const explainLoopback = loopbackServer && assistantName !== undefined && assistantNeedsAddressKind(assistant.id, "this-computer");
     steps.push({
-      title: `Get an address ${assistantName ?? "the app"} can reach`,
+      title: unknownServer ? "Check the server address" : `Get an address ${assistantName ?? "the app"} can reach`,
       state: "current",
       content: (
         <>
           <p className="rr-g-second">
             An address does not open your data. An app still has to ask, and you still have to allow it.
           </p>
-          {remoteAccess}
-          <Row name="Other ways" href="/settings/remote-access" />
+          {explainLoopback ? (
+            <>
+              <p className="rr-g-second">{assistantName} runs on the internet. It cannot reach an address that works only on this computer.</p>
+              <p className="rr-g-second">To use {assistantName}, give this server an address the internet can reach. The server setup guide shows how. If someone else runs this server, ask them.</p>
+            </>
+          ) : null}
+          {unknownServer ? <p className="rr-g-second">{SERVER_ADDRESS_UNCHECKED}</p> : null}
+          {loopbackServer && !assistantNeedsAddressKind(assistant.id, "this-computer") ? (
+            <p className="rr-g-second">DataConnect does not have an address to give this assistant.</p>
+          ) : null}
+          {remoteAccess ?? (
+            <RowGroup note={explainLoopback || unknownServer ? undefined : "If someone else runs this server, ask them."}>
+              <Row external href={keyStorageSetupGuide} name="Server setup guide" />
+            </RowGroup>
+          )}
+          {remoteAccess
+            ? <Row name="Other ways" href="/settings/remote-access" />
+            : null}
         </>
       ),
     });
+  }
   steps.push({
     title: `Add DataConnect in ${assistant.name}`,
     state: blocked ? "later" : "current",
-    content: blocked ? undefined : (
+    content: blocked || !mcpUrl ? undefined : (
       <>
         <ol className="rr-g-steps">
           {assistant.steps.map((step) => (
@@ -227,8 +256,8 @@ export function ConnectView({
           ))}
         </ol>
         {assistant.id === "claude-code"
-          ? <CopyField value={claudeCodeCommand(origin)} label="Command" />
-          : <CopyField value={mcpEndpoint(origin)} label="Server address" />}
+          ? <CopyField value={claudeCodeCommand(mcpUrl)} label="Command" />
+          : <CopyField value={mcpUrl} label="Server address" />}
         {assistant.url ? <Row name={`Open ${assistant.name}`} href={assistant.url} external /> : null}
         {assistant.help ? <Row name={`${assistant.name} help`} href={assistant.help} external /> : null}
       </>

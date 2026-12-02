@@ -211,6 +211,18 @@ export const pageScenes = [
     title: "Add a data source: retry a failed first sign-in package download",
   }),
   defineScene({
+    id: "add-credential-copy",
+    journey: "add-source",
+    pages: [
+      { expect: "Enter your sign-in details", name: "details-picker", path: "/sources/add?source_q=Jellyfin" },
+      { expect: "Your sign-in details are stored encrypted", name: "details-form", path: "/connect/static-secret/jellyfin" },
+      { expect: "Enter a key", name: "key-picker", path: "/sources/add?source_q=YNAB" },
+      { expect: "Paste it here", name: "key-form", path: "/connect/static-secret/ynab" },
+    ],
+    steps: [{ register: ["jellyfin", "ynab"] }],
+    title: "Add a data source: a sign-in form and a single key have different instructions",
+  }),
+  defineScene({
     id: "add-picker-file-source",
     journey: "add-source",
     pages: [
@@ -218,7 +230,7 @@ export const pageScenes = [
       { expect: "Installing", holdFirstAction: true, name: "installing", path: "/sources/add/strava" },
       {
         actions: [{ name: "Strava", role: "link" }],
-        expect: "Choose a file",
+        expect: "DataConnect does not sign in to Strava.",
         name: "form",
         path: "/sources/add?source_q=Strava",
       },
