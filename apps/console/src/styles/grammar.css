@@ -29,14 +29,34 @@
   max-width: var(--page-width);
   margin-inline: auto;
 }
-.rr-g-page[data-page-kind="task"] {
+/* Every page kind starts its column at the same left edge. A task or a document keeps its narrower
+   measure on its own parts, so it never moves the column's origin. */
+.rr-g-page[data-page-kind="task"] > *,
+.rr-g-page[data-page-kind="task"] > .rr-g-page__scroll > * {
   max-width: var(--page-width-task);
 }
-.rr-g-page[data-page-kind="document"] {
+.rr-g-page[data-page-kind="document"] > * {
   max-width: var(--page-width-reading);
 }
 .rr-g-page[data-wide] {
   max-width: none;
+}
+/* A page that fills the window (Chat): the shell's scroller stops scrolling, the page takes its height,
+   and the body takes what the head leaves, so a thread can scroll above a message box pinned at the foot. */
+.rr-content:has(> .rr-g-page[data-fill]) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding-bottom: 0;
+}
+.rr-g-page[data-fill] {
+  flex: 1;
+  min-height: 0;
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.rr-g-page[data-fill] > .rr-g-page__body {
+  min-height: 0;
+  grid-template-rows: minmax(0, 1fr);
 }
 /* A technical page sets raw values (ids, JSON, logs) in monospace at the second-text size. */
 .rr-g-page[data-page-kind="technical"] :is(code, pre, kbd) {
@@ -121,6 +141,11 @@
 .rr-g-page__title {
   margin: 0;
   min-width: 0;
+  /* A title is at most two lines; a record titled by its first sentence ends in an ellipsis. */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
   overflow-wrap: anywhere;
   font-size: var(--text-title);
   font-weight: var(--weight-title);
@@ -146,8 +171,9 @@
 .rr-g-page__state {
   margin: 0;
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+  /* The state sentence, then its one action under it, never beside it. */
+  flex-direction: column;
+  align-items: flex-start;
   gap: var(--gap-inline) var(--gap-form);
   font-size: var(--text-state);
   line-height: var(--leading-state);
@@ -175,6 +201,33 @@
 .rr-g-page__body > * {
   min-width: 0;
 }
+/* biome-ignore lint/correctness/noUnknownFunction: Tailwind v4 resolves theme() during processing. */
+@media (min-width: theme(--breakpoint-sm)) {
+  .rr-g-label-value-grid {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+}
+.rr-g-auto-grid {
+  grid-template-columns: auto 1fr;
+}
+.rr-g-wrap-anywhere {
+  overflow-wrap: anywhere;
+}
+.rr-g-text-body {
+  font-size: var(--text-copy-body);
+  font-weight: var(--weight-copy-body);
+  line-height: var(--leading-copy-body);
+}
+.rr-g-text-small {
+  font-size: var(--text-copy-small);
+  font-weight: var(--weight-copy-small);
+  line-height: var(--leading-copy-small);
+}
+.rr-g-copy-body .pdpp-caption {
+  font-size: var(--text-body);
+  font-weight: var(--text-body--font-weight);
+  line-height: var(--text-body--line-height);
+}
 /* An empty slot (a portal target, a section that rendered nothing) takes no gap. */
 .rr-g-page__body > :empty {
   display: none;
@@ -186,10 +239,21 @@
   gap: var(--gap-stack);
   margin-top: var(--group-gap);
 }
+.rr-g-page:has(> .rr-g-page__scroll) {
+  min-height: 0;
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+.rr-g-page[data-page-kind="task"] > .rr-g-page__scroll {
+  display: grid;
+  align-content: start;
+  min-width: 0;
+  min-height: 0;
+  max-width: none;
+  overflow-y: auto;
+  scroll-padding-block: var(--pad-block);
+}
 .rr-g-page__submit[data-sticky] {
-  position: sticky;
-  bottom: 0;
-  z-index: 1;
+  margin-top: 0;
   padding-block: var(--pad-block) var(--pad-sticky-end);
   background: var(--background);
   border-top: var(--hairline) solid var(--border);
@@ -264,6 +328,10 @@
 @media (min-width: 860px) {
   .rr-g-split {
     grid-template-columns: minmax(0, 1fr) var(--aside-width);
+  }
+  /* The head's action belongs to the main column, so it ends at that column's right edge. */
+  .rr-g-page:has(.rr-g-split) .rr-g-page__title-row {
+    max-width: calc(100% - var(--aside-width) - var(--group-gap));
   }
 }
 
@@ -387,6 +455,11 @@
 .rr-g-group__body > .rr-g-row__more {
   border-top: 0;
 }
+/* Keep the account in “and 2 more” readable on a narrow screen. */
+.rr-g-row__more > .rr-g-second {
+  display: block;
+  overflow-wrap: anywhere;
+}
 /* Under a row with a mark, what it opened starts where the name starts. */
 .rr-g-row[data-mark] + .rr-g-row__more {
   padding-left: calc(var(--row-mark) + var(--row-gap));
@@ -411,6 +484,40 @@
 a.rr-g-row:hover,
 button.rr-g-row:hover {
   background: linear-gradient(var(--muted), var(--muted)) no-repeat center / calc(100% + 2 * var(--gap-inline)) 100%;
+}
+}
+.rr-g-row.rr-g-row--split {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  column-gap: var(--row-gap);
+  padding-block: 0;
+}
+.rr-g-row--split > .rr-g-row {
+  position: static;
+  flex: 1;
+  min-width: 0;
+}
+.rr-g-row--split > .rr-g-row::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.rr-g-row__action {
+  position: relative;
+  pointer-events: none;
+  flex: none;
+  padding-block: var(--row-pad);
+}
+.rr-g-row__action > * {
+  pointer-events: auto;
+}
+@media (hover: hover) and (pointer: fine) {
+.rr-g-row--split:hover {
+  background: linear-gradient(var(--muted), var(--muted)) no-repeat center / calc(100% + 2 * var(--gap-inline)) 100%;
+}
+.rr-g-row--split > .rr-g-row:hover {
+  background: transparent;
 }
 }
 a.rr-g-row:focus-visible,
@@ -454,6 +561,13 @@ button.rr-g-row {
   line-height: var(--leading-second);
   color: var(--muted-foreground);
 }
+@media (min-width: 601px) {
+  .rr-g-row[data-second="one"] .rr-g-row__second {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
 .rr-g-row__trail {
   display: inline-flex;
   align-items: center;
@@ -470,6 +584,42 @@ button.rr-g-row {
   width: var(--icon);
   height: var(--icon);
   color: var(--foreground-faint);
+}
+/* A switch in a row's trailing slot: a track with a knob; the sizes and colours are roles (grammar-tokens.css). */
+.rr-g-switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  width: var(--switch-track-width);
+  height: var(--switch-track-height);
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--pill);
+  background: var(--muted);
+}
+.rr-g-switch[aria-checked="true"] {
+  border-color: var(--primary);
+  background: var(--primary);
+}
+.rr-g-switch::after {
+  content: "";
+  position: absolute;
+  left: var(--switch-inset);
+  width: var(--switch-knob);
+  height: var(--switch-knob);
+  border-radius: var(--pill);
+  background: var(--background);
+  transition: transform var(--duration-press) var(--ease-enter);
+}
+.rr-g-switch[aria-checked="true"]::after {
+  transform: translateX(var(--switch-travel));
+}
+.rr-g-switch:disabled {
+  opacity: 0.6;
+}
+.rr-g-switch:focus-visible {
+  outline: var(--focus-width) solid var(--ring);
+  outline-offset: var(--focus-width);
 }
 /* A list of rows drawn as a list (ul/ol) keeps no bullets or indent of its own. */
 :is(ul, ol).rr-g-group__body {
@@ -652,8 +802,18 @@ button.rr-g-row {
 }
 /* A long value (a command) wraps inside the field rather than widening the page. */
 code.rr-g-copy__value {
+  font-family: var(--font-mono);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+@media (max-width: 600px) {
+  .rr-g-copy {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .rr-g-copy__value {
+    max-width: 100%;
+  }
 }
 .rr-g-copy__button {
   flex: none;
@@ -665,7 +825,7 @@ code.rr-g-copy__value {
   color: var(--foreground);
   cursor: pointer;
   background: transparent;
-  border: var(--hairline) solid var(--border-strong);
+  border: var(--hairline) solid var(--control-border);
   border-radius: var(--radius-control);
 }
 @media (hover: hover) and (pointer: fine) {
@@ -747,6 +907,7 @@ code.rr-g-copy__value {
 }
 /* Filter chips: one height. A chip that opens a filter is a button. */
 button.rr-g-chip {
+  min-height: var(--button-regular);
   max-width: 100%;
   font: inherit;
   font-size: var(--text-second);
@@ -774,6 +935,13 @@ button.rr-g-chip:focus-visible {
   border-radius: var(--pill);
 }
 
+@media (max-width: 600px) {
+  button.rr-g-chip,
+  .rr-g-copy__button {
+    min-height: var(--touch-min);
+  }
+}
+
 /* First-answer path: the shared Steps shape. All sizes derive from grammar tokens. */
 .rr-g-steps-path { list-style: none; padding: 0; margin: 0; }
 .rr-g-steps-path > li { display: grid; grid-template-columns: var(--row-mark) minmax(0, 1fr); gap: var(--row-gap); position: relative; padding-bottom: var(--group-gap); }
@@ -797,3 +965,128 @@ button.rr-g-chip:focus-visible {
 .rr-source-recovery :is(button, a.pdpp-btn) { min-height: var(--button-large); }
 
 .rr-g-record-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 600px) {
+  .rr-g-record-name {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+  }
+  .rr-g-record-second {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+  }
+}
+
+/* A chosen filter: one chip-like line; the words give way (ellipsis), the clear control and the count stay. */
+.rr-g-chosen {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-stack);
+  min-width: 0;
+}
+.rr-g-chosen__chip {
+  min-width: 0;
+  max-width: 100%;
+}
+.rr-g-chosen__words {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rr-g-chosen__clear {
+  display: inline-flex;
+  flex: none;
+  padding: 0;
+  font: inherit;
+  color: var(--muted-foreground);
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+}
+.rr-g-chosen__clear svg {
+  width: var(--text-second);
+  height: var(--text-second);
+}
+.rr-g-chosen__count {
+  flex: none;
+  white-space: nowrap;
+}
+
+/* The filter box over a long list (FilterBox in components/filter-box.tsx): one field, one optional note. */
+.rr-s-filter {
+  display: grid;
+  gap: var(--gap-tight);
+}
+
+.rr-s-filter__input {
+  width: 100%;
+  max-width: var(--filter-width);
+  padding: var(--gap-tight) var(--gap-check);
+  color: var(--foreground);
+  background: var(--background);
+  border: var(--hairline) solid var(--control-border);
+  border-radius: var(--radius-control);
+}
+
+.rr-s-filter__note {
+  margin: 0;
+  font-size: var(--text-second);
+}
+
+/* One line of filters over a technical list (FilterLine in components/filter-line.tsx). */
+.rr-s-filter-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--gap-tight);
+}
+
+.rr-s-filter-line__field {
+  display: grid;
+  gap: var(--gap-tight);
+}
+
+.rr-s-filter-line__label {
+  font-size: var(--text-second);
+  color: var(--muted-foreground);
+}
+
+/* Actions trail a Needs you row on desktop and have their own line on a phone. */
+.rr-g-needs {
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--radius);
+  padding-inline: var(--pad-block);
+}
+.rr-g-split .rr-g-needs + .rr-g-group { margin-top: var(--group-gap); }
+.rr-g-needs-list {
+  display: grid;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.rr-g-need-note { display: block; }
+.rr-g-need-row {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gap-tight);
+  list-style: none;
+  border-bottom: var(--hairline) solid var(--border);
+}
+.rr-g-need-row[data-menu] { padding-right: var(--need-row-menu-clearance); }
+.rr-g-need-row > .rr-g-row { flex: 1 1 var(--need-row-text-width); min-width: 0; }
+.rr-g-need-row > .rr-g-need-action { flex: none; margin: 0; max-width: 100%; }
+@media (max-width: 600px) {
+  .rr-g-need-row { padding-bottom: var(--pad-block); }
+  .rr-g-need-row[data-menu] { padding-right: 0; }
+  .rr-g-need-row > .rr-g-row { flex-basis: 100%; }
+  .rr-g-need-row[data-menu] > .rr-g-row { padding-right: var(--need-row-menu-clearance); }
+  .rr-g-need-row > .rr-g-need-action,
+  .rr-g-need-row > .rr-g-need-action > button { width: 100%; max-width: none; min-height: var(--button-large); }
+}

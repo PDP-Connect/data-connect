@@ -19,6 +19,8 @@
 
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { type ListGroupData, RowGroups } from "./row.tsx";
+import { SupportCopy } from "./support-copy.tsx";
 import { TechnicalDetailsLink } from "./technical-details-link.tsx";
 
 export type Crumb = { href?: string; label: string };
@@ -39,7 +41,7 @@ type FrameProps = {
   action?: ReactNode;
   /** A Task's buttons, last: one filled, any outlined beside it. */
   submit?: ReactNode;
-  /** Keep the Task's buttons in view at the bottom of the window while a long page scrolls. */
+  /** Keep the Task's buttons below its scrollable content. */
   stickySubmit?: boolean;
   /** The href of this page's "Technical details" page, drawn as the foot. */
   technical?: string | undefined;
@@ -48,10 +50,14 @@ type FrameProps = {
    * under "Technical details". The only place a page may fold anything (GRAMMAR.md 7).
    */
   technicalFold?: ReactNode;
+  /** A List's groups of rows as data, drawn with the shared row before `children`. */
+  rows?: readonly ListGroupData[];
   /** The page's element id, for in-page links. */
   id?: string;
   /** The page takes the shell's full width (Explore's rail and feed); every other part is the same. */
   wide?: boolean;
+  /** The body takes the rest of the window's height and the page does not scroll (Chat: the thread scrolls above its message box). */
+  fill?: boolean;
   children?: ReactNode;
 };
 
@@ -59,10 +65,10 @@ function Trail({ items }: { items: readonly Crumb[] }) {
   return (
     <nav aria-label="Breadcrumb">
       <p className="rr-g-page__trail">
-        {items.slice(-2).map((item, index) => (
+        {items.map((item, index) => (
           <span key={`${item.href ?? "here"}:${item.label}`}>
-            {item.href ? <Link href={item.href}>{item.label}</Link> : <span>{item.label}</span>}
-            {index < Math.min(items.length, 2) - 1 ? <span aria-hidden="true"> / </span> : null}
+            {item.href ? <Link href={item.href}>{item.label}</Link> : <span aria-current={index === items.length - 1 ? "page" : undefined}>{item.label}</span>}
+            {index < items.length - 1 ? <span aria-hidden="true"> / </span> : null}
           </span>
         ))}
       </p>
@@ -70,9 +76,10 @@ function Trail({ items }: { items: readonly Crumb[] }) {
   );
 }
 
-function PageFrame({ kind, title, trail, mark, intro, state, action, submit, stickySubmit, technical, technicalFold, id, wide, children }: FrameProps) {
-  return (
-    <div className="rr-g-page" data-page-kind={kind} data-wide={wide ? "" : undefined} id={id}>
+function PageFrame({ kind, title, trail, mark, intro, state, action, submit, stickySubmit, technical, technicalFold, id, wide, fill, rows, children }: FrameProps) {
+  const hasBody = Boolean(children || rows?.length);
+  const content = (
+    <>
       <header className="rr-g-page__head">
         {trail?.length ? <Trail items={trail} /> : null}
         <div className="rr-g-page__title-row">
@@ -85,27 +92,34 @@ function PageFrame({ kind, title, trail, mark, intro, state, action, submit, sti
         {intro ? <p className="rr-g-page__intro">{intro}</p> : null}
         {state ? <div className="rr-g-page__state">{state}</div> : null}
       </header>
-      {children ? <div className="rr-g-page__body">{children}</div> : null}
-      {submit ? <div className="rr-g-page__submit" data-sticky={stickySubmit ? "" : undefined}>{submit}</div> : null}
-      {technical || technicalFold ? (
-        <footer className="rr-g-page__foot">
-          {technical ? <TechnicalDetailsLink href={technical} /> : null}
-          {technicalFold ? (
-            <details className="rr-g-technical">
-              <summary>Technical details</summary>
-              {technicalFold}
-            </details>
-          ) : null}
-        </footer>
+      {hasBody ? <div className="rr-g-page__body">{rows?.length ? <RowGroups groups={rows} /> : null}{children}</div> : null}
+    </>
+  );
+  const foot = technical || technicalFold ? (
+    <footer className="rr-g-page__foot">
+      {technical ? <TechnicalDetailsLink href={technical} /> : null}
+      {technicalFold ? (
+        <details className="rr-g-technical">
+          <summary>Technical details</summary>
+          {technicalFold}
+        </details>
       ) : null}
+    </footer>
+  ) : null;
+  const pinned = Boolean(stickySubmit && submit);
+  return (
+    <div className="rr-g-page" data-page-kind={kind} data-fill={fill ? "" : undefined} data-wide={wide ? "" : undefined} id={id}>
+      {pinned ? <div className="rr-g-page__scroll">{content}</div> : content}
+      {submit ? <div className="rr-g-page__submit" data-sticky={pinned ? "" : undefined}>{submit}</div> : null}
+      {foot}
     </div>
   );
 }
 
-type Common = Omit<FrameProps, "kind" | "mark" | "state" | "action" | "submit" | "stickySubmit">;
+type Common = Omit<FrameProps, "kind" | "mark" | "state" | "action" | "submit" | "stickySubmit" | "rows">;
 
 /** Home, Data sources, Apps, Settings, Tokens, Webhooks... Head, summary, groups of rows. */
-export function ListPage({ summary, action, ...rest }: Common & { summary?: ReactNode; action?: ReactNode }) {
+export function ListPage({ summary, action, ...rest }: Common & { summary?: ReactNode; action?: ReactNode; state?: ReactNode; rows?: readonly ListGroupData[] }) {
   return <PageFrame kind="list" {...rest} action={action} intro={rest.intro ?? summary} />;
 }
 
@@ -129,8 +143,13 @@ export function CheckPage({ verdict, ...rest }: Common & { verdict?: ReactNode }
  * The page "Technical details" opens: ids, raw answers and logs for whoever is helping with a problem.
  * Its own shape: the trail back to its owner, groups of rows and raw values (monospace, folds allowed).
  */
-export function TechnicalPage(props: Common & { mark?: ReactNode }) {
-  return <PageFrame kind="technical" {...props} />;
+export function TechnicalPage({ children, ...props }: Common & { mark?: ReactNode }) {
+  return (
+    <PageFrame kind="technical" {...props}>
+      <SupportCopy kind="technical_details" />
+      {children}
+    </PageFrame>
+  );
 }
 
 /** A page to read, not to act on (Privacy): the head, then prose at reading width. */

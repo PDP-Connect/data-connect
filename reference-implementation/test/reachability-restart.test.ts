@@ -453,20 +453,59 @@ test("late not-found wins over a delayed deadline record", async () => {
   }
 });
 
-test("a late confirmed close settles once and leaves the returned report alone", async () => {
+test("a late confirmed close settles once and leaves the returned report alone", async (t) => {
   let release!: (route: Route) => void;
-  const f = await crashedProcess([attachedOwned], () => new Promise<Route>((resolve) => (release = resolve)));
+  let closeStarted!: () => void;
+  const started = new Promise<void>((resolve) => (closeStarted = resolve));
+  const f = await crashedProcess(
+    [attachedOwned],
+    () =>
+      new Promise<Route>((resolve) => {
+        release = resolve;
+        closeStarted();
+      })
+  );
   try {
     const id = f.operationIds.get("route-1")!;
-    const outcome = await f.service.reconcileAfterRestart(40, f.operations);
+    const real = f.operations;
+    // The late close lands through one journal write: this wrapper is how the
+    // test waits for it, and how it counts how many times it happened.
+    let recordedRecoveries = 0;
+    let recovered!: () => void;
+    const settled = new Promise<void>((resolve) => (recovered = resolve));
+    const journal = {
+      scan: () => real.scan(),
+      recordAbsent: (operationId: string) => real.recordAbsent(operationId),
+      recordCleanupUnconfirmed: (operationId: string, handle: Handle) => real.recordCleanupUnconfirmed(operationId, handle),
+      requestStop: (operationId: string) => real.requestStop(operationId),
+      recordRecovered: async (operationId: string, route: Route) => {
+        recordedRecoveries += 1;
+        const record = await real.recordRecovered(operationId, route);
+        recovered();
+        return record;
+      },
+    };
+    // The pass's deadline is a setTimeout. Freeze it and fire it by hand once
+    // the close is in flight, so "the close is still open at the deadline" is
+    // a fact of this test, not a race against the host's speed.
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const running = f.service.reconcileAfterRestart(40, journal);
+    await started;
+    t.mock.timers.tick(40);
+    const outcome = await running;
     const report = JSON.stringify(outcome);
     release(await confirm(route1));
-    await until(async () => (await f.operations.read(id)).stage === "settled");
+    await settled;
+    t.mock.timers.reset();
     assert.equal(JSON.stringify(outcome), report);
     assert.deepEqual(outcome, { confirmed: [], unconfirmed: ["route-1"] });
-    assert.equal((await f.operations.read(id)).cleanupConfirmed, true);
+    assert.equal(recordedRecoveries, 1);
+    const record = await real.read(id);
+    assert.equal(record.stage, "settled");
+    assert.equal(record.cleanupConfirmed, true);
     await f.turnOn();
   } finally {
+    t.mock.timers.reset();
     await f.cleanup();
   }
 });
@@ -977,6 +1016,18 @@ for (const strong of ["recovered", "absent"] as const) {
   });
 }
 
+test("/state distinguishes an empty address history from an unreadable journal", async () => {
+  const f = await crashedProcess([], confirm);
+  try {
+    const call = await ownerApi(f);
+    assert.equal((await call("GET", "/state")).data.hasAddressHistory, false);
+    f.operations.scan = async () => ({ records: [], unreadable: 1 });
+    assert.equal((await call("GET", "/state")).data.hasAddressHistory, null);
+  } finally {
+    await f.cleanup();
+  }
+});
+
 test("/state answers degraded, never all-clear, when the journal listing fails or never answers", async () => {
   const f = await crashedProcess([attachedOwned], confirm);
   try {
@@ -984,18 +1035,20 @@ test("/state answers degraded, never all-clear, when the journal listing fails o
     const healthy = (await call("GET", "/state")).data;
     assert.equal(healthy.journalScan, "ok");
     assert.equal(healthy.operationsAvailable, true);
-    f.operations.list = async () => {
+    assert.equal(healthy.hasAddressHistory, true);
+    f.operations.scan = async () => {
       throw new Error("disk");
     };
     const rejected = await settleWithin(call("GET", "/state"), 2000);
     assert.notEqual(rejected, "hung");
     assert.equal((rejected as { data?: { journalScan: string } }).data?.journalScan, "unavailable", JSON.stringify(rejected));
     assert.equal((rejected as { data: { operationsAvailable: boolean } }).data.operationsAvailable, false);
-    f.operations.list = () => new Promise<never>(() => {});
+    f.operations.scan = () => new Promise<never>(() => {});
     const stalled = await settleWithin(call("GET", "/state"), 2000);
     assert.notEqual(stalled, "hung");
     assert.equal((stalled as { data?: { journalScan: string } }).data?.journalScan, "unavailable", JSON.stringify(stalled));
     assert.equal((stalled as { data: { operationsAvailable: boolean } }).data.operationsAvailable, false);
+    assert.equal((stalled as { data: { hasAddressHistory: boolean | null } }).data.hasAddressHistory, null);
     // An in-memory route the service still tracks must not make the degraded
     // answer await a per-route journal read: the bounded list is /state's only
     // journal source, so its attribution and stop intent stay unknown.

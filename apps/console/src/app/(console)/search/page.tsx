@@ -128,7 +128,11 @@ function SearchPageView({ data, query }: { data: SearchResult | null; query: str
   } else if (query && data) {
     statusMessage = (
       <p className="pdpp-caption mb-5 text-muted-foreground">
-        Nothing found for <span className="text-foreground">{query}</span>.
+        No match for <span className="text-foreground">{query}</span>. Try another ID, or{" "}
+        <Link className="underline underline-offset-2 hover:text-foreground" href={dashboardRoutes.section.explore}>
+          search record text in Explore
+        </Link>
+        .
       </p>
     );
   } else if (!query) {
@@ -147,7 +151,7 @@ function SearchPageView({ data, query }: { data: SearchResult | null; query: str
     <ListPage
       intro={`Search for a sync, an app, or an activity entry by ID. Search record text in Explore.${query && data ? ` ${results.toLocaleString()} found.` : ""}`}
       title="Search"
-      trail={[{ href: dashboardRoutes.section.explore, label: "Explore" }, { label: "Search" }]}
+
     >
 
       <form className="rr-g-form" method="get">

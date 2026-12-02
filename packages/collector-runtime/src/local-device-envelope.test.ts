@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
   buildLocalDeviceIngestBatchRequest,
@@ -180,6 +183,35 @@ const envelopeFixture = {
 };
 const fixtureSource = "fixture-source";
 
+test("canonical hashing rejects a non-JSON numeric value before returning a digest", () => {
+  assert.throws(() => hashCanonicalJson({ count: 1n }), {
+    message: /BigInt/,
+    name: "TypeError",
+  });
+  assert.match(hashCanonicalJson({ count: "1" }), /^[a-f0-9]{64}$/);
+});
+
+test("record normalization propagates a connector data read failure and accepts a corrected retry", () => {
+  const readFailure = new Error("could not read synthetic connector data");
+  const input = { ...envelopeFixture, sourceInstanceId: fixtureSource };
+  assert.throws(
+    () =>
+      buildLocalDeviceRecordEnvelope({
+        ...input,
+        record: {
+          ...input.record,
+          data: {
+            get id(): string {
+              throw readFailure;
+            },
+          },
+        },
+      }),
+    (error: unknown) => error === readFailure
+  );
+  assert.equal(buildLocalDeviceRecordEnvelope(input).record_key, "fixture-record");
+});
+
 test("local-device builders require a nonblank source instance identity", () => {
   const envelope = buildLocalDeviceRecordEnvelope({ ...envelopeFixture, sourceInstanceId: fixtureSource });
   const batchFixture = { ...envelopeFixture, records: [envelope] };
@@ -239,4 +271,169 @@ test("local-device builders keep a valid source identity byte-for-byte, includin
   });
   assert.equal(batch.source_instance_id, spaced);
   assert.equal(batch.body_hash, hashCanonicalJson([{ ...plain, source_instance_id: spaced }]));
+});
+
+test("local-device batch commits to envelope order and preserves that order on the wire", () => {
+  const first = buildLocalDeviceRecordEnvelope({ ...envelopeFixture, sourceInstanceId: fixtureSource });
+  const second = buildLocalDeviceRecordEnvelope({
+    ...envelopeFixture,
+    record: { ...envelopeFixture.record, key: "second" },
+    sourceInstanceId: fixtureSource,
+  });
+  const build = (records: readonly (typeof first)[]) =>
+    buildLocalDeviceIngestBatchRequest({ ...envelopeFixture, records, sourceInstanceId: fixtureSource });
+  const forward = build([first, second]);
+  const reverse = build([second, first]);
+  assert.deepEqual(
+    forward.records.map((record) => record.record_key),
+    [first.record_key, "second"]
+  );
+  assert.deepEqual(
+    reverse.records.map((record) => record.record_key),
+    ["second", first.record_key]
+  );
+  assert.notEqual(forward.body_hash, reverse.body_hash);
+});
+
+test("envelope-only metadata changes the batch hash without leaking into records", () => {
+  const envelope = buildLocalDeviceRecordEnvelope({ ...envelopeFixture, sourceInstanceId: fixtureSource });
+  const original = buildLocalDeviceIngestBatchRequest({
+    ...envelopeFixture,
+    records: [envelope],
+    sourceInstanceId: fixtureSource,
+  });
+  const changed = buildLocalDeviceIngestBatchRequest({
+    ...envelopeFixture,
+    records: [{ ...envelope, body_hash: `${envelope.body_hash}-changed` }],
+    sourceInstanceId: fixtureSource,
+  });
+  assert.deepEqual(changed.records, original.records);
+  assert.notEqual(changed.body_hash, original.body_hash);
+});
+
+test("an empty local-device batch has a stable hash and a real empty wire list", () => {
+  const batch = buildLocalDeviceIngestBatchRequest({
+    ...envelopeFixture,
+    records: [],
+    sourceInstanceId: fixtureSource,
+  });
+  assert.deepEqual(batch.records, []);
+  assert.equal(batch.body_hash, hashCanonicalJson([]));
+  assert.equal(batch.source_instance_id, fixtureSource);
+});
+
+test("canonical JSON keeps array order and serializes undefined array slots as null", () => {
+  // Built from entries so the keys stay out of order; canonicalJson must sort them.
+  const unsorted = Object.fromEntries([
+    ["z", 1],
+    ["a", 2],
+  ]);
+  assert.equal(canonicalJson([undefined, unsorted, null]), '[null,{"a":2,"z":1},null]');
+  assert.notEqual(hashCanonicalJson(["a", "b"]), hashCanonicalJson(["b", "a"]));
+});
+
+const localeEnvelope = {
+  collection_boundary: "unscoped",
+  commit_id: "commit-1",
+  connector_id: "example",
+  connector_instance_id: "cin-1",
+  device_id: "dev-1",
+  run_id: "run-1",
+  source_instance_id: "src-1",
+  state_delta: { a: { cursor: 1 }, z: { cursor: 2 } },
+  terminal_facts: [],
+  version: 1 as const,
+};
+
+function canonicalInLocale(locale: string, streams: string[]): string {
+  const moduleUrl = new URL("./local-device-envelope.ts", import.meta.url).href;
+  const input = {
+    ...localeEnvelope,
+    terminal_facts: streams.map((stream) => ({ coverage_statuses: ["collected"], stream })),
+  };
+  return execFileSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `import { canonicalTerminalRunCommitEnvelope } from ${JSON.stringify(moduleUrl)}; process.stdout.write(JSON.stringify(canonicalTerminalRunCommitEnvelope(${JSON.stringify(input)})));`,
+    ],
+    { encoding: "utf8", env: { ...process.env, LANG: locale, LC_ALL: locale } }
+  );
+}
+
+for (const locale of ["da_DK.UTF-8", "cs_CZ.UTF-8"]) {
+  test(`terminal commit bytes use code-unit order on ${locale} hosts`, () => {
+    const streams = ["data", "chats", "b", "aab", "channels"];
+    const english = canonicalInLocale("en_US.UTF-8", streams);
+    assert.equal(canonicalInLocale(locale, streams), english);
+    assert.deepEqual(
+      JSON.parse(english).terminal_facts.map((fact: { stream: string }) => fact.stream),
+      ["aab", "b", "channels", "chats", "data"]
+    );
+  });
+}
+
+for (const locale of ["da_DK.UTF-8", "cs_CZ.UTF-8"]) {
+  test(`coverage fact (v2) bytes use code-unit order on ${locale} hosts`, () => {
+    const moduleUrl = new URL("./local-device-envelope.ts", import.meta.url).href;
+    const input = {
+      ...localeEnvelope,
+      terminal_facts: ["data", "chats", "b", "aab"].map((stream) => ({
+        scoped: false,
+        stores: ["data", "chats", "b", "aab"].map((store) => ({ status: "collected", store })),
+        stream,
+      })),
+      version: 2,
+    };
+    const run = (lang: string) =>
+      execFileSync(
+        process.execPath,
+        [
+          "--input-type=module",
+          "-e",
+          `import { canonicalTerminalRunCommitEnvelope } from ${JSON.stringify(moduleUrl)}; process.stdout.write(JSON.stringify(canonicalTerminalRunCommitEnvelope(${JSON.stringify(input)})));`,
+        ],
+        { encoding: "utf8", env: { ...process.env, LANG: lang, LC_ALL: lang } }
+      );
+    const english = run("en_US.UTF-8");
+    assert.equal(run(locale), english);
+    const facts = JSON.parse(english).terminal_facts;
+    assert.deepEqual(
+      facts.map((fact: { stream: string }) => fact.stream),
+      ["aab", "b", "chats", "data"]
+    );
+    assert.deepEqual(
+      facts[0].stores.map((entry: { store: string }) => entry.store),
+      ["aab", "b", "chats", "data"]
+    );
+  });
+}
+
+test("published stream names preserve the English-host v1 digest", () => {
+  const canonical = canonicalInLocale("en_US.UTF-8", [
+    "chats",
+    "channels",
+    "channel_stats",
+    "cache_inventory",
+    "attachments",
+    "search_history",
+    "watch_history",
+  ]);
+  assert.equal(
+    createHash("sha256").update(canonical).digest("hex"),
+    "39793e9c83730fa43c4da360662110851c8eec7229ffdf77cf2f3b75eb6c5ef7"
+  );
+  assert.equal(JSON.parse(canonical).version, 1);
+});
+
+test("collector canonicalizer is byte-identical to the server vendor's pdpp source", () => {
+  const tarball = new URL(
+    "../../../reference-implementation/vendor/pdpp-reference-contract-0.1.0.tgz",
+    import.meta.url
+  );
+  const canonicalSource = execFileSync("tar", ["xOf", tarball.pathname, "package/src/common/terminal-run-commit.ts"], {
+    encoding: "utf8",
+  });
+  assert.equal(readFileSync(new URL("./terminal-run-commit.ts", import.meta.url), "utf8"), canonicalSource);
 });

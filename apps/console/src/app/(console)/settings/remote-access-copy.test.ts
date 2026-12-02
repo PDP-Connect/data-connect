@@ -978,7 +978,7 @@ test("provider detection shows its checked time and stale state; subsequent cata
     }] }),
   });
   await withScreen((url, body) => { paths.push(url); return base(url, body); }, async ({ container, act: run, settle }) => {
-    assert.match(container.textContent ?? "", /Provider checked .*\(stale\)/);
+    assert.ok(container.textContent?.includes(`Checked at ${formatLocalTime(isoA)}. Check again.`));
     assert.equal(paths.filter(path => path === "/catalog?refresh=true").length, 1);
     for (let n = 0; n < 3; n++) {
       await run(async () => t.mock.timers.tick(3000));

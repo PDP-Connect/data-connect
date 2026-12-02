@@ -12,11 +12,15 @@ import { fileURLToPath } from "node:url";
 import pg from "pg";
 import { RUN_AUTHORITY_SCHEMA } from "../scripts/test-accounting/inventory.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
+import { configuredPostgresRestoreUrl, configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const { Client } = pg;
 const repoRoot = dirname(dirname(fileURLToPath(import.meta.url)));
-const baseUrl = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
-const restoreUrl = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_RESTORE_URL);
+const baseUrl = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
+const restoreUrl = dedicatedPostgresTestUrl(
+  configuredPostgresRestoreUrl,
+  "PDPP_TEST_POSTGRES_RESTORE_URL"
+);
 const skipReason = baseUrl && restoreUrl ? false : "set dedicated primary and restore URLs";
 
 type SignalResult = { code: number | null; output: string };

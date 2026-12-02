@@ -90,7 +90,8 @@ async function withScreen<T>(
     alerts: () => number;
     buttons: () => string[];
   }) => Promise<T>,
-  technical = false
+  technical = false,
+  assistantName?: string
 ): Promise<T> {
   const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost" });
   Object.assign(globalThis, { React, window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true, Element: dom.window.Element, HTMLElement: dom.window.HTMLElement, HTMLButtonElement: dom.window.HTMLButtonElement });
@@ -105,7 +106,7 @@ async function withScreen<T>(
   }) as typeof requestReachability;
   const settle = () => act(async () => {});
   try {
-    await act(async () => root.render(createElement(RemoteAccessSetting, { request, appVersion: "0.0.0-test", technical })));
+    await act(async () => root.render(createElement(RemoteAccessSetting, { request, appVersion: "0.0.0-test", technical, assistantName })));
     await settle();
     return await run({
       calls,
@@ -176,6 +177,7 @@ test("a folder outside DataConnect's own directory shows the command to copy and
   await withScreen(handler, async ({ calls, mainText, buttons }) => {
     assert.match(mainText(), UNSAFE_WORDS);
     assert.ok(!mainText().includes(command));
+    assert.match(mainText(), /Remove write access for other accounts from the affected folder, then try again\./);
     assert.ok(!buttons().includes("Fix permissions"));
     assert.ok(!buttons().includes("Copy command"));
     assert.ok(!calls.some((call) => call.url === "/state-paths/fix"));
@@ -238,7 +240,7 @@ test("when some paths are not fixable, the command shows once with one sentence"
     assert.ok(buttons().includes("Fix permissions"));
     assert.ok(!buttons().includes("Copy command"));
     assert.ok(!mainText().includes(command));
-    assert.match(mainText(), /folder permissions/);
+    assert.match(mainText(), /Remove write access for other accounts/);
     assert.doesNotMatch(mainText(), /Others need a command/);
   });
 });
@@ -249,7 +251,7 @@ test("a background service that is down says so, copies diagnostics, and shows n
   await withScreen(host({ "/catalog": fail("host_supervisor_unavailable") }), async ({ mainText, text, buttons }) => {
     // RAISE rule 6: one failure sentence is followed by its next step.
     assert.match(mainText(), /DataConnect's background service isn't running\./);
-    assert.match(mainText(), /Quit and reopen DataConnect\./);
+    assert.match(mainText(), /On the computer that hosts DataConnect, quit and reopen the desktop app\./);
     assert.doesNotMatch(mainText(), SNAKE);
     assert.ok(buttons().includes("Copy details for support"));
     assert.doesNotMatch(text(), /Code: host_supervisor_unavailable/);
@@ -389,10 +391,88 @@ test("the real host's unsafe-folder error becomes the permissions card with its 
   });
 });
 
-test("boot listing timeout shows possibly live and offers a recovery check", async () => {
+const headlessHostSettings = ok({ known: false, reason: "host-supervisor-unavailable" });
+
+test("a fresh server reports that it has no remote address and offers setup", async () => {
+  const handler = host({ "/host-settings": headlessHostSettings, "/state": ok({
+    ...idleState,
+    journalScan: "ok",
+    journalUnreadable: 0,
+    hasAddressHistory: false,
+    lifecycle: { cleanup: "none", handle: null, phase: "inactive" },
+    operations: [],
+    operationsAvailable: true,
+  }) });
+  await withScreen(handler, async ({ mainText, buttons }) => {
+    assert.match(mainText(), /This server has no address yet\./);
+    assert.match(mainText(), /Choose whether to use DataConnect from your phone or with an app\./);
+    assert.doesNotMatch(mainText(), /earlier address|already changing|possibly live/i);
+    assert.ok(!buttons().includes("Check earlier addresses"));
+  });
+});
+
+test("the next step uses the name of the selected assistant", async () => {
+  await withScreen(host(), async ({ mainText }) => {
+    assert.match(mainText(), /Choose whether to use DataConnect from your phone or with Claude\./);
+  }, false, "Claude");
+});
+
+test("an empty journal during startup checking does not imply an earlier address", async () => {
+  await withScreen(host({ "/host-settings": headlessHostSettings, "/state": ok({
+    ...idleState,
+    hasAddressHistory: false,
+    recovery: { pending: true, blockedBy: null, actions: [] },
+  }) }), async ({ calls, mainText }) => {
+    assert.doesNotMatch(mainText(), /earlier address|possibly live/i);
+    assert.match(mainText(), /This server has no address yet\./);
+    assert.ok(!calls.some((call) => call.url === "/drafts"));
+  });
+});
+
+test("a fresh server with a timed-out startup check offers to check remote access before setup", async () => {
   let checked = false;
   await withScreen(host({
-    "/state": () => ok({ ...idleState, recovery: { pending: false, blockedBy: checked ? null : "recovery_timed_out", actions: checked ? [] : ["check"] } }),
+    "/host-settings": headlessHostSettings,
+    "/state": () => ok({
+      ...idleState,
+      hasAddressHistory: false,
+      lifecycle: checked ? undefined : { cleanup: "unconfirmed", handle: null, reason: "unknown-possibly-live" },
+      recovery: checked ? undefined : { pending: false, blockedBy: "recovery_timed_out", actions: ["check"] },
+    }),
+    "/drafts/d-1/commit": () => checked ? ok(draft.configuration) : fail("configuration_in_use"),
+    "/recovery/check": () => { checked = true; return ok({ closed: 0, failed: 0, reproved: 0 }); },
+  }), async ({ calls, mainText, press }) => {
+    assert.doesNotMatch(mainText(), /already changing|earlier address|possibly live|couldn't confirm that your address closed/i);
+    assert.match(mainText(), /This server has no address yet\./);
+    assert.ok(!calls.some((call) => call.url === "/drafts"));
+    await press(/^Check remote access$/);
+    assert.ok(calls.some((call) => call.url === "/drafts/d-1/commit"));
+  });
+});
+
+test("an unsafe folder on a headless server explains how to fix it without a repair button", async () => {
+  await withScreen(host({
+    "/catalog": fail("unsafe_state_path"),
+    "/host-settings": headlessHostSettings,
+    "/state": ok({
+      ...idleState,
+      hasAddressHistory: false,
+      recovery: { pending: false, blockedBy: "recovery_timed_out", actions: ["check"] },
+    }),
+    "/state-paths": fail("host_runtime_unavailable"),
+  }), async ({ mainText, buttons }) => {
+    assert.match(mainText(), UNSAFE_WORDS);
+    assert.match(mainText(), /Check the DataConnect data folder and the folders above it\./);
+    assert.ok(!buttons().includes("Fix permissions"));
+    assert.ok(!buttons().includes("Check remote access"));
+    assert.ok(buttons().includes("Try again"));
+  });
+});
+
+test("boot listing timeout with address history shows possibly live and offers a recovery check", async () => {
+  let checked = false;
+  await withScreen(host({
+    "/state": () => ok({ ...idleState, hasAddressHistory: true, recovery: { pending: false, blockedBy: checked ? null : "recovery_timed_out", actions: checked ? [] : ["check"] } }),
     "/recovery/check": () => { checked = true; return ok({ closed: 0, failed: 0, reproved: 0 }); },
   }), async ({ mainText, press, calls }) => {
     assert.match(mainText(), /Unknown, possibly live/);
@@ -408,6 +488,7 @@ test("an unrelated unconfirmed cleanup does not hide the earlier-address warning
     "/state": ok({
       ...idleState,
       lifecycle: { cleanup: "unconfirmed", handle: { id: "route-1" } },
+      hasAddressHistory: true,
       recovery: { pending: false, blockedBy: "recovery_timed_out", actions: ["check"] },
     }),
   });
@@ -419,7 +500,7 @@ test("an unrelated unconfirmed cleanup does not hide the earlier-address warning
 
 test("a failed earlier-address check shows the page's error and the button works again", async () => {
   const handler = host({
-    "/state": ok({ ...idleState, recovery: { pending: false, blockedBy: "recovery_timed_out", actions: ["check"] } }),
+    "/state": ok({ ...idleState, hasAddressHistory: true, recovery: { pending: false, blockedBy: "recovery_timed_out", actions: ["check"] } }),
     "/recovery/check": fail("service_unavailable"),
   });
   await withScreen(handler, async ({ press, alerts, buttons, settle }) => {
@@ -434,7 +515,7 @@ test("the earlier-address check cannot be sent twice while it is pending", async
   let release: (value: Result) => void = () => {};
   const pending = new Promise<Result>((resolve) => { release = resolve; });
   const handler = host({
-    "/state": ok({ ...idleState, recovery: { pending: false, blockedBy: "recovery_timed_out", actions: ["check"] } }),
+    "/state": ok({ ...idleState, hasAddressHistory: true, recovery: { pending: false, blockedBy: "recovery_timed_out", actions: ["check"] } }),
     "/recovery/check": () => pending,
   });
   await withScreen(handler, async ({ press, calls, settle }) => {

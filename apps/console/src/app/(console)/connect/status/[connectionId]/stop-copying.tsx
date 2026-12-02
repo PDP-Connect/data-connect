@@ -4,13 +4,17 @@
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { cancelRunAction } from "../../../syncs/[runId]/actions.ts";
+import { NO_NAME_FALLBACK } from "../../../lib/connection-display-name.ts";
 import { WentWrong } from "../../../sources/add/connect-parts.tsx";
+import { firstSyncWords as words } from "../../../lib/source-status-words.ts";
 import { Button, buttonClass } from "../../../components/button.tsx";
 export function StopCopying({
+	intent = "sync",
 	name,
 	runId,
 	preview = false,
 }: {
+	intent?: "copy" | "sync";
 	name: string;
 	runId: string;
 	preview?: boolean;
@@ -42,12 +46,13 @@ export function StopCopying({
 		<div>
 			{message ? (
 				<>
-					<p role="alert">The copy could not be stopped. Try again.</p>
-					<WentWrong message={message} />
+					<p role="alert">Couldn’t stop the sync. Try again.</p>
+					{intent === "sync" ? <WentWrong message={message} /> : null}
 				</>
 			) : null}
 			{confirming ? (
 				<StopCopyingQuestion
+					intent={intent}
 					name={name}
 					onKeepGoing={() => setConfirming(false)}
 					onStop={stop}
@@ -59,33 +64,34 @@ export function StopCopying({
 					onClick={() => setConfirming(true)}
 					type="button"
 				>
-					Stop
+					{intent === "copy" ? words.stopCopying : "Stop"}
 				</button>
 			)}
 		</div>
 	);
 }
 export function StopCopyingQuestion({
+	intent = "sync",
 	name,
 	onKeepGoing,
 	onStop,
 	pending = false,
 }: {
+	intent?: "copy" | "sync";
 	name: string;
 	onKeepGoing: () => void;
 	onStop: () => void;
 	pending?: boolean;
 }) {
+	const source = name.trim() && name !== NO_NAME_FALLBACK ? name : null;
+	const title = intent === "copy" ? words.stopQuestion(source) : `Stop syncing ${source ?? NO_NAME_FALLBACK}?`;
 	return (
 		<div
-			aria-label={`Stop copying ${name}?`}
+			aria-label={title}
 			className="grid gap-3 rounded-md border border-border p-4"
 			role="alertdialog"
 		>
-			<p>
-				Stop copying {name}? What has been copied so far is kept. You can start
-				again any time.
-			</p>
+			<p>{title} DataConnect keeps the records already copied.</p>
 			<div className="flex gap-2">
 				<Button tone="danger"
 					disabled={pending}

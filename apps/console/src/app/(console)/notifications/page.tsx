@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { Metadata } from "next";
-import Link from "next/link";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { WebPushSettings } from "@/app/(console)/components/web-push-settings.tsx";
 import { SupportCopy } from "../components/support-copy.tsx";
@@ -10,7 +9,7 @@ import { ReferenceServerUnreachableError } from "../lib/owner-token.ts";
 import { getWebPushConfig, listWebPushSubscriptions } from "../lib/ref-client.ts";
 import type { ReactNode } from "react";
 import { ListPage } from "../components/page-kinds.tsx";
-import { settingsTrail } from "../settings/settings-trail.ts"
+import { settingsTrail } from "../settings/settings-trail.ts";
 
 export const dynamic = "force-dynamic";
 
@@ -47,9 +46,9 @@ export default async function NotificationsPage({ searchParams }: { searchParams
       <RecordroomShellWithPalette>
         <NotificationsFrame>
           <p>
-            This could not be loaded. <Link className="text-primary underline" href="/notifications">Try again</Link>.
+            Couldn’t load notification settings. <a className="text-primary underline" href="/notifications">Try again</a>.
           </p>
-          <SupportCopy details={loadError} />
+          <SupportCopy kind="load_failed" />
         </NotificationsFrame>
       </RecordroomShellWithPalette>
     );
@@ -66,7 +65,7 @@ export default async function NotificationsPage({ searchParams }: { searchParams
 
 function NotificationsFrame({ children }: { children: ReactNode }) {
   return (
-    <ListPage intro="A message on this device when a sync needs you." title="Notifications" trail={settingsTrail("Notifications")}>
+    <ListPage intro="A message on this device when a data source needs you." title="Notifications" trail={settingsTrail("Notifications")}>
       {children}
     </ListPage>
   );

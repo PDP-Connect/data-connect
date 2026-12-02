@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { resolveOperatorTrustConfig } from "../server/client-trust-registry.ts";
 import { escapeHtml, renderKeyValueList } from "../server/hosted-ui.ts";
-import { buildConsentClientDisplay, renderPendingGrantConsentHtml, renderHostedMcpSourceSelection, type ConsentUiRenderer } from "../server/routes/as-consent-ui-helpers.ts";
+import { buildConsentClientDisplay, renderPendingGrantConsentHtml, renderHostedMcpSourceSelection, renderSingleConsentIdentity, type ConsentUiRenderer } from "../server/routes/as-consent-ui-helpers.ts";
 const ui: ConsentUiRenderer = {
   escapeHtml, renderKeyValueList,
   renderActionRow: () => "", renderHostedDocument: ({ body }) => body,
@@ -13,6 +13,19 @@ const ui: ConsentUiRenderer = {
 };
 const operatorClient = { client_id: "registered-app", registration_mode: "pre_registered", client_display: { name: "Self-reported name" } };
 const domainClient = { client_id: "https://example.com/client.json", registration_mode: "client_id_metadata_document", client_display: { name: "Example" } };
+
+test("server approval headings and identity shorten a 500-character app name", () => {
+  const name = "W".repeat(500);
+  const shortened = `${"W".repeat(59)}…`;
+  for (const base of [operatorClient, domainClient]) {
+    const client = { ...base, client_display: { name } };
+    const pending = { request: { client, selection: { streams: [{ name: "records" }] }, source_binding: { id: "example", kind: "connector" } } };
+    const html = renderPendingGrantConsentHtml(pending as never, "request", null, "csrf", "DataConnect", ui);
+    assert.ok(html.includes(`<h1><bdi>${shortened}</bdi> wants to read`));
+    assert.ok(html.includes(`<p><bdi>${shortened}</bdi></p>`));
+    assert.ok(!html.includes("W".repeat(60)));
+  }
+});
 
 test("an explicit operator trust list vouches for the matching client's display", () => {
   const config = resolveOperatorTrustConfig({ trustedClients: [{ client_id: "registered-app", client_name: "Operator-approved name" }] });
@@ -41,3 +54,30 @@ for (const [client, verified] of [[domainClient, true], [operatorClient, false]]
     }
   });
 }
+
+test("a metadata-document app without its own name keeps the missing-name notice when an operator name is not displayed", () => {
+  const client = { client_id: "https://example.com/client.json", registration_mode: "client_id_metadata_document" };
+  const config = resolveOperatorTrustConfig({ trustedClients: [{ client_id: client.client_id, client_name: "Operator-approved name" }] });
+  const display = buildConsentClientDisplay(client, ui, config);
+  assert.notEqual(display.displayName, "Operator-approved name");
+  assert.equal(display.nameNotice, "This app did not provide a name.");
+});
+
+test("operator approval does not verify a client's displayed domain", () => {
+  const registered = { ...operatorClient, client_id: "https://operator.example/client" };
+  const config = resolveOperatorTrustConfig({ trustedClients: [{ client_id: registered.client_id }] });
+  const client = buildConsentClientDisplay(registered, ui, config);
+  assert.equal(client.domainLabel, "operator.example");
+  assert.equal(client.verifiedDomain, null);
+  const html = renderSingleConsentIdentity(client, ui, "");
+  assert.match(html, /Verified by this server/);
+  assert.doesNotMatch(html, /Verified domain/);
+});
+
+test("a URL client that has no domain verification still displays its domain", () => {
+  const client = { ...operatorClient, client_id: "https://unverified.example/client" };
+  const pending = { request: { client, selection: { streams: [{ name: "records" }] }, source_binding: { id: "example", kind: "connector" } } };
+  const html = renderPendingGrantConsentHtml(pending as never, "request", null, "csrf", "DataConnect", ui);
+  assert.match(html, /class="hosted-ui-client-trust"><bdi>unverified\.example · not verified<\/bdi>/);
+  assert.doesNotMatch(html, /Verified domain|Verified by this server/);
+});

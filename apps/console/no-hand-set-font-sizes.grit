@@ -1,0 +1,10 @@
+language js;
+
+`<$_ className="$classes" />` as $element where {
+  $classes <: r".*text-\[.*",
+  register_diagnostic(
+    span = $element,
+    message = "Use a shared text role instead of a bracketed font size",
+    severity = "error"
+  )
+}

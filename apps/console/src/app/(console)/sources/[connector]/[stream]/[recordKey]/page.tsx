@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { navTrail } from "../../../../components/navigation-trail.ts";
 import { optionalServerData } from "../../../../lib/server-read.ts";
 import type { FeedStream } from "@pdpp/connector-protocol";
 import {
@@ -14,12 +15,15 @@ import {
 import { partExpansionNames, presentRecordParts, readWithOptionalParts } from "./record-parts.ts";
 import { RecordRow } from "../../../../components/record-row.tsx";
 import { recordDateText, recordFieldEntries } from "./record-fields.ts";
+import { RecordDate } from "./record-date.tsx";
+import { readPersonOffset } from "../../../../history/server-day.ts";
 import { Field } from "../../../../components/field.tsx";
 import { Row, RowGroup } from "../../../../components/row.tsx";
 import { ThingPage, TechnicalPage } from "../../../../components/page-kinds.tsx";
 import { buildPeekFields } from "@pdpp/operator-ui/components/views/explorer-utils";
+import { pickSearchDisplayTimestamp, recordEventTime } from "@pdpp/operator-ui/lib/search-record-timestamps";
 import { declaredRolesFromCapabilities } from "@pdpp/operator-ui/explore/explore-data-assembler";
-import { exploreRecordTime, exploreRecordSecond } from "../../../../explore/explore-presentation.ts";
+import { exploreRecordCalendarDate, exploreRecordSecond } from "../../../../explore/explore-presentation.ts";
 import { notFound } from "next/navigation";
 import { RecordInspector } from "@/app/(console)/components/record-inspector.tsx";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
@@ -186,8 +190,13 @@ export default async function RecordDetailPage({
       }
     : null;
   const semanticTs = pickSemanticTimestamp(tsMetadata, record.data);
-  const sourceUpdatedAt = semanticTs ? exploreRecordTime(semanticTs.value) : "";
-  const updatedAt = sourceUpdatedAt || exploreRecordTime(record.emitted_at);
+  const initialOffset = await readPersonOffset();
+  const now = Date.now();
+  const declaredRoles = declaredRolesFromCapabilities(fieldCapabilities);
+  const display = pickSearchDisplayTimestamp({ data: record.data, emittedAt: record.emitted_at, metadata: tsMetadata });
+  const displayAt = exploreRecordCalendarDate(display.value) ? display.value : record.emitted_at;
+  const sourceUpdatedAt = recordEventTime(displayAt, record.data, declaredRoles);
+  const updatedAt = <RecordDate initialOffset={initialOffset} value={sourceUpdatedAt} />;
   const inspectorRecord = {
     bodyJson: JSON.stringify(record.data, null, 2),
     connectionDisplayName: sourceLabel,
@@ -212,7 +221,6 @@ export default async function RecordDetailPage({
   // below (NOT a second inline copy of the view logic). The cell leads with the declared
   // title when present, else the first honest generic field, else the record key rendered
   // quiet/derived — never a raw uuid styled as an authored title.
-  const declaredRoles = declaredRolesFromCapabilities(fieldCapabilities);
   const declaredTypes = deriveDeclaredFieldTypes({ field_capabilities: recordMetadata?.field_capabilities });
   const detailKind = classifyRecordKind(streamName, record.data, declaredTypes, undefined, declaredRoles).kind;
   const detailPreview = recordTitlePreview(
@@ -221,6 +229,7 @@ export default async function RecordDetailPage({
     streamName,
     recordLabel
   );
+  const detailRecordLabel = recordLabel ?? sourceRecordLabel(streamName, connectorStreams as never);
   // The reliable, server-declared image signal (declared blob field with a usable
   // fetch_url) — the SAME signal the inspector resolves; passed to the cell so the H1
   // shows the image mark from a reliable signal, never a preview sniff.
@@ -261,7 +270,7 @@ export default async function RecordDetailPage({
 
   return (
     <RecordroomShellWithPalette>
-      {technical ? <TechnicalPage title="Technical details" trail={[{ href: `${streamHref}/${encodeURIComponent(recordId)}`, label: detailPreview.title ?? "Record" }]}>
+      {technical ? <TechnicalPage intro="Ids and raw values for whoever is helping you with a problem." title="Technical details for this record" trail={navTrail("/sources", { href: `${streamHref}/${encodeURIComponent(recordId)}`, label: detailPreview.title ?? "Record" }, { label: "Technical details" })}>
 
       <RecordInspector
         fieldLabels={manifestFieldLabels(childManifestStream as Parameters<typeof manifestFieldLabels>[0])}
@@ -278,18 +287,21 @@ export default async function RecordDetailPage({
       />
       </TechnicalPage> : <ThingPage
         title={detailPreview.title}
-        intro={textPartCount ? undefined : <>{exploreRecordSecond({stream: streamName, preview: detailPreview, recordLabel, connectionDisplayName: sourceLabel})} · {updatedAt}</>}
-        trail={[{ href: "/explore", label: "Explore" }]}
+        intro={textPartCount ? undefined : <>{exploreRecordSecond({stream: streamName, preview: detailPreview, recordLabel: detailRecordLabel, connectionDisplayName: sourceLabel}, {account: sourceLabel})} · {updatedAt}</>}
+        trail={navTrail("/sources", { href: connectorHref, label: sourceLabel }, { href: streamHref, label: sourceRecordLabel(streamName, connectorStreams as never) })}
         technical={`${streamHref}/${encodeURIComponent(recordId)}?technical=1`}
       >
         {parts.filter(part => part.texts.length).map(part => <RowGroup key={part.relation ?? part.stream} label={textPartCount > 1 ? humanizeFieldLabel(part.stream) : undefined}>{part.texts.map(text => <p key={text} className="rr-g-record-text">{text}</p>)}</RowGroup>)}
-        {textPartCount ? <p className="rr-g-page__intro">{exploreRecordSecond({stream: streamName, preview: detailPreview, recordLabel, connectionDisplayName: sourceLabel})} · {updatedAt}</p> : null}
+        {textPartCount ? <p className="rr-g-page__intro">{exploreRecordSecond({stream: streamName, preview: detailPreview, recordLabel: detailRecordLabel, connectionDisplayName: sourceLabel}, {account: sourceLabel})} · {updatedAt}</p> : null}
         <RowGroup>
-          {recordFieldEntries(record.data, fieldCapabilities, (childManifestStream as { schema?: { properties?: Record<string, unknown> } } | undefined)?.schema?.properties, detailPreview.title, semanticTs?.field).map(([name, value]) => (
-            <Field key={name} label={manifestFieldLabels(childManifestStream as Parameters<typeof manifestFieldLabels>[0])[name] ?? humanizeFieldLabel(name)}>
-              <p className="rr-g-record-text">{recordDateText(value, recordMetadata?.field_capabilities?.[name]?.schema ?? (childManifestStream as {schema?: {properties?: Record<string, unknown>}} | undefined)?.schema?.properties?.[name], fieldCapabilities.find(field => field.name === name)?.role) ?? formatRecordFieldValue(value, name, declaredTypes[name], deriveFieldSchemaTypes(recordMetadata)[name], record.data)?.text ?? (typeof value === "object" ? JSON.stringify(value, null, 2) : String(value))}</p>
-            </Field>
-          ))}
+          {recordFieldEntries(record.data, fieldCapabilities, (childManifestStream as { schema?: { properties?: Record<string, unknown> } } | undefined)?.schema?.properties, detailPreview.title, semanticTs?.field, streamName === "threads").map(([name, value]) => {
+            const date = recordDateText(value, recordMetadata?.field_capabilities?.[name]?.schema ?? (childManifestStream as {schema?: {properties?: Record<string, unknown>}} | undefined)?.schema?.properties?.[name], fieldCapabilities.find(field => field.name === name)?.role, now, initialOffset);
+            return (
+              <Field key={name} label={manifestFieldLabels(childManifestStream as Parameters<typeof manifestFieldLabels>[0])[name] ?? humanizeFieldLabel(name)}>
+                <p className="rr-g-record-text">{date && typeof value === "string" ? <RecordDate initialOffset={initialOffset} now={now} value={value} /> : formatRecordFieldValue(value, name, declaredTypes[name], deriveFieldSchemaTypes(recordMetadata)[name], record.data)?.text ?? (typeof value === "object" ? JSON.stringify(value, null, 2) : String(value))}</p>
+              </Field>
+            );
+          })}
         </RowGroup>
         {parts.filter(part => part.rows.length).map(part => <RowGroup key={part.relation ?? part.stream} label={humanizeFieldLabel(part.stream)}>
           {part.rows.map(child => {

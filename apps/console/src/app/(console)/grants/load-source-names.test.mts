@@ -34,13 +34,13 @@ test("account names include every inventory page", async () => {
   assert.deepEqual([...(await loadSourceNames()).values()], ["Gmail (work)", "Gmail (personal)"]);
   assert.deepEqual(cursors, [undefined, "second"]);
 });
-test("a partial inventory cannot claim an app reads every source", async () => {
+test("an incomplete inventory read fails instead of presenting an empty inventory", async () => {
   fail = true;
-  assert.equal((await loadSourceNames()).size, 0);
+  await assert.rejects(loadSourceNames(), { message: "inventory unavailable" });
 });
 
 test("unnamed accounts share the source list’s account ordinals across inventory pages", async () => {
   fail = false;
   duplicateLabels = true;
-  assert.deepEqual([...(await loadSourceNames()).values()], ["Gmail · account 1", "Gmail · account 2"]);
+  assert.deepEqual([...(await loadSourceNames()).values()], ["Gmail · Account 2", "Gmail · Account 1"]);
 });

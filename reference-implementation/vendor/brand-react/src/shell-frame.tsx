@@ -26,7 +26,7 @@
  */
 "use client";
 
-import { AppWindow, Compass, Database, Home, type LucideIcon, Menu, Settings2 } from "lucide-react";
+import { AppWindow, Compass, Database, Home, Menu, MessageSquare, Settings2 } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -45,77 +45,11 @@ import { ShellThemeButton } from "./shell-theme.tsx";
 import "./shell.css";
 import { bindDrawerDrag } from "./drawer-drag.ts";
 
-export interface NavItem {
-  /** Real route href (pinned by redirects/tests). */
-  href: string;
-  /** Display label (design vocabulary where it maps). */
-  label: string;
-  icon?: LucideIcon;
-  section?: NavSection;
-  children?: NavItem[];
-  labelBefore?: string;
-}
+export type { NavGroup, NavItem, NavSection } from "./navigation.ts";
+export { NAV_GROUPS, NAV_ITEMS } from "./navigation.ts";
+import { isDeveloperPagePath, NAV_GROUPS, type NavItem, type NavSection } from "./navigation.ts";
 
-export type NavSection = "data-sources" | "apps" | "settings";
-
-export interface NavGroup {
-  /** Group heading; null for the ungrouped orientation items. */
-  heading: string | null;
-  items: NavItem[];
-}
-
-/**
- * Edit this array to change the menu. The flat list and rendered links derive
- * from it.
- */
-export const NAV_GROUPS: NavGroup[] = [
-  {
-    heading: null,
-    items: [
-      { label: "Home", href: "/", icon: Home },
-      {
-        label: "Data sources",
-        href: "/sources",
-        icon: Database,
-        section: "data-sources",
-        children: [
-          { label: "Sync history", href: "/syncs" },
-          { label: "Schedules", href: "/schedules" },
-          { label: "Collectors on your devices", href: "/device-exporters" },
-        ],
-      },
-      { label: "Explore", href: "/explore", icon: Compass },
-      {
-        label: "Apps",
-        href: "/grants",
-        icon: AppWindow,
-        section: "apps",
-        children: [
-          { label: "Connect an app", href: "/connect" },
-          { label: "Activity", href: "/audit" },
-          { label: "Webhooks", href: "/event-subscriptions" },
-        ],
-      },
-      {
-        label: "Settings",
-        href: "/settings",
-        icon: Settings2,
-        section: "settings",
-        children: [
-          { label: "Notifications", href: "/notifications" },
-          { label: "Server checks", href: "/deployment" },
-        ],
-      },
-    ],
-  },
-];
-
-function flattenNavItems(items: NavItem[]): NavItem[] {
-  return items.flatMap((item) => [item, ...flattenNavItems(item.children ?? [])]);
-}
-
-/** Flat list of every menu item, including section children. */
-export const NAV_ITEMS: NavItem[] = NAV_GROUPS.flatMap((group) => flattenNavItems(group.items));
+const NAV_ICONS = { home: Home, database: Database, compass: Compass, apps: AppWindow, settings: Settings2, chat: MessageSquare };
 
 // ─── Active-route matching ────────────────────────────────────────
 //
@@ -144,9 +78,8 @@ function isConnectSourceSetupRoute(pathname: string): boolean {
 // noun off root, so an exact match is required for the root and a prefix match
 // (segment-boundary aware) for the rest.
 export function isNavItemActive(href: string, pathname: string): boolean {
-  if (pathname.startsWith("/deployment/tokens")) {
-    if (href === "/deployment") return false;
-    if (href === "/settings") return true;
+  if (isDeveloperPagePath(pathname)) {
+    return href === "/settings";
   }
   if (href === "/") {
     return pathname === "/";
@@ -165,8 +98,6 @@ export function navSectionForPathname(pathname: string): NavSection | null {
     path.startsWith("/sources/") ||
     path === "/syncs" ||
     path.startsWith("/syncs/") ||
-    path === "/device-exporters" ||
-    path.startsWith("/device-exporters/") ||
     path === "/schedules" ||
     path.startsWith("/schedules/") ||
     isConnectSourceSetupRoute(path)
@@ -179,8 +110,6 @@ export function navSectionForPathname(pathname: string): NavSection | null {
   if (
     path === "/grants" ||
     path.startsWith("/grants/") ||
-    path === "/event-subscriptions" ||
-    path.startsWith("/event-subscriptions/") ||
     path === "/audit" ||
     path.startsWith("/audit/")
   ) {
@@ -191,8 +120,7 @@ export function navSectionForPathname(pathname: string): NavSection | null {
     path.startsWith("/settings/") ||
     path === "/notifications" ||
     path.startsWith("/notifications/") ||
-    path === "/deployment" ||
-    path.startsWith("/deployment/")
+    isDeveloperPagePath(path)
   ) {
     return "settings";
   }
@@ -220,13 +148,26 @@ function BrandMark() {
   );
 }
 
+function withAfterExplore(items: NavItem[], extra: NavItem[]): NavItem[] {
+  const at = items.findIndex((item) => item.href === "/explore");
+  return at === -1 ? [...items, ...extra] : [...items.slice(0, at + 1), ...extra, ...items.slice(at + 1)];
+}
+
 // ─── Nav list (shared by sidebar + drawer) ────────────────────────
 
-function NavList({ pathname, onNavigate }: { onNavigate?: () => void; pathname: string }) {
+function NavList({
+  extraItems = [],
+  pathname,
+  onNavigate,
+}: {
+  extraItems?: NavItem[];
+  onNavigate?: () => void;
+  pathname: string;
+}) {
   const section = navSectionForPathname(pathname);
   const renderItem = (item: NavItem, nested = false, previousSibling?: NavItem) => {
     const active = isNavItemActive(item.href, pathname);
-    const Icon = item.icon;
+    const Icon = item.icon ? NAV_ICONS[item.icon] : undefined;
     return (
       <div className={nested ? "rr-nav-child" : undefined} key={item.href}>
         {"labelBefore" in item && item.labelBefore && item.labelBefore !== previousSibling?.labelBefore ? (
@@ -254,7 +195,8 @@ function NavList({ pathname, onNavigate }: { onNavigate?: () => void; pathname: 
       {NAV_GROUPS.map((group) => (
         <div className="rr-nav-group" key={group.heading ?? "_top"}>
           {group.heading && <div className="rr-side__group">{group.heading}</div>}
-          {group.items.map((item) => renderItem(item))}
+          {/* A deployment's optional items sit with the orientation items, right after Explore. */}
+          {(group.heading === null ? withAfterExplore(group.items, extraItems) : group.items).map((item) => renderItem(item))}
         </div>
       ))}
     </>
@@ -315,11 +257,13 @@ interface RecordroomShellProps {
   /** Optional build override for development or a downstream distribution. */
   build?: string;
   children: ReactNode;
+  /** Items a deployment turns on (for example Chat), shown right after Explore. */
+  extraNavItems?: NavItem[];
   /** Called when the search or jump affordance is activated (open the command palette). */
   onJump?: () => void;
 }
 
-export function RecordroomShell({ children, onJump, build }: RecordroomShellProps) {
+export function RecordroomShell({ children, extraNavItems, onJump, build }: RecordroomShellProps) {
   const identity = DATACONNECT_PRODUCT_IDENTITY;
   const resolvedVersion = build ?? `${identity.name} ${identity.version}`;
   const pathname = usePathname() ?? "";
@@ -351,7 +295,7 @@ export function RecordroomShell({ children, onJump, build }: RecordroomShellProp
       </div>
       {onJump ? <JumpButton onClose={closeDrawer} onJump={onJump} /> : null}
       <div className="rr-drawer__nav">
-        <NavList onNavigate={closeDrawer} pathname={pathname} />
+        <NavList onNavigate={closeDrawer} {...(extraNavItems ? { extraItems: extraNavItems } : {})} pathname={pathname} />
       </div>
       <FootBlock version={resolvedVersion} />
     </nav>
@@ -370,7 +314,7 @@ export function RecordroomShell({ children, onJump, build }: RecordroomShellProp
           </div>
           {onJump ? <JumpButton onJump={onJump} /> : null}
           <nav aria-label="Primary" className="rr-side__nav">
-            <NavList pathname={pathname} />
+            <NavList {...(extraNavItems ? { extraItems: extraNavItems } : {})} pathname={pathname} />
           </nav>
           <div className="rr-side__spacer" />
           <FootBlock version={resolvedVersion} />

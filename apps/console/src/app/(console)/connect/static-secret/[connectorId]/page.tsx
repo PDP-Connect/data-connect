@@ -61,6 +61,7 @@ export default async function StaticSecretConnectPage({
         action={connectionId ? replaceStaticSecretCredentialAction : createStaticSecretConnectionAction}
         blockers={setup.deployment_readiness.blockers}
         connectionId={connectionId}
+        credentialKind={setup.credential_capture.kind}
         displayNameParam={displayNameParam}
         error={error}
         fields={fields}

@@ -88,7 +88,7 @@ const SSR_SAFE_DIAGNOSTIC_NOTIFICATION_PATTERN = /hasWindowFeature\("Notificatio
 const SSR_SAFE_DIAGNOSTIC_SERVICE_WORKER_PATTERN = /hasNavigatorFeature\("serviceWorker"\)/;
 const SVG_CSS_COLOR_FUNCTION_PATTERN = /oklch\(|lab\(|lch\(|color\(/i;
 const DATACONNECT_ICON_PATTERN = /const DATACONNECT_ICON =/;
-const DATACONNECT_ICON_GRADIENT_PATTERN = /stop-color="#304DC0"/;
+const DATACONNECT_ICON_GRADIENT_PATTERN = /stop-color="\$\{LAUNCH_COLORS\.markStart\}"/;
 const DATACONNECT_ICON_WORDMARK_PATTERN = /aria-label="DataConnect"/;
 const ENABLE_CLEARS_TEST_STATUS_PATTERN = /async function enable\(\)[\s\S]*?setBusy\(true\);\s*setTestStatus\(null\);/;
 const DISABLE_CLEARS_TEST_STATUS_PATTERN =
@@ -237,7 +237,7 @@ test("dashboard Web Push status changes are announced as live status regions", a
 test("browser support details are folded under Details", async () => {
   const src = await readFile(join(HERE, "web-push-settings.tsx"), "utf8");
   // DIRECTION.md, Notifications: browser support details are folded under Details.
-  assert.match(src, /<summary className="min-h-11 cursor-pointer py-3 text-\[13px\] text-muted-foreground">Details<\/summary>/);
+  assert.match(src, /<summary className="rr-g-text-small min-h-11 cursor-pointer py-3 text-muted-foreground">Notification devices and diagnostics<\/summary>/);
 });
 
 test("notification list states keep visible words plain and show only receiving devices", () => {
@@ -352,4 +352,13 @@ test("diagnostics feature probes are SSR-safe and called via typed helpers", asy
   assert.match(src, SSR_SAFE_DIAGNOSTIC_PUSHMANAGER_PATTERN);
   assert.match(src, SSR_SAFE_DIAGNOSTIC_NOTIFICATION_PATTERN);
   assert.match(src, SSR_SAFE_DIAGNOSTIC_SERVICE_WORKER_PATTERN);
+});
+
+test("notification devices with the same label show browser and system", async () => {
+  const { receivingDeviceLabel } = await import("./web-push-settings.tsx");
+  const subscription = { endpoint: "https://push.example/one", device_label: "DataConnect browser", user_agent: "Mozilla/5.0 (X11; Linux x86_64) Chrome/144.0.0.0 Safari/537.36" } as WebPushSubscriptionSummary;
+  const other = { ...subscription, endpoint: "https://push.example/two", user_agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:144.0) Gecko/20100101 Firefox/144.0" };
+  assert.equal(receivingDeviceLabel(subscription, null), "DataConnect browser · Chrome on Linux");
+  assert.equal(receivingDeviceLabel(other, null), "DataConnect browser · Firefox on Windows");
+  assert.equal(receivingDeviceLabel({ ...subscription, user_agent: null }, null), "DataConnect browser");
 });

@@ -5,19 +5,24 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import * as spine from "../lib/spine.ts";
-import { postgresListAppAccess } from "../lib/postgres-spine.ts";
+import { APP_ACCESS_EVENTS_SQL, postgresListAppAccess } from "../lib/postgres-spine.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { removeAppAccess } from "../lib/remove-app-access.ts";
 import { revokeGrant, revokeGrantPackage, requirePersistedGrantState } from "../server/auth.ts";
-import { projectAppAccess, type AppAccess } from "../lib/app-access.ts";
+import { attachGrantLastReads, isLoopbackHost, projectAppAccess, type AppAccess, type AppAccessEventRow } from "../lib/app-access.ts";
+import { readAppReadingProjection } from "../lib/app-history.ts";
 import { createCimdDocument, createHostedMcpGrantPackage } from "../server/auth.ts";
 import { createSqliteConsentDeviceAuthDriver } from "./helpers/sqlite-consent-device-auth-driver.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const NOW = "2026-11-25T00:00:00.000Z";
 const ISSUED = "2025-01-01T00:00:00.000Z";
+test("app access aggregates events without a per-grant lateral subquery", () => {
+  assert.doesNotMatch(APP_ACCESS_EVENTS_SQL, /\bLATERAL\b/i);
+});
 type Write = (sql: string, values: (string | null)[]) => Promise<unknown>;
 
 test("hosted CIMD package children persist the resolved display without changing registered clients", async () => {
@@ -163,9 +168,9 @@ test("SQLite resolves newest stored names, package names, and safe address fallb
 });
 
 test("Postgres resolves newest stored names, package names, and safe address fallbacks", {
-  skip: process.env.PDPP_TEST_POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL unset",
+  skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset",
 }, async () => {
-  const connectionString = process.env.PDPP_TEST_POSTGRES_URL;
+  const connectionString = configuredPostgresTestUrl;
   assert.ok(connectionString);
   await withTemporaryPostgresDatabase(
     {
@@ -308,7 +313,7 @@ test("app access reads permission state, not the successful read outcome", async
 });
 
 test("Postgres app access equals SQLite for the same persisted fixtures", {
-  skip: process.env.PDPP_TEST_POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL unset",
+  skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset",
 }, async () => {
   let expected: AppAccess[];
   try {
@@ -318,7 +323,7 @@ test("Postgres app access equals SQLite for the same persisted fixtures", {
   }
   await withTemporaryPostgresDatabase(
     {
-      connectionString: process.env.PDPP_TEST_POSTGRES_URL as string,
+      connectionString: configuredPostgresTestUrl as string,
       databaseName: `dc_apps_test_${randomUUID().replaceAll("-", "")}`,
       closeConnections: closePostgresStorage,
     },
@@ -332,6 +337,29 @@ test("Postgres app access equals SQLite for the same persisted fixtures", {
         );
       });
       assert.deepEqual(await postgresListAppAccess("owner_apps", NOW), expected);
+      await postgresQuery(`INSERT INTO grants(grant_id, subject_id, client_id, grant_json, access_mode, issued_at)
+        VALUES ('empty_access', 'owner_apps', 'app', '{}', 'continuous', $1)`, [ISSUED]);
+      for (const [eventType, at] of [
+        ["disclosure.served", "2025-01-01T00:00:00.000Z"],
+        ["grant.revoked", "2025-01-02T00:00:00.000Z"],
+        ["disclosure.served", "2027-01-01T00:00:00.000Z"],
+      ] as const) {
+        await spine.emitSpineEvent({ event_type: eventType, grant_id: "removed", object_type: "grant", object_id: "removed", status: "succeeded", occurred_at: at });
+      }
+      const values = ["owner_apps", "2026-11-18T00:00:00.000Z", NOW];
+      const old = await postgresQuery(`SELECT g.grant_id, reads.* FROM grants g
+        CROSS JOIN LATERAL (SELECT e.connector_instance_id,
+          MAX(CASE WHEN e.event_type = 'disclosure.served' THEN e.occurred_at END) AS last_read_at,
+          MAX(CASE WHEN e.event_type = 'grant.revoked' THEN e.occurred_at END) AS revoked_at,
+          COUNT(*) FILTER (WHERE e.event_type = 'disclosure.served' AND e.occurred_at >= $2 AND e.occurred_at <= $3) AS reads_last_7_days
+          FROM spine_events e WHERE e.grant_id = g.grant_id
+            AND e.event_type IN ('disclosure.served', 'grant.revoked') GROUP BY e.connector_instance_id
+        ) reads WHERE g.subject_id = $1`, values);
+      const current = await postgresQuery<AppAccessEventRow>(APP_ACCESS_EVENTS_SQL, values);
+      const reading = await readAppReadingProjection("owner_apps",{first:"0001-01-01",last:"9999-12-30",offset:0},"postgres");
+      assert.ok(current.rows.length > 0);
+      const sorted = (rows: unknown[]) => rows.sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+      assert.deepEqual(sorted(attachGrantLastReads(current.rows,reading.grants)), sorted(old.rows));
     },
   );
 });
@@ -561,11 +589,11 @@ test("a multi-connection permission attributes reads to the right connection and
 });
 
 test("Postgres app removal preserves sibling package access, audit fields, tokens and registration", {
-  skip: process.env.PDPP_TEST_POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL unset",
+  skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset",
 }, async () => {
   await withTemporaryPostgresDatabase(
     {
-      connectionString: process.env.PDPP_TEST_POSTGRES_URL as string,
+      connectionString: configuredPostgresTestUrl as string,
       databaseName: `dc_apps_test_${randomUUID().replaceAll("-", "")}`,
       closeConnections: closePostgresStorage,
     },
@@ -620,8 +648,8 @@ async function checkMergedSources(write: Write, list: () => Promise<AppAccess[]>
 test('SQLite merges service-only access using the owner connection inventory and removes exactly its permissions',async()=>{
   initDb();try{await checkMergedSources(async(sql,values)=>getDb().prepare(sql).run(...values),()=>spine.listAppAccessSqlite('merge_owner',NOW));}finally{closeDb();}
 });
-test('Postgres merges service-only access using the owner connection inventory and removes exactly its permissions',{skip:process.env.PDPP_TEST_POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL unset"},async()=>{
-  await withTemporaryPostgresDatabase({connectionString:process.env.PDPP_TEST_POSTGRES_URL!,databaseName:`dc_merge_${randomUUID().replaceAll('-','')}`,closeConnections:closePostgresStorage},async databaseUrl=>{
+test('Postgres merges service-only access using the owner connection inventory and removes exactly its permissions',{skip:configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset"},async()=>{
+  await withTemporaryPostgresDatabase({connectionString:configuredPostgresTestUrl!,databaseName:`dc_merge_${randomUUID().replaceAll('-','')}`,closeConnections:closePostgresStorage},async databaseUrl=>{
     await initPostgresStorage({backend:'postgres',databaseUrl});
     await checkMergedSources(async(sql,values)=>{let i=0;return postgresQuery(sql.replaceAll('?',()=>`$${++i}`),values);},()=>postgresListAppAccess('merge_owner',NOW));
   });
@@ -631,4 +659,61 @@ test("a service-only row retains reads attributed to any of its accounts",()=>{
  const apps=projectAppAccess([{grant_id:"service",client_id:"app",status:"active",issued_at:ISSUED,expires_at:null,grant_json:{source:{kind:"connector",id:"mail"},streams:[{name:"messages"}]},storage_binding_json:{connector_id:"mail"},trust_signal_json:null,metadata_json:null}],[{grant_id:"service",connector_instance_id:"cin_one",last_read_at:NOW,revoked_at:null,reads_last_7_days:1}],[],[],NOW,[{connector_id:"mail",connector_instance_id:"cin_one"},{connector_id:"mail",connector_instance_id:"cin_two"}]);
  assert.equal(apps[0]?.sources[0]?.last_read_at,NOW);
  assert.equal(apps[0]?.sources[0]?.all_accounts,true);
+});
+
+test("every loopback spelling of the host counts as this computer, and look-alikes do not", () => {
+  for (const host of ["localhost", "localhost.", "127.0.0.1", "127.1.2.3", "::1"]) {
+    assert.equal(isLoopbackHost(host), true, host);
+  }
+  for (const host of [null, "", "127.0.0.1.evil.example", "1127.0.0.1", "128.0.0.1", "localhost.evil.example", "example.com"]) {
+    assert.equal(isLoopbackHost(host), false, String(host));
+  }
+});
+
+test("grant access merges exact registry aliases and preserves unrelated identities", () => {
+  const ids = [
+    "mail",
+    "https://registry.pdpp.dev/connectors/mail",
+    "https://registry.pdpp.org/connectors/mail",
+    "https://registry.pdpp.dev/connectors/mail/v2",
+    "https://registry.pdpp.dev/connectors/mail/",
+  ];
+  const [app] = projectAppAccess(ids.map((id, index) => ({
+    grant_id: String(index),
+    client_id: "app",
+    status: index === 4 ? "revoked" : "active",
+    issued_at: ISSUED,
+    expires_at: null,
+    grant_json: { source: { kind: "connector", id }, streams: [{ name: index === 4 ? "threads" : "messages" }] },
+    storage_binding_json: index === 0 ? { connector_id: id } : null,
+    trust_signal_json: null,
+    metadata_json: null,
+  })), [], [], [], NOW);
+
+  assert.deepEqual(app?.sources.map((row) => row.source.id).sort(), [ids[3], ids[2], ids[0]]);
+  const mail = app?.sources.find((row) => row.source.id === "mail");
+  assert.deepEqual(mail?.grant_ids, ["0", "1", "4"]);
+  assert.deepEqual(mail?.active_grant_ids, ["0", "1"]);
+  assert.deepEqual(mail?.kinds, ["messages"]);
+});
+
+test("a source is marked only when all its active access is single use", () => {
+  const grant = (id: string, mode: string, status = "active") => ({
+    grant_id: id,
+    client_id: "app",
+    status,
+    issued_at: ISSUED,
+    expires_at: null,
+    grant_json: { access_mode: mode, source: { kind: "connector", id: "mail" }, streams: [{ name: "messages" }] },
+    storage_binding_json: { connector_id: "mail" },
+    trust_signal_json: null,
+    metadata_json: null,
+  });
+  const project = (rows: ReturnType<typeof grant>[]) => projectAppAccess(rows, [], [], [], NOW)[0]?.sources[0];
+  const shortLived = grant("once", "single_use");
+  const ongoing = grant("ongoing", "continuous");
+  assert.equal(project([shortLived])?.short_lived, true);
+  assert.equal(project([shortLived, ongoing])?.short_lived, undefined);
+  assert.equal(project([ongoing, shortLived])?.short_lived, undefined);
+  assert.equal(project([grant("old", "continuous", "revoked"), shortLived])?.short_lived, true);
 });

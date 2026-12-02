@@ -1,6 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import Link from "next/link"
+import { developersTrail } from "../../settings/settings-trail.ts";
 import { readServerData } from "../../lib/server-read.ts"
 import { ThingPage } from "../../components/page-kinds.tsx"
 import { StateMark } from "../../components/state-mark.tsx"
@@ -24,7 +24,7 @@ export default async function WebhookPage({
   const { subscriptionId } = await params
   const query = await searchParams
   const subscriptionRead = await readServerData(getClientEventSubscription(subscriptionId))
-  if (!subscriptionRead.available) return <RecordroomShellWithPalette><ThingPage title="Webhook" trail={[{ href: "/event-subscriptions", label: "All webhooks" }]}><p role="alert"><StateMark tone="attention">Could not load this webhook. <Link href={`/event-subscriptions/${encodeURIComponent(subscriptionId)}`}>Try again</Link>.</StateMark></p></ThingPage></RecordroomShellWithPalette>
+  if (!subscriptionRead.available) return <RecordroomShellWithPalette><ThingPage title="Webhook" trail={developersTrail({ href: "/event-subscriptions", label: "Webhooks" }, { label: "Webhook" })}><p role="alert"><StateMark tone="attention">Could not load this webhook. <a href={`/event-subscriptions/${encodeURIComponent(subscriptionId)}`}>Try again</a>.</StateMark></p></ThingPage></RecordroomShellWithPalette>
   const subscription = subscriptionRead.data
   if (!subscription) notFound()
   const [grants, clients] = await Promise.all([
@@ -38,7 +38,7 @@ export default async function WebhookPage({
     <RecordroomShellWithPalette>
       <ThingPage
         title="Webhook"
-        trail={[{ href: "/settings", label: "Settings" }, { href: "/event-subscriptions", label: "All webhooks" }]}
+        trail={developersTrail({ href: "/event-subscriptions", label: "Webhooks" }, { label: "Webhook" })}
       >
         {grants === null || clients === null ? <p role="alert"><StateMark tone="attention">App names could not be loaded. Reload this page to try again.</StateMark></p> : null}
         <WebhookDetail

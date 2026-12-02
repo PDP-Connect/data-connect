@@ -3,12 +3,15 @@
 import type { Metadata } from "next"
 import { TaskPage } from "../../components/page-kinds.tsx"
 import { RecordroomShellWithPalette } from "../../components/recordroom-shell-with-palette.tsx"
+import { loadServerAddress } from "../../connect/load-server-address.ts"
+import { mcpEndpoint } from "../../connect/remote-access.ts"
+import type { ServerAddress } from "../../connect/server-address.ts"
 import { getProductIdentity } from "../../lib/product-identity.ts"
+import { desktopRestartOffer } from "../desktop-restart.ts"
 import { RemoteAccessPractice } from "../remote-access-practice.tsx"
 import { RemoteAccessSetting } from "../remote-access-setting.tsx"
 import { ServerRemoteAccess } from "../server-remote-access.tsx"
 import { isManagedDesktopHost, settingsPracticeFor } from "../settings-host.ts"
-import { loadSettingsSummary } from "../settings-summary-data.ts"
 import { settingsTrail } from "../settings-trail.ts"
 
 export const metadata: Metadata = { title: "Remote access" }
@@ -17,17 +20,24 @@ export default async function RemoteAccessPage({ searchParams }: { searchParams?
   const practice = settingsPracticeFor((await searchParams)?.demo)
   const identity = getProductIdentity()
   const managed = isManagedDesktopHost(practice)
-  const address = managed ? null : practice ? practice.publicAddress : (await loadSettingsSummary()).publicAddress
+  if (!managed) {
+    const serverAddress: ServerAddress = practice
+      ? practice.publicAddress ? { kind: "public", address: practice.publicAddress, mcpUrl: mcpEndpoint(practice.publicAddress) } : { kind: "unknown" }
+      : await loadServerAddress();
+    return (
+      <RecordroomShellWithPalette>
+        <TaskPage id="remote-access" title="Remote access" trail={settingsTrail("Remote access")}>
+          <ServerRemoteAccess serverAddress={serverAddress} />
+        </TaskPage>
+      </RecordroomShellWithPalette>
+    );
+  }
   return (
     <RecordroomShellWithPalette>
-      {!managed ? (
-        <TaskPage id="remote-access" title="Remote access" trail={settingsTrail("Remote access")}>
-          <ServerRemoteAccess address={address} />
-        </TaskPage>
-      ) : practice ? (
+      {practice ? (
         <RemoteAccessPractice appVersion={identity.version} frame={{ title: "Remote access", trail: settingsTrail("Remote access") }} name={practice.name} />
       ) : (
-        <RemoteAccessSetting appVersion={identity.version} frame={{ title: "Remote access", trail: settingsTrail("Remote access") }} />
+        <RemoteAccessSetting appVersion={identity.version} restart={desktopRestartOffer()} frame={{ title: "Remote access", trail: settingsTrail("Remote access") }} />
       )}
     </RecordroomShellWithPalette>
   )

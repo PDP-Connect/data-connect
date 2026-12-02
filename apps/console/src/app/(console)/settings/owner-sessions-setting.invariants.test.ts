@@ -25,7 +25,7 @@ test("signed-in device times use relative dates and technical fields stay in Det
   const src = await readFile(SETTING_FILE, "utf8")
   // RAISE-RULES.md 4 and 6: no raw date strings; technical session data stays folded.
   assert.match(src, /formatRelative\(new Date\(milliseconds\), Date\.now\(\)\)/)
-  assert.match(src, /<details className="text-\[13px\] text-muted-foreground">[\s\S]*?IP address/)
+  assert.match(src, /<details className="rr-g-text-small text-muted-foreground">[\s\S]*?IP address/)
   assert.doesNotMatch(src, /toISOString\(\)/)
 })
 

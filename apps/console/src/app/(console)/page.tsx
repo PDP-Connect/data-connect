@@ -1,14 +1,23 @@
+import { Suspense, type ComponentProps, type CSSProperties } from "react";
+import { RowGroup } from "./components/row.tsx";
+import "./home-records.css";
 import { cookies } from "next/headers";
 import { HomeSetup } from "./components/views/home-setup.tsx";
 import { needsHomeSetup } from "./components/views/setup-state.ts";
+import { HOME_RECORD_SAMPLE, NewRecords } from "./components/views/new-records.tsx";
 import { presentTimelineRecords } from "@pdpp/operator-ui/explore/explore-data-assembler";
-import { readPersonOffset } from "./history/server-day.ts";
+import { loadHomeSourcePages } from "./lib/home-source-pages.ts";
+import { kindSentencesFor } from "./lib/kind-sentence.ts";
+import { historySourcesOf } from "./history/source-names.ts";
+import { loadApps } from "./grants/load-apps.ts";
+import type { AppAccess as ProjectedApp } from "./grants/app-access.ts";
+import { DayCut } from "./history/day-cut-client.tsx";
+import { DAY_COOKIE, TIME_ZONE_COOKIE, personOffsetAt, reportedPersonClock } from "./history/day-cut.ts";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
 import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
-import { loadConnectorSummaryPage } from "./components/connector-summary-page.tsx";
 import { parseConnectorSummaryPageState } from "./components/connector-summary-pager.ts";
 import { StandingOverview } from "./components/views/standing-overview.tsx";
 import {
@@ -21,7 +30,9 @@ import { rethrowControlFlow } from "./lib/control-flow.ts";
 import { liveDashboardDataSource } from "./lib/data-source.ts";
 import { readAddSourceCatalog } from "./sources/add/add-source-catalog-read.ts";
 import { buildAddSourceList } from "./sources/add/add-source-list-model.ts";
-import { getReferencePublicOrigin } from "./lib/owner-token.ts";
+import { getReferencePublicOrigin, ReferenceServerUnreachableError } from "./lib/owner-token.ts";
+import { readTodayKindChoices } from "./lib/show-on-today.ts";
+import { todayHomeInputs, type TodayKindChoices } from "./lib/today-choices.ts";
 import {
   type DatasetSummary,
   type AppAccess,
@@ -38,6 +49,7 @@ export const dynamic = "force-dynamic";
 
 const HREFS: HomeHrefs = {
   addSource: "/sources/add",
+  approval: (id) => `/grants/approvals/${encodeURIComponent(id)}`,
   connect: "/connect",
   deployment: dashboardRoutes.section.deployment,
   deploymentTokens: dashboardRoutes.section.deploymentTokens,
@@ -48,6 +60,7 @@ const HREFS: HomeHrefs = {
 };
 
 interface SafeRead<T> {
+  unreachable?: boolean;
   issue: string | null;
   value: T;
 }
@@ -58,7 +71,7 @@ async function safeRead<T>(issue: string, fn: () => Promise<T>, fallback: T): Pr
     return { issue: null, value: await fn() };
   } catch (err) {
     rethrowControlFlow(err);
-    return { issue, value: fallback };
+    return { issue, unreachable: err instanceof ReferenceServerUnreachableError, value: fallback };
   }
 }
 
@@ -79,7 +92,7 @@ function listFallback<T>(): ListResponse<T> {
 async function loadHomeInputs(params: Record<string, string | string[] | undefined>): Promise<HomeInputs> {
   const ds = liveDashboardDataSource;
   const pageState = parseConnectorSummaryPageState(params);
-  const [summary, grants, traces, approvals, ownerClients, sourcePage, offered] = await Promise.all([
+  const [summary, grants, traces, approvals, ownerClients, sourcePage, offered, projectedApps] = await Promise.all([
     safeRead<DatasetSummary | null>("dataset_summary", () => ds.getDatasetSummary(), null),
     safeRead("grants", () => listAppAccess(), listFallback<AppAccess>()),
     safeRead("traces", () => ds.listTraces({ limit: 6 }), listFallback<TraceSummary>()),
@@ -88,8 +101,8 @@ async function loadHomeInputs(params: Record<string, string | string[] | undefin
     safeRead(
       "source_page",
       () =>
-        loadConnectorSummaryPage(pageState, (opts) =>
-          ds.listConnectorSummaries({ ...opts, includeFleetHealth: false }),
+        loadHomeSourcePages(pageState, (opts) =>
+          ds.listConnectorSummaries({ ...opts, includeFleetHealth: false, sourcesVisibility: true }),
         ),
       { kind: "error" as const, message: "Could not load this page." },
     ),
@@ -99,6 +112,7 @@ async function loadHomeInputs(params: Record<string, string | string[] | undefin
       async () => buildAddSourceList(await readAddSourceCatalog({ withAccounts: false })).rows.map((row) => ({ connectorKey: row.connectorKey, displayName: row.displayName })),
       [] as { connectorKey: string; displayName: string }[],
     ),
+    safeRead("apps", async () => (await loadApps()).apps, [] as ProjectedApp[]),
   ]);
 
   const sourceResult = sourcePage.value;
@@ -123,7 +137,8 @@ async function loadHomeInputs(params: Record<string, string | string[] | undefin
     approvalsHaveMore: approvals.value.has_more,
     grants: [],
     appRegistrations: grants.value.data,
-    grantsFailed: grants.issue !== null,
+    projectedApps: projectedApps.value,
+    grantsFailed: grants.issue !== null || projectedApps.issue !== null,
     grantsHaveMore: grants.value.has_more,
     offeredSources: offered.value,
     ownerClients: ownerClients.value.data,
@@ -132,6 +147,7 @@ async function loadHomeInputs(params: Record<string, string | string[] | undefin
     sourcePage: sourceRead,
     summary: summary.value,
     summaryFailed: summary.issue !== null,
+    serverUnreachable: summary.unreachable === true && grants.unreachable === true && approvals.unreachable === true,
     traces: traces.value.data,
     tracesFailed: traces.issue !== null,
     tracesHaveMore: traces.value.has_more,
@@ -149,6 +165,20 @@ function stripScheme(url: string): string {
   return url.replace(/^https?:\/\//, "");
 }
 
+type HomeTimeline = { kind: "data"; read: SafeRead<Awaited<ReturnType<typeof liveDashboardDataSource.listExploreTimeline>> | null> } | { kind: "error"; error: unknown };
+
+async function HomeRecentRecords({ timeline, sources, hiddenKinds, now, timezoneOffset, timeZone }: { timeline: Promise<HomeTimeline>; sources: HomeInputs["sourcePage"]["sources"]; hiddenKinds: NonNullable<ComponentProps<typeof NewRecords>["hiddenKinds"]>; now: number; timezoneOffset: number | null; timeZone?: string }) {
+  const settled = await timeline;
+  if (settled.kind === "error") throw settled.error;
+  const page = settled.read.value;
+  const recent = page === null ? { value: [], issue: settled.read.issue }
+    : await safeRead("recent_records", () => presentTimelineRecords(page.data, sources, liveDashboardDataSource), []);
+  // A failed read of the kinds' names only leaves bare titles as they were.
+  const kindSentences = recent.value.length === 0 ? undefined : (await safeRead("kind_names", async () =>
+    kindSentencesFor(await liveDashboardDataSource.listConnectorManifests(), recent.value), new Map<string, string>())).value;
+  return <NewRecords entries={recent.value} failed={recent.issue !== null} hiddenKinds={hiddenKinds} kindSentences={kindSentences} now={now} sources={historySourcesOf(sources)} timezoneOffset={timezoneOffset} timeZone={timeZone} />;
+}
+
 export default async function DashboardPage({
   searchParams,
 }: {
@@ -156,22 +186,21 @@ export default async function DashboardPage({
 }) {
   const params = await searchParams;
   const demoValue = typeof params.demo === "string" ? params.demo : undefined;
-  const demoAllowed = process.env.NODE_ENV !== "production";
-  let inputs: HomeInputs;
-  let notice: string | undefined;
-
-  if (demoAllowed && demoValue) {
-    const { buildDemoInputs, isDemoScenario } = await import("./components/views/standing-demo-data.ts");
-    const scenario = isDemoScenario(demoValue) ? demoValue : "calm";
-    inputs = buildDemoInputs(scenario, HREFS);
-    notice = `Seeded demo · ${scenario} state · fictional data`;
-  } else {
-    inputs = await loadHomeInputs(params);
-  }
-
-  const data = buildHomeViewModel({...inputs,offset:await readPersonOffset()});
-  const host = stripScheme(
-    await (async () => {
+  const demo = process.env.NODE_ENV !== "production" && demoValue ? demoValue : undefined;
+  const timeline: Promise<HomeTimeline> = demo ? Promise.resolve({ kind: "data", read: { value: null, issue: null } })
+    : safeRead<Awaited<ReturnType<typeof liveDashboardDataSource.listExploreTimeline>> | null>("recent_records", () => liveDashboardDataSource.listExploreTimeline({ limit: HOME_RECORD_SAMPLE + 1 }), null)
+      .then(read => ({ kind: "data" as const, read }), error => ({ kind: "error" as const, error }));
+  const contextRead = (async () => {
+    if (demo) {
+      const { buildDemoInputs, isDemoScenario } = await import("./components/views/standing-demo-data.ts");
+      const scenario = isDemoScenario(demo) ? demo : "calm";
+      return { inputs: buildDemoInputs(scenario, HREFS), notice: `Seeded demo · ${scenario} state · fictional data` };
+    }
+    return { inputs: await loadHomeInputs(params), notice: undefined };
+  })();
+  const [{ inputs, notice }, origin, cookieStore] = await Promise.all([
+    contextRead,
+    (async () => {
       try {
         return await getReferencePublicOrigin();
       } catch (err) {
@@ -179,22 +208,39 @@ export default async function DashboardPage({
         return "this server";
       }
     })(),
-  );
-
-  const skipped = (await cookies()).get("dc-setup-skipped")?.value === "1";
+    cookies(),
+  ]);
+  const clock = reportedPersonClock(cookieStore.get(DAY_COOKIE)?.value, cookieStore.get(TIME_ZONE_COOKIE)?.value);
+  const offset = clock ? personOffsetAt(inputs.now.getTime(), clock) : null;
+  const timezoneOffset = offset === null ? null : -offset;
+  const data = buildHomeViewModel({ ...inputs, offset, clock });
+  const host = stripScheme(origin);
+  const skipped = cookieStore.get("dc-setup-skipped")?.value === "1";
   const setup = !skipped && needsHomeSetup({
     noSources: data.firstRun || data.noSources,
     everAllowed: Boolean(inputs.appRegistrations?.length || inputs.grants.length),
     activeToken: data.activeTokenCount > 0,
     known: !data.dataSourceError && !data.appError && !data.summaryError,
   });
-  const recent = setup ? { value: [], issue: null } : await safeRead("recent_records", async () => {
-    const page = await liveDashboardDataSource.listExploreTimeline({ limit: 8 });
-    return presentTimelineRecords(page.data, inputs.sourcePage.sources, liveDashboardDataSource);
-  }, []);
+  const todayChoices: TodayKindChoices = setup ? { hidden: [], state: "ready" } : await readTodayKindChoices();
+  const today = todayHomeInputs(todayChoices);
+  const recordsSlot = demo || data.firstRun || data.noSources ? undefined : (
+    <div className="rr-g-group rr-home-records">
+      <Suspense fallback={
+        <div aria-busy="true" className={data.recordPlaceholderRows > 0 ? "rr-home-records__pending" : undefined} style={{ "--home-record-rows": data.recordPlaceholderRows } as CSSProperties}>
+          <RowGroup label="New in your data" action={<a href="/explore">Explore</a>}>
+            {data.recordPlaceholderRows === 0 ? <p className="rr-g-second">Loading recent records…</p> : null}
+          </RowGroup>
+        </div>
+      }>
+        <HomeRecentRecords timeline={timeline} hiddenKinds={today.hiddenTodayKinds} sources={inputs.sourcePage.sources} now={inputs.now.getTime()} timezoneOffset={timezoneOffset} timeZone={clock?.timeZone} />
+      </Suspense>
+    </div>
+  );
   return (
     <RecordroomShellWithPalette host={host}>
-      {setup ? <HomeSetup data={data} /> : <StandingOverview data={data} notice={notice} records={recent.value} recordsFailed={recent.issue !== null} />}
+      <DayCut />
+      {setup ? <HomeSetup data={data} /> : <StandingOverview data={data} notice={notice} recordsSlot={recordsSlot} hiddenTodayKinds={today.hiddenTodayKinds} todayChoicesUnavailable={today.todayChoicesUnavailable} now={inputs.now.getTime()} timezoneOffset={timezoneOffset} />}
     </RecordroomShellWithPalette>
   );
 }

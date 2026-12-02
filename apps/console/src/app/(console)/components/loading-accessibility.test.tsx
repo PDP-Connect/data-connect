@@ -7,6 +7,8 @@ import { JSDOM } from "jsdom";
 import React, { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
+import { navTrail } from "./navigation-trail.ts";
+
 Object.assign(globalThis, { React });
 mock.module("server-only", { namedExports: {} });
 mock.module("@/app/(console)/components/recordroom-shell-with-palette.tsx", { namedExports: { RecordroomShellWithPalette: ({ children }: { children: React.ReactNode }) => createElement("main", null, children) } });
@@ -29,7 +31,7 @@ async function skeletons(): Promise<Record<string, React.ReactElement>> {
     sources: createElement(SourcesLoadingSkeleton),
     syncs: createElement(SyncHistoryLoadingSkeleton),
     table: createElement(route.TableLoadingSkeleton, { label: "a" }),
-    titled: createElement(titled.TitledDetailLoadingSkeleton, { breadcrumbs: [{ href: "/x", label: "X" }], label: "a" }),
+    titled: createElement(titled.TitledDetailLoadingSkeleton, { breadcrumbs: navTrail("/sources"), label: "a" }),
   };
 }
 
@@ -50,4 +52,10 @@ test("no loading screen exposes an empty list of rows", async () => {
       assert.ok(list.closest('[aria-hidden="true"]'), `${name}: a placeholder list is hidden as a whole`);
     }
   }
+});
+
+test("Home reserves the page limit when its record count is not known yet", async () => {
+  const { home } = await skeletons();
+  const dom = new JSDOM(renderToStaticMarkup(home));
+  assert.equal(dom.window.document.querySelector('.divide-y')?.children.length, 6);
 });

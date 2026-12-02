@@ -24,6 +24,7 @@ import {
 } from "../server/connector-summary-read-model.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const NOW = "2026-07-17T00:00:00.000Z";
 const CONNECTOR_ID = "https://test.pdpp.dev/connectors/summary-facts-monotonic-pg";
@@ -51,7 +52,7 @@ const MANIFEST = {
   version: "1.0.0",
 };
 
-const POSTGRES_URL = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 
 function postgresStorageConfig(): { backend: "postgres"; databaseUrl: string } {
   assert.ok(POSTGRES_URL, "Postgres test requires PDPP_TEST_POSTGRES_URL");

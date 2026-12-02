@@ -1,3 +1,4 @@
+import { developersTrail } from "../../settings/settings-trail.ts";
 import { unstable_rethrow } from "next/navigation";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
@@ -8,7 +9,7 @@ import {
 } from "@pdpp/operator-ui/components/views/deployment-diagnostics-view"
 import { retainedBytesFromDatasetSummary } from "@pdpp/operator-ui/lib/storage-footprint"
 import { TechnicalPage } from "../../components/page-kinds.tsx"
-import { Row, RowGroup } from "../../components/row.tsx"
+import { RowGroup } from "../../components/row.tsx"
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx"
 import { loadConnectorSummaryPage } from "../../components/connector-summary-page.tsx"
 import { LivePoller } from "../../components/live-poller.tsx"
@@ -145,27 +146,29 @@ export default async function DeploymentPage({
   return (
     <RecordroomShellWithPalette>
       <LivePoller enabled={isDeploymentIndexing(report)} />
-      <TechnicalPage title="Technical details" trail={[{ href: "/settings", label: "Settings" }, { href: "/deployment", label: "Server checks" }, { label: "Technical details" }]}>
-        <NotificationDiagnostics />
-        <nav aria-label="Server settings">
-          <RowGroup>
-            <Row href="/deployment/provider-apps" name="Sign-in apps for data sources" />
-            <Row href="/deployment/tokens" name="Tokens for scripts and tools" />
-          </RowGroup>
-        </nav>
+      <TechnicalPage
+        intro="For whoever runs this server: storage, search and notification details behind the server checks."
+       
+        title="Technical details for server checks"
+        trail={developersTrail({ href: "/deployment", label: "Server checks" }, { label: "Technical details" })}
+      >
+        <RowGroup label="Notifications">
+          <NotificationDiagnostics />
+        </RowGroup>
         {/* "Recompute now" lives in here and redirects back with ?notice= or
             ?error=; open the fold then, or its result is hidden. */}
         <details
           className="rr-g-technical"
+          id="server-diagnostics"
           open={
             Boolean(params.error) || params.notice === "dataset_summary_rebuilt"
           }
         >
           <summary>
-            Details
+            Server diagnostics
           </summary>
           <DeploymentDiagnosticsView
-            breadcrumbs={[{ href: "/", label: "Home" }, { label: "Server checks" }]}
+            breadcrumbs={developersTrail({ href: "/deployment", label: "Server checks" }, { label: "Technical details" })}
             description="Full server checks and storage details."
             projection={projection}
             projectionActionError={params.error ?? null}
@@ -180,7 +183,7 @@ export default async function DeploymentPage({
             sources={sources}
             sourcesTruncated={sourcesTruncated}
             streamSizes={streamSizes}
-            title="Details"
+            title="Server diagnostics"
             topBlobs={topBlobs}
             topRecords={topRecords}
           />

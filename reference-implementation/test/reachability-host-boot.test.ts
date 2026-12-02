@@ -54,6 +54,7 @@ test("the server row declares what a headless host can honestly do", async () =>
     const caps = host.service?.capabilities()
     assert.deepEqual(caps?.["installer.execute"], { known: true, value: false })
     assert.deepEqual(caps?.["privilege.elevate"], { known: true, value: false })
+    assert.deepEqual(caps?.["runtime.session"], { known: true, value: false })
     assert.deepEqual(caps?.["runtime.attached"], { known: true, value: true })
     assert.deepEqual(caps?.["runtime.durable"], { known: true, value: true })
     assert.deepEqual(caps?.["secrets.backend"], { known: true, value: true })

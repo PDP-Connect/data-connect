@@ -1,16 +1,17 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { buttonClass } from "../../components/button.tsx";
+import { navTrail } from "../../components/navigation-trail.ts";
 import { connectErrorWords } from "../../lib/connect-error-words.ts";
 import { IcInput, type ConnectorIconLike } from "@pdpp/brand-react";
 import { TaskPage } from "../../components/page-kinds.tsx";
-import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import Link from "next/link";
 import { LoaderCircle } from "lucide-react";
 import type { ReactNode } from "react";
+import { SourceSetupLink } from "./source-setup-link.tsx";
+import { RetrySourceSetup } from "./retry-source-setup.tsx";
 import { ConnectorMark } from "../../components/connector-mark.tsx";
-import { accountCopy, cannotAddCopy, cannotAddWhy, connectHeading, sentenceName, gettingReadyCopy, isNewService, newServiceNote } from "./connect-copy.ts";
+import { accountCopy, addSourceBlockCopy, type AddSourceBlock, connectHeading, sentenceName, gettingReadyCopy, keyStorageSettings, isNewService, newServiceNote } from "./connect-copy.ts";
 
 export interface ExistingAccount {
   readonly connectionId: string;
@@ -29,8 +30,14 @@ export function ConnectTask({
   title,
   step,
   lastCrumb,
+  promise,
+  technicalFold,
   children,
 }: {
+  /** Where the copy will live ("This saves your Steam data on this computer."), under the page's lead. */
+  promise?: string | undefined;
+  /** Raw facts for whoever runs the server; folded at the foot. */
+  technicalFold?: ReactNode;
   /** The trail's last step. Default: "Add a data source"; a source's own page names the source. */
   lastCrumb?: { href: string; label: string };
   connectorKey: string;
@@ -43,14 +50,11 @@ export function ConnectTask({
 }) {
   return (
     <TaskPage
-      intro={step || description ? <>{step ? <span className="rr-g-step">{step}</span> : null}{description}</> : undefined}
+      intro={step || description || promise ? <>{step ? <span className="rr-g-step">{step}</span> : null}{description}{promise ? <span className="block">{promise}</span> : null}</> : undefined}
+      technicalFold={technicalFold}
       mark={<ConnectorMark connectorId={connectorKey} icon={icon} name={name} />}
       title={title ?? connectHeading(name)}
-      trail={[
-        { href: dashboardRoutes.section.overview, label: "Home" },
-        { href: dashboardRoutes.section.records, label: "Data sources" },
-        ...(lastCrumb ? [lastCrumb] : [{ href: "/sources/add", label: "Add a data source" }, { label: title ?? connectHeading(name) }]),
-      ]}
+      trail={navTrail("/sources", ...(lastCrumb ? [lastCrumb] : [{ href: "/sources/add", label: "Add a data source" }, { label: title ?? connectHeading(name) }]))}
     >
       {children}
     </TaskPage>
@@ -73,11 +77,15 @@ export function WentWrong({ message }: { message: string }) {
 export const CONNECT_ERROR_ID = "connect-error";
 
 /** A failed start: one plain sentence, the cause in authored words under "What went wrong". */
-export function StartFailed({ message, sentence }: { message: string; sentence: string }) {
+export function StartFailed({
+  detail,
+  message,
+  sentence,
+}: { sentence: string } & ({ detail: string; message?: never } | { detail?: never; message: string })) {
   return (
     <div className="grid gap-2 rounded-md border border-destructive/30 bg-destructive/5 px-4 py-2.5 text-destructive" id={CONNECT_ERROR_ID} role="alert">
       <p className="pdpp-caption">{sentence}</p>
-      <p className="pdpp-caption break-words">{connectErrorWords(message)}</p>
+      <p className="pdpp-caption break-words">{detail ?? connectErrorWords(message)}</p>
     </div>
   );
 }
@@ -136,38 +144,32 @@ export function AccountNameField({
   );
 }
 
-/** "<Name> can't be added here yet." with a title, the reason in plain words, and what to do instead. */
+/** Keep the service heading and put its next step beside the reason. */
 export function CannotBeAddedHere({
+  block,
   connectorKey,
   icon,
-  instead,
   name,
-  reason,
 }: {
+  block?: AddSourceBlock;
   connectorKey?: string;
   icon?: ConnectorIconLike | null | undefined;
-  instead?: string | null;
   name: string;
-  reason?: string | null;
 }) {
-  const why = reason ? { instead: instead ?? cannotAddWhy(name, null).instead, reason } : cannotAddWhy(name, null);
-  // "Could not tell" is its own verdict: it does not also say "can't be added", and it offers a retry.
-  const undecided = reason ? reason === cannotAddWhy(name, "inspection_unavailable").reason : cannotAddWhy(name, null).undecided;
+  const why = block ?? addSourceBlockCopy(name, "unchecked");
   return (
-    <ConnectTask connectorKey={connectorKey ?? name} icon={icon} name={sentenceName(name)} title={sentenceName(name)}>
+    <ConnectTask
+      connectorKey={connectorKey ?? name}
+      icon={icon}
+      name={sentenceName(name)}
+      technicalFold={why.settings?.length ? <p className="break-words">{keyStorageSettings(why.settings)}</p> : undefined}
+      title={sentenceName(name)}
+    >
       <div className="rr-g-stack" data-testid="cannot-be-added-here">
-        {undecided ? null : <p className="text-foreground">{cannotAddCopy.heading(sentenceName(name))}</p>}
-        {why.reason ? <p className={undecided ? "text-foreground" : "pdpp-caption text-muted-foreground"}>{why.reason}</p> : null}
-        <p className="pdpp-caption text-muted-foreground">{why.instead}</p>
+        <p className="text-foreground" role={why.autoCheck ? "status" : undefined}>{why.message}</p>
         <div className="rr-g-buttons">
-          {undecided && connectorKey ? (
-            <Link className={buttonClass({ tone: "filled" })} href={`/sources/add/${encodeURIComponent(connectorKey)}`}>
-              {gettingReadyCopy.retry}
-            </Link>
-          ) : null}
-          <Link className={buttonClass({ tone: undecided && connectorKey ? "outlined" : "filled" })} href="/sources/add">
-            {cannotAddCopy.back}
-          </Link>
+          {why.links.map((link, index) => <SourceSetupLink key={link.href} link={link} tone={index === 0 ? "filled" : "outlined"} />)}
+          {why.checkAgain ? <RetrySourceSetup autoCheck={why.autoCheck} /> : null}
         </div>
       </div>
     </ConnectTask>

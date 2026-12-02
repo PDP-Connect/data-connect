@@ -17,10 +17,9 @@ const PANEL_FILE = fileURLToPath(
 const SETTING_FILE = fileURLToPath(
   new URL("./developer-mode-setting.tsx", import.meta.url)
 )
-const PAGE_FILE = fileURLToPath(new URL("./page.tsx", import.meta.url))
-const SHELL_FILE = fileURLToPath(
+const NAV_FILE = fileURLToPath(
   new URL(
-    "../../../../../../reference-implementation/vendor/brand-react/src/shell-frame.tsx",
+    "../../../../../../reference-implementation/vendor/brand-react/src/navigation.ts",
     import.meta.url
   )
 )
@@ -43,19 +42,19 @@ test("developer mode is off by default and persists with the existing local-stor
 })
 
 test("developer-only data sources share one settings gate", async () => {
-  const [panel, setting, page, shell] = await Promise.all([
+  const [panel, setting, page, nav] = await Promise.all([
     readFile(PANEL_FILE, "utf8"),
     readFile(SETTING_FILE, "utf8"),
-    readFile(PAGE_FILE, "utf8"),
-    readFile(SHELL_FILE, "utf8"),
+    readFile(new URL("./developers/page.tsx", import.meta.url), "utf8"),
+    readFile(NAV_FILE, "utf8"),
   ])
 
   assert.match(panel, /if \(!developerMode\) \{/)
-  assert.match(setting, /setDeveloperMode\(event\.currentTarget\.checked\)/)
+  assert.match(setting, /setDeveloperMode\(!enabled\)/)
   // RAISE-RULES.md 4: visible copy uses plain words for development data sources.
   assert.ok(setting.includes("Experimental data sources"))
   assert.match(setting, /in-development data sources/)
   assert.match(page, /<DeveloperModeSetting \/>/)
   // DIRECTION.md "The frame and the menu": Settings is a menu item with an icon and children.
-  assert.match(shell, /label: "Settings",\s+href: "\/settings"/)
+  assert.match(nav, /label: "Settings",\s+href: "\/settings"/)
 })

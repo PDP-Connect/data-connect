@@ -97,27 +97,9 @@ test("unsupported browser-bound deep-link still renders an honest notice", async
 });
 
 // ─── Add-connection landing framing ───────────────────────────────────────
-//
-// When the owner reaches this page from the Sources "Add source" catalog
-// (a validated `?connector=` deep-link), the page must frame itself as
-// finishing the connector they chose — a "Sources / Add <Connector>"
-// breadcrumb gated on the already-validated `defaultConnectorId` — rather than
-// reading purely as a "Local device exporters" diagnostics console. The bare
-// page (no deep-link) keeps its existing header, so the breadcrumb must be
-// derived from `defaultConnectorId`, not rendered unconditionally.
-
-const BREADCRUMB_GATED_ON_DEFAULT_CONNECTOR = /const addConnectionBreadcrumbs = defaultConnectorId/;
-const BREADCRUMB_LINKS_BACK_TO_SOURCES = /label: "Sources", href: "\/sources"/;
-const BREADCRUMB_NAMES_THE_CHOSEN_CONNECTOR = /label: `Add \$\{formatConnectorKeyForDisplay\(defaultConnectorId\)\}`/;
-const PAGE_HEADER_RENDERS_BREADCRUMB = /breadcrumbs=\{addConnectionBreadcrumbs\}/;
-
-test("a validated add-connection deep-link frames the page as 'Sources / Add <Connector>'", async () => {
+test("Collectors goes back through For developers, with no add-connection trail on a selected-connector deep-link", async () => {
   const src = await read(PAGE_PATH);
-  // The breadcrumb is derived from the already-validated connector key (never an
-  // arbitrary `?connector=` value) and is only present on a deep-link landing.
-  assert.match(src, BREADCRUMB_GATED_ON_DEFAULT_CONNECTOR);
-  assert.match(src, BREADCRUMB_LINKS_BACK_TO_SOURCES);
-  assert.match(src, BREADCRUMB_NAMES_THE_CHOSEN_CONNECTOR);
-  // And the header actually renders it.
-  assert.match(src, PAGE_HEADER_RENDERS_BREADCRUMB);
+  assert.match(src, /trail=\{developersTrail\(/);
+  assert.doesNotMatch(src, /addConnectionBreadcrumbs/);
+  assert.match(src, /<CollectorPage>/);
 });

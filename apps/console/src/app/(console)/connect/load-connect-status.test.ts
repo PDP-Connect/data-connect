@@ -14,14 +14,14 @@ mock.module("../lib/ref-client.ts", { namedExports: {
 } });
 const loader = import("./load-connect-status.ts");
 
-test("HTTPS metadata registration without server domain trust stays unverified", async () => {
+test("an HTTPS client id with no server-verified domain stays unverified and shows no address", async () => {
   clientId = "https://real.example/metadata";
   const status = await (await loader).loadAppsForConnect("chatgpt");
-  assert.deepEqual(status.approvalClients.request, { place: "real.example", verified: false });
+  assert.deepEqual(status.approvalClients.request, { place: "", verified: false });
 });
 
-test("opaque client ids do not borrow the stored return address", async () => {
+test("opaque client ids show no address", async () => {
   clientId = "opaque-client";
   const status = await (await loader).loadAppsForConnect("chatgpt");
-  assert.deepEqual(status.approvalClients.request, { place: "no address given", verified: false });
+  assert.deepEqual(status.approvalClients.request, { place: "", verified: false });
 });

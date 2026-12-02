@@ -22,6 +22,7 @@
 import { Band, BandCell, Body, BodyLg, Caption, Carbon, Copyline, DataRow, DataRowDetail, DataRowMeta, DataRowWho, Display, DisplayMd, Endorse, Eyebrow, Heading, HumanSurface, IcField, IcInput, KV, KVRow, Label, Monogram, ProtocolSurface, Scope, Sheet, SheetBody, SheetFoot, SheetHead, SheetSerial, SheetTitle, Table, TableCell, TableHeader, TableHeaderRow, TableRow, Tag, Title, Typed, TypedSm } from "@pdpp/brand-react";
 import type { Metadata } from "next";
 import { buttonClass } from "../(console)/components/button.tsx";
+import { navTrail } from "../(console)/components/navigation-trail.ts";
 import { Steps } from "../(console)/components/steps.tsx";
 import { RecordRow } from "../(console)/components/record-row.tsx";
 import { CopyField } from "../(console)/components/copy-field.tsx";
@@ -117,7 +118,7 @@ function GrammarSpecimens() {
           state={<><StateMark tone="attention">Needs you: sign in again</StateMark><a className={buttonClass({ tone: "filled" })} href="#sign-in">Sign in again</a></>}
           technical="#technical"
           title="Thing page"
-          trail={[{ href: "#sources", label: "Data sources" }, { label: "Venmo" }]}
+          trail={navTrail("/sources", { label: "Venmo" })}
         >
           <RowGroup label="Manage">
             <Row href="#rename" name="Rename" second="The name shown in DataConnect" />
@@ -134,7 +135,7 @@ function GrammarSpecimens() {
           intro="One sentence about the task."
           submit={<><Button size="large" tone="filled">Allow</Button><Button size="large" tone="outlined">Don't allow</Button></>}
           title="Task page"
-          trail={[{ href: "#apps", label: "Apps" }]}
+          trail={navTrail("/grants")}
         >
           <RowGroup label="What will be shared">
             <Row mark={<Tile letter="G" />} name="Gmail" second="Messages, labels" />
@@ -153,7 +154,7 @@ function GrammarSpecimens() {
         </CheckPage>
       </Spec>
       <Spec name="TechnicalPage" use="The page Technical details opens: ids, raw answers and logs. The one kind that sets raw values in monospace and may fold.">
-        <TechnicalPage title="Technical details" trail={[{ href: "#settings", label: "Settings" }, { label: "Technical details" }]}>
+        <TechnicalPage intro="For whoever is helping with a problem." title="Technical details" trail={navTrail("/settings", { label: "Technical details" })}>
           <RowGroup label="Ids">
             <Row name="Connection" second={<code>conn_8f2a91</code>} />
           </RowGroup>

@@ -12,8 +12,9 @@ const ERROR_FILE = `${HERE}error.tsx`;
 test("the Apps boundary gives one plain sentence and a Try again action", async () => {
   const src = await readFile(ERROR_FILE, "utf8");
   // Brief decision 6: a failed state has one plain sentence and a Try again action.
-  assert.match(src, /Apps could not be loaded\./);
-  assert.match(src, /<Button tone="outlined" onClick=\{reset\}[^>]*>Try again<\/Button>/);
+  assert.match(src, /pageName="Apps"/);
+  // The shared error page draws the one filled Try again button and the way back.
+  assert.match(src, /<ErrorPage [^>]*onRetry=\{retry\}/);
   assert.doesNotMatch(src, /setTimeout|retryCounter|ListLoadingSkeleton/);
 });
 

@@ -213,10 +213,10 @@ test("hosted-ui: /consent uses the shared hosted-UI layer", async () => {
     assert.match(html, /concert-recommendation profile/, "shows purpose");
     assert.match(html, /data-surface="human"/, "frames consent as a human surface");
     // server-consent.md #1 and #2: first-look copy follows the shared title and plain summary.
-    assert.match(html, /<h1[^>]*>Longview wants to read your data<\/h1>/);
+    assert.match(html, /<h1[^>]*><bdi>Longview<\/bdi> wants to read Spotify<\/h1>/);
     // server-consent-r4 P1: a known connection is named on the consent screen.
-    assert.match(html, /Kinds of records[\s\S]*?Spotify[\s\S]*?Your most-listened artists/);
-    assert.equal((html.match(/<span aria-hidden="true">✓<\/span>/g) ?? []).length, 1, "shows exactly one allowed kind");
+    assert.match(html, /What it can read[\s\S]*?Spotify[\s\S]*?Your most-listened artists/);
+    assert.equal((html.match(/<span class="hosted-ui-reviewed-check" aria-hidden="true">✓<\/span>/g) ?? []).length, 1, "shows exactly one allowed kind");
     // RAISE-RULES 7: Allow and Don't allow are the two equal cells of one pair, not one cell of a nested pair.
     assert.doesNotMatch(html, /<div class="hosted-ui-consent-pair">\s*<div class="hosted-ui-consent-pair">/);
     assert.doesNotMatch(
@@ -241,11 +241,11 @@ test("hosted-ui: reviewed /consent keeps the same words and folds protocol facts
     const html = await resp.text();
     assert.equal(resp.status, 200);
     // server-consent.md #1 and #2: reviewed approval repeats the owner copy and hides protocol facts.
-    assert.match(html, /Longview wants to read your data/);
+    assert.match(html, /Longview wants to read Spotify/);
     // message-order-2.md: protocol facts live behind the Technical details foot link.
     assert.doesNotMatch(html, /<summary>Details<\/summary>/);
     assert.match(html, /Technical details<\/a>/);
-    assert.match(visibleTextOutsideDetails(html), /Kinds of records/);
+    assert.match(visibleTextOutsideDetails(html), /What it can read/);
     assert.doesNotMatch(
       visibleTextOutsideDetails(html),
       /\b(?:grant|client|scope|stream|token|oauth|pkce|par|request_uri|data types?)\b/i
@@ -286,7 +286,8 @@ test("hosted-ui: /device approval page uses the shared hosted-UI layer", async (
     assert.doesNotMatch(html, /expires_at|\d{4}-\d{2}-\d{2}T\d{2}:/);
     assert.match(html, /name="_csrf"/);
     assert.match(html, /formaction="\/device\/deny"/);
-    assert.match(html, />Approve<\/button>/);
+    assert.match(html, />Allow this device<\/button>/);
+    assert.match(html, />Don't allow<\/button>/);
   });
 });
 
@@ -441,8 +442,8 @@ test("hosted-ui: consent technical facts open one step away from visible record 
     const requestUri = await startPendingConsent(asUrl);
     const path = `/consent?request_uri=${encodeURIComponent(requestUri)}`;
     const main = await (await fetch(`${asUrl}${path}`)).text();
-    assert.match(main, /Longview wants to read your data/);
-    assert.match(visibleTextOutsideDetails(main), /Kinds of records/);
+    assert.match(main, /Longview wants to read Spotify/);
+    assert.match(visibleTextOutsideDetails(main), /What it can read/);
     assert.doesNotMatch(main, /<summary>Details<\/summary>/);
     const technical = await (await fetch(`${asUrl}${path}&technical=1`)).text();
     assert.match(technical, /Protocol facts/);

@@ -1,50 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import { defineConfig } from "vitest/config"
-import react from "@vitejs/plugin-react"
-import { execSync } from "child_process"
-import path from "path"
-import tailwindcss from "@tailwindcss/vite"
-
-// Get git commit hash
-const commitHash = execSync("git rev-parse --short HEAD").toString().trim()
-
-// https://vite.dev/config/
-export default defineConfig(({ mode }) => ({
-  plugins: [react(), tailwindcss()],
-  resolve: {
-    alias: {
-      "@": path.resolve(__dirname, "./src"),
-      ...(mode === "legacy"
-        ? {
-            "@tauri-apps/api/core": path.resolve(
-              __dirname,
-              "./src/legacy-harness/mock-tauri.ts"
-            ),
-            "@tauri-apps/api/event": path.resolve(
-              __dirname,
-              "./src/legacy-harness/mock-tauri.ts"
-            ),
-            "@tauri-apps/api/app": path.resolve(
-              __dirname,
-              "./src/legacy-harness/mock-tauri.ts"
-            ),
-            "@tauri-apps/plugin-http": path.resolve(
-              __dirname,
-              "./src/legacy-harness/mock-tauri.ts"
-            ),
-            "@tauri-apps/plugin-shell": path.resolve(
-              __dirname,
-              "./src/legacy-harness/mock-tauri.ts"
-            ),
-            "@tauri-apps/plugin-clipboard-manager": path.resolve(
-              __dirname,
-              "./src/legacy-harness/mock-tauri.ts"
-            ),
-          }
-        : {}),
-    },
-  },
+export default defineConfig({
   test: {
     environment: "node",
     // Matches test-sandbox's default 400% CPU budget: more workers than CPUs
@@ -74,10 +31,12 @@ export default defineConfig(({ mode }) => ({
       "scripts/npm-release-signer-workflow.test.ts",
       "scripts/core-headed-patchright-runtime-oracle.test.ts",
       "scripts/docker-core-first-boot.test.ts",
+      "deploy/railway/core-supervisor.test.ts",
       "scripts/forced-release.test.ts",
       "scripts/release-atomicity.test.ts",
       "scripts/release-checkout-history.test.ts",
       "scripts/package-verify-classifier.test.ts",
+      "scripts/reference-classifier.test.ts",
       "scripts/pin-lockstep-dependencies.test.ts",
       "scripts/railway-mcp-query-smoke.test.ts",
       "scripts/stage-pdpp-node.test.mjs",
@@ -86,19 +45,20 @@ export default defineConfig(({ mode }) => ({
       "scripts/ensure-console-stack.test.js",
       "scripts/launcher-parent-death.test.js",
       "scripts/launcher-lifeline.test.js",
+      "scripts/parent-lifeline.test.mjs",
+      "scripts/check-polyfill-connector-type-shims.test.ts",
       "scripts/stage-generations.test.js",
       "scripts/resolve-connectors.test.mjs",
       "scripts/verify-release-ref.test.mjs",
       "scripts/verify-bundled-personal-server.test.mjs",
+      "scripts/connector-loader-browser-dependency.test.mjs",
       "scripts/consumer-drift-signal.test.mjs",
       "scripts/check-polyfill-connectors-tarball-freshness.test.mjs",
       "scripts/clean-install-acceptance.test.mjs",
       "playwright-runner/scripts/build.test.js",
+      "playwright-runner/scripts/runner-compat-selector-failure.test.js",
     ],
     exclude: ["src-tauri/target/**"],
     setupFiles: ["./src/test/setup.ts"],
   },
-  define: {
-    __COMMIT_HASH__: JSON.stringify(commitHash),
-  },
-}))
+})

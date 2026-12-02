@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { navTrail } from "../../components/navigation-trail.ts";
 import { PendingButton } from "../../components/pending-button.tsx";
 import { IcInput, IcSelect, IcTimestamp } from "@pdpp/brand-react";
 import { MetaPill, PageHeader, Section } from "@pdpp/operator-ui/components/primitives";
@@ -208,10 +209,10 @@ function DraftFormActions() {
         Save draft
       </PendingButton>
       <PendingButton tone="outlined" formAction={registerGrantRequestClientAction} type="submit" pendingLabel="Working…">
-        <span>Register app</span><span className="ml-2 text-[11px] text-muted-foreground">POST /oauth/register</span>
+        <span>Register app</span><span className="rr-g-text-small ml-2 text-muted-foreground">POST /oauth/register</span>
       </PendingButton>
       <PendingButton tone="filled" formAction={stageGrantRequestAction} type="submit" pendingLabel="Working…">
-        <span>Ask for access</span><span className="ml-2 text-[11px] text-primary-foreground/70">POST /oauth/par</span>
+        <span>Ask for access</span><span className="rr-g-text-small ml-2 text-primary-foreground/70">POST /oauth/par</span>
       </PendingButton>
     </div>
   );
@@ -303,24 +304,24 @@ function DriveConsentSection({ ownerLoginUrl, workspace }: { ownerLoginUrl: stri
     <Section description="Choose how to answer the staged request." title="3. Decide the request">
       <div className="grid gap-3">
         <details className="rounded-md border border-border p-3">
-          <summary className="min-h-11 cursor-pointer text-[13px] font-medium text-foreground">Allow</summary>
+          <summary className="pdpp-label min-h-11 cursor-pointer text-foreground">Allow</summary>
           <p className="pdpp-caption my-2 text-muted-foreground">This lets the app read the requested data.</p>
           <form>
             <input name="workspace_id" type="hidden" value={workspace.workspaceId} />
             <input name="decision_confirmation" type="hidden" value="yes" />
             <PendingButton tone="filled" formAction={approveGrantRequestAction} type="submit" pendingLabel="Working…">
-              <span>Allow</span><span className="ml-2 text-[11px] text-primary-foreground/70">POST /consent/approve</span>
+              <span>Allow</span><span className="rr-g-text-small ml-2 text-primary-foreground/70">POST /consent/approve</span>
             </PendingButton>
           </form>
         </details>
         <details className="rounded-md border border-border p-3">
-          <summary className="min-h-11 cursor-pointer text-[13px] font-medium text-muted-foreground">Don't allow</summary>
+          <summary className="pdpp-label min-h-11 cursor-pointer text-muted-foreground">Don't allow</summary>
           <p className="pdpp-caption my-2 text-muted-foreground">The app will not get access to the requested data.</p>
           <form>
             <input name="workspace_id" type="hidden" value={workspace.workspaceId} />
             <input name="decision_confirmation" type="hidden" value="yes" />
             <PendingButton tone="outlined" formAction={denyGrantRequestAction} type="submit" pendingLabel="Working…">
-              <span>Don't allow</span><span className="ml-2 text-[11px] text-muted-foreground">POST /consent/deny</span>
+              <span>Don't allow</span><span className="rr-g-text-small ml-2 text-muted-foreground">POST /consent/deny</span>
             </PendingButton>
           </form>
         </details>
@@ -375,7 +376,7 @@ export default async function GrantRequestPage({ searchParams }: { searchParams:
       <DeveloperModeGate>
         <PageHeader
           actions={<HeaderActions ownerLoginUrl={ownerLoginUrl} />}
-          breadcrumbs={[{ href: "/grants", label: "Apps" }, { label: "Developer request tool" }]}
+          breadcrumbs={navTrail("/grants", { label: "Developer request tool" })}
           description="Set up and review a test request."
           meta={<HeaderMeta workspace={workspace} />}
           title="Developer request tool"

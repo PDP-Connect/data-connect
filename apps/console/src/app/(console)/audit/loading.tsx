@@ -17,7 +17,7 @@ import { NamedPageLoadingSkeleton } from "../components/named-page-loading.tsx";
 export default function TracesLoading() {
   return (
     <RecordroomShellWithPalette>
-      <NamedPageLoadingSkeleton label="activity" rows={8} shape="list" title="Activity" />
+      <NamedPageLoadingSkeleton label="activity" rows={8} shape="list" showSlowLoad title="Activity" />
     </RecordroomShellWithPalette>
   );
 }

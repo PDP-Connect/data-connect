@@ -6,6 +6,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { test } from "node:test";
 import postcss from "postcss";
+import { HOSTED_UI_CSS } from "../../../reference-implementation/server/hosted-ui.ts";
 const root = resolve(import.meta.dirname, "../../..");
 const scopes = ["apps/console/src", "reference-implementation/vendor/brand-react/src", "reference-implementation/vendor/operator-ui/src", "reference-implementation/vendor/brand/styles"];
 const files = scopes.flatMap(dir => readdirSync(resolve(root, dir), {recursive:true, encoding:"utf8"}).map(file => resolve(root, dir, file))).filter(file => /\.(css|tsx)$/.test(file) && !/\.test\./.test(file));
@@ -23,7 +24,7 @@ test("motion declarations and utilities use shared tokens", () => {
  assert.deepEqual(violations, []);
 });
 function cssSources() {
- return files.filter(file => file.endsWith(".css")).map(file => [file, readFileSync(file,"utf8")] as const).concat([[resolve(root,"reference-implementation/server/hosted-ui.ts"), readFileSync(resolve(root,"reference-implementation/server/hosted-ui.ts"),"utf8").match(/export const HOSTED_UI_CSS = `([\s\S]*?)`/)?.[1] ?? ""]]);
+ return files.filter(file => file.endsWith(".css")).map(file => [file, readFileSync(file,"utf8")] as const).concat([[resolve(root,"reference-implementation/server/hosted-ui.ts"), HOSTED_UI_CSS]]);
 }
 test("raw hover rules require a fine hover pointer", () => {
  const violations: string[] = [];

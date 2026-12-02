@@ -8,6 +8,7 @@ import * as React from "react";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { otherWays, recommendedWay } from "./choose-way.ts";
+import { pickUsage } from "./prepare-remote-access.ts";
 import { tailscaleFacts } from "./real-gozar-shapes.fixture.ts";
 import type { requestReachability } from "./reachability-client.ts";
 import { publicError } from "./reachability-errors.ts";
@@ -77,8 +78,22 @@ const caps = {};
 type Inv = Parameters<typeof recommendedWay>[0];
 const inv = (value: unknown) => value as Inv;
 
+test("the console skips a session lifetime the server cannot run", () => {
+  const provider = inv({ providers: [way("localhost-run", {
+    availability: { session: available, attached: available },
+  })] }).providers[0]!;
+  assert.equal(pickUsage(provider, caps), "session");
+  assert.equal(pickUsage(provider, { "runtime.session": { known: true, value: false } }), "attached");
+});
+
 test("without Tailscale the temporary address is recommended", () => {
   assert.equal(recommendedWay(inv(noTailscale), caps)?.providerId, "localhost-run");
+});
+
+test("the stable hosted address names its account requirement", () => {
+  const row = otherWays(inv(noTailscale), caps, "localhost-run").flatMap((group) => group.rows)
+    .find((item) => item.providerId === "tunnl-gg");
+  assert.equal(row?.line, "Free. Needs a tunnl.gg account.");
 });
 
 test("Tailscale installed, signed in and not blocked is recommended", () => {
@@ -198,6 +213,31 @@ test("a way the host cannot run says so in plain words", () => {
   const row = otherWays(inv({ ...noTailscale, providers: [broken] }), caps, null)[0]!.rows[0]!;
   assert.equal(row.usable, false);
   assert.equal(row.missing!.text, "Can't run on this computer.");
+});
+
+test("the unavailable row names the server on a self-hosted install", () => {
+  const broken = way("lan", { availability: { session: { reason: "usage-not-supported", state: "unsupported" } } });
+  const inventory = inv({ ...noTailscale, providers: [broken] });
+  const row = otherWays(inventory, caps, null, {}, "server").flatMap(group => group.rows)[0]!;
+  assert.equal(row.missing?.text, "Can't run on this server.");
+});
+
+test("ngrok explains which observed requirements are missing", () => {
+  for (const [credential, domain, message] of [
+    ["missing", "missing", "Needs an ngrok account token and an ngrok domain."],
+    ["missing", "present", "Needs an ngrok account token."],
+    ["present", "missing", "Needs an ngrok domain."],
+    ["unknown", "unknown", "This way needs another step before it can work."],
+  ] as const) {
+    const ngrok = way("ngrok-https-edge", { prerequisites: [
+      { ...prerequisite("guided-setup", "missing"), remedy: { id: "ngrok-setup", kind: "gozar-runs" } },
+      { ...prerequisite("credential", credential), remedy: { id: "auth", kind: "provide-secret" } },
+      { ...prerequisite("domain", domain), remedy: { id: "reserved-domain", kind: "provide-value" } },
+    ] });
+    const row = otherWays(inv({ ...noTailscale, providers: [ngrok] }), caps, null)[0]!.rows[0]!;
+    assert.equal(row.usable, false);
+    assert.equal(row.missing?.text, message);
+  }
 });
 
 // ---------- the screen ----------

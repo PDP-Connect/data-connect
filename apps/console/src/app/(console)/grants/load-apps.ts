@@ -1,46 +1,63 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { isConnectRequestId } from "../lib/connect-request-id.ts";
+import { unstable_rethrow } from "next/navigation";
 import { applyAppReading } from "./app-reading.ts";
-import { historyRange } from "../history/day-cut.ts";
-import { readPersonOffset } from "../history/server-day.ts";
+import { historyRange, personOffset, personOffsetAt } from "../history/day-cut.ts";
+import { readReportedPersonClock } from "../history/server-day.ts";
 import { canonicalConnectorKey } from "pdpp-reference-implementation/connection-setup-plan";
-import { connectionDisplayName } from "../lib/connection-display-name.ts";
-import { listAppAccess, listAppHistory, listPendingApprovals } from "../lib/ref-client.ts";
-import { listConnectorManifests } from "../lib/rs-client.ts";
+import { findApprovalOutcome, listAppAccess, listAppLastReads, listPendingApprovals } from "../lib/ref-client.ts";
 import { isOwnerRecordKind, sourceRecordLabel } from "../lib/source-record-label.ts";
-import { groupGrantAccessByApp } from "./app-access.ts";
+import { appSourceNamer, appSourceNames, groupGrantAccessByApp, pendingApprovalAppName } from "./app-access.ts";
+import { loadGrantConnectorManifests } from "./load-grant-connector-manifests.ts";
 import { loadSourceNames } from "./load-source-names.ts";
+export async function loadRefusedApp(approvalId: string | undefined) {
+  if (!isConnectRequestId(approvalId)) return null;
+  try {
+    const outcome = await findApprovalOutcome(approvalId);
+    if (outcome?.state !== "refused") return null;
+    const refusedByOwner = outcome.refusedByOwner === true;
+    return {
+      approvalId,
+      name: pendingApprovalAppName(outcome.name, refusedByOwner ? "this app" : "This app"),
+      refusedByOwner,
+    };
+  } catch (error) {
+    unstable_rethrow(error);
+    return null;
+  }
+}
+
 export async function loadApps(demo?: string) {
   if (process.env.NODE_ENV !== "production" && demo) {
     const { buildAppPractice } = await import("./app-practice.ts");
-    return buildAppPractice(demo);
+    return { ...buildAppPractice(demo), clock: null, connectorDetailsUnavailable: false };
   }
-  const offset = await readPersonOffset();
-  const [list, approvals, sourceNames, manifests, readingHistory] = await Promise.all([
+  const clock = await readReportedPersonClock();
+  const offset = clock ? personOffsetAt(Date.now(), clock) : personOffset(undefined);
+  const [list, approvals, sourceNames, manifestRead, lastReads] = await Promise.all([
     listAppAccess(),
     listPendingApprovals(),
     loadSourceNames(),
-    listConnectorManifests(),
-    listAppHistory(historyRange(offset)),
+    loadGrantConnectorManifests(),
+    listAppLastReads(historyRange(offset)),
   ]);
-  const apps = groupGrantAccessByApp(list.data, Date.now(), approvals.data, sourceNames);
+  const { manifests, unavailable: connectorDetailsUnavailable } = manifestRead;
+  const apps = groupGrantAccessByApp(list.data, Date.now(), approvals.data, sourceNames, {
+    namePendingSource: appSourceNamer(manifests),
+  });
   for (const app of apps) {
     for (const row of app.sourceAccess) {
       const connector = row.source.connector_id ?? row.source.id;
       const manifest = manifests.find(
         (item) => canonicalConnectorKey(item.connector_id) === canonicalConnectorKey(connector)
       );
-      if (!row.source.connection_id && manifest) {
-        const service = connectionDisplayName(null, manifest.display_name || manifest.name, manifest.connector_id);
-        row.name = row.all_accounts ? `All ${service} accounts` : service;
-      }
+      row.declaredSourceId = manifest?.source?.id;
       row.kindNames = row.kinds.filter(kind=>isOwnerRecordKind(kind,canonicalConnectorKey(connector))).map((name) => sourceRecordLabel(name, manifest?.streams));
     }
   }
   for (const app of apps) {
-    app.sources = app.sourceAccess
-      .filter((row) => app.state !== "reading" || row.in_force)
-      .map((row) => row.name || "Data source");
+    app.sources = appSourceNames(app);
   }
-  return { apps: apps.map(app => applyAppReading({...app, offset}, readingHistory.mode === "days" ? readingHistory.data : [])), approvals: approvals.data, readingHistory };
+  return { apps: apps.map(app => applyAppReading({...app, offset}, lastReads)), approvals: approvals.data, clock, connectorDetailsUnavailable };
 }

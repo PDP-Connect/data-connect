@@ -5,6 +5,7 @@ import { SupportCopy } from "../components/support-copy.tsx";
 import { formatConnectorKeyForDisplay } from "@pdpp/display"
 import type { ReactNode } from "react"
 import { ListPage } from "../components/page-kinds.tsx"
+import { developersTrail } from "../settings/settings-trail.ts"
 import { Row, RowGroup } from "../components/row.tsx"
 import Link from "next/link"
 import { ConnectorMark } from "@/app/(console)/components/connector-mark.tsx"
@@ -22,9 +23,9 @@ import {
 import { listDeviceExporterDiagnostics } from "../lib/ref-client.ts"
 import { listConnectorManifests } from "../lib/rs-client.ts"
 import { CollectorSetup } from "./collector-setup.tsx"
+import { revokeUnusedDeviceExportersAction } from "./actions.ts"
 import { CollectorList } from "./collector-list.tsx"
 import { buildCollectorPractice } from "./collector-model.ts"
-import { settingsTrail } from "../settings/settings-trail.ts"
 
 export const metadata = {
   title: "Collectors on your devices",
@@ -72,19 +73,6 @@ export default async function DeviceExportersPage({
   // verdict the page shows no notice and keeps its diagnostics. The verdict is
   // read inside the try below so a failed read cannot reject the page.
 
-  // When the owner arrives here from the "Add source" picker (a validated
-  // `?connector=` deep-link), frame the page as finishing the connector they
-  // chose — a "Sources / Add <Connector>" breadcrumb — instead of the bare
-  // diagnostics-console header. The breadcrumb is only shown for a connector key
-  // already validated against the supported sets, so it never names an arbitrary
-  // value. The bare page (no deep-link) keeps its existing diagnostics framing.
-
-  const addConnectionBreadcrumbs = defaultConnectorId
-    ? [
-        { label: "Sources", href: "/sources" },
-        { label: `Add ${formatConnectorKeyForDisplay(defaultConnectorId)}` },
-      ]
-    : undefined
   let loaded
   try {
     loaded = await Promise.all([
@@ -100,9 +88,9 @@ export default async function DeviceExportersPage({
           <CollectorPage>
             <p>
               This could not be loaded.{" "}
-              <Link href="/device-exporters">Try again</Link>.
+              <a href="/device-exporters">Try again</a>.
             </p>
-            <SupportCopy details={err.message} />
+            <SupportCopy kind="load_failed" />
           </CollectorPage>
         </RecordroomShellWithPalette>
       )
@@ -123,7 +111,7 @@ export default async function DeviceExportersPage({
 
   return (
     <RecordroomShellWithPalette>
-      <CollectorPage breadcrumbs={addConnectionBreadcrumbs}>
+      <CollectorPage>
         {browserBoundRequest ? (
           <BrowserBoundEnrollmentNotice
             connectorIcon={connectorIcons[browserBoundRequest]}
@@ -142,6 +130,7 @@ export default async function DeviceExportersPage({
           collectorConnectorIds={collectorConnectorIds}
           devices={devices}
           referenceBaseUrl={referenceBaseUrl}
+          removeUnusedAction={revokeUnusedDeviceExportersAction}
         />
       </CollectorPage>
     </RecordroomShellWithPalette>
@@ -188,22 +177,16 @@ function BrowserBoundEnrollmentNotice({
 }
 
 function CollectorPage({
-  breadcrumbs,
   children,
 }: {
-  breadcrumbs?: { label: string; href?: string }[] | undefined
   children: ReactNode
 }) {
   return (
     <ListPage
-      intro="A collector runs on a phone or computer that holds data DataConnect can’t reach from here, and sends it to DataConnect. Setting one up needs a terminal on that device."
-      title={
-        <>
-          <span className="rr-g-tag" data-testid="experimental-badge">Experimental</span>
-          Collectors on your devices
-        </>
-      }
-      trail={breadcrumbs ?? settingsTrail("Collectors on your devices")}
+      intro="Experimental. A collector runs on a phone or computer that holds data DataConnect can’t reach from here, and sends it to DataConnect. Setting one up needs a terminal on that device."
+      title="Collectors on your devices"
+      trail={developersTrail({ label: "Collectors on your devices" })}
+
     >
       {children}
     </ListPage>

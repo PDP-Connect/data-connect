@@ -103,7 +103,7 @@ test("history filters show the applied values on compact keyboard popovers", asy
   // GRAMMAR.md 5: a filter is a chip (32px, one height; its press area is the 44px hit area), and
   // grammar.css keeps a chip inside the screen (button.rr-g-chip: max-width 100%).
   assert.equal(sourceTrigger.className, "rr-g-chip");
-  const view = await readFile(new URL("history-source-filter.tsx", import.meta.url), "utf8");
+  const view = await readFile(new URL("../components/filter-pill.tsx", import.meta.url), "utf8");
   assert.match(view, /IcPopoverPopup[\s\S]{0,120}className="max-h-\[min\(24rem,calc\(100vh-2rem\)\)\] w-\[min\(20rem,calc\(100vw-2rem\)\)\]/);
 });
 
@@ -136,7 +136,7 @@ test("filter options are links that apply at once, so a portaled popup cannot dr
 
 test("failed History reads use a plain retry sentence without a technical fold", async () => {
   const source = await readFile(new URL("page.tsx", import.meta.url), "utf8");
-  assert.match(source, /This could not be loaded\.[\s\S]*?Try again/);
+  assert.match(source, /Couldn’t load sync history\.[\s\S]*?Reload/);
   assert.doesNotMatch(source, /<details/);
 });
 
@@ -146,24 +146,44 @@ test("selected filter rows expose current state on their link", async () => {
   assert.match(html, /<a[^>]*aria-current="true"/);
 });
 
-test("source options keep date and problems while clearing paging, with current state on the selected link", async () => {
+test("source options keep date and problems while clearing paging, with current state on the selected option", async () => {
   const {RecentSyncsFilterPopover}=await import("./history-source-filter.tsx");
   const tree=RecentSyncsFilterPopover({path:"/syncs",currentValue:"chosen",label:"Data source",name:"connection_id",options:[{value:"",label:"All data sources"},{value:"chosen",label:"Chosen"},{value:"other",label:"Other"}],params:{connection_id:"chosen",date:"2026-11-29",only_problems:"true",before:"2026-11-20",cursor:"old"}});
-  // Render the real popup children directly: the closed portal is absent from SSR output.
-  const popup=React.Children.toArray(tree.props.children)[1] as React.ReactElement<{children:React.ReactNode}>;
+  const options=tree.props.options as readonly {href:string;label:string;selected:boolean}[];
+  assert.equal(options.length,3);
+  for(const [index,expected] of ["","chosen","other"].entries()) {
+    const option=options[index]!;
+    const url=new URL(option.href,"https://console.example");
+    assert.equal(url.searchParams.get("connection_id"),expected||null);
+    assert.equal(url.searchParams.get("date"),"2026-11-29");
+    assert.equal(url.searchParams.get("only_problems"),"true");
+    assert.equal(url.searchParams.has("before"),false);
+    assert.equal(url.searchParams.has("cursor"),false);
+    assert.equal(option.selected,expected==="chosen");
+  }
+  // The shared pill draws the current state on the option's link.
+  const {FilterPill}=await import("../components/filter-pill.tsx");
+  const popup=React.Children.toArray(FilterPill(tree.props).props.children)[1] as React.ReactElement<{children:React.ReactNode}>;
   const dom=new JSDOM(renderToStaticMarkup(popup.props.children));
   try {
     const links=Array.from(dom.window.document.querySelectorAll("a"));
     assert.equal(links.length,3);
-    for(const [index,expected] of ["","chosen","other"].entries()) {
-      const link=links[index]!;
-      const url=new URL(link.getAttribute("href")!,"https://console.example");
-      assert.equal(url.searchParams.get("connection_id"),expected||null);
-      assert.equal(url.searchParams.get("date"),"2026-11-29");
-      assert.equal(url.searchParams.get("only_problems"),"true");
-      assert.equal(url.searchParams.has("before"),false);
-      assert.equal(url.searchParams.has("cursor"),false);
-      assert.equal(link.getAttribute("aria-current"),expected==="chosen"?"true":null);
-    }
+    assert.deepEqual(links.map(link=>link.getAttribute("aria-current")),[null,"true",null]);
   } finally {dom.window.close();}
+});
+
+test("source group counts say type of data and types of data", () => {
+  const group = DEMO_SYNCS_MODEL.groups[0];
+  assert.ok(group);
+  const stream = group.streams[0];
+  assert.ok(stream);
+  for (const count of [1, 2]) {
+    const model = {
+      ...DEMO_SYNCS_MODEL,
+      groups: [{ ...group, streams: Array.from({ length: count }, (_, index) => ({ ...stream, stream: `fixture_${index}` })) }],
+    };
+    const { document } = visibleHistoryText(model, paging, true);
+    assert.equal(document.querySelector(".rr-sync-group__count")?.textContent?.trim(),
+      `${count} ${count === 1 ? "type of data" : "types of data"}`);
+  }
 });

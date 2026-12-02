@@ -121,14 +121,14 @@ export function WebhookDetail({
               : row.status === "deleted"
                 ? "This webhook was deleted. The app needs to set up a new one."
                 : row.status === "disabled_failure"
-                  ? "Messages stopped after repeated delivery failures. The app can turn them back on after fixing its address."
+                  ? "Messages stopped after repeated delivery failures. Ask the app to check its webhook setup."
                   : "Messages are stopped. The app can turn them back on."}
           </p>
         )}
         {error ? (
           <div role="status">
             <p>This could not be stopped. Try again.</p>
-            <SupportCopy details={error} />
+            <SupportCopy kind="load_failed" />
           </div>
         ) : null}
       </RowGroup>
@@ -137,11 +137,11 @@ export function WebhookDetail({
           row.recent_attempts.map(attempt => (
             <Row
               key={attempt.attempt_id}
-              name={attempt.ok ? "Delivered" : <StateMark tone="attention">The message did not arrive</StateMark>}
+              name={attempt.ok ? "Delivered" : <StateMark tone="attention">Delivery failed</StateMark>}
               time={new Date(attempt.attempted_at).toLocaleString()}
             >
               {!attempt.ok ? (
-                <SupportCopy details={JSON.stringify(attempt)} />
+                <SupportCopy kind="action_failed" />
               ) : null}
             </Row>
           ))

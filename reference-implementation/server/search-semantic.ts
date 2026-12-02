@@ -28,6 +28,7 @@
  */
 
 import { createHash, randomBytes } from "node:crypto";
+import { SNAPSHOT_TTL_MS, snapshotQueryDigest, snapshotQueryMatches } from "./search-snapshot-digest.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { setImmediate as yieldImmediate } from "node:timers/promises";
@@ -73,6 +74,8 @@ import {
   assertConnectorManifestStreamSubsetWithClient,
 } from "./connector-manifest-write-fence.ts";
 import { getDb } from "./db.ts";
+import { classifySearchIndexHealth, type SearchIndexHealth } from "./search-index-health.ts";
+import { listSearchIndexBacklog, type SearchIndexBacklogRow } from "./stores/search-index-dirty-store.ts";
 import { intraOpNumThreadsForWorkLimit, resolveEmbeddingConcurrency } from "./embedding-concurrency.ts";
 import { LocalTransformerExecutor } from "./local-transformer-executor.ts";
 import { assertGrantedManifestReadAuthority, assertOwnerSearchFilterAuthority } from "./manifest-read-authority.ts";
@@ -84,6 +87,7 @@ import {
   postgresGetSemanticMeta,
   postgresGetSemanticProgress,
   postgresGetSemanticRecord,
+  postgresLatestSemanticProgressUpdate,
   postgresListAllSemanticMetaIdentities,
   postgresListExistingSemanticIdentitiesForRecords,
   postgresListSemanticConnectorInstanceIds,
@@ -589,7 +593,9 @@ const DEFAULT_SEMANTIC_WORK_QUEUE_LIMIT = 16;
 const DEFAULT_SEMANTIC_WORK_ACQUIRE_DEADLINE_MS = 30_000;
 const TRANSIENT_LOCAL_EXECUTOR_CODES = new Set([
   "transformer_deadline",
+  "transformer_session_restarted",
   "transformer_child_exited",
+  "transformer_unmatched_reply",
   "transformer_child_io_failed",
   "transformer_terminating",
   "transformer_spawn_failed",
@@ -2838,16 +2844,24 @@ async function rebuildSemanticIndexForStream({
               },
               { lockConnectorInstanceId: connectorInstanceId }
             )
+          ,
+            undefined,
+            { phase: "semantic-backfill" }
           )
         );
       } else {
-        await withConnectorInstanceWrite(connectorInstanceId, async () => {
-          transaction(() => {
-            assertConnectorManifestStreamSubsetSync(connectorId, manifest);
-            assertSemanticRepairBackend(repairScope);
-            vectorIndex.upsertMany(liveEntriesOnly(entries, connectorInstanceId, stream));
-          });
-        });
+        await withConnectorInstanceWrite(
+          connectorInstanceId,
+          async () => {
+            transaction(() => {
+              assertConnectorManifestStreamSubsetSync(connectorId, manifest);
+              assertSemanticRepairBackend(repairScope);
+              vectorIndex.upsertMany(liveEntriesOnly(entries, connectorInstanceId, stream));
+            });
+          },
+          undefined,
+          { phase: "semantic-backfill" }
+        );
       }
       await semanticRepairPhase("after-field-batch-publish", repairScope);
     }
@@ -4481,19 +4495,107 @@ export async function computeIndexState(
   if (rows.length === 0) {
     return "built";
   }
+  return metaDiffersFromBackend(rows) ? "stale" : "built";
+}
+
+/** The model name inside a stored identity ("model=x;dimensions=3;..."), shortened to a readable name. */
+function plainModelName(identity: string): string {
+  const model = /(?:^|;)model=([^;]*)/.exec(identity)?.[1] ?? identity;
+  const name = model.split(/[\\/]/).filter(Boolean).at(-1) ?? model;
+  return name.length > 60 ? `${name.slice(0, 59)}…` : name;
+}
+
+/**
+ * Null when every persisted index identity matches the configured backend;
+ * otherwise what differs, in plain words ("built with a, now using b").
+ */
+function describeMetaMismatch(rows: readonly SemanticDbRow[]): string | null {
+  if (!backend) return "built with a search model that is not set up now";
   const currentStorageIdentity = backendStorageIdentity(backend);
   const currentDims = backend.dimensions();
   const currentMetric = backend.distanceMetric();
   for (const row of rows) {
-    if (
-      row.model_id !== currentStorageIdentity ||
-      Number(row.dimensions) !== currentDims ||
-      row.distance_metric !== currentMetric
-    ) {
-      return "stale";
+    if (row.model_id !== currentStorageIdentity) {
+      const stored = plainModelName(row.model_id);
+      const current = plainModelName(currentStorageIdentity);
+      return stored === current
+        ? `built with other settings of ${current}`
+        : `built with ${stored}, now using ${current}`;
+    }
+    if (Number(row.dimensions) !== currentDims) {
+      return `built with ${Number(row.dimensions)} dimensions, now using ${currentDims}`;
+    }
+    if (row.distance_metric !== currentMetric) {
+      return `built with ${row.distance_metric} distance, now using ${currentMetric}`;
     }
   }
-  return "built";
+  return null;
+}
+
+/** True when any persisted index identity was built by a different model, dimension or metric than the configured backend. */
+function metaDiffersFromBackend(rows: readonly SemanticDbRow[]): boolean {
+  return describeMetaMismatch(rows) !== null;
+}
+
+/** When the rebuild running in this process last moved; null when none runs here. */
+function runningBackfillUpdatedAt(): string | null {
+  return isSemanticIndexBackfillActive() ? (latestBackfillJob()?.updatedAt ?? null) : null;
+}
+
+/**
+ * The owner-facing reading of the search index: ok, catching up, behind (with
+ * the connectors that are stuck) or broken (with the cause). Same facts as
+ * `computeIndexState`, plus recent rebuild progress and the sweep's blocked
+ * scopes. Read-only. `deps` is a test seam for the storage reads.
+ */
+export async function computeSearchIndexHealth(
+  deps: {
+    now?: () => Date;
+    isPostgresStorageBackend?: () => boolean;
+    backfillUpdatedAt?: () => string | null;
+    listBacklog?: () => Promise<readonly SearchIndexBacklogRow[]>;
+    readMetaIdentities?: () => Promise<SemanticDbRow[]>;
+    readProgressUpdatedAt?: () => Promise<string | null>;
+  } = {}
+): Promise<SearchIndexHealth> {
+  const now = (deps.now ?? (() => new Date()))();
+  if (backend === null) {
+    // Broken whatever else is true: skip the reads.
+    return classifySearchIndexHealth({
+      backendConfigured: false,
+      backfillUpdatedAt: null,
+      backlog: [],
+      now,
+      profileMismatch: null,
+      progressUpdatedAt: null,
+    });
+  }
+  const usePostgres = deps.isPostgresStorageBackend ? deps.isPostgresStorageBackend() : isPostgresStorageBackend();
+  const readProgressUpdatedAt =
+    deps.readProgressUpdatedAt ??
+    (usePostgres
+      ? postgresLatestSemanticProgressUpdate
+      : () =>
+          Promise.resolve(
+            (getOne(referenceQueries.searchSemanticProgressLatestUpdate, [])?.updated_at as string | null | undefined) ?? null
+          ));
+  const readMetaIdentities =
+    deps.readMetaIdentities ??
+    (usePostgres
+      ? () => postgresListAllSemanticMetaIdentities() as Promise<SemanticDbRow[]>
+      : () =>
+          // REVIEWED-BOUNDED: small_enumeration_table — same bounded read as computeIndexState.
+          Promise.resolve(
+            allowUnboundedReadAcknowledged(referenceQueries.searchSemanticMetaListAllIdentities, []) as SemanticDbRow[]
+          ));
+  return classifySearchIndexHealth({
+    backendConfigured: true,
+    backfillUpdatedAt: (deps.backfillUpdatedAt ?? runningBackfillUpdatedAt)(),
+    backlog: await (deps.listBacklog ?? listSearchIndexBacklog)(),
+    now,
+    profileMismatch: describeMetaMismatch(await readMetaIdentities()),
+    progressUpdatedAt: await readProgressUpdatedAt(),
+  });
 }
 
 // ─── Public-route entry point ──────────────────────────────────────────────
@@ -4955,7 +5057,7 @@ export async function runSemanticSearch({
       });
     },
     listOwnerVisibleConnectorIds: () => resolveOwnerVisibleConnectorIds(),
-    loadSnapshot: (snapshotId) => loadSemanticSnapshot(snapshotId),
+    loadSnapshot: (snapshotId, query, authority) => loadSemanticSnapshot(snapshotId, query, authority),
     persistSnapshot: (snapshot) => persistSemanticSnapshot(snapshot),
     resolveClientBindings: async (clientActor, { connectionId }) => {
       const grantResolved = await resolveGrantManifest(tokenInfo);
@@ -5340,7 +5442,7 @@ const postgresSemanticSearchStore: SemanticSearchStore = {
   async loadSnapshotRow(snapshotId) {
     const { rows } = await postgresQuery(
       `
-      SELECT snapshot_id, query, plan_hash, results_json::text AS results_json, created_at
+      SELECT snapshot_id, query_digest AS query, plan_hash, results_json::text AS results_json, created_at
       FROM semantic_search_snapshots
       WHERE snapshot_id = $1
       `,
@@ -5351,10 +5453,10 @@ const postgresSemanticSearchStore: SemanticSearchStore = {
   async persistSnapshot({ snapshotId, query, planHash, resultsJson }) {
     await postgresQuery(
       `
-      INSERT INTO semantic_search_snapshots(snapshot_id, query, plan_hash, results_json)
+      INSERT INTO semantic_search_snapshots(snapshot_id, query_digest, plan_hash, results_json)
       VALUES ($1, $2, $3, $4::jsonb)
       ON CONFLICT(snapshot_id) DO UPDATE SET
-        query = excluded.query,
+        query_digest = excluded.query_digest,
         plan_hash = excluded.plan_hash,
         results_json = excluded.results_json,
         created_at = (now() AT TIME ZONE 'utc')::text
@@ -5471,8 +5573,6 @@ function pickVerbatimExcerpt(text: string): string {
 }
 
 // ─── Snapshot persistence + cursor encoding ────────────────────────────────
-
-const SNAPSHOT_TTL_MS = 5 * 60 * 1000; // 5 minutes
 
 function generateSnapshotId(): string {
   return `snap_${randomBytes(8).toString("hex")}`;
@@ -5606,15 +5706,19 @@ async function persistSemanticSnapshot(snapshot: SearchSemanticSnapshot): Promis
 
   await getSemanticSearchStore().persistSnapshot({
     planHash,
-    query: snapshot.query,
+    query: snapshotQueryDigest(snapshot.authority_key ?? "", snapshot.query),
     resultsJson,
     snapshotId: snapshot.snapshot_id,
   });
 }
 
-async function loadSemanticSnapshot(snapshotId: string): Promise<SearchSemanticSnapshot | null> {
+async function loadSemanticSnapshot(snapshotId: string, query: string, authority: string): Promise<SearchSemanticSnapshot | null> {
   const row = await getSemanticSearchStore().loadSnapshotRow(snapshotId);
-  return materializeSemanticSnapshot(row);
+  const snapshot = materializeSemanticSnapshot(row);
+  // A snapshot is only ever returned to the authority and query that created it.
+  if (!snapshot || !snapshotQueryMatches(snapshot.query, authority, query)) return null;
+  snapshot.query = query;
+  return snapshot;
 }
 
 function materializeSemanticSnapshot(row: SemanticDbRow | null): SearchSemanticSnapshot | null {

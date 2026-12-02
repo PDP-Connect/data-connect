@@ -4,6 +4,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { loadHomeSourcePages } from "../../lib/home-source-pages.ts";
+import { buttonClass } from "../button.tsx";
 import { buildDemoInputs } from "./standing-demo-data.ts";
 import { StandingOverview } from "./standing-overview.tsx";
 import { buildHomeViewModel } from "./standing-view-model.ts";
@@ -11,59 +13,133 @@ import { buildHomeViewModel } from "./standing-view-model.ts";
 const PRACTICE_APP_0_RE = /Practice app 0/;
 const PRACTICE_APP_2_RE = /Practice app 2/;
 const PRACTICE_APP_3_PRIVATE_SOURCE_NAME_RE = /Practice app 3/;
-const AND_5_MORE_RE = /and 5 more/;
+const ALL_APPS_RE = /All 8 apps/;
 const HAS_NOT_READ_ANYTHING_YET_RE = /Has not read anything yet/;
 const EIGHT_APPS_CAN_READ_YOUR_DATA_RE = /Apps that can read your data/;
 
-Object.assign(globalThis, { React });
-// First-answer brief Part C: name the group and show the sources an app can read.
-test("Home shows three app names and reading times, then links to the remaining apps", () => {
-  const hrefs = {
+const HREFS = {
     addSource: "/sources/add",
     connect: "/connect",
     deployment: "/deployment",
     deploymentTokens: "/deployment/tokens",
     grant: (id: string) => `/grants/${id}`,
-    grants: "/grants",
+    approval: (id: string) => `/grants/approvals/${id}`, grants: "/grants",
     source: (id: string) => `/sources/${id}`,
     sources: "/sources",
   };
-  const data = buildHomeViewModel(buildDemoInputs("calm", hrefs));
+const AGE_ON_OWN_LINE = /Library and Photos<span class="rr-g-need-note">Oldest: 100 days ago<\/span>/;
+
+Object.assign(globalThis, { React });
+// First-answer brief Part C: name the group and show the sources an app can read.
+test("Home shows three app names and reading times, then links to the remaining apps", () => {
+  const data = buildHomeViewModel(buildDemoInputs("calm", HREFS));
   data.apps = Array.from({ length: 8 }, (_, index) => ({
     id: `app-${index}`,
     clientId: `app-${index}`,
     href: `/grants/app-${index}`,
     name: `Practice app ${index}`,
-    reads: "Private source name",
+    reads: "9 data sources",
     lastRead: index === 0 ? null : `${index} hours ago`,
+    ...(index === 0 ? { endSoon: "Ends today at 16:40" } : {}),
   }));
+  data.allAppsLink = "All 8 apps";
   const html = renderToStaticMarkup(React.createElement(StandingOverview, { data }));
   assert.match(html, PRACTICE_APP_0_RE);
   assert.match(html, PRACTICE_APP_2_RE);
   assert.doesNotMatch(html, PRACTICE_APP_3_PRIVATE_SOURCE_NAME_RE);
-  assert.match(html, AND_5_MORE_RE);
+  assert.match(html, ALL_APPS_RE);
   assert.match(html, HAS_NOT_READ_ANYTHING_YET_RE);
+  assert.match(html, /9 data sources · Has not read anything yet · Ends today at 16:40/);
   assert.match(html, EIGHT_APPS_CAN_READ_YOUR_DATA_RE);
-  assert.match(html, /Private source name/);
+  assert.ok(html.includes("9 data sources · read 2 hours ago"));
   // First-answer brief C: adjacent shared groups own the gap between records and sources.
   assert.match(html, /rr-g-group[\s\S]*New in your data[\s\S]*rr-g-group[\s\S]*Data sources/);
 });
 
-test("with no apps the zero is said once, in the empty line", () => {
-  const hrefs = {
-    addSource: "/sources/add",
-    connect: "/connect",
-    deployment: "/deployment",
-    deploymentTokens: "/deployment/tokens",
-    grant: (id: string) => `/grants/${id}`,
-    grants: "/grants",
-    source: (id: string) => `/sources/${id}`,
-    sources: "/sources",
-  };
-  const data = buildHomeViewModel(buildDemoInputs("calm", hrefs));
-  data.apps = [];
-  data.appsEmpty = true;
+test("a grouped action row puts the oldest age below its source names", () => {
+  const data = buildHomeViewModel(buildDemoInputs("calm", HREFS));
+  data.needsVisible = true;
+  data.needs = [{
+    detail: "Library and Photos", items: [],
+    id: "group:install", kind: "group", needKind: "install",
+    name: "2 data sources need installing again.", syncNote: "Oldest: 100 days ago",
+  }];
   const html = renderToStaticMarkup(React.createElement(StandingOverview, { data }));
-  assert.doesNotMatch(html, /0 apps can read your data/);
-  assert.match(html, /No app can read your data yet/);
+  assert.match(html, AGE_ON_OWN_LINE);
+});
+
+test("only the first row in Needs you has a filled button", () => {
+  const data = buildHomeViewModel(buildDemoInputs("calm", HREFS));
+  data.needsVisible = true;
+  data.needs = ["one", "two", "three"].map((id) => ({
+    actionHref: `/sources/${id}`, actionLabel: "Review", detail: null, href: `/sources/${id}`,
+    iconId: id, id, kind: "source" as const, name: id, syncNote: null,
+  }));
+  const html = renderToStaticMarkup(React.createElement(StandingOverview, { data }));
+  const reviews = [...html.matchAll(/<a[^>]*>Review<\/a>/g)].map((match) => match[0]);
+  assert.equal(reviews.length, 3);
+  const filled = (tag: string) => tag.includes(`class="${buttonClass({ tone: "filled" })} `) && !tag.includes(buttonClass({ tone: "outlined" }));
+  assert.deepEqual(reviews.map(filled), [true, false, false]);
+});
+
+test("while something needs the person Home shows one summary line, not a second sources list", () => {
+  const data = buildHomeViewModel(buildDemoInputs("calm", HREFS));
+  data.needsVisible = true;
+  data.needs = [{
+    actionHref: "/sources", actionLabel: "Review", detail: null, href: "/sources",
+    iconId: "x", id: "x", kind: "source" as const, name: "Needs a look", syncNote: null,
+  }];
+  data.sourcesSummary = "34 data sources · 22 synced today";
+  const html = renderToStaticMarkup(React.createElement(StandingOverview, { data }));
+  assert.ok(html.includes("34 data sources · 22 synced today"));
+  assert.ok(!html.includes("Add a data source"));
+  assert.ok(!html.includes("Showing"));
+});
+
+for (const cause of ["first page fails", "later page fails", "page cap reached"] as const) {
+  test(`Home reports an incomplete source check while an app request needs attention: ${cause}`, async () => {
+    const inputs = buildDemoInputs("decide", HREFS);
+    const [source] = inputs.sourcePage.sources;
+    assert.ok(source);
+    const read = await loadHomeSourcePages({ cursor: undefined }, async ({ cursor }) => {
+      if (cause === "first page fails" || cursor) throw new Error("Source read failed");
+      return { object: "list", data: [source], has_more: true, next_cursor: "next" };
+    }, cause === "page cap reached" ? 1 : 2);
+    assert.equal(read.kind, cause === "first page fails" ? "error" : "ok");
+    const data = buildHomeViewModel({
+      ...inputs,
+      sourcePage: read.kind === "error"
+        ? { kind: "error", hasMore: false, sources: [] }
+        : { kind: "ok", hasMore: read.hasMore, sources: [...read.items] },
+    });
+    const html = renderToStaticMarkup(React.createElement(StandingOverview, { data }));
+    assert.match(html, /is asking to read your data/);
+    assert.doesNotMatch(html, />All data sources</);
+    if (cause === "first page fails") {
+      assert.match(html, /Couldn't check your data sources\.|Couldn&#x27;t check your data sources\./);
+      assert.match(html, /<a[^>]*href="[^"]+"[^>]*>Try again<\/a>/);
+    } else {
+      assert.match(html, /Checked 1 of your data sources\./);
+    }
+  });
+}
+
+test("a sign-in with full access is described as a script or tool that can read everything, linked to Apps", () => {
+  const data = buildHomeViewModel(buildDemoInputs("calm", HREFS));
+  data.activeTokenCount = 1;
+  const html = renderToStaticMarkup(React.createElement(StandingOverview, { data }));
+  assert.match(html, /href="\/grants"[^>]*>1 script or tool can read everything</);
+  data.activeTokenCount = 3;
+  assert.ok(renderToStaticMarkup(React.createElement(StandingOverview, { data })).includes("3 scripts or tools can read everything"));
+});
+
+test("Home after skipping setup has no Add a data source link in the Data sources header; the top action stays", () => {
+  const data = buildHomeViewModel(buildDemoInputs("calm", HREFS));
+  data.firstRun = false;
+  data.noSources = true;
+  data.sourcesEmptyLine = "No data sources yet.";
+  const html = renderToStaticMarkup(React.createElement(StandingOverview, { data }));
+  assert.ok(html.includes("No data sources yet."));
+  const group = html.slice(html.indexOf(">Data sources<"));
+  assert.ok(!group.includes("Add a data source"), "no header link in the Data sources section");
 });

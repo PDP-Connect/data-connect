@@ -196,13 +196,13 @@ export function ConnectorSummaryPager({
   }
   return (
     <nav
-      aria-label="Fleet pagination"
+      aria-label="Page navigation"
       className="rr-connector-pager"
-      style={{ display: "flex", gap: 12, marginTop: 16 }}
+      style={{ display: "flex", gap: "var(--scale-12)", marginTop: "var(--scale-16)" }}
     >
       {isPaged ? (
         <Link className="rr-connector-pager__restart" href={buildRestartHref(basePath, currentParams)}>
-          Restart from page 1
+          Start again
         </Link>
       ) : null}
       {canAdvance && nextCursor ? (
@@ -221,16 +221,16 @@ export function ConnectorSummaryPager({
 export function ConnectorSummaryPageError({
   basePath,
   currentParams,
-  message,
+  subject,
 }: {
   basePath: string;
   currentParams: RawSearchParams;
-  message: string;
+  subject: string;
 }) {
   return (
-    <div className="rr-s-toast" data-tone="error" role="alert" style={{ marginBottom: 16 }}>
-      <p style={{ margin: "0 0 8px" }}>{message}</p>
-      <Link href={buildRestartHref(basePath, currentParams)}>Restart from page 1</Link>
+    <div className="rr-s-toast" data-tone="error" role="alert" style={{ marginBottom: "var(--scale-16)" }}>
+      <p style={{ margin: "0 0 var(--scale-8)" }}>Couldn’t load {subject}.</p>
+      <Link href={buildRestartHref(basePath, currentParams)}>Start again</Link>
     </div>
   );
 }

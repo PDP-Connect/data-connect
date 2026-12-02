@@ -23,14 +23,15 @@ mock.module("server-only",{namedExports:{}});
 mock.module("next/navigation",{exports:{useRouter:()=>({refresh(){/* inert router */},replace(){/* inert router */}})}});
 Object.assign(globalThis,{React});
 const now=new Date("2026-11-26T12:00:00Z");
-const homeInputs={approvals:[],approvalsFailed:false,approvalsHaveMore:false,grants:[],grantsFailed:false,grantsHaveMore:false,ownerClients:[],ownerClientsFailed:false,ownerClientsHaveMore:false,summary:null,summaryFailed:false,traces:[],tracesFailed:false,tracesHaveMore:false,now,reloadHref:"/",hrefs:{addSource:"/sources/add",connect:"/connect",deployment:"/deployment",deploymentTokens:"/deployment/tokens",grant:(id:string)=>`/grants/${id}`,grants:"/grants",source:(id:string)=>`/sources/${id}`,sources:"/sources"}};
+const homeInputs={approvals:[],approvalsFailed:false,approvalsHaveMore:false,grants:[],grantsFailed:false,grantsHaveMore:false,ownerClients:[],ownerClientsFailed:false,ownerClientsHaveMore:false,summary:null,summaryFailed:false,traces:[],tracesFailed:false,tracesHaveMore:false,now,reloadHref:"/",hrefs:{addSource:"/sources/add",connect:"/connect",deployment:"/deployment",deploymentTokens:"/deployment/tokens",grant:(id:string)=>`/grants/${id}`,approval:(id:string)=>`/grants/approvals/${id}`,grants:"/grants",source:(id:string)=>`/sources/${id}`,sources:"/sources"}};
 function text(node:React.ReactElement){const dom=new JSDOM(renderToStaticMarkup(node));const result=dom.window.document.body.textContent??"";dom.window.close();return result;}
-function labels(node:React.ReactElement){const dom=new JSDOM(renderToStaticMarkup(node));const actions=[...dom.window.document.querySelectorAll("a,button")].map(a=>a.textContent).filter(label=>["Try again","Sign in again","Install again","Set up again","Resume","Resume schedule","View this device","See what to do on that computer","Sync now","Continue setup","Review setup","Review result"].includes(label??""));dom.window.close();return actions;}
+function labels(node:React.ReactElement){const dom=new JSDOM(renderToStaticMarkup(node));const actions=[...dom.window.document.querySelectorAll("a,button")].map(a=>a.textContent).filter(label=>["Try again","Sign in again","Reinstall","Set up again","Resume","Resume schedule","View this device","What to do","Sync now","Continue setup","Review setup","Review result"].includes(label??""));dom.window.close();return actions;}
 for(const state of AGREEMENT_STATES) { test(`five places agree: ${state}`,async(t)=>{
  t.mock.timers.enable({apis:["Date"],now});
  const model=agreementPractice(state);assert.ok(model);const {source}=model;const status=sourceStatusWords(source,{now});
  const list=toSourceInstanceView(source);const home=buildHomeViewModel({...homeInputs,sourcePage:{kind:"ok",hasMore:false,sources:[source]}});
- const homeRow=[...home.needs,...home.dataSources].find(candidate=>candidate.id===source.connection_id);
+ const homeItems=home.needs.flatMap(need=>need.kind==="group"?need.items:[need]);
+ const homeRow=[...homeItems,...home.dataSources].find(candidate=>candidate.id===source.connection_id);
  const historySource:HistorySource={id:source.connection_id,connector:source.connector_id,name:source.display_name,serviceName:source.connector_display_name??undefined};
  applyCurrentSourceWords([source],[historySource]);
  const fixture=syncPractice("mixed",0);assert.equal(fixture.history.mode,"days");if(fixture.history.mode!=="days") { return; }
@@ -50,7 +51,7 @@ for(const state of AGREEMENT_STATES) { test(`five places agree: ${state}`,async(
  assert.ok(text(sync).includes(status.words),"sync page must print the present short words");
  if(state.startsWith("device")) {
   assert.ok(status.words.startsWith("The computer that holds this data (Practice computer) could not send 4,959 records"),status.words);
-  assert.equal(status.action?.label,"See what to do on that computer");
+  assert.equal(status.action?.label,"What to do");
   assert.ok(sourceStateSentence(source,{now,name:"Northwind"}).text.startsWith("The computer that holds this data"));
  }
  const expected=status.action?[status.action.label]:[];

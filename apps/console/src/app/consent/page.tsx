@@ -76,19 +76,38 @@ export default async function ConsentPage({
   }
   if (demo) {
     const { buildConsentDemoModel } = await import("@/components/consent-screen/consent-screen-demo.ts");
-    const demoModel = buildConsentDemoModel(demo);
+    const { buildHostedMcpHeldDataDisclosure } = await import("../../../../../reference-implementation/server/routes/as-consent-ui-helpers.ts");
+    const basicDemoModel = buildConsentDemoModel(demo);
+    const demoModel = { ...basicDemoModel, afterGrant: buildHostedMcpHeldDataDisclosure(basicDemoModel.client.name) };
     async function acceptDemoAction(_decision: ConsentDecision): Promise<ConsentActionResult> {
       "use server";
-      return { ok: true, redirectUrl: "" };
+      return demo === "picker-error" ? {ok:false,message:"This request has expired. Go back to the app and connect again."} : { ok: true, redirectUrl: "" };
     }
     async function rejectDemoAction(): Promise<ConsentActionResult> {
       "use server";
       return { ok: true, redirectUrl: "" };
     }
+    if (demo === "review" || demo === "review-unverified") {
+      const { buildConsentDemoReviewFacts } = await import("@/components/consent-screen/consent-screen-demo.ts");
+      async function demoForm(_formData: FormData): Promise<void> {
+        "use server";
+      }
+      return (
+        <ConsentScreen
+          model={demoModel}
+          review={{
+            approveAction: demoForm,
+            denyAction: demoForm,
+            facts: buildConsentDemoReviewFacts(demoModel),
+            technical: <pre>{JSON.stringify(demoModel, null, 2)}</pre>,
+          }}
+        />
+      );
+    }
     return (
       <ConsentScreen
         acceptAction={acceptDemoAction}
-        demoOnly
+        demoOnly={demo !== "picker-error"}
         openKinds={demo === "kinds-open"}
         model={demoModel}
         rejectAction={rejectDemoAction}
@@ -122,5 +141,10 @@ export default async function ConsentPage({
   }
 
   const origin = await getReferencePublicOrigin();
-  return <ConsentScreen acceptAction={acceptAction} model={model} rejectAction={rejectAction} dataConnectHost={origin ? new URL(origin).host : undefined} />;
+  return (
+    <>
+      <noscript><a href={`/oauth/authorize/mcp-package?consent_challenge=${encodeURIComponent(challenge)}&native=1`}>Choose what to share</a></noscript>
+      <ConsentScreen acceptAction={acceptAction} model={model} rejectAction={rejectAction} dataConnectHost={origin ? new URL(origin).host : undefined} />
+    </>
+  );
 }

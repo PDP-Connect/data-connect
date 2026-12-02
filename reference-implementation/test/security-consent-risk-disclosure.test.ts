@@ -34,13 +34,6 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const REFERENCE_IMPL_DIR = join(__dirname, "..");
 const OWNER_SUBJECT_ID = "owner_local";
 const NOW = "2026-05-31T00:00:00.000Z";
-const AI_TRAINING_ERROR_RE = /ai_training/i;
-const AI_TRAINING_FIELD_RE = /name="ai_training_consented"/;
-const APPROVE_ACTION_RE = /action="\/consent\/approve"/;
-const APPROVAL_REVIEW_REVISION_FIELD_RE = /name="approval_review_revision"/;
-const REVIEW_ACTION_RE = /action="\/consent\/review"/;
-const REVIEW_ERROR_RE = /review|ai_training|consent/i;
-const REVIEW_REVISION_FIELD_RE = /name="approval_review_revision" value="([^"]+)"/;
 
 // `startServer`'s inferred asServer/rsServer type comes from a framework
 // `.listen()` call whose TS overload resolves to an http2-shaped type, but at
@@ -171,7 +164,7 @@ test("security: consent-risk disclosure invariants", async (t) => {
         });
         const consentResp = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(par.request_uri)}`);
         assert.equal(consentResp.status, 200);
-        const html = await consentResp.text();
+        const html = (await consentResp.text()).replace(/<\/?bdi>/gu, "");
 
         // The HTML SHALL NOT render a bare `*` as a stream name.
         assert.equal(
@@ -183,21 +176,21 @@ test("security: consent-risk disclosure invariants", async (t) => {
         // The HTML SHALL indicate that all streams for the source are in scope.
         const kinds = html.match(/<section class="hosted-ui-consent-kinds[\s\S]*?<\/section>/)?.[0];
         assert.ok(kinds);
-        assert.match(kinds, /class="hosted-ui-warning"/);
-        assert.match(kinds, /<span aria-hidden="true">!<\/span>/);
-        assert.equal((html.match(/Kinds it adds later are not included/g) ?? []).length, 1, "say the all-kinds warning once");
+        assert.match(kinds, /data-approval-breadth/);
+        assert.doesNotMatch(kinds, /class="hosted-ui-warning"|>!</);
+        assert.equal((html.match(/Types it adds later are not included/g) ?? []).length, 1, "say the all-kinds warning once");
         const lower = kinds.toLowerCase();
-        assert.ok(lower.includes(`all ${spotifyManifest.streams.length} kinds of records this source offers today`), 'consent HTML SHALL include an explicit "all streams" disclosure');
+        assert.ok(lower.includes(`all ${spotifyManifest.streams.length} types of data this source offers today`), 'consent HTML SHALL include an explicit "all streams" disclosure');
 
         // The resolved stream count and resolved stream names SHALL appear when
         // the source manifest is known.
         assert.ok(
-          kinds.includes(`All ${spotifyManifest.streams.length} kinds`),
+          kinds.includes(`All ${spotifyManifest.streams.length} types`),
           `consent HTML SHALL include the resolved stream count (${spotifyManifest.streams.length})`
         );
         for (const stream of spotifyManifest.streams) {
           assert.ok(
-            kinds.includes(`<span>${stream.description ?? stream.name.replaceAll("_", " ").replace(/^./, c => c.toUpperCase())}</span>`),
+            kinds.includes(stream.description ?? stream.name.replaceAll("_", " ").replace(/^./, c => c.toUpperCase())),
             `consent HTML SHALL include resolved stream name "${stream.name}"`
           );
         }
@@ -206,7 +199,7 @@ test("security: consent-risk disclosure invariants", async (t) => {
   );
 
   await t.test(
-    "continuous-access request warns without inferring an unknown expiry",
+    "continuous-access request states how long the access lasts",
     async () => {
       await withHarness(async ({ asUrl, spotifyManifest }) => {
         const par = await initiate(asUrl, spotifyManifest, {
@@ -216,135 +209,63 @@ test("security: consent-risk disclosure invariants", async (t) => {
         });
         const consentResp = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(par.request_uri)}`);
         assert.equal(consentResp.status, 200);
-        const html = await consentResp.text();
+        const html = (await consentResp.text()).replace(/<\/?bdi>/gu, "");
         const duration = html.match(/<section class="hosted-ui-consent-duration[\s\S]*?<\/section>/)?.[0];
         assert.ok(duration);
-        assert.match(duration, /<span aria-hidden="true">!<\/span>/);
-        assert.equal((html.match(/Ongoing access/g) ?? []).length, 1, "say the ongoing warning once");
-        const lower = duration.toLowerCase();
-
-        assert.ok(
-          lower.includes("ongoing access"),
-          "consent HTML SHALL include a distinct continuous-access affordance"
-        );
-        assert.ok(
-          !lower.includes("no explicit expiry") && !lower.includes("until you remove it"),
-          "consent HTML SHALL not infer a known expiry from an omitted expiry"
-        );
-        // The affordance SHALL be a distinct visual block, not just a key/value row.
-        assert.ok(
-          duration.includes('class="hosted-ui-warning"'),
-          "consent HTML SHALL render the continuous-access warning as a distinct affordance"
-        );
+        assert.match(duration, /Until you remove it\./);
+        assert.doesNotMatch(duration, /class="hosted-ui-warning"|>!<|Ongoing access/);
       });
     }
   );
 
-  await t.test("ai_training review without affirmative consent fails with a typed PDPP error envelope", async () => {
+  await t.test("processing permissions fail closed before consent, while an empty set permits ordinary access", async () => {
     await withHarness(async ({ asUrl, spotifyManifest }) => {
-      const par = await initiate(asUrl, spotifyManifest, {
-        access_mode: "continuous",
-        purpose_code: "https://pdpp.dev/purpose/ai_training",
-        purpose_description: "Training a recommendation model",
-        streams: [{ name: "top_artists" }],
-      });
-
-      const reviewResp = await fetch(`${asUrl}/consent/review`, {
-        body: JSON.stringify({ request_uri: par.request_uri, subject_id: "owner_local" }),
-        headers: { Accept: "application/json", "Content-Type": "application/json" },
-        method: "POST",
-      });
-      const reviewText = await reviewResp.text();
-      const resp = { body: JSON.parse(reviewText), status: reviewResp.status };
-
-      assert.notEqual(resp.status, 500, "response SHALL NOT be a generic 500");
-      assert.ok(resp.status >= 400 && resp.status < 500, `expected 4xx, got ${resp.status}`);
-      assert.equal(typeof resp.body?.error, "object", "response SHALL be a PDPP error envelope");
-      assert.equal(typeof resp.body?.error?.code, "string", "PDPP error envelope SHALL carry an error.code");
-      assert.notEqual(
-        resp.body?.error?.code,
-        "api_error",
-        "PDPP error envelope SHALL carry a typed code, not the generic api_error fallback"
-      );
-      assert.equal(typeof resp.body?.error?.message, "string");
-      const errorMessage = resp.body?.error?.message;
-      if (!errorMessage) {
-        throw new Error("expected resp.body.error.message to be set");
+      const metadata = await (await fetch(`${asUrl}/.well-known/oauth-authorization-server`)).json() as { pdpp_processing_permissions_supported?: string[] };
+      assert.deepEqual(metadata.pdpp_processing_permissions_supported ?? [], []);
+      for (const processing_permissions of [
+        null,
+        "https://pdpp.dev/processing/ai_training",
+        {},
+        [1],
+        ["relative"],
+        ["https://example.com/unknown"],
+        ["https://pdpp.dev/processing/ai_training"],
+        ["https://pdpp.dev/processing/ai_training", "https://pdpp.dev/processing/ai_training"],
+      ]) {
+        const resp = await fetch(`${asUrl}/oauth/par`, {
+          body: JSON.stringify({
+            client_id: "concert_recommendation_app",
+            authorization_details: [{
+              type: "https://pdpp.dev/data-access",
+              source: { id: spotifyManifest.connector_id },
+              access_mode: "continuous",
+              purpose_code: "https://pdpp.dev/purpose/personalization",
+              purpose_description: "Recommend concerts",
+              streams: [{ name: "top_artists", fields: ["*"] }],
+              processing_permissions,
+            }],
+          }),
+          headers: { "Content-Type": "application/json" },
+          method: "POST",
+        });
+        assert.equal(resp.status, 400);
+        const body = await resp.json() as { error: { code: string }; request_uri?: string };
+        assert.equal(body.error.code, "invalid_authorization_details", JSON.stringify(body));
+        assert.equal(body.request_uri, undefined);
       }
-      assert.match(errorMessage, REVIEW_ERROR_RE, "PDPP error message SHALL identify the rejected consent review");
+      const par = await initiate(asUrl, spotifyManifest, { processing_permissions: [] });
+      const consent = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(par.request_uri)}`);
+      assert.equal(consent.status, 200);
+      assert.doesNotMatch(await consent.text(), /ai_training_consented|I explicitly agree to AI training use/);
     });
   });
 
-  await t.test("ai_training review with explicit false affirmation fails at policy boundary", async () => {
+  await t.test("local policy rejects the withdrawn training purpose before owner review", async () => {
     await withHarness(async ({ asUrl, spotifyManifest }) => {
-      const par = await initiate(asUrl, spotifyManifest, {
-        access_mode: "continuous",
+      await assert.rejects(initiate(asUrl, spotifyManifest, {
         purpose_code: "https://pdpp.dev/purpose/ai_training",
-        purpose_description: "Training a recommendation model",
-        streams: [{ name: "top_artists" }],
-      });
-
-      const reviewResp = await fetch(`${asUrl}/consent/review`, {
-        body: JSON.stringify({
-          ai_training_consented: false,
-          request_uri: par.request_uri,
-          subject_id: "owner_local",
-        }),
-        headers: { Accept: "application/json", "Content-Type": "application/json" },
-        method: "POST",
-      });
-      const reviewText = await reviewResp.text();
-      const resp = { body: JSON.parse(reviewText), status: reviewResp.status };
-
-      assert.notEqual(resp.status, 500, "response SHALL NOT be a generic 500");
-      assert.ok(resp.status >= 400 && resp.status < 500, `expected 4xx, got ${resp.status}`);
-      assert.equal(typeof resp.body?.error?.code, "string", "PDPP error envelope SHALL carry an error.code");
-      assert.equal(typeof resp.body?.error?.message, "string");
-      assert.match(String(resp.body?.error?.message), AI_TRAINING_ERROR_RE);
-    });
-  });
-
-  await t.test("ai_training HTML flow finalizes affirmation at review and final approve has no AI field", async () => {
-    await withHarness(async ({ asUrl, spotifyManifest }) => {
-      const par = await initiate(asUrl, spotifyManifest, {
-        access_mode: "continuous",
-        purpose_code: "https://pdpp.dev/purpose/ai_training",
-        purpose_description: "Training a recommendation model",
-        streams: [{ name: "top_artists" }],
-      });
-
-      const initial = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(par.request_uri)}`);
-      const initialHtml = await initial.text();
-      assert.equal(initial.status, 200, initialHtml);
-      assert.match(initialHtml, AI_TRAINING_FIELD_RE);
-      assert.match(initialHtml, REVIEW_ACTION_RE);
-      assert.doesNotMatch(initialHtml, APPROVAL_REVIEW_REVISION_FIELD_RE);
-
-      const review = await fetch(`${asUrl}/consent/review`, {
-        body: new URLSearchParams({
-          ai_training_consented: "1",
-          request_uri: par.request_uri,
-          subject_id: "owner_local",
-        }).toString(),
-        headers: { Accept: "text/html", "Content-Type": "application/x-www-form-urlencoded" },
-        method: "POST",
-      });
-      const reviewHtml = await review.text();
-      assert.equal(review.status, 200, reviewHtml);
-      const revisionMatch = REVIEW_REVISION_FIELD_RE.exec(reviewHtml);
-      assert.ok(revisionMatch?.[1], "reviewed HTML must carry approval_review_revision");
-      assert.doesNotMatch(reviewHtml, AI_TRAINING_FIELD_RE);
-      assert.match(reviewHtml, APPROVE_ACTION_RE);
-
-      const approved = await fetch(`${asUrl}/consent/approve`, {
-        body: new URLSearchParams({
-          approval_review_revision: revisionMatch[1],
-          request_uri: par.request_uri,
-        }).toString(),
-        headers: { Accept: "text/html", "Content-Type": "application/x-www-form-urlencoded" },
-        method: "POST",
-      });
-      assert.equal(approved.status, 200, await approved.text());
+        purpose_description: "Train a recommendation model",
+      }), /PAR failed \(400\).*AI training/);
     });
   });
 });

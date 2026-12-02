@@ -4,6 +4,7 @@ import { PendingButton } from "../components/pending-button.tsx";
 import { SupportCopy } from "../components/support-copy.tsx";
 
 import { ListPage } from "../components/page-kinds.tsx"
+import { developersTrail } from "../settings/settings-trail.ts"
 import Link from "next/link"
 import { unstable_rethrow } from "next/navigation"
 import { readServerData } from "../lib/server-read.ts"
@@ -19,8 +20,7 @@ import {
   type ClientEventSubscriptionDetail,
 } from "../lib/ref-client.ts"
 import { WebhookList } from "./webhook-view.tsx"
-import { type WebhookScope, buildWebhookPractice, practiceWebhookScope } from "./webhook-model.ts"
-import { settingsTrail } from "../settings/settings-trail.ts"
+import { type WebhookScope, buildWebhookPractice, practiceWebhookScope, webhookState } from "./webhook-model.ts"
 export const dynamic = "force-dynamic"
 export const metadata = { title: "Webhooks" }
 export default async function WebhooksPage({
@@ -107,7 +107,8 @@ export default async function WebhooksPage({
       <ListPage
         intro="An app can ask to be told when your data changes. It gives DataConnect an address to send a short message to."
         title="Webhooks"
-        trail={settingsTrail("Webhooks")}
+        trail={developersTrail({ label: "Webhooks" })}
+
       >
         {rows.length > 5 || params.status ? <form
           action="/event-subscriptions"
@@ -127,22 +128,22 @@ export default async function WebhooksPage({
               Waiting for the app to confirm its address
             </option>
             <option value="disabled">Stopped</option>
-            <option value="disabled_failure">The last message did not arrive</option>
+            <option value="disabled_failure">{webhookState({ status: "disabled_failure", last_attempt_ok: null })}</option>
           </select>
           <PendingButton tone="outlined" pendingLabel="Working…">
             Apply
           </PendingButton>
         </form> : null}
-        {scopesUnavailable ? <p role="alert"><StateMark tone="attention">Could not load scope for some webhooks. <Link href={retryDetailHref}>Try again</Link>.</StateMark></p> : null}
-        {detailReadFailed ? <p role="alert"><StateMark tone="attention">Could not load this webhook. <Link href={retryDetailHref}>Try again</Link>.</StateMark></p> : null}
+        {scopesUnavailable ? <p role="alert"><StateMark tone="attention">Could not load scope for some webhooks. <a href={retryDetailHref}>Try again</a>.</StateMark></p> : null}
+        {detailReadFailed ? <p role="alert"><StateMark tone="attention">Could not load this webhook. <a href={retryDetailHref}>Try again</a>.</StateMark></p> : null}
         {labelsFailed ? <p role="alert"><StateMark tone="attention">App names could not be loaded. Reload this page to try again.</StateMark></p> : null}
         {failed ? (
           <div>
           <p>
             This could not be loaded.{" "}
-            <Link href="/event-subscriptions">Try again</Link>.
+            <a href="/event-subscriptions">Try again</a>.
           </p>
-          <SupportCopy details={loadError} />
+          <SupportCopy kind="load_failed" />
           </div>
         ) : (
           <WebhookList rows={rows} names={names} practice={Boolean(practice)} peek={peek} detailError={params.disable_error} />

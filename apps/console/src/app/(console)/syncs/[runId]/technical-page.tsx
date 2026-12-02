@@ -1,3 +1,4 @@
+import { navTrail } from "../../components/navigation-trail.ts";
 import { optionalServerData, readServerData } from "../../lib/server-read.ts";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
@@ -19,7 +20,7 @@ import {
   getRunStatus,
   getRunTimeline,
   listRunRecordRejectionReceipts,
-  getStaticSecretSetup,
+  getStaticSecretSetupIfAny,
   type RunStatusEnvelope,
   type SpineEvent,
   type TimelineEnvelope,
@@ -58,6 +59,7 @@ import {
   describeProgressStatLabel,
   resolveRunConnectionId,
 } from "./run-detail-labels.ts";
+import { LiveRunStatus } from "../../components/live-run-status.tsx";
 import { RunDetailPoller } from "./run-detail-poller.tsx";
 import {
   isRunActive,
@@ -122,6 +124,8 @@ export default async function RunDetailPage({
     [envelope, runStatus] = sample ? technicalPractice(runId) : await Promise.all([getRunTimeline(runId, { cursor }), getRunStatus(runId)]);
   } catch (err) {
     if (err instanceof ReferenceServerUnreachableError) {
+      const path = `/syncs/${encodeURIComponent(runId)}/technical`;
+      const retryHref = receiptsCursor ? runReceiptsHref(runId, cursor, receiptsCursor) : cursor ? runTimelineHref(runId, cursor) : path;
       return (
         <RecordroomShellWithPalette>
           <section className="rounded-lg border border-destructive/30 p-6">
@@ -130,9 +134,9 @@ export default async function RunDetailPage({
               Check server settings if it still does not work.
             </p>
             <div className="mt-5 flex flex-wrap gap-4 text-sm">
-              <Link className={buttonClass({ tone: "outlined" })} href={`/syncs/${encodeURIComponent(runId)}`}>
+              <a className={buttonClass({ tone: "outlined" })} href={retryHref}>
                 Try again
-              </Link>
+              </a>
               <Link className="text-primary underline-offset-2 hover:underline" href="/deployment">
                 Server settings
               </Link>
@@ -174,7 +178,7 @@ export default async function RunDetailPage({
   const currentAssistance = active ? getCurrentRunAssistance(events) : null;
   const credentialSetup =
     currentAssistance?.kind === "credentials" && connectorId
-      ? await optionalServerData(getStaticSecretSetup(connectorId))
+      ? await optionalServerData(getStaticSecretSetupIfAny(connectorId))
       : null;
   const latestProgress = getLatestProgress(events);
   // The server totals the run's rejected and unaccounted records over every
@@ -243,17 +247,10 @@ export default async function RunDetailPage({
   const exploreHref = exploreHrefFromEnvelope(dashboardRoutes, envelope);
   const pivotLinks = getRunPivotLinks(events);
 
-  return (
-    <RecordroomShellWithPalette>
-      <RunDetailPoller enabled={active} />
-      <TechnicalPage mark={connectorId ? <ConnectorMark connectorId={connectorId} icon={connectorManifest?.icon} name={connectorName} /> : undefined} title="Technical details for this sync" trail={[
-          { href: dashboardRoutes.section.runs, label: "Sync history" },
-          ...(sourceHref ? [{ href: sourceHref, label: connectorName }] : []),
-          { href: `/syncs/${encodeURIComponent(runId)}`, label: `${connectorName} sync` },
-          { label: "Technical details" },
-        ]} intro={
+  const page = (
+      <TechnicalPage mark={connectorId ? <ConnectorMark connectorId={connectorId} icon={connectorManifest?.icon} name={connectorName} /> : undefined} title="Technical details for this sync" trail={navTrail("/syncs", ...(sourceHref ? [{ href: sourceHref, label: connectorName }] : []), { href: `/syncs/${encodeURIComponent(runId)}`, label: `${connectorName} sync` }, { label: "Technical details" })} intro={
           <>
-            {stateSentence} Started {startedAt ? formatRelative(new Date(startedAt), Date.now()) : "at an unknown time"}.
+            <LiveRunStatus active={active}>{stateSentence}</LiveRunStatus> Started {startedAt ? formatRelative(new Date(startedAt), Date.now()) : "at an unknown time"}.
           </>
         }>
       <CurrentAssistanceSection
@@ -316,6 +313,11 @@ export default async function RunDetailPage({
         </div>
       </div>
       </TechnicalPage>
+  );
+
+  return (
+    <RecordroomShellWithPalette>
+      <RunDetailPoller enabled={active && !sample} readAt={Date.now()}>{page}</RunDetailPoller>
     </RecordroomShellWithPalette>
   );
 }
@@ -331,7 +333,7 @@ function CurrentAssistanceSection({
   serviceName: string;
   returnHref: string;
   active: boolean;
-  credentialSetup: Awaited<ReturnType<typeof getStaticSecretSetup>> | null;
+  credentialSetup: Awaited<ReturnType<typeof getStaticSecretSetupIfAny>>;
   currentAssistance: CurrentRunAssistance | null;
   runId: string;
 }) {
@@ -438,7 +440,7 @@ function CollectedKindsSection({ events }: { events: SpineEvent[] }) {
 function AssistanceDetails({ active, assistance }: { active: boolean; assistance: CurrentRunAssistance }) {
   return (
     <Section title="Request details">
-      <dl className="pdpp-caption grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+      <dl className="pdpp-caption rr-g-auto-grid grid gap-x-3 gap-y-1">
         <dt className="text-muted-foreground">message</dt>
         <dd>{assistance.message}</dd>
         <dt className="text-muted-foreground">state</dt>
@@ -539,7 +541,7 @@ function LatestProgressSection({
       surface="protocol"
       title="Latest progress"
     >
-      <dl className="pdpp-caption grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+      <dl className="pdpp-caption rr-g-auto-grid grid gap-x-3 gap-y-1">
         <dt className="text-muted-foreground">message</dt>
         <dd>{latestProgress.message}</dd>
         {latestProgress.stream ? (
@@ -1080,7 +1082,7 @@ function ConnectorStderrTailSection({ failure }: { failure: SpineEvent | undefin
           Connector-authored output captured before exit. This is untrusted evidence, not a verified PDPP error. Use it
           as a hint for what the connector was doing, not as the authoritative failure reason.
         </p>
-        <dl className="pdpp-caption mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+        <dl className="pdpp-caption rr-g-auto-grid mt-2 grid gap-x-3 gap-y-1">
           {metaPills.map((pill) => (
             <Fragment key={pill.label}>
               <dt className="text-muted-foreground">{pill.label}</dt>
@@ -1104,7 +1106,7 @@ function ConnectorStderrTailSection({ failure }: { failure: SpineEvent | undefin
 
 function Stat({ title, rows, emphasis }: { title: string; rows: [string, string][]; emphasis?: boolean }) {
   return (
-    <section className={`py-3 ${emphasis ? "border-l-2 border-destructive pl-3" : ""}`}>
+    <section className={`py-3 ${emphasis ? "border-destructive border-l-2 pl-3" : ""}`}>
       <h3 className="pdpp-eyebrow mb-2 text-muted-foreground">{title}</h3>
       <dl className="pdpp-caption grid grid-cols-[1fr_auto] gap-x-4 gap-y-1">
         {rows.map(([k, v]) => (

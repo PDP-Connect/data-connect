@@ -3,15 +3,109 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { JSDOM } from "jsdom";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { buildDemoInputs } from "./components/views/standing-demo-data.ts";
+import { buildHomeViewModel } from "./components/views/standing-view-model.ts";
+Object.assign(globalThis, { React });
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
 test("Explore opens ordinary record rows without a Details fold or boxed chevron", () => {
   const source = read("./explore/explore-canvas.tsx");
-  assert.ok(source.includes("return <RecordRow entry={entry} now={useExploreNow()} />"));
+  assert.ok(source.includes("return <RecordRow account={account} entry={entry} hideKind={kindChosen} now={useExploreNow()} />"));
   assert.ok(!source.includes("<summary>Details</summary>"));
   assert.ok(!source.includes('aria-label="Show filter chips"'));
 });
 
-test("source list uses the shared row and breadcrumb keeps at most two steps", () => {
+test("source list uses the shared row and breadcrumb keeps its full trail", () => {
   assert.ok(read("./sources/sources-view.tsx").includes("<Row href={instance.detailHref}"));
-  assert.ok(read("./components/page-kinds.tsx").includes("items.slice(-2).map"));
+  assert.ok(read("./components/page-kinds.tsx").includes("items.map"));
+});
+
+const ZERO_TOTALS = /\b0 (data sources|records)\b/;
+
+const homeHrefs = {
+  addSource: "/sources/add",
+  approval: (id: string) => `/grants/approvals/${id}`,
+  connect: "/connect",
+  deployment: "/deployment",
+  deploymentTokens: "/deployment/tokens",
+  grant: (id: string) => `/grants/${id}`,
+  grants: "/grants",
+  source: (id: string) => `/sources/${id}`,
+  sources: "/sources",
+};
+
+for (const { sources, apps, primaryHref, primaryLabel } of [
+  { sources: false, apps: false, primaryHref: "/sources/add", primaryLabel: "Add a data source" },
+  { sources: false, apps: true, primaryHref: "/sources/add", primaryLabel: "Add a data source" },
+  { sources: true, apps: false, primaryHref: "/connect", primaryLabel: "Connect an app" },
+  { sources: true, apps: true, primaryHref: null, primaryLabel: null },
+]) {
+  test(`Today message order with sources=${sources} and apps=${apps}`, async () => {
+    const inputs = buildDemoInputs("calm", homeHrefs);
+    if (!sources) {
+      inputs.sourcePage = { kind: "ok", hasMore: false, sources: [] };
+    }
+    if (!apps) {
+      inputs.appRegistrations = [];
+      inputs.grants = [];
+      inputs.ownerClients = [];
+      if (sources) {
+        // Several source syncs fill another page of Activity without any app access.
+        inputs.tracesHaveMore = true;
+      }
+    }
+    const data = buildHomeViewModel(inputs);
+    assert.equal(data.apps.length > 0, apps);
+    const { StandingOverview } = await import("./components/views/standing-overview.tsx");
+    const html = renderToStaticMarkup(React.createElement(StandingOverview, { data }));
+    const { document } = new JSDOM(html).window;
+    const header = document.querySelector("header");
+    assert.ok(header);
+    const filled = [...document.querySelectorAll<HTMLAnchorElement>("a.pdpp-btn:not(.pdpp-btn--ghost)")];
+
+    assert.deepEqual(filled.map((link) => [link.getAttribute("href"), link.textContent]), primaryHref ? [[primaryHref, primaryLabel]] : []);
+    if (primaryHref) {
+      assert.ok(header.querySelector(`a[href="${primaryHref}"].pdpp-btn`));
+    }
+
+    const text = document.body.textContent ?? "";
+    const headings = [...document.querySelectorAll("h2")].map((heading) => heading.textContent);
+    // Every Today section shows, with one line when it is empty.
+    // (With sources and no apps, the head's Connect an app button is that section's one action.)
+    assert.ok(headings.includes("Data sources"));
+    assert.equal(headings.includes("Apps that can read your data"), apps || !sources);
+    if (!apps) {
+      assert.ok(!text.includes("0 apps can read your data"));
+    }
+    if (!sources) {
+      assert.doesNotMatch(text, ZERO_TOTALS);
+      assert.ok(!text.includes("DataConnect keeps a copy of your own data"));
+      assert.ok(text.includes("No data sources yet."));
+      assert.equal(document.querySelector('header a[href="/sources/add"]')?.textContent, "Add a data source");
+      if (!apps) {
+        assert.ok(text.includes("No app can read your data yet."));
+        assert.equal(document.querySelector('a.rr-g-row[href="/connect"]'), null, "no lone Connect an app row");
+      }
+    }
+    if (sources) {
+      assert.ok(text.indexOf("Data sources") < text.indexOf("Chase"));
+    }
+  });
+}
+
+test("Today reports an unavailable app read instead of prompting as if there were no apps", async () => {
+  const inputs = buildDemoInputs("calm", homeHrefs);
+  inputs.appRegistrations = [];
+  inputs.grants = [];
+  inputs.ownerClients = [];
+  inputs.grantsFailed = true;
+  const data = buildHomeViewModel(inputs);
+  const { StandingOverview } = await import("./components/views/standing-overview.tsx");
+  const html = renderToStaticMarkup(React.createElement(StandingOverview, { data }));
+  const { document } = new JSDOM(html).window;
+
+  assert.equal(document.querySelector('header a[href="/connect"]'), null);
+  assert.ok(document.body.textContent?.includes("Couldn’t check app access"));
 });

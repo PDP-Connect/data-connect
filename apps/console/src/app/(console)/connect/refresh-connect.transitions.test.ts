@@ -1,25 +1,31 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
+import { createRequire } from "node:module";
 import test, { mock } from "node:test";
 import { JSDOM } from "jsdom";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
+import type { LatestAppRead } from "./use-connect-status.ts";
 import type { ConnectStatus } from "./connect-status.ts";
 import type { ConnectModel } from "./load-connect.ts";
 
 mock.module("next/link", {
-  defaultExport: ({ href, children }: { href: string; children: React.ReactNode }) =>
-    React.createElement("a", { href }, children),
+  defaultExport: ({ href, children, onClick }: { href: string; children: React.ReactNode; onClick?: React.MouseEventHandler }) =>
+    React.createElement("a", { href, onClick }, children),
 });
+const require = createRequire(import.meta.url);
+require.cache[require.resolve("server-only")] = { exports: {} } as NodeModule;
+const provider = import("../components/live-provider.tsx");
 const component = import("./refresh-connect.tsx");
 const initial: ConnectModel = {
-  origin: "https://public.example",
+  serverAddress: { kind: "public", address: "https://public.example", mcpUrl: "https://public.example/mcp" },
   apps: [],
   readFailed: false,
   heldKinds: [],
   heldSources: [],
   sourceNames: { account: "Spotify at home" },
+  waited: [],
 };
 const pending: ConnectStatus = {
   appId: "chatgpt",
@@ -48,7 +54,7 @@ const connected: ConnectStatus = {
       client_name: "ChatGPT",
       return_host: "chatgpt.com",
       returns_to_this_computer: false,
-      domain_control_verified: false,
+      domain_control_verified: true,
       reads_last_7_days: 0,
       sources: [
         {
@@ -69,7 +75,7 @@ const connected: ConnectStatus = {
   ],
 };
 
-test("a waiting assistant shows its approval and becomes connected without a page refresh", async (t) => {
+test("approval and the first positive read update the open page without a refresh", async (t) => {
   const { RefreshConnect } = await component;
   const dom = new JSDOM('<div id="root"></div>', {
     url: "https://public.example/connect?app=chatgpt",
@@ -86,14 +92,30 @@ test("a waiting assistant shows its approval and becomes connected without a pag
   const root = createRoot(container);
   const urls: string[] = [];
   const answers = [pending, connected];
+  const { LiveProvider } = await provider;
+  let channel: EventTarget | undefined;
+  let latest: LatestAppRead = null;
+  class TestEventSource extends EventTarget {
+    constructor() {
+      super();
+      channel = this;
+    }
+    close() {
+      channel = undefined;
+    }
+  }
+  Object.assign(globalThis, { EventSource: TestEventSource });
   t.mock.method(globalThis, "fetch", (input: string | URL | Request) => {
     urls.push(String(input));
-    return Promise.resolve(Response.json(answers.shift()));
+    return Promise.resolve(Response.json(String(input).startsWith("/api/connect-read?") ? latest : answers.shift()));
   });
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.parse("2026-11-28T00:00:00Z") });
   try {
     await act(async () => {
-      root.render(React.createElement(RefreshConnect, { initial, appId: "chatgpt" }));
+      root.render(React.createElement(LiveProvider, {
+        mintAction: async () => ({ eventsPath: "/events" }),
+        children: React.createElement(RefreshConnect, { initial, appId: "chatgpt" }),
+      }));
       await Promise.resolve();
     });
     assert.ok(dom.window.document.body.textContent?.includes("Waiting for ChatGPT to ask"));
@@ -103,19 +125,33 @@ test("a waiting assistant shows its approval and becomes connected without a pag
     });
     assert.equal(
       dom.window.document.querySelector('a[href="/grants/approvals/request-1"]')?.textContent,
-      "Review the request"
+      "See what it wants to read"
     );
     await act(async () => {
       t.mock.timers.tick(5000);
       await Promise.resolve();
     });
-    assert.ok(dom.window.document.body.textContent?.includes("ChatGPT is connected"));
+    assert.ok(dom.window.document.body.textContent?.includes("can read your data now"));
     assert.ok(dom.window.document.body.textContent?.includes("Spotify at home"));
+    assert.ok(urls.includes("/api/connect-read?grant=grant-1"));
+    latest = { count: 4, sourceNames: ["Field journal"], records: [], recordsFailed: false, now: Date.now() };
+    assert.ok(channel);
+    await act(async () => {
+      channel?.dispatchEvent(new MessageEvent("invalidate", { data: JSON.stringify({ topic: "app-reads", revision: "r1" }) }));
+      await Promise.resolve();
+    });
+    await act(async () => {
+      t.mock.timers.tick(1);
+      await Promise.resolve();
+    });
+    assert.ok(dom.window.document.body.textContent?.includes("just read your data"));
+    assert.ok(dom.window.document.body.textContent?.includes("It read 4 records from Field journal."));
     await act(async () => {
       t.mock.timers.tick(60_000);
       await Promise.resolve();
     });
-    assert.deepEqual(urls, ["/api/connect-status?app=chatgpt", "/api/connect-status?app=chatgpt"]);
+    assert.deepEqual(urls.filter(url => url.startsWith("/api/connect-status")), ["/api/connect-status?app=chatgpt", "/api/connect-status?app=chatgpt"]);
+
   } finally {
     await act(async () => {
       root.unmount();
@@ -126,7 +162,7 @@ test("a waiting assistant shows its approval and becomes connected without a pag
   }
 });
 
-test("the chooser and an already connected assistant never poll", async (t) => {
+test("the chooser and a page whose wait ended in an approval never poll", async (t) => {
   const { RefreshConnect } = await component;
   const { connectionApps } = await import("./connect-status.ts");
   const dom = new JSDOM('<div id="root"></div>', { pretendToBeVisual: true });
@@ -155,7 +191,7 @@ test("the chooser and an already connected assistant never poll", async (t) => {
       root.render(
         React.createElement(RefreshConnect, {
           key: "connected",
-          initial: { ...initial, apps: connectionApps(connected) },
+          initial: { ...initial, apps: connectionApps(connected), waited: ["client-1"] },
           appId: "chatgpt",
         })
       );
@@ -173,5 +209,191 @@ test("the chooser and an already connected assistant never poll", async (t) => {
     });
     t.mock.timers.reset();
     dom.window.close();
+  }
+});
+
+test("a verified same-name grant of another app does not stop the wait", async (t) => {
+  const { RefreshConnect } = await component;
+  const { connectionApps } = await import("./connect-status.ts");
+  const other = { ...connected, access: connected.access.map(app => ({ ...app, client_id: "someone-else", domain_control_verified: true })) };
+  const dom = new JSDOM('<div id="root"></div>', { url: "https://public.example/connect?app=chatgpt", pretendToBeVisual: true });
+  Object.assign(globalThis, { React, window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true });
+  const root = createRoot(dom.window.document.getElementById("root")!);
+  const fetch = t.mock.method(globalThis, "fetch", () => Promise.resolve(Response.json(other)));
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.parse("2026-11-28T00:00:00Z") });
+  try {
+    await act(async () => root.render(React.createElement(RefreshConnect, { initial: { ...initial, apps: connectionApps(other) }, appId: "chatgpt" })));
+    await act(async () => { t.mock.timers.tick(5000); await Promise.resolve(); });
+    assert.equal(fetch.mock.callCount(), 1);
+    assert.match(dom.window.document.body.textContent ?? "", /Add DataConnect in ChatGPT/);
+    await act(async () => { t.mock.timers.tick(5000); await Promise.resolve(); });
+    assert.equal(fetch.mock.callCount(), 2);
+    assert.ok(!dom.window.document.body.textContent?.includes("can read your data now"));
+  } finally { await act(async () => root.unmount()); t.mock.timers.reset(); dom.window.close(); }
+});
+
+test("only an app approved from this page's wait supplies starter questions", async () => {
+  const { approvedFromWait, connectionApps, connectedRecordKinds } = await import("./connect-status.ts");
+  const sources = [{ connection_id: "account", connector_id: "spotify", stream_records: [{ stream: "saved_tracks", record_count: 1, last_updated: null }] }];
+  const apps = connectionApps(connected);
+  assert.deepEqual(connectedRecordKinds(approvedFromWait(apps, []), sources), []);
+  assert.deepEqual(connectedRecordKinds(approvedFromWait(apps, ["client-1"]), sources), ["saved_tracks"]);
+  const stillWaiting = connectionApps({ ...connected, approvals: pending.approvals });
+  assert.deepEqual(approvedFromWait(stillWaiting, ["client-1"]), []);
+});
+
+test("review saves the request in the current address before navigation", async () => {
+  const { ConnectView } = await import("./connect-page.tsx");
+  const { connectionApps } = await import("./connect-status.ts");
+  const dom = new JSDOM('<div id="root"></div>', { url: "https://public.example/connect?app=chatgpt" });
+  Object.assign(globalThis, { React, window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true });
+  const root = createRoot(dom.window.document.getElementById("root")!);
+  try {
+    await act(async () => root.render(React.createElement(ConnectView, { serverAddress: initial.serverAddress, appId: "chatgpt", apps: connectionApps(pending) })));
+    const link = [...dom.window.document.querySelectorAll("a")].find((item) => item.textContent?.includes("See what it wants to read"));
+    assert.ok(link);
+    link.addEventListener("click", (event) => event.preventDefault());
+    await act(async () => { link.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true, cancelable: true })); });
+    assert.equal(new URL(dom.window.location.href).searchParams.get("request"), "request-1");
+    assert.equal(link.getAttribute("href"), "/grants/approvals/request-1");
+  } finally { await act(async () => root.unmount()); dom.window.close(); }
+});
+
+test("returning with a request loads its outcome and start again clears it", async (t) => {
+  const { RefreshConnect } = await component;
+  const { LiveProvider } = await provider;
+  const dom = new JSDOM('<div id="root"></div>', { url: "https://public.example/connect?app=chatgpt&request=appr_0000000000000001" });
+  Object.assign(globalThis, { React, window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true });
+  const container = dom.window.document.getElementById("root");
+  assert.ok(container);
+  const root = createRoot(container);
+  t.mock.method(globalThis, "fetch", (input: string | URL | Request) => Promise.resolve(Response.json(
+    String(input).startsWith("/api/connect-outcome?") ? { state: "refused", name: "Example", address: null } : pending
+  )));
+  try {
+    await act(async () => {
+      const providerProps = { mintAction: async () => ({ eventsPath: "/events" }) } as React.ComponentProps<typeof LiveProvider>;
+      const connect = React.createElement(RefreshConnect, { initial, appId: "chatgpt", requestId: "appr_0000000000000001" });
+      root.render(React.createElement(LiveProvider, providerProps, connect));
+      await new Promise((resolve) => setImmediate(resolve));
+    });
+    assert.match(dom.window.document.body.textContent ?? "", /You did not allow Example/);
+    const link = [...dom.window.document.querySelectorAll("a")].find((item) => item.textContent === "Start again");
+    assert.ok(link);
+    assert.equal(link.getAttribute("href"), "/connect?app=chatgpt");
+    link.addEventListener("click", (event) => event.preventDefault());
+    await act(async () => { link.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true, cancelable: true })); });
+    assert.doesNotMatch(dom.window.document.body.textContent!, /You did not allow Example/);
+  } finally { await act(async () => root.unmount()); dom.window.close(); }
+});
+
+test("a waiting request refreshes its outcome after the existing status refresh", async (t) => {
+  const { RefreshConnect } = await component;
+  const { LiveProvider } = await provider;
+  const dom = new JSDOM('<div id="root"></div>', { url: "https://public.example/connect?app=chatgpt&request=appr_0000000000000001", pretendToBeVisual: true });
+  Object.assign(globalThis, { React, window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true });
+  const container = dom.window.document.getElementById("root");
+  assert.ok(container);
+  const root = createRoot(container);
+  let outcomeReads = 0;
+  const urls: string[] = [];
+  t.mock.method(globalThis, "fetch", (input: string | URL | Request) => {
+    const url = String(input);
+    urls.push(url);
+    if (url.startsWith("/api/connect-outcome?")) {
+      outcomeReads++;
+      return Promise.resolve(Response.json(outcomeReads === 1
+        ? { state: "waiting", name: "Example", address: null }
+        : { state: "refused", name: "Example", address: null }));
+    }
+    return Promise.resolve(Response.json(pending));
+  });
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.parse("2026-11-28T00:00:00Z") });
+  try {
+    await act(async () => {
+      const providerProps = { mintAction: async () => ({ eventsPath: "/events" }) } as React.ComponentProps<typeof LiveProvider>;
+      const connect = React.createElement(RefreshConnect, { initial, appId: "chatgpt", requestId: "appr_0000000000000001" });
+      root.render(React.createElement(LiveProvider, providerProps, connect));
+      await Promise.resolve();
+    });
+    assert.match(dom.window.document.body.textContent ?? "", /Waiting for ChatGPT to ask/);
+    await act(async () => { t.mock.timers.tick(5000); await Promise.resolve(); await Promise.resolve(); });
+    assert.ok(urls.includes("/api/connect-status?app=chatgpt&request=appr_0000000000000001"));
+    assert.equal(outcomeReads, 2);
+    assert.match(dom.window.document.body.textContent ?? "", /You did not allow Example/);
+  } finally {
+    await act(async () => root.unmount());
+    t.mock.timers.reset();
+    dom.window.close();
+  }
+});
+
+test("an approved outcome reads only grants on the app bound to its client id", async (t) => {
+  const { RefreshConnect } = await component;
+  const { LiveProvider } = await provider;
+  const { buildAppPractice } = await import("../grants/app-practice.ts");
+  const base = buildAppPractice("several").apps.find((app) => app.state === "reading");
+  assert.ok(base);
+  const apps = [
+    { ...base, name: "Example", clientIds: ["client-match"], grantIds: ["grant-match"] },
+    { ...base, name: "Other", hrefId: "other", clientIds: ["client-other"], grantIds: ["grant-other"] },
+  ];
+  const dom = new JSDOM('<div id="root"></div>', { url: "https://public.example/connect?app=chatgpt&request=appr_0000000000000001", pretendToBeVisual: true });
+  Object.assign(globalThis, { React, window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true });
+  const container = dom.window.document.getElementById("root");
+  assert.ok(container);
+  const root = createRoot(container);
+  const urls: string[] = [];
+  t.mock.method(globalThis, "fetch", (input: string | URL | Request) => {
+    const url = String(input);
+    urls.push(url);
+    if (url.startsWith("/api/connect-outcome?")) return Promise.resolve(Response.json({ state: "approved", name: "Example", address: null, clientId: "client-match" }));
+    if (url.startsWith("/api/connect-read?")) return Promise.resolve(Response.json({ count: 1, sourceNames: [], records: [], recordsFailed: false, now: Date.now() }));
+    return Promise.resolve(Response.json(pending));
+  });
+  try {
+    await act(async () => {
+      const providerProps = { mintAction: async () => ({ eventsPath: "/events" }) } as React.ComponentProps<typeof LiveProvider>;
+      const connect = React.createElement(RefreshConnect, { initial: { ...initial, apps }, appId: "chatgpt", requestId: "appr_0000000000000001" });
+      root.render(React.createElement(LiveProvider, providerProps, connect));
+      await new Promise((resolve) => setImmediate(resolve));
+      await new Promise((resolve) => setImmediate(resolve));
+    });
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+    assert.ok(urls.includes("/api/connect-read?grant=grant-match"));
+    assert.ok(!urls.some((url) => url.includes("grant-other")));
+    assert.match(dom.window.document.body.textContent ?? "", /It read 1 record/);
+  } finally {
+    await act(async () => root.unmount());
+    dom.window.close();
+  }
+});
+
+test("redirected or non-JSON outcome responses do not become terminal outcomes", async (t) => {
+  const { RefreshConnect } = await component;
+  const { LiveProvider } = await provider;
+  for (const response of [
+    { ok: true, redirected: true, json: async () => ({ state: "refused", name: "Example", address: null }) },
+    new Response("not json", { status: 200, headers: { "content-type": "text/html" } }),
+  ]) {
+    const dom = new JSDOM('<div id="root"></div>', { url: "https://public.example/connect?app=chatgpt&request=appr_0000000000000001" });
+    Object.assign(globalThis, { React, window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true });
+    const container = dom.window.document.getElementById("root");
+    assert.ok(container);
+    const root = createRoot(container);
+    t.mock.method(globalThis, "fetch", () => Promise.resolve(response));
+    try {
+      await act(async () => {
+        const providerProps = { mintAction: async () => ({ eventsPath: "/events" }) } as React.ComponentProps<typeof LiveProvider>;
+        const connect = React.createElement(RefreshConnect, { initial, appId: "chatgpt" });
+        root.render(React.createElement(LiveProvider, providerProps, connect));
+        await Promise.resolve();
+      });
+      assert.doesNotMatch(dom.window.document.body.textContent ?? "", /You did not allow Example/);
+    } finally {
+      await act(async () => root.unmount());
+      dom.window.close();
+      mock.reset();
+    }
   }
 });

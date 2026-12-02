@@ -21,7 +21,20 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import test from "node:test";
-import { APP, appFiles, PATTERNS, pageCounts, pages, usesPageKind } from "./grammar-source.ts";
+import {
+  createSourceFile,
+  forEachChild,
+  isJsxAttribute,
+  isJsxExpression,
+  isNumericLiteral,
+  isObjectLiteralExpression,
+  isPropertyAssignment,
+  isStringLiteral,
+  type Node,
+  ScriptKind,
+  ScriptTarget,
+} from "typescript";
+import { APP, appFiles, PATTERNS, pageCounts, pages, SRC, sourceFiles, usesPageKind } from "./grammar-source.ts";
 
 /** Pages no kind draws, and why. */
 const EXEMPT: Record<string, string> = {
@@ -39,6 +52,182 @@ const EXEMPT: Record<string, string> = {
 const NOT_YET_MOVED = new Set<string>([
 ]);
 
+/** The one inline code sample whose size must remain proportional to surrounding prose. */
+const FONT_SIZE_EXCEPTIONS: Record<string, string> = {
+  "components/ask/answer-markdown.tsx": "Markdown code keeps its relative size within the answer text",
+};
+
+/** Named element/style-attribute exceptions. Line, element, class and property names all match. */
+const INLINE_STYLE_EXCEPTIONS: Record<string, readonly string[]> = {
+	"app/design-system/page.tsx": [
+		"44:section||marginBottom",
+		"46:div||borderBottom,color,fontFamily,fontSize,fontWeight,letterSpacing,marginBottom,paddingBottom,textTransform",
+		"60:div||display,flexDirection,gap",
+		"71:span||alignItems,background,border,borderRadius,display,fontWeight,justifyContent",
+		"96:div||display,gap",
+		'245:div|{theme === "dark" ? "dark" : undefined}|background,color,flex,fontFamily,minWidth,padding',
+		"254:div||marginBottom",
+		"282:div||alignItems,display,flexWrap,gap",
+		"289:div||alignItems,display,flexWrap,gap",
+		"298:div||display,flexWrap,gap",
+		"363:div||display,gap",
+		"378:div||maxWidth",
+		"404:div||display,gap",
+		"511:ProtocolSurface||padding",
+		"516:HumanSurface||padding",
+		"529:div||display,flexDirection,minHeight",
+		"537:div||alignItems,background,borderBottom,display,justifyContent,padding",
+		'546:span|"pdpp-heading"|fontFamily,fontSize,fontWeight',
+		'551:span|"pdpp-typed-sm"|color,fontFamily,fontSize',
+		"558:div||display,flex",
+		"560:div||background,flexShrink,width",
+	],
+	"app/apple-icon.tsx": [
+		"20:div||alignItems,display,height,justifyContent,width",
+	],
+	"app/(console)/syncs/[runId]/stream/stream-viewer.tsx": [
+		'4844:textarea|"absolute h-px w-px overflow-hidden opacity-0"|left,top',
+		'5029:canvas|"absolute inset-0 m-auto block max-h-full max-w-full select-none"|height,width',
+	],
+	"app/(console)/audit/[traceId]/page.tsx": [
+		'197:pre|"pdpp-caption mt-1 max-w-[calc(100vw-3rem)] overflow-x-auto font-mono"|background,border,padding',
+		'244:ol|"mt-2"|listStyle,padding',
+		'395:div|"mb-6"|display,flexWrap,gap',
+		'401:a|"pdpp-caption border border-border text-foreground"|alignItems,display,padding',
+		'419:a|"pdpp-caption border border-border text-foreground"|alignItems,display,padding',
+		'465:div|"pdpp-caption mt-4"|display,justifyContent',
+	],
+	"app/(console)/audit/technical-page.tsx": [
+		'279:ul|"rr-traces-cards sm:hidden"|listStyle,margin,padding',
+		'304:li|"border-border border-b"|padding',
+		'309:TypedSm|"block truncate text-muted-foreground"|marginTop',
+		'312:div|"flex flex-wrap items-center"|gap,marginTop',
+		"332:div||borderTop,display,gap,justifyContent,marginTop,paddingTop",
+		"387:div||borderBottom,borderTop,padding,textAlign",
+		'396:p|"rr-g-text-body text-foreground"|margin',
+		'402:p|"rr-g-text-body text-muted-foreground"|margin',
+		'428:div|"flex items-start justify-between"|gap',
+	],
+	"app/(console)/components/connector-summary-page.tsx": [
+		'201:nav|"rr-connector-pager"|display,gap,marginTop',
+		'231:div|"rr-s-toast"|marginBottom',
+		"232:p||margin",
+	],
+	"components/ask/ask-thread.tsx": [
+		'278:MessagePrimitive.Root|"rr-g-text-body mb-5 flex justify-end"|scrollMarginTop',
+	],
+};
+const INLINE_STYLE_EXCEPTION_REASONS: Record<string, string> = {
+	"app/design-system/page.tsx": "The design-system page shows illustrative samples.",
+	"app/apple-icon.tsx": "Satori requires inline layout styles to render the app icon.",
+	"app/(console)/syncs/[runId]/stream/stream-viewer.tsx": "The hidden editor and canvas need fixed positioning and intrinsic sizing.",
+	"app/(console)/audit/[traceId]/page.tsx": "Trace tables and pivots retain tokenized inline layout properties.",
+	"app/(console)/audit/technical-page.tsx": "Trace cards and pagination retain structural inline geometry.",
+	"app/(console)/components/connector-summary-page.tsx": "The shared pager and failure banner retain tokenized layout properties.",
+	"components/ask/ask-thread.tsx": "The message scroll target uses a tokenized browser scroll offset.",
+};
+
+function staticInlineStyleElements(file: string, source: string): string[] {
+	const parsed = createSourceFile(
+		file,
+		source,
+		ScriptTarget.Latest,
+		true,
+		ScriptKind.TSX,
+	);
+	const styles: string[] = [];
+	const visit = (node: Node) => {
+		if (
+			isJsxAttribute(node) &&
+			node.name.getText(parsed) === "style" &&
+			node.initializer &&
+			isJsxExpression(node.initializer) &&
+			node.initializer.expression &&
+			isObjectLiteralExpression(node.initializer.expression)
+		) {
+			const staticProperties = node.initializer.expression.properties.filter(
+				(property) =>
+					isPropertyAssignment(property) &&
+					(isStringLiteral(property.initializer) ||
+						isNumericLiteral(property.initializer)),
+			);
+			if (staticProperties.length) {
+				const element = node.parent.parent;
+				const attributes = element.attributes.properties;
+				const className = attributes.find(
+					(attribute) =>
+						isJsxAttribute(attribute) &&
+						attribute.name.getText(parsed) === "className",
+				);
+				const line =
+					parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1;
+				const properties = staticProperties
+					.map((property) => property.name?.getText(parsed))
+					.join(",");
+				styles.push(
+					`${line}:${element.tagName.getText(parsed)}|${className && isJsxAttribute(className) ? (className.initializer?.getText(parsed) ?? "") : ""}|${properties}`,
+				);
+			}
+		}
+		forEachChild(node, visit);
+	};
+	visit(parsed);
+	return styles;
+}
+
+const COLOR_UTILITY =
+	"(?:text|bg|border|ring|outline|fill|stroke|decoration|divide|accent|caret|placeholder|from|via|to|shadow)";
+const PALETTE_COLOR =
+	/(?:black|white|red|blue|green|yellow|orange|purple|pink|gray|slate|zinc|neutral|stone|amber|lime|emerald|teal|cyan|sky|indigo|violet|fuchsia|rose)/;
+
+function bracketedHexColors(source: string): string[] {
+	return [
+		...source.matchAll(
+			new RegExp(`\\b${COLOR_UTILITY}-\\[\\s*#[\\da-f]{3,8}\\s*\\]`, "gi"),
+		),
+	].map((match) => match[0]);
+}
+
+function paletteColors(source: string): string[] {
+	const utilities = COLOR_UTILITY;
+	return [
+		...source.matchAll(
+			new RegExp(
+				`\\b${utilities}-${PALETTE_COLOR.source}(?:-\\d{2,3})?(?:/\\d{1,3})?\\b`,
+				"g",
+			),
+		),
+	].map((match) => match[0]);
+}
+
+function jsxHexColorValues(source: string): string[] {
+	return [
+		...source.matchAll(
+			/\b(?:stopColor|fill|stroke|color)\s*=\s*(?:["']#[\da-f]{3,8}["']|\{\s*["']#[\da-f]{3,8}["']\s*\})/gi,
+		),
+	].map((match) => match[0]);
+}
+
+// CSS Values 4 length units, plus the container-relative units from CSS Conditional 5.
+const CSS_LENGTH_OR_PERCENTAGE =
+	/(?<![\w-])[+-]?(?:\d*\.\d+|\d+)(?:e[+-]?\d+)?(?:%|px|cm|mm|q|in|pc|pt|r?(?:em|ex|cap|ch|ic|lh)|[sld]?v(?:w|h|i|b|min|max)|cq(?:w|h|i|b|min|max))(?![\w-])/i;
+
+function rawCssFontSizes(source: string): string[] {
+	const withoutComments = source.replace(/\/\*[\s\S]*?\*\//g, "");
+	return [...withoutComments.matchAll(/font-size\s*:\s*([^;}]+)/gim)]
+		.map((match) => match[1]?.trim() ?? "")
+		.filter(
+			(value) => {
+				if (/^(?:inherit|initial|unset|revert)\b/i.test(value)) return false;
+				if (/^(?:var|calc|clamp|min|max)\s*\(/i.test(value)) {
+					return CSS_LENGTH_OR_PERCENTAGE.test(value);
+				}
+				return true;
+			},
+		)
+		.map((value) => `font-size: ${value}`);
+}
+
 /**
  * What each page and the files it reaches still do for themselves today:
  * [own spacing utilities, own font sizes, lists without Row, folds outside technical pages, filled buttons].
@@ -48,61 +237,66 @@ const BUDGET: Record<string, readonly [number, number, number, number, number]> 
   // Accepted Privacy proposal: storage and network details are one step away in native disclosures.
   "(console)/privacy/page.tsx": [0, 0, 0, 1, 0],
   // First-answer brief B: embeds the existing remote-access component; its inherited counts are recorded here.
-  "(console)/connect/page.tsx": [115, 81, 0, 0, 24],
-  "(console)/audit/[traceId]/page.tsx": [21, 10, 1, 0, 0],
-  "(console)/audit/day/page.tsx": [4, 4, 1, 0, 1],
-  "(console)/audit/page.tsx": [8, 5, 0, 0, 1],
-  "(console)/audit/technical/page.tsx": [16, 8, 1, 0, 1],
-  "(console)/connect/browser-session/[connectorId]/launch/page.tsx": [8, 8, 0, 1, 3],
-  "(console)/connect/browser-session/[connectorId]/page.tsx": [22, 16, 0, 2, 3],
-  "(console)/connect/manual-upload/[connectorId]/page.tsx": [44, 27, 0, 2, 4],
-  "(console)/connect/provider-auth/[connectorId]/page.tsx": [8, 8, 0, 1, 3],
-  "(console)/connect/static-secret/[connectorId]/page.tsx": [22, 16, 0, 2, 3],
-  "(console)/connect/status/[connectionId]/page.tsx": [10, 8, 0, 1, 4],
-  "(console)/connect/technical/page.tsx": [43, 28, 3, 0, 1],
-  "(console)/deployment/page.tsx": [5, 8, 1, 2, 0],
-  "(console)/deployment/provider-apps/page.tsx": [6, 4, 0, 0, 0],
-  "(console)/deployment/technical/page.tsx": [46, 22, 2, 1, 3],
+  // Chat embeds its own thread, record sheet and model settings (not yet drawn from shapes); the counts are what they hold today.
+  "(console)/chat/page.tsx": [94, 35, 0, 5, 0],
+  "(console)/connect/page.tsx": [115, 25, 0, 0, 24],
+  // The page now reaches the shared outage component as well as its own timeline panels.
+  "(console)/audit/[traceId]/page.tsx": [18, 8, 1, 0, 0],
+  "(console)/audit/day/page.tsx": [4, 0, 1, 0, 1],
+  "(console)/audit/page.tsx": [1, 0, 0, 0, 1],
+  "(console)/audit/technical/page.tsx": [7, 3, 1, 0, 1],
+  "(console)/connect/browser-session/[connectorId]/launch/page.tsx": [8, 6, 0, 1, 1],
+  "(console)/connect/browser-session/[connectorId]/page.tsx": [19, 10, 0, 1, 1],
+  "(console)/connect/manual-upload/[connectorId]/page.tsx": [30, 17, 0, 1, 2],
+  "(console)/connect/provider-auth/[connectorId]/page.tsx": [8, 6, 0, 1, 1],
+  "(console)/connect/static-secret/[connectorId]/page.tsx": [19, 10, 0, 1, 1],
+  "(console)/connect/status/[connectionId]/page.tsx": [10, 6, 0, 1, 2],
+  "(console)/connect/technical/page.tsx": [38, 14, 3, 0, 1],
+  "(console)/deployment/page.tsx": [5, 0, 1, 2, 0],
+  "(console)/deployment/provider-apps/page.tsx": [1, 0, 0, 0, 0],
+  "(console)/deployment/technical/page.tsx": [41, 10, 2, 1, 3],
   "(console)/deployment/tokens/page.tsx": [1, 0, 0, 0, 5],
-  "(console)/deployment/tokens/technical/page.tsx": [41, 24, 0, 0, 0],
+  "(console)/deployment/tokens/technical/page.tsx": [40, 19, 0, 0, 0],
   "(console)/device-exporters/page.tsx": [47, 26, 0, 0, 1],
   "(console)/event-subscriptions/[subscriptionId]/page.tsx": [1, 0, 0, 0, 1],
   "(console)/event-subscriptions/page.tsx": [1, 0, 0, 0, 1],
-  "(console)/explore/page.tsx": [7, 4, 0, 6, 0],
-  "(console)/grants/[grantId]/page.tsx": [10, 5, 0, 0, 2],
-  "(console)/grants/[grantId]/technical/page.tsx": [3, 1, 0, 0, 0],
-  "(console)/grants/approvals/[approvalId]/page.tsx": [24, 10, 0, 0, 2],
-  "(console)/grants/packages/[packageId]/page.tsx": [30, 19, 2, 1, 0],
-  "(console)/grants/packages/page.tsx": [10, 7, 1, 0, 0],
-  "(console)/grants/page.tsx": [9, 4, 0, 0, 2],
-  "(console)/grants/request/page.tsx": [37, 31, 0, 3, 2],
-  "(console)/grants/technical/page.tsx": [35, 14, 1, 0, 0],
-  "(console)/notifications/page.tsx": [42, 18, 2, 1, 3],
-  "(console)/page.tsx": [26, 10, 1, 0, 3],
-  "(console)/schedules/page.tsx": [34, 15, 0, 1, 1],
-  "(console)/search/page.tsx": [15, 15, 1, 0, 0],
-  "(console)/settings/packages/page.tsx": [8, 8, 0, 1, 2],
-  "(console)/settings/page.tsx": [18, 14, 0, 0, 2],
-  "(console)/settings/remote-access/page.tsx": [113, 81, 0, 0, 23],
+  "(console)/explore/page.tsx": [2, 0, 0, 2, 0],
+  "(console)/grants/[grantId]/page.tsx": [3, 0, 0, 0, 2],
+  "(console)/grants/[grantId]/technical/page.tsx": [3, 0, 0, 0, 0],
+  // The review is the consent screen in review mode, so this page now reaches that screen's counts
+  // (consent/page.tsx below holds the same ones) on top of the facts it keeps in Technical details.
+  "(console)/grants/approvals/[approvalId]/page.tsx": [24, 22, 0, 1, 4],
+  "(console)/grants/packages/[packageId]/page.tsx": [25, 10, 2, 1, 0],
+  "(console)/grants/packages/page.tsx": [5, 3, 1, 0, 0],
+  "(console)/grants/page.tsx": [9, 1, 0, 0, 2],
+  "(console)/grants/request/page.tsx": [37, 23, 0, 3, 2],
+  "(console)/grants/technical/page.tsx": [26, 4, 1, 0, 0],
+  "(console)/notifications/page.tsx": [42, 10, 2, 1, 3],
+  "(console)/page.tsx": [9, 0, 0, 0, 2],
+  "(console)/schedules/page.tsx": [34, 12, 0, 1, 1],
+  "(console)/search/page.tsx": [10, 11, 1, 0, 0],
+  "(console)/settings/packages/page.tsx": [3, 0, 0, 0, 0],
+  "(console)/settings/page.tsx": [18, 13, 0, 0, 2],
+  "(console)/settings/remote-access/page.tsx": [113, 25, 0, 0, 23],
   "(console)/settings/sign-in/page.tsx": [15, 6, 0, 0, 5],
-  "(console)/settings/technical/page.tsx": [113, 81, 0, 0, 23],
-  "(console)/sources/[connector]/[stream]/[recordKey]/page.tsx": [5, 4, 0, 2, 0],
-  "(console)/sources/[connector]/[stream]/health/page.tsx": [27, 17, 3, 1, 0],
-  "(console)/sources/[connector]/[stream]/page.tsx": [43, 23, 3, 0, 0],
-  "(console)/sources/[connector]/page.tsx": [183, 172, 2, 13, 16],
-  "(console)/sources/[connector]/technical/page.tsx": [183, 172, 2, 13, 16],
-  "(console)/sources/add/[connector]/page.tsx": [26, 17, 0, 1, 4],
-  "(console)/sources/add/page.tsx": [15, 5, 0, 0, 0],
-  "(console)/sources/page.tsx": [9, 6, 0, 1, 10],
-  "(console)/sources/technical/history/page.tsx": [26, 16, 1, 0, 2],
-  "(console)/stream-playground/page.tsx": [59, 39, 0, 1, 10],
-  "(console)/syncs/[runId]/page.tsx": [128, 65, 2, 3, 7],
-  "(console)/syncs/[runId]/stream/page.tsx": [56, 38, 0, 1, 11],
-  "(console)/syncs/[runId]/technical/page.tsx": [116, 59, 2, 1, 3],
-  "(console)/syncs/day/page.tsx": [2, 1, 0, 0, 2],
-  "(console)/syncs/page.tsx": [2, 1, 0, 0, 1],
+  "(console)/settings/technical/page.tsx": [113, 25, 0, 0, 23],
+  "(console)/sources/[connector]/[stream]/[recordKey]/page.tsx": [0, 0, 0, 2, 0],
+  "(console)/sources/[connector]/[stream]/health/page.tsx": [5, 2, 0, 0, 0],
+  "(console)/sources/[connector]/[stream]/page.tsx": [38, 15, 3, 0, 0],
+  "(console)/sources/[connector]/page.tsx": [177, 160, 2, 12, 14],
+  "(console)/sources/[connector]/technical/page.tsx": [177, 160, 2, 12, 14],
+  "(console)/sources/add/[connector]/page.tsx": [17, 8, 0, 1, 2],
+  "(console)/sources/add/page.tsx": [7, 0, 0, 0, 0],
+  "(console)/sources/page.tsx": [2, 0, 0, 0, 2],
+  "(console)/sources/technical/history/page.tsx": [19, 0, 1, 0, 2],
+  "(console)/stream-playground/page.tsx": [53, 26, 0, 1, 8],
+  "(console)/syncs/[runId]/page.tsx": [128, 63, 2, 3, 5],
+  "(console)/syncs/[runId]/stream/page.tsx": [55, 29, 0, 1, 9],
+  "(console)/syncs/[runId]/technical/page.tsx": [116, 57, 2, 1, 1],
+  "(console)/syncs/day/page.tsx": [2, 0, 0, 0, 2],
+  "(console)/syncs/page.tsx": [2, 0, 0, 0, 1],
   // Long kind descriptions expand with a button, leaving only the existing native disclosures.
-  "consent/page.tsx": [2, 14, 0, 2, 2],
+  "consent/page.tsx": [2, 12, 0, 1, 2],
   "design-system/page.tsx": [0, 1, 1, 0, 7],
 };
 
@@ -130,7 +324,7 @@ const PAGE_FILE_NOT_CLEAN: Record<string, string> = {
   "(console)/grants/packages/[packageId]/page.tsx": "a developer page whose file holds its own package panels; not split yet",
   "(console)/grants/packages/page.tsx": "a developer page whose file holds its own package list; not split yet",
   "(console)/search/page.tsx": "the page file holds its own ID search form and result lists; not split yet",
-  "(console)/sources/[connector]/[stream]/health/page.tsx": "the page file holds the check tables; not split yet",
+  "(console)/sources/[connector]/[stream]/health/page.tsx": "the source mark and unavailable state set their own spacing",
   "(console)/sources/[connector]/[stream]/page.tsx": "the page file holds the record list and pager; not split yet",
 };
 
@@ -158,6 +352,108 @@ test('no text starts with a typed "!" and no page carries an emoji', () => {
     if ((source.match(PATTERNS.emoji) ?? []).length) offenders.push(`${relative(APP, file)}: emoji (use a line icon)`);
   }
   assert.deepEqual(offenders, []);
+});
+
+test("shared styles use text and color tokens; static inline styles have a named exception", () => {
+	const offenders: string[] = [];
+	const fontExceptionCounts = new Map<string, number>();
+	const seenInlineStyleExceptions = new Map<string, string[]>();
+	for (const file of sourceFiles()) {
+		const path = relative(SRC, file).replaceAll("\\", "/");
+		const source = readFileSync(file, "utf8");
+		if (file.endsWith(".tsx")) {
+			for (const match of source.matchAll(/\btext-\[[^\]]+\]/g)) {
+				if (path in FONT_SIZE_EXCEPTIONS && match[0] === "text-[0.9em]") {
+					fontExceptionCounts.set(
+						path,
+						(fontExceptionCounts.get(path) ?? 0) + 1,
+					);
+				} else {
+					offenders.push(`${path}: ${match[0]} (use a shared text role)`);
+				}
+			}
+			for (const match of jsxHexColorValues(source))
+				offenders.push(`${path}: ${match} (use a named color token)`);
+			for (const match of bracketedHexColors(source))
+				offenders.push(`${path}: ${match} (use a named color token)`);
+			const expectedInlineStyles = INLINE_STYLE_EXCEPTIONS[path] ?? [];
+			const inlineStyles = staticInlineStyleElements(file, source);
+			seenInlineStyleExceptions.set(path, inlineStyles);
+			for (const style of inlineStyles) {
+				if (!expectedInlineStyles.includes(style))
+					offenders.push(
+						`${path}: ${style} (static inline style without an element-scoped exception; ${INLINE_STYLE_EXCEPTION_REASONS[path] ?? "no exception reason"})`,
+					);
+			}
+		}
+		for (const match of paletteColors(source))
+			offenders.push(`${path}: ${match} (use a semantic color token)`);
+		if (file.endsWith(".css")) {
+			const hexColor = /(?:^|[;{])\s*[\w-]+\s*:[^;]*#[\da-f]{3,8}\b/gim;
+			for (const match of source.matchAll(hexColor))
+				offenders.push(`${path}: ${match[0].trim()} (use a named color token)`);
+			for (const match of rawCssFontSizes(source))
+				offenders.push(`${path}: ${match} (use a shared text role)`);
+		}
+	}
+	assert.deepEqual(
+		[...fontExceptionCounts],
+		[["components/ask/answer-markdown.tsx", 1]],
+	);
+	assert.deepEqual(
+		Object.keys(INLINE_STYLE_EXCEPTION_REASONS).sort(),
+		Object.keys(INLINE_STYLE_EXCEPTIONS).sort(),
+	);
+	for (const [path, expected] of Object.entries(INLINE_STYLE_EXCEPTIONS)) {
+		const actual = seenInlineStyleExceptions.get(path) ?? [];
+		assert.deepEqual(
+			actual,
+			expected,
+			`${path}: remove stale inline-style exceptions when the named element or attribute changes`,
+		);
+	}
+	assert.deepEqual(offenders, []);
+});
+
+test("the no-hand-set-style matchers catch bad values and allow tokens", () => {
+	assert.deepEqual(bracketedHexColors('className="ring-[#123456]"'), [
+		"ring-[#123456]",
+	]);
+	assert.deepEqual(bracketedHexColors('className="ring-border"'), []);
+	assert.deepEqual(paletteColors('className="outline-red-500"'), [
+		"outline-red-500",
+	]);
+	assert.deepEqual(paletteColors('className="outline-primary"'), []);
+	assert.deepEqual(rawCssFontSizes(".bad { font-size: .875rem; }"), [
+		"font-size: .875rem",
+	]);
+	assert.deepEqual(
+		rawCssFontSizes(".good { font-size: var(--text-body); }"),
+		[],
+	);
+	assert.deepEqual(rawCssFontSizes(".bad { font-size: clamp(1rem, 2vw, 2rem); }"), [
+		"font-size: clamp(1rem, 2vw, 2rem)",
+	]);
+	assert.deepEqual(rawCssFontSizes(".good { font-size: clamp(var(--text-small), var(--text-body), var(--text-title)); }"), []);
+	assert.deepEqual(jsxHexColorValues('<svg fill={"#123456"} />'), [
+		'fill={"#123456"}',
+	]);
+	assert.deepEqual(jsxHexColorValues("<svg fill={computedColor} />"), []);
+	assert.equal(staticInlineStyleElements("fixture.tsx", '<div style={{ color: "red" }} />').length, 1);
+	assert.deepEqual(staticInlineStyleElements("fixture.tsx", '<div style={{ color: colorToken }} />'), []);
+});
+
+test("CSS font size checks reject dimensions in fallbacks and computed values", () => {
+	for (const value of [
+		"var(--text-body, 14px)",
+		"var(--text-body, var(--text-small, 90%))",
+		"calc(var(--text-body) + 1dvh)",
+		"min(var(--text-body), 2cqw)",
+		"max(var(--text-body), 1lh)",
+	]) {
+		assert.deepEqual(rawCssFontSizes(`.bad { font-size: ${value}; }`), [`font-size: ${value}`]);
+	}
+	assert.deepEqual(rawCssFontSizes(".good { font-size: var(--text-14px, var(--text-body)); }"), []);
 });
 
 test("what each page reaches adds no more margins, font sizes, lists without Row, folds or filled buttons than its budget", () => {

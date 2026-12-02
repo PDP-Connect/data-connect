@@ -53,3 +53,7 @@ test("status filtering has exactly one empty option", async () => {
   assert.equal(select.match(/<option\s+value=""/g)?.length, 1);
   assert.doesNotMatch(select, /<option[^>]*value=["'](?:all|any)["']/);
 });
+
+test("status filters do not claim a failed attempt proves non-receipt", async () => {
+  assert.doesNotMatch(await read("page.tsx"), /did not arrive/);
+});

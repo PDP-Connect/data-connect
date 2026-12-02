@@ -18,6 +18,37 @@ export {
   formatFreshnessAxis,
   formatOutboxAxis,
 } from "./health/axis-vocabulary.ts";
+export {
+  connectionAccountLabels,
+  type ConnectionAccount,
+  approvalAllowed,
+  approvalAppName,
+  approvalRefused,
+  approvalBreadth,
+  approvalConfirmation,
+  approvalCopies,
+  approvalDuration,
+  approvalDurationChoiceLabels,
+  approvalDurationWords,
+  approvalHeadline,
+  approvalLabels,
+  approvalPickerNeedsSource,
+  approvalHostedSingleUseDetail,
+  approvalHostedSingleUseLabel,
+  HOSTED_SINGLE_USE_TTL_MS,
+  approvalPickerNote,
+  approvalPurpose,
+  approvalRetention,
+  approvalReturnTo,
+  approvalReviewNote,
+  approvalSelectionLimits,
+  approvalSummaryLine,
+  approvalTypeLabel,
+  recordIdentifierDisclosure,
+  unverifiedAppWarning,
+} from "./identity/approval-words.ts";
+export { connectionDisplayName, connectionNameDisambiguators, NO_NAME_FALLBACK, sourceAccountLabels, sourceConnectionDisplayName } from "./identity/connection-display-name.ts";
+export type { ConnectionNameRow } from "./identity/connection-display-name.ts";
 export type { ConnectorDisplayInput, SourceDisplayInput } from "./identity/connector-display.ts";
 export {
   deriveSourceDisplayNameFallback,
@@ -27,6 +58,7 @@ export {
   formatSourceForDisplay,
   formatSourceWithConnectionForDisplay,
   isFallbackConnectionLabel,
+  stripConnectorPackageSuffix,
 } from "./identity/connector-display.ts";
 export type { StreamManifestEntry } from "./identity/stream-display.ts";
 export { streamDisplayDetail, streamDisplayLabel } from "./identity/stream-display.ts";
@@ -112,3 +144,5 @@ export {
   parseTimestampValue,
   RELATIVE_CUTOFF,
 } from "./time/timestamp.ts";
+
+export { labelOwnerSession } from "./identity/owner-session-label.ts";

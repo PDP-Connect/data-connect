@@ -471,6 +471,7 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly searchIndexDeleteByStream: MutationQuery;
   // Search — scope-keyed (connector_instance_id, stream) dirty flag for
   // deferred lexical+semantic index maintenance.
+  readonly searchIndexDirtyBacklogByConnector: SmallEnumerationQuery;
   readonly searchIndexDirtyClear: MutationQuery;
   readonly searchIndexDirtyCountDirty: ReadOneQuery;
   readonly searchIndexDirtyGetByScope: ReadOneQuery;
@@ -518,6 +519,7 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly searchSemanticProgressDeleteAll: MutationQuery;
   readonly searchSemanticProgressDeleteByStream: MutationQuery;
   readonly searchSemanticProgressExistsAny: ReadOneQuery;
+  readonly searchSemanticProgressLatestUpdate: ReadOneQuery;
   readonly searchSemanticProgressGetByStream: ReadOneQuery;
   readonly searchSemanticProgressListStreamsForConnector: SmallEnumerationQuery;
   // Semantic retrieval — interrupted-rebuild progress tracking.
@@ -555,6 +557,8 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly sourceWebhooksClaimEvent: MutationQuery;
   // Spine — controller-side terminal-event existence probe.
   readonly spineCheckRunTerminal: ReadOneQuery;
+  // Spine — declaration retained when the grant was issued.
+  readonly spineGetIssuedGrantDeclaration: ReadOneQuery;
   // Spine — run-handle status lookups (bounded LIMIT 1 lifecycle reads).
   readonly spineGetRunRecordOutcomes: ReadOneQuery;
   readonly spineGetRunStartedEvent: ReadOneQuery;
@@ -806,6 +810,7 @@ export function loadReferenceQueries(queryDir = QUERIES_DIR): ReferenceQueryRegi
     "spineListEventsByTraceId",
     "spineListEventsByGrantId",
     "spineListEventsByRunId",
+    "spineGetIssuedGrantDeclaration",
     "spineGetRunRecordOutcomes",
     "spineGetRunStartedEvent",
     "spineGetRunTerminalEvent",
@@ -1053,6 +1058,7 @@ export function loadReferenceQueries(queryDir = QUERIES_DIR): ReferenceQueryRegi
     "searchSemanticProgressDeleteByStream",
     "searchSemanticProgressGetByStream",
     "searchSemanticProgressExistsAny",
+    "searchSemanticProgressLatestUpdate",
     "searchSemanticProgressDeleteAll",
     "searchSemanticProgressListStreamsForConnector",
     // Semantic retrieval — record paging for backfill scans + counts + lookups.

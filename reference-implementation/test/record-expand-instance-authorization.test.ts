@@ -8,6 +8,7 @@ import { closeDb, initDb } from "../server/db.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { getRecord as getRecordUntyped, ingestRecord, queryRecords as queryRecordsUntyped } from "../server/records.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 interface StorageTarget {
   connector_id: string;
@@ -56,7 +57,7 @@ function getRecord(
   ) as Promise<ResponseRecord>;
 }
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 
 function manifestFor(connectorId: string, includeNewRequiredFields: boolean): Manifest {
   return withFixtureSourceDeclaration(

@@ -32,6 +32,7 @@ import type {
 import { executeAsConsentDecision } from "../../operations/as-consent-decision/index.ts";
 import type { AsConsentExchangeConsumeResult } from "../../operations/as-consent-exchange/index.ts";
 import { executeAsConsentExchange } from "../../operations/as-consent-exchange/index.ts";
+import { isDamagedPendingRequestError } from "../auth.ts";
 import { buildAuthorizationResponseUrl } from "../authorization-response.ts";
 import { applyCredentialResponseNoStoreHeaders } from "../credential-response-cache.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../owner-auth.ts";
@@ -150,6 +151,7 @@ export interface MountAsConsentContext {
   providerName: string;
   resolveBaseUrl: (req: RouteRequest) => string;
   resolveSourceName?: ConsentSourceNameLookup;
+  resolveReturnHost?: (clientId: string) => Promise<string | null>;
   /**
    * The RFC 9207 `iss` for authorization responses on this request. Must be
    * the same value `/.well-known/oauth-authorization-server` reports as
@@ -602,6 +604,18 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
     return { deviceCode, pending };
   }
 
+  async function consentDisplayFacts(pending: PendingGrant) {
+    const clientId = pending.request.client?.client_id;
+    const host = clientId && ctx.resolveReturnHost
+      ? ctx.resolveReturnHost(clientId).then(
+          returnHost => ({ returnHost }),
+          () => ({ returnHostUnreadable: true }),
+        )
+      : null;
+    const [sourceNames, returnTo] = await Promise.all([resolveSourceNames(pending), host]);
+    return { sourceNames, pending: { ...pending, ...returnTo } };
+  }
+
   function resolveSourceNames(pending: PendingGrant): Promise<ConsentSourceName[] | undefined> {
     return resolvePendingSourceNames(pending, ctx.resolveSourceName ?? (async () => null));
   }
@@ -616,11 +630,22 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
       getPendingConsentByApprovalId: (id) => ctx.consentStore.getPendingConsentByApprovalId(id),
       // PendingGrant is structurally richer than AsConsentDecisionPending; cast
       // is safe because the operation only reads trace_context from the pending row.
-      getPendingFromRequestUri: (uri) =>
-        getPendingGrantFromRequestUri(uri, { baseUrl }) as Promise<{
-          deviceCode: string | null;
-          pending: AsConsentDecisionPending | null;
-        }>,
+      getPendingFromRequestUri: async (uri) => {
+        try {
+          return (await getPendingGrantFromRequestUri(uri, { baseUrl })) as {
+            deviceCode: string | null;
+            pending: AsConsentDecisionPending | null;
+          };
+        } catch (err) {
+          // A damaged request cannot be displayed, but the decision must still reach it: deny
+          // needs nothing from the body and approve is refused by the store.
+          const deviceCode = ctx.consentStore.parseRequestUri(uri);
+          if (deviceCode && isDamagedPendingRequestError(err)) {
+            return { deviceCode, pending: null };
+          }
+          throw err;
+        }
+      },
     };
   }
 
@@ -720,17 +745,17 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
           res.status(404).send(renderPendingConsentNotFoundHtml(ctx.providerName, ctx.consentUi));
           return;
         }
-        const sourceNames = await resolveSourceNames(pending);
+        const display = await consentDisplayFacts(pending);
         const csrfToken = ctx.ownerAuth.ensureCsrfToken(req, res);
         res.send(
           renderPendingGrantConsentHtml(
-            pending,
+            display.pending,
             requestUri,
             csrfToken,
             ctx.ownerAuth.csrfFieldName,
             ctx.providerName,
             ctx.consentUi,
-            sourceNames,
+            display.sourceNames,
             req.query.technical === "1"
           )
         );
@@ -783,25 +808,39 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
             ctx.pdppError(res, 400, "invalid_request", "Approval review artifact is unavailable");
             return;
           }
+          // The console uses the declaration retained with this request for
+          // its labels. Current catalogue text can differ from reviewed text.
+          const display = typeof req.body?.approval_id === "string" && pending.consentDisplay
+            ? {
+                sourceName: pending.consentDisplay.sourceName,
+                allStreamsCount: pending.consentDisplay.allStreamsCount,
+                fieldCounts: pending.consentDisplay.fieldCounts,
+                streamLabels: pending.consentDisplay.streamLabels,
+                accounts: (await resolveSourceNames(pending))?.map(source => (
+                  typeof source === "object" && source !== null ? { name: source.name, accountLabel: source.accountLabel } : source
+                )),
+              }
+            : undefined;
           res.json({
             approval_review: pending.review,
             approval_review_revision: pending.reviewRevision,
             batch: pending.batch === true,
             request_uri: requestUri,
+            ...(display ? { consent_display: display } : {}),
           });
           return;
         }
-        const sourceNames = await resolveSourceNames(pending);
+        const display = await consentDisplayFacts(pending);
         const csrfToken = ctx.ownerAuth.ensureCsrfToken(req, res);
         res.send(
           renderPendingGrantConsentHtml(
-            pending,
+            display.pending,
             requestUri,
             csrfToken,
             ctx.ownerAuth.csrfFieldName,
             ctx.providerName,
             ctx.consentUi,
-            sourceNames
+            display.sourceNames
           )
         );
       } catch (err) {

@@ -11,6 +11,11 @@ import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { getOwnerDeviceAuthorizationByUserCode, initiateOwnerDeviceAuthorization, introspect } from "../server/auth.ts";
 import { canonicalConnectorKey } from "../server/connector-key.ts";
+import {
+  clearConnectorLifecycleUninstalled,
+  connectorLifecycleDataDir,
+  markConnectorLifecycleUninstalled,
+} from "../server/connector-lifecycle-lock.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
 import { ownerPasswordManagedByDesktop } from "../server/owner-password-owner-set.ts";
@@ -54,7 +59,7 @@ const CUSTOM_SUBJECT_ID = "owner_testing_custom";
 const OWNER_SUBJECT_ID = "owner_local";
 const NOW = "2026-05-31T00:00:00.000Z";
 const CSRF_HIDDEN_FIELD_PATTERN = /<input type="hidden" name="_csrf" value="([^"]+)"\s*\/>/;
-const CONSENT_REQUEST_PATTERN = /Kinds of records/;
+const CONSENT_REQUEST_PATTERN = /What it can read/;
 
 interface CloseableServer {
   close: (callback?: (err?: Error) => void) => unknown;
@@ -401,7 +406,7 @@ test("owner-auth placeholder: when PDPP_OWNER_PASSWORD unset, /consent and /devi
     });
     assert.equal(consent.status, 200, "consent page should render directly");
     const consentText = await consent.text();
-    assert.ok(consentText.includes("Kinds of records"), "renders consent body");
+    assert.ok(consentText.includes("What it can read"), "renders consent body");
     assert.ok(consentText.includes("Longview"), "renders client details");
 
     const device = await initiateOwnerDeviceAuthorization("longview", {
@@ -457,7 +462,10 @@ test("hosted first run stays locked until /setup claims the install once", async
     },
     async ({ asUrl }) => {
       const setupPage = await fetch(`${asUrl}/setup`);
-      assert.equal(setupPage.status, 200, await setupPage.text());
+      const html = await setupPage.text();
+      assert.equal(setupPage.status, 200, html);
+      assert.match(html, /id="setup-token"[^>]*aria-describedby="setup-token-help"/);
+      assert.match(html, /id="setup-token-help"[^>]*>Find the setup code in your server(?:'|&#39;)s log, on the line that says setupToken\./);
       assert.equal((await fetch(`${asUrl}/owner/session`)).status, 401, "owner gate is closed before claim");
       const loginBeforeClaim = await fetch(`${asUrl}/owner/login`, {
         redirect: "manual",
@@ -1021,7 +1029,7 @@ test("owner-auth placeholder: correct password issues a session cookie and redir
     });
     assert.equal(resp.status, 200);
     const text = await resp.text();
-    assert.ok(text.includes("Kinds of records"));
+    assert.ok(text.includes("What it can read"));
     assert.ok(text.includes("Longview"));
   });
 });
@@ -1342,6 +1350,58 @@ test("owner-auth placeholder: enabled — GET /owner/session admits only a valid
 
     const tampered = await check(`${cookie}x`);
     assert.equal(tampered.status, 401);
+  });
+});
+
+test("only the owner can read the registered connector manifest list", async () => {
+  await withServer({ ownerAuthPassword: TEST_PASSWORD }, async ({ asUrl }) => {
+    const url = `${asUrl}/_ref/connector-manifests`;
+    const anonymous = await fetch(url, { headers: { Accept: "application/json" } });
+    assert.equal(anonymous.status, 401);
+
+    const { cookie } = await login(asUrl, TEST_PASSWORD);
+    assert.ok(cookie);
+    const fixture = await readFile(join(__dirname, "fixtures/shipped-manifests/connectors/gmail/manifest.json"), "utf8");
+    const registered = await fetch(`${asUrl}/connectors`, {
+      body: fixture,
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      method: "POST",
+    });
+    assert.equal(registered.status, 201, await registered.text());
+
+    const insert = getDb().prepare("INSERT INTO connectors(connector_id, manifest) VALUES (?, ?)");
+    insert.run("enrollment-placeholder", JSON.stringify({ connector_id: "enrollment-placeholder", streams: [] }));
+    const response = await fetch(url, { headers: { Cookie: cookie } });
+    assert.equal(response.status, 200);
+    const { object, data } = await response.json() as {
+      object: string;
+      data: Array<{ connector_id: string; streams: unknown }>;
+    };
+    assert.equal(object, "list");
+    assert.equal(data.some((manifest) => manifest.connector_id === "enrollment-placeholder"), false);
+    assert.deepEqual(data.find((manifest) => manifest.connector_id === "gmail")?.streams, JSON.parse(fixture).streams);
+
+    const dataDir = connectorLifecycleDataDir();
+    markConnectorLifecycleUninstalled(dataDir, "gmail");
+    try {
+      const afterUninstall = await fetch(url, { headers: { Cookie: cookie } });
+      assert.equal(afterUninstall.status, 200);
+      const list = (await afterUninstall.json()) as { data: Array<{ connector_id: string }> };
+      assert.equal(list.data.some((manifest) => manifest.connector_id === "gmail"), false);
+    } finally {
+      clearConnectorLifecycleUninstalled(dataDir, "gmail");
+    }
+
+    insert.run("unreadable", "null");
+    const partial = await fetch(url, { headers: { Cookie: cookie } });
+    assert.equal(partial.status, 200, await partial.clone().text());
+    const list = (await partial.json()) as {
+      data: Array<{ connector_id: string }>;
+      unreadable_connector_ids: string[];
+    };
+    assert.ok(list.data.some((manifest) => manifest.connector_id === "gmail"));
+    assert.equal(list.data.some((manifest) => manifest.connector_id === "unreadable"), false);
+    assert.deepEqual(list.unreadable_connector_ids, ["unreadable"]);
   });
 });
 

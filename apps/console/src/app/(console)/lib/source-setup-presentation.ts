@@ -23,6 +23,7 @@
  * `owner-journey-slvp-realignment-plan-2026-06-10.md`.
  */
 
+import { isAddInstallTarget, isAddInstallTier } from "../../../../../../reference-implementation/server/connector-install/add-install-policy.ts";
 import { type ConnectorCatalogEntry, isExperimentalEntry, isOwnerActionableEntry } from "./connection-catalog.ts";
 import {
   type ConnectorInstallActivationState,
@@ -193,7 +194,7 @@ export function sourceSetupRank(entry: ConnectorCatalogEntry): number {
  * qualifies: a development or undeclared tier is never an add offer.
  */
 function browserSetupAwaitsPackage(entry: ConnectorCatalogEntry): boolean {
-  if (entry.modality !== "browser_bound" || (entry.publicTier !== "supported" && entry.publicTier !== "preview")) {
+  if (entry.modality !== "browser_bound" || !isAddInstallTier(entry.publicTier)) {
     return false;
   }
   if (entry.readiness) {
@@ -217,6 +218,13 @@ export function sourceSetupRowIsUnavailable(entry: ConnectorCatalogEntry): boole
 
 /** The owner-facing status label + tone for first-account setup. */
 export function sourceSetupStatus(entry: ConnectorCatalogEntry): SourceSetupStatus {
+  if (entry.deploymentReadiness.state === "unchecked") {
+    return {
+      description: "Couldn't check this source's setup. Try again.",
+      label: "Couldn't check setup",
+      tone: "border-border bg-muted/30 text-muted-foreground",
+    };
+  }
   if (entry.publicTier === "development") {
     // The tier says how much live-account proof exists. Whether the owner can
     // act now is the server's readiness verdict, shown separately.
@@ -341,7 +349,7 @@ export function sourceSetupStatus(entry: ConnectorCatalogEntry): SourceSetupStat
 }
 
 /**
- * Guidance for an entry whose disposition this dashboard does not recognise.
+ * Guidance for an entry whose disposition this dashboard does not recognize.
  *
  * "Not available here" must never be a dead end: an owner reading it learns
  * nothing about where to act. This says the one honest thing — the reference
@@ -365,16 +373,16 @@ function unclassifiedSetupGuidance(entry: ConnectorCatalogEntry): string {
     return `This source is waiting on server settings: ${blockers.join(", ")}. Set them as environment variables where this instance runs, then restart the server — the source becomes available here automatically once its settings are present.`;
   }
   if (entry.runbookPath) {
-    return `This dashboard does not recognise this source's setup path (${entry.connectorKey}), so it cannot offer an add flow. An operator can follow this source's runbook at ${entry.runbookPath} on the machine running this instance.`;
+    return `This dashboard does not recognize this source's setup path (${entry.connectorKey}), so it cannot offer an add flow. An operator can follow this source's runbook at ${entry.runbookPath} on the machine running this instance.`;
   }
-  return `This dashboard does not recognise this source's setup path, so it cannot offer an add flow yet. Nothing is wrong with your data — existing collection keeps working. An operator can check this instance's connector manifest for '${entry.connectorKey}' (reported setup state '${entry.disposition}') and upgrade the instance, or report it so the setup path can be added.`;
+  return `This dashboard does not recognize this source's setup path, so it cannot offer an add flow yet. Nothing is wrong with your data — existing syncs keep working. An operator can check this instance's connector manifest for '${entry.connectorKey}' (reported setup state '${entry.disposition}') and upgrade the instance, or report it so the setup path can be added.`;
 }
 
 /**
  * Dispositions this module classifies deliberately. Each has its own `case`
  * below, so a member of this set keeps its specific copy even though the broad
  * {@link isUnavailableSetupEntry} predicate also matches it. Anything OUTSIDE
- * this set that reaches an unavailable branch is by definition unrecognised,
+ * this set that reaches an unavailable branch is by definition unrecognized,
  * and gets the actionable unclassified guidance instead of a flat refusal.
  */
 const CLASSIFIED_UNAVAILABLE_DISPOSITIONS = new Set([
@@ -409,10 +417,10 @@ function isDevelopmentSelfTestDisposition(disposition: ConnectorCatalogEntry["di
 
 /**
  * Fallback guidance for a Development entry with no self-test action and no
- * useful disposition-specific copy of its own (an unrecognised/proof-gated/
+ * useful disposition-specific copy of its own (an unrecognized/proof-gated/
  * unproven disposition, the same set that would otherwise reach
- * `unclassifiedSetupGuidance`'s generic "this dashboard does not recognise
- * this source" text). A Development connector IS recognised -- it is just
+ * `unclassifiedSetupGuidance`'s generic "this dashboard does not recognize
+ * this source" text). A Development connector IS recognized -- it is just
  * unproven or unimplemented -- so this names that honestly instead.
  */
 function developmentFallbackGuidance(entry: ConnectorCatalogEntry): string {
@@ -432,6 +440,9 @@ function developmentFallbackGuidance(entry: ConnectorCatalogEntry): string {
 
 /** One short owner-facing guidance line for first-account setup. */
 export function sourceSetupGuidance(entry: ConnectorCatalogEntry): string {
+  if (entry.deploymentReadiness.state === "unchecked") {
+    return "Couldn't check this source's setup. Try again.";
+  }
   // A self-testable Development entry (real, non-scaffold, disposition in
   // the self-test allowlist) keeps the normal disposition-specific copy
   // below -- the same text a Preview/Supported entry with that disposition
@@ -475,14 +486,14 @@ export function sourceSetupGuidance(entry: ConnectorCatalogEntry): string {
     case "browser_bound_runbook":
       return "This source can collect through a logged-in browser, but this dashboard cannot start a new account from here yet.";
     case "local_collector_unproven":
-      return "This source needs a local collection setup before it can start from this dashboard.";
+      return "This source needs to be set up for syncing on your computer before it can start from this dashboard.";
     case "provider_auth_proof_gated":
       return "Server setup is complete, but this provider's owner authorization flow has not yet completed live validation with a real provider account. Provider authorization is not available here yet.";
     case "api_network_unsupported":
       // A KNOWN reason, not an unclassified one: this provider exposes no
       // owner-reachable collection path, so name that rather than implying a
       // setup step exists somewhere.
-      return "This source has no owner-reachable collection path — the provider offers no export or API this instance can collect from. Nothing to set up here; provider documentation below explains what the provider does offer.";
+      return "This source cannot sync here because it offers no supported way to get your records. Nothing to set up here; provider documentation below explains what the provider does offer.";
     default:
       // Any future unclassified disposition: never a blank wall, and never a
       // dead end. Name what is unknown and who can act on it.
@@ -492,6 +503,9 @@ export function sourceSetupGuidance(entry: ConnectorCatalogEntry): string {
 
 /** The primary next action for first-account setup, or null when none exists. */
 export function sourceSetupAction(entry: ConnectorCatalogEntry): SourceSetupAction | null {
+  if (entry.deploymentReadiness.state === "unchecked") {
+    return null;
+  }
   if (entry.publicTier === "development") {
     // A Development entry falls through to the same disposition switch below,
     // so it gets the exact action a Preview entry with the same disposition
@@ -584,6 +598,7 @@ export interface SourceSetupCardModel {
   /** Package installed, setup path exists, but the reference has not registered the connector yet. */
   registrationPending: boolean;
   setupAction: SourceSetupAction | null;
+  setupAwaitsPackage: boolean;
   unavailable: boolean;
 }
 
@@ -595,7 +610,7 @@ export function sourceSetupCardModel(
 ): SourceSetupCardModel {
   // No setup path means no reason to install: the package could never be used.
   //
-  // One exception. A local collector's proof is a claim in its installed
+  // A local collector's proof is a claim in its installed
   // manifest. An entry that is not registered yet is built from the package
   // listing alone, which carries no claim, so its disposition reads "unproven"
   // only because nothing has been installed to prove it. Hiding the install
@@ -606,13 +621,25 @@ export function sourceSetupCardModel(
   // allowed only for supported/preview packages: a development package whose
   // manifest proves nothing would be installed and then refused. Replace this
   // tier check with a proof field from the signed catalog when one exists.
-  const proofJudgedAfterInstall =
-    entry.disposition === "local_collector_unproven" &&
-    entry.registrationStatus !== "registered" &&
-    (entry.publicTier === "supported" || entry.publicTier === "preview") &&
-    Boolean(lifecycle?.catalog || lifecycle?.installed);
-  const noSetupPath = sourceSetupRowIsUnavailable(entry) && !proofJudgedAfterInstall;
-  const installModel = lifecycle && !noSetupPath ? connectorInstallRowModel(entry, lifecycle) : null;
+  //
+  // File and key forms need declarations from the full manifest. Browser
+  // setup likewise needs the server's verdict on the installed artifact.
+  const target = lifecycle?.catalog;
+  const declaredFileSetup = entry.disposition === "manual_upload_pending" && target?.setup_modality === "manual_or_upload";
+  const declaredKeySetup = entry.disposition === "api_network_unsupported" && target?.setup_modality === "static_secret";
+  const tier = target?.tier ?? lifecycle?.installed?.tier ?? entry.publicTier;
+  const setupAwaitsPackage =
+    Boolean(target || lifecycle?.installed) &&
+    isAddInstallTier(entry.publicTier) &&
+    isAddInstallTier(tier) &&
+    (browserSetupAwaitsPackage(entry) ||
+      (entry.registrationStatus !== "registered" &&
+        (entry.disposition === "local_collector_unproven" || declaredFileSetup || declaredKeySetup)));
+  const noSetupPath = sourceSetupRowIsUnavailable(entry) && !setupAwaitsPackage;
+  const packageModel = lifecycle && !noSetupPath ? connectorInstallRowModel(entry, lifecycle) : null;
+  const installModel = packageModel?.action?.kind === "install" && !isAddInstallTarget(target)
+    ? { ...packageModel, action: null }
+    : packageModel;
   const packageAvailabilityUnknown = catalogTransientlyUnavailable && !lifecycle?.installed && !noSetupPath;
   const setupAction = sourceSetupCardAction(entry, installModel?.activationState ?? null, packageAvailabilityUnknown);
   const packageActionAvailable = !packageAvailabilityUnknown && Boolean(installModel?.action);
@@ -629,6 +656,7 @@ export function sourceSetupCardModel(
     packageNeedsInstall: packageActionAvailable && installModel?.activationState === "not_installed",
     registrationPending,
     setupAction,
+    setupAwaitsPackage,
     unavailable: !(setupAction || packageActionAvailable || packageAvailabilityUnknown || registrationPending),
   };
 }
