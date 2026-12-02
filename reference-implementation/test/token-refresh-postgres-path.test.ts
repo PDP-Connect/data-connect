@@ -67,8 +67,9 @@ import { basicIntrospectionAuthorization } from "../server/introspection-http.ts
 import { bootstrapPostgresSchema, closePostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { createPostgresConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { TEST_RS_INTROSPECTION_CREDENTIALS } from "./helpers/introspection-test-credentials.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 const NOT_RECOVERABLE_OR_INVALID = /not recoverable|invalid/;
 
 const __dirname = dirname(fileURLToPath(import.meta.url));

@@ -10,6 +10,7 @@
  * remote media, while the direct-CDP canvas is sized by Remote Surface's assembled session. */
 "use client";
 
+import { interactionStepLabel } from "./interaction-step.ts";
 import "./stream.css";
 import {
   assessNekoMediaSettle,
@@ -72,31 +73,24 @@ import {
   parseStreamErrorMessage,
   parseUrlChangedMessage,
 } from "@opendatalabs/remote-surface/protocol";
-import {
-  buttonVariants,
-  IcButton,
-  IcDialog,
-  IcDialogBackdrop,
-  IcDialogDescription,
-  IcDialogPopup,
-  IcDialogPortal,
-  IcDialogTitle,
-  IcInput,
-} from "@pdpp/brand-react";
+import { IcDialog, IcDialogBackdrop, IcDialogDescription, IcDialogPopup, IcDialogPortal, IcDialogTitle, IcInput } from "@pdpp/brand-react";
 import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
+  type PointerEvent as ReactPointerEvent,
   type RefObject,
   type SyntheticEvent,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   useTransition,
 } from "react";
-import { PdppLogo } from "@/components/pdpp-logo.tsx";
+import { SignInFrame } from "./sign-in-parts.tsx";
+import { scheduleSignInContinuation } from "./sign-in-flow.ts";
 import { ConnectorMark } from "../../../components/connector-mark.tsx";
 import type { ConnectorContext } from "./connector-context-resolution.ts";
 import { submitRunInteractionAction } from "../actions.ts";
@@ -107,7 +101,11 @@ import {
   readNekoMediaSettleSample,
   setNekoPresentationViewportLayout,
   setNekoRemoteCopyFallback,
+  setNekoRemoteInputBlocked,
   setNekoViewportLayout,
+  watchNekoVideoFrames,
+  getPrimaryNekoMediaElement,
+  getNekoMediaEpoch,
 } from "./neko-client.ts";
 import { createNekoClientApi } from "./neko-client-api-shim.ts";
 import { fetchNekoClientConfigResponse, type NekoClientConfigObservation } from "./neko-client-config.ts";
@@ -129,6 +127,7 @@ import {
 } from "./stream-keyboard-focus.ts";
 import { claimPopupNotice, createPopupNoticeSeenRegistry } from "./stream-popup-notice-dedupe.ts";
 import { beginPresentationSession } from "./stream-presentation-session.ts";
+import { COULDNT_REACH_BROWSER, LOST_BROWSER_MEANS, plainBrowserTrouble, retryPlan, type SurfaceErrorKind } from "./browser-trouble-words.ts";
 import { classifyStreamReachFailure, type StreamReachProbeResult } from "./stream-reach-diagnostics.ts";
 import { createStreamSurfaceMeasureCoordinator } from "./stream-surface-measure-gate.ts";
 import {
@@ -145,17 +144,28 @@ import {
 } from "./stream-viewer-geometry.ts";
 import { normalizedPointerButton, readablePointerInput } from "./stream-viewer-pointer-input.ts";
 import { parseAttachedMessage } from "./stream-viewer-protocol.ts";
-import {
-  createPdppRemoteSurfaceTransport,
-  type PdppRemoteSurfaceTransport,
-} from "./stream-viewer-remote-surface-transport.ts";
+import { mountBrowserSurfaceViewer } from "./stream-viewer-browser-surface-lifecycle.ts";
+import type { PdppRemoteSurfaceTransport } from "./stream-viewer-remote-surface-transport.ts";
 import { getMountedNekoViewerSession } from "./stream-viewer-session-readiness.ts";
+import {
+  createPictureFrameEpoch,
+  FROZEN_AFTER_MS,
+  framesGoneQuiet,
+  pictureIsStalled,
+  remoteInputAllowed,
+} from "./stream-liveness.ts";
+import { decideViewportPost } from "./stream-viewport-post-policy.ts";
 import { createViewportWriters } from "./stream-viewport-writer.ts";
 import { sampleVideoSharpnessTelemetry } from "./stream-visual-quality.ts";
 import { STREAMING_UNAVAILABLE_TAG } from "./streaming-protocol.ts";
 
+import { flowPreview } from "../../../connect/flow-preview.ts";
+import { Button, buttonClass } from "../../../components/button.tsx";
+
 interface StreamSurfaceProps {
-  /** Open the Stage-2 overlay on mount (preview only). */
+  previewState?: string;
+  statusHref?: string;
+  /** Open the browser on arrival from the connect launch page. */
   autoOpen?: boolean;
   connector: ConnectorContext | null;
   interactionId: string;
@@ -432,20 +442,20 @@ function classifyMintError(err: unknown): ConnectionStatus {
     return {
       cause: "unavailable",
       display: "trouble",
-      troubleMessage: "The browser stream isn't available right now.",
+      troubleMessage: "The browser isn't available right now.",
     };
   }
   if (message.includes("expired") || message.includes("not_found")) {
     return {
       cause: "expired",
       display: "trouble",
-      troubleMessage: "Session expired. Try again to start a fresh one.",
+      troubleMessage: "This browser session expired. Try again.",
     };
   }
   return {
     cause: "network",
     display: "trouble",
-    troubleMessage: "Couldn't reach the browser stream.",
+    troubleMessage: COULDNT_REACH_BROWSER,
   };
 }
 
@@ -481,7 +491,6 @@ function markRemoteKeyboardFocused(
     viewerRef,
   }: RemoteKeyboardFocusContext
 ): void {
-  const hadAwaitingGesture = keyboardFocusStateRef.current.gesture?.phase === "awaiting-confirmation";
   const focusTransition = transitionMobileKeyboardFocus(keyboardFocusStateRef.current, {
     atMs: Date.now(),
     rect: remoteEditableRect,
@@ -515,7 +524,7 @@ function markRemoteKeyboardFocused(
     if (focusTransition.state.affordanceVisible) {
       logDebug("neko.keyboard_focus.affordance", {
         inputType,
-        reason: hadAwaitingGesture ? "remote-focus-confirmed-after-trusted-touch" : "remote-focus-before-local-gesture",
+        reason: "remote-focus-before-local-gesture",
         remoteEditableRect,
       });
     } else if (!remoteEditableRect) {
@@ -723,32 +732,6 @@ function readContainerRect(node: Element | null): { height: number; width: numbe
   return {
     height: Math.max(1, Math.round(rect.height)),
     width: Math.max(1, Math.round(rect.width)),
-  };
-}
-
-interface ViewportPostDecision {
-  action: "post" | "suppress";
-  reason: string;
-}
-
-function decideViewportPost({
-  controlCommand,
-  force,
-  keyboardResizeSuppress,
-}: {
-  controlCommand: StreamViewerCommand | null;
-  force: boolean;
-  keyboardResizeSuppress: boolean;
-}): ViewportPostDecision {
-  if (!force && keyboardResizeSuppress) {
-    return { action: "suppress", reason: "keyboard-resize" };
-  }
-  if (!force && controlCommand?.type === "viewport.hold") {
-    return { action: "suppress", reason: controlCommand.reason };
-  }
-  return {
-    action: "post",
-    reason: controlCommand?.type === "viewport.post" ? controlCommand.reason : "post",
   };
 }
 
@@ -1466,7 +1449,11 @@ function streamEventData(event: Event): string {
   return typeof data === "string" ? data : "";
 }
 
-export function StreamSurface({
+export function StreamSurface(props: StreamSurfaceProps) {
+  return <LiveStreamSurface {...props} previewState={process.env.NODE_ENV !== "production" ? props.previewState : undefined} />;
+}
+
+function LiveStreamSurface({
   autoOpen = false,
   connector,
   interactionId,
@@ -1474,11 +1461,13 @@ export function StreamSurface({
   interactionMessage,
   interactionRequiresResponse = true,
   pollForResolution = true,
+  previewState,
   runId,
+  statusHref,
 }: StreamSurfaceProps) {
   const router = useRouter();
-  const [open, setOpen] = useState(false);
-  const [status, setStatus] = useState<ConnectionStatus>(CONNECTING);
+  const [open, setOpen] = useState(Boolean(previewState && !previewState.startsWith("card")));
+  const [status, setStatus] = useState<ConnectionStatus>(previewState === "card-error" || previewState === "browser-trouble" ? classifyMintError(new Error("Couldn't reach the browser.")) : previewState ? LIVE : CONNECTING);
   // Held minted session passed down to <StreamStage>. The modal effect
   // consumes this for first attach instead of minting itself — moving the
   // mint out of `useEffect` is the architectural fix for React StrictMode's
@@ -1501,9 +1490,12 @@ export function StreamSurface({
     if (!pollForResolution) {
       return;
     }
-    const id = setInterval(() => router.refresh(), RESOLUTION_POLL_MS);
+    if (previewState) return;
+    // router.refresh() hard-navigates when its fetch fails, which drops the
+    // stream onto the browser's offline page; skip the poll while offline.
+    const id = setInterval(() => { if (navigator.onLine) router.refresh(); }, RESOLUTION_POLL_MS);
     return () => clearInterval(id);
-  }, [pollForResolution, router]);
+  }, [pollForResolution, previewState, router]);
 
   // ─── Open-browser click handler ────────────────────────────────────────────
   //
@@ -1514,6 +1506,7 @@ export function StreamSurface({
   // The minted session is then handed down to the modal as a prop; the
   // modal's effect just consumes it.
   const openBrowser = useCallback(async () => {
+    if (previewState) { setOpen(true); return; }
     if (isMintingRef.current) {
       return; // re-entrancy guard for double-tap
     }
@@ -1538,7 +1531,7 @@ export function StreamSurface({
       isMintingRef.current = false;
       setIsMinting(false);
     }
-  }, [interactionId, runId]);
+  }, [interactionId, previewState, runId]);
 
   // Preview mode (`?_preview=1&_state=task`) used to open the modal on mount.
   // After fix 3a, "open" requires a minted session; reproduce the preview
@@ -1562,32 +1555,27 @@ export function StreamSurface({
       <UnsupportedSurface
         connector={connector}
         interactionMessage={interactionMessage}
-        runHref={dashboardRoutes.run(runId)}
+        runHref={`${dashboardRoutes.run(runId)}?return_to=browser#sign-in-details`}
       />
     );
   }
 
   // biome-ignore lint/suspicious/noUnnecessaryConditions: the receiver here is a genuinely optional/nullable type per its declared interface; tsc rejects removing this guard.
-  const connectorName = connector?.displayName ?? "the connector";
+  const connectorName = connector?.displayName ?? "the data source";
 
   return (
-    <main className="relative min-h-dvh">
-      <WordmarkCorner />
-
-      <div className="pdpp-stream-orientation-shell mx-auto flex min-h-dvh w-full max-w-md flex-col items-stretch justify-center px-5 py-16">
+    <SignInFrame connector={connector} step={status.display !== "trouble" ? interactionStepLabel(interactionKind, interactionMessage) : false} title={`Sign in to ${connectorName}`}>
         <OrientationCard
-          buttonLabel="Open browser"
-          connectorIcon={connector?.icon}
-          connectorName={connector?.displayName}
+          buttonLabel={`Open ${connectorName}`}
           isMinting={isMinting}
-          message={interactionMessage}
+          message={interactionMessage || `This is ${connectorName}'s own sign-in page, in a browser that DataConnect runs for you. When you are signed in, DataConnect carries on by itself.`}
           onAction={openBrowser}
           troubleMessage={status.display === "trouble" ? status.troubleMessage : null}
         />
-      </div>
-
       <StreamOverlay
+        connector={connector}
         connectorName={connectorName}
+        wayBackHref={statusHref}
         initialSession={mintedSession}
         interactionId={interactionId}
         interactionKind={interactionKind}
@@ -1600,30 +1588,25 @@ export function StreamSurface({
           // an already-torn-down companion.
           setMintedSession(null);
         }}
+        onRetry={() => {
+          setOpen(false);
+          setMintedSession(null);
+          void openBrowser();
+        }}
         onStatus={setStatus}
         open={open}
+        previewState={previewState}
         runId={runId}
         status={status}
       />
-    </main>
+    </SignInFrame>
   );
 }
 
 // ─── Wordmark and orientation card ───────────────────────────────────────────
 
-function WordmarkCorner() {
-  return (
-    <div className="pointer-events-none absolute top-3 left-3 z-10 flex items-center gap-2 opacity-65">
-      <PdppLogo className="block" size={14} title="PDPP" />
-      <span className="pdpp-caption font-medium text-foreground tracking-tight">pdpp</span>
-    </div>
-  );
-}
-
 interface OrientationCardProps {
   buttonLabel: string;
-  connectorIcon?: ConnectorContext["icon"];
-  connectorName?: string;
   /** While the click handler is awaiting the mint POST. Disables the button + flips the label. */
   isMinting: boolean;
   message: string;
@@ -1631,10 +1614,8 @@ interface OrientationCardProps {
   troubleMessage: string | null;
 }
 
-function OrientationCard({
+export function OrientationCard({
   buttonLabel,
-  connectorIcon,
-  connectorName,
   isMinting,
   message,
   onAction,
@@ -1646,7 +1627,7 @@ function OrientationCard({
   // mid-flight when an earlier mint failure is still in `troubleMessage`.
   let label: string;
   if (isMinting) {
-    label = "Opening...";
+    label = "Opening…";
   } else if (troubleMessage) {
     label = "Try again";
   } else {
@@ -1654,35 +1635,32 @@ function OrientationCard({
   }
   return (
     <section
-      aria-labelledby="stream-orientation-title"
-      className="flex flex-col gap-5 rounded-lg px-5 py-6 sm:px-6 sm:py-7"
+      aria-labelledby={troubleMessage ? undefined : "stream-orientation-title"}
+      aria-label={troubleMessage ? "The browser is not reachable" : undefined}
+      className="flex flex-col gap-5 p-4"
       data-surface="human"
     >
-      {connectorName ? (
-        <p className="flex items-center gap-2 pdpp-eyebrow text-foreground">
-          <ConnectorMark icon={connectorIcon} name={connectorName} />
-          {connectorName}
-        </p>
+      {troubleMessage ? (
+        <div className="grid gap-1" id="stream-trouble-note" role="status">
+          <p className="font-medium text-destructive">{plainBrowserTrouble(troubleMessage)}</p>
+          <p className="pdpp-caption text-muted-foreground">{LOST_BROWSER_MEANS}</p>
+        </div>
       ) : null}
-      <p className="pdpp-body-lg text-foreground" id="stream-orientation-title">
-        {message}
-      </p>
-      <IcButton
+      {troubleMessage ? null : (
+        <p className="pdpp-body-lg text-foreground" id="stream-orientation-title">
+          {message}
+        </p>
+      )}
+      <Button tone="filled" size="large"
         aria-busy={isMinting || undefined}
         aria-describedby={troubleMessage ? "stream-trouble-note" : undefined}
         className="h-12 w-full"
         disabled={isMinting}
         onClick={onAction}
-        size="lg"
         type="button"
       >
         {label}
-      </IcButton>
-      {troubleMessage ? (
-        <p className="pdpp-caption text-destructive/85" id="stream-trouble-note" role="status">
-          {troubleMessage}
-        </p>
-      ) : null}
+      </Button>
     </section>
   );
 }
@@ -1690,7 +1668,10 @@ function OrientationCard({
 // ─── Stage 2: the overlay holding the live stream ─────────────────────────────
 
 interface StreamOverlayProps {
+  connector: ConnectorContext | null;
   connectorName: string;
+  /** Where the one-line DataConnect bar leads back to (the source's setup status page). */
+  wayBackHref?: string;
   /**
    * The session minted by the orientation card's "Open browser" click.
    * `null` is only valid when `open === false` (the overlay isn't visible);
@@ -1703,13 +1684,18 @@ interface StreamOverlayProps {
   interactionMessage: string;
   interactionRequiresResponse: boolean;
   onClose: () => void;
+  /** Opens a fresh browser session after the connection was lost. */
+  onRetry?: () => void;
   onStatus: (status: ConnectionStatus) => void;
   open: boolean;
+  previewState?: string;
   runId: string;
   status: ConnectionStatus;
 }
 
 function StreamOverlay({
+  wayBackHref,
+  connector,
   connectorName,
   initialSession,
   interactionId,
@@ -1717,8 +1703,10 @@ function StreamOverlay({
   interactionMessage,
   interactionRequiresResponse,
   onClose,
+  onRetry,
   onStatus,
   open,
+  previewState,
   runId,
   status,
 }: StreamOverlayProps) {
@@ -1743,9 +1731,18 @@ function StreamOverlay({
             margins. The backdrop renders regardless so base-ui's pointer
             and scroll-lock machinery behave. */}
         <IcDialogBackdrop className="pdpp-stream-dialog-backdrop" />
-        <IcDialogPopup aria-label={`${connectorName} live browser`} className="pdpp-stream-dialog">
-          {open && initialSession ? (
+        <IcDialogPopup
+          aria-label={`${connectorName} live browser`}
+          className="pdpp-stream-dialog"
+          // Opening the dialog must not move focus onto the back link, where it paints a focus ring nobody asked for.
+          // Keyboard users still land inside it.
+          initialFocus={(openType) => openType === "keyboard"}
+        >
+          {open && (initialSession || previewState) ? (
             <StreamStage
+              wayBackHref={wayBackHref}
+              connector={connector}
+              previewState={previewState}
               connectorName={connectorName}
               initialSession={initialSession}
               interactionId={interactionId}
@@ -1753,6 +1750,7 @@ function StreamOverlay({
               interactionMessage={interactionMessage}
               interactionRequiresResponse={interactionRequiresResponse}
               onClose={onClose}
+              onRetry={onRetry}
               onStatus={onStatus}
               runId={runId}
               status={status}
@@ -1765,6 +1763,9 @@ function StreamOverlay({
 }
 
 interface StreamStageProps {
+  wayBackHref?: string;
+  connector: ConnectorContext | null;
+  previewState?: string;
   connectorName: string;
   /**
    * Pre-minted session handed down from the orientation card click. The
@@ -1772,12 +1773,14 @@ interface StreamStageProps {
    * minting — that's the architectural fix for React StrictMode's dev
    * effect double-invoke producing duplicate mints + superseding tokens.
    */
-  initialSession: MintedStreamSession;
+  initialSession: MintedStreamSession | null;
   interactionId: string;
   interactionKind: string;
   interactionMessage: string;
   interactionRequiresResponse: boolean;
   onClose: () => void;
+  /** Opens a fresh browser session after the connection was lost. */
+  onRetry?: () => void;
   onStatus: (status: ConnectionStatus) => void;
   runId: string;
   status: ConnectionStatus;
@@ -1796,6 +1799,9 @@ interface StreamStageProps {
  */
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: This existing stage owns the stream/session state machine; the explicit backend gate is part of that same lifecycle boundary.
 function StreamStage({
+  wayBackHref,
+  connector,
+  previewState,
   connectorName,
   initialSession,
   interactionId,
@@ -1803,6 +1809,7 @@ function StreamStage({
   interactionMessage,
   interactionRequiresResponse,
   onClose,
+  onRetry,
   onStatus,
   runId,
   status,
@@ -1824,6 +1831,8 @@ function StreamStage({
   const [localSurfaceViewportInfo, setLocalSurfaceViewportInfo] = useState<StreamViewportInfo | null>(null);
   const [presentationViewportInfo, setPresentationViewportInfo] = useState<StreamViewportInfo | null>(null);
   const lastPostedViewportRef = useRef<ReturnType<typeof buildViewportPayload> | null>(null);
+  // True while the last size sent is the one the session was opened with, before the picture was measured.
+  const postedViewportIsEstimateRef = useRef(false);
   const viewportInfoRef = useRef<StreamViewportInfo | null>(null);
   const localSurfaceViewportInfoRef = useRef<StreamViewportInfo | null>(null);
   const presentationViewportInfoRef = useRef<StreamViewportInfo | null>(null);
@@ -1837,7 +1846,7 @@ function StreamStage({
   // Armed when the corner X is pressed while a manual/browser interaction is
   // pending; renders the inline close-confirmation bubble instead of ending
   // the session outright. See `handleCloseRequest`.
-  const [closeConfirmArmed, setCloseConfirmArmed] = useState(false);
+  const [closeConfirmArmed, setCloseConfirmArmed] = useState(previewState === "stop-question");
   const eventSourceRef = useRef<EventSource | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [containerNode, setContainerNode] = useState<HTMLDivElement | null>(null);
@@ -1876,7 +1885,7 @@ function StreamStage({
   const clipboardPolicy = decideClipboardPolicy({
     capabilities: clipboardCapabilities,
     directionPolicy: DEFAULT_CLIPBOARD_DIRECTION_POLICY,
-    hasStreamSession: Boolean(initialSession.input_url) && readyBackend !== "unknown",
+    hasStreamSession: Boolean(initialSession?.input_url) && readyBackend !== "unknown",
     helperMode: normalizeClipboardHelperMode(nekoSession?.stealthMode),
     sessionBackend: readyBackend,
   });
@@ -2119,7 +2128,7 @@ function StreamStage({
           onStatus({
             cause: "network",
             display: "trouble",
-            troubleMessage: "Stream attached but the handshake was malformed.",
+            troubleMessage: "The browser opened, but its connection was incomplete.",
           });
           return;
         }
@@ -2146,6 +2155,7 @@ function StreamStage({
           localSurfaceViewportInfoRef.current = payload.viewport;
           setLocalSurfaceViewportInfo(payload.viewport);
           lastPostedViewportRef.current = readViewerViewport(payload.viewport.width, payload.viewport.height) ?? null;
+          postedViewportIsEstimateRef.current = true;
         }
         logDebug("stream_session_attached", {
           browserSessionId: payload.browser_session_id,
@@ -2409,10 +2419,11 @@ function StreamStage({
           onStatus({
             cause: "network",
             display: "trouble",
-            troubleMessage:
+            troubleMessage: plainBrowserTrouble(
               typeof parsed.value.message === "string" && parsed.value.message.length > 0
                 ? parsed.value.message
-                : "The browser stream failed to start.",
+                : "The browser could not start."
+            ),
           });
           source.close();
           return;
@@ -2467,6 +2478,7 @@ function StreamStage({
   //     terminal trouble — no reconnect, no re-mint. The server has told
   //     us the companion is dead.
   useEffect(() => {
+    if (!initialSessionRef.current) return;
     mountedRef.current = true;
     let cancelled = false;
     let attached = false;
@@ -2630,7 +2642,7 @@ function StreamStage({
         onStatus({
           cause: "network",
           display: "trouble",
-          troubleMessage: "Couldn't reach the browser stream after several tries.",
+          troubleMessage: "Couldn't open the browser after several tries.",
         });
         diagnoseGiveUp(viewerUrl).catch(() => {
           // Best-effort diagnostic: the generic give-up message is already shown.
@@ -2647,7 +2659,7 @@ function StreamStage({
       onStatus({
         cause: "network",
         display: "trouble",
-        troubleMessage: "Connecting to the browser stream…",
+        troubleMessage: "Opening the browser…",
       });
       const delayIndex = Math.min(preAttachFailures - 1, RECONNECT_BACKOFF_MS.length - 1);
       const delay = RECONNECT_BACKOFF_MS[delayIndex];
@@ -2851,10 +2863,18 @@ function StreamStage({
         controlCommand: viewportControlCommand,
         force,
         keyboardResizeSuppress: keyboardResize.suppress,
+        mobile: viewport.mobile === true,
+        next: viewport,
+        previous,
+        previousIsEstimate: postedViewportIsEstimateRef.current,
       });
       if (decision.action === "suppress" && decision.reason === "keyboard-resize") {
         logViewportDecision(decision.action, decision.reason);
         logDebug("viewport.suppress.keyboard", debugPayload);
+        return null;
+      }
+      if (decision.action === "suppress" && decision.reason === "same-orientation") {
+        logViewportDecision(decision.action, decision.reason);
         return null;
       }
       if (decision.action === "suppress" && viewportControlCommand?.type === "viewport.hold") {
@@ -2867,10 +2887,12 @@ function StreamStage({
       }
       return {
         onEquivalent: () => {
+          postedViewportIsEstimateRef.current = false;
           logViewportDecision("skip", "equivalent-viewport");
           logDebug("viewport.skip.equivalent", debugPayload);
         },
         post: () => {
+          postedViewportIsEstimateRef.current = false;
           keyboardResizeStateRef.current = createMobileKeyboardResizeState();
           const postedViewportInfo = viewportInfoFromPayload(viewport);
           setCanonicalViewportInfo(postedViewportInfo);
@@ -3473,12 +3495,41 @@ function StreamStage({
     setCloseConfirmArmed(false);
   }, [interactionKind, logDebug]);
 
+  // Where the sign-in card sits (changed from More) and whether the person
+  // has tapped the remote page during this step (which folds the card once).
+  const [cardAtTop, setCardAtTop] = useState(false);
+  const [tappedInteractionId, setTappedInteractionId] = useState<string | null>(null);
+  const handleRemotePageTap = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      if (event.target instanceof Element && event.target.closest("[data-pdpp-stream-ui]")) {
+        return;
+      }
+      setTappedInteractionId(interactionId);
+    },
+    [interactionId]
+  );
+
+  // Input closes on each picture change; the notice appears only after pictures go quiet.
+  const { pictureIsLive: nekoPictureIsLive, pictureStalled, pictureUnsupported, pictureSeen } = useStreamPictureState(status.display, nekoSession, readyBackend, browserSessionIdRef.current);
+  const pictureIsLive = nekoSession ? nekoPictureIsLive : readyBackend === "cdp" && status.display === "live";
+  const inputAllowed = remoteInputAllowed({ pictureIsLive, streamDisplay: status.display });
+
   const nekoViewportInfo = useStableNekoNativeViewportInfo(!!nekoSession, viewportInfo);
   const nekoLocalSurfaceViewportInfo = useStableNekoNativeViewportInfo(!!nekoSession, localSurfaceViewportInfo);
   const nekoPresentationViewportInfo = useStableNekoNativeViewportInfo(!!nekoSession, presentationViewportInfo);
 
   return (
-    <div className="relative flex h-full w-full flex-col bg-black" data-pdpp-stream-debug={debugEnabled}>
+    <div
+      className="relative flex h-full w-full flex-col bg-media-black"
+      data-pdpp-stream-debug={debugEnabled}
+      onPointerDownCapture={handleRemotePageTap}
+    >
+      {wayBackHref ? (
+        <div className="rr-g-text-body flex shrink-0 items-center gap-2 bg-background px-3 py-1.5 text-foreground" data-pdpp-stream-ui data-testid="stream-way-back">
+          <Link className="font-medium underline-offset-4 hover:underline" href={wayBackHref}>← DataConnect</Link>
+          <span className="text-muted-foreground">· signing in to {connectorName}</span>
+        </div>
+      ) : null}
       {nekoSession && (
         <NekoSurface
           adapterRef={nekoSurfaceAdapterRef}
@@ -3488,7 +3539,13 @@ function StreamStage({
           keyboardFocusStateRef={keyboardFocusStateRef}
           localSurfaceViewportInfo={nekoLocalSurfaceViewportInfo}
           logDebug={logDebug}
+          onMountFailure={(message) => onStatus({ cause: "network", display: "trouble", troubleMessage: message })}
           onPresentationViewportReady={handleNekoPresentationViewportReady}
+          onRetry={onRetry}
+          onStop={handleCloseRequest}
+          pictureSeen={pictureSeen}
+          pictureStalled={pictureStalled}
+          pictureUnsupported={pictureUnsupported}
           presentationViewportInfo={nekoPresentationViewportInfo}
           session={nekoSession}
           setKeyboardAffordanceVisible={setKeyboardAffordanceVisible}
@@ -3542,7 +3599,8 @@ function StreamStage({
           ref={setStreamSurfaceNode}
         >
           <div className="pdpp-stream-frame relative flex h-full w-full items-center justify-center">
-            <SurfacePlaceholder display={status.display} />
+            {previewState ? <p className="text-primary-foreground">Sample page, not a real sign-in</p> : <SurfacePlaceholder display={status.display} />}
+            {!previewState && <PictureStalledNotice error={null} onRetry={onRetry} onStop={handleCloseRequest} pictureSeen={pictureSeen} pictureStalled={pictureStalled} pictureUnsupported={pictureUnsupported} />}
           </div>
         </div>
       )}
@@ -3563,25 +3621,36 @@ function StreamStage({
             ? handleKeyboard
             : undefined
         }
+        cardAtTop={interactionPending ? cardAtTop : null}
+        onMoveCard={() => setCardAtTop((value) => !value)}
         onPaste={
           (readyBackend === "neko" && clipboardPolicy.showMobilePasteButton) ||
           (readyBackend === "cdp" && mountedCdpViewer && cdpMobileControls.showPaste)
             ? handleMobilePaste
             : undefined
         }
+        pictureSeen={pictureSeen}
+        pictureStalled={pictureStalled}
+        pictureUnsupported={pictureUnsupported}
         status={status}
       />
       {closeConfirmArmed ? (
         <CloseConfirmBubble connectorName={connectorName} onCancel={handleCloseCancel} onConfirm={handleCloseConfirm} />
       ) : null}
-      <StreamInteractionDock
+      {!closeConfirmArmed && status.display !== "trouble" ? <StreamInteractionDock
+        connector={connector}
+        preview={Boolean(previewState)}
+        previewError={previewState === "browser-code-rejected" ? flowPreview.rejected : undefined}
+        connectorName={connectorName}
         interactionId={interactionId}
         interactionKind={interactionKind}
         interactionRequiresResponse={interactionRequiresResponse}
         message={interactionMessage}
+        atTop={cardAtTop}
+        remoteTapped={tappedInteractionId === interactionId}
         runId={runId}
-      />
-      {status.display === "trouble" ? <TroubleToast message={status.troubleMessage} /> : null}
+      /> : null}
+      {status.display === "trouble" ? <TroubleToast message={status.troubleMessage} onRetry={onRetry} /> : null}
       {popup ? <PopupToast message={popup.message} /> : null}
       {readyBackend !== "unknown" &&
       (nekoSession || mountedCdpViewer) &&
@@ -3596,6 +3665,9 @@ function StreamStage({
           capabilities={clipboardCapabilities}
           connectorName={connectorName}
           getPasteText={() => {
+            if (!inputAllowed) {
+              return null;
+            }
             if (readyBackend === "neko") {
               const adapter = nekoSurfaceAdapterRef.current;
               return adapter?.getLifecycleState() === "mounted" ? (text) => adapter.pasteText(text) : null;
@@ -3831,7 +3903,13 @@ function NekoSurface({
   keyboardFocusStateRef,
   localSurfaceViewportInfo,
   logDebug,
+  onMountFailure,
   onPresentationViewportReady,
+  onRetry,
+  onStop,
+  pictureSeen,
+  pictureStalled,
+  pictureUnsupported,
   presentationViewportInfo,
   setKeyboardAffordanceVisible,
   session,
@@ -3846,10 +3924,20 @@ function NekoSurface({
   keyboardFocusStateRef: { current: MobileKeyboardFocusState };
   localSurfaceViewportInfo: StreamViewportInfo | null;
   logDebug: StreamDebugLogger;
+  /** Tells the parent the remote browser could not be mounted, so the sign-in can't be marked done. */
+  onMountFailure?: (message: string) => void;
   onPresentationViewportReady: (
     viewport: StreamViewportInfo,
     result: { reasons?: string[]; status: "degraded" | "settled" }
   ) => void;
+  /** Opens a fresh browser session; the same path as the toast's Try again. */
+  onRetry?: (() => void) | undefined;
+  /** Ends the sign-in, the same guarded path as the corner Stop. */
+  onStop: () => void;
+  /** The stream says live but the picture is frozen. */
+  pictureSeen: boolean;
+  pictureStalled: boolean;
+  pictureUnsupported: boolean;
   presentationViewportInfo: StreamViewportInfo | null;
   setKeyboardAffordanceVisible: (visible: boolean) => void;
   session: NekoSessionInfo;
@@ -3873,6 +3961,13 @@ function NekoSurface({
   const applyViewportRef = useRef(applyViewport);
   const [clientConfig, setClientConfig] = useState<NekoClientConfig | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [errorKind, setErrorKind] = useState<SurfaceErrorKind>("mount");
+  // The parent's callback is a fresh closure each render; a ref keeps this effect firing once per error.
+  const onMountFailureRef = useRef(onMountFailure);
+  onMountFailureRef.current = onMountFailure;
+  useEffect(() => {
+    if (error && errorKind === "mount") onMountFailureRef.current?.(plainBrowserTrouble(error));
+  }, [error, errorKind]);
   const [configLoadRetryEpoch, setConfigLoadRetryEpoch] = useState(0);
   const [mediaRefreshEpoch, setMediaRefreshEpoch] = useState(0);
   const [mediaDisplayable, setMediaDisplayable] = useState(false);
@@ -3885,6 +3980,7 @@ function NekoSurface({
         type: event.type,
       });
       if (viewerRef.current?.getViewportState() === "error") {
+        setErrorKind("viewport");
         setError("The secure browser viewport could not be applied.");
       }
     },
@@ -4065,7 +4161,8 @@ function NekoSurface({
       })
       .catch((err: unknown) => {
         if (!cancelled) {
-          setError(err instanceof Error ? err.message : "n.eko direct stream failed");
+          setErrorKind("mount");
+          setError(err instanceof Error ? plainBrowserTrouble(err.message) : "The browser could not start. Try again.");
         }
       });
 
@@ -4179,9 +4276,14 @@ function NekoSurface({
         return;
       }
       const focused = focusNekoKeyboardProxy(viewerRef.current, nekoSurfaceAdapterRef.current, mountNode);
+      if (!focused) {
+        // "Show keyboard" stays as the fallback when the browser refused the focus.
+        keyboardFocusStateRef.current = { ...keyboardFocusStateRef.current, affordanceVisible: true };
+        setKeyboardAffordanceVisible(true);
+      }
       logDebug(focused ? "neko.keyboard_focus.trusted_touch" : "neko.keyboard_focus.trusted_touch_failed", {
         controllerTextareaFocused: focused,
-        reason: "remote-focus-confirmed-before-touch-release",
+        reason: "tap-released-inside-user-gesture",
         snapshot: readSurfaceDebugSnapshot(mountNode),
         userActivationActive: navigator.userActivation?.isActive ?? null,
       });
@@ -4669,12 +4771,12 @@ function NekoSurface({
     presentationMatchesRequestedViewport &&
     localSurfaceCanDisplayPresentation(localSurfaceViewportInfo, presentationViewportInfo);
   const presentationReadyForDisplay = mediaReady && presentationMatchesRequestedViewport && localSurfaceCanDisplay;
-  const showLoadingOverlay = !(error || presentationReadyForDisplay || mediaDisplayable);
+  const showLoadingOverlay = !(error || pictureStalled || pictureUnsupported || presentationReadyForDisplay || mediaDisplayable);
 
   return (
     <div className="flex flex-1 items-center justify-center overflow-hidden">
       <div
-        aria-label="Connector browser stream"
+        aria-label="Data source browser"
         className="pdpp-stream-frame relative overflow-hidden"
         data-pdpp-stream-loading={showLoadingOverlay || undefined}
         ref={(node) => {
@@ -4684,35 +4786,42 @@ function NekoSurface({
         role="application"
       >
         {error ? (
-          <div
-            className="absolute inset-0 z-20 flex items-center justify-center bg-background/95 p-6 text-center text-muted-foreground text-sm"
-            data-pdpp-stream-ui
-          >
-            <div className="max-w-sm">
-              <p className="font-medium text-foreground">The n.eko WebRTC stream did not attach.</p>
-              <p className="mt-2">{error}</p>
-              <button
-                className="mt-4 rounded-md border border-border bg-background px-3 py-1.5 font-medium text-foreground text-xs hover:bg-muted"
-                onClick={() => {
+          <SurfaceNotice
+            actions={[
+              {
+                label: "Try again",
+                onClick: () => {
+                  if (retryPlan(errorKind) === "new-session" && onRetry) {
+                    onRetry();
+                    return;
+                  }
                   setError(null);
                   setMediaReady(false);
                   setMediaDisplayable(false);
                   setConfigLoadRetryEpoch((epoch) => epoch + 1);
-                }}
-                type="button"
-              >
-                Retry secure browser
-              </button>
-            </div>
-          </div>
+                },
+              },
+            ]}
+            detail={errorKind === "viewport" ? "Try again to fit the view." : LOST_BROWSER_MEANS}
+            screenReaderNote={plainBrowserTrouble(error)}
+            title={errorKind === "viewport" ? "The browser opened, but its view could not be fitted." : COULDNT_REACH_BROWSER}
+          />
         ) : null}
+        <PictureStalledNotice
+          error={error}
+          onRetry={onRetry}
+          onStop={onStop}
+          pictureSeen={pictureSeen}
+          pictureStalled={pictureStalled}
+          pictureUnsupported={pictureUnsupported}
+        />
         {showLoadingOverlay ? (
           <div
             aria-hidden="true"
-            className="absolute inset-0 z-20 flex items-center justify-center bg-black text-sm text-white/70"
+            className="rr-g-text-body absolute inset-0 z-20 flex items-center justify-center bg-media-black text-primary-foreground/70"
             data-pdpp-stream-loading
           >
-            {status.display === "live" ? "Starting WebRTC stream..." : "Waiting for browser..."}
+            {status.display === "live" ? "Starting the browser…" : "Opening the browser…"}
           </div>
         ) : null}
         {/* Hidden soft-keyboard textarea — MobileTextInputController binds */}
@@ -4735,6 +4844,65 @@ function NekoSurface({
           style={{ left: "-9999px", top: "-9999px" }}
           tabIndex={-1}
         />
+      </div>
+    </div>
+  );
+}
+
+export function PictureStalledNotice({ error, onRetry, onStop, pictureSeen, pictureStalled, pictureUnsupported }: {
+  error: string | null;
+  pictureSeen: boolean;
+  onRetry?: (() => void) | undefined;
+  onStop: () => void;
+  pictureStalled: boolean;
+  pictureUnsupported: boolean;
+}) {
+  if (!pictureStalled || error) return null;
+  return (
+    <SurfaceNotice
+      actions={pictureUnsupported ? [{ label: "Stop", onClick: onStop }] : [...(onRetry ? [{ label: "Try again", onClick: onRetry }] : []), { label: "Stop", onClick: onStop }]}
+      slot="stalled-veil"
+      title={pictureUnsupported ? "This browser cannot confirm the picture is live, so typing is turned off. Update the browser or use a different one." : pictureSeen ? "Reconnecting. Nothing you type is sent until this is live again." : "Still connecting to the browser. Nothing you type is sent until the browser is live."}
+    />
+  );
+}
+
+/** A plain notice laid over the remote picture: it covers the picture, so nothing under it can be tapped. */
+function SurfaceNotice({
+  actions,
+  detail,
+  screenReaderNote,
+  slot,
+  title,
+}: {
+  actions: { label: string; onClick: () => void }[];
+  detail?: string;
+  screenReaderNote?: string;
+  slot?: string;
+  title: string;
+}) {
+  return (
+    <div
+      className="rr-g-text-body absolute inset-0 z-20 flex items-center justify-center bg-background/95 p-6 text-center text-muted-foreground"
+      data-pdpp-stream-ui
+      data-slot={slot}
+    >
+      <div className="max-w-sm">
+        <p className="font-medium text-foreground">{title}</p>
+        {detail ? <p className="mt-2">{detail}</p> : null}
+        {screenReaderNote ? <p className="sr-only">{screenReaderNote}</p> : null}
+        <div className="pdpp-stream-notice-actions mt-4">
+          {actions.map((action) => (
+            <button
+              className="rr-g-text-small rounded-md border border-border bg-background px-3 py-1.5 font-medium text-foreground hover:bg-muted"
+              key={action.label}
+              onClick={action.onClick}
+              type="button"
+            >
+              {action.label}
+            </button>
+          ))}
+        </div>
       </div>
     </div>
   );
@@ -4814,49 +4982,25 @@ function BrowserSurface({
     if (!(node && canvas)) {
       return;
     }
-    let disposed = false;
-    const transport = createPdppRemoteSurfaceTransport({
+    return mountBrowserSurfaceViewer({
       clipboardUrlRef,
+      createViewer: (transport) =>
+        createRemoteSurfaceViewer({
+          canvas,
+          initialViewport: seedViewport,
+          mediaPlane: "canvas-frames",
+          touchMode: "native",
+          transport,
+        }),
       inputUrlRef,
       logDebug,
+      node,
+      onTransportMounted: (transport) => onTransportMountedRef.current(transport),
+      onViewerMounted: (viewer) => onViewerMountedRef.current(viewer),
       presentationAttachmentReadyRef,
+      transportRef,
       viewportUrlRef,
     });
-    const viewer = createRemoteSurfaceViewer({
-      canvas,
-      initialViewport: seedViewport,
-      mediaPlane: "canvas-frames",
-      touchMode: "native",
-      transport,
-    });
-    transportRef.current = transport;
-    transport.setPresentationAttachmentReady(presentationAttachmentReadyRef.current);
-    try {
-      const mountPromise = viewer.mount(node);
-      if (!disposed) {
-        onTransportMountedRef.current(transport);
-        onViewerMountedRef.current(viewer);
-      }
-      mountPromise.catch((error) => {
-        logDebug("surface.cdp-frame.viewer_mount_error", {
-          error: error instanceof Error ? error.message : String(error),
-        });
-      });
-    } catch (error) {
-      logDebug("surface.cdp-frame.viewer_mount_error", {
-        error: error instanceof Error ? error.message : String(error),
-      });
-    }
-    return () => {
-      disposed = true;
-      transport.setPresentationAttachmentReady(false);
-      if (transportRef.current === transport) {
-        transportRef.current = null;
-        onTransportMountedRef.current(null);
-        onViewerMountedRef.current(null);
-      }
-      viewer.unmount();
-    };
   }, [
     clipboardUrlRef,
     containerRef,
@@ -4871,7 +5015,7 @@ function BrowserSurface({
   return (
     <div className="pdpp-stream-fit-host flex flex-1 items-center justify-center overflow-hidden">
       <div
-        aria-label="Connector browser stream"
+        aria-label="Data source browser"
         className="pdpp-stream-frame relative focus-within:ring-2 focus-within:ring-primary/40 focus-within:ring-inset"
         ref={surfaceRef}
         role="application"
@@ -4901,8 +5045,7 @@ function Spinner() {
   return (
     <span
       aria-hidden
-      className="inline-block h-6 w-6 rounded-full border-2 border-foreground/15 border-t-foreground/55"
-      style={{ animation: "spin 800ms linear infinite" }}
+      className="pdpp-stream-spinner inline-block h-6 w-6 rounded-full border-2 border-foreground/15 border-t-foreground/55"
     />
   );
 }
@@ -4950,7 +5093,7 @@ function remoteClipboardStatus(copyState: ClipboardCopyState, remoteClipboard: R
     return "Copy failed. Use the selectable text fallback.";
   }
   if (remoteClipboard) {
-    return "Remote text is buffered only in this session.";
+    return "This text is kept only until you close this page.";
   }
   return "Copy text inside the browser first.";
 }
@@ -5267,28 +5410,26 @@ function ClipboardSheet({
   return (
     <IcDialog modal onOpenChange={onOpenChange} open={open}>
       <IcDialogPortal>
-        <IcDialogBackdrop className="bg-black/30" data-pdpp-stream-ui />
+        <IcDialogBackdrop className="bg-scrim/60" data-pdpp-stream-ui />
         <IcDialogPopup
           aria-label={`${connectorName} browser clipboard`}
-          className="pdpp-stream-clipboard-sheet fixed inset-x-3 top-auto bottom-3 m-0 flex max-h-[min(82vh,42rem)] max-w-none translate-x-0 translate-y-0 flex-col gap-4 overflow-hidden rounded-2xl border border-border/80 bg-background p-0 shadow-2xl data-[ending-style]:translate-y-full data-[starting-style]:translate-y-full data-[ending-style]:scale-100 data-[starting-style]:scale-100 sm:right-5 sm:left-auto sm:w-[28rem]"
+          className="pdpp-stream-clipboard-sheet fixed inset-x-3 top-auto bottom-3 m-0 flex max-h-[min(55dvh,42rem)] max-w-none translate-x-0 translate-y-0 flex-col gap-4 overflow-hidden rounded-2xl border border-border/80 bg-background p-0 shadow-2xl data-[ending-style]:translate-y-full data-[starting-style]:translate-y-full data-[ending-style]:scale-100 data-[starting-style]:scale-100 sm:right-5 sm:left-auto sm:max-h-[min(82vh,42rem)] sm:w-[var(--measure-28)]"
           data-pdpp-stream-ui
         >
           <div className="flex items-start justify-between gap-3 border-border/70 border-b px-4 py-3">
             <div>
               <IcDialogTitle className="text-base">Clipboard</IcDialogTitle>
-              <IcDialogDescription className="mt-1 text-sm">
+              <IcDialogDescription className="rr-g-text-body mt-1">
                 Move text between this device and the streamed browser with an explicit tap.
               </IcDialogDescription>
             </div>
-            <IcButton
+            <Button tone="outlined"
               aria-label="Close clipboard"
               onClick={() => onOpenChange(false)}
-              size="sm"
               type="button"
-              variant="ghost"
             >
               ×
-            </IcButton>
+            </Button>
           </div>
           <div className="flex flex-1 flex-col gap-5 overflow-y-auto overscroll-contain px-4 pb-4">
             <section className="grid gap-3">
@@ -5297,34 +5438,30 @@ function ClipboardSheet({
                 <p className="pdpp-caption text-muted-foreground">{localStatus}</p>
               </div>
               <div className="flex flex-wrap gap-2">
-                <IcButton
+                <Button tone="outlined"
                   disabled={!(canPasteLocalToRemote && policy.canReadLocalClipboard)}
                   onClick={pasteFromDevice}
-                  size="sm"
                   type="button"
-                  variant="ghost"
                 >
                   Paste from device
-                </IcButton>
-                <IcButton disabled={!canSendLocalText} onClick={sendToBrowser} size="sm" type="button">
+                </Button>
+                <Button tone="filled" disabled={!canSendLocalText} onClick={sendToBrowser} type="button">
                   Send to browser
-                </IcButton>
+                </Button>
                 {remoteInputSensitive ? (
-                  <IcButton
+                  <Button tone="outlined"
                     onClick={() => setRevealLocalText((shown) => !shown)}
-                    size="sm"
                     type="button"
-                    variant="ghost"
                   >
                     {revealLocalText ? "Hide text" : "Show text"}
-                  </IcButton>
+                  </Button>
                 ) : null}
               </div>
               <textarea
                 aria-label={`Text to paste into ${connectorName} browser`}
                 autoCapitalize="off"
                 autoCorrect="off"
-                className="pdpp-stream-clipboard-textarea min-h-24 resize-y rounded-lg border border-border/80 bg-muted/30 p-3 text-foreground text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                className="pdpp-stream-clipboard-textarea rr-g-text-body min-h-24 resize-y rounded-lg border border-border/80 bg-muted/30 p-3 text-foreground outline-none"
                 data-masked={localInputMasked ? "true" : "false"}
                 onChange={(event) => {
                   setLocalText(event.target.value);
@@ -5353,36 +5490,31 @@ function ClipboardSheet({
                 <p className="pdpp-caption text-muted-foreground">{copyStatus}</p>
               </div>
               <div className="flex flex-wrap gap-2">
-                <IcButton
+                <Button tone="outlined"
                   disabled={!canRequestRemoteCopy}
                   onClick={requestBrowserCopy}
-                  size="sm"
                   type="button"
-                  variant="ghost"
                 >
                   Copy browser selection
-                </IcButton>
-                <IcButton
+                </Button>
+                <Button tone="filled"
                   disabled={!(remoteClipboard && policy.canWriteLocalClipboard)}
                   onClick={copyToDevice}
-                  size="sm"
                   type="button"
                 >
                   Copy to device
-                </IcButton>
-                <IcButton
+                </Button>
+                <Button tone="outlined"
                   disabled={!remoteClipboard}
                   onClick={onClearRemoteClipboard}
-                  size="sm"
                   type="button"
-                  variant="ghost"
                 >
                   Clear
-                </IcButton>
+                </Button>
               </div>
               <textarea
                 aria-label="Text copied from browser"
-                className="min-h-20 resize-y rounded-lg border border-border/80 bg-muted/30 p-3 text-foreground text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                className="rr-g-text-body min-h-20 resize-y rounded-lg border border-border/80 bg-muted/30 p-3 text-foreground outline-none"
                 readOnly
                 // biome-ignore lint/suspicious/noUnnecessaryConditions: the receiver here is a genuinely optional/nullable type per its declared interface; tsc rejects removing this guard.
                 value={remoteClipboard?.text ?? ""}
@@ -5459,6 +5591,7 @@ function useMoreActionsDisclosure() {
 }
 
 function CornerControls({
+  cardAtTop,
   connectorName,
   keyboardAffordanceVisible,
   location,
@@ -5466,21 +5599,31 @@ function CornerControls({
   onCopy,
   onClose,
   onKeyboard,
+  onMoveCard,
   onPaste,
+  pictureSeen,
+  pictureStalled,
+  pictureUnsupported,
   status,
 }: {
+  /** Whether the sign-in card is at the top; null when there is no card to move. */
+  cardAtTop: boolean | null;
   connectorName: string;
   keyboardAffordanceVisible: boolean;
   location: LocationInfo | null;
+  onMoveCard: () => void;
   onClipboard?: () => void;
   onCopy?: () => void;
   onClose: () => void;
   onKeyboard?: () => void;
   onPaste?: () => void;
+  pictureSeen: boolean;
+  pictureStalled: boolean;
+  pictureUnsupported: boolean;
   status: ConnectionStatus;
 }) {
   const { expanded, rowRef, setExpanded } = useMoreActionsDisclosure();
-  const hasSecondaryActions = Boolean(onClipboard || onCopy || onPaste || onKeyboard);
+  const hasSecondaryActions = Boolean(onClipboard || onCopy || onPaste || onKeyboard || cardAtTop !== null);
   const runAndCollapse = (action: () => void) => () => {
     action();
     setExpanded(false);
@@ -5490,22 +5633,36 @@ function CornerControls({
     <div className="pdpp-stream-corner-controls">
       {location ? <LocationLabel location={location} /> : null}
       <div className="pdpp-stream-control-row" ref={rowRef}>
-        <StatusDot status={status} />
+        <StatusDot pictureSeen={pictureSeen} pictureStalled={pictureStalled} pictureUnsupported={pictureUnsupported} status={status} />
         {hasSecondaryActions ? (
           <button
             aria-expanded={expanded}
             aria-label={expanded ? `Hide ${connectorName} browser actions` : `More ${connectorName} browser actions`}
             className="pdpp-stream-control-button"
             data-pdpp-stream-ui
+            title="More actions"
             onClick={() => setExpanded((prev) => !prev)}
             type="button"
           >
+            <span aria-hidden className="pdpp-stream-control-label">More</span>
             <svg aria-hidden fill="none" height="16" viewBox="0 0 16 16" width="16">
               <title>More actions</title>
               <circle cx="3.25" cy="8" fill="currentColor" r="1.15" />
               <circle cx="8" cy="8" fill="currentColor" r="1.15" />
               <circle cx="12.75" cy="8" fill="currentColor" r="1.15" />
             </svg>
+          </button>
+        ) : null}
+        {expanded && cardAtTop !== null ? (
+          <button
+            aria-label={cardAtTop ? "Move the sign-in card to the bottom" : "Move the sign-in card to the top"}
+            className="pdpp-stream-control-button"
+            data-pdpp-stream-ui
+            title={cardAtTop ? "Move the sign-in card to the bottom" : "Move the sign-in card to the top"}
+            onClick={runAndCollapse(onMoveCard)}
+            type="button"
+          >
+            <ChevronIcon direction={cardAtTop ? "down" : "up"} />
           </button>
         ) : null}
         {expanded && onClipboard ? (
@@ -5621,10 +5778,10 @@ function CornerControls({
           // as "dismiss this notice" and lost their session. Say plainly that
           // this ends the live browser session, in both the tooltip and the
           // assistive label.
-          aria-label={`End ${connectorName} browser session`}
+          aria-label="Stop signing in"
           className="pdpp-stream-control-button"
           onClick={onClose}
-          title={`End ${connectorName} browser session`}
+          title="Stop signing in"
           type="button"
         >
           <svg
@@ -5637,9 +5794,10 @@ function CornerControls({
             viewBox="0 0 16 16"
             width="16"
           >
-            <title>End browser session</title>
+            <title>Stop signing in</title>
             <path d="M3.5 3.5l9 9M12.5 3.5l-9 9" />
           </svg>
+          <span aria-hidden className="pdpp-stream-control-label">Stop</span>
         </button>
       </div>
     </div>
@@ -5672,7 +5830,10 @@ function LocationLabel({ location }: { location: LocationInfo }) {
   );
 }
 
-function statusTone(state: DisplayState): string {
+/** What the dot shows: the connection state, or "stalled" when the stream says live but the picture has stopped. */
+type ShownState = DisplayState | "stalled" | "unsupported";
+
+function statusTone(state: ShownState): string {
   if (state === "live") {
     return "bg-[color:var(--success)]";
   }
@@ -5682,24 +5843,178 @@ function statusTone(state: DisplayState): string {
   return "bg-[color:var(--warning)]";
 }
 
-function statusLabel(state: DisplayState): string {
+function statusLabel(state: ShownState, pictureSeen: boolean): string {
   if (state === "live") {
-    return "Stream is live";
+    return "Live";
   }
   if (state === "trouble") {
-    return "Stream has trouble";
+    return "Couldn't reach the browser";
   }
-  return "Stream is connecting";
+  if (state === "unsupported") return "This browser cannot confirm the picture is live";
+  if (state === "stalled") {
+    return pictureSeen ? "Not live: reconnecting" : "Still connecting to the browser";
+  }
+  return "Opening the browser";
 }
 
-function StatusDot({ status }: { status: ConnectionStatus }) {
-  const tone = statusTone(status.display);
-  const label = statusLabel(status.display);
+/** The short word drawn beside the dot, so the state does not rest on colour alone. */
+function visibleStatusLabel(state: ShownState, pictureSeen: boolean): string | null {
+  if (state === "live") {
+    return null;
+  }
+  if (state === "trouble") {
+    return "Not connected";
+  }
+  if (state === "unsupported") return "Not supported";
+  if (state === "stalled") {
+    return pictureSeen ? "Reconnecting" : "Still connecting to the browser";
+  }
+  return "Opening";
+}
+
+/**
+ * Whether the picture is really moving while the stream says it is live. A frozen stream sends no event, so one
+ * timeout waits for the next frame: each shown frame notes its time, and the timeout fires only when the frames
+ * have gone quiet. It starts while connecting and is cleared on trouble or unmount. Going offline or the
+ * video track going quiet turns the dot to not-live at once; the next frame turns it back.
+ */
+export function useStreamPictureState(display: DisplayState, session: NekoSessionInfo | null, backend: ReadyBackend = "neko", sessionId: string | null = null) {
+  const { live, quiet, unsupported, seen } = usePictureIsLive(display !== "trouble" && backend !== "cdp", session, display === "live", sessionId);
+  return { pictureIsLive: live, pictureStalled: backend !== "cdp" && pictureIsStalled({ streamIsLive: display !== "trouble", quiet, unsupported }), pictureUnsupported: backend !== "cdp" && unsupported, pictureSeen: seen };
+}
+
+export function usePictureIsLive(connectingOrLive: boolean, session: NekoSessionInfo | null, streamSaysLive = true, sessionId: string | null = null): { live: boolean; quiet: boolean; unsupported: boolean; seen: boolean } {
+  const lastFrameAt = useRef<number | null>(null);
+  const lastSessionId = useRef<string | null>(null);
+  const [seen, setSeen] = useState(false);
+  const [live, setLive] = useState(false);
+  const [quiet, setQuiet] = useState(false);
+  const [unsupported, setPictureUnsupported] = useState(false);
+  useLayoutEffect(() => {
+    if (sessionId && sessionId !== lastSessionId.current) {
+      // The first id names the attempt already being waited on; only a
+      // different id later is a new browser with its own wait.
+      const replaced = lastSessionId.current !== null;
+      lastSessionId.current = sessionId;
+      if (replaced) {
+        lastFrameAt.current = null;
+        setSeen(false);
+      }
+    }
+    setNekoRemoteInputBlocked(true);
+    setLive(false);
+    setQuiet(false);
+    setPictureUnsupported(false);
+    if (!connectingOrLive) {
+      lastFrameAt.current = null;
+      return;
+    }
+    lastFrameAt.current ??= Date.now();
+    let active = true;
+    const epoch = createPictureFrameEpoch((next) => {
+      if (active) {
+        setNekoRemoteInputBlocked(!next || !streamSaysLive);
+        setLive(next);
+      }
+    });
+    let lastFrameAtMs = lastFrameAt.current;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let unwatch: (() => void) | null = null;
+    let watchedElement: HTMLElement | null = null;
+    let watchedSource: MediaProvider | number | null = null;
+    const checkQuiet = () => {
+      timer = null;
+      const quiet = framesGoneQuiet({ lastFrameAtMs, nowMs: Date.now() });
+      if (quiet.quiet) {
+        setQuiet(true);
+        epoch.close();
+        return;
+      }
+      timer = setTimeout(checkQuiet, quiet.recheckInMs);
+    };
+    const watch = () => {
+      if (!session) {
+        return;
+      }
+      const element = getPrimaryNekoMediaElement();
+      const video = element?.tagName === "VIDEO" ? element as HTMLVideoElement : null;
+      const current = getNekoMediaEpoch(element);
+      if (current.element === watchedElement && current.source === watchedSource && unwatch) {
+        return;
+      }
+      unwatch?.();
+      watchedElement = element;
+      watchedSource = current.source;
+      setPictureUnsupported(Boolean(video && typeof video.requestVideoFrameCallback !== "function"));
+      const onEpochSignal = epoch.reset();
+      unwatch = watchNekoVideoFrames((signal) => {
+        if (!active) return;
+        const next = getNekoMediaEpoch(getPrimaryNekoMediaElement());
+        if (next.element !== watchedElement || next.source !== watchedSource) {
+          watch();
+          return;
+        }
+        if (document.hidden || !navigator.onLine) return;
+        if (!onEpochSignal(signal)) return;
+        if (signal === "frame") {
+          setQuiet(false);
+          setSeen(true);
+          lastFrameAtMs = Date.now();
+          lastFrameAt.current = lastFrameAtMs;
+          if (timer === null) timer = setTimeout(checkQuiet, FROZEN_AFTER_MS);
+        }
+      });
+    };
+    const restart = () => {
+      unwatch?.();
+      unwatch = null;
+      watchedElement = null;
+      setPictureUnsupported(false);
+      watchedSource = null;
+      epoch.reset();
+      if (session && !document.hidden && navigator.onLine) {
+        watch();
+      }
+    };
+    const onOffline = () => restart();
+    if (session) {
+      watch();
+    }
+    const initialQuiet = framesGoneQuiet({ lastFrameAtMs, nowMs: Date.now() });
+    if (initialQuiet.quiet) {
+      checkQuiet();
+    } else {
+      timer = setTimeout(checkQuiet, initialQuiet.recheckInMs);
+    }
+    window.addEventListener(NEKO_MEDIA_LAYOUT_EVENT, watch);
+    window.addEventListener("offline", onOffline);
+    window.addEventListener("online", restart);
+    document.addEventListener("visibilitychange", restart);
+    return () => {
+      active = false;
+      setNekoRemoteInputBlocked(true);
+      epoch.reset();
+      if (timer !== null) {
+        clearTimeout(timer);
+      }
+      unwatch?.();
+      window.removeEventListener(NEKO_MEDIA_LAYOUT_EVENT, watch);
+      window.removeEventListener("offline", onOffline);
+      window.removeEventListener("online", restart);
+      document.removeEventListener("visibilitychange", restart);
+    };
+  }, [connectingOrLive, session, sessionId, streamSaysLive]);
+  return { live, quiet, unsupported, seen };
+}
+
+export function StatusDot({ pictureSeen, pictureStalled, pictureUnsupported, status }: { pictureSeen: boolean; pictureStalled: boolean; pictureUnsupported: boolean; status: ConnectionStatus }) {
+  const shown: ShownState = pictureUnsupported ? "unsupported" : pictureStalled ? "stalled" : status.display;
   return (
-    <span className="pointer-events-none inline-flex h-10 items-center justify-center px-1">
-      <span aria-hidden className={`inline-block h-2 w-2 rounded-full ring-2 ring-background/85 ${tone}`} />
+    <span className="pointer-events-none inline-flex h-10 items-center justify-center gap-1.5 px-1">
+      <span aria-hidden className={`inline-block h-2 w-2 rounded-full ring-2 ring-background/85 ${statusTone(shown)}`} />
+      {visibleStatusLabel(shown, pictureSeen) ? <span aria-hidden className="pdpp-caption whitespace-nowrap rounded-full bg-background px-2 font-medium text-foreground">{visibleStatusLabel(shown, pictureSeen)}</span> : null}
       <span className="sr-only" role="status">
-        {label}
+        {statusLabel(shown, pictureSeen)}
       </span>
     </span>
   );
@@ -5728,25 +6043,24 @@ function CloseConfirmBubble({
 }) {
   return (
     <div
-      aria-label="Confirm ending the browser session"
+      aria-label={`Stop signing in to ${connectorName}?`}
       className="pdpp-stream-toast-zone"
       data-pdpp-stream-ui
       data-slot="close-confirm"
       role="alertdialog"
     >
       <div className="pdpp-stream-toast-bubble flex w-full flex-col gap-2 text-left">
-        <p className="pdpp-caption font-medium text-foreground">End the {connectorName} browser session now?</p>
+        <p className="pdpp-caption font-medium text-foreground">Stop signing in to {connectorName}?</p>
         <p className="pdpp-caption text-muted-foreground">
-          The step in progress will be abandoned. To get the panel out of the way without ending the session, use “Hide
-          instructions” instead.
+          DataConnect can't copy your {connectorName} data until the sign-in is finished. You can start again from Data sources.
         </p>
         <div className="flex flex-wrap gap-2">
-          <IcButton onClick={onConfirm} size="sm" type="button" variant="destructive">
-            End browser session
-          </IcButton>
-          <IcButton onClick={onCancel} size="sm" type="button" variant="ghost">
-            Keep working
-          </IcButton>
+          <Button tone="danger" onClick={onConfirm} type="button">
+            Stop
+          </Button>
+          <Button tone="outlined" onClick={onCancel} type="button">
+            Keep going
+          </Button>
         </div>
       </div>
     </div>
@@ -5755,13 +6069,38 @@ function CloseConfirmBubble({
 
 // ─── Interaction response dock ───────────────────────────────────────────────
 
+function ChevronIcon({ direction }: { direction: "down" | "up" }) {
+  return (
+    <svg aria-hidden fill="none" height="16" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.75" viewBox="0 0 16 16" width="16">
+      <path d={direction === "down" ? "M4 6.5l4 4 4-4" : "M4 9.5l4-4 4 4"} />
+    </svg>
+  );
+}
+
 function StreamInteractionDock({
+  browserLost = false,
+  connector,
+  connectorName,
+  previewError,
+  preview = false,
   interactionId,
   interactionKind,
   interactionRequiresResponse,
   message,
+  atTop,
+  remoteTapped,
   runId,
 }: {
+  /** Where the card sits; the person changes it from More. */
+  atTop: boolean;
+  /** The person has tapped inside the remote page during this step. */
+  remoteTapped: boolean;
+  /** The browser cannot be reached: nothing can be typed or finished here until it is back. */
+  browserLost?: boolean;
+  connector: ConnectorContext | null;
+  connectorName: string;
+  previewError?: string;
+  preview?: boolean;
   interactionId: string;
   interactionKind: string;
   interactionRequiresResponse: boolean;
@@ -5771,7 +6110,15 @@ function StreamInteractionDock({
   const router = useRouter();
   const [code, setCode] = useState("");
   const [collapsed, setCollapsed] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  // The first tap in the remote page folds the card to one row so it stops
+  // covering the form. `remoteTapped` only goes false -> true once per step,
+  // so the card never folds or unfolds again by itself.
+  useEffect(() => {
+    if (remoteTapped && interactionKind === "manual_action") {
+      setCollapsed(true);
+    }
+  }, [interactionKind, remoteTapped]);
+  const [error, setError] = useState<string | null>(previewError ?? null);
   const [isPending, startTransition] = useTransition();
 
   if (!(interactionRequiresResponse && (interactionKind === "otp" || interactionKind === "manual_action"))) {
@@ -5779,6 +6126,8 @@ function StreamInteractionDock({
   }
 
   function submitInteraction(data?: Record<string, string>) {
+    if (browserLost) return;
+    if (preview) { setError(previewError ?? null); return; }
     const formData = new FormData();
     formData.set("run_id", runId);
     formData.set("interaction_id", interactionId);
@@ -5803,7 +6152,7 @@ function StreamInteractionDock({
     if (interactionKind === "otp") {
       const trimmed = code.trim();
       if (!trimmed) {
-        setError('Enter the code, or use "I entered it in the browser" after completing 2FA there.');
+        setError(`Type the code, or press "I typed it into ${connectorName} already".`);
         return;
       }
       submitInteraction({ code: trimmed });
@@ -5812,84 +6161,92 @@ function StreamInteractionDock({
     submitInteraction();
   }
 
-  let submitLabel = "Continue collection";
+  let submitLabel = "I've signed in";
   if (interactionKind === "otp") {
-    submitLabel = "Submit code";
+    submitLabel = "Continue";
   }
   if (isPending) {
-    submitLabel = "Continuing...";
+    submitLabel = interactionKind === "otp" ? "Checking…" : "Saving…";
   }
 
-  if (collapsed) {
-    return (
-      <div className="pdpp-stream-toast-zone" data-pdpp-stream-ui data-slot="interaction">
-        <IcButton
-          aria-expanded="false"
-          className="pdpp-stream-toast-bubble"
-          onClick={() => setCollapsed(false)}
-          size="sm"
-          type="button"
-          variant="ghost"
-        >
-          Show continue controls
-        </IcButton>
-      </div>
-    );
-  }
+  const position = atTop ? "top" : "bottom";
+  // The code step has a field to fill, so it is never folded away.
+  const canCollapse = interactionKind === "manual_action";
+  const stepLabel = interactionStepLabel(interactionKind, message);
+
+  // Folded, the card is one row: the step, Done and a chevron. Done is the same button either way.
+  const folded = collapsed && canCollapse;
+  const showDone = folded || !browserLost;
+  const doneButton = (
+    <Button tone="filled" className="shrink-0" disabled={isPending || (folded && browserLost)} type="submit">
+      {submitLabel}
+    </Button>
+  );
+  const foldButton = canCollapse ? (
+    <button
+      aria-expanded={!folded}
+      aria-label={folded ? "Show instructions" : "Hide instructions"}
+      className="pdpp-stream-control-button shrink-0"
+      onClick={() => setCollapsed(!folded)}
+      type="button"
+    >
+      <ChevronIcon direction={folded ? "up" : "down"} />
+    </button>
+  ) : null;
 
   return (
-    <div className="pdpp-stream-toast-zone" data-pdpp-stream-ui data-slot="interaction">
+    <div
+      className="pdpp-stream-toast-zone"
+      data-collapsed={folded ? "true" : undefined}
+      data-pdpp-stream-ui
+      data-position={position}
+      data-slot="interaction"
+    >
       <form
-        aria-label="Complete this connector step"
+        aria-label="Finish signing in"
         autoComplete="off"
-        className="pdpp-stream-toast-bubble flex w-full flex-col gap-2 text-left"
+        className={folded ? "pdpp-stream-toast-bubble flex flex-wrap items-center gap-2 p-2" : "pdpp-stream-toast-bubble flex w-full flex-col gap-2 text-left"}
         onSubmit={handleSubmit}
       >
-        <div className="flex items-start justify-between gap-3">
-          <p className="pdpp-caption font-medium text-foreground">{message}</p>
-          <IcButton
-            aria-expanded="true"
-            aria-label="Hide connector step instructions"
-            className="shrink-0"
-            onClick={() => setCollapsed(true)}
-            size="sm"
-            type="button"
-            variant="ghost"
-          >
-            Hide instructions
-          </IcButton>
-        </div>
-        {interactionKind === "otp" ? (
-          <IcInput
+        {folded ? null : (
+          <div className="flex items-start justify-between gap-3">
+            <h1 className="pdpp-heading flex items-center gap-2">{connector ? <ConnectorMark connectorId={connector.connectorId} icon={connector.icon} name={connectorName} /> : null}Sign in to {connectorName}</h1>
+            {foldButton}
+          </div>
+        )}
+        {browserLost && !folded ? null : (
+          <p className={`pdpp-caption${folded ? " min-w-0 flex-1 truncate" : ""}`}>{stepLabel}</p>
+        )}
+        {folded || browserLost ? null : <p className="pdpp-caption text-foreground">{message}</p>}
+        {interactionKind === "otp" && !browserLost ? (
+          <label className="grid gap-1" htmlFor={`code-${interactionId}`}><span className="pdpp-caption">Code from {connectorName}</span><IcInput
+            id={`code-${interactionId}`}
             autoComplete="one-time-code"
             inputMode="numeric"
             onChange={(event) => setCode(event.currentTarget.value)}
-            pattern="\\d{6}"
-            placeholder="6-digit code"
             value={code}
-          />
+          /></label>
         ) : null}
-        {interactionKind === "manual_action" ? (
-          <p className="pdpp-caption text-muted-foreground">
-            When the browser page is logged in or the requested action is complete, press Continue collection. Hiding
-            this panel only moves it out of the way; it does not resume the run.
-          </p>
+        {folded ? (
+          <>
+            {doneButton}
+            {foldButton}
+          </>
+        ) : showDone ? (
+          <div className="flex flex-wrap gap-2">
+            {doneButton}
+            {interactionKind === "otp" ? (
+              <Button tone="outlined" disabled={isPending} onClick={() => submitInteraction()} type="button">
+                I typed it into {connectorName} already
+              </Button>
+            ) : null}
+          </div>
         ) : null}
         {error ? (
-          <p className="pdpp-caption text-destructive" role="alert">
+          <p className="pdpp-caption basis-full text-destructive" role="alert">
             {error}
           </p>
         ) : null}
-        <div className="flex flex-wrap gap-2">
-          <IcButton disabled={isPending} size="sm" type="submit">
-            {submitLabel}
-          </IcButton>
-          {interactionKind === "otp" ? (
-            <IcButton disabled={isPending} onClick={() => submitInteraction()} size="sm" type="button" variant="ghost">
-              I entered it in the browser
-            </IcButton>
-          ) : null}
-        </div>
       </form>
     </div>
   );
@@ -5897,13 +6254,21 @@ function StreamInteractionDock({
 
 // ─── Trouble toast (only shown when display === "trouble") ────────────────────
 
-function TroubleToast({ message }: { message: string | null }) {
+function TroubleToast({ message, onRetry }: { message: string | null; onRetry?: () => void }) {
   if (!message) {
     return null;
   }
   return (
-    <div aria-live="polite" className="pdpp-stream-toast-zone">
-      <p className="pdpp-caption pdpp-stream-toast-bubble">{message}</p>
+    <div aria-live="polite" className="pdpp-stream-toast-zone" data-slot="trouble">
+      <div className="pdpp-stream-toast-bubble flex flex-col gap-2">
+        <p className="pdpp-caption">{plainBrowserTrouble(message)}</p>
+        <p className="pdpp-caption text-muted-foreground">{LOST_BROWSER_MEANS}</p>
+        {onRetry ? (
+          <Button tone="filled" onClick={onRetry} type="button">
+            Try again
+          </Button>
+        ) : null}
+      </div>
     </div>
   );
 }
@@ -5936,38 +6301,13 @@ function PopupToast({ message }: { message: string }) {
  * satisfied. Quiet and declarative; never promises browser-controlled tab
  * closing because browsers block scripted tab closing for normal navigations.
  */
-export function ResolvedSurface({ connector, runId }: { connector: ConnectorContext | null; runId: string }) {
-  // biome-ignore lint/suspicious/noUnnecessaryConditions: the receiver here is a genuinely optional/nullable type per its declared interface; tsc rejects removing this guard.
-  const subject = connector?.displayName ?? "The connector";
-
-  return (
-    <main className="relative min-h-dvh">
-      <WordmarkCorner />
-      <div className="mx-auto flex min-h-dvh w-full max-w-md flex-col items-stretch justify-center px-5 py-16">
-        <section
-          aria-labelledby="stream-resolved-title"
-          className="flex flex-col gap-5 rounded-lg px-5 py-6 sm:px-6 sm:py-7"
-          data-surface="human"
-        >
-          <p className="pdpp-body-lg text-foreground" id="stream-resolved-title">
-            <span className="flex items-center gap-2">
-              <ConnectorMark icon={connector?.icon} name={subject} />
-              {subject} is back on it.
-            </span>
-          </p>
-          <p className="pdpp-body text-foreground">
-            The browser step is complete. You can close this tab with your browser controls, or view run details.
-          </p>
-          <Link
-            className={buttonVariants({ className: "h-12 w-full justify-center", size: "lg", variant: "default" })}
-            href={`/syncs/${encodeURIComponent(runId)}`}
-          >
-            View run details (optional)
-          </Link>
-        </section>
-      </div>
-    </main>
-  );
+export function ResolvedSurface({ connector, statusHref = "/sources", preview = false }: { connector: ConnectorContext | null; runId: string; statusHref?: string; preview?: boolean }) {
+  const router = useRouter();
+  useEffect(() => {
+    if (preview) return;
+    return scheduleSignInContinuation(statusHref, (href) => router.replace(href));
+  }, [preview, router, statusHref]);
+  return <SignInFrame connector={connector} step={false} title={`You're signed in to ${connector?.displayName ?? "the data source"}.`}><Button tone="filled" onClick={() => router.replace(statusHref)} type="button">Continue</Button></SignInFrame>;
 }
 
 // ─── Unsupported interaction kind (credentials / OTP) ────────────────────────
@@ -5978,41 +6318,6 @@ export function ResolvedSurface({ connector, runId }: { connector: ConnectorCont
  * not adding navigation chrome, but a stuck operator with no path forward is
  * worse — keep one explicit escape to the run timeline.
  */
-function UnsupportedSurface({
-  connector,
-  interactionMessage,
-  runHref,
-}: {
-  connector: ConnectorContext | null;
-  interactionMessage: string;
-  runHref: string;
-}) {
-  return (
-    <main className="relative min-h-dvh">
-      <WordmarkCorner />
-      <div className="mx-auto flex min-h-dvh w-full max-w-md flex-col items-stretch justify-center px-5 py-16">
-        <section
-          aria-labelledby="stream-unsupported-title"
-          className="flex flex-col gap-5 rounded-lg px-5 py-6 sm:px-6 sm:py-7"
-          data-surface="human"
-        >
-          {connector ? (
-            <p className="flex items-center gap-2 pdpp-eyebrow text-foreground">
-              <ConnectorMark icon={connector.icon} name={connector.displayName} />
-              {connector.displayName}
-            </p>
-          ) : null}
-          <p className="pdpp-body-lg text-foreground" id="stream-unsupported-title">
-            {interactionMessage}
-          </p>
-          <p className="pdpp-body text-foreground">This step takes a credential, not a browser.</p>
-          <Link className="block w-full" href={runHref}>
-            <IcButton className="h-12 w-full" size="lg" type="button">
-              View run details (optional)
-            </IcButton>
-          </Link>
-        </section>
-      </div>
-    </main>
-  );
+function UnsupportedSurface({ connector, interactionMessage, runHref }: { connector: ConnectorContext | null; interactionMessage: string; runHref: string }) {
+  return <SignInFrame connector={connector} title={`${connector?.displayName ?? "The data source"} needs your sign-in details`}><p className="text-muted-foreground">{interactionMessage}</p><Link className={buttonClass({ tone: "filled" })} href={runHref}>Continue</Link></SignInFrame>;
 }

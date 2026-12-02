@@ -16,7 +16,7 @@ import { Text, type TextSize } from "./text.tsx";
 import { textVariants } from "./text-variants.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const BRAND_SEMANTIC_CSS = join(HERE, "../../pdpp-brand/styles/tokens/semantic.css");
+const BRAND_SEMANTIC_CSS = join(HERE, "../../brand/styles/tokens/semantic.css");
 const TEXT_VARIANTS_TS = join(HERE, "text-variants.ts");
 
 /** Base `--text-{rung}:` tokens only — not `--text-{rung}--line-height` compounds. */

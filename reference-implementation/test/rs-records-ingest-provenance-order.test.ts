@@ -67,7 +67,7 @@ test("rs.records.ingest preserves store/provenance order inside a batch", async 
     buildMutationContext: () => ({ traceId: "trace-1" }),
     emitMutationEvent: async () => undefined,
     emitMutationRequested: async () => undefined,
-    getLatestAcquisitionBatchForConnection: async () => ({
+    getAcquisitionBatchForIngest: async () => ({
       acquisitionMethod: "manual_upload",
       batchId: "batch-1",
     }),

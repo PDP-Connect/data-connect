@@ -26,7 +26,7 @@ import { kindGlyph, RecordIdentity, type RecordIdentityVariant, recordIdentityVi
 // primary stays demoted. It is intentionally scoped to simple class selectors
 // (which is all .rr-x-identity uses) — enough to pin THE defect, not a full engine.
 const BRAND_CSS = readFileSync(
-  fileURLToPath(new URL("../../../pdpp-brand-react/src/components.css", import.meta.url)),
+  fileURLToPath(new URL("../../../brand-react/src/components.css", import.meta.url)),
   "utf8"
 );
 
@@ -200,13 +200,13 @@ const FIXTURES = {
   generic: {
     data: { color: "blue", note: "hello there" },
     expectedDerived: true,
-    expectedPrimary: "Color: blue",
+    expectedPrimary: "rec-key",
     stream: "things",
   },
   idOnly: {
     data: { account_id: "acct-9", id: "550e8400-e29b-41d4-a716-446655440000" },
     expectedDerived: true,
-    expectedPrimary: "550e8400-e29b-41d4-a716-446655440000",
+    expectedPrimary: "Record",
     recordKey: "550e8400-e29b-41d4-a716-446655440000",
     stream: "opaque",
   },
@@ -251,10 +251,10 @@ test("T2 — a declared-title record leads with the declared title, not derived"
   assert.equal(derivedFlag(html, "primary"), "false");
 });
 
-test("T3 — an undeclared record uses the first honest Label: value, derived, NOT a name-guessed title", () => {
+test("T3 — an undeclared record keeps its supplied fallback, derived, without guessing a title", () => {
   const fx = FIXTURES.generic;
   const html = renderVariant("feed", previewFor(fx), "rec-2");
-  assert.equal(dataAttr(html, "primary"), "Color: blue");
+  assert.equal(dataAttr(html, "primary"), "rec-2");
   assert.equal(derivedFlag(html, "primary"), "true");
 });
 
@@ -269,9 +269,9 @@ test("T4 — an id/uuid-only record never leads with the key as a bold title; ke
 
 test("T4-header — an id/uuid-only record in the HEADER variant is DEMOTED in the CSS cascade, never a confident bold H1", () => {
   // The detail-page H1 consumer. For a content-free / id-only record buildRecordPreview
-  // returns null and rowPrimary falls back to the raw record key (a UUID) as the primary.
+  // returns null and rowPrimary rejects the UUID fallback in favor of "Record".
   // THE-LENS Gate 1: "Raw snake_case/UUID is never an H1" — the header variant must KEEP
-  // the demotion: the raw key renders as the quiet mono SECONDARY key treatment, NOT
+  // the demotion: the neutral label renders as a quiet SECONDARY treatment, NOT
   // inheriting the <h1>'s bold-700 foreground.
   const fx = FIXTURES.idOnly;
   const preview = previewFor(fx);
@@ -281,12 +281,12 @@ test("T4-header — an id/uuid-only record in the HEADER variant is DEMOTED in t
   assert.equal(derivedFlag(html, "primary"), "true", "the derived header primary must retain data-derived=true");
   const primaryCls = attrClass(html, "primary") ?? "";
   assert.match(primaryCls, DERIVED_CLASS_RE, "the header primary must carry is-derived so the demotion CSS applies");
-  assert.equal(dataAttr(html, "primary"), fx.recordKey, "the derived header primary is the record key, shown demoted");
+  assert.equal(dataAttr(html, "primary"), fx.expectedPrimary, "the derived header primary is the neutral fallback, shown demoted");
 
   // (2) THE LOAD-BEARING ASSERTION (the actual defect lives in the CSS cascade, not the DOM):
   //     resolve the REAL brand stylesheet for a DERIVED header primary. The header variant must
   //     NOT blanket-inherit the heading weight/color for it — it must resolve to the demoted
-  //     mono-secondary key treatment. Reverting the fix (header blanket-inherits for ALL
+  //     secondary label treatment. Reverting the fix (header blanket-inherits for ALL
   //     primaries) makes `inherit` win here and this assertion fails (negative-controlled).
   const derivedHeader = new Set(["rr-x-identity__primary", "is-derived"]);
   // The element also sits under .rr-x-identity--header; our resolver matches on the full class
@@ -304,8 +304,8 @@ test("T4-header — an id/uuid-only record in the HEADER variant is DEMOTED in t
   assert.equal(color, "var(--muted-foreground)", "a derived header primary stays muted, not foreground");
   assert.equal(
     resolveProp(derivedHeader, "font-family"),
-    "var(--font-mono)",
-    "a derived header key-fallback renders as the mono key treatment (Gate-1: record key mono, secondary)"
+    "var(--font-sans)",
+    "a neutral derived header label stays sans; only the dedicated key token is mono"
   );
 
   // (3) A DECLARED title in the header, by contrast, must STILL inherit the real bold H1 —
@@ -343,7 +343,7 @@ test("T5 — mono discipline: the primary is NEVER mono; the key token IS mono",
 test("T6 — money is declared-only: a currency-declared amount formats as money; the title is the declared payee", () => {
   const fx = FIXTURES.money;
   const preview = previewFor(fx);
-  assert.equal(preview?.amount, "$30.00", "declared currency formats via formatDeclaredAmount");
+  assert.equal(preview?.amount, "30.00", "declared units without a currency code carry no symbol");
   const html = renderVariant("feed", preview, "txn-1");
   assert.equal(dataAttr(html, "primary"), "Coffee Shop");
   // No fabricated $ on an undeclared number.

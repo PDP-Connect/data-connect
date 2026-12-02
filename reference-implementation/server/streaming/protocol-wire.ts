@@ -21,12 +21,17 @@ const MAX_INPUT_TEXT_LENGTH = 16_384;
 const MAX_INPUT_COORDINATE = 32_768;
 const MAX_INPUT_STRING_LENGTH = 512;
 const MAX_WIRE_SEQ = Number.MAX_SAFE_INTEGER;
+// X11 keysyms are 29-bit values (Unicode keysyms are 0x01000000 + code point).
+const MAX_KEYSYM = 0x1f_ff_ff_ff;
+const KEY_MODIFIERS: ReadonlySet<string> = new Set(["Alt", "Control", "Meta", "Shift"]);
 
-type FieldKind = "string" | "number" | "boolean";
+// "modifiers" is a list of distinct Remote Surface modifier names.
+type FieldKind = "string" | "number" | "boolean" | "modifiers";
 
 interface FieldSpec {
   readonly kind: FieldKind;
   readonly enum?: ReadonlySet<string>;
+  readonly integer?: boolean;
   readonly max?: number;
   readonly maxLength?: number;
   readonly min?: number;
@@ -64,17 +69,23 @@ const TYPE_SPECS: Record<string, TypeSpec> = {
     },
     required: new Set(["action"]),
   },
+  // The Remote Surface keyboard payload the viewer sends unchanged. A
+  // physical key carries `key`/`code`; the soft-keyboard bridge sends special
+  // keys (Backspace, Enter) as an X11 `keysym` alone. `modifiers` are key
+  // names: the Remote Surface CDP backend builds the CDP bitmask itself.
   keyboard: {
     fields: {
       ...COMMON_FIELDS,
-      action: { enum: new Set(["keydown", "keyup"]), kind: "string" },
+      action: { enum: new Set(["keydown", "keypress", "keyup"]), kind: "string" },
       code: { kind: "string", maxLength: MAX_INPUT_STRING_LENGTH },
       key: { kind: "string", maxLength: MAX_INPUT_STRING_LENGTH },
+      keysym: { integer: true, kind: "number", max: MAX_KEYSYM, min: 1 },
       location: { kind: "number", max: 3, min: 0 },
-      modifiers: { kind: "number", max: 0b1111, min: 0 },
+      modifiers: { kind: "modifiers" },
       repeat: { kind: "boolean" },
+      timestamp: { kind: "number", max: MAX_WIRE_SEQ, min: 0 },
     },
-    required: new Set(["action", "key"]),
+    required: new Set(["action"]),
   },
   mouse: {
     fields: {
@@ -166,7 +177,11 @@ function invalidInput(): Error & { code: string } {
   return error;
 }
 
-function validateField(key: string, value: unknown, spec: FieldSpec): void {
+function validateField(value: unknown, spec: FieldSpec): void {
+  if (spec.kind === "modifiers") {
+    requireModifierList(value);
+    return;
+  }
   if (spec.kind === "boolean") {
     if (typeof value !== "boolean") {
       throw invalidInput();
@@ -186,7 +201,8 @@ function validateField(key: string, value: unknown, spec: FieldSpec): void {
     return;
   }
   // kind === "number"
-  if (typeof value !== "number" || !Number.isFinite(value)) {
+  const isNumber = spec.integer ? Number.isInteger(value) : Number.isFinite(value);
+  if (typeof value !== "number" || !isNumber) {
     throw invalidInput();
   }
   if (spec.min !== undefined && value < spec.min) {
@@ -195,7 +211,18 @@ function validateField(key: string, value: unknown, spec: FieldSpec): void {
   if (spec.max !== undefined && value > spec.max) {
     throw invalidInput();
   }
-  void key;
+}
+
+// A repeated name is rejected: the CDP backend adds modifier bits rather than
+// OR-ing them, so ["Control", "Control"] would dispatch Meta.
+function requireModifierList(value: unknown): void {
+  if (
+    !Array.isArray(value) ||
+    new Set(value).size !== value.length ||
+    value.some((item) => typeof item !== "string" || !KEY_MODIFIERS.has(item))
+  ) {
+    throw invalidInput();
+  }
 }
 
 export function parseReferenceWireInputPayload(value: unknown): Record<string, unknown> {
@@ -212,17 +239,32 @@ export function parseReferenceWireInputPayload(value: unknown): Record<string, u
     if (!fieldSpec) {
       throw invalidInput();
     }
-    // Every allowed field must be a primitive matching its declared kind;
-    // nested objects/arrays (e.g. `{ x: { nested: "x" } }`) are rejected
-    // before dispatch rather than silently passed through.
-    validateField(key, input[key], fieldSpec);
+    // Every allowed field must match its declared kind: a primitive, or for
+    // "modifiers" a list of modifier names. Other nested objects or arrays
+    // (e.g. `{ x: { nested: "x" } }`) are rejected before dispatch rather
+    // than silently passed through.
+    validateField(input[key], fieldSpec);
   }
   for (const key of spec.required) {
     if (!(key in input)) {
       throw invalidInput();
     }
   }
+  if (input.type === "keyboard" && !hasKeyIdentity(input)) {
+    throw invalidInput();
+  }
   return input;
+}
+
+// A keyboard event must name a key. A blank `key` or `code` names none,
+// except the single space that is the DOM `key` of the Space bar.
+function hasKeyIdentity(input: Record<string, unknown>): boolean {
+  const { code, key, keysym } = input;
+  return (
+    (typeof key === "string" && (key === " " || key.trim() !== "")) ||
+    (typeof code === "string" && code.trim() !== "") ||
+    typeof keysym === "number"
+  );
 }
 
 export function normalizeReferenceWireViewportPayload(value: unknown): ReferenceWireViewportPayload | null {

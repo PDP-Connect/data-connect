@@ -38,14 +38,16 @@ import { closePostgresStorage } from "../server/postgres-storage.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
 import { admitOwnerRunConnection } from "../server/stores/connector-instance-store.ts";
 import {
+  runHydratedKeyCreditingScenario,
   runMultiParentScenario,
   runStaticParentEmitsCoverageScenario,
   runSubsetParentCoverageScenario,
   runUndeclaredParentScenario,
 } from "./helpers/checkpoint-dependency-multi-parent-scenario.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 
 interface ClosableServer {
   abortStartupBackfill: (reason: unknown) => void;
@@ -134,6 +136,25 @@ if (POSTGRES_URL) {
         rsUrl,
         runConnector,
       });
+    });
+  });
+
+  test("SQLite/Postgres parity scenario (Postgres side): a hydrated key credits by assertion whether or not the manifest declares DETAIL_COVERAGE_KEY_SETS", async () => {
+    await withScenarioServer(baseUrl, async (server) => {
+      const asUrl = `http://localhost:${server.asPort}`;
+      const rsUrl = `http://localhost:${server.rsPort}`;
+      for (const declaresKeySets of [false, true]) {
+        // biome-ignore lint/performance/noAwaitInLoops: one connector per declaration, run in turn on one server.
+        await runHydratedKeyCreditingScenario({
+          admitOwnerRunConnection,
+          asUrl,
+          connectorId: `checkpoint-profile-postgres-hydrated-credit-${declaresKeySets ? "key-sets" : "legacy"}`,
+          createRequestConnectorInstanceStore,
+          declaresKeySets,
+          rsUrl,
+          runConnector,
+        });
+      }
     });
   });
 

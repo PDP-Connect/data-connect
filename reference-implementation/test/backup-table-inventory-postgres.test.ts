@@ -25,13 +25,17 @@ import {
   POSTGRES_SQLITE_ONLY_STORAGE_TABLES,
   POSTGRES_STORAGE_TABLES,
 } from "../server/backup-table-policy.ts";
+import { ISSUANCE_CUTOVER_VERSION, migratePostgresIssuanceCutover } from "../server/issuance-cutover.ts";
 import {
   closePostgresStorage,
+  getPostgresPool,
   initPostgresStorage,
+  postgresQuery,
   withPostgresReadOnlyTransaction,
 } from "../server/postgres-storage.ts";
-import { provisionTestDatabase, TEST_DATABASE_SENTINEL_SCHEMA } from "../server/postgres-test-database-guard.ts";
+import { TEST_DATABASE_SENTINEL_SCHEMA } from "../server/postgres-test-database-guard.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresRestoreUrl, configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const POSTGRES_VERSION_RE = /PostgreSQL\)\s+(\d+)\./;
 
@@ -49,7 +53,9 @@ function missingRequiredTables(restoredTables: Set<string>, lazyTables: Readonly
 function postgresTool(tool: "pg_dump" | "psql", args: string[]): void {
   const image = process.env.PDPP_TEST_POSTGRES_CLIENT_IMAGE;
   if (image) {
-    execFileSync("docker", ["run", "--rm", "--network", "host", image, tool, ...args], { stdio: "inherit" });
+    execFileSync("docker", ["run", "--rm", "--log-driver", "none", "--network", "host", image, tool, ...args], {
+      stdio: "inherit",
+    });
     return;
   }
   execFileSync(tool, args, { stdio: "inherit" });
@@ -58,7 +64,9 @@ function postgresTool(tool: "pg_dump" | "psql", args: string[]): void {
 function postgresToolOutput(tool: "pg_dump" | "psql", args: string[]): string {
   const image = process.env.PDPP_TEST_POSTGRES_CLIENT_IMAGE;
   if (image) {
-    return execFileSync("docker", ["run", "--rm", "--network", "host", image, tool, ...args], { encoding: "utf8" });
+    return execFileSync("docker", ["run", "--rm", "--log-driver", "none", "--network", "host", image, tool, ...args], {
+      encoding: "utf8",
+    });
   }
   return execFileSync(tool, args, { encoding: "utf8" });
 }
@@ -66,10 +74,14 @@ function postgresToolOutput(tool: "pg_dump" | "psql", args: string[]): string {
 function postgresToolWithInput(tool: "psql", args: string[], input: string): void {
   const image = process.env.PDPP_TEST_POSTGRES_CLIENT_IMAGE;
   if (image) {
-    execFileSync("docker", ["run", "--rm", "--interactive", "--network", "host", image, tool, ...args], {
-      input,
-      stdio: ["pipe", "inherit", "inherit"],
-    });
+    execFileSync(
+      "docker",
+      ["run", "--rm", "--log-driver", "none", "--interactive", "--network", "host", image, tool, ...args],
+      {
+        input,
+        stdio: ["pipe", "inherit", "inherit"],
+      }
+    );
     return;
   }
   execFileSync(tool, args, { input, stdio: ["pipe", "inherit", "inherit"] });
@@ -105,7 +117,7 @@ function assertPostgresDumpClientCompatible(url: string): void {
 }
 
 test("backup inventory matches a bootstrapped Postgres catalog when configured", async (t) => {
-  const url = process.env.PDPP_TEST_POSTGRES_URL;
+  const url = configuredPostgresTestUrl;
   if (!url) {
     t.skip("PDPP_TEST_POSTGRES_URL is not set");
     return;
@@ -130,8 +142,8 @@ test("backup inventory matches a bootstrapped Postgres catalog when configured",
 });
 
 test("Postgres dump/restore preserves every required durable table when configured", async (t) => {
-  const sourceUrl = process.env.PDPP_TEST_POSTGRES_URL;
-  const restoreUrl = process.env.PDPP_TEST_POSTGRES_RESTORE_URL;
+  const sourceUrl = configuredPostgresTestUrl;
+  const restoreUrl = configuredPostgresRestoreUrl;
   if (!(sourceUrl && restoreUrl)) {
     t.skip("PDPP_TEST_POSTGRES_URL and PDPP_TEST_POSTGRES_RESTORE_URL are not both set");
     return;
@@ -151,6 +163,31 @@ test("Postgres dump/restore preserves every required durable table when configur
       "DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;",
     ]);
     await initPostgresStorage({ backend: "postgres", databaseUrl: sourceUrl });
+    const cutoverClient = await getPostgresPool().connect();
+    try {
+      await migratePostgresIssuanceCutover(cutoverClient);
+    } finally {
+      cutoverClient.release();
+    }
+    await postgresQuery(
+      `INSERT INTO as_issuance_cohort(kind, row_id, version, original_expires_at, enrollment)
+       VALUES ($1, $2, $3, $4, $5)`,
+      ["grant", "backup_inventory_cutover_grant", ISSUANCE_CUTOVER_VERSION, "2031-01-02T03:04:05.000Z", "cutover"]
+    );
+    const sourceCutoverRows = await withPostgresReadOnlyTransaction(async (client) => {
+      const [marker, cohort] = await Promise.all([
+        client.query("SELECT version, completed_at FROM as_issuance_cutover WHERE version = $1", [
+          ISSUANCE_CUTOVER_VERSION,
+        ]),
+        client.query(
+          "SELECT kind, row_id, version, original_expires_at, enrollment FROM as_issuance_cohort WHERE row_id = $1",
+          ["backup_inventory_cutover_grant"]
+        ),
+      ]);
+      return { marker: marker.rows, cohort: cohort.rows };
+    });
+    assert.equal(sourceCutoverRows.marker.length, 1, "cutover marker fixture must be initialized");
+    assert.equal(sourceCutoverRows.cohort.length, 1, "cohort fixture must be initialized");
     await closePostgresStorage();
 
     // Exclude the test-guard schema from the dump: pg_dump with no --schema
@@ -198,6 +235,19 @@ test("Postgres dump/restore preserves every required durable table when configur
       );
 
       assert.deepEqual(sorted(missingTables), [], "Postgres dump/restore must contain every non-lazy required table");
+      const restoredCutoverRows = await withPostgresReadOnlyTransaction(async (client) => {
+        const [marker, cohort] = await Promise.all([
+          client.query("SELECT version, completed_at FROM as_issuance_cutover WHERE version = $1", [
+            ISSUANCE_CUTOVER_VERSION,
+          ]),
+          client.query(
+            "SELECT kind, row_id, version, original_expires_at, enrollment FROM as_issuance_cohort WHERE row_id = $1",
+            ["backup_inventory_cutover_grant"]
+          ),
+        ]);
+        return { marker: marker.rows, cohort: cohort.rows };
+      });
+      assert.deepEqual(restoredCutoverRows, sourceCutoverRows);
     } finally {
       await closePostgresStorage();
     }
@@ -207,7 +257,7 @@ test("Postgres dump/restore preserves every required durable table when configur
 });
 
 test("Postgres dump/restore succeeds against a restore target that already carries its own test-guard sentinel", async (t) => {
-  const sourceUrl = process.env.PDPP_TEST_POSTGRES_URL;
+  const sourceUrl = configuredPostgresTestUrl;
   if (!sourceUrl) {
     t.skip("PDPP_TEST_POSTGRES_URL is not set");
     return;
@@ -239,13 +289,6 @@ test("Postgres dump/restore succeeds against a restore target that already carri
             databaseName: `pdpp_backup_guard_collision_dst_${randomBytes(6).toString("hex")}`,
           },
           async (preStampedRestoreUrl) => {
-            // withTemporaryPostgresDatabase already provisions freshSourceUrl
-            // with the sentinel; provision the restore target too so it
-            // independently carries its own sentinel (already true here, but
-            // explicit provisioning models "a persistent restore DB that was
-            // stamped in a prior run" rather than "this run's own callback
-            // provisioning", matching the real gate's actual precondition).
-            await provisionTestDatabase(preStampedRestoreUrl);
 
             await initPostgresStorage({ backend: "postgres", databaseUrl: freshSourceUrl });
             await closePostgresStorage();

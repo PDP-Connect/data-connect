@@ -41,16 +41,19 @@ import { join } from "node:path";
 import test from "node:test";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
+import { runConnectorMaintenanceSweep } from "../server/connector-maintenance-sweep.ts";
+import { createLiveRevisions } from "../server/live-revisions.ts";
 import { closePostgresStorage } from "../server/postgres-storage.ts";
 import { drainConnectorInstanceIndexWork } from "../server/records.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
 import { buildSearchPlanForGrant, parseSearchParams } from "../server/search.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 // ─── harness ────────────────────────────────────────────────────────────────
 
 const TEST_DCR_INITIAL_ACCESS_TOKEN = "pdpp-reference-test-initial-access-token";
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 
 // startServer is imported from checkJs:false JS; TS's structural inference
 // for app.listen()'s return widens asServer/rsServer to a type missing
@@ -113,6 +116,7 @@ interface SearchHitSnippet {
 }
 
 interface SearchHit {
+  connection_id?: string;
   authored_at?: string;
   connector_id: string;
   emitted_at: string;
@@ -264,7 +268,7 @@ const REDDITISH_MANIFEST_A = withCoreSourceDeclaration({
         required: ["id"],
         type: "object",
       },
-      selection: { fields: true, resources: false },
+      selection: { fields: true, resources: true },
       semantics: "append_only",
     },
     {
@@ -375,7 +379,12 @@ interface ApproveClientGrantParams {
   purpose_code: string;
   purpose_description: string;
   source_id: string;
-  streams: Array<{ fields?: string[]; name: string }>;
+  streams: Array<{
+    fields?: string[];
+    name: string;
+    resources?: string[];
+    time_range?: { since?: string; until?: string };
+  }>;
   subject_id?: string;
 }
 
@@ -463,6 +472,7 @@ async function ingest(
 }
 
 interface WithHarnessOpts {
+  ownerLive?: ReturnType<typeof createLiveRevisions>;
   lexicalRetrievalCapability?: Omit<LexicalRetrievalCapability, "supported"> & { supported: boolean };
   lexicalRetrievalSupported?: boolean;
 }
@@ -1068,6 +1078,7 @@ test("a current manifest without a granted stream returns typed not found on eve
     const currentManifest = {
       ...REDDITISH_MANIFEST_A,
       streams: REDDITISH_MANIFEST_A.streams.filter((stream) => stream.name !== "posts"),
+      version: "without-posts",
     };
     const updated = await fetch(`${asUrl}/connectors`, {
       body: JSON.stringify(currentManifest),
@@ -1141,6 +1152,47 @@ test("cross_stream:false advertisement requires streams[] in the request", async
 
 // ─── 9.10 / 9.11 — grant subsetting + snippet grant safety (client) ─────────
 
+test("app read stores a bounded reference sample, omits search text and advances only the app-read revision", async () => {
+  const ownerLive = createLiveRevisions();
+  ownerLive.register("app-reads");
+  await withHarness({ ownerLive }, async ({ asUrl, rsUrl }) => {
+    const ownerToken = await issueOwnerToken(asUrl);
+    await ingest(rsUrl, ownerToken, REDDITISH_MANIFEST_A.connector_id, "posts", Array.from({ length: 15 }, (_, index) => ({
+      id: `read-${index}`, title: "clover report payload", source_created_at: "2026-04-10T00:00:00Z",
+    })));
+    const approved = await approveClientGrant(asUrl, {
+      access_mode: "continuous",
+      client_id: "longview",
+      purpose_code: "https://pdpp.dev/purpose/analytics",
+      purpose_description: "Test app reads",
+      source_id: REDDITISH_MANIFEST_A.source_declaration.source.id,
+      streams: [{ fields: ["id", "title", "source_created_at"], name: "posts", time_range: { since: "2026-04-09T00:00:00Z" } }],
+    });
+    const search = (token: string, query: string) => fetchJson<SearchListResponse>(`${rsUrl}/v1/search?${query}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const before = (await ownerLive.snapshot())["app-reads"];
+    const ownerResult = await search(ownerToken, "q=clover");
+    assert.equal(ownerResult.status, 200);
+    assert.equal((await ownerLive.snapshot())["app-reads"], before);
+    const result = await search(approved.token, "q=clover&streams=posts");
+    assert.equal(result.status, 200);
+    assert.equal(result.body?.data.length, 15);
+    const event = () => getDb().prepare("SELECT data_json FROM spine_events WHERE event_type='disclosure.served' AND client_id='longview' ORDER BY event_seq DESC LIMIT 1").get() as { data_json: string };
+    const stored = event().data_json;
+    assert.deepEqual(JSON.parse(stored).records_sample, result.body?.data.slice(0, 12).map(record => ({
+      connection_id: record.connection_id, stream: record.stream, record_id: record.record_key,
+    })));
+    assert.ok(["clover", "report payload", "2026-04-09"].every(value => !stored.includes(value)));
+    const afterSample = (await ownerLive.snapshot())["app-reads"];
+    assert.notEqual(afterSample, before);
+    const empty = await search(approved.token, "q=unmatched");
+    assert.deepEqual(empty.body?.data, []);
+    assert.equal("records_sample" in JSON.parse(event().data_json), false);
+    assert.equal((await ownerLive.snapshot())["app-reads"], afterSample, "a stored read without records does not advance the topic");
+  });
+});
+
 test("client grant authorizing only one of two declared lexical_fields restricts matched_fields and snippet text", async () => {
   await withHarness({}, async ({ asUrl, rsUrl }) => {
     const ownerToken = await issueOwnerToken(asUrl);
@@ -1200,6 +1252,56 @@ test("client grant authorizing only one of two declared lexical_fields restricts
       undefined,
       "p_self must not appear because its match was in ungranted selftext"
     );
+  });
+});
+
+test("client lexical search applies the grant time_range and resources before returning hits", async () => {
+  await withHarness({}, async ({ asUrl, rsUrl }) => {
+    const ownerToken = await issueOwnerToken(asUrl);
+    const connectorId = REDDITISH_MANIFEST_A.connector_id;
+    await ingest(rsUrl, ownerToken, connectorId, "posts", [
+      {
+        id: "scoped_old",
+        selftext: "Beta source before time range",
+        source_created_at: "2026-01-01T00:00:00Z",
+        title: "Beta",
+      },
+      {
+        id: "scoped_hit",
+        selftext: "Beta source in scope",
+        source_created_at: "2026-02-01T00:00:00Z",
+        title: "Beta",
+      },
+      {
+        id: "scoped_resource_hidden",
+        selftext: "Beta source outside resources",
+        source_created_at: "2026-03-01T00:00:00Z",
+        title: "Beta",
+      },
+    ]);
+    const approved = await approveClientGrant(asUrl, {
+      access_mode: "continuous",
+      client_id: "longview",
+      purpose_code: "https://pdpp.dev/purpose/analytics",
+      purpose_description: "lexical search resource and time range safety test",
+      source_id: REDDITISH_MANIFEST_A.source_declaration.source.id,
+      streams: [
+        {
+          fields: ["id", "title", "source_created_at"],
+          name: "posts",
+          resources: ["scoped_old", "scoped_hit"],
+          time_range: { since: "2026-01-15T00:00:00Z" },
+        },
+      ],
+    });
+
+    const { status, body } = await fetchJson<SearchListResponse>(`${rsUrl}/v1/search?q=Beta&streams=posts`, {
+      headers: { Authorization: `Bearer ${approved.token}` },
+    });
+
+    assert.equal(status, 200);
+    assert.ok(body, "search response body");
+    assert.deepEqual(body.data.map((hit) => hit.record_key), ["scoped_hit"]);
   });
 });
 
@@ -1290,6 +1392,10 @@ test("pagination round-trip works and search cursors are not interchangeable wit
     assert.ok(typeof page1.body.next_cursor === "string" && page1.body.next_cursor.length > 0);
     assert.equal(page1.body.data.length, 3);
 
+    const stored = getDb().prepare("SELECT query_digest AS query FROM lexical_search_snapshots").all<{ query: string }>();
+    assert.ok(stored.length > 0);
+    assert.ok(stored.every((row) => row.query !== "apricot"), "snapshot must not retain submitted query");
+
     const page2 = await fetchJson<SearchListResponse>(
       `${rsUrl}/v1/search?q=apricot&limit=3&cursor=${encodeURIComponent(page1.body.next_cursor)}`,
       { headers: { Authorization: `Bearer ${ownerToken}` } }
@@ -1302,6 +1408,19 @@ test("pagination round-trip works and search cursors are not interchangeable wit
     for (const r of page2.body.data) {
       assert.ok(!firstKeys.has(r.record_key), `cursor should advance: ${r.record_key} dup`);
     }
+
+    const wrongQuery = await fetchJson(`${rsUrl}/v1/search?q=other&limit=3&cursor=${encodeURIComponent(page1.body.next_cursor)}`, {
+      headers: { Authorization: `Bearer ${ownerToken}` },
+    });
+    assert.equal(wrongQuery.status, 400);
+    getDb().prepare("UPDATE lexical_search_snapshots SET created_at = '2000-01-01 00:00:00'").run();
+    getDb().prepare("INSERT INTO semantic_search_snapshots(snapshot_id, query_digest, plan_hash, results_json, created_at) VALUES ('expired-semantic', 'digest', 'plan', '[]', '2000-01-01 00:00:00')").run();
+    const phaseErrors: unknown[] = [];
+    await runConnectorMaintenanceSweep({ onPhaseError: (_phase, error) => phaseErrors.push(error), runEvidenceSweep: async () => undefined });
+    assert.deepEqual(phaseErrors, []);
+    assert.equal(getDb().prepare("SELECT COUNT(*) AS count FROM lexical_search_snapshots").get<{ count: number }>()?.count, 0);
+
+    assert.equal(getDb().prepare("SELECT COUNT(*) AS count FROM semantic_search_snapshots").get<{ count: number }>()?.count, 0);
 
     // Reusing the search cursor on /v1/streams/posts/records is rejected.
     const wrongSurface = await fetchJson<ErrorEnvelopeResponse>(
@@ -2128,5 +2247,28 @@ test("startup backfill treats records with only empty lexical field values as in
     await closeServer(server).catch(() => {});
     closeDb();
     await rm(tempDir, { force: true, recursive: true });
+  }
+});
+
+test("startup removes legacy plaintext search snapshots", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "search-snapshot-migration-"));
+  const dbPath = join(dir, "data.sqlite");
+  try {
+    initDb(dbPath);
+    for (const table of ["lexical_search_snapshots", "semantic_search_snapshots"]) {
+      getDb().prepare(`ALTER TABLE ${table} RENAME COLUMN query_digest TO query`).run();
+      getDb().prepare(`INSERT INTO ${table}(snapshot_id, query, plan_hash, results_json) VALUES (?, ?, ?, ?)`).run(
+        "old", "private query", "plan", "[]"
+      );
+    }
+    closeDb();
+    initDb(dbPath);
+    for (const table of ["lexical_search_snapshots", "semantic_search_snapshots"]) {
+      assert.equal(getDb().prepare(`SELECT COUNT(*) AS count FROM ${table}`).get<{ count: number }>()?.count, 0);
+      assert.ok(getDb().prepare(`PRAGMA table_info(${table})`).all<{ name: string }>().some((column) => column.name === "query_digest"));
+    }
+  } finally {
+    closeDb();
+    await rm(dir, { force: true, recursive: true });
   }
 });
