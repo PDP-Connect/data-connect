@@ -54,8 +54,8 @@ export function QuitDesktop({ quit = quitDataConnect, readRunning, readUploads =
           <DialogBackdrop />
           <DialogPopup finalFocus={quitButton} initialFocus={keepRunning}>
             <DialogTitle>Quit while a sync is running?</DialogTitle>
-            <DialogDescription>{sentences.map(text => <span className="block" key={text}>{text}</span>)}</DialogDescription>
-            <div className="flex flex-wrap gap-2">
+            {sentences.map(text => <DialogDescription key={text}>{text}</DialogDescription>)}
+            <div className="rr-g-stack">
               <Button onClick={quit} tone="danger" type="button">Quit</Button>
               <Button ref={keepRunning} tone="outlined" onClick={() => setQuestion(undefined)} type="button">Keep running</Button>
             </div>
