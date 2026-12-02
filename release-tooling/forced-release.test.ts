@@ -1,9 +1,9 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
-import { join, resolve } from "node:path"
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { dirname, join, resolve } from "node:path"
+import { fileURLToPath } from "node:url"
 import { analyzeCommits } from "@semantic-release/commit-analyzer"
 // The REAL loader semantic-release runs, not a stand-in. Every "the forced
 // path publishes" assertion below goes through this, because the defect this
@@ -70,6 +70,7 @@ async function releaseTypeFor(options: Record<string, unknown>, subjects: string
 // that actually come out.
 // ---------------------------------------------------------------------------
 const REPO_ROOT = process.cwd()
+const RELEASE_TOOLING_DIR = dirname(fileURLToPath(import.meta.url))
 
 /**
  * `resolveConfig` called the way semantic-release's own entry point calls it
@@ -146,11 +147,19 @@ describe("the forced config survives semantic-release's config loader", () => {
   // change back to `--extends` fails here with the reason attached, rather
   // than passing every test and publishing nothing.
   it("would resolve the gate instead if the forced config were passed via extends", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "forced-release-extends-"))
+    // An extended config's plugins resolve from the extending file's own
+    // directory, so it lives under release-tooling/ (where the plugins are
+    // installed) rather than in the OS temp directory.
+    const dir = mkdtempSync(join(RELEASE_TOOLING_DIR, ".forced-release-extends-"))
     const configPath = join(dir, "forced-release.json")
     writeFileSync(configPath, JSON.stringify(buildForcedReleaseConfig("patch"), null, 2))
 
-    const viaExtends = (await resolvedReleaseRules({ extends: configPath })) as unknown[]
+    let viaExtends: unknown[]
+    try {
+      viaExtends = (await resolvedReleaseRules({ extends: configPath })) as unknown[]
+    } finally {
+      rmSync(dir, { force: true, recursive: true })
+    }
     expect(viaExtends).not.toEqual([{ release: "patch" }])
     expect(viaExtends).toEqual(loadReleaseConfig().plugins.flatMap(plugin =>
       Array.isArray(plugin) && plugin[0] === "@semantic-release/commit-analyzer"
