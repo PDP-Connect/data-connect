@@ -8442,6 +8442,7 @@ export interface ConnectorSummaryEvidenceRow {
   readonly canonical_evidence_revision: string;
   readonly dirty: boolean;
   readonly last_error: string | null;
+  readonly last_record_updated_at?: string | null;
   readonly manifest_declaration: {
     readonly state: "current" | "unavailable" | "failed";
     readonly as_of: string | null;

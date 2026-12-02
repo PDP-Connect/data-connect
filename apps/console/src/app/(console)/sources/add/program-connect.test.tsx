@@ -61,7 +61,8 @@ test("setup HTML masks the one-time code and Copy sends the real command to the 
     const { ProgramConnectBody } = await import("./program-connect.tsx");
     await React.act(async () => root.render(<ProgramConnectBody name="Practice source" onRetry={() => {}} onSetupHere={() => {}} view={view} />));
     await React.act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Copy setup command"]')?.click());
-    assert.deepEqual(copied, [view.command]);
+    assert.equal(copied.length, 1);
+    assert.equal(copied[0], view.command);
 
     Object.defineProperty(dom.window, "isSecureContext", { configurable: true, value: false });
     dom.window.document.execCommand = (operation) => {

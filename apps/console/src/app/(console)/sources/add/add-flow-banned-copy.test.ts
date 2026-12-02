@@ -251,7 +251,7 @@ test("a program you run yourself, in every state, uses none of the banned words,
   const { ProgramConnectBody } = await programModule;
   const views = [
     { kind: "preparing" as const },
-    { command: "npx -y @pdpp/local-collector setup --code abc", issuedAt: "2026-11-25T00:00:00.000Z", kind: "waiting" as const, local: false },
+    { command: "npx -y @pdpp/local-collector setup --code abc", displayCommand: "npx -y @pdpp/local-collector setup --code ••••••", expiresInMinutes: 15, issuedAt: "2026-11-25T00:00:00.000Z", kind: "waiting" as const, reach: "public" as const },
     { command: "npx -y @pdpp/local-collector run --connection-id practice", issuedAt: "2026-11-25T00:00:00.000Z", kind: "checked-in" as const },
     { kind: "local-only" as const },
     { kind: "remote-required" as const },
@@ -265,6 +265,7 @@ test("a program you run yourself, in every state, uses none of the banned words,
     if (view.kind === "waiting") {
       assert.match(text, /Run this command in a terminal on the computer that has the data\. The command requires Node\.js\./);
       assert.match(text, /Waiting for it to check in…/);
+      assert.match(text, /This command works once and for 15 minutes\./);
     }
     if (view.kind === "checked-in") assert.match(text, /Claude Code checked in\. Waiting for the first sync/);
   }
@@ -272,7 +273,7 @@ test("a program you run yourself, in every state, uses none of the banned words,
 
 test("a program whose command does not start with npx does not mention Node.js", async () => {
   const { ProgramConnectBody } = await programModule;
-  const html = renderToStaticMarkup(createElement(ProgramConnectBody, { name: "Codex", onRetry: noop, onSetupHere: noop, view: { command: "pdpp-collector setup --code abc", issuedAt: "2026-11-25T00:00:00.000Z", kind: "waiting", local: false } }));
+  const html = renderToStaticMarkup(createElement(ProgramConnectBody, { name: "Codex", onRetry: noop, onSetupHere: noop, view: { command: "pdpp-collector setup --code abc", displayCommand: "pdpp-collector setup --code ••••••", expiresInMinutes: 15, issuedAt: "2026-11-25T00:00:00.000Z", kind: "waiting", reach: "public" } }));
   assert.match(visibleText(html), /Run this command in a terminal/);
   assert.doesNotMatch(visibleText(html), /Node\.js/);
 });
