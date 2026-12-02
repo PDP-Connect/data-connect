@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { formatConnectorNameForDisplay } from "@pdpp/display";
 import type { ConnectorIconLike } from "@pdpp/brand-react";
 import type { ConnectorCatalogEntry } from "../../lib/connection-catalog.ts";
 import type { ConnectorInstallSnapshot } from "../../lib/connector-install-contract.ts";
@@ -257,7 +258,7 @@ export function buildAddSourceList(input: AddSourceListInput): AddSourceListMode
       action: action ?? null,
       block,
       connectorKey: entry.connectorKey,
-      displayName: entry.displayName,
+      displayName: formatConnectorNameForDisplay({ displayName: entry.displayName, connectorId: entry.connectorKey }),
       group: setupGroup(entry),
       icon: entry.icon,
       method,
@@ -277,7 +278,7 @@ export function buildAddSourceList(input: AddSourceListInput): AddSourceListMode
       action: { href: accountCount > 1 ? "/sources" : existingSourceHref(connectorKey, firstId), label: ADD_SOURCE_COPY.viewAccounts },
       block: null,
       connectorKey,
-      displayName: input.uncataloguedNames?.[connectorKey] ?? connectorKey,
+      displayName: formatConnectorNameForDisplay({ displayName: input.uncataloguedNames?.[connectorKey] ?? connectorKey, connectorId: connectorKey }),
       group: "unspecified",
       icon: null,
       method: null,
@@ -303,8 +304,9 @@ export type AddSourceSearchResult =
 
 export function searchAddSourceList(model: AddSourceListModel, query: string, developerMode = false): AddSourceSearchResult {
   const needle = query.trim().toLowerCase();
-  const matchingRows = (rows: readonly AddSourceRow[]) => rows.filter((row) => row.accountCount > 0 || ((developerMode || row.publicTier !== "development") && row.displayName.toLowerCase().includes(needle)))
-    .sort((a, b) => Number(b.displayName.toLowerCase() === needle) - Number(a.displayName.toLowerCase() === needle));
+  const rank = (row: AddSourceRow) => row.displayName.toLowerCase() === needle ? 2 : row.displayName.toLowerCase().includes(needle) ? 1 : 0;
+  const matchingRows = (rows: readonly AddSourceRow[]) => rows.filter((row) => row.accountCount > 0 || ((developerMode || row.publicTier !== "development") && (rank(row) > 0 || row.method?.toLowerCase().includes(needle))))
+    .sort((a, b) => rank(b) - rank(a));
   const rows = matchingRows(model.rows);
   const blocked = needle || developerMode || rows.length === 0 ? matchingRows(model.blocked) : [];
   if (needle && rows.length === 0 && blocked.length === 0) return { kind: "no-match", query: query.trim() };

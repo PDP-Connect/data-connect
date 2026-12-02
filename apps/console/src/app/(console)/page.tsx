@@ -9,9 +9,10 @@ import { presentTimelineRecords } from "@pdpp/operator-ui/explore/explore-data-a
 import { loadHomeSourcePages } from "./lib/home-source-pages.ts";
 import { kindSentencesFor } from "./lib/kind-sentence.ts";
 import { historySourcesOf } from "./history/source-names.ts";
+import { loadApps } from "./grants/load-apps.ts";
+import type { AppAccess as ProjectedApp } from "./grants/app-access.ts";
 import { DayCut } from "./history/day-cut-client.tsx";
-import { DAY_COOKIE, TIME_ZONE_COOKIE, historyRange, personOffset, personOffsetAt, reportedPersonClock } from "./history/day-cut.ts";
-import { readReportedPersonClock } from "./history/server-day.ts";
+import { DAY_COOKIE, TIME_ZONE_COOKIE, personOffsetAt, reportedPersonClock } from "./history/day-cut.ts";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
@@ -36,8 +37,6 @@ import {
   type DatasetSummary,
   type AppAccess,
   listAppAccess,
-  listAppLastReads,
-  type AppLastRead,
   type ListResponse,
   listOwnerIssuedClients,
   type OwnerIssuedClient,
@@ -93,12 +92,9 @@ function listFallback<T>(): ListResponse<T> {
 async function loadHomeInputs(params: Record<string, string | string[] | undefined>): Promise<HomeInputs> {
   const ds = liveDashboardDataSource;
   const pageState = parseConnectorSummaryPageState(params);
-  const clock = await readReportedPersonClock();
-  const offset = clock ? personOffsetAt(Date.now(), clock) : personOffset(undefined);
-  const [summary, grants, lastReads, traces, approvals, ownerClients, sourcePage, offered] = await Promise.all([
+  const [summary, grants, traces, approvals, ownerClients, sourcePage, offered, projectedApps] = await Promise.all([
     safeRead<DatasetSummary | null>("dataset_summary", () => ds.getDatasetSummary(), null),
     safeRead("grants", () => listAppAccess(), listFallback<AppAccess>()),
-    safeRead("last_reads", () => listAppLastReads(historyRange(offset)), [] as AppLastRead[]),
     safeRead("traces", () => ds.listTraces({ limit: 6 }), listFallback<TraceSummary>()),
     safeRead("approvals", () => ds.listPendingApprovals(), listFallback<PendingApproval>()),
     safeRead("owner_clients", () => listOwnerIssuedClients(), listFallback<OwnerIssuedClient>()),
@@ -116,6 +112,7 @@ async function loadHomeInputs(params: Record<string, string | string[] | undefin
       async () => buildAddSourceList(await readAddSourceCatalog({ withAccounts: false })).rows.map((row) => ({ connectorKey: row.connectorKey, displayName: row.displayName })),
       [] as { connectorKey: string; displayName: string }[],
     ),
+    safeRead("apps", async () => (await loadApps()).apps, [] as ProjectedApp[]),
   ]);
 
   const sourceResult = sourcePage.value;
@@ -140,8 +137,8 @@ async function loadHomeInputs(params: Record<string, string | string[] | undefin
     approvalsHaveMore: approvals.value.has_more,
     grants: [],
     appRegistrations: grants.value.data,
-    lastReads: lastReads.value,
-    grantsFailed: grants.issue !== null || lastReads.issue !== null,
+    projectedApps: projectedApps.value,
+    grantsFailed: grants.issue !== null || projectedApps.issue !== null,
     grantsHaveMore: grants.value.has_more,
     offeredSources: offered.value,
     ownerClients: ownerClients.value.data,

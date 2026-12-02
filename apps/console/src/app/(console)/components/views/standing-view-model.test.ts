@@ -1188,11 +1188,18 @@ test("Home uses the successful app-scoped read time and gives denied-only apps n
   assert.equal(data.apps.find((app) => app.name === "Atlas")?.lastRead, "2 hours ago");
   assert.equal(data.apps.find((app) => app.name === "Beacon")?.lastRead, null);
 });
-test("Home uses the same later client-attributed read as Apps even without a grant on that read", () => {
+test("Home uses the same later client-attributed read as Apps even without a grant on that read", async () => {
+  const { groupGrantAccessByApp, formatAppLastRead } = await import("../../grants/app-access.ts");
+  const { applyAppReading } = await import("../../grants/app-reading.ts");
+  const { appReadsPhrase } = await import("../../grants/app-rows.tsx");
   const inputs = base({grants:[grant("a","Atlas")]});
   const lastReads = [{client_id:"Atlas",last_at:"2026-11-24T11:30:00.000Z",sources:[]}];
-  const data = buildHomeViewModel({...inputs,lastReads});
-  assert.equal(data.apps.find(app=>app.name==="Atlas")?.lastRead,"30 minutes ago");
+  const projectedApps = groupGrantAccessByApp(inputs.appRegistrations!,NOW.getTime()).map(app=>applyAppReading(app,lastReads));
+  const app = projectedApps.find(row=>row.name==="Atlas")!;
+  const home = buildHomeViewModel({...inputs,projectedApps}).apps.find(row=>row.name==="Atlas")!;
+  assert.equal(app.lastRead,lastReads[0]!.last_at);
+  assert.equal(home.lastRead,formatAppLastRead(app.lastRead,NOW.getTime()));
+  assert.equal(home.reads,appReadsPhrase(app));
 });
 test("Home never names apps from opaque or URL identifiers and stopped access is not readable", () => {
   for (const id of ["client_8f7150a998", "https://untrusted.example/oauth/client"]) {
@@ -1326,6 +1333,17 @@ test("Home counts distinct readable data sources, including overlap with an all-
   registration.sources = [{ ...source, kinds: ["messages"], source: { ...source.source, connection_id: first.connection_id } }];
   inputs.sourcePage.hasMore = false;
   assert.match(buildHomeViewModel(inputs).apps[0]?.reads ?? "", /messages/i);
+});
+
+test("Home uses the same app projection as Apps for counts and last read", async () => {
+  const { buildAppPractice } = await import("../../grants/app-practice.ts");
+  const { appReadsPhrase } = await import("../../grants/app-rows.tsx");
+  const { formatAppLastRead } = await import("../../grants/app-access.ts");
+  const app = buildAppPractice("five").apps[0]!;
+  app.lastRead = "2026-11-21T00:00:00Z";
+  const home = buildHomeViewModel({ ...base(), projectedApps: [app] });
+  assert.equal(home.apps[0]?.reads, appReadsPhrase(app));
+  assert.equal(home.apps[0]?.lastRead, formatAppLastRead(app.lastRead, NOW.getTime()));
 });
 
 

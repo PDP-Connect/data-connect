@@ -302,7 +302,7 @@ interface CorrelationAggregateRow extends SummaryAggregate {
 }
 
 interface RecentCorrelationRow {
-  readonly event_seq: number | null;
+  readonly event_seq: string | number | null;
   readonly id: string | null;
   readonly occurred_at: string;
 }
@@ -1094,12 +1094,12 @@ export async function postgresFoldRunSummariesByIds(runIds: readonly string[]): 
   return new Map(entries);
 }
 
-function hasOnlyFirstPageRecentFilters(filters: SpineCorrelationFilters): boolean {
+function hasOnlyFirstPageRecentFilters(column: CorrelationColumn, filters: SpineCorrelationFilters): boolean {
   return !(
     filters.cursor ||
     filters.since ||
     filters.until ||
-    filters.status ||
+    (filters.status && !(column === "run_id" && filters.status === "in_progress")) ||
     filters.clientId ||
     filters.connectorInstanceId ||
     filters.sourceKind ||
@@ -1119,7 +1119,7 @@ function compareSummaryRows(a: SummaryAggregate, b: SummaryAggregate): number {
 
 interface RecentCorrelationScanState {
   readonly beforeAt: string | null;
-  readonly beforeSeq: number | null;
+  readonly beforeSeq: string | number | null;
   readonly scanned: number;
   readonly seen: Map<string, string>;
 }
@@ -1150,17 +1150,22 @@ async function scanRecentCorrelationRows(
     return state.seen;
   }
 
+  // A null sequence cannot form the next keyset cursor safely.
+  if (result.rows.some((row) => row.event_seq === null)) {
+    return null;
+  }
   for (const row of result.rows) {
-    if (row.id && !state.seen.has(row.id)) {
+    if (row.id !== null && !state.seen.has(row.id)) {
       state.seen.set(row.id, row.occurred_at);
     }
   }
   const scanned = state.scanned + result.rows.length;
-  const ordered = [...state.seen.entries()].map(([id, last_at]) => ({ id, last_at })).sort(compareSummaryRows);
-  if (ordered.length >= limit + 1) {
-    const boundary = ordered[Math.min(limit, ordered.length - 1)]?.last_at;
+  if (state.seen.size >= limit + 1) {
+    // Insertion order follows the database timestamp ordering. Include all
+    // rows at the boundary before choosing IDs with tied timestamps.
+    const boundary = [...state.seen.values()][limit];
     const lastRow = result.rows.at(-1);
-    if (boundary && String(lastRow?.occurred_at || "") < String(boundary)) {
+    if (boundary && lastRow?.occurred_at !== boundary) {
       return state.seen;
     }
   }
@@ -1174,7 +1179,7 @@ async function scanRecentCorrelationRows(
   }
   return scanRecentCorrelationRows(column, limit, {
     beforeAt: last.occurred_at,
-    beforeSeq: Number(last.event_seq || 0),
+    beforeSeq: last.event_seq,
     scanned,
     seen: state.seen,
   });
@@ -1182,7 +1187,8 @@ async function scanRecentCorrelationRows(
 
 async function listRecentCorrelationAggregates(
   column: CorrelationColumn,
-  limit: number
+  limit: number,
+  sqlOrder = false
 ): Promise<CorrelationAggregateRow[] | null> {
   const seen = await scanRecentCorrelationRows(column, limit, {
     beforeAt: null,
@@ -1194,11 +1200,19 @@ async function listRecentCorrelationAggregates(
     return null;
   }
 
-  const orderedIds = [...seen.entries()]
-    .map(([id, last_at]) => ({ id, last_at }))
-    .sort(compareSummaryRows)
-    .slice(0, limit + 1)
-    .map((row) => row.id);
+  // The original aggregate uses PostgreSQL collation for id ties.
+  const candidates = [...seen.entries()];
+  const orderedIds = sqlOrder
+    ? (await postgresQuery<{ id: string }>(
+        `SELECT id FROM unnest($1::text[], $2::text[]) AS candidate(id, last_at)
+         ORDER BY last_at DESC, id ASC LIMIT $3`,
+        [candidates.map(([id]) => id), candidates.map(([, at]) => at), limit + 1]
+      )).rows.map((row) => row.id)
+    : candidates
+        .map(([id, last_at]) => ({ id, last_at }))
+        .sort(compareSummaryRows)
+        .slice(0, limit + 1)
+        .map((row) => row.id);
   if (orderedIds.length === 0) {
     return [];
   }
@@ -1211,10 +1225,8 @@ async function listRecentCorrelationAggregates(
     orderedIds
   );
   const byId = new Map(aggregate.rows.map((row) => [row.id, row]));
-  return orderedIds
-    .map((id) => byId.get(id))
-    .filter(isPresent)
-    .sort(compareSummaryRows);
+  const rows = orderedIds.map((id) => byId.get(id)).filter(isPresent);
+  return sqlOrder ? rows : rows.sort(compareSummaryRows);
 }
 
 const SPINE_INSERT_EVENT_SQL = `INSERT INTO spine_events (
@@ -1528,8 +1540,8 @@ async function loadCorrelationAggregates(
   filters: SpineCorrelationFilters,
   limit: number
 ): Promise<CorrelationAggregateRow[]> {
-  if (hasOnlyFirstPageRecentFilters(filters)) {
-    const recent = await listRecentCorrelationAggregates(column, limit);
+  if (hasOnlyFirstPageRecentFilters(column, filters)) {
+    const recent = await listRecentCorrelationAggregates(column, limit, filters.status === "in_progress");
     if (recent !== null) {
       return recent;
     }

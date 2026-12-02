@@ -14,7 +14,11 @@ export const EXPLORE_FAILED_MESSAGE = "Couldn’t load records.";
 
 /** A declared readable title, then the authored singular or human kind. */
 export function exploreRecordTitle({ preview, stream, recordLabel }: Pick<ExplorerFeedEntry, "preview" | "stream" | "recordLabel"> & { snippet?: string | undefined }): string {
-  return rowPrimary(preview ?? null, recordLabel ?? humanizeFieldLabel(stream));
+  const fallback = recordLabel ?? humanizeFieldLabel(stream);
+  const title = rowPrimary(preview ?? null, fallback);
+  if (title !== fallback || !["messages", "threads"].includes(stream)) return title;
+  const line = preview?.body?.split(/\r?\n/).map(value => value.trim()).find(Boolean);
+  return line ? line.slice(0, 120) : fallback;
 }
 
 /** A record whose title is only its kind's name ("User", "Balances") says nothing about the record. */

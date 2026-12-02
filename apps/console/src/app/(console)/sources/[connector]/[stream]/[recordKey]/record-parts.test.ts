@@ -34,6 +34,11 @@ const metadata = {
 		field_capabilities: { text: { role: "primary-title", granted: true } },
 	},
 };
+test("message bodies discard leading blank lines but retain internal whitespace", () => {
+	const text = "  \r\n\r\nHello Alex,\n\n  See you soon.\n";
+	const parts = presentRecordParts([{ stream: "bodies", relation: "body", href: "/b" }], capabilities, { body: { ...body, data: { text } } }, metadata);
+	assert.deepEqual(parts[0]?.texts, ["Hello Alex,\n\n  See you soon.\n"]);
+});
 test("request only declared usable parts, never an ungranted expansion", () => {
 	assert.deepEqual(partExpansionNames(streams, capabilities), [
 		"body",

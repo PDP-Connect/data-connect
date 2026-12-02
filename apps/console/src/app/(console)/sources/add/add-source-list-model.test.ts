@@ -275,6 +275,19 @@ test("standard search distinguishes a blocked service from an unknown service", 
   assert.deepEqual(searchAddSourceList(model, "  ").kind, "rows");
 });
 
+test("search finds the displayed setup method after name matches", () => {
+  const model = build();
+  for (const query of ["FILE", "import"]) {
+    const result = searchAddSourceList(model, query);
+    assert.equal(result.kind, "rows");
+    if (result.kind === "rows") assert.ok(result.rows.some((row) => row.method === "Import a file"));
+  }
+  const fileRow = model.rows.find((row) => row.method === "Import a file")!;
+  const result = searchAddSourceList({ ...model, rows: [fileRow, { ...fileRow, displayName: "File Service", connectorKey: "file-service" }] }, "file");
+  assert.equal(result.kind, "rows");
+  if (result.kind === "rows") assert.equal(result.rows[0]?.displayName, "File Service");
+});
+
 test("Developer mode can search for services that cannot be added", () => {
   const result = searchAddSourceList(build(), "whoo", true);
   assert.equal(result.kind, "rows");
@@ -455,4 +468,10 @@ test("saved sources remain visible under search and development filters", () => 
   const result = searchAddSourceList(model, "amazon");
   assert.equal(result.kind, "rows");
   if (result.kind === "rows") assert.deepEqual(result.rows.map(row => row.displayName), ["Amazon", "WHOOP"]);
+});
+
+test("catalog package suffixes are hidden on Add", () => {
+  const entries = ["Browser Sign-In", "browser session", "Live Session"].map((suffix, index) => ({ ...amazon, connectorKey: `example-${index}`, displayName: `Example ${index} (${suffix})` }));
+  const names = build({}, entries).rows.map(row => row.displayName);
+  assert.deepEqual(names, ["Example 0", "Example 1", "Example 2"]);
 });

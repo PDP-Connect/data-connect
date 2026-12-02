@@ -2878,7 +2878,7 @@ function chartTargets(
 /**
  * Compute the over-time chart's bucket-request INPUTS for the active filtered set,
  * WITHOUT awaiting the 3.6s server bucket call. Returns null when the chart should
- * not render (a free-text search, a `relevance_bounded` set — no honest exhaustive
+ * not render (no source selected, a free-text search, a `relevance_bounded` set — no honest exhaustive
  * time-distribution — or no in-scope targets at all). The actual bucket aggregate
  * is loaded client-side post-mount via the `loadExploreBuckets` server action so
  * the feed paints immediately (Linear/Vercel "list instant, chart fills in").
@@ -2887,11 +2887,12 @@ function chartTargets(
  * `filteredSummaries` the old inline load used, so the deferred bars reconcile
  * with the feed's structural scope (chart scope == feed scope), and the gate is
  * the SAME `chartIsVisible` — search-suppression is byte-for-byte preserved, just
- * moved off the await path. The resulting `total` (loaded later) stays the
- * server's exact reachable `extent.count` (count == reachability).
+ * moved off the await path. The resulting `total` is the server's exact count
+ * within the chart's date range.
  */
 function computeBucketRequest(args: {
   descriptor: SetDescriptor;
+  sourceSelected: boolean;
   /**
    * True when the feed is a free-text SEARCH result. The chart is suppressed in
    * that case: the aggregate endpoint structurally cannot scope to the query, so
@@ -2909,7 +2910,7 @@ function computeBucketRequest(args: {
   // Visibility gating: suppress over a set with no honest exhaustive
   // time-distribution (relevance_bounded) AND over any free-text search lens
   // (the aggregate cannot scope to the query). design §4.1 / §5.
-  if (!chartIsVisible(args.descriptor.kind, args.fromSearch)) {
+  if (!args.sourceSelected || !chartIsVisible(args.descriptor.kind, args.fromSearch)) {
     return null;
   }
   const { targets } = chartTargets(args.filteredSummaries, args.filterStreams, args.excludeStreams);
@@ -2927,8 +2928,11 @@ function computeBucketRequest(args: {
   );
   const streams = uniqueStrings(targets.map((t) => t.stream));
 
+  const defaultRange = !args.since && !args.until;
+  const now = Date.now();
   return {
     connections,
+    defaultRange,
     descriptorKind: args.descriptor.kind,
     // EXCLUDED connections: `chartTargets` iterates `filteredSummaries` (the
     // INCLUDE-filtered set) and does NOT drop the `-con:` exclusions, so an
@@ -2942,9 +2946,9 @@ function computeBucketRequest(args: {
     // include scope already narrows it, but passing it keeps the request honest).
     excludeStreams: [...args.excludeStreams],
     fromSearch: args.fromSearch,
-    since: args.since,
+    since: defaultRange ? new Date(now - 30 * 86_400_000).toISOString() : args.since,
     streams,
-    until: args.until,
+    until: defaultRange ? new Date(now).toISOString() : args.until,
   };
 }
 
@@ -3199,6 +3203,7 @@ export async function assembleExplorerData(
     excludeStreams: excludeStreamSet,
     filteredSummaries,
     filterStreams: filterStreamSet,
+    sourceSelected: filterConnectionSet.size > 0,
     fromSearch: feedResult.fromSearch,
     since,
     until,

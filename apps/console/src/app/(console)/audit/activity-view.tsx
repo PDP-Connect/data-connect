@@ -103,7 +103,7 @@ export function readSourcesPhrase(row: NamedAppDay, sources: HistorySource[]): s
 export function activityDayGroups({rows,changes,apps,sources,offset,params={},demo,days=10_000}: {rows:NamedAppDay[];changes:AccessChange[];apps:AppAccess[];sources:HistorySource[];offset:number;params?:Record<string,string|undefined>;demo?:string;days?:number}): ListGroupData[] {
   const byClient = new Map(apps.flatMap(app => app.clientIds.map(id => [id,app] as const)));
   const items = activityItems({rows,changes,apps,sources,params});
-  const appTitle = (app: AppAccess) => apps.some(other => other !== app && other.name === app.name) ? `${app.name} · ${app.place}` : app.name;
+  const appTitle = (app: AppAccess) => app.clientIds.some(isOwnerKey) ? "You" : apps.some(other => other !== app && other.name === app.name) ? `${app.name} · ${app.place}` : app.name;
   return visibleDays(items,days).map(day => ({
     id: day,
     heading: dayLabel(day,offset),

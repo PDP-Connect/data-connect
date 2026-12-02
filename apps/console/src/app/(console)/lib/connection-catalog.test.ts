@@ -1702,3 +1702,8 @@ test("the catalog retains a template whose settings could not be checked", () =>
   assert.equal(entry.deploymentReadiness.state, "unchecked");
   assert.equal(sourceSetupGuidance(entry), "Couldn't check this source's setup. Try again.");
 });
+
+test("catalog entries exposed to setup pages hide package suffixes", () => {
+  const entries = buildOwnerConnectorCatalog([{ connector_id: "example", display_name: "Example (Browser Sign-In)" }], [{ ...ownerTemplate({ connectorKey: "example" }), display_name: "Example (Live Session)" }]);
+  assert.equal(entries[0]?.displayName, "Example");
+});

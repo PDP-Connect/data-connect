@@ -33,6 +33,19 @@ function registration(id = "one", patch: Partial<Registration> = {}): Registrati
     ...patch,
   };
 }
+test("inventory-aware app count excludes retired and unresolved sources", () => {
+  const inventory = new Map(Array.from({ length: 34 }, (_, index) => [`source-${index}`, `Source ${index}`]));
+  const [source] = registration().sources;
+  assert.ok(source);
+  const sources: Registration["sources"] = [...inventory.keys(), "retired"].map(id => ({ ...source, source: { ...source.source, connection_id: id } }));
+  for (let i = 0; i < 5; i++) sources.push({ ...source, source: { ...source.source, id: `missing-${i}`, connector_id: `missing-${i}`, connection_id: null } });
+  const [app] = groupGrantAccessByApp([
+    registration("one", { sources: sources.slice(0, 20) }),
+    registration("two", { sources: sources.slice(20) }),
+  ], Date.now(), [], inventory);
+  assert.ok(app);
+  assert.equal(appSourceCount(app), 34);
+});
 test("Apps shortens a 500-character name without merging distinct registrations", () => {
   const prefix = "W".repeat(499);
   const apps = groupGrantAccessByApp([
@@ -299,4 +312,21 @@ test("a removed source with a later expiry does not set the app's expiry", () =>
   const [app] = groupGrantAccessByApp([{ ...base, sources: [survivor, removed] }], Date.parse("2026-11-30T00:00:00Z"), [], new Map([["mail", "Gmail work"]])) as [AppAccess];
   assert.equal(app?.state, "reading");
   assert.equal(app?.expiresAt, "2026-12-02T00:00:00Z");
+});
+
+test("app and setup guidance use US spelling of recognize", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const apps = await readFile(new URL("./apps-groups.tsx", import.meta.url), "utf8");
+  const setup = await readFile(new URL("../lib/source-setup-presentation.ts", import.meta.url), "utf8");
+  assert.doesNotMatch(apps, /recognis/i);
+  assert.doesNotMatch(setup, /recognis/i);
+});
+
+test("inventory excludes unresolved access from counts and detail rows", () => {
+  const [source] = registration().sources;
+  assert.ok(source);
+  const [app] = groupGrantAccessByApp([registration("one", { sources: [source, { ...source, source: { ...source.source, id: "other", connector_id: "other", connection_id: null } }] })], Date.now(), [], new Map([["mail", "Mail"]]));
+  assert.ok(app);
+  assert.equal(appSourceCount(app), 1);
+  assert.equal(deriveAppReadingView(app, []).currentRows.length, 1);
 });

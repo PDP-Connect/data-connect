@@ -2226,6 +2226,7 @@ export interface DeploymentDiagnostics {
     total_bytes: number | null;
     mount_label?: string;
   }>;
+  mcp_resource?: string | null;
   environment: ReadonlyArray<{
     name: string;
     value: string | null;

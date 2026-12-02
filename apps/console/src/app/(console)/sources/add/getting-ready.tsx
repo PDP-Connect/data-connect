@@ -40,6 +40,7 @@ export function GettingReadyBody({ name, onRetry, view }: {
     <div data-testid="getting-ready" role="status">
       <ConnectWorkingMark label={view.kind === "installing" ? "Installing" : "Checking"} />
       <p className="text-foreground">{view.kind === "installing" ? gettingReadyCopy.installing(name) : gettingReadyCopy.checking(name)}</p>
+      {view.kind === "installing" ? <p>The first time this can take up to a minute. The form opens by itself when it is ready.</p> : null}
     </div>
   );
 }

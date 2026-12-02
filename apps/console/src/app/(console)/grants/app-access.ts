@@ -41,6 +41,7 @@ export interface AppAccess {
     neverRead?: boolean;
   })[];
   sources: string[];
+  sourceCount?: number;
   state: "reading" | "stopped" | "waiting";
   status: string | null;
   stoppedAt: string | null;
@@ -269,7 +270,7 @@ export function groupGrantAccessByApp(
       const expanded = app.sourceAccess.flatMap(row => {
         const ids = row.all_accounts ? (row.connection_ids ?? []).filter(id => sourceNames.has(id)) : [];
         if (!ids.length) {
-          return !row.all_accounts && (!row.source.connection_id || sourceNames.has(row.source.connection_id)) ? [row] : [];
+          return !row.all_accounts && !!row.source.connection_id && sourceNames.has(row.source.connection_id) ? [row] : [];
         }
         return ids.map(id => ({ ...row, all_accounts: false, connection_ids: [id], source: { ...row.source, connection_id: id } }));
       });
@@ -290,6 +291,7 @@ export function groupGrantAccessByApp(
         }
       }
       app.sourceAccess = rows;
+      app.sourceCount = [...appConnectionIds(app)].filter(id => inventory.has(id)).length;
       if (app.state === "reading" && !rows.some((row) => row.in_force)) {
         // Every in-force source was dropped by the inventory (removed): no current read remains.
         app.state = "stopped";

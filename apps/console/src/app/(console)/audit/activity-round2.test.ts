@@ -20,6 +20,15 @@ test("access changes resolve service aliases through the shared source name",()=
  assert.equal(sentence,`You allowed ${app.name} to read WhatsApp (web).`);
 });
 
+test("activity names a source by its display name for reads and access changes", () => {
+ const app=buildAppPractice("one").apps.at(0); assert.ok(app);
+ const sources=[{id:"connection",connector:"strava",name:"strava",serviceName:"Strava"}];
+ const change={id:"event",trace_id:"trace",day:"2026-11-25",at:"2026-11-25T12:00:00Z",client_id:"client",change:"allowed",source_id:"strava",source_kind:"connector",connection_id:"connection"} as const;
+ const row={app,client_id:"client",day:change.day,reads:1,across_sources:0,last_at:change.at,permission_refusals:0,sources:[{source_id:"strava",connection_id:"connection",source_kind:"connector",reads:1,records:1,last_at:null}]} as never;
+ assert.equal(changeSentence(change,app,sources),`You allowed ${app.name} to read Strava.`);
+ assert.equal(readSourcesPhrase(row,sources),"Strava");
+});
+
 test("picker offers current apps and every app that once could read, not only those on the one-day page",()=>{
  const base=buildAppPractice("one").apps.at(0) as NonNullable<ReturnType<typeof buildAppPractice>["apps"][number]>;
  const apps=[base,{...base,name:"Read six days ago",hrefId:"former",clientIds:["former"],state:"stopped" as const,neverRead:false},{...base,name:"Never read",hrefId:"never",clientIds:["never"],state:"stopped" as const,neverRead:true},{...base,name:"Waiting",hrefId:"waiting",clientIds:["waiting"],state:"waiting" as const}];
@@ -158,4 +167,16 @@ test("a long account name stays whole in the label; the entry wraps", () => {
   const label = readSourceName(sources as never, "c1", "gmail");
   assert.equal(label, "Gmail - avery.rivera-with-a-long-account-name@example.com");
   assert.equal(readSourceName(sources as never, "c2", "gmail"), "Gmail - two@example.com");
+});
+
+test("owner reads say You and an empty earlier group leaves pagination available", () => {
+  const [base] = buildAppPractice("one").apps;
+  assert.ok(base);
+  const owner = { ...base, name: "You (owner key)", clientIds: ["pdpp-polyfill-owner-bootstrap"] };
+  const row = { app: owner, client_id: "pdpp-polyfill-owner-bootstrap", day: "2026-11-25", reads: 105, across_sources: 0, last_at: "2026-11-25T12:00:00Z", permission_refusals: 0, sources: [] } as never;
+  const html = renderToStaticMarkup(React.createElement(ActivityView, { apps: [owner], rows: [row], changes: [], sources: [], offset: 0, beforeDay: "2026-11-24", loadMore: async () => ({content: null, next: null}) }));
+  assert.match(html, /You searched across your data sources · 105 times/);
+  assert.doesNotMatch(html, /owner key/);
+  assert.doesNotMatch(html, /<h[1-6][^>]*>Earlier<\/h[1-6]>/);
+  assert.match(html, />Earlier<\/button>/);
 });

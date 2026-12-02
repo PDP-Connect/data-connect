@@ -66,7 +66,6 @@ import {
   explorerPeekParam,
   type RecordsExplorerData,
 } from "@pdpp/operator-ui/components/views/records-explorer-view";
-import type { BucketSeries } from "@pdpp/operator-ui/explore/over-time-chart";
 import { descriptorHasMore, descriptorNextCursor, legalSortOptions } from "@pdpp/operator-ui/explore/set-descriptor";
 import Link, { useLinkStatus } from "next/link";
 import { useRouter } from "next/navigation";
@@ -89,6 +88,7 @@ import {
 import { RecordInspector } from "../components/record-inspector.tsx";
 import { ConnectorMark } from "../components/connector-mark.tsx";
 import { loadExploreBuckets } from "./actions.ts";
+import { ChartLoadNotice, useChartLoadState } from "./use-chart-load-state.tsx";
 import {
   activeRangeKey,
   buildCompleteStreamHref,
@@ -2679,76 +2679,14 @@ export function ExploreCanvas({
   const [pendingKind, setPendingKind] = useState<PendingKind>(null);
 
   // ── Deferred over-time chart band (the ~7s-Explore fix) ──
-  // The bucket aggregate (`/_ref/explore/records/buckets`) counts the full corpus
-  // by month — a 3.6s scan that BLOCKED first paint when the server component
-  // awaited it. The assembler now returns `data.bucketRequest` (the computed scope,
-  // or null when suppressed: search / relevance_bounded / no targets) WITHOUT
+  // The assembler returns `data.bucketRequest` (the selected source and date scope,
+  // or null when suppressed: no source / search / relevance_bounded / no targets) WITHOUT
   // awaiting the call, and we load the band here post-mount (Linear/Vercel "list
-  // instant, chart fills in"). A SEPARATE transition keeps this off the navigation
-  // `isPending` path so fetching the chart never dims/blocks the feed.
-  // The latest request lives in a ref so the effect can read it without taking the
-  // (per-render fresh) object as a dependency — the effect keys on the SERIALIZED
-  // scope below, so it re-fetches only when the structural scope/window changes.
-  const bucketRequestRef = useRef(data.bucketRequest);
-  bucketRequestRef.current = data.bucketRequest;
-  // Stable identity for the request scope: a new SSR render hands a fresh object
-  // each time, so we key on the serialized scope, not object identity. Null when
-  // suppressed (search / relevance_bounded / no targets) — drives the effect.
+  // instant, chart fills in"). Chart loading does not dim or block the feed.
   const bucketRequestKey = data.bucketRequest ? JSON.stringify(data.bucketRequest) : null;
-  // The loaded band is STAMPED with the scope-key it was loaded for, so the render
-  // can prove a series belongs to the CURRENT scope (never paint a prior scope's
-  // bars across a same-route nav, even for the one paint before the effect runs).
-  // `series: null` with a matching key = an honest "loaded, no chart" (a read
-  // fault, or a genuinely empty distribution) — NOT a pending state, so the
-  // skeleton never spins forever. SSR seed: `data.bucketSeries` is always null
-  // now (the assembler defers the load), so the band always starts pending.
-  const [loadedBand, setLoadedBand] = useState<{ key: string; series: BucketSeries | null } | null>(null);
-  const [, startChartTransition] = useTransition();
-  useEffect(() => {
-    // A soft same-route push preserves this component's state across the SSR
-    // re-render. The render gates on `loadedBand.key === bucketRequestKey`, so a
-    // scope change shows the skeleton immediately (the stale band no longer
-    // matches) without a flash — but we still clear here so a mid-flight load for
-    // the OLD scope can't land and stamp itself stale.
-    if (bucketRequestKey === null) {
-      // Suppressed (search / relevance_bounded / no targets): no chart, no request.
-      setLoadedBand(null);
-      return;
-    }
-    const request = bucketRequestRef.current;
-    if (!request) {
-      setLoadedBand(null);
-      return;
-    }
-    let cancelled = false;
-    startChartTransition(() => {
-      loadExploreBuckets(request)
-        // A read fault degrades to a "loaded, no chart" band (series null, current
-        // key) — the skeleton resolves to nothing rather than spinning forever.
-        .catch(() => null)
-        .then((series) => {
-          if (!cancelled) {
-            setLoadedBand({ key: bucketRequestKey, series });
-          }
-        });
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [bucketRequestKey]);
-  // The band to render: only when it was loaded for the CURRENT scope-key. A stale
-  // band (prior scope) or a not-yet-loaded scope ⇒ no chart this paint.
-  const { bucketSeries: demoSeries } = data;
-  let bucketSeries: BucketSeries | null;
-  if (demoState !== undefined) {
-    bucketSeries = demoSeries;
-  } else if (loadedBand && loadedBand.key === bucketRequestKey) {
-    bucketSeries = loadedBand.series;
-  } else {
-    bucketSeries = null;
-  }
-  // Pending = a request is live (non-null key) and no band for THIS key has landed.
-  const bucketBandPending = demoState === undefined && bucketRequestKey !== null && !(loadedBand && loadedBand.key === bucketRequestKey);
+  const chartLoad = useChartLoadState(bucketRequestKey, data.bucketRequest, loadExploreBuckets);
+  const bucketSeries = demoState !== undefined ? data.bucketSeries : chartLoad.status === "loaded" ? chartLoad.series : null;
+  const bucketBandPending = demoState === undefined && (chartLoad.status === "pending" || chartLoad.status === "slow");
 
   const [sourcesSheetOpen, setSourcesSheetOpen] = useState(demoOpen === "data-sources");
   const phoneFilters = useSyncExternalStore(subscribeToFilterViewport, usesPhoneFilters, () => false);
@@ -3564,12 +3502,9 @@ export function ExploreCanvas({
             until={data.until}
           />
         ) : null}
-        {/* While the deferred band loads, hold a height-matched skeleton — but ONLY
-            while genuinely PENDING (a live request for the current scope whose band
-            has not landed). A loaded-but-empty/failed band resolves to null (NOT a
-            forever-spinning skeleton), and search / relevance_bounded / no-targets ⇒
-            null bucketRequest ⇒ no request ⇒ render nothing (prior suppression). */}
+        {/* Keep the band height while the current scope loads. */}
         {!feedStateOnly && bucketBandPending ? <ChartSkeleton /> : null}
+        {!feedStateOnly && demoState === undefined ? <ChartLoadNotice status={chartLoad.status} retry={chartLoad.retry} /> : null}
 
         <FeedBody
           chips={chips}

@@ -55,6 +55,8 @@ interface StartServerOptions {
   asPort?: number;
   dbPath?: string;
   quiet?: boolean;
+  referenceMode?: string;
+  referenceOrigin?: string;
   rsPort?: number;
   semanticRetrievalSupported?: boolean;
 }
@@ -774,6 +776,8 @@ test("/_ref/deployment returns a structured report with zero participation by de
     asPort: 0,
     dbPath: ":memory:",
     quiet: true,
+    referenceMode: "direct",
+    referenceOrigin: "http://localhost:7662",
     rsPort: 0,
   });
   try {
@@ -781,6 +785,13 @@ test("/_ref/deployment returns a structured report with zero participation by de
       `http://localhost:${server.asPort}/_ref/deployment`
     );
     assert.equal(resp.status, 200);
+
+    const metadata = await fetchJson<{ resource: string }>(
+      `http://localhost:${server.rsPort}/.well-known/oauth-protected-resource/mcp`
+    );
+    assert.equal(metadata.resp.status, 200);
+    assert.equal(body.mcp_resource, metadata.body.resource);
+    assert.equal(body.mcp_resource, `http://localhost:${server.rsPort}/mcp`);
 
     // Structural shape.
     assert.ok(body.semantic);
