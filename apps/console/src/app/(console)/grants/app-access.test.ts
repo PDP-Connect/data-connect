@@ -33,6 +33,19 @@ function registration(id = "one", patch: Partial<Registration> = {}): Registrati
     ...patch,
   };
 }
+test("inventory-aware app count excludes retired and unresolved sources", () => {
+  const inventory = new Map(Array.from({ length: 34 }, (_, index) => [`source-${index}`, `Source ${index}`]));
+  const [source] = registration().sources;
+  assert.ok(source);
+  const sources: Registration["sources"] = [...inventory.keys(), "retired"].map(id => ({ ...source, source: { ...source.source, connection_id: id } }));
+  for (let i = 0; i < 5; i++) sources.push({ ...source, source: { ...source.source, id: `missing-${i}`, connector_id: `missing-${i}`, connection_id: null } });
+  const [app] = groupGrantAccessByApp([
+    registration("one", { sources: sources.slice(0, 20) }),
+    registration("two", { sources: sources.slice(20) }),
+  ], Date.now(), [], inventory);
+  assert.ok(app);
+  assert.equal(appSourceCount(app), 34);
+});
 test("Apps shortens a 500-character name without merging distinct registrations", () => {
   const prefix = "W".repeat(499);
   const apps = groupGrantAccessByApp([
