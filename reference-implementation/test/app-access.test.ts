@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import * as spine from "../lib/spine.ts";
-import { postgresListAppAccess } from "../lib/postgres-spine.ts";
+import { APP_ACCESS_EVENTS_SQL, postgresListAppAccess } from "../lib/postgres-spine.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
@@ -19,6 +19,9 @@ import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const NOW = "2026-11-25T00:00:00.000Z";
 const ISSUED = "2025-01-01T00:00:00.000Z";
+test("app access aggregates events without a per-grant lateral subquery", () => {
+  assert.doesNotMatch(APP_ACCESS_EVENTS_SQL, /\bLATERAL\b/i);
+});
 type Write = (sql: string, values: (string | null)[]) => Promise<unknown>;
 
 test("hosted CIMD package children persist the resolved display without changing registered clients", async () => {
@@ -333,6 +336,28 @@ test("Postgres app access equals SQLite for the same persisted fixtures", {
         );
       });
       assert.deepEqual(await postgresListAppAccess("owner_apps", NOW), expected);
+      await postgresQuery(`INSERT INTO grants(grant_id, subject_id, client_id, grant_json, access_mode, issued_at)
+        VALUES ('empty_access', 'owner_apps', 'app', '{}', 'continuous', $1)`, [ISSUED]);
+      for (const [eventType, at] of [
+        ["disclosure.served", "2025-01-01T00:00:00.000Z"],
+        ["grant.revoked", "2025-01-02T00:00:00.000Z"],
+        ["disclosure.served", "2027-01-01T00:00:00.000Z"],
+      ] as const) {
+        await spine.emitSpineEvent({ event_type: eventType, grant_id: "removed", object_type: "grant", object_id: "removed", status: "succeeded", occurred_at: at });
+      }
+      const values = ["owner_apps", "2026-11-18T00:00:00.000Z", NOW];
+      const old = await postgresQuery(`SELECT g.grant_id, reads.* FROM grants g
+        CROSS JOIN LATERAL (SELECT e.connector_instance_id,
+          MAX(CASE WHEN e.event_type = 'disclosure.served' THEN e.occurred_at END) AS last_read_at,
+          MAX(CASE WHEN e.event_type = 'grant.revoked' THEN e.occurred_at END) AS revoked_at,
+          COUNT(*) FILTER (WHERE e.event_type = 'disclosure.served' AND e.occurred_at >= $2 AND e.occurred_at <= $3) AS reads_last_7_days
+          FROM spine_events e WHERE e.grant_id = g.grant_id
+            AND e.event_type IN ('disclosure.served', 'grant.revoked') GROUP BY e.connector_instance_id
+        ) reads WHERE g.subject_id = $1`, values);
+      const current = await postgresQuery(APP_ACCESS_EVENTS_SQL, values);
+      assert.ok(current.rows.length > 0);
+      const sorted = (rows: unknown[]) => rows.sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+      assert.deepEqual(sorted(current.rows), sorted(old.rows));
     },
   );
 });

@@ -21,16 +21,13 @@ import {
   writePostgresRunHistoryForSpineEvent,
 } from "../server/stores/run-history-writer.ts";
 
-export const APP_ACCESS_EVENTS_SQL = `SELECT g.grant_id, reads.* FROM grants g
-  CROSS JOIN LATERAL (SELECT e.connector_instance_id,
+export const APP_ACCESS_EVENTS_SQL = `SELECT g.grant_id, e.connector_instance_id,
   MAX(CASE WHEN e.event_type = 'disclosure.served' THEN e.occurred_at END) AS last_read_at,
   MAX(CASE WHEN e.event_type = 'grant.revoked' THEN e.occurred_at END) AS revoked_at,
   COUNT(*) FILTER (WHERE e.event_type = 'disclosure.served' AND e.occurred_at >= $2 AND e.occurred_at <= $3) AS reads_last_7_days
-  FROM spine_events e
-  WHERE e.grant_id = g.grant_id
-    AND e.event_type IN ('disclosure.served', 'grant.revoked')
-  GROUP BY e.connector_instance_id
-  ) reads WHERE g.subject_id = $1`;
+  FROM spine_events e JOIN grants g ON e.grant_id = g.grant_id
+  WHERE g.subject_id = $1 AND e.event_type IN ('disclosure.served', 'grant.revoked')
+  GROUP BY g.grant_id, e.connector_instance_id`;
 
 export async function postgresListAppAccess(
   subjectId: string,
