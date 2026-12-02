@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useRouter } from "next/navigation"
-import { useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { requestOwnerPasswordWindowAction } from "./owner-password-first-setup-actions.ts"
 import {
   changeOwnerPasswordAction,
@@ -44,6 +44,15 @@ export function OwnerPasswordSetting({
   // Enter in a password field submits even while the button is disabled, and
   // two Enters in one tick both read busy as false. A ref closes both.
   const submitting = useRef(false)
+
+  useEffect(() => {
+    if (source !== "desktop" || !canReveal || practice) return
+    function onPasswordWindowClosed() {
+      router.refresh()
+    }
+    window.addEventListener("dataconnect:password-window-closed", onPasswordWindowClosed)
+    return () => window.removeEventListener("dataconnect:password-window-closed", onPasswordWindowClosed)
+  }, [canReveal, practice, router, source])
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -101,8 +110,6 @@ export function OwnerPasswordSetting({
         )
         return
       }
-      setMessage("Password window opened.")
-      router.refresh()
     } catch {
       setMessage(
         "Could not open the password window. Try again."
@@ -137,7 +144,7 @@ export function OwnerPasswordSetting({
           onClick={() => void requestDesktopChange()}
           type="button"
         >
-          {busy ? "Checking…" : "Change password"}
+          {busy ? "Opening…" : passwordSet ? "Change password" : "Set a password"}
         </Button>
       </div>
     )
