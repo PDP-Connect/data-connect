@@ -92,6 +92,9 @@ export const HOSTED_MCP_DEFAULT_GRANT_DURATION_ID = HOSTED_MCP_DEFAULT_GRANT_EXP
 
 const DURATION_ERROR = "Choose how long this access should last.";
 
+/** The refusal for a request whose length fields disagree, or that arrives where a length can no longer change. */
+export const GRANT_DURATION_OUT_OF_DATE = "This page is out of date. Start again to choose how long this access should last.";
+
 /**
  * Expand a posted `grant_duration` into the `access_mode` and `grant_expiry`
  * the approval path validates, or say why it cannot.
@@ -102,6 +105,10 @@ const DURATION_ERROR = "Choose how long this access should last.";
  * either older field is refused: honouring one over the other could grant
  * longer than the person chose on either, so the only safe answer is to start
  * again. An unknown value is an error, never a default.
+ *
+ * Every route that can issue calls this on its body, so none can ignore the
+ * field. Routes that take a decision already saved (the two-step confirm)
+ * refuse the field outright instead: see `refusesGrantDuration`.
  */
 export function expandGrantDuration(
   body: Record<string, unknown>
@@ -111,7 +118,7 @@ export function expandGrantDuration(
   }
   const hasOlderField = (value: unknown) => value !== undefined && !(typeof value === "string" && value.trim() === "");
   if (hasOlderField(body.access_mode) || hasOlderField(body.grant_expiry)) {
-    return { error: "This page is out of date. Start again to choose how long this access should last." };
+    return { error: GRANT_DURATION_OUT_OF_DATE };
   }
   const submitted = typeof body.grant_duration === "string" ? body.grant_duration.trim() : "";
   const choice = HOSTED_MCP_GRANT_DURATION_CHOICES.find((candidate) => candidate.id === submitted);
@@ -248,4 +255,13 @@ export function describeGrantExpiry(expiresAt: string | null, formatDate: (iso: 
     return "No scheduled end date.";
   }
   return `Access ends ${formatDate(expiresAt)}.`;
+}
+
+/**
+ * True when a request carries `grant_duration` where the length is already
+ * fixed (the two-step confirm). Such a request must be refused, not ignored:
+ * the person sent a length the server will not apply.
+ */
+export function refusesGrantDuration(body: Record<string, unknown>): boolean {
+  return body.grant_duration !== undefined;
 }

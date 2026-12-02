@@ -954,6 +954,7 @@ function pickerConsentAcceptBody({
   clientId,
   chosen,
   accessMode = "continuous",
+  grantExpiry = model.grantExpiry.defaultId,
   reviewDigest,
   streamFields,
 }: {
@@ -961,6 +962,7 @@ function pickerConsentAcceptBody({
   clientId: string;
   chosen: Array<{ source: PickerConsentSource; streams: PickerConsentStream[] }>;
   accessMode?: string;
+  grantExpiry?: string;
   reviewDigest?: string;
   streamFields?: Record<string, string[]>;
 }): Record<string, unknown> {
@@ -969,7 +971,7 @@ function pickerConsentAcceptBody({
     decision_digest: computeHostedMcpDecisionDigest({
       accessMode,
       clientId,
-      grantExpiry: model.grantExpiry.defaultId,
+      grantExpiry,
       sources: chosen.map(({ source, streams }) => ({
         sourceKey: source.id,
         streams: streams.map((stream) => ({
@@ -978,7 +980,7 @@ function pickerConsentAcceptBody({
         })),
       })),
     }),
-    grant_expiry: model.grantExpiry.defaultId,
+    grant_expiry: grantExpiry,
     review_digest: reviewDigest ?? model.reviewDigest,
     source_id: chosen.map(({ source }) => source.id),
     stream: chosen.flatMap(({ streams }) => streams.map((stream) => stream.id)),
@@ -4678,6 +4680,114 @@ async function testDurationChoices(t: TestContext, postgresUrl?: string) {
       const response = await exchangePackageCode({ asUrl, client, params });
       assert.equal(response.status, 400);
       assert.equal(response.headers.get("location"), null);
+    });
+
+    // Every route that reads the length must see the new field. The console's
+    // accept route builds its body from named fields, so it has to carry
+    // `grant_duration` through to the same expansion the form route uses.
+    async function acceptOnChallenge(tag: string, shape: (model: PickerConsentModel, base: Record<string, unknown>) => Record<string, unknown>) {
+      const verifier = randomBytes(32).toString("base64url");
+      const challenge = await startPickerConsentChallenge({ asUrl, clientId: client.client_id, codeChallenge: pkceChallenge(verifier), state: tag });
+      const model = await fetchPickerConsentModel(asUrl, challenge);
+      const chosen = everyPickerConsentSource(model);
+      const base = pickerConsentAcceptBody({ chosen, clientId: client.client_id, model });
+      const approvedAt = Date.now();
+      const response = await postPickerConsentChallenge(asUrl, challenge, "accept", shape(model, { ...base, chosen }));
+      return { approvedAt, response, verifier };
+    }
+    const acceptBody = (model: PickerConsentModel, base: Record<string, unknown>, fields: { accessMode?: string; grantExpiry?: string; digestTerms: { accessMode: string; grantExpiry: string }; duration?: string }) => {
+      const chosen = base.chosen as ReturnType<typeof everyPickerConsentSource>;
+      const built = pickerConsentAcceptBody({ chosen, clientId: client.client_id, model, accessMode: fields.digestTerms.accessMode, grantExpiry: fields.digestTerms.grantExpiry });
+      delete built.access_mode;
+      delete built.grant_expiry;
+      if (fields.accessMode !== undefined) built.access_mode = fields.accessMode;
+      if (fields.grantExpiry !== undefined) built.grant_expiry = fields.grantExpiry;
+      if (fields.duration !== undefined) built.grant_duration = fields.duration;
+      return built;
+    };
+
+    await t.test("the console's accept route refuses the new field beside either old field, and stores nothing", async () => {
+      for (const choice of DURATION_CHOICES) {
+        for (const old of [
+          { accessMode: choice.old.access_mode, grantExpiry: choice.old.grant_expiry },
+          { accessMode: "continuous", grantExpiry: "never" },
+          { accessMode: "continuous" },
+          { grantExpiry: "never" },
+        ]) {
+          const before = await countGrantPackagesForOwner();
+          // The digest matches the OLD fields, as a client that sent both would compute it.
+          const { response } = await acceptOnChallenge(`mix-${choice.id}`, (model, base) =>
+            acceptBody(model, base, {
+              ...old,
+              digestTerms: { accessMode: old.accessMode ?? "continuous", grantExpiry: old.grantExpiry ?? "" },
+              duration: choice.id,
+            })
+          );
+          assert.equal(response.status, 400, `${choice.id} with ${JSON.stringify(old)}: ${JSON.stringify(response.body)}`);
+          assert.match(String(response.body.error_description), /out of date/);
+          assert.equal(await countGrantPackagesForOwner(), before, "nothing is stored");
+        }
+      }
+    });
+
+    for (const choice of DURATION_CHOICES) {
+      await t.test(`${choice.id}: the console's accept route issues with the one field what it issues with the two old fields`, async () => {
+        const run = async (fields: Parameters<typeof acceptBody>[2]) => {
+          const { approvedAt, response, verifier } = await acceptOnChallenge(`acc-${choice.id}`, (model, base) => acceptBody(model, base, fields));
+          assert.equal(response.status, 200, `${JSON.stringify(fields)} ${JSON.stringify(response.body)}`);
+          return (await grantsFromCode(asUrl, client, verifier, stringField(response.body, "redirect_url"))).map((grant) => grantShape(grant, approvedAt));
+        };
+        const before = await run({ accessMode: choice.old.access_mode, grantExpiry: choice.old.grant_expiry, digestTerms: { accessMode: choice.old.access_mode, grantExpiry: choice.old.grant_expiry } });
+        const after = await run({ duration: choice.id, digestTerms: choice.digest });
+        assert.deepEqual(after, before);
+        assert.equal(after[0]?.stable.access_mode, choice.mode);
+      });
+    }
+
+    await t.test("the console's accept route refuses an unknown length", async () => {
+      for (const bad of ["7d", "", "once", 24]) {
+        const before = await countGrantPackagesForOwner();
+        const { response } = await acceptOnChallenge("bad-accept", (model, base) => acceptBody(model, base, { duration: bad as string, digestTerms: { accessMode: "continuous", grantExpiry: "90d" } }));
+        assert.equal(response.status, 400, JSON.stringify(bad));
+        assert.equal(await countGrantPackagesForOwner(), before);
+      }
+    });
+
+    await t.test("the two-step confirm refuses the new field and issues nothing, then still honours the saved choice", async () => {
+      const verifier = randomBytes(32).toString("base64url");
+      const params = buildHostedMcpPickerForm({
+        challenge: pkceChallenge(verifier),
+        client,
+        grantDuration: { digestTerms: { accessMode: "continuous", grantExpiry: "1y" }, value: "1y" },
+        sourceSelections: [{ connectorId: spotify.connector_id, streamNames: spotify.streams.map((s) => s.name) }],
+        state: "confirm-field",
+      });
+      await bindHostedMcpConsentChallenge(asUrl, params);
+      const challenge = mustExist(params.get("consent_challenge"), "challenge");
+      const model = await fetchPickerConsentModel(asUrl, challenge);
+      assert.equal((await fetch(`${asUrl}/oauth/authorize/mcp-package?consent_challenge=${encodeURIComponent(challenge)}&native=1`)).status, 200);
+      params.delete("decision_digest");
+      params.set("decision", "allow");
+      params.set("review_digest", model.reviewDigest);
+      const review = await fetch(`${asUrl}/oauth/authorize/mcp-package`, { body: params.toString(), headers: { "Content-Type": "application/x-www-form-urlencoded" }, method: "POST", redirect: "manual" });
+      const page = await review.text();
+      const nonce = mustExist(/name="confirmation_nonce" value="([^"]+)"/.exec(page)?.[1] ?? /value="([^"]+)" name="confirmation_nonce"/.exec(page)?.[1], "a confirmation reference");
+      const before = await countGrantPackagesForOwner();
+      const confirm = (extra: Array<[string, string]>) => fetch(`${asUrl}/oauth/authorize/mcp-package/confirm`, {
+        body: new URLSearchParams([["confirmation_nonce", nonce], ["consent_challenge", challenge], ...extra]).toString(),
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        method: "POST",
+        redirect: "manual",
+      });
+      for (const extra of [[["grant_duration", "never"]], [["grant_duration", "1y"]], [["grant_duration", ""]]] as Array<Array<[string, string]>>) {
+        assert.equal((await confirm(extra)).status, 400, JSON.stringify(extra));
+      }
+      assert.equal(await countGrantPackagesForOwner(), before, "a refused confirm issues nothing");
+      const approvedAt = Date.now();
+      const confirmed = await confirm([]);
+      assert.equal(confirmed.status, 302, "the refusal did not spend the saved decision");
+      const [grant] = await grantsFromCode(asUrl, client, verifier, confirmed.headers.get("location"));
+      assert.equal(grantShape(mustExist(grant, "a grant"), approvedAt).expiresIn, Math.round(365 * DAY_MS / 60_000) * 60_000, "it is the saved 1 year");
     });
   } finally {
     await closeServer(server);

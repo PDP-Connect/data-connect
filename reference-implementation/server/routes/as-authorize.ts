@@ -35,7 +35,7 @@ import type {
 } from "./as-consent-ui-helpers.ts";
 import { buildAuthorizationResponseUrl } from "../authorization-response.ts";
 import { OWNER_CSRF_FIELD_NAME } from "../owner-csrf.ts";
-import { expandGrantDuration, HOSTED_MCP_DEFAULT_GRANT_EXPIRY_ID, HOSTED_MCP_GRANT_EXPIRY_OPTIONS, resolveGrantExpiry } from "../hosted-mcp-grant-expiry.ts";
+import { expandGrantDuration, GRANT_DURATION_OUT_OF_DATE, HOSTED_MCP_DEFAULT_GRANT_EXPIRY_ID, HOSTED_MCP_GRANT_EXPIRY_OPTIONS, refusesGrantDuration, resolveGrantExpiry } from "../hosted-mcp-grant-expiry.ts";
 import { isLocalMcpResource, withHostedMcpGrantVersion } from "../hosted-mcp-grant-version.ts";
 import {
   type StreamScopeError,
@@ -1486,8 +1486,8 @@ function submittedStreamFields(value: unknown): Map<string, string[]> {
  * This is a TRANSLATION, not a validation: it maps `source_id` / `stream`
  * (owner-facing ids the challenge model published) onto the opaque
  * `selection` / `stream` encodings the approval path expects, and passes
- * `access_mode`, `grant_expiry`, `review_digest`, and `decision_digest`
- * straight through. Everything that decides whether this approval is
+ * `access_mode`, `grant_expiry`, `grant_duration`, `review_digest`, and
+ * `decision_digest` straight through. Everything that decides whether this approval is
  * ALLOWED — digest freshness, access-mode vocabulary, expiry bounds, stream
  * eligibility — is checked downstream against a fresh resolve, exactly as it
  * is for the form POST.
@@ -1564,6 +1564,9 @@ async function buildChallengeApprovalBody(
     ...scopeInputs,
     access_mode: submitted.access_mode,
     decision_digest: submitted.decision_digest,
+    // Carried through so the shared expansion in the approval handler sees it
+    // (and refuses it beside either older field) exactly as on the form route.
+    grant_duration: submitted.grant_duration,
     grant_expiry: submitted.grant_expiry,
     review_digest: submitted.review_digest,
     selection,
@@ -1819,6 +1822,8 @@ export function mountAsAuthorize(app: AppLike, ctx: MountAsAuthorizeContext): vo
       const ownerSubjectId = ownerSubjectIdFromRequest(req);
       const challenge = await consentChallengeStore.readPending(id, ownerSubjectId);
       if (!challenge) return ctx.oauthError(res, 404, "not_found", "Unknown or expired consent challenge");
+      // The saved decision fixes the length; a posted length would be ignored, so refuse it.
+      if (refusesGrantDuration(body)) return ctx.oauthError(res, 400, "invalid_request", GRANT_DURATION_OUT_OF_DATE);
       const review = challenge.nativeReview;
       const decision = review?.decision as NativeMcpDecision | undefined;
       const nonce = body.confirmation_nonce;
