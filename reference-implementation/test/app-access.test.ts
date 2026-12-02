@@ -669,3 +669,24 @@ test("grant access merges exact registry aliases and preserves unrelated identit
   assert.deepEqual(mail?.active_grant_ids, ["0", "1"]);
   assert.deepEqual(mail?.kinds, ["messages"]);
 });
+
+test("a source is marked only when all its active access is single use", () => {
+  const grant = (id: string, mode: string, status = "active") => ({
+    grant_id: id,
+    client_id: "app",
+    status,
+    issued_at: ISSUED,
+    expires_at: null,
+    grant_json: { access_mode: mode, source: { kind: "connector", id: "mail" }, streams: [{ name: "messages" }] },
+    storage_binding_json: { connector_id: "mail" },
+    trust_signal_json: null,
+    metadata_json: null,
+  });
+  const project = (rows: ReturnType<typeof grant>[]) => projectAppAccess(rows, [], [], [], NOW)[0]?.sources[0];
+  const oneSession = grant("once", "single_use");
+  const ongoing = grant("ongoing", "continuous");
+  assert.equal(project([oneSession])?.one_session, true);
+  assert.equal(project([oneSession, ongoing])?.one_session, undefined);
+  assert.equal(project([ongoing, oneSession])?.one_session, undefined);
+  assert.equal(project([grant("old", "continuous", "revoked"), oneSession])?.one_session, true);
+});

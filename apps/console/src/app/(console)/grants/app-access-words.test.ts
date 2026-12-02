@@ -56,3 +56,12 @@ test("a request from an app with no name is never described by 'not verified' al
   );
   assert.equal(pendingClientLine(null, now), "not verified");
 });
+
+test("permission expiry uses the viewer's zone at expiry across daylight saving", async () => {
+  const { appAccessEndLine } = await import("./app-access-words.ts");
+  const now = Date.parse("2026-03-07T15:00:00Z");
+  const expiry = "2026-03-08T15:00:00Z";
+  assert.equal(appAccessEndLine(expiry, { offset: -360, timeZone: "America/Chicago" }, now), "Ends 8 Mar 2026 at 10:00");
+  assert.equal(appAccessEndLine(expiry, { offset: -360 }, now), "Ends 8 Mar 2026 at 09:00");
+  assert.equal(appAccessEndLine(null, { offset: -360 }, now), "No scheduled end date");
+});

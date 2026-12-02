@@ -1,6 +1,6 @@
 "use client";
 import { navTrail } from "../../components/navigation-trail.ts";
-import { appAccessKinds } from "../app-access-words.ts";
+import { appAccessEndLine, appAccessKinds } from "../app-access-words.ts";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import Link from "next/link";
@@ -24,7 +24,7 @@ export function AppPage({
 }: {
   app: AppAccess;
   demo?: string;
-  recent?: Parameters<typeof RecentReading>[0];
+  recent?: Parameters<typeof RecentReading>[0] & { timeZone?: string };
 }) {
   const hasRecentReading = Boolean(recent?.rows.length || recent?.records?.length || recent?.recordsFailed);
   const offset = recent?.offset ?? app.offset ?? -new Date().getTimezoneOffset();
@@ -117,6 +117,9 @@ export function AppPage({
             const kinds = appAccessKinds(source);
             const canRead = reading;
             const lines = [kinds.length > 5 ? `${kinds.slice(0, 3).join(", ")} and ${kinds.length - 3} more` : kinds.join(", ")];
+            if (reading && source.in_force && source.one_session) {
+              lines.push(appAccessEndLine(source.expires_at, { offset, timeZone: recent?.timeZone }));
+            }
             return (
               <Row
                 action={canRead ? (
@@ -131,7 +134,7 @@ export function AppPage({
                 label="source"
                 mark={<ConnectorMark connectorId={source.source.connector_id || source.source.id} name={name} />}
                 name={sourceHref ? <Link href={sourceHref}>{source.accountNames?.join(", ") || name}</Link> : source.accountNames?.join(", ") || name}
-                second={lines.join(" · ")}
+                second={lines.filter(Boolean).join(" · ")}
               >
                 {question(
                   key,

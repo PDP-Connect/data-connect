@@ -10,19 +10,26 @@ let refreshes = 0;
 mock.module("next/navigation",{exports:{useRouter:()=>({refresh:()=>{refreshes+=1;}})}});
 (globalThis as typeof globalThis & { React: typeof React; IS_REACT_ACT_ENVIRONMENT: boolean }).React = React;
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-for (const [cookie,expected] of [["",1],["dc-day-offset=120",0],["dc-day-offset=bad",1]] as const) test(`browser day cut handles ${cookie || "no cookie"}`,async()=>{
+const zone = encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone);
+for (const [cookies, expected] of [
+  [[""], 1],
+  [["dc-day-offset=120"], 1],
+  [["dc-day-offset=120", `dc-time-zone=${zone}`], 0],
+  [["dc-day-offset=bad"], 1],
+] as const) test(`browser day cut handles ${cookies.filter(Boolean).join(", ") || "no cookie"}`,async()=>{
   const dom = new JSDOM('<div id="root"></div>',{url:"https://console.example"});
   const oldDocument = globalThis.document; const oldWindow = globalThis.window;
   const originalOffset = Date.prototype.getTimezoneOffset;
   Object.assign(globalThis,{document:dom.window.document,window:dom.window});
   Date.prototype.getTimezoneOffset=()=>-120;
-  if (cookie) document.cookie=cookie;
+  for (const cookie of cookies) if (cookie) document.cookie = cookie;
   refreshes=0;
   const root=createRoot(document.getElementById("root")!);
   try {
     const {DayCut}=await import("./day-cut-client.tsx");
     await act(async()=>{root.render(<DayCut />);});
     assert.equal(refreshes,expected); assert.match(document.cookie,/dc-day-offset=120/);
+    assert.ok(document.cookie.split("; ").includes(`dc-time-zone=${zone}`));
   } finally {
     await act(async()=>root.unmount()); Date.prototype.getTimezoneOffset=originalOffset;
     Object.assign(globalThis,{document:oldDocument,window:oldWindow});dom.window.close();

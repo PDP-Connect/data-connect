@@ -1,6 +1,30 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 export const DAY_COOKIE = "dc-day-offset";
+export const TIME_ZONE_COOKIE = "dc-time-zone";
+
+export type PersonClock = { offset: number; timeZone?: string };
+
+export function personTimeZone(value: string | undefined): string | undefined {
+  if (!value || !/^[A-Za-z][A-Za-z0-9_+/-]*$/.test(value) || value.length > 128) return undefined;
+  try {
+    return new Intl.DateTimeFormat("en-GB", { timeZone: value }).resolvedOptions().timeZone;
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error;
+    return undefined;
+  }
+}
+
+/** Use the offset at the instant being formatted, including seasonal changes. */
+export function personOffsetAt(at: string | number, clock: PersonClock): number {
+  if (!clock.timeZone) return clock.offset;
+  const date = new Date(at);
+  const zone = new Intl.DateTimeFormat("en-GB", { timeZone: clock.timeZone, timeZoneName: "longOffset" })
+    .formatToParts(date).find(part => part.type === "timeZoneName")?.value;
+  if (zone === "GMT") return 0;
+  const match = /^GMT([+-])(\d{2}):(\d{2})/.exec(zone ?? "");
+  return match ? (match[1] === "-" ? -1 : 1) * (Number(match[2]) * 60 + Number(match[3])) : clock.offset;
+}
 export function personOffset(value: string | undefined, serverOffset = -new Date().getTimezoneOffset()): number {
   const offset = value === undefined || value.trim() === "" ? NaN : Number(value);
   return Number.isInteger(offset) && Math.abs(offset) <= 840 ? offset : serverOffset;
