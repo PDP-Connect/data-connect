@@ -69,16 +69,9 @@ getrandom = "=0.4.3"
 keyring = "4.2.0"
 chrono = { version = "0.4", features = ["serde"] }
 sha2 = "0.11"
-# `sigstore` 0.14.0 depends on `sha2 = "0.10"`, one major behind this crate's
-# own `sha2 = "0.11"`; that makes `sigstore::bundle::verify::Verifier::verify_digest`'s
-# `Sha256` a different type than the one this crate otherwise uses, even
-# though both are `sha2::Sha256`. This renamed dependency exists only to
-# construct the exact hasher type that API needs — remove it once `sigstore`
-# updates its own `sha2` requirement to 0.11 or later.
-sha2-for-sigstore = { package = "sha2", version = "0.10" }
 hex = "0.4"
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
-sigstore = { version = "0.14", default-features = false, features = ["bundle", "verify", "sigstore-trust-root", "rustls-tls"] }
+sigstore = { version = "0.15", default-features = false, features = ["bundle", "verify", "sigstore-trust-root", "rustls-tls"] }
 oci-client = "0.18"
 semver = "1.0"
 dirs = "7.0"
@@ -86,7 +79,7 @@ dotenvy = "0.15"
 mime_guess = "2.0.5"
 flate2 = "1.0"
 fs2 = "0.4"
-rusqlite = { version = "0.40", features = ["bundled"] }
+rusqlite = { version = "0.43", features = ["bundled"] }
 tar = "0.4"
 tempfile = "3"
 tauri-plugin-clipboard-manager = "2.3.2"
@@ -147,7 +140,7 @@ wry = { version = "0.57", default-features = false, features = ["os-webview", "l
 #
 # sysinfo 0.39 requires Rust 1.95 (crates.io rust_version), which sets this
 # crate's rust-version in the package section.
-sysinfo = { version = "0.39", default-features = false, features = ["system"] }
+sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSHTTPCookie", "NSDictionary", "NSString", "NSURL"] }
 objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "WKWebView", "WKWebViewConfiguration", "WKWebsiteDataStore", "WKHTTPCookieStore"] }

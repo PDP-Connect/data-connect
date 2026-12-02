@@ -92,7 +92,7 @@ const BUDGET: Record<string, readonly [number, number, number, number, number]> 
   "(console)/settings/sign-in/page.tsx": [15, 6, 0, 0, 5],
   "(console)/settings/technical/page.tsx": [113, 81, 0, 0, 23],
   "(console)/sources/[connector]/[stream]/[recordKey]/page.tsx": [0, 0, 0, 2, 0],
-  "(console)/sources/[connector]/[stream]/health/page.tsx": [6, 2, 0, 0, 0],
+  "(console)/sources/[connector]/[stream]/health/page.tsx": [5, 2, 0, 0, 0],
   "(console)/sources/[connector]/[stream]/page.tsx": [38, 19, 3, 0, 0],
   "(console)/sources/[connector]/page.tsx": [177, 165, 2, 12, 14],
   "(console)/sources/[connector]/technical/page.tsx": [177, 165, 2, 12, 14],

@@ -639,15 +639,18 @@ test("burst order: an undated unit sorts AFTER all dated units within the day (n
     } as ExplorerFeedEntry,
     entry({ connectionId: "cin_c", displayAt: "2026-06-19T14:41:00Z", recordId: "d2", stream: "c" }),
   ];
-  const mixedDay = groupFeedWithBursts(mixed, NOW_MS).find((g) => g.day === "2026-06-19");
-  assert.ok(mixedDay, "mixed same-day group exists");
-  const ats = unitLatestAts(mixedDay?.units);
-  // Dated units (descending) first, the undated/unparseable one last.
+  const mixedGroups = groupFeedWithBursts(mixed, NOW_MS);
+  const mixedDay = mixedGroups.find((g) => g.day === "2026-06-19");
+  assert.ok(mixedDay, "dated same-day group exists");
   assert.deepEqual(
-    ats,
-    ["2026-06-19T14:41:00Z", ago20, null],
-    "dated units order newest-first; the undated unit sorts last"
+    unitLatestAts(mixedDay?.units),
+    ["2026-06-19T14:41:00Z", ago20],
+    "dated units order newest-first"
   );
+  // A time that cannot be read has no day of its own to cut: it sits under "Undated".
+  const undatedDay = mixedGroups.find((g) => g.day === "");
+  assert.equal(undatedDay?.label, "Undated");
+  assert.deepEqual(unitLatestAts(undatedDay?.units), [null]);
 });
 
 test("burst order SCOPE GUARD: groupFeedDaysNoBursts (Upcoming path) stays FLAT + forward-chron — no newest-first re-sort", () => {
@@ -720,4 +723,28 @@ test("burst order INVARIANT: scanning units top-to-bottom, latestAt is monotonic
     }
     prevDated = at;
   }
+});
+
+// ─── The viewer's day cut (same helper as Home) ──────────────────────────────
+
+test("an evening record west of UTC sits under its local day, not the next UTC day", () => {
+  // 23:30 on 2026-06-18 in UTC-7 is 06:30 on 2026-06-19 UTC.
+  const west = -7 * 60;
+  const evening = entry({ displayAt: "2026-06-19T06:30:00Z" });
+  const nowMs = Date.parse("2026-06-19T20:00:00Z"); // 13:00 on the 19th, local
+  for (const groups of [groupFeedWithBursts([evening], nowMs, west), groupFeedDaysNoBursts([evening], nowMs, west)]) {
+    assert.equal(groups.length, 1);
+    assert.equal(groups[0]?.day, "2026-06-18");
+    assert.equal(groups[0]?.label, "Yesterday");
+  }
+  // Cut in UTC (the old behavior) it would have been today.
+  assert.equal(groupFeedWithBursts([evening], nowMs)[0]?.day, "2026-06-19");
+});
+
+test("a record just before local midnight is not 'Tomorrow' for a viewer west of UTC", () => {
+  const west = -8 * 60;
+  const nowMs = Date.parse("2026-06-19T07:45:00Z"); // 23:45 on the 18th, local
+  const late = entry({ displayAt: "2026-06-19T07:30:00Z" }); // 23:30 local, same day as now
+  const groups = groupFeedDaysNoBursts([late], nowMs, west);
+  assert.equal(groups[0]?.label, "Today");
 });
