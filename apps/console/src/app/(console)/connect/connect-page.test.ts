@@ -191,7 +191,7 @@ test("a request approved from this page's wait finishes the setup", () => {
   const granted = { ...base, name: "ChatGPT", clientIds: ["client-1"], verified: false };
   const html = render({ origin: "https://data.example", apps: [granted], appId: "chatgpt", waited: ["client-1"] });
   assert.ok(html.includes("can read your data now"));
-  assert.doesNotMatch(html, /Add DataConnect in ChatGPT|aria-label="Server address"/);
+  assert.ok(!html.includes('aria-label="Server address"'));
 });
 
 test("a verified grant of another app with the same name does not finish the setup", () => {

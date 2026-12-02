@@ -13,6 +13,7 @@ import { waitingRequestLine } from "../grants/app-access-words.ts";
 import { keyStorageSetupGuide } from "../sources/add/connect-copy.ts";
 import { approvalAppName } from "@pdpp/display";
 import type { AppAccess } from "../grants/app-access.ts";
+import { appSourceCount } from "../grants/unused-apps.ts";
 import { type ReactNode, useState } from "react";
 import { approvedFromWait } from "./connect-status.ts";
 import { claudeCodeCommand } from "./assistant-instructions.ts";
@@ -139,6 +140,11 @@ export function ConnectView({
     : undefined;
   // While an approved outcome is shown, only its own app may own the page; another app approved earlier never does.
   const readApp = outcome?.state === "approved" ? outcomeApp : approvedApp;
+  const connectedSteps = readApp ? <Steps steps={[
+    { title: "Set up DataConnect", state: "done" },
+    { title: `Add DataConnect in ${assistant.name}`, state: "done" },
+    { title: `Choose what ${assistant.name} may read`, state: "done", content: <><p>{readApp.name} can read {appSourceCount(readApp)} data {appSourceCount(readApp) === 1 ? "source" : "sources"}.</p><Link href="/grants">See it in Apps</Link></> },
+  ]} /> : null;
   if (readApp && latestRead && (!outcome || outcome.state === "approved" && outcomeApp)) {
     const names = latestRead.sourceNames.slice(0, 2);
     const otherSources = latestRead.sourceNames.length - names.length;
@@ -150,7 +156,7 @@ export function ConnectView({
     const title = `${readApp.name} just read your data`;
     const recordsFailed = latestRead.recordsFailed || latestReadFailed;
     if (!latestRead.records.length && !recordsFailed) {
-      return <TaskPage title={title} intro={countLine} />;
+      return <TaskPage title={title} intro={countLine}>{connectedSteps}</TaskPage>;
     }
     const records = latestRead.records.toSorted((a, b) => b.displayAt.localeCompare(a.displayAt));
     const more = latestRead.count - Math.min(records.length, VISIBLE_READ_RECORDS);
@@ -160,6 +166,7 @@ export function ConnectView({
         intro={countLine}
         submit={<Link className={primaryActionClass} href="/">Done</Link>}
       >
+        {connectedSteps}
         {records.length ? (
           <div>
             <RowGroup>
@@ -189,6 +196,7 @@ export function ConnectView({
           ? questions.length ? "Ask it one of these. This page will show what it reads." : "This page will show what it reads."
           : "Your data remains under your control."}
       >
+        {connectedSteps}
         {questions.length ? (
           <RowGroup>
             {questions.map((row) => (
