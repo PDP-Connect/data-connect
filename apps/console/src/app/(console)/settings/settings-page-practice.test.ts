@@ -40,6 +40,13 @@ for (const demo of settingsPracticeNames) test(`Settings ${demo}: plain page, no
     assert.equal(container.querySelectorAll('main').length, 1);
     assert.doesNotMatch(container.querySelector('main > div')?.className ?? '', /min-w-\[/);
     if (demo === 'browser-desktop') assert.doesNotMatch(text, /Recovery code|Start at login/);
+    if (demo === 'browser-desktop' || demo.startsWith('server')) {
+      assert.equal(text.includes('Quit DataConnect'), false);
+    }
+    if (demo === 'desktop-fresh') {
+      assert.equal(text.includes('This computer'), true);
+      assert.equal(text.includes('Quit DataConnect'), true);
+    }
 
     assert.doesNotMatch(text, /\b(?:exporter|heartbeat|stale|bearer|enrollment|revoked|VAPID|jitter|PDPP|Personal Server|keychain|connector|readiness|deployment|origin)\b/i);
     assert.doesNotMatch(text, /\b(?:PDPP_|DATACONNECT_)|Code:|\b[a-z]+_[a-z]+_[a-z]+\b/);

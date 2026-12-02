@@ -12,6 +12,7 @@ import { RemoteAccessRow } from "./remote-access-row.tsx"
 import { isManagedDesktopHost, settingsPracticeFor } from "./settings-host.ts"
 import { NotificationsRow } from "./notifications-row.tsx"
 import { loadSettingsSummary } from "./settings-summary-data.ts"
+import { QuitDesktop } from "./quit-desktop.tsx"
 import { AboutSection } from "./about-section.tsx"
 import { DesktopPairingSetting } from "./desktop-pairing-setting.tsx"
 import { DesktopSettingsPractice } from "./desktop-settings-practice.tsx"
@@ -61,6 +62,7 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
         </RowGroup>
         {managedDesktopHost && hasLocalRevealProof ? (
           <RowGroup label="This computer" note="Control how DataConnect starts on the computer that runs it.">
+            <QuitDesktop />
             {practice ? <DesktopSettingsPractice /> : <DesktopSettingsSetting />}
             <Row name="Recovery code">
               {practice ? <RecoveryKeySetting passwordSource={ownerPasswordSource} practice practiceState={practice.recoveryState} /> : <RecoveryKeySetting passwordSource={ownerPasswordSource} />}
