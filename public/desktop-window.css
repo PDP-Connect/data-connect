@@ -63,10 +63,10 @@ button {
   justify-self: start;
   min-height: var(--button-regular);
   padding: var(--gap-inline) var(--button-pad);
-  border: var(--hairline) solid var(--primary);
+  border: calc(var(--hairline) * 1.5) solid var(--foreground);
   border-radius: var(--radius-control);
-  background: var(--primary);
-  color: var(--primary-foreground);
+  background: var(--foreground);
+  color: var(--background);
   font: inherit;
   font-size: var(--text-button);
   font-weight: var(--weight-button);
@@ -76,19 +76,20 @@ button {
 button.secondary,
 button.quiet,
 #logs {
-  border-color: var(--control-border);
-  background: var(--background);
+  border-color: var(--control-border, var(--input));
+  background: transparent;
   color: var(--foreground);
 }
 
 button:disabled {
-  opacity: 0.5;
+  pointer-events: none;
   cursor: default;
+  opacity: 0.45;
 }
 
 :focus-visible {
-  outline: var(--focus-width) solid var(--ring);
-  outline-offset: var(--hairline);
+  outline: var(--focus-width) solid var(--ring, var(--primary));
+  outline-offset: calc(-1 * var(--focus-width));
 }
 
 .hint {

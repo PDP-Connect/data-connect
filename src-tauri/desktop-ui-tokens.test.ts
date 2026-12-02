@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { readFileSync, readdirSync } from "node:fs"
+import postcss, { type Root } from "postcss"
 import { expect, test } from "vitest"
 import {
   buildDesktopUiTokensCss,
@@ -28,6 +29,36 @@ test.each(pages)("%s loads the desktop tokens and follows the system theme", nam
   expect(html).toMatch(/<html\b[^>]*\bdata-theme="system"/)
   expect(html).toContain('rel="stylesheet" href="desktop-ui-tokens.generated.css"')
   expect(html).toContain(`rel="stylesheet" href="${sharedStyles}"`)
+})
+
+function ruleDeclarations(css: Root, selector: string) {
+  const declarations = new Map<string, string>()
+  css.walkRules(selector, rule => {
+    rule.walkDecls(({ prop, value }) => { declarations.set(prop, value) })
+  })
+  return declarations
+}
+
+test("desktop buttons use the console button variants and disabled state", () => {
+  const brand = postcss.parse(readFileSync(
+    new URL("../reference-implementation/vendor/brand-react/src/components.css", import.meta.url),
+    "utf8"
+  ))
+  const desktop = postcss.parse(readAsset(sharedStyles))
+  const filled = ruleDeclarations(desktop, "button")
+  const outline = ruleDeclarations(desktop, "button.secondary,\nbutton.quiet,\n#logs")
+  const consoleFilled = ruleDeclarations(brand, ".pdpp-btn")
+  const consoleOutline = ruleDeclarations(brand, ".pdpp-btn--ghost")
+
+  for (const property of ["background", "color", "border-radius"]) {
+    expect(filled.get(property), property).toBe(consoleFilled.get(property))
+  }
+  for (const property of ["background", "color", "border-color"]) {
+    expect(outline.get(property), property).toBe(consoleOutline.get(property))
+  }
+  expect(ruleDeclarations(desktop, "button:disabled")).toEqual(
+    ruleDeclarations(brand, ".pdpp-btn:disabled")
+  )
 })
 
 const styles = [
