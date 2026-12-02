@@ -30,7 +30,7 @@ import { readCalls } from "./world/call-log.ts"
 import { formatSee } from "./hands/see.ts"
 import { chooseReveals, findReveals, hashOf, openReveal, pictureSignature, type RevealCandidate, seeWhole, stableText } from "./reveal.ts"
 
-export const SIZES = { desktop: { height: 900, width: 1280 }, phone: { height: 844, width: 390 } } as const
+export const SIZES = { desktop: { height: 900, width: 1440 }, phone: { height: 844, width: 390 } } as const
 export type SizeName = keyof typeof SIZES
 export type Theme = "light" | "dark"
 
