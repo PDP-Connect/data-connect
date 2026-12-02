@@ -136,6 +136,8 @@ export interface HomeData {
   /** Logos for the first-run row: only services this install's catalog offers. */
   offeredSources: { iconId: string; name: string }[];
   recordCount: string | null;
+  /** Pending rows sized from existing count hints; eight when none is available. */
+  recordPlaceholderRows: number;
   summaryError: boolean;
   reloadHref: string;
   sourcesHref: string;
@@ -443,6 +445,12 @@ export function buildHomeViewModel(input: HomeInputs): HomeData {
   const dataSourceCount = dataSourceTotal === null ? null : number(dataSourceTotal);
   const sourceCounts = preparedSources.map(({ source }) => sourceRecordCount(source).count);
   const recordTotal = sourceReadComplete && sourceCounts.every((count) => count !== null) ? sourceCounts.reduce<number>((sum, count) => sum + (count ?? 0), 0) : null;
+  // Sizing hint only: stale counts are useful here; never reuse this for display.
+  const summaryHint = input.summary?.record_count;
+  const sourceHint = preparedSources.reduce((sum, { source }) => sum + (Number.isFinite(source.total_records) ? Math.max(0, source.total_records) : 0), 0);
+  const placeholderTotal = typeof summaryHint === "number" && Number.isFinite(summaryHint) && (summaryHint > 0 || (summaryHint === 0 && input.summary?.projection?.state === "fresh"))
+    ? summaryHint
+    : sourceHint > 0 ? sourceHint : recordTotal;
   const subtitle = dataSourceTotal
     ? [
         counted(dataSourceTotal, "data source", "data sources"),
@@ -490,6 +498,7 @@ export function buildHomeViewModel(input: HomeInputs): HomeData {
       : null,
     offeredSources: (input.offeredSources ?? []).slice(0, 5).map((entry) => ({ iconId: entry.connectorKey, name: entry.displayName })),
     recordCount: recordTotal === null ? null : number(recordTotal),
+    recordPlaceholderRows: placeholderTotal === null ? 8 : Math.min(8, placeholderTotal),
     reloadHref: input.reloadHref,
     addSourceHref: input.hrefs.addSource,
     sourcesHref: input.hrefs.sources,

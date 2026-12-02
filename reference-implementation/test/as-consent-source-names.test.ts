@@ -761,6 +761,66 @@ test("legacy stored training affirmation loads without offering or claiming trai
   assert.doesNotMatch(String(response.body), /I explicitly agree to AI training use|This app will use your data for AI training|AI training consent/);
 });
 
+const BATCH_RISK = {
+	continuous_access_count: 0,
+	no_field_projection_count: 2,
+	no_time_bound_count: 1,
+	sensitive_source_count: 0,
+	source_count: 3,
+	total_stream_count: 5,
+};
+
+async function renderBatchRisk(
+	cumulativeRisk: PendingGrant["cumulativeRisk"] | undefined,
+): Promise<string> {
+	const { renderPendingGrantConsentHtml } = await import(
+		"../server/routes/as-consent-ui-helpers.ts"
+	);
+	const pending = {
+		...structuredClone(SINGLE_PENDING),
+		batch: true,
+		cards: [
+			{
+				index: 0,
+				resolvedStreams: [{ name: "saved_tracks" }],
+				source: { id: "spotify", kind: "connector" },
+			},
+		],
+		cumulativeRisk,
+	} as unknown as PendingGrant;
+	return renderPendingGrantConsentHtml(
+		pending,
+		"request-uri",
+		null,
+		"csrf",
+		"DataConnect",
+		consentUi,
+		["Spotify"],
+	);
+}
+
+test("batch consent says the risk summary is missing instead of showing zeros", async () => {
+	for (const missing of [null, undefined, {}, { source_count: 1 }]) {
+		const html = await renderBatchRisk(missing);
+		assert.match(html, /Cumulative access across this request/);
+		assert.match(
+			html,
+			/The risk summary could not be calculated for this request\./,
+		);
+		assert.doesNotMatch(html, /Sensitive sources|Sources in this request/);
+		assert.match(html, /\/consent\/approve|\/consent\/deny|<button>/);
+	}
+});
+
+test("batch consent shows real counts, including a real zero", async () => {
+	const html = await renderBatchRisk(BATCH_RISK);
+	assert.doesNotMatch(html, /could not be calculated/);
+	assert.match(
+		html,
+		/<dt>Sources in this request<\/dt><dd>3<\/dd><dt>Sensitive sources<\/dt><dd>0<\/dd><dt>Continuous-access sources<\/dt><dd>0<\/dd><dt>Sources with no time bound<\/dt><dd>1<\/dd><dt>Sources without field projection<\/dt><dd>2<\/dd><dt>Total types of data<\/dt><dd>5<\/dd>/,
+	);
+});
+
 test("both single-source pages show the five facts before Allow", async () => {
   for (const pending of [SINGLE_PENDING, PENDING]) {
     const client = { client_display: { name: "Listening Tools" }, client_id: "listening_tools", registration_mode: "dynamic" };
