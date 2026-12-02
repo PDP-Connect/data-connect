@@ -189,6 +189,52 @@ test("metadata advertises authorization_response_iss_parameter_supported", async
 	}
 });
 
+test("loopback discovery and authorization use the same issuer", async () => {
+	const server = await startTestServer({ ignoreAmbientPublicUrls: true });
+	try {
+		const { body, status } = await fetchJson(
+			`http://127.0.0.1:${server.rsPort}/.well-known/oauth-protected-resource`,
+		);
+		assert.equal(status, 200);
+		assert.deepEqual(body.authorization_servers, [`http://127.0.0.1:${server.asPort}`]);
+		const asUrl = (body.authorization_servers as string[])[0];
+		assert.ok(asUrl);
+		const issuer = await metadataIssuer(asUrl);
+		assert.equal(issuer, asUrl);
+		const clientId = await registerClient(asUrl);
+		const state = "loopback-discovery";
+		const challenge = await parkConsentChallenge(asUrl, clientId, state);
+		const rejected = await fetchJson(`${asUrl}/oauth/authorize/consent-challenges/${challenge}/reject`, {
+			body: "{}",
+			headers: { Accept: "application/json", "Content-Type": "application/json" },
+			method: "POST",
+		});
+		assert.equal(rejected.status, 200);
+		assertAuthorizationResponse(new URL(str(rejected.body, "redirect_url")), issuer, state);
+	} finally {
+		await closeTestServer(server);
+	}
+});
+
+test("explicit AS public URL is advertised unchanged", async () => {
+	const asPublicUrl = "https://as.example.test";
+	const previous = process.env.AS_PUBLIC_URL;
+	process.env.AS_PUBLIC_URL = asPublicUrl;
+	try {
+		const server = await startTestServer({ ignoreAmbientPublicUrls: false });
+		try {
+			const { body, status } = await fetchJson(`http://127.0.0.1:${server.rsPort}/.well-known/oauth-protected-resource`);
+			assert.equal(status, 200);
+			assert.deepEqual(body.authorization_servers, [asPublicUrl]);
+		} finally {
+			await closeTestServer(server);
+		}
+	} finally {
+		if (previous === undefined) delete process.env.AS_PUBLIC_URL;
+		else process.env.AS_PUBLIC_URL = previous;
+	}
+});
+
 // The decision a console would submit for every offered source and stream,
 // bound to the challenge's own review and decision digests.
 async function fullDecision(
