@@ -32,6 +32,7 @@ function loadPage(): Promise<Page> {
         },
       })
     mock.module(new URL("./settings-summary-data.ts", import.meta.url).href, { namedExports: { loadSettingsSummary: async () => ({ tokens: 2, collectors: 4, webhooks: 0, updates: 0, publicAddress: null }) } })
+    mock.module(new URL("../lib/owner-token.ts", import.meta.url).href, { namedExports: { getReferencePublicOrigin: async () => "http://127.0.0.1:18700" } })
     stub("./remote-access-setting.tsx", "RemoteAccessSetting", "remote-access")
     stub("./owner-password-setting.tsx", "OwnerPasswordSetting", "owner-password")
     stub("./signed-in-sessions.tsx", "SignedInSessions", "owner-sessions")
@@ -97,7 +98,7 @@ async function render(managedDesktopHost: boolean, inDesktopWindow = managedDesk
 test("an unmanaged server host renders Remote access and Connect a DataConnect app on another computer but not Desktop or Vault recovery", async () => {
   const html = await render(false)
   assert.match(html, /href="\/settings\/remote-access"[\s\S]*?Remote access/)
-  assert.match(await renderRemoteAccess(false), /set by whoever runs this server/)
+  assert.match(await renderRemoteAccess(false), /This address works only on this computer/)
   assert.match(html, /data-widget="desktop-pairing"/)
   assert.match(html, /data-widget="desktop-pairing"/)
   assert.doesNotMatch(html, /data-widget="desktop-settings"/, "Desktop widget must not render on a server")

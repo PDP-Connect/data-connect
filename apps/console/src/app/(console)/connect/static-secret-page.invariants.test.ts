@@ -46,8 +46,9 @@ const CONNECTION_NAME_FIELD = /<AccountNameField accounts=\{accounts\} fieldName
 const HELP_URL = /field\.help_url/;
 const OPENS_VIA_SYSTEM_BROWSER = /<OpenExternalLink/;
 const OPEN_HELP_COPY = /keyCopy\.whereToFind/;
-const SECRET_BOUNDARY_COPY = /keyCopy\.storage\(name, dataHome\(\)\)/;
-const STORAGE_NOT_READY_COPY = /keyCopy\.storageNotReady/;
+const CREDENTIAL_COPY = /const copy = isKey \? keyCopy : savedSignInCopy/;
+const SECRET_BOUNDARY_COPY = /copy\.storage\(name, dataHome\(\)\)/;
+const STORAGE_NOT_READY_COPY = /copy\.storageNotReady/;
 const RECONNECT_REPAIR_TITLE = /`Reconnect \$\{name\}`/;
 const RECONNECT_REPAIR_SUBMIT = /reconnecting \? `Reconnect/;
 const STALE_REPAIR_TITLE = /Update \$\{setup\.display_name\} credential/;
@@ -145,6 +146,7 @@ test("static-secret page is an owner-session capture form, not an agent secret p
   assert.doesNotMatch(src, NO_CONNECTOR_BRANCH);
   // Repair brief 2 links to the repository's install guide; a URL is not provider-specific page copy.
   assert.doesNotMatch(src.replace(/href="[^"]*"/g, ""), NO_PROVIDER_COPY);
+  assert.match(src, CREDENTIAL_COPY);
   assert.match(src, SECRET_BOUNDARY_COPY);
   assert.match(src, STORAGE_NOT_READY_COPY);
   assert.match(src, RECONNECT_REPAIR_TITLE);

@@ -10,6 +10,7 @@ import { StateMark } from "../components/state-mark.tsx";
 import { SIGNED_OUT_VERDICT, SignInAgainLink } from "../components/signed-out.tsx";
 import { Button, buttonClass } from "../components/button.tsx";
 import { waitingRequestLine } from "../grants/app-access-words.ts";
+import { keyStorageSetupGuide } from "../sources/add/connect-copy.ts";
 import { approvalAppName } from "@pdpp/display";
 import type { AppAccess } from "../grants/app-access.ts";
 import { type ReactNode, useState } from "react";
@@ -17,7 +18,7 @@ import { approvedFromWait } from "./connect-status.ts";
 import { claudeCodeCommand } from "./assistant-instructions.ts";
 import { AssistantRows } from "./assistant-rows.tsx";
 import { assistantNeedsAddress, namedAssistantName, selectedAssistant } from "./assistants.ts";
-import { mcpEndpoint } from "./remote-access.ts";
+import { addressReach, mcpEndpoint } from "./remote-access.ts";
 import { questionsForKinds } from "./questions.ts";
 import type { LatestAppRead } from "./use-connect-status.ts";
 import { QuestionRow } from "./question-row.tsx";
@@ -55,6 +56,7 @@ export function ConnectView({
 }) {
   const [showSetupSteps, setShowSetupSteps] = useState(false);
   const assistant = selectedAssistant(appId);
+  const loopbackServer = !remoteAccess && addressReach(origin).kind === "this-computer";
   if (signedOut) {
     return <TaskPage title={SIGNED_OUT_VERDICT} submit={<SignInAgainLink className={primaryActionClass} />} />;
   }
@@ -74,7 +76,7 @@ export function ConnectView({
         intro="Choose the assistant you use. It reads only what you allow."
       >
         <RowGroup label="Your assistant">
-          <AssistantRows />
+          <AssistantRows localOrigin={loopbackServer ? origin : undefined} />
         </RowGroup>
       </TaskPage>
     );
@@ -202,7 +204,8 @@ export function ConnectView({
   const assistantName = namedAssistantName(assistant);
   const blocked = assistantNeedsAddress(assistant.id, origin);
   const steps: SetupStep[] = [];
-  if (blocked)
+  if (blocked) {
+    const explainLoopback = loopbackServer && assistantName !== undefined;
     steps.push({
       title: `Get an address ${assistantName ?? "the app"} can reach`,
       state: "current",
@@ -211,11 +214,24 @@ export function ConnectView({
           <p className="rr-g-second">
             An address does not open your data. An app still has to ask, and you still have to allow it.
           </p>
-          {remoteAccess}
-          <Row name="Other ways" href="/settings/remote-access" />
+          {explainLoopback ? (
+            <>
+              <p className="rr-g-second">{assistantName} runs on the internet. It cannot reach an address that works only on this computer.</p>
+              <p className="rr-g-second">To use {assistantName}, give this server an address the internet can reach. The server setup guide shows how. If someone else runs this server, ask them.</p>
+            </>
+          ) : null}
+          {remoteAccess ?? (
+            <RowGroup note={explainLoopback ? undefined : "If someone else runs this server, ask them."}>
+              <Row external href={keyStorageSetupGuide} name="Server setup guide" />
+            </RowGroup>
+          )}
+          {loopbackServer
+            ? <Row name="Use an assistant on this computer instead" href="/connect" />
+            : <Row name="Other ways" href="/settings/remote-access" />}
         </>
       ),
     });
+  }
   steps.push({
     title: `Add DataConnect in ${assistant.name}`,
     state: blocked ? "later" : "current",

@@ -39,6 +39,7 @@ export const ynab = entry({
   disposition: "static_secret_connect",
   modality: "api_network",
   setupModality: "static_secret",
+  singlePastedKey: true,
 });
 export const appleHealth = entry({
   connectorKey: "apple-health",

@@ -39,7 +39,8 @@ const bodies = {
 		<KeyConnectBody
 			action={() => undefined}
 			blockers={[]}
-			fields={[]}
+			credentialKind="api_key"
+			fields={[{ autocomplete: null, label: "API key", name: "secret", placeholder: null, required: true, secret: true, type: "password" }]}
 			helpUrl="https://example.com/key"
 			keyIsOptional={false}
 			mode="new"
@@ -102,7 +103,8 @@ test("a key page whose server cannot store keys shows no setting names in the ma
 		<KeyConnectBody
 			action={() => undefined}
 			blockers={[{ key: "PDPP_CREDENTIAL_ENCRYPTION_KEY" }]}
-			fields={[]}
+			credentialKind="api_key"
+			fields={[{ autocomplete: null, label: "API key", name: "secret", placeholder: null, required: true, secret: true, type: "password" }]}
 			helpUrl={null}
 			keyIsOptional={false}
 			mode="new"

@@ -18,6 +18,15 @@ test("chooser puts assistant selection in the URL and does not offer an address"
   assert.doesNotMatch(render({ origin: "bad", apps: [], appId: "invalid" }), /Server address/);
 });
 
+test("the same-computer chooser identifies the assistant that can use the address", () => {
+  const html = render({ origin: "http://localhost:18700", apps: [] });
+  for (const assistant of assistants) {
+    const row = html.match(new RegExp(`<a[^>]+href="/connect\\?app=${assistant.id}"[^>]*>[\\s\\S]+?</a>`))?.[0];
+    assert.ok(row);
+    assert.equal(row.includes("Works with this address"), !assistantNeedsAddress(assistant.id, "http://localhost:18700"));
+  }
+});
+
 test("a request-only refused or expired outcome is shown before the assistant chooser", () => {
   for (const state of ["refused", "expired"] as const) {
     const html = render({ origin: "https://data.example", apps: [], outcome: { state, name: "Example", address: null } });
@@ -360,6 +369,27 @@ test("another app uses sentence case and the generic address step", () => {
   const named = render({ origin: "http://localhost:18700", apps: [], appId: "chatgpt" });
   assert.match(named, /Connect ChatGPT/);
   assert.match(named, /Get an address ChatGPT can reach/);
+  assert.match(named, /ChatGPT runs on the internet\. It cannot reach an address that works only on this computer\./);
+  assert.match(named, /To use ChatGPT, give this server an address the internet can reach\. The server setup guide shows how\. If someone else runs this server, ask them\./);
+  assert.match(named, /An address does not open your data\./);
+  assert.match(named, /Server setup guide<\//);
+  assert.match(named, /href="\/connect"[^>]*>[\s\S]*Use an assistant on this computer instead/);
+  assert.doesNotMatch(named, /Other ways/);
+});
+
+test("the same-computer advice is only for blocked assistants on a self-hosted loopback address", () => {
+  const base = { apps: [] };
+  const desktop = render({ ...base, origin: "http://localhost:18700", appId: "chatgpt", remoteAccess: "Desktop address options" });
+  assert.match(desktop, /Desktop address options/);
+  assert.match(desktop, /Other ways/);
+  for (const html of [
+    desktop,
+    render({ ...base, origin: "http://192.168.2.1:18700", appId: "chatgpt" }),
+    render({ ...base, origin: "https://data.example", appId: "chatgpt" }),
+    render({ ...base, origin: "http://127.0.0.1:18700", appId: "claude-code" }),
+  ]) {
+    assert.doesNotMatch(html, /works only on this computer|Use an assistant on this computer instead/);
+  }
 });
 
 test("a waiting request does not expose unreachable address instructions", () => {

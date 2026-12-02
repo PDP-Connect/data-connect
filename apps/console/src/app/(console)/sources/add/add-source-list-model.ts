@@ -9,7 +9,7 @@ import { connectorInstallHostBlock, connectorLookupKey, isUninstallableCatalogEn
 import { browserBoundWithStoredCredentials, sourceSetupAction, sourceSetupCardModel, type SourceSetupCardModel } from "../../lib/source-setup-presentation.ts";
 
 import { filterCatalogForDevelopmentVisibility } from "../../lib/source-setup-development.ts";
-import { addSourceBlockCopy, browserSetupBlock, type AddSourceBlock, type AddSourceBlockKind, type SetupLink } from "./connect-copy.ts";
+import { addSourceBlockCopy, browserSetupBlock, type AddSourceBlock, type AddSourceBlockKind, keyCopy, savedSignInCopy, type SetupLink } from "./connect-copy.ts";
 
 /** How a service connects, from what its connector declares; the list is grouped and ordered by it. */
 export type SetupGroup = "sign-in" | "key" | "file" | "unspecified" | "computer";
@@ -132,7 +132,7 @@ export function addSourceOffer(
   if (hasAddPath(entry, lifecycle, catalogTransientlyUnavailable, card)) {
     if (isKeySetup(entry) || entry.requiresCredentialStorage) {
       if (keyStorage?.state === "needs_config") {
-        return block(entry.requiresCredentialStorage ? "sign-in-storage" : "key-storage", keyStorage.settings);
+        return block(entry.singlePastedKey && !entry.requiresCredentialStorage ? "key-storage" : "sign-in-storage", keyStorage.settings);
       }
       if (keyStorage?.state === "unchecked") return block("unchecked");
     }
@@ -181,16 +181,17 @@ export function setupGroup(entry: ConnectorCatalogEntry): SetupGroup {
   }
 }
 
-const SETUP_METHOD: Readonly<Record<SetupGroup, string | null>> = {
+const SETUP_METHOD: Readonly<Record<Exclude<SetupGroup, "key">, string | null>> = {
   "sign-in": "Sign in",
-  key: "Enter a key",
   file: "Import a file",
   unspecified: null,
   "computer": "Set up on your computer",
 };
 
 function setupMethod(entry: ConnectorCatalogEntry): string | null {
-  return SETUP_METHOD[setupGroup(entry)];
+  const group = setupGroup(entry);
+  if (group === "key") return entry.singlePastedKey ? keyCopy.picker : savedSignInCopy.picker;
+  return SETUP_METHOD[group];
 }
 
 function compareByGroupThenName(a: AddSourceRow, b: AddSourceRow): number {
