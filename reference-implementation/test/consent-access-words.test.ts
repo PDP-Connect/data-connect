@@ -64,6 +64,11 @@ test("the console review, console picker and server pages use the shared approva
       }
     }
   }
+  // Only the server page asks for this tick, so only it carries the sentence; any copy of it would drift.
+  const server = read(renderers[0]!);
+  assert.match(server.split('} from "@pdpp/display";')[0] ?? "", /\bapprovalConfirmation\b/, "the server page imports the confirmation sentence");
+  assert.ok(server.includes("${approvalConfirmation}"), "the server page draws the shared confirmation sentence");
+  assert.ok(!server.includes(shared.approvalConfirmation), "the server page has no copy of the confirmation sentence");
 });
 
 test("the Allow bar's summary line is one shared sentence", async () => {

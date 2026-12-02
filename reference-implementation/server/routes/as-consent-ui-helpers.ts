@@ -17,6 +17,7 @@
 
 import {
   approvalBreadth,
+  approvalConfirmation,
   approvalCopies,
   humanizeFieldLabel,
   approvalDuration,
@@ -1224,7 +1225,7 @@ export function createConsentSourceNameLookup(
       } catch {
         // A failed connection-name read falls back to the known connector label.
       }
-      const name = matchSourceDeclaration ? `${connectorLabel} · Account ${connectionId}` : connectorLabel || null;
+      const name = connectorLabel || null;
       return named(name, showAccountId);
     }
     return named(connectorLabel || null, false);
@@ -1492,7 +1493,6 @@ interface ConsentSummarySource {
   streams: StreamItem[];
   display?: ConsentDeclarationDisplay | undefined;
   index?: number;
-  accountId?: string | null;
   evidence?: string;
   iconSvg?: string | undefined;
 }
@@ -1504,7 +1504,7 @@ function renderConsentSourceMark(name: string, iconSvg: string | null | undefine
 }
 
 function renderConsentKinds(sources: ConsentSummarySource[], ui: ConsentUiRenderer, live = false, note = live ? "" : approvalReviewNote): string {
-  const groups = sources.map(({ name, service, streams, display, index, accountId, evidence, iconSvg }) => {
+  const groups = sources.map(({ name, service, streams, display, index, evidence, iconSvg }) => {
     const servicePrefix = service ? `${service} · ` : "";
     const account = servicePrefix && name.startsWith(servicePrefix) ? name.slice(servicePrefix.length) : null;
     const source = account ? service || name : name;
@@ -1522,9 +1522,9 @@ function renderConsentKinds(sources: ConsentSummarySource[], ui: ConsentUiRender
       return `<div class="hosted-ui-consent-source" data-approval-type="${ui.escapeHtml(stream.name)}"><span class="hosted-ui-reviewed-check" aria-hidden="true">✓</span><div><div data-authorship="manifest"><bdi>${ui.escapeHtml(consentStreamLabel(stream.name, display))}</bdi></div>${limits}</div></div>`;
     }).join("");
     const breadth = display?.allStreamsCount === streams.length ? renderConsentBreadth(display, ui) : "";
-    return `<div class="hosted-ui-consent-account-group"${index === undefined ? "" : ` data-approval-source="${index}"`}><div class="hosted-ui-consent-source"${evidence ?? ""}>${mark}<div><bdi>${ui.escapeHtml(source)}</bdi>${account ? `<span class="hosted-ui-consent-account"><bdi>${ui.escapeHtml(account)}</bdi></span>` : ""}${accountId ? `<p class="pdpp-caption">Account <bdi>${ui.escapeHtml(accountId)}</bdi></p>` : ""}</div></div>${breadth}${types}</div>`;
+    return `<div class="hosted-ui-consent-account-group"${index === undefined ? "" : ` data-approval-source="${index}"`}><div class="hosted-ui-consent-source"${evidence ?? ""}>${mark}<div><bdi>${ui.escapeHtml(source)}</bdi>${account ? `<span class="hosted-ui-consent-account"><bdi>${ui.escapeHtml(account)}</bdi></span>` : ""}</div></div>${breadth}${types}</div>`;
   }).join("");
-  return `<section class="hosted-ui-consent-kinds hosted-ui-surface" data-surface="human"><h2 class="pdpp-title">${approvalLabels.types}</h2>${note ? `<p class="pdpp-caption" data-approval-note>${ui.escapeHtml(note)}</p>` : ""}${groups}${live ? '<p data-hosted-consent-summary hidden>Nothing selected yet.</p>' : ""}</section>`;
+  return `<section class="hosted-ui-consent-kinds hosted-ui-surface" data-surface="human"><h2 class="pdpp-title">${approvalLabels.read}</h2>${note ? `<p class="pdpp-caption" data-approval-note>${ui.escapeHtml(note)}</p>` : ""}${groups}${live ? '<p data-hosted-consent-summary hidden>Nothing selected yet.</p>' : ""}</section>`;
 }
 
 function renderSingleConsentTechnical(children: string, requestUri: string, ui: ConsentUiRenderer, technical: boolean): string {
@@ -1560,7 +1560,7 @@ function batchSummaryLine(cards: PendingConsentCard[], expiresAt: string | null)
 }
 
 function renderReviewedConfirmation(): string {
-  return '<label class="hosted-ui-source-toggle"><input form="hosted-ui-final-review" type="checkbox" name="confirm_reviewed_decision" value="1" required /> This is what I want to share.</label>';
+  return `<label class="hosted-ui-source-toggle"><input form="hosted-ui-final-review" type="checkbox" name="confirm_reviewed_decision" value="1" required /> ${approvalConfirmation}</label>`;
 }
 
 interface PendingClientClaims {
@@ -2250,26 +2250,12 @@ function sourceNameOrFallback(sourceNames: ConsentSourceName[] | undefined, inde
 }
 
 function batchAccountNames(cards: PendingConsentCard[], sourceNames?: ConsentSourceName[]): string[] {
-  const names = cards.map((card, index) => {
+  return cards.map((card, index) => {
     const label = sourceNameOrFallback(sourceNames, index, card.consentDisplay?.sourceName || (card.source?.id ? humanizeStreamLabel(card.source.id) : `Data source ${index + 1}`));
     const service = card.consentDisplay?.sourceName;
-    const ids = [...new Set((card.resolvedStreams ?? []).flatMap(stream => stream.instance_ids ?? []))];
-    const shortId = (id: string) => id.length > 12 ? id.slice(-8) : id;
-    const parts = label.split(" · ");
-    if (parts[1]?.startsWith("Account ") && ids.length === 1) parts[1] = `Account ${shortId(ids[0]!)}`;
-    const accountDisplay = sourceNames?.[index];
-    const collides = parts.length > 1 && !parts[1]?.startsWith("Account ") && typeof accountDisplay === "object" && accountDisplay !== null && accountDisplay.showAccountId;
-    let namedAccount = label;
-    if (parts.length > 1) {
-      namedAccount = parts.join(" · ");
-    } else if (service && service !== label) {
-      namedAccount = `${service} · ${label}`;
-    } else if (ids.length) {
-      namedAccount = `${label} · Account ${ids.map(shortId).join(", ")}`;
-    }
-    return { collides, label: namedAccount, ids };
+    // The account's own name when the server has one; never a bare account id.
+    return !label.includes(" · ") && service && service !== label ? `${service} · ${label}` : label;
   });
-  return names.map(entry => entry.collides || names.filter(other => other.label.replace(/\s+/gu, " ") === entry.label.replace(/\s+/gu, " ")).length > 1 ? `${entry.label} · ${entry.ids.map(id => id.slice(-8)).join(", ")}` : entry.label);
 }
 
 function buildBatchSourceCards(
@@ -2886,17 +2872,13 @@ function singleSourceGroups(
   const multiple = accountIds.length > 1;
   return (multiple ? accountIds : [null]).map((account, index) => {
     const ids = account ? [account] : accountIds;
-    const name = sourceNameOrFallback(sourceNames, index, service);
     const resolved = sourceNames?.[index];
-    const repeated = sourceNames?.filter((_, i) => sourceNameOrFallback(sourceNames, i, service).replace(/\s+/gu, " ") === name.replace(/\s+/gu, " ")).length ?? 0;
-    const showId = (typeof resolved === "object" && resolved?.showAccountId) || (multiple && (name === service || repeated > 1));
-    const shortId = ids[0] && ids[0].length > 20 ? ids[0].slice(-8) : ids[0];
     return {
-      accountId: showId ? shortId ?? null : null,
       display,
       iconSvg: typeof resolved === "object" ? resolved?.iconSvg : undefined,
       evidence: ` data-source-id="${ui.escapeHtml(sourceId)}" data-account-ids="${ui.escapeHtml(ids.join(" "))}"`,
-      name: ids.reduce((label, id) => id.length > 20 ? label.replaceAll(id, id.slice(-8)) : label, name),
+      // The account's own name when the server has one; never a bare account id.
+      name: sourceNameOrFallback(sourceNames, index, service),
       service,
       streams: account ? streams.filter(stream => stream.instance_ids?.includes(account)) : streams,
     };

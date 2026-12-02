@@ -24,6 +24,9 @@ export const approvalPickerNote = "Anything you leave unticked stays private.";
 /** Under "What it can read" when a request is reviewed as asked (no choices). */
 export const approvalReviewNote = "This request cannot be changed here. Allow it as asked, or don't allow it.";
 
+/** Beside the tick the person sets before allowing a reviewed decision. */
+export const approvalConfirmation = "This is what I want to share.";
+
 export const recordIdentifierDisclosure =
   "Each record also shows its ID, its type and which data source it came from, even when you hide fields.";
 
