@@ -1174,6 +1174,7 @@ export function SourceTechnicalDetails({ model, now, dangerError, dangerMessage 
                 return facts ? (
                   <StreamCollectionFactsLine
                     facts={facts}
+                    gapReason={connectionRenderedVerdict?.streams.find((row) => row.stream_id === stream.name)?.gap_reason}
                     key={stream.name}
                     ownerActionAvailable={collectionOwnerActionByStream[stream.name] ?? true}
                   />

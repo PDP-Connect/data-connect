@@ -5047,3 +5047,29 @@ test("migration collapses pre-existing locator-drift duplicate rows, keeping the
     rmSync(dir, { force: true, recursive: true });
   }
 });
+
+test(
+  "re-discovering a pending gap in a later run does not count an attempt; only the lease does",
+  withTempDb(async () => {
+    const store = createSqliteConnectorDetailGapStore();
+    const gapInput = {
+      connectorId: "gmail",
+      detailLocator: { kind: "gmail.attachment_detail", message_id: "message_once", part_index: "1" },
+      grantId: "grant_1",
+      reason: "temporary_unavailable",
+      recordKey: "attachment_once",
+      stream: "attachments",
+    };
+    const seeded = await store.upsertPendingGap({ ...gapInput, lastRunId: "run_1", now: "2026-07-02T00:00:00.000Z" });
+    assert.ok(seeded, "seeded is present");
+    // The same gap is reported again by the next run. That is one failed
+    // attempt in the owner's eyes, and the lease below is where it is counted.
+    await store.upsertPendingGap({ ...gapInput, lastRunId: "run_2", now: "2026-07-03T00:00:00.000Z" });
+    const lease = { gapId: seeded.gap_id, leaseId: "lease_once", runId: "run_2" };
+    await store.claimPendingGaps([seeded.gap_id], { leaseExpiresAt: "2030-01-01T00:00:00.000Z", ...lease });
+    await store.markLeasedGapAttempt(lease);
+    const after = await store.getGapById(seeded.gap_id);
+    assert.ok(after, "after is present");
+    assert.equal(after.attempt_count, 1, "one provider attempt is one counted attempt");
+  })
+);

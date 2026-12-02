@@ -6570,6 +6570,7 @@ function buildRenderedVerdictForSummary(input: {
   readonly localDeviceLastIngestAt: string | null;
   readonly manifestStreams: readonly VerdictManifestStreamLike[];
   readonly observedAt: string;
+  readonly pendingGaps: readonly PendingDetailGapSummary[];
   readonly refreshPolicy: unknown;
   /**
    * Retained-record count, or `null` when no measurement stands behind it.
@@ -6631,6 +6632,7 @@ function buildRenderedVerdictForSummary(input: {
     acknowledgedLoss: input.acknowledgedLoss,
     attention: structuredAttention,
     manifestStreams: input.manifestStreams,
+    pendingGaps: input.pendingGaps,
     progress: progressEvidence,
     refresh,
     report: input.collectionReport,
@@ -7076,6 +7078,7 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
     localDeviceLastIngestAt: localDeviceProgress?.last_ingest_at ?? null,
     manifestStreams: (manifest.streams ?? []) as VerdictManifestStreamLike[],
     observedAt: nowIso,
+    pendingGaps: detailGaps.gaps,
     refreshPolicy,
     retainedRecords: retainedRecordsForVerdict,
     runtimeOk,

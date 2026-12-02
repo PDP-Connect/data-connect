@@ -1143,6 +1143,8 @@ export interface RefVerdictStreamRow {
   considered: number | null;
   coverage: RefCoverageAxis;
   disposition: RefForwardDisposition;
+  /** Why a resumable stream is missing data; present only when the server has vetted copy. */
+  gap_reason?: string;
   statement: string;
   stream_id: string;
 }

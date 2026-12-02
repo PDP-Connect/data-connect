@@ -52,6 +52,7 @@ import {
   isManualRefreshOnly,
   type OwnerActionSurface,
 } from "./connection-health.ts";
+import { displayMessageFor } from "./display-messages.ts";
 
 // ─── Public verdict types ──────────────────────────────────────────────────
 
@@ -275,6 +276,12 @@ export interface VerdictStreamRow {
   readonly considered: number | null;
   readonly coverage: CoverageAxis;
   readonly disposition: ForwardDisposition;
+  /**
+   * Why a resumable stream is missing data: the vetted owner copy for the
+   * reason of its latest pending gap. Present only when that reason has vetted
+   * copy; absent otherwise, so its presence is the flag.
+   */
+  readonly gap_reason?: string;
   /** Owner-facing per-stream sentence; never claims resumed collection if terminal. */
   readonly statement: string;
   readonly stream_id: string;
@@ -396,6 +403,8 @@ export interface StreamRollup {
   readonly collected: number | null;
   readonly considered: number | null;
   readonly coverage: CoverageAxis;
+  /** Reason code of the stream's latest pending retryable gap, when one is stored. */
+  readonly gap_reason?: string | null;
   /** Whether the stream's outstanding gap is recoverable by an ordinary future run. */
   readonly gap_retryable: boolean;
   /** Manifest stream priority. `required` streams weight the worst-wins rollup. */
@@ -2657,12 +2666,14 @@ function buildStreamRows(
       stream.collected !== null && stream.considered !== null
         ? Math.min(stream.collected, stream.considered)
         : stream.collected;
+    const gapReason = disposition === "resumable" ? displayMessageFor(stream.gap_reason ?? null) : null;
     return {
       action_ref: actionRefFor(stream, disposition, actions),
       collected,
       considered: stream.considered,
       coverage: stream.coverage,
       disposition,
+      ...(gapReason ? { gap_reason: gapReason } : {}),
       statement:
         stream.reported_collected === true && disposition === "complete"
           ? "The connector reports it collected this."

@@ -10,7 +10,9 @@ import {
   type CollectionReportEntryLike,
   type ManifestStreamLike,
   streamPriority,
+  synthesizeConnectorVerdict,
 } from "../runtime/connector-verdict-input.ts";
+import { displayMessageFor } from "../runtime/display-messages.ts";
 
 // Mutation-killing tests for the PURE per-stream rollup projection helpers in
 // `connector-verdict-input.ts`. These map the Collection Report + manifest
@@ -264,4 +266,47 @@ test("buildProgressEvidence: preserves an explicit observed_at and null facts (n
   assert.equal(ev.retained_records, null);
   assert.equal(ev.records_committed_last_run, null);
   assert.equal(ev.mode, "deferred");
+});
+
+// --------------------------------------------------------------------------
+// gap_reason — why a resumable stream is missing data
+// --------------------------------------------------------------------------
+
+function resumableVerdict(pendingGaps: readonly Record<string, unknown>[]) {
+  return synthesizeConnectorVerdict({
+    snapshot: { ...snap({ coverage: "partial" }), forward_disposition: "resumable", state: "degraded" },
+    report: [entry({ collected: 0, considered: 1, coverage_condition: "partial", pending_detail_gaps: 1, stream: "messages" })],
+    manifestStreams: [{ name: "messages" }],
+    pendingGaps,
+    refresh: null,
+    progress: null,
+  });
+}
+
+test("a resumable stream carries the vetted sentence for its pending gap reason", () => {
+  const verdict = resumableVerdict([
+    { last_attempt_at: "2026-09-29T12:00:00.000Z", reason: "temporary_unavailable", stream: "messages" },
+  ]);
+  const row = verdict.streams.find((stream) => stream.stream_id === "messages");
+  assert.equal(row?.gap_reason, displayMessageFor("temporary_unavailable"));
+  assert.ok(row?.gap_reason, "the vetted copy exists");
+});
+
+test("the latest pending gap reason is the latest instant, not the latest string", () => {
+  // "2026-09-29T23:30:00-05:00" is 04:30Z on the 30th: later in time, earlier as text.
+  const verdict = resumableVerdict([
+    { last_attempt_at: "2026-09-29T23:30:00-05:00", reason: "rate_limited", stream: "messages" },
+    { last_attempt_at: "2026-09-30T01:00:00.000Z", reason: "temporary_unavailable", stream: "messages" },
+  ]);
+  const row = verdict.streams.find((stream) => stream.stream_id === "messages");
+  assert.equal(row?.gap_reason, displayMessageFor("rate_limited"));
+});
+
+test("a gap reason with no vetted copy adds no gap_reason field", () => {
+  const verdict = resumableVerdict([
+    { last_attempt_at: "2026-09-29T12:00:00.000Z", reason: "account_1234567890", stream: "messages" },
+  ]);
+  const row = verdict.streams.find((stream) => stream.stream_id === "messages");
+  assert.ok(row, "the stream row exists");
+  assert.equal("gap_reason" in row, false);
 });

@@ -72,6 +72,37 @@ export interface CollectionReportEntryLike {
   readonly stream: string;
 }
 
+/** The subset of a durable pending gap the rollup reads to say why a stream is missing data. */
+export interface PendingGapReasonLike {
+  readonly last_attempt_at?: unknown;
+  readonly reason?: unknown;
+  readonly retryable?: unknown;
+  readonly stream?: unknown;
+  readonly updated_at?: unknown;
+}
+
+function instantMs(gap: PendingGapReasonLike): number {
+  const at = gap.last_attempt_at ?? gap.updated_at;
+  return typeof at === "string" ? Date.parse(at) : Number.NaN;
+}
+
+/** Reason of each stream's latest pending retryable gap, ordered by instant (never by string). */
+function latestGapReasonByStream(gaps: readonly PendingGapReasonLike[]): ReadonlyMap<string, string> {
+  const latest = new Map<string, { at: number; reason: string }>();
+  for (const gap of gaps) {
+    if (typeof gap.stream !== "string" || typeof gap.reason !== "string" || gap.retryable === false) {
+      continue;
+    }
+    const at = instantMs(gap);
+    const prior = latest.get(gap.stream);
+    // An unreadable instant (NaN) loses to any readable one and never replaces a prior gap.
+    if (!prior || (Number.isFinite(at) && (!Number.isFinite(prior.at) || at >= prior.at))) {
+      latest.set(gap.stream, { at, reason: gap.reason });
+    }
+  }
+  return new Map([...latest].map(([stream, { reason }]) => [stream, reason]));
+}
+
 /**
  * The subset of a manifest stream the rollup reads to weight worst-wins by
  * priority. `required` defaults to `true` when absent (a manifest-declared
@@ -134,9 +165,11 @@ export function streamPriority(stream: ManifestStreamLike | undefined): StreamRo
 export function buildStreamRollups(
   report: readonly CollectionReportEntryLike[],
   manifestStreams: readonly ManifestStreamLike[],
-  snapshot: ConnectionHealthSnapshot
+  snapshot: ConnectionHealthSnapshot,
+  pendingGaps: readonly PendingGapReasonLike[] = []
 ): StreamRollup[] {
   const streamByName = new Map(manifestStreams.map((s) => [s.name, s]));
+  const gapReasonByStream = latestGapReasonByStream(pendingGaps);
   const attentionOpen = snapshot.axes.attention !== "none";
   return report.map((entry) => {
     const manifestStream = streamByName.get(entry.stream);
@@ -178,6 +211,7 @@ export function buildStreamRollups(
       collected: entry.collected,
       considered: entry.considered === "unknown" ? null : entry.considered,
       coverage: entry.coverage_condition,
+      gap_reason: gapReasonByStream.get(entry.stream) ?? null,
       gap_retryable: retryable,
       priority: effectivePriority,
       recovery_action: entry.skipped?.recovery_action ?? null,
@@ -280,13 +314,15 @@ export function synthesizeConnectorVerdict(input: {
   readonly snapshot: ConnectionHealthSnapshot;
   readonly report: readonly CollectionReportEntryLike[];
   readonly manifestStreams: readonly ManifestStreamLike[];
+  /** Durable pending gap rows; the rollup reads only each stream's latest reason. */
+  readonly pendingGaps?: readonly PendingGapReasonLike[];
   readonly refresh: ConnectionRefreshEvidence | null;
   readonly progress: ProgressEvidence | null;
   readonly runtimeOk?: boolean;
   /** Optional instance-schedule evidence for `reattach_schedule` (Wave 10a). */
   readonly scheduleEvidence?: ScheduleEvidence | null;
 }): RenderedVerdict {
-  const streams = buildStreamRollups(input.report, input.manifestStreams, input.snapshot);
+  const streams = buildStreamRollups(input.report, input.manifestStreams, input.snapshot, input.pendingGaps);
   return synthesizeRenderedVerdict(
     input.snapshot,
     streams,
