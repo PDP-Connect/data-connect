@@ -1,4 +1,0 @@
-{
-  "src/app/(console)/history/practice-render.test.tsx": "Its mixed fixture now renders a current sync state instead of the checked-count summary this older assertion expects; update the scenario after agreeing on the intended summary contract.",
-  "src/app/(console)/history/sync-history-narrow.test.tsx": "This SSR test expects removed utility classes and a row shape absent from the current semantic layout; replace it with a browser layout test before re-enabling it."
-}

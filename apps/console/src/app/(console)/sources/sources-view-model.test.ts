@@ -25,7 +25,6 @@ import {
   buildSourcesChurnAdvisory,
   buildSourcesRuntimeAdvisory,
   collapseDuplicateFallbackSources,
-  collapseSetupFailedSources,
   exploreHrefFor,
   filterSourcesForList,
   formatSchedule,
@@ -1231,7 +1230,7 @@ test("toSourcesView classifies a never-succeeded revoked setup shell as setupFai
     }),
   ]);
 
-  assert.equal(views.length, 1, "a setup-failed source must still appear — it is the owner's only record of trying");
+  assert.equal(views.length, 1);
   assert.equal(views[0]?.setupFailed, true);
   assert.equal(views[0]?.archived, false, "setup-failed is distinct from archived — nothing was ever collected");
 });
@@ -1335,79 +1334,6 @@ test("a setup-failed source offers no action — no Reconnect, no Try-again CTA 
   );
   assert.equal(setupFailed[0]?.nextAction, null, "nor as a body CTA — the row's own detail page has nothing to offer");
   assert.equal(setupFailed[0]?.ownerActionCue, null, "nor as a list-row cue");
-});
-
-test("collapseSetupFailedSources coalesces every setup-failed attempt for a connector into one representative row", () => {
-  const views = toSourcesView([
-    summary({
-      connection_id: "cin_venmo_1",
-      connector_id: "venmo",
-      display_name: "Venmo",
-      revoked_at: "2026-08-21T15:42:36.412Z",
-      source_visibility: "setup_failed",
-      status: "revoked",
-      total_records: 0,
-    }),
-    summary({
-      connection_id: "cin_venmo_2",
-      connector_id: "venmo",
-      display_name: "Venmo",
-      revoked_at: "2026-08-21T22:22:07.510Z",
-      source_visibility: "setup_failed",
-      status: "revoked",
-      total_records: 0,
-    }),
-    summary({
-      connection_id: "cin_venmo_3",
-      connector_id: "venmo",
-      display_name: "Venmo",
-      revoked_at: "2026-08-22T02:40:11.560Z",
-      source_visibility: "setup_failed",
-      status: "revoked",
-      total_records: 0,
-    }),
-  ]);
-
-  assert.equal(views.length, 3, "toSourcesView itself does not merge rows — every attempt is still classified");
-
-  const { setupFailedGroups } = collapseSetupFailedSources(views);
-  assert.equal(setupFailedGroups.length, 1, "three attempts against the same connector collapse to one UI row");
-  assert.equal(setupFailedGroups[0]?.attemptCount, 3);
-  assert.equal(
-    setupFailedGroups[0]?.representative.connectionId,
-    "cin_venmo_3",
-    "the most recent attempt (last in created_at-ordered input) is the representative"
-  );
-});
-
-// DIRECTION.md, “Data sources /sources”: the folded heading counts one representative row per kind.
-test("setup-failed groups keep one row per data source kind", () => {
-  const views = toSourcesView([
-    summary({ connection_id: "cin_mail_1", connector_id: "mail", revoked_at: "2026-11-20T00:00:00Z", source_visibility: "setup_failed", status: "revoked", total_records: 0 }),
-    summary({ connection_id: "cin_mail_2", connector_id: "mail", revoked_at: "2026-11-21T00:00:00Z", source_visibility: "setup_failed", status: "revoked", total_records: 0 }),
-    summary({ connection_id: "cin_calendar_1", connector_id: "calendar", revoked_at: "2026-11-20T00:00:00Z", source_visibility: "setup_failed", status: "revoked", total_records: 0 }),
-  ]);
-  const groups = collapseSetupFailedSources(views).setupFailedGroups;
-  assert.equal(groups.length, 2);
-  assert.deepEqual(groups.map((group) => group.connectorId), ["calendar", "mail"]);
-  assert.deepEqual(groups.map((group) => group.attemptCount), [1, 2]);
-});
-
-test("collapseSetupFailedSources keeps a single attempt as its own one-item group — coalescing does not require a minimum count", () => {
-  const views = toSourcesView([
-    summary({
-      connection_id: "cin_amazon_1",
-      connector_id: "amazon",
-      revoked_at: "2026-08-18T05:28:03.111Z",
-      source_visibility: "setup_failed",
-      status: "revoked",
-      total_records: 0,
-    }),
-  ]);
-
-  const { setupFailedGroups } = collapseSetupFailedSources(views);
-  assert.equal(setupFailedGroups.length, 1);
-  assert.equal(setupFailedGroups[0]?.attemptCount, 1);
 });
 
 test("toSourcesView keeps a UAT-transferred historical_archive row visible", () => {
@@ -1840,7 +1766,7 @@ test("list schedule words use the schedule mode and interval as plain language",
   // DIRECTION.md, “Data sources /sources”: unknown schedules are a dash.
   assert.equal(formatSourceRowSchedule(scheduleFixture({ enabled: undefined as never })), "—");
   assert.equal(formatSourceRowSchedule(null), "Manual");
-  assert.equal(formatSourceRowSchedule(scheduleFixture({ interval_seconds: 3600 })), "Every hour");
+  assert.equal(formatSourceRowSchedule(scheduleFixture({ interval_seconds: 3600 })), "About every hour");
   assert.equal(formatSourceRowSchedule(scheduleFixture({ interval_seconds: 21_600 })), "Every 6 hours");
   assert.equal(formatSourceRowSchedule(scheduleFixture({ interval_seconds: 172_800 })), "Every 2 days");
   // DIRECTION.md, “Data sources /sources”: an enabled schedule keeps its cadence even if it cannot run now.

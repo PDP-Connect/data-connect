@@ -603,6 +603,8 @@ export interface RefCollectionReportEntry {
     | "scheduled_window"
     | "source_reported_as_of"
     | null;
+  /** Current durable retry state for older items, when measured. */
+  detail_gap_retry?: "pending" | "exhausted";
   /** Count of pending recoverable detail gaps for this stream. */
   pending_detail_gaps: number;
   /** True when the pending-gap count is a floor from a bounded read. */
@@ -668,7 +670,7 @@ export interface RefCoverageHorizon {
 
 export interface RefConnectorImplementation {
   connector_id: string;
-  state: "built_in" | "installed" | "local_source" | "not_installed" | "unknown";
+  state: "built_in" | "installed" | "local_source" | "restoring" | "not_installed" | "not_published" | "catalog_unavailable" | "unknown";
 }
 
 /** See {@link RefConnectorSummary.coverage_as_of}. */
@@ -731,6 +733,7 @@ export interface RefConnectorSummary {
   freshness: Record<string, unknown>;
   last_run: RefConnectorRunSummary | null;
   last_successful_run: RefConnectorRunSummary | null;
+  scheduled_failure_streak?: number | null;
   /**
    * Per-instance durable progress for local-device connectors. Absent on
    * scheduler-managed rows and on local-device rows with no trusted
@@ -2317,6 +2320,7 @@ export interface DeploymentDiagnostics {
         last_reason?: string | null;
         last_reason_at?: string | null;
         parked_groups?: number;
+        source_failures?: readonly { connector_id: string; name: string; reason: string | null }[];
       } | null;
       backfill_progress: {
         active_jobs: number;
@@ -2588,6 +2592,22 @@ export async function getStaticSecretSetup(connectorId: string): Promise<StaticS
   return (await refFetch(
     `/_ref/connectors/${encodeURIComponent(connectorId)}/static-secret-setup`
   )) as StaticSecretSetup;
+}
+
+/**
+ * The connector's saved-sign-in setup, or null when the connector has none. A connector that signs in only in a
+ * browser (ChatGPT, for example) is answered with 409 static_secret_credential_unsupported; that is "no setup",
+ * not a failed read, so its sign-in page still opens.
+ */
+export async function getStaticSecretSetupIfAny(connectorId: string): Promise<StaticSecretSetup | null> {
+  try {
+    return await getStaticSecretSetup(connectorId);
+  } catch (error) {
+    if (error instanceof RefRequestError && error.status === 409 && refErrorCode(error.bodyText) === "static_secret_credential_unsupported") {
+      return null;
+    }
+    throw error;
+  }
 }
 
 export async function createStaticSecretDraftConnection(
@@ -2973,12 +2993,13 @@ export async function listDeviceExporterDiagnostics(): Promise<ListResponse<Devi
   return (await refFetch("/_ref/device-exporters/diagnostics")) as ListResponse<DeviceExporter>;
 }
 
-export async function revokeDeviceExporter(deviceId: string): Promise<{
+export async function revokeDeviceExporter(deviceId: string, onlyUnused = false): Promise<{
   device_id: string;
   object: "device_exporter_revocation";
   revoked_at: string;
 }> {
-  return (await refFetch(`/_ref/device-exporters/${encodeURIComponent(deviceId)}/revoke`, undefined, {
+  const path = `/_ref/device-exporters/${encodeURIComponent(deviceId)}/revoke`;
+  return (await refFetch(onlyUnused ? `${path}/unused` : path, undefined, {
     method: "POST",
   })) as {
     device_id: string;
@@ -3145,6 +3166,13 @@ export interface ConsentApprovalReview {
   approval_review: ConsentApprovalArtifact;
   approval_review_revision: string;
   batch: boolean;
+  consent_display?: {
+    sourceName: string | null;
+    allStreamsCount?: number | null;
+    fieldCounts?: Readonly<Record<string, number>>;
+    streamLabels: Readonly<Record<string, string | null>>;
+    accounts?: readonly (string | { name: string | null; showAccountId: boolean } | null)[];
+  };
   kind: "consent";
   object: "approval_review";
   request_uri: string;
@@ -3204,6 +3232,7 @@ export async function getPendingApprovalReview(approvalId: string): Promise<Appr
     approval_review?: unknown;
     approval_review_revision?: unknown;
     batch?: unknown;
+    consent_display?: ConsentApprovalReview["consent_display"];
     request_uri?: unknown;
   };
   if (
@@ -3224,6 +3253,7 @@ export async function getPendingApprovalReview(approvalId: string): Promise<Appr
     approval_review: body.approval_review as ConsentApprovalArtifact,
     approval_review_revision: body.approval_review_revision,
     batch: body.batch === true,
+    ...(body.consent_display ? { consent_display: body.consent_display } : {}),
     kind: "consent",
     object: "approval_review",
     request_uri: body.request_uri,
@@ -3760,6 +3790,9 @@ export async function listSyncHistory(input: import("pdpp-reference-implementati
 }
 export async function listAppHistory(input: import("pdpp-reference-implementation/app-history").AppHistoryInput): Promise<import("pdpp-reference-implementation/app-history").AppHistory> {
   return await refFetch(`/_ref/app-history?${historyQuery(input)}`) as import("pdpp-reference-implementation/app-history").AppHistory;
+}
+export async function listRecentAppRecords(input: import("pdpp-reference-implementation/app-history").AppReadScope): Promise<import("pdpp-reference-implementation/app-history").RecentAppRecords> {
+  return await refFetch(`/_ref/app-history/records?${historyQuery(input)}`) as import("pdpp-reference-implementation/app-history").RecentAppRecords;
 }
 function historyQuery(input: object): string {
   const params = new URLSearchParams();

@@ -1,6 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import type { ConnectorUpdateFailure } from "./connector-install-contract.ts";
+
 interface ResourceServerHttpErrorLike {
   readonly body?: unknown;
   readonly path?: unknown;
@@ -54,4 +56,25 @@ export function isConnectorInstallRouteUnavailableError(err: unknown): boolean {
     typeof candidate.status === "number" &&
     ROUTE_UNAVAILABLE_STATUSES.has(candidate.status)
   );
+}
+
+// The update route maps registry failures to 503. Other installer errors
+// arrive as messages, so only recognize strings the installer actually sends.
+export function connectorUpdateFailure(err: unknown): ConnectorUpdateFailure {
+  if (err instanceof Error && err.name === "ReferenceServerUnreachableError") return "server";
+  const response = err as ResourceServerHttpErrorLike | null | undefined;
+  if (response?.path !== "/v1/owner/connector-install/update") return "unknown";
+  if (response.status === 503) return "registry";
+  if (typeof response.body !== "string") return "unknown";
+  const { body } = response;
+  if (body === "Connector has no verified update target.") return "no_target";
+  if (body.includes("Another connector installation is in progress") || body.includes("Another connector catalog refresh is in progress")) return "busy";
+  if (
+    body.startsWith("The cosign signature") ||
+    /^Blob .* hashes to /.test(body) ||
+    body === "Catalog layer has an invalid digest or size" ||
+    body === "Verified source declaration does not match installer-core verification." ||
+    body === "Signed connector manifest identity does not match the catalog entry."
+  ) return "verification";
+  return "unknown";
 }

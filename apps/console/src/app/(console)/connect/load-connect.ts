@@ -11,17 +11,19 @@ import { loadAppsForConnect } from "./load-connect-status.ts";
 
 export interface ConnectModel {
   apps: AppAccess[];
+  approvedGrantIds?: string[];
   moreApprovals?: number;
   heldKinds: string[];
   heldSources: ConnectSource[];
   origin: string;
   readFailed: boolean;
-  sourceNames: Record<string, string>;
+  /** Undefined when the source inventory was not loaded; `{}` when it loaded and is empty. */
+  sourceNames?: Record<string, string>;
   /** Client ids of requests this page has seen waiting. */
   waited: string[];
 }
 
-export async function loadConnect(demo?: string, appId?: string): Promise<ConnectModel> {
+export async function loadConnect(demo?: string, appId?: string, requestId?: string): Promise<ConnectModel> {
   const practice = process.env.NODE_ENV !== "production" && Boolean(demo);
   let origin: string;
   if (practice) {
@@ -29,7 +31,7 @@ export async function loadConnect(demo?: string, appId?: string): Promise<Connec
   } else {
     origin = await getReferencePublicOrigin();
   }
-  const empty: ConnectModel = { origin, apps: [], readFailed: false, heldKinds: [], sourceNames: {}, heldSources: [], waited: [] };
+  const empty: ConnectModel = { origin, apps: [], readFailed: false, heldKinds: [], heldSources: [], waited: [] };
   const assistant = selectedAssistant(appId);
   if (!assistant) {
     return empty;
@@ -40,7 +42,7 @@ export async function loadConnect(demo?: string, appId?: string): Promise<Connec
   }
   try {
     const [status, names, sources] = await Promise.all([
-      loadAppsForConnect(assistant.id),
+      loadAppsForConnect(assistant.id, requestId),
       loadSourceNames(),
       liveDashboardDataSource.listConnectorSummaries({ limit: 12, includeFleetHealth: false }),
     ]);

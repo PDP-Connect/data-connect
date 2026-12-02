@@ -3,18 +3,31 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { cannotAddWhy } from "./connect-copy.ts";
+import { addSourceBlockCopy, browserSetupBlock } from "./connect-copy.ts";
 
-test("each reason a sign-in service cannot be added says why in plain words and what to do instead", () => {
+test("each browser readiness reason gives a recovery action or a new check", () => {
   const reasons = ["host_requirement_unmet", "not_implemented", "not_published", "catalog_unavailable", "artifact_invalid", "inspection_unavailable", "not_installed", "runnable", "not_browser_bound"] as const;
   for (const reason of reasons) {
-    const why = cannotAddWhy("Venmo", reason);
-    if (why.reason !== null) assert.match(why.reason, /Venmo|this computer|DataConnect/);
-    assert.ok(why.instead.length > 10);
-    assert.doesNotMatch(`${why.reason ?? ""} ${why.instead}`, /host|artifact|catalog|manifest|binding|requirement/i);
+    const block = browserSetupBlock("Example", reason);
+    assert.match(block.message, /Example/);
+    assert.ok(block.links.length || block.checkAgain);
+    assert.doesNotMatch(block.message, /\b(host|artifact|catalog|manifest|binding|requirement)\b/i);
   }
-  assert.equal(cannotAddWhy("Venmo", "host_requirement_unmet").reason, "This computer can't open the browser that Venmo needs for signing in.");
-  // With no known reason the heading already says it; the page does not say it a second time.
-  assert.match(cannotAddWhy("Venmo", null).reason ?? "", /couldn.t tell whether Venmo/);
-  assert.match(cannotAddWhy("Venmo", "something_new").instead, /Try again/);
+  assert.equal(browserSetupBlock("Example", "host_requirement_unmet").message, "This server can't open the browser Example needs.");
+  assert.equal(browserSetupBlock("Example", null).message, "Couldn't check whether Example can be added.");
+  assert.equal(browserSetupBlock("Example", "artifact_invalid").links[0]?.href, "/settings/packages");
+});
+
+test("storage recovery explains the missing setting and links to a guide", () => {
+  const block = addSourceBlockCopy("Example", "key-storage", ["EXAMPLE_STORAGE_SETTING"]);
+  assert.deepEqual(block.settings, ["EXAMPLE_STORAGE_SETTING"]);
+  assert.equal(block.links[0]?.label, "Open setup guide");
+  assert.equal(block.checkAgain, true);
+});
+
+test("an unsupported browser option explains the browser restriction", () => {
+  assert.equal(
+    browserSetupBlock("Example (browser session)", "not_implemented").message,
+    "This version of DataConnect can't set up browser sign-in for Example.",
+  );
 });

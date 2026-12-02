@@ -4,7 +4,8 @@
 import { type ConnectorIconLike } from "@pdpp/brand-react";
 import type { ReactNode } from "react";
 import { OpenExternalLink } from "@/app/(console)/components/open-external-link.tsx";
-import { cannotAddWhy, connectHeading, fileCopy, keyCopy, signInCopy } from "./connect-copy.ts";
+import { BROWSER_SESSION_CONNECTION_PARAM } from "../../connect/browser-session/browser-session-query.ts";
+import { browserSetupBlock, connectHeading, fileCopy, keyCopy, keyStorageSetupGuide, signInCopy } from "./connect-copy.ts";
 import {
   AccountNameField,
   CannotBeAddedHere,
@@ -16,6 +17,8 @@ import {
   StartFailed,
 } from "./connect-parts.tsx";
 import { StateMark } from "../../components/state-mark.tsx";
+import { Steps } from "../../components/steps.tsx";
+import { dataHome, savesDataLine } from "./data-home.ts";
 import { SubmitButton } from "./submit-button.tsx";
 import { CredentialFields, type CredentialFieldSpec, OptionalSignIn } from "./credential-fields.tsx";
 
@@ -68,19 +71,19 @@ export function SignInConnectBody({
   const { name } = service;
   const repairMode = Boolean(repairConnectionId);
   if (!(repairMode || canConnect)) {
-    const why = cannotAddWhy(name, blockedReason ?? null);
-    return <CannotBeAddedHere connectorKey={service.connectorKey} icon={service.icon} instead={why.instead} name={name} reason={why.reason} />;
+    const block = browserSetupBlock(name, blockedReason ?? null);
+    return <CannotBeAddedHere block={block} connectorKey={service.connectorKey} icon={service.icon} name={name} />;
   }
   const accounts = repairMode ? [] : service.accounts;
   return (
     <ConnectTask
         connectorKey={service.connectorKey}
-        description={signInCopy.lead(name)}
         icon={service.icon}
         name={name}
+        promise={savesDataLine(name, dataHome())}
         title={repairMode ? `Reconnect ${name}` : connectHeading(name)}
     >
-      {captureUnavailable ? <div><p role="alert"><StateMark tone="attention">Sign-in options could not be loaded.</StateMark></p><a href={`/connect/browser-session/${encodeURIComponent(service.connectorKey)}${repairConnectionId ? `?connectionId=${encodeURIComponent(repairConnectionId)}` : ""}`}>Try again</a></div> : <div className="grid max-w-xl gap-4 py-4">
+      {captureUnavailable ? <div><p role="alert"><StateMark tone="attention">Sign-in options could not be loaded.</StateMark></p><a href={`/connect/browser-session/${encodeURIComponent(service.connectorKey)}${repairConnectionId ? `?${BROWSER_SESSION_CONNECTION_PARAM}=${encodeURIComponent(repairConnectionId)}` : ""}`}>Try again</a></div> : <div className="grid max-w-xl gap-4 py-4">
         {error ? <StartFailed message={error} sentence="The sign-in could not start. Try again." /> : null}
         <ExistingAccountsNote accounts={accounts} connectorKey={service.connectorKey} />
         <form
@@ -89,21 +92,39 @@ export function SignInConnectBody({
           method="post"
         >
           {repairConnectionId ? <input name="connection_id" type="hidden" value={repairConnectionId} /> : null}
-          <AccountNameField accounts={accounts} fieldName="display_name" name={name} />
-          {capture?.required ? (
-            <>
-              <input name="credential_capture_required" type="hidden" value="1" />
-              <CredentialFields errorId={error ? CONNECT_ERROR_ID : undefined} fields={capture.fields} idPrefix="sign-in" required />
-              <p className="pdpp-caption text-muted-foreground">{signInCopy.storage(name)}</p>
-            </>
-          ) : null}
           <NewServiceNote name={name} tier={service.tier} />
-          <div>
-            <SubmitButton>{repairMode ? `Reconnect ${name}` : signInCopy.button(name)}</SubmitButton>
-          </div>
-          {capture && !capture.required ? (
-            <OptionalSignIn checkboxName={capture.checkboxName} errorId={error ? CONNECT_ERROR_ID : undefined} fields={capture.fields} name={name} />
-          ) : null}
+          <Steps
+            steps={[
+              ...(capture?.required ? [{
+                content: (
+                  <>
+                    <AccountNameField accounts={accounts} fieldName="display_name" name={name} />
+                    <CredentialFields errorId={error ? CONNECT_ERROR_ID : undefined} fields={capture.fields} idPrefix="sign-in" required />
+                    <p className="pdpp-caption text-muted-foreground">{signInCopy.storage(name, dataHome())}</p>
+                    <input name="credential_capture_required" type="hidden" value="1" />
+                  </>
+                ),
+                state: "current" as const,
+                title: signInCopy.detailsStep,
+              }] : []),
+              {
+                content: (
+                  <>
+                    {capture?.required ? null : <AccountNameField accounts={accounts} fieldName="display_name" name={name} />}
+                    <p className="rr-g-second">{signInCopy.lead(name)}</p>
+                    <div>
+                      <SubmitButton>{repairMode ? `Reconnect ${name}` : signInCopy.button(name)}</SubmitButton>
+                    </div>
+                    {capture && !capture.required ? (
+                      <OptionalSignIn checkboxName={capture.checkboxName} errorId={error ? CONNECT_ERROR_ID : undefined} fields={capture.fields} home={dataHome()} name={name} />
+                    ) : null}
+                  </>
+                ),
+                state: "current" as const,
+                title: signInCopy.signInStep(name),
+              },
+            ]}
+          />
         </form>
       </div>}
     </ConnectTask>
@@ -144,29 +165,18 @@ export function KeyConnectBody({
   return (
     <ConnectTask
         connectorKey={service.connectorKey}
-        description={
-          // Storage not ready: only the heading and the blocked text (design "Key services").
-          storageReady ? (
-          <span>
-            {keyCopy.lead(name)}
-            {helpUrl ? (
-              <>
-                {" "}
-                <OpenExternalLink
-                  className="underline decoration-dotted underline-offset-4"
-                  href={helpUrl}
-                  rel="noopener noreferrer"
-                  target="_blank"
-                >
-                  {keyCopy.whereToFind}
-                </OpenExternalLink>
-              </>
-            ) : null}
-          </span>
-          ) : undefined
-        }
         icon={service.icon}
         name={name}
+        promise={storageReady ? savesDataLine(name, dataHome()) : undefined}
+        technicalFold={storageReady ? undefined : (
+          <ul className="grid gap-1">
+            {blockers.map((blocker) => (
+              <li key={blocker.key}>
+                <code>{blocker.key}</code>
+              </li>
+            ))}
+          </ul>
+        )}
         title={reconnecting ? `Reconnect ${name}` : connectHeading(name)}
     >
       <div className="grid max-w-xl gap-4 py-4">
@@ -180,35 +190,57 @@ export function KeyConnectBody({
               {accounts.length === 0 && displayNameParam && mode !== "replace" ? (
                 <input name="display_name" type="hidden" value={displayNameParam} />
               ) : null}
-              {mode === "replace" ? null : <AccountNameField accounts={accounts} fieldName="display_name" name={name} />}
-              <CredentialFields errorId={error ? CONNECT_ERROR_ID : undefined} fields={fields} idPrefix="key" required={!keyIsOptional} />
-              <p className="pdpp-caption text-muted-foreground">{keyCopy.storage(name)}</p>
               <NewServiceNote name={name} tier={service.tier} />
-              <div>
-                <SubmitButton>{reconnecting ? `Reconnect ${name}` : keyCopy.button(name)}</SubmitButton>
-              </div>
+              <Steps
+                steps={[
+                  ...(helpUrl ? [{
+                    content: (
+                      <>
+                        <p className="rr-g-second">{keyCopy.lead(name)}</p>
+                        <OpenExternalLink
+                          className="underline decoration-dotted underline-offset-4"
+                          href={helpUrl}
+                          rel="noopener noreferrer"
+                          target="_blank"
+                        >
+                          {keyCopy.whereToFind}
+                        </OpenExternalLink>
+                      </>
+                    ),
+                    state: "current" as const,
+                    title: keyCopy.getKey,
+                  }] : []),
+                  {
+                    content: (
+                      <>
+                        {mode === "replace" ? null : <AccountNameField accounts={accounts} fieldName="display_name" name={name} />}
+                        <CredentialFields errorId={error ? CONNECT_ERROR_ID : undefined} fields={fields} idPrefix="key" required={!keyIsOptional} />
+                        <p className="pdpp-caption text-muted-foreground">{keyCopy.storage(name, dataHome())}</p>
+                        <div>
+                          <SubmitButton>{reconnecting ? `Reconnect ${name}` : keyCopy.button(name)}</SubmitButton>
+                        </div>
+                      </>
+                    ),
+                    state: "current" as const,
+                    title: keyCopy.pasteKey,
+                  },
+                ]}
+              />
             </form>
           </>
         ) : (
           <div className="grid gap-2" data-testid="key-storage-not-ready">
-            <p className="text-foreground">{keyCopy.storageNotReady(name)}</p>
+            <p className="text-foreground">{keyCopy.storageNotReady}</p>
             <p className="text-muted-foreground">
-              Whoever set up this server needs to turn on key storage. The{" "}
+              {keyCopy.storageNotReadyNext}{" "}
+              The{" "}
               <OpenExternalLink
                 className="underline underline-offset-4"
-                href="https://github.com/PDP-Connect/data-connect/blob/main/deploy/docker/README.md"
+                href={keyStorageSetupGuide}
                 rel="noopener noreferrer"
                 target="_blank"
               >install guide</OpenExternalLink> shows how.
             </p>
-            <p className="pdpp-caption text-muted-foreground">The settings are</p>
-            <ul className="grid gap-1 pdpp-caption text-muted-foreground">
-              {blockers.map((blocker) => (
-                <li key={blocker.key}>
-                  <code>{blocker.key}</code>
-                </li>
-              ))}
-            </ul>
           </div>
         )}
       </div>
@@ -235,40 +267,47 @@ export function FileConnectBody({
         description={fileCopy.lead(name)}
         icon={service.icon}
         name={name}
+        promise={savesDataLine(name, dataHome())}
         title={title}
     >
       <div className="grid max-w-2xl gap-6 py-4">
-        <section aria-labelledby="export-step" className="grid gap-2">
-          <h2 className="pdpp-title text-foreground" id="export-step">1. {fileCopy.exportStep}</h2>
-          {instructions.steps.length > 0 ? (
-            <ol className="grid list-decimal gap-1 pl-5 pdpp-body text-muted-foreground" data-testid="export-steps">
-              {instructions.steps.flatMap(oneSentencePerLine).map((sentence, index) => (
-                // biome-ignore lint/suspicious/noArrayIndexKey: a fixed list of sentences; the same sentence may repeat.
-                <li key={`${index}-${sentence}`}>{sentence.replaceAll(/PDPP/giu, "DataConnect")}</li>
-              ))}
-            </ol>
-          ) : null}
-          {instructions.links.length > 0 ? (
-            <ul className="grid gap-1" data-testid="export-links">
-              {instructions.links.map((link) => (
-                <li key={link.href}>
-                  <OpenExternalLink
-                    className="pdpp-caption inline-flex min-h-11 items-center underline decoration-dotted underline-offset-4"
-                    href={link.href}
-                    rel="noopener noreferrer"
-                    target="_blank"
-                  >
-                    {link.label}
-                  </OpenExternalLink>
-                </li>
-              ))}
-            </ul>
-          ) : null}
-        </section>
-        <section aria-labelledby="choose-step" className="grid gap-2">
-          <h2 className="pdpp-title text-foreground" id="choose-step">2. {fileCopy.chooseStep}</h2>
-          {form}
-        </section>
+        <Steps
+          steps={[
+            {
+              content: (
+                <>
+                  {instructions.steps.length > 0 ? (
+                    <ol className="grid list-none gap-1 pdpp-body text-muted-foreground" data-testid="export-steps">
+                      {instructions.steps.flatMap(oneSentencePerLine).map((sentence, index) => (
+                        // biome-ignore lint/suspicious/noArrayIndexKey: a fixed list of sentences; the same sentence may repeat.
+                        <li key={`${index}-${sentence}`}>{sentence.replaceAll(/PDPP/giu, "DataConnect")}</li>
+                      ))}
+                    </ol>
+                  ) : null}
+                  {instructions.links.length > 0 ? (
+                    <ul className="grid gap-1" data-testid="export-links">
+                      {instructions.links.map((link) => (
+                        <li key={link.href}>
+                          <OpenExternalLink
+                            className="pdpp-caption inline-flex min-h-11 items-center underline decoration-dotted underline-offset-4"
+                            href={link.href}
+                            rel="noopener noreferrer"
+                            target="_blank"
+                          >
+                            {link.label}
+                          </OpenExternalLink>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+                </>
+              ),
+              state: "current",
+              title: fileCopy.exportStep,
+            },
+            { content: form, state: "current", title: fileCopy.chooseStep },
+          ]}
+        />
       </div>
     </ConnectTask>
   );

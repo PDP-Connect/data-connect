@@ -1,9 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { buttonClass } from "./components/button.tsx";
-import Link from "next/link";
-import { RecordroomShellWithPalette } from "./components/recordroom-shell-with-palette.tsx";
+import { ConsoleNotFoundPage } from "./components/console-not-found-page.tsx";
 
 /**
  * Console not-found page (App Router convention). Any page in the console
@@ -13,14 +11,5 @@ import { RecordroomShellWithPalette } from "./components/recordroom-shell-with-p
  * root not-found instead.
  */
 export default function ConsoleNotFound() {
-  return (
-    <RecordroomShellWithPalette>
-      <div className="flex max-w-xl flex-col items-start gap-4 py-16">
-        <h1 className="pdpp-heading text-foreground">This page does not exist.</h1>
-        <Link className={buttonClass({ tone: "outlined" })} href="/">
-          Go to Home
-        </Link>
-      </div>
-    </RecordroomShellWithPalette>
-  );
+  return <ConsoleNotFoundPage href="/" label="Go to Home" />;
 }

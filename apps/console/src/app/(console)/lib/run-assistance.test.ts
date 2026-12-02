@@ -42,6 +42,17 @@ function event(event_type: string, data: Record<string, unknown>): SpineEvent {
   };
 }
 
+test("stored legacy sign-in instructions hide private values and email addresses", () => {
+  const current = getCurrentRunAssistance([
+    event("run.interaction_required", {
+      interaction_id: "legacy_1",
+      kind: "manual_action",
+      message: " Sign in as alice@example.com at https://example.com/login?token=secret with otp=123456 ",
+    }),
+  ]);
+  assert.equal(current?.message, "Sign in as [REDACTED_EMAIL] at [REDACTED_URL] with otp=[REDACTED]");
+});
+
 test("browser-surface assistance without a registered surface is current but not streamable", () => {
   const events = [
     event("run.assistance_requested", {

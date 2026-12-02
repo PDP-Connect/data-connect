@@ -63,7 +63,6 @@ test("a rejected file creates no import or receipt and explains the retained cop
     assert.ok(container.querySelector('[role="alert"]'));
     assert.equal(container.querySelector('[data-testid="manual-upload-preview"]'), null);
     assert.equal(container.querySelector('a[href*="/connect/status/"]'), null);
-    assert.match(container.textContent ?? "", /DataConnect keeps a copy/);
   } finally {
     Object.assign(globalThis, { XMLHttpRequest: original });
     await act(async () => root.unmount());

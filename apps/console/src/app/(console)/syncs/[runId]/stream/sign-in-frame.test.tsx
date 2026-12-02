@@ -15,10 +15,7 @@ test("the sign-in page's trail names the source, not the add-a-source step", asy
   const { SignInFrame } = await import("./sign-in-parts.tsx");
   const html = renderToStaticMarkup(React.createElement(SignInFrame, { connector: { connectorId: "venmo", displayName: "Venmo" }, title: "Sign in to Venmo" }));
   const trail = html.match(/<nav[^>]*>[\s\S]*?<\/nav>/)?.[0] ?? "";
-  assert.match(trail, /href="\/sources">Data sources<\/a>/);
-  assert.match(trail, /Data sources/);
-  assert.match(trail, /Venmo/);
-  assert.doesNotMatch(trail, /Add a data source/);
+  assert.deepEqual([...trail.matchAll(/<a[^>]*>([^<]+)<\/a>/g)].map(match => match[1]), ["Data sources", "Venmo"]);
 });
 
 // Round 10: the page header and the panel took their step from two places; one label now.

@@ -42,8 +42,9 @@ import {
   RecordRejectionStoreError,
   recordRejectionOwnerQuotaBytes,
 } from "../server/stores/record-rejection-store.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 const execFileAsync = promisify(execFile);
 const SHA256_HEX_RE = /^[a-f0-9]{64}$/;
 const SIMULATED_AUDIT_WRITE_FAILURE_RE = /simulated audit write failure/;

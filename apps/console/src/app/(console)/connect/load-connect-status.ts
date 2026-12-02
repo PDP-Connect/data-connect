@@ -6,17 +6,24 @@ import { selectedAssistant } from "./assistants.ts";
 import type { ConnectStatus } from "./connect-status.ts";
 
 /** Only current access and pending decisions belong in a connection status read. */
-export async function loadAppsForConnect(appId: string): Promise<ConnectStatus> {
+export async function loadAppsForConnect(appId: string, requestId?: string | null): Promise<ConnectStatus> {
   if (!selectedAssistant(appId)) {
     throw new Error("Unknown assistant");
   }
   const [access, pending] = await Promise.all([listAppAccess(), listPendingApprovals()]);
+  // Which assistant the person chose selects instructions only; no request is matched to it.
+  const sorted = [...pending.data].sort((a, b) => b.created_at.localeCompare(a.created_at));
+  const approvals = sorted.slice(0, 12);
+  const requested = requestId && sorted.find((approval) => approval.approval_id === requestId);
+  if (requested && !approvals.includes(requested)) {
+    approvals[approvals.length - 1] = requested;
+  }
   const approvalNames: Record<string, string> = {};
   const approvalClients: ConnectStatus["approvalClients"] = {};
   // The pending list has no client display name on a first connection. Read the reviewed
   // request, rather than infer an assistant from an untrusted client-id hostname.
   await Promise.all(
-    pending.data.map(async (approval) => {
+    approvals.map(async (approval) => {
       if (approval.kind === "consent" && approval.damaged) {
         return;
       }
@@ -34,8 +41,6 @@ export async function loadAppsForConnect(appId: string): Promise<ConnectStatus> 
       }
     })
   );
-  // Which assistant the person chose selects instructions only; no request is matched to it.
-  const approvals = pending.data.slice(0, 12);
   return {
     appId,
     moreApprovals: Math.max(0, pending.data.length - approvals.length),

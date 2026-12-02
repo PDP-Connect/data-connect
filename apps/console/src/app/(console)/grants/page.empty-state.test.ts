@@ -18,7 +18,7 @@ test("Apps shows one Connect an app button, always in the header", async () => {
 
 test("the empty section says 'now' when an app was removed, 'yet' when none was ever connected", async () => {
   const groups = await readFile(fileURLToPath(new URL("./apps-groups.tsx", import.meta.url)), "utf8");
-  assert.match(groups, /No app can read your data \$\{stopped\.length \? "now" : "yet"\}\./);
+  assert.match(groups, /No app can read your data \{stopped\.length \? "now" : "yet"\}\./);
 });
 
 // First-answer fix brief: Today puts records first; Apps keeps its primary add action.

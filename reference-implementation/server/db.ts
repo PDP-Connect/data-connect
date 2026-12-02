@@ -1124,6 +1124,15 @@ CREATE TABLE IF NOT EXISTS owner_sessions (
 CREATE INDEX IF NOT EXISTS idx_owner_sessions_subject_active
   ON owner_sessions(subject_id, revoked_at, expires_at);
 
+-- A person's Today visibility choice is independent for each connection kind.
+CREATE TABLE IF NOT EXISTS owner_show_on_today_preferences (
+  owner_subject_id TEXT NOT NULL,
+  connection_id    TEXT NOT NULL,
+  stream           TEXT NOT NULL,
+  show_on_today    INTEGER NOT NULL CHECK (show_on_today IN (0, 1)),
+  PRIMARY KEY (owner_subject_id, connection_id, stream)
+);
+
 -- The single app-managed owner password is stored as a salted scrypt verifier.
 -- The verifier JSON contains no plaintext password; singleton=1 keeps this
 -- table intentionally limited to one owner credential.
@@ -2227,7 +2236,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS lexical_search_index USING fts5(
 -- the cursor return \`invalid_cursor\`, which the spec already permits.
 CREATE TABLE IF NOT EXISTS lexical_search_snapshots (
   snapshot_id   TEXT PRIMARY KEY,
-  query         TEXT NOT NULL,
+  query_digest  TEXT NOT NULL,
   plan_hash     TEXT NOT NULL,
   results_json  TEXT NOT NULL,
   created_at    TEXT NOT NULL DEFAULT (datetime('now'))
@@ -2325,7 +2334,7 @@ CREATE INDEX IF NOT EXISTS idx_semantic_search_blob_plan
 -- until TTL eviction.
 CREATE TABLE IF NOT EXISTS semantic_search_snapshots (
   snapshot_id   TEXT PRIMARY KEY,
-  query         TEXT NOT NULL,
+  query_digest  TEXT NOT NULL,
   plan_hash     TEXT NOT NULL,
   results_json  TEXT NOT NULL,
   created_at    TEXT NOT NULL DEFAULT (datetime('now'))
@@ -6559,6 +6568,12 @@ function buildSqliteSchemaInTransaction(raw: SqliteDatabase, opts: InitDbOptions
   // callbacks, commit) rolls the unit back and runs it again, so a callback can
   // run more than once for one successful bootstrap.
   raw.exec(SCHEMA);
+  for (const table of ["lexical_search_snapshots", "semantic_search_snapshots"]) {
+    const columns = raw.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+    if (columns.some((column) => column.name === "query")) {
+      raw.exec(`DELETE FROM ${table}; ALTER TABLE ${table} RENAME COLUMN query TO query_digest`);
+    }
+  }
   // The red-stage table may already contain random handles. Add metadata in
   // place so those exact issued mappings remain readable as legacy rows.
   addColumnIfMissing(raw, "pairwise_identity_handles", "client_sector", "TEXT");

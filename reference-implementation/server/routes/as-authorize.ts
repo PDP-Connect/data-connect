@@ -897,7 +897,11 @@ async function renderHostedMcpPickerValidationPage(
     ctx.providerName,
     ctx.consentPickerCaps,
     ctx.consentUi,
-    { client: client ? toPendingGrantRequestClient(client) : null, validationError: message }
+    {
+      client: client ? toPendingGrantRequestClient(client) : null,
+      registeredRedirectUris: client?.metadata?.redirect_uris ?? [],
+      validationError: message,
+    }
   );
   return res.status(400).send(html);
 }

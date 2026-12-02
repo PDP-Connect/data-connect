@@ -10,7 +10,8 @@ import { resolvePersistentWebPushConfig } from "./web-push-key-config.ts";
  * Starts on port 7662 (AS/introspection) and 7663 (RS query API).
  */
 import { manifestDeclaresSemanticFields, queueStartupSearchIndexRetry } from "./startup-search-index-retry.ts";
-import { currentStorageGeneration } from "./storage-generation.ts";
+import { unknownFieldMessage } from "./readable-fields.ts";
+import { currentStorageGeneration, isCurrentStorageGeneration } from "./storage-generation.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, readFileSync, renameSync } from "node:fs";
 import os from "node:os";
@@ -165,6 +166,7 @@ import {
   registerDynamicClient,
   requireGrantContractAgainstManifest,
   requireResolvedPersistedGrantState,
+  getRegisteredClient,
   resolveOAuthClient,
   revokeGrant,
   revokeGrantPackage,
@@ -197,6 +199,7 @@ import {
   type ConnectorInstanceWriteOwnership,
   withConnectorInstanceWrite,
 } from "./connector-instance-write-coordinator.ts";
+import { isLocalDeviceConnection } from "./connector-instance-placement.ts";
 import { canonicalConnectorKey, isInternalConnectorId } from "./connector-key.ts";
 import {
   CONNECTOR_MAINTENANCE_SWEEP_INTERVAL_MS,
@@ -367,12 +370,14 @@ import {
   getConnectorSummaryForRoute,
   getOwnerConnectionDiagnostics,
   getPendingApprovalDetail,
+  getConsentRequestOutcome,
   invalidateConnectorSummariesCache,
   listConnectorSourcesSummaryPage,
   listConnectorSummaries,
   listConnectorSummaryPage,
   listOwnerVisibleConnectorInstances,
   listPendingApprovals,
+  listRegisteredConnectorManifests,
 } from "./ref-control.ts";
 import {
   DEFAULT_LOCAL_DCR_INITIAL_ACCESS_TOKEN,
@@ -396,6 +401,7 @@ import {
   mountAsAgentConnectToken,
 } from "./routes/as-agent-connect.ts";
 import { mountAsAuthorize } from "./routes/as-authorize.ts";
+import { redirectHost } from "../lib/app-access.ts";
 import { mountAsConsent } from "./routes/as-consent.ts";
 import { createConsentSourceNameLookup, type ConsentPickerCapabilities } from "./routes/as-consent-ui-helpers.ts";
 import { mountAsDcr } from "./routes/as-dcr.ts";
@@ -434,6 +440,8 @@ import {
 import { ReachabilitySetups } from "./reachability/setups.ts";
 import { mountOwnerReachability } from "./routes/owner-reachability.ts";
 import { mountOwnerAppConfig } from "./routes/owner-app-config.ts";
+import { createOwnerShowOnTodayStore } from "./stores/owner-show-on-today-store.ts";
+import { mountOwnerShowOnToday } from "./routes/owner-show-on-today.ts";
 import { mountOwnerAutostart } from "./routes/owner-autostart.ts";
 import { mountOwnerLiveAs, mountOwnerLiveRs } from "./routes/owner-live.ts";
 import { mountOwnerRecoveryKey } from "./routes/owner-recovery-key.ts";
@@ -479,6 +487,7 @@ import {
   mountRefConnectorDetail,
   mountRefConnectorInstanceDetail,
   mountRefConnectorInstancesList,
+  mountRefConnectorManifests,
   mountRefConnectorRun,
   mountRefConnectorScheduleDelete,
   mountRefConnectorScheduleGet,
@@ -1766,7 +1775,8 @@ async function ensureReferenceConnectorCatalogEntry(
   exec(referenceQueries.authConnectorsInsertIfAbsent, [connectorKey, JSON.stringify(manifest)]);
 }
 
-function handleError(res: ResLike, err: ApiError) {
+function handleError(res: ResLike, error: Error) {
+  const err = error as ApiError;
   const code = err.code || "api_error";
   const status = codeToStatus[code] || 500;
   if (err.request_id) {
@@ -1864,10 +1874,39 @@ function normalizeFieldListParam(value: unknown) {
   return fields.length ? fields : null;
 }
 
+function omitUnavailableGrantedFields(
+  requestParams: Record<string, unknown>,
+  allowedFields: ReadonlySet<string>,
+  grantFields: readonly string[]
+): unknown[] {
+  const droppedFields = grantFields.filter((field) => !allowedFields.has(field));
+  if (droppedFields.length === 0) {
+    return [];
+  }
+
+  const requested = Array.isArray(requestParams.fields) ? (requestParams.fields as string[]) : null;
+  const omitted = requested ? droppedFields.filter((field) => requested.includes(field)) : droppedFields;
+  requestParams.fields = requested
+    ? requested.filter((field) => !droppedFields.includes(field))
+    : grantFields.filter((field) => allowedFields.has(field));
+  if (omitted.length === 0) {
+    return [];
+  }
+
+  return [
+    {
+      code: "fields_omitted",
+      message: `Fields no longer offered by this stream were omitted from the response: ${omitted.join(", ")}.`,
+    },
+  ];
+}
+
 function validateRequestedQueryFieldParams(
   requestParams: Record<string, unknown>,
-  manifestStream: { schema?: { properties?: Record<string, unknown> } } | null | undefined
-) {
+  manifestStream: { schema?: { properties?: Record<string, unknown> } } | null | undefined,
+  readableFields: readonly string[] = [],
+  grantFields?: readonly string[]
+): unknown[] {
   if (requestParams.fields !== null && requestParams.fields !== undefined) {
     const normalizedFields = normalizeFieldListParam(requestParams.fields);
     if (!normalizedFields) {
@@ -1879,27 +1918,28 @@ function validateRequestedQueryFieldParams(
   }
 
   const allowedFields = new Set(Object.keys(manifestStream?.schema?.properties || {}));
-  if (!allowedFields.size) {
-    return;
-  }
+  const warnings = grantFields ? omitUnavailableGrantedFields(requestParams, allowedFields, grantFields) : [];
 
-  if (Array.isArray(requestParams.fields)) {
-    const unknownFields = (requestParams.fields as string[]).filter((field: string) => !allowedFields.has(field));
+  if (allowedFields.size && Array.isArray(requestParams.fields)) {
+    const unknownFields = (requestParams.fields as string[]).filter(
+      (field: string) => !allowedFields.has(field) && !grantFields?.includes(field)
+    );
     if (unknownFields.length) {
-      const err = new Error(`Unknown field: ${unknownFields.join(", ")}`) as Error & { code: string };
+      const err = new Error(unknownFieldMessage(unknownFields, readableFields)) as Error & { code: string };
       err.code = "unknown_field";
       throw err;
     }
   }
 
-  if (requestParams.filter && typeof requestParams.filter === "object") {
+  if (allowedFields.size && !grantFields && requestParams.filter && typeof requestParams.filter === "object") {
     const unknownFilterFields = Object.keys(requestParams.filter).filter((field: string) => !allowedFields.has(field));
     if (unknownFilterFields.length) {
-      const err = new Error(`Unknown field: ${unknownFilterFields.join(", ")}`) as Error & { code: string };
+      const err = new Error(unknownFieldMessage(unknownFilterFields, readableFields)) as Error & { code: string };
       err.code = "unknown_field";
       throw err;
     }
   }
+  return warnings;
 }
 
 function buildQueryActorContext(tokenInfo: TokenInfo = {}) {
@@ -2458,7 +2498,7 @@ function resolveSingleConnectorIdQueryValue(rawConnectorId: unknown) {
   return trimmed || null;
 }
 
-function getOwnerTokenSubjectId(req: ReqLike) {
+function getOwnerTokenSubjectId(req: { tokenInfo?: Pick<TokenInfo, "subject_id"> }) {
   return req.tokenInfo?.subject_id || OWNER_AUTH_DEFAULT_SUBJECT_ID;
 }
 
@@ -2960,8 +3000,7 @@ function buildGenericProviderAuthExchanger(
  * has anything for, must still read from the real process environment
  * exactly as it did before this resolver existed). Keyed the way
  * connection-setup-plan.ts's buildDeploymentReadiness reads it
- * (`env[entry.envAlias ?? entry.logicalKey]`). Used only for the initiate
- * route's readiness check, so a Console-configured provider-app-config store
+ * (`env[entry.envAlias ?? entry.logicalKey]`). Used for setup readiness, so a Console-configured provider-app-config store
  * value satisfies deployment readiness exactly as it will win at
  * token-exchange time — DB overrides env, not the other way around, so this
  * resolver must always consult the store even when the env var is already
@@ -4699,10 +4738,13 @@ export function buildAsApp(opts: ServerOpts = {}) {
       if (device?.status !== "active") {
         return pdppError(res, 401, "authentication_error", "Invalid or revoked device exporter credential");
       }
-      await (exporterStore.markCredentialUsed as (id: unknown, ts: string) => Promise<void>)(
+      const marked = await (exporterStore.markCredentialUsed as (id: unknown, ts: string) => Promise<boolean>)(
         credential.credentialId,
         new Date().toISOString()
       );
+      if (!marked) {
+        return pdppError(res, 401, "authentication_error", "Invalid or revoked device exporter credential");
+      }
       (req as unknown as Record<string, unknown>).deviceExporterCredential = credential;
       (req as unknown as Record<string, unknown>).deviceExporter = device;
       next();
@@ -5213,7 +5255,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
   mountRefGrants(app, refSpineCorrelationsContext as unknown as Parameters<typeof mountRefGrants>[1]);
   mountRefRuns(app, refSpineCorrelationsContext as unknown as Parameters<typeof mountRefRuns>[1]);
 
-  mountRefAppHistory(app, { requireOwnerSession: ownerAuth.requireOwnerSession, ownerSubjectId: (req: ReqLike) => getOwnerTokenSubjectId(req), pdppError, handleError } as unknown as Parameters<typeof mountRefAppHistory>[1]);
+  mountRefAppHistory(app, { requireOwnerSession: ownerAuth.requireOwnerSession, ownerSubjectId: getOwnerSubjectId, pdppError, handleError } as unknown as Parameters<typeof mountRefAppHistory>[1]);
 
   mountRefSyncHistory(app, { requireOwnerSession: ownerAuth.requireOwnerSession, pdppError, handleError } as unknown as Parameters<typeof mountRefSyncHistory>[1]);
 
@@ -5221,6 +5263,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
     requireOwnerSession: ownerAuth.requireOwnerSession,
     ownerSubjectId: (req: ReqLike) => getOwnerTokenSubjectId(req),
     list: listAppAccess,
+    listRegisteredConnectorManifests,
+    warn: (err: unknown, message: string) => app.fastify.log.warn({ err }, message),
     revokeGrant,
     revokePackage: revokeGrantPackage,
     getPackage: getGrantPackageForOwner,
@@ -5398,6 +5442,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     getCimdDocument: (documentId: string) => getCimdDocument(documentId),
     getOwnerSubjectId,
     getPendingApprovalDetail: (approvalId: string) => getPendingApprovalDetail(approvalId),
+    getConsentRequestOutcome: (approvalId: string) => getConsentRequestOutcome(approvalId),
     handleError,
     listActiveTokensForOwnerClient: (clientId: string, subjectId: string) =>
       listActiveTokensForOwnerClient(clientId, subjectId),
@@ -6162,6 +6207,11 @@ export function buildAsApp(opts: ServerOpts = {}) {
   };
 
   mountRefConnectorsList(app, refConnectorsContext as unknown as Parameters<typeof mountRefConnectorsList>[1]);
+  mountRefConnectorManifests(app, {
+    handleError,
+    listRegisteredConnectorManifests,
+    requireOwnerSession: ownerAuth.requireOwnerSession,
+  } as unknown as Parameters<typeof mountRefConnectorManifests>[1]);
   mountRefFleetHealth(app, refConnectorsContext as unknown as Parameters<typeof mountRefFleetHealth>[1]);
   mountRefConnectorDetail(app, refConnectorsContext as unknown as Parameters<typeof mountRefConnectorDetail>[1]);
 
@@ -6831,8 +6881,12 @@ export function buildAsApp(opts: ServerOpts = {}) {
     resolveBaseUrl: (req: unknown) =>
       resolvePublicUrl(req as Parameters<typeof resolvePublicUrl>[0], explicitAsBaseUrl),
     resolveIssuer: resolveAsIssuer,
+    resolveReturnHost: async (clientId: string) => redirectHost((await getRegisteredClient(clientId))?.metadata.redirect_uris),
+    // A page render names sources from registered manifests only. The picker's
+    // catalog fallback refreshes the signed registry over the network, which can
+    // hold a page for about a minute; an unnamed source shows its declared name.
     resolveSourceName: createConsentSourceNameLookup(
-      consentPickerCaps as unknown as ConsentPickerCapabilities,
+      { ...consentPickerCaps, getConnectorManifest } as unknown as ConsentPickerCapabilities,
       ownerAuth.subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID
     ),
     setReferenceTraceId,
@@ -7489,6 +7543,7 @@ function buildRsApp(opts: ServerOpts = {}) {
     decorateRecordBlobRefs,
     emitQueryReceived,
     emitSpineEvent,
+    notifyAppRead: () => resolveOwnerLive(opts).bump("app-reads"),
     ensureRequestId,
     finalizeCanonicalEnvelope,
     getConnectorFreshnessEvidence,
@@ -8100,6 +8155,7 @@ function buildRsApp(opts: ServerOpts = {}) {
     readinessResolver: ownerConnectorReadinessResolver,
     requireOwner,
     requireToken,
+    resolveDeploymentEnv: resolveProviderAuthDeploymentEnv,
     resolveResource: (req: unknown) =>
       resolvePublicUrl(req as Parameters<typeof resolvePublicUrl>[0], explicitResource),
     uatConnectorAllowlist: parseUatConnectorAllowlist(process.env.PDPP_UAT_CONNECTOR_ALLOWLIST),
@@ -8157,6 +8213,15 @@ function buildRsApp(opts: ServerOpts = {}) {
     requireToken,
     store: createAppConfigStore(() => resolveOwnerLive(opts).bump("desktop.app-config")),
   } as unknown as Parameters<typeof mountOwnerAppConfig>[1]);
+
+  mountOwnerShowOnToday(app, {
+    handleError,
+    ownerSubjectId: getOwnerTokenSubjectId,
+    pdppError,
+    requireOwner,
+    requireToken,
+    store: createOwnerShowOnTodayStore(),
+  });
 
   // Owner-authenticated HTTP routes for launch-at-login. Unlike app-config,
   // autostart is an imperative OS action only the Tauri/Rust process can
@@ -8689,6 +8754,7 @@ export async function startServer(
 
   const webPushConfig = opts.webPushConfig || await resolvePersistentWebPushConfig({ store: createRequestProviderAppConfigStore() });
   const webPushStore = opts.webPushSubscriptionStore || createWebPushSubscriptionStore();
+  const connectorInstallService = opts.connectorInstallService ?? createOwnerConnectorInstallService(dependencies.connectorRegistry);
   // Reference-internal run-target registry, lifted out of buildAsApp so the
   // controller can hand the same instance the per-run nonce hooks it needs
   // for Mode-A (in-process runtime) streaming registration. The buildAsApp
@@ -8756,6 +8822,12 @@ export async function startServer(
       };
     },
     ownerSubjectId: ownerAuthSubjectId,
+    ...(connectorInstallService.isConnectorRestorePending
+      ? { isConnectorRestorePending: connectorInstallService.isConnectorRestorePending }
+      : {}),
+    ...(connectorInstallService.peekVerifiedCatalog
+      ? { peekVerifiedConnectorCatalog: connectorInstallService.peekVerifiedCatalog }
+      : {}),
     localConnectorSourceStore: createFileLocalConnectorSourceStore(),
     resolveOwnerSubjectIdForConnectorInstance: async (connectorInstanceId) =>
       (await createRequestConnectorInstanceStore().get(connectorInstanceId))?.ownerSubjectId ?? null,
@@ -9028,7 +9100,6 @@ export async function startServer(
   const providerAuthExchanger =
     opts.providerAuthExchanger ?? buildGenericProviderAuthExchanger(createRequestConnectorInstanceCredentialStore);
 
-  const connectorInstallService = opts.connectorInstallService ?? createOwnerConnectorInstallService(dependencies.connectorRegistry);
   const asApp = buildAsApp({
     acceptedCollectorProtocolVersions: opts.acceptedCollectorProtocolVersions,
     acceptedProviderNativeRevision: opts.acceptedProviderNativeRevision,
@@ -9577,6 +9648,50 @@ export async function startServer(
     if (!opts.reachability) reachability?.service?.closeObservers();
     releaseDeliveryWorkerLease(1);
   });
+  // Restore missing installs after schedule hydration. A restored implementation
+  // may make a previously skipped schedule runnable.
+  const reconcileInstalls = connectorInstallService.reconcileMissingInstalls;
+  const startupConnectorInstallReconciliationDone = nativeConfig?.nativeManifest || !reconcileInstalls
+    ? Promise.resolve()
+    : (async () => {
+        const generation = currentStorageGeneration();
+        const stop = new AbortController();
+        const abort = () => stop.abort();
+        rsServer.once("close", abort);
+        try {
+          const instances = await listOwnerVisibleConnectorInstances(ownerAuthSubjectId);
+          if (stop.signal.aborted || !isCurrentStorageGeneration(generation)) return;
+          const connectorIds = instances
+            .filter((instance) => (
+              (instance.status === "active" || instance.status === "paused") && !isLocalDeviceConnection(instance)
+            ))
+            .map((instance) => instance.connectorId);
+          await reconcileInstalls(connectorIds, (result) => {
+            if (stop.signal.aborted || !isCurrentStorageGeneration(generation)) return;
+            if (result.status === "installed") {
+              invalidateConnectorSummariesCache();
+              logger.info(result, "restored catalog connector install on startup");
+              void schedulerManager?.refresh().catch((err) => {
+                logger.warn({ err }, "could not refresh schedules after restoring connector install");
+              });
+            } else {
+              const { connectorId, digest, error } = result;
+              logger.warn({ connectorId, digest, err: error }, "catalog connector install deferred until a later start");
+            }
+          }, stop.signal, () => {
+            if (!stop.signal.aborted && isCurrentStorageGeneration(generation)) invalidateConnectorSummariesCache();
+          });
+        } catch (error) {
+          if (!stop.signal.aborted) {
+            logger.warn({ err: error }, "could not reconcile catalog connector installs on startup");
+          }
+        } finally {
+          rsServer.off("close", abort);
+          if (!stop.signal.aborted && isCurrentStorageGeneration(generation)) {
+            invalidateConnectorSummariesCache();
+          }
+        }
+      })();
   return {
     abortStartupBackfill: (reason: unknown) => startupBackfillAbortController.abort(reason),
     asPort,
@@ -9598,6 +9713,7 @@ export async function startServer(
     rsServer,
     schedulerManager,
     startupBackfillDone,
+    startupConnectorInstallReconciliationDone,
     startupRunHistoryBackfillDone,
     startupSummaryEvidenceSweepDone,
     // Exposed so the CLI shutdown path (and tests that start/stop many

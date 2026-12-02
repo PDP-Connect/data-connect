@@ -1,18 +1,100 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+
 import assert from "node:assert/strict";
 import test from "node:test";
+import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import React from "react";
-import {renderToStaticMarkup} from "react-dom/server";
-import {AddSourceList} from "./add-source-list.tsx";
-Object.assign(globalThis,{React});
-const model={accountsNotInCatalog:false,existingAccountsUnavailable:false,notAddable:[],rows:[{displayName:"Gmail",connectorKey:"gmail",href:"/gmail",icon:null,added:false,blockedNote:null}]};
-test("a matching active search still offers Show all",()=>{
-  const html=renderToStaticMarkup(React.createElement(AddSourceList,{model,query:"Gmail"}));
-  assert.match(html,/add-source-list/);
-  assert.match(html,/>Show all services</);
+import { renderToStaticMarkup } from "react-dom/server";
+import { amazon, chase, claudeCode, installed } from "./add-flow-fixtures.ts";
+import { buildAddSourceList } from "./add-source-list-model.ts";
+import { AddSourceList } from "./add-source-list.tsx";
+
+Object.assign(globalThis, { React });
+
+const SIGN_IN_SETTINGS_LINK = /href="\/deployment\/provider-apps"[^>]*>Open sign-in settings/;
+const BACK_TO_SOURCES_LINK = /href="\/sources"[^>]*>Back to Data sources/;
+
+const model = buildAddSourceList({
+  catalog: [amazon, chase],
+  catalogTransientlyUnavailable: false,
+  existingAccountsUnavailable: false,
+  existingConnectionIds: { chase: ["first", "second"] },
+  lifecycleFor: (entry) => installed(entry.connectorKey),
 });
-test("Show all appears only for an active filter",()=>{
-  const html=renderToStaticMarkup(React.createElement(AddSourceList,{model,query:""}));
-  assert.doesNotMatch(html,/>Show all services</);
+
+test("a matching active search still offers Clear search", () => {
+  const html = renderToStaticMarkup(React.createElement(AddSourceList, { model, query: "Amazon" }));
+  assert.match(html, /add-source-list/);
+  assert.match(html, />Clear search</);
+});
+
+test("service rows show method and existing account count with an explicit add action", () => {
+  const html = renderToStaticMarkup(React.createElement(AddSourceList, { model, query: "" }));
+  assert.match(html, />Sign in</);
+  assert.match(html, />2 connected</);
+  assert.match(html, /href="\/sources\/add\/chase"[^>]*>Add another account</);
+  assert.doesNotMatch(html, />Clear search</);
+});
+
+test("a catalog of blocked services shows their reasons and available actions", () => {
+  const blockedOnly = buildAddSourceList({
+    catalog: [
+      {
+        ...chase,
+        readiness: {
+          action: "configure",
+          browserBound: true,
+          connectorKey: chase.connectorKey,
+          detail: null,
+          reason: "host_requirement_unmet",
+        },
+      },
+      {
+        ...amazon,
+        deploymentReadiness: { blockers: [], guidance: null, state: "needs_config" },
+        disposition: "provider_auth_deployment_blocked",
+        setupModality: "provider_authorization",
+      },
+    ],
+    catalogTransientlyUnavailable: false,
+    existingAccountsUnavailable: false,
+    existingConnectionIds: {},
+    lifecycleFor: (entry) => installed(entry.connectorKey),
+  });
+  const render = (query: string) => renderToStaticMarkup(
+    React.createElement(
+      AppRouterContext.Provider,
+      { value: { refresh: () => undefined } as never },
+      React.createElement(AddSourceList, { model: blockedOnly, query })
+    )
+  );
+  const html = render("");
+  assert.equal(html.includes("No services are available"), false);
+  assert.equal(html.includes("Choose another service"), false);
+  assert.ok(html.includes("Unavailable here"));
+  assert.ok(html.includes("open the browser Chase needs"));
+  assert.ok(html.includes("Sign-in for Amazon needs to be set up on this server"));
+  assert.match(html, SIGN_IN_SETTINGS_LINK);
+  assert.match(html, BACK_TO_SOURCES_LINK);
+
+  const search = render("Amazon");
+  assert.ok(search.includes("Sign-in for Amazon needs to be set up on this server"));
+  assert.match(search, SIGN_IN_SETTINGS_LINK);
+  assert.doesNotMatch(search, /data-testid="add-source-empty"|open the browser Chase needs/);
+});
+
+test("a server with only other-computer services still draws the list, with no heading over nothing", () => {
+  const onlyOtherComputer = buildAddSourceList({
+    catalog: [claudeCode],
+    catalogTransientlyUnavailable: false,
+    existingAccountsUnavailable: false,
+    existingConnectionIds: {},
+    lifecycleFor: (entry) => installed(entry.connectorKey),
+  });
+  const html = renderToStaticMarkup(React.createElement(AddSourceList, { model: onlyOtherComputer, query: "" }));
+  assert.match(html, /data-testid="add-source-list"/);
+  assert.match(html, /Claude Code/);
+  assert.match(html, /run a short command on the computer that has the data/);
+  assert.equal(html.includes("On another computer"), false);
 });

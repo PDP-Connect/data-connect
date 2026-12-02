@@ -45,8 +45,7 @@
 
 import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { createInterface } from "node:readline";
-import { emitToStdout, passesTimeRange, resourceSet } from "@pdpp/connector-protocol";
+import { emitToStdout, JsonlLineReader, passesTimeRange, resourceSet } from "@pdpp/connector-protocol";
 
 import { type AuthConfig, resolveAuth } from "@pdpp/connector-protocol/auth";
 import type {
@@ -754,7 +753,7 @@ export function runConnector(config: RunConnectorConfig): void {
   const capture = createCaptureSession(name);
 
   // stdin reader for START + INTERACTION_RESPONSE.
-  const rl = createInterface({ input: process.stdin, terminal: false });
+  const rl = new JsonlLineReader(process.stdin);
 
   // Wraps stdout write with backpressure. RECORD messages auto-captured.
   const emit = (msg: EmittedMessage): Promise<void> => {

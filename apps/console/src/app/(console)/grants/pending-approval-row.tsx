@@ -17,6 +17,7 @@ export function PendingApprovalRow({
   appName,
   place,
   reviewHref,
+  sourceName,
   denyAction,
   requests = [approval],
 }: {
@@ -25,6 +26,7 @@ export function PendingApprovalRow({
   appName: string;
   place?: string;
   reviewHref?: string;
+  sourceName?: string;
   connectorIcons?: Readonly<Record<string, import("@pdpp/brand-react").ConnectorIconLike | null | undefined>>;
   denyAction: (formData: FormData) => void | Promise<void>;
 }) {
@@ -42,7 +44,7 @@ export function PendingApprovalRow({
         {place ? <p className="text-[13px] text-muted-foreground">{place}</p> : null}
         <p className="mt-1 text-[13px] text-muted-foreground">
           {approval.grant_preview?.source
-            ? `Wants to read ${appSourceName(approval.grant_preview.source)}`
+            ? `Wants to read ${sourceName ?? appSourceName(approval.grant_preview.source)}`
             : "Wants to read your data"}
         </p>
         <IcTimestamp value={approval.created_at} />

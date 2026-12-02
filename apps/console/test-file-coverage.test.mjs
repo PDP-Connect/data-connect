@@ -9,7 +9,6 @@ import { fileURLToPath } from "node:url";
 
 const consoleRoot = dirname(fileURLToPath(import.meta.url));
 const packageJson = JSON.parse(readFileSync(join(consoleRoot, "package.json"), "utf8"));
-const skipList = JSON.parse(readFileSync(join(consoleRoot, "test-skip-list.json"), "utf8"));
 const testGlobs = [...packageJson.scripts.test.matchAll(/["']([^"']*\.test\.[^"']+)["']/g)].map((match) => match[1]);
 
 function findTestFiles(directory = consoleRoot) {
@@ -20,19 +19,9 @@ function findTestFiles(directory = consoleRoot) {
   });
 }
 
-test("every console test file is selected by the test command or has a reasoned skip", () => {
+test("every console test file is selected by the test command", () => {
   assert.ok(testGlobs.length > 0, "the console test command must declare file globs");
-  const discovered = new Set(findTestFiles());
   const selected = new Set(testGlobs.flatMap((pattern) => globSync(pattern, { cwd: consoleRoot })));
-  const skipped = new Set(Object.keys(skipList));
-
-  for (const file of skipped) {
-    assert.ok(discovered.has(file), `skip list entry no longer exists: ${file}`);
-    assert.equal(typeof skipList[file], "string");
-    assert.ok(skipList[file].trim(), `skip list entry needs a reason: ${file}`);
-    assert.equal(skipList[file].includes("\n"), false, `skip reason must be one line: ${file}`);
-  }
-
-  const uncovered = [...discovered].filter((file) => !selected.has(file) && !skipped.has(file));
-  assert.deepEqual(uncovered, [], `console test files are not run or skipped: ${uncovered.join(", ")}`);
+  const unselected = findTestFiles().filter((file) => !selected.has(file));
+  assert.deepEqual(unselected, [], `console test files the test command does not run: ${unselected.join(", ")}`);
 });

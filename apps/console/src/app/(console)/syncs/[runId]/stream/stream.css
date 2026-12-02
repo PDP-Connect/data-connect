@@ -159,7 +159,21 @@ html:has(.pdpp-stream-dialog) {
     );
     inset-inline-end: 50%;
     align-items: center;
+    /* The right edge sits at the centre line, so the row would otherwise get half the width and wrap early. */
+    inline-size: max-content;
+    max-inline-size: 100vw;
     translate: 50% 0;
+  }
+
+  /* With More open the row is wider than a phone: it wraps instead of clipping the Live dot. */
+  .pdpp-stream-control-row {
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+
+  /* The wrapped second row needs the panels to sit one row higher, or they cover the Live dot. */
+  .pdpp-stream-dialog:has(.pdpp-stream-control-button[aria-expanded="true"]) .pdpp-stream-toast-zone[data-slot]:not([data-slot="close-confirm"]) {
+    --pdpp-stream-toast-offset: 7.25rem;
   }
 }
 
@@ -202,6 +216,18 @@ html:has(.pdpp-stream-dialog) {
 }
 
 .pdpp-stream-control-button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.pdpp-stream-spinner {
+  animation: spin var(--duration-spinner) var(--ease-spin) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pdpp-stream-spinner {
+    animation: none;
+  }
 }
 
 .pdpp-stream-keyboard-affordance {
@@ -445,4 +471,20 @@ html:has(.pdpp-stream-dialog) {
   color: transparent !important;
   outline: 0 !important;
   resize: none !important;
+}
+
+/* The veil's and the lost-browser card's buttons sit side by side with the app's normal gap. */
+.pdpp-stream-notice-actions {
+  display: flex;
+  justify-content: center;
+  gap: 0.5rem;
+}
+
+/*
+ * Once the first frame is up, the strip the contain fit leaves beside the picture (the remote screen modes come in
+ * coarse height steps) takes the page's own background, so it does not read as a dark line. Before the first frame
+ * the frame carries data-pdpp-stream-loading and the matte stays dark.
+ */
+.pdpp-stream-frame:not([data-pdpp-stream-loading]) [data-pdpp-neko-client] {
+  --pdpp-stream-video-matte: var(--background);
 }

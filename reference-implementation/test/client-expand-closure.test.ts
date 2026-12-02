@@ -24,6 +24,7 @@ import { ingestRecord } from "../server/records.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 interface Backend {
   databaseUrl?: string;
@@ -43,7 +44,7 @@ interface TestServer {
 
 const CLIENT_ID = "concert_recommendation_app";
 const OWNER_ID = "client_expand_closure_owner";
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 
 function runtimeManifest(connectorKey: string): JsonObject {
   return withFixtureSourceDeclaration(

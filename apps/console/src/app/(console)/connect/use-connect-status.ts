@@ -2,13 +2,17 @@
 // SPDX-License-Identifier: Apache-2.0
 "use client";
 import { useEffect, useState } from "react";
+import { useLiveQuery } from "../components/live-provider.tsx";
+import type { loadLatestAppRead } from "../lib/load-app-records.ts";
 import { selectedAssistant } from "./assistants.ts";
 import { type ConnectStatus, approvedFromWait, connectedRecordKinds, connectionApps, waitedClientIds } from "./connect-status.ts";
 import type { ConnectModel } from "./load-connect.ts";
 import { startConnectPolling } from "./poll-connect-status.ts";
 
-export async function readConnectStatus(appId: string, signal: AbortSignal): Promise<ConnectStatus> {
-  const response = await fetch(`/api/connect-status?app=${encodeURIComponent(appId)}`, {
+export async function readConnectStatus(appId: string, signal: AbortSignal, requestId?: string): Promise<ConnectStatus> {
+  const query = new URLSearchParams({ app: appId });
+  if (requestId) query.set("request", requestId);
+  const response = await fetch(`/api/connect-status?${query}`, {
     signal,
     cache: "no-store",
     credentials: "same-origin",
@@ -19,7 +23,7 @@ export async function readConnectStatus(appId: string, signal: AbortSignal): Pro
   return (await response.json()) as ConnectStatus;
 }
 
-export function useConnectStatus(initial: ConnectModel, appId?: string, practice = false) {
+export function useConnectStatus(initial: ConnectModel, appId?: string, practice = false, requestId?: string, onStatusRefresh?: () => void) {
   const [model, setModel] = useState(initial);
   const [shown, setShown] = useState({ appId, initial });
   if (shown.appId !== appId || shown.initial !== initial) {
@@ -32,18 +36,50 @@ export function useConnectStatus(initial: ConnectModel, appId?: string, practice
       return;
     }
     let waited = initial.waited;
+    const priorGrantIds = new Set(initial.apps.flatMap(app => app.grantIds));
     return startConnectPolling({
       visibility: document,
-      read: (signal) => readConnectStatus(appId, signal),
+      read: (signal) => readConnectStatus(appId, signal, requestId),
       onStatus: (status) => {
+        onStatusRefresh?.();
         const apps = connectionApps(status, initial.sourceNames);
         waited = waitedClientIds(waited, apps);
         const approved = approvedFromWait(apps, waited);
-        setModel({ ...initial, apps, waited, moreApprovals: status.moreApprovals, readFailed: false, heldKinds: connectedRecordKinds(approved, initial.heldSources) });
-        return approved.length === 0;
+        const pendingClients = new Set(status.approvals.map(request => request.client_id));
+        const approvedClients = approved[0]?.clientIds.filter(id => waited.includes(id) && !pendingClients.has(id)) ?? [];
+        const approvedGrantIds = status.access
+          .filter(app => approvedClients.includes(app.client_id))
+          .flatMap(app => app.sources.flatMap(source => source.active_grant_ids))
+          .filter(id => !priorGrantIds.has(id));
+        setModel({ ...initial, apps, waited, approvedGrantIds: [...new Set(approvedGrantIds)].sort(), moreApprovals: status.moreApprovals, readFailed: false, heldKinds: connectedRecordKinds(approved, initial.heldSources) });
+        if (approved.length) {
+          return false;
+        }
+        for (const app of apps) {
+          for (const id of app.grantIds) {
+            priorGrantIds.add(id);
+          }
+        }
+        return true;
       },
       onError: () => setModel((current) => ({ ...current, readFailed: true })),
     });
-  }, [appId, connected, initial, practice]);
+  }, [appId, connected, initial, onStatusRefresh, practice, requestId]);
   return model;
+}
+
+export type LatestAppRead = Awaited<ReturnType<typeof loadLatestAppRead>>;
+
+export function useConnectRead(grantIds: readonly string[]) {
+  return useLiveQuery("app-reads", async () => {
+    const query = new URLSearchParams();
+    for (const id of grantIds) {
+      query.append("grant", id);
+    }
+    const response = await fetch(`/api/connect-read?${query}`, { cache: "no-store", credentials: "same-origin" });
+    if (!response.ok || response.redirected) {
+      throw new Error("Reading activity unavailable");
+    }
+    return (await response.json()) as LatestAppRead;
+  }, grantIds);
 }

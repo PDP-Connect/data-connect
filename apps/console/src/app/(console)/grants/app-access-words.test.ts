@@ -6,6 +6,13 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { appPlaceLine, pendingClientLine } from "./app-access-words.ts";
 
+const TECHNICAL_APP_NAMES = /groupGrantAccessByApp\(registrations,\s*now,\s*\[\],\s*sourceNames\)/;
+
+test("Connect's technical app list uses the same data-source names as Apps", async () => {
+  const connect = await readFile(new URL("../connect/technical/page.tsx", import.meta.url), "utf8");
+  assert.match(connect, TECHNICAL_APP_NAMES);
+});
+
 test("the place line carries the not-verified mark the same way on the list and the page", () => {
   assert.equal(appPlaceLine({ name: "Scene Assistant", place: "this computer", verified: false }), "this computer · not verified");
   assert.equal(appPlaceLine({ name: "Scene Assistant", place: "no address given", verified: false }), "not verified");
@@ -13,8 +20,8 @@ test("the place line carries the not-verified mark the same way on the list and 
 });
 
 test("the list says what the app's page says, not 'all your data sources'", async () => {
-  const list = await readFile(new URL("./app-access-list.tsx", import.meta.url), "utf8");
-  assert.doesNotMatch(list, /all your data sources/);
+  const list = await readFile(new URL("./app-rows.tsx", import.meta.url), "utf8");
+  assert.doesNotMatch(list, /all your data sources/i);
   // round-5.md: the list carries sources only; kinds belong on the app page.
   assert.match(list, /app.sources/);
   assert.match(list, /Not verified/);
@@ -24,7 +31,7 @@ test("the list says what the app's page says, not 'all your data sources'", asyn
 
 test("on an app's page the warning that explains Remove access comes before the button, and 'has not read anything yet' is said once", async () => {
   const page = await readFile(new URL("./[grantId]/app-page.tsx", import.meta.url), "utf8");
-  assert.ok(page.indexOf("could not confirm who runs this app") < page.indexOf('>Remove access</Button>'), "warning first");
+  assert.ok(page.indexOf("could not confirm who runs this app") < page.indexOf('name="Remove access"'), "warning first");
   assert.equal((page.match(/Has not read anything yet\./g) ?? []).length, 0);
 });
 

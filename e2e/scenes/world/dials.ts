@@ -18,7 +18,9 @@ import { dirname, join } from "node:path"
 
 export const DIAL_VALUES = {
   /** The connector registry (ghcr.io): the catalogue, artifact downloads, manifests. */
-  catalogue: ["ok", "down", "slow", "refuses", "denied", "install-fails"],
+  catalogue: ["ok", "down", "slow", "refuses", "denied", "install-fails", "one-install-fails", "empty"],
+  /** Whether the disposable server has a key for encrypted sign-in storage. */
+  credentialStorage: ["ready", "missing"],
   /** The provider a typed sign-in is checked against (GitHub API, Gmail IMAP). */
   provider: ["ok", "rejects", "down"],
   /** The remote browser a sign-in helper shows. */
@@ -50,6 +52,7 @@ export type Dials = { readonly [K in DialName]: (typeof DIAL_VALUES)[K][number] 
 export const DIAL_APPLIES: Record<DialName, "live" | "boot" | "fixed"> = {
   browser: "live",
   catalogue: "live",
+  credentialStorage: "boot",
   clock: "fixed",
   desktopService: "fixed",
   disk: "fixed",
@@ -65,6 +68,7 @@ export const DIAL_APPLIES: Record<DialName, "live" | "boot" | "fixed"> = {
 export const DEFAULT_DIALS: Dials = {
   browser: "ok",
   catalogue: "ok",
+  credentialStorage: "ready",
   clock: "scene",
   desktopService: "absent",
   disk: "real",
@@ -120,6 +124,7 @@ export function writeDials(worldDir: string, dials: Dials): void {
 /** Environment for the boot dials, merged over the stack's own environment. */
 export function bootEnvironment(dials: Dials, worldDir: string): Record<string, string> {
   const env: Record<string, string> = {}
+  if (dials.credentialStorage === "missing") env.PDPP_CREDENTIAL_ENCRYPTION_KEY = ""
   if (dials.search === "ok") env.PDPP_SEMANTIC_EMBEDDING_BACKEND = "stub"
   if (dials.search === "off") env.PDPP_SEMANTIC_EMBEDDING_BACKEND = "disabled"
   if (dials.search === "model-missing") {
