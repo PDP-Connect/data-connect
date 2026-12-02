@@ -9935,6 +9935,7 @@ export async function getConsentRequestOutcome(approvalId: string): Promise<{
   name: string | null;
   address: string | null;
   clientId: string | null;
+  refusedByOwner?: true;
 } | null> {
   const row = await getPendingConsentRowByApprovalId(approvalId);
   if (!row) return null;
@@ -9948,7 +9949,13 @@ export async function getConsentRequestOutcome(approvalId: string): Promise<{
   else if (row.status === "expired" || (row.status === "pending" && new Date(String(row.expires_at)).getTime() <= Date.now())) state = "expired";
   else if (row.status === "pending") state = "waiting";
   else return null;
-  return { state, name: client?.display_name ?? null, address: client?.verified_domain ?? null, clientId: clientId ?? null };
+  return {
+    state,
+    name: client?.display_name ?? null,
+    address: client?.verified_domain ?? null,
+    clientId: clientId ?? null,
+    ...(state === "refused" && row.denied_at ? { refusedByOwner: true } : {}),
+  };
 }
 
 // ─── Records timeline ───────────────────────────────────────────────────────

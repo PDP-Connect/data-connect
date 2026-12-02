@@ -14,6 +14,19 @@ const ui: ConsentUiRenderer = {
 const operatorClient = { client_id: "registered-app", registration_mode: "pre_registered", client_display: { name: "Self-reported name" } };
 const domainClient = { client_id: "https://example.com/client.json", registration_mode: "client_id_metadata_document", client_display: { name: "Example" } };
 
+test("server approval headings and identity shorten a 500-character app name", () => {
+  const name = "W".repeat(500);
+  const shortened = `${"W".repeat(59)}…`;
+  for (const base of [operatorClient, domainClient]) {
+    const client = { ...base, client_display: { name } };
+    const pending = { request: { client, selection: { streams: [{ name: "records" }] }, source_binding: { id: "example", kind: "connector" } } };
+    const html = renderPendingGrantConsentHtml(pending as never, "request", null, "csrf", "DataConnect", ui);
+    assert.ok(html.includes(`<h1><bdi>${shortened}</bdi> wants to read`));
+    assert.ok(html.includes(`<p><bdi>${shortened}</bdi></p>`));
+    assert.ok(!html.includes("W".repeat(60)));
+  }
+});
+
 test("an explicit operator trust list vouches for the matching client's display", () => {
   const config = resolveOperatorTrustConfig({ trustedClients: [{ client_id: "registered-app", client_name: "Operator-approved name" }] });
   const vouched = buildConsentClientDisplay(operatorClient, ui, config);

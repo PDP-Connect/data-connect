@@ -21,6 +21,9 @@ export {
 export {
   connectionAccountLabels,
   type ConnectionAccount,
+  approvalAllowed,
+  approvalAppName,
+  approvalRefused,
   approvalBreadth,
   approvalConfirmation,
   approvalCopies,

@@ -19,7 +19,7 @@ import type {
   ConsentSourceModel,
   ConsentStreamModel,
 } from "../../../../../components/consent-screen/consent-screen-model.ts";
-import type { AppSourceNamer } from "../../app-access.ts";
+import { type AppSourceNamer, pendingApprovalAppName } from "../../app-access.ts";
 import type {
   ConsentApprovalReview,
   PendingApprovalClient,
@@ -101,7 +101,10 @@ export function reviewedConsent(input: ReviewedConsentInput): ReviewedConsent | 
   }
   const display = detail.consent_display;
   const now = input.now ?? Date.now();
-  const appName = artifact.client.client_display?.name?.trim() || "This app";
+  const appName = pendingApprovalAppName(
+    input.client?.display_name ?? artifact.client.client_display?.name,
+    "This app"
+  );
   const sourceName = nameSource(artifact.source) || display?.sourceName || "this data source";
   const accountIds = [...new Set(artifact.resolved_streams.flatMap((stream) => stream.instance_ids))];
   const groups = accountIds.length > 1 ? accountIds : [null];

@@ -3221,6 +3221,23 @@ export interface OwnerDeviceApprovalReview {
 
 export type ApprovalReview = ConsentApprovalReview | OwnerDeviceApprovalReview;
 
+export interface ApprovalOutcome {
+  state: "waiting" | "approved" | "refused" | "expired";
+  name: string | null;
+  address: string | null;
+  clientId?: string | null;
+  refusedByOwner?: true;
+}
+
+export async function findApprovalOutcome(approvalId: string): Promise<ApprovalOutcome | null> {
+  try {
+    return (await refFetch(`/_ref/approvals/${encodeURIComponent(approvalId)}/outcome`)) as ApprovalOutcome;
+  } catch (error) {
+    if (error instanceof RefNotFoundError) return null;
+    throw error;
+  }
+}
+
 export async function getPendingApprovalReview(approvalId: string): Promise<ApprovalReview> {
   const detail = (await refFetch(`/_ref/approvals/${encodeURIComponent(approvalId)}`)) as
     | LegacyConsentApprovalReview
