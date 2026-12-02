@@ -3,7 +3,7 @@
 
 import { navTrail } from "../../../../components/navigation-trail.ts";
 import { humanizeFieldLabel } from "@pdpp/display";
-import { CheckPage } from "../../../../components/page-kinds.tsx";
+import { TechnicalPage } from "../../../../components/page-kinds.tsx";
 import { EmptyRows, Row, RowGroup } from "../../../../components/row.tsx";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -75,9 +75,9 @@ export default async function StreamHealthPage({
     if (err instanceof ReferenceServerUnreachableError) {
       return (
         <RecordroomShellWithPalette>
-          <CheckPage title="What arrived">
+          <TechnicalPage title="Technical details">
           <ServerUnreachable />
-          </CheckPage>
+          </TechnicalPage>
         </RecordroomShellWithPalette>
       );
     }
@@ -134,49 +134,47 @@ function StreamHealthReport({
   const { fields, sampled, totalRecords, limited } = health;
   const streamPath = `/sources/${encodeURIComponent(connectionId)}/${encodeURIComponent(streamName)}`;
   const checkedCount = sampled.toLocaleString();
-  const absent = fields.filter((field) => field.declared && !field.present).map((field) => humanizeFieldLabel(field.name));
+  const absent = fields.filter((field) => field.declared && !field.present).map((field) => field.name);
   const missing = fields.filter((field) => field.present && field.nullCount > 0);
-  const present = fields.filter((field) => field.present && field.nullCount === 0).map((field) => humanizeFieldLabel(field.name));
+  const present = fields.filter((field) => field.present && field.nullCount === 0).map((field) => field.name);
+  const kind = humanizeFieldLabel(streamName);
 
   return (
     <RecordroomShellWithPalette>
-      <CheckPage
-        verdict={`${checkedCount} record${sampled === 1 ? "" : "s"} checked${limited ? ` out of ${totalRecords.toLocaleString()}` : ""}`}
-        title={`${humanizeFieldLabel(streamName)}: what arrived`}
+      <TechnicalPage
+        intro={`${checkedCount} record${sampled === 1 ? "" : "s"} checked${limited ? ` out of ${totalRecords.toLocaleString()}` : ""} · nothing you need to do`}
+        mark={<ConnectorMark connectorId={connectorId} icon={connectorIcon} name={sourceLabel} />}
+        title={`Technical details for ${kind}`}
         trail={navTrail(
           "/sources",
           { href: `/sources/${encodeURIComponent(connectionId)}`, label: sourceLabel },
-          { href: streamPath, label: humanizeFieldLabel(streamName) },
-          { label: "What arrived" },
+          { href: streamPath, label: kind },
+          { label: "Technical details" },
         )}
-        intro={
-          <span className="inline-flex items-center gap-2">
-            <ConnectorMark connectorId={connectorId} icon={connectorIcon} name={sourceLabel} />
-            <span>{sourceLabel}</span>
-          </span>
-        }
       >
         {sampled === 0 || fields.length === 0 ? (
           <RowGroup><EmptyRows note={sampled === 0 ? "No records to check yet." : "No field information is available."} /></RowGroup>
         ) : (
           <>
-            <p>{missing.length || absent.length ? "Some details are missing from these records." : "Every record has all of its details."}</p>
+            <RowGroup label="What arrived">
+              <Row name={missing.length || absent.length ? "The data source did not send some optional details." : "Every record has all of its details."} second={missing.length || absent.length ? "That is normal." : "These are the field names the data source sends."} />
+            </RowGroup>
             {missing.length > 0 ? (
               <RowGroup label="Missing from some records">
                 <ul className="rr-g-group__body">
                   {missing.map((field) => (
                     <li key={field.name}>
-                      <Row name={`${humanizeFieldLabel(field.name)} · missing from ${field.nullCount.toLocaleString()} of ${checkedCount}`} />
+                      <Row name={field.name} second={`Missing from ${field.nullCount.toLocaleString()} of ${checkedCount}`} />
                     </li>
                   ))}
                 </ul>
               </RowGroup>
             ) : null}
-            {absent.length > 0 ? <p>Missing from every record: {absent.join(", ")}</p> : null}
-            {present.length > 0 ? <p>In every record: {present.join(", ")}</p> : null}
+            {absent.length > 0 ? <RowGroup label="Missing from every record"><Row name={absent.join(", ")} /></RowGroup> : null}
+            {present.length > 0 ? <RowGroup label="In every record"><Row name={present.join(", ")} /></RowGroup> : null}
           </>
         )}
-      </CheckPage>
+      </TechnicalPage>
     </RecordroomShellWithPalette>
   );
 }
@@ -200,7 +198,7 @@ function StreamHealthUnavailable({
 }) {
   return (
     <RecordroomShellWithPalette>
-      <CheckPage title={`${humanizeFieldLabel(streamName)}: what arrived`} trail={navTrail("/sources", { href: `/sources/${encodeURIComponent(connectionId)}`, label: sourceLabel }, { label: humanizeFieldLabel(streamName) }, { label: "What arrived" })} intro={
+      <TechnicalPage title={`Technical details for ${humanizeFieldLabel(streamName)}`} trail={navTrail("/sources", { href: `/sources/${encodeURIComponent(connectionId)}`, label: sourceLabel }, { href: `/sources/${encodeURIComponent(connectionId)}/${encodeURIComponent(streamName)}`, label: humanizeFieldLabel(streamName) }, { label: "Technical details" })} intro={
           <span className="inline-flex items-center gap-2">
             <ConnectorMark connectorId={connectorId} icon={connectorIcon} name={sourceLabel} />
             <span>{sourceLabel}</span>
@@ -218,7 +216,7 @@ function StreamHealthUnavailable({
           to see what it has now.
         </p>
       </div>
-      </CheckPage>
+      </TechnicalPage>
     </RecordroomShellWithPalette>
   );
 }

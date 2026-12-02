@@ -1,7 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { IcPopover, IcPopoverPopup, IcPopoverTrigger } from "@pdpp/brand-react";
-import { Row } from "../components/row.tsx";
+import { FilterPill } from "../components/filter-pill.tsx";
 import { historyHref } from "../history/day-cut.ts";
 /** One filterable/pageable option for a recent-syncs filter control. */
 export interface RecentSyncsFilterOption {
@@ -45,38 +44,14 @@ export function RecentSyncsFilterPopover({
   options: readonly RecentSyncsFilterOption[];
   params: Readonly<Record<string, string | undefined>>;
 }) {
-  const selectedLabel = options.find((option) => option.value === currentValue)?.label ?? label;
   return (
-    <IcPopover>
-      <IcPopoverTrigger
-        aria-label={`${label}: ${selectedLabel}`}
-        className="rr-g-chip"
-        type="button"
-      >
-        <span className="truncate">{selectedLabel}</span>
-        <span aria-hidden="true" className="text-muted-foreground">⌄</span>
-      </IcPopoverTrigger>
-      <IcPopoverPopup
-        aria-label={`Filter by ${label.toLowerCase()}`}
-        className="max-h-[min(24rem,calc(100vh-2rem))] w-[min(20rem,calc(100vw-2rem))] overflow-y-auto"
-      >
-        <ul>
-          {options.map((option) => {
-            const selected = option.value === currentValue;
-            return (
-              <li key={option.value}>
-                <Row
-                  aria-current={selected ? "true" : undefined}
-                  href={path ? historyHref(path, { ...params, before: undefined, cursor: undefined }, { [name]: option.value || undefined }) : recentSyncsFilterHref(params, name as "connector_id" | "status", option.value)}
-                  mark={<span aria-hidden="true">{selected ? "✓" : ""}</span>}
-                  name={option.label}
-                  showChevron={false}
-                />
-              </li>
-            );
-          })}
-        </ul>
-      </IcPopoverPopup>
-    </IcPopover>
+    <FilterPill
+      label={label}
+      options={options.map((option) => ({
+        href: path ? historyHref(path, { ...params, before: undefined, cursor: undefined }, { [name]: option.value || undefined }) : recentSyncsFilterHref(params, name as "connector_id" | "status", option.value),
+        label: option.label,
+        selected: option.value === currentValue,
+      }))}
+    />
   );
 }

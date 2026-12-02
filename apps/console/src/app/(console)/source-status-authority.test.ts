@@ -74,6 +74,7 @@ test("Home, data sources, and data source pages use the shared status wording", 
   assert.match(sourcesModel, /statusWordsNow = sourceStatusWords\(summary,/);
   assert.match(sourcesModel, /statusWords: statusWordsNow/);
   assert.deepEqual(importedNames(detail, "\\.\\.\\/\\.\\.\\/lib\\/source-status-words\\.ts"), [
+    "DEVICE_STEPS_LABEL",
     "SourceStatusAction",
     "UNMEASURED_CAVEAT",
     "manifestCredentialKind",

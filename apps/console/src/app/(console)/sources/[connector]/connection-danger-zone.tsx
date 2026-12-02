@@ -39,7 +39,13 @@ interface Props {
 	initialDialog?: "reset" | "disconnect" | "delete";
 }
 
+export const REMOVE_KEEP_LABEL = "Remove the connection only";
+/** The radio for the safe default; the button that follows it keeps `REMOVE_KEEP_LABEL`. */
+export const REMOVE_KEEP_CHOICE = "Keep its saved records";
+export const REMOVE_ERASE_LABEL = "Also delete its saved records";
+
 export const sourceRemovalCopy = {
+	remove: (name: string) => `Stops syncing ${name}. You choose whether its saved records stay.`,
 	reset: (name: string, credentialKind?: string | null) =>
 		`Starts over and copies all of ${name} again. Your records and ${keptSecretWord(credentialKind)} are kept while it runs.`,
 	disconnect: (name: string) =>
@@ -88,21 +94,15 @@ export function ConnectionDangerZone({
 		<RowGroup id="danger-zone" label="Remove">
 			{error ? <ActionFeedback message={error} tone="error" /> : null}
 			{message ? <ActionFeedback message={message} tone="success" /> : null}
-			{setupFailed || inactive ? null : (
-				<RevokeForm
-					connectionId={connectionId}
-					displayName={displayName}
-					serviceName={serviceName}
-					initialOpen={initialDialog === "disconnect"}
-				/>
-			)}
-			<DeleteForm
+			<RemoveForm
+				canKeep={!(setupFailed || inactive)}
 				neverConnected={neverConnected}
 				activeRunId={activeRunId}
 				connectionId={connectionId}
 				displayName={displayName}
 				serviceName={serviceName}
-				initialOpen={initialDialog === "delete"}
+				initialOpen={initialDialog === "disconnect" || initialDialog === "delete"}
+				initialChoice={initialDialog === "delete" ? "erase" : "keep"}
 			/>
 		</RowGroup>
 	);
@@ -239,95 +239,97 @@ function ResetSourceForm({
 	);
 }
 
-function RevokeForm({
-	connectionId,
-	displayName,
-  serviceName = displayName,
-	initialOpen,
-}: {
-	connectionId: string;
-	displayName: string;
-  serviceName?: string;
-	initialOpen: boolean;
-}) {
-	const [open, setOpen] = useState(initialOpen);
-	const label = "Disconnect and keep the records";
-	const sentence = sourceRemovalCopy.disconnect(serviceName);
-	return (
-		<ActionRow label={label} sentence={sentence} open={open} onClick={() => setOpen(true)}>
-			{open ? (
-				<ActionQuestion
-					label={label}
-					sentence={sentence}
-					onCancel={() => setOpen(false)}
-				>
-					<form action={revokeConnectionAction}>
-						<input name="connection_id" type="hidden" value={connectionId} />
-						<input name="confirm_revoke" type="hidden" value="yes" />
-						<QuestionButtons onCancel={() => setOpen(false)}><PendingButton tone="outlined" type="submit" pendingLabel="Working…">
-							{label}
-						</PendingButton></QuestionButtons>
-					</form>
-				</ActionQuestion>
-			) : null}
-		</ActionRow>
-	);
-}
+type RemoveChoice = "keep" | "erase";
 
-function DeleteForm({
-  neverConnected,
+/** One Remove step with a choice (keep the saved records by default); both ways use the server's own revoke and delete. */
+function RemoveForm({
+	canKeep,
+	neverConnected,
 	activeRunId,
 	connectionId,
 	displayName,
-  serviceName = displayName,
+	serviceName = displayName,
 	initialOpen,
+	initialChoice,
 }: {
+	canKeep: boolean;
 	neverConnected: boolean;
-  activeRunId: string | null;
+	activeRunId: string | null;
 	connectionId: string;
 	displayName: string;
-  serviceName?: string;
+	serviceName?: string;
 	initialOpen: boolean;
+	initialChoice: RemoveChoice;
 }) {
 	const [open, setOpen] = useState(initialOpen);
 	const [typed, setTyped] = useState("");
-	const confirmed = neverConnected || typed === displayName;
-	const label = neverConnected ? "Delete it" : "Delete and erase the records";
-	const sentence = neverConnected ? `Takes ${serviceName} off your list. There is nothing to erase.` : sourceRemovalCopy.delete(serviceName);
+	const keepOffered = canKeep && !neverConnected;
+	const [picked, setPicked] = useState<RemoveChoice>(keepOffered ? initialChoice : "erase");
+	const choice = keepOffered ? picked : "erase";
+	const erasing = choice === "erase";
+	const confirmed = !erasing || neverConnected || typed === displayName;
+	const label = neverConnected ? "Delete it" : keepOffered ? "Remove this data source" : "Delete and erase the records";
+	const sentence = neverConnected
+		? `Takes ${serviceName} off your list. There is nothing to erase.`
+		: keepOffered
+			? sourceRemovalCopy.remove(serviceName)
+			: sourceRemovalCopy.delete(serviceName);
+	const submitLabel = erasing ? (activeRunId ? "Stop the sync and delete" : keepOffered ? "Delete the records and remove" : label) : REMOVE_KEEP_LABEL;
 	const close = () => {
 		setOpen(false);
 		setTyped("");
+		setPicked(initialChoice);
 	};
+	const choices = keepOffered ? (
+		<fieldset className="rr-g-stack">
+			<label className="rr-g-check">
+				<input checked={!erasing} name="remove_choice" onChange={() => setPicked("keep")} type="radio" value="keep" />
+				<span>
+					{REMOVE_KEEP_CHOICE}
+					<br />
+					<span className="rr-g-second">{sourceRemovalCopy.disconnect(serviceName)}</span>
+				</span>
+			</label>
+			<label className="rr-g-check">
+				<input checked={erasing} name="remove_choice" onChange={() => setPicked("erase")} type="radio" value="erase" />
+				<span>
+					{REMOVE_ERASE_LABEL}
+					<br />
+					<span className="rr-g-second">{sourceRemovalCopy.delete(serviceName)}</span>
+				</span>
+			</label>
+		</fieldset>
+	) : null;
 	return (
-		<ActionRow label={label} sentence={sentence} open={open} destructive={!neverConnected} onClick={() => setOpen(true)}>
+		<ActionRow label={label} sentence={sentence} open={open} destructive={!neverConnected && !keepOffered} onClick={() => setOpen(true)}>
 			{open ? (
 				<ActionQuestion label={label} sentence={sentence} onCancel={close}>
-					<form action={deleteConnectionAction} className="rr-g-form">
-						<input name="connection_id" type="hidden" value={connectionId} />
-						{activeRunId ? (
-							<input name="cancel_run_id" type="hidden" value={activeRunId} />
-						) : null}
-						<input
-							name="confirm_delete"
-							type="hidden"
-							value={confirmed ? connectionId : ""}
-						/>
-						{!neverConnected ? <Field id="confirm-delete-input" label={`Type ${displayName} to confirm.`}>
-							<IcInput
-								aria-label="Type the data source name to confirm deletion"
-								autoComplete="off"
-								id="confirm-delete-input"
-								onChange={(event) => setTyped(event.target.value)}
-								value={typed}
-							/>
-						</Field> : null}
-						<QuestionButtons onCancel={close}><PendingButton tone="danger"
-							disabled={!confirmed}
-							type="submit"
-						 pendingLabel="Working…">
-							{activeRunId ? "Stop the sync and delete" : label}
-						</PendingButton></QuestionButtons>
-					</form>
+					{erasing ? (
+						<form action={deleteConnectionAction} className="rr-g-form">
+							<input name="connection_id" type="hidden" value={connectionId} />
+							{activeRunId ? <input name="cancel_run_id" type="hidden" value={activeRunId} /> : null}
+							<input name="confirm_delete" type="hidden" value={confirmed ? connectionId : ""} />
+							{choices ?? <input name="remove_choice" type="hidden" value="erase" />}
+							{neverConnected ? <input name="typed_name" type="hidden" value={displayName} /> : <Field id="confirm-delete-input" label={`Type ${displayName} to confirm.`}>
+								<IcInput
+									aria-label="Type the data source name to confirm deletion"
+									autoComplete="off"
+									id="confirm-delete-input"
+									name="typed_name"
+									onChange={(event) => setTyped(event.target.value)}
+									value={typed}
+								/>
+							</Field>}
+							<QuestionButtons onCancel={close}><PendingButton tone="danger" disabled={!confirmed} type="submit" pendingLabel="Working…">{submitLabel}</PendingButton></QuestionButtons>
+						</form>
+					) : (
+						<form action={revokeConnectionAction} className="rr-g-form">
+							<input name="connection_id" type="hidden" value={connectionId} />
+							<input name="confirm_revoke" type="hidden" value="yes" />
+							{choices}
+							<QuestionButtons onCancel={close}><PendingButton tone="outlined" type="submit" pendingLabel="Working…">{submitLabel}</PendingButton></QuestionButtons>
+						</form>
+					)}
 				</ActionQuestion>
 			) : null}
 		</ActionRow>

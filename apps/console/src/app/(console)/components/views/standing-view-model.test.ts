@@ -19,6 +19,7 @@ import type {
 import { buildSyncsViewModel } from "../../syncs/syncs-model.ts";
 import { sourceStatusWords } from "../../lib/source-status-words.ts";
 import { toSourcesView } from "../../sources/sources-view-model.ts";
+import { joinHuman } from "../../lib/join-human.ts";
 import { ADD_SOURCE_INTRO } from "./home-copy.ts";
 import { buildDemoInputs, type DemoScenario } from "./standing-demo-data.ts";
 import {
@@ -26,7 +27,6 @@ import {
   grantReads,
   type HomeHrefs,
   type HomeInputs,
-  joinHuman,
 } from "./standing-view-model.ts";
 
 const NOW = new Date("2026-11-24T12:00:00Z");

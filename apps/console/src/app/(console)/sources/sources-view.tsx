@@ -15,7 +15,9 @@ import { Suspense, useCallback, useState, useTransition } from "react";
 import { ConnectorMark } from "../components/connector-mark.tsx";
 import type { RunConnectorNowOptions, RunNowResult } from "./actions.ts";
 import { sourcesNeedsLabel, connectorReinstallWords } from "../lib/source-status-words.ts";
-import { VIEW_SYNC_LABEL } from "./sources-copy.ts";
+import { NEED_ORDER, needGroupLine, needGroupNames } from "../lib/need-groups.ts";
+import type { NeedKind } from "../lib/need-groups.ts";
+import { CONTINUE_SETUP_LABEL, VIEW_SYNC_LABEL } from "./sources-copy.ts";
 import { RETRY_AFTER_FAILURE_LABEL } from "../lib/sync-cause.ts";
 import { SourceRowStatus } from "./source-row-status.tsx";
 import type { DuplicateSourceReview, SourceInstanceView, SourcesRuntimeAdvisory } from "./sources-view-model.ts";
@@ -60,12 +62,12 @@ export function SourcesView({
   updatesReadyDemo,
 }: SourcesViewProps) {
   const [query, setQuery] = useState("");
-  const instances = incomingInstances.filter((instance) => instance.setupAttemptVisibility !== "hide" && !instance.setupFailed);
-  const setupAttempts = [...new Map(instances.filter((instance) => instance.setupAttemptVisibility === "show").map((instance) => [instance.connectorId, instance])).values()];
-  const archived = instances.filter((instance) => instance.archived && instance.setupAttemptVisibility !== "show");
-  const disconnected = instances.filter((instance) => instance.revoked && !instance.archived && instance.setupAttemptVisibility !== "show");
+  const instances = incomingInstances.filter((instance) => !instance.setupFailed);
+  const setupAttempts = instances.filter((instance) => instance.setupUnfinished && !instance.archived);
+  const archived = instances.filter((instance) => instance.archived && !instance.setupUnfinished);
+  const disconnected = instances.filter((instance) => instance.revoked && !instance.archived && !instance.setupUnfinished);
   const listRows = orderSourcesForList(instances.filter((instance) =>
-    !(instance.archived || instance.revoked || instance.setupAttemptVisibility === "show")
+    !(instance.archived || instance.revoked || instance.setupUnfinished)
   ));
   const filteredRows = filterSourcesForList(listRows, query);
   const showFilter = listRows.length > 10 || pagingInPlay;
@@ -80,21 +82,19 @@ export function SourcesView({
     );
   }
 
+  const rowProps: RowProps = { interactive, reactivateAction, resumeAction, resumeScheduleAction, revokeAction, runNowAction };
   const needsRows = filteredRows.filter(instance => instance.statusWords.needsYou);
   const otherRows = filteredRows.filter(instance => !instance.statusWords.needsYou);
 
   return (
     <>
-      {updatesReady || updatesReadyDemo ? (
-        <Suspense fallback={null}>
-          <UpdatesReadySlot
-            demoModel={updatesReadyDemo}
-            updates={updatesReady}
-          />
-        </Suspense>
-      ) : null}
-      {runtimeAdvisory ? <RuntimeNotice advisory={runtimeAdvisory} /> : null}
-      {buildDuplicateNotice(buildDuplicateSourceReview(instances.filter((instance) => !instance.archived && instance.setupAttemptVisibility !== "show")))}
+      <PageBanner
+        duplicate={buildDuplicateNotice(buildDuplicateSourceReview(instances.filter((instance) => !instance.archived && !instance.setupUnfinished)))}
+        runtimeAdvisory={runtimeAdvisory}
+        updatesReady={updatesReady}
+        updatesReadyDemo={updatesReadyDemo}
+        needsInstall={instances.some((instance) => instance.needKind === "install" && instance.statusWords.needsYou)}
+      />
 
       <section aria-label="Data sources" className="rr-s" data-testid="sources-list">
         {showFilter ? (
@@ -109,44 +109,103 @@ export function SourcesView({
         ) : null}
 
 
-        {[needsRows, otherRows].map((rows) => {
-          const needsYou = rows === needsRows;
-          if (needsYou && rows.length === 0) {
-            return null;
-          }
-          return (
-            <div className={needsYou ? "rr-s-needs-you" : undefined} key={String(needsYou)}>
-              <RowGroup label={needsYou ? sourcesNeedsLabel(pagingInPlay ? null : rows.length) : undefined}>
-                <ul className="rr-s-list">
-                  {rows.map((instance, index) => (
-                    <SourceRow
-                      instance={instance}
-                      primary={needsYou && index === 0}
-                      interactive={interactive}
-                      key={instance.id}
-                      reactivateAction={reactivateAction}
-                      resumeAction={resumeAction}
-                      resumeScheduleAction={resumeScheduleAction}
-                      revokeAction={revokeAction}
-                      runNowAction={runNowAction}
-                    />
-                  ))}
-                  {!needsYou && filteredRows.length === 0 && (setupAttempts.length === 0 || !!query) ? (
-                    <li className="rr-s-no-results">
-                      {query ? "No data sources match. Clear the filter to see them." : onlyDisconnected ? "No data sources are connected." : "No data sources on this page."}
-                    </li>
-                  ) : null}
-                </ul>
-              </RowGroup>
-            </div>
-          );
-        })}
+        {needsRows.length > 0 ? (
+          <div className="rr-s-needs-you">
+            <RowGroup label={sourcesNeedsLabel(pagingInPlay ? null : needsRows.length)}>
+              <NeedsYouLines rows={needsRows} flat={!!query} rowProps={rowProps} />
+            </RowGroup>
+          </div>
+        ) : null}
+        {otherRows.length > 0 || (needsRows.length === 0 && (setupAttempts.length === 0 || !!query)) ? (
+          <RowGroup>
+            <ul className="rr-s-list">
+              {otherRows.map((instance) => (
+                <SourceRow instance={instance} key={instance.id} {...rowProps} />
+              ))}
+              {otherRows.length === 0 && needsRows.length === 0 && (setupAttempts.length === 0 || !!query) ? (
+                <li className="rr-s-no-results">
+                  {query ? "No data sources match. Clear the filter to see them." : onlyDisconnected ? "No data sources are connected." : "No data sources on this page."}
+                </li>
+              ) : null}
+            </ul>
+          </RowGroup>
+        ) : null}
 
-      <SourceGroup instances={archived} interactive={interactive} reactivateAction={reactivateAction} resumeAction={resumeAction} resumeScheduleAction={resumeScheduleAction} revokeAction={revokeAction} runNowAction={runNowAction} label="Archived" note="These data sources no longer sync. Their records stay available." />
-      <SourceGroup instances={setupAttempts} interactive={interactive} reactivateAction={reactivateAction} resumeAction={resumeAction} resumeScheduleAction={resumeScheduleAction} revokeAction={revokeAction} runNowAction={runNowAction} label="Setup unfinished" note="Continue setting up these data sources." />
-      <SourceGroup instances={disconnected} interactive={interactive} reactivateAction={reactivateAction} resumeAction={resumeAction} resumeScheduleAction={resumeScheduleAction} revokeAction={revokeAction} runNowAction={runNowAction} label="Disconnected" note="Your records stay available." />
+      <SourceGroup {...rowProps} instances={archived} label="Archived" note="These data sources no longer sync. Their records stay available." />
+      <SourceGroup {...rowProps} instances={setupAttempts} label="Setup unfinished" note="Continue setting up these data sources." continueSetup />
+      <SourceGroup {...rowProps} instances={disconnected} label="Disconnected" note="Your records stay available." />
       </section>
     </>
+  );
+}
+
+type RowProps = {
+  interactive: boolean;
+  reactivateAction: FormAction;
+  resumeAction: FormAction;
+  resumeScheduleAction: FormAction;
+  revokeAction: FormAction;
+  runNowAction: RunNowAction;
+};
+
+/** One quiet line above the list, never a stack: the runtime advisory, else a needed update, else the look-alike note. */
+function PageBanner({ duplicate, needsInstall, runtimeAdvisory, updatesReady, updatesReadyDemo }: {
+  duplicate: ReturnType<typeof buildDuplicateNotice>;
+  needsInstall: boolean;
+  runtimeAdvisory?: SourcesRuntimeAdvisory | null;
+  updatesReady?: Promise<UpdatesReadyModel | null | "unavailable">;
+  updatesReadyDemo?: UpdatesReadyModel;
+}) {
+  if (runtimeAdvisory) return <RuntimeNotice advisory={runtimeAdvisory} />;
+  if (needsInstall && (updatesReady || updatesReadyDemo)) {
+    return (
+      <Suspense fallback={null}>
+        <UpdatesReadySlot demoModel={updatesReadyDemo} updates={updatesReady} />
+      </Suspense>
+    );
+  }
+  return duplicate;
+}
+
+/**
+ * "Needs you", grouped by what the person must do, the way Home's Today groups it. A kind with
+ * one data source is its own row; a kind with several is one line (count and first names) that
+ * opens to its rows. The first line's action is the only filled button on the page.
+ */
+function NeedsYouLines({ rows, flat, rowProps }: { rows: SourceInstanceView[]; flat: boolean; rowProps: RowProps }) {
+  const [open, setOpen] = useState<NeedKind | null>(null);
+  const groups = NEED_ORDER.map((kind) => ({ kind, items: rows.filter((instance) => instance.needKind === kind) })).filter((group) => group.items.length > 0);
+  return (
+    <ul className="rr-s-list">
+      {groups.map((group, index) => {
+        if (flat || group.items.length === 1) {
+          return group.items.map((instance, at) => (
+            <SourceRow instance={instance} key={instance.id} primary={index === 0 && at === 0} {...rowProps} />
+          ));
+        }
+        const expanded = open === group.kind;
+        const filled = index === 0;
+        return (
+          <li className="rr-s-need-group" data-need-kind={group.kind} key={group.kind}>
+            <Row
+              action={<Button onClick={() => setOpen(expanded ? null : group.kind)} tone={filled ? "filled" : "outlined"} type="button">{expanded ? "Hide" : "Review"}</Button>}
+              expanded={expanded}
+              name={needGroupLine(group.kind, group.items.length, group.items.every((instance) => instance.lastRunFailed))}
+              onClick={() => setOpen(expanded ? null : group.kind)}
+              second={needGroupNames(group.items.map((instance) => instance.rowTitle))}
+            >
+              {expanded ? (
+                <ul className="rr-s-list">
+                  {group.items.map((instance) => (
+                    <SourceRow instance={instance} key={instance.id} {...rowProps} />
+                  ))}
+                </ul>
+              ) : null}
+            </Row>
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 
@@ -159,8 +218,10 @@ function SourceRow({
   revokeAction,
   runNowAction,
   primary = false,
+  continueSetup = false,
 }: {
   primary?: boolean;
+  continueSetup?: boolean;
   instance: SourceInstanceView;
   interactive: boolean;
   reactivateAction: FormAction;
@@ -199,11 +260,11 @@ function SourceRow({
   }, [instance.connectionId, instance.connectorId, instance.connectorInstanceId, instance.detailHref, instance.displayName, router, runNowAction]);
   return (
     <li className="rr-s-shared-row" data-source-row={instance.id}>
-      <Row href={instance.detailHref} showChevron={false} name={instance.displayName}
+      <Row href={instance.detailHref} showChevron={false} name={instance.rowTitle}
         mark={<ConnectorMark connectorId={instance.connectorId} icon={instance.icon} name={instance.displayName} />}
-        second={<SourceRowStatus instance={instance} />}
+        second={<>{instance.rowLabel ? <span className="rr-s-row__label">{instance.rowLabel}</span> : null}<SourceRowStatus instance={instance} /></>}
         time={instance.recordsLabel === "—" || instance.recordsLabel.includes("not checked") ? undefined : `${instance.recordsLabel} record${instance.totalRecords === 1 ? "" : "s"}`} />
-      {instance.statusWords.needsYou || (instance.statusWords.row === 16 && instance.statusWords.action?.label === RETRY_AFTER_FAILURE_LABEL) ? <RowAction
+      {continueSetup ? <Link className={`${buttonClass({ tone: "outlined" })} rr-s-row__action`} href={instance.detailHref}>{CONTINUE_SETUP_LABEL}</Link> : instance.statusWords.needsYou || (instance.statusWords.row === 16 && instance.statusWords.action?.label === RETRY_AFTER_FAILURE_LABEL) ? <RowAction
         primary={primary}
         instance={instance}
         interactive={interactive}
@@ -248,10 +309,10 @@ function RowAction({ primary, instance, interactive, pending, onSync, resumeActi
   if (!action) return null;
   // DIRECTION.md, Values said a row's button is outlined. Changed (closing judge, round 6): a needed
   // action is the filled one and "Add a data source" goes quiet (lib/action-emphasis.ts).
-  const variant = primary ? "default" : "ghost";
+  const tone = primary ? "filled" : "outlined";
   if (action.kind === "sync_now" || action.kind === "retry_first_sync") {
     return (
-      <Button className="rr-s-row__action" disabled={!interactive || pending || instance.isRunning} onClick={onSync} type="button" tone={variant === "default" ? "filled" : "outlined"}>
+      <Button className="rr-s-row__action" disabled={!interactive || pending || instance.isRunning} onClick={onSync} type="button" tone={tone}>
         {pending ? "Starting…" : action.label}
       </Button>
     );
@@ -260,7 +321,7 @@ function RowAction({ primary, instance, interactive, pending, onSync, resumeActi
     return (
       <form action={resumeAction} className="rr-s-row__action-form">
         <input name="connection_id" type="hidden" value={instance.connectionId} />
-        <PendingButton disabled={!interactive} type="submit" tone={variant === "default" ? "filled" : "outlined"} pendingLabel="Working…">{action.label}</PendingButton>
+        <PendingButton disabled={!interactive} type="submit" tone={tone} pendingLabel="Working…">{action.label}</PendingButton>
       </form>
     );
   }
@@ -269,16 +330,16 @@ function RowAction({ primary, instance, interactive, pending, onSync, resumeActi
       <form action={resumeScheduleAction} className="rr-s-row__action-form">
         <input name="connector_id" type="hidden" value={instance.connectorId} />
         <input name="connection_id" type="hidden" value={instance.connectionId} />
-        <PendingButton disabled={!interactive} type="submit" tone={variant === "default" ? "filled" : "outlined"} pendingLabel="Working…">{action.label}</PendingButton>
+        <PendingButton disabled={!interactive} type="submit" tone={tone} pendingLabel="Working…">{action.label}</PendingButton>
       </form>
     );
   }
   if (action.kind === "server_cta" && instance.codeEntryHref) {
-    return <Link className={`${buttonClass({ tone: variant === "default" ? "filled" : "outlined" })} rr-s-row__action`} href={instance.codeEntryHref}>{action.label}</Link>;
+    return <Link className={`${buttonClass({ tone })} rr-s-row__action`} href={instance.codeEntryHref}>{action.label}</Link>;
   }
   if (action.kind === "set_up_again") {
     return (
-      <Link className={`${buttonClass({ tone: variant === "default" ? "filled" : "outlined" })} rr-s-row__action`} href={`/sources/add?source_q=${encodeURIComponent(instance.connectorId)}`}>
+      <Link className={`${buttonClass({ tone })} rr-s-row__action`} href={`/sources/add?source_q=${encodeURIComponent(instance.connectorId)}`}>
         {action.label}
       </Link>
     );
@@ -286,13 +347,13 @@ function RowAction({ primary, instance, interactive, pending, onSync, resumeActi
   if (action.kind === "server_cta" && instance.primaryVerdictAction?.ownerRunnable &&
       (instance.primaryVerdictAction.kind === "refresh_now" || instance.primaryVerdictAction.kind === "retry_gap")) {
     return (
-      <Button className="rr-s-row__action" disabled={!interactive || pending || instance.isRunning} onClick={onSync} type="button" tone={variant === "default" ? "filled" : "outlined"}>
+      <Button className="rr-s-row__action" disabled={!interactive || pending || instance.isRunning} onClick={onSync} type="button" tone={tone}>
         {pending ? "Starting…" : action.label}
       </Button>
     );
   }
   return (
-    <Link className={`${buttonClass({ tone: variant === "default" ? "filled" : "outlined" })} rr-s-row__action`} href={instance.detailHref}>
+    <Link className={`${buttonClass({ tone })} rr-s-row__action`} href={instance.detailHref}>
       {action.label}
     </Link>
   );
@@ -357,11 +418,11 @@ function RevokeCeremony({ action, connectionId, onCancel }: { action: FormAction
   return (
     <form action={action} className="rr-s-confirm" data-testid="sources-revoke-ceremony">
       <input name="connection_id" type="hidden" value={connectionId} />
-      <p>Revoke stops future collection for this data source and signs out its saved browser session. Already-collected records, app access, and activity history stay.</p>
-      <label><input checked={confirmed} name="confirm_revoke" onChange={(event) => setConfirmed(event.currentTarget.checked)} type="checkbox" value="yes" /> Stop future collection for this data source; keep its records.</label>
+      <p>This stops future syncs and signs out its saved browser session. Its saved records stay, and apps you allowed can still read them.</p>
+      <label><input checked={confirmed} name="confirm_revoke" onChange={(event) => setConfirmed(event.currentTarget.checked)} type="checkbox" value="yes" /> Stop syncing this data source; keep its records.</label>
       <div className="rr-s-confirm__actions">
         <Button onClick={onCancel} type="button" tone="outlined">Keep</Button>
-        <PendingButton disabled={!confirmed} type="submit" tone="danger" pendingLabel="Removing…">Confirm revoke</PendingButton>
+        <PendingButton disabled={!confirmed} type="submit" tone="danger" pendingLabel="Removing…">Remove the connection only</PendingButton>
       </div>
     </form>
   );
@@ -394,33 +455,18 @@ function ReactivateCeremony({
   );
 }
 
-function SourceGroup({ instances, interactive, reactivateAction, resumeAction, resumeScheduleAction, revokeAction, runNowAction, label, note }: {
+function SourceGroup({ instances, label, note, continueSetup = false, ...rowProps }: RowProps & {
   instances: SourceInstanceView[];
-  interactive: boolean;
-  reactivateAction: FormAction;
-  resumeAction: FormAction;
-  resumeScheduleAction: FormAction;
-  revokeAction: FormAction;
-  runNowAction: RunNowAction;
   label: string;
   note?: string;
+  continueSetup?: boolean;
 }) {
   if (instances.length === 0) return null;
   return (
-    <RowGroup label={label === "Disconnected" ? label : `${label} · ${instances.length.toLocaleString()}`}>
-      {note ? <Text as="p" className="rr-s-folded__note" color="muted">{note}</Text> : null}
+    <RowGroup label={label === "Disconnected" ? label : `${label} · ${instances.length.toLocaleString()}`} note={note}>
       <ul className="rr-s-folded__list">
         {instances.map((instance) => (
-          <SourceRow
-            instance={instance}
-            interactive={interactive}
-            key={instance.id}
-            reactivateAction={reactivateAction}
-            resumeAction={resumeAction}
-            resumeScheduleAction={resumeScheduleAction}
-            revokeAction={revokeAction}
-            runNowAction={runNowAction}
-          />
+          <SourceRow continueSetup={continueSetup} instance={instance} key={instance.id} {...rowProps} />
         ))}
       </ul>
     </RowGroup>
@@ -428,7 +474,7 @@ function SourceGroup({ instances, interactive, reactivateAction, resumeAction, r
 }
 
 function RuntimeNotice({ advisory }: { advisory: SourcesRuntimeAdvisory }) {
-  return <aside className="rr-s-notice" data-testid="sources-runtime-advisory" role="status"><Text as="p">{advisory.headline}</Text><Text as="p" color="muted">{advisory.note}</Text></aside>;
+  return <p className="rr-g-second rr-s-banner" data-testid="sources-runtime-advisory" role="status">{advisory.headline} {advisory.note}</p>;
 }
 
 const COUNT_WORDS = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
@@ -438,10 +484,8 @@ export function buildDuplicateNotice(reviews: readonly DuplicateSourceReview[]) 
   if (!primary) return null;
   const total = COUNT_WORDS[primary.total] ?? primary.total.toLocaleString();
   return (
-    <aside className="rr-s-notice" data-testid="sources-duplicate-review" role="note">
-      <Text as="p">You have {total} {primary.kind} accounts.</Text>
-      <Text as="p" color="muted">Name them so you can tell them apart.</Text>
-      <Link className="rr-s-notice__link" href={primary.firstUnnamedHref}>Name them →</Link>
-    </aside>
+    <p className="rr-g-second rr-s-banner" data-testid="sources-duplicate-review" role="note">
+      You have {total} {primary.kind} accounts. <Link className="rr-s-notice__link" href={primary.firstUnnamedHref}>Name them to tell them apart</Link>
+    </p>
   );
 }
