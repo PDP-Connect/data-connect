@@ -2,6 +2,7 @@ import { Suspense, type ComponentProps, type CSSProperties } from "react";
 import { RowGroup } from "./components/row.tsx";
 import "./home-records.css";
 import { cookies } from "next/headers";
+import { ConnectorMark } from "./components/connector-mark.tsx";
 import { HomeSetup } from "./components/views/home-setup.tsx";
 import { needsHomeSetup } from "./components/views/setup-state.ts";
 import { HOME_RECORD_SAMPLE, NewRecords } from "./components/views/new-records.tsx";
@@ -92,7 +93,7 @@ function listFallback<T>(): ListResponse<T> {
 async function loadHomeInputs(params: Record<string, string | string[] | undefined>): Promise<HomeInputs> {
   const ds = liveDashboardDataSource;
   const pageState = parseConnectorSummaryPageState(params);
-  const [summary, grants, traces, approvals, ownerClients, sourcePage, offered, projectedApps] = await Promise.all([
+  const [summary, grants, traces, approvals, ownerClients, sourcePage, projectedApps] = await Promise.all([
     safeRead<DatasetSummary | null>("dataset_summary", () => ds.getDatasetSummary(), null),
     safeRead("grants", () => listAppAccess(), listFallback<AppAccess>()),
     safeRead("traces", () => ds.listTraces({ limit: 6 }), listFallback<TraceSummary>()),
@@ -105,12 +106,6 @@ async function loadHomeInputs(params: Record<string, string | string[] | undefin
           ds.listConnectorSummaries({ ...opts, includeFleetHealth: false, sourcesVisibility: true }),
         ),
       { kind: "error" as const, message: "Could not load this page." },
-    ),
-    // Only the first-run logo row reads this; a failed read leaves the row out.
-    safeRead(
-      "offered_sources",
-      async () => buildAddSourceList(await readAddSourceCatalog({ withAccounts: false })).rows.map((row) => ({ connectorKey: row.connectorKey, displayName: row.displayName })),
-      [] as { connectorKey: string; displayName: string }[],
     ),
     safeRead("apps", async () => (await loadApps()).apps, [] as ProjectedApp[]),
   ]);
@@ -140,7 +135,6 @@ async function loadHomeInputs(params: Record<string, string | string[] | undefin
     projectedApps: projectedApps.value,
     grantsFailed: grants.issue !== null || projectedApps.issue !== null,
     grantsHaveMore: grants.value.has_more,
-    offeredSources: offered.value,
     ownerClients: ownerClients.value.data,
     ownerClientsFailed: ownerClients.issue !== null,
     ownerClientsHaveMore: ownerClients.value.has_more,
@@ -177,6 +171,16 @@ async function HomeRecentRecords({ timeline, sources, hiddenKinds, now, timezone
   const kindSentences = recent.value.length === 0 ? undefined : (await safeRead("kind_names", async () =>
     kindSentencesFor(await liveDashboardDataSource.listConnectorManifests(), recent.value), new Map<string, string>())).value;
   return <NewRecords entries={recent.value} failed={recent.issue !== null} hiddenKinds={hiddenKinds} kindSentences={kindSentences} now={now} sources={historySourcesOf(sources)} timezoneOffset={timezoneOffset} timeZone={timeZone} />;
+}
+
+async function HomeOfferedSources() {
+  const offered = await safeRead(
+    "offered_sources",
+    async () => buildAddSourceList(await readAddSourceCatalog({ withAccounts: false })).rows.slice(0, 5),
+    [],
+  );
+  if (offered.value.length === 0) { return null; }
+  return <div className="rr-g-buttons">{offered.value.map((source) => <ConnectorMark key={source.connectorKey} connectorId={source.connectorKey} name={source.displayName} />)}</div>;
 }
 
 export default async function DashboardPage({
@@ -240,7 +244,7 @@ export default async function DashboardPage({
   return (
     <RecordroomShellWithPalette host={host}>
       <DayCut />
-      {setup ? <HomeSetup data={data} /> : <StandingOverview data={data} notice={notice} recordsSlot={recordsSlot} hiddenTodayKinds={today.hiddenTodayKinds} todayChoicesUnavailable={today.todayChoicesUnavailable} now={inputs.now.getTime()} timezoneOffset={timezoneOffset} />}
+      {setup ? <HomeSetup data={data} offeredSourcesSlot={demo ? undefined : <Suspense fallback={null}><HomeOfferedSources /></Suspense>} /> : <StandingOverview data={data} notice={notice} recordsSlot={recordsSlot} hiddenTodayKinds={today.hiddenTodayKinds} todayChoicesUnavailable={today.todayChoicesUnavailable} now={inputs.now.getTime()} timezoneOffset={timezoneOffset} />}
     </RecordroomShellWithPalette>
   );
 }

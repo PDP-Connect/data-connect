@@ -42,14 +42,15 @@ export function waitedClientIds(waited: readonly string[], apps: AppAccess[]): s
 }
 
 /**
- * Apps the person approved from this page's wait: a request that appeared while the page waited,
- * is no longer pending, and whose client now reads. A name never decides this.
+ * Reading apps whose request was seen waiting, or whose grant appeared since the prior read.
+ * A name never decides this; a new grant need not belong to a request seen on this page.
  */
-export function approvedFromWait(apps: AppAccess[], waited: readonly string[]): AppAccess[] {
+export function approvedFromWait(apps: AppAccess[], waited: readonly string[], priorGrantIds?: readonly string[]): AppAccess[] {
   const stillWaiting = new Set(apps.filter((app) => app.state === "waiting").flatMap((app) => app.clientIds));
   return apps.filter(
     (app) =>
-      app.state === "reading" && app.clientIds.some((id) => waited.includes(id) && !stillWaiting.has(id))
+      app.state === "reading" && (app.clientIds.some((id) => waited.includes(id) && !stillWaiting.has(id)) ||
+        (priorGrantIds !== undefined && app.clientIds.some((id) => !stillWaiting.has(id)) && app.grantIds.some((id) => !priorGrantIds.includes(id))))
   );
 }
 

@@ -30,7 +30,7 @@ mock.module(new URL("./lib/ref-client.ts", import.meta.url).href, { exports: { l
 mock.module(new URL("./components/connector-summary-page.tsx", import.meta.url).href, { exports: {
   loadConnectorSummaryPage: async () => { if (blocked === "sources") await gate; return { kind: "ok", items: [{ connection_id: "account-1" }], hasMore: false }; },
 } });
-mock.module(new URL("./sources/add/add-source-catalog-read.ts", import.meta.url).href, { exports: { readAddSourceCatalog: async () => ({ catalog: [], catalogTransientlyUnavailable: false, existingConnectionIds: {}, lifecycleFor: () => null }) } });
+mock.module(new URL("./sources/add/add-source-catalog-read.ts", import.meta.url).href, { exports: { readAddSourceCatalog: async () => { if (blocked === "catalog") { await gate; } return { catalog: [], catalogTransientlyUnavailable: false, existingConnectionIds: {}, lifecycleFor: () => null }; } } });
 mock.module(new URL("./history/day-cut-client.tsx", import.meta.url).href, { exports: { DayCut: () => null } });
 mock.module(new URL("./lib/owner-token.ts", import.meta.url).href, { exports: { getReferencePublicOrigin: async () => "https://console.example", ReferenceServerUnreachableError: class extends Error {} } });
 mock.module(new URL("./components/views/standing-view-model.ts", import.meta.url).href, { exports: { buildHomeViewModel: () => ({ firstRun: false, noSources: false, activeTokenCount: 1, recordPlaceholderRows: placeholderRows, dataSourceError: false, appError: false, summaryError: false }) } });
@@ -162,4 +162,17 @@ test("the first Home response shows relative time until the browser reports its 
   assert.match(local, /06:00/);
   assert.match(local, /Practice author/);
   assert.doesNotMatch(local, /46 minutes ago|12:00/);
+});
+
+test("Home returns while the offered-source catalog is pending", async () => {
+  const { default: Page } = await page;
+  blocked = "catalog";
+  let release!: () => void;
+  gate = new Promise<void>(resolve => { release = resolve; });
+  let settled = false;
+  const pending = Page({ searchParams: Promise.resolve({}) }).then(value => { settled = true; return value; });
+  try {
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(settled, true, "Home must not await the optional catalog");
+  } finally { release(); await pending; blocked = ""; }
 });
