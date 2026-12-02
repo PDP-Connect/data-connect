@@ -38,7 +38,8 @@ for (const backend of ["sqlite", "postgres"] as const) {
     name: string,
     run: (query: Query, migrate: () => Promise<{ deferred?: true }>, restart: () => Promise<void>) => Promise<void>
   ) {
-    test(`${backend} ${name}`, { skip: pg && !configuredPostgresTestUrl }, async () => {
+    const skip = pg && !configuredPostgresTestUrl ? "PDPP_TEST_POSTGRES_URL unset" : false;
+    test(`${backend} ${name}`, { skip }, async () => {
       if (pg) {
         await withTemporaryPostgresDatabase({
           connectionString: configuredPostgresTestUrl!,
