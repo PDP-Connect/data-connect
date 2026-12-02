@@ -8763,9 +8763,18 @@ export async function startServer(
     process.env.PDPP_PROVIDER_NAME ||
     PDPP_PROVIDER_NAME;
 
+  const consoleUrl = ignoreAmbientPublicUrls ? null : process.env.CONSOLE_PUBLIC_URL?.trim();
+  const hasPublicUrl = Boolean(
+    reachabilityContract.referenceOrigin || opts.asPublicUrl || opts.rsPublicUrl || opts.asIssuer ||
+    (!ignoreAmbientPublicUrls && (process.env.AS_PUBLIC_URL || process.env.AS_ISSUER ||
+      process.env.RS_PUBLIC_URL || process.env.PDPP_PUBLIC_URL))
+  );
+  // The desktop's console is the single origin for both AS and RS only when
+  // no public address is configured. Match the Connect page's origin-only URL.
+  const desktopOrigin = !hasPublicUrl && consoleUrl ? (URL.parse(consoleUrl)?.origin ?? consoleUrl) : null;
   const referenceTopology = resolveReferenceTopology({
     ...(opts.referenceMode === null ? {} : { explicitMode: opts.referenceMode }),
-    referenceOrigin: reachabilityContract.referenceOrigin,
+    referenceOrigin: reachabilityContract.referenceOrigin || desktopOrigin,
     ...(opts.asPublicUrl === null ? {} : { asPublicUrl: opts.asPublicUrl }),
     ...(opts.rsPublicUrl === null ? {} : { rsPublicUrl: opts.rsPublicUrl }),
     ignoreAmbient: ignoreAmbientPublicUrls,
