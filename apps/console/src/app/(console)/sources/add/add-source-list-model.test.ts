@@ -275,6 +275,19 @@ test("standard search distinguishes a blocked service from an unknown service", 
   assert.deepEqual(searchAddSourceList(model, "  ").kind, "rows");
 });
 
+test("search finds the displayed setup method after name matches", () => {
+  const model = build();
+  for (const query of ["FILE", "import"]) {
+    const result = searchAddSourceList(model, query);
+    assert.equal(result.kind, "rows");
+    if (result.kind === "rows") assert.ok(result.rows.some((row) => row.method === "Import a file"));
+  }
+  const fileRow = model.rows.find((row) => row.method === "Import a file")!;
+  const result = searchAddSourceList({ ...model, rows: [fileRow, { ...fileRow, displayName: "File Service", connectorKey: "file-service" }] }, "file");
+  assert.equal(result.kind, "rows");
+  if (result.kind === "rows") assert.equal(result.rows[0]?.displayName, "File Service");
+});
+
 test("Developer mode can search for services that cannot be added", () => {
   const result = searchAddSourceList(build(), "whoo", true);
   assert.equal(result.kind, "rows");
