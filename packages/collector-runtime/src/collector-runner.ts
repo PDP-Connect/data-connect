@@ -23,7 +23,8 @@
  * `runtime-capabilities.ts`.
  */
 
-import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
+import type { ChildProcessWithoutNullStreams } from "node:child_process";
+import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
@@ -31,38 +32,35 @@ import { createInterface } from "node:readline";
 import type { EmittedMessage, StartMessage, StreamScope } from "@pdpp/connector-protocol";
 import { validateHostBlobMessage, validateStreamEvidenceCounts } from "@pdpp/connector-protocol";
 import { buildAgentVersion } from "./collector-build-info.ts";
-import { type BlobUploadPayload, isBlobUploadPayload, isOptionalBlobJsonPointer } from "./local-device-blob-capture.ts";
-import { type LocalDeviceBlobSpool, LocalDeviceBlobSpoolMissingError } from "./local-device-blob-spool.ts";
+import { compareStrings } from "./compare-strings.ts";
+import type { BlobUploadPayload } from "./local-device-blob-capture.ts";
+import { isBlobUploadPayload, isOptionalBlobJsonPointer } from "./local-device-blob-capture.ts";
+import type { LocalDeviceBlobSpool } from "./local-device-blob-spool.ts";
+import { LocalDeviceBlobSpoolMissingError } from "./local-device-blob-spool.ts";
+import type {
+  EnrollmentExchangeResponse,
+  HeartbeatLastError,
+  HeartbeatOutboxDiagnostics,
+  TerminalCollectionFact,
+  TerminalRunCommitRequest,
+} from "./local-device-client.ts";
 import {
-  type EnrollmentExchangeResponse,
-  type HeartbeatLastError,
-  type HeartbeatOutboxDiagnostics,
   LocalDeviceClient,
   LocalDeviceHttpError,
   LocalDeviceReceiptValidationError,
   LocalDeviceRequestTimeoutError,
-  type TerminalCollectionFact,
-  type TerminalRunCommitRequest,
 } from "./local-device-client.ts";
+import type { LocalDeviceRecordEnvelope } from "./local-device-envelope.ts";
 import {
   buildLocalDeviceIngestBatchRequest,
   buildLocalDeviceRecordEnvelope,
   hashCanonicalJson,
-  type LocalDeviceRecordEnvelope,
 } from "./local-device-envelope.ts";
-import {
-  buildLocalDeviceOutboxId,
-  LocalDeviceOutbox,
-  type LocalDeviceOutboxItem,
-  type LocalDeviceOutboxSummary,
-} from "./local-device-outbox.ts";
+import type { LocalDeviceOutboxItem, LocalDeviceOutboxSummary } from "./local-device-outbox.ts";
+import { buildLocalDeviceOutboxId, LocalDeviceOutbox } from "./local-device-outbox.ts";
 import { resolveConnectorCommand } from "./resolve-tsx-binary.ts";
-import {
-  assertPlacementOrThrow,
-  COLLECTOR_RUNTIME_CAPABILITIES,
-  type ConnectorPlacementInput,
-  type RuntimeBindingName,
-} from "./runtime-capabilities.ts";
+import type { ConnectorPlacementInput, RuntimeBindingName } from "./runtime-capabilities.ts";
+import { assertPlacementOrThrow, COLLECTOR_RUNTIME_CAPABILITIES } from "./runtime-capabilities.ts";
 
 /**
  * Build-derived agent version reported on every heartbeat this runner emits,
@@ -86,11 +84,12 @@ export const COLLECTOR_STDERR_MAX_BYTES = 256 * 1024;
 
 const COLLECTOR_GAP_DETAILS_MAX_CHARS = 300;
 const KEYED_SECRET_RE =
-  /\b(authorization|bearer|token|password|passwd|cookie|secret|otp|api[_-]?key)\b\s*[:=]\s*["']?[^"',\s}]+/gi;
-const OTP_RE = /\b\d{6}\b/g;
-const LONG_OPAQUE_RE = /\b[A-Za-z0-9_-]{24,}\b/g;
+  // biome-ignore lint/style/useUnicodeRegex: Preserve ASCII word boundaries and case folding for existing input.
+  /\b(?<marker>authorization|bearer|token|password|passwd|cookie|secret|otp|api[_-]?key)\b\s*[:=]\s*["']?[^"',\s}]+/gi;
+const OTP_RE = /\b\d{6}\b/gu;
+const LONG_OPAQUE_RE = /\b[A-Za-z0-9_-]{24,}\b/gu;
 const SCAN_BATCH_LIMIT_DETAIL_RE =
-  /enqueued\s+\d+\s+batches\s+>=\s+(?:run batch limit|(?:maxEnqueuedBatchesPerRun|\[REDACTED\]))\s+(\d+)/;
+  /enqueued\s+\d+\s+batches\s+>=\s+(?:run batch limit|(?:maxEnqueuedBatchesPerRun|\[REDACTED\]))\s+(?<limit>\d+)/u;
 const CONNECTOR_PROTOCOL_DEBUG_DIR_ENV = "PDPP_DEBUG_CONNECTOR_PROTOCOL_DIR";
 /**
  * Matches the REDACTED, PERSISTED `last_error` text a dead-letter row was
@@ -105,6 +104,7 @@ const CONNECTOR_PROTOCOL_DEBUG_DIR_ENV = "PDPP_DEBUG_CONNECTOR_PROTOCOL_DIR";
  * prose-matching a live error is the wrong layer.
  */
 const TRANSIENT_LOCAL_DEVICE_DEAD_LETTER_CLASS_RE =
+  // biome-ignore lint/style/useUnicodeRegex: Preserve ASCII word boundaries and case folding for existing input.
   /^(?:local device request failed: (?:408|429|5\d\d)(?:\b|$)|local device request timed out after\b|fetch failed\b|ECONN|ETIMEDOUT|EAI_AGAIN|ENOTFOUND)/i;
 
 /**
@@ -1450,7 +1450,7 @@ export function summarizeCollectorCompleteness(
   ) as Record<CollectorCoverageStatus, number>;
   const unaccountedStores: string[] = [];
   const byStore: Record<string, CollectorCoverageStatus> = {};
-  for (const store of [...coverageByStore.keys()].sort()) {
+  for (const store of [...coverageByStore.keys()].sort(compareStrings)) {
     const status = coverageByStore.get(store)?.status as CollectorCoverageStatus;
     byStore[store] = status;
     countsByStatus[status] += 1;
@@ -1505,7 +1505,7 @@ export function buildTerminalCollectionFacts(
       return left > right ? 1 : 0;
     })
     .map(([stream, statuses]) => ({
-      coverage_statuses: [...statuses].sort(),
+      coverage_statuses: [...statuses].sort(compareStrings),
       stream,
       // Only meaningful on a scoped run. `false` is the honest marker for a
       // stream the bound could not be enforced on: it was collected whole, so
@@ -2169,7 +2169,7 @@ export function collectorScopeFingerprint(scope: CollectionScope | null | undefi
   const roots = Array.isArray(scope?.source_roots)
     ? [
         ...new Set(scope.source_roots.filter((root) => typeof root === "string" && root.trim()).map((r) => r.trim())),
-      ].sort()
+      ].sort(compareStrings)
     : [];
   const parts: string[] = [];
   if (validSince) {
@@ -2220,7 +2220,7 @@ export function resolveScopedSourceRoots(scope: CollectionScope | null | undefin
   }
   return [
     ...new Set(scope.source_roots.filter((root) => typeof root === "string" && root.trim()).map((r) => r.trim())),
-  ].sort();
+  ].sort(compareStrings);
 }
 
 export function buildCollectorStartMessage(
@@ -2452,10 +2452,10 @@ function ensureCollectorGapRow(input: EnsureGapInput): LocalDeviceOutboxItem {
 
 function sanitizeCollectorGapDetails(value: string): string {
   let next = String(value)
-    .replace(KEYED_SECRET_RE, (_match, marker: string) => `${marker}=[REDACTED]`)
+    .replace(KEYED_SECRET_RE, "$<marker>=[REDACTED]")
     .replace(OTP_RE, "[REDACTED_OTP]")
     .replace(LONG_OPAQUE_RE, "[REDACTED]")
-    .replace(/\s+/g, " ")
+    .replace(/\s+/gu, " ")
     .trim();
   if (next.length > COLLECTOR_GAP_DETAILS_MAX_CHARS) {
     next = `${next.slice(0, COLLECTOR_GAP_DETAILS_MAX_CHARS - 1)}…`;

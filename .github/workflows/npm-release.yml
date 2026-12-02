@@ -115,6 +115,18 @@ jobs:
         id: mode
         run: node --import tsx scripts/resolve-release-version.ts
 
+      # semantic-release 26 declares engines.node >=26.13 and is installed apart
+      # from the root workspace (release-tooling/), so nothing under the Node 24
+      # pin installs it. The root install above ran on Node 24; this switches to
+      # Node 26 only to install and run the release tooling.
+      - name: Setup Node.js for release tooling
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "26.13.1"
+
+      - name: Install release tooling
+        run: npm ci --prefix release-tooling
+
       # A forced run resolves its version through the same dry run and the
       # same output parser as an ordinary one — only the commit-analyzer
       # rules differ. That keeps `quality` gating publication in both cases:
@@ -133,7 +145,7 @@ jobs:
         run: |
           set -o pipefail
           if [ -n "$RELEASE_TYPE" ] && [ "$RELEASE_TYPE" != "none" ]; then
-            node --import tsx scripts/forced-release.ts "$RELEASE_TYPE" "$REASON" 2>&1 | tee "$RUNNER_TEMP/semantic-release-dry-run.log"
+            node --import tsx release-tooling/forced-release.ts "$RELEASE_TYPE" "$REASON" 2>&1 | tee "$RUNNER_TEMP/semantic-release-dry-run.log"
           else
             npm run release:npm:dry-run 2>&1 | tee "$RUNNER_TEMP/semantic-release-dry-run.log"
           fi
@@ -225,15 +237,49 @@ jobs:
           TEST_SANDBOX_DISABLE: "1"
         run: npm run --workspace reference-implementation/vendor/mcp-server verify
 
-      - name: Test commit-analyzer scope gate
-        run: npx vitest run scripts/npm-release-commit-analyzer.test.ts
-
       - name: Test attestation signer-workflow binding
         run: npx vitest run scripts/npm-release-signer-workflow.test.ts
 
+  release-tooling:
+    name: release tooling tests
+    needs: resolve-version
+    # Gates publication like `quality`, but runs the tests that import
+    # semantic-release, which needs Node >=26.13 (see release-tooling/).
+    if: needs.resolve-version.outputs.new-release-published == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.22.1"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Setup Node.js for release tooling
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "26.13.1"
+
+      - name: Install release tooling
+        run: npm ci --prefix release-tooling
+
+      - name: Test commit-analyzer scope gate and forced release
+        run: npm run test:release-tooling
+
   release:
     name: publish to npm and GitHub
-    needs: [resolve-version, quality]
+    needs: [resolve-version, quality, release-tooling]
     if: needs.resolve-version.outputs.new-release-published == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -257,6 +303,18 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # semantic-release 26 declares engines.node >=26.13 and is installed apart
+      # from the root workspace (release-tooling/), so nothing under the Node 24
+      # pin installs it. The root install above ran on Node 24; this switches to
+      # Node 26 only to install and run the release tooling.
+      - name: Setup Node.js for release tooling
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "26.13.1"
+
+      - name: Install release tooling
+        run: npm ci --prefix release-tooling
+
       # Publishes through the same plugin chain either way. The forced path
       # must re-apply the forced rules here: this job runs a fresh
       # semantic-release, so running the gated config would re-analyze the
@@ -269,7 +327,7 @@ jobs:
           REASON: ${{ inputs.reason }}
         run: |
           if [ -n "$RELEASE_TYPE" ] && [ "$RELEASE_TYPE" != "none" ]; then
-            node --import tsx scripts/forced-release.ts "$RELEASE_TYPE" "$REASON"
+            node --import tsx release-tooling/forced-release.ts "$RELEASE_TYPE" "$REASON"
           else
             npm run release:npm
           fi

@@ -1,19 +1,20 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
-import { join, resolve } from "node:path"
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { dirname, join, resolve } from "node:path"
+import { fileURLToPath } from "node:url"
 import { analyzeCommits } from "@semantic-release/commit-analyzer"
-import { load } from "js-yaml"
 // The REAL loader semantic-release runs, not a stand-in. Every "the forced
 // path publishes" assertion below goes through this, because the defect this
 // suite failed to catch lived entirely in the loader's merge order and was
 // invisible to any test that inspected the config object directly.
-import getConfig from "semantic-release/lib/get-config.js"
+import { resolveConfig } from "@semantic-release/core"
+import { load } from "js-yaml"
+import { SEMANTIC_RELEASE_DEFAULT_CONFIG } from "semantic-release/lib/definitions/constants.js"
 import { describe, expect, it } from "vitest"
-import { buildForcedReleaseConfig, loadReleaseConfig } from "./forced-release-config.ts"
-import { lockstepPackages } from "./lockstep-packages.ts"
+import { buildForcedReleaseConfig, loadReleaseConfig } from "../scripts/forced-release-config.ts"
+import { lockstepPackages } from "../scripts/lockstep-packages.ts"
 import {
   buildForcedReleaseOptions,
   ForcedReleaseRefusal,
@@ -56,7 +57,7 @@ async function releaseTypeFor(options: Record<string, unknown>, subjects: string
 //
 // This block exists because the suite it joins could not see a fatal defect:
 // the forced config was handed to semantic-release with `--extends`, and
-// lib/get-config.js computes `{...configFile, ...cliOptions}` and then
+// the loader (resolveConfig in @semantic-release/core) computes `{...configFile, ...cliOptions}` and then
 // `{...extendsOptions, ...options}` — so an EXTENDED config sits UNDERNEATH
 // the repository's own .releaserc.yaml. With .releaserc.yaml present, which
 // is every CI run, a forced dispatch resolved the gated rules, published
@@ -69,6 +70,19 @@ async function releaseTypeFor(options: Record<string, unknown>, subjects: string
 // that actually come out.
 // ---------------------------------------------------------------------------
 const REPO_ROOT = process.cwd()
+const RELEASE_TOOLING_DIR = dirname(fileURLToPath(import.meta.url))
+
+/**
+ * `resolveConfig` called the way semantic-release's own entry point calls it
+ * (index.js: its default plugin chain as `baseConfig`, plugins built), so the
+ * resolved options are what a real run would use.
+ */
+function getConfig(context: ReturnType<typeof silentContext>, cliOptions: Record<string, unknown>) {
+  return resolveConfig(context, cliOptions, {
+    baseConfig: SEMANTIC_RELEASE_DEFAULT_CONFIG,
+    buildPlugins: true,
+  })
+}
 
 function silentContext(cwd: string) {
   const noop = () => {}
@@ -133,11 +147,19 @@ describe("the forced config survives semantic-release's config loader", () => {
   // change back to `--extends` fails here with the reason attached, rather
   // than passing every test and publishing nothing.
   it("would resolve the gate instead if the forced config were passed via extends", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "forced-release-extends-"))
+    // An extended config's plugins resolve from the extending file's own
+    // directory, so it lives under release-tooling/ (where the plugins are
+    // installed) rather than in the OS temp directory.
+    const dir = mkdtempSync(join(RELEASE_TOOLING_DIR, ".forced-release-extends-"))
     const configPath = join(dir, "forced-release.json")
     writeFileSync(configPath, JSON.stringify(buildForcedReleaseConfig("patch"), null, 2))
 
-    const viaExtends = (await resolvedReleaseRules({ extends: configPath })) as unknown[]
+    let viaExtends: unknown[]
+    try {
+      viaExtends = (await resolvedReleaseRules({ extends: configPath })) as unknown[]
+    } finally {
+      rmSync(dir, { force: true, recursive: true })
+    }
     expect(viaExtends).not.toEqual([{ release: "patch" }])
     expect(viaExtends).toEqual(loadReleaseConfig().plugins.flatMap(plugin =>
       Array.isArray(plugin) && plugin[0] === "@semantic-release/commit-analyzer"
@@ -396,14 +418,14 @@ describe("npm-release workflow wiring", () => {
 
   it("routes both the dry run and the publish through the forced path when forcing", () => {
     const publish = workflow.jobs.release?.steps.find(step => step.name === "Run semantic-release")
-    expect(publish?.run).toContain("scripts/forced-release.ts")
+    expect(publish?.run).toContain("release-tooling/forced-release.ts")
     // Without a release_type it must still take the ordinary gated path.
     expect(publish?.run).toContain("npm run release:npm")
 
     const resolveStep = workflow.jobs["resolve-version"]?.steps.find(
       step => step.name === "Determine next version"
     )
-    expect(resolveStep?.run).toContain("scripts/forced-release.ts")
+    expect(resolveStep?.run).toContain("release-tooling/forced-release.ts")
     expect(resolveStep?.run).toContain("npm run release:npm:dry-run")
   })
 })

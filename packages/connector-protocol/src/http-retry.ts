@@ -131,19 +131,24 @@ const THROWN_CAUSE_DETAIL_MAX = 120;
 
 /** `scheme://…` up to the first whitespace, quote, or closing bracket. Covers
  *  userinfo, query strings, and signed-URL signatures in one bite. */
+// biome-ignore lint/style/useUnicodeRegex: Preserve ASCII word boundaries to avoid missing secrets.
 const ABSOLUTE_URL = /\b[a-z][a-z0-9+.-]*:\/\/[^\s'"<>)\]}]+/gi;
 /** `Authorization: <scheme> <token>` — the scheme AND its token, since a rule
  *  that stopped at the first space would redact the word "Bearer" and leave the
  *  credential itself in the clear. Also bare `Bearer <token>` with no header. */
+// biome-ignore lint/style/useUnicodeRegex: Preserve ASCII word boundaries to avoid missing secrets.
 const AUTH_HEADER = /\bauthorization\s*[:=]\s*(?:[a-z]+\s+)?[^\s,;)\]}]+/gi;
+// biome-ignore lint/style/useUnicodeRegex: Preserve ASCII word boundaries to avoid missing secrets.
 const AUTH_SCHEME = /\b(?:bearer|basic|digest)\s+[^\s,;)\]}]+/gi;
 /** `key=value` / `key: value` for secret-bearing key names, quoted or not. */
 const SECRET_KEY_VALUE =
+  // biome-ignore lint/style/useUnicodeRegex: Preserve ASCII word boundaries to avoid missing secrets.
   /\b(?:access[_-]?token|refresh[_-]?token|id[_-]?token|api[_-]?key|apikey|token|password|passwd|pwd|secret|cookie|set-cookie|session|auth)\b\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,;&)]+)/gi;
+// biome-ignore lint/style/useUnicodeRegex: Preserve ASCII word boundaries to avoid missing secrets.
 const EMAIL_ADDRESS = /\b[^\s@,;:<>()[\]]+@[a-z0-9.-]+\.[a-z]{2,}\b/gi;
 /** Any run of whitespace (incl. the \t\n\r that control-stripping keeps) → one
  *  space, so a multi-line transport dump stays one legible DB row. */
-const WHITESPACE_RUN = /\s+/g;
+const WHITESPACE_RUN = /\s+/gu;
 
 /**
  * Redact credential-bearing and identifying text out of one third-party cause

@@ -16,7 +16,7 @@ import {
 const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const protocolRoot = resolve(packageRoot, "..", "connector-protocol");
 const protocolSourcePath = resolve(packageRoot, "..", "connector-protocol", "src", "auth.ts");
-const PROTOCOL_DECLARATIONS_DRIFT_ERROR = /connector-protocol declarations drift/;
+const PROTOCOL_DECLARATIONS_DRIFT_ERROR = /connector-protocol declarations drift/u;
 
 test("runtime source inputs bind the connector-protocol source receipt", async () => {
   const original = await readFile(protocolSourcePath, "utf8");

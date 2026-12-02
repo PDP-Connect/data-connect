@@ -3,11 +3,8 @@
 
 import { retryAfterMsFromHeaders } from "@pdpp/connector-protocol/http-retry";
 import { COLLECTOR_PROTOCOL_HEADER, COLLECTOR_PROTOCOL_VERSION } from "./collector-protocol.ts";
-import {
-  canonicalTerminalRunCommitEnvelope,
-  hashCanonicalJson,
-  type LocalDeviceIngestBatchRequest,
-} from "./local-device-envelope.ts";
+import type { LocalDeviceIngestBatchRequest } from "./local-device-envelope.ts";
+import { canonicalTerminalRunCommitEnvelope, hashCanonicalJson } from "./local-device-envelope.ts";
 
 export const LOCAL_DEVICE_ENDPOINTS = {
   exchangeEnrollment: "/_ref/device-exporters/enroll",
@@ -350,10 +347,11 @@ function formatLocalDeviceErrorDetail(
 }
 
 const ERROR_DETAIL_SECRET_RE =
-  /\b(authorization|bearer|token|password|passwd|cookie|secret|otp|api[_-]?key)\b\s*[:=]\s*["']?[^"',\s}]+/gi;
+  // biome-ignore lint/style/useUnicodeRegex: Preserve ASCII word boundaries and case folding for existing input.
+  /\b(?<marker>authorization|bearer|token|password|passwd|cookie|secret|otp|api[_-]?key)\b\s*[:=]\s*["']?[^"',\s}]+/gi;
 
 function sanitizeErrorDetail(value: string): string {
-  const compact = value.replace(ERROR_DETAIL_SECRET_RE, "$1=[REDACTED]").replace(/\s+/g, " ").trim();
+  const compact = value.replace(ERROR_DETAIL_SECRET_RE, "$<marker>=[REDACTED]").replace(/\s+/gu, " ").trim();
   return compact.length > 160 ? `${compact.slice(0, 159)}…` : compact;
 }
 

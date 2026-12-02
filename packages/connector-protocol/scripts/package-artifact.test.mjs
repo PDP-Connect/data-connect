@@ -16,12 +16,12 @@ import {
 
 const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const distDir = join(packageRoot, "dist");
-const HEX_256 = /^[0-9a-f]{64}$/;
-const HEX_512 = /^[0-9a-f]{128}$/;
-const HEX_160 = /^[0-9a-f]{40}$/;
-const SOURCE_INPUTS_ERROR = /source_inputs_sha256/;
-const ARTIFACT_SOURCE_INPUTS_ERROR = /artifact metadata drift in source_inputs_sha256/;
-const ARTIFACT_DECLARATIONS_ERROR = /artifact metadata drift in declarations_sha256/;
+const HEX_256 = /^[0-9a-f]{64}$/u;
+const HEX_512 = /^[0-9a-f]{128}$/u;
+const HEX_160 = /^[0-9a-f]{40}$/u;
+const SOURCE_INPUTS_ERROR = /source_inputs_sha256/u;
+const ARTIFACT_SOURCE_INPUTS_ERROR = /artifact metadata drift in source_inputs_sha256/u;
+const ARTIFACT_DECLARATIONS_ERROR = /artifact metadata drift in declarations_sha256/u;
 
 // `computeDeclarationDigest` reads from dist/**/*.d.ts. On a genuinely clean
 // checkout, dist/ does not exist yet, so every test below that inspects
@@ -108,7 +108,7 @@ test("artifact metadata rejects every mismatched identity or digest field", asyn
           declarationsSha256,
           artifact
         ),
-      new RegExp(`artifact metadata drift in ${field}`)
+      new RegExp(`artifact metadata drift in ${field}`, "u")
     );
   }
   assert.throws(

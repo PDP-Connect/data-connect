@@ -3,6 +3,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import type { RuntimeContinuationFact } from "./connector-runtime-protocol.ts";
 import {
   COLLECTION_PROFILE_VERSIONS,
   CONNECTOR_PROTOCOL_CAPABILITIES,
@@ -12,7 +13,6 @@ import {
   HOST_BLOB_CAPABILITY,
   isConnectorProtocolCapabilityArray,
   OBSERVATION_CAPABILITY,
-  type RuntimeContinuationFact,
   recordKeysEqual,
   STREAM_EVIDENCE_CAPABILITY,
   selectAuthoritativeContinuation,
@@ -21,7 +21,8 @@ import {
   validateHostBlobMessage,
   validateStreamEvidenceCounts,
 } from "./connector-runtime-protocol.ts";
-import { type EmittedMessage, parseJsonlLine, type SkipResultBoundaryClaim, stringifyForJsonl } from "./index.ts";
+import type { EmittedMessage, SkipResultBoundaryClaim } from "./index.ts";
+import { parseJsonlLine, stringifyForJsonl } from "./index.ts";
 
 test("BLOB validates a bounded closed-file descriptor with no record data", () => {
   const blob: EmittedMessage = {
@@ -49,7 +50,7 @@ test("BLOB validates a bounded closed-file descriptor with no record data", () =
     { stream: "" },
     { data: { secret: "inline" } },
   ]) {
-    assert.throws(() => validateHostBlobMessage({ ...blob, ...change }), /invalid BLOB/);
+    assert.throws(() => validateHostBlobMessage({ ...blob, ...change }), /invalid BLOB/u);
   }
   assert.doesNotThrow(() => validateHostBlobMessage({ ...blob, key: ["account", "conversation-1"] }));
   assert.equal(recordKeysEqual("a", ["a"]), false);
@@ -337,12 +338,10 @@ test("the capability vocabulary knows DETAIL_COVERAGE_KEY_SETS and OBSERVATION",
   assert.equal(OBSERVATION_CAPABILITY, "OBSERVATION");
   assert.equal(isConnectorProtocolCapabilityArray(["DETAIL_COVERAGE_KEY_SETS"]), true);
   assert.equal(isConnectorProtocolCapabilityArray(["OBSERVATION"]), true);
-  assert.deepEqual([...CONNECTOR_PROTOCOL_CAPABILITIES].sort(), [
-    "BLOB",
-    "DETAIL_COVERAGE_KEY_SETS",
-    "OBSERVATION",
-    "STREAM_EVIDENCE",
-  ]);
+  assert.deepEqual(
+    [...CONNECTOR_PROTOCOL_CAPABILITIES].sort((a, b) => (a < b ? -1 : Number(a > b))),
+    ["BLOB", "DETAIL_COVERAGE_KEY_SETS", "OBSERVATION", "STREAM_EVIDENCE"]
+  );
 });
 
 // Section 3.4: a runtime that does not advertise DETAIL_COVERAGE_KEY_SETS
@@ -373,11 +372,11 @@ test("collectionProfileDeclarationError accepts 0.1.0 and 0.2.0 and binds 0.2.0 
   assert.equal(collectionProfileDeclarationError("0.2.0", undefined), null);
   assert.equal(collectionProfileDeclarationError("0.2.0", ["DETAIL_COVERAGE_KEY_SETS", "OBSERVATION"]), null);
   assert.equal(collectionProfileDeclarationError("0.2.0", ["STREAM_EVIDENCE"]), null);
-  assert.match(String(collectionProfileDeclarationError("0.1.0", ["DETAIL_COVERAGE_KEY_SETS"])), /0\.2\.0/);
-  assert.match(String(collectionProfileDeclarationError("0.1.0", ["OBSERVATION"])), /OBSERVATION/);
-  assert.match(String(collectionProfileDeclarationError("0.3.0", [])), /protocol_version/);
-  assert.match(String(collectionProfileDeclarationError(undefined, [])), /protocol_version/);
-  assert.match(String(collectionProfileDeclarationError("0.2.0", ["FORGED"])), /protocol_capabilities/);
-  assert.match(String(collectionProfileDeclarationError("0.2.0", null)), /protocol_capabilities/);
-  assert.match(String(collectionProfileDeclarationError("0.2.0", "OBSERVATION")), /protocol_capabilities/);
+  assert.match(String(collectionProfileDeclarationError("0.1.0", ["DETAIL_COVERAGE_KEY_SETS"])), /0\.2\.0/u);
+  assert.match(String(collectionProfileDeclarationError("0.1.0", ["OBSERVATION"])), /OBSERVATION/u);
+  assert.match(String(collectionProfileDeclarationError("0.3.0", [])), /protocol_version/u);
+  assert.match(String(collectionProfileDeclarationError(undefined, [])), /protocol_version/u);
+  assert.match(String(collectionProfileDeclarationError("0.2.0", ["FORGED"])), /protocol_capabilities/u);
+  assert.match(String(collectionProfileDeclarationError("0.2.0", null)), /protocol_capabilities/u);
+  assert.match(String(collectionProfileDeclarationError("0.2.0", "OBSERVATION")), /protocol_capabilities/u);
 });

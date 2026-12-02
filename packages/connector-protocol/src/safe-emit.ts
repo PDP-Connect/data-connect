@@ -28,7 +28,7 @@ import type { Writable } from "node:stream";
  */
 
 // Captures U+2028 AND U+2029. Global flag so all occurrences get escaped.
-const JSONL_TERMINATOR = /[\u2028\u2029]/g;
+const JSONL_TERMINATOR = /[\u2028\u2029]/gu;
 
 const MAX_SAFE = BigInt(Number.MAX_SAFE_INTEGER);
 const MIN_SAFE = BigInt(Number.MIN_SAFE_INTEGER);
