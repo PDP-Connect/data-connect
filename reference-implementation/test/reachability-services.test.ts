@@ -80,12 +80,20 @@ async function harness(dir: string, setups = new ReachabilitySetups(dir), passwo
       return { discarded: true };
     },
     commit: async () => draftFor("d1").configuration,
-    state: () => ({ evidenceSource: null, lifecycle: null, reasons: {}, routes: [], starting: false }),
+    state: () => ({
+      evidenceSource: null,
+      journalScan: "ok",
+      journalUnreadable: 0,
+      lifecycle: { handle: null },
+      reasons: {},
+      routes: [],
+      starting: false,
+    }),
   };
   const pass = async (_r: unknown, _s: unknown, next?: () => void) => next?.();
   mountOwnerReachability(app as never, {
     service: service as never,
-    operations: { list: async () => [] } as never,
+    operations: { scan: async () => ({ records: [], unreadable: 0 }) } as never,
     setups,
     passwordSet,
     requireToken: pass,
