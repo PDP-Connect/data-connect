@@ -21,6 +21,7 @@ export {
 export {
   approvalAccountLine,
   approvalAllowed,
+  approvalAppName,
   approvalRefused,
   approvalBreadth,
   approvalConfirmation,

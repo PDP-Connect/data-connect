@@ -68,6 +68,22 @@ export function approvalPurpose(app: string, purpose: string): string {
 export const recordIdentifierDisclosure =
   "Each record also shows its ID, its type and which data source it came from, even when you hide fields.";
 
+/** Bound the name used in owner-facing copy without changing the app's registered identity. */
+export function approvalAppName(clientName: string | null | undefined, fallback: string): string {
+  const name = clientName?.trim() || fallback;
+  const maxLength = 60;
+  // Advance by code point so the cut cannot leave half of a surrogate pair.
+  let end = 0;
+  let count = 0;
+  for (const character of name) {
+    if (++count === maxLength) {
+      return end + character.length === name.length ? name : `${name.slice(0, end).trimEnd()}…`;
+    }
+    end += character.length;
+  }
+  return name;
+}
+
 export function approvalHeadline(app: string, sources: readonly string[]): string {
   const target = sources.length > 1 ? `data from ${sources.length} data sources` : sources[0] || "your data";
   return `${app} wants to read ${target}`;

@@ -198,7 +198,7 @@ function BatchArtifactFacts({ artifact, connectorIcons, nameSource }: { artifact
           <dt className="text-muted-foreground">Subject</dt>
           <dd>{artifact.subject.id}</dd>
           <dt className="text-muted-foreground">Client</dt>
-          <dd>{artifact.client.client_display?.name ?? artifact.client.client_id}</dd>
+          <dd>{pendingApprovalAppName(artifact.client.client_display?.name, "") || artifact.client.client_id}</dd>
           <dt className="text-muted-foreground">Approved source indexes</dt>
           <dd>{artifact.approved_source_indexes.join(", ") || "None"}</dd>
           <dt className="text-muted-foreground">Source narrowing</dt>

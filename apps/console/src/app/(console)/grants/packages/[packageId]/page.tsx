@@ -18,7 +18,7 @@
 import { navTrail } from "../../../components/navigation-trail.ts";
 import { PendingButton } from "../../../components/pending-button.tsx";
 import { IcTimestamp } from "@pdpp/brand-react";
-import { formatRelative } from "@pdpp/display";
+import { approvalAppName, formatRelative } from "@pdpp/display";
 import { DataList, Section, StatusBadge } from "@pdpp/operator-ui/components/primitives";
 import { ThingPage } from "../../../components/page-kinds.tsx";
 import { GRANT_LIFECYCLE_VOCABULARY } from "@pdpp/operator-ui/components/status-vocabularies";
@@ -100,7 +100,10 @@ export default async function GrantPackageDetailPage({
     readServerData(optionalServerData(loadSourceNames())),
   ]);
   const sourceNames = namesRead.available ? namesRead.data ?? undefined : undefined;
-  const appName = summaries?.data.find((grant) => grant.client?.client_name?.trim())?.client?.client_name?.trim() ?? UNKNOWN_APP_NAME;
+  const appName = approvalAppName(
+    summaries?.data.find((grant) => grant.client?.client_name?.trim())?.client?.client_name,
+    UNKNOWN_APP_NAME
+  );
   const appSourceName = appSourceNamer(connectorManifests);
   const activeChildren = activePackageAccesses(pkg.children);
   const sources = [...new Set(activeChildren.flatMap((child) => appSourceName(child.source, sourceNames) ?? []))];

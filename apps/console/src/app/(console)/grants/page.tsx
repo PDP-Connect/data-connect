@@ -8,7 +8,7 @@ import { unstable_rethrow } from "next/navigation";
 import { StateMark } from "../components/state-mark.tsx";
 import { RecordroomShellWithPalette } from "../components/recordroom-shell-with-palette.tsx";
 import { madeDate } from "../deployment/tokens/token-model.ts";
-import { UNKNOWN_APP_NAME } from "./app-access.ts";
+import { pendingApprovalAppName, UNKNOWN_APP_NAME } from "./app-access.ts";
 import { AppsGroups } from "./apps-groups.tsx";
 import { ConnectorDetailsNotice } from "./connector-details-notice.tsx";
 import { denyPendingGroupAction } from "./deny-pending-group-action.ts";
@@ -31,7 +31,7 @@ export default async function AppsPage({
   }
   const [{ apps, approvals, connectorDetailsUnavailable }, refusedApp] = await Promise.all([
     loadApps(demo),
-    loadRefusedApp(query.approval_error ? undefined : query.refused_request),
+    !query.approval_error && query.refused_request ? loadRefusedApp(query.refused_request) : null,
   ]);
   const waiting = new Map<string, typeof approvals>();
   for (const approval of approvals) {
@@ -48,7 +48,7 @@ export default async function AppsPage({
     id: "full-access",
     heading: "Full access",
     rows: keys.map((client) => {
-      const name = client.client_name?.trim() || "Unnamed app";
+      const name = pendingApprovalAppName(client.client_name, "Unnamed app");
       // A key that shares an app's name is a script or tool, not that app: name it for what it is.
       const sharesAppName = apps.some((app) => app.name === name);
       return {

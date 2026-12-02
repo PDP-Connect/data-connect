@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import {
+  approvalAppName,
   formatConnectorNameForDisplay,
   formatRelative,
   humanizeFieldLabel,
@@ -123,13 +124,13 @@ export function appNamesByClientId(
 ): Map<string, string> {
   const names = new Map<string, string>();
   for (const grant of grants) {
-    const name = grant.client?.client_name?.trim();
+    const name = approvalAppName(grant.client?.client_name, "");
     if (grant.client_id && name) {
       names.set(grant.client_id, name);
     }
   }
   for (const client of clients) {
-    const name = client.client_name?.trim();
+    const name = approvalAppName(client.client_name, "");
     if (name && !names.has(client.client_id)) {
       names.set(client.client_id, name);
     }
@@ -142,18 +143,7 @@ export const UNKNOWN_APP_NAME = "An app that gave no name";
 
 /** Never turn a return host or client id into the name an app gave. */
 export function pendingApprovalAppName(clientName: string | null | undefined, fallback = UNKNOWN_APP_NAME): string {
-  const name = clientName?.trim() || fallback;
-  const maxLength = 60;
-  // Advance by code point so the cut cannot leave half of a surrogate pair.
-  let end = 0;
-  let count = 0;
-  for (const character of name) {
-    if (++count === maxLength) {
-      return end + character.length === name.length ? name : `${name.slice(0, end).trimEnd()}…`;
-    }
-    end += character.length;
-  }
-  return name;
+  return approvalAppName(clientName, fallback);
 }
 
 /** Complete registrations only: access comes from permissions, never event outcomes. */
@@ -197,7 +187,7 @@ export function groupGrantAccessByApp(
         grantIds: [],
         hrefId: "",
         lastRead: null,
-        name: name || (place === "no address given" ? UNKNOWN_APP_NAME : place),
+        name: pendingApprovalAppName(name, place === "no address given" ? UNKNOWN_APP_NAME : place),
         place,
         verified: true,
         packageIds: [],

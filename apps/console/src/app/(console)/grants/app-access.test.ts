@@ -33,6 +33,16 @@ function registration(id = "one", patch: Partial<Registration> = {}): Registrati
     ...patch,
   };
 }
+test("Apps shortens a 500-character name without merging distinct registrations", () => {
+  const prefix = "W".repeat(499);
+  const apps = groupGrantAccessByApp([
+    registration("one", { client_name: prefix + "a" }),
+    registration("two", { client_name: prefix + "b" }),
+  ]);
+  assert.deepEqual(apps.map(({ name }) => name), Array(2).fill(`${"W".repeat(59)}…`));
+  assert.deepEqual(apps.map(({ clientIds }) => clientIds), [["one"], ["two"]]);
+});
+
 test("removing the last active source switches to the stopped app view immediately", () => {
   const [app] = groupGrantAccessByApp([registration()]) as [AppAccess];
   const removal = JSON.stringify(app.sourceAccess[0]!.source);
