@@ -41,13 +41,18 @@ import {
 } from "./owner-token.ts";
 import { verifyDashboardSession } from "./verify-session.ts";
 
+const LOCAL_SOURCES_PATH = "/v1/owner/connector-install/local-sources";
+
 async function connectorInstallFetch(path: string, init: RequestInit = {}): Promise<unknown> {
   await verifyDashboardSession();
   const mutation = init.method === "POST";
-  const token = mutation ? null : await getOwnerToken();
-  const session = mutation ? await getOwnerSessionCookieHeader() : null;
+  // Writes, and the listing of developer local sources (it names server folders), take
+  // the caller's own admin session; everything else reads with the owner token.
+  const ownSession = mutation || path === LOCAL_SOURCES_PATH;
+  const token = ownSession ? null : await getOwnerToken();
+  const session = ownSession ? await getOwnerSessionCookieHeader() : null;
   let csrf = mutation ? (await cookies()).get("pdpp_owner_csrf")?.value : undefined;
-  if (session && !csrf) {
+  if (mutation && session && !csrf) {
     const page = await fetch(`${getAsInternalUrl()}/owner/login`, { cache: "no-store", headers: { Cookie: session } });
     csrf = page.headers.getSetCookie().find((value) => value.startsWith("pdpp_owner_csrf="))?.split(";", 1)[0]?.slice("pdpp_owner_csrf=".length);
   }
@@ -59,6 +64,7 @@ async function connectorInstallFetch(path: string, init: RequestInit = {}): Prom
       headers: {
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
         ...(session && csrf ? { Cookie: `${session}; pdpp_owner_csrf=${csrf}`, "x-pdpp-csrf": csrf } : {}),
+        ...(session && !mutation ? { Cookie: session } : {}),
         ...(init.body === undefined ? {} : { "content-type": "application/json" }),
         ...init.headers,
       },
@@ -117,7 +123,7 @@ export async function listConnectorInstallStatus(): Promise<ConnectorInstallStat
 }
 
 export async function listConnectorLocalSources(): Promise<ConnectorLocalSource[]> {
-  const payload = await connectorInstallFetch("/v1/owner/connector-install/local-sources");
+  const payload = await connectorInstallFetch(LOCAL_SOURCES_PATH);
   return [...parseConnectorLocalSourcesResponse(payload)];
 }
 
