@@ -43,12 +43,12 @@ describe("the owner password window", () => {
 
   it("uses Connect wording only for the Connect origin", () => {
     document.body.innerHTML = body;
-    mountOwnerPasswordDialog(document, { invoke: vi.fn(), clipboard: {}, origin: "connect" });
+    mountOwnerPasswordDialog(document, { invoke: vi.fn(), clipboard: { writeText: async () => undefined }, origin: "connect" });
     expect(document.getElementById("password-explanation")?.textContent).toBe("Your assistant's sign-in page asks for this password. You also use it to sign in from a browser.");
     window.dispatchEvent(new CustomEvent("dataconnect:password-origin", { detail: "remote" }));
     expect(document.getElementById("password-explanation")?.textContent?.replace(/\s+/g, " ").trim()).toBe("Once remote access is on, anyone with your address reaches the sign-in page. This password is the only way in.");
     document.body.innerHTML = body;
-    mountOwnerPasswordDialog(document, { invoke: vi.fn(), clipboard: {}, origin: "unknown" });
+    mountOwnerPasswordDialog(document, { invoke: vi.fn(), clipboard: { writeText: async () => undefined }, origin: "unknown" });
     expect(document.getElementById("password-explanation")?.textContent?.replace(/\s+/g, " ").trim()).toBe("Once remote access is on, anyone with your address reaches the sign-in page. This password is the only way in.");
   });
 
