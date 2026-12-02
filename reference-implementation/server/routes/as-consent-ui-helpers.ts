@@ -26,7 +26,6 @@ import {
   approvalDuration,
   approvalDurationWords,
   approvalHostedSingleUseDetail,
-  approvalHostedSingleUseLabel,
   approvalHeadline,
   approvalLabels,
   approvalPickerNeedsSource,
@@ -43,7 +42,9 @@ import {
 } from "@pdpp/display";
 import { createHash } from "node:crypto";
 import {
+  HOSTED_MCP_DEFAULT_GRANT_DURATION_ID,
   HOSTED_MCP_DEFAULT_GRANT_EXPIRY_ID,
+  HOSTED_MCP_GRANT_DURATION_CHOICES,
   HOSTED_MCP_GRANT_EXPIRY_OPTIONS,
 } from "../hosted-mcp-grant-expiry.ts";
 import {
@@ -3157,35 +3158,6 @@ interface AuthorizeQueryParams {
 }
 
 /**
- * Grant expiry as its own row, never as a restatement of the access mode.
- *
- * `spec-core.md:889` lists grant validity, data temporal scope, and access
- * pattern as three orthogonal concepts that MUST NOT be conflated. The note
- * this replaces — "No expiry — access lasts until you revoke it, whichever
- * access mode you choose above" — restated the mode and contradicted the
- * control directly above it, because under One-time access a grant is
- * consumed at first token issuance rather than lasting until revocation.
- *
- * The default is bounded. Indefinite access is available and explicit, which
- * is the polarity Google uses and the right one: an owner who wants to grant
- * forever should say so, and an owner who does nothing should end up with a
- * window that closes by itself.
- */
-function renderGrantExpiryControl(ui: ConsentUiRenderer): string {
-  const options = HOSTED_MCP_GRANT_EXPIRY_OPTIONS.map((option) => {
-    const checked = option.id === HOSTED_MCP_DEFAULT_GRANT_EXPIRY_ID ? " checked" : "";
-    return `<label class="hosted-ui-expiry-option">
-        <input type="radio" name="grant_expiry" value="${ui.escapeHtml(option.id)}"${checked} />
-        <span class="hosted-ui-expiry-label"><bdi>${ui.escapeHtml(option.label)}</bdi></span>
-      </label>`;
-  }).join("");
-  return `<fieldset class="hosted-ui-expiry" data-hosted-mcp-grant-expiry>
-      <legend class="hosted-ui-expiry-legend">When this access ends</legend>
-      ${options}
-    </fieldset>`;
-}
-
-/**
  * Per-stream scope controls: which fields, and over what dates.
  *
  * Progressive disclosure, closed by default. The common path is unchanged —
@@ -3789,23 +3761,27 @@ export async function renderHostedMcpSourceSelection(
         </div>`
     : "";
 
+  // One question, one list. Each choice names the (access mode, expiry) pair it
+  // stands for in data attributes so the page script can hash the same terms the
+  // server will resolve; the server reads only `grant_duration`.
+  const durationOptions = HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => {
+    const checked = choice.id === HOSTED_MCP_DEFAULT_GRANT_DURATION_ID ? " checked" : "";
+    const detail = choice.id === "24h"
+      ? `<span class="hosted-ui-access-mode-meta">${ui.escapeHtml(approvalHostedSingleUseDetail)}</span>`
+      : "";
+    return `<label class="hosted-ui-access-mode-option">
+            <input type="radio" name="grant_duration" value="${ui.escapeHtml(choice.id)}" data-access-mode="${ui.escapeHtml(choice.accessMode)}" data-grant-expiry="${ui.escapeHtml(choice.expiryId)}"${checked} />
+            <span class="hosted-ui-access-mode-body">
+              <span class="hosted-ui-access-mode-label"><bdi>${ui.escapeHtml(choice.label)}</bdi></span>
+              ${detail}
+            </span>
+          </label>`;
+  }).join("");
   const accessModeControl = rows.length
     ? `
-        <fieldset class="hosted-ui-access-mode">
-          <legend class="hosted-ui-access-mode-legend">Access duration</legend>
-          <label class="hosted-ui-access-mode-option">
-            <input type="radio" name="access_mode" value="continuous" checked />
-            <span class="hosted-ui-access-mode-label">Ongoing access</span>
-          </label>
-          <label class="hosted-ui-access-mode-option">
-            <input type="radio" name="access_mode" value="single_use" />
-            <span class="hosted-ui-access-mode-body">
-              <span class="hosted-ui-access-mode-label">${ui.escapeHtml(approvalHostedSingleUseLabel)}</span>
-              <span class="hosted-ui-access-mode-meta">${ui.escapeHtml(approvalHostedSingleUseDetail)}</span>
-            </span>
-          </label>
+        <fieldset class="hosted-ui-access-mode" data-hosted-mcp-grant-duration aria-labelledby="picker-duration-heading">
+          ${durationOptions}
         </fieldset>
-        ${renderGrantExpiryControl(ui)}
       `
     : "";
   const duration = rows.length
@@ -3847,21 +3823,10 @@ export async function renderHostedMcpSourceSelection(
 .hosted-ui-picker-error {
   margin: 0 0 1rem;
 }
-.hosted-ui-picker-duration :is(.hosted-ui-access-mode, .hosted-ui-expiry) {
-  display: flex;
-  flex-wrap: wrap;
-  column-gap: var(--gap-inline);
+.hosted-ui-picker-duration .hosted-ui-access-mode {
   padding-block: 0;
   border: 0;
 }
-.hosted-ui-picker-duration .hosted-ui-access-mode-option {
-  flex: 1;
-  align-items: center;
-}
-.hosted-ui-picker-duration .hosted-ui-access-mode-option input {
-  margin: 0;
-}
-.hosted-ui-picker-duration:has([name="access_mode"][value="single_use"]:checked) .hosted-ui-expiry,
 [data-hosted-mcp-review]:not(:has([data-hosted-mcp-review-scope] > *)),
 [data-hosted-mcp-picker-form]:has([data-hosted-mcp-stream-checkbox]:checked) [data-hosted-mcp-picker-selection-note] {
   display: none;
@@ -4149,12 +4114,11 @@ export async function renderHostedMcpSourceSelection(
       }
     }
     selected.sort((a, b) => (a.sourceKey < b.sourceKey ? -1 : a.sourceKey > b.sourceKey ? 1 : 0));
-    const modeInput = form.querySelector('input[name="access_mode"]:checked');
-    const expiryInput = form.querySelector('input[name="grant_expiry"]:checked');
+    const durationInput = form.querySelector('input[name="grant_duration"]:checked');
     return {
-      accessMode: modeInput ? modeInput.value : "continuous",
+      accessMode: durationInput ? durationInput.dataset.accessMode : "continuous",
       clientId,
-      grantExpiry: expiryInput ? expiryInput.value : "",
+      grantExpiry: durationInput ? durationInput.dataset.grantExpiry : "",
       sources: selected,
     };
   };

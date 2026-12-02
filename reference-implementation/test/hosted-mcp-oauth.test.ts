@@ -4,7 +4,7 @@
 // biome-ignore-all lint/suspicious/useAwait: async helper wrappers preserve the existing test API and call-site behavior.
 
 import assert from "node:assert/strict";
-import { HOSTED_SINGLE_USE_TTL_MS } from "@pdpp/display";
+import { approvalDurationChoiceLabels, HOSTED_SINGLE_USE_TTL_MS } from "@pdpp/display";
 import "./helpers/configured-console-origin.ts";
 import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -3493,12 +3493,16 @@ function buildHostedMcpPickerForm({
   challenge,
   sourceSelections,
   accessMode,
+  grantDuration,
+  grantExpiry,
 }: {
   client: RegisteredClient;
   state: string;
   challenge: string;
   sourceSelections: SourceSelection[];
   accessMode?: string;
+  grantDuration?: { digestTerms: { accessMode: string; grantExpiry: string }; value: string };
+  grantExpiry?: string;
 }): URLSearchParams {
   const params = new URLSearchParams();
   params.append("client_id", client.client_id);
@@ -3509,6 +3513,12 @@ function buildHostedMcpPickerForm({
   params.append("code_challenge_method", "S256");
   if (typeof accessMode === "string") {
     params.append("access_mode", accessMode);
+  }
+  if (typeof grantExpiry === "string") {
+    params.append("grant_expiry", grantExpiry);
+  }
+  if (grantDuration) {
+    params.append("grant_duration", grantDuration.value);
   }
   for (const { connectorId, connectionId = null, streamNames } of sourceSelections) {
     params.append("selection", encodeHostedMcpSelection({ connectionId, connectorId }));
@@ -3524,9 +3534,9 @@ function buildHostedMcpPickerForm({
   params.append(
     "decision_digest",
     computeHostedMcpDecisionDigest({
-      accessMode: accessMode ?? "continuous",
+      accessMode: grantDuration?.digestTerms.accessMode ?? accessMode ?? "continuous",
       clientId: client.client_id,
-      grantExpiry: "",
+      grantExpiry: grantDuration?.digestTerms.grantExpiry ?? grantExpiry ?? "",
       sources: sourceSelections.map(({ connectorId, connectionId = null, streamNames }) => ({
         sourceKey: hostedMcpSourceKey({ connectionId, connectorId }),
         streamNames: [...streamNames].sort(),
@@ -4505,6 +4515,184 @@ test("POST /oauth/authorize/mcp-package rejects an unsupported access_mode value
     await closeServer(server);
   }
 });
+
+// ── "For how long": one posted field, the same grant as the two it replaced ──
+//
+// The server-drawn approval page used to post `access_mode` and `grant_expiry`
+// from two radio groups; it now posts one `grant_duration`. Each choice must
+// issue exactly the grant the equivalent old selection issued. The table is
+// written out by hand (not read from the server) so it is an independent check.
+const DAY_MS = 24 * 60 * 60 * 1000;
+const DURATION_CHOICES = [
+  // The old page posted the (hidden, default-checked) 90-day expiry with single use; it was ignored.
+  { id: "24h", old: { access_mode: "single_use", grant_expiry: "90d" }, digest: { accessMode: "single_use", grantExpiry: "" }, expiresInMs: HOSTED_SINGLE_USE_TTL_MS, mode: "single_use" },
+  { id: "90d", old: { access_mode: "continuous", grant_expiry: "90d" }, digest: { accessMode: "continuous", grantExpiry: "90d" }, expiresInMs: 90 * DAY_MS, mode: "continuous" },
+  { id: "1y", old: { access_mode: "continuous", grant_expiry: "1y" }, digest: { accessMode: "continuous", grantExpiry: "1y" }, expiresInMs: 365 * DAY_MS, mode: "continuous" },
+  { id: "never", old: { access_mode: "continuous", grant_expiry: "never" }, digest: { accessMode: "continuous", grantExpiry: "never" }, expiresInMs: null, mode: "continuous" },
+] as const;
+
+async function grantsFromCode(asUrl: string, client: RegisteredClient, verifier: string, location: string | null) {
+  const code = mustExist(new URL(mustExist(location, "redirect must carry a Location header")).searchParams.get("code"), "redirect must carry an authorization code");
+  const { status, body } = await fetchJson(`${asUrl}/oauth/token`, {
+    body: new URLSearchParams({ client_id: client.client_id, code, code_verifier: verifier, grant_type: "authorization_code", redirect_uri: "https://client.example/callback" }).toString(),
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    method: "POST",
+  });
+  assert.equal(status, 200);
+  const access = mustExist(await getGrantPackageAccess(body.grant_package_id), "package access must exist") as GrantPackageAccess;
+  return access.members.map((member) => member.grant);
+}
+
+// What a grant is, minus the things that differ between any two approvals.
+function grantShape(grant: Record<string, unknown>, approvedAt: number) {
+  const { expires_at: expiresAt, ...rest } = grant;
+  const volatile = /(^|_)(id|ids|at|nonce|digest|hash|token|package_id)$/;
+  const stable = Object.fromEntries(Object.entries(rest).filter(([key]) => !volatile.test(key)));
+  return { expiresIn: typeof expiresAt === "string" ? Math.round((Date.parse(expiresAt) - approvedAt) / 60_000) * 60_000 : null, stable };
+}
+
+async function approveDirect(asUrl: string, client: RegisteredClient, spotify: ConnectorManifest, tag: string, fields: Partial<Parameters<typeof buildHostedMcpPickerForm>[0]>) {
+  const verifier = randomBytes(32).toString("base64url");
+  const params = buildHostedMcpPickerForm({
+    challenge: pkceChallenge(verifier),
+    client,
+    sourceSelections: [{ connectorId: spotify.connector_id, streamNames: spotify.streams.map((s) => s.name) }],
+    state: tag,
+    ...fields,
+  });
+  const approvedAt = Date.now();
+  const response = await exchangePackageCode({ asUrl, client, params });
+  assert.equal(response.status, 302, await response.clone().text());
+  return (await grantsFromCode(asUrl, client, verifier, response.headers.get("location"))).map((grant) => grantShape(grant, approvedAt));
+}
+
+async function approveReviewed(asUrl: string, client: RegisteredClient, spotify: ConnectorManifest, tag: string, fields: Partial<Parameters<typeof buildHostedMcpPickerForm>[0]>) {
+  const verifier = randomBytes(32).toString("base64url");
+  const params = buildHostedMcpPickerForm({
+    challenge: pkceChallenge(verifier),
+    client,
+    sourceSelections: [{ connectorId: spotify.connector_id, streamNames: spotify.streams.map((s) => s.name) }],
+    state: tag,
+    ...fields,
+  });
+  await bindHostedMcpConsentChallenge(asUrl, params);
+  const challenge = mustExist(params.get("consent_challenge"), "challenge");
+  const model = await fetchPickerConsentModel(asUrl, challenge);
+  assert.equal((await fetch(`${asUrl}/oauth/authorize/mcp-package?consent_challenge=${encodeURIComponent(challenge)}&native=1`)).status, 200);
+  // The two-step page has no script, so it carries no decision digest.
+  params.delete("decision_digest");
+  params.set("decision", "allow");
+  params.set("review_digest", model.reviewDigest);
+  const approvedAt = Date.now();
+  const review = await fetch(`${asUrl}/oauth/authorize/mcp-package`, { body: params.toString(), headers: { "Content-Type": "application/x-www-form-urlencoded" }, method: "POST", redirect: "manual" });
+  assert.equal(review.status, 200, "the first step shows the decision and issues nothing");
+  const page = await review.text();
+  const nonce = mustExist(/name="confirmation_nonce" value="([^"]+)"/.exec(page)?.[1] ?? /value="([^"]+)" name="confirmation_nonce"/.exec(page)?.[1], "a confirmation reference");
+  const confirmed = await fetch(`${asUrl}/oauth/authorize/mcp-package/confirm`, {
+    body: new URLSearchParams({ confirmation_nonce: nonce, consent_challenge: challenge }).toString(),
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    method: "POST",
+    redirect: "manual",
+  });
+  assert.equal(confirmed.status, 302);
+  return { grants: (await grantsFromCode(asUrl, client, verifier, confirmed.headers.get("location"))).map((grant) => grantShape(grant, approvedAt)), page };
+}
+
+async function testDurationChoices(t: TestContext, postgresUrl?: string) {
+  const server = await startOpenTestServer(postgresUrl);
+  const asUrl = `http://localhost:${server.asPort}`;
+  try {
+    const spotify = await registerAuthorizedSpotify(asUrl);
+    const client = await registerAuthCodeClient(asUrl);
+    for (const choice of DURATION_CHOICES) {
+      await t.test(`${choice.id}: one field issues what the two old fields issued, on the picker and the two-step path`, async () => {
+        const oldFields = { accessMode: choice.old.access_mode, grantExpiry: choice.old.grant_expiry };
+        const newFields = { grantDuration: { digestTerms: choice.digest, value: choice.id } };
+        const before = await approveDirect(asUrl, client, spotify, `old-${choice.id}`, oldFields);
+        const after = await approveDirect(asUrl, client, spotify, `new-${choice.id}`, newFields);
+        assert.deepEqual(after, before, "picker: the same grant as the old two fields");
+        assert.equal(after[0]?.stable.access_mode, choice.mode);
+        assert.equal(after[0]?.expiresIn, choice.expiresInMs === null ? null : Math.round(choice.expiresInMs / 60_000) * 60_000);
+
+        const reviewedBefore = await approveReviewed(asUrl, client, spotify, `rold-${choice.id}`, oldFields);
+        const reviewedAfter = await approveReviewed(asUrl, client, spotify, `rnew-${choice.id}`, newFields);
+        assert.deepEqual(reviewedAfter.grants, reviewedBefore.grants, "two-step: the same grant as the old two fields");
+        assert.deepEqual(reviewedAfter.grants, after, "both paths issue the same grant");
+        const text = reviewedAfter.page.replace(/<[^>]+>/g, " ");
+        assert.equal(text.includes(approvalDurationChoiceLabels["24h"]) || choice.id !== "24h", true, "the review states the 24-hour length");
+      });
+    }
+
+    await t.test("a value outside the four is refused, and nothing is issued", async () => {
+      for (const bad of ["", "7d", "custom", "2030-01-01", "ONCE", "single_use", "24h,never"]) {
+        const verifier = randomBytes(32).toString("base64url");
+        const params = buildHostedMcpPickerForm({
+          challenge: pkceChallenge(verifier),
+          client,
+          grantDuration: { digestTerms: { accessMode: "continuous", grantExpiry: "" }, value: bad },
+          sourceSelections: [{ connectorId: spotify.connector_id, streamNames: spotify.streams.map((s) => s.name) }],
+          state: `bad-${bad}`,
+        });
+        const response = await exchangePackageCode({ asUrl, client, params });
+        assert.equal(response.status, 400, `"${bad}" must be refused`);
+        assert.equal(response.headers.get("location"), null);
+      }
+    });
+
+    await t.test("the new field together with either old field is refused, never merged into a longer grant", async () => {
+      for (const mix of [
+        { accessMode: "continuous" },
+        { accessMode: "single_use" },
+        { grantExpiry: "never" },
+        { grantExpiry: "90d" },
+        { accessMode: "continuous", grantExpiry: "never" },
+      ]) {
+        for (const choice of DURATION_CHOICES) {
+          const verifier = randomBytes(32).toString("base64url");
+          const params = buildHostedMcpPickerForm({
+            challenge: pkceChallenge(verifier),
+            client,
+            grantDuration: { digestTerms: choice.digest, value: choice.id },
+            ...mix,
+            sourceSelections: [{ connectorId: spotify.connector_id, streamNames: spotify.streams.map((s) => s.name) }],
+            state: `mix-${choice.id}`,
+          });
+          const response = await exchangePackageCode({ asUrl, client, params });
+          assert.equal(response.status, 400, `${JSON.stringify(mix)} with ${choice.id} must be refused`);
+          assert.equal(response.headers.get("location"), null);
+        }
+      }
+    });
+
+    await t.test("a changed length between the two steps cannot ride on the first approval", async () => {
+      const verifier = randomBytes(32).toString("base64url");
+      const params = buildHostedMcpPickerForm({
+        challenge: pkceChallenge(verifier),
+        client,
+        grantDuration: { digestTerms: { accessMode: "continuous", grantExpiry: "90d" }, value: "90d" },
+        sourceSelections: [{ connectorId: spotify.connector_id, streamNames: spotify.streams.map((s) => s.name) }],
+        state: "digest-covers-length",
+      });
+      // The page's own digest was computed for 90 days; posting "never" with it is stale.
+      params.set("grant_duration", "never");
+      const response = await exchangePackageCode({ asUrl, client, params });
+      assert.equal(response.status, 400);
+      assert.equal(response.headers.get("location"), null);
+    });
+  } finally {
+    await closeServer(server);
+    if (postgresUrl) {
+      await closePostgresStorage();
+    }
+  }
+}
+
+test("the server-drawn page's four lengths issue the grants the old two groups issued (SQLite)", (t) => testDurationChoices(t));
+
+test("the server-drawn page's four lengths issue the grants the old two groups issued (PostgreSQL)", {
+  skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset",
+}, (t) => testDurationChoices(t, configuredPostgresTestUrl));
+
 
 test("hosted MCP child-grant grant.issued spine event records access_mode, stream_names, and the server-generated retention bound", async () => {
   const server = await startOpenTestServer();

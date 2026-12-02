@@ -35,7 +35,7 @@ import type {
 } from "./as-consent-ui-helpers.ts";
 import { buildAuthorizationResponseUrl } from "../authorization-response.ts";
 import { OWNER_CSRF_FIELD_NAME } from "../owner-csrf.ts";
-import { HOSTED_MCP_DEFAULT_GRANT_EXPIRY_ID, HOSTED_MCP_GRANT_EXPIRY_OPTIONS, resolveGrantExpiry } from "../hosted-mcp-grant-expiry.ts";
+import { expandGrantDuration, HOSTED_MCP_DEFAULT_GRANT_EXPIRY_ID, HOSTED_MCP_GRANT_EXPIRY_OPTIONS, resolveGrantExpiry } from "../hosted-mcp-grant-expiry.ts";
 import { isLocalMcpResource, withHostedMcpGrantVersion } from "../hosted-mcp-grant-version.ts";
 import {
   type StreamScopeError,
@@ -1055,12 +1055,11 @@ async function renderNativeMcpConfirmation(
   ctx: Pick<MountAsAuthorizeContext, "consentUi" | "ensureCsrfToken" | "oauthError" | "providerName">,
   client: OAuthClient,
   acc: SourceEntryAccumulator,
-  decision: { digest: string; accessMode: string; grant: HostedMcpGrant; redirectUri: string },
+  decision: { digest: string; accessMode: string; grant: HostedMcpGrant; grantExpiry: string; redirectUri: string },
   saveNativeReview: NonNullable<HostedMcpApprovalLifecycle["saveNativeReview"]>
 ): Promise<unknown> {
   const body = req.body ?? {};
-  const expiryId = typeof body.grant_expiry === "string" ? body.grant_expiry.trim() : "";
-  const expiryOption = HOSTED_MCP_GRANT_EXPIRY_OPTIONS.find(option => option.id === (expiryId || HOSTED_MCP_DEFAULT_GRANT_EXPIRY_ID));
+  const expiryOption = HOSTED_MCP_GRANT_EXPIRY_OPTIONS.find(option => option.id === (decision.grantExpiry || HOSTED_MCP_DEFAULT_GRANT_EXPIRY_ID));
   const duration = decision.accessMode === "continuous" && expiryOption?.days
     ? `For ${expiryOption.label}.`
     : decision.accessMode === "single_use"
@@ -1160,10 +1159,11 @@ async function buildPackageAndRedirect(
     return ctx.oauthError(res, 400, "invalid_request", expiryResult.error);
   }
   const submittedDecisionDigest = typeof body.decision_digest === "string" ? body.decision_digest.trim() : "";
+  const grantExpiry = typeof body.grant_expiry === "string" ? body.grant_expiry.trim() : "";
   const resolvedDecisionDigest = computeHostedMcpDecisionDigest({
     accessMode: packageAccessMode,
     clientId: pkce.clientId,
-    grantExpiry: typeof body.grant_expiry === "string" ? body.grant_expiry.trim() : "",
+    grantExpiry,
     sources: acc.decisionSources,
   });
   // The audit-trail digest over the full resolved authorization_details —
@@ -1200,6 +1200,7 @@ async function buildPackageAndRedirect(
       accessMode: packageAccessMode,
       digest: resolvedDecisionDigest,
       grant,
+      grantExpiry,
       redirectUri: pkce.redirectUri,
     }, approval.saveNativeReview);
   }
@@ -1333,7 +1334,15 @@ async function handleHostedMcpPackageApproval(
   ctx: MountAsAuthorizeContext,
   approval: HostedMcpApprovalLifecycle
 ): Promise<unknown> {
-  const body = req.body || {};
+  // The server-drawn page posts one `grant_duration`; expand it here, once,
+  // into the two fields everything below already validates and digests.
+  const duration = expandGrantDuration(req.body || {});
+  if (duration && "error" in duration) {
+    return ctx.oauthError(res, 400, "invalid_request", duration.error);
+  }
+  const body: Record<string, unknown> = duration
+    ? { ...req.body, access_mode: duration.accessMode, grant_expiry: duration.grantExpiry }
+    : req.body || {};
   const clientId = requireAuthorizeString(body, "client_id");
   const redirectUri = requireAuthorizeString(body, "redirect_uri");
   const responseType = requireAuthorizeString(body, "response_type");

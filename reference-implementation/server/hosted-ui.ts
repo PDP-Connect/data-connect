@@ -687,47 +687,6 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   color: var(--muted-foreground);
 }
 
-.hosted-ui-expiry-note {
-  margin: 0.5rem 0 0;
-  font-size: 0.8125rem;
-  color: var(--muted-foreground);
-}
-.hosted-ui-expiry {
-  min-width: 0;
-  display: grid;
-  gap: 0.25rem;
-  margin: 0;
-  padding: 0.75rem 0;
-  border: 0;
-  border-bottom: 1px solid var(--border);
-  border-radius: 0;
-  background: transparent;
-}
-.hosted-ui-expiry-legend {
-  padding: 0;
-  font-size: 0.8125rem;
-  font-weight: 600;
-  color: var(--foreground);
-}
-.hosted-ui-expiry-hint {
-  margin: 0;
-  font-size: 0.8125rem;
-  color: var(--muted-foreground);
-}
-.hosted-ui-expiry-option {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 0.625rem;
-  align-items: center;
-  padding: 0.375rem 0;
-  cursor: pointer;
-  font-size: 0.8125rem;
-}
-.hosted-ui-expiry-option input {
-  margin: 0;
-  accent-color: var(--primary);
-}
-
 .hosted-ui-actions {
   display: flex;
   gap: 0.75rem;
@@ -953,20 +912,17 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   .hosted-ui-button,
   .hosted-ui-option,
   .hosted-ui-stream-option,
-  .hosted-ui-access-mode-option,
-  .hosted-ui-expiry-option {
+  .hosted-ui-access-mode-option {
     min-height: 44px;
   }
   .hosted-ui-option,
   .hosted-ui-stream-option,
-  .hosted-ui-access-mode-option,
-  .hosted-ui-expiry-option {
+  .hosted-ui-access-mode-option {
     align-items: center;
   }
   .hosted-ui-option input,
   .hosted-ui-stream-option input,
-  .hosted-ui-access-mode-option input,
-  .hosted-ui-expiry-option input {
+  .hosted-ui-access-mode-option input {
     width: 20px;
     height: 20px;
     margin: 0;
