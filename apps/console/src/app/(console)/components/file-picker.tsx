@@ -20,6 +20,8 @@ export function FilePicker({
 	id,
 	multiple,
 	name,
+	onChange,
+	replacementLabel,
 	required,
 }: {
 	accept?: string | undefined;
@@ -28,9 +30,12 @@ export function FilePicker({
 	id: string;
 	multiple?: boolean;
 	name: string;
+	onChange?: () => void;
+	replacementLabel?: string | undefined;
 	required?: boolean;
 }) {
 	const [names, setNames] = useState<string[]>([]);
+	const tone = replacementLabel ? "filled" : "outlined";
 	return (
 		<div className="rr-g-stack">
 			<input
@@ -40,19 +45,25 @@ export function FilePicker({
 				id={id}
 				multiple={multiple}
 				name={name}
-				onChange={(event) =>
-					setNames(
-						Array.from(event.currentTarget.files ?? [], (file) => file.name),
-					)
-				}
+				onChange={(event) => {
+					setNames(Array.from(event.currentTarget.files ?? [], (file) => file.name));
+					onChange?.();
+				}}
+				onClick={(event) => {
+					if (replacementLabel) {
+						// Reselecting the same path must fire change after a rejection.
+						event.currentTarget.value = "";
+					}
+				}}
 				required={required}
 				type="file"
 			/>
 			<label
-				className={`${buttonClass({ tone: "outlined" })} cursor-pointer peer-focus-visible:outline peer-focus-visible:outline-2`}
+				className={`${buttonClass({ tone })} cursor-pointer peer-focus-visible:outline peer-focus-visible:outline-2`}
+				data-tone={tone}
 				htmlFor={id}
 			>
-				{buttonLabel}
+				{replacementLabel ?? buttonLabel}
 			</label>
 			<p
 				aria-live="polite"

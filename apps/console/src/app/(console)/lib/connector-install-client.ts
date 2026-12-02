@@ -9,6 +9,7 @@
  * connector instance source binding.
  */
 
+import { ADD_RELEASE_CHANGED } from "../../../../../../reference-implementation/server/connector-install/add-install-policy.ts";
 import {
   ConnectorInstallContractError,
   type ConnectorInstallCatalogEntry,
@@ -38,16 +39,11 @@ import {
   ResourceServerHttpError,
 } from "./owner-token.ts";
 import { verifyDashboardSession } from "./verify-session.ts";
+import { refErrorCode } from "./static-secret-refusal.ts";
 
 export class ConnectorDownloadError extends ResourceServerHttpError {}
-
-function isRegistryUnavailable(body: string): boolean {
-  try {
-    return (JSON.parse(body) as { error?: { code?: string } } | null)?.error?.code === "registry_unreachable";
-  } catch {
-    return false;
-  }
-}
+export class ConnectorAddReleaseChangedError extends ResourceServerHttpError {}
+const ADD_INSTALL_PATH = "/v1/owner/connector-install/install-for-add";
 
 async function connectorInstallFetch(path: string, init: RequestInit = {}): Promise<unknown> {
   await verifyDashboardSession();
@@ -72,8 +68,14 @@ async function connectorInstallFetch(path: string, init: RequestInit = {}): Prom
   if (!response.ok) {
     const body = await response.text();
     const message = describeErrorText(body, `connector install request failed (${response.status})`);
-    if (path === "/v1/owner/connector-install/install" && response.status === 503 && isRegistryUnavailable(body)) {
-      throw new ConnectorDownloadError(path, response.status, message);
+    if (path === ADD_INSTALL_PATH) {
+      const code = refErrorCode(body);
+      if (response.status === 503 && code === "registry_unreachable") {
+        throw new ConnectorDownloadError(path, response.status, message);
+      }
+      if (response.status === 409 && code === ADD_RELEASE_CHANGED) {
+        throw new ConnectorAddReleaseChangedError(path, response.status, message);
+      }
     }
     throw new ResourceServerHttpError(path, response.status, message);
   }
@@ -90,12 +92,13 @@ async function fetchInstallCatalog(): Promise<{
   entries: ConnectorInstallCatalogEntry[];
   fetchedAt: string | null;
   fresh: boolean;
+  setupAvailability?: ConnectorInstallSnapshot["setupAvailability"];
   skipped: number;
 }> {
   const payload = await connectorInstallFetch("/v1/owner/connector-install/catalog");
   const parsed = parseConnectorInstallCatalogResponse(payload);
   warnSkippedCatalogEntries(parsed.skipped);
-  return { entries: [...parsed.data], fetchedAt: parsed.fetchedAt, fresh: parsed.fresh, skipped: parsed.skipped };
+  return { entries: [...parsed.data], fetchedAt: parsed.fetchedAt, fresh: parsed.fresh, setupAvailability: parsed.setupAvailability, skipped: parsed.skipped };
 }
 
 async function fetchInstallStatus(): Promise<{ entries: ConnectorInstallStatus[]; skipped: number }> {
@@ -111,10 +114,6 @@ async function fetchInstallStatus(): Promise<{ entries: ConnectorInstallStatus[]
     );
   }
   return { entries: [...parsed.data], skipped: 0 };
-}
-
-export async function listConnectorInstallCatalog(): Promise<ConnectorInstallCatalogEntry[]> {
-  return (await fetchInstallCatalog()).entries;
 }
 
 export async function listConnectorInstallStatus(): Promise<ConnectorInstallStatus[]> {
@@ -161,13 +160,13 @@ async function readConnectorInstallSnapshot(): Promise<ConnectorInstallSnapshot>
     fetchInstallCatalog().catch((err: unknown) => {
       if (isTransientConnectorInstallCatalogError(err)) {
         catalogUnavailableReason = "transient_busy";
-        return { entries: [], fetchedAt: null, fresh: false, skipped: 0 };
+        return { entries: [], fetchedAt: null, fresh: false, setupAvailability: undefined, skipped: 0 };
       }
       // Offline with no kept list: the services already on this computer
       // still list, so this leg does not decide the page.
       if (isRegistryUnreachableCatalogError(err)) {
         catalogUnavailableReason = "registry_unreachable";
-        return { entries: [], fetchedAt: null, fresh: false, skipped: 0 };
+        return { entries: [], fetchedAt: null, fresh: false, setupAvailability: undefined, skipped: 0 };
       }
       return Promise.reject(err);
     }),
@@ -198,6 +197,7 @@ async function readConnectorInstallSnapshot(): Promise<ConnectorInstallSnapshot>
     ...(catalog.fresh ? {} : { catalogNotFresh: { fetchedAt: catalog.fetchedAt } }),
     ...(catalogUnavailableReason ? { catalogUnavailableReason } : {}),
     localSources: localSourcesLeg.value,
+    ...(catalog.setupAvailability ? { setupAvailability: catalog.setupAvailability } : {}),
     ...(skippedEntries > 0 ? { skippedEntries } : {}),
     status: status.entries,
   };
@@ -220,8 +220,8 @@ function parseLocalSourceRecord(payload: unknown, operation: "add" | "reload"): 
   return source;
 }
 
-export async function installConnector(input: InstallConnectorInput): Promise<ConnectorInstallStatus> {
-  const payload = await connectorInstallFetch("/v1/owner/connector-install/install", {
+export async function installConnectorForAdd(input: InstallConnectorInput): Promise<ConnectorInstallStatus> {
+  const payload = await connectorInstallFetch(ADD_INSTALL_PATH, {
     body: JSON.stringify({
       connector_id: input.connectorId,
       digest: input.digest,

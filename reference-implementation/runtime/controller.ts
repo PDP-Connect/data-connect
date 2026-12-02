@@ -804,6 +804,7 @@ export type StaticSecretRunEnvResolver = (args: {
   readonly connectorId: string;
   readonly connectorInstanceId: string;
   readonly ownerSubjectId: string;
+  readonly runId?: string;
 }) => Promise<Record<string, string> | null> | Record<string, string> | null;
 
 export type MarkStaticSecretCredentialRejected = (args: {
@@ -4490,6 +4491,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
           connectorId: admittedConnectorId,
           connectorInstanceId,
           ownerSubjectId: runOwnerSubjectId,
+          ...(options.runId ? { runId } : {}),
         })
       : null;
     // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.

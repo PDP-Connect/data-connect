@@ -1,0 +1,212 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import { createHash, randomUUID } from "node:crypto";
+import { join } from "node:path";
+import { execDynamicSqlAcknowledged, iterateDynamicSqlAcknowledged } from "../../lib/db.ts";
+import { IMPORTED_MANUAL_SET, SUCCESSFUL_IMPORT } from "../manual-import-set-evidence.ts";
+import { isPostgresStorageBackend, postgresQuery } from "../postgres-storage.ts";
+
+export const MANUAL_IMPORT_SET_TTL_MS = 24 * 60 * 60 * 1000;
+
+interface ImportSet {
+  connection_id: string | null;
+  run_id: string | null;
+  set_id: string;
+}
+
+interface SetIdentity {
+  connectorId: string;
+  hash: string;
+  ownerSubjectId: string;
+}
+
+export function manualImportSetHash(files: readonly (readonly [string, string])[]): string {
+  const pairs = [...files].sort(([a], [b]) => {
+    if (a === b) {
+      return 0;
+    }
+    return a < b ? -1 : 1;
+  });
+  return createHash("sha256").update(JSON.stringify(pairs)).digest("hex");
+}
+
+export function manualImportSetDirectory(baseDir: string, id: string): string {
+  return join(baseDir, "_sets", id);
+}
+
+function postgresPlaceholders(sql: string): string {
+  let parameter = 0;
+  return sql.replace(/\?/g, () => {
+    parameter += 1;
+    return `$${parameter}`;
+  });
+}
+
+async function rows<T extends object>(sql: string, args: string[]): Promise<T[]> {
+  if (isPostgresStorageBackend()) {
+    return (await postgresQuery<T>(postgresPlaceholders(sql), args)).rows;
+  }
+  // REVIEWED-DYNAMIC: statements and identifiers belong to this store, with all values bound.
+  return Array.from(iterateDynamicSqlAcknowledged(sql, args)) as T[];
+}
+
+async function change(sql: string, args: string[]): Promise<boolean> {
+  if (isPostgresStorageBackend()) {
+    return ((await postgresQuery(postgresPlaceholders(sql), args)).rowCount ?? 0) > 0;
+  }
+  // REVIEWED-DYNAMIC: statements and identifiers belong to this store, with all values bound.
+  return execDynamicSqlAcknowledged(sql, args).changes > 0;
+}
+
+const RETRYABLE = `(
+  (expires_at <= ? AND NOT EXISTS (
+    SELECT 1 FROM run_history rh WHERE rh.run_id = manual_import_sets.run_id
+       AND rh.connector_instance_id = manual_import_sets.connection_id
+  ))
+  OR (EXISTS (
+    SELECT 1 FROM run_history rh
+     WHERE rh.run_id = manual_import_sets.run_id
+       AND rh.connector_instance_id = manual_import_sets.connection_id
+       AND rh.completed_at IS NOT NULL
+  ) AND NOT ${IMPORTED_MANUAL_SET})
+)`;
+
+export async function releaseRetryableImportSets(now = new Date().toISOString(), identity?: SetIdentity) {
+  const scoped = identity ? "AND owner_subject_id = ? AND connector_id = ? AND set_hash = ?" : "";
+  await change(
+    `UPDATE manual_import_sets SET released = 1 WHERE released = 0 AND ${RETRYABLE} ${scoped}`,
+    identity ? [now, identity.ownerSubjectId, identity.connectorId, identity.hash] : [now]
+  );
+  return rows<{ set_id: string }>(
+    `SELECT set_id FROM manual_import_sets WHERE released = 1 AND cleaned = 0 ${scoped} LIMIT 100`,
+    identity ? [identity.ownerSubjectId, identity.connectorId, identity.hash] : []
+  );
+}
+
+export async function markManualImportSetCleaned(id: string): Promise<void> {
+  await change("UPDATE manual_import_sets SET cleaned = 1 WHERE set_id = ? AND released = 1", [id]);
+}
+
+export async function claimManualImportSet(identity: SetIdentity, now = Date.now()): Promise<string | null> {
+  const id = `ab_${randomUUID()}`;
+  const claimed = await change(
+    `INSERT INTO manual_import_sets (set_id, owner_subject_id, connector_id, set_hash, expires_at)
+     VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
+    [
+      id,
+      identity.ownerSubjectId,
+      identity.connectorId,
+      identity.hash,
+      new Date(now + MANUAL_IMPORT_SET_TTL_MS).toISOString(),
+    ]
+  );
+  return claimed ? id : null;
+}
+
+export async function findClaimedManualImportSetIds(ids: readonly string[]): Promise<Set<string>> {
+  const values = isPostgresStorageBackend()
+    ? "SELECT json_array_elements_text(?::json)"
+    : "SELECT value FROM json_each(?)";
+  const claimed = await rows<{ set_id: string }>(
+    `SELECT set_id FROM manual_import_sets WHERE set_id IN (${values})`, [JSON.stringify(ids)]
+  );
+  return new Set(claimed.map(({ set_id }) => set_id));
+}
+
+export async function findManualImportSet(identity: SetIdentity, importedOnly = false): Promise<ImportSet | null> {
+  const [set] = await rows<ImportSet>(
+    `SELECT set_id, connection_id, run_id FROM manual_import_sets
+       WHERE owner_subject_id = ? AND connector_id = ? AND set_hash = ? AND released = 0
+       ${importedOnly ? `AND ${IMPORTED_MANUAL_SET}` : ""}`,
+    [identity.ownerSubjectId, identity.connectorId, identity.hash]
+  );
+  return set ?? null;
+}
+
+export function markManualImportSetReady(id: string, connectionId: string): Promise<boolean> {
+  return change("UPDATE manual_import_sets SET connection_id = ? WHERE set_id = ? AND released = 0", [
+    connectionId,
+    id,
+  ]);
+}
+
+export function releaseManualImportSet(id: string): Promise<boolean> {
+  return change("UPDATE manual_import_sets SET released = 1 WHERE set_id = ? AND run_id IS NULL AND released = 0", [
+    id,
+  ]);
+}
+
+export async function prepareManualImportRun(input: {
+  connectionId: string;
+  ownerSubjectId: string;
+  setId?: string | undefined;
+}): Promise<{ runId: string; start: boolean } | null> {
+  const [set, other] = await rows<ImportSet>(
+    `SELECT set_id, connection_id, run_id FROM manual_import_sets
+       WHERE connection_id = ? AND owner_subject_id = ? AND released = 0
+       ${input.setId ? "AND set_id = ?" : "AND run_id IS NULL"}
+       LIMIT 2`,
+    [input.connectionId, input.ownerSubjectId, ...(input.setId ? [input.setId] : [])]
+  );
+  if (other) {
+    throw Object.assign(new Error("Start the import from the page where you uploaded its files."), {
+      code: "ambiguous_connection",
+    });
+  }
+  if (!set) {
+    return null;
+  }
+  if (set.run_id) {
+    return { runId: set.run_id, start: false };
+  }
+  const runId = `run_${randomUUID()}`;
+  const bound = await change(
+    "UPDATE manual_import_sets SET run_id = ?, expires_at = ? WHERE set_id = ? AND released = 0 AND run_id IS NULL AND expires_at > ?",
+    [runId, new Date(Date.now() + MANUAL_IMPORT_SET_TTL_MS).toISOString(), set.set_id, new Date().toISOString()]
+  );
+  if (bound) {
+    return { runId, start: true };
+  }
+  const [winner] = await rows<ImportSet>("SELECT run_id FROM manual_import_sets WHERE set_id = ? AND released = 0", [
+    set.set_id,
+  ]);
+  return winner?.run_id ? { runId: winner.run_id, start: false } : null;
+}
+
+export async function undoManualImportRun(connectionId: string, runId: string): Promise<void> {
+  await change(
+    `UPDATE manual_import_sets SET run_id = NULL WHERE connection_id = ? AND run_id = ?
+       AND NOT EXISTS (
+         SELECT 1 FROM run_history rh WHERE rh.run_id = manual_import_sets.run_id
+           AND rh.connector_instance_id = manual_import_sets.connection_id
+       )`,
+    [connectionId, runId]
+  );
+}
+
+export async function getMostRecentlyImportedSet(connectionId: string): Promise<string | null> {
+  const [set] = await rows<{ set_id: string }>(
+    `SELECT mis.set_id
+       FROM manual_import_sets mis
+       JOIN run_history rh ON rh.run_id = mis.run_id AND rh.connector_instance_id = mis.connection_id
+       JOIN acquisition_batches ab ON ab.batch_id = mis.set_id
+      WHERE mis.connection_id = ? AND mis.released = 0
+        AND ${SUCCESSFUL_IMPORT}
+      ORDER BY rh.completed_at DESC, mis.set_id DESC LIMIT 1`,
+    [connectionId]
+  );
+  return set?.set_id ?? null;
+}
+
+export async function getManualImportSetForRun(
+  connectionId: string,
+  runId: string,
+  { includeReleased = false } = {}
+): Promise<string | null> {
+  const [row] = await rows<{ set_id: string }>(
+    `SELECT set_id FROM manual_import_sets WHERE connection_id = ? AND run_id = ? ${includeReleased ? "" : "AND released = 0"}`,
+    [connectionId, runId]
+  );
+  return row?.set_id ?? null;
+}

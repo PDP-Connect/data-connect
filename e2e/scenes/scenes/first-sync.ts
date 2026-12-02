@@ -60,6 +60,26 @@ export const firstSyncScenes = [
       sql: [`UPDATE run_history SET facts_json = json_set(facts_json, '$.collection_facts.streams', json('[{"stream":"profile","collected":0,"considered":0,"covered":0,"checkpoint":"committed","pending_detail_gaps":0,"skipped":null}]')) WHERE connector_instance_id = '{conn:a}' AND run_id = '{run:a}'`],
     },
   ], "Nothing was copied from Steam.", 3),
+  firstSync("first-sync-empty-file", "Strava: no records were found in the uploaded file", [
+    {
+      form: {
+        as: "a",
+        button: "Import",
+        connector: "strava",
+        file: {
+          mimeType: "text/csv",
+          name: "activities.csv",
+          text: [
+            "Activity ID,Activity Date,Activity Name,Activity Type,Activity Description,Elapsed Time,Distance,Moving Time,Elevation Gain,Elapsed Time,Distance",
+            '1001,"Nov 24, 2026, 8:00:00 AM",Lighthouse Loop,Ride,Practice activity,3600,24.80,3180,135,3600,24800',
+          ].join("\n"),
+        },
+        fill: {},
+        first: { messages: [skip("activities", "strava_export_not_recognised", "No export found"), done(0)] },
+        path: "/connect/manual-upload/strava",
+      },
+    },
+  ], "No records were found in this file.", 3),
   firstSync("first-sync-unverified", "Steam: the run reported zero without proving the account is empty", [steam("a", { messages: [done(0)] })], "No Steam records were confirmed.", 3),
   defineScene({
     id: "first-sync-result-read-failed",

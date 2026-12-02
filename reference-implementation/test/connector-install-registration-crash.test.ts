@@ -114,6 +114,7 @@ function installService(
         connector_key: "gmail",
         digest,
         latest: true,
+        tier: "supported",
         version: String(manifest.version),
       },
     ],
@@ -504,6 +505,31 @@ test("a retried install after a kill between pointer and registry also restores 
 
     await installService(dataDir).install("gmail", GMAIL_INSTALL_DIGEST);
 
+    assert.equal((await agreement()).agree, true);
+  });
+});
+
+test("Add retry after an activation crash succeeds only once manifest registration succeeds", async () => {
+  await withSandbox(async ({ dataDir, dbPath }) => {
+    await killChildAt(CHILD, "connector-install:after-activate", {
+      args: [dbPath, dataDir, "install"],
+      env: { PDPP_DATA_DIR: dataDir },
+    });
+    await initDb(dbPath);
+    assert.equal((await activeRecord())?.digest, GMAIL_INSTALL_DIGEST);
+    assert.equal(await registeredVersion(), null);
+
+    const service = installService(dataDir);
+    __setRegisterConnectorPhaseHookForTest(async (point) => {
+      if (point === "before-manifest-persisted") throw new Error("registration unavailable");
+    });
+    await assert.rejects(service.install("gmail", GMAIL_INSTALL_DIGEST, "add"), /registration unavailable/);
+    assert.equal(await registeredVersion(), null);
+    assert.ok(installFenceIsFree(dataDir));
+
+    __setRegisterConnectorPhaseHookForTest(null);
+    const installed = await service.install("gmail", GMAIL_INSTALL_DIGEST, "add");
+    assert.equal(installed.digest, GMAIL_INSTALL_DIGEST);
     assert.equal((await agreement()).agree, true);
   });
 });
