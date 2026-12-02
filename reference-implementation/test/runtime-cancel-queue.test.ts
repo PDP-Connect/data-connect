@@ -15,6 +15,8 @@ import { runConnector } from "../runtime/index.ts";
 import { closeDb, initDb } from "../server/db.ts";
 
 const STREAM = "items";
+// Records the stub emits in one burst; the runtime queues one ingest per record.
+const FLOOD_SIZE = 120;
 const MANIFEST = {
   connector_id: "https://registry.pdpp.dev/connectors/cancel-queue-regression",
   runtime_requirements: {},
@@ -53,7 +55,7 @@ await new Promise((resolve) => {
   reader.once("line", () => { reader.close(); resolve(); });
 });
 
-for (let i = 0; i < 120; i += 1) {
+for (let i = 0; i < ${FLOOD_SIZE}; i += 1) {
   process.stdout.write(JSON.stringify({
     type: "RECORD",
     stream: "${STREAM}",
@@ -73,7 +75,15 @@ setInterval(() => {}, 1000);
 async function runCancelQueueScenario(
   t: TestContext,
   { ignoreSigterm, runId }: { ignoreSigterm: boolean; runId: string }
-): Promise<{ elapsedMs: number; ingestCount: number; requestCountAtCancel: number | null; result: unknown }> {
+): Promise<{ ingestCount: number; requestCountAtCancel: number | null; result: unknown }> {
+  if (!ignoreSigterm) {
+    // The runtime escalates to SIGKILL on its own 250 ms timer if the child has
+    // not exited. The cooperative scenario is about the child exiting on
+    // SIGTERM, not about how fast the host lets it: freeze the timer and never
+    // tick it, so a loaded host cannot turn `owner_cancelled` into
+    // `owner_cancel_forced`. The mock server below waits on events, not timers.
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+  }
   const dbDir = freshDb();
   t.after(() => {
     closeDb();
@@ -95,6 +105,10 @@ async function runCancelQueueScenario(
   const firstIngest = new Promise<void>((resolve) => {
     resolveFirstIngest = resolve;
   });
+  const cancellation = new AbortController();
+  const cancelled = new Promise<void>((resolve) => {
+    cancellation.signal.addEventListener("abort", () => resolve(), { once: true });
+  });
   const server = createServer((req, res) => {
     let body = "";
     req.on("data", (chunk) => {
@@ -108,7 +122,9 @@ async function runCancelQueueScenario(
         if (ingestCount === 1) {
           resolveFirstIngest();
         }
-        setTimeout(() => {
+        // The first ingest stays in flight until the run is cancelled, so the
+        // rest of the flood is provably queued behind it when cancellation lands.
+        const respond = () => {
           res.writeHead(200, { "content-type": "application/json" });
           // Mirror the real hosted RS envelope (server/routes/rs-mutation.ts
           // always sets hostedRejectionReceipts: true), which the runtime's
@@ -122,7 +138,12 @@ async function runCancelQueueScenario(
               rejections: [],
             })
           );
-        }, 20).unref();
+        };
+        if (ingestCount === 1) {
+          void cancelled.then(respond);
+        } else {
+          respond();
+        }
         return;
       }
       res.writeHead(200, { "content-type": "application/json" });
@@ -136,12 +157,10 @@ async function runCancelQueueScenario(
   const { dir, path } = writeFloodStub({ ignoreSigterm });
   t.after(() => rmSync(dir, { force: true, recursive: true }));
 
-  const cancellation = new AbortController();
   cancellation.signal.addEventListener("abort", () => {
     requestCountAtCancel = ingestCount;
   });
   firstIngest.then(() => cancellation.abort());
-  const startedAt = Date.now();
   const result = await runConnector({
     admitRunConnection: async ({ connectorId, ownerSubjectId }) => ({
       connectorId,
@@ -167,11 +186,11 @@ async function runCancelQueueScenario(
     state: null,
   });
 
-  return { elapsedMs: Date.now() - startedAt, ingestCount, requestCountAtCancel, result };
+  return { ingestCount, requestCountAtCancel, result };
 }
 
 test("runtime cancellation drops queued ingest work for a cooperative child", async (t) => {
-  const { elapsedMs, ingestCount, requestCountAtCancel, result } = await runCancelQueueScenario(t, {
+  const { ingestCount, requestCountAtCancel, result } = await runCancelQueueScenario(t, {
     ignoreSigterm: false,
     runId: "run_cancel_queue_graceful",
   });
@@ -179,11 +198,11 @@ test("runtime cancellation drops queued ingest work for a cooperative child", as
   assert.equal((result as { terminal_reason: string }).terminal_reason, "owner_cancelled");
   assert.equal(ingestCount, requestCountAtCancel, "no queued ingest starts after cooperative cancellation");
   assert.ok(ingestCount >= 1, "the first already-started ingest is preserved");
-  assert.ok(elapsedMs < 1500, `terminalization should not drain the queued flood (${elapsedMs}ms)`);
+  assert.ok(ingestCount < FLOOD_SIZE, "terminalization does not drain the queued flood");
 });
 
 test("runtime cancellation drops queued ingest work for an uncooperative child", async (t) => {
-  const { elapsedMs, ingestCount, requestCountAtCancel, result } = await runCancelQueueScenario(t, {
+  const { ingestCount, requestCountAtCancel, result } = await runCancelQueueScenario(t, {
     ignoreSigterm: true,
     runId: "run_cancel_queue_forced",
   });
@@ -191,5 +210,5 @@ test("runtime cancellation drops queued ingest work for an uncooperative child",
   assert.equal((result as { terminal_reason: string }).terminal_reason, "owner_cancel_forced");
   assert.equal(ingestCount, requestCountAtCancel, "no queued ingest starts after forced cancellation");
   assert.ok(ingestCount >= 1, "the first already-started ingest is preserved");
-  assert.ok(elapsedMs < 1500, `forced terminalization should not drain the queued flood (${elapsedMs}ms)`);
+  assert.ok(ingestCount < FLOOD_SIZE, "forced terminalization does not drain the queued flood");
 });

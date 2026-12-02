@@ -323,7 +323,13 @@ test("state marks a route as owner-stopped only when a settled stop names its ex
   const app = { get(path: string, ...args: any[]) { handlers.set(path, args.at(-1)); }, post() {} };
   const noop = () => undefined;
   mountOwnerReachability(app as Parameters<typeof mountOwnerReachability>[0], {
-    operations: { list: async () => [stopRecord({ kind: seed.handle.kind, id: "stopped-handle", generation: seed.handle.generation }), foreignKind], read: async () => null } as unknown as Context["operations"],
+    operations: {
+      scan: async () => ({
+        records: [stopRecord({ kind: seed.handle.kind, id: "stopped-handle", generation: seed.handle.generation }), foreignKind],
+        unreadable: 0,
+      }),
+      read: async () => null,
+    } as unknown as Context["operations"],
     service: { state: () => ({ routes: [stopped, died, otherKind], reasons: {}, starting: false, lifecycle: null }), presentation: (route: Route) => routePresentation(route, null, Date.now()) } as unknown as Context["service"],
     setups: { list: async () => [] } as unknown as Context["setups"],
     requireToken: noop, requireOwner: noop, requireCsrf: noop,

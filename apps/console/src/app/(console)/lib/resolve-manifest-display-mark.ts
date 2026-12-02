@@ -59,12 +59,12 @@ export function pickDisplayMark<L extends keyof DisplayMarkLayers>(
  */
 export async function resolveManifestDisplayMark(
   manifest: Pick<ConnectorManifest, "brand" | "connector_id" | "connector_key" | "icon">,
-  manifestsDir: string
+  manifestsDir: string | null
 ): Promise<{ icon: ConnectorIconLike | null; source: DisplayMarkSource | undefined }> {
   const declaredBackground = manifest.brand?.background_color;
   const inline = validatedConnectorIcon(manifest.icon, declaredBackground);
   const fromPath =
-    !inline && manifest.brand?.icon
+    !inline && manifestsDir && manifest.brand?.icon
       ? validatedConnectorIcon(
           await resolveConnectorIconFromManifestPath(manifestsDir, manifest.brand.icon),
           declaredBackground

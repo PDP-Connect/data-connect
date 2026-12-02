@@ -162,7 +162,7 @@ test("consent falls back honestly when display metadata is absent or blank", asy
   });
   const model = await buildHostedMcpConsentChallengeModel("challenge", "owner_local", caps, ui, null);
   const stream = model.sources[0]?.streams[0];
-  assert.equal(stream?.label, "Messages");
+  assert.equal(stream?.label, "Your conversations");
   assert.equal(stream?.sentence, "Your conversations");
   assert.deepEqual(stream?.fields.find((field) => field.name === "author"), { name: "author", required: false });
 });
@@ -259,5 +259,5 @@ test("the owner never reads protocol vocabulary on the scope controls", async ()
     assert.equal(html.includes(jargon), false, `${jargon} must not reach the owner surface`);
   }
   // The time field is rendered as a verb, per spec-core.md:545.
-  assert.match(html, /created on or after/, "temporal scope reads in the stream's own terms");
+  assert.match(html, /<bdi>created<\/bdi> on or after/, "temporal scope reads in the stream's own terms with bidi isolation");
 });

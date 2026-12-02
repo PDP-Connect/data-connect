@@ -1458,7 +1458,7 @@ test("owner catalog: presentation consistency between actionability and availabi
 
 const ENDS_IN_REFUSAL_RE = /cannot add this source yet\.$/;
 const OPERATOR_RE = /operator/i;
-const DATA_SAFE_RE = /existing collection keeps working/i;
+const DATA_SAFE_RE = /existing syncs keep working/i;
 const ENV_VARS_RE = /environment variables/i;
 const RESTART_RE = /restart/i;
 
@@ -1692,4 +1692,18 @@ test("an install-catalog entry published without a tier carries an unknown tier,
   assert.notEqual(sourceSetupStatus(entry).label, "In development");
   assert.notEqual(publicTierLabel(entry.publicTier), "In development");
   assert.equal(filterCatalogForDevelopmentVisibility([entry], false).length, 1, "unknown is not hidden as development");
+});
+
+test("the catalog retains a template whose settings could not be checked", () => {
+  const template = ownerTemplate({ disposition: "setup_unchecked", nextStepKind: "unchecked", supportState: "unchecked", ownerActionable: false });
+  const unchecked = { ...template, setup_plan: { ...template.setup_plan, deployment_readiness: { blockers: [], guidance: null, state: "unchecked" as const, reason: "settings_read_failed" as const } } };
+  const entry = buildOwnerConnectorCatalog([], [unchecked])[0];
+  assert.ok(entry);
+  assert.equal(entry.deploymentReadiness.state, "unchecked");
+  assert.equal(sourceSetupGuidance(entry), "Couldn't check this source's setup. Try again.");
+});
+
+test("catalog entries exposed to setup pages hide package suffixes", () => {
+  const entries = buildOwnerConnectorCatalog([{ connector_id: "example", display_name: "Example (Browser Sign-In)" }], [{ ...ownerTemplate({ connectorKey: "example" }), display_name: "Example (Live Session)" }]);
+  assert.equal(entries[0]?.displayName, "Example");
 });

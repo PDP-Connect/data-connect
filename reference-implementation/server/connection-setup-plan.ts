@@ -31,7 +31,8 @@ export type ConnectorSetupSupportState =
   | "experimental"
   | "proof_gated"
   | "unsupported"
-  | "needs_deployment_config";
+  | "needs_deployment_config"
+  | "unchecked";
 
 export type ConnectorSetupNextStepKind =
   | "enroll_local_collector"
@@ -41,7 +42,8 @@ export type ConnectorSetupNextStepKind =
   | "needs_deployment_config"
   | "provide_import_file"
   | "manual_runbook"
-  | "unsupported";
+  | "unsupported"
+  | "unchecked";
 
 export type ConnectorCatalogDisposition =
   | "local_collector_enroll"
@@ -56,7 +58,8 @@ export type ConnectorCatalogDisposition =
   | "provider_auth_connect"
   | "provider_auth_proof_gated"
   | "api_network_unsupported"
-  | "unknown_unsupported";
+  | "unknown_unsupported"
+  | "setup_unchecked";
 
 export interface DeploymentConfigKeyLike {
   readonly key: string;
@@ -279,7 +282,8 @@ export interface ConnectorSetupDeploymentBlocker {
 export interface ConnectorSetupDeploymentReadiness {
   readonly blockers: readonly ConnectorSetupDeploymentBlocker[];
   readonly guidance: string | null;
-  readonly state: "not_applicable" | "ready" | "needs_config";
+  readonly state: "not_applicable" | "ready" | "needs_config" | "unchecked";
+  readonly reason?: "settings_read_failed";
 }
 
 export interface ConnectionSetupPlan {
@@ -712,10 +716,14 @@ function buildDeploymentReadiness(args: {
   readonly connectorKey: string;
   readonly configuredProviderAuthConnectorKeys?: readonly string[];
   readonly deploymentEnv?: DeploymentEnvLike;
+  readonly deploymentEnvUnchecked?: boolean;
   readonly manifest: ConnectorManifestLike | null;
   readonly requiredKeys?: readonly string[];
   readonly setupModality: ConnectorSetupModality;
 }): ConnectorSetupDeploymentReadiness {
+  if (args.deploymentEnvUnchecked) {
+    return { blockers: [], guidance: null, reason: "settings_read_failed", state: "unchecked" };
+  }
   if (args.setupModality !== "provider_authorization") {
     return NOT_APPLICABLE_DEPLOYMENT_READINESS;
   }
@@ -1080,6 +1088,7 @@ export function buildConnectionSetupPlan(args: {
   readonly connectorKey?: string | null;
   readonly configuredProviderAuthConnectorKeys?: readonly string[];
   readonly deploymentEnv?: DeploymentEnvLike;
+  readonly deploymentEnvUnchecked?: boolean;
   readonly manifest: ConnectorManifestLike | null;
   /**
    * Where the server read `manifest` from. Without it the manifest's proof
@@ -1099,6 +1108,7 @@ export function buildConnectionSetupPlan(args: {
     connectorKey: string;
     configuredProviderAuthConnectorKeys?: readonly string[];
     deploymentEnv?: DeploymentEnvLike;
+    deploymentEnvUnchecked?: boolean;
     manifest: ConnectorManifestLike | null;
     setupModality: ConnectorSetupModality;
   } = {
@@ -1111,6 +1121,9 @@ export function buildConnectionSetupPlan(args: {
   }
   if (args.deploymentEnv) {
     deploymentArgs.deploymentEnv = args.deploymentEnv;
+  }
+  if (args.deploymentEnvUnchecked) {
+    deploymentArgs.deploymentEnvUnchecked = true;
   }
   const deploymentReadiness = buildDeploymentReadiness(deploymentArgs);
   const enrollmentKey = connectorKey;
@@ -1130,6 +1143,23 @@ export function buildConnectionSetupPlan(args: {
     setupModality,
     validationMode,
   };
+
+  if (deploymentReadiness.state === "unchecked") {
+    return {
+      catalogDisposition: "setup_unchecked",
+      connectorKey,
+      connectorModality,
+      deploymentReadiness,
+      displayName,
+      nextStepKind: "unchecked",
+      ownerAgentIntent: { method: null, nextStepKind: "unchecked", reason: "settings_read_failed", status: "unchecked" },
+      proofGate: null,
+      runbookPath: null,
+      setupModality,
+      supportState: "unchecked",
+      validationMode,
+    };
+  }
 
   if (setupModality === "manual_or_upload") {
     return buildManualUploadSetupPlan(ctx);

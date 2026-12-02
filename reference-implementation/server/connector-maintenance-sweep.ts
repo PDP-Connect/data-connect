@@ -28,10 +28,12 @@
  * browser-surface-lease sweep).
  */
 
+import { pruneExpiredSearchSnapshots } from "./search-snapshot-maintenance.ts";
 import { retireExpiredBrowserEnrollmentShellsForMaintenance } from "./ref-control.ts";
 import { runRecordDerivedRepairRound } from "./record-derived-repair.ts";
 import { runSearchIndexDirtyReconcileRound } from "./search-index-reconcile.ts";
 import { getDefaultConnectorAttentionStore } from "./stores/connector-attention-store.ts";
+import { createConsentChallengeStore } from "./stores/consent-challenge-store.ts";
 import {
   createDeviceSilenceStage,
   type DeviceSilenceRoundResult,
@@ -56,6 +58,8 @@ export const CONNECTOR_MAINTENANCE_SWEEP_INTERVAL_MS = 60_000;
 
 export interface ConnectorMaintenanceSweepOptions {
   readonly attentionExpireLimit?: number;
+  /** Most abandoned sign-ins one tick marks expired. */
+  readonly consentChallengeExpiryLimit?: number;
   /**
    * Injectable for tests; defaults to the real silence detector. One more
    * independently best-effort branch, in the shape `runHistoryBackfillStage`
@@ -90,10 +94,12 @@ export interface ConnectorMaintenanceSweepOptions {
   readonly onPhaseError?: (
     phase:
       | "attention"
+      | "consent_challenges"
       | "device_silence"
       | "evidence"
       | "record_derived_repair"
       | "run_history_backfill"
+      | "search_snapshots"
       | "search_index_dirty"
       | "shells",
     err: unknown
@@ -473,6 +479,9 @@ export async function runConnectorMaintenanceSweep(options: ConnectorMaintenance
   const { onPhaseError, nowIso = () => new Date().toISOString() } = options;
 
   await Promise.all([
+    pruneExpiredSearchSnapshots(nowIso()).catch((err) => {
+      onPhaseError?.("search_snapshots", err);
+    }),
     retireExpiredBrowserEnrollmentShellsForMaintenance(nowIso(), null)
       .then((connectionIds) => {
         if (connectionIds.length > 0) {
@@ -485,6 +494,13 @@ export async function runConnectorMaintenanceSweep(options: ConnectorMaintenance
     Promise.resolve(getDefaultConnectorAttentionStore().expireAllDueAttention({ now: nowIso() })).catch((err) => {
       onPhaseError?.("attention", err);
     }),
+    // A sign-in the owner abandoned is never read or decided again, so only
+    // this sweep ever marks it expired.
+    createConsentChallengeStore()
+      .expireDue(Date.parse(nowIso()), options.consentChallengeExpiryLimit ?? 100)
+      .catch((err) => {
+        onPhaseError?.("consent_challenges", err);
+      }),
     (options.deviceSilenceStage ?? getDefaultDeviceSilenceStage())
       .run({ nowIso: nowIso() })
       .then(async (result) => {

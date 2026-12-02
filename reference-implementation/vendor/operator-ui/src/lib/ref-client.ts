@@ -320,6 +320,7 @@ export interface RefConnectorSummary {
  */
 export interface RefConnectorIdentitySummary {
   connection_id: string;
+  connection_account_label?: string | undefined;
   connector_display_name: string;
   connector_id: string;
   connector_instance_id: string;
@@ -504,7 +505,7 @@ export interface DatasetSummary {
 
 export interface DatasetSummaryProjectionMetadata {
   /**
-   * Every read (overview-hero.tsx) is a truthiness/nullish check
+   * Every read (storage-footprint.ts) is a truthiness/nullish check
    * (`!projection.computed_at`, `?.computed_at ? ... : null`, `!= null`) or a
    * plain pass-through of another optional `string | null` field of the same
    * shape (DatasetSummary.computed_at) -- none distinguishes "key present
