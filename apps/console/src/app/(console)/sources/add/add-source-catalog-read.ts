@@ -55,10 +55,16 @@ export async function readAddSourceCatalog({
   const lifecycleByConnector = installSnapshot
     ? buildConnectorInstallLifecycleByConnector(installSnapshot.catalog, installSnapshot.status)
     : null;
-  const lifecycleFor: AddSourceCatalogRead["lifecycleFor"] = (entry) =>
-    lifecycleByConnector === null
-      ? null
-      : (lifecycleByConnector[connectorLookupKey(entry.connectorKey)] ?? { catalog: null, installed: null });
+  const setupAvailability = installSnapshot?.setupAvailability;
+  const lifecycleFor: AddSourceCatalogRead["lifecycleFor"] = (entry) => {
+    if (lifecycleByConnector === null) {
+      return null;
+    }
+    const lifecycle = lifecycleByConnector[connectorLookupKey(entry.connectorKey)] ?? { catalog: null, installed: null };
+    return entry.modality === "browser_bound" && setupAvailability?.browser === false
+      ? { ...lifecycle, browserSetupUnavailable: true }
+      : lifecycle;
+  };
   const catalogTransientlyUnavailable = installSnapshot?.catalogUnavailableReason !== undefined;
   const candidates = connectorKey
     ? catalog.filter((entry) => connectorLookupKey(entry.connectorKey) === connectorLookupKey(connectorKey))
@@ -67,7 +73,9 @@ export async function readAddSourceCatalog({
     withAccounts
       ? readInstalledSourceCatalog(catalog.map((entry) => entry.connectorKey)).catch((error) => { unstable_rethrow(error); return null; })
       : null,
-    checkKeyStorage ? readKeyStorage(candidates, lifecycleFor, catalogTransientlyUnavailable) : undefined,
+    checkKeyStorage
+      ? readKeyStorage(candidates, lifecycleFor, catalogTransientlyUnavailable, setupAvailability?.credentialStorage)
+      : undefined,
   ]);
   const accountIds = new Map<string, string[]>(
     Object.entries(existing?.byConnector ?? {}).map(([key, links]) => [key, links.map((link) => link.connectionId)])
@@ -101,13 +109,19 @@ async function readKeyStorage(
   catalog: readonly ConnectorCatalogEntry[],
   lifecycleFor: AddSourceCatalogRead["lifecycleFor"],
   catalogTransientlyUnavailable: boolean,
+  credentialStorageReady?: boolean,
 ): Promise<KeyStorageReadiness | undefined> {
+  if (credentialStorageReady === true) {
+    return { state: "ready" };
+  }
   const sample = catalog.find((entry) =>
     entry.registrationStatus === "registered" &&
-    isKeySetup(entry) &&
+    (isKeySetup(entry) || entry.requiresCredentialStorage) &&
     canBeAdded(entry, lifecycleFor(entry), catalogTransientlyUnavailable)
   );
-  if (!sample) return undefined;
+  if (!sample) {
+    return credentialStorageReady === false ? { state: "needs_config", settings: [] } : undefined;
+  }
   try {
     const { deployment_readiness: readiness } = await getStaticSecretSetup(sample.connectorKey);
     if (readiness.state === "ready") return { state: "ready" };
@@ -117,7 +131,7 @@ async function readKeyStorage(
   } catch (error) {
     unstable_rethrow(error);
   }
-  return { state: "unchecked" };
+  return credentialStorageReady === false ? { state: "needs_config", settings: [] } : { state: "unchecked" };
 }
 
 /** The entry for one service, matching the way the install catalog spells keys. */

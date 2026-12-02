@@ -13,9 +13,12 @@ export const connectHeading = (name: string): string => `Connect ${name}`;
 export const gettingReadyCopy = {
   installing: (name: string) => `Installing support for ${name}…`,
   checking: (name: string) => `Checking that ${name} is ready…`,
-  downloadFailed: (name: string) => `Couldn't download support for ${name}.`,
-  unconfirmed: (name: string) => `DataConnect hasn't confirmed ${name} is ready.`,
-  nothingInstalled: "Nothing was downloaded. Try again in a moment.",
+  failure: {
+    "download-failed": (name: string) => `Couldn't download support for ${name}.`,
+    "install-failed": (name: string) => `Couldn't install support for ${name}.`,
+    "release-changed": (name: string) => `A newer version of ${name} is available. Try again to use it.`,
+    unconfirmed: (name: string) => `DataConnect hasn't confirmed ${name} is ready.`,
+  },
   stillUnconfirmed: "It may still be getting ready. Check again in a moment.",
   retry: "Try again",
   checkAgain: "Check again",
@@ -121,6 +124,7 @@ export interface AddSourceBlock {
 export type AddSourceBlockKind =
   | "provider-settings"
   | "key-storage"
+  | "sign-in-storage"
   | "browser-host"
   | "host"
   | "testing"
@@ -153,10 +157,11 @@ export function addSourceBlockCopy(fullName: string, kind: AddSourceBlockKind, s
         message: `Sign-in for ${name} needs to be set up on this server.`,
       };
     case "key-storage":
+    case "sign-in-storage":
       return {
         checkAgain: true,
         links: [{ href: keyStorageSetupGuide, label: "Open setup guide" }],
-        message: keyCopy.storageNotReady,
+        message: kind === "key-storage" ? keyCopy.storageNotReady : "This server is not set up to store sign-in details yet.",
         settings,
       };
     case "browser-host":

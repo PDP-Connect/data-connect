@@ -82,7 +82,7 @@ function hasAddPath(
   catalogTransientlyUnavailable: boolean,
   card: SourceSetupCardModel,
 ): boolean {
-  if (sourceSetupAction(entry) === null && !card.setupAwaitsPackage) {
+  if (lifecycle?.browserSetupUnavailable || (sourceSetupAction(entry) === null && !card.setupAwaitsPackage)) {
     return false;
   }
   if (!catalogTransientlyUnavailable && isUninstallableCatalogEntry(entry, lifecycle)) {
@@ -115,18 +115,28 @@ export function addSourceOffer(
   if (entry.disposition === "provider_auth_deployment_blocked" && entry.deploymentReadiness.state === "needs_config") {
     return block("provider-settings");
   }
+  if (lifecycle?.browserSetupUnavailable) {
+    return block("browser-host");
+  }
   if (signInBlocked(entry, card.packageNeedsInstall)) {
     return { block: browserSetupBlock(entry.displayName, entry.readiness?.reason ?? null), card };
   }
   if (hasAddPath(entry, lifecycle, catalogTransientlyUnavailable, card)) {
-    if (isKeySetup(entry)) {
-      if (keyStorage?.state === "needs_config") return block("key-storage", keyStorage.settings);
+    if (isKeySetup(entry) || entry.requiresCredentialStorage) {
+      if (keyStorage?.state === "needs_config") {
+        return block(entry.requiresCredentialStorage ? "sign-in-storage" : "key-storage", keyStorage.settings);
+      }
       if (keyStorage?.state === "unchecked") return block("unchecked");
     }
     return { block: null, card };
   }
   const hostBlock = lifecycle && connectorInstallHostBlock(lifecycle);
-  if (hostBlock) return block(hostBlock.state === "unavailable" ? "host" : "unchecked");
+  if (hostBlock) {
+    if (hostBlock.state === "unchecked") {
+      return block("unchecked");
+    }
+    return block(entry.modality === "browser_bound" ? "browser-host" : "host");
+  }
   switch (entry.disposition) {
     case "manual_upload_pending": {
       const offer = block("unsupported-import");

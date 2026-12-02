@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import test, { mock } from "node:test";
 import { buildOwnerConnectorCatalog, type ConnectorCatalogEntry } from "../../lib/connection-catalog.ts";
-import type { ConnectorInstallCatalogEntry } from "../../lib/connector-install-contract.ts";
+import { parseConnectorInstallCatalogResponse, type ConnectorInstallCatalogEntry } from "../../lib/connector-install-contract.ts";
 import type { ConnectorInstallLifecycle } from "../../lib/connector-install-presentation.ts";
 import { buildConnectorInstallLifecycleByConnector, connectorLookupKey } from "../../lib/connector-install-presentation.ts";
 import { sourceSetupCardModel } from "../../lib/source-setup-presentation.ts";
@@ -103,60 +103,76 @@ test("a service with no package and no registration is not listed", () => {
   assert.equal(isConnectableEntry({ ...chase, registrationStatus: undefined }, { catalog: null, installed: null }, false), false);
 });
 
-test("fresh Core offers install-before-proof for supported or preview local collectors", () => {
-  // Latest signed catalog entries, normalized by Core; a fresh image has no
-  // registered manifests, templates, or installed packages to supply proof yet.
+test("a fresh Add page offers published sign-in, key, file and collector setup in that order", () => {
   const packages: ConnectorInstallCatalogEntry[] = [
-    {
-      connector_key: "claude-code",
-      display_name: "Claude Code",
-      digest: "sha256:13687c6441cede6b6a50169f9d66c28878bdb1212c694c4152896612453f5d68",
-      version: "0.3.30",
-      tier: "supported",
-    },
-    {
-      connector_key: "codex",
-      display_name: "OpenAI Codex CLI",
-      digest: "sha256:6df59e78fcfd79cef46c0b3ef512a7bc3c921cf9536cabb647893e7ca131437e",
-      version: "0.3.15",
-      tier: "supported",
-    },
-    { connector_key: "twitter-archive", display_name: "Twitter/X Archive", version: "0.1.26", tier: "development", digest: "sha256:d45bca513f6fe29f57572bae6e2850295baab9f20c1253a731110daa6e54da6c" },
-    { connector_key: "ical", display_name: "Calendar (iCal)", version: "0.1.26", tier: "development", digest: "sha256:2b8c4cc8db4adf57fb135a983caf8e4e4934f5dada8d156cccbad64541d4cce5" },
-    { connector_key: "apple-photos", display_name: "Apple Photos", version: "0.1.27", tier: "development", digest: "sha256:291787ea345a1bc70655ae0a02b9ed134cb75467d6aac2441c259b8341e1744b" },
-    { connector_key: "google-takeout", display_name: "Google Takeout", version: "0.1.28", tier: "development", digest: "sha256:d7a388d383c7474dde89031dbe129c69bf9dc702cf4d9340e9725a606d92c111" },
-    { connector_key: "imessage", display_name: "iMessage (macOS)", version: "0.1.26", tier: "development", digest: "sha256:f38ee9b8958748b76dc84fbdfc8ea9ec5c803c1a76798a767f000cebd8d6c204" },
-  ].map((entry) => ({
-    ...entry,
-    bindings: { filesystem: { required: true }, ...(entry.connector_key === "google-takeout" ? { network: { required: false } } : {}) },
-    catalog_connector_id: `https://registry.pdpp.dev/connectors/${entry.connector_key}`,
-    connector_id: entry.connector_key,
-    latest: true,
-    tier: entry.tier as ConnectorInstallCatalogEntry["tier"],
-  }));
+    freshPackage("terminal", { bindings: { filesystem: { required: true } } }),
+    freshPackage("archive", { bindings: { filesystem: { required: true } }, setup_modality: "manual_or_upload" }),
+    freshPackage("key-service", { bindings: { network: { required: true } }, setup_modality: "static_secret" }),
+    freshPackage("sign-in", { tier: "preview" }),
+    freshPackage("browser-unavailable", { bindings: { browser: { available: false, required: true } } }),
+    freshPackage("development", { tier: "development" }),
+    freshPackage("unknown", { tier: undefined }),
+    freshPackage("not-latest", { latest: false }),
+    freshPackage("unrelated", { bindings: { network: { required: true } } }),
+  ];
   const catalog = buildOwnerConnectorCatalog([], [], packages);
   const lifecycle = buildConnectorInstallLifecycleByConnector(packages, []);
-  assert.ok(catalog.every((entry) => entry.disposition === "local_collector_unproven"));
   const model = buildAddSourceList({
     catalog,
-    existingAccountsUnavailable: false, catalogTransientlyUnavailable: false,
+    existingAccountsUnavailable: false,
+    catalogTransientlyUnavailable: false,
     existingConnectionIds: {},
     lifecycleFor: (entry) => lifecycle[entry.connectorKey] ?? null,
   });
-  assert.deepEqual(model.rows.map((row) => row.connectorKey), ["claude-code", "codex"]);
+
+  const offered = ["sign-in", "key-service", "archive", "terminal"];
+  assert.deepEqual(model.rows.map((row) => row.connectorKey), offered);
   for (const entry of catalog) {
     const state = lifecycle[entry.connectorKey]!;
-    const offered = entry.publicTier === "supported" || entry.publicTier === "preview";
-    assert.equal(isConnectableEntry(entry, state, false), offered, `${entry.connectorKey}: connect page availability`);
+    const addable = offered.includes(entry.connectorKey);
+    assert.equal(isConnectableEntry(entry, state, false), addable, entry.connectorKey);
     const card = sourceSetupCardModel(entry, state, false);
-    assert.equal(card.noSetupPath, !offered);
-    assert.equal(card.packageNeedsInstall, offered, `${entry.connectorKey}: no automatic install for a refused service`);
-    assert.equal(isConnectableEntry({ ...entry, registrationStatus: "registered" }, state, false), false);
-    assert.equal(isConnectableEntry(entry, {
-      ...state,
-      catalog: { ...state.catalog!, bindings: { filesystem: { available: false } } },
-    }, false), false);
+    assert.equal(card.packageNeedsInstall, addable, entry.connectorKey);
+    assert.equal(card.setupAction, null, entry.connectorKey);
   }
+  assert.ok(model.blocked.find((row) => row.connectorKey === "browser-unavailable")?.block?.message.includes("can't open the browser"));
+
+  const blockedHost = buildAddSourceList({
+    catalog,
+    existingAccountsUnavailable: false, catalogTransientlyUnavailable: false,
+    existingConnectionIds: {},
+    keyStorage: { state: "needs_config", settings: [] },
+    lifecycleFor: (entry) => {
+      const state = lifecycle[entry.connectorKey];
+      assert.ok(state);
+      return entry.modality === "browser_bound" ? { ...state, browserSetupUnavailable: true } : state;
+    },
+  });
+  assert.deepEqual(blockedHost.rows.map((row) => row.connectorKey), ["archive", "terminal"]);
+  assert.ok(blockedHost.blocked.find((row) => row.connectorKey === "sign-in")?.block?.message.includes("can't open the browser"));
+});
+
+function freshPackage(connectorKey: string, overrides: Partial<ConnectorInstallCatalogEntry> = {}): ConnectorInstallCatalogEntry {
+  return {
+    bindings: { browser: { required: true } },
+    connector_id: connectorKey,
+    connector_key: connectorKey,
+    digest: `sha256:${"1".repeat(64)}`,
+    display_name: connectorKey,
+    latest: true,
+    tier: "supported",
+    version: "1.0.0",
+    ...overrides,
+  };
+}
+
+test("the published catalog parser keeps a deprecated release out of Add", () => {
+  const catalog = parseConnectorInstallCatalogResponse({
+    data: [{ ...freshPackage("retired"), tier: "deprecated" }],
+    object: "connector_install_catalog",
+  });
+  assert.equal(catalog.skipped, 1);
+  assert.deepEqual(buildOwnerConnectorCatalog([], [], catalog.data), []);
 });
 
 test("a fresh signed file source offers import and waits for the installed setup declaration", () => {
@@ -385,6 +401,19 @@ test("known missing key storage blocks a key service before its package download
   assert.equal(model.rows.length, 0);
   assert.equal(model.blocked[0]?.block?.message, "This server is not set up to store sign-in keys yet.");
   assert.equal(model.blocked[0]?.block?.links[0]?.label, "Open setup guide");
+});
+
+test("missing secure storage blocks a browser service that requires saved sign-in details", () => {
+  const model = buildAddSourceList({
+    catalog: [{ ...chase, requiresCredentialStorage: true }, amazon],
+    catalogTransientlyUnavailable: false,
+    existingAccountsUnavailable: false,
+    existingConnectionIds: {},
+    keyStorage: { settings: [], state: "needs_config" },
+    lifecycleFor: (entry) => installed(entry.connectorKey),
+  });
+  assert.deepEqual(model.rows.map((row) => row.connectorKey), ["amazon"]);
+  assert.ok(model.blocked[0]?.block?.message.includes("store sign-in details"));
 });
 
 test("saved sources remain visible under search and development filters", () => {
