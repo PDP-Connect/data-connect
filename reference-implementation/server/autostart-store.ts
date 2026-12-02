@@ -162,15 +162,19 @@ export function createAutostartStore(dataDir: string, onWrite: () => void = () =
         commandId, kind: "set_autostart_enabled", desiredEnabled,
         createdAt: new Date(lastAcceptedAt).toISOString(), status: "accepted",
       })
-      onWrite()
+      // The command is already visible. Observe the desktop's actual result
+      // even if the local wake callback fails after publication.
+      try { onWrite() } catch { /* the regular result wait still owns the outcome */ }
     })
     publishQueue = published.catch(() => undefined)
     await published
 
-    const deadline = Date.now() + timeoutMs
-    while (Date.now() < deadline) {
-      await sleep(pollIntervalMs)
+    const deadline = performance.now() + timeoutMs
+    for (let remaining = deadline - performance.now(); remaining > 0; remaining = deadline - performance.now()) {
+      await sleep(Math.min(pollIntervalMs, remaining))
+      if (performance.now() >= deadline) break
       const result = parseAutostartResult(await readJson(resultPath), commandId, desiredEnabled)
+      if (performance.now() >= deadline) break
       if (!result) continue
       if (result.status === "failed" || result.enabled !== desiredEnabled || result.error) {
         throw new Error(result.error || "Desktop autostart did not reach the requested state")

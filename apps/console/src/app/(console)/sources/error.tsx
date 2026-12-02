@@ -66,7 +66,7 @@ export default function SourcesError(props: ReadErrorProps) {
   );
 }
 
-function SourcesErrorContent({ error, reset }: ReadErrorProps) {
+function SourcesErrorContent({ error, retry }: ReadErrorProps) {
   const shouldRetry = shouldRetrySourcesReadError(error);
 
   useEffect(() => {
@@ -82,12 +82,12 @@ function SourcesErrorContent({ error, reset }: ReadErrorProps) {
         <ErrorPage
           description="The server turned this request down. If DataConnect was just updated, reload the page."
           error={error}
-          onRetry={reset}
+          onRetry={retry}
           pageName="Data sources"
         />
       </ErrorFrame>
     );
   }
 
-  return <SourcesReadError error={error} reset={reset} />;
+  return <SourcesReadError error={error} retry={retry} />;
 }

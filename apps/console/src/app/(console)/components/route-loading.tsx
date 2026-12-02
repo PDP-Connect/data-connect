@@ -30,7 +30,7 @@ import { StillLoading } from "./still-loading.tsx";
  * back changes inside an aria-busy subtree, so a status inside it can go unannounced);
  * the placeholder content sits inside it. Every loading screen is built on this.
  */
-export function LoadingRegion({ children, className = "min-w-0", label }: { children: ReactNode; className?: string; label: string }) {
+export function LoadingRegion({ children, className = "min-w-0", label, showSlowLoad = false }: { children: ReactNode; className?: string; label: string; showSlowLoad?: boolean }) {
   return (
     <div className="min-w-0">
       <span className="sr-only" role="status">
@@ -39,7 +39,7 @@ export function LoadingRegion({ children, className = "min-w-0", label }: { chil
       <div aria-busy="true" className={className}>
         {children}
       </div>
-      <StillLoading />
+      <StillLoading message={showSlowLoad ? "This is taking longer than usual." : undefined} />
     </div>
   );
 }

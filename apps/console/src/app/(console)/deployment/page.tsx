@@ -49,7 +49,7 @@ export default async function DeploymentPage({ searchParams }: { searchParams: P
     return (
       <RecordroomShellWithPalette>
         <CheckPage technicalFold={<SupportCopy kind="load_failed" />} title="Server checks" trail={developersTrail({ label: "Server checks" })}>
-          <p>Server checks couldn’t load. <Link href="/deployment">Try again</Link>.</p>
+          <p>Server checks couldn’t load. <a href="/deployment">Try again</a>.</p>
         </CheckPage>
       </RecordroomShellWithPalette>
     );

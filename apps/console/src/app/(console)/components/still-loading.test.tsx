@@ -11,7 +11,7 @@ test("the delay is a few seconds, not instant and not a minute", () => {
 
 test("every loading screen gets it from the one shared loading frame", () => {
   const frame = readFileSync(new URL("./route-loading.tsx", import.meta.url), "utf8");
-  assert.ok(frame.includes("<StillLoading />"));
+  assert.ok(frame.includes("<StillLoading message="));
 });
 
 test("it says Still loading and offers Try again", () => {
