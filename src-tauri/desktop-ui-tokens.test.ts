@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { readFileSync, readdirSync } from "node:fs"
+import { JSDOM } from "jsdom"
 import postcss, { type Root } from "postcss"
 import { expect, test } from "vitest"
 import {
@@ -29,6 +30,26 @@ test.each(pages)("%s loads the desktop tokens and follows the system theme", nam
   expect(html).toMatch(/<html\b[^>]*\bdata-theme="system"/)
   expect(html).toContain('rel="stylesheet" href="desktop-ui-tokens.generated.css"')
   expect(html).toContain(`rel="stylesheet" href="${sharedStyles}"`)
+})
+
+test("the recovery window explains how to unlock your data", () => {
+  const { window } = new JSDOM(readAsset("recovery.html"), {
+    url: "http://localhost/recovery.html",
+    runScripts: "dangerously",
+  })
+  try {
+    const { document } = window
+    const recovery = document.querySelector<HTMLElement>("#vault-recovery")
+    expect(recovery?.hidden).toBe(false)
+    expect(document.title).toBe("DataConnect — Unlock your data")
+    expect(recovery?.querySelector("h1")?.textContent).toBe("Unlock your data")
+    expect(recovery?.querySelector("p")?.textContent?.trim().replace(/\s+/g, " ")).toBe(
+      "DataConnect could not find the key that unlocks your data on this computer. If you saved a recovery code from Settings, paste it here."
+    )
+    expect(recovery?.querySelector("button")?.textContent).toBe("Unlock")
+  } finally {
+    window.close()
+  }
 })
 
 function ruleDeclarations(css: Root, selector: string) {
