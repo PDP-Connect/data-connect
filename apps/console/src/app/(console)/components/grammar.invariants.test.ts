@@ -22,6 +22,7 @@ import { readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import test from "node:test";
 import {
+  createSourceFile,
   forEachChild,
   isJsxAttribute,
   isJsxExpression,
@@ -29,12 +30,11 @@ import {
   isObjectLiteralExpression,
   isPropertyAssignment,
   isStringLiteral,
+  type Node,
   ScriptKind,
   ScriptTarget,
-  createSourceFile,
-  type Node,
 } from "typescript";
-import { APP, SRC, appFiles, PATTERNS, pageCounts, pages, sourceFiles, usesPageKind } from "./grammar-source.ts";
+import { APP, appFiles, PATTERNS, pageCounts, pages, SRC, sourceFiles, usesPageKind } from "./grammar-source.ts";
 
 /** Pages no kind draws, and why. */
 const EXEMPT: Record<string, string> = {
@@ -57,42 +57,169 @@ const FONT_SIZE_EXCEPTIONS: Record<string, string> = {
   "components/ask/answer-markdown.tsx": "Markdown code keeps its relative size within the answer text",
 };
 
-/** Static inline styles required by the sample page, image renderer, or offscreen canvas. */
-const INLINE_STYLE_EXCEPTIONS: Record<string, string> = {
-  "app/design-system/page.tsx": "The page demonstrates the design system with its own illustrative styles",
-  "app/apple-icon.tsx": "Satori needs inline layout styles to render the app icon",
-  "app/(console)/syncs/[runId]/stream/stream-viewer.tsx": "The hidden editor and canvas need fixed positioning and intrinsic sizing",
-  "app/(console)/audit/[traceId]/page.tsx": "Trace tables and pivots retain tokenized inline layout properties",
-  "app/(console)/audit/technical-page.tsx": "Trace cards and pagination retain structural inline geometry",
-  "app/(console)/components/connector-summary-page.tsx": "The shared pager and failure banner retain tokenized layout properties",
-  "components/ask/ask-thread.tsx": "The message scroll target uses a tokenized browser scroll offset",
+/** Named element/style-attribute exceptions. Line, element, class and property names all match. */
+const INLINE_STYLE_EXCEPTIONS: Record<string, readonly string[]> = {
+	"app/design-system/page.tsx": [
+		"44:section||marginBottom",
+		"46:div||borderBottom,color,fontFamily,fontSize,fontWeight,letterSpacing,marginBottom,paddingBottom,textTransform",
+		"60:div||display,flexDirection,gap",
+		"71:span||alignItems,background,border,borderRadius,display,fontWeight,justifyContent",
+		"96:div||display,gap",
+		'245:div|{theme === "dark" ? "dark" : undefined}|background,color,flex,fontFamily,minWidth,padding',
+		"254:div||marginBottom",
+		"282:div||alignItems,display,flexWrap,gap",
+		"289:div||alignItems,display,flexWrap,gap",
+		"298:div||display,flexWrap,gap",
+		"363:div||display,gap",
+		"378:div||maxWidth",
+		"404:div||display,gap",
+		"511:ProtocolSurface||padding",
+		"516:HumanSurface||padding",
+		"529:div||display,flexDirection,minHeight",
+		"537:div||alignItems,background,borderBottom,display,justifyContent,padding",
+		'546:span|"pdpp-heading"|fontFamily,fontSize,fontWeight',
+		'551:span|"pdpp-typed-sm"|color,fontFamily,fontSize',
+		"558:div||display,flex",
+		"560:div||background,flexShrink,width",
+	],
+	"app/apple-icon.tsx": [
+		"20:div||alignItems,display,height,justifyContent,width",
+	],
+	"app/(console)/syncs/[runId]/stream/stream-viewer.tsx": [
+		'4844:textarea|"absolute h-px w-px overflow-hidden opacity-0"|left,top',
+		'5029:canvas|"absolute inset-0 m-auto block max-h-full max-w-full select-none"|height,width',
+	],
+	"app/(console)/audit/[traceId]/page.tsx": [
+		'197:pre|"pdpp-caption mt-1 max-w-[calc(100vw-3rem)] overflow-x-auto font-mono"|background,border,padding',
+		'244:ol|"mt-2"|listStyle,padding',
+		'395:div|"mb-6"|display,flexWrap,gap',
+		'401:a|"pdpp-caption border border-border text-foreground"|alignItems,display,padding',
+		'419:a|"pdpp-caption border border-border text-foreground"|alignItems,display,padding',
+		'465:div|"pdpp-caption mt-4"|display,justifyContent',
+	],
+	"app/(console)/audit/technical-page.tsx": [
+		"194:form||display,flexWrap,gap,marginBottom",
+		'320:ul|"rr-traces-cards sm:hidden"|listStyle,margin,padding',
+		'345:li|"border-border border-b"|padding',
+		'350:TypedSm|"block truncate text-muted-foreground"|marginTop',
+		'353:div|"flex flex-wrap items-center"|gap,marginTop',
+		"373:div||borderTop,display,gap,justifyContent,marginTop,paddingTop",
+		"428:div||borderBottom,borderTop,padding,textAlign",
+		'437:p|"rr-g-text-body text-foreground"|margin',
+		'443:p|"rr-g-text-body text-muted-foreground"|margin',
+		'469:div|"flex items-start justify-between"|gap',
+	],
+	"app/(console)/components/connector-summary-page.tsx": [
+		'201:nav|"rr-connector-pager"|display,gap,marginTop',
+		'231:div|"rr-s-toast"|marginBottom',
+		"232:p||margin",
+	],
+	"components/ask/ask-thread.tsx": [
+		'278:MessagePrimitive.Root|"rr-g-text-body mb-5 flex justify-end"|scrollMarginTop',
+	],
+};
+const INLINE_STYLE_EXCEPTION_REASONS: Record<string, string> = {
+	"app/design-system/page.tsx": "The design-system page shows illustrative samples.",
+	"app/apple-icon.tsx": "Satori requires inline layout styles to render the app icon.",
+	"app/(console)/syncs/[runId]/stream/stream-viewer.tsx": "The hidden editor and canvas need fixed positioning and intrinsic sizing.",
+	"app/(console)/audit/[traceId]/page.tsx": "Trace tables and pivots retain tokenized inline layout properties.",
+	"app/(console)/audit/technical-page.tsx": "Trace cards and pagination retain structural inline geometry.",
+	"app/(console)/components/connector-summary-page.tsx": "The shared pager and failure banner retain tokenized layout properties.",
+	"components/ask/ask-thread.tsx": "The message scroll target uses a tokenized browser scroll offset.",
 };
 
-function staticInlineStyleLines(file: string, source: string): number[] {
-  const parsed = createSourceFile(file, source, ScriptTarget.Latest, true, ScriptKind.TSX);
-  const lines: number[] = [];
-  const visit = (node: Node) => {
-    if (
-      isJsxAttribute(node) &&
-      node.name.getText(parsed) === "style" &&
-      node.initializer &&
-      isJsxExpression(node.initializer) &&
-      node.initializer.expression &&
-      isObjectLiteralExpression(node.initializer.expression)
-    ) {
-      const hasStaticValues = node.initializer.expression.properties.some(
-        (property) =>
-          isPropertyAssignment(property) &&
-          (isStringLiteral(property.initializer) || isNumericLiteral(property.initializer)),
-      );
-      if (hasStaticValues) {
-        lines.push(parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1);
-      }
-    }
-    forEachChild(node, visit);
-  };
-  visit(parsed);
-  return lines;
+function staticInlineStyleElements(file: string, source: string): string[] {
+	const parsed = createSourceFile(
+		file,
+		source,
+		ScriptTarget.Latest,
+		true,
+		ScriptKind.TSX,
+	);
+	const styles: string[] = [];
+	const visit = (node: Node) => {
+		if (
+			isJsxAttribute(node) &&
+			node.name.getText(parsed) === "style" &&
+			node.initializer &&
+			isJsxExpression(node.initializer) &&
+			node.initializer.expression &&
+			isObjectLiteralExpression(node.initializer.expression)
+		) {
+			const staticProperties = node.initializer.expression.properties.filter(
+				(property) =>
+					isPropertyAssignment(property) &&
+					(isStringLiteral(property.initializer) ||
+						isNumericLiteral(property.initializer)),
+			);
+			if (staticProperties.length) {
+				const element = node.parent.parent;
+				const attributes = element.attributes.properties;
+				const className = attributes.find(
+					(attribute) =>
+						isJsxAttribute(attribute) &&
+						attribute.name.getText(parsed) === "className",
+				);
+				const line =
+					parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1;
+				const properties = staticProperties
+					.map((property) => property.name?.getText(parsed))
+					.join(",");
+				styles.push(
+					`${line}:${element.tagName.getText(parsed)}|${className && isJsxAttribute(className) ? (className.initializer?.getText(parsed) ?? "") : ""}|${properties}`,
+				);
+			}
+		}
+		forEachChild(node, visit);
+	};
+	visit(parsed);
+	return styles;
+}
+
+const COLOR_UTILITY =
+	"(?:text|bg|border|ring|outline|fill|stroke|decoration|divide|accent|caret|placeholder|from|via|to|shadow)";
+const PALETTE_COLOR =
+	/(?:black|white|red|blue|green|yellow|orange|purple|pink|gray|slate|zinc|neutral|stone|amber|lime|emerald|teal|cyan|sky|indigo|violet|fuchsia|rose)/;
+
+function bracketedHexColors(source: string): string[] {
+	return [
+		...source.matchAll(
+			new RegExp(`\\b${COLOR_UTILITY}-\\[\\s*#[\\da-f]{3,8}\\s*\\]`, "gi"),
+		),
+	].map((match) => match[0]);
+}
+
+function paletteColors(source: string): string[] {
+	const utilities = COLOR_UTILITY;
+	return [
+		...source.matchAll(
+			new RegExp(
+				`\\b${utilities}-${PALETTE_COLOR.source}(?:-\\d{2,3})?(?:/\\d{1,3})?\\b`,
+				"g",
+			),
+		),
+	].map((match) => match[0]);
+}
+
+function jsxHexColorValues(source: string): string[] {
+	return [
+		...source.matchAll(
+			/\b(?:stopColor|fill|stroke|color)\s*=\s*(?:["']#[\da-f]{3,8}["']|\{\s*["']#[\da-f]{3,8}["']\s*\})/gi,
+		),
+	].map((match) => match[0]);
+}
+
+function rawCssFontSizes(source: string): string[] {
+	const withoutComments = source.replace(/\/\*[\s\S]*?\*\//g, "");
+	return [...withoutComments.matchAll(/font-size\s*:\s*([^;}]+)/gim)]
+		.map((match) => match[1]?.trim() ?? "")
+		.filter(
+			(value) =>
+				!/^(?:var|calc|clamp|min|max)\s*\(|^(?:inherit|initial|unset|revert)\b/i.test(
+					value,
+				),
+		)
+		.map((value) => `font-size: ${value}`);
 }
 
 /**
@@ -220,50 +347,86 @@ test('no text starts with a typed "!" and no page carries an emoji', () => {
 });
 
 test("shared styles use text and color tokens; static inline styles have a named exception", () => {
-  const offenders: string[] = [];
-  const fontExceptionCounts = new Map<string, number>();
-  for (const file of sourceFiles()) {
-    const path = relative(SRC, file).replaceAll("\\", "/");
-    const source = readFileSync(file, "utf8");
-    if (file.endsWith(".tsx")) {
-      for (const match of source.matchAll(/\btext-\[[^\]]+\]/g)) {
-        if (path in FONT_SIZE_EXCEPTIONS && match[0] === "text-[0.9em]") {
-          fontExceptionCounts.set(path, (fontExceptionCounts.get(path) ?? 0) + 1);
-        } else {
-          offenders.push(`${path}: ${match[0]} (use a shared text role)`);
-        }
-      }
-      const colorLiterals = /\b(?:stopColor|stop-color|fill|stroke|color)=(["'])#[\da-f]{3,8}\1/gi;
-      for (const match of source.matchAll(colorLiterals)) {
-        offenders.push(`${path}: ${match[0]} (use a named color token)`);
-      }
-      const arbitraryHexColor = /\b(?:text|bg|border|fill|stroke)-\[\s*#[\da-f]{3,8}\s*\]/gi;
-      for (const match of source.matchAll(arbitraryHexColor)) {
-        offenders.push(`${path}: ${match[0]} (use a named color token)`);
-      }
-      for (const line of staticInlineStyleLines(file, source)) {
-        if (!(path in INLINE_STYLE_EXCEPTIONS)) {
-          offenders.push(`${path}:${line}: static inline style`);
-        }
-      }
-    }
-    const palette = /\b(?:text|bg|border|ring|fill|stroke)-(?:black|white|red|blue|green|yellow|orange|purple|pink|gray|slate|zinc|neutral|stone|amber|lime|emerald|teal|cyan|sky|indigo|violet|fuchsia|rose)(?:-\d{2,3})?(?:\/\d{1,3})?\b/g;
-    for (const match of source.matchAll(palette)) {
-      offenders.push(`${path}: ${match[0]} (use a semantic color token)`);
-    }
-    if (file.endsWith(".css")) {
-      const hexColor = /(?:^|[;{])\s*[\w-]+\s*:[^;]*#[\da-f]{3,8}\b/gim;
-      for (const match of source.matchAll(hexColor)) {
-        offenders.push(`${path}: ${match[0].trim()} (use a named color token)`);
-      }
-      const rawFontSize = /(?:^|[;{])\s*font-size\s*:\s*\d+(?:\.\d+)?(?:px|rem)\b/gim;
-      for (const match of source.matchAll(rawFontSize)) {
-        offenders.push(`${path}: ${match[0].trim()} (use a shared text role)`);
-      }
-    }
-  }
-  assert.deepEqual([...fontExceptionCounts], [["components/ask/answer-markdown.tsx", 1]]);
-  assert.deepEqual(offenders, []);
+	const offenders: string[] = [];
+	const fontExceptionCounts = new Map<string, number>();
+	const seenInlineStyleExceptions = new Map<string, string[]>();
+	for (const file of sourceFiles()) {
+		const path = relative(SRC, file).replaceAll("\\", "/");
+		const source = readFileSync(file, "utf8");
+		if (file.endsWith(".tsx")) {
+			for (const match of source.matchAll(/\btext-\[[^\]]+\]/g)) {
+				if (path in FONT_SIZE_EXCEPTIONS && match[0] === "text-[0.9em]") {
+					fontExceptionCounts.set(
+						path,
+						(fontExceptionCounts.get(path) ?? 0) + 1,
+					);
+				} else {
+					offenders.push(`${path}: ${match[0]} (use a shared text role)`);
+				}
+			}
+			for (const match of jsxHexColorValues(source))
+				offenders.push(`${path}: ${match} (use a named color token)`);
+			for (const match of bracketedHexColors(source))
+				offenders.push(`${path}: ${match} (use a named color token)`);
+			const expectedInlineStyles = INLINE_STYLE_EXCEPTIONS[path] ?? [];
+			const inlineStyles = staticInlineStyleElements(file, source);
+			seenInlineStyleExceptions.set(path, inlineStyles);
+			for (const style of inlineStyles) {
+				if (!expectedInlineStyles.includes(style))
+					offenders.push(
+						`${path}: ${style} (static inline style without an element-scoped exception; ${INLINE_STYLE_EXCEPTION_REASONS[path] ?? "no exception reason"})`,
+					);
+			}
+		}
+		for (const match of paletteColors(source))
+			offenders.push(`${path}: ${match} (use a semantic color token)`);
+		if (file.endsWith(".css")) {
+			const hexColor = /(?:^|[;{])\s*[\w-]+\s*:[^;]*#[\da-f]{3,8}\b/gim;
+			for (const match of source.matchAll(hexColor))
+				offenders.push(`${path}: ${match[0].trim()} (use a named color token)`);
+			for (const match of rawCssFontSizes(source))
+				offenders.push(`${path}: ${match} (use a shared text role)`);
+		}
+	}
+	assert.deepEqual(
+		[...fontExceptionCounts],
+		[["components/ask/answer-markdown.tsx", 1]],
+	);
+	assert.deepEqual(
+		Object.keys(INLINE_STYLE_EXCEPTION_REASONS).sort(),
+		Object.keys(INLINE_STYLE_EXCEPTIONS).sort(),
+	);
+	for (const [path, expected] of Object.entries(INLINE_STYLE_EXCEPTIONS)) {
+		const actual = seenInlineStyleExceptions.get(path) ?? [];
+		assert.deepEqual(
+			actual,
+			expected,
+			`${path}: remove stale inline-style exceptions when the named element or attribute changes`,
+		);
+	}
+	assert.deepEqual(offenders, []);
+});
+
+test("the no-hand-set-style matchers catch bad values and allow tokens", () => {
+	assert.deepEqual(bracketedHexColors('className="ring-[#123456]"'), [
+		"ring-[#123456]",
+	]);
+	assert.deepEqual(bracketedHexColors('className="ring-border"'), []);
+	assert.deepEqual(paletteColors('className="outline-red-500"'), [
+		"outline-red-500",
+	]);
+	assert.deepEqual(paletteColors('className="outline-primary"'), []);
+	assert.deepEqual(rawCssFontSizes(".bad { font-size: .875rem; }"), [
+		"font-size: .875rem",
+	]);
+	assert.deepEqual(
+		rawCssFontSizes(".good { font-size: var(--text-body); }"),
+		[],
+	);
+	assert.deepEqual(jsxHexColorValues('<svg fill={"#123456"} />'), [
+		'fill={"#123456"}',
+	]);
+	assert.deepEqual(jsxHexColorValues("<svg fill={computedColor} />"), []);
 });
 
 test("what each page reaches adds no more margins, font sizes, lists without Row, folds or filled buttons than its budget", () => {

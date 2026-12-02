@@ -308,7 +308,7 @@ function TracesDesktopTable({ traces, params }: { traces: TraceSummary[]; params
 function TraceSubjectLink({ href, label }: { href: string; label: string }) {
   return (
     <Link className="block no-underline" href={href} scroll={false}>
-      <span className="rr-g-text-body block truncate text-foreground">
+      <span className="rr-g-text-body block truncate text-foreground font-semibold">
         {label}
       </span>
     </Link>
@@ -344,7 +344,7 @@ function TraceMobileCard({
   return (
     <li className="border-border border-b" style={{ padding: "var(--scale-10) 0" }}>
       <Link className="block no-underline" href={detailHref}>
-        <span className="rr-g-text-body block truncate text-foreground">
+        <span className="rr-g-text-body block truncate text-foreground font-semibold">
           {label}
         </span>
         <TypedSm className="block truncate text-muted-foreground" style={{ marginTop: "var(--scale-1)" }}>
