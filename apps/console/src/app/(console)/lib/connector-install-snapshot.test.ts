@@ -271,7 +271,10 @@ test("repeated loading pages share a ten-second deadline and Try again starts a 
   const service = createConnectorInstallService({ dataDir: dir, store: createFileConnectorInstallStore(dir), registerManifest: async () => undefined, catalogLoader: async () => { starts += 1; return await new Promise(() => undefined); } });
   catalogFetch = async () => {
     try {
-      const view = await waitForCatalogRead(service.catalogView());
+      const read = service.catalogView({ retainUntilObserved: true });
+      let view: "loading" | { entries: readonly unknown[]; fresh: boolean };
+      try { view = await waitForCatalogRead(read); } catch (error) { service.releaseCatalogView(read); throw error; }
+      if (view !== "loading") { service.releaseCatalogView(read); }
       return Response.json(view === "loading" ? { object: "connector_install_catalog", data: [], catalog_loading: true } : { object: "connector_install_catalog", data: view.entries, fresh: view.fresh }, { status: view === "loading" ? 202 : 200 });
     } catch (error) {
       if (!isRegistryUnreachable(error)) { throw error; }
@@ -306,3 +309,55 @@ test("repeated loading pages share a ten-second deadline and Try again starts a 
     assert.ok(render(await retrySecond).includes("DataConnect needs the internet to add a data source. Check your connection, then try again."));
   } finally { catalogFetch = undefined; rmSync(dir, { recursive: true, force: true }); }
 });
+
+for (const scenario of ["fresh-install", "slow-high-water", "late-poll"] as const) {
+  test(`Add Source ends its first wait at ten seconds with ${scenario}`, async (t) => {
+    const { mkdtempSync, rmSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const { createConnectorInstallService, createFileConnectorInstallStore, isRegistryUnreachable } = await import(new URL("../../../../../../reference-implementation/server/connector-install/index.ts", import.meta.url).href);
+    const { waitForCatalogRead } = await import(new URL("../../../../../../reference-implementation/server/connector-readiness.ts", import.meta.url).href);
+    const { default: Page } = await import("../sources/add/page.tsx");
+    const { CommandPaletteProvider } = await import("../components/command-palette.tsx");
+    const dir = mkdtempSync(join(tmpdir(), "catalog-page-clock-"));
+    const fileStore = createFileConnectorInstallStore(dir);
+    const store = scenario === "slow-high-water" ? { ...fileStore, getCatalogHighWater: async () => { await new Promise(resolve => setTimeout(resolve, 3000)); return fileStore.getCatalogHighWater(); } } : fileStore;
+    const service = createConnectorInstallService({ dataDir: dir, store, registerManifest: async () => undefined, catalogLoader: async () => await new Promise(() => undefined) });
+    catalogFetch = async () => {
+      try {
+        const read = service.catalogView({ retainUntilObserved: true });
+        let view: "loading" | { entries: readonly unknown[]; fresh: boolean };
+        try { view = await waitForCatalogRead(read); } catch (error) { service.releaseCatalogView(read); throw error; }
+        if (view !== "loading") { service.releaseCatalogView(read); }
+        return Response.json(view === "loading" ? { object: "connector_install_catalog", data: [], catalog_loading: true } : { object: "connector_install_catalog", data: view.entries, fresh: view.fresh }, { status: view === "loading" ? 202 : 200 });
+      } catch (error) {
+        if (!isRegistryUnreachable(error)) { throw error; }
+        return new Response("registry_unreachable", { status: 503 });
+      }
+    };
+    const page = () => Page({ searchParams: Promise.resolve({}) });
+    const render = (element: React.ReactElement) => renderToStaticMarkup(createElement(AppRouterContext.Provider, { value: { refresh: () => undefined } as never }, createElement(CommandPaletteProvider, null, element)));
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    try {
+      if (scenario === "fresh-install") {
+        // biome-ignore lint/complexity/noVoid: the in-progress install refresh is intentionally never settled.
+        void service.resolveManifestFromCatalog("github");
+        await new Promise(resolve => setImmediate(resolve));
+      }
+      const first = page();
+      await new Promise(resolve => setImmediate(resolve));
+      if (scenario === "slow-high-water") { t.mock.timers.tick(3000); await new Promise(resolve => setImmediate(resolve)); t.mock.timers.tick(2000); } else { t.mock.timers.tick(5000); }
+      assert.ok(render(await first).includes("Checking what can be installed"));
+      t.mock.timers.tick(scenario === "late-poll" ? 5000 : 500);
+      if (scenario === "late-poll") { await new Promise(resolve => setImmediate(resolve)); }
+      let second: React.ReactElement | undefined;
+      const pending = page().then(value => { second = value; });
+      await new Promise(resolve => setImmediate(resolve));
+      if (scenario !== "late-poll") { t.mock.timers.tick(4500); }
+      await new Promise(resolve => setImmediate(resolve));
+      assert.ok(second, "the page must finish at ten seconds from its first wait");
+      await pending;
+      assert.ok(render(second).includes("DataConnect needs the internet to add a data source. Check your connection, then try again."));
+    } finally { catalogFetch = undefined; rmSync(dir, { recursive: true, force: true }); }
+  });
+}

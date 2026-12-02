@@ -26,6 +26,7 @@ import { validateConnectorManifest } from "../server/connector-manifest-validati
 
 import {
   type ConnectorCatalogSnapshot,
+  type ConnectorCatalogView,
   type ConnectorCatalogEntry,
   ConnectorInstallTimeoutError,
   createConfigLimitedFetch,
@@ -3354,4 +3355,40 @@ test("restore transitions notify list readers while another restore remains pend
   } finally {
     rmSync(dataDir, { force: true, recursive: true });
   }
+});
+
+test("the catalog route retains a loading read until its failure is delivered", async (t) => {
+  type Handler = (req: { query?: Record<string, unknown> }, res: { status: (value: number) => unknown; json: (value: unknown) => unknown }) => Promise<void>;
+  const routes = new Map<string, Handler>();
+  const app = { get(path: string, ...args: unknown[]) { routes.set(path, args.at(-1) as Handler); return this; }, post() { return this; } };
+  let rejectRead!: (error: Error) => void;
+  const read = new Promise<ConnectorCatalogView>((_, reject) => { rejectRead = reject; });
+  let releases = 0;
+  let retained = false;
+  let status = 200;
+  mountOwnerConnectorInstall(app as never, {
+    readinessResolver: unusedReadinessResolver,
+    requireOwner: () => undefined,
+    requireToken: () => undefined,
+    handleError: () => assert.fail("unexpected error"),
+    pdppError: (_res: unknown, code: number) => { status = code; },
+    service: {
+      catalogView: (options: { retainUntilObserved?: boolean }) => { retained = options.retainUntilObserved === true; return read; },
+      releaseCatalogView: (released: Promise<ConnectorCatalogView>) => { assert.equal(released, read); releases += 1; },
+    },
+  } as never);
+  const res = { status(value: number) { status = value; return res; }, json() { return res; } };
+  const handler = routes.get("/v1/owner/connector-install/catalog");
+  assert.ok(handler);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const first = handler({ query: { bounded: "1" } }, res);
+  t.mock.timers.tick(5000);
+  await first;
+  assert.equal(status, 202);
+  assert.equal(retained, true);
+  assert.equal(releases, 0);
+  rejectRead(Object.assign(new Error("offline"), { name: "OciRegistryError", reason: "unverifiable" }));
+  await handler({ query: { bounded: "1" } }, res);
+  assert.equal(status, 503);
+  assert.equal(releases, 1);
 });

@@ -1041,7 +1041,8 @@ export class ConnectorAddInstallRefusal extends Error {
 export interface ConnectorInstallService {
   catalog: () => Promise<readonly ConnectorCatalogEntry[]>;
   /** Like `catalog`, plus whether the list is fresh and when it was fetched. */
-  catalogView?: () => Promise<ConnectorCatalogView>;
+  catalogView?: (options?: { retainUntilObserved?: boolean }) => Promise<ConnectorCatalogView>;
+  releaseCatalogView?: (read: Promise<ConnectorCatalogView>) => void;
   /** Last verified catalog for read-only projections. Does not refresh it. */
   peekVerifiedCatalog?: () => ConnectorCatalogView | null;
   /** Whether reconciliation has admitted an automatic restore for this connector. */
@@ -1112,6 +1113,9 @@ export function createConnectorInstallService(options: {
   const localSourceStore = options.localSourceStore || createFileLocalConnectorSourceStore(options.dataDir);
   const pendingRestores = new Map<string, { signal: AbortSignal | undefined }>();
   let catalogRefresh: Promise<ConnectorCatalogView> | undefined;
+  let catalogViewRefresh: Promise<ConnectorCatalogView> | undefined;
+  let catalogViewRetained = false;
+  let catalogViewFallback: ConnectorCatalogView | undefined;
   let verifiedCatalog: { view: ConnectorCatalogView; refreshAt: number } | undefined;
   const catalogTtlMs = options.catalogTtlMs ?? connectorCatalogTtlMs();
   const snapshotPath = join(dataDir, CATALOG_SNAPSHOT_FILE);
@@ -1125,6 +1129,7 @@ export function createConnectorInstallService(options: {
     const release = acquireCatalogStateLock(dataDir);
     try {
       const previousHighWater = await store.getCatalogHighWater();
+      signal?.throwIfAborted();
       const keptSnapshot = readCatalogSnapshotFile(dataDir);
       // The snapshot can advance before its mark write succeeds. Once kept,
       // its verified timestamp must also prevent a subsequent registry rollback.
@@ -1137,21 +1142,29 @@ export function createConnectorInstallService(options: {
           ? keptSnapshot.generatedAt
           : previousHighWater;
       const kept = keptWithinHighWater(keptSnapshot, previousHighWater);
+      if (bounded && !requireFresh && kept) {
+        catalogViewFallback = { entries: kept.entries, fetchedAt: kept.fetchedAt, fresh: false };
+      }
       if (!requireFresh && kept && Date.now() < quietUntil) {
         return { entries: kept.entries, fetchedAt: kept.fetchedAt, fresh: false };
       }
       let loaded: readonly ConnectorCatalogEntry[] | ConnectorCatalogSnapshot;
-      let waitMs = bounded || (kept && !requireFresh) ? fallbackWaitMs : null;
-      if (bounded && !requireFresh) {
-        waitMs = Math.min(fallbackWaitMs, CATALOG_OFFER_WAIT_MS);
-      }
+      const waitMs = bounded || (kept && !requireFresh) ? fallbackWaitMs : null;
       try {
-        loaded = await withinCatalogWait(
-          (isBounded, deadlineSignal) => options.catalogLoader
-            ? options.catalogLoader({ bounded: isBounded })
-            : loadCatalogFromPinnedCore(rollbackFloor, isBounded, waitMs, bounded && !requireFresh ? deadlineSignal : undefined),
-          waitMs
-        );
+        const read = (isBounded: boolean, deadlineSignal?: AbortSignal) => options.catalogLoader
+          ? options.catalogLoader({ bounded: isBounded })
+          : loadCatalogFromPinnedCore(rollbackFloor, isBounded, bounded && !requireFresh ? CATALOG_OFFER_WAIT_MS : waitMs, deadlineSignal);
+        if (bounded && !requireFresh && signal) {
+          signal.throwIfAborted();
+          loaded = await Promise.race([
+            read(true, signal),
+            new Promise<never>((_, reject) => {
+              signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+            }),
+          ]);
+        } else {
+          loaded = await withinCatalogWait(read, waitMs);
+        }
       } catch (error) {
         // Only "could not reach the registry" falls back. A verification
         // failure (signature, rollback, shape) must still fail.
@@ -1237,12 +1250,33 @@ export function createConnectorInstallService(options: {
       }
     }
   };
-  const catalogView = async (): Promise<ConnectorCatalogView> => {
+  const catalogView = ({ retainUntilObserved = false }: { retainUntilObserved?: boolean } = {}): Promise<ConnectorCatalogView> => {
     // Add a source reads on every render; a verified memory hit needs no lock or fetch.
-    if (verifiedCatalog && Date.now() < verifiedCatalog.refreshAt) {
-      return verifiedCatalog.view;
+    if (!catalogViewRefresh && verifiedCatalog && Date.now() < verifiedCatalog.refreshAt) {
+      return Promise.resolve(verifiedCatalog.view);
     }
-    return await refreshCatalog(false, true);
+    if (retainUntilObserved) { catalogViewRetained = true; }
+    if (!catalogViewRefresh) {
+      catalogViewFallback = undefined;
+      const read = withinCatalogWait(
+        (_bounded, signal) => refreshCatalog(false, true, signal),
+        Math.min(fallbackWaitMs, CATALOG_OFFER_WAIT_MS),
+        () => catalogViewFallback,
+      );
+      catalogViewRefresh = read;
+      const clearUnretained = () => {
+        if (!catalogViewRetained && catalogViewRefresh === read) { catalogViewRefresh = undefined; }
+      };
+      // biome-ignore lint/complexity/noVoid: cleanup handles both outcomes without creating an unhandled rejection.
+      void read.then(clearUnretained, clearUnretained);
+    }
+    return catalogViewRefresh;
+  };
+  const releaseCatalogView = (read: Promise<ConnectorCatalogView>): void => {
+    if (catalogViewRefresh === read) {
+      catalogViewRetained = false;
+      catalogViewRefresh = undefined;
+    }
   };
   const catalog = async (): Promise<readonly ConnectorCatalogEntry[]> => (await catalogView()).entries;
   const freshCatalog = async (lockedInstallSignal?: AbortSignal): Promise<readonly ConnectorCatalogEntry[]> => {
@@ -1666,6 +1700,7 @@ export function createConnectorInstallService(options: {
     addLocalSource: (sourcePath) => localSourceStore.add(sourcePath),
     catalog,
     catalogView,
+    releaseCatalogView,
     peekVerifiedCatalog: () => (registryReachFailure ? null : (verifiedCatalog?.view ?? null)),
     install,
     isConnectorRestorePending: (connectorId) => {
@@ -1820,12 +1855,20 @@ class CatalogWaitExpiredError extends Error {
   }
 }
 
-async function withinCatalogWait<T>(run: (bounded: boolean, signal?: AbortSignal) => Promise<T>, waitMs: number | null): Promise<T> {
+async function withinCatalogWait<T>(run: (bounded: boolean, signal?: AbortSignal) => Promise<T>, waitMs: number | null, onTimeout?: () => T | undefined): Promise<T> {
   if (waitMs === null) return run(false);
   let timer: ReturnType<typeof setTimeout> | undefined;
   const controller = new AbortController();
-  const expired = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => { controller.abort(); reject(new CatalogWaitExpiredError(waitMs)); }, waitMs);
+  const expired = new Promise<T>((complete, reject) => {
+    timer = setTimeout(() => {
+      controller.abort(new CatalogWaitExpiredError(waitMs));
+      const fallback = onTimeout?.();
+      if (fallback === undefined) {
+        reject(new CatalogWaitExpiredError(waitMs));
+      } else {
+        complete(fallback);
+      }
+    }, waitMs);
   });
   const work = run(true, controller.signal);
   work.catch(() => undefined);
