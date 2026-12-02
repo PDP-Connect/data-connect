@@ -2,42 +2,71 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict"
-import { mkdtemp, rm } from "node:fs/promises"
-import { homedir } from "node:os"
-import { join } from "node:path"
 import { test } from "node:test"
+import { expect } from "@playwright/test"
+import { chromium, type Page } from "playwright"
+// @ts-expect-error: plain JavaScript module without types.
+import { runOwnedHarness } from "../harness.mjs"
+import { pageChecks } from "./checks.ts"
 import { importantViewScenes } from "./scenes/important-views.ts"
-import { findChromium, shoot } from "./shoot.ts"
-import { consoleBuildId, repoRoot } from "./stack.ts"
+import { seedScene, signIn } from "./seed.ts"
+import { fillPath, findChromium, SIZES } from "./shoot.ts"
+import { consoleBuildId, releasePorts, repoRoot, startStack } from "./stack.ts"
 
-test("the large-account picker shows the whole approval title and distinguishable duration buttons on a phone", {
+const durationChoices = ["24 hours", "90 days", "1 year", "Until I remove it", "Pick a date"]
+
+async function checkPicker(page: Page) {
+  const { controlBorders, findings } = await page.evaluate(pageChecks, {
+    phone: true,
+    inspectControlBorders: '[aria-labelledby="duration-heading"] button',
+  })
+  assert.ok(controlBorders)
+  const { buttons, minimumContrast } = controlBorders
+  assert.deepEqual(buttons.map(button => button.name), durationChoices)
+  for (const { name, width, alpha, contrast } of buttons) {
+    assert.ok(width > 0, `"${name}" must draw a border (width ${width}px)`)
+    assert.ok(alpha > 0, `"${name}" must have a non-transparent border`)
+    assert.ok(contrast >= minimumContrast, `"${name}" border contrast ${contrast.toFixed(2)}:1, needs ${minimumContrast}:1`)
+  }
+  assert.deepEqual(findings.filter(finding => finding.rule === "cut-off" && finding.detail.includes("34 data sources")), [])
+}
+
+test("the large-account picker shows the whole title and visible duration borders on a phone", {
   skip: !consoleBuildId(repoRoot) && "no console build",
   timeout: 180_000,
 }, async () => {
   const scene = importantViewScenes.find(({ id }) => id === "approval-picker-large")
   assert.ok(scene)
-  const out = await mkdtemp(join(process.env.TEST_TMPDIR ?? join(homedir(), ".tmp"), "approval-picker-"))
+  const browser = await chromium.launch({ executablePath: findChromium() })
   try {
-    const { records, failures } = await shoot({
-      chromium: findChromium(),
-      codeRev: "test",
-      jobs: 1,
-      loading: false,
-      log: () => {},
-      out,
-      scenes: [scene],
-      sizes: ["phone"],
-      states: {},
-      themes: ["dark"],
+    const exitCode = await runOwnedHarness(async ({ root, launch, signal }: { root: string; launch: never; signal: AbortSignal }) => {
+      const stack = await startStack({ launch, root, signal })
+      const owner = await browser.newContext({ viewport: SIZES.phone, colorScheme: "dark", hasTouch: true })
+      try {
+        await owner.addInitScript("globalThis.__name = globalThis.__name || ((f) => f)")
+        await signIn(owner, stack)
+        const seeded = await seedScene(scene, stack, owner)
+        const page = await owner.newPage()
+        await page.goto(stack.baseUrl + fillPath(scene.pages[0]!.path, seeded), { waitUntil: "networkidle" })
+        await expect(page.getByRole("heading", { name: /34 data sources/ })).toBeVisible()
+        await checkPicker(page)
+
+        const shortest = page.getByRole("button", { name: "24 hours", exact: true })
+        await shortest.click()
+        await expect(shortest).toHaveAttribute("aria-pressed", "true")
+        await expect(page.getByText("It can read for up to 24 hours. After that it has to ask again.")).toBeVisible()
+        await checkPicker(page)
+      } finally {
+        await owner.close()
+        for (const proxy of stack.proxies) {
+          await new Promise<void>(resolve => proxy.server.close(() => resolve()))
+        }
+        releasePorts(stack.ports)
+      }
+      return 0
     })
-    assert.deepEqual(failures, [])
-    assert.equal(records.length, scene.pages.length)
-    const defects = records.flatMap(shot => shot.checks.filter(finding =>
-      (finding.rule === "cut-off" && finding.detail.includes("34 data sources")) ||
-      (finding.rule === "control-boundary" && /24 hours|90 days|1 year|Until I remove it|Pick a date/.test(finding.detail)),
-    ))
-    assert.deepEqual(defects.map(finding => finding.detail), [])
+    assert.equal(exitCode, 0)
   } finally {
-    await rm(out, { recursive: true, force: true })
+    await browser.close()
   }
 })

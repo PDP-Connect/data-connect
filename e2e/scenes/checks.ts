@@ -21,6 +21,10 @@ export interface Finding {
 
 export interface PageFacts {
   findings: Finding[]
+  controlBorders?: {
+    minimumContrast: number
+    buttons: { name: string; width: number; alpha: number; contrast: number }[]
+  }
   /** Top-level outline for the loading-screen comparison. */
   outline: { selector: string; box: [number, number, number, number] }[]
   title: string
@@ -28,7 +32,9 @@ export interface PageFacts {
   trail: string[]
 }
 
-export function pageChecks(phone: boolean): PageFacts {
+export function pageChecks(input: boolean | { phone: boolean; inspectControlBorders: string }): PageFacts {
+  const phone = typeof input === "boolean" ? input : input.phone
+  const minimumControlBorderContrast = 3
   const findings: Finding[] = []
   const vw = window.innerWidth
   const canvas = document.createElement("canvas")
@@ -67,6 +73,7 @@ export function pageChecks(phone: boolean): PageFacts {
     for (const layer of layers.reverse()) out = over(layer, out)
     return out
   }
+  const borderContrast = (color: number[], around: number[]) => ratio(over(color, around), around)
   const visible = (el: Element) => {
     const r = el.getBoundingClientRect()
     const s = getComputedStyle(el)
@@ -151,10 +158,10 @@ export function pageChecks(phone: boolean): PageFacts {
       // A transparent border draws nothing, so it is not an edge to measure.
       if (!rowSeparator(el) && width > 0 && s.borderTopStyle !== "none" && rgba(s.borderTopColor)[3] > 0.1) {
         const around = backdrop(el.parentElement ?? el)
-        const edge = ratio(over(rgba(s.borderTopColor), around), around)
+        const edge = borderContrast(rgba(s.borderTopColor), around)
         const fillColor = rgba(s.backgroundColor)
         const fill = fillColor[3] > 0.5 ? ratio(over(fillColor, around), around) : 1
-        if (edge < 3 && fill < 3) add("control-boundary", "medium", "L7", el, `border ${edge.toFixed(2)}:1 against its surroundings (needs 3): "${(text(el) || el.getAttribute("name") || el.tagName).slice(0, 60)}"`)
+        if (edge < minimumControlBorderContrast && fill < minimumControlBorderContrast) add("control-boundary", "medium", "L7", el, `border ${edge.toFixed(2)}:1 against its surroundings (needs ${minimumControlBorderContrast}): "${(text(el) || el.getAttribute("name") || el.tagName).slice(0, 60)}"`)
       }
     }
     if (ownText(el)) {
@@ -405,7 +412,20 @@ export function pageChecks(phone: boolean): PageFacts {
     .filter((el): el is Element => Boolean(el) && visible(el as Element))
     .slice(0, 8)
     .map(el => ({ box: box(el), selector: selector(el) }))
-  return { findings, outline, title, technical: frame?.getAttribute("data-page-kind") === "technical", trail }
+  const facts = { findings, outline, title, technical: frame?.getAttribute("data-page-kind") === "technical", trail }
+  if (typeof input === "boolean") return facts
+
+  const buttons = [...document.querySelectorAll(input.inspectControlBorders)].filter(visible).map(el => {
+    const style = getComputedStyle(el)
+    const color = rgba(style.borderTopColor)
+    return {
+      name: text(el),
+      width: parseFloat(style.borderTopWidth),
+      alpha: color[3],
+      contrast: borderContrast(color, backdrop(el.parentElement ?? el)),
+    }
+  })
+  return { ...facts, controlBorders: { minimumContrast: minimumControlBorderContrast, buttons } }
 }
 
 const ALLOWED_CODES = new Set(["e_mail"])
