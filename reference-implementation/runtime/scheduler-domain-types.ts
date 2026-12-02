@@ -181,6 +181,7 @@ export interface RunCancellationRegistration {
   readonly cancel: () => void;
   readonly connectorId: string;
   readonly connectorInstanceId: string;
+  readonly ownerSubjectId: string;
   readonly runId: string;
 }
 
