@@ -10,137 +10,60 @@
   owner presses a button, and no code or password until the server has
   proven the Server ID shown here.
 -->
-<html lang="en">
+<html lang="en" data-theme="system">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Connect to a server</title>
+    <link rel="stylesheet" href="desktop-ui-tokens.generated.css" />
+    <link rel="stylesheet" href="desktop-window.css" />
     <style>
-      :root {
-        color-scheme: light dark;
-      }
-      body {
-        margin: 0;
-        padding: 2rem;
-        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
-        background: Canvas;
-        color: CanvasText;
-      }
-      h1 {
-        margin: 0 0 0.5rem;
-        font-size: 1.15rem;
-      }
-      p {
-        margin: 0.4rem 0;
-        font-size: 0.9rem;
-        line-height: 1.45;
-        opacity: 0.85;
-      }
-      form {
-        display: grid;
-        gap: 0.8rem;
-        margin-top: 1.2rem;
-      }
-      label {
-        display: grid;
-        gap: 0.35rem;
-        font-size: 0.9rem;
-      }
       label.check {
         display: flex;
         align-items: center;
-        gap: 0.5rem;
+        gap: var(--gap-inline);
       }
-      input[type="text"],
-      input[type="password"] {
-        box-sizing: border-box;
-        width: 100%;
-        border: 1px solid color-mix(in srgb, CanvasText 25%, transparent);
-        border-radius: 6px;
-        padding: 0.6rem;
-        background: Canvas;
-        color: CanvasText;
-        font-size: 0.95rem;
-      }
-      button {
-        justify-self: start;
-        border: 1px solid color-mix(in srgb, CanvasText 25%, transparent);
-        border-radius: 6px;
-        padding: 0.5rem 1rem;
-        background: CanvasText;
-        color: Canvas;
-        font-size: 0.9rem;
-        cursor: pointer;
-      }
-      button.secondary {
-        background: Canvas;
-        color: CanvasText;
-      }
-      button:disabled {
-        opacity: 0.5;
-        cursor: default;
-      }
-      details {
-        font-size: 0.9rem;
-      }
+      label.check input { margin: 0; }
       details > div {
         display: grid;
-        gap: 0.6rem;
-        margin-top: 0.6rem;
+        gap: var(--gap-check);
+        margin-top: var(--gap-check);
       }
-      summary {
-        cursor: pointer;
-      }
+      summary { cursor: pointer; }
       .box {
         display: none;
-        border-radius: 6px;
-        padding: 0.6rem 0.8rem;
-        font-size: 0.85rem;
-        line-height: 1.45;
+        border-radius: var(--radius);
+        padding: var(--field-pad-block) var(--field-pad-inline);
+        font-size: var(--text-second);
+        line-height: var(--leading-second);
       }
-      .box.visible {
-        display: block;
-      }
-      #error {
-        border: 1px solid #d33;
-        color: #d33;
-      }
+      .box.visible { display: block; }
       #notice,
       #attached,
       #environment {
-        margin-top: 0.8rem;
-        border: 1px solid color-mix(in srgb, CanvasText 25%, transparent);
+        margin-top: var(--gap-stack);
+        border: var(--hairline) solid var(--border-strong);
       }
-      #attached button {
-        margin-top: 0.5rem;
-      }
+      #attached button { margin-top: var(--gap-inline); }
       #http-warning {
-        border: 1px solid #c80;
+        border: var(--hairline) solid var(--warning);
+        background: var(--warning-tint);
       }
-      #http-warning p {
-        margin: 0 0 0.4rem;
-      }
-      .hint {
-        font-size: 0.82rem;
-        opacity: 0.72;
-      }
+      #http-warning p { margin: 0 0 var(--gap-tight); }
       #target {
-        font-size: 0.85rem;
+        font-size: var(--text-second);
         word-break: break-all;
       }
       #confirm {
         display: none;
-        gap: 0.8rem;
+        gap: var(--gap-stack);
       }
-      #confirm.visible {
-        display: grid;
-      }
+      #confirm.visible { display: grid; }
       .facts {
         display: grid;
         grid-template-columns: max-content 1fr;
-        gap: 0.3rem 0.8rem;
+        gap: var(--gap-label) var(--gap-stack);
         margin: 0;
-        font-size: 0.9rem;
       }
       .facts dd {
         margin: 0;
@@ -148,10 +71,10 @@
       }
       .mono {
         font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-        letter-spacing: 0.04em;
       }
       #identity-changed {
-        border: 1px solid #d33;
+        border: var(--hairline) solid var(--destructive);
+        background: var(--destructive-tint);
       }
     </style>
   </head>
