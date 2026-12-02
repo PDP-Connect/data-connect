@@ -3,6 +3,8 @@
 
 const PRIVATE_172_ADDRESS = /^172\.(1[6-9]|2\d|3[01])\./;
 
+export const SERVER_ADDRESS_UNCHECKED = "DataConnect could not check how this server is reached.";
+
 export type AddressKind = "this-computer" | "private-network" | "public" | "unusable";
 
 /** Who can use an address: only this computer, only the owner's own network, or anyone on the internet. */

@@ -15,6 +15,7 @@ mock.module("server-only", { namedExports: {} });
 mock.module("next/navigation", { namedExports: { useRouter: () => ({ refresh() {} }), usePathname: () => "/settings", useSearchParams: () => new URLSearchParams() } });
 mock.module(new URL("../components/recordroom-shell-with-palette.tsx", import.meta.url).href, { namedExports: { RecordroomShellWithPalette: ({ children }: { children: React.ReactNode }) => createElement("main", null, children) } });
 mock.module(new URL("../lib/owner-credential-client.ts", import.meta.url).href, { namedExports: { hasValidLocalOwnerCredentialRevealProofCookie: live } });
+mock.module(new URL("../connect/load-server-address.ts", import.meta.url).href, { namedExports: { loadServerAddress: live } });
 mock.module(new URL("./settings-summary-data.ts", import.meta.url).href, { namedExports: { loadSettingsSummary: live } });
 mock.module(new URL("./owner-password-data.ts", import.meta.url).href, { namedExports: { loadOwnerPasswordSet: live, loadOwnerPasswordSource: live } });
 mock.module(new URL("./owner-sessions-data.ts", import.meta.url).href, { namedExports: { loadOwnerSessionInventory: live } });
@@ -46,7 +47,8 @@ for (const demo of settingsPracticeNames) {
     assert.ok(container.querySelector("#remote-access"), "keeps the #remote-access anchor");
     assert.ok(container.querySelector('a[href="/settings"]'), "links back to Settings");
     assert.equal(container.querySelector("details"), null);
-    if (demo.startsWith("server")) assert.match(text, /set by whoever runs this server|DataConnect is reached at/);
+    if (demo === "server-address") assert.match(text, /DataConnect is reached at https:\/\/maple\.example\.test/);
+    else if (demo.startsWith("server")) assert.match(text, /Server setup guide/);
     else assert.match(text, /Off|On|Turn on|Turning on|Needs your action|did not turn on|Choose your own password|Sign in|ngrok|lost track|may still|Connecting|Checked this computer/);
     if (demo === "off" || demo === "choose") assert.ok([...container.querySelectorAll("button")].some(b => b.textContent?.startsWith("Turn on")));
     if (demo === "desktop-fresh") { assert.doesNotMatch(text, /Step 1/); assert.match(text, /To turn on remote access, choose your own password first/); }

@@ -747,7 +747,7 @@ export const firstSyncWords = {
   importAgain: "Import another file",
   emptyImport: "No records were found in this file.",
   chooseDifferentFile: "Choose a different file",
-  importUpdate: "To update this data, import a newer export.",
+  importUpdate: "To add more, import another export. Older and newer exports both work.",
   resume: "Resume sync",
   setUpAgain: "Set up again",
   stopCopying: "Stop sync",

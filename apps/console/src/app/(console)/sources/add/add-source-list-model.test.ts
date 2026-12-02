@@ -40,6 +40,40 @@ test("the list shows only services that can be connected: sign-in, key, file, th
   assert.deepEqual(model.blocked.map((row) => row.displayName), ["WHOOP"]);
 });
 
+test("the picker offers a key only when the registered source declares one pasted key or token", () => {
+  const token = { env: ["SAMPLE_TOKEN"], label: "Access token", name: "secret", secret: true, type: "password" };
+  const password = { env: ["SAMPLE_PASSWORD"], label: "Password", name: "password", secret: true, type: "password" };
+  const username = { env: ["SAMPLE_USERNAME"], label: "Username", name: "username", type: "text" };
+  const template = {
+    connector_id: "ynab",
+    connector_modality: "api_network",
+    registration_status: "registered",
+    setup_plan: {
+      catalog_disposition: "static_secret_connect",
+      deployment_readiness: ynab.deploymentReadiness,
+      next_step_kind: "capture_static_secret",
+      owner_actionable: true,
+      setup_modality: "static_secret",
+      support_state: "supported",
+    },
+  };
+  const cases = [
+    ["personal_access_token", [token], "Enter a key"],
+    ["personal_access_token", [username, token], "Enter your sign-in details"],
+    ["username_password", [username, password], "Enter your sign-in details"],
+    ["password", [password], "Enter your sign-in details"],
+  ] as const;
+  for (const [kind, fields, label] of cases) {
+    const catalog = buildOwnerConnectorCatalog([{
+      connector_id: template.connector_id,
+      setup: { modality: "static_secret", credential_capture: { kind, fields } },
+    }], [template]);
+    const [row] = build({}, catalog).rows;
+    assert.equal(row?.method, label);
+    assert.equal(row?.action?.label, label);
+  }
+});
+
 // Design 6A: an existing service keeps an account action beside its setup verdict.
 test("an added service that cannot take a second account is still a row, and opens its own page", () => {
   const model = build({ amazon: ["cin_a"], whoop: ["cin_w"] });

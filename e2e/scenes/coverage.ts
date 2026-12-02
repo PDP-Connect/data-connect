@@ -49,7 +49,7 @@ export const coverage = {
     running: ["first-sync-queued", "first-sync-running"],
     unavailable: ["first-sync-result-read-failed"],
     unverified: ["first-sync-unverified"],
-    worked: ["first-sync-worked"],
+    worked: ["first-sync-worked", "first-sync-worked-file"],
   } satisfies Record<FirstSyncOutcome["kind"], Entry>,
   // Pages an owner meets most. These states have no console type to key on, so the keys are listed here.
   Home: {
@@ -65,6 +65,7 @@ export const coverage = {
   } satisfies Record<string, Entry>,
   AssistantHandoff: {
     "address unavailable to assistant": ["assistant-address-unreachable"],
+    "server address could not be checked": ["assistant-address-unchecked"],
     "waiting at forwarded public address": ["assistant-waiting"],
     "request pending": ["assistant-request-pending"],
     "request allowed": ["assistant-outcome-approved"],
@@ -111,6 +112,7 @@ export const coverage = {
     "file source before installation": ["add-picker-file-source"],
     "key storage missing": ["add-picker-key-storage"],
     "file rejected at the form": ["add-file-rejected"],
+    "sign-in details and single pasted key": ["add-credential-copy"],
     "setup form, key kind": ["add-key-form", "add-picker-first-key"],
     "setup form, sign-in kind": ["add-signin-form", "add-picker-first-signin"],
     "sign-in form submitted, browser opens": ["add-signin-form-submitted"],
@@ -124,6 +126,7 @@ export const coverage = {
     "remote access off": { none: "The scene server does not start DataConnect's background service, so Remote access shows \"background service isn't running\" (settings-default)" },
     "remote access on": { none: "Needs the background service (the remote-access embedding); a scene server has none, and a direct write would not be an honest state" },
     "earlier setup found": { none: "Needs the same background service" },
+    "self-hosted same-computer address": ["settings-default"],
     "service not running": ["settings-default"],
     "other sections": ["settings-sections"],
   } satisfies Record<string, Entry>,

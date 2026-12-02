@@ -10,14 +10,16 @@ import { StateMark } from "../components/state-mark.tsx";
 import { SIGNED_OUT_VERDICT, SignInAgainLink } from "../components/signed-out.tsx";
 import { Button, buttonClass } from "../components/button.tsx";
 import { waitingRequestLine } from "../grants/app-access-words.ts";
+import { keyStorageSetupGuide } from "../sources/add/connect-copy.ts";
 import { approvalAppName } from "@pdpp/display";
 import type { AppAccess } from "../grants/app-access.ts";
 import { type ReactNode, useState } from "react";
 import { approvedFromWait } from "./connect-status.ts";
 import { claudeCodeCommand } from "./assistant-instructions.ts";
 import { AssistantRows } from "./assistant-rows.tsx";
-import { assistantNeedsAddress, namedAssistantName, selectedAssistant } from "./assistants.ts";
-import { mcpEndpoint } from "./remote-access.ts";
+import { assistantNeedsAddress, assistantNeedsAddressKind, namedAssistantName, selectedAssistant } from "./assistants.ts";
+import { mcpEndpoint, SERVER_ADDRESS_UNCHECKED } from "./remote-access.ts";
+import type { ServerAddress } from "./server-address.ts";
 import { questionsForKinds } from "./questions.ts";
 import type { LatestAppRead } from "./use-connect-status.ts";
 import { QuestionRow } from "./question-row.tsx";
@@ -34,6 +36,7 @@ export function ConnectView({
   readFailed = false,
   signedOut = false,
   remoteAccess,
+  serverAddress,
   waited = [],
   outcome,
   onStartAgain,
@@ -49,12 +52,15 @@ export function ConnectView({
   /** The owner's session ended while this view stayed open. */
   signedOut?: boolean;
   remoteAccess?: ReactNode;
+  serverAddress?: ServerAddress | undefined;
   waited?: string[];
   onStartAgain?: () => void;
   outcome?: { state: "waiting" | "approved" | "refused" | "expired"; name: string | null; address: string | null; clientId?: string | null } | null;
 }) {
   const [showSetupSteps, setShowSetupSteps] = useState(false);
   const assistant = selectedAssistant(appId);
+  const loopbackServer = serverAddress?.kind === "this-computer";
+  const unknownServer = serverAddress?.kind === "unknown";
   if (signedOut) {
     return <TaskPage title={SIGNED_OUT_VERDICT} submit={<SignInAgainLink className={primaryActionClass} />} />;
   }
@@ -74,8 +80,13 @@ export function ConnectView({
         intro="Choose the assistant you use. It reads only what you allow."
       >
         <RowGroup label="Your assistant">
-          <AssistantRows />
+          <AssistantRows sameComputer={loopbackServer} />
         </RowGroup>
+        {unknownServer ? (
+          <RowGroup note={SERVER_ADDRESS_UNCHECKED}>
+            <Row external href={keyStorageSetupGuide} name="Server setup guide" />
+          </RowGroup>
+        ) : null}
       </TaskPage>
     );
   // The assistant chosen here selects instructions only. A request is shown as what it says it is, never matched to it.
@@ -200,22 +211,39 @@ export function ConnectView({
     );
   }
   const assistantName = namedAssistantName(assistant);
-  const blocked = assistantNeedsAddress(assistant.id, origin);
+  const blocked = serverAddress
+    ? serverAddress.kind === "unknown" || assistantNeedsAddressKind(assistant.id, serverAddress.kind)
+    : assistantNeedsAddress(assistant.id, origin);
   const steps: SetupStep[] = [];
-  if (blocked)
+  if (blocked) {
+    const explainLoopback = loopbackServer && assistantName !== undefined;
     steps.push({
-      title: `Get an address ${assistantName ?? "the app"} can reach`,
+      title: unknownServer ? "Check the server address" : `Get an address ${assistantName ?? "the app"} can reach`,
       state: "current",
       content: (
         <>
           <p className="rr-g-second">
             An address does not open your data. An app still has to ask, and you still have to allow it.
           </p>
-          {remoteAccess}
-          <Row name="Other ways" href="/settings/remote-access" />
+          {explainLoopback ? (
+            <>
+              <p className="rr-g-second">{assistantName} runs on the internet. It cannot reach an address that works only on this computer.</p>
+              <p className="rr-g-second">To use {assistantName}, give this server an address the internet can reach. The server setup guide shows how. If someone else runs this server, ask them.</p>
+            </>
+          ) : null}
+          {unknownServer ? <p className="rr-g-second">{SERVER_ADDRESS_UNCHECKED}</p> : null}
+          {remoteAccess ?? (
+            <RowGroup note={explainLoopback || unknownServer ? undefined : "If someone else runs this server, ask them."}>
+              <Row external href={keyStorageSetupGuide} name="Server setup guide" />
+            </RowGroup>
+          )}
+          {loopbackServer
+            ? <Row name="Use an assistant on this computer instead" href="/connect" />
+            : remoteAccess ? <Row name="Other ways" href="/settings/remote-access" /> : null}
         </>
       ),
     });
+  }
   steps.push({
     title: `Add DataConnect in ${assistant.name}`,
     state: blocked ? "later" : "current",
