@@ -531,6 +531,13 @@ export interface RuntimeRunConnectorOptions {
     connectorInstanceId: string | null;
     ownerSubjectId: string | null;
   }) => Promise<{ connectorId: string; connectorInstanceId: string; ownerSubjectId: string }>;
+  /**
+   * Wraps the one step that starts the connector executable. `launch` spawns
+   * synchronously and attaches the child's terminal observers before it
+   * returns, so a caller may hold a lock across it and refuse by throwing:
+   * nothing has started when it does.
+   */
+  withLaunchAuthority?: <T>(launch: () => T) => Promise<T>;
   /** Operator-owned logical connector-input bindings. */
   approvedEnvironmentBindings?: readonly ConnectorEnvironmentBinding[];
   /** Operator-authorized connector IDs that may receive ambient proxy aliases. */
@@ -3166,58 +3173,79 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
   // as before. `detached` here only changes the process-GROUP topology, not
   // ownership of the handle. This is a Linux/Docker runtime (no Windows
   // support anywhere in the tree), so the POSIX process-group semantics hold.
-  const proc = spawn(process.execPath, args, {
-    detached: true,
-    env: composeConnectorChildEnvironment({
-      ...(approvedEnvironmentBindings ? { approvedBindings: approvedEnvironmentBindings } : {}),
-      approvedProxyConnectorIds: approvedProxyConnectorIds ?? [],
-      connectionEnv: {
-        allowedKeys: Object.keys(staticSecretLaunchEnv),
-        connectorId,
-        kind: "connection",
-        values: staticSecretLaunchEnv,
-      } satisfies ConnectorConnectionEnvironment,
-      connectorId,
-      installedConnectorKeys,
-      explicitRunEnv: {
-        PDPP_CONNECTOR_ID: connectorId,
-        ...connectorInstanceEnv,
-        // Connectors built before PDPP_BLOB_UPLOAD_TOKEN read the blob upload
-        // credential from PDPP_OWNER_TOKEN. They get the same run-scoped
-        // credential under that name, never the owner bearer.
-        ...(blobUploadToken ? { PDPP_BLOB_UPLOAD_TOKEN: blobUploadToken, PDPP_OWNER_TOKEN: blobUploadToken } : {}),
-        PDPP_RS_URL: rsUrl,
-        ...streamingRegistrationEnv,
-        ...browserSurfaceLaunchEnv,
-        ...runAutomationEnv,
-        ...(hostBlobSpool ? { [HOST_BLOB_SPOOL_ENV]: hostBlobSpool.dir } : {}),
-      },
-      manifest,
-    }),
-    stdio: ["pipe", "pipe", "pipe"],
-  });
-
-  // Register terminal observation immediately after spawn, before any of the
-  // asynchronous pre-START work below. A fast connector can consume START,
-  // emit DONE, and exit before runConnector reaches its terminal handlers;
-  // listening only at the end of setup loses Node's one-shot `close` event and
-  // leaves the run pending forever. Buffer the first terminal event now and
-  // process it once the run-scoped state machine is ready.
+  // The spawn, its terminal observers and the process-group registration are
+  // one synchronous unit, so a caller holding a lock across `withLaunchAuthority`
+  // never leaves a started child without them.
   type ConnectorChildTerminalEvent =
     | { readonly code: number | null; readonly kind: "close" }
     | { readonly error: Error; readonly kind: "error" };
-  const childTerminalEvent = new Promise<ConnectorChildTerminalEvent>((resolve) => {
-    let observed = false;
-    const observe = (event: ConnectorChildTerminalEvent) => {
-      if (observed) {
-        return;
-      }
-      observed = true;
-      resolve(event);
-    };
-    proc.once("error", (error) => observe({ error, kind: "error" }));
-    proc.once("close", (code) => observe({ code, kind: "close" }));
-  });
+  const launchChild = () => {
+    const proc = spawn(process.execPath, args, {
+      detached: true,
+      env: composeConnectorChildEnvironment({
+        ...(approvedEnvironmentBindings ? { approvedBindings: approvedEnvironmentBindings } : {}),
+        approvedProxyConnectorIds: approvedProxyConnectorIds ?? [],
+        connectionEnv: {
+          allowedKeys: Object.keys(staticSecretLaunchEnv),
+          connectorId,
+          kind: "connection",
+          values: staticSecretLaunchEnv,
+        } satisfies ConnectorConnectionEnvironment,
+        connectorId,
+        installedConnectorKeys,
+        explicitRunEnv: {
+          PDPP_CONNECTOR_ID: connectorId,
+          ...connectorInstanceEnv,
+          // Connectors built before PDPP_BLOB_UPLOAD_TOKEN read the blob upload
+          // credential from PDPP_OWNER_TOKEN. They get the same run-scoped
+          // credential under that name, never the owner bearer.
+          ...(blobUploadToken ? { PDPP_BLOB_UPLOAD_TOKEN: blobUploadToken, PDPP_OWNER_TOKEN: blobUploadToken } : {}),
+          PDPP_RS_URL: rsUrl,
+          ...streamingRegistrationEnv,
+          ...browserSurfaceLaunchEnv,
+          ...runAutomationEnv,
+          ...(hostBlobSpool ? { [HOST_BLOB_SPOOL_ENV]: hostBlobSpool.dir } : {}),
+        },
+        manifest,
+      }),
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+
+    // Register terminal observation immediately after spawn, before any of the
+    // asynchronous pre-START work below. A fast connector can consume START,
+    // emit DONE, and exit before runConnector reaches its terminal handlers;
+    // listening only at the end of setup loses Node's one-shot `close` event and
+    // leaves the run pending forever. Buffer the first terminal event now and
+    // process it once the run-scoped state machine is ready.
+    const childTerminalEvent = new Promise<ConnectorChildTerminalEvent>((resolve) => {
+      let observed = false;
+      const observe = (event: ConnectorChildTerminalEvent) => {
+        if (observed) {
+          return;
+        }
+        observed = true;
+        resolve(event);
+      };
+      proc.once("error", (error) => observe({ error, kind: "error" }));
+      proc.once("close", (code) => observe({ code, kind: "close" }));
+    });
+
+    // Track this child's process group for the parent-exit sweep (see the
+    // `ownedConnectorChildPids` registry near the top of this module). The PID
+    // is the group leader because the child was spawned `detached`. It is
+    // removed again in `cleanupChildHandles` on every terminal path.
+    registerOwnedConnectorChild(proc.pid);
+
+    return { childTerminalEvent, proc };
+  };
+  let launched: ReturnType<typeof launchChild>;
+  try {
+    launched = opts.withLaunchAuthority ? await opts.withLaunchAuthority(launchChild) : launchChild();
+  } catch (error) {
+    hostBlobSpool?.dispose();
+    throw error;
+  }
+  const { childTerminalEvent, proc } = launched;
 
   // Group-aware termination. Because the child leads its own process group
   // (see `detached: true` above), signalling the NEGATIVE pid delivers to
@@ -3246,12 +3274,6 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       // Best-effort termination: the child may already have exited.
     }
   };
-
-  // Track this child's process group for the parent-exit sweep (see the
-  // `ownedConnectorChildPids` registry near the top of this module). The PID
-  // is the group leader because the child was spawned `detached`. It is
-  // removed again in `cleanupChildHandles` on every terminal path.
-  registerOwnedConnectorChild(proc.pid);
 
   // Closed-pipe defenses on the connector child stdio we own. Without
   // these, an EPIPE on `proc.stdin.write(...)` (child exited early) or on

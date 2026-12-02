@@ -21,6 +21,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 import {
   type BrowserSurfaceAllocator,
   type BrowserSurfaceLease,
@@ -47,6 +48,7 @@ import {
   assertConnectorLifecycleAvailable,
   connectorLifecycleDataDir,
   withConnectorLifecycleLock,
+  withConnectorLifecycleLockAfterRelease,
 } from "../server/connector-lifecycle-lock.ts";
 import { CONNECTOR_RUNTIME_OWNER_CLIENT_ID } from "../server/reference-local-defaults.ts";
 import {
@@ -4246,10 +4248,38 @@ export function createController(opts: ControllerOptions = {}): Controller {
   ): Promise<{ readonly connectorPath: string; readonly manifest: ConnectorManifest; readonly runSource?: ConnectorRunSource }> {
     await assertNotSourcePressureCoolingOff(connectorId, options);
 
+    const { connectorPath, manifest, runSource } = await resolveRunImplementation(connectorId, options);
+    if (!manifest) {
+      throw new ControllerError(`Unknown connector: ${connectorId}`, "not_found");
+    }
+    opts.browserSurfaceManifestManagedConnectors?.observe(connectorId, manifest);
+    if (!options.sourceWebhookEvent) {
+      assertNoConflictingActiveRun(key);
+      await assertNoConflictingDurableActiveRun(key);
+    }
+    if (!connectorPath) {
+      throw new ControllerError(
+        `No runnable connector implementation is available for ${connectorId}: no verified install is active, and its manifest is not a reference fixture`,
+        "connector_not_installed",
+        { connectorId }
+      );
+    }
+    return { connectorPath, manifest, ...(runSource ? { runSource } : {}) };
+  }
+
+  /**
+   * The code a run would start now, with its manifest. Both come from the same
+   * inspection of the active install, so an update cannot hand a run one
+   * version's manifest and another's entrypoint.
+   */
+  async function resolveRunImplementation(
+    connectorId: string,
+    options: RunNowOptions
+  ): Promise<{ connectorPath: string | null; manifest?: ConnectorManifest; runSource?: ConnectorRunSource }> {
     const activeLocalSource = await inspectActiveLocalConnectorSource(localSourceStore, connectorId);
     if (activeLocalSource.status === "invalid") {
       throw new ControllerError(
-        "Active developer-local connector source is invalid for " + connectorId + ": " + activeLocalSource.reason,
+        `Active developer-local connector source is invalid for ${connectorId}: ${activeLocalSource.reason}`,
         "connector_install_invalid"
       );
     }
@@ -4261,44 +4291,46 @@ export function createController(opts: ControllerOptions = {}): Controller {
         "connector_install_invalid"
       );
     }
-    const manifest =
-      activeLocalSource.status === "active"
-        ? (activeLocalSource.record.manifest as ConnectorManifest)
-        : activeInstall?.status === "active"
-        ? activeInstall.record.manifest as ConnectorManifest
-        : options.manifest ?? (await getConnectorManifest(connectorId));
-    if (!manifest) {
-      throw new ControllerError(`Unknown connector: ${connectorId}`, "not_found");
+    if (activeLocalSource.status === "active") {
+      return {
+        connectorPath: activeLocalSource.path,
+        manifest: activeLocalSource.record.manifest as ConnectorManifest,
+        runSource: { ...activeLocalSource.source, id: connectorId },
+      };
     }
-    opts.browserSurfaceManifestManagedConnectors?.observe(connectorId, manifest);
-    if (!options.sourceWebhookEvent) {
-      assertNoConflictingActiveRun(key);
-      await assertNoConflictingDurableActiveRun(key);
+    if (activeInstall?.status === "active") {
+      return { connectorPath: activeInstall.path, manifest: activeInstall.record.manifest as ConnectorManifest };
     }
-
-    // Use the same inspection result as the manifest. Re-reading active state
-    // through the resolver could combine a pre-update manifest with a
-    // post-update entrypoint.
-    const connectorPath =
-      activeLocalSource.status === "active"
-        ? activeLocalSource.path
-        : activeInstall?.status === "active"
-        ? activeInstall.path
-        : await Promise.resolve(resolveConnectorPath(connectorId, manifest, options));
-    if (!connectorPath) {
-      throw new ControllerError(
-        `No runnable connector implementation is available for ${connectorId}: no verified install is active, and its manifest is not a reference fixture`,
-        "connector_not_installed",
-        { connectorId }
-      );
-    }
+    const manifest = options.manifest ?? (await getConnectorManifest(connectorId));
     return {
-      connectorPath,
-      manifest,
-      ...(activeLocalSource.status === "active"
-        ? { runSource: { ...activeLocalSource.source, id: connectorId } }
-        : {}),
+      connectorPath: manifest ? ((await Promise.resolve(resolveConnectorPath(connectorId, manifest, options))) ?? null) : null,
+      ...(manifest ? { manifest } : {}),
     };
+  }
+
+  /**
+   * Runs under the connector lifecycle lock, immediately before the runtime
+   * spawns the child. Install and update take the same lock to publish a
+   * version, so none can land between this check and the spawn. Refusing
+   * here starts nothing.
+   */
+  function withRunLaunchAuthority(
+    connectorId: string,
+    admitted: { readonly connectorPath: string; readonly manifest: ConnectorManifest },
+    options: RunNowOptions
+  ): <T>(launch: () => T) => Promise<T> {
+    const lifecycleId = canonicalConnectorKey(connectorId) ?? connectorId;
+    return (launch) =>
+      withConnectorLifecycleLockAfterRelease(connectorLifecycleDataDir(), lifecycleId, async () => {
+        const current = await resolveRunImplementation(connectorId, options);
+        if (current.connectorPath !== admitted.connectorPath || !isDeepStrictEqual(current.manifest, admitted.manifest)) {
+          throw new ControllerError(
+            `Connector implementation changed before launch for ${connectorId}`,
+            "connector_install_invalid"
+          );
+        }
+        return launch();
+      });
   }
 
   /**
@@ -4676,6 +4708,10 @@ export function createController(opts: ControllerOptions = {}): Controller {
           ownerSubjectId: runOwnerSubjectId,
           ownerToken,
           state,
+          withLaunchAuthority: withRunLaunchAuthority(admittedConnectorId, { connectorPath, manifest }, {
+            ...options,
+            connectorInstanceId,
+          }),
           ...(scopedResources ? { scope: { streams: scopedResources } } : {}),
           automationMode: automationMetadata.automation_mode ?? null,
           blobUploadToken,
