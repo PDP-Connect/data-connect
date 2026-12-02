@@ -250,7 +250,7 @@ describe("run-projection rejects reports it cannot read as evidence", () => {
         name: "an empty-mutant report about a file this attempt did not select",
         bytes: JSON.stringify({
           schemaVersion: "1",
-          files: { "src/pages/home/index.tsx": { mutants: [] } },
+          files: { "src/lib/open-resource.ts": { mutants: [] } },
         }),
         says: "not about the code this attempt selected",
       },

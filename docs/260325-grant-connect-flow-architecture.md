@@ -6,14 +6,9 @@ updated: 2026-03-25
 
 # Grant + Connect Flow Architecture
 
-## Purpose
-
-Describe the current grant and connect flow as implemented in the app so route
-ownership, canonical inputs, auth handoff, and failure behavior are clear.
-
-This doc is intended to be architectural source of truth for the current flow.
-It replaces older transition docs that described intermediate auth and routing
-models.
+This document records the grant and connect flow in the retired desktop
+interface. For the current approval flow, see the [console consent page](../apps/console/src/app/consent/page.tsx)
+and the [data portability protocol spec](260121-data-portability-protocol-spec.md).
 
 ## Scope
 
@@ -222,14 +217,3 @@ If the user clicks Cancel on the consent screen:
 - demo sessions skip the real relay/builder/personal-server network path
 - non-grant connect entries may still use app-level context such as `appId`, but
   that is not the canonical contract for real grant sessions
-
-## Where to look
-
-- URL parsing/building: `src/lib/grant-params.ts`
-- Deep-link normalization: `src/hooks/use-deep-link.ts`
-- Connect orchestration: `src/pages/connect/use-connect-page.ts`
-- Grant orchestration: `src/pages/grant/use-grant-flow.ts`
-- Session Relay client: `src/services/sessionRelay.ts`
-- Builder verification: `src/services/builder.ts`
-- Personal Server client: `src/services/personalServer.ts`
-- Pending approval retry: `src/hooks/usePendingApproval.ts`

@@ -1,13 +1,9 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-//! The default tray agent and authenticated console webview.
+//! The desktop tray agent, staged reference stack, and authenticated console.
 //!
-//! This path owns the staged reference stack and the authenticated console
-//! webview, and runs by default. `DATACONNECT_LEGACY_STACK=1` opts a
-//! developer out, back to the legacy `main` window, kept only as a design
-//! reference. Explicit RI/console URLs remain an attach-only development
-//! escape hatch.
+//! Explicit RI/console URLs are supported for attach-only development.
 
 use crate::commands::process_supervisor::{
     allocate_loopback_port, loopback_port_range_is_free, EnvironmentSpec, EventSink,
@@ -416,20 +412,8 @@ fn tray_action_for_menu_id(id: &str) -> TrayAction {
     }
 }
 
-/// Return whether the legacy opt-out flag disables the unified stack, without
-/// treating any other value as a disable. Unified is the default; setting
-/// `DATACONNECT_LEGACY_STACK=1` is a deliberate developer opt-out kept for
-/// design reference, never a supported end-user path.
-pub(crate) fn disabled_for_value(value: Option<&str>) -> bool {
-    value == Some("1")
-}
-
-pub(crate) fn is_enabled() -> bool {
-    !disabled_for_value(std::env::var("DATACONNECT_LEGACY_STACK").ok().as_deref())
-}
-
 pub(crate) fn remote_access_configuration_supported() -> bool {
-    is_enabled() && !attach_mode()
+    !attach_mode()
 }
 
 fn browser_url_from_runtime_origin(console_origin: Option<&str>) -> Result<String, String> {
@@ -6409,14 +6393,6 @@ server.listen(Number(process.env.PORT), '127.0.0.1');
             ri_port,
             console_port,
         )
-    }
-
-    #[test]
-    fn legacy_stack_opt_out_requires_exact_one_flag() {
-        assert!(disabled_for_value(Some("1")));
-        assert!(!disabled_for_value(Some("0")));
-        assert!(!disabled_for_value(Some("true")));
-        assert!(!disabled_for_value(None));
     }
 
     #[test]
