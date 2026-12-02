@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { formatRelative } from "@pdpp/display";
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
+import { writtenRecordDay } from "../explore/record-calendar-day.ts";
 import { exploreRecordRow, exploreRecordSecond, isBareKindTitle } from "../explore/explore-presentation.ts";
 import { Row } from "./row.tsx";
 import { ConnectorMark } from "./connector-mark.tsx";
@@ -19,11 +20,12 @@ export function RecordRow({ entry, now, underDayHeading = false, clockTime, deta
   /** The page already says which kind this is (a kind is chosen), so the second line does not. */
   hideKind?: boolean;
 }) {
-  const row = exploreRecordRow(entry, now);
-  const relativeTime = Number.isFinite(Date.parse(entry.displayAt))
-    ? formatRelative(new Date(entry.displayAt), now)
+  const displayAt = entry.eventAt ?? entry.displayAt;
+  const row = exploreRecordRow({ ...entry, displayAt }, now);
+  const relativeTime = Number.isFinite(Date.parse(displayAt))
+    ? formatRelative(new Date(displayAt), now)
     : "Unknown time";
-  const time = underDayHeading ? null : relativeTime;
+  const time = underDayHeading ? null : writtenRecordDay(displayAt) ? row.time : relativeTime;
   const second = detail ?? exploreRecordSecond(entry, { account: account === undefined ? entry.connectionDisplayName ?? "Data source" : account ?? undefined, hideKind });
   return (
     <Row

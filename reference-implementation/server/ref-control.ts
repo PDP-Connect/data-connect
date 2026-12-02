@@ -1617,6 +1617,7 @@ function productRunHistoryToConnectorRunSummary(
   const facts = history.factsJson ?? null;
   const yieldCounts = productRunYieldCounts(history);
   const isLive = Boolean(activeRun && history.runId && activeRun.run_id === history.runId);
+  const orphaned = history.status === "running" && !isLive;
   let status: string = history.status;
   if (status === "running") {
     status = isLive ? "in_progress" : "failed";
@@ -1648,7 +1649,7 @@ function productRunHistoryToConnectorRunSummary(
     scheduler_managed: history.schedulerManaged === true,
     started_at: history.startedAt,
     status,
-    terminal_reason: history.terminalReason ?? null,
+    terminal_reason: orphaned ? "orphaned_started_run" : history.terminalReason ?? null,
     yield_counts_present: yieldCounts.present,
   };
 }
@@ -9908,6 +9909,7 @@ export async function getConsentRequestOutcome(approvalId: string): Promise<{
   name: string | null;
   address: string | null;
   clientId: string | null;
+  refusedByOwner?: true;
 } | null> {
   const row = await getPendingConsentRowByApprovalId(approvalId);
   if (!row) return null;
@@ -9921,7 +9923,13 @@ export async function getConsentRequestOutcome(approvalId: string): Promise<{
   else if (row.status === "expired" || (row.status === "pending" && new Date(String(row.expires_at)).getTime() <= Date.now())) state = "expired";
   else if (row.status === "pending") state = "waiting";
   else return null;
-  return { state, name: client?.display_name ?? null, address: client?.verified_domain ?? null, clientId: clientId ?? null };
+  return {
+    state,
+    name: client?.display_name ?? null,
+    address: client?.verified_domain ?? null,
+    clientId: clientId ?? null,
+    ...(state === "refused" && row.denied_at ? { refusedByOwner: true } : {}),
+  };
 }
 
 // ─── Records timeline ───────────────────────────────────────────────────────

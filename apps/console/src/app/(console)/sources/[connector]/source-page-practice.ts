@@ -219,7 +219,11 @@ function buildPracticeModel(
     const condition = { expires_at: null, id: "AttentionClear:otp_required", message: "Owner action is required before collection can continue.", observed_at: null, origin: "runtime", reason: "otp_required", remediation: null, sensitivity: "owner", severity: "blocked", status: "false", type: "AttentionClear" } as never;
     model.source = { ...model.source, owner_state: { ...fixtureValue(model.source.owner_state), resolver: "needs_owner" }, connection_health: { ...model.source.connection_health, conditions: [condition] }, rendered_verdict: { ...fixtureValue(model.source.rendered_verdict), required_actions: [action] } };
     model.connectionPrimaryAction = action;
-    model.activeRunId = "run-code";
+    const live = buildRecoveryDemoModel(11);
+    const runId = action.target.run_id;
+    model.source.last_run = { ...fixtureValue(live.source.last_run), run_id: runId };
+    model.overview = { ...model.overview, isRunning: true, lastRun: { ...fixtureValue(live.overview.lastRun), run_id: runId } };
+    model.activeRunId = runId;
   }
   if (state === "trouble-unknown") model.source = { ...model.source, owner_state: { ...fixtureValue(model.source.owner_state), resolver: "system_degraded" }, rendered_verdict: { ...fixtureValue(model.source.rendered_verdict), pill: { label: "Can't collect", tone: "red" } } };
   if (state === "strong-state-pending" || state === "archive-leftover") {
@@ -300,7 +304,7 @@ export function buildSourcePracticeModel(state: string): ConnectorPageModel | nu
     model.sourceInstances = state === "device-no-steps" ? [] : model.sourceInstances.map((device) => ({ ...device, records_pending: pending, outbox_diagnostics: { total: 0, pending: 0, dead_letter: 0 } }));
     if (state === "device-no-steps") model.providerOrigin = null;
   }
-  if (model.overview.isRunning) {model.source = {...model.source,owner_state:{...fixtureValue(model.source.owner_state),resolver:"collecting"}};}
+  if (model.overview.isRunning && model.source.owner_state?.resolver !== "needs_owner") {model.source = {...model.source,owner_state:{...fixtureValue(model.source.owner_state),resolver:"collecting"}};}
   if (state === "manual-only" && model.schedule) {model.schedule={...model.schedule,effective_mode:"manual"};model.source={...model.source,schedule:model.schedule};}
   if (state === "status-22" || state === "status-22-failed-last-run") model.manualUploadHref = `/connect/manual-upload/${model.connectorId}?connection_id=${model.connectionId}`;
   const counts = model.streams.map((stream) => stream.count_state === "stale" || stream.count_state === "unknown" || stream.count_state === "unobserved" ? null : stream.record_count);

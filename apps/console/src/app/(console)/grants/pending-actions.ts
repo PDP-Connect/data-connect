@@ -6,6 +6,7 @@
 import { redirect } from "next/navigation";
 import { requireDashboardAccess } from "../lib/dashboard-access.ts";
 import { approvePendingApproval, denyPendingApproval } from "../lib/operator-approvals.ts";
+import { refusedRequestHref } from "./refused-request-href.ts";
 
 function asString(value: FormDataEntryValue | null): string {
   return typeof value === "string" ? value.trim() : "";
@@ -78,5 +79,8 @@ export async function denyPendingApprovalAction(formData: FormData) {
     error = errorMessage(err);
   }
 
+  if (!error && kind === "consent") {
+    redirect(refusedRequestHref(approvalId));
+  }
   redirect(baseHref(error));
 }

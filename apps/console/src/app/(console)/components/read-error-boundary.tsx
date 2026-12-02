@@ -13,7 +13,7 @@ const RETRY_WINDOW_IDLE_MS = 60_000;
 
 export type ReadErrorProps = {
   error: Error & { digest?: string };
-  reset: () => void;
+  retry: () => void;
 };
 
 type ReadErrorOptions = {
@@ -24,7 +24,7 @@ type ReadErrorOptions = {
 /**
  * Quiet retries absorb an interrupted page response. A persistent failure
  * needs a visible message and a way to try again.
- * Call once at module scope so the counter survives a failed reset and
+ * Call once at module scope so the counter survives a failed retry and
  * each route has its own retry budget.
  */
 export function createReadErrorBoundary(pageName: string, options: ReadErrorOptions) {
@@ -32,7 +32,8 @@ export function createReadErrorBoundary(pageName: string, options: ReadErrorOpti
   const retryWindowExpired = (now: number) =>
     retryCounter.lastFailureAt !== null && now - retryCounter.lastFailureAt > RETRY_WINDOW_IDLE_MS;
 
-  return function ReadErrorBoundary({ error, reset }: ReadErrorProps) {
+  return function ReadErrorBoundary({ error, retry }: ReadErrorProps) {
+    // App Router retry refreshes the server data and clears the boundary together.
     const [gaveUp, setGaveUp] = useState(
       () => retryCounter.attempts >= MAX_QUIET_ATTEMPTS && !retryWindowExpired(Date.now())
     );
@@ -62,10 +63,10 @@ export function createReadErrorBoundary(pageName: string, options: ReadErrorOpti
           setGaveUp(true);
           return;
         }
-        reset();
+        retry();
       }, delay);
       return () => clearTimeout(id);
-    }, [gaveUp, reset, signedOut]);
+    }, [gaveUp, retry, signedOut]);
 
     if (!gaveUp && !signedOut) {
       return <ErrorFrame>{options.loading}</ErrorFrame>;
@@ -79,7 +80,7 @@ export function createReadErrorBoundary(pageName: string, options: ReadErrorOpti
           onRetry={() => {
             retryCounter.attempts = 0;
             setGaveUp(false);
-            reset();
+            retry();
           }}
           pageName={pageName}
         />

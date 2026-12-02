@@ -39,13 +39,23 @@
  */
 "use client";
 
+import { useViewerTimeZone } from "./use-viewer-time-zone.ts";
 import { Button } from "../components/button.tsx";
 import { ChosenFilter } from "../components/chosen-filter.tsx";
 import { FilterPill } from "../components/filter-pill.tsx";
 import { RecordRow } from "../components/record-row.tsx";
 import { StateMark } from "../components/state-mark.tsx";
 import { Search } from "lucide-react";
-import { IcInput, type ConnectorIconLike } from "@pdpp/brand-react";
+import {
+  IcDialog,
+  IcDialogBackdrop,
+  IcDialogClose,
+  IcDialogPopup,
+  IcDialogPortal,
+  IcDialogTrigger,
+  IcInput,
+  type ConnectorIconLike,
+} from "@pdpp/brand-react";
 import { humanizeFieldLabel } from "@pdpp/display";
 import {
   type ExplorerConnectionFacet,
@@ -73,6 +83,7 @@ import {
   Suspense,
   use,
   useState,
+  useSyncExternalStore,
   useTransition,
 } from "react";
 import { RecordInspector } from "../components/record-inspector.tsx";
@@ -164,6 +175,18 @@ import {
 } from "./explore-presentation.ts";
 import { useExploreNow } from "./explore-clock.tsx";
 import "./explore-page.css";
+
+const PHONE_FILTERS_QUERY = "(max-width: 860px)";
+
+function subscribeToFilterViewport(onChange: () => void) {
+  const media = window.matchMedia(PHONE_FILTERS_QUERY);
+  media.addEventListener("change", onChange);
+  return () => media.removeEventListener("change", onChange);
+}
+
+function usesPhoneFilters() {
+  return window.matchMedia(PHONE_FILTERS_QUERY).matches;
+}
 
 const EXPLORE_PATH_RE = /\/explore\/?$/;
 /** Split a query string on whitespace (used by zero-results token removal). */
@@ -1365,8 +1388,7 @@ function FeedControls({
   onToggleConnection,
   onToggleStream,
   onClearAll,
-  onOpenDataSources,
-  dataSourcesOpen,
+  dataSourcesControl,
   dateInitiallyOpen,
   showTimeSort,
   warnings,
@@ -1401,8 +1423,7 @@ function FeedControls({
   onToggleConnection: (id: string) => void;
   onToggleStream: (s: string) => void;
   onClearAll: () => void;
-  onOpenDataSources: () => void;
-  dataSourcesOpen: boolean;
+  dataSourcesControl: ReactNode;
   dateInitiallyOpen?: boolean;
   /**
    * Whether the inline newest/oldest TIME sort is legal for the active set.
@@ -1449,9 +1470,7 @@ function FeedControls({
             onClear={onClearRange}
             onPreset={onSetRange}
           />
-          <button aria-controls="explore-data-sources" aria-expanded={dataSourcesOpen} className="rr-x-toolbar-button" onClick={onOpenDataSources} type="button">
-            Data sources
-          </button>
+          {dataSourcesControl}
         </div>
       </div>
 
@@ -1593,8 +1612,6 @@ export function FacetRow({
         onClick={onToggle}
         type="button"
       >
-        {/* F8: facet names ellipsis in the 230px rail (…gmail.c…); a native title
-            makes the full connection/stream name recoverable on hover. */}
         <span
           className={["rr-x-facet__name", mono ? "rr-x-facet__name--mono" : "", leading ? "rr-x-facet__name--source" : ""].filter(Boolean).join(" ")}
           title={label}
@@ -1718,8 +1735,8 @@ function ConnectionFacets({
                 onToggleExclude={() => onToggleExclude(connection.connectionId)}
               />
               {kinds.length ? (
-                <details className="rr-x-source-group" open={selected.includes(connection.connectionId) || Boolean(query)}>
-                  <summary className="rr-x-source-group__summary">{kinds.length === 1 ? "1 type of data" : `${kinds.length} types of data`}</summary>
+                <div className="rr-x-source-group">
+                  <span className="rr-g-second">{kinds.length === 1 ? "1 type of data" : `${kinds.length} types of data`}</span>
                   <div className="rr-x-source-group__body">
                     {kinds.map((kind) => (
                       <FacetRow
@@ -1733,7 +1750,7 @@ function ConnectionFacets({
                       />
                     ))}
                   </div>
-                </details>
+                </div>
               ) : null}
             </div>
         ))}
@@ -2357,9 +2374,10 @@ function FeedBody({
   // With a kind chosen every row is that kind: no collapsed groups, no group heading, just the days.
   const kindChosen = data.selectedStreams.length > 0;
   const now = useExploreNow();
+  const zone = useViewerTimeZone(dayOffset);
   const past = useMemo(
-    () => (kindChosen ? groupFeedDaysNoBursts([...visibleFeed], now, dayOffset) : groupFeedWithBursts([...visibleFeed], now, dayOffset)),
-    [dayOffset, kindChosen, now, visibleFeed]
+    () => (kindChosen ? groupFeedDaysNoBursts([...visibleFeed], now, zone) : groupFeedWithBursts([...visibleFeed], now, zone)),
+    [kindChosen, now, visibleFeed, zone]
   );
   const rowContext = useMemo(() => {
     const perConnector = new Map<string, number>();
@@ -2373,7 +2391,7 @@ function FeedBody({
   }, [data.connections, kindChosen]);
   // Upcoming is ALREADY a collapsed disclosure — render its loaded records as a flat
   // day-bucketed list, NOT a second burst-collapse layer (the double-"expand" clunk).
-  const upcoming = useMemo(() => groupFeedDaysNoBursts([...data.upcoming], now, dayOffset), [dayOffset, data.upcoming, now]);
+  const upcoming = useMemo(() => groupFeedDaysNoBursts([...data.upcoming], now, zone), [data.upcoming, now, zone]);
   const upcomingCount = data.upcomingTotal;
   const loadMoreCursor =
     descriptorHasMore(data.descriptor) && descriptorNextCursor(data.descriptor)
@@ -2732,38 +2750,8 @@ export function ExploreCanvas({
   // Pending = a request is live (non-null key) and no band for THIS key has landed.
   const bucketBandPending = demoState === undefined && bucketRequestKey !== null && !(loadedBand && loadedBand.key === bucketRequestKey);
 
-  // The facet rail is a <details> that renders CLOSED (feed-first on phones).
-  // On wide viewports we open it so the disclosure state matches the always-
-  // shown desktop rail, and we keep it in sync across resizes. Desktop CSS
-  // force-shows the body regardless, so first paint never hides desktop facets.
-  const railRef = useRef<HTMLDetailsElement | null>(null);
-  const [sourcesSheetOpen, setSourcesSheetOpen] = useState(false);
-  useEffect(() => {
-    let cleanup: (() => void) | undefined;
-    withPresentRef(railRef.current, (rail) => {
-      const mql = window.matchMedia("(min-width: 861px)");
-      const sync = () => {
-        rail.open = mql.matches;
-      };
-      sync();
-      if (demoOpen === "data-sources") {
-        rail.open = true;
-      }
-      mql.addEventListener("change", sync);
-      cleanup = () => mql.removeEventListener("change", sync);
-    });
-    return cleanup;
-  }, [demoOpen]);
-  const openDataSources = useCallback(() => {
-    if (window.matchMedia("(min-width: 861px)").matches) {
-      document.getElementById("explore-data-sources")?.scrollIntoView({ block: "nearest" });
-      return;
-    }
-    withPresentRef(railRef.current, (rail) => {
-      rail.open = !rail.open;
-      setSourcesSheetOpen(rail.open);
-    });
-  }, []);
+  const [sourcesSheetOpen, setSourcesSheetOpen] = useState(demoOpen === "data-sources");
+  const phoneFilters = useSyncExternalStore(subscribeToFilterViewport, usesPhoneFilters, () => false);
 
   // The search input holds local text; server tokens commit on Enter, while
   // client-only operators filter live as you type.
@@ -3376,7 +3364,70 @@ export function ExploreCanvas({
   // Empty and failed feed states have no selected record or inspector.
   const feedStateOnly = demoState === "empty" || demoState === "failed" || (visibleFeed.length === 0 && data.upcomingTotal === 0 && !data.peek);
   const hasSelection = !feedStateOnly && data.peek !== null && data.peek !== undefined;
-  return (
+  const filters = (
+    <div className="rr-x-rail__body">
+      {!feedStateOnly && data.fromSearch && data.query && data.streamDoor ? (
+        <StreamDoorLink connectorIcons={connectorIcons} door={data.streamDoor} query={data.query} recordsBasePath={recordsBasePath} />
+      ) : null}
+      <SavedViewTabs
+        allHref={allViewHref}
+        currentHref={currentViewHref}
+        onNavigate={navigateToHref}
+      />
+      {data.connectionsPageError ? (
+        <div className="rr-s-toast" data-tone="error" role="alert">
+          <p>{EXPLORE_FAILED_MESSAGE}</p>
+          <StateMark tone="attention">{data.connectionsPageError}</StateMark>
+          <a href={connectionsFacetRestartHref(explorePath)}>Restart list</a>
+        </div>
+      ) : (
+        <>
+          <ConnectionFacets
+            connectorIcons={connectorIcons}
+            connections={data.connections}
+            groups={streamGroups}
+            countFor={countForConnection}
+            excluded={excludeConnectionIds}
+            onToggle={toggleConnection}
+            onToggleExclude={toggleExcludeConnection}
+            onToggleStream={toggleStream}
+            onToggleExcludeStream={toggleExcludeStream}
+            selected={selectedConnectionIds}
+          />
+          <div className="rr-x-facets__pager">
+            {data.connectionsPageIsPaged ? (
+              <a className="rr-x-facets__restart" href={connectionsFacetRestartHref(explorePath)}>
+                Restart
+              </a>
+            ) : null}
+            {data.connectionsPageHasMore && data.connectionsPageNextCursor ? (
+              <a
+                className="rr-x-facets__more"
+                href={connectionsFacetPageHref(explorePath, data.connectionsPageNextCursor)}
+              >
+                More data sources →
+              </a>
+            ) : null}
+          </div>
+        </>
+      )}
+    </div>
+  );
+
+  const dataSourcesControl = phoneFilters ? (
+    <IcDialogTrigger className="rr-x-toolbar-button" type="button">Data sources</IcDialogTrigger>
+  ) : (
+    <button
+      aria-controls="explore-data-sources"
+      className="rr-x-toolbar-button"
+      onClick={() => document.getElementById("explore-data-sources")?.scrollIntoView({ block: "nearest" })}
+      type="button"
+    >
+      Data sources
+    </button>
+  );
+
+  const canvas = (
     <div className={hasSelection ? "rr-x explore-page has-selection" : "rr-x explore-page"}>
       {/* ── In-page route progress bar ──
           A thin top bar shown while a soft same-route push is in flight (the
@@ -3393,88 +3444,20 @@ export function ExploreCanvas({
           top remains visible). `pendingKind !== "loadmore"` is the explicit gate. */}
       <RouteProgress active={isPending && pendingKind !== "loadmore"} />
 
-      {/* ── Facet rail ──
-          A <details> disclosure so the rail can FOLD on phones (≤860px): the
-          feed is the primary reading surface there. On desktop the disclosure is
-          forced open and its summary chrome is hidden (see components.css). */}
-      <details className="rr-x-rail" onToggle={(event) => setSourcesSheetOpen(event.currentTarget.open)} ref={railRef}>
-        <summary className="rr-x-rail__toggle">
-          <span className="rr-x-rail__toggle-label">Data sources</span>
-        </summary>
-        <button
-          aria-label="Close data sources"
-          className="rr-x-rail__scrim"
-          onClick={() => {
-            withPresentRef(railRef.current, (rail) => {
-              rail.open = false;
-              setSourcesSheetOpen(false);
-            });
-          }}
-          type="button"
-        />
-        <div className="rr-x-rail__body">
-          {!feedStateOnly && data.fromSearch && data.query && data.streamDoor ? (
-            <StreamDoorLink connectorIcons={connectorIcons} door={data.streamDoor} query={data.query} recordsBasePath={recordsBasePath} />
-          ) : null}
-          <SavedViewTabs
-            allHref={allViewHref}
-            currentHref={currentViewHref}
-            onNavigate={navigateToHref}
-          />
-          {data.connectionsPageError ? (
-            <div className="rr-s-toast" data-tone="error" role="alert">
-              <p>{EXPLORE_FAILED_MESSAGE}</p>
-              <StateMark tone="attention">{data.connectionsPageError}</StateMark>
-              <a href={connectionsFacetRestartHref(explorePath)}>Restart list</a>
+      {phoneFilters ? (
+        <IcDialogPortal keepMounted>
+          <IcDialogBackdrop className="rr-x-filter-backdrop" />
+          <IcDialogPopup aria-label="Data sources" aria-modal="true" className="explore-page rr-x-filter-sheet">
+            {filters}
+            {/* P1: sticky close affordance so users aren't trapped in the mobile rail */}
+            <div className="rr-x-rail__close">
+              <IcDialogClose className="rr-lens" type="button">Close filters ✕</IcDialogClose>
             </div>
-          ) : (
-            <>
-              <ConnectionFacets
-                connectorIcons={connectorIcons}
-                connections={data.connections}
-                groups={streamGroups}
-                countFor={countForConnection}
-                excluded={excludeConnectionIds}
-                onToggle={toggleConnection}
-                onToggleExclude={toggleExcludeConnection}
-                onToggleStream={toggleStream}
-                onToggleExcludeStream={toggleExcludeStream}
-                selected={selectedConnectionIds}
-              />
-              <div className="rr-x-facets__pager">
-                {data.connectionsPageIsPaged ? (
-                  <a className="rr-x-facets__restart" href={connectionsFacetRestartHref(explorePath)}>
-                    Restart
-                  </a>
-                ) : null}
-                {data.connectionsPageHasMore && data.connectionsPageNextCursor ? (
-                  <a
-                    className="rr-x-facets__more"
-                    href={connectionsFacetPageHref(explorePath, data.connectionsPageNextCursor)}
-                  >
-                    More data sources →
-                  </a>
-                ) : null}
-              </div>
-            </>
-          )}
-        </div>
-        {/* P1: sticky close affordance so users aren't trapped in the mobile rail */}
-        <div className="rr-x-rail__close">
-          <button
-            className="rr-lens"
-            onClick={() => {
-              withPresentRef(railRef.current, (rail) => {
-                rail.open = false;
-                setSourcesSheetOpen(false);
-              });
-            }}
-            type="button"
-          >
-            Close filters ✕
-          </button>
-        </div>
-      </details>
+          </IcDialogPopup>
+        </IcDialogPortal>
+      ) : (
+        <div className="rr-x-rail">{filters}</div>
+      )}
 
       {/* ── Feed ──
           While any navigation is in flight the region carries aria-busy (so
@@ -3530,8 +3513,7 @@ export function ExploreCanvas({
           selectedConnectionIds={selectedConnectionIds}
           selectedStream={selectedStreams.length === 1 ? (selectedStreams[0] ?? null) : null}
           selectedStreams={selectedStreams}
-          onOpenDataSources={openDataSources}
-          dataSourcesOpen={sourcesSheetOpen}
+          dataSourcesControl={dataSourcesControl}
           dateInitiallyOpen={demoOpen === "date"}
           showTimeSort={showTimeSort}
           streamCounts={streamCountsMap}
@@ -3640,5 +3622,11 @@ export function ExploreCanvas({
         streamRecordsHref={!feedStateOnly && data.peek ? buildStreamRecordsHref(recordsBasePath, data.peek) : null}
       />
     </div>
+  );
+
+  return (
+    <IcDialog modal open={phoneFilters && sourcesSheetOpen} onOpenChange={setSourcesSheetOpen}>
+      {canvas}
+    </IcDialog>
   );
 }

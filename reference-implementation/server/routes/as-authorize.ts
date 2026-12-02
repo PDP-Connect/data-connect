@@ -36,6 +36,7 @@ import type {
 import { buildAuthorizationResponseUrl } from "../authorization-response.ts";
 import { OWNER_CSRF_FIELD_NAME } from "../owner-csrf.ts";
 import { HOSTED_MCP_DEFAULT_GRANT_EXPIRY_ID, HOSTED_MCP_GRANT_EXPIRY_OPTIONS, resolveGrantExpiry } from "../hosted-mcp-grant-expiry.ts";
+import { isLocalMcpResource, withHostedMcpGrantVersion } from "../hosted-mcp-grant-version.ts";
 import {
   type StreamScopeError,
   type StreamScopeSelection,
@@ -316,6 +317,8 @@ export interface MountAsAuthorizeContext {
    * `issuer` for the request.
    */
   resolveIssuer: (req: RouteRequest) => string;
+  /** Resolves the same trusted public resource base as RS discovery. */
+  resolveTrustedResourceBase?: () => string | null;
   /** Resolves the public base URL from the request and any explicit override. */
   resolvePublicUrl: (req: RouteRequest, explicitBaseUrl: string | null) => string;
   /** Hosted-MCP selection parsers (from hosted-mcp-selection.js). */
@@ -735,8 +738,9 @@ async function initiateGrantAndRedirect(
     details = buildHostedMcpAuthorizationDetailsForConnector(connectorId, source);
   }
   const explicitBaseUrl = ctx.asPublicUrl || (ctx.ignoreAmbientPublicUrls ? null : (process.env.AS_PUBLIC_URL ?? null));
+  const hostedMcp = isLocalMcpResource(req.query?.resource, ctx.resolveTrustedResourceBase?.());
   const output = await ctx.consentStore.initiateGrant(
-    { authorization_details: details, client_id: pkce.clientId },
+    { authorization_details: hostedMcp ? withHostedMcpGrantVersion(details) : details, client_id: pkce.clientId },
     { baseUrl: ctx.resolvePublicUrl(req, explicitBaseUrl), nativeManifest: ctx.nativeManifest }
   );
   const deviceCode = ctx.consentStore.parseRequestUri(output.request_uri);
@@ -1111,7 +1115,7 @@ async function buildPackageAndRedirect(
   pkce: HostedMcpRedirect,
   ownerSubjectId: string,
   ctx: HostedMcpIssuingContext & Pick<MountAsAuthorizeContext,
-    "consentPickerCaps" | "consentUi" | "ensureCsrfToken" | "providerName"
+    "consentPickerCaps" | "consentUi" | "ensureCsrfToken" | "providerName" | "resolveTrustedResourceBase"
   >,
   client: OAuthClient,
   approval: HostedMcpApprovalLifecycle & { body: Record<string, unknown>; packageAccessMode: string }
@@ -1164,13 +1168,17 @@ async function buildPackageAndRedirect(
   // richer than the decision digest (it carries resolved instance_ids and the
   // minted entries verbatim) and bound into every child grant's `grant.issued`
   // spine event, so "what was resolved" stays reconstructable.
+  // Both picker submissions carry resource from the saved OAuth challenge.
+  const authorizationDetails = isLocalMcpResource(body.resource, ctx.resolveTrustedResourceBase?.())
+    ? withHostedMcpGrantVersion(acc.authorizationDetails)
+    : acc.authorizationDetails;
   const reviewDigest = computeHostedMcpPickerReviewDigest({
-    authorizationDetails: acc.authorizationDetails,
+    authorizationDetails,
     clientId: pkce.clientId,
   });
 
   const grant: HostedMcpGrant = {
-    authorizationDetails: acc.authorizationDetails,
+    authorizationDetails,
     clientId: pkce.clientId,
     connectionIds: acc.connectionIds,
     opts: { grantExpiresAt: expiryResult.expiresAt, reviewDigest },

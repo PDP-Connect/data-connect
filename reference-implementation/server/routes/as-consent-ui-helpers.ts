@@ -17,6 +17,7 @@
 
 import {
   approvalAccountLine,
+  approvalAppName,
   approvalBreadth,
   approvalConfirmation,
   approvalDistinctAccounts,
@@ -1977,7 +1978,7 @@ export function buildConsentClientDisplay(
   trustConfig: OperatorTrustConfig = EMPTY_OPERATOR_TRUST_CONFIG
 ): ConsentClientDisplay {
   const clientId = typeof client.client_id === "string" ? client.client_id : null;
-  const providedName = client.client_display?.name || null;
+  const providedName = client.client_display?.name?.trim() || null;
   const clientName = providedName || clientId || "Client application";
   const policyLinks = buildClientPolicyLinks(client.client_display);
   // What this server actually verified, if anything. Domain control for a
@@ -1994,7 +1995,7 @@ export function buildConsentClientDisplay(
     // client supplied at registration — a client-authored claim, not a fact.
     // An operator override may vouch for this client and supply the name it
     // vouches for, which outranks the self-asserted one.
-    const vouchedName = trust.operatorDisplayName || clientName;
+    const vouchedName = approvalAppName(trust.operatorDisplayName, clientName);
     return {
       clientFacts: [{ label: "Requesting app", value: vouchedName }],
       displayName: vouchedName,
@@ -2024,16 +2025,17 @@ export function buildConsentClientDisplay(
     { html: `<code><bdi>${ui.escapeHtml(identity)}</bdi></code>`, label: "Client identity" },
   ];
   const clientFacts: Array<{ label: string; value?: unknown; html?: string }> = [];
-  if (providedName && providedName !== identity) {
-    clientFacts.push({ label: "Self-described app name", value: providedName });
+  const selfDescribedName = providedName && providedName !== identity ? approvalAppName(providedName, "") : null;
+  if (selfDescribedName) {
+    clientFacts.push({ label: "Self-described app name", value: selfDescribedName });
   }
-  const resolvedDisplayName = clientName && clientName !== identity ? clientName : identity;
+  const resolvedDisplayName = approvalAppName(clientName, identity);
   return {
     clientFacts,
     // spec-core.md:673 — display the resolved name when available; the
     // client_id is only the fallback.
     displayName: resolvedDisplayName,
-    domainLabel: hostLabelFromClientId(clientId) ?? (identity === resolvedDisplayName ? null : identity),
+    domainLabel: hostLabelFromClientId(clientId) ?? (identity === clientName ? null : identity),
     isUnverified: !trust.isTrusted,
     // Monogram from the name the owner actually reads, so "ChatGPT" yields
     // `CH`, not a `C` derived from the URL string.
@@ -2041,7 +2043,7 @@ export function buildConsentClientDisplay(
     nameNotice,
     policyLinks,
     protocolFacts,
-    selfDescribedName: providedName && providedName !== identity ? providedName : null,
+    selfDescribedName,
     titleName: identity,
     verifiedDomain: trust.verifiedDomain,
   };
@@ -2079,7 +2081,7 @@ function buildReviewedClientFacts(client: ApprovalReviewClient): Array<{ label: 
   return [
     { label: "Client ID", value: client.client_id },
     { label: "Registration mode", value: client.registration_mode },
-    { label: "Display name", value: displayOptional(client.client_display?.name) },
+    { label: "Display name", value: approvalAppName(client.client_display?.name, "None") },
     { label: "Client URI", value: displayOptional(client.client_display?.uri) },
     { label: "Logo URI", value: displayOptional(client.client_display?.logo_uri) },
     { label: "Policy URI", value: displayOptional(client.client_display?.policy_uri) },

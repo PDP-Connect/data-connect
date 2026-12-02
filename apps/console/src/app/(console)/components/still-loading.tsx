@@ -14,7 +14,7 @@ export const STILL_LOADING_DELAY_MS = 8_000;
  * placeholder gets a plain sentence and a way to ask again. It is gone when the page arrives,
  * because the loading frame itself is.
  */
-export function StillLoading({ delayMs = STILL_LOADING_DELAY_MS }: { delayMs?: number }) {
+export function StillLoading({ delayMs = STILL_LOADING_DELAY_MS, message = "Still loading…" }: { delayMs?: number; message?: string | undefined }) {
   const [late, setLate] = useState(false);
   useEffect(() => {
     const id = setTimeout(() => setLate(true), delayMs);
@@ -23,7 +23,7 @@ export function StillLoading({ delayMs = STILL_LOADING_DELAY_MS }: { delayMs?: n
   if (!late) return null;
   return (
     <div className="rr-g-buttons" data-testid="still-loading">
-      <p role="status">Still loading…</p>
+      <p role="status">{message}</p>
       <Button onClick={() => window.location.reload()} tone="outlined" type="button">
         Try again
       </Button>

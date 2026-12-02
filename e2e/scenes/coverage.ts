@@ -36,6 +36,9 @@ type Entry = readonly (SceneId | WorldId)[] | { readonly none: string }
 const notYet = (how: string) => ({ none: `Not yet: ${how}` })
 
 export const coverage = {
+  Explore: {
+    "written and zoned record dates in list and detail": ["explore-calendar-days"],
+  } satisfies Record<string, Entry>,
   FirstSyncOutcome: {
     empty: ["first-sync-empty"],
     failed: ["first-sync-failed", "first-sync-failed-after-records", "first-sync-stopped"],
@@ -120,6 +123,9 @@ export const coverage = {
     "other sections": ["settings-sections"],
   } satisfies Record<string, Entry>,
   Apps: {
+    "named app waiting": ["app-request-on-apps"],
+    "expired request reopened": ["app-request-expired-review"],
+    "request just refused": ["app-request-refused-on-apps"],
     "none can read": ["apps-none"],
     "one app with a grant": ["apps-one-app", "app-access-detail"],
     "revoked grant": ["apps-access-revoked"],

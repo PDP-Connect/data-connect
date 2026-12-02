@@ -5,7 +5,7 @@ import { PendingButton } from "../../../components/pending-button.tsx";
 import { IcTimestamp } from "@pdpp/brand-react";
 import { approvalHeadline, approvalLabels, humanizeFieldLabel } from "@pdpp/display";
 import Link from "next/link";
-import { appSourceName, type AppSourceNamer } from "../../app-access.ts";
+import { appSourceName, pendingApprovalAppName, type AppSourceNamer } from "../../app-access.ts";
 import { ConnectorDetailsNotice } from "../../connector-details-notice.tsx";
 import { ConnectorMark } from "@/app/(console)/components/connector-mark.tsx";
 import { buttonClass } from "../../../components/button.tsx";
@@ -198,7 +198,7 @@ function BatchArtifactFacts({ artifact, connectorIcons, nameSource }: { artifact
           <dt className="text-muted-foreground">Subject</dt>
           <dd>{artifact.subject.id}</dd>
           <dt className="text-muted-foreground">Client</dt>
-          <dd>{artifact.client.client_display?.name ?? artifact.client.client_id}</dd>
+          <dd>{pendingApprovalAppName(artifact.client.client_display?.name, "") || artifact.client.client_id}</dd>
           <dt className="text-muted-foreground">Approved source indexes</dt>
           <dd>{artifact.approved_source_indexes.join(", ") || "None"}</dd>
           <dt className="text-muted-foreground">Source narrowing</dt>
@@ -319,7 +319,10 @@ export function ApprovalReview({
     }
   }
   const reviewHref = `/grants/approvals/${encodeURIComponent(detail.approval_id)}`;
-  const appName = detail.kind === "consent" ? detail.approval_review.client.client_display?.name?.trim() || "This app" : "This app";
+  const appName = pendingApprovalAppName(
+    detail.kind === "consent" ? client?.display_name ?? detail.approval_review.client.client_display?.name : null,
+    "This app"
+  );
   const artifact = detail.kind === "consent" ? detail.approval_review : undefined;
   const sources = artifact?.version === BATCH_ARTIFACT_VERSION ? artifact.sources.map(({ source }) => source) : [];
   const sourceNames = sources.map((source) => nameSource(source) || "this data source");
