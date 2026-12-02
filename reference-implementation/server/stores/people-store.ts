@@ -306,40 +306,70 @@ type AccessChange =
 	| { readonly kind: "changed"; readonly subjectId: string }
 	| { readonly kind: "forbidden" | "not_found" | "last_admin" | "invalid_state" };
 
-async function endPersonAccess(tx: FenceTransaction, person: PersonRecord, now: number): Promise<void> {
+function accessEndOperations(person: PersonRecord, now: number): Array<[string, readonly unknown[]]> {
+	const operations: Array<[string, readonly unknown[]]> = [];
+	const record = (sql: string, params: readonly unknown[] = []) => { operations.push([sql, params]); };
+
 	const subject = person.subjectId;
 	const at = new Date(now * 1000).toISOString();
-	await tx.exec("UPDATE owner_sessions SET revoked_at = ? WHERE subject_id = ? AND revoked_at IS NULL", [now, subject]);
+	record("UPDATE owner_sessions SET revoked_at = ? WHERE subject_id = ? AND revoked_at IS NULL", [now, subject]);
 	// Use the same refresh → token → grant write order as individual grant revocation.
-	await tx.exec("UPDATE oauth_refresh_tokens SET status = 'revoked', revoked_at = ? WHERE subject_id = ? AND status = 'active'", [at, subject]);
-	await tx.exec("UPDATE tokens SET revoked = TRUE WHERE subject_id = ? AND revoked = FALSE", [subject]);
-	await tx.exec("UPDATE grants SET status = 'revoked' WHERE subject_id = ? AND status = 'active'", [subject]);
-	await tx.exec("UPDATE grant_packages SET status = 'revoked', revoked_at = ? WHERE subject_id = ? AND status = 'active'", [at, subject]);
-	await tx.exec("DELETE FROM owner_device_auth WHERE subject_id = ?", [subject]);
-	await tx.exec("DELETE FROM pending_consents WHERE subject_id = ?", [subject]);
-	await tx.exec("DELETE FROM consent_challenges WHERE owner_subject_id = ?", [subject]);
-	await tx.exec("DELETE FROM people_invites WHERE inviter_id = ?", [person.personId]);
+	record("UPDATE oauth_refresh_tokens SET status = 'revoked', revoked_at = ? WHERE subject_id = ? AND status = 'active'", [at, subject]);
+	record("UPDATE tokens SET revoked = TRUE WHERE subject_id = ? AND revoked = FALSE", [subject]);
+	record("UPDATE grants SET status = 'revoked' WHERE subject_id = ? AND status = 'active'", [subject]);
+	record("UPDATE grant_packages SET status = 'revoked', revoked_at = ? WHERE subject_id = ? AND status = 'active'", [at, subject]);
+	record("DELETE FROM owner_device_auth WHERE subject_id = ?", [subject]);
+	record("DELETE FROM pending_consents WHERE subject_id = ?", [subject]);
+	record("DELETE FROM consent_challenges WHERE owner_subject_id = ?", [subject]);
+	record("DELETE FROM people_invites WHERE inviter_id = ?", [person.personId]);
 
-	await tx.exec("UPDATE device_enrollment_codes SET status = 'revoked', revoked_at = ? WHERE owner_subject_id = ? AND status = 'pending'", [at, subject]);
-	await tx.exec(
+	record("UPDATE device_enrollment_codes SET status = 'revoked', revoked_at = ? WHERE owner_subject_id = ? AND status = 'pending'", [at, subject]);
+	record(
 		`UPDATE device_ingest_credentials SET status = 'revoked', revoked_at = ?
 		 WHERE status = 'active' AND device_id IN (SELECT device_id FROM device_exporters WHERE owner_subject_id = ?)`,
 		[at, subject],
 	);
 	// The credentials and devices end. The sources and their checkpoints stay.
-	await tx.exec("UPDATE device_exporters SET status = 'revoked', revoked_at = ?, updated_at = ? WHERE owner_subject_id = ? AND revoked_at IS NULL", [at, at, subject]);
-	await tx.exec("UPDATE web_push_subscriptions SET revoked_at = ?, updated_at = ? WHERE owner_subject_id = ? AND revoked_at IS NULL", [at, at, subject]);
+	record("UPDATE device_exporters SET status = 'revoked', revoked_at = ?, updated_at = ? WHERE owner_subject_id = ? AND revoked_at IS NULL", [at, at, subject]);
+	record("UPDATE web_push_subscriptions SET revoked_at = ?, updated_at = ? WHERE owner_subject_id = ? AND revoked_at IS NULL", [at, at, subject]);
 
-	await tx.exec(
+	record(
 		`UPDATE client_event_queue SET status = 'dropped', last_error = 'person_inactive'
 		 WHERE status = 'pending' AND subscription_id IN (SELECT subscription_id FROM client_event_subscriptions WHERE subject_id = ?)`,
 		[subject],
 	);
-	await tx.exec(
+	record(
 		`UPDATE client_event_subscriptions SET status = 'deleted', updated_at = ?, disabled_at = ?, disabled_reason = 'person_inactive'
 		 WHERE subject_id = ? AND status <> 'deleted'`,
 		[at, at, subject],
 	);
+
+	return operations;
+}
+
+async function endPersonAccess(tx: FenceTransaction, person: PersonRecord, now: number): Promise<void> {
+	for (const [sql, params] of accessEndOperations(person, now)) await tx.exec(sql, params);
+}
+
+interface SqliteFenceTransaction {
+	exec: (sql: string, params?: readonly unknown[]) => number;
+	query: <T extends QueryResultRow>(sql: string, params?: readonly unknown[]) => T[];
+}
+
+export function withSqlitePeopleFence<T>(body: (tx: SqliteFenceTransaction) => T): Promise<T> {
+	const turn = sqliteFenceQueue.then(() => {
+	  const database = getDb();
+	  return database.transaction(() => body({
+	    exec: (sql, params = []) => database.prepare(sql).run(...params).changes,
+	    query: <T extends QueryResultRow>(sql: string, params: readonly unknown[] = []) => database.prepare(sql).all<T>(...params),
+	  })).immediate();
+	});
+	sqliteFenceQueue = turn.then(() => undefined, () => undefined);
+	return turn;
+}
+
+function endPersonAccessSqlite(tx: SqliteFenceTransaction, person: PersonRecord, now: number): void {
+	for (const [sql, params] of accessEndOperations(person, now)) tx.exec(sql, params);
 }
 
 export async function changePersonAccess(input: {
@@ -348,6 +378,40 @@ export async function changePersonAccess(input: {
 	/** Omitted only from the signed-in person's own delete route. */
 	readonly targetPersonId?: string;
 }): Promise<AccessChange> {
+	if (!isPostgresStorageBackend()) {
+		return await withSqlitePeopleFence((tx): AccessChange => {
+			const [actorRow] = tx.query<PersonRow>(
+				`SELECT ${PERSON_COLUMNS} FROM people WHERE subject_id = ? AND ${ACTIVE_PERSON}`,
+				[input.actorSubject],
+			);
+			const adminAction = input.targetPersonId !== undefined;
+			if (!actorRow || (adminAction && Number(actorRow.is_admin) !== 1)) return { kind: "forbidden" };
+			const [targetRow] = adminAction
+				? tx.query<PersonRow>(`SELECT ${PERSON_COLUMNS} FROM people WHERE person_id = ?`, [input.targetPersonId])
+				: [actorRow];
+			if (!targetRow || targetRow.purged_at !== null) return { kind: "not_found" };
+
+			const person = toPerson(targetRow);
+			const now = nowSeconds();
+			const active = person.removedAt === null && person.pausedAt === null;
+			if (input.action === "restore") {
+				if (active || (person.removedAt !== null && person.removedAt + PERSON_REMOVAL_RETENTION_SECONDS <= now)) {
+					return { kind: "invalid_state" };
+				}
+				endPersonAccessSqlite(tx, person, now);
+				tx.exec("UPDATE people SET removed_at = NULL, paused_at = NULL WHERE person_id = ?", [person.personId]);
+			} else {
+				if (person.removedAt !== null || (input.action === "pause" && !active)) return { kind: "invalid_state" };
+				if (active && person.isAdmin && !tx.query(`SELECT 1 FROM people WHERE person_id <> ? AND ${ACTIVE_ADMIN} LIMIT 1`, [person.personId]).length) return { kind: "last_admin" };
+				tx.exec(
+					"UPDATE people SET removed_at = ?, paused_at = ? WHERE person_id = ?",
+					[input.action === "remove" ? now : null, input.action === "pause" ? now : null, person.personId],
+				);
+				endPersonAccessSqlite(tx, person, now);
+			}
+			return { kind: "changed", subjectId: person.subjectId };
+	});
+	}
 	return await createPeopleStore().withPeopleWriteFence(["people"], async (tx) => {
 		const [actorRow] = await tx.query<PersonRow>(
 			`SELECT ${PERSON_COLUMNS} FROM people WHERE subject_id = ? AND ${ACTIVE_PERSON}`,
@@ -392,6 +456,28 @@ export async function setPersonAdmin(
 	// Serialize every write that can reduce the number of active admins. A
 	// conditional UPDATE alone on PostgreSQL can see a different admin's
 	// uncommitted demotion and allow both demotions to succeed.
+	if (!isPostgresStorageBackend()) {
+		return await withSqlitePeopleFence((tx): RoleChangeResult => {
+			const [actor] = tx.query(
+				`SELECT 1 FROM people WHERE subject_id = ? AND ${ACTIVE_ADMIN}`,
+				[adminSubject],
+			);
+			if (!actor) return "forbidden";
+			const [target] = tx.query<{ is_admin: number }>(
+				`SELECT is_admin FROM people WHERE person_id = ? AND ${ACTIVE_PERSON}`,
+				[personId],
+			);
+			if (!target) return "not_found";
+			if (!isAdmin && Number(target.is_admin) === 1 && !tx.query(`SELECT 1 FROM people WHERE person_id <> ? AND ${ACTIVE_ADMIN} LIMIT 1`, [personId]).length) {
+				return "last_admin";
+			}
+			tx.exec("UPDATE people SET is_admin = ? WHERE person_id = ?", [
+				isAdmin ? 1 : 0,
+				personId,
+			]);
+			return "changed";
+	});
+	}
 	return await createPeopleStore().withPeopleWriteFence(["people"], async (tx) => {
 		const [actor] = await tx.query(
 			`SELECT 1 FROM people WHERE subject_id = ? AND ${ACTIVE_ADMIN}`,

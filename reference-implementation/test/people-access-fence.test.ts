@@ -11,6 +11,7 @@ import {
   createSqliteConnectorInstanceStore,
 } from "../server/stores/connector-instance-store.ts";
 import { changePersonAccess, createPeopleStore, sqlAll } from "../server/stores/people-store.ts";
+import { peopleTest, registerCompletenessCheck } from "./helpers/people/known-red.ts";
 import { actAs, credentialActor, personActor } from "./helpers/people/actors.ts";
 import { type PeopleWorld, type Person, startPeopleWorld } from "./helpers/people/world.ts";
 
@@ -253,3 +254,22 @@ test("scheduled connection admission rejects paused and removed owners without f
     } finally { await sqlAll(`UPDATE people SET ${field} = NULL WHERE subject_id = ? RETURNING subject_id`, [B.subject]); }
   }
 });
+
+peopleTest("webhook-transport-removal-window", async () => {
+  const { B } = world.people;
+  await sqlAll("UPDATE client_event_subscriptions SET status = 'active' WHERE subscription_id = ? RETURNING subscription_id", [B.webhook.subscriptionId]);
+  await sqlAll("UPDATE client_event_queue SET status = 'pending', next_attempt_at = ? WHERE event_id = ? RETURNING event_id", ["2000-01-01T00:00:00.000Z", B.webhook.queuedEventId]);
+  let delivered = false;
+  const worker = createDeliveryWorker({
+    async transport() {
+      await sqlAll("UPDATE people SET removed_at = 1 WHERE subject_id = ? RETURNING subject_id", [B.subject]);
+      delivered = true;
+      return { bodyText: "", errorMessage: null, latencyMs: 0, statusCode: 200 };
+    },
+  });
+  try { await worker.tick(); }
+  finally { await sqlAll("UPDATE people SET removed_at = NULL WHERE subject_id = ? RETURNING subject_id", [B.subject]); }
+  assert.equal(delivered, false, "removed person's receiver got a delivery after removal");
+});
+
+registerCompletenessCheck("people-access-fence.test.ts");

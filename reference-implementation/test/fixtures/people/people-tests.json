@@ -186,6 +186,20 @@
 			"reason": "A live token minted with sign-in off can attach or keep delivering after the install gains a second active person.",
 			"slice": "S2 lane 2",
 			"status": "known_red"
+		},
+		"sqlite-fence-preserves-unrelated-write": {
+			"failsWith": "an unrelated write was rolled back",
+			"file": "people-write-fence.test.ts",
+			"reason": "An unrelated write made while the first-invite ownership check runs can be lost on SQLite if the check rolls back.",
+			"slice": "S3",
+			"status": "known_red"
+		},
+		"webhook-transport-removal-window": {
+			"failsWith": "removed person's receiver got a delivery after removal",
+			"file": "people-access-fence.test.ts",
+			"reason": "A removed person's receiver can get one more webhook containing their data after removal; there is no verified upper bound because the 10-second timeout starts after DNS resolution.",
+			"slice": "S3",
+			"status": "known_red"
 		}
 	}
 }

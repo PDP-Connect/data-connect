@@ -1,12 +1,14 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { isPostgresStorageBackend } from "./postgres-storage.ts";
 import { realpath, unlink } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
   createPeopleStore,
   PERSON_REMOVAL_RETENTION_SECONDS,
   sqlAll,
+  withSqlitePeopleFence,
 } from "./stores/people-store.ts";
 
 interface OwnedConnection {
@@ -34,13 +36,10 @@ export async function purgeExpiredPeople({
   const failures: unknown[] = [];
   for (const { subject_id: subject } of expired) {
     try {
-      const ready = await createPeopleStore().withPeopleWriteFence(["people"], async (tx) => {
-        const [person] = await tx.query(
-          "SELECT 1 FROM people WHERE subject_id = ? AND removed_at <= ? AND purged_at IS NULL",
-          [subject, cutoff]
-        );
-        return Boolean(person);
-      });
+      const checkReady = "SELECT 1 FROM people WHERE subject_id = ? AND removed_at <= ? AND purged_at IS NULL";
+      const ready = isPostgresStorageBackend()
+        ? await createPeopleStore().withPeopleWriteFence(["people"], async (tx) => Boolean((await tx.query(checkReady, [subject, cutoff]))[0]))
+        : await withSqlitePeopleFence((tx) => Boolean(tx.query(checkReady, [subject, cutoff])[0]));
       if (!ready) continue;
       // The deadline closes the bring-back route before any deletion is
       // attempted. Fragments go before their canonical connection; the
@@ -103,48 +102,59 @@ async function purgePersonUploads(subject: string, importBaseDir: string): Promi
   }
 }
 
-async function finishPurge(subject: string, cutoff: number, now: number): Promise<void> {
-  await createPeopleStore().withPeopleWriteFence(["people"], async (tx) => {
-    const [ready] = await tx.query(
-      `SELECT 1 FROM people WHERE subject_id = ? AND removed_at <= ? AND purged_at IS NULL
-       AND NOT EXISTS (SELECT 1 FROM connector_instances WHERE owner_subject_id = people.subject_id)`,
-      [subject, cutoff]
-    );
-    if (!ready) return;
-
+function purgeOperations(subject: string, now: number): Array<[string, readonly unknown[]]> {
+  const operations: Array<[string, readonly unknown[]]> = [];
+  const record = (sql: string, params: readonly unknown[]) => { operations.push([sql, params]); };
     const subscriptions = "SELECT subscription_id FROM client_event_subscriptions WHERE subject_id = ?";
-    await tx.exec(
+    record(
       `DELETE FROM client_event_attempts WHERE queue_id IN
        (SELECT queue_id FROM client_event_queue WHERE subscription_id IN (${subscriptions}))`,
       [subject]
     );
-    await tx.exec(`DELETE FROM client_event_queue WHERE subscription_id IN (${subscriptions})`, [subject]);
-    await tx.exec("DELETE FROM client_event_subscriptions WHERE subject_id = ?", [subject]);
-    await tx.exec("DELETE FROM device_enrollment_codes WHERE owner_subject_id = ?", [subject]);
-    await tx.exec("DELETE FROM device_exporters WHERE owner_subject_id = ?", [subject]);
-    await tx.exec("DELETE FROM web_push_subscriptions WHERE owner_subject_id = ?", [subject]);
-    await tx.exec("DELETE FROM owner_sessions WHERE subject_id = ?", [subject]);
-    await tx.exec("DELETE FROM consent_challenges WHERE owner_subject_id = ?", [subject]);
-    await tx.exec("DELETE FROM pending_consents WHERE subject_id = ?", [subject]);
-    await tx.exec("DELETE FROM owner_device_auth WHERE subject_id = ?", [subject]);
-    await tx.exec("DELETE FROM oauth_refresh_tokens WHERE subject_id = ?", [subject]);
-    await tx.exec("DELETE FROM tokens WHERE subject_id = ?", [subject]);
-    await tx.exec("DELETE FROM grant_packages WHERE subject_id = ?", [subject]);
-    await tx.exec("DELETE FROM grants WHERE subject_id = ?", [subject]);
-    await tx.exec("DELETE FROM pairwise_identity_handles WHERE subject_id = ?", [subject]);
-    await tx.exec("DELETE FROM manual_upload_artifacts WHERE owner_subject_id = ?", [subject]);
-    await tx.exec("DELETE FROM record_rejection_quota WHERE owner_subject_id = ?", [subject]);
+    record(`DELETE FROM client_event_queue WHERE subscription_id IN (${subscriptions})`, [subject]);
+    record("DELETE FROM client_event_subscriptions WHERE subject_id = ?", [subject]);
+    record("DELETE FROM device_enrollment_codes WHERE owner_subject_id = ?", [subject]);
+    record("DELETE FROM device_exporters WHERE owner_subject_id = ?", [subject]);
+    record("DELETE FROM web_push_subscriptions WHERE owner_subject_id = ?", [subject]);
+    record("DELETE FROM owner_sessions WHERE subject_id = ?", [subject]);
+    record("DELETE FROM consent_challenges WHERE owner_subject_id = ?", [subject]);
+    record("DELETE FROM pending_consents WHERE subject_id = ?", [subject]);
+    record("DELETE FROM owner_device_auth WHERE subject_id = ?", [subject]);
+    record("DELETE FROM oauth_refresh_tokens WHERE subject_id = ?", [subject]);
+    record("DELETE FROM tokens WHERE subject_id = ?", [subject]);
+    record("DELETE FROM grant_packages WHERE subject_id = ?", [subject]);
+    record("DELETE FROM grants WHERE subject_id = ?", [subject]);
+    record("DELETE FROM pairwise_identity_handles WHERE subject_id = ?", [subject]);
+    record("DELETE FROM manual_upload_artifacts WHERE owner_subject_id = ?", [subject]);
+    record("DELETE FROM record_rejection_quota WHERE owner_subject_id = ?", [subject]);
     const formerConnections = "SELECT connector_instance_id FROM connector_instance_tombstones WHERE owner_subject_id = ?";
-    await tx.exec(`DELETE FROM run_history WHERE connector_instance_id IN (${formerConnections})`, [subject]);
-    await tx.exec(`DELETE FROM spine_events WHERE subject_id = ? OR connector_instance_id IN (${formerConnections})`, [subject, subject]);
-    await tx.exec("DELETE FROM connector_instance_tombstones WHERE owner_subject_id = ?", [subject]);
+    record(`DELETE FROM run_history WHERE connector_instance_id IN (${formerConnections})`, [subject]);
+    record(`DELETE FROM spine_events WHERE subject_id = ? OR connector_instance_id IN (${formerConnections})`, [subject, subject]);
+    record("DELETE FROM connector_instance_tombstones WHERE owner_subject_id = ?", [subject]);
     // Keep only the inactive identity as a tombstone. For the original admin,
     // this also preserves the link to the install's adoption record.
-    await tx.exec(
+    record(
       `UPDATE people SET name = '', sign_in_name = NULL, verifier_json = NULL, recovery_code_hash = NULL,
                          last_signed_in_at = NULL, is_admin = 0, purged_at = ?
        WHERE subject_id = ?`,
       [now, subject]
     );
+  return operations;
+}
+
+const PURGE_READY = `SELECT 1 FROM people WHERE subject_id = ? AND removed_at <= ? AND purged_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM connector_instances WHERE owner_subject_id = people.subject_id)`;
+
+async function finishPurge(subject: string, cutoff: number, now: number): Promise<void> {
+  if (!isPostgresStorageBackend()) {
+    await withSqlitePeopleFence((tx) => {
+      if (!tx.query(PURGE_READY, [subject, cutoff])[0]) return;
+      for (const [sql, params] of purgeOperations(subject, now)) tx.exec(sql, params);
+    });
+    return;
+  }
+  await createPeopleStore().withPeopleWriteFence(["people"], async (tx) => {
+    if (!(await tx.query(PURGE_READY, [subject, cutoff]))[0]) return;
+    for (const [sql, params] of purgeOperations(subject, now)) await tx.exec(sql, params);
   });
 }

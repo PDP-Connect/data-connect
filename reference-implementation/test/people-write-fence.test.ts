@@ -2,6 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { fileURLToPath } from "node:url";
+import { peopleTest, registerCompletenessCheck } from "./helpers/people/known-red.ts";
 import { after, before, test } from "node:test";
 import {
   __setAdmissionPreCheckPhaseHookForTest,
@@ -99,3 +103,14 @@ test("the rejection store cannot write for a removed person", async () => {
     [B.connectionId],
   ), []);
 });
+
+peopleTest("sqlite-fence-preserves-unrelated-write", async () => {
+  const env: NodeJS.ProcessEnv = { ...process.env, PDPP_STORAGE_BACKEND: "sqlite" };
+  delete env.PDPP_TEST_POSTGRES_URL;
+  delete env.PDPP_DATABASE_URL;
+  delete env.DATABASE_URL;
+  const { stdout } = await promisify(execFile)(process.execPath, ["--import", "tsx", fileURLToPath(new URL("./helpers/people/sqlite-fence-probe.ts", import.meta.url))], { env });
+  assert.deepEqual(JSON.parse(stdout.trim()), [{ value: "survives" }], "an unrelated write was rolled back");
+});
+
+registerCompletenessCheck("people-write-fence.test.ts");
