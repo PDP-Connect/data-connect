@@ -1593,9 +1593,9 @@
 		"RS GET /v1/owner/connector-install/local-sources": {
 			"class": "admin",
 			"evidence": "read",
-			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
-			"result": "known_red",
-			"slice": "S3",
+			"note": "Names server folders and artifact paths, so it needs an admin's own session (requireInstallAdmin in server/index.ts; the caller sends the CSRF pair, as for a write): a person's session answers 403 and an owner token alone is refused (test/people-connector-install-person.test.ts, 'the local sources listing is for an admin's session only').",
+			"result": "refused",
+			"status": 403,
 			"readAuthority": "pending:S3"
 		},
 		"RS GET /v1/owner/connector-install/readiness": {

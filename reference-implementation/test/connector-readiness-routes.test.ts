@@ -203,6 +203,38 @@ test("the template list, the readiness endpoint and the enrollment route agree o
   });
 });
 
+for (const failing of ["listLocalSources", "installedConnectorIds"] as const) {
+  test("unfiltered mounted readiness reports a failed " + failing + " instead of a shorter complete-looking list", async () => {
+    const h = mountedHarness();
+    const service = {
+      catalog: async () => [],
+      installedConnectorIds: async () => {
+        if (failing === "installedConnectorIds") throw new Error("installed listing unavailable");
+        return ["fixture-installed"];
+      },
+      listLocalSources: async () => {
+        if (failing === "listLocalSources") throw new Error("local source listing unavailable");
+        return [{connectorKey:"fixture-local"}];
+      },
+      inspectSelected: async () => ({status:"none" as const}),
+    } as unknown as ConnectorInstallService;
+    const readinessResolver = createBrowserEnrollmentReadinessResolver({
+      installService:service,catalogTimeoutMs:10,checkHost:async () => ({ready:true}),
+    });
+    let reported: unknown;
+    mountOwnerConnectorInstall(h.app, {
+      service, readinessResolver,
+      handleError: (_res: unknown,error: unknown) => {reported = error;},
+      pdppError: () => {throw new Error("unexpected request rejection");},
+    } as unknown as Parameters<typeof mountOwnerConnectorInstall>[1]);
+    const handler = h.handlers.get("/v1/owner/connector-install/readiness");
+    assert.ok(handler);
+    await handler({query:{}},h.res);
+    assert.match(String((reported as Error | undefined)?.message), /unavailable/, "the failure reached the error path");
+    assert.equal(h.result().body, undefined, "no list was answered");
+  });
+}
+
 test("a published connector that is not installed is offered install and cannot be enrolled", async () => {
   await withStates({ browserHost: true }, async ({ asUrl, rsUrl, token }) => {
     const readiness = await readinessEndpoint(rsUrl, token, "acme-offered");

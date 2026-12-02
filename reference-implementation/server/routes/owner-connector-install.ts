@@ -89,11 +89,10 @@ async function readinessCandidateKeys(
   service: ConnectorInstallService,
   catalog: readonly ConnectorCatalogEntry[] | null
 ): Promise<string[]> {
+  // A listing that fails fails the request: a shorter list that looks complete is worse than an error.
   const [installed, local] = await Promise.all([
-    (service.installedConnectorIds?.() ?? service.status().then((records) => records.map((r) => r.connectorId))).catch(
-      () => []
-    ),
-    (service.listLocalSources?.() ?? Promise.resolve([])).catch(() => []),
+    service.installedConnectorIds?.() ?? service.status().then((records) => records.map((r) => r.connectorId)),
+    service.listLocalSources?.() ?? Promise.resolve([]),
   ]);
   return [
     ...new Set([
@@ -113,7 +112,7 @@ export function mountOwnerConnectorInstall(
   app: App,
   options: {
     readonly service: ConnectorInstallService;
-    /** Uninstall and developer-local sources: an admin's own session. */
+    /** Uninstall, developer-local sources and the listing of them (it names server folders): an admin's own session. */
     readonly requireAdmin: MiddlewareHandler;
     /** Install and update, which take only verified catalog artifacts: any signed-in person's own session. */
     readonly requirePerson: MiddlewareHandler;
@@ -318,7 +317,7 @@ export function mountOwnerConnectorInstall(
   app.get("/v1/owner/connector-install/catalog", ...guarded, catalogHandler);
   app.get("/v1/owner/connector-install/readiness", ...guarded, readinessHandler);
   app.get("/v1/owner/connector-install/status", ...guarded, statusHandler);
-  app.get("/v1/owner/connector-install/local-sources", ...guarded, localSourcesHandler);
+  app.get("/v1/owner/connector-install/local-sources", options.requireAdmin, localSourcesHandler);
   app.post("/v1/owner/connector-install/install", options.requirePerson, installHandler);
   app.post("/v1/owner/connector-install/update", options.requirePerson, updateHandler);
   app.post("/v1/owner/connector-install/uninstall", options.requireAdmin, uninstallHandler);
