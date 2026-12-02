@@ -207,32 +207,30 @@ export function snapshotContentAddressedSourceDeclarationFromLegacyConnectorMani
   });
 }
 
-/** Retain the admitted current-id fact and moved-from history in the canonical snapshot. */
+/** Retain the admitted current-id fact and strip the retired compatibility field. */
 export function retainCollectionSourceIdentity(
   declarationValue: unknown,
-  facts: { readonly declaredSourceId?: string; readonly legacySourceIds?: readonly string[] }
+  facts: { readonly declaredSourceId?: string }
 ): SourceDeclaration {
   const declaration = snapshotSourceDeclaration(declarationValue) as unknown as JsonObject;
   const extensions = isObject(declaration.extensions) ? declaration.extensions : {};
   const collection = isObject(extensions[COLLECTION_PROFILE_URI]) ? extensions[COLLECTION_PROFILE_URI] : {};
-  const existing = Array.isArray(collection.legacy_source_ids)
-    ? collection.legacy_source_ids.filter((value): value is string => typeof value === "string")
-    : [];
-  const legacySourceIds = [...new Set([...existing, ...(facts.legacySourceIds ?? [])])].sort();
-  const historyUnchanged = legacySourceIds.length === existing.length && existing.every((id) => legacySourceIds.includes(id));
+  const hasRetiredLegacyIds = Object.hasOwn(collection, "legacy_source_ids");
   const currentUnchanged = facts.declaredSourceId === undefined || facts.declaredSourceId === collection.declared_source_id;
-  if (historyUnchanged && currentUnchanged) {
+  if (currentUnchanged && !hasRetiredLegacyIds) {
     return declaration as unknown as SourceDeclaration;
   }
+
+  const retainedCollection = { ...collection };
+  delete retainedCollection.legacy_source_ids;
 
   const updated: JsonObject = {
     ...declaration,
     extensions: {
       ...extensions,
       [COLLECTION_PROFILE_URI]: {
-        ...collection,
+        ...retainedCollection,
         ...(facts.declaredSourceId === undefined ? {} : { declared_source_id: facts.declaredSourceId }),
-        ...(legacySourceIds.length === 0 ? {} : { legacy_source_ids: legacySourceIds }),
       },
     },
   };

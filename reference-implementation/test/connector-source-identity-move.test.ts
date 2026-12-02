@@ -2,19 +2,18 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Moving a legacy-projected source identity to a published declaration.
+ * Retiring a server-generated connector identity during verified installation.
  *
- * A historical projection may move under the same connector key when the admitted manifest names
- * the old identity as legacy, or the installer verifies the new declaration. Document provenance
- * never decides eligibility. Grants, package members and pairwise handles move together, and an
- * already-current or already-moved identity cannot be rebound.
+ * Only the exact `/connectors/<key>` source URI can move, and only when the installer verifies the
+ * new declaration. Document provenance never decides eligibility. Grants, package members,
+ * pairwise handles, and webhook deduplication rows move together; other source changes remain refused.
  *
  * Runs on SQLite, and on PostgreSQL 18 when PDPP_TEST_POSTGRES_URL is set.
  */
 
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -28,12 +27,18 @@ import { getConnectorActivation } from "../server/connector-install/activation-a
 import { installedConnectorManifestRegistration } from "../server/connector-install/manifest-registration.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
-import { COLLECTION_PROFILE_URI, snapshotContentAddressedSourceDeclarationFromLegacyConnectorManifest } from "../server/source-declaration-legacy-collection.ts";
+import { queryRecords } from "../server/records.ts";
+import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
+import {
+  COLLECTION_PROFILE_URI,
+  snapshotContentAddressedSourceDeclarationFromLegacyConnectorManifest,
+} from "../server/source-declaration-legacy-collection.ts";
 import { readCollectionProfileFixture } from "./helpers/installed-collection-profiles.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const KEY = "chatgpt";
+const READ_STREAM = "user";
 const LEGACY_SOURCE = `https://registry.pdpp.dev/connectors/${KEY}`;
 const DECLARED_SOURCE = `https://registry.pdpp.dev/sources/${KEY}`;
 const OTHER_SOURCE = "https://sources.example/other/identity-move";
@@ -44,6 +49,13 @@ const ALREADY_BOUND = /already bound to source/;
 const SHARED = /also retains/;
 const HANDLE_TAKEN = /pairwise handle is already issued/;
 const PROFILE_KEY_MISMATCH = /Connector profile identity does not match the catalog target/;
+
+test("connector manifests no longer advertise the retired legacy source identity field", () => {
+  const schema = JSON.parse(
+    readFileSync(new URL("../runtime/connector-manifest.schema.json", import.meta.url), "utf8")
+  ) as { properties?: Record<string, unknown> };
+  assert.equal("legacy_source_ids" in (schema.properties ?? {}), false);
+});
 
 type Backend = "sqlite" | "postgres";
 
@@ -132,7 +144,7 @@ function grantJson(grantId: string, sourceId: string): string {
     grant_id: grantId,
     issued_at: ISSUED_AT,
     source: { id: sourceId, kind: "connector" },
-    streams: [{ name: "items" }],
+    streams: [{ fields: ["id"], instance_ids: ["cin_move"], name: READ_STREAM }],
     subject: { id: "owner" },
     version: "0.1.0",
   });
@@ -144,6 +156,31 @@ function memberJson(sourceId: string): string {
 
 /** Rows that name the legacy source id, plus one grant that names another source and must not move. */
 async function seedReferences(backend: Backend): Promise<void> {
+  const now = new Date().toISOString();
+  await createRequestConnectorInstanceStore().upsert({
+    connectorId: KEY,
+    connectorInstanceId: "cin_move",
+    createdAt: now,
+    displayName: "Identity move",
+    ownerSubjectId: "owner",
+    sourceBinding: { identity: "identity-move" },
+    sourceBindingKey: "identity-move",
+    sourceKind: "account",
+    status: "active",
+    updatedAt: now,
+  });
+  if (backend === "postgres") {
+    await postgresQuery(
+      `INSERT INTO records(connector_id, connector_instance_id, stream, record_key, record_json, emitted_at, primary_key_text)
+       VALUES($1, 'cin_move', $2, 'record-kept-after-move', '{"id":"record-kept-after-move"}'::jsonb, $3, 'record-kept-after-move')`,
+      [KEY, READ_STREAM, now]
+    );
+  } else {
+    getDb().prepare(
+      `INSERT INTO records(connector_id, connector_instance_id, stream, record_key, record_json, emitted_at)
+       VALUES(?, 'cin_move', ?, 'record-kept-after-move', '{"id":"record-kept-after-move"}', ?)`
+    ).run(KEY, READ_STREAM, now);
+  }
   const grants: [string, string][] = [
     [GRANT_LEGACY, LEGACY_SOURCE],
     [GRANT_UNRELATED, UNRELATED_SOURCE],
@@ -171,6 +208,25 @@ async function seedReferences(backend: Backend): Promise<void> {
        VALUES('issuer-move', 'owner', 'client-move', 'grantor', $1, 'internal-move', 'handle-move')`,
       [LEGACY_SOURCE]
     );
+    await postgresQuery(
+      `INSERT INTO pairwise_as_instance_authority(subject_id, internal_instance_id, canonical_source_id, declaration_version)
+       VALUES('owner', 'cin_move', $1, 'v1')`,
+      [LEGACY_SOURCE]
+    );
+    await postgresQuery(
+      `INSERT INTO pairwise_as_instance_authority_versions(subject_id, internal_instance_id, canonical_source_id, declaration_version)
+       VALUES('owner', 'cin_move', $1, 'v1')`,
+      [LEGACY_SOURCE]
+    );
+    await postgresQuery(
+      `INSERT INTO source_webhook_events(source_id, event_id, body_hash, received_at) VALUES($1, 'event-move', 'hash', $2)`,
+      [LEGACY_SOURCE, ISSUED_AT]
+    );
+    await postgresQuery(
+      `INSERT INTO source_webhook_run_receipts(source_id, event_id, body_hash, connector_id, connector_instance_id, owner_subject_id, action, run_id, trace_id, started_at)
+       VALUES($1, 'event-move', 'hash', $2, 'cin_move', 'owner', 'schedule_run', 'run-move', 'trace-move', $3)`,
+      [LEGACY_SOURCE, KEY, ISSUED_AT]
+    );
     return;
   }
   const db = getDb();
@@ -193,6 +249,19 @@ async function seedReferences(backend: Backend): Promise<void> {
     `INSERT INTO pairwise_identity_handles(issuer, subject_id, client_id, kind, source_id, internal_id, handle)
      VALUES('issuer-move', 'owner', 'client-move', 'grantor', ?, 'internal-move', 'handle-move')`
   ).run(LEGACY_SOURCE);
+  db.prepare(
+    `INSERT INTO pairwise_as_instance_authority(subject_id, internal_instance_id, canonical_source_id, declaration_version)
+     VALUES('owner', 'cin_move', ?, 'v1')`
+  ).run(LEGACY_SOURCE);
+  db.prepare(
+    `INSERT INTO pairwise_as_instance_authority_versions(subject_id, internal_instance_id, canonical_source_id, declaration_version)
+     VALUES('owner', 'cin_move', ?, 'v1')`
+  ).run(LEGACY_SOURCE);
+  db.prepare("INSERT INTO source_webhook_events(source_id, event_id, body_hash, received_at) VALUES(?, 'event-move', 'hash', ?)").run(LEGACY_SOURCE, ISSUED_AT);
+  db.prepare(
+    `INSERT INTO source_webhook_run_receipts(source_id, event_id, body_hash, connector_id, connector_instance_id, owner_subject_id, action, run_id, trace_id, started_at)
+     VALUES(?, 'event-move', 'hash', ?, 'cin_move', 'owner', 'schedule_run', 'run-move', 'trace-move', ?)`
+  ).run(LEGACY_SOURCE, KEY, ISSUED_AT);
 }
 
 interface References {
@@ -246,6 +315,16 @@ async function readReferences(backend: Backend): Promise<References> {
   };
 }
 
+async function readExistingGrant(backend: Backend): Promise<Record<string, unknown>> {
+  const row = backend === "postgres"
+    ? (await postgresQuery<{ grant_json: unknown }>("SELECT grant_json FROM grants WHERE grant_id = $1", [GRANT_LEGACY])).rows[0]
+    : getDb().prepare("SELECT grant_json FROM grants WHERE grant_id = ?").get(GRANT_LEGACY) as { grant_json: string };
+  assert.ok(row);
+  return typeof row.grant_json === "string"
+    ? JSON.parse(row.grant_json) as Record<string, unknown>
+    : row.grant_json as Record<string, unknown>;
+}
+
 const UNMOVED: References = {
   grant: LEGACY_SOURCE,
   handle: LEGACY_SOURCE,
@@ -254,9 +333,28 @@ const UNMOVED: References = {
 };
 
 /** The connector as an instance registered it before declarations: the legacy projection of its manifest. */
-async function seedLegacyConnector(backend: Backend, manifestUri = LEGACY_SOURCE): Promise<void> {
-  await registerConnector({ ...profileFor("0.9.0", manifestUri), legacy_source_ids: [LEGACY_SOURCE] });
-  assert.deepEqual(await retained(), { id: LEGACY_SOURCE, publisher: LEGACY_PUBLISHER });
+async function seedHistoricalProjection(
+  backend: Backend,
+  sourceId = LEGACY_SOURCE,
+  manifestUri = LEGACY_SOURCE
+): Promise<void> {
+  const profile = profileFor("0.9.0", manifestUri);
+  const manifest = {
+    ...profile,
+    connector_id: KEY,
+    connector_key: KEY,
+    source_declaration: snapshotContentAddressedSourceDeclarationFromLegacyConnectorManifest(profile, {
+      connectorImplementationId: `https://implementations.example/connectors/${KEY}`,
+      publisherId: LEGACY_PUBLISHER,
+      sourceId,
+    }),
+  };
+  if (backend === "postgres") {
+    await postgresQuery("INSERT INTO connectors(connector_id, manifest) VALUES($1, $2::jsonb)", [KEY, JSON.stringify(manifest)]);
+  } else {
+    getDb().prepare("INSERT INTO connectors(connector_id, manifest) VALUES(?, ?)").run(KEY, JSON.stringify(manifest));
+  }
+  assert.deepEqual(await retained(), { id: sourceId, publisher: LEGACY_PUBLISHER });
   await seedReferences(backend);
 }
 
@@ -279,6 +377,17 @@ async function withDataDir(run: (dataDir: string) => Promise<void>): Promise<voi
 
 const SCENARIOS: Array<{ name: string; run: (backend: Backend) => Promise<void> }> = [
   {
+    name: "a verified install cannot move a real retained source identity",
+    run: (backend) => withDataDir(async (dataDir) => {
+      await seedHistoricalProjection(backend, OTHER_SOURCE);
+      assert.equal((await retained()).id, OTHER_SOURCE);
+      const declared = versionWith("1.0.0", DECLARED_SOURCE);
+      const { service } = serviceFor(dataDir, [declared]);
+      await assert.rejects(() => service.install(KEY, declared.entry.digest), ALREADY_BOUND);
+      assert.equal((await retained()).id, OTHER_SOURCE);
+    }),
+  },
+  {
     name: "a same-key update cannot overwrite an admitted current source.id",
     run: async () => {
       await registerConnector({ ...profileFor("1.0.0"), source: { id: DECLARED_SOURCE } });
@@ -290,27 +399,9 @@ const SCENARIOS: Array<{ name: string; run: (backend: Backend) => Promise<void> 
     },
   },
   {
-    name: "a declared historical alias moves independently of document provenance",
-    run: async (backend) => {
-      await seedLegacyConnector(backend, "https://documents.example/legacy-profile.json");
-      await registerConnector({
-        ...profileFor("1.0.0", "https://documents.example/current-profile.json"),
-        legacy_source_ids: [LEGACY_SOURCE],
-        source: { id: DECLARED_SOURCE },
-      });
-      assert.equal((await retained()).id, DECLARED_SOURCE);
-      assert.deepEqual(await readReferences(backend), {
-        grant: DECLARED_SOURCE,
-        handle: DECLARED_SOURCE,
-        member: DECLARED_SOURCE,
-        unrelatedGrant: UNRELATED_SOURCE,
-      });
-    },
-  },
-  {
-    name: "a verified declaration moves a historical identity independently of document provenance",
+    name: "a verified declaration moves the synthetic identity independently of document provenance",
     run: (backend) => withDataDir(async (dataDir) => {
-      await seedLegacyConnector(backend, "https://documents.example/legacy-profile.json");
+      await seedHistoricalProjection(backend, LEGACY_SOURCE, "https://documents.example/legacy-profile.json");
       const declared = versionWith("1.0.0", DECLARED_SOURCE, "https://documents.example/current-profile.json");
       const { service } = serviceFor(dataDir, [declared]);
       await service.install(KEY, declared.entry.digest);
@@ -336,7 +427,6 @@ const SCENARIOS: Array<{ name: string; run: (backend: Backend) => Promise<void> 
       assert.equal(afterUpdate.source_declaration?.extensions?.[COLLECTION_PROFILE_URI]?.declared_source_id, DECLARED_SOURCE);
       await assert.rejects(() => registerConnector({
         ...profileFor("1.2.0"),
-        legacy_source_ids: [DECLARED_SOURCE],
         source: { id: OTHER_SOURCE },
       }), ALREADY_BOUND);
       assert.equal((await retained()).id, DECLARED_SOURCE);
@@ -344,21 +434,10 @@ const SCENARIOS: Array<{ name: string; run: (backend: Backend) => Promise<void> 
     },
   },
   {
-    name: "a verified move without incoming history retains ownership of the moved-from identity",
-    run: (backend) => withDataDir(async (dataDir) => {
-      await seedLegacyConnector(backend);
-      const declared = versionWith("1.0.0", DECLARED_SOURCE);
-      const { service } = serviceFor(dataDir, [declared]);
-      await service.install(KEY, declared.entry.digest);
-      await assert.rejects(() => registerConnector({ ...profileFor("1.0.0"), connector_key: "third-key", connector_id: "third-key", source: { id: LEGACY_SOURCE } }), /already owned/);
-      assert.equal((await retained()).id, DECLARED_SOURCE);
-    }),
-  },
-  {
-    name: "legacy activation rehydration preserves moved source history and ownership",
+    name: "legacy activation rehydration preserves the moved source identity",
     run: (backend) =>
       withDataDir(async (dataDir) => {
-        await seedLegacyConnector(backend);
+        await seedHistoricalProjection(backend);
         const declared = versionWith("1.0.0", DECLARED_SOURCE);
         const { service, store } = serviceFor(dataDir, [declared]);
         await service.install(KEY, declared.entry.digest);
@@ -373,69 +452,68 @@ const SCENARIOS: Array<{ name: string; run: (backend: Backend) => Promise<void> 
 
         const activation = await getConnectorActivation(KEY);
         assert.equal(activation?.state, "active");
-        const declaration = activation?.canonicalManifest.source_declaration as
-          | { extensions?: Record<string, { legacy_source_ids?: string[] }> }
-          | undefined;
-        assert.deepEqual(
-          declaration?.extensions?.["https://pdpp.dev/profile/collection"]?.legacy_source_ids,
-          [LEGACY_SOURCE]
-        );
-        await assert.rejects(
-          () =>
-            registerConnector({
-              ...profileFor("1.0.0"),
-              connector_key: "third-key",
-              connector_id: "third-key",
-              source: { id: LEGACY_SOURCE },
-            }),
-          /already owned/
-        );
+        assert.equal((activation?.canonicalManifest.source_declaration as { source: { id: string } }).source.id, DECLARED_SOURCE);
       }),
   },
   {
-    name: "a matching declared legacy id moves retained data to the explicit current source",
-    run: async (backend) => {
-      await seedLegacyConnector(backend);
-      await registerConnector({ ...profileFor("1.0.0"), source: { id: DECLARED_SOURCE }, legacy_source_ids: [LEGACY_SOURCE] });
-      assert.equal((await retained()).id, DECLARED_SOURCE);
-      assert.deepEqual(await readReferences(backend), { grant: DECLARED_SOURCE, handle: DECLARED_SOURCE, member: DECLARED_SOURCE, unrelatedGrant: UNRELATED_SOURCE });
-      await assert.rejects(() => registerConnector({ ...profileFor("1.1.0"), source: { id: OTHER_SOURCE }, legacy_source_ids: [DECLARED_SOURCE] }), ALREADY_BOUND);
-    },
-  },
-  {
-    name: "a verified package moves the legacy projection and every reference to the declared source",
+    name: "a verified package moves the synthetic identity and every reference to the declared source",
     run: (backend) =>
       withDataDir(async (dataDir) => {
-        await seedLegacyConnector(backend);
+        await seedHistoricalProjection(backend);
         const declared = versionWith("1.0.0", DECLARED_SOURCE);
         const { service } = serviceFor(dataDir, [declared]);
         await service.install(KEY, declared.entry.digest);
         assert.equal((await retained()).id, DECLARED_SOURCE);
         assert.notEqual((await retained()).publisher, LEGACY_PUBLISHER);
-        const movedManifest = (await getConnectorManifest(KEY)) as {
-          source_declaration?: { extensions?: Record<string, { legacy_source_ids?: string[] }> };
-        } | null;
-        assert.deepEqual(
-          movedManifest?.source_declaration?.extensions?.["https://pdpp.dev/profile/collection"]?.legacy_source_ids,
-          [LEGACY_SOURCE]
-        );
+        const movedManifest = await getConnectorManifest(KEY);
         assert.deepEqual(await readReferences(backend), {
           grant: DECLARED_SOURCE,
           handle: DECLARED_SOURCE,
           member: DECLARED_SOURCE,
           unrelatedGrant: UNRELATED_SOURCE,
         });
+        if (backend === "postgres") {
+          const events = await postgresQuery<{ source_id: string }>("SELECT source_id FROM source_webhook_events WHERE event_id = 'event-move'");
+          const receipts = await postgresQuery<{ source_id: string }>("SELECT source_id FROM source_webhook_run_receipts WHERE event_id = 'event-move'");
+          const authority = await postgresQuery<{ canonical_source_id: string }>(
+            "SELECT canonical_source_id FROM pairwise_as_instance_authority WHERE internal_instance_id = 'cin_move'"
+          );
+          const authorityVersion = await postgresQuery<{ canonical_source_id: string }>(
+            "SELECT canonical_source_id FROM pairwise_as_instance_authority_versions WHERE internal_instance_id = 'cin_move'"
+          );
+          assert.equal(events.rows[0]?.source_id, DECLARED_SOURCE);
+          assert.equal(receipts.rows[0]?.source_id, DECLARED_SOURCE);
+          assert.equal(authority.rows[0]?.canonical_source_id, DECLARED_SOURCE);
+          assert.equal(authorityVersion.rows[0]?.canonical_source_id, LEGACY_SOURCE, "the versioned authority is historical evidence");
+        } else {
+          const db = getDb();
+          assert.equal((db.prepare("SELECT source_id FROM source_webhook_events WHERE event_id = 'event-move'").get() as { source_id: string }).source_id, DECLARED_SOURCE);
+          assert.equal((db.prepare("SELECT source_id FROM source_webhook_run_receipts WHERE event_id = 'event-move'").get() as { source_id: string }).source_id, DECLARED_SOURCE);
+          assert.equal(
+            (db.prepare("SELECT canonical_source_id FROM pairwise_as_instance_authority WHERE internal_instance_id = 'cin_move'").get() as { canonical_source_id: string }).canonical_source_id,
+            DECLARED_SOURCE
+          );
+          assert.equal(
+            (db.prepare("SELECT canonical_source_id FROM pairwise_as_instance_authority_versions WHERE internal_instance_id = 'cin_move'").get() as { canonical_source_id: string }).canonical_source_id,
+            LEGACY_SOURCE,
+            "the versioned authority is historical evidence"
+          );
+        }
+        const grant = await readExistingGrant(backend);
+        assert.equal((grant.source as { id: string }).id, DECLARED_SOURCE);
+        const records = await queryRecords(
+          { connectorId: KEY, connectorInstanceId: "cin_move" },
+          READ_STREAM,
+          grant as unknown as Parameters<typeof queryRecords>[2],
+          {},
+          movedManifest as Parameters<typeof queryRecords>[4]
+        );
+        assert.deepEqual(records.data.map((record) => record.data), [{ id: "record-kept-after-move" }]);
 
         // Reinstalling the same package is not a second move.
         await service.install(KEY, declared.entry.digest);
         assert.equal((await retained()).id, DECLARED_SOURCE);
-        const reinstalledManifest = (await getConnectorManifest(KEY)) as {
-          source_declaration?: { extensions?: Record<string, { legacy_source_ids?: string[] }> };
-        } | null;
-        assert.deepEqual(
-          reinstalledManifest?.source_declaration?.extensions?.["https://pdpp.dev/profile/collection"]?.legacy_source_ids,
-          [LEGACY_SOURCE]
-        );
+        assert.deepEqual(await getConnectorManifest(KEY), movedManifest);
 
         // The moved identity is now a published declaration, so a later rebinding is refused.
         const rebinding = versionWith("1.1.0", OTHER_SOURCE);
@@ -449,7 +527,7 @@ const SCENARIOS: Array<{ name: string; run: (backend: Backend) => Promise<void> 
     name: "a verified package for a different connector key does not move the identity",
     run: (backend) =>
       withDataDir(async (dataDir) => {
-        await seedLegacyConnector(backend);
+        await seedHistoricalProjection(backend);
         const profile = { ...profileFor("1.0.0"), connector_id: "elsewhere", connector_key: "elsewhere" };
         const profileBytes = JSON.stringify(profile, null, 2);
         const base = versionWith("1.0.0", DECLARED_SOURCE);
@@ -468,7 +546,7 @@ const SCENARIOS: Array<{ name: string; run: (backend: Backend) => Promise<void> 
   {
     name: "a declaration that the installer did not verify does not move the identity",
     run: async (backend) => {
-      await seedLegacyConnector(backend);
+      await seedHistoricalProjection(backend);
       const profile = profileFor("1.0.0");
       await assert.rejects(
         () => registerConnector({ ...profile, source_declaration: declarationFor(profile, DECLARED_SOURCE) }),
@@ -479,10 +557,10 @@ const SCENARIOS: Array<{ name: string; run: (backend: Backend) => Promise<void> 
     },
   },
   {
-    name: "a legacy id that another connector also retains does not move",
+    name: "a synthetic identity shared by another connector does not move",
     run: (backend) =>
       withDataDir(async (dataDir) => {
-        await seedLegacyConnector(backend);
+        await seedHistoricalProjection(backend);
         await execute(
           backend,
           "INSERT INTO connectors(connector_id, manifest) SELECT 'chatgpt-copy', manifest FROM connectors WHERE connector_id = $1",
@@ -500,7 +578,7 @@ const SCENARIOS: Array<{ name: string; run: (backend: Backend) => Promise<void> 
     name: "a handle already issued under the declared id for the same instance stops the move",
     run: (backend) =>
       withDataDir(async (dataDir) => {
-        await seedLegacyConnector(backend);
+        await seedHistoricalProjection(backend);
         await execute(
           backend,
           `INSERT INTO pairwise_identity_handles(issuer, subject_id, client_id, kind, source_id, internal_id, handle)

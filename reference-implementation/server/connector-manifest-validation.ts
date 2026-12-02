@@ -2134,7 +2134,6 @@ export function validateConnectorManifest(
 ): void {
   const hasConnectorId = isNonEmptyString(manifest.connector_id);
   const hasConnectorKey = isNonEmptyString(manifest.connector_key);
-  declaredLegacySourceIds(manifest);
   if (!(hasConnectorId || hasConnectorKey)) {
     throw invalidConnectorManifest("connector_key or connector_id is required", code);
   }
@@ -2205,14 +2204,4 @@ export function validateConnectorManifest(
     validateManifestStream({ code, manifestStreamsByName, opts, seenStreamNames, stream });
   }
   validateCheckpointDependencyAcyclic(manifestStreamsByName, code);
-}
-
-/** Explicit identities owned by this manifest; provenance never supplies an identity. */
-export function declaredLegacySourceIds(manifest: Record<string, unknown>): readonly string[] {
-  const ids = manifest.legacy_source_ids;
-  if (ids === undefined) return [];
-  if (!Array.isArray(ids) || ids.some((id) => typeof id !== "string" || /\s/.test(id) || !URL.canParse(id)) || new Set(ids).size !== ids.length) {
-    throw invalidConnectorManifest("legacy_source_ids must be a unique array of absolute URIs");
-  }
-  return ids as string[];
 }
