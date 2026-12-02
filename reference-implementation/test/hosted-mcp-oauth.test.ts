@@ -2457,8 +2457,8 @@ test("CIMD native loopback redirect matching ignores only runtime port", async (
 
 async function testApprovedPurchases(t: TestContext, postgresUrl?: string) {
   const server = await startOpenTestServer(postgresUrl);
-  const asUrl = `http://localhost:${server.asPort}`;
-  const rsUrl = `http://localhost:${server.rsPort}`;
+  const asUrl = `http://127.0.0.1:${server.asPort}`;
+  const rsUrl = `http://127.0.0.1:${server.rsPort}`;
   const money = { currency: "EUR", scope: "item", unit: "minor" };
   async function registerShop(connectorId: string, currency = "EUR", version = "1.0.0") {
     const manifest = withFixtureSourceDeclaration({
@@ -2544,11 +2544,13 @@ async function testApprovedPurchases(t: TestContext, postgresUrl?: string) {
     }
     const client = await registerAuthCodeClient(asUrl);
     const legacy = await completeOauthCodeFlow({ asUrl, client, manifest });
+    const metadata = await fetchProtectedResourceMetadata(`${rsUrl}/.well-known/oauth-protected-resource/mcp`);
+    const advertisedResource = stringField(metadata, "resource");
     const { accessToken, packageId } = await completeMultiSourcePackageFlow({
       asUrl,
       client,
       connectorIds: ["practice-shop-a", "practice-shop-b"],
-      resource: `${rsUrl}/mcp`,
+      resource: advertisedResource,
       selectedFields: (source) => source.selectionValue === encodeHostedMcpSelection({
         connectionId: defaultHostedInstanceId("practice-shop-a"), connectorId: "practice-shop-a"
       }) ? ["charged", "price_cents"] : ["charged", "charged_currency", "price_cents"],
@@ -2561,7 +2563,7 @@ async function testApprovedPurchases(t: TestContext, postgresUrl?: string) {
           asUrl,
           client,
           connectorIds: ["practice-shop-a", "practice-shop-b"],
-          submittedResource: `${rsUrl}/mcp`,
+          submittedResource: advertisedResource,
         });
         const pkg = await getGrantPackageAccess(ordinary.packageId) as GrantPackageAccess | null;
         assert.ok(pkg);
@@ -2636,7 +2638,7 @@ async function testApprovedPurchases(t: TestContext, postgresUrl?: string) {
     });
 
     await t.test("a source-specific MCP OAuth request negotiates filters before the approval review", async () => {
-      const hosted = await completeOauthCodeFlow({ asUrl, client, manifest, mcpResource: `${rsUrl}/mcp` });
+      const hosted = await completeOauthCodeFlow({ asUrl, client, manifest, mcpResource: advertisedResource });
       const info = await introspectAccessToken(asUrl, hosted.accessToken);
       assert.equal((info.pdpp as Record<string, unknown> | undefined)?.grant_version, "0.2.0");
       const legacyInfo = await introspectAccessToken(asUrl, legacy.accessToken);
@@ -2713,6 +2715,44 @@ test("approved purchases expose filters, currency and cross-source search counts
 test("approved purchases use PostgreSQL for the MCP grant and read flow", {
   skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset",
 }, (t) => testApprovedPurchases(t, configuredPostgresTestUrl));
+
+test("picker approval uses the MCP resource advertised at the configured public address", async () => {
+  const published = "https://rs.example.test";
+  const server = await startServer({
+    asPort: 0,
+    dbPath: ":memory:",
+    ignoreAmbientPublicUrls: true,
+    ownerAuthPassword: "",
+    quiet: true,
+    rsPort: 0,
+    rsPublicUrl: published,
+    ...TEST_INTROSPECTION_SERVER_OPTS,
+  });
+  const asUrl = `http://localhost:${server.asPort}`;
+  const rsUrl = `http://localhost:${server.rsPort}`;
+  try {
+    const spotify = await registerAuthorizedSpotify(asUrl);
+    const github = await registerAuthorizedGithub(asUrl);
+    const client = await registerAuthCodeClient(asUrl);
+    const discovery = await fetchJson(`${rsUrl}/.well-known/oauth-protected-resource/mcp`, {
+      headers: { Host: new URL(published).host },
+    });
+    assert.equal(discovery.status, 200, JSON.stringify(discovery.body));
+    const resource = stringField(discovery.body, "resource");
+    assert.equal(resource, `${published}/mcp`);
+    const { packageId } = await completeMultiSourcePackageFlow({
+      asUrl,
+      client,
+      connectorIds: [spotify.connector_id, github.connector_id],
+      resource,
+    });
+    const pkg = await getGrantPackageAccess(packageId) as GrantPackageAccess | null;
+    assert.ok(pkg);
+    assert.deepEqual(pkg.members.map(({ grant }) => grant.version), ["0.2.0", "0.2.0"]);
+  } finally {
+    await closeServer(server);
+  }
+});
 
 test("multi-source hosted MCP picker issues a package token usable at /mcp with source-tagged reads", async () => {
   const server = await startOpenTestServer();

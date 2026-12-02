@@ -1,15 +1,13 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { trustedMcpResource } from "./trusted-resource.ts";
+
 const HOSTED_MCP_GRANT_VERSION = "0.2.0";
 
 /** Match the advertised RS resource, independent of the authorization request host. */
 export function isLocalMcpResource(resource: unknown, resourceBase: string | null | undefined): boolean {
-  if (typeof resource !== "string" || !resourceBase) {
-    return false;
-  }
-  const expected = URL.parse(`${resourceBase.replace(/\/+$/, "")}/mcp`);
-  return expected !== null && URL.parse(resource)?.href === expected.href;
+  return typeof resourceBase === "string" && resource === trustedMcpResource(resourceBase);
 }
 
 /** Request frozen filters for hosted MCP, while honoring an explicit client version. */
