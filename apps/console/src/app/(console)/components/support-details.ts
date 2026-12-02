@@ -1,49 +1,81 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { redactFreeText } from "../../../../../../packages/connector-protocol/src/redact-text.ts";
+
 /**
- * The text "Copy details for support" puts on the clipboard after a page fails to load.
- * It holds only facts that are safe to paste into a support request: the page, the time,
- * the app version, the error's digest or name, and the message with anything secret removed.
+ * What "Copy details for support" puts on the clipboard. A narrow envelope: a page label from a
+ * fixed list, the time, the app version, a digest that has the shape of one, and a message that
+ * went through the shared free-text redactor (the one server transport errors use) before it was
+ * cut to length. No pathname, no URL, no error name.
  */
 
-const REDACTED = "[removed]";
+const MAX_FIELD = 300;
 
-/** Removes credentials, query strings, tokens, keys and cookies from free text. */
-export function redactForSupport(text: string): string {
-  return (
-    text
-      // Addresses: drop user:password@ and anything after ? or #.
-      .replace(/\b([a-z][a-z0-9+.-]*:\/\/)(?:[^\s/@]+@)?([^\s?#"'<>]*)(?:[?#][^\s"'<>]*)?/gi, "$1$2")
-      // Authorization-style headers and bearer tokens.
-      .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/gi, `$1 ${REDACTED}`)
-      // name=value or name: value for secret-looking names.
-      .replace(
-        /\b([\w-]*(?:token|secret|password|passwd|api[-_]?key|apikey|authorization|cookie|session|credential|signature|code)[\w-]*)(\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s,;&"']+)/gi,
-        `$1$2${REDACTED}`
-      )
-      // Long opaque strings that look like keys or JWTs.
-      .replace(/\b[A-Za-z0-9_-]{24,}(?:\.[A-Za-z0-9_-]{8,}){0,2}\b/g, REDACTED)
-  );
+/** Static labels. A pathname can hold record ids and account names, so only these ever leave the page. */
+const ROUTE_LABELS: readonly (readonly [string, string])[] = [
+  ["/sources", "Data sources"],
+  ["/explore", "Explore"],
+  ["/grants", "Apps"],
+  ["/audit", "Activity"],
+  ["/syncs", "Sync history"],
+  ["/schedules", "Schedules"],
+  ["/settings", "Settings"],
+  ["/deployment", "Server checks"],
+  ["/event-subscriptions", "Webhooks"],
+  ["/device-exporters", "Collectors"],
+  ["/connect", "Connect an app"],
+  ["/notifications", "Notifications"],
+];
+
+export function supportRouteLabel(pathname: string): string {
+  if (pathname === "/") return "Home";
+  const hit = ROUTE_LABELS.find(([prefix]) => pathname === prefix || pathname.startsWith(`${prefix}/`));
+  return hit ? hit[1] : "Other page";
+}
+
+/** Next's error digest is a decimal or hex hash. Anything else is left out. */
+export function safeDigest(digest: string | undefined): string | null {
+  return digest && /^(?:\d{5,20}|[a-f0-9]{8,64})$/i.test(digest) ? digest : null;
+}
+
+/** Redact first, then cut: a secret cannot survive as the front half of a truncated string. */
+export function redactSupportText(text: string, max: number = MAX_FIELD): string {
+  return redactFreeText(text).slice(0, max);
+}
+
+/** Line by line, so the lines stay lines (the redactor folds whitespace). */
+function redactLines(text: string, max: number): string {
+  return text
+    .split("\n")
+    .map((line) => redactFreeText(line))
+    .join("\n")
+    .slice(0, max);
 }
 
 export type SupportDetailsInput = {
   error: Error & { digest?: string };
-  /** Plain page name, e.g. "Settings". */
+  /** Plain page name written in code, e.g. "Settings". */
   page: string;
   now?: Date;
   version?: string | null;
 };
 
 export function buildSupportDetails({ error, page, now = new Date(), version }: SupportDetailsInput): string {
-  const message = redactForSupport(error.message ?? "").slice(0, 300);
+  const digest = safeDigest(error.digest);
+  const message = redactSupportText(error.message ?? "");
   return [
     `Page: ${page}`,
     `Time: ${now.toISOString()}`,
     version ? `Version: ${version}` : null,
-    error.digest ? `Digest: ${error.digest}` : `Error: ${error.name || "Error"}`,
+    digest ? `Digest: ${digest}` : null,
     message ? `Message: ${message}` : null,
   ]
     .filter(Boolean)
     .join("\n");
+}
+
+/** The final clipboard text for any page that offers "Copy details for support". */
+export function buildSupportClipboard({ details, now = new Date(), pathname }: { details: string; now?: Date; pathname: string }): string {
+  return JSON.stringify({ details: redactLines(details, 1000), page: supportRouteLabel(pathname), time: now.toISOString() });
 }
