@@ -547,7 +547,10 @@
 .page { gap: var(--scale-20); }
 .page :global(.rr-g-page) { gap: var(--scale-20); }
 .page :global(.rr-g-page__body) { gap: var(--scale-24); }
-.page :global(.rr-g-page__submit[data-sticky]) { position: sticky; bottom: 0; width: 100%; max-width: none; padding: var(--scale-12) var(--scale-16); z-index: 10; background: var(--background); border-top: var(--scale-1) solid var(--border); }
+.page:has(:global(.rr-g-page__submit[data-sticky])) { height: 100dvh; padding-bottom: env(safe-area-inset-bottom); }
+.page:has(:global(.rr-g-page__submit[data-sticky])) :global(.rr-g-page) { flex: 1; gap: 0; }
+.page :global(.rr-g-page__scroll) { gap: var(--scale-8); }
+.page :global(.rr-g-page__submit[data-sticky]) { width: 100%; max-width: none; padding: var(--scale-12) var(--scale-16); }
 .page :global(.rr-g-page__head) { gap: var(--scale-8); }
 /* Keep approval type roles above the primitive sheet when Next loads it later. */
 .page :global(.pdpp-btn) { font-size: var(--approval-control-size); font-weight: var(--approval-control-weight); }
@@ -602,7 +605,6 @@
 .fieldRequired { font-size: var(--text-small); }
 .endNotes { display: flex; flex-direction: column; gap: var(--scale-12); color: var(--muted-foreground); font-size: var(--text-body); }
 
-:global(html):has(.page) { scroll-padding-bottom: 148px; }
 .railFooter small { font-size: var(--text-small); }
 
 .accountId { grid-column: 2; font-size: var(--text-small); line-height: var(--leading-second); color: var(--muted-foreground); overflow-wrap: anywhere; }

@@ -41,7 +41,7 @@ type FrameProps = {
   action?: ReactNode;
   /** A Task's buttons, last: one filled, any outlined beside it. */
   submit?: ReactNode;
-  /** Keep the Task's buttons in view at the bottom of the window while a long page scrolls. */
+  /** Keep the Task's buttons below its scrollable content. */
   stickySubmit?: boolean;
   /** The href of this page's "Technical details" page, drawn as the foot. */
   technical?: string | undefined;
@@ -78,8 +78,8 @@ function Trail({ items }: { items: readonly Crumb[] }) {
 
 function PageFrame({ kind, title, trail, mark, intro, state, action, submit, stickySubmit, technical, technicalFold, id, wide, fill, rows, children }: FrameProps) {
   const hasBody = Boolean(children || rows?.length);
-  return (
-    <div className="rr-g-page" data-page-kind={kind} data-fill={fill ? "" : undefined} data-wide={wide ? "" : undefined} id={id}>
+  const content = (
+    <>
       <header className="rr-g-page__head">
         {trail?.length ? <Trail items={trail} /> : null}
         <div className="rr-g-page__title-row">
@@ -93,18 +93,25 @@ function PageFrame({ kind, title, trail, mark, intro, state, action, submit, sti
         {state ? <div className="rr-g-page__state">{state}</div> : null}
       </header>
       {hasBody ? <div className="rr-g-page__body">{rows?.length ? <RowGroups groups={rows} /> : null}{children}</div> : null}
-      {submit ? <div className="rr-g-page__submit" data-sticky={stickySubmit ? "" : undefined}>{submit}</div> : null}
-      {technical || technicalFold ? (
-        <footer className="rr-g-page__foot">
-          {technical ? <TechnicalDetailsLink href={technical} /> : null}
-          {technicalFold ? (
-            <details className="rr-g-technical">
-              <summary>Technical details</summary>
-              {technicalFold}
-            </details>
-          ) : null}
-        </footer>
+    </>
+  );
+  const foot = technical || technicalFold ? (
+    <footer className="rr-g-page__foot">
+      {technical ? <TechnicalDetailsLink href={technical} /> : null}
+      {technicalFold ? (
+        <details className="rr-g-technical">
+          <summary>Technical details</summary>
+          {technicalFold}
+        </details>
       ) : null}
+    </footer>
+  ) : null;
+  const pinned = Boolean(stickySubmit && submit);
+  return (
+    <div className="rr-g-page" data-page-kind={kind} data-fill={fill ? "" : undefined} data-wide={wide ? "" : undefined} id={id}>
+      {pinned ? <div className="rr-g-page__scroll">{content}{foot}</div> : content}
+      {submit ? <div className="rr-g-page__submit" data-sticky={pinned ? "" : undefined}>{submit}</div> : null}
+      {pinned ? null : foot}
     </div>
   );
 }

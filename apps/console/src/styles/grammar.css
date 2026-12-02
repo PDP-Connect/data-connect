@@ -31,7 +31,8 @@
 }
 /* Every page kind starts its column at the same left edge. A task or a document keeps its narrower
    measure on its own parts, so it never moves the column's origin. */
-.rr-g-page[data-page-kind="task"] > * {
+.rr-g-page[data-page-kind="task"] > *,
+.rr-g-page[data-page-kind="task"] > .rr-g-page__scroll > * {
   max-width: var(--page-width-task);
 }
 .rr-g-page[data-page-kind="document"] > * {
@@ -238,10 +239,21 @@
   gap: var(--gap-stack);
   margin-top: var(--group-gap);
 }
+.rr-g-page:has(> .rr-g-page__scroll) {
+  min-height: 0;
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+.rr-g-page[data-page-kind="task"] > .rr-g-page__scroll {
+  display: grid;
+  align-content: start;
+  min-width: 0;
+  min-height: 0;
+  max-width: none;
+  overflow-y: auto;
+  scroll-padding-block: var(--pad-block);
+}
 .rr-g-page__submit[data-sticky] {
-  position: sticky;
-  bottom: 0;
-  z-index: 1;
+  margin-top: 0;
   padding-block: var(--pad-block) var(--pad-sticky-end);
   background: var(--background);
   border-top: var(--hairline) solid var(--border);
