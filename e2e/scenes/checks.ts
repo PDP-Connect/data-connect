@@ -24,6 +24,7 @@ export interface PageFacts {
   /** Top-level outline for the loading-screen comparison. */
   outline: { selector: string; box: [number, number, number, number] }[]
   title: string
+  technical: boolean
   trail: string[]
 }
 
@@ -399,7 +400,7 @@ export function pageChecks(phone: boolean): PageFacts {
     .filter((el): el is Element => Boolean(el) && visible(el as Element))
     .slice(0, 8)
     .map(el => ({ box: box(el), selector: selector(el) }))
-  return { findings, outline, title, trail }
+  return { findings, outline, title, technical: frame?.getAttribute("data-page-kind") === "technical", trail }
 }
 
 const ALLOWED_CODES = new Set(["e_mail"])

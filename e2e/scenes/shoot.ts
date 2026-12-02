@@ -202,10 +202,12 @@ async function checksOf(page: Page, phone: boolean): Promise<PageFacts> {
   }
 }
 
-/** The checks on a drawn page and its words. A fold is allowed on a technical page (GRAMMAR.md section 7). */
-function ownerChecks(facts: PageFacts, text: string, path: string): Finding[] {
-  const technical = /\/technical(\/|$)/.test(path.split("?")[0] ?? path)
-  return [...facts.findings.filter(item => !(item.rule === "fold-outside-technical" && technical)), ...textChecks(text)]
+/** Technical pages are the designated place for raw answers and their disclosures. */
+export function ownerChecks(facts: PageFacts, text: string, path: string): Finding[] {
+  const findings = [...facts.findings, ...textChecks(text)]
+  if (facts.technical) return findings.filter(item => item.rule !== "fold-outside-technical" && item.rule !== "raw-code")
+  const technicalRoute = /\/technical(\/|$)/.test(path.split("?")[0] ?? path)
+  return technicalRoute ? findings.filter(item => item.rule !== "fold-outside-technical") : findings
 }
 
 /** The whole page as `see` reads it, written beside the picture, and the state's two hashes. */

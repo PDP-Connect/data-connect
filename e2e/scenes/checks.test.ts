@@ -13,7 +13,7 @@ import { type Browser, chromium } from "playwright"
 import { outlineCheck, pageChecks, textChecks, unexpectedConsoleErrors } from "./checks.ts"
 import { missingBackgroundReachability } from "./scene-types.ts"
 import type { Seeded } from "./seed.ts"
-import { capturePageFailure, fillPath, findChromium } from "./shoot.ts"
+import { capturePageFailure, fillPath, findChromium, ownerChecks } from "./shoot.ts"
 
 let browser: Browser
 before(async () => {
@@ -230,4 +230,19 @@ test("adjacent Review actions can retain their visible text when their names dis
   const review = (name: string) => `<a style="display:inline-block;padding:14px" href="/review" aria-label="${name}">Review</a>`
   assert.equal((await rules(review("Review inbox") + review("Review calendar"))).has("duplicate-neighbour"), false)
   assert.equal((await rules(review("Review inbox") + review("Review inbox"))).has("duplicate-neighbour"), true)
+})
+
+test("raw evidence is allowed in the technical view and flagged in the decision frame", async () => {
+  const page = await browser.newPage()
+  try {
+    for (const kind of ["technical", "task"]) {
+      await page.setContent(`<main><section class="rr-g-page" data-page-kind="${kind}"><h1>Request</h1><p>owner_local</p></section></main>`)
+      await page.evaluate("globalThis.__name = globalThis.__name || ((f) => f)")
+      const facts = await page.evaluate(pageChecks, true)
+      const findings = ownerChecks(facts, "owner_local", "/grants/approvals/request?technical=1")
+      assert.equal(findings.some(finding => finding.rule === "raw-code"), kind === "task")
+    }
+  } finally {
+    await page.close()
+  }
 })

@@ -11,6 +11,7 @@ import { ConnectorMark } from "@/app/(console)/components/connector-mark.tsx";
 import { buttonClass } from "../../../components/button.tsx";
 import { ConsentScreen } from "@/components/consent-screen/consent-screen-client.tsx";
 import { BATCH_ARTIFACT_VERSION, reviewedConsent, type ConnectorIconMap } from "./review-consent-model.ts";
+import { navTrail } from "../../../components/navigation-trail.ts";
 import { TaskPage, TechnicalPage } from "@/app/(console)/components/page-kinds.tsx";
 import { RowGroup } from "@/app/(console)/components/row.tsx";
 import { StateMark } from "@/app/(console)/components/state-mark.tsx";
@@ -298,7 +299,7 @@ export function ApprovalReview({
   if (detail.kind === "consent") {
     if (technical) {
       return (
-        <TechnicalPage title="Approval technical details" trail={[{ href: reviewHref, label: "Review request" }]}>
+        <TechnicalPage title="Approval technical details" trail={navTrail("/grants", { href: reviewHref, label: "Review request" })}>
           <ConsentFacts artifact={detail.approval_review} connectorIcons={connectorIcons} nameSource={nameSource} />
           <ExactArtifactJson artifact={detail.approval_review} />
         </TechnicalPage>
