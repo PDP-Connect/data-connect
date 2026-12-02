@@ -5,20 +5,74 @@ import test from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AppAccessList } from "./app-access-list.tsx";
+import { sortAppsByRecentReading, unverifiedIsNormal } from "./app-rows.tsx";
 import { buildAppPractice } from "./app-practice.ts";
 test("whole app rows open the app, name its data, and have no actions menu", () => {
-  const html = renderToStaticMarkup(React.createElement(AppAccessList, { apps: buildAppPractice("one").apps }));
-  assert.match(html, /ChatGPT/); assert.match(html, />Gmail</); assert.match(html, /Read 1 hour ago/); assert.match(html, /href="\/grants\/practice-access"/); assert.doesNotMatch(html, /More actions/);
+  const apps = buildAppPractice("one").apps.map(app => ({ ...app, lastRead: "2026-11-30T12:00:00Z" }));
+  const html = renderToStaticMarkup(React.createElement(AppAccessList, { now: Date.parse("2026-11-30T13:00:00Z"), apps }));
+  assert.match(html, /ChatGPT/); assert.match(html, /Gmail/); assert.match(html, /Read 1 hour ago/); assert.match(html, /href="\/grants\/practice-access"/); assert.doesNotMatch(html, /More actions/);
+});
+test("every app row says when it last read, or Never read, and ends in a chevron", () => {
+  const [app] = buildAppPractice("one").apps; assert.ok(app);
+  const html = renderToStaticMarkup(React.createElement(AppAccessList, { now: Date.parse("2026-11-30T13:00:00Z"), apps: [{ ...app, lastRead: "2026-11-30T12:00:00Z" }, { ...app, hrefId: "other", name: "Other", lastRead: null }] }));
+  assert.equal(html.match(/rr-g-row__chevron/g)?.length, 2);
+  assert.match(html, /Read 1 hour ago/); assert.match(html, /Never read/);
+  assert.doesNotMatch(html, /rr-g-row__time/);
 });
 test("stopped rows do not promise present access", () => {
   const apps = buildAppPractice("one").apps; for (const app of apps) { app.state = "stopped"; app.stoppedReason = "removed"; }
-  const html = renderToStaticMarkup(React.createElement(AppAccessList, { apps, stopped: true }));
+  const html = renderToStaticMarkup(React.createElement(AppAccessList, { now: Date.now(), apps, stopped: true }));
   assert.match(html, /Removed/); assert.doesNotMatch(html, /Can read|Last read/);
 });
 
-test("round 5: an unverified app has one attention line, with reading at the right", () => {
+test("an unverified app is marked only when the rest are verified, with reading at the right", () => {
   const apps = buildAppPractice("one").apps.map(app=>({...app,verified:false}));
-  const html=renderToStaticMarkup(React.createElement(AppAccessList,{apps}));
-  assert.match(html,/Not verified/); assert.match(html,/rr-g-row__time/);
-  assert.doesNotMatch(html,/this computer|Has not read anything yet|Your owned games/);
+  const marked=renderToStaticMarkup(React.createElement(AppAccessList,{ now: Date.now(), apps, markUnverified: true}));
+  assert.match(marked,/Not verified/); assert.match(marked,/rr-g-row__chevron/);
+  assert.doesNotMatch(marked,/this computer|Has not read anything yet|Your owned games/);
+  const plain=renderToStaticMarkup(React.createElement(AppAccessList,{ now: Date.now(), apps}));
+  assert.doesNotMatch(plain,/Not verified/);
+});
+
+test("when most apps are unverified it is said once, not on every row", () => {
+  assert.equal(unverifiedIsNormal([{verified:false},{verified:false},{verified:true}]), true);
+  assert.equal(unverifiedIsNormal([{verified:true},{verified:true},{verified:false}]), false);
+  assert.equal(unverifiedIsNormal([]), false);
+});
+
+test("apps sort by last read, then by name with numbers in order", () => {
+  const names=sortAppsByRecentReading([
+    {name:"Reading app 39",lastRead:null},{name:"Reading app 4",lastRead:null},{name:"Old",lastRead:"2026-11-01T00:00:00Z"},{name:"New",lastRead:"2026-11-30T00:00:00Z"},
+  ]).map(app=>app.name);
+  assert.deepEqual(names,["New","Old","Reading app 4","Reading app 39"]);
+});
+
+test("the app's read time is the same on both sides of a hydration clock boundary", (context) => {
+  const readAt = Date.parse("2026-11-30T12:00:00Z");
+  const now = readAt + 44_000;
+  const apps = buildAppPractice("one").apps.map(app => ({ ...app, lastRead: new Date(readAt).toISOString() }));
+  const props = { apps, now };
+  const clock = context.mock.method(Date, "now", () => now);
+  const html = renderToStaticMarkup(React.createElement(AppAccessList, props));
+  clock.mock.mockImplementation(() => readAt + 46_000);
+  const hydrated = renderToStaticMarkup(React.createElement(AppAccessList, props));
+  assert.ok(html.includes("Read just now"));
+  assert.equal(hydrated, html);
+});
+
+test("Apps appends the nearest live deadline and keeps the existing row facts", () => {
+  const [app] = buildAppPractice("one").apps;
+  assert.ok(app);
+  const [source] = app.sourceAccess;
+  assert.ok(source);
+  const now = Date.parse("2026-12-02T18:00:00Z");
+  const clock = { offset: -360, timeZone: "America/Chicago" };
+  const soon = { ...source, in_force: true, expires_at: "2026-12-03T12:23:00Z" };
+  const late = { ...source, in_force: true, expires_at: "2026-12-10T18:00:00Z" };
+  const permanent = { ...source, in_force: true, expires_at: null };
+  const render = (sourceAccess: typeof app.sourceAccess, viewerClock: typeof clock | null = clock) =>
+    renderToStaticMarkup(React.createElement(AppAccessList, { now, clock: viewerClock, apps: [{ ...app, lastRead: null, sourceAccess }] }));
+  assert.match(render([late, permanent, soon]), /Never read · Gmail · Ends 3 Dec at 06:23/);
+  assert.doesNotMatch(render([late, permanent]), /Ends /);
+  assert.doesNotMatch(render([soon], null), /Ends /);
 });

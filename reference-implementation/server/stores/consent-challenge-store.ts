@@ -8,6 +8,12 @@ import { isPostgresStorageBackend, postgresQuery } from "../postgres-storage.ts"
 
 export type ConsentChallengeStatus = "accepted" | "expired" | "pending" | "rejected";
 
+/** A marker reserves the native flow. A completed preview also carries its server-resolved decision. */
+export interface NativeConsentReview {
+  readonly nonce: string;
+  readonly decision?: unknown;
+}
+
 export interface ConsentChallengeRecord {
   readonly authorizeParams: Record<string, string | null>;
   readonly client: unknown;
@@ -15,6 +21,7 @@ export interface ConsentChallengeRecord {
   readonly expiresAt: number;
   readonly id: string;
   readonly ownerSubjectId: string;
+  readonly nativeReview?: NativeConsentReview;
   /** Inputs used to resolve the fresh owner-facing model, including client trust. */
   readonly renderModelInputs: unknown;
 }
@@ -35,7 +42,8 @@ export interface ConsentChallengeStore {
     ownerSubjectId: string,
     status: "accepted" | "rejected",
     decisionDigest: string | null,
-    now?: number
+    now?: number,
+    confirmationNonce?: string | null
   ) => Promise<ConsentChallengeRecord | null>;
   create: (record: ConsentChallengeRecord) => Promise<void>;
   /**
@@ -46,6 +54,7 @@ export interface ConsentChallengeStore {
    */
   expireDue: (now: number, limit: number) => Promise<number>;
   readPending: (id: string, ownerSubjectId: string, now?: number) => Promise<ConsentChallengeRecord | null>;
+  saveNativeReview: (id: string, ownerSubjectId: string, review: NativeConsentReview, now?: number) => Promise<boolean>;
   /**
    * Returns a challenge this request consumed but could not issue against to
    * `pending`, clearing the decision it never actually authorized.
@@ -79,6 +88,8 @@ function parseJson(value: unknown): unknown {
 }
 
 function rowToRecord(row: ConsentChallengeRow): ConsentChallengeRecord {
+  const renderModelInputs = parseJson(row.render_model_inputs_json);
+  const nativeReview = (renderModelInputs as { nativeReview?: NativeConsentReview } | null)?.nativeReview;
   return {
     authorizeParams: parseJson(row.authorization_request_json) as Record<string, string | null>,
     client: parseJson(row.client_json),
@@ -86,7 +97,8 @@ function rowToRecord(row: ConsentChallengeRow): ConsentChallengeRecord {
     expiresAt: Date.parse(row.expires_at),
     id: row.id,
     ownerSubjectId: row.owner_subject_id,
-    renderModelInputs: parseJson(row.render_model_inputs_json),
+    renderModelInputs,
+    ...(nativeReview ? { nativeReview } : {}),
   };
 }
 
@@ -109,15 +121,16 @@ async function expirePending(id: string, ownerSubjectId: string, now: string): P
 
 export function createConsentChallengeStore(): ConsentChallengeStore {
   return {
-    async consume(id, ownerSubjectId, status, decisionDigest, now = Date.now()) {
+    async consume(id, ownerSubjectId, status, decisionDigest, now = Date.now(), confirmationNonce = null) {
       const nowIso = iso(now);
       await expirePending(id, ownerSubjectId, nowIso);
       if (isPostgresStorageBackend()) {
         const result = await postgresQuery<ConsentChallengeRow>(
           `UPDATE consent_challenges SET status = $3, decision_digest = $4, decided_at = $5
           WHERE id = $1 AND owner_subject_id = $2 AND status = 'pending' AND expires_at > $5
+            AND ($3 = 'rejected' OR render_model_inputs_json #>> '{nativeReview,nonce}' IS NOT DISTINCT FROM $6)
           RETURNING id, owner_subject_id, authorization_request_json, client_json, render_model_inputs_json, created_at, expires_at`,
-          [id, ownerSubjectId, status, decisionDigest, nowIso]
+          [id, ownerSubjectId, status, decisionDigest, nowIso, confirmationNonce]
         );
         return result.rows[0] ? rowToRecord(result.rows[0]) : null;
       }
@@ -125,8 +138,9 @@ export function createConsentChallengeStore(): ConsentChallengeStore {
         const db = getDb();
         const result = db
           .prepare(`UPDATE consent_challenges SET status = ?, decision_digest = ?, decided_at = ?
-          WHERE id = ? AND owner_subject_id = ? AND status = 'pending' AND expires_at > ?`)
-          .run(status, decisionDigest, nowIso, id, ownerSubjectId, nowIso);
+          WHERE id = ? AND owner_subject_id = ? AND status = 'pending' AND expires_at > ?
+            AND (? = 'rejected' OR json_extract(render_model_inputs_json, '$.nativeReview.nonce') IS ?)`)
+          .run(status, decisionDigest, nowIso, id, ownerSubjectId, nowIso, status, confirmationNonce);
         return result.changes === 1
           ? (db
               .prepare(`SELECT id, owner_subject_id, authorization_request_json, client_json, render_model_inputs_json, created_at, expires_at
@@ -200,6 +214,24 @@ export function createConsentChallengeStore(): ConsentChallengeStore {
             .get(id, ownerSubjectId) as ConsentChallengeRow | undefined
       );
       return row ? rowToRecord(row) : null;
+    },
+    async saveNativeReview(id, ownerSubjectId, review, now = Date.now()) {
+      const serialized = json(review);
+      const nowIso = iso(now);
+      if (isPostgresStorageBackend()) {
+        const result = await postgresQuery(
+          `UPDATE consent_challenges
+          SET render_model_inputs_json = jsonb_set(render_model_inputs_json, '{nativeReview}', $3::jsonb)
+          WHERE id = $1 AND owner_subject_id = $2 AND status = 'pending' AND expires_at > $4`,
+          [id, ownerSubjectId, serialized, nowIso]
+        );
+        return result.rowCount === 1;
+      }
+      return await runWithSqliteBusyRetry(() => getDb()
+        .prepare(`UPDATE consent_challenges
+          SET render_model_inputs_json = json_set(render_model_inputs_json, '$.nativeReview', json(?))
+          WHERE id = ? AND owner_subject_id = ? AND status = 'pending' AND expires_at > ?`)
+        .run(serialized, id, ownerSubjectId, nowIso).changes === 1);
     },
     async release(id, ownerSubjectId, decisionDigest, now = Date.now()) {
       const nowIso = iso(now);

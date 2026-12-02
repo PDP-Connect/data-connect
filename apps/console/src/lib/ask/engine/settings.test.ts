@@ -23,10 +23,11 @@ const [stock] = MODELS as [(typeof MODELS)[number]];
 /** A second model, with thinking off by default, standing in for a model another build may list. */
 const other = customModelEntry("https://models.test/o/m/resolve/main/Other-Q4.gguf", undefined);
 
-test("settings start at the model's own defaults and full tool descriptions", () => {
+test("the stock model starts with short tool descriptions and custom models keep full descriptions", () => {
 	const s = createSettingsStore(fakeStorage()).get(stock);
 	assert.deepEqual(s, defaultSettings(stock));
-	assert.equal(s.toolDescriptionMode, "full");
+	assert.equal(s.toolDescriptionMode, "short");
+	assert.equal(defaultSettings(other).toolDescriptionMode, "full");
 	assert.equal(s.temperature, 0.1);
 	assert.equal(s.topK, 50);
 	assert.equal(s.repeatPenalty, 1.1);
@@ -35,10 +36,12 @@ test("settings start at the model's own defaults and full tool descriptions", ()
 test("a change is kept per model and survives a reload", () => {
 	const storage = fakeStorage();
 	createSettingsStore(storage).set(other, { thinking: true, temperature: 0.7 });
+	createSettingsStore(storage).set(stock, { toolDescriptionMode: "full" });
 	const again = createSettingsStore(storage);
 	assert.equal(again.get(other).thinking, true);
 	assert.equal(again.get(other).temperature, 0.7);
 	assert.equal(again.get(stock).temperature, 0.1);
+	assert.equal(again.get(stock).toolDescriptionMode, "full");
 });
 
 test("only differences from the default are stored", () => {

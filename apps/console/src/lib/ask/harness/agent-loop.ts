@@ -3,10 +3,13 @@
 
 import type { Exchange, ExchangePart, ToolStep } from "./exchange.ts";
 import { STEP_CAP_MESSAGE } from "./exchange.ts";
+import { DOWNLOAD_DECLINED_MESSAGE } from "../engine/model-gate.ts";
+import { failureSentence, type FailureCode } from "./failure-words.ts";
 import {
 	isAbortError,
 	McpAccessEndedError,
 	type McpClient,
+	McpTransportError,
 } from "./mcp-client.ts";
 import {
 	clipResult,
@@ -26,6 +29,12 @@ import type {
 
 /** What the person reads when the model ends a turn without writing anything. */
 export const EMPTY_ANSWER_MESSAGE = "The answer came back empty.";
+const PROVIDER_ERROR_CODE = "provider_error";
+const PROVIDER_ERROR_MESSAGE = "The model provider failed while generating an answer.";
+
+/** Said to the model on the one turn after the last step, when it may not call tools. */
+export const FINAL_TURN_NUDGE =
+	"You have no steps left, and no tools. Answer now from what you found above. Say plainly what you could not find.";
 
 export interface AgentRun {
 	exchangeId: string;
@@ -47,7 +56,7 @@ export interface AgentRun {
 
 interface TurnResult {
 	calls: ToolCall[];
-	failure?: string;
+	failure?: { code: string; message: string };
 	text: string;
 }
 
@@ -75,6 +84,7 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 			completionTokens: 0,
 			limits,
 			modelName: run.model.name,
+			promptSteps: [],
 			promptTokens: 0,
 			steps: 0,
 			timeToFirstTokenMs: null,
@@ -95,11 +105,26 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 		},
 		messages: [...messages],
 	});
-	const finish = (status: Exchange["status"], message?: string): Snapshot => {
+	const finish = (
+		status: Exchange["status"],
+		message?: string,
+		detail?: string,
+		failureCode?: FailureCode,
+		failureStatus?: number,
+	): Snapshot => {
 		closeOpenCalls();
 		exchange.status = status;
 		if (message !== undefined) {
 			exchange.message = message;
+		}
+		if (detail !== undefined) {
+			exchange.detail = detail;
+		}
+		if (failureCode !== undefined) {
+			exchange.failureCode = failureCode;
+		}
+		if (failureStatus !== undefined) {
+			exchange.failureStatus = failureStatus;
 		}
 		exchange.details.totalMs = run.now() - startedAt;
 		return snapshot();
@@ -126,7 +151,20 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 				return;
 			}
 			if (turn.failure) {
-				yield finish("error", turn.failure);
+				if (turn.failure.message === DOWNLOAD_DECLINED_MESSAGE) {
+					yield finish("error", turn.failure.message);
+				} else if (turn.failure.code === "context-length-exceeded") {
+					yield finish("error", "The conversation no longer fits in the model's memory. Clear the thread and ask again.");
+				} else if (turn.failure.code === PROVIDER_ERROR_CODE) {
+					yield finish("error", PROVIDER_ERROR_MESSAGE, undefined, "provider_error");
+				} else {
+					yield finish(
+						"error",
+						failureSentence("unknown"),
+						turn.failure.message,
+						"model_error",
+					);
+				}
 				return;
 			}
 			if (signal.aborted) {
@@ -161,6 +199,34 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 				}
 			}
 		}
+		// The steps are spent. Rather than hand back a list, ask once more with
+		// the tools off, so what was found becomes an answer.
+		const finalStart = exchange.parts.length;
+		const last = yield* takeTurn(limits.maxSteps + 1, FINAL_TURN_NUDGE);
+		if (!run.isCurrent()) {
+			return;
+		}
+		if (signal.aborted) {
+			keepPartialText(last.text);
+			yield finish("stopped");
+			return;
+		}
+		if (!last.failure && last.calls.length === 0 && last.text.trim()) {
+			messages.push({ content: last.text, role: "assistant" });
+			yield finish("answered");
+			return;
+		}
+		exchange.parts.splice(finalStart);
+		if (last.failure?.code === PROVIDER_ERROR_CODE) {
+			exchange.diagnostic = `Final answer failed (${last.failure.code}): ${last.failure.message}`;
+		} else if (last.failure) {
+			exchange.failureCode = "model_error";
+			exchange.detail = last.failure.message;
+		} else {
+			exchange.diagnostic = last.calls.length
+				? "Final answer requested a tool when none were available."
+				: "Final answer was empty.";
+		}
 		yield finish("step-cap", STEP_CAP_MESSAGE);
 	} catch (error) {
 		if (!run.isCurrent()) {
@@ -169,48 +235,82 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 		if (signal.aborted || isAbortError(error)) {
 			yield finish("stopped");
 		} else if (error instanceof McpAccessEndedError) {
-			yield finish("access-ended");
-		} else {
+			const stepHasDetail = exchange.parts.some(
+				(part) => part.type === "tool" && part.isError,
+			);
+			yield finish(
+				"access-ended",
+				failureSentence(error.failureCode),
+				stepHasDetail ? undefined : error.message,
+				error.failureCode,
+				error.status,
+			);
+		} else if (error instanceof McpTransportError) {
+			const stepHasDetail = exchange.parts.some(
+				(part) => part.type === "tool" && part.isError,
+			);
 			yield finish(
 				"error",
-				error instanceof Error ? error.message : "Something went wrong.",
+				failureSentence(error.failureCode),
+				stepHasDetail ? undefined : error.message,
+				error.failureCode,
+				error.status,
+			);
+		} else {
+			const detail = error instanceof Error ? error.message : "Something went wrong.";
+			yield finish(
+				"error",
+				failureSentence("unknown"),
+				detail,
+				"unknown",
 			);
 		}
 	}
 
 	/** One model generation. Text and proposed calls appear in the exchange as they stream. */
-	async function* takeTurn(step: number): AsyncGenerator<Snapshot, TurnResult> {
+	async function* takeTurn(
+		step: number,
+		/** A last instruction the model sees for this turn only, with the tools off. */
+		nudge?: string,
+	): AsyncGenerator<Snapshot, TurnResult> {
 		const calls: ToolCall[] = [];
 		let text = "";
-		let textPart: (ExchangePart & { type: "text" }) | null = null;
+		/** The part now being written: a run of reasoning or of words, closed when the other kind or a tool call comes. */
+		let open: { text: string; type: "reasoning" | "text" } | null = null;
 		const usage: Usage = {};
 		const messagesForModel: ModelMessage[] = run.systemPrompt
 			? [{ content: run.systemPrompt, role: "system" }, ...messages]
 			: [...messages];
-		const stream = run.model.generate({
-			messages: messagesForModel,
-			settings: run.settings,
-			signal,
-			tools: toolsShown,
-		});
+		if (nudge) {
+			messagesForModel.push({ content: nudge, role: "user" });
+		}
 		try {
+			const stream = run.model.generate({
+				messages: messagesForModel,
+				settings: run.settings,
+				signal,
+				tools: nudge ? [] : toolsShown,
+			});
 			for await (const event of abortable(stream, signal)) {
 				if (!run.isCurrent()) {
 					return { calls, text };
 				}
-				if (
-					event.type !== "done" &&
-					exchange.details.timeToFirstTokenMs === null
-				) {
-					exchange.details.timeToFirstTokenMs = run.now() - startedAt;
-				}
-				if (event.type === "text") {
-					text += event.delta;
-					if (!textPart) {
-						textPart = { text: "", type: "text" };
-						exchange.parts.push(textPart);
+				if (event.type === "text" || event.type === "reasoning") {
+					if (event.delta && exchange.details.timeToFirstTokenMs === null) {
+						exchange.details.timeToFirstTokenMs = run.now() - startedAt;
 					}
-					textPart.text += event.delta;
+					if (event.type === "text") {
+						text += event.delta;
+					}
+					if (open?.type !== event.type) {
+						const part: ExchangePart =
+							event.type === "text"
+								? { text: "", type: "text" }
+								: { text: "", type: "reasoning" };
+						exchange.parts.push(part);
+						open = part as { text: string; type: "reasoning" | "text" };
+					}
+					open.text += event.delta;
 					yield snapshot();
 				} else if (event.type === "tool_call") {
 					const call: ToolCall = {
@@ -220,10 +320,18 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 					};
 					calls.push(call);
 					exchange.parts.push(runningStep(call));
-					textPart = null;
+					open = null;
 					yield snapshot();
 				} else if (event.type === "error") {
-					return { calls, failure: event.message, text };
+					return {
+						calls,
+						failure: event.code === "context-length-exceeded"
+							? { code: "context-length-exceeded", message: "" }
+							: event.source === "provider"
+							? { code: PROVIDER_ERROR_CODE, message: PROVIDER_ERROR_MESSAGE }
+							: { code: "model_error", message: event.message },
+						text,
+					};
 				} else {
 					Object.assign(usage, event.usage);
 				}
@@ -234,18 +342,16 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 			}
 			return {
 				calls,
-				failure:
-					error instanceof Error
-						? error.message
-						: "The model stopped unexpectedly.",
+				failure: { code: PROVIDER_ERROR_CODE, message: PROVIDER_ERROR_MESSAGE },
 				text,
 			};
 		}
 		exchange.details.promptTokens += usage.promptTokens ?? 0;
+		exchange.details.promptSteps.push({
+			cached: usage.cachedPromptTokens ?? null,
+			prompt: usage.promptTokens ?? 0,
+		});
 		exchange.details.completionTokens += usage.completionTokens ?? 0;
-		if (step === 1 && usage.timeToFirstTokenMs !== undefined) {
-			exchange.details.timeToFirstTokenMs = usage.timeToFirstTokenMs;
-		}
 		return { calls, text };
 	}
 
@@ -272,9 +378,14 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 				try {
 					outcome = await run.mcp.callTool(spec.name, parsed.value, signal);
 				} catch (error) {
+					const failure = mcpFailure(error);
 					settle(part, began, {
+						...failure,
 						isError: true,
-						text: "The request did not complete.",
+						text:
+							isAbortError(error) || !(error instanceof Error)
+								? "The request did not complete."
+								: error.message,
 					});
 					throw error;
 				}
@@ -301,6 +412,8 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 		began: number,
 		outcome: {
 			isError: boolean;
+			failureCode?: FailureCode;
+			failureStatus?: number;
 			shownChars?: number;
 			structured?: unknown;
 			text: string;
@@ -313,6 +426,8 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 		part.status = "done";
 		part.durationMs = run.now() - began;
 		part.isError = outcome.isError;
+		part.failureCode = outcome.failureCode;
+		part.failureStatus = outcome.failureStatus;
 		part.text = outcome.text;
 		part.structured = outcome.structured;
 		part.shownChars = outcome.shownChars ?? outcome.text.length;
@@ -323,9 +438,7 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 	function closeOpenCalls() {
 		for (const part of exchange.parts) {
 			if (part.type === "tool" && part.status === "running") {
-				part.status = "done";
-				part.isError = true;
-				part.text = "Not run: the question stopped first.";
+				part.status = "not-run";
 			}
 		}
 		const lastAssistant = [...messages]
@@ -353,6 +466,22 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 			messages.push({ content: text, role: "assistant" });
 		}
 	}
+}
+
+function mcpFailure(error: unknown): {
+	failureCode: FailureCode;
+	failureStatus?: number;
+} {
+	if (error instanceof McpTransportError) {
+		return {
+			failureCode: error.failureCode,
+			...(error.status === undefined ? {} : { failureStatus: error.status }),
+		};
+	}
+	if (error instanceof McpAccessEndedError) {
+		return { failureCode: error.failureCode, failureStatus: error.status };
+	}
+	return { failureCode: "unknown" };
 }
 
 function runningStep(call: ToolCall): ExchangePart & { type: "tool" } {

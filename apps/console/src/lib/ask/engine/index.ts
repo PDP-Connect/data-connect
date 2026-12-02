@@ -1,10 +1,12 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { freeStorageBytes } from "./device-check.ts";
 import { createDeviceProbe } from "./device-client.ts";
 import { createWebgllmHost } from "./engine-host.ts";
 import type { EngineModelProvider } from "./model-manager.ts";
 import { createModelManager } from "./model-manager.ts";
+import { checkedWeightCredit, savedWeightBytes } from "./storage-names.ts";
 import { createSettingsStore } from "./settings.ts";
 
 export type {
@@ -32,17 +34,15 @@ async function headSize(url: string): Promise<number> {
  * calls `refresh()` (device check) or `load()`; the engine itself is imported
  * and started only when a model is loaded, downloaded or checked.
  */
-export function createEngineModelProvider(): EngineModelProvider {
+export function createEngineModelProvider(host = createWebgllmHost()): EngineModelProvider {
+	const device = createDeviceProbe();
 	return createModelManager({
-		device: createDeviceProbe(),
+		checkedWeightCredit,
+		device,
 		fetchSize: headSize,
-		freeStorageBytes: async () => {
-			const e = await navigator.storage?.estimate?.().catch(() => undefined);
-			return e?.quota === undefined || e.usage === undefined
-				? undefined
-				: e.quota - e.usage;
-		},
-		host: createWebgllmHost(),
+		freeStorageBytes,
+		host,
+		savedWeightBytes,
 		settings: createSettingsStore(localStorage),
 	});
 }

@@ -214,6 +214,7 @@ where
     let previous = load_observed_state(&state_path);
     let mut error = previous.as_ref().and_then(|state| state.error.clone());
     let mut last_enabled = previous.as_ref().map(|state| state.enabled);
+    let mut last_command_succeeded = false;
     for (_, command, result_path) in pending {
         let started_at = iso(chrono::Utc::now());
         let mutation_error = if command.desired_enabled {
@@ -230,7 +231,14 @@ where
             Err(error) => (
                 // Failed result records require a bool even before the first observation.
                 last_enabled.unwrap_or(false),
-                Some(format!("Failed to observe autostart state: {error}")),
+                // Keep both causes: a failed enable()/disable() must not vanish
+                // because the follow-up read failed too.
+                Some(match mutation_error {
+                    Some(mutation) => {
+                        format!("Failed to observe autostart state: {error}; {mutation}")
+                    }
+                    None => format!("Failed to observe autostart state: {error}"),
+                }),
             ),
         };
         let succeeded = command_error.is_none() && enabled == command.desired_enabled;
@@ -245,6 +253,7 @@ where
             finished_at: iso(chrono::Utc::now()),
         };
         write_protocol_json(&result_path, &result, "Failed to write autostart result")?;
+        last_command_succeeded = succeeded;
         error = command_error;
     }
 
@@ -256,7 +265,12 @@ where
             let Some(enabled) = last_enabled else {
                 return Ok(());
             };
-            error = Some(format!("Failed to observe autostart state: {observation_error}"));
+            // A flapping final read must not rewrite a healthy state as failed
+            // when the command answered this tick already succeeded; the next
+            // tick re-observes.
+            if !last_command_succeeded {
+                error = Some(format!("Failed to observe autostart state: {observation_error}"));
+            }
             enabled
         }
     };
@@ -550,6 +564,62 @@ mod tests {
         let state = read_json(&dir.path().join(AUTOSTART_STATE_FILE));
         assert_eq!(state["enabled"], true);
         assert_eq!(state["error"], result["error"]);
+    }
+
+    #[test]
+    fn failed_mutation_and_failed_read_report_both_causes() {
+        let dir = tempdir().expect("tempdir");
+        write_server_command(dir.path(), COMMAND_ID, true, now());
+        tick_autostart_protocol(
+            dir.path(),
+            now(),
+            || Err("observe failed".to_string()),
+            || Err("enable failed".to_string()),
+            || Ok(()),
+        )
+        .expect("tick");
+        let result = read_json(
+            &dir.path()
+                .join(AUTOSTART_RESULTS_DIR)
+                .join(format!("{COMMAND_ID}.json")),
+        );
+        assert_eq!(result["status"], "failed");
+        let error = result["error"].as_str().expect("result error is a string");
+        assert!(error.contains("observe failed"), "read cause kept: {error}");
+        assert!(error.contains("enable failed"), "mutation cause kept: {error}");
+    }
+
+    #[test]
+    fn flapping_final_read_does_not_rewrite_a_healthy_state_as_failed() {
+        let dir = tempdir().expect("tempdir");
+        tick_autostart_protocol(dir.path(), now(), || Ok(true), || Ok(()), || Ok(()))
+            .expect("seed state");
+        write_server_command(dir.path(), COMMAND_ID, true, now());
+        let reads = Cell::new(0);
+        tick_autostart_protocol(
+            dir.path(),
+            now(),
+            || {
+                reads.set(reads.get() + 1);
+                if reads.get() == 1 {
+                    Ok(true)
+                } else {
+                    Err("flap".to_string())
+                }
+            },
+            || Ok(()),
+            || Ok(()),
+        )
+        .expect("tick");
+        let result = read_json(
+            &dir.path()
+                .join(AUTOSTART_RESULTS_DIR)
+                .join(format!("{COMMAND_ID}.json")),
+        );
+        assert_eq!(result["status"], "succeeded");
+        let state = read_json(&dir.path().join(AUTOSTART_STATE_FILE));
+        assert_eq!(state["enabled"], true);
+        assert_eq!(state["error"], serde_json::Value::Null);
     }
 
     #[test]

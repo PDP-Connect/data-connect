@@ -59,6 +59,7 @@ export interface ConsentStreamModel {
 
 export interface ConsentSourceModel {
   readonly account: string;
+  readonly accountLabel?: string;
   readonly connectionId?: string | null;
   /** Optional for compatibility with servers predating display identity. */
   readonly connectorId?: string;
@@ -67,13 +68,6 @@ export interface ConsentSourceModel {
   readonly name: string;
   readonly selectionValue: string;
   readonly streams: readonly ConsentStreamModel[];
-}
-
-/** Removes the duplicated source-name prefix from an owner-facing account label. */
-export function sourceAccountLabel(sourceName: string, account: string): string {
-  const normalize = (value: string) => value.replace(/[\p{P}\s]+/gu, "").toLocaleLowerCase();
-  const match = account.match(/^(.+?)\s*-\s*(.*)$/u);
-  return match && normalize(match[1] ?? "") === normalize(sourceName) ? match[2] ?? "" : account;
 }
 
 export function clientPublishedLinks(
@@ -114,6 +108,26 @@ export interface ConsentScreenModel {
   readonly afterGrant?: { readonly summary: readonly string[]; readonly details: readonly string[] };
   readonly reviewDigest: string;
   readonly sources: readonly ConsentSourceModel[];
+}
+
+/**
+ * What a pending request's saved review adds to the model when the screen shows it as a review: the
+ * choices are fixed, so the screen shows these facts and offers only Allow and Don't allow.
+ * Built by `reviewedConsent` (grants/approvals/[approvalId]/review-consent-model.ts).
+ */
+export interface ConsentReviewFacts {
+  readonly accessMode: string;
+  readonly approvalId: string;
+  /** What "everything" means for a request that asks for all kinds today; empty when it does not. */
+  readonly breadth: string;
+  /** One line after the trust word: when the app registered, or that who is asking could not be checked. */
+  readonly askingNote: string;
+  /** When the request ends, or null when its saved review states no end. */
+  readonly expiresAt: string | null;
+  /** The exact limits per kind (fields, specific records, dates), by `ConsentStreamModel.id`; empty when none. */
+  readonly limits: Readonly<Record<string, string>>;
+  /** The pending request the decision is bound to. */
+  readonly requestUri: string;
 }
 
 export type ConsentActionResult =

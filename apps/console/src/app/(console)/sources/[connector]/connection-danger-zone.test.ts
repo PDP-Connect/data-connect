@@ -47,9 +47,8 @@ const PAGE_FILE = `${HERE}source-page.tsx`;
 const PAGE_RESOLVES_CONNECTION_RE = /resolveConnectionForRecordsRoute/;
 const PAGE_NOT_FOUND_RE = /notFound\(\)/;
 const PAGE_RENDERS_DANGER_ZONE_RE = /<ConnectionDangerZone/;
-const PAGE_ADDRESSES_RESOLVED_RE = /connectionId=\{connectorInstanceId \?\? connectionId\}/;
 const DZ_CONNECTION_ID_FIELD_RE = /name="connection_id"/;
-const DZ_DELETE_ACTION_RE = /action=\{deleteConnectionAction\}/;
+const DZ_DELETE_ACTION_RE = /action=\{remove\}/;
 
 const ACT_REVOKE_FN_RE = /export async function revokeConnectionAction/;
 const ACT_DELETE_FN_RE = /export async function deleteConnectionAction/;
@@ -89,7 +88,10 @@ test("the danger zone is rendered on the resolved connection detail page", async
   assert.match(page, PAGE_RESOLVES_CONNECTION_RE);
   assert.match(page, PAGE_NOT_FOUND_RE);
   assert.match(page, PAGE_RENDERS_DANGER_ZONE_RE);
-  assert.match(page, PAGE_ADDRESSES_RESOLVED_RE);
+  const sections = [...page.matchAll(/<ConnectionDangerZone\s+section="(manage|remove)"[\s\S]*?\/>/g)];
+  assert.equal(sections.length, 2);
+  assert.match(sections.find((section) => section[1] === "manage")?.[0] ?? "", /connectionId=\{connectorInstanceId \?\? connectionId\}/);
+  assert.match(sections.find((section) => section[1] === "remove")?.[0] ?? "", /connectionId=\{connectionId\}/);
 });
 
 test("a connector with no addressable connection renders disabled guidance, not destructive forms", async () => {
@@ -100,12 +102,13 @@ test("a connector with no addressable connection renders disabled guidance, not 
 
 test("revoke copy retains records, stops future collection, and says it signs out the browser session", async () => {
   const src = await read(DANGER_ZONE_FILE);
-  assert.match(src, /Stops checking and signs DataConnect out of/);
+  assert.match(src, /Stops syncing and signs DataConnect out of/);
   assert.match(src, /Your records stay, and apps that can read them still can/);
 });
 
-test("the danger zone says sibling connections keep their own browser sessions", async () => {
+test("the danger zone submits the exact connection without referring to sibling sessions", async () => {
   const src = await read(DANGER_ZONE_FILE);
+  assert.doesNotMatch(src, /their own browser sessions/);
   assert.match(src, /connectionId: string \| null/);
   assert.match(src, /name="connection_id" type="hidden" value=\{connectionId\}/);
 });
@@ -125,7 +128,7 @@ test("delete and revoke surface a failed browser-session purge and offer the ret
 
 test("delete copy erases this connection, discloses grants, and offers cancel-run for an in-flight run", async () => {
   const src = await read(DANGER_ZONE_FILE);
-  assert.match(src, /Erases every record from/);
+  assert.match(src, /Deletes DataConnect’s saved copy for/);
   assert.match(src, /This cannot be undone/);
   assert.match(src, /Apps keep any copies they already took/);
   assert.match(src, /Stop the sync and delete/);
@@ -134,7 +137,7 @@ test("delete copy erases this connection, discloses grants, and offers cancel-ru
 
 test("delete requires reproducing the connection id before the destructive submit enables", async () => {
   const src = await read(DANGER_ZONE_FILE);
-  assert.match(src, /const confirmed = neverConnected \|\| typed === displayName/);
+  assert.match(src, /const confirmed = !erasing \|\| neverConnected \|\| typed === displayName/);
   assert.match(src, /name="confirm_delete"\s+type="hidden"\s+value=\{confirmed \? connectionId : ""\}/);
   assert.match(src, /disabled=\{!confirmed\}/);
   assert.match(await read(ACTIONS_FILE), ACT_CONFIRM_DELETE_GUARD_RE);
@@ -149,9 +152,15 @@ test("lifecycle actions use their group title without a bordered red box", async
 
 test("revoke uses a confirm checkbox and the shared revoke action", async () => {
   const src = await read(DANGER_ZONE_FILE);
-  assert.match(src, /action=\{revokeConnectionAction\}/);
+  assert.match(src, /action=\{remove\}/);
   assert.match(src, /name="confirm_revoke" type="hidden" value="yes"/);
   assert.match(src, /open \? \(\s*<ActionQuestion/);
+  // The confirm offers a choice, and keeping the records is the default.
+  assert.match(src, /import \{ REMOVE_KEEP_LABEL \} from "\.\.\/sources-copy\.ts"/);
+  assert.match(await read(new URL("../sources-copy.ts", import.meta.url).pathname), /REMOVE_KEEP_LABEL = "Remove and keep records"/);
+  assert.match(src, /REMOVE_ERASE_LABEL = "Also delete its saved records"/);
+  assert.match(src, /REMOVE_KEEP_CHOICE = "Keep its saved records"/);
+  assert.match(src, /initialChoice: RemoveChoice/);
 });
 
 test("delete form posts the shared delete action with the connection id", async () => {

@@ -16,9 +16,8 @@
  */
 
 import { navTrail } from "../../../components/navigation-trail.ts";
-import { PendingButton } from "../../../components/pending-button.tsx";
 import { IcTimestamp } from "@pdpp/brand-react";
-import { formatRelative } from "@pdpp/display";
+import { approvalAppName, formatRelative } from "@pdpp/display";
 import { DataList, Section, StatusBadge } from "@pdpp/operator-ui/components/primitives";
 import { ThingPage } from "../../../components/page-kinds.tsx";
 import { GRANT_LIFECYCLE_VOCABULARY } from "@pdpp/operator-ui/components/status-vocabularies";
@@ -37,10 +36,12 @@ import {
   getCumulativeClientAccess,
   getGrantPackage,
 } from "../../../lib/ref-client.ts";
-import { listConnectorManifests } from "../../../lib/rs-client.ts";
+import { loadGrantConnectorManifests } from "../../load-grant-connector-manifests.ts";
+import { ConnectorDetailsNotice } from "../../connector-details-notice.tsx";
 import { technicalClientCaption } from "../../client-caption.ts";
-import { activePackageAccesses, appSourceName, UNKNOWN_APP_NAME } from "../../app-access.ts";
-import { RemovePackageAccess } from "../../remove-access-confirmation.tsx";
+import { activePackageAccesses, appSourceNamer, UNKNOWN_APP_NAME } from "../../app-access.ts";
+import { loadSourceNames } from "../../load-source-names.ts";
+import { RemovePackageAccess, TechnicalRemovePackage } from "../../remove-access-confirmation.tsx";
 import { revokePackageAction } from "./revoke-action.ts";
 
 
@@ -67,7 +68,7 @@ export default async function GrantPackageDetailPage({
   const sp = await searchParams;
 
   let pkg: Awaited<ReturnType<typeof getGrantPackage>>;
-  const connectorManifests = await listConnectorManifests();
+  const { manifests: connectorManifests, unavailable: connectorDetailsUnavailable } = await loadGrantConnectorManifests();
   const connectorIcons = Object.fromEntries(
     connectorManifests.flatMap((manifest) => [
       [manifest.connector_id, manifest.icon] as const,
@@ -93,10 +94,18 @@ export default async function GrantPackageDetailPage({
     notFound();
   }
 
-  const summaries = await listGrants({ client_id: pkg.client_id, limit: 50 });
-  const appName = summaries?.data.find((grant) => grant.client?.client_name?.trim())?.client?.client_name?.trim() ?? UNKNOWN_APP_NAME;
+  const [summaries, namesRead] = await Promise.all([
+    listGrants({ client_id: pkg.client_id, limit: 50 }),
+    readServerData(optionalServerData(loadSourceNames())),
+  ]);
+  const sourceNames = namesRead.available ? namesRead.data ?? undefined : undefined;
+  const appName = approvalAppName(
+    summaries?.data.find((grant) => grant.client?.client_name?.trim())?.client?.client_name,
+    UNKNOWN_APP_NAME
+  );
+  const appSourceName = appSourceNamer(connectorManifests);
   const activeChildren = activePackageAccesses(pkg.children);
-  const sources = [...new Set(activeChildren.flatMap((child) => appSourceName(child.source) ?? []))];
+  const sources = [...new Set(activeChildren.flatMap((child) => appSourceName(child.source, sourceNames) ?? []))];
   const childIds = new Set(pkg.children.map((child) => child.grant_id));
   const lastRead = summaries?.data.filter((grant) => childIds.has(grant.grant_id)).map((grant) => grant.last_at).sort().at(-1) ?? null;
 
@@ -131,16 +140,18 @@ export default async function GrantPackageDetailPage({
     <RecordroomShellWithPalette>
       <ThingPage title={appName} trail={navTrail("/grants", { label: appName })}>
 
+      {connectorDetailsUnavailable ? <ConnectorDetailsNotice /> : null}
+
       {sp.revoke_error ? (
-        <p className="mb-4 text-[13px] text-destructive">Access could not be removed. Try again.</p>
+        <p className="rr-g-text-small mb-4 text-destructive">Access could not be removed. Try again.</p>
       ) : null}
 
       {pkg.status === "revoked" ? (
-        <p className="mb-4 text-[13px] text-muted-foreground">Access removed.</p>
+        <p className="rr-g-text-small mb-4 text-muted-foreground">Access removed.</p>
       ) : null}
 
       <Section title="What it can read">
-        <dl className="grid grid-cols-[8rem_minmax(0,1fr)] gap-x-4 gap-y-2 text-[13px]">
+        <dl className="rr-g-text-body grid grid-cols-[8rem_minmax(0,1fr)] gap-x-4 gap-y-2">
           <dt className="text-muted-foreground">Data</dt><dd>{sources.length ? sources.join(", ") : "Not available"}</dd>
           <dt className="text-muted-foreground">Since</dt><dd>{relative(pkg.approved_at ?? pkg.created_at)}</dd>
           <dt className="text-muted-foreground">Last read</dt><dd>{relative(lastRead)}</dd>
@@ -159,7 +170,7 @@ export default async function GrantPackageDetailPage({
       ) : null}
 
       <details className="mt-5 border-t border-border pt-2">
-        <summary className="min-h-11 cursor-pointer text-[13px] text-muted-foreground">Details</summary>
+        <summary className="rr-g-text-small min-h-11 cursor-pointer text-muted-foreground">Details</summary>
 
       <Section title="Identity">
         <dl className="pdpp-caption grid grid-cols-[8rem_minmax(0,1fr)] gap-x-4 gap-y-1 text-muted-foreground">
@@ -221,7 +232,7 @@ export default async function GrantPackageDetailPage({
           <DataList>
             {pkg.children.map((child) => (
               <li key={child.grant_id}>
-                <ChildRow child={child} connectorIcons={connectorIcons} />
+                <ChildRow child={child} connectorIcons={connectorIcons} sourceLabel={appSourceName(child.source, sourceNames) ?? "Data source not available"} />
               </li>
             ))}
           </DataList>
@@ -279,19 +290,7 @@ export default async function GrantPackageDetailPage({
           description="Revoking the package dispatches one revoke per active child grant and invalidates the package's MCP refresh token only after every child succeeds. If one child fails, the page reports which child did not revoke and leaves the package active."
           title="Revoke"
         >
-          <form action={revokePackageAction} className="flex flex-wrap items-center gap-3">
-            <input name="package_id" type="hidden" value={pkg.package_id} />
-            <label className="pdpp-caption flex items-center gap-2 text-muted-foreground">
-              <input name="confirm_revoke" type="checkbox" value="yes" />
-              <span>
-                Confirm revoke of package <code className="font-mono">{pkg.package_id}</code> and all {childCount} child
-                grants.
-              </span>
-            </label>
-            <PendingButton tone="danger" type="submit" pendingLabel="Working…">
-              Revoke package
-            </PendingButton>
-          </form>
+          <TechnicalRemovePackage action={revokePackageAction} childCount={childCount} packageId={pkg.package_id} />
         </Section>
       ) : null}
       </details>
@@ -303,12 +302,13 @@ export default async function GrantPackageDetailPage({
 function ChildRow({
   child,
   connectorIcons,
+  sourceLabel,
 }: {
+  sourceLabel: string;
   child: GrantPackageChild;
   connectorIcons: Readonly<Record<string, import("@pdpp/brand-react").ConnectorIconLike | null | undefined>>;
 }) {
   const grantHref = `/grants/${encodeURIComponent(child.grant_id)}`;
-  const sourceLabel = describeSource(child.source);
   const memberStatus = child.member_status === child.grant_status ? null : child.member_status;
   const connectorId = child.source?.kind === "connector" ? child.source.connector_id ?? child.source.id : null;
   return (
@@ -344,11 +344,4 @@ function ChildRow({
       </div>
     </Link>
   );
-}
-
-function describeSource(source: GrantPackageChild["source"]): string {
-  if (!source) {
-    return "Data source not available";
-  }
-  return appSourceName(source) ?? "Data source not available";
 }

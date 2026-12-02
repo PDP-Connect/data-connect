@@ -5,6 +5,14 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import React, { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
+import { buildSourcesDemoSummaries, statusSampleConnectionId } from "../../sources/sources-demo-data.ts";
+import { toSourcesView } from "../../sources/sources-view-model.ts";
+import { SourcesView } from "../../sources/sources-view.tsx";
+
+Object.assign(globalThis, { React });
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
 const SOURCES = `${HERE}../../sources/`;
@@ -71,7 +79,6 @@ test("each existing list control L1–L21 still has a visible destination", asyn
     ["L4 duplicate rows", /buildDuplicateSourceReview|instance\.needsOwnerLabel/],
     ["L5 disconnected group", /label="Disconnected"/],
     ["L6 archived group", /label="Archived"/],
-    ["L7 setup group", /label="Setup never completed"/],
     ["L8 row navigation", /href=\{instance\.detailHref\}/],
     ["L9 copyable id", /ariaLabel="Copy connection ID"/],
     ["L10 source page link", /label: "Open this data source"/],
@@ -80,9 +87,9 @@ test("each existing list control L1–L21 still has a visible destination", asyn
     ["L12 sync/reprocess", /runConnectorNowAction[\s\S]*Reprocess all exports/],
     ["L13 add export", /Add another export/],
     ["L14 details", /Open this data source/],
-    ["L15 revoke", /Confirm revoke/],
-    ["L16 reactivate", /Reactivate resumes collection/],
-    ["L17 sync link", /See this sync/],
+    ["L15 revoke", /REMOVE_KEEP_LABEL/],
+    ["L16 reactivate", /This data source will sync again/],
+    ["L17 sync link", /VIEW_SYNC_LABEL/],
     // round-4.md: kind rows link directly into filtered Explore.
     ["L18 explore records", /href=\{`\/explore\?connection=\$\{encodeURIComponent\(connectionId\)\}&stream=\$\{encodeURIComponent\(stream\.name\)\}`\}/],
     ["L19/L20 paging", /<ConnectorSummaryPager/],
@@ -101,14 +108,12 @@ test("each existing list control L1–L21 still has a visible destination", asyn
 test("status actions use their existing handlers and the remaining actions use a real menu", async () => {
   const [view, page, model] = await Promise.all([sourceFile("sources-view.tsx"), sourceFile("page.tsx"), sourceFile("sources-view-model.ts")]);
   assert.match(view, /const action = instance\.statusWords\.action/);
-  // round-4.md: the first needed action is filled; the rest stay outlined.
-  assert.match(view, /const variant = primary \? "default" : "ghost";/);
+  // The shared Needs you list assigns emphasis. RowAction uses it for the status action.
+  assert.match(view, /const tone = useNeedActionTone\(\);/);
   assert.match(view, /action\.kind === "resume" && instance\.connectionId[\s\S]*action=\{resumeAction\}/);
   assert.match(view, /primaryVerdictAction\?\.kind === "reattach_schedule"[\s\S]*action=\{resumeScheduleAction\}/);
-  assert.match(view, /action\.kind === "continue_setup" && instance\.setupFailed[\s\S]*action=\{resumeSetupAction\}/);
   assert.match(page, /resumeAction=\{resumeConnectionAction\}/);
   assert.match(page, /resumeScheduleAction=\{resumeConnectorScheduleAction\}/);
-  assert.match(page, /resumeSetupAction=\{resumeSetupConnectionAction\}/);
   assert.match(page, /runNowAction=\{runConnectorNowAction\}/);
   // DIRECTION.md, status row 3: “Set up again” keeps the detail page's existing Add address.
   assert.match(view, /action\.kind === "set_up_again"[\s\S]*source_q=\$\{encodeURIComponent\(instance\.connectorId\)\}/);
@@ -130,9 +135,9 @@ test("filter, notices, loading shape, and pager remain in their specified positi
     sourceFile("loading.tsx"),
   ]);
   assert.match(view, /listRows\.length > 10/);
-  assert.match(view, /onChange=\{\(event\) => setQuery/);
+  assert.match(view, /onChange=\{setQuery\}/);
   // DIRECTION.md, “What must stay true” item 2: the note counts the rows the filter searches, not the folded ones.
-  assert.match(view, /Filtering the \{listRows\.length\.toLocaleString\(\)\} data sources on this page\./);
+  assert.match(view, /Filtering the \$\{listRows\.length\.toLocaleString\(\)\} data sources on this page\./);
   assert.match(page, /error && purgeRetryId/);
   assert.match(view, /sources-runtime-advisory/);
   assert.match(view, /sources-duplicate-review/);
@@ -158,7 +163,7 @@ test("the Add page builds one list of connectable services from the catalog", as
   assert.match(read, LIST_CONNECTOR_MANIFESTS_RE);
   assert.match(read, LIST_OWNER_CONNECTOR_TEMPLATES_RE);
   assert.match(read, BUILD_CONNECTOR_CATALOG_RE);
-  assert.match(page, /readAddSourceCatalog\(\)/);
+  assert.match(page, /readAddSourceCatalog\(\{ boundedCatalog: true, checkKeyStorage: true \}\)/);
   assert.match(page, /buildAddSourceList\(/);
   assert.match(page, /<AddSourceList /);
   assert.match(page, /<AddSourceTask>/);
@@ -249,4 +254,28 @@ test("Connect apps stays a read-access page that points setup to Sources", async
   assert.match(technical, /href=\{dashboardRoutes\.section\.addSource\}[\s\S]{0,50}Add a data source/);
   assert.doesNotMatch(connect, LIST_CONNECTOR_MANIFESTS_RE);
   assert.doesNotMatch(connect, ADD_SOURCE_TITLE_RE);
+});
+
+
+test("every unfinished setup shows as a row with Continue", () => {
+  const sample = (["mixed", "healthy", "attention"] as const).flatMap(buildSourcesDemoSummaries).find((source) => source.connection_id === statusSampleConnectionId(9));
+  assert.ok(sample);
+  const empty = { ...sample, last_run: null, connection_id: "retired-attempt", total_records: 0, total_records_state: "known_zero" as const, stream_records: [], connection_health: { ...sample.connection_health, conditions: [] } };
+  const withRecords = { ...empty, connection_id: "with-records", total_records: 3, total_records_state: "known" as const };
+  const another = { ...withRecords, connection_id: "same-kind" };
+  const router = { back() {}, forward() {}, push() {}, replace() {}, refresh() {}, prefetch: async () => {}, hmrRefresh() {} };
+  const action = async () => {};
+  const run = async () => ({ ok: true as const, run_id: "run", trace_id: "trace" });
+  const render = (summaries: Parameters<typeof toSourcesView>[0]) => renderToStaticMarkup(createElement(AppRouterContext.Provider, { value: router as never }, createElement(SourcesView, { instances: toSourcesView(summaries), interactive: false, reactivateAction: action, resumeAction: action, resumeScheduleAction: action, revokeAction: action, runNowAction: run })));
+  // An unfinished setup always shows as a row under "Setup unfinished" with "Continue", with or without evidence of sign-in or records.
+  const retired = render([empty]);
+  assert.match(retired, /Setup unfinished/);
+  assert.match(retired, /data-source-row="retired-attempt"/);
+  assert.match(retired, />Continue</);
+  assert.doesNotMatch(retired, /No data sources yet/);
+  // A first sync that ran and found nothing is a result, not an unfinished setup.
+  assert.doesNotMatch(render([{ ...empty, last_run: sample.last_run }]), /Setup unfinished/);
+  const mixed = render([empty, withRecords, another]);
+  assert.match(mixed, /Setup unfinished · 3/);
+  for (const id of ["retired-attempt", "with-records", "same-kind"]) assert.match(mixed, new RegExp(`data-source-row="${id}"`));
 });

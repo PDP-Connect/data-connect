@@ -23,8 +23,9 @@ import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../ser
 import { createSqliteSchedulerStore } from "../server/stores/scheduler-store.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { makeTemporaryDbPath } from "./helpers/temp-dir.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const POSTGRES_URL = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 
 interface RunHistoryTestRow {
   readonly attempt: number;

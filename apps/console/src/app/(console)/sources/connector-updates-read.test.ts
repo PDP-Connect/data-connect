@@ -27,10 +27,10 @@ test("the updates read gives up when the package catalog does not answer in time
   assert.ok(Date.now() - started < 1000);
 });
 
-test("the Data sources page shows no updates banner when the catalog does not answer in time", async () => {
-  const { readConnectorUpdates } = await updatesRead;
+test("the Data sources page reports unavailable when its package read times out", async () => {
+  const { withinDeadline } = await updatesRead;
   const { readUpdatesReadySafely } = await import("./updates-ready-model.ts");
-  assert.equal(await readUpdatesReadySafely(() => readConnectorUpdates({ deadlineMs: 50 })), "unavailable");
+  assert.equal(await readUpdatesReadySafely(() => withinDeadline(neverSettles, 50)), "unavailable");
 });
 
 test("a data source page marks its update check unavailable when the catalog times out", async () => {

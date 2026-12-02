@@ -22,12 +22,11 @@
  */
 
 import { navTrail } from "../components/navigation-trail.ts";
-import { PendingButton } from "../components/pending-button.tsx";
+import { FilterLine } from "../components/filter-line.tsx";
 import { TechnicalPage } from "../components/page-kinds.tsx";
-import { Body, Caption, Endorse, IcInput, IcSelect, Sheet, SheetBody, SheetHead, SheetTitle, Table, TableCell, TableHeader, TableHeaderRow, TableRow, Tag, TypedSm } from "@pdpp/brand-react";
+import { Body, Caption, Endorse, Sheet, SheetBody, SheetHead, SheetTitle, Table, TableCell, TableHeader, TableHeaderRow, TableRow, Tag, TypedSm } from "@pdpp/brand-react";
 import { formatRelative } from "@pdpp/display";
 import Link from "next/link";
-import type { ReactNode } from "react";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { ServerUnreachable } from "../components/server-unreachable.tsx";
 import { ReferenceServerUnreachableError } from "../lib/owner-token.ts";
@@ -115,7 +114,7 @@ export default async function TracesPage({ searchParams }: { searchParams: Promi
     if (err instanceof ReferenceServerUnreachableError) {
       return (
         <RecordroomShellWithPalette>
-          <TechnicalPage intro="What apps read and when." title="Activity" trail={navTrail("/audit", { label: "Technical details" })}>
+          <TechnicalPage intro="What apps read and when." title="Technical details for Activity" trail={navTrail("/audit", { label: "Technical details" })}>
             <ServerUnreachable />
           </TechnicalPage>
         </RecordroomShellWithPalette>
@@ -130,9 +129,9 @@ export default async function TracesPage({ searchParams }: { searchParams: Promi
 
   return (
     <RecordroomShellWithPalette>
-      <TechnicalPage intro="What apps read and when." title="Activity" trail={navTrail("/audit", { label: "Technical details" })}>
+      <TechnicalPage intro="What apps read and when." title="Technical details for Activity" trail={navTrail("/audit", { label: "Technical details" })}>
 
-      <TraceFilterBand hasFilters={hasFilters} params={params} />
+      <TraceFilterBand params={params} />
       {hasFilters ? <ActiveFilterChips params={params} /> : null}
 
       <div
@@ -186,54 +185,18 @@ function ActiveFilterChips({ params }: { params: Params }) {
   );
 }
 
-function TraceFilterBand({ params, hasFilters }: { params: Params; hasFilters: boolean }) {
+function TraceFilterBand({ params }: { params: Params }) {
   return (
-    <form action="/audit/technical" method="get" style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 20 }}>
-      <FilterPopover label={params.q ? "Search set" : "Search"}>
-        <IcInput aria-label="Search activity id" defaultValue={params.q ?? ""} name="q" placeholder="Activity ID" type="search" />
-      </FilterPopover>
-      <FilterPopover label={params.status ? `Status: ${params.status}` : "Status"}>
-        <IcSelect
-          aria-label="Filter by status"
-          defaultValue={params.status ?? ""}
-          name="status"
-          options={[
-            { label: "All statuses", value: "" },
-            { label: "Succeeded", value: "succeeded" },
-            { label: "Failed", value: "failed" },
-            { label: "Rejected", value: "rejected" },
-            { label: "Started", value: "started" },
-          ]}
-        />
-      </FilterPopover>
-      <FilterPopover label={params.client_id ? "App set" : "App"}>
-        <IcInput aria-label="Filter by app id" defaultValue={params.client_id ?? ""} name="client_id" placeholder="App id" />
-      </FilterPopover>
-      <FilterPopover label={params.provider_id ? "Data source set" : "Data source"}>
-        <IcInput aria-label="Filter by data source" defaultValue={params.provider_id ?? ""} name="provider_id" placeholder="Data source" />
-      </FilterPopover>
-      <PendingButton tone="outlined" type="submit" pendingLabel="Working…">
-        Apply
-      </PendingButton>
-      {hasFilters ? (
-        <a className={buttonClass({ tone: "outlined" })} href="/audit/technical">
-          Reset
-        </a>
-      ) : null}
-    </form>
-  );
-}
-
-function FilterPopover({ children, label }: { children: ReactNode; label: string }) {
-  return (
-    <details className="relative">
-      <summary className="flex min-h-11 cursor-pointer list-none items-center rounded-md border border-border px-3 py-1 text-foreground text-sm">
-        {label}
-      </summary>
-      <div className="absolute left-0 z-20 mt-1 min-w-48 rounded-md border border-border bg-background p-3 shadow-md">
-        {children}
-      </div>
-    </details>
+    <FilterLine
+      action="/audit/technical"
+      clearHref="/audit/technical"
+      fields={[
+        { kind: "search", label: "Activity ID", name: "q", placeholder: "Activity ID", value: params.q },
+        { kind: "select", label: "Status", name: "status", options: [{ label: "Succeeded", value: "succeeded" }, { label: "Failed", value: "failed" }, { label: "Rejected", value: "rejected" }, { label: "Started", value: "started" }], placeholder: "All statuses", value: params.status },
+        { kind: "search", label: "App", name: "client_id", placeholder: "App id", value: params.client_id },
+        { kind: "search", label: "Data source", name: "provider_id", placeholder: "Data source", value: params.provider_id },
+      ]}
+    />
   );
 }
 
@@ -266,7 +229,7 @@ function TracesDesktopTable({ traces, params }: { traces: TraceSummary[]; params
           <TableHeader>App</TableHeader>
           <TableHeader>What it read</TableHeader>
           <TableHeader>When</TableHeader>
-          <TableHeader>Details</TableHeader>
+          <TableHeader>Event data</TableHeader>
         </TableHeaderRow>
         {traces.map((trace) => {
           const peeked = params.peek === trace.trace_id;
@@ -286,7 +249,7 @@ function TracesDesktopTable({ traces, params }: { traces: TraceSummary[]; params
               </TableCell>
               <TableCell>
                 <details>
-                  <summary className="cursor-pointer">Details</summary>
+                  <summary className="cursor-pointer">Technical event data</summary>
                   <TypedSm>{trace.status} · {traceKindLabel(trace.kinds)} · {trace.event_count} events</TypedSm>
                   {kinds ? <TypedSm>{kinds}</TypedSm> : null}
                   <code>{trace.trace_id}</code>
@@ -303,19 +266,8 @@ function TracesDesktopTable({ traces, params }: { traces: TraceSummary[]; params
 
 function TraceSubjectLink({ href, label }: { href: string; label: string }) {
   return (
-    <Link href={href} scroll={false} style={{ display: "block", textDecoration: "none" }}>
-      <span
-        style={{
-          color: "var(--foreground)",
-          display: "block",
-          fontFamily: "var(--font-sans)",
-          fontSize: "0.875rem",
-          fontWeight: 600,
-          overflow: "hidden",
-          textOverflow: "ellipsis",
-          whiteSpace: "nowrap",
-        }}
-      >
+    <Link className="block no-underline" href={href} scroll={false}>
+      <span className="rr-g-text-body block truncate text-foreground font-semibold">
         {label}
       </span>
     </Link>
@@ -349,53 +301,20 @@ function TraceMobileCard({
   trace: TraceSummary;
 }) {
   return (
-    <li
-      style={{
-        borderBottom: "1px solid var(--border)",
-        padding: "10px 0",
-      }}
-    >
-      <Link href={detailHref} style={{ display: "block", textDecoration: "none" }}>
-        <span
-          style={{
-            color: "var(--foreground)",
-            display: "block",
-            fontFamily: "var(--font-sans)",
-            fontSize: "0.875rem",
-            fontWeight: 600,
-            overflow: "hidden",
-            textOverflow: "ellipsis",
-            whiteSpace: "nowrap",
-          }}
-        >
+    <li className="border-border border-b" style={{ padding: "var(--scale-10) 0" }}>
+      <Link className="block no-underline" href={detailHref}>
+        <span className="rr-g-text-body block truncate text-foreground font-semibold">
           {label}
         </span>
-        <TypedSm
-          style={{
-            color: "var(--muted-foreground)",
-            display: "block",
-            marginTop: 1,
-            overflow: "hidden",
-            textOverflow: "ellipsis",
-            whiteSpace: "nowrap",
-          }}
-        >
+        <TypedSm className="block truncate text-muted-foreground" style={{ marginTop: "var(--scale-1)" }}>
           {traceWhatRead(trace)}
         </TypedSm>
-        <div
-          style={{
-            alignItems: "center",
-            display: "flex",
-            flexWrap: "wrap",
-            gap: "5px 10px",
-            marginTop: 6,
-          }}
-        >
+        <div className="flex flex-wrap items-center" style={{ gap: "5px var(--scale-10)", marginTop: "var(--scale-6)" }}>
           {relativeTime(trace.last_at)}
         </div>
       </Link>
       <details className="pdpp-caption mt-1">
-        <summary className="cursor-pointer">Details</summary>
+        <summary className="cursor-pointer">Technical event data</summary>
         <code>{trace.trace_id}</code> · <Endorse label={trace.status} status={traceEndorseStatus(trace.status)} /> · <Tag>{traceKindLabel(trace.kinds)}</Tag>
         {kinds ? <TypedSm>{kinds}</TypedSm> : null}<TypedSm>{trace.event_count} events</TypedSm>
       </details>
@@ -411,12 +330,12 @@ function TracePagination({ result, params }: { result: ListResponse<TraceSummary
   return (
     <div
       style={{
-        borderTop: "1px solid var(--border)",
+        borderTop: "var(--scale-1) solid var(--border)",
         display: "flex",
-        gap: 8,
+        gap: "var(--scale-8)",
         justifyContent: "flex-end",
-        marginTop: 16,
-        paddingTop: 12,
+        marginTop: "var(--scale-16)",
+        paddingTop: "var(--scale-12)",
       }}
     >
       {params.cursor ? (
@@ -466,30 +385,21 @@ function TracesEmptyState({ hasFilters }: { hasFilters: boolean }) {
   return (
     <div
       style={{
-        borderBottom: "1px solid var(--border)",
-        borderTop: "1px solid var(--border-strong)",
-        padding: "40px 0",
+        borderBottom: "var(--scale-1) solid var(--border)",
+        borderTop: "var(--scale-1) solid var(--border-strong)",
+        padding: "var(--scale-40) 0",
         textAlign: "center",
       }}
     >
       <p
-        style={{
-          color: "var(--foreground)",
-          fontFamily: "var(--font-sans)",
-          fontSize: "0.875rem",
-          fontWeight: 600,
-          margin: "0 0 6px",
-        }}
+        className="rr-g-text-body text-foreground"
+        style={{ margin: "0 0 var(--scale-6)" }}
       >
         {hasFilters ? "Nothing matches these filters" : "Nothing has happened yet"}
       </p>
       <p
-        style={{
-          color: "var(--muted-foreground)",
-          fontFamily: "var(--font-sans)",
-          fontSize: 16,
-          margin: 0,
-        }}
+        className="rr-g-text-body text-muted-foreground"
+        style={{ margin: 0 }}
       >
         {hasFilters
           ? "Change a filter or clear them."
@@ -515,8 +425,8 @@ function TracesPeekPanel({ traceId, envelope, listParams }: PeekPanelProps) {
   return (
     <Sheet>
       <SheetHead>
-        <div style={{ alignItems: "flex-start", display: "flex", gap: 8, justifyContent: "space-between" }}>
-          <div style={{ minWidth: 0 }}>
+        <div className="flex items-start justify-between" style={{ gap: "var(--scale-8)" }}>
+          <div className="min-w-0">
             <SheetTitle as="h2">Activity</SheetTitle>
           </div>
           <Link className={buttonClass({ tone: "outlined" })} href={closeHref} scroll={false}>

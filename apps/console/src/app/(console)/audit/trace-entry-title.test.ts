@@ -19,31 +19,36 @@ test("an app's read titles the entry as an app read, also when the server record
   );
 });
 
-test("an Activity entry uses the same app name as the Activity list when available", () => {
-  const summary = {
-    actor_id: null,
-    actor_type: null,
-    client: { client_id: "dataconnect-console", client_name: "DataConnect console", registration_mode: null },
-    client_id: "dataconnect-console",
-    event_count: 1,
-    failure: null,
-    first_at: "2026-11-25T00:00:00Z",
-    grant_id: null,
-    kinds: [],
-    last_at: "2026-11-25T00:00:00Z",
-    object: "trace_summary",
-    request_id: null,
-    run_id: null,
-    status: "succeeded",
-    trace_id: "trace-1",
-  } satisfies TraceSummary;
-  const appName = traceAppName(summary);
-  assert.equal(appName, "DataConnect console");
-  assert.equal(
-    traceEntryTitle({ actor_type: "subject", client_id: "dataconnect-console", event_type: "query.received" }, null, appName).title,
-    "DataConnect console read your data"
-  );
-});
+for (const [name, displayedName] of [
+  ["DataConnect console", "DataConnect console"],
+  ["W".repeat(500), `${"W".repeat(59)}…`],
+] as const) {
+  test(`Activity uses the same displayed app name in the list and entry (name length ${name.length})`, () => {
+    const summary = {
+      actor_id: null,
+      actor_type: null,
+      client: { client_id: "dataconnect-console", client_name: name, registration_mode: null },
+      client_id: "dataconnect-console",
+      event_count: 1,
+      failure: null,
+      first_at: "2026-11-25T00:00:00Z",
+      grant_id: null,
+      kinds: [],
+      last_at: "2026-11-25T00:00:00Z",
+      object: "trace_summary",
+      request_id: null,
+      run_id: null,
+      status: "succeeded",
+      trace_id: "trace-1",
+    } satisfies TraceSummary;
+    const appName = traceAppName(summary);
+    assert.equal(appName, displayedName);
+    assert.equal(
+      traceEntryTitle({ actor_type: "subject", client_id: "dataconnect-console", event_type: "query.received" }, null, appName).title,
+      `${displayedName} read your data`
+    );
+  });
+}
 
 test("a device entry names the device", () => {
   assert.equal(

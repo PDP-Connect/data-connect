@@ -17,22 +17,14 @@ const STANDING_OVERVIEW_RENDER = /<StandingOverview\b/;
 const HOME_READS =
   /listAppAccess\(\)[\s\S]*listTraces\(\{ limit: 6 \}\)[\s\S]*listPendingApprovals\(\)[\s\S]*listOwnerIssuedClients\(\)/;
 const BOUNDED_SOURCE_READ =
-  /loadConnectorSummaryPage\(pageState,[\s\S]*listConnectorSummaries\(\{ \.\.\.opts, includeFleetHealth: false \}\)/;
-const SOFT_READS = /function safeRead[\s\S]*rethrowControlFlow\(err\)[\s\S]*return \{ issue, value: fallback \}/;
+  /loadHomeSourcePages\(pageState,[\s\S]*listConnectorSummaries\(\{ \.\.\.opts, includeFleetHealth: false, sourcesVisibility: true \}\)/;
+const SOFT_READS = /function safeRead[\s\S]*rethrowControlFlow\(err\)[\s\S]*return \{ issue, unreachable: err instanceof ReferenceServerUnreachableError, value: fallback \}/;
 const NO_RETIRED_READS = /getFleetHealthVerdict|getGrantPackageCount|listWebPushSubscriptions/;
 const STATUS_ATTRS = /data-source-id=\{[^}]+\} data-status-row=\{[^}]+\}/;
 const SOURCE_STATUS_PRIMITIVE = /<SourceStatusText/;
-const ERROR_WORDS = /This could not be loaded\.[\s\S]*Try again/;
-// JSX text may wrap across lines; any run of whitespace renders as one space.
-const FIRST_RUN_COPY = new RegExp(
-  "DataConnect keeps a copy of your own data on a computer you choose and shows how current it is. Later you choose which apps and assistants may read it."
-    .replaceAll(".", "\\.")
-    .replaceAll(" ", "\\s+"),
-);
+const ERROR_WORDS = /\{message\}[\s\S]*Try again/;
 const FIRST_RUN_LOGOS = /data\.offeredSources\.map/;
 const SYNC_CONTROL = /SyncNowButton|runConnectorNowAction/;
-const NEED_ACTION_LINK = /className=\{`\$\{buttonClass\(\{ tone: "filled" \}\)\}[^`]*`\}\s*href=\{need\.actionHref\}\s*>\s*\{need\.actionLabel\}/;
-const NEEDS_BOX_STRONG_LINE = /home-needs-heading[\s\S]*rounded-md border border-border-strong/;
 
 test("Home uses the existing reads, limits, and soft-failure boundary", async () => {
   const page = await readFile(PAGE_FILE, "utf8");
@@ -41,7 +33,7 @@ test("Home uses the existing reads, limits, and soft-failure boundary", async ()
   assert.match(page, STANDING_OVERVIEW_RENDER);
   // DIRECTION.md, Home: permissions and recent reads keep their existing bounds.
   assert.match(page, HOME_READS);
-  // DIRECTION.md, Home: source summaries remain one bounded page and do not fetch an aggregate verdict.
+  // Home at scale: one bounded page uses the same source inventory as Data sources.
   assert.match(page, BOUNDED_SOURCE_READ);
   // DIRECTION.md, Home: reads retain a soft fallback and rethrow control flow.
   assert.match(page, SOFT_READS);
@@ -53,7 +45,7 @@ test("Home renders Needs you, Data sources, then Apps that can read your data", 
   const overview = await readFile(OVERVIEW_FILE, "utf8");
   const needs = overview.indexOf("Needs you");
   const sources = overview.indexOf("Data sources");
-  const apps = overview.indexOf("can read your data");
+  const apps = overview.indexOf('label="Apps that can read your data"');
 
   // DIRECTION.md, Home: the page leads with the items that need the person.
   assert.ok(needs >= 0 && needs < sources);
@@ -67,19 +59,20 @@ test("Home renders Needs you, Data sources, then Apps that can read your data", 
   assert.match(overview, ERROR_WORDS);
   // Lead decision (deputy-fixes-1 E3): no sync starts from Home; every row action opens the data source's page.
   assert.doesNotMatch(overview, SYNC_CONTROL);
-  // Round 6 (F3): the needed action is the one filled button on the page.
-  assert.match(overview, NEED_ACTION_LINK);
+  assert.match(overview, /<NeedsYou entries=\{data.needs.map\(homeNeedEntry\)\}/);
+  // Home source actions lead to the source; the shared list handles button emphasis.
+  assert.match(overview, /<NeedActionLink href=\{need.actionHref\} label=\{need.actionLabel === "Review" \? `Review \$\{need.name\}` : undefined\}>\{need.actionLabel\}/);
   // Lead decision (deputy-fixes-1 E2): the packages list is linked from /grants, not Home.
   assert.doesNotMatch(overview, /Packages/);
-  // DIRECTION.md, Values: the needs-you box uses the "Stronger line (buttons, the needs-you box)".
-  assert.match(overview, NEEDS_BOX_STRONG_LINE);
 });
 
 test("first run uses bundled marks and copy that does not guess the installation host", async () => {
   const overview = await readFile(SETUP_FILE, "utf8");
 
   // First-answer brief B keeps DIRECTION.md’s first-run facts: the setup sentence uses the safe computer-you-choose wording.
-  assert.match(overview, FIRST_RUN_COPY);
+  assert.ok(overview.includes("{ADD_SOURCE_INTRO}"));
+  const copy = await readFile(`${HERE}components/views/home-copy.ts`, "utf8");
+  assert.ok(copy.includes("DataConnect keeps a copy of your own data on a computer you choose."));
   // First-answer brief B keeps DIRECTION.md’s first-run facts: the visible logo row uses only services this install's catalog offers.
   assert.match(overview, FIRST_RUN_LOGOS);
   // First-answer brief B keeps DIRECTION.md’s first-run facts: the only setup button opens source setup.

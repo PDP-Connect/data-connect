@@ -3,8 +3,8 @@
 
 import { readServerData } from "../../lib/server-read.ts";
 import { StateMark } from "../../components/state-mark.tsx";
-import { PendingButton } from "../../components/pending-button.tsx";
-import { IcSelect, IcTimestamp } from "@pdpp/brand-react";
+import { FilterLine } from "../../components/filter-line.tsx";
+import { IcTimestamp } from "@pdpp/brand-react";
 import { grantRowLabel } from "@pdpp/display";
 import { PeekEmpty, PeekPane, PeekTimeline, pivotsFromEnvelope } from "@pdpp/operator-ui/components/peek";
 import { DataList, StatusBadge } from "@pdpp/operator-ui/components/primitives";
@@ -18,10 +18,11 @@ import { DeveloperModeRequestLink } from ".././developer-mode-gate.tsx";
 import { ServerUnreachable } from "../../components/shell.tsx";
 import { ReferenceServerUnreachableError } from "../../lib/owner-token.ts";
 import { type GrantSummary, getGrantTimeline, type ListResponse, listGrants } from "../../lib/ref-client.ts";
-import { listConnectorManifests } from "../../lib/rs-client.ts";
 import { clientCaption } from ".././client-caption.ts";
 
-import { appNamesByClientId, UNKNOWN_APP_NAME, appSourceName } from "../app-access.ts";
+import { appNamesByClientId, UNKNOWN_APP_NAME, appSourceNamer } from "../app-access.ts";
+import { ConnectorDetailsNotice } from "../connector-details-notice.tsx";
+import { loadGrantConnectorManifests } from "../load-grant-connector-manifests.ts";
 
 
 export const dynamic = "force-dynamic";
@@ -62,7 +63,7 @@ export default async function GrantsPage({ searchParams }: { searchParams: Promi
 
   const demoMode = process.env.NODE_ENV !== "production" && (params.demo === "atlas" || params.demo === "empty");
   let result: ListResponse<GrantSummary>;
-  let connectorManifests: Awaited<ReturnType<typeof listConnectorManifests>> = [];
+  let manifestRead: Awaited<ReturnType<typeof loadGrantConnectorManifests>> = { manifests: [], unavailable: false };
   let peekUnavailable = false;
   let peekEnvelope: Awaited<ReturnType<typeof getGrantTimeline>> = null;
   if (demoMode) {
@@ -71,7 +72,7 @@ export default async function GrantsPage({ searchParams }: { searchParams: Promi
     result = demoData.grants;
   } else {
     try {
-      [result, connectorManifests] = await Promise.all([listGrants(filters), listConnectorManifests()]);
+      [result, manifestRead] = await Promise.all([listGrants(filters), loadGrantConnectorManifests()]);
       if (params.peek) {
         const read = await readServerData(getGrantTimeline(params.peek));
         peekUnavailable = !read.available;
@@ -91,12 +92,14 @@ export default async function GrantsPage({ searchParams }: { searchParams: Promi
     }
   }
 
+  const { manifests: connectorManifests, unavailable: connectorDetailsUnavailable } = manifestRead;
   const connectorIcons = Object.fromEntries(
     connectorManifests.flatMap((manifest) => [
       [manifest.connector_id, manifest.icon] as const,
       ...(manifest.connector_key ? ([[manifest.connector_key, manifest.icon]] as const) : []),
     ])
   );
+  const appSourceName = appSourceNamer(connectorManifests);
   const names = appNamesByClientId(result.data);
   const filterApps = [
     ...new Map(
@@ -115,102 +118,28 @@ export default async function GrantsPage({ searchParams }: { searchParams: Promi
   return (
     <RecordroomShellWithPalette>
       <TechnicalPage title="Technical details for apps" intro="Ids, records and logs for whoever is helping you with a problem.">
+        {connectorDetailsUnavailable ? <ConnectorDetailsNotice /> : null}
             <div className="mt-5 border-t border-border pt-3">
         <div className="flex flex-wrap items-center gap-4 border-b border-border py-2">
-          <Link className="text-[13px] text-primary underline-offset-2 hover:underline" href="/grants/packages">
+          <Link className="rr-g-text-body text-primary underline-offset-2 hover:underline" href="/grants/packages">
             Packages
           </Link>
           <DeveloperModeRequestLink />
         </div>
-        <form action="/grants/technical" method="get" className="flex flex-wrap items-end gap-3 py-3">
-          {params.q ? <input name="q" type="hidden" value={params.q} /> : null}
-          {params.status ? <input name="status" type="hidden" value={params.status} /> : null}
-          <label htmlFor="technical-app">
-            App
-            <IcSelect
-              id="technical-app"
-              name="client_id"
-              defaultValue={params.client_id || ""}
-              options={filterApps.map(([value, label]) => ({ value, label }))}
-              placeholder="All apps"
-            />
-          </label>
-          <label htmlFor="technical-kind">
-            Kind
-            <IcSelect
-              id="technical-kind"
-              name="source_kind"
-              defaultValue={params.source_kind || ""}
-              options={[
-                { value: "connector", label: "Data source" },
-                { value: "provider_native", label: "Built-in source" },
-              ]}
-              placeholder="All kinds"
-            />
-          </label>
-          <label htmlFor="technical-source">
-            Data source
-            <IcSelect
-              id="technical-source"
-              name="source_id"
-              defaultValue={params.source_id || ""}
-              options={filterSources.map(([value, label]) => ({ value, label }))}
-              placeholder="All data sources"
-            />
-          </label>
-          <PendingButton tone="outlined" type="submit" pendingLabel="Working…">
-            Filter
-          </PendingButton>
-        </form>
-        <form
+        <FilterLine
           action="/grants/technical"
-          className="flex flex-wrap items-end gap-2 border-b border-border py-3"
-          method="get"
-        >
-          {params.demo ? <input name="demo" type="hidden" value={params.demo} /> : null}
-          {params.client_id ? <input name="client_id" type="hidden" value={params.client_id} /> : null}
-          {params.source_kind ? <input name="source_kind" type="hidden" value={params.source_kind} /> : null}
-          {params.source_id ? <input name="source_id" type="hidden" value={params.source_id} /> : null}
-          <label className="grid min-w-36 gap-1 text-[13px] text-muted-foreground">
-            Search access
-            <input
-              className="h-10 rounded-[6px] border border-border bg-background px-3 text-foreground"
-              defaultValue={params.q ?? ""}
-              name="q"
-              placeholder="ID contains…"
-              type="search"
-            />
-          </label>
-          <label className="grid min-w-32 gap-1 text-[13px] text-muted-foreground" htmlFor="access-filter-state">
-            State
-            <IcSelect
-              defaultValue={params.status ?? ""}
-              id="access-filter-state"
-              name="status"
-              options={[
-                { label: "Active", value: "issued" },
-                { label: "Removed", value: "revoked" },
-                { label: "Not allowed", value: "denied" },
-                { label: "Failed", value: "failed" },
-                { label: "Waiting", value: "pending" },
-              ]}
-              placeholder="Any state"
-            />
-          </label>
-          <PendingButton tone="outlined" type="submit" pendingLabel="Working…">
-            Filter
-          </PendingButton>
-          {params.q || params.status || params.client_id || params.source_kind || params.source_id ? (
-            <Link
-              className="inline-flex min-h-11 items-center rounded-[6px] border border-border px-3 py-2 text-[13px] text-muted-foreground"
-              href="/grants/technical"
-            >
-              Clear filters
-            </Link>
-          ) : null}
-        </form>
+          clearHref="/grants/technical"
+          fields={[
+            { kind: "search", label: "Search access", name: "q", placeholder: "ID contains…", value: params.q },
+            { kind: "select", label: "App", name: "client_id", options: filterApps.map(([value, label]) => ({ value, label })), placeholder: "All apps", value: params.client_id },
+            { kind: "select", label: "Kind", name: "source_kind", options: [{ value: "connector", label: "Data source" }, { value: "provider_native", label: "Built-in source" }], placeholder: "All kinds", value: params.source_kind },
+            { kind: "select", label: "Data source", name: "source_id", options: filterSources.map(([value, label]) => ({ value, label })), placeholder: "All data sources", value: params.source_id },
+            { kind: "select", label: "State", name: "status", options: [{ label: "Active", value: "issued" }, { label: "Removed", value: "revoked" }, { label: "Not allowed", value: "denied" }, { label: "Failed", value: "failed" }, { label: "Waiting", value: "pending" }], placeholder: "Any state", value: params.status },
+          ]}
+          keep={{ demo: params.demo }}
+        />
         {params.q || params.status || params.client_id || params.source_kind || params.source_id ? (
-          <p className="border-b border-border py-2 text-[13px] text-muted-foreground">
+          <p className="rr-g-text-small border-border border-b py-2 text-muted-foreground">
             Filtered results{params.status ? ` · state ${params.status}` : ""}
             {params.q ? ` · search ${params.q}` : ""}
             {params.client_id ? " · app selected" : ""}
@@ -218,13 +147,13 @@ export default async function GrantsPage({ searchParams }: { searchParams: Promi
             {params.source_id ? " · data source selected" : ""}
           </p>
         ) : null}
-        <p className="py-2 text-[13px] text-muted-foreground">
+        <p className="rr-g-text-small py-2 text-muted-foreground">
           {result.data.length} {result.has_more ? "on this page" : "shown"}
         </p>
         <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_24rem]">
           <DataList>
             {result.data.length === 0 ? (
-              <li className="px-3 py-4 text-[13px] text-muted-foreground">{params.q || params.status || params.client_id || params.source_id || params.source_kind || params.cursor ? "No access records match these filters." : "No access records yet."}</li>
+              <li className="rr-g-text-small px-3 py-4 text-muted-foreground">{params.q || params.status || params.client_id || params.source_id || params.source_kind || params.cursor ? "No access records match these filters." : "No access records yet."}</li>
             ) : (
               result.data.map((grant) => {
                 const id = grant.grant_id;
@@ -234,6 +163,7 @@ export default async function GrantsPage({ searchParams }: { searchParams: Promi
                       connectorIcons={connectorIcons}
                       detailHref={`/grants/${encodeURIComponent(id)}/technical`}
                       grant={grant}
+                      sourceName={appSourceName(grant.source)}
                       href={listHref(params, { peek: id })}
                       peeked={params.peek === id}
                     />
@@ -242,7 +172,7 @@ export default async function GrantsPage({ searchParams }: { searchParams: Promi
               })
             )}
           </DataList>
-          {peekUnavailable ? <PeekPane closeHref={listHref(params, { peek: undefined })} openHref={`/grants/${encodeURIComponent(params.peek!)}/technical`} title="Access details"><p role="alert"><StateMark tone="attention">Access details could not be loaded. <Link href={listHref(params)}>Try again</Link>.</StateMark></p></PeekPane> : params.peek && peekEnvelope ? (
+          {peekUnavailable ? <PeekPane closeHref={listHref(params, { peek: undefined })} openHref={`/grants/${encodeURIComponent(params.peek!)}/technical`} title="Access details"><p role="alert"><StateMark tone="attention">Access details could not be loaded. <a href={listHref(params)}>Try again</a>.</StateMark></p></PeekPane> : params.peek && peekEnvelope ? (
             <PeekPane
               closeHref={listHref(params, { peek: undefined })}
               cliCommand={`pdpp ref grant timeline ${params.peek}`}
@@ -280,7 +210,7 @@ export default async function GrantsPage({ searchParams }: { searchParams: Promi
         {result.has_more && result.next_cursor ? (
           <div className="py-4 text-right">
             <Link
-              className="inline-flex min-h-11 items-center rounded-[6px] border border-border px-3 text-[13px] text-primary hover:bg-muted"
+              className="rr-g-text-body inline-flex min-h-11 items-center rounded-control border border-border px-3 text-primary hover:bg-muted"
               href={listHref(params, { cursor: result.next_cursor, peek: undefined })}
             >
               Next →
@@ -299,16 +229,20 @@ function GrantRow({
   href,
   detailHref,
   peeked,
+  sourceName,
 }: {
   connectorIcons: Readonly<Record<string, import("@pdpp/brand-react").ConnectorIconLike | null | undefined>>;
   grant: GrantSummary;
   href: string;
   detailHref: string;
   peeked: boolean;
+  sourceName: string | null;
 }) {
   const packageHref = grant.grant_package_id ? `/grants/packages/${encodeURIComponent(grant.grant_package_id)}` : null;
   const clientCaptionText = clientCaption(grant);
   const connectorId = grant.connector_id ?? (grant.source?.kind === "connector" ? grant.source.id : null);
+
+  const label = sourceName ?? grantRowLabel(grant);
 
   // Shared row content rendered inside both the mobile and desktop links.
   const rowContent = (
@@ -321,10 +255,10 @@ function GrantRow({
             <ConnectorMark
               {...(grant.connector_id ? { connectorId: grant.connector_id } : { sourceId: grant.source?.id ?? "" })}
               icon={connectorIcons[connectorId]}
-              name={grantRowLabel(grant)}
+              name={label}
             />
           ) : null}
-          <span className="truncate font-medium text-foreground">{grantRowLabel(grant)}</span>
+          <span className="truncate font-medium text-foreground">{label}</span>
           <StatusBadge status={grant.status} vocabulary={GRANT_LIFECYCLE_VOCABULARY} />
           {clientCaptionText ? (
             <span
@@ -348,7 +282,7 @@ function GrantRow({
         {grant.source ? (
           <>
             <span className="text-muted-foreground/50">·</span>
-            <span>data source {appSourceName(grant.source)}</span>
+            <span>data source {sourceName}</span>
           </>
         ) : null}
       </div>
@@ -358,7 +292,7 @@ function GrantRow({
   return (
     <div
       aria-current={peeked ? "true" : undefined}
-      className={`block px-3 py-2.5  ${peeked ? "bg-muted" : "hover:bg-muted/40"}`}
+      className={`block px-3 py-2.5 ${peeked ? "bg-muted" : "hover:bg-muted/40"}`}
     >
       {/* Mobile (below xl): navigate to full-page detail route. */}
       <Link className="block xl:hidden" href={detailHref}>

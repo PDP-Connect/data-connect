@@ -8,8 +8,9 @@ import test from "node:test";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { createPostgresConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const TEST_POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const TEST_POSTGRES_URL = configuredPostgresTestUrl;
 const OWNER_SUBJECT_ID = "owner_credential_revoke_test";
 const CAPTURED_AT = "2026-08-27T00:00:00.000Z";
 const FIRST_REVOKED_AT = "2026-08-27T01:00:00.000Z";

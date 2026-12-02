@@ -181,12 +181,12 @@ const GROUPS: Readonly<Record<ConfigGroupId, ConfigGroup>> = Object.freeze({
     title: "Advanced",
   }),
   how_it_runs: Object.freeze({
-    description: "These change how syncing works, not what it collects.",
+    description: "These change how the data source syncs.",
     id: "how_it_runs" as const,
     title: "How syncing works",
   }),
   what_to_collect: Object.freeze({
-    description: "These change what this data source collects.",
+    description: "These change which records this data source syncs.",
     id: "what_to_collect" as const,
     title: "What to collect",
   }),
@@ -441,7 +441,7 @@ export function describeCommit(changes: readonly ConfigFieldChange[]): CommitDes
       hasUnclassified: false,
       kind,
       supportingText:
-        "These settings change how syncing works, not what it collects. They take effect immediately and will be recorded as a new revision.",
+        "These settings change how the data source syncs. They take effect immediately and will be recorded as a new revision.",
     };
   }
   const bundlesTransportWithScope = hasTransport && (hasScope || hasUnclassified);
@@ -473,7 +473,7 @@ export function confirmationReason(option: ConfigOptionWire): string | null {
   if (!option.platform_classified) {
     return "Requires confirmation because the platform has not classified this setting yet.";
   }
-  return option.option_kind === "collection_scope" ? "Changes what this data source collects." : null;
+  return option.option_kind === "collection_scope" ? "Changes which records this data source syncs." : null;
 }
 
 // ─── Local validation ───────────────────────────────────────────────────────
@@ -589,7 +589,7 @@ export function resolveAvailability(config: ConnectionConfigWire): ConfigAvailab
     return {
       kind: "not_declared",
       message:
-        "Settings are not available for this data source yet. Its existing collection behaviour is unchanged — nobody has described its options.",
+        "Settings are not available for this data source yet. It keeps syncing as before — nobody has described its options.",
     };
   }
   return config.options_schema.options.length === 0

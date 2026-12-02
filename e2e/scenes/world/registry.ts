@@ -196,7 +196,7 @@ export function createWorldRegistry(worldDir: string, codeRoot: string, program:
         const failure = catalogFailure(dial)
         if (failure) throw failure
         const registry = readRegistry(worldDir)
-        return { entries: catalogEntries(registry, manifests), generatedAt: registry.generatedAt }
+        return { entries: dial === "empty" ? [] : catalogEntries(registry, manifests), generatedAt: registry.generatedAt }
       }),
     fetchCatalogManifest: (entry: { connector_key: string; digest: string; version?: string }) =>
       answer("latest-manifest", { connector: entry.connector_key, version: entry.version }, dial => {
@@ -207,7 +207,8 @@ export function createWorldRegistry(worldDir: string, codeRoot: string, program:
       }),
     installArtifact: (root: string, entry: { connector_key: string; digest: string; version?: string }) =>
       answer("download-artifact", { connector: entry.connector_key, version: entry.version }, dial => {
-        const failure = artifactFailure(dial, entry)
+        const unreachable = dial === "one-install-fails" && entry.version?.endsWith("-offline")
+        const failure = artifactFailure(unreachable ? "install-fails" : dial, entry)
         if (failure) throw failure
         const [name, manifest] = manifestOf(manifests, entry.connector_key)
         const version = entry.version ?? String(manifest.version)

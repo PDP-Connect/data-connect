@@ -21,13 +21,20 @@ export interface Finding {
 
 export interface PageFacts {
   findings: Finding[]
+  controlBorders?: {
+    minimumContrast: number
+    buttons: { name: string; width: number; alpha: number; contrast: number }[]
+  }
   /** Top-level outline for the loading-screen comparison. */
   outline: { selector: string; box: [number, number, number, number] }[]
   title: string
+  technical: boolean
   trail: string[]
 }
 
-export function pageChecks(phone: boolean): PageFacts {
+export function pageChecks(input: boolean | { phone: boolean; inspectControlBorders: string }): PageFacts {
+  const phone = typeof input === "boolean" ? input : input.phone
+  const minimumControlBorderContrast = 3
   const findings: Finding[] = []
   const vw = window.innerWidth
   const canvas = document.createElement("canvas")
@@ -66,6 +73,7 @@ export function pageChecks(phone: boolean): PageFacts {
     for (const layer of layers.reverse()) out = over(layer, out)
     return out
   }
+  const borderContrast = (color: number[], around: number[]) => ratio(over(color, around), around)
   const visible = (el: Element) => {
     const r = el.getBoundingClientRect()
     const s = getComputedStyle(el)
@@ -103,6 +111,33 @@ export function pageChecks(phone: boolean): PageFacts {
     findings.push({ bar: "L2", box: [0, 0, document.documentElement.scrollWidth, 0], detail: `page is ${document.documentElement.scrollWidth}px wide in a ${vw}px window`, rule: "overflow", selector: "html", severity: "high" })
 
   const all = [...document.body.querySelectorAll("*")].filter(visible)
+  const rowSeparator = (el: Element) => {
+    if (!el.matches("a.rr-g-row[href],button.rr-g-row") || !el.parentElement) return false
+    const { width, height } = el.getBoundingClientRect()
+    const parent = el.parentElement
+    const parentWidth = Math.min(parent.clientWidth, parent.getBoundingClientRect().width)
+    const style = getComputedStyle(el)
+    const name = el.querySelector(".rr-g-row__name")
+    const chevron = el.querySelector(".rr-g-row__trail > .rr-g-row__chevron")
+    return height >= 55.5 && width >= parentWidth - 1 &&
+      Boolean(name && text(name)) &&
+      Boolean(chevron && chevron.getBoundingClientRect().width > 0 && getComputedStyle(chevron).visibility === "visible") &&
+      parseFloat(style.borderTopWidth) > 0 &&
+      rgba(style.backgroundColor)[3] === 0 &&
+      [style.borderLeftWidth, style.borderRightWidth, style.borderBottomWidth].every(edge => parseFloat(edge) === 0)
+  }
+  const recordPath = (path: string) => /^\/sources\/[^/]+\/[^/]+\/[^/]+$/.test(path)
+  const fullRecordTextAvailable = (el: Element) => {
+    const link = el.matches(".rr-g-record-name") ? el.closest<HTMLAnchorElement>("a.rr-g-row[href]") : null
+    if (link) {
+      const destination = new URL(link.href)
+      return destination.origin === location.origin && recordPath(destination.pathname) && !destination.search && !destination.hash
+    }
+    if (!el.matches("main h1.rr-g-page__title") || !recordPath(location.pathname)) return false
+    const preview = text(el).replace(/(?:…|\.\.\.)$/u, "").trim()
+    return Boolean(preview) && [...document.querySelectorAll("main .rr-g-record-text")]
+      .some(body => visible(body) && text(body).startsWith(preview))
+  }
   for (const el of all) {
     const s = getComputedStyle(el)
     const r = el.getBoundingClientRect()
@@ -121,12 +156,12 @@ export function pageChecks(phone: boolean): PageFacts {
       // The helper's corner controls float over the remote browser's picture, which this page cannot see.
       const width = parseFloat(s.borderTopWidth)
       // A transparent border draws nothing, so it is not an edge to measure.
-      if (width > 0 && s.borderTopStyle !== "none" && rgba(s.borderTopColor)[3] > 0.1) {
+      if (!rowSeparator(el) && width > 0 && s.borderTopStyle !== "none" && rgba(s.borderTopColor)[3] > 0.1) {
         const around = backdrop(el.parentElement ?? el)
-        const edge = ratio(over(rgba(s.borderTopColor), around), around)
+        const edge = borderContrast(rgba(s.borderTopColor), around)
         const fillColor = rgba(s.backgroundColor)
         const fill = fillColor[3] > 0.5 ? ratio(over(fillColor, around), around) : 1
-        if (edge < 3 && fill < 3) add("control-boundary", "medium", "L7", el, `border ${edge.toFixed(2)}:1 against its surroundings (needs 3): "${(text(el) || el.getAttribute("name") || el.tagName).slice(0, 60)}"`)
+        if (edge < minimumControlBorderContrast && fill < minimumControlBorderContrast) add("control-boundary", "medium", "L7", el, `border ${edge.toFixed(2)}:1 against its surroundings (needs ${minimumControlBorderContrast}): "${(text(el) || el.getAttribute("name") || el.tagName).slice(0, 60)}"`)
       }
     }
     if (ownText(el)) {
@@ -135,7 +170,7 @@ export function pageChecks(phone: boolean): PageFacts {
       const clipped = /hidden|clip/.test(s.overflowX) && el.scrollWidth > el.clientWidth + 2
       // A code or address box that scrolls sideways hides part of its value from anyone who is not scrolling it.
       const scrollsCode = (el.matches("code, pre, [data-command]") || s.whiteSpace === "nowrap") && /auto|scroll/.test(s.overflowX) && el.scrollWidth > el.clientWidth + 2
-      if (clamped || ellipsis || clipped || scrollsCode)
+      if ((clamped || ellipsis || clipped || scrollsCode) && !fullRecordTextAvailable(el))
         add("cut-off", "high", "L1", el, `${clamped ? "line-clamped" : ellipsis ? "ellipsised" : scrollsCode ? "scrolls sideways" : "clipped"}: "${text(el).slice(0, 80)}"`)
       const size = parseFloat(s.fontSize)
       if (size < 12) add("tiny-text", "medium", "L8", el, `${size}px text: "${text(el).slice(0, 60)}"`)
@@ -156,7 +191,7 @@ export function pageChecks(phone: boolean): PageFacts {
   // A button that draws its own box (a border or a fill) must be drawn 44px high on the phone; the
   // invisible ::after hit area below only excuses a bare text link or an unboxed control.
   const drawnButton = (el: Element) => {
-    if (!el.matches("button,[role=button],a.pdpp-btn,[data-slot=button]")) return false
+    if (!el.matches("button,[role=button],a.pdpp-btn,[data-slot=button]") || rowSeparator(el)) return false
     if (el.matches("input,select,textarea,summary")) return false
     const st = getComputedStyle(el)
     const border = Number.parseFloat(st.borderTopWidth) > 0 && st.borderTopStyle !== "none" && rgba(st.borderTopColor)[3] > 0.1
@@ -187,11 +222,13 @@ export function pageChecks(phone: boolean): PageFacts {
     else if (phone && drawnButton(el) && r.height < 44) add("button-height-phone", "medium", "L3", el, `drawn ${Math.round(r.width)}x${Math.round(r.height)}, under 44 high on the phone (an invisible hit area does not make a drawn button taller): "${text(el).slice(0, 40)}"`)
     else if (phone && (width < 44 || height < 44)) add("tap-target-phone", "low", "L3", el, `${Math.round(width)}x${Math.round(height)} under 44x44 on the phone: "${text(el).slice(0, 40)}"`)
   }
+  const actionName = (el: Element) => el.getAttribute("aria-label")?.trim() || text(el)
   for (let i = 0; i + 1 < interactive.length; i++) {
     const [a, b] = [interactive[i], interactive[i + 1]]
     const role = (el: Element) => el.getAttribute("role") ?? (el.tagName === "A" ? "link" : el.tagName === "BUTTON" ? "button" : el.tagName.toLowerCase())
-    if (role(a) === role(b) && text(a) && text(a) === text(b) && Math.abs(a.getBoundingClientRect().top - b.getBoundingClientRect().top) < 120 && !a.contains(b) && !b.contains(a))
-      add("duplicate-neighbour", "medium", "L4", b, `two ${role(a)}s in a row both say "${text(a).slice(0, 40)}"`)
+    const name = actionName(a)
+    if (role(a) === role(b) && name && name === actionName(b) && Math.abs(a.getBoundingClientRect().top - b.getBoundingClientRect().top) < 120 && !a.contains(b) && !b.contains(a))
+      add("duplicate-neighbour", "medium", "L4", b, `two ${role(a)}s in a row both say "${name.slice(0, 40)}"`)
   }
 
   // Orphan heading (W5): a heading or group label with nothing under it, or whose only
@@ -247,16 +284,22 @@ export function pageChecks(phone: boolean): PageFacts {
   const trail = trailNav ? [...trailNav.querySelectorAll("li, a, span[aria-current], :scope > span, :scope > ol > span")].map(item => text(item).replace(/^\/\s*/, "")).filter(Boolean) : []
   const h1 = document.querySelector("main h1, h1")
   const title = h1 ? text(h1) : ""
-  const last = [...new Set(trail)].at(-1)
-  // A trail of one parent ("Data sources" above the title) is a way back, not a path to the current page.
-  if (trailNav && new Set(trail).size >= 2 && last && title && !title.toLowerCase().includes(last.toLowerCase()) && !last.toLowerCase().includes(title.toLowerCase()))
+  const currentCrumb = trailNav?.querySelector('[aria-current="page"]')
+  const lastRenderedCrumb = trailNav && [...trailNav.querySelectorAll("li, a[href], span")]
+    .filter(item => visible(item) && norm(text(item)))
+    .at(-1)
+  const parentLink = lastRenderedCrumb?.closest("a[href]") || lastRenderedCrumb?.querySelector("a[href]")
+  const titleCrumb = currentCrumb ?? (parentLink ? null : lastRenderedCrumb)
+  const last = titleCrumb ? text(titleCrumb).replace(/^\/\s*/, "") : ""
+  if (trailNav && last && title && !title.toLowerCase().includes(last.toLowerCase()) && !last.toLowerCase().includes(title.toLowerCase()))
     add("trail-title", "medium", "W9", trailNav, `trail ends "${last}" but the title is "${title.slice(0, 60)}"`)
 
   // The design grammar, measured on the drawn page (~/.tmp/dc-design/design/GRAMMAR.md; checks G1-G6).
   const rectOf = (el: Element) => el.getBoundingClientRect()
-  const pageColor = backdrop(document.querySelector("main") ?? document.body)
+  const main = document.querySelector("main")
+  const pageColor = backdrop(main ?? document.body)
   /** A labelled button: the brand's `.pdpp-btn`, operator-ui's `[data-slot=button]`, or any drawn button with words. */
-  const labelledButtons = all.filter(el => (el.matches(".pdpp-btn, [data-slot='button']") || drawnButton(el)) && !el.matches("[class*='size-'], .rr-g-copy__button") && /[\p{L}\p{N}]/u.test(text(el)))
+  const labelledButtons = all.filter(el => (!main || main.contains(el)) && (el.matches(".pdpp-btn, [data-slot='button']") || drawnButton(el)) && !rowSeparator(el) && !el.matches("[class*='size-'], .rr-g-copy__button") && /[\p{L}\p{N}]/u.test(text(el)))
   const filled = (el: Element) => {
     const fill = rgba(getComputedStyle(el).backgroundColor)
     if (fill[3] < 0.5) return false
@@ -356,7 +399,11 @@ export function pageChecks(phone: boolean): PageFacts {
   } else if (document.querySelector("main h1")) findings.push({ bar: "G3", box: [0, 0, 0, 0], detail: "the page is not built on the grammar's page frame (.rr-g-page)", rule: "no-page-kind", selector: "main", severity: "low" })
   // Nothing that matters is folded: a fold lives only behind "Technical details" (the caller exempts technical pages).
   for (const details of all.filter(el => el.matches("details"))) {
-    const summary = text(details.querySelector("summary") ?? details)
+    const summaryElement = details.querySelector(":scope > summary")
+    if (!phone && summaryElement && getComputedStyle(summaryElement).display === "none" &&
+      getComputedStyle(details, "::details-content").contentVisibility !== "hidden" &&
+      [...details.children].some(child => child !== summaryElement && visible(child))) continue
+    const summary = text(summaryElement ?? details)
     if (details.closest(".rr-g-page__foot") || /^technical details/i.test(summary)) continue
     add("fold-outside-technical", "medium", "G4", details, `a fold outside "Technical details": "${summary.slice(0, 60)}"`)
   }
@@ -365,7 +412,20 @@ export function pageChecks(phone: boolean): PageFacts {
     .filter((el): el is Element => Boolean(el) && visible(el as Element))
     .slice(0, 8)
     .map(el => ({ box: box(el), selector: selector(el) }))
-  return { findings, outline, title, trail }
+  const facts = { findings, outline, title, technical: frame?.getAttribute("data-page-kind") === "technical", trail }
+  if (typeof input === "boolean") return facts
+
+  const buttons = [...document.querySelectorAll(input.inspectControlBorders)].filter(visible).map(el => {
+    const style = getComputedStyle(el)
+    const color = rgba(style.borderTopColor)
+    return {
+      name: text(el),
+      width: parseFloat(style.borderTopWidth),
+      alpha: color[3],
+      contrast: borderContrast(color, backdrop(el.parentElement ?? el)),
+    }
+  })
+  return { ...facts, controlBorders: { minimumContrast: minimumControlBorderContrast, buttons } }
 }
 
 const ALLOWED_CODES = new Set(["e_mail"])

@@ -27,12 +27,13 @@ import { startServer } from "../server/index.ts";
 import { closePostgresStorage, isPostgresStorageBackend, postgresQuery } from "../server/postgres-storage.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const OWNER = "owner_local";
 const CONNECTOR_A = "route-retained-count-a";
 const CONNECTOR_B = "route-retained-count-b";
 const CONNECTOR_C = "route-retained-count-c";
-const POSTGRES_URL = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 
 process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY ??= "retained count route parity cursor key";
 

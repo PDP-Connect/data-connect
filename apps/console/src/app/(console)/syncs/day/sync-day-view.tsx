@@ -9,7 +9,7 @@ import { StateMark } from "../../components/state-mark.tsx";
 import Link from "next/link";
 import { AppendHistory, type HistoryPageChunk } from "../../history/append-history.tsx";
 import { SyncHistoryDays } from "../daily-syncs-view.tsx";
-import { historyKindName, type HistorySource } from "../../history/source-names.ts";
+import { historyKindName, historySourceDetailHref, type HistorySource } from "../../history/source-names.ts";
 import type { SyncDay, SyncEntry } from "../../lib/ref-client.ts";
 import { clockLabel, sentenceDayLabel, historyHref } from "../../history/day-cut.ts";
 import { copiedRecords, resolveSyncCause } from "../../lib/sync-cause.ts";
@@ -47,8 +47,9 @@ export function SyncDayRows({name,day,offset,rows,demo,fixture,sources=[]}:{name
 }
 
 export function SyncDayView({name,day,offset,rows,demo,fixture,nextCursor,loadMore,sourceRows,sources=[]}: {name:string;day:string;offset:number;rows:SyncEntry[];demo?:string;fixture?:string;moreHref?:string;nextCursor?:string|null;loadMore?:(cursor:string)=>Promise<HistoryPageChunk>;sourceRows?:SyncDay[];sources?:HistorySource[]}) {
-  return <ThingPage mark={rows[0] ? <ConnectorMark connectorId={rows[0].connector_id} name={name} /> : undefined} title={`${name}, ${sentenceDayLabel(day,offset)}`} trail={navTrail("/syncs", {href:rows[0] ? `/sources/${encodeURIComponent(rows[0].connection_id)}` : "/sources",label:name})}>
+  const sourceHref = historySourceDetailHref(sources.find((source) => source.id === rows[0]?.connection_id));
+  return <ThingPage mark={rows[0] ? <ConnectorMark connectorId={rows[0].connector_id} name={name} /> : undefined} title={`${name}, ${sentenceDayLabel(day,offset)}`} trail={navTrail("/syncs", {href:sourceHref ?? "/sources",label:name})}>
     {sourceRows ? <SyncHistoryDays rows={sourceRows} sources={sources} offset={offset} demo={fixture} expand /> : <RowGroup><AppendHistory key={`${day}:${name}:${rows[0]?.connection_id ?? ""}`} initial={{content:<SyncDayRows name={name} day={day} offset={offset} rows={rows} demo={demo} fixture={fixture} sources={sources} />,next:nextCursor ?? null}} load={loadMore} label="Show more" /></RowGroup>}
-    {rows[0] ? <RowGroup><Row href={`/sources/${encodeURIComponent(rows[0].connection_id)}`} name={`See ${name}`} /></RowGroup> : null}
+    {sourceHref ? <RowGroup><Row href={sourceHref} name={`See ${name}`} /></RowGroup> : null}
   </ThingPage>;
 }

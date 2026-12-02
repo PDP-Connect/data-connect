@@ -95,7 +95,7 @@ export function RecordSheet({
 	return (
 		// biome-ignore lint/a11y/noStaticElementInteractions: the backdrop only closes the dialog; Escape and the close control are the keyboard routes
 		<div
-			className="fixed inset-0 z-50 flex items-end bg-black/50 md:items-stretch md:justify-end"
+			className="fixed inset-0 z-50 flex items-end bg-scrim md:items-stretch md:justify-end"
 			data-ask-record-overlay=""
 			onClick={(event) => {
 				if (event.target === event.currentTarget) {

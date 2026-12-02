@@ -4,6 +4,7 @@
 import { formatRelative } from "@pdpp/display";
 import type { RefConnectorSummary, RefSchedule } from "./ref-client.ts";
 import { scheduleEnabled, scheduleIntervalSeconds } from "./schedule-evidence.ts";
+import { knownStreamRecordCount } from "./stream-evidence-state.ts";
 
 /**
  * The one answer to "is anything scheduled, and how often". The sources list, the source
@@ -25,6 +26,7 @@ export function formatSourceRowSchedule(schedule: ScheduleFacts | null): string 
 
   const seconds = scheduleIntervalSeconds(schedule.interval_seconds);
   if (seconds === null) return "—";
+  if (seconds === SECONDS_PER_HOUR) return "About every hour";
   const units = [
     { label: "day", seconds: SECONDS_PER_DAY },
     { label: "hour", seconds: SECONDS_PER_HOUR },
@@ -46,7 +48,7 @@ export function scheduleState(schedule: ScheduleFacts | null | undefined): Sched
   if (schedule === undefined) return { kind: "unknown" };
   const label = formatSourceRowSchedule(schedule);
   if (label === "Manual") return { kind: "manual" };
-  if (/^Every\b/.test(label)) return { every: `${label.charAt(0).toLowerCase()}${label.slice(1)}`, kind: "scheduled" };
+  if (/^(?:Every|About every)\b/.test(label)) return { every: `${label.charAt(0).toLowerCase()}${label.slice(1)}`, kind: "scheduled" };
   return { kind: "unknown" };
 }
 
@@ -56,7 +58,14 @@ export function isScheduled(schedule: ScheduleFacts | null | undefined): boolean
 
 /** The one "last synced" fact: what Last synced, the status sentences and the overdue Schedule line all read. */
 export function lastSuccessfulSync(source: RefConnectorSummary): string | null {
-  return source.connection_health.last_success_at ?? source.last_successful_run?.last_at ?? null;
+  return source.last_device_sync_at ?? source.connection_health.last_success_at ?? source.last_successful_run?.last_at ?? null;
+}
+
+/** A completed run or a stored record of a kind the active profile declares. */
+export function sourceHasSynced(source: RefConnectorSummary): boolean {
+  return lastSuccessfulSync(source) !== null || (source.stream_records?.some(
+    (kind) => (knownStreamRecordCount(kind) ?? 0) > 0 && source.streams.includes(kind.stream)
+  ) ?? false);
 }
 
 /**
