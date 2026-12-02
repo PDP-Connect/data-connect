@@ -6,7 +6,7 @@ import { exploreRecordRow, exploreRecordSecond, isBareKindTitle } from "../explo
 import { Row } from "./row.tsx";
 import { ConnectorMark } from "./connector-mark.tsx";
 /** Same namer as Explore; undeclared generic fields never become a raw-data headline. */
-export function RecordRow({ entry, now, underDayHeading = false, clockTime, detail, kindSentence }: {
+export function RecordRow({ entry, now, underDayHeading = false, clockTime, detail, kindSentence, account, hideKind }: {
   entry: ExplorerFeedEntry;
   now: number;
   underDayHeading?: boolean;
@@ -14,17 +14,22 @@ export function RecordRow({ entry, now, underDayHeading = false, clockTime, deta
   detail?: string | undefined;
   /** What the record's kind says when the record has no title of its own; used only then. */
   kindSentence?: string | undefined;
+  /** Whose account the record is from: a name, or null when the list says it already (one account). Left out, the source's full name. */
+  account?: string | null | undefined;
+  /** The page already says which kind this is (a kind is chosen), so the second line does not. */
+  hideKind?: boolean;
 }) {
   const row = exploreRecordRow(entry, now);
   const relativeTime = Number.isFinite(Date.parse(entry.displayAt))
     ? formatRelative(new Date(entry.displayAt), now)
     : "Unknown time";
   const time = underDayHeading ? null : relativeTime;
-  const second = detail ?? exploreRecordSecond(entry);
+  const second = detail ?? exploreRecordSecond(entry, { account: account === undefined ? entry.connectionDisplayName ?? "Data source" : account ?? undefined, hideKind });
   return (
     <Row
       name={kindSentence && isBareKindTitle(entry) ? <span>{kindSentence}</span> : <span className="rr-g-record-name">{row.title}</span>}
-      second={<span title={second}>{second}</span>}
+      second={second === undefined ? undefined : <span title={second}>{second}</span>}
+      oneLine
       mark={<ConnectorMark connectorId={entry.connectorId} name={row.source} />}
       href={`/sources/${encodeURIComponent(entry.connectionId ?? entry.connectorId)}/${encodeURIComponent(entry.stream)}/${encodeURIComponent(entry.recordId)}`}
       time={

@@ -8,9 +8,9 @@ import { buildDuplicateNotice } from "./sources-view.tsx";
 
 Object.assign(globalThis, { React });
 
-test("the same-name banner is two short sentences and one action", () => {
+test("the same-name banner is one quiet line with one action", () => {
   const html = renderToStaticMarkup(buildDuplicateNotice([{ connectorId: "steam", firstUnnamedHref: "/sources/x", kind: "Steam", total: 2, unnamed: 2 }]));
   const text = html.replace(/<[^>]+>/g, "|").split("|").map((part) => part.trim()).filter(Boolean);
-  assert.deepEqual(text, ["You have two Steam accounts.", "Name them so you can tell them apart.", "Name them →"]);
+  assert.deepEqual(text, ["You have two Steam accounts.", "Name them to tell them apart"]);
   assert.equal(html.match(/<a /g)?.length, 1);
 });
