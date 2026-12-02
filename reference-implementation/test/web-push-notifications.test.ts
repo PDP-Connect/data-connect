@@ -2122,3 +2122,55 @@ test("shared source alerts disclose no cause or private run details", () => {
     })), expected);
   }
 });
+
+// The same fixed text must leave the sender, not just the payload builders: a
+// source shared by several people never carries a cause, run or interaction
+// detail, while the one-person alert keeps the detail already approved for it.
+test("shared source alerts reach the sender with fixed text for every cause, one-person alerts keep their detail", async () => {
+  const config = { enabled: true, privateKey: VAPID_PRIVATE, publicKey: VAPID_PUBLIC, subject: "mailto:test@example.invalid" };
+  const log = { warn: () => undefined };
+  const store = createMemoryWebPushSubscriptionStore();
+  await store.upsert("owner_local", sampleSubscription("https://push.example.invalid/sub/shared-fixed"), {});
+  const sent: unknown[] = [];
+  const sender = (_subscription: unknown, payload: unknown) => {
+    sent.push(payload);
+  };
+  const fixed = {
+    body: "A source needs attention.",
+    connector_display_name: "Example",
+    title: "PDPP Example: action needed",
+    type: "pdpp.escalation",
+    url: "/deployment",
+  };
+
+  for (const reason of ["blocked", "needs_attention"] as const) {
+    await fanoutEscalationWebPush({
+      config, connectionUrl: "/sources/private-connection", connectorDisplayName: "Example", log,
+      ownerSubjectId: "owner_local", reason, sender, shared: true, store,
+    });
+  }
+  for (const kind of ["manual_action", "secret", "informational", "external"]) {
+    await fanoutPendingInteractionWebPush({
+      config, connectorDisplayName: "Example", interaction: { kind, message: "private-message", request_id: "private-request" },
+      log, ownerSubjectId: "owner_local", routeTo: "connector", runId: "private-run", sender, store,
+    });
+  }
+  assert.equal(sent.length, 6);
+  for (const payload of sent) assert.deepEqual(payload, fixed);
+
+  sent.length = 0;
+  await fanoutEscalationWebPush({
+    config, connectionUrl: "/sources/cin_one", connectorDisplayName: "Example", log,
+    ownerSubjectId: "owner_local", reason: "blocked", sender, store,
+  });
+  await fanoutPendingInteractionWebPush({
+    config, connectorDisplayName: "Example", interaction: { kind: "manual_action", request_id: "req_one" },
+    log, ownerSubjectId: "owner_local", routeTo: "interaction", runId: "run_one", sender, store,
+  });
+  const [escalation, interaction] = sent as Array<Record<string, unknown>>;
+  assert.equal(escalation?.url, "/sources/cin_one");
+  assert.equal(escalation?.escalation_reason, "blocked");
+  assert.equal(interaction?.url, "/syncs/run_one/stream?interaction_id=req_one");
+  assert.equal(interaction?.run_id, "run_one");
+  assert.equal(interaction?.interaction_kind, "manual_action");
+});
