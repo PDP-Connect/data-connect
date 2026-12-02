@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 "use client";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { SignedOutError, assertOwnerResponse } from "../lib/owner-fetch.ts";
 import { isConnectRequestId } from "../lib/connect-request-id.ts";
 import { ConnectView } from "./connect-page.tsx";
 import { connectedRecordKinds } from "./connect-status.ts";
@@ -46,6 +47,7 @@ export function RefreshConnect({
   const onStatusRefresh = useCallback(() => setStatusRefresh((count) => count + 1), []);
   const model = useConnectStatus(initial, appId, practice, requestId, onStatusRefresh);
   const [outcome, setOutcome] = useState<ConnectOutcome | null>(null);
+  const [outcomeSignedOut, setOutcomeSignedOut] = useState(false);
   useEffect(() => {
     let generation = statusRefresh;
     const load = () => {
@@ -53,9 +55,9 @@ export function RefreshConnect({
       if (!isConnectRequestId(requestId)) return;
       const request = requestId;
       fetch(`/api/connect-outcome?request=${encodeURIComponent(request)}`, { cache: "no-store" })
-        .then((response) => response.ok && !response.redirected ? response.json() : null)
+        .then((response) => { assertOwnerResponse(response, "Connect outcome unavailable"); return response.json(); })
         .then((value) => { if (generation === current && isConnectOutcome(value)) setOutcome(value); })
-        .catch(() => {});
+        .catch((error) => { if (error instanceof SignedOutError && generation === current) setOutcomeSignedOut(true); });
     };
     load();
     window.addEventListener("pageshow", load);
@@ -71,7 +73,7 @@ export function RefreshConnect({
   if (!outcome && !practice && model.approvedGrantIds?.length) {
     return <LiveConnectRead model={model} grantIds={model.approvedGrantIds} appId={appId} />;
   }
-  return <ConnectView {...model} heldKinds={outcomeHeldKinds(model, outcome)} appId={appId} remoteAccess={remoteAccess} outcome={outcome} onStartAgain={() => setOutcome(null)} />;
+  return <ConnectView {...model} signedOut={model.signedOut || outcomeSignedOut} heldKinds={outcomeHeldKinds(model, outcome)} appId={appId} remoteAccess={remoteAccess} outcome={outcome} onStartAgain={() => setOutcome(null)} />;
 }
 
 /** An approved request's questions come only from its own reading app: a fresh load has no wait list, and another app's kinds are not this request's. */

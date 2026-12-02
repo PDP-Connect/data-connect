@@ -3,15 +3,13 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { DATACONNECT_PRODUCT_IDENTITY } from "@pdpp/brand-react/product-identity";
 import type { ReactNode } from "react";
 import { isAuthFailure } from "../lib/auth-failure.ts";
-import { normalizeDashboardReturnTo } from "../lib/return-to.ts";
 import { buttonClass } from "./button.tsx";
 import { CheckPage } from "./page-kinds.tsx";
 import { RecordroomShellWithPalette } from "./recordroom-shell-with-palette.tsx";
+import { SIGNED_OUT_VERDICT, SignInAgainButton } from "./signed-out.tsx";
 import { SupportCopy } from "./support-copy.tsx";
-import { buildSupportDetails } from "./support-details.ts";
 import { useDesktopWebview } from "./use-desktop-webview.ts";
 
 /**
@@ -30,7 +28,7 @@ export function ErrorPage({
   pageName,
 }: {
   description?: ReactNode;
-  /** Only safe facts from it reach "Copy details for support" (see support-details.ts). */
+  /** Only its digest reaches "Copy details for support" (see support-details.ts). */
   error: Error & { digest?: string };
   onRetry: () => void;
   pageName: string;
@@ -40,12 +38,10 @@ export function ErrorPage({
   // A sign-in failure is recognised by its code: the way forward is signing in, and Try again would loop.
   const signedOut = isAuthFailure(error);
   return (
-    <CheckPage title={`${pageName} couldn't load.`} verdict={signedOut ? "You were signed out." : description}>
+    <CheckPage title={`${pageName} couldn't load.`} verdict={signedOut ? SIGNED_OUT_VERDICT : description}>
       <div className="rr-g-buttons">
         {signedOut ? (
-          <a className={buttonClass({ tone: "filled" })} href={signInHref()}>
-            Sign in again
-          </a>
+          <SignInAgainButton />
         ) : (
           <button className={buttonClass({ tone: "filled" })} onClick={onRetry} type="button">
             Try again
@@ -60,15 +56,7 @@ export function ErrorPage({
           </a>
         )}
       </div>
-      <SupportCopy
-        details={buildSupportDetails({ error, page: pageName, version: DATACONNECT_PRODUCT_IDENTITY.version })}
-        tone="quiet"
-      />
+      <SupportCopy digest={error.digest} kind="load_failed" tone="quiet" />
     </CheckPage>
   );
-}
-
-function signInHref(): string {
-  const here = typeof window === "undefined" ? "/" : window.location.pathname;
-  return `/owner/login?return_to=${encodeURIComponent(normalizeDashboardReturnTo(here))}`;
 }
