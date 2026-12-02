@@ -209,6 +209,17 @@ export const HOSTED_SINGLE_USE_TTL_MS = HOSTED_SINGLE_USE_HOURS * 60 * 60 * 1000
 export const approvalHostedSingleUseLabel = `${HOSTED_SINGLE_USE_HOURS} hours`;
 export const approvalHostedSingleUseDetail = `It can read for up to ${approvalHostedSingleUseLabel}. After that it has to ask again.`;
 
+/**
+ * The four lengths every approval page offers, in the order they are shown.
+ * The console page and the server-drawn page both read their words from here.
+ */
+export const approvalDurationChoiceLabels = {
+  "24h": approvalHostedSingleUseLabel,
+  "90d": "90 days",
+  "1y": "1 year",
+  never: "Until I remove it",
+} as const;
+
 export const approvalDurationWords = {
   ongoing: "Until you remove it.",
   pending: "The end date will be shown when you review this request.",

@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { approvalDurationChoiceLabels } from "@pdpp/display";
 import type { ConsentReviewFacts, ConsentScreenModel } from "./consent-screen-model.ts";
 
 export type ConsentDemoState = "normal" | "verified" | "not-verified" | "many" | "one" | "some" | "empty" | "kinds-open" | "picker" | "picker-error" | "review" | "review-unverified";
@@ -107,9 +108,9 @@ export function buildConsentDemoModel(state: ConsentDemoState): ConsentScreenMod
     grantExpiry: {
       defaultId: "90d",
       options: [
-        { days: 90, id: "90d", label: "90 days" },
-        { days: 365, id: "1y", label: "1 year" },
-        { days: null, id: "never", label: "No end date" },
+        { days: 90, id: "90d", label: approvalDurationChoiceLabels["90d"] },
+        { days: 365, id: "1y", label: approvalDurationChoiceLabels["1y"] },
+        { days: null, id: "never", label: approvalDurationChoiceLabels.never },
       ],
     },
     purpose: { code: "personal-assistant", ...(reviewing ? { declared: true } : {}), description: "Read your records to answer questions you ask." },

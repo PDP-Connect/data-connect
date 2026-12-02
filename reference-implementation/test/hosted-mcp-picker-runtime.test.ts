@@ -321,7 +321,7 @@ test("only the confirmed native decision can issue, once, with scripts disabled"
     const source = mustExist(form.querySelector("[data-hosted-mcp-source]"), "a data source is offered");
     mustExist(source.querySelector("[data-hosted-mcp-source-checkbox]"), "source checkbox").checked = true;
     mustExist(source.querySelector("[data-hosted-mcp-stream-checkbox]"), "kind checkbox").checked = true;
-    mustExist(form.querySelector('input[name="grant_expiry"][value="1y"]'), "one year radio").checked = true;
+    mustExist(form.querySelector('input[name="grant_duration"][value="1y"]'), "one year radio").checked = true;
     const unconfirmed = await post(new URLSearchParams({ consent_challenge: pickerBody().get("consent_challenge") ?? "" }), `${url}/confirm`);
     assert.equal(unconfirmed.status, 400, "a final submit needs a server-reviewed decision");
     const review = await post(pickerBody());
@@ -334,6 +334,7 @@ test("only the confirmed native decision can issue, once, with scripts disabled"
     assert.ok(confirmed.get("confirmation_nonce"));
     assert.equal(confirmed.has("selection"), false);
     assert.equal(confirmed.has("grant_expiry"), false);
+    assert.equal(confirmed.has("grant_duration"), false);
     assert.equal(confirmed.has("decision_digest"), false);
     // Choice fields posted at the second step are ignored: the server grants what it saved at the first.
     const approved = await post(new URLSearchParams([...confirmed, ["grant_expiry", "90d"], ["access_mode", "one_time"], ["selection", "unsaved:source"]]), `${url}/confirm`);
@@ -347,6 +348,63 @@ test("only the confirmed native decision can issue, once, with scripts disabled"
   } finally {
     await p.close();
   }
+});
+
+test("with scripts on, each of the four lengths is covered by the page's digest and issues the length it names", async () => {
+  const days = (n: number) => n * 86_400;
+  const expected = { "24h": 86_400, "90d": days(90), "1y": days(365), never: null } as const;
+  const digests = new Set<string>();
+  for (const [choice, seconds] of Object.entries(expected)) {
+    const p = await openPickerDom();
+    try {
+      const url = `http://localhost:${p.server.asPort}/oauth/authorize/mcp-package`;
+      const window = p.dom.window as MinimalWindow;
+      const source = mustExist(p.sources()[0], "source");
+      const box = mustExist(p.sourceBoxIn(source), "source checkbox");
+      const radio = mustExist(p.form.querySelector(`input[name="grant_duration"][value="${choice}"]`), `${choice} radio`);
+      radio.checked = true;
+      box.checked = true;
+      p.fire(box, "change");
+      const digest = mustExist(await p.awaitDecisionDigest(), "the page computes a digest for the choice");
+      digests.add(digest);
+      const body = new URLSearchParams(Array.from(new window.FormData(p.form)));
+      body.set("decision", "allow");
+      assert.deepEqual(body.getAll("grant_duration"), [choice], "one field carries the length");
+      assert.equal(body.has("access_mode") || body.has("grant_expiry"), false, "the older two fields are not posted");
+      const approved = await fetch(url, { body, method: "POST", redirect: "manual" });
+      assert.equal(approved.status, 302, `${choice}: the server recomputes the same digest from the one field`);
+      const grants = getDb().prepare("SELECT access_mode, expires_at FROM grants").all();
+      assert.equal(grants.length >= 1, true);
+      const grant = grants[0] as { access_mode: string; expires_at: string | null };
+      assert.equal(grant.access_mode, choice === "24h" ? "single_use" : "continuous");
+      if (seconds === null) {
+        assert.equal(grant.expires_at, null);
+      } else {
+        assert.ok(Math.abs((Date.parse(String(grant.expires_at)) - Date.now()) / 1000 - seconds) < 5, `${choice}: expires in ${seconds}s`);
+      }
+      // A different length than the one the digest was computed for is stale.
+      const other = choice === "never" ? "24h" : "never";
+      const second = await openPickerDom();
+      try {
+        const sbox = mustExist(second.sourceBoxIn(mustExist(second.sources()[0], "source")), "source checkbox");
+        mustExist(second.form.querySelector(`input[name="grant_duration"][value="${choice}"]`), "radio").checked = true;
+        sbox.checked = true;
+        second.fire(sbox, "change");
+        await second.awaitDecisionDigest();
+        const stale = new URLSearchParams(Array.from(new (second.dom.window as MinimalWindow).FormData(second.form)));
+        stale.set("decision", "allow");
+        stale.set("grant_duration", other);
+        const refused = await fetch(`http://localhost:${second.server.asPort}/oauth/authorize/mcp-package`, { body: stale, method: "POST", redirect: "manual" });
+        assert.equal(refused.status, 400, `${choice}: a length changed after the digest was computed is refused`);
+        assert.equal(getDb().prepare("SELECT count(*) AS count FROM grants").get()?.count, 0);
+      } finally {
+        await second.close();
+      }
+    } finally {
+      await p.close();
+    }
+  }
+  assert.equal(digests.size, 4, "each length gives a different digest");
 });
 
 test("a challenge on the two-step path cannot be approved with a digest the client computed itself", async () => {
@@ -608,7 +666,7 @@ test("picker runtime: decision digest matches the AS payload for expiry, selecte
     since.value = "2025-01-01";
     until.value = "2025-01-31";
     const expiry = mustExist(
-      p.form.querySelector('input[name="grant_expiry"][value="1y"]'),
+      p.form.querySelector('input[name="grant_duration"][value="1y"]'),
       "the picker must offer the one-year grant expiry"
     );
     expiry.checked = true;
@@ -787,11 +845,12 @@ test("server picker keeps the five visible facts after closing and filtering two
     for (const name of [...names, ...types]) assert.ok(selected.includes(name), name);
     assert.doesNotMatch(selected, /GitHub/);
     assert.match(before(".hosted-ui-picker-duration"), /For how long/);
-    assert.ok(p.form.querySelector('input[name="grant_expiry"][value="90d"]')?.checked);
-    select("grant_expiry", "never");
-    assert.ok(p.form.querySelector('input[name="grant_expiry"][value="never"]')?.checked);
-    select("access_mode", "single_use");
-    assert.ok(p.form.querySelector('input[name="access_mode"][value="single_use"]')?.checked);
+    assert.ok(p.form.querySelector('input[name="grant_duration"][value="90d"]')?.checked);
+    select("grant_duration", "never");
+    assert.ok(p.form.querySelector('input[name="grant_duration"][value="never"]')?.checked);
+    select("grant_duration", "24h");
+    assert.ok(p.form.querySelector('input[name="grant_duration"][value="24h"]')?.checked);
+    assert.equal(Array.from(p.form.querySelectorAll('input[name="grant_duration"]:checked')).length, 1, "one list: one choice at a time");
     assert.ok((p.form.textContent ?? "").includes(approvalCopies(app)));
   } finally {
     await p.close();
