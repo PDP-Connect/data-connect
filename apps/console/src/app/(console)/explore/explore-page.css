@@ -121,10 +121,6 @@
   display: none;
 }
 
-.explore-page .rr-x-rail__scrim {
-  display: none;
-}
-
 .explore-page .rr-x-rail__body {
   gap: 18px;
 }
@@ -366,36 +362,32 @@
     min-inline-size: var(--touch-min);
   }
 
-  .explore-page .rr-x-rail:not([data-open]) {
+  .explore-page .rr-x-rail {
     display: none;
   }
 
-  .explore-page .rr-x-rail[data-open] {
-    position: fixed;
+  .pdpp-dialog-backdrop.rr-x-filter-backdrop {
     z-index: 80;
+  }
+
+  .pdpp-dialog.rr-x-filter-sheet {
     inset: auto 0 0;
+    z-index: 81;
+    gap: 0;
+    max-width: none;
     max-height: 86dvh;
-    overflow-y: auto;
-    padding-bottom: env(safe-area-inset-bottom);
-    background: transparent;
-    border-top: 1px solid var(--border-strong);
-    border-radius: 8px 8px 0 0;
-    box-shadow: var(--shadow-floating);
+    padding: 0 0 env(safe-area-inset-bottom);
+    background: var(--background);
+    border-width: var(--hairline) 0 0;
+    border-radius: var(--radius) var(--radius) 0 0;
+    transform: none;
   }
 
-  .explore-page .rr-x-rail[data-open] .rr-x-rail__scrim {
-    position: fixed;
-    z-index: 0;
-    inset: 0;
-    display: block;
-    width: 100vw;
-    height: 100dvh;
-    padding: 0;
-    background: color-mix(in oklab, var(--foreground) 24%, transparent);
-    border: 0;
+  .pdpp-dialog.rr-x-filter-sheet[hidden] {
+    display: none;
   }
 
-  .explore-page .rr-x-rail__body {
+  .rr-x-filter-sheet .rr-x-rail__body {
     position: relative;
     z-index: 1;
     display: flex;
