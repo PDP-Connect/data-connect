@@ -73,6 +73,14 @@ export function approvalHeadline(app: string, sources: readonly string[]): strin
   return `${app} wants to read ${target}`;
 }
 
+export function approvalAllowed(app: string, source = "your data"): string {
+  return `You allowed ${app} to read ${source}.`;
+}
+
+export function approvalRefused(app: string): string {
+  return `You didn't allow ${app}.`;
+}
+
 export function approvalReturnTo(host: string | null | undefined, unreadable = false): string {
   if (unreadable) {
     return "Could not check where the app sends you back.";

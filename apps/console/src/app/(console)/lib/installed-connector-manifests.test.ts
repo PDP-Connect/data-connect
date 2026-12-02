@@ -112,7 +112,13 @@ test("Apps shows one manifest outage notice and keeps the grant and pending requ
       case "/_ref/app-access":
         return Response.json({ data: apps });
       case "/_ref/approvals":
-        return Response.json({ data: [{ approval_id: approvalId, kind: "consent", grant_preview: { source } }] });
+        return Response.json({ data: [{
+          approval_id: approvalId,
+          kind: "consent",
+          client_id: "practice-notebook",
+          client: { display_name: "Practice Notebook", return_host: "127.0.0.1" },
+          grant_preview: { source },
+        }] });
       case "/_ref/connectors":
         return Response.json({ data: [], has_more: false });
       case "/_ref/clients":
@@ -132,9 +138,54 @@ test("Apps shows one manifest outage notice and keeps the grant and pending requ
   const shell = await workAsyncStorage.run({ forceStatic: true }, () => AppsPage({ searchParams: Promise.resolve({}) }));
   const html = renderToStaticMarkup(React.createElement(AppRouterContext.Provider, { value: {} }, shell.props.children));
   assert.ok(html.includes("Receipt organizer"));
+  assert.match(html, /Practice Notebook/);
+  assert.match(html, /127\.0\.0\.1/);
+  assert.doesNotMatch(html, /An app that gave no name/);
   assert.ok(html.includes(`/grants/approvals/${approvalId}`));
   assert.equal(html.match(CONNECTOR_DETAILS_NOTICE)?.length, 1);
 });
+
+const refusedRequest = "appr_0123456789abcdef";
+for (const [id, state] of [
+  [refusedRequest, "refused"],
+  [refusedRequest, "approved"],
+  [refusedRequest, null],
+  ["malformed", null],
+] as const) {
+  test(`Apps checks the refused request before confirming it (${id}, ${state})`, async (t) => {
+    let reads = 0;
+    t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
+      switch (new URL(String(input)).pathname) {
+        case "/owner/session":
+          return new Response(null, { status: 204 });
+        case "/_ref/app-history":
+          return Response.json({ mode: "days", data: [] });
+        case "/_ref/app-access":
+        case "/_ref/approvals":
+        case "/_ref/connectors":
+        case "/_ref/clients":
+        case "/_ref/connector-manifests":
+          return Response.json({ object: "list", data: [], has_more: false });
+        case `/_ref/approvals/${refusedRequest}/outcome`:
+          reads++;
+          return state ? Response.json({ state, name: "Practice Notebook", address: null }) : new Response(null, { status: 404 });
+        default:
+          assert.fail(`Unexpected request: ${String(input)}`);
+      }
+    });
+    const { default: AppsPage } = await import("../grants/page.tsx");
+    const { workAsyncStorage } = require("next/dist/server/app-render/work-async-storage.external");
+    const shell = await workAsyncStorage.run({ forceStatic: true }, () => AppsPage({ searchParams: Promise.resolve({ refused_request: id }) }));
+    const html = renderToStaticMarkup(shell.props.children);
+    assert.equal(reads, id === refusedRequest ? 1 : 0);
+    if (state === "refused") {
+      assert.match(html, /role="status">You didn&#x27;t allow Practice Notebook\.<\/span>/);
+    } else {
+      assert.doesNotMatch(html, /allow Practice Notebook/);
+    }
+    assert.match(html, /No app can read your data yet/);
+  });
+}
 
 test("Technical shows one manifest outage notice and keeps the grant links", async (t) => {
   const { buildGrantsDemoData } = await import("../grants/grants-demo-data.ts");
@@ -200,6 +251,47 @@ test("the approval page shows one manifest outage notice and keeps its review ac
   assert.match(html, /wants to read Heb/);
   assert.equal(html.match(CONNECTOR_DETAILS_NOTICE)?.length, 1);
 });
+
+
+for (const [state, name, heading, guidance] of [
+  ["expired", "Practice Notebook", "This request has run out.", "Ask Practice Notebook to try again."],
+  ["expired", null, "This request has run out.", "Ask the app to try again."],
+  ["approved", "Practice Notebook", "You allowed Practice Notebook to read your data.", null],
+  ["refused", "Practice Notebook", "Practice Notebook was not given access.", null],
+  [null, null, null, null],
+] as const) {
+  test(`a missing live review shows the ${state ?? "unknown request"} outcome (${name ?? "unnamed"})`, async (t) => {
+    t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
+      switch (new URL(String(input)).pathname) {
+        case "/owner/session":
+          return new Response(null, { status: 204 });
+        case "/_ref/approvals":
+          return Response.json({ data: [] });
+        case "/_ref/connector-manifests":
+          return Response.json({ object: "list", data: [] });
+        case `/_ref/approvals/${approvalId}`:
+          return new Response(null, { status: 404 });
+        case `/_ref/approvals/${approvalId}/outcome`:
+          return state ? Response.json({ state, name, address: null, clientId: null }) : new Response(null, { status: 404 });
+        default:
+          assert.fail(`Unexpected request: ${String(input)}`);
+      }
+    });
+    const { default: ApprovalPage } = await import("../grants/approvals/[approvalId]/page.tsx");
+    const render = () => ApprovalPage({
+      params: Promise.resolve({ approvalId }),
+      searchParams: Promise.resolve({}),
+    });
+    if (!heading) {
+      await assert.rejects(render, { digest: "NEXT_HTTP_ERROR_FALLBACK;404" });
+      return;
+    }
+    const html = renderToStaticMarkup(await render());
+    assert.ok(html.includes(heading), html);
+    if (guidance) assert.ok(html.includes(guidance), html);
+    assert.match(html, /<a[^>]+href="\/grants"[^>]*>Apps<\/a>/);
+  });
+}
 
 test("the console orders readable manifests by connector ID", async (t) => {
   serveManifests(t, () => Response.json({

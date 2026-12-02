@@ -13,7 +13,8 @@ import { AppsGroups } from "./apps-groups.tsx";
 import { ConnectorDetailsNotice } from "./connector-details-notice.tsx";
 import { denyPendingGroupAction } from "./deny-pending-group-action.ts";
 import { listOwnerIssuedClients } from "../lib/ref-client.ts";
-import { loadApps } from "./load-apps.ts";
+import { approvalRefused } from "@pdpp/display";
+import { loadApps, loadRefusedAppName } from "./load-apps.ts";
 import { PendingApprovalRow } from "./pending-approval-row.tsx";
 export const dynamic = "force-dynamic";
 /** The time a page is drawn at; named so the clock is read in one place, outside the component. */
@@ -21,14 +22,17 @@ const currentTime = () => Date.now();
 export default async function AppsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ demo?: string; approval_error?: string }>;
+  searchParams: Promise<{ demo?: string; approval_error?: string; refused_request?: string }>;
 }) {
   const query = await searchParams;
   const demo = process.env.NODE_ENV === "production" ? undefined : query.demo;
   async function denyPracticeAction() {
     "use server";
   }
-  const { apps, approvals, connectorDetailsUnavailable } = await loadApps(demo);
+  const [{ apps, approvals, connectorDetailsUnavailable }, refusedApp] = await Promise.all([
+    loadApps(demo),
+    loadRefusedAppName(query.approval_error ? undefined : query.refused_request),
+  ]);
   const waiting = new Map<string, typeof approvals>();
   for (const approval of approvals) {
     const app = apps.find((item) => item.state !== "waiting" && item.clientIds.includes(approval.client_id || ""));
@@ -64,6 +68,7 @@ export default async function AppsPage({
           </Link>
         )}
         intro={empty ? "Apps you’ve allowed to read your data." : undefined}
+        state={refusedApp ? <span role="status">{approvalRefused(refusedApp)}</span> : undefined}
         technical="/grants/technical"
         title="Apps"
       >
@@ -85,7 +90,7 @@ export default async function AppsPage({
             now={now}
             waiting={[...waiting.entries()].map(([key, requests]) => {
               const approval = requests[0]!;
-              const app = apps.find((item) => item.clientIds.includes(approval.client_id || ""));
+              const app = apps.find((item) => item.pendingId === approval.approval_id);
               return {
                 name: app?.name || UNKNOWN_APP_NAME,
                 place: app?.place || "",
@@ -97,7 +102,7 @@ export default async function AppsPage({
                     key={key}
                     place={app?.place}
                     requests={requests}
-                    sourceName={apps.find((item) => item.pendingId === approval.approval_id)?.sources[0]}
+                    sourceName={app?.sources[0]}
                     reviewHref={demo ? "/consent?demo=one" : undefined}
                   />
                 ),

@@ -33,6 +33,7 @@
 
 import { grantExpiryDateBounds } from "pdpp-reference-implementation/hosted-mcp-grant-expiry";
 import {
+  approvalAllowed,
   approvalCopies,
   approvalDistinctAccounts,
   approvalPurpose,
@@ -615,18 +616,20 @@ export type ConsentSubmitState = "idle" | "submitting" | "failed";
 export function ConsentUnavailable({
   kind,
   onRetry,
+  expiredReview,
 }: {
   kind: "expired" | "error" | "answered";
   onRetry?: () => void;
+  expiredReview?: { appName: string | null };
 }) {
   const retry = onRetry ?? (() => window.location.reload());
   return (
     <main className={styles.page} data-state={kind}>
       <DataConnectMark />
       <TaskPage
-        intro={kind === "expired" ? "Go back to the app and connect again." : undefined}
+        intro={expiredReview ? `Ask ${expiredReview.appName || "the app"} to try again.` : kind === "expired" ? "Go back to the app and connect again." : undefined}
         submit={
-          kind === "answered" ? (
+          expiredReview ? <BackToApps /> : kind === "answered" ? (
             <a className={buttonClass({ tone: "outlined" })} href="/grants">See your apps</a>
           ) : kind === "error" ? (
             <Button tone="outlined" onClick={retry} type="button">
@@ -1206,13 +1209,21 @@ function GrantExpiryControls({ choice, setChoice, expiry, setExpiry, options }: 
   </div>;
 }
 
-export function ConsentFinished({ appName, allowed }: { appName: string; allowed: boolean }) {
+function BackToApps() {
+  return <a className={buttonClass({ tone: "outlined" })} href="/grants">Apps</a>;
+}
+
+export function ConsentFinished({ appName, allowed, reopened = false }: { appName: string; allowed: boolean; reopened?: boolean }) {
+  const title = allowed
+    ? reopened ? approvalAllowed(appName) : `Done. ${appName} can now read what you chose.`
+    : `${appName} was not given access.`;
   return (
     <main className={styles.page}>
       <DataConnectMark />
       <TaskPage
-        intro={allowed ? `You can close this page and go back to ${appName}.` : "You can close this page."}
-        title={allowed ? `Done. ${appName} can now read what you chose.` : `${appName} was not given access.`}
+        intro={reopened ? undefined : allowed ? `You can close this page and go back to ${appName}.` : "You can close this page."}
+        submit={reopened ? <BackToApps /> : undefined}
+        title={title}
       />
     </main>
   );

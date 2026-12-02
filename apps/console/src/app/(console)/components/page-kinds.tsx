@@ -111,7 +111,7 @@ function PageFrame({ kind, title, trail, mark, intro, state, action, submit, sti
 type Common = Omit<FrameProps, "kind" | "mark" | "state" | "action" | "submit" | "stickySubmit" | "rows">;
 
 /** Home, Data sources, Apps, Settings, Tokens, Webhooks... Head, summary, groups of rows. */
-export function ListPage({ summary, action, ...rest }: Common & { summary?: ReactNode; action?: ReactNode; rows?: readonly ListGroupData[] }) {
+export function ListPage({ summary, action, ...rest }: Common & { summary?: ReactNode; action?: ReactNode; state?: ReactNode; rows?: readonly ListGroupData[] }) {
   return <PageFrame kind="list" {...rest} action={action} intro={rest.intro ?? summary} />;
 }
 
