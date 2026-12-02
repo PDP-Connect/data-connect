@@ -1064,3 +1064,8 @@ test("a device with stored records of a declared kind has synced even without ru
   assert.equal(sourceStateSentence(after, { name: "Example source", now: NOW }).text, "Synced.");
   assert.match(sourceStatusWords({ ...before, last_device_sync_at: SUCCESS }, { now: NOW }).words, /^Synced /);
 });
+
+test("source status sentences hide package suffixes", () => {
+  const value = { ...fixture(8), connector_display_name: "Example (Live Session)" };
+  assert.doesNotMatch(sourceStateSentence(value, { now: NOW, name: "Example" }).text, /\(Live Session\)/);
+});
