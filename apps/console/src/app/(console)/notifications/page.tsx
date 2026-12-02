@@ -49,7 +49,7 @@ export default async function NotificationsPage({ searchParams }: { searchParams
           <p>
             Couldn’t load notification settings. <Link className="text-primary underline" href="/notifications">Try again</Link>.
           </p>
-          <SupportCopy details={loadError} />
+          <SupportCopy kind="load_failed" />
         </NotificationsFrame>
       </RecordroomShellWithPalette>
     );

@@ -48,7 +48,7 @@ export default async function DeploymentPage({ searchParams }: { searchParams: P
   if (unreachable || !report) {
     return (
       <RecordroomShellWithPalette>
-        <CheckPage technicalFold={<SupportCopy details={loadError} />} title="Server checks" trail={developersTrail({ label: "Server checks" })}>
+        <CheckPage technicalFold={<SupportCopy kind="load_failed" />} title="Server checks" trail={developersTrail({ label: "Server checks" })}>
           <p>Server checks couldn’t load. <Link href="/deployment">Try again</Link>.</p>
         </CheckPage>
       </RecordroomShellWithPalette>
@@ -59,7 +59,7 @@ export default async function DeploymentPage({ searchParams }: { searchParams: P
     <RecordroomShellWithPalette>
       <CheckPage
         technical="/deployment/technical"
-        technicalFold={params.error ? <SupportCopy details={params.error} /> : null}
+        technicalFold={params.error ? <SupportCopy kind="load_failed" /> : null}
         title="Server checks"
         trail={developersTrail({ label: "Server checks" })}
       >

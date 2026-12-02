@@ -25,6 +25,6 @@ test("every error page copies only safe facts, never the raw exception text", as
   const shared = await readFile(SHARED_BOUNDARY_FILE, "utf8");
   const frame = await readFile(`${HERE}components/error-frame.tsx`, "utf8");
   assert.doesNotMatch(shared, /error\.message/);
-  assert.match(frame, /buildSupportDetails\(/);
+  assert.match(frame, /<SupportCopy digest=\{error\.digest\}/);
   assert.doesNotMatch(frame, /error\.message/);
 });

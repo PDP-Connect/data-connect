@@ -143,7 +143,7 @@ export default async function WebhooksPage({
             This could not be loaded.{" "}
             <Link href="/event-subscriptions">Try again</Link>.
           </p>
-          <SupportCopy details={loadError} />
+          <SupportCopy kind="load_failed" />
           </div>
         ) : (
           <WebhookList rows={rows} names={names} practice={Boolean(practice)} peek={peek} detailError={params.disable_error} />

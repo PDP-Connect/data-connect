@@ -366,7 +366,7 @@ export default async function DeploymentTokensPage({
     <RecordroomShellWithPalette>
       <TechnicalPage
         intro="For scripts and tools that read your data without signing in."
-        support={`${SCRIPT_ACCESS_LABEL}: technical details. Notice: ${notice ?? "none"}. Error: ${error ? "yes" : "none"}.`}
+       
         title="Technical details for script access"
         trail={developersTrail({ href: "/deployment/tokens", label: SCRIPT_ACCESS_LABEL }, { label: "Technical details" })}
       >

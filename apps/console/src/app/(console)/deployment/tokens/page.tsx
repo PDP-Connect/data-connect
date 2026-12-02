@@ -68,7 +68,7 @@ export default async function TokensPage({
         {params.error || flow?.lastError ? (
           <div role="status">
             <p>This could not be done. Try again.</p>
-            <SupportCopy details={params.error || flow?.lastError || ""} />
+            <SupportCopy kind="load_failed" />
           </div>
         ) : null}
         {["renamed", "revoked", "token_revoked"].includes(params.notice ?? "") ? (

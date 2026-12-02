@@ -136,10 +136,10 @@ export function CheckPage({ verdict, ...rest }: Common & { verdict?: ReactNode }
  * The page "Technical details" opens: ids, raw answers and logs for whoever is helping with a problem.
  * Its own shape: the trail back to its owner, groups of rows and raw values (monospace, folds allowed).
  */
-export function TechnicalPage({ support, children, ...props }: Omit<Common, "intro"> & { mark?: ReactNode; /** One sentence saying who this page is for. */ intro: ReactNode; /** The text "Copy details for support" copies (the page title when omitted); the button comes first, on every technical page. */ support?: string }) {
+export function TechnicalPage({ children, ...props }: Omit<Common, "intro"> & { mark?: ReactNode; /** One sentence saying who this page is for. */ intro: ReactNode; }) {
   return (
     <PageFrame kind="technical" {...props}>
-      <SupportCopy details={support ?? (typeof props.title === "string" ? props.title : "Technical details")} />
+      <SupportCopy kind="technical_details" />
       {children}
     </PageFrame>
   );

@@ -57,7 +57,7 @@ export default async function ProviderAppConfigPage({ searchParams }: { searchPa
         {params.error ? (
           <div className="rr-g-stack">
             <InlineError message="The sign-in app couldn’t be saved. Try again." />
-            <SupportCopy details={params.error} />
+            <SupportCopy kind="load_failed" />
           </div>
         ) : null}
         {params.notice === "saved" ? <InlineNotice message="Saved." /> : null}

@@ -1,61 +1,63 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+
 import assert from "node:assert/strict";
-import { test } from "node:test";
-import { buildSupportClipboard, buildSupportDetails, redactSupportText, safeDigest, supportRouteLabel } from "./support-details.ts";
+import test from "node:test";
+import { JSDOM } from "jsdom";
+import * as React from "react";
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
+import { CommandPaletteProvider } from "./command-palette.tsx";
+import { ErrorPage } from "./error-frame.tsx";
+import { buildSupportClipboard, safeDigest, supportRouteLabel } from "./support-details.ts";
 
-const FAKE = "fake-secret-value-0000";
-const NOW = new Date("2026-12-01T00:00:00Z");
+const NOW = new Date("2026-12-01T10:00:00.000Z");
 
-test("a message with URLs, headers, emails and keys copies none of them", () => {
-  const error = Object.assign(
-    new Error(
-      `fetch https://user:pw@example.test/api/x?token=${FAKE} failed; Authorization: Bearer ${FAKE}; ` +
-        `Authorization: Digest username="u", response="${FAKE}"; owner mail ada@example.test; api_key=${FAKE}`
-    ),
-    { digest: "1234567890" }
+test("the clipboard holds only a code, a fixed page label, the version, the time and a checked digest", () => {
+  const copied = JSON.parse(
+    buildSupportClipboard({ kind: "load_failed", pathname: "/sources/acct-4821/records/9912", version: "1.2.3", digest: "1234567890", now: NOW })
   );
-  const text = buildSupportDetails({ error, now: NOW, page: "Settings", version: "1.2.3" });
-  assert.doesNotMatch(text, new RegExp(FAKE));
-  assert.doesNotMatch(text, /example\.test|user:pw|token=|ada@/);
-  assert.match(text, /Page: Settings/);
-  assert.match(text, /Time: 2026-12-01T00:00:00\.000Z/);
-  assert.match(text, /Version: 1\.2\.3/);
-  assert.match(text, /Digest: 1234567890/);
+  assert.deepEqual(copied, { code: "load_failed", page: "Data sources", version: "1.2.3", time: NOW.toISOString(), digest: "1234567890" });
 });
 
-test("the route is a fixed label: ids and emails in the path never leave", () => {
-  const out = JSON.parse(buildSupportClipboard({ details: "x", now: NOW, pathname: "/sources/acct-12345/ada@example.test/records" }));
-  assert.equal(out.page, "Data sources");
-  assert.doesNotMatch(JSON.stringify(out), /acct-12345|ada@/);
-  assert.equal(supportRouteLabel("/"), "Home");
-  assert.equal(supportRouteLabel("/who-knows/ada@example.test"), "Other page");
-});
-
-test("a digest is copied only when it has the shape of one; the error name is never copied", () => {
-  assert.equal(safeDigest("1234567890"), "1234567890");
-  assert.equal(safeDigest("a1b2c3d4e5f6a7b8"), "a1b2c3d4e5f6a7b8");
-  assert.equal(safeDigest("ada@example.test"), null);
+test("a digest that is not the shape of one is left out", () => {
+  assert.equal(safeDigest("user@example.test"), null);
+  assert.equal(safeDigest("Bearer abc"), null);
   assert.equal(safeDigest(undefined), null);
-  const text = buildSupportDetails({ error: Object.assign(new TypeError("boom"), { digest: "not a digest" }), page: "Explore" });
-  assert.doesNotMatch(text, /Digest|TypeError|not a digest/);
+  assert.equal(safeDigest("a1b2c3d4e5f6"), "a1b2c3d4e5f6");
+  assert.equal("digest" in JSON.parse(buildSupportClipboard({ kind: "load_failed", pathname: "/", digest: "not a digest", now: NOW })), false);
 });
 
-test("a secret that straddles the cut is removed before the cut", () => {
-  const filler = "x".repeat(285);
-  const message = `${filler} api_key=${FAKE}`;
-  const out = redactSupportText(message);
-  assert.doesNotMatch(out, /api_key=fake|fake-sec|secret-value/);
-  assert.ok(out.length <= 300);
+test("the page label comes from a fixed list, so an id or email in the path cannot reach it", () => {
+  assert.equal(supportRouteLabel("/settings/anna@example.test"), "Settings");
+  assert.equal(supportRouteLabel("/somewhere/else/1234"), "Other page");
+  assert.equal(supportRouteLabel("/"), "Home");
 });
 
-test("the clipboard text redacts the details line by line and keeps the lines", () => {
-  const out = JSON.parse(buildSupportClipboard({ details: `Server diagnostics. Error: password=${FAKE}\nMail: ada@example.test`, now: NOW, pathname: "/deployment/technical" }));
-  assert.doesNotMatch(out.details, new RegExp(`${FAKE}|ada@`));
-  assert.match(out.details, /\n/);
-  assert.equal(out.page, "Server checks");
-});
-
-test("ordinary words survive", () => {
-  assert.equal(redactSupportText("Network request failed"), "Network request failed");
+test("an error whose message holds a token, an email and a file path copies none of them", async (t) => {
+  const { window } = new JSDOM("<div id='root'></div>", { url: "http://localhost/sources/anna@example.test" });
+  const globals = { Element: window.Element, HTMLElement: window.HTMLElement, IS_REACT_ACT_ENVIRONMENT: true, MutationObserver: window.MutationObserver, Node: window.Node, React, document: window.document, self: window, window };
+  Object.assign(globalThis, globals);
+  const copies: string[] = [];
+  const realNavigator = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  Object.defineProperty(globalThis, "navigator", { value: { clipboard: { writeText: async (value: string) => { copies.push(value); } } }, configurable: true });
+  t.mock.method(console, "error", () => {});
+  const root = createRoot(window.document.getElementById("root")!);
+  t.after(async () => {
+    await act(() => root.unmount());
+    window.close();
+    if (realNavigator) Object.defineProperty(globalThis, "navigator", realNavigator);
+    for (const name of Object.keys(globals)) Reflect.deleteProperty(globalThis, name);
+  });
+  const error = Object.assign(new Error("Bearer fake-token-0000 failed for anna@example.test reading /home/anna/records/secret.db"), { digest: "9876543210" });
+  await act(() => root.render(createElement(CommandPaletteProvider, { children: createElement(ErrorPage, { error, onRetry: () => {}, pageName: "Data sources" }) })));
+  const button = [...window.document.querySelectorAll("button")].find((b) => b.textContent === "Copy details for support");
+  assert.ok(button);
+  await act(async () => { button.dispatchEvent(new window.MouseEvent("click", { bubbles: true })); });
+  assert.equal(copies.length, 1);
+  const copied = copies[0] ?? "";
+  for (const leaked of ["fake-token", "Bearer", "anna", "example.test", "/home", "secret.db", "records"]) {
+    assert.ok(!copied.includes(leaked), `copied text must not contain ${leaked}: ${copied}`);
+  }
+  assert.equal(JSON.parse(copied).digest, "9876543210");
 });

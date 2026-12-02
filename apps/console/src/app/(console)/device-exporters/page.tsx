@@ -90,7 +90,7 @@ export default async function DeviceExportersPage({
               This could not be loaded.{" "}
               <Link href="/device-exporters">Try again</Link>.
             </p>
-            <SupportCopy details={err.message} />
+            <SupportCopy kind="load_failed" />
           </CollectorPage>
         </RecordroomShellWithPalette>
       )
