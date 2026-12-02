@@ -229,9 +229,9 @@ export async function pauseConnectionAction(formData: FormData) {
   try {
     const result = await pauseConnection(connectionId);
     if (result.status === "paused") {
-      message = "Collection paused. Your records, schedule, and sign-in are kept — resume whenever you're ready.";
+      message = "Syncing is paused. Your records, schedule, and sign-in are kept. Resume whenever you’re ready.";
     } else if (result.status === "not_active") {
-      message = "This connection wasn't collecting — no change was made.";
+      message = "This data source isn’t syncing.";
     } else {
       error = "Connection not found. It may have been deleted.";
     }
@@ -268,9 +268,9 @@ export async function resumeConnectionAction(formData: FormData) {
   try {
     const result = await resumeConnection(connectionId);
     if (result.status === "resumed") {
-      message = "Collection resumed. This source will collect again on its next run.";
+      message = "Syncing has resumed.";
     } else if (result.status === "not_paused") {
-      message = "This connection was already collecting — no change was made.";
+      message = "This data source isn’t paused.";
     } else {
       error = "Connection not found. It may have been deleted.";
     }
@@ -357,11 +357,13 @@ export async function revokeConnectionAction(formData: FormData) {
   let error: string | undefined;
   let purgeFailed = false;
   try {
+    const summaries = await listConnectorSummaries({ connectionRouteId: connectionId, sourcesVisibility: true }).catch(() => null);
+    const summary = summaries && connectionForRemoval(summaries.data, connectionId);
+    const name = summary
+      ? connectionDisplayName(summary.display_name, summary.connector_display_name, summary.connector_id)
+      : "This data source";
     const result = await revokeConnection(connectionId);
-    message =
-      result.status === "already_revoked"
-        ? "This connection was already revoked. Future collection is stopped; its records are retained."
-        : "Connection revoked. Future collection is stopped; already-collected records and grants are retained.";
+    message = `${name} is disconnected. Its records are kept, and apps that could read them still can.`;
     purgeFailed = result.profilePurge?.status === "failed";
     message = withPurgeSentence(message, profilePurgeSentence(result.profilePurge));
   } catch (err) {
@@ -440,7 +442,7 @@ export async function reactivateConnectionAction(formData: FormData) {
   try {
     const result = await reactivateConnection(connectionId);
     if (result.status === "reactivated") {
-      message = "Connection reactivated. Collection will resume on the next scheduled run.";
+      message = "This data source is connected again. It will sync at its next scheduled time.";
     } else if (result.status === "not_revoked") {
       message = "This connection was already active — no change was made.";
     } else {
@@ -530,12 +532,13 @@ export async function deleteConnectionAction(formData: FormData) {
     (err: unknown) => redirect(dangerZoneHref(routeId, undefined, errorMessage(err)))
   );
   const summary = connectionForRemoval(summaries.data, connectionId);
+  const name = summary
+    ? connectionDisplayName(summary.display_name, summary.connector_display_name, summary.connector_id)
+    : null;
   const refusal = deleteRefusal({
     choice: asString(formData.get("remove_choice")),
     typedName: asString(formData.get("typed_name")),
-    resolvedName: summary
-      ? connectionDisplayName(summary.display_name, summary.connector_display_name, summary.connector_id)
-      : null,
+    resolvedName: name,
   });
   if (refusal) {
     redirect(dangerZoneHref(routeId, undefined, refusal));
@@ -555,8 +558,8 @@ export async function deleteConnectionAction(formData: FormData) {
       const count = result.deletedRecordCount;
       message =
         typeof count === "number"
-          ? `Connection deleted. ${count.toLocaleString()} record${count === 1 ? "" : "s"} for this connection were erased.`
-          : "Connection deleted. Its records for this connection were erased.";
+          ? `${name ?? "This data source"} is removed. Its ${count.toLocaleString()} ${count === 1 ? "record was" : "records were"} erased.`
+          : `${name ?? "This data source"} is removed. Its records were erased.`;
       purgeFailed = result.profilePurge?.status === "failed";
       message = withPurgeSentence(message, profilePurgeSentence(result.profilePurge));
     } else if (result.status === "run_active") {
@@ -565,7 +568,7 @@ export async function deleteConnectionAction(formData: FormData) {
         ? "The run was asked to stop but is still finishing. Nothing was erased. Try the delete again in a moment."
         : "A run is in flight for this connection. Nothing was erased. Cancel the run, then delete.";
     } else if (result.status === "default_account") {
-      error = "This default-account connection can't be deleted from here. Revoke it to stop future collection.";
+      error = "This data source can’t be erased from here. Remove it and keep its records to stop syncing.";
     } else {
       error = "Connection not found. It may have already been deleted.";
     }
@@ -578,7 +581,7 @@ export async function deleteConnectionAction(formData: FormData) {
   // connections list, where the deleted row is now absent. A refusal stays on
   // the detail page with the typed banner.
   if (deleted) {
-    const deletedMessage = message ?? "Connection deleted.";
+    const deletedMessage = message ?? "This data source is removed.";
     // A failed purge is shown as an error banner with the retry button.
     redirect(
       purgeFailed ? recordsListHref(undefined, deletedMessage, connectionId) : recordsListHref(deletedMessage)

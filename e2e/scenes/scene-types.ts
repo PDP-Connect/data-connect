@@ -157,8 +157,9 @@ export interface ScenePage {
   readonly name?: string
   /** Click through to a review, or change the selection before the photograph. */
   readonly actions?: readonly { readonly role: "button" | "checkbox" | "radio"; readonly name: string }[]
-  /** Send the authorize parameters to the compatibility form to photograph the server picker. */
+  /** Start an approval challenge and open its server-rendered picker. */
   readonly pickerForm?: boolean
+  readonly approvalOrder?: { readonly mode: "picker" | "review"; readonly sources: number }
   /**
    * Console messages this page prints on purpose in this scene, with why. A message that
    * matches (and whose `requireText`, if any, is on the page) is not a finding.

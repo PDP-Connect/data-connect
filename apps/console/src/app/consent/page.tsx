@@ -141,5 +141,10 @@ export default async function ConsentPage({
   }
 
   const origin = await getReferencePublicOrigin();
-  return <ConsentScreen acceptAction={acceptAction} model={model} rejectAction={rejectAction} dataConnectHost={origin ? new URL(origin).host : undefined} />;
+  return (
+    <>
+      <noscript><a href={`/oauth/authorize/mcp-package?consent_challenge=${encodeURIComponent(challenge)}&native=1`}>Choose what to share</a></noscript>
+      <ConsentScreen acceptAction={acceptAction} model={model} rejectAction={rejectAction} dataConnectHost={origin ? new URL(origin).host : undefined} />
+    </>
+  );
 }

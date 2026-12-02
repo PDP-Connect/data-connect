@@ -442,7 +442,7 @@ async function startImportRun(connectionId: string): Promise<{ run_id?: string |
     return {};
   }
   if (!res.ok) {
-    throw new Error(errorFromResponse(res.status, text, "Import run did not start"));
+    throw new Error(errorFromResponse(res.status, text, "Couldn’t start reading the export"));
   }
   return text ? (JSON.parse(text) as { run_id?: string | null }) : {};
 }

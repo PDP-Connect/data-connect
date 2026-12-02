@@ -1961,7 +1961,7 @@ test("grant-scoped MCP device authorization issues a client token usable at /mcp
 
 test("/mcp rejects missing and owner bearers", async () => {
   const server = await startOpenTestServer();
-  const asUrl = `http://localhost:${server.asPort}`;
+  const asUrl = `http://127.0.0.1:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
 
   try {
@@ -4143,7 +4143,7 @@ test("POST /oauth/authorize/mcp-package renders picker error when streams are su
 
     assert.match(html, /Hosted MCP test client<\/bdi> wants to read/);
     assert.match(html, /data-hosted-mcp-picker-error/);
-    assert.match(html, /Choose at least one data type to continue/);
+    assert.match(html, /Tick at least one data source\./);
     assert.equal(
       html.includes('{"error"'),
       false,

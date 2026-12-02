@@ -3,6 +3,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { connectedAccountCountWords } from "../../lib/source-status-words.ts";
 import { useAddSourceSearch } from "./use-add-source-search.ts";
 import { IcInput } from "@pdpp/brand-react";
 import Link from "next/link";
@@ -36,7 +37,7 @@ function ServiceRow({ row }: { row: AddSourceRow }) {
         second={row.method || row.accountCount > 0 ? (
           <>
             {row.method ? <span className="block">{row.method}</span> : null}
-            {row.accountCount > 0 ? <span className="block tabular-nums">{row.accountCount} connected</span> : null}
+            {row.accountCount > 0 ? <span className="block tabular-nums">{connectedAccountCountWords(row.accountCount)}</span> : null}
           </>
         ) : undefined}
       >

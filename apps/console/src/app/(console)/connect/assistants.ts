@@ -11,6 +11,9 @@ export const assistants = assistantInstructions.map((item, index) => ({
 export function selectedAssistant(id?: string) {
   return assistants.find((app) => app.id === id);
 }
+export function namedAssistantName(assistant: ReturnType<typeof selectedAssistant>) {
+  return assistant?.id === "other" ? undefined : assistant?.name;
+}
 export function assistantNeedsAddress(id: string, origin: string) {
   const reach = addressReach(origin).kind;
   return reach === "unusable" || (["chatgpt", "claude", "other"].includes(id) && reach !== "public");

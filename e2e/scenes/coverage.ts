@@ -75,6 +75,12 @@ export const coverage = {
     "first read": ["assistant-first-read"],
     "app detail with latest records": ["app-latest-records"],
   } satisfies Record<string, Entry>,
+  Approval: {
+    "picker with one source": ["routes-app-request"],
+    "picker with 34 sources": ["approval-order-picker-large"],
+    "request for one source": ["routes-app-request"],
+    "request for two sources": ["approval-two-sources", "approval-two-accounts"],
+  } satisfies Record<string, Entry>,
   ImportantViews: {
     "one data source, nothing selected": ["approval-picker-one-unchecked"],
     "large-account picker": ["approval-picker-large"],
@@ -126,6 +132,7 @@ export const coverage = {
     "question after Remove access": ["app-remove-confirm"],
     "44 apps, most not read lately": ["large-account"],
     "an app that can read many data sources": ["large-account"],
+    "approval distinguishes accounts with the same name": ["approval-same-account-labels"],
     "connect an app page": ["apps-connect-an-app"],
   } satisfies Record<string, Entry>,
   SignInHelper: {

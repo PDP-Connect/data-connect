@@ -342,7 +342,7 @@ test("redundant URL / placeholder connection labels never surface as owner-visib
   // payloads — so a blanket substring check would be wrong. "Owner-visible"
   // means rendered text nodes: the content between `>` and `<`. The three
   // adversarial GitHub bindings (URL display name, `cin_*` placeholder, label
-  // echoing the connector) must produce NO visible label text.
+  // echoing the connector) must produce only stable account numbers.
   const textNodes = [...html.matchAll(/>([^<]+)</g)].map((m) => mustExist(m[1], "capture group must exist"));
   for (const text of textNodes) {
     assert.equal(
@@ -350,6 +350,7 @@ test("redundant URL / placeholder connection labels never surface as owner-visib
       false,
       `a registry-URL display name must never render as visible text (saw: ${text.trim().slice(0, 60)})`
     );
+    assert.doesNotMatch(text, /Account · (?:ceholder|hub_echo|thub_url)/);
     assert.equal(
       text.includes("cin_github_placeholder"),
       false,
@@ -357,14 +358,14 @@ test("redundant URL / placeholder connection labels never surface as owner-visib
     );
   }
 
-  // Only Spotify's genuinely distinct name survives as a connection-name span.
+  // The three unnamed GitHub connections use numbers; Spotify keeps its saved name.
   const connectionNames = [...html.matchAll(/<span class="hosted-ui-connection-name"><bdi>([^<]*)<\/bdi><\/span>/g)].map((m) =>
     mustExist(m[1], "capture group must exist")
   );
   assert.deepEqual(
     connectionNames.sort((a, b) => a.localeCompare(b)),
-    ["Personal listening"],
-    "only the distinct, non-redundant connection name is shown"
+    ["Account 1", "Account 2", "Account 3", "Personal listening"],
+    "the picker shows only safe account labels"
   );
 
   // The connector type label itself stays clean (no scheme leak in the row title).
@@ -375,6 +376,48 @@ test("redundant URL / placeholder connection labels never surface as owner-visib
   for (const label of typeLabels) {
     assert.equal(label.includes("https"), false, "connector type label must not leak a URL scheme");
   }
+});
+
+test("picker rows distinguish filtered-out names when they have a sign-in or added date", async () => {
+  const caps = makeCaps({
+    listActiveBindingsForGrant: async ({ connectorId }) => connectorId === GITHUB_ID ? [
+      { ...BINDINGS[GITHUB_ID]![0]!, createdAt: "2026-03-03T12:00:00Z" },
+      {
+        ...BINDINGS[GITHUB_ID]![1]!,
+        createdAt: "2026-03-04T12:00:00Z",
+        sourceBinding: { verified_identity: "practice@example.test" },
+      },
+      BINDINGS[GITHUB_ID]![2]!,
+    ] : [],
+  });
+  const html = await renderPicker(caps);
+  const names = [...html.matchAll(/<span class="hosted-ui-connection-name"><bdi>([^<]*)<\/bdi><\/span>/g)].map(match => match[1]);
+  assert.deepEqual(names, ["added 3 Mar", "practice@example.test"]);
+});
+
+test("a filtered review keeps the account label it had in the picker", async () => {
+  const bindings = ["cin_first1234", "cin_second5678", "cin_third9012"].map(connectorInstanceId => ({
+    _display: "Work",
+    connectorInstanceId,
+  }));
+  const caps = makeCaps({
+    listActiveBindingsForGrant: async () => [...bindings].reverse(),
+    listRegisteredConnectorIds: async () => [SPOTIFY_ID],
+  });
+  const picker = await listHostedMcpPickerRows(caps, "owner_local");
+  const secondId = "cin_second5678";
+  const expected = picker.find(row => row.connectionId === secondId)?.connectionName;
+  assert.equal(expected, "Work · Account 2");
+  const pending = {
+    request: {
+      selection: { streams: [{ name: "top_artists", instance_ids: [secondId] }] },
+      source_binding: { id: SPOTIFY_ID, kind: "connector" },
+    },
+  };
+  const names = await resolvePendingSourceNames(pending, createConsentSourceNameLookup(caps, "owner_local"));
+  const reviewed = renderPendingGrantConsentHtml(pending, "request-uri", null, "_csrf", "PDPP", ui, names);
+  assert.match(reviewed.replace(/<[^>]+>/gu, " "), /Work · Account 2/);
+  assert.doesNotMatch(reviewed.replace(/<[^>]+>/gu, " "), /cond5678/);
 });
 
 test("picker row meta never repeats a URL-shaped connector id as the technical key", async () => {
@@ -412,10 +455,9 @@ test("listHostedMcpPickerRows skips internal connectors and emits canonical owne
     );
   }
 
-  // GitHub's three adversarial binding names all suppress to null; Spotify's
-  // distinct name survives.
+  // GitHub gets stable numbers; Spotify keeps its distinct name.
   const names = rows.map((r) => r.connectionName).filter(Boolean);
-  assert.deepEqual(names, ["Personal listening"], "only the distinct connection name survives");
+  assert.deepEqual(names.sort(), ["Account 1", "Account 2", "Account 3", "Personal listening"]);
 });
 
 // ── Instances-not-catalog fix: an unheld connector renders no row at all ─────
@@ -539,7 +581,7 @@ test("picker carries the source-first validation guards and an inline error bann
   // The two guard messages that keep an orphaned stream / sourceless submit
   // from ever reaching the server as a confusing grant.
   // server-consent.md item 2: validation uses the same plain record wording.
-  assert.match(html, /Choose at least one type of data to continue/i, "guards against a sourceless submit");
+  assert.match(html, /Tick at least one data source\./, "guards against a sourceless submit");
   assert.match(
     html,
     /Choose data from each selected source, or clear the source/i,
@@ -708,12 +750,10 @@ test("picker never states a retention the client did not declare", async () => {
   }
   assert.equal(html.includes("P90D"), false, "no retention bound is asserted at all");
 
-  // Retention also lives on the approval artifact, as one of the exact terms
-  // the owner binds to (spec-core.md:873-877), so the two can never drift.
+  // State the app's retention after the keep sentence and before the owner chooses sources.
   assert.match(
     html,
-    /data-hosted-mcp-review[\s\S]*ChatGPT did not say how long it keeps the data it receives\./,
-    "the retention state is stated on the artifact the owner approves"
+    /ChatGPT may keep what it has read, even after you remove access\.[\s\S]*ChatGPT did not say how long it keeps the data it receives\.[\s\S]*aria-label="Data sources"/
   );
   // Shares the server-authored block with purpose (see above). The class is
   // what carries the spec obligation, not the heading.
@@ -722,8 +762,7 @@ test("picker never states a retention the client did not declare", async () => {
     /class="hosted-ui-authorship" data-authorship="manifest"[^>]*aria-label="What this server sets and what the app said"/,
     "retention is a structured policy declaration (spec-core.md:706-730), not a protocol-enforced constraint"
   );
-  // Retention itself is stated once, on the approval artifact (see above), so
-  // the terms block does not repeat it.
+  // The terms block does not repeat the retention statement.
   const termsBlock = /data-authorship="manifest"[^>]*aria-label="What this server sets and what the app said">([\s\S]*?)<\/div>/.exec(
     html
   );
@@ -963,21 +1002,16 @@ test("picker offers grant expiry as its own control, tied to the access-mode cho
     false,
     "the expiry row must not restate the access mode"
   );
-  // The expiry statement must sit immediately after the access-mode fieldset
-  // (same protocol-enforced block), so the two can never silently contradict
-  // each other. Assert ordering: access-mode fieldset close, then the expiry
-  // note, before the block itself closes.
+  // The visible radio choices state duration directly, even before any script runs.
+  const durationIndex = html.indexOf('id="picker-duration-heading"');
   const accessModeIndex = html.indexOf('class="hosted-ui-access-mode"');
   const expiryIndex = html.indexOf("data-hosted-mcp-grant-expiry");
-  assert.ok(accessModeIndex >= 0, "access-mode fieldset must be present");
-  assert.ok(expiryIndex > accessModeIndex, "expiry control must render after the access-mode fieldset, not before it");
   const sourceSelectionIndex = html.indexOf('aria-label="Data sources"');
-  const reviewSummaryIndex = html.indexOf("data-hosted-mcp-review-scope");
-  assert.ok(sourceSelectionIndex >= 0, "the source choices must be named in plain words");
-  assert.ok(sourceSelectionIndex < accessModeIndex && accessModeIndex < expiryIndex, "access controls follow source choices");
-  const durationIndex = html.indexOf("data-hosted-approval-duration");
-  assert.ok(sourceSelectionIndex < reviewSummaryIndex && reviewSummaryIndex < accessModeIndex, "chosen data precedes the duration");
-  assert.ok(expiryIndex < durationIndex, "the duration sentence follows the access choices");
+  const reviewSummaryIndex = html.indexOf("data-hosted-mcp-review-scope></div>");
+  assert.ok(durationIndex >= 0 && durationIndex < accessModeIndex && accessModeIndex < expiryIndex, "the duration controls stay together");
+  assert.doesNotMatch(html, /data-hosted-approval-duration/);
+  assert.ok(expiryIndex < sourceSelectionIndex, "the duration controls precede the source choices");
+  assert.ok(sourceSelectionIndex < reviewSummaryIndex, "the summary follows the source choices");
 });
 
 // ── FIX 5: resolved fields and time range are stated ──────────────────────────
@@ -1175,8 +1209,8 @@ test("the picker renders one live decision summary, starting at nothing selected
   // server-consent.md item 1: the page has one changing read summary above the buttons.
   assert.match(
     html,
-    /data-hosted-mcp-review-scope[^>]*>Nothing selected yet\.</,
-    "the decision summary starts at 'Nothing selected yet.'"
+    /data-hosted-mcp-review-scope[^>]*><\/div>/,
+    "the review scope starts empty"
   );
 });
 
@@ -1243,7 +1277,7 @@ test("consent source names resolve from their single connection id and fall back
   );
 
   const lookup = createConsentSourceNameLookup(makeCaps(), "owner_local");
-  assert.equal(await lookup({ connectorId: SPOTIFY_ID, connectionId: "cin_spotify_1" }), "Spotify · Personal listening");
+  assert.deepEqual(await lookup({ connectorId: SPOTIFY_ID, connectionId: "cin_spotify_1" }), { name: "Spotify · Personal listening", accountLabel: "Personal listening" });
   assert.equal(await lookup({ connectorId: SPOTIFY_ID, connectionId: "unknown" }), "Spotify");
   assert.equal(await lookup({ connectorId: "unknown-connector", connectionId: null }), null);
 });
@@ -1415,8 +1449,9 @@ test("consent names leave every form, action, method, field name and posted valu
 
 test("picker describes continuing access and shows the selected expiry separately", async () => {
   const html = await renderPicker();
-  assert.match(html, /Includes new records that match your selection/);
-  assert.match(html, /data-hosted-approval-duration><bdi>Until \d/);
+  assert.match(html, /name="access_mode" value="continuous" checked/);
+  assert.match(html, /Ongoing access/);
+  assert.match(html, /name="grant_expiry" value="90d" checked/);
 });
 test("N3 hosted HTML displays the shared held-data disclosure",async()=>{
  const html=await renderPicker();

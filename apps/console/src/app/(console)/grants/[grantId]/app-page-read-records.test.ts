@@ -130,6 +130,14 @@ test("an unverified app says so once in plain text, with no warning mark", async
   assert.doesNotMatch(html, /rr-g-statemark[^>]*attention/);
 });
 
+test("a removed app no longer asks the owner to remove its access", async () => {
+  const app = buildAppPractice("app-removed").apps.find(item => item.state === "stopped");
+  assert.ok(app);
+  const html = await renderApp({ app: { ...app, verified: false } });
+  assert.match(html, /No longer has access/);
+  assert.doesNotMatch(html, /remove its access/);
+});
+
 test("an app that can read many data sources lists them all on its page", async () => {
   const base = buildAppPractice("several").apps.find(item => item.state === "reading");
   assert.ok(base);

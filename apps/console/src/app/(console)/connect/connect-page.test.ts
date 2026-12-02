@@ -34,7 +34,7 @@ test("each assistant renders appropriate steps for public, loopback, private and
         appId: app.id,
         remoteAccess: React.createElement("p", null, "Existing turn-on component"),
       });
-      assert.ok(html.includes(`Connect ${app.name}`));
+      assert.ok(html.includes(app.id === "other" ? "Connect another app" : `Connect ${app.name}`));
       if (assistantNeedsAddress(app.id, origin)) {
         assert.match(html, /Existing turn-on component/);
         assert.doesNotMatch(html, /aria-label="Server address"|Waiting for/);
@@ -349,6 +349,16 @@ test("an assistant with a relative or schemeless address still renders", () => {
   } finally {
     assistant.url = originalUrl;
   }
+});
+
+test("another app uses sentence case and the generic address step", () => {
+  const html = render({ origin: "http://localhost:18700", apps: [], appId: "other" });
+  assert.match(html, /Connect another app/);
+  assert.match(html, /Get an address the app can reach/);
+  assert.doesNotMatch(html, /Connect Another app|Get an address Another app/);
+  const named = render({ origin: "http://localhost:18700", apps: [], appId: "chatgpt" });
+  assert.match(named, /Connect ChatGPT/);
+  assert.match(named, /Get an address ChatGPT can reach/);
 });
 
 test("a waiting request does not expose unreachable address instructions", () => {

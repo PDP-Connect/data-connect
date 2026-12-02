@@ -108,3 +108,20 @@ test("a batch review is left for the hosted page", () => {
   const batch = { ...DETAIL, batch: true, approval_review: { ...ARTIFACT, version: "reference.batch-approval-review.v1" } } as unknown as ConsentApprovalReview;
   assert.equal(reviewedConsent({ connectorIcons: {}, detail: batch, nameSource: () => "Spotify" }), null);
 });
+
+test("a review with one selected account keeps its label from the full picker", () => {
+  const detail: ConsentApprovalReview = {
+    ...DETAIL,
+    approval_review: {
+      ...ARTIFACT,
+      resolved_streams: [{ name: "top_artists", fields: [], instance_ids: ["cin_music_backup"] }],
+    },
+    consent_display: {
+      accounts: [{ name: "Spotify · Personal · Account 2", accountLabel: "Personal · Account 2" }],
+      sourceName: "Spotify",
+      streamLabels: {},
+    },
+  };
+  const review = reviewedConsent({ connectorIcons: {}, detail, nameSource: () => "Spotify" });
+  assert.deepEqual(review?.model.sources.map(source => source.accountLabel), ["Personal · Account 2"]);
+});
