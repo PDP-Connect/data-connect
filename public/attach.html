@@ -50,7 +50,8 @@
         background: var(--warning-tint);
       }
       #http-warning p { margin: 0 0 var(--gap-tight); }
-      #target {
+      #target,
+      #target-error {
         font-size: var(--text-second);
         word-break: break-all;
       }
@@ -110,7 +111,8 @@
           type="text"
         />
       </label>
-      <p id="target">Target: none yet</p>
+      <p id="target" hidden></p>
+      <p id="target-error" hidden></p>
       <div id="http-warning" class="box">
         <p id="http-warning-text"></p>
         <label class="check">
@@ -184,6 +186,7 @@
       const passwordButton = document.getElementById("password-button");
       const detachButton = document.getElementById("detach-button");
       const target = document.getElementById("target");
+      const targetError = document.getElementById("target-error");
       const warning = document.getElementById("http-warning");
       const warningText = document.getElementById("http-warning-text");
       const errorBox = document.getElementById("error");
@@ -270,13 +273,10 @@
         if (run !== previewRun || !preview) {
           return;
         }
-        if (preview.origin) {
-          target.textContent = "Server: " + preview.origin;
-        } else if (preview.error) {
-          target.textContent = preview.error;
-        } else {
-          target.textContent = "Server: none yet";
-        }
+        target.hidden = !preview.origin;
+        target.textContent = preview.origin ? "Server: " + preview.origin : "";
+        targetError.hidden = !preview.error;
+        targetError.textContent = preview.error || "";
         warning.classList.toggle("visible", preview.plainHttp);
         warningText.textContent = preview.warning || "";
       }
