@@ -135,11 +135,15 @@ export async function getConnectorReadiness(connectorId: string): Promise<Connec
 
 /**
  * One read of the three install facts, or `null` when the server predates the
- * install route family (the page then shows no package facts at all).
+ * install route family (the page then shows no package facts at all). Local
+ * sources are server-folder details only an admin sees, so they are read only
+ * when asked for.
  */
-export async function getConnectorInstallSnapshot(): Promise<ConnectorInstallSnapshot | null> {
+export async function getConnectorInstallSnapshot(
+  options: { includeLocalSources: boolean }
+): Promise<ConnectorInstallSnapshot | null> {
   try {
-    return await readConnectorInstallSnapshot();
+    return await readConnectorInstallSnapshot(options.includeLocalSources);
   } catch (err) {
     if (isConnectorInstallRouteUnavailableError(err)) {
       return null;
@@ -148,7 +152,7 @@ export async function getConnectorInstallSnapshot(): Promise<ConnectorInstallSna
   }
 }
 
-async function readConnectorInstallSnapshot(): Promise<ConnectorInstallSnapshot> {
+async function readConnectorInstallSnapshot(includeLocalSources: boolean): Promise<ConnectorInstallSnapshot> {
   let catalogUnavailableReason: ConnectorInstallSnapshot["catalogUnavailableReason"];
   // Settle every leg before judging any of them, so the outcome does not
   // depend on which route answers first.
@@ -163,9 +167,9 @@ async function readConnectorInstallSnapshot(): Promise<ConnectorInstallSnapshot>
     fetchInstallStatus(),
     // Developer local sources are optional: a server without them still has
     // package facts worth showing.
-    listConnectorLocalSources().catch((err: unknown) =>
+    includeLocalSources ? listConnectorLocalSources().catch((err: unknown) =>
       isConnectorInstallRouteUnavailableError(err) ? [] : Promise.reject(err)
-    ),
+    ) : Promise.resolve([]),
   ]);
   // An auth, server, network or contract failure wins over "this server has
   // no install routes", which the caller turns into an empty page.

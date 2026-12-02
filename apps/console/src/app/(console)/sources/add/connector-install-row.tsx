@@ -19,7 +19,16 @@ function activationTone(state: ConnectorInstallRowModel["activationState"]): str
   return "text-muted-foreground";
 }
 
-export function ConnectorInstallRow({ compact = false, model }: { compact?: boolean; model: ConnectorInstallRowModel }) {
+export function ConnectorInstallRow({
+  canUninstall,
+  compact = false,
+  model,
+}: {
+  /** Uninstall breaks other people's connections, so only an admin gets it. Install and Update are for everyone. */
+  canUninstall: boolean;
+  compact?: boolean;
+  model: ConnectorInstallRowModel;
+}) {
   const { action, connectorId, connectorKey } = model;
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
@@ -112,14 +121,14 @@ export function ConnectorInstallRow({ compact = false, model }: { compact?: bool
           Host blocked: {model.hostBlockReason}
         </p>
       ) : null}
-      {action || model.installedDigest ? (
+      {action || (canUninstall && model.installedDigest) ? (
         <div className="flex flex-wrap items-center gap-2">
           {action ? (
             <IcButton disabled={isPending} onClick={submit} size="sm" type="button">
               {buttonLabel}
             </IcButton>
           ) : null}
-          {model.installedDigest ? (
+          {canUninstall && model.installedDigest ? (
             <IcButton disabled={isPending} onClick={uninstall} size="sm" type="button" variant="destructive">
               {isPending ? "Uninstalling…" : "Uninstall"}
             </IcButton>

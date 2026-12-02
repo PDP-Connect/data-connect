@@ -58,7 +58,7 @@ test("a malformed status entry fails the snapshot instead of rendering its packa
   assert.ok(first);
   catalogPayload = connectorInstallCatalogFixture;
   statusPayload = { ...connectorInstallStatusFixture, data: [{ ...first, activated_at: "" }] };
-  await assert.rejects(getConnectorInstallSnapshot(), /status/i);
+  await assert.rejects(getConnectorInstallSnapshot({ includeLocalSources: true }), /status/i);
   await assert.rejects(listConnectorInstallStatus(), /status/i);
 });
 
@@ -68,7 +68,7 @@ test("a malformed catalog entry is skipped and counted without hiding the other 
   assert.ok(first);
   catalogPayload = { ...connectorInstallCatalogFixture, data: [{ ...first, digest: "sha256:not-a-digest" }, ...rest] };
   statusPayload = connectorInstallStatusFixture;
-  const snapshot = await getConnectorInstallSnapshot();
+  const snapshot = await getConnectorInstallSnapshot({ includeLocalSources: true });
   assert.ok(snapshot);
   assert.equal(snapshot.catalog.length, rest.length);
   assert.equal(snapshot.skippedEntries, 1);
@@ -82,7 +82,7 @@ for (const route of ["/catalog", "/status"] as const) {
       statusPayload = connectorInstallStatusFixture;
       failingRoutes = { [route]: status };
       try {
-        assert.equal(await getConnectorInstallSnapshot(), null);
+        assert.equal(await getConnectorInstallSnapshot({ includeLocalSources: true }), null);
       } finally {
         failingRoutes = {};
       }
@@ -97,7 +97,7 @@ for (const status of [404, 405, 501]) {
     statusPayload = connectorInstallStatusFixture;
     failingRoutes = { "/local-sources": status };
     try {
-      const snapshot = await getConnectorInstallSnapshot();
+      const snapshot = await getConnectorInstallSnapshot({ includeLocalSources: true });
       assert.ok(snapshot);
       assert.equal(snapshot.catalog.length, CATALOG_ROWS.length);
       assert.equal(snapshot.status.length, STATUS_ROWS.length);
@@ -113,7 +113,7 @@ for (const status of [401, 403, 500, 502]) {
     const { getConnectorInstallSnapshot } = await client;
     failingRoutes = { "/status": status };
     try {
-      await assert.rejects(getConnectorInstallSnapshot(), (err: unknown) => (err as { status?: number }).status === status);
+      await assert.rejects(getConnectorInstallSnapshot({ includeLocalSources: true }), (err: unknown) => (err as { status?: number }).status === status);
     } finally {
       failingRoutes = {};
     }
@@ -135,7 +135,7 @@ for (const unavailableRoute of ["/catalog", "/status"] as const) {
         failingRoutes = { [unavailableRoute]: 405, [hardRoute]: 401 };
         routeDelays = { [second]: 25 };
         try {
-          await assert.rejects(getConnectorInstallSnapshot(), (err: unknown) => (err as { status?: number }).status === 401);
+          await assert.rejects(getConnectorInstallSnapshot({ includeLocalSources: true }), (err: unknown) => (err as { status?: number }).status === 401);
         } finally {
           failingRoutes = {};
           routeDelays = {};
@@ -154,7 +154,7 @@ for (const [first, second] of [
     failingRoutes = { "/catalog": 404, "/status": 501 };
     routeDelays = { [second]: 25 };
     try {
-      assert.equal(await getConnectorInstallSnapshot(), null);
+      assert.equal(await getConnectorInstallSnapshot({ includeLocalSources: true }), null);
     } finally {
       failingRoutes = {};
       routeDelays = {};
@@ -171,7 +171,7 @@ for (const order of ["status first", "catalog first"]) {
     failingRoutes = { "/catalog": 405 };
     routeDelays = order === "status first" ? { "/catalog": 25 } : { "/status": 25 };
     try {
-      await assert.rejects(getConnectorInstallSnapshot(), /status/i);
+      await assert.rejects(getConnectorInstallSnapshot({ includeLocalSources: true }), /status/i);
     } finally {
       failingRoutes = {};
       routeDelays = {};
@@ -179,3 +179,19 @@ for (const order of ["status first", "catalog first"]) {
     }
   });
 }
+
+test("a person who is not an admin reads the package facts without touching the local sources route", async () => {
+  const { getConnectorInstallSnapshot } = await client;
+  catalogPayload = connectorInstallCatalogFixture;
+  statusPayload = connectorInstallStatusFixture;
+  failingRoutes = { "/local-sources": 500 };
+  try {
+    const snapshot = await getConnectorInstallSnapshot({ includeLocalSources: false });
+    assert.ok(snapshot);
+    assert.equal(snapshot.catalog.length, CATALOG_ROWS.length);
+    assert.deepEqual(snapshot.localSources, []);
+    await assert.rejects(getConnectorInstallSnapshot({ includeLocalSources: true }), (err: unknown) => (err as { status?: number }).status === 500);
+  } finally {
+    failingRoutes = {};
+  }
+});

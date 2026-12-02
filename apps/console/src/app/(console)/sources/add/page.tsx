@@ -66,14 +66,14 @@ export default async function AddSourcePage({ searchParams }: { searchParams: Pr
       const [manifests, templates, installSnapshot] = await Promise.all([
         listConnectorManifests(),
         listOwnerConnectorTemplates(),
-        ownerAccess.isAdmin ? getConnectorInstallSnapshot() : Promise.resolve(null),
+        getConnectorInstallSnapshot({ includeLocalSources: ownerAccess.isAdmin }),
       ]);
       connectorIcons = await buildConnectorIconMap(manifests, templates);
       catalog = buildOwnerConnectorCatalog(manifests, templates, installSnapshot?.catalog ?? []).map((entry) => ({
         ...entry,
         icon: catalogEntryIcon(entry, connectorIcons),
       }));
-      installLifecycleByConnector = installSnapshot && ownerAccess.isAdmin
+      installLifecycleByConnector = installSnapshot
         ? buildConnectorInstallLifecycleByConnector(installSnapshot.catalog, installSnapshot.status)
         : null;
       installCatalogTransientlyUnavailable = installSnapshot?.catalogUnavailableReason === "transient_busy";
@@ -137,6 +137,7 @@ export default async function AddSourcePage({ searchParams }: { searchParams: Pr
         action={dashboardRoutes.section.addSource}
         catalog={catalog}
         existingSourcesByConnector={existingSourcesByConnector}
+        canUninstall={ownerAccess.isAdmin}
         installCatalogBusySnapshotId={installCatalogBusySnapshotId}
         installCatalogTransientlyUnavailable={installCatalogTransientlyUnavailable}
         installLifecycleByConnector={installLifecycleByConnector}

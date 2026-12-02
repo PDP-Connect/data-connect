@@ -58,12 +58,14 @@ async function render(
   entry: ConnectorCatalogEntry = reddit,
   lifecycle?: ConnectorInstallLifecycle,
   installSkippedEntries = 0,
-  query = ""
+  query = "",
+  canUninstall = true
 ): Promise<string> {
   const { SourceSetupCatalog } = await catalogModule;
   return renderToStaticMarkup(
     createElement(SourceSetupCatalog, {
       action: "/sources/add",
+      canUninstall,
       catalog: [entry],
       installCatalogTransientlyUnavailable,
       installSkippedEntries,
@@ -438,4 +440,22 @@ test("a newer package leaves the installed version visible and explicitly names 
     installed: saved,
   });
   assert.deepEqual([noTarget.activationState, noTarget.installedVersion, noTarget.action], ["active", "1.0.0", null]);
+});
+
+test("the add-source list offers Install and Update to everyone and Uninstall only to an admin", async () => {
+  const [installed] = parseConnectorInstallStatusResponse(connectorInstallStatusFixture).data;
+  assert.ok(installed);
+  assert.ok(browserPackage.catalog);
+  const target = { ...browserPackage.catalog, digest: "sha256:" + "e".repeat(64), version: "2.0.0", latest: true };
+  const saved = { ...installed, digest: "sha256:" + "a".repeat(64), version: "1.0.0" };
+  const updatable: ConnectorInstallLifecycle = { catalog: target, installed: saved };
+  const person = await render(false, setupCapable, updatable, 0, "", false);
+  assert.match(person, />Update<\/button>/);
+  assert.doesNotMatch(person, />Uninstall<\/button>/);
+  const admin = await render(false, setupCapable, updatable, 0, "", true);
+  assert.match(admin, />Update<\/button>/);
+  assert.match(admin, />Uninstall<\/button>/);
+  const notInstalledPerson = await render(false, setupCapable, browserPackage, 0, "", false);
+  assert.match(notInstalledPerson, INSTALL_BUTTON);
+  assert.doesNotMatch(notInstalledPerson, />Uninstall<\/button>/);
 });

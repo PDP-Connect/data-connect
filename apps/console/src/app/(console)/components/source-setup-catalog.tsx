@@ -451,12 +451,14 @@ function installLifecycleFor(
 }
 
 function SourceSetupCard({
+  canUninstall,
   entry,
   existingSources,
   installCatalogRecoveryState,
   installCatalogTransientlyUnavailable,
   installLifecycle,
 }: {
+  canUninstall: boolean;
   entry: ConnectorCatalogEntry;
   existingSources: readonly ExistingSourceSetupLink[];
   installCatalogRecoveryState: ConnectorCatalogRecoveryState;
@@ -527,7 +529,7 @@ function SourceSetupCard({
           </span>
         ) : installModel ? (
           <>
-            <ConnectorInstallRow compact model={installModel} />
+            <ConnectorInstallRow canUninstall={canUninstall} compact model={installModel} />
             {installCatalogTransientlyUnavailable ? (
               <span className="pdpp-caption text-muted-foreground" data-testid="connector-install-catalog-transient">
                 {installCatalogRecoveryState === "scheduled"
@@ -571,12 +573,14 @@ function SourceSetupCard({
 /* Preview and development are row properties; they are never nested groups. */
 
 function SourceSetupCardList({
+  canUninstall,
   entries,
   existingSourcesByConnector,
   installCatalogRecoveryState,
   installCatalogTransientlyUnavailable,
   installLifecycleByConnector,
 }: {
+  canUninstall: boolean;
   entries: readonly ConnectorCatalogEntry[];
   existingSourcesByConnector?: Readonly<Record<string, readonly ExistingSourceSetupLink[]>>;
   installCatalogRecoveryState: ConnectorCatalogRecoveryState;
@@ -587,6 +591,7 @@ function SourceSetupCardList({
     <ul className="grid gap-3" data-testid="source-setup-list">
       {entries.map((entry) => (
         <SourceSetupCard
+          canUninstall={canUninstall}
           entry={entry}
           existingSources={existingSourcesByConnector?.[entry.connectorKey] ?? []}
           installCatalogRecoveryState={installCatalogRecoveryState}
@@ -601,6 +606,7 @@ function SourceSetupCardList({
 
 export function SourceSetupCatalog({
   action,
+  canUninstall,
   catalog,
   existingSourcesByConnector,
   installCatalogBusySnapshotId = null,
@@ -610,6 +616,8 @@ export function SourceSetupCatalog({
   query,
 }: {
   action: string;
+  /** Uninstall breaks other people's connections, so only an admin gets it. Install and Update are for everyone. */
+  canUninstall: boolean;
   catalog: readonly ConnectorCatalogEntry[];
   /**
    * Built from `listConnectionsByConnector` (one exact `GET
@@ -709,6 +717,7 @@ export function SourceSetupCatalog({
             <span className="pdpp-eyebrow text-muted-foreground">Action</span>
           </div>
           <SourceSetupCardList
+            canUninstall={canUninstall}
             entries={scannableEntries}
             existingSourcesByConnector={existingSourcesByConnector}
             installCatalogRecoveryState={connectorCatalogRecovery.recoveryState}
@@ -723,6 +732,7 @@ export function SourceSetupCatalog({
               </summary>
               <div className="mt-3">
                 <SourceSetupCardList
+                  canUninstall={canUninstall}
                   entries={unavailableEntries}
                   existingSourcesByConnector={existingSourcesByConnector}
                   installCatalogRecoveryState={connectorCatalogRecovery.recoveryState}
