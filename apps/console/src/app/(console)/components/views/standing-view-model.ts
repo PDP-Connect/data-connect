@@ -21,7 +21,7 @@ import { personDay } from "../../history/day-cut.ts";
 import { lastSuccessfulSync } from "../../lib/schedule-words.ts";
 import { isUpToDateRow, type SourceStatusWords, sourceStatusWords } from "../../lib/source-status-words.ts";
 import { joinHuman } from "../../lib/join-human.ts";
-import { needGroupLine, needGroupNames, needKind, NEED_ORDER, sourceActionSurface, groupKnownStopped, type NeedKind as HomeNeedKind } from "../../lib/need-groups.ts";
+import { needGroupLine, needKind, NEED_ORDER, sourceActionSurface, groupKnownStopped, type NeedKind as HomeNeedKind } from "../../lib/need-groups.ts";
 import { ADD_SOURCE_INTRO, HOME_REVIEW, homeAllApps, homeLastSyncedLine, homeMoreNeeds, homeNeedsTitle, homeOldestLine, homeServiceNames, homeSourcesSummary } from "./home-copy.ts";
 
 
@@ -72,15 +72,14 @@ export interface HomeSourceRow {
   status: SourceStatusWords;
 }
 
-export interface HomeNeedRow {
+export interface HomeNeedItem {
   actionHref: string;
   actionLabel: string | null;
   detail: string | null;
   href: string;
   id: string;
   iconId: string;
-  kind: "waiting_sync" | "approval" | "source" | "group";
-  groupSize?: number;
+  kind: "waiting_sync" | "approval" | "source";
   name: string;
   source?: RefConnectorSummary;
   status?: SourceStatusWords;
@@ -89,6 +88,18 @@ export interface HomeNeedRow {
   /** Who a nameless app is (domain or return host, and when it registered); null when it gave a name. */
   who?: string | null;
 }
+
+interface HomeNeedGroup {
+  id: string;
+  kind: "group";
+  needKind: HomeNeedKind;
+  name: string;
+  detail: string;
+  syncNote: string | null;
+  items: HomeNeedItem[];
+}
+
+export type HomeNeedRow = HomeNeedItem | HomeNeedGroup;
 
 export interface HomeAppRow {
   href: string;
@@ -123,6 +134,7 @@ export interface HomeData {
   appsHref: string;
   dataSourceCount: string | null;
   dataSourceError: boolean;
+  partialSourceCount: number | null;
   dataSources: HomeSourceRow[];
   deploymentHref: string;
   firstRun: boolean;
@@ -230,7 +242,7 @@ function approvalRow(
   now: Date,
   hrefs: HomeHrefs,
   knownNames: ReadonlyMap<string, string>,
-): HomeNeedRow {
+): HomeNeedItem {
   const name = clipAppName(pendingApprovalAppName(knownNames.get(approval.client_id ?? "") ?? approval.client?.display_name));
   const when = relativeWhen(approval.created_at, now);
   const asksFor = approvalReads(approval);
@@ -260,33 +272,38 @@ function whenOlderThanAWeek(at: string | null, now: Date): string | null {
   return at && now.getTime() - Date.parse(at) > 7 * 86_400_000 ? relativeWhen(at, now) : null;
 }
 
-function sourceNeedGroup(kind: HomeNeedKind, sources: PreparedSource[], now: Date, href: string): HomeNeedRow[] {
+function sourceNeedRow(kind: HomeNeedKind, row: PreparedSource, now: Date): HomeNeedItem {
+  const when = whenOlderThanAWeek(lastSuccessfulSync(row.source), now);
+  return {
+    actionHref: row.href, actionLabel: row.status.action?.label ?? HOME_REVIEW, detail: null,
+    href: row.href, iconId: row.source.connector_id, id: row.id,
+    kind: kind === "waiting" ? "waiting_sync" : "source",
+    name: row.name, source: row.source, status: row.status,
+    syncNote: when ? homeLastSyncedLine(when) : null,
+  };
+}
+
+function sourceNeedGroup(kind: HomeNeedKind, sources: PreparedSource[], now: Date): HomeNeedRow[] {
   const ageAt = (row: PreparedSource) => kind === "waiting"
     ? row.source.last_run?.started_at ?? row.sortAt
     : lastSuccessfulSync(row.source) ?? row.sortAt;
-  const [first, ...others] = oldestFirst(sources, ageAt);
-  if (!first) {
-    return [];
-  }
-  const iconId = first.source.connector_id;
-  if (others.length) {
-    const when = whenOlderThanAWeek(ageAt(first), now);
-    const serviceOf = ({ source }: PreparedSource) => connectionDisplayName(null, source.connector_display_name, source.connector_id);
-    const services = [...new Set([first, ...others].map(serviceOf))].slice(0, 2);
-    const unnamed = sources.filter((row) => !services.includes(serviceOf(row))).length;
-    return [{
-      actionHref: href, actionLabel: HOME_REVIEW, detail: homeServiceNames(services, unnamed), groupSize: sources.length,
-      href, iconId, id: `group:${kind}`, kind: "group", name: needGroupLine(kind, sources.length,
-        groupKnownStopped(sources.map(({ source }) => source))),
-      syncNote: when ? homeOldestLine(when) : null,
-    }];
-  }
-  const when = whenOlderThanAWeek(lastSuccessfulSync(first.source), now);
+  const sorted = oldestFirst(sources, ageAt);
+  const [first] = sorted;
+  if (!first) return [];
+  if (sorted.length === 1) return [sourceNeedRow(kind, first, now)];
+
+  const when = whenOlderThanAWeek(ageAt(first), now);
+  const serviceOf = ({ source }: PreparedSource) => connectionDisplayName(null, source.connector_display_name, source.connector_id);
+  const services = [...new Set(sorted.map(serviceOf))].slice(0, 2);
+  const unnamed = sources.filter((row) => !services.includes(serviceOf(row))).length;
   return [{
-    actionHref: first.href, actionLabel: first.status.action?.label ?? HOME_REVIEW, detail: null,
-    href: first.href, iconId, id: first.id, kind: kind === "waiting" ? "waiting_sync" : "source",
-    name: first.name, source: first.source, status: first.status,
-    syncNote: when ? homeLastSyncedLine(when) : null,
+    detail: homeServiceNames(services, unnamed),
+    id: `group:${kind}`,
+    kind: "group",
+    needKind: kind,
+    items: sorted.map((row) => sourceNeedRow(kind, row, now)),
+    name: needGroupLine(kind, sources.length, groupKnownStopped(sources.map(({ source }) => source))),
+    syncNote: when ? homeOldestLine(when) : null,
   }];
 }
 
@@ -331,7 +348,7 @@ export function buildHomeViewModel(input: HomeInputs): HomeData {
   const needingSources = preparedSources.filter((source) => source.status.needsYou);
   const sourceGroups = Map.groupBy(needingSources, needKind);
   const needsFor = (kind: HomeNeedKind) =>
-    sourceNeedGroup(kind, sourceGroups.get(kind) ?? [], input.now, input.hrefs.sources);
+    sourceNeedGroup(kind, sourceGroups.get(kind) ?? [], input.now);
   const approvals = oldestFirst(input.approvals, (approval) => approval.created_at).map((approval) =>
     approvalRow(approval, input.now, input.hrefs, knownNames),
   );
@@ -343,7 +360,7 @@ export function buildHomeViewModel(input: HomeInputs): HomeData {
   const needs = needsInOrder.slice(0, HOME_NEEDS_LIMIT);
   const remainingNeeds = needsInOrder.slice(HOME_NEEDS_LIMIT);
   const remainingSources = remainingNeeds.reduce((sum, row) =>
-    sum + (row.kind === "approval" ? 0 : row.groupSize ?? 1), 0);
+    sum + (row.kind === "approval" ? 0 : row.kind === "group" ? row.items.length : 1), 0);
 
   const sortedDataSources = activeSources
     .filter((source) => !source.status.needsYou)
@@ -462,6 +479,7 @@ export function buildHomeViewModel(input: HomeInputs): HomeData {
     appsHref: input.hrefs.connect,
     dataSourceCount,
     dataSourceError: sourceReadFailed,
+    partialSourceCount: input.sourcePage.kind === "ok" && input.sourcePage.hasMore ? input.sourcePage.sources.length : null,
     dataSources,
     deploymentHref: input.hrefs.deployment,
     firstRun,
