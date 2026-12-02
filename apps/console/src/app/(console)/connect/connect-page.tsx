@@ -17,8 +17,8 @@ import { type ReactNode, useState } from "react";
 import { approvedFromWait } from "./connect-status.ts";
 import { claudeCodeCommand } from "./assistant-instructions.ts";
 import { AssistantRows } from "./assistant-rows.tsx";
-import { assistantNeedsAddress, assistantNeedsAddressKind, namedAssistantName, selectedAssistant } from "./assistants.ts";
-import { mcpEndpoint, SERVER_ADDRESS_UNCHECKED } from "./remote-access.ts";
+import { assistantNeedsAddressKind, namedAssistantName, selectedAssistant } from "./assistants.ts";
+import { SERVER_ADDRESS_UNCHECKED } from "./remote-access.ts";
 import type { ServerAddress } from "./server-address.ts";
 import { questionsForKinds } from "./questions.ts";
 import type { LatestAppRead } from "./use-connect-status.ts";
@@ -26,7 +26,6 @@ import { QuestionRow } from "./question-row.tsx";
 
 const primaryActionClass = buttonClass({ tone: "filled", size: "large" });
 export function ConnectView({
-  origin,
   apps,
   appId,
   heldKinds = [],
@@ -41,7 +40,6 @@ export function ConnectView({
   outcome,
   onStartAgain,
 }: {
-  origin: string;
   apps: AppAccess[];
   appId?: string;
   heldKinds?: string[];
@@ -52,15 +50,17 @@ export function ConnectView({
   /** The owner's session ended while this view stayed open. */
   signedOut?: boolean;
   remoteAccess?: ReactNode;
-  serverAddress?: ServerAddress | undefined;
+  serverAddress: ServerAddress;
   waited?: string[];
   onStartAgain?: () => void;
   outcome?: { state: "waiting" | "approved" | "refused" | "expired"; name: string | null; address: string | null; clientId?: string | null } | null;
 }) {
   const [showSetupSteps, setShowSetupSteps] = useState(false);
   const assistant = selectedAssistant(appId);
-  const loopbackServer = serverAddress?.kind === "this-computer";
-  const unknownServer = serverAddress?.kind === "unknown";
+  const sameComputer = serverAddress.kind === "this-computer";
+  const loopbackServer = sameComputer && !serverAddress.mcpUrl;
+  const unknownServer = serverAddress.kind === "unknown";
+  const mcpUrl = serverAddress.mcpUrl;
   if (signedOut) {
     return <TaskPage title={SIGNED_OUT_VERDICT} submit={<SignInAgainLink className={primaryActionClass} />} />;
   }
@@ -80,7 +80,7 @@ export function ConnectView({
         intro="Choose the assistant you use. It reads only what you allow."
       >
         <RowGroup label="Your assistant">
-          <AssistantRows sameComputer={loopbackServer} />
+          <AssistantRows sameComputer={sameComputer && Boolean(mcpUrl)} />
         </RowGroup>
         {unknownServer ? (
           <RowGroup note={SERVER_ADDRESS_UNCHECKED}>
@@ -211,12 +211,10 @@ export function ConnectView({
     );
   }
   const assistantName = namedAssistantName(assistant);
-  const blocked = serverAddress
-    ? serverAddress.kind === "unknown" || assistantNeedsAddressKind(assistant.id, serverAddress.kind)
-    : assistantNeedsAddress(assistant.id, origin);
+  const blocked = !mcpUrl || assistantNeedsAddressKind(assistant.id, serverAddress.kind);
   const steps: SetupStep[] = [];
   if (blocked) {
-    const explainLoopback = loopbackServer && assistantName !== undefined;
+    const explainLoopback = loopbackServer && assistantName !== undefined && assistantNeedsAddressKind(assistant.id, "this-computer");
     steps.push({
       title: unknownServer ? "Check the server address" : `Get an address ${assistantName ?? "the app"} can reach`,
       state: "current",
@@ -232,14 +230,17 @@ export function ConnectView({
             </>
           ) : null}
           {unknownServer ? <p className="rr-g-second">{SERVER_ADDRESS_UNCHECKED}</p> : null}
+          {loopbackServer && !assistantNeedsAddressKind(assistant.id, "this-computer") ? (
+            <p className="rr-g-second">DataConnect does not have an address to give this assistant.</p>
+          ) : null}
           {remoteAccess ?? (
             <RowGroup note={explainLoopback || unknownServer ? undefined : "If someone else runs this server, ask them."}>
               <Row external href={keyStorageSetupGuide} name="Server setup guide" />
             </RowGroup>
           )}
-          {loopbackServer
-            ? <Row name="Use an assistant on this computer instead" href="/connect" />
-            : remoteAccess ? <Row name="Other ways" href="/settings/remote-access" /> : null}
+          {remoteAccess
+            ? <Row name="Other ways" href="/settings/remote-access" />
+            : null}
         </>
       ),
     });
@@ -247,7 +248,7 @@ export function ConnectView({
   steps.push({
     title: `Add DataConnect in ${assistant.name}`,
     state: blocked ? "later" : "current",
-    content: blocked ? undefined : (
+    content: blocked || !mcpUrl ? undefined : (
       <>
         <ol className="rr-g-steps">
           {assistant.steps.map((step) => (
@@ -255,8 +256,8 @@ export function ConnectView({
           ))}
         </ol>
         {assistant.id === "claude-code"
-          ? <CopyField value={claudeCodeCommand(origin)} label="Command" />
-          : <CopyField value={mcpEndpoint(origin)} label="Server address" />}
+          ? <CopyField value={claudeCodeCommand(mcpUrl)} label="Command" />
+          : <CopyField value={mcpUrl} label="Server address" />}
         {assistant.url ? <Row name={`Open ${assistant.name}`} href={assistant.url} external /> : null}
         {assistant.help ? <Row name={`${assistant.name} help`} href={assistant.help} external /> : null}
       </>

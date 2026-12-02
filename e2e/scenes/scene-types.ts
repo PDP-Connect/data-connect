@@ -208,6 +208,8 @@ export interface Scene {
   readonly image?: "deployed"
   /** Public reverse-proxy address forwarded by the scene browser; the harness serves on loopback. */
   readonly publicOrigin?: string
+  /** Origin the practice server advertises, independently of the browser headers. */
+  readonly advertisedOrigin?: string
   /** Connector releases absent from this world’s catalogue, even if the owner has saved records. */
   readonly catalogueWithdrawn?: readonly ConnectorKey[]
   /** Set the disposable proof the desktop app gives its own console webview. */

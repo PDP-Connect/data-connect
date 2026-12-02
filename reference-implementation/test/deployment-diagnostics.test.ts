@@ -131,6 +131,12 @@ function fixtureProviderAuthManifest(overrides: { readonly redirectUriAlias?: st
   };
 }
 
+test("deployment diagnostics report the desktop console URL as configured", () => {
+  const value = "http://127.0.0.1:41234";
+  const row = buildEnvironmentReport({ CONSOLE_PUBLIC_URL: value }).find((entry) => entry.name === "CONSOLE_PUBLIC_URL");
+  assert.deepEqual(row, { name: "CONSOLE_PUBLIC_URL", provenance: "present", secret: false, value });
+});
+
 test("buildEnvironmentReport redacts explicitly-secret allowlist entries", () => {
   const report = buildEnvironmentReport(
     {

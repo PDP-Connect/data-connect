@@ -1,6 +1,5 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { mcpEndpoint } from "./remote-access.ts";
 
 /** Menu names checked against the linked first-party help on the stated date. */
 export const assistantInstructions = [
@@ -39,7 +38,6 @@ export const assistantInstructions = [
 ] as const;
 
 /** Matches the existing technical setup command; quote the address for a shell. */
-export function claudeCodeCommand(origin: string): string {
-  const address = mcpEndpoint(origin);
+export function claudeCodeCommand(address: string): string {
   return `claude mcp add --transport http dataconnect '${address.replaceAll("'", "'\\''")}'`;
 }

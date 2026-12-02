@@ -106,7 +106,7 @@ for (const state of ["empty", "local", "one", "several"]) {
   test(`plain Connect practice: ${state}`, () => {
     plain(
       React.createElement(ConnectView, {
-        origin: state === "local" ? "http://192.168.1.50:8080" : "https://data.northwind.example",
+        serverAddress: state === "local" ? { kind: "unknown" } : { kind: "public", address: "https://data.northwind.example", mcpUrl: "https://data.northwind.example/mcp" },
         apps: buildAppPractice(state === "local" ? "empty" : state).apps,
       })
     );

@@ -4,6 +4,7 @@ import type { Metadata } from "next"
 import { TaskPage } from "../../components/page-kinds.tsx"
 import { RecordroomShellWithPalette } from "../../components/recordroom-shell-with-palette.tsx"
 import { loadServerAddress } from "../../connect/load-server-address.ts"
+import { mcpEndpoint } from "../../connect/remote-access.ts"
 import type { ServerAddress } from "../../connect/server-address.ts"
 import { getProductIdentity } from "../../lib/product-identity.ts"
 import { desktopRestartOffer } from "../desktop-restart.ts"
@@ -21,7 +22,7 @@ export default async function RemoteAccessPage({ searchParams }: { searchParams?
   const managed = isManagedDesktopHost(practice)
   if (!managed) {
     const serverAddress: ServerAddress = practice
-      ? practice.publicAddress ? { kind: "public", address: practice.publicAddress } : { kind: "unknown" }
+      ? practice.publicAddress ? { kind: "public", address: practice.publicAddress, mcpUrl: mcpEndpoint(practice.publicAddress) } : { kind: "unknown" }
       : await loadServerAddress();
     return (
       <RecordroomShellWithPalette>
