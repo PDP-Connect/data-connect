@@ -302,6 +302,7 @@ import {
 } from "./stores/owner-password-verifier-store.ts";
 import {
   type ReachabilityContract,
+  defaultAsPublicUrl,
   evaluateReachabilityRequest,
   isLoopbackOriginHost,
   isNonLoopbackBindHost,
@@ -9225,7 +9226,7 @@ export async function startServer(
   const asPort = (asServer.address() as import("net").AddressInfo).port;
   const bindUrlHost = bindHost.includes(":") && !bindHost.startsWith("[") ? `[${bindHost}]` : bindHost;
   const selfCallUrlHost = selfCallUrlHostForBindHost(bindHost);
-  const asPublicUrl = configuredAsPublicUrl || configuredAsIssuer || `http://${selfCallUrlHost}:${asPort}`;
+  const asPublicUrl = configuredAsPublicUrl || configuredAsIssuer || defaultAsPublicUrl(bindHost, asPort);
   // Update the controller's lazy reference-base-URL view now that the AS
   // listener has actually allocated a port. Spawned connector children
   // PUT their streaming-target registration here.

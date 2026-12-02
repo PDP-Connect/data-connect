@@ -216,6 +216,18 @@ test("loopback discovery and authorization use the same issuer", async () => {
 	}
 });
 
+test("explicit issuer takes precedence over the loopback default", async () => {
+	const asIssuer = "https://issuer.example.test";
+	const server = await startTestServer({ asIssuer, bindHost: "127.0.0.1", ignoreAmbientPublicUrls: true });
+	try {
+		const { body, status } = await fetchJson(`http://127.0.0.1:${server.rsPort}/.well-known/oauth-protected-resource`);
+		assert.equal(status, 200);
+		assert.deepEqual(body.authorization_servers, [asIssuer]);
+	} finally {
+		await closeTestServer(server);
+	}
+});
+
 test("explicit AS public URL is advertised unchanged", async () => {
 	const asPublicUrl = "https://as.example.test";
 	const previous = process.env.AS_PUBLIC_URL;
