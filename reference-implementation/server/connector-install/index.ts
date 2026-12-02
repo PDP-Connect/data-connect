@@ -1283,8 +1283,8 @@ export function createConnectorInstallService(options: {
         if (!catalogViewRetained && catalogViewRefresh === read) { catalogViewRefresh = undefined; }
       };
       // biome-ignore lint/complexity/noVoid: cleanup handles both outcomes without creating an unhandled rejection.
-      void read.then(clearUnretained, (error: unknown) => {
-        if (catalogViewRetained && catalogViewRefresh === read && isRegistryUnreachable(error)) {
+      void read.then(clearUnretained, () => {
+        if (catalogViewRetained && catalogViewRefresh === read) {
           catalogViewFailedAt = Date.now();
         } else {
           clearUnretained();
