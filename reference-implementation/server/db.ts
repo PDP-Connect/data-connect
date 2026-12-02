@@ -1182,7 +1182,7 @@ CREATE INDEX IF NOT EXISTS idx_owner_device_auth_status_expires
 CREATE TABLE IF NOT EXISTS web_push_subscriptions (
   id                  TEXT PRIMARY KEY,
   owner_subject_id    TEXT NOT NULL,
-  endpoint            TEXT NOT NULL UNIQUE,
+  endpoint            TEXT NOT NULL,
   p256dh              TEXT NOT NULL,
   auth                TEXT NOT NULL,
   created_at          TEXT NOT NULL,
@@ -1749,6 +1749,7 @@ CREATE INDEX IF NOT EXISTS idx_oauth_clients_registration_mode
 -- Codex) use as their client_id. Public-client only; no secrets stored here.
 CREATE TABLE IF NOT EXISTS cimd_client_documents (
   document_id    TEXT PRIMARY KEY,
+  owner_subject_id TEXT,
   client_name    TEXT,
   redirect_uris  TEXT NOT NULL DEFAULT '[]',
   logo_uri       TEXT,
@@ -3905,8 +3906,13 @@ function defaultConnectorInstanceIdForBackfill(raw: SqliteDatabase, connectorId:
       ORDER BY connector_instance_id`
     )
     .all<ConnectorInstanceIdRow>(connectorId);
-  if (rows.length === 1) {
+  const peopleTable = raw.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'people'").get();
+  const multiplePeople = peopleTable && raw.prepare("SELECT 1 FROM people LIMIT 1 OFFSET 1").get();
+  if (rows.length === 1 && !multiplePeople) {
     return rows[0]?.connector_instance_id as string;
+  }
+  if (multiplePeople) {
+    return `cin_unattributed_${createHash("sha256").update(connectorId).digest("hex").slice(0, 24)}`;
   }
   return makeDefaultAccountConnectorInstanceId(LEGACY_SYNC_STATE_OWNER_SUBJECT_ID, connectorId);
 }
@@ -6601,6 +6607,29 @@ function buildSqliteSchemaInTransaction(raw: SqliteDatabase, opts: InitDbOptions
   // callbacks, commit) rolls the unit back and runs it again, so a callback can
   // run more than once for one successful bootstrap.
   raw.exec(SCHEMA);
+  // Replace the old endpoint-only uniqueness without losing delivery history.
+  // The enclosing immediate transaction makes the rebuild atomic on restart.
+  const pushIndexes = raw.prepare("PRAGMA index_list(web_push_subscriptions)").all<{ name: string; unique: number }>();
+  const hasEndpointOnly = pushIndexes.some((index) => {
+    if (!index.unique) return false;
+    const columns = raw.prepare(`SELECT name FROM pragma_index_info(?) ORDER BY seqno`).all<{ name: string }>(index.name);
+    return columns.length === 1 && columns[0]?.name === "endpoint";
+  });
+  if (hasEndpointOnly) {
+    raw.exec(`
+      CREATE TABLE web_push_subscriptions_new (
+        id TEXT PRIMARY KEY, owner_subject_id TEXT NOT NULL, endpoint TEXT NOT NULL,
+        p256dh TEXT NOT NULL, auth TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+        revoked_at TEXT, last_success_at TEXT, last_failure_at TEXT, last_failure_reason TEXT,
+        last_used_at TEXT, user_agent TEXT, platform TEXT, device_label TEXT
+      );
+      INSERT INTO web_push_subscriptions_new SELECT * FROM web_push_subscriptions;
+      DROP TABLE web_push_subscriptions;
+      ALTER TABLE web_push_subscriptions_new RENAME TO web_push_subscriptions;
+      CREATE INDEX idx_web_push_subscriptions_owner_active ON web_push_subscriptions(owner_subject_id, revoked_at, updated_at);
+    `);
+  }
+  raw.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_web_push_subscriptions_owner_endpoint ON web_push_subscriptions(owner_subject_id, endpoint)");
   // The red-stage table may already contain random handles. Add metadata in
   // place so those exact issued mappings remain readable as legacy rows.
   addColumnIfMissing(raw, "pairwise_identity_handles", "client_sector", "TEXT");
@@ -7123,12 +7152,14 @@ CREATE TABLE IF NOT EXISTS browser_surface_replacement_selection_override_audit_
   raw.exec(`
 CREATE TABLE IF NOT EXISTS cimd_client_documents (
   document_id    TEXT PRIMARY KEY,
+  owner_subject_id TEXT,
   client_name    TEXT,
   redirect_uris  TEXT NOT NULL DEFAULT '[]',
   logo_uri       TEXT,
   created_at     TEXT NOT NULL,
   updated_at     TEXT NOT NULL
 )`);
+  addColumnIfMissing(raw, "cimd_client_documents", "owner_subject_id", "TEXT");
   // run_generation fencing token: monotonic counter that increments each time a
   // new run is admitted for a connector_instance. Existing rows backfill to 1
   // (safe baseline — the column default also ensures new rows without an

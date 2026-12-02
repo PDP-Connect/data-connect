@@ -27,6 +27,7 @@
  * `runNow` is directly callable and needs no network round trip.
  */
 
+import { issueOwnerToken } from "../server/auth.ts";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -108,33 +109,6 @@ async function fetchJson<T = Record<string, unknown>>(
   const resp = await fetch(url, opts);
   const body = (await resp.json()) as T;
   return { body, status: resp.status };
-}
-
-async function issueOwnerToken(asUrl: string, subjectId: string): Promise<string> {
-  const clientId = "pdpp_cli";
-  const { body: device } = await fetchJson<{ device_code: string; user_code: string }>(
-    `${asUrl}/oauth/device_authorization`,
-    {
-      body: new URLSearchParams({ client_id: clientId }).toString(),
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      method: "POST",
-    }
-  );
-  await fetch(`${asUrl}/device/approve`, {
-    body: new URLSearchParams({ subject_id: subjectId, user_code: device.user_code }).toString(),
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    method: "POST",
-  });
-  const { body } = await fetchJson<{ access_token: string }>(`${asUrl}/oauth/token`, {
-    body: new URLSearchParams({
-      client_id: clientId,
-      device_code: device.device_code,
-      grant_type: "urn:ietf:params:oauth:grant-type:device_code",
-    }).toString(),
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    method: "POST",
-  });
-  return body.access_token;
 }
 
 function fakeAdmitRunConnection(
@@ -224,8 +198,8 @@ test("runtime/index.ts: two runConnector invocations with no caller-supplied run
   const mB = manifest("run-id-fallback-collision-b");
   await registerManifest(asUrl, mA);
   await registerManifest(asUrl, mB);
-  const ownerTokenA = await issueOwnerToken(asUrl, "run_id_test_user_a");
-  const ownerTokenB = await issueOwnerToken(asUrl, "run_id_test_user_b");
+  const ownerTokenA = await issueOwnerToken("run_id_test_user_a");
+  const ownerTokenB = await issueOwnerToken("run_id_test_user_b");
   const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-run-id-fallback-collision-"));
   try {
     const connectorPathA = writeConnectorStub(tmpDir, "connector-a");
@@ -440,7 +414,7 @@ test("runtime/scheduler/run-executor.ts: two schedules' first-attempt launchRun 
   const rsUrl = `http://localhost:${server.rsPort}`;
   await setupSchedulerConnectorManifest(asUrl, CONNECTOR_ID_A);
   await setupSchedulerConnectorManifest(asUrl, CONNECTOR_ID_B);
-  const ownerToken = await issueOwnerToken(asUrl, SCHEDULER_OWNER_SUBJECT_ID);
+  const ownerToken = await issueOwnerToken(SCHEDULER_OWNER_SUBJECT_ID);
   const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-run-id-scheduler-collision-"));
   try {
     const connectorPathA = writeSchedulerConnector(tmpDir, "scheduler-connector-a");

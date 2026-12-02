@@ -124,6 +124,13 @@ function error(res: Res, status: number, code: string, message: string): void {
 		.json({ error: { code, message } });
 }
 
+/**
+ * The only text an invite holder sees when a chosen sign-in name is taken.
+ * It must not say whose name it is or whether that person is active: a live
+ * invitation learns only that the name is unavailable (DESIGN §4.4).
+ */
+const SIGN_IN_NAME_TAKEN_MESSAGE = "That name is taken. Try another.";
+
 function unavailableInvite(res: Res): void {
 	error(res, 404, "invite_unavailable", "This invite can't be used any more.");
 }
@@ -525,7 +532,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 				res,
 				409,
 				"sign_in_name_taken",
-				"Someone already uses that sign-in name.",
+				SIGN_IN_NAME_TAKEN_MESSAGE,
 			);
 			return;
 		}
@@ -645,7 +652,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			verifier: await createOwnerPasswordVerifier(password),
 		});
 		if (accepted.kind === "name_taken") {
-			error(res, 409, "sign_in_name_taken", "Someone already uses that sign-in name.");
+			error(res, 409, "sign_in_name_taken", SIGN_IN_NAME_TAKEN_MESSAGE);
 			return;
 		}
 		if (accepted.kind !== "joined") {

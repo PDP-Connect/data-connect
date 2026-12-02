@@ -98,7 +98,7 @@ test("the shipped manifest is well formed", () => {
 	const manifest = loadPeopleTestManifest();
 	assert.ok(Object.keys(manifest).length >= 10, "ten risks plus guards");
 	for (const [id, entry] of Object.entries(manifest)) {
-		assert.match(entry.slice, /^S[0-6]$/, `${id}: slice`);
+		assert.match(entry.slice, /^S[0-6](?: lane [1-4])?$/, `${id}: slice`);
 		assert.ok(entry.reason.length > 20, `${id}: reason`);
 		assert.ok(entry.file.endsWith(".test.ts"), `${id}: file`);
 		if (entry.status === "known_red") {
@@ -115,19 +115,34 @@ test("the shipped manifest is well formed", () => {
  * the red set.
  */
 const KNOWN_RED_BASELINE = [
+	"open-install-live-token-stops-when-a-second-person-joins",
+	"console-connection-config-bearer-belongs-to-caller",
+	"console-stream-bearer-belongs-to-caller",
+	"console-lexical-search-bearer-belongs-to-caller",
+	"console-semantic-search-bearer-belongs-to-caller",
+	"console-hybrid-search-bearer-belongs-to-caller",
+
+	"sign-out-removes-this-browsers-push-registration",
+	"review-10-live-token-belongs-to-its-active-maker",
+	"review-12-saved-explore-views-do-not-survive-sign-out",
+	"review-8-uninstall-does-not-disclose-foreign-run",
+	"review-8-uninstall-does-not-disclose-source-count",
+	"review-8-deployment-requires-admin",
+	"review-8-provider-app-settings-require-admin",
+	"review-13-semantic-query-cache-separates-people",
+	"review-9-unbound-source-webhook-does-not-choose-configured-owner",
 	"P1-console-bearer-belongs-to-the-asking-person",
-	"P2-consent-approval-is-by-the-person-signed-in",
 	"P3-authorize-picker-offers-only-the-signed-in-persons-connections",
-	"P4-activity-and-audit-reads-show-only-the-signed-in-persons",
 	"P6-silent-collector-alert-goes-to-its-owner",
 	"P7-token-reveal-flow-is-private-to-the-person-who-started-it",
+];
+const GREEN_GUARD_BASELINE = [
+	"P12-resource-server-webhooks-belong-to-the-person-who-made-them",
+	"P2-consent-approval-is-by-the-person-signed-in",
+	"P4-activity-and-audit-reads-show-only-the-signed-in-persons",
 	"P8-webhook-list-shows-only-the-signed-in-persons-subscriptions",
 	"P9-session-record-reads-are-limited-to-the-signed-in-persons-connections",
 	"P11-schedule-list-shows-only-the-signed-in-persons-schedules",
-	"P12-resource-server-webhooks-belong-to-the-person-who-made-them",
-];
-// S1 flipped P5: each person has their own password, so the guard now holds.
-const GREEN_GUARD_BASELINE = [
 	"P10-collector-queues-and-browser-profiles-do-not-cross-people",
 	"P5-changing-my-password-does-not-change-another-persons",
 	"P9b-owner-token-record-reads-refuse-another-persons-connection",

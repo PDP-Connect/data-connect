@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { createPeopleStore } from "../server/stores/people-store.ts";
 import test from "node:test";
 import {
   emitSpineEvent,
@@ -20,6 +21,7 @@ const RE_UNBOUND_RUN_START_WRITER = /new run\.started events require data\.conne
 test("Postgres preserves new run identity and rejects an unbound writer", { skip: !POSTGRES_URL }, async () => {
   assert.ok(POSTGRES_URL, "Postgres URL is configured when this test runs");
   await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL });
+  await createPeopleStore().adoptInstallOwner("owner_local");
   try {
     await postgresQuery("DELETE FROM spine_events WHERE event_id = $1", [EVENT_ID]);
     await assert.rejects(
@@ -80,9 +82,9 @@ test("Postgres preserves new run identity and rejects an unbound writer", { skip
         "reference.spine.v1",
       ]
     );
-    const timeline = await listSpineEventsPage("run", "run_historical_postgres", { limit: 10 });
+    const timeline = await listSpineEventsPage("run", "run_historical_postgres", { subjectId: "owner_local", limit: 10 });
     assert.equal(timeline.events.length, 1, "historical Postgres row remains visible through the public run timeline");
-    const projection = (await listSpineCorrelations("run", { limit: 10, q: "run_historical_postgres" })).summaries.find(
+    const projection = (await listSpineCorrelations("run", { subjectId: "owner_local", limit: 10, q: "run_historical_postgres" })).summaries.find(
       (summary) => summary.run_id === "run_historical_postgres"
     );
     assert.ok(projection, "historical Postgres row remains visible through the public run projection");
@@ -102,6 +104,7 @@ test("Postgres page-batched succeeded runs retain an older success behind 70 new
   assert.ok(POSTGRES_URL);
   const connectorId = "batched_status_window_postgres";
   await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL });
+  await createPeopleStore().adoptInstallOwner("owner_local");
   try {
     await postgresQuery("DELETE FROM spine_events WHERE source_id = $1", [connectorId]);
     for (let index = 0; index < 70; index += 1) {
@@ -129,7 +132,7 @@ test("Postgres page-batched succeeded runs retain an older success behind 70 new
       source_kind: "connector",
       status: "succeeded",
     });
-    const succeeded = await listRunSummariesByConnectorIds([connectorId], "succeeded");
+    const succeeded = await listRunSummariesByConnectorIds([connectorId], "owner_local", "succeeded");
     assert.deepEqual(
       (succeeded.get(connectorId) ?? []).map((summary) => [summary.run_id, summary.status]),
       [["run_old_success", "succeeded"]]

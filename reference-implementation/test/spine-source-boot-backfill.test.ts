@@ -22,6 +22,7 @@ import test from "node:test";
 import type pg from "pg";
 import { mergeEventRows, postgresListSpineCorrelations } from "../lib/postgres-spine.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { createPeopleStore } from "../server/stores/people-store.ts";
 import { closePostgresStorage, getPostgresPool, initPostgresStorage } from "../server/postgres-storage.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 
@@ -209,6 +210,7 @@ if (POSTGRES_URL) {
   test("boot creates source columns + index on a fresh database", async () => {
     await withTempDb(async (url) => {
       await initPostgresStorage({ backend: "postgres", databaseUrl: url });
+      await createPeopleStore().adoptInstallOwner("owner_local");
       const pool = getPostgresPool();
       assert.equal(await columnExists(pool, "spine_events", "source_kind"), true);
       assert.equal(await columnExists(pool, "spine_events", "source_id"), true);
@@ -224,6 +226,7 @@ if (POSTGRES_URL) {
     await withTempDb(async (url) => {
       // First boot installs schema.
       await initPostgresStorage({ backend: "postgres", databaseUrl: url });
+      await createPeopleStore().adoptInstallOwner("owner_local");
       let pool = getPostgresPool();
 
       // Seed a RESOLVABLE NULL-source row (runtime actor → connector source).
@@ -243,6 +246,7 @@ if (POSTGRES_URL) {
 
       // Second boot (simulated restart). It must NOT touch row values.
       await initPostgresStorage({ backend: "postgres", databaseUrl: url });
+      await createPeopleStore().adoptInstallOwner("owner_local");
       pool = getPostgresPool();
       const after = await pool.query(
         `SELECT source_kind, source_id FROM spine_events WHERE event_id = 'ev-resolvable'`
@@ -255,6 +259,7 @@ if (POSTGRES_URL) {
   test("unfiltered Postgres summaries derive source for legacy NULL-source rows", async () => {
     await withTempDb(async (url) => {
       await initPostgresStorage({ backend: "postgres", databaseUrl: url });
+      await createPeopleStore().adoptInstallOwner("owner_local");
       const pool = getPostgresPool();
 
       await insertEvent(pool, {
@@ -272,7 +277,7 @@ if (POSTGRES_URL) {
         runId: "run_runtime_source",
       });
 
-      const page = await postgresListSpineCorrelations("run", { limit: 10 });
+      const page = await postgresListSpineCorrelations("run", { subjectId: "owner_local", limit: 10 });
       const byRun = new Map(page.summaries.map((summary) => [summary.run_id, summary]));
 
       assert.deepEqual(byRun.get("run_json_source")?.source, {
@@ -291,6 +296,7 @@ if (POSTGRES_URL) {
   test("unfiltered Postgres summary first pages return recent distinct correlations", async () => {
     await withTempDb(async (url) => {
       await initPostgresStorage({ backend: "postgres", databaseUrl: url });
+      await createPeopleStore().adoptInstallOwner("owner_local");
       const pool = getPostgresPool();
 
       for (let i = 0; i < 120; i += 1) {
@@ -337,7 +343,7 @@ if (POSTGRES_URL) {
          WHERE event_id = 'trace-c'`
       );
 
-      const page = await postgresListSpineCorrelations("trace", { limit: 2 });
+      const page = await postgresListSpineCorrelations("trace", { subjectId: "owner_local", limit: 2 });
       assert.deepEqual(
         page.summaries.map((summary) => summary.trace_id),
         ["trace_a", "trace_b"]
@@ -365,6 +371,7 @@ if (POSTGRES_URL) {
     // does not rely on the planner happening to preserve insertion order.
     await withTempDb(async (url) => {
       await initPostgresStorage({ backend: "postgres", databaseUrl: url });
+      await createPeopleStore().adoptInstallOwner("owner_local");
       const pool = getPostgresPool();
 
       async function insertOrderedEvent({
@@ -409,7 +416,7 @@ if (POSTGRES_URL) {
         });
       }
 
-      const page = await postgresListSpineCorrelations("trace", { limit: 10, q: "trace_order_" });
+      const page = await postgresListSpineCorrelations("trace", { subjectId: "owner_local", limit: 10, q: "trace_order_" });
       const byId = new Map(page.summaries.map((summary) => [summary.trace_id, summary]));
       assert.equal(byId.get("trace_order_a")?.status, "succeeded");
       assert.equal(byId.get("trace_order_b")?.status, "failed");
@@ -426,6 +433,7 @@ if (POSTGRES_URL) {
     // of whether the current planner's behavior happens to mask the bug.
     await withTempDb(async (url) => {
       await initPostgresStorage({ backend: "postgres", databaseUrl: url });
+      await createPeopleStore().adoptInstallOwner("owner_local");
       const pool = getPostgresPool();
 
       const capturedSql: string[] = [];
@@ -449,7 +457,7 @@ if (POSTGRES_URL) {
           runId: "run_order_by_pin",
         });
 
-        await postgresListSpineCorrelations("run", { limit: 10, q: "run_order_by_pin" });
+        await postgresListSpineCorrelations("run", { subjectId: "owner_local", limit: 10, q: "run_order_by_pin" });
       } finally {
         pool.query = originalQuery;
       }
@@ -561,6 +569,7 @@ if (POSTGRES_URL) {
     // assembleSummaryObject passes it through untouched.
     await withTempDb(async (url) => {
       await initPostgresStorage({ backend: "postgres", databaseUrl: url });
+      await createPeopleStore().adoptInstallOwner("owner_local");
       const pool = getPostgresPool();
       await pool.query("ALTER TABLE spine_events ALTER COLUMN event_seq DROP NOT NULL");
 
@@ -596,7 +605,7 @@ if (POSTGRES_URL) {
         );
       }
 
-      const page = await postgresListSpineCorrelations("run", { limit: 10, q: runId });
+      const page = await postgresListSpineCorrelations("run", { subjectId: "owner_local", limit: 10, q: runId });
       const summary = page.summaries.find((s) => s.run_id === runId || s.id === runId);
       assert.ok(summary, "expected a summary for the run with null-event_seq rows at scale");
       assert.equal(

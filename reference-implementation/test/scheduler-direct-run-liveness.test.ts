@@ -11,11 +11,14 @@ import { setTimeout as delay } from "node:timers/promises";
 import { listSpineCorrelations, listSpineEventsPage } from "../lib/spine.ts";
 import { createScheduler, type Scheduler } from "../runtime/scheduler.ts";
 import type { RunCancellationRegistration, RunRecord } from "../runtime/scheduler-domain-types.ts";
-import { closeDb, initDb } from "../server/db.ts";
+import { closeDb, getDb, initDb } from "../server/db.ts";
+import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
+import { createPeopleStore } from "../server/stores/people-store.ts";
 import { createSqliteSchedulerStore } from "../server/stores/scheduler-store.ts";
 
 const CONNECTOR_ID = "scheduler-direct-liveness";
 const CONNECTOR_INSTANCE_ID = "cin_scheduler_direct_liveness";
+const TEST_OWNER = "owner_scheduler_liveness";
 
 const MANIFEST = {
   connector_id: CONNECTOR_ID,
@@ -30,6 +33,26 @@ const MANIFEST = {
   ],
   version: "1.0.0",
 };
+
+async function initFixtureDb(path: string): Promise<void> {
+  initDb(path);
+  await createPeopleStore().adoptInstallOwner(TEST_OWNER);
+  const now = new Date().toISOString();
+  getDb().prepare("INSERT INTO connectors(connector_id, manifest, created_at) VALUES (?, ?, ?)")
+    .run(CONNECTOR_ID, JSON.stringify(MANIFEST), now);
+  await createRequestConnectorInstanceStore().upsert({
+    connectorId: CONNECTOR_ID,
+    connectorInstanceId: CONNECTOR_INSTANCE_ID,
+    createdAt: now,
+    displayName: "Scheduler Direct Liveness",
+    ownerSubjectId: TEST_OWNER,
+    sourceBinding: {},
+    sourceBindingKey: "default",
+    sourceKind: "account",
+    status: "active",
+    updatedAt: now,
+  });
+}
 
 function writePausedConnector() {
   const dir = mkdtempSync(join(tmpdir(), "pdpp-scheduler-liveness-"));
@@ -90,7 +113,7 @@ async function eventually<T>(assertion: () => T | Promise<T>, label: string, tim
 test("direct scheduled run persists active liveness until terminal", async (t) => {
   const dbPath = join(mkdtempSync(join(tmpdir(), "pdpp-scheduler-liveness-db-")), "pdpp.sqlite");
   const connector = writePausedConnector();
-  initDb(dbPath);
+  await initFixtureDb(dbPath);
   const schedulerStore = createSqliteSchedulerStore();
   let scheduler: Scheduler | null = null;
 
@@ -104,7 +127,7 @@ test("direct scheduled run persists active liveness until terminal", async (t) =
     admitRunConnection: ({ connectorId, connectorInstanceId, ownerSubjectId }) => {
       assert.equal(connectorId, CONNECTOR_ID);
       assert.equal(connectorInstanceId, CONNECTOR_INSTANCE_ID);
-      assert.equal(ownerSubjectId, "owner_scheduler_liveness");
+      assert.equal(ownerSubjectId, TEST_OWNER);
       return Promise.resolve({ connectorId, connectorInstanceId: CONNECTOR_INSTANCE_ID, ownerSubjectId });
     },
     connectors: [
@@ -114,7 +137,7 @@ test("direct scheduled run persists active liveness until terminal", async (t) =
         connectorPath: connector.connectorPath,
         intervalMs: 60_000,
         manifest: MANIFEST,
-        ownerSubjectId: "owner_scheduler_liveness",
+        ownerSubjectId: TEST_OWNER,
         ownerToken: "owner-token",
       },
     ],
@@ -143,7 +166,7 @@ test("direct scheduled run persists active liveness until terminal", async (t) =
     return row;
   }, "active-run row was not persisted");
 
-  const page = await listSpineCorrelations("run", { limit: 50 });
+  const page = await listSpineCorrelations("run", { subjectId: TEST_OWNER, limit: 50 });
   const summary = page.summaries.find(
     (candidate) => candidate.run_id === active.run_id || candidate.id === active.run_id
   );
@@ -169,7 +192,7 @@ test("direct scheduled run persists active liveness until terminal", async (t) =
 test("direct scheduled run cancellation registers by run id and terminals as cancelled", async (t) => {
   const dbPath = join(mkdtempSync(join(tmpdir(), "pdpp-scheduler-cancel-db-")), "pdpp.sqlite");
   const connector = writePausedConnector();
-  initDb(dbPath);
+  await initFixtureDb(dbPath);
   const schedulerStore = createSqliteSchedulerStore();
   const completedRuns: RunRecord[] = [];
   const unregistered: string[] = [];
@@ -189,7 +212,7 @@ test("direct scheduled run cancellation registers by run id and terminals as can
     admitRunConnection: ({ connectorId, connectorInstanceId, ownerSubjectId }) => {
       assert.equal(connectorId, CONNECTOR_ID);
       assert.equal(connectorInstanceId, CONNECTOR_INSTANCE_ID);
-      assert.equal(ownerSubjectId, "owner_scheduler_liveness");
+      assert.equal(ownerSubjectId, TEST_OWNER);
       return Promise.resolve({ connectorId, connectorInstanceId: CONNECTOR_INSTANCE_ID, ownerSubjectId });
     },
     connectors: [
@@ -199,7 +222,7 @@ test("direct scheduled run cancellation registers by run id and terminals as can
         connectorPath: connector.connectorPath,
         intervalMs: 60_000,
         manifest: MANIFEST,
-        ownerSubjectId: "owner_scheduler_liveness",
+        ownerSubjectId: TEST_OWNER,
         ownerToken: "owner-token",
       },
     ],
@@ -260,7 +283,7 @@ test("direct scheduled run cancellation registers by run id and terminals as can
 
   assert.deepEqual(unregistered, [registration.runId]);
 
-  const page = listSpineEventsPage("run", registration.runId, { limit: 50 });
+  const page = listSpineEventsPage("run", registration.runId, { subjectId: TEST_OWNER, limit: 50 });
   const types = page.events.map((event) => event.event_type);
   assert.ok(types.includes("run.cancel_requested"));
   assert.ok(types.includes("run.cancelled"));
@@ -270,7 +293,7 @@ test("direct scheduled run cancellation registers by run id and terminals as can
 test("direct scheduled run skips without spawning a child when durable active-run row already exists", async (t) => {
   const dbPath = join(mkdtempSync(join(tmpdir(), "pdpp-scheduler-conflict-db-")), "pdpp.sqlite");
   const connector = writePausedConnector();
-  initDb(dbPath);
+  await initFixtureDb(dbPath);
   const schedulerStore = createSqliteSchedulerStore();
   let scheduler: Scheduler | null = null;
 
@@ -294,7 +317,7 @@ test("direct scheduled run skips without spawning a child when durable active-ru
     admitRunConnection: ({ connectorId, connectorInstanceId, ownerSubjectId }) => {
       assert.equal(connectorId, CONNECTOR_ID);
       assert.equal(connectorInstanceId, CONNECTOR_INSTANCE_ID);
-      assert.equal(ownerSubjectId, "owner_scheduler_liveness");
+      assert.equal(ownerSubjectId, TEST_OWNER);
       return Promise.resolve({ connectorId, connectorInstanceId: CONNECTOR_INSTANCE_ID, ownerSubjectId });
     },
     connectors: [
@@ -304,7 +327,7 @@ test("direct scheduled run skips without spawning a child when durable active-ru
         connectorPath: connector.connectorPath,
         intervalMs: 60_000,
         manifest: MANIFEST,
-        ownerSubjectId: "owner_scheduler_liveness",
+        ownerSubjectId: TEST_OWNER,
         ownerToken: "owner-token",
       },
     ],

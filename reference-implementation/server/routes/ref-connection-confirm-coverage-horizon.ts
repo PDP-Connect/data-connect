@@ -40,6 +40,7 @@
 //   - foreign/unknown id -> connector_instance_not_found (404)
 //   - malformed body (bad basis/reason/actor/timestamp) -> invalid_request (400)
 
+import { ownDataOwner, type ReadAuthority } from "../read-authority.ts";
 import type { CoverageHorizonBasis, CoverageHorizonReason } from "../../runtime/coverage-horizon.ts";
 import type { ConfirmCoverageHorizonInput } from "../stores/connector-coverage-horizon-store.ts";
 import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract.ts";
@@ -63,6 +64,7 @@ const REASONS: ReadonlySet<string> = new Set<CoverageHorizonReason>([
 ]);
 
 interface RouteRequest {
+  readonly readAuthority?: ReadAuthority;
   readonly body?: unknown;
   ownerSession?: { readonly sub?: string | null } | null;
   readonly params: Readonly<Record<string, string>>;
@@ -93,11 +95,11 @@ export interface MountRefConnectionConfirmCoverageHorizonContext {
   readonly createTraceContext: () => { readonly scenario_id: string; readonly trace_id: string };
   readonly emitSpineEvent: (event: Record<string, unknown>) => Promise<unknown>;
   readonly ensureRequestId: (res: RouteResponse) => string;
-  readonly getOwnerSubjectId: (req: RouteRequest) => string | null;
   readonly handleError: (res: RouteResponse, err: unknown) => void;
   readonly now?: () => string;
   readonly pdppError: PdppErrorFn;
   readonly requireOwnerSession: MiddlewareHandler;
+  readonly requireReadAuthority: MiddlewareHandler;
   readonly resolveOwnerConnectorNamespace: (
     req: RouteRequest,
     res: RouteResponse | null,
@@ -296,6 +298,7 @@ export function mountRefConnectionConfirmCoverageHorizon(
   app.post(
     "/_ref/connections/:connectorInstanceId/coverage-horizon",
     ctx.requireOwnerSession,
+    ctx.requireReadAuthority,
     async (req: RouteRequest, res: RouteResponse) => {
       const connectorInstanceId = decodeURIComponent(req.params.connectorInstanceId as string);
       let ownerSubjectId: string | null = null;
@@ -304,7 +307,7 @@ export function mountRefConnectionConfirmCoverageHorizon(
       let parsedReason: string | null = null;
       let parsedStream: string | null = null;
       try {
-        ownerSubjectId = ctx.getOwnerSubjectId(req);
+        ownerSubjectId = ownDataOwner(req);
         // Second argument is `null`, matching acknowledge-loss: passing `res`
         // here makes the resolver read it as the connector-id argument and
         // report a mismatch against `[object Object]`.

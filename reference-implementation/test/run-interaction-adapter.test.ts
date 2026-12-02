@@ -124,6 +124,8 @@ function makeInteractionCtx(overrides: Partial<MountRefRunInteractionContext> = 
     requireOwnerSession: () => {
       // no-op
     },
+    requireReadAuthority: () => {},
+    requireRunAccess: () => {},
     ...overrides,
   };
 }

@@ -35,6 +35,7 @@
  */
 
 import assert from "node:assert/strict";
+import { createPeopleStore } from "../server/stores/people-store.ts";
 import test from "node:test";
 import * as realSpine from "../lib/spine.ts";
 import type { RuntimeRunConnectorResult } from "../runtime/index.ts";
@@ -101,6 +102,7 @@ test("zombie run is refused when its OWN watchdog terminal write failed (runAlre
   const { closeDb, initDb } = await import("../server/db.ts");
   closeDb();
   initDb(makeTemporaryDbPath("pdpp-gen-fence-emit-failure-"));
+  await createPeopleStore().adoptInstallOwner("owner_local");
 
   try {
     const rejectFns: ((reason: Error) => void)[] = [];
@@ -148,7 +150,7 @@ test("zombie run is refused when its OWN watchdog terminal write failed (runAlre
     // runAlreadyTerminal(run_zombie_emit_fail_1) is false. If this ever
     // becomes true, the test below stops discriminating anything — fail
     // loudly rather than silently passing for the wrong reason.
-    const staleTerminalBeforeReclaim = await realSpine.getRunTerminalEvent("run_zombie_emit_fail_1");
+    const staleTerminalBeforeReclaim = await realSpine.getRunTerminalEvent("run_zombie_emit_fail_1", "owner_local");
     assert.equal(
       staleTerminalBeforeReclaim,
       null,
@@ -174,7 +176,7 @@ test("zombie run is refused when its OWN watchdog terminal write failed (runAlre
     rejectFns[0]?.(new Error("zombie subprocess late rejection"));
     await new Promise((res) => setTimeout(res, 100).unref());
 
-    const staleTerminalAfterZombieCatch = await realSpine.getRunTerminalEvent("run_zombie_emit_fail_1");
+    const staleTerminalAfterZombieCatch = await realSpine.getRunTerminalEvent("run_zombie_emit_fail_1", "owner_local");
     assert.equal(
       staleTerminalAfterZombieCatch,
       null,
@@ -182,7 +184,7 @@ test("zombie run is refused when its OWN watchdog terminal write failed (runAlre
         "runAlreadyTerminal was false, so only the generation-mismatch check can be responsible for this"
     );
 
-    const replacementTerminal = await realSpine.getRunTerminalEvent("run_zombie_emit_fail_2");
+    const replacementTerminal = await realSpine.getRunTerminalEvent("run_zombie_emit_fail_2", "owner_local");
     assert.equal(
       replacementTerminal,
       null,

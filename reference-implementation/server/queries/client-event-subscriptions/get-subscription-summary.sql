@@ -35,4 +35,5 @@ SELECT s.subscription_id,
           ORDER BY a.attempt_id DESC LIMIT 1) AS last_attempt_status_code
 FROM client_event_subscriptions s
 WHERE s.subscription_id = ?
+  AND (? IS NULL OR s.subject_id = ?)
   AND s.status != 'deleted'

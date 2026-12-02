@@ -32,6 +32,7 @@
 //   - foreign/unknown id -> connector_instance_not_found (404)
 //   - malformed body (bad cause/scope/actor/timestamp) -> invalid_request (400)
 
+import { ownDataOwner, type ReadAuthority } from "../read-authority.ts";
 import {
   type AcknowledgedLossCause,
   type AcknowledgedLossRecord,
@@ -41,6 +42,7 @@ import {
 import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract.ts";
 
 interface RouteRequest {
+  readonly readAuthority?: ReadAuthority;
   readonly body?: unknown;
   ownerSession?: { readonly sub?: string | null } | null;
   readonly params: Readonly<Record<string, string>>;
@@ -75,11 +77,11 @@ export interface MountRefConnectionAcknowledgeLossContext {
   createTraceContext: (input?: { scenarioId?: string }) => TraceContext;
   emitSpineEvent: (event: Record<string, unknown>) => Promise<unknown>;
   ensureRequestId: (res: RouteResponse) => string;
-  getOwnerSubjectId: (req: unknown) => string;
   handleError: (res: unknown, err: unknown) => void;
   now?: () => string;
   pdppError: PdppErrorFn;
   requireOwnerSession: MiddlewareHandler;
+  requireReadAuthority: MiddlewareHandler;
   resolveOwnerConnectorNamespace: (
     req: unknown,
     connectorId: string | null,
@@ -111,14 +113,13 @@ function isNonEmptyString(value: unknown): value is string {
 /**
  * Validate and normalize the request body into an `AcknowledgedLossRecord`,
  * or return the specific field that failed so the caller can report a precise
- * `invalid_request`. `acknowledgedBy` is supplied by the caller (there is no
- * owner-display-name concept on the server; the owner states their own name,
- * matching the design note's "the confirmation act itself... should write a
- * record with an actor"). `acknowledgedAt` defaults to now if absent.
+ * `invalid_request`. The authenticated subject supplies `acknowledgedBy`.
+ * `acknowledgedAt` defaults to now if absent.
  */
 export function parseAcknowledgeLossBody(
   body: unknown,
-  nowIso: string
+  nowIso: string,
+  acknowledgedBy: string
 ): { error: string; ok: false } | { ok: true; record: AcknowledgedLossRecord } {
   if (!body || typeof body !== "object" || Array.isArray(body)) {
     return { error: "request body must be a JSON object", ok: false };
@@ -132,9 +133,6 @@ export function parseAcknowledgeLossBody(
   }
   if (!(isNonEmptyString(b.scope) && SCOPES.has(b.scope))) {
     return { error: "scope must be one of partial, total", ok: false };
-  }
-  if (!isNonEmptyString(b.acknowledged_by)) {
-    return { error: "acknowledged_by must be a non-empty string", ok: false };
   }
   const acknowledgedAt = isNonEmptyString(b.acknowledged_at) ? b.acknowledged_at : nowIso;
   if (Number.isNaN(Date.parse(acknowledgedAt))) {
@@ -150,7 +148,7 @@ export function parseAcknowledgeLossBody(
   }
   const record: AcknowledgedLossRecord = {
     acknowledgedAt,
-    acknowledgedBy: b.acknowledged_by.trim(),
+    acknowledgedBy,
     // Cast is safe: both fields were just checked against their closed Set
     // above, mirroring `isAcknowledgedLossRecord`'s own narrowing shape.
     cause: b.cause as AcknowledgedLossCause,
@@ -264,6 +262,7 @@ export function mountRefConnectionAcknowledgeLoss(app: AppLike, ctx: MountRefCon
   app.post(
     "/_ref/connections/:connectorInstanceId/acknowledge-loss",
     ctx.requireOwnerSession,
+    ctx.requireReadAuthority,
     async (req: RouteRequest, res: RouteResponse) => {
       const connectorInstanceId = decodeURIComponent(req.params.connectorInstanceId as string);
       let ownerSubjectId: string | null = null;
@@ -271,7 +270,7 @@ export function mountRefConnectionAcknowledgeLoss(app: AppLike, ctx: MountRefCon
       let parsedCause: string | null = null;
       let parsedScope: string | null = null;
       try {
-        ownerSubjectId = ctx.getOwnerSubjectId(req);
+        ownerSubjectId = ownDataOwner(req);
         const namespace = await resolveAcknowledgeLossNamespace(ctx, req, res, ownerSubjectId, connectorInstanceId);
         if (!namespace) {
           return;
@@ -279,7 +278,7 @@ export function mountRefConnectionAcknowledgeLoss(app: AppLike, ctx: MountRefCon
         connectorKey = ctx.canonicalConnectorKey(namespace.connectorId) ?? namespace.connectorId;
 
         const nowIso = ctx.now ? ctx.now() : new Date().toISOString();
-        const parsed = parseAcknowledgeLossBody(req.body, nowIso);
+        const parsed = parseAcknowledgeLossBody(req.body, nowIso, ownerSubjectId);
         if (!parsed.ok) {
           ctx.pdppError(res, 400, "invalid_request", parsed.error);
           return;

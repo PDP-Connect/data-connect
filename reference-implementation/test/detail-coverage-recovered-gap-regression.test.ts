@@ -67,7 +67,8 @@ interface StartServerOptions {
   rsPort?: number;
 }
 
-const typedStartServer = startServer as unknown as (opts: StartServerOptions) => Promise<ClosableServer>;
+const typedStartServer = (opts: StartServerOptions) =>
+  startServer({ ...opts, ownerAuthSubjectId: "test_user" }) as unknown as Promise<ClosableServer>;
 
 type RunConnectorTestOptions = Omit<Parameters<typeof runConnector>[0], "detailGapStore"> & {
   detailGapStore?: unknown;
@@ -496,7 +497,7 @@ test("run.detail_gap_recorded fires once at first sighting, NOT on a prior-run r
   // The spine carries exactly ONE run.detail_gap_recorded for THIS run — the NEW
   // gap's first sighting. The OLD re-defer is suppressed.
   assert.ok(result.run_id, "result carries a run_id");
-  const page = listSpineEventsPage("run", result.run_id, { limit: 500 });
+  const page = listSpineEventsPage("run", result.run_id, { subjectId: "test_user", limit: 500 });
   const recordedEvents = page.events.filter((e) => e.event_type === "run.detail_gap_recorded");
   assert.equal(
     recordedEvents.length,

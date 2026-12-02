@@ -8,3 +8,4 @@
 --       reference-surface-topology/spec.md
 SELECT COUNT(*) AS package_count
 FROM grant_packages
+WHERE (? IS NULL OR subject_id = ?)

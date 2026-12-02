@@ -23,6 +23,7 @@
 // It never accepts or returns a provider secret, owner/browser cookie, or
 // grant-scoped bearer.
 
+import { ownDataOwner, type ReadAuthority } from "../read-authority.ts";
 import {
   type ConnectionSetupKind,
   projectConnectionSetupStatus,
@@ -36,6 +37,7 @@ import { readCollectionFactsFromTerminalData } from "../runtime-collection-facts
 import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract.ts";
 
 interface RouteRequest {
+  readonly readAuthority?: ReadAuthority;
   ownerSession?: { readonly sub?: string | null } | null;
   readonly params: Readonly<Record<string, string>>;
   readonly query?: Readonly<Record<string, unknown>>;
@@ -135,7 +137,6 @@ export interface MountRefStaticSecretSetupStatusContext {
   getLatestRunHistoryForProductByConnectionId?: (
     connectorInstanceId: string
   ) => Promise<ProductRunHistoryRecord | null> | ProductRunHistoryRecord | null;
-  getOwnerSubjectId: (req: unknown) => string;
   getProductRunHistoryForConnectionRunId?: (
     connectorInstanceId: string,
     runId: string
@@ -143,6 +144,7 @@ export interface MountRefStaticSecretSetupStatusContext {
   handleError: (res: unknown, err: unknown) => void;
   pdppError: PdppErrorFn;
   requireOwnerSession: MiddlewareHandler;
+  requireReadAuthority: MiddlewareHandler;
   resolveOwnerConnectorNamespace: (
     req: unknown,
     connectorId: string | null,
@@ -539,7 +541,7 @@ async function resolveSetupStatusInstance(
   res: RouteResponse,
   connectorInstanceId: string
 ): Promise<ResolvedSetupStatusInstance | null> {
-  const ownerSubjectId = ctx.getOwnerSubjectId(req);
+  const ownerSubjectId = ownDataOwner(req);
   // Resolve the connection allowing `draft` so a not-yet-ingested setup is
   // visible to the owner; ownership is verified by the resolver. A foreign
   // or unknown id surfaces as connector_instance_not_found (404).
@@ -667,6 +669,7 @@ export function mountRefStaticSecretSetupStatus(app: AppLike, ctx: MountRefStati
   app.get(
     "/_ref/connections/:connectorInstanceId/setup-status",
     ctx.requireOwnerSession,
+    ctx.requireReadAuthority,
     (req: RouteRequest, res: RouteResponse) => handleRefStaticSecretSetupStatus(req, res, ctx)
   );
 }

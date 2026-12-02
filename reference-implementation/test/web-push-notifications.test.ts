@@ -12,9 +12,10 @@ import { join } from "node:path";
 import test from "node:test";
 import tls from "node:tls";
 
-import { closeDb, initDb } from "../server/db.ts";
+import { closeDb, getDb, initDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
+import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { createPinnedHttpsAgent, resolveAllowedAddresses } from "../server/ssrf-guard.ts";
 import {
   buildAssistancePushPayload,
@@ -952,8 +953,8 @@ interface WebPushSubscriptionStore {
     opts?: { activeOnly?: boolean; includeEndpoint?: boolean }
   ) => Promise<WebPushSubscriptionRecord[]> | WebPushSubscriptionRecord[];
   listActiveRaw: (ownerSubjectId: string) => Promise<WebPushSubscriptionRawRecord[]> | WebPushSubscriptionRawRecord[];
-  markFailure: (endpoint: string, reason: string, opts?: { revoke?: boolean }) => Promise<void> | void;
-  markSuccess: (endpoint: string) => Promise<void> | void;
+  markFailure: (id: string, reason: string, opts?: { revoke?: boolean }) => Promise<void> | void;
+  markSuccess: (id: string) => Promise<void> | void;
   revoke: (
     ownerSubjectId: string,
     endpoint: string
@@ -1004,30 +1005,41 @@ async function runWebPushSubscriptionStoreConformance(
     p256dh: "public-key-material",
   });
 
-  await store.markFailure(localEndpoint, "temporary upstream error");
+  await store.markFailure(created.id, "temporary upstream error");
   let [visible]: Array<WebPushSubscriptionRecord | undefined> = await store.list("owner_local");
   assert.ok(visible);
   assert.equal(visible.last_failure_reason, "temporary upstream error");
   assert.equal(visible.revoked_at, null);
 
-  await store.markSuccess(localEndpoint);
+  const shared = await store.upsert("owner_other", sampleSubscription(localEndpoint), { platform: "shared" });
+  assert.notEqual(shared.id, created.id);
+  assert.equal(shared.last_failure_at, null);
+  assert.deepEqual((await store.list("owner_local"))[0], visible);
+  assert.equal((await store.list("owner_other")).length, 2);
+
+  await store.markSuccess(created.id);
+  assert.equal((await store.list("owner_other")).find((row) => row.id === shared.id)?.last_success_at, null);
   [visible] = await store.list("owner_local");
   assert.ok(visible);
   assert.equal(visible.last_failure_reason, null);
   assert.equal(visible.last_success_at !== null, true);
 
-  await store.markFailure(localEndpoint, "Gone", { revoke: true });
+  await store.markFailure(created.id, "Gone", { revoke: true });
   assert.equal((await store.list("owner_local")).length, 0);
   [visible] = await store.list("owner_local", { activeOnly: false });
   assert.ok(visible);
   assert.equal(visible.last_failure_reason, "Gone");
   assert.equal(visible.revoked_at !== null, true);
+  assert.equal((await store.list("owner_other")).find((row) => row.id === shared.id)?.revoked_at, null);
+  const sharedAgain = await store.upsert("owner_other", sampleSubscription(localEndpoint), { platform: "shared" });
+  assert.equal(sharedAgain.id, shared.id);
+  assert.deepEqual((await store.list("owner_local", { activeOnly: false }))[0], visible);
 
   const revived = await store.upsert("owner_local", sampleSubscription(localEndpoint), { platform: "updated" });
   assert.equal(revived.revoked_at, null);
   assert.equal(revived.platform, "updated");
 
-  assert.equal(await store.revoke("owner_other", localEndpoint), null);
+  assert.ok(await store.revoke("owner_other", localEndpoint));
   assert.equal((await store.list("owner_local")).length, 1);
   const revokedLocal = await store.revoke("owner_local", localEndpoint);
   assert.ok(revokedLocal);
@@ -1212,6 +1224,10 @@ test("web push fanout is scoped to the interaction owner subject", async () => {
   assert.equal(other0.last_success_at, null);
 });
 
+test("memory WebPushSubscriptionStore preserves person-scoped subscription state", async () => {
+  await runWebPushSubscriptionStoreConformance(() => toWebPushSubscriptionStore(createMemoryWebPushSubscriptionStore()), "memory");
+});
+
 test("SQLite WebPushSubscriptionStore persists owner-scoped subscription state", async () => {
   initDb();
   try {
@@ -1221,6 +1237,43 @@ test("SQLite WebPushSubscriptionStore persists owner-scoped subscription state",
     );
   } finally {
     closeDb();
+  }
+});
+
+test("SQLite upgrades endpoint-only subscriptions without losing history", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pdpp-web-push-upgrade-"));
+  const path = join(dir, "push.sqlite");
+  try {
+    initDb(path);
+    getDb().exec(`
+      DROP TABLE web_push_subscriptions;
+      CREATE TABLE web_push_subscriptions (
+        id TEXT PRIMARY KEY, owner_subject_id TEXT NOT NULL, endpoint TEXT NOT NULL UNIQUE,
+        p256dh TEXT NOT NULL, auth TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+        revoked_at TEXT, last_success_at TEXT, last_failure_at TEXT, last_failure_reason TEXT,
+        last_used_at TEXT, user_agent TEXT, platform TEXT, device_label TEXT
+      );
+      INSERT INTO web_push_subscriptions VALUES ('legacy-id', 'A', 'https://push.example.invalid/shared',
+        'key', 'auth', 'created', 'updated', NULL, 'success', NULL, NULL, 'used', NULL, NULL, NULL);
+    `);
+    closeDb();
+    initDb(path);
+    const store = createSqliteWebPushSubscriptionStore();
+    const [before] = await store.list("A");
+    assert.ok(before);
+    assert.equal(before.id, "legacy-id");
+    assert.equal(before.last_success_at, "success");
+    const b = await store.upsert("B", sampleSubscription("https://push.example.invalid/shared"));
+    assert.ok(b);
+    assert.notEqual(b.id, before.id);
+    assert.deepEqual((await store.list("A"))[0], before);
+    closeDb();
+    initDb(path);
+    assert.equal((await createSqliteWebPushSubscriptionStore().list("A"))[0]?.id, "legacy-id");
+    assert.equal((await createSqliteWebPushSubscriptionStore().list("B"))[0]?.id, b.id);
+  } finally {
+    closeDb();
+    rmSync(dir, { force: true, recursive: true });
   }
 });
 
@@ -1241,6 +1294,43 @@ test("Postgres WebPushSubscriptionStore conforms when PDPP_TEST_POSTGRES_URL is 
     await postgresQuery("DELETE FROM web_push_subscriptions WHERE endpoint LIKE $1", [endpointPattern]);
     await closePostgresStorage();
   }
+});
+
+test("Postgres upgrades endpoint-only subscriptions without losing history", {
+  skip: !process.env.PDPP_TEST_POSTGRES_URL,
+}, async () => {
+  const connectionString = process.env.PDPP_TEST_POSTGRES_URL;
+  assert.ok(connectionString);
+  await withTemporaryPostgresDatabase({
+    connectionString,
+    databaseName: `pdpp_test_push_upgrade_${randomBytes(4).toString("hex")}_1`,
+  }, async (databaseUrl) => {
+    try {
+      await initPostgresStorage({ backend: "postgres", databaseUrl });
+      await postgresQuery("DROP INDEX idx_pg_web_push_subscriptions_owner_endpoint");
+      await postgresQuery("ALTER TABLE web_push_subscriptions ADD CONSTRAINT web_push_subscriptions_endpoint_key UNIQUE(endpoint)");
+      await postgresQuery(`INSERT INTO web_push_subscriptions
+        (id, owner_subject_id, endpoint, p256dh, auth, created_at, updated_at, last_success_at)
+        VALUES ('legacy-id', 'A', 'https://push.example.invalid/shared', 'key', 'auth', 'created', 'updated', 'success')`);
+      await closePostgresStorage();
+      await initPostgresStorage({ backend: "postgres", databaseUrl });
+      const store = createPostgresWebPushSubscriptionStore();
+      const [before] = await store.list("A");
+      assert.ok(before);
+      assert.equal(before.id, "legacy-id");
+      assert.equal(before.last_success_at, "success");
+      const b = await store.upsert("B", sampleSubscription("https://push.example.invalid/shared"));
+      assert.ok(b);
+      assert.notEqual(b.id, before.id);
+      assert.deepEqual((await store.list("A"))[0], before);
+      await closePostgresStorage();
+      await initPostgresStorage({ backend: "postgres", databaseUrl });
+      assert.equal((await createPostgresWebPushSubscriptionStore().list("A"))[0]?.id, "legacy-id");
+      assert.equal((await createPostgresWebPushSubscriptionStore().list("B"))[0]?.id, b.id);
+    } finally {
+      await closePostgresStorage();
+    }
+  });
 });
 
 test("web push subscriptions persist across reference server restarts", async () => {

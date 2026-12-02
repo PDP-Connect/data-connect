@@ -16,10 +16,20 @@
  */
 
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
+import { watch } from "node:fs";
+import { emitSpineEvent, listSpineEventsPage } from "../lib/spine.ts";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, before } from "node:test";
+import { after, before, test } from "node:test";
+import { sqlAll } from "../server/stores/people-store.ts";
+import { configureSemanticBackend, getSemanticBackend, makeStubBackend } from "../server/search-semantic.ts";
+import { createWebPushSubscriptionStore, fanoutTestWebPush } from "../server/web-push-notifications.ts";
+import { createConnectorInstallStore } from "../server/connector-install/index.ts";
+import { getGrantPackageAccess, introspect, registerConnector } from "../server/auth.ts";
+import { createPostgresProviderAppConfigStore, createSqliteProviderAppConfigStore } from "../server/stores/provider-app-config-store.ts";
+import { computeHostedMcpDecisionDigest, type HostedMcpConsentChallengeModel } from "../server/routes/as-consent-ui-helpers.ts";
+import { readShippedManifests } from "./helpers/shipped-manifests.ts";
 
 import { canonicalCollectorQueuePath } from "../../packages/local-collector/src/durable-state.ts";
 import { purgeLocalBrowserProfiles } from "../server/browser-profile-purge.ts";
@@ -36,7 +46,7 @@ import {
 	peopleTest,
 	registerCompletenessCheck,
 } from "./helpers/people/known-red.ts";
-import { type PeopleWorld, startPeopleWorld } from "./helpers/people/world.ts";
+import { B_PASSWORD, OWNER_PASSWORD, signInAs, type PeopleWorld, startPeopleWorld } from "./helpers/people/world.ts";
 
 
 let world: PeopleWorld;
@@ -54,6 +64,466 @@ after(async () => {
 const A = () => world.people.A;
 const B = () => world.people.B;
 const asB = () => actAs(world, personActor(world, "B"));
+
+test("foreign record reads never map another person's connection", async (t) => {
+	if (world.backend !== "sqlite") return t.skip("SQLite permits malformed binding JSON for this mapping probe");
+	const [row] = await sqlAll<{ source_binding_json: string }>("SELECT source_binding_json FROM connector_instances WHERE connector_instance_id = ?", [A().connectionId]);
+	assert.ok(row);
+	const a = actAs(world, credentialActor("A", A().subject, "owner_token"));
+	const b = actAs(world, credentialActor("B", B().subject, "owner_token"));
+	const path = `/v1/streams/messages/records?connector_id=gmail&connector_instance_id=${A().connectionId}`;
+	assert.equal((await a.rs(path)).status, 200, "control: A can read the connection");
+	await sqlAll("UPDATE connector_instances SET source_binding_json = ? WHERE connector_instance_id = ? RETURNING connector_instance_id", ["invalid-json", A().connectionId]);
+	try {
+		const foreign = await b.rs(path);
+		const missing = await b.rs(path.replace(A().connectionId, "missing-unmapped-connection"));
+		assert.equal(missing.status, 404);
+		assert.equal(foreign.status, missing.status, "foreign row was loaded and mapped");
+	} finally {
+		await sqlAll("UPDATE connector_instances SET source_binding_json = ? WHERE connector_instance_id = ? RETURNING connector_instance_id", [row.source_binding_json, A().connectionId]);
+	}
+});
+
+peopleTest("sign-out-removes-this-browsers-push-registration", async () => {
+	const a = actAs(world, personActor(world, "A"));
+	const endpoint = "https://push.example.invalid/sub/shared-browser";
+	const registration = { subscription: { endpoint, keys: { auth: "fixture-auth", p256dh: "fixture-key" } } };
+	assert.equal((await a.as("/_ref/web-push/subscriptions", { method: "POST", body: registration })).status, 201, "control: A registers the browser");
+	const cookie = await signInAs(world.asUrl, "ada", OWNER_PASSWORD);
+	const logout = await fetch(`${world.asUrl}/owner/logout`, {
+		method: "POST", body: JSON.stringify({ endpoint }), headers: { Accept: "application/json", "Content-Type": "application/json", Cookie: cookie },
+	});
+	assert.equal(logout.status, 204, "control: A signs out");
+	try {
+		const bCookie = await signInAs(world.asUrl, "bea", B_PASSWORD);
+		const bRegistration = await fetch(`${world.asUrl}/_ref/web-push/subscriptions`, {
+			method: "POST", body: JSON.stringify(registration), headers: { "Content-Type": "application/json", Cookie: bCookie },
+		});
+		assert.equal(bRegistration.status, 201, "control: B signs in and registers the same browser");
+		const store = createWebPushSubscriptionStore();
+		const config = { enabled: true as const, privateKey: "fixture", publicKey: "fixture", subject: "mailto:test@example.invalid", unavailableReason: null };
+		const delivered: string[] = [];
+		const sender = async (subscription: { endpoint: string }) => { delivered.push(subscription.endpoint); };
+		await fanoutTestWebPush({ config, ownerSubjectId: A().subject, sender, store });
+		const deliveredToA = delivered.includes(endpoint);
+		assert.ok(delivered.includes(A().pushEndpoint), "control: A still receives alerts on another device");
+		delivered.length = 0;
+		await fanoutTestWebPush({ config, ownerSubjectId: B().subject, sender, store });
+		assert.ok(delivered.includes(endpoint), "control: B's alert reaches the shared browser");
+		assert.equal(deliveredToA, false, "sign-out left this browser's push registration active for A");
+	} finally {
+		await asB().as("/_ref/web-push/subscriptions", { method: "DELETE", body: { endpoint } });
+		await a.as("/_ref/web-push/subscriptions", { method: "DELETE", body: { endpoint } });
+	}
+});
+
+test("push registration does not reveal another person's existing endpoint", async () => {
+	const a = actAs(world, personActor(world, "A"));
+	const before = await a.as("/_ref/web-push/subscriptions");
+	assert.equal(before.status, 200);
+	assert.ok(before.text.includes(A().pushEndpoint), "control: A owns the endpoint");
+	const register = (endpoint: string) => asB().as("/_ref/web-push/subscriptions", {
+		method: "POST", body: { subscription: { endpoint, keys: { auth: "fixture-auth", p256dh: "fixture-key" } } },
+	});
+	const fresh = await register("https://push.example.invalid/sub/review-new-b");
+	const existing = await register(A().pushEndpoint);
+	assert.equal(fresh.status, 201, "control: B can register a fresh endpoint");
+	assert.equal(existing.status, fresh.status, "registration reveals another person's prior endpoint");
+	const normalized = (body: unknown) => {
+		const result = structuredClone(body) as { subscription: Record<string, unknown> };
+		for (const field of ["id", "endpoint", "endpoint_redacted", "created_at", "updated_at"]) delete result.subscription[field];
+		return result;
+	};
+	assert.deepEqual(normalized(existing.body), normalized(fresh.body), "the responses differ beyond B's own endpoint and new metadata");
+	const after = await a.as("/_ref/web-push/subscriptions");
+	assert.deepEqual(after.body, before.body, "B must not move or change A's subscription");
+});
+
+test("historical ownership cannot authorize another person's live run", async () => {
+	const run = "run_history_live_collision";
+	await emitSpineEvent({
+		data: { boot_epoch: "00000000-0000-4000-8000-000000000099", connector_instance_id: A().connectionId, seq: 1 }, event_type: "run.started",
+		object_id: run, object_type: "run", run_id: run, status: "started",
+	});
+	assert.equal((await listSpineEventsPage("run", run, { limit: 1, subjectId: A().subject })).events.length, 1);
+	const controller = world.server.controller as unknown as {
+		getActiveRunOwnerSubjectId: (id: string) => string | null;
+		getPendingInteraction: (id: string) => unknown;
+		respondToInteraction: (...args: unknown[]) => unknown;
+	};
+	const previous = {
+		getActiveRunOwnerSubjectId: controller.getActiveRunOwnerSubjectId,
+		getPendingInteraction: controller.getPendingInteraction,
+		respondToInteraction: controller.respondToInteraction,
+	};
+	let responses = 0;
+	controller.getActiveRunOwnerSubjectId = (id) => id === run ? B().subject : null;
+	controller.getPendingInteraction = (id) => id === run ? {
+		connector_id: B().connectorId, interaction_id: "b-private-interaction", kind: "otp", run_id: run,
+	} : null;
+	controller.respondToInteraction = () => { responses++; return { status: "success" }; };
+	try {
+		assert.equal((await asB().as(`/_ref/inbox/${run}.json`)).status, 200, "control: B owns the live interaction");
+		const a = actAs(world, personActor(world, "A"));
+		const foreign = await a.as(`/_ref/inbox/${run}.json`);
+		const absent = await a.as("/_ref/inbox/run_missing_collision.json");
+		assert.equal(foreign.status, absent.status, "historical A event must not authorize B's live interaction");
+		assert.ok(!foreign.text.includes("b-private-interaction"));
+		const answer = await a.as(`/_ref/runs/${run}/interaction`, { method: "POST", body: { interaction_id: "b-private-interaction", status: "success" } });
+		assert.equal(answer.status, 404);
+		assert.equal(responses, 0);
+	} finally {
+		Object.assign(controller, previous);
+	}
+});
+
+test("both recovery exports require a fresh admin proof and reject mixed credentials without CSRF", async () => {
+	const dataDir = process.env.PDPP_DATA_DIR;
+	assert.ok(dataDir);
+	const commandDir = join(dataDir, "recovery-export-commands");
+	const resultDir = join(dataDir, "recovery-export-results");
+	await mkdir(commandDir, { recursive: true });
+	await mkdir(resultDir, { recursive: true });
+	const watcher = watch(commandDir, (_event, name) => {
+		if (!name?.endsWith(".json")) return;
+		void readFile(join(commandDir, name), "utf8").then(async (text) => {
+			const command = JSON.parse(text) as { commandId: string };
+			await writeFile(join(resultDir, name), JSON.stringify({ commandId: command.commandId, status: "succeeded", code: "fixture-code", expiresAt: new Date(Date.now() + 60_000).toISOString() }));
+		}).catch(() => {});
+	});
+	const key = process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY;
+	process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY = "test-recovery-kit-key";
+	const request = (path: string, token: string, password?: string, cookie?: string) => fetch(`${world.rsUrl}${path}`, {
+		body: JSON.stringify(password === undefined ? {} : { currentPassword: password }), method: "POST",
+		headers: { Accept: "application/json", "Content-Type": "application/json", Authorization: `Bearer ${token}`, ...(cookie ? { Cookie: cookie } : {}) },
+		signal: AbortSignal.timeout(5000),
+	});
+	try {
+		const failures: string[] = [];
+		for (const route of ["/v1/owner/recovery-key/export", "/v1/owner/recovery-kit/export"]) {
+			const nonadmin = await request(route, B().ownerToken, "anything");
+			const noProof = await request(route, A().ownerToken);
+			const wrongProof = await request(route, A().ownerToken, "incorrect password");
+			const proven = await request(route, A().ownerToken, OWNER_PASSWORD);
+			const mixed = await request(route, A().app.accessToken, OWNER_PASSWORD, A().sessionCookie);
+			const mixedOwner = await request(route, A().ownerToken, OWNER_PASSWORD, A().sessionCookie);
+			if (nonadmin.status !== 403) failures.push(`${route}: non-admin got ${nonadmin.status}`);
+			if (noProof.status !== 403) failures.push(`${route}: no proof got ${noProof.status}`);
+			if (wrongProof.status !== 403) failures.push(`${route}: incorrect proof got ${wrongProof.status}`);
+			if (proven.status !== 200) failures.push(`${route}: valid proof got ${proven.status}`);
+			if (mixed.status !== 403) failures.push(`${route}: mixed app/cookie got ${mixed.status}`);
+			if (mixedOwner.status !== 403) failures.push(`${route}: mixed owner/cookie without CSRF got ${mixedOwner.status}`);
+		}
+		assert.deepEqual(failures, []);
+	} finally {
+		watcher.close();
+		if (key === undefined) delete process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY;
+		else process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY = key;
+	}
+});
+
+test("console recovery export uses the current person's session after another warms the bearer cache", async () => {
+	const key = process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY;
+	process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY = "test-recovery-kit-key";
+	try {
+		consoleHarness.ownerToken.clearOwnerToken();
+		await consoleHarness.asRequest("A", () => consoleHarness.ownerToken.getOwnerToken());
+		const denied = await consoleHarness.asRequest("B", () => consoleHarness.exportRecoveryKitAction(OWNER_PASSWORD));
+		consoleHarness.ownerToken.clearOwnerToken();
+		await consoleHarness.asRequest("B", () => consoleHarness.ownerToken.getOwnerToken());
+		const allowed = await consoleHarness.asRequest("A", () => consoleHarness.exportRecoveryKitAction(OWNER_PASSWORD));
+		assert.equal(denied.ok, false, "non-admin must not export using the cached admin bearer");
+		assert.equal(allowed.ok, true, "admin export must use their own session");
+		assert.ok(allowed.code, "admin receives a recovery kit");
+	} finally {
+		consoleHarness.ownerToken.clearOwnerToken();
+		if (key === undefined) delete process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY;
+		else process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY = key;
+	}
+});
+
+peopleTest("review-10-live-token-belongs-to-its-active-maker", async () => {
+	const a = actAs(world, personActor(world, "A"));
+	const minted = await a.as("/_ref/owner-live/sessions", { method: "POST" });
+	assert.equal(minted.status, 201, "control: A can mint a live token");
+	const path = (minted.body as { events_path: string }).events_path;
+	assert.ok(path.startsWith("/_ref/owner-live/"));
+	const attach = async (cookie: string) => {
+		const response = await fetch(`${world.asUrl}${path}`, {
+			headers: { Accept: "text/event-stream", Cookie: cookie },
+			signal: AbortSignal.timeout(5000),
+		});
+		await response.body?.cancel();
+		return response.status;
+	};
+	assert.equal(await attach(A().sessionCookie), 200, "control: A can attach their own token");
+	const foreignStatus = await attach(B().sessionCookie);
+	let removedStatus: number;
+	await sqlAll("UPDATE people SET removed_at = ? WHERE subject_id = ? RETURNING subject_id", [1, A().subject]);
+	try {
+		removedStatus = await attach(B().sessionCookie);
+	} finally {
+		await sqlAll("UPDATE people SET removed_at = NULL WHERE subject_id = ? RETURNING subject_id", [A().subject]);
+	}
+	assert.deepEqual(
+		[foreignStatus, removedStatus].filter((status) => status === 200),
+		[],
+		"live attach token is usable by another person or after its owner was removed",
+	);
+});
+
+test("an owner can inspect, answer and cancel a just-started run before its first spine event", async () => {
+	const controller = world.server.controller as unknown as {
+		getActiveRunOwnerSubjectId: (id: string) => string | null;
+		findActiveRunByRunId: (id: string) => unknown;
+		getPendingInteraction: (id: string) => unknown;
+		respondToInteraction: (...args: unknown[]) => unknown;
+		cancelRun: (...args: unknown[]) => unknown;
+	};
+	const previous = {
+		getActiveRunOwnerSubjectId: controller.getActiveRunOwnerSubjectId,
+		findActiveRunByRunId: controller.findActiveRunByRunId,
+		getPendingInteraction: controller.getPendingInteraction,
+		respondToInteraction: controller.respondToInteraction,
+		cancelRun: controller.cancelRun,
+	};
+	const run = "run_just_started_without_spine";
+	let cancelled = 0;
+	controller.getActiveRunOwnerSubjectId = (id) => id === run ? A().subject : null;
+	controller.findActiveRunByRunId = (id) => id === run ? {
+		connector_id: A().connectorId, connector_instance_id: A().connectionId, run_id: run,
+		started_at: "2026-01-01T00:00:00Z", trace_id: "trace_just_started",
+	} : null;
+	controller.getPendingInteraction = (id) => id === run ? {
+		connector_id: A().connectorId, interaction_id: "interaction_just_started", kind: "otp", run_id: run,
+	} : null;
+	controller.respondToInteraction = () => ({ status: "success" });
+	controller.cancelRun = (id, subject) => { assert.equal(id, run); assert.equal(subject, A().subject); cancelled++; return { run_id: run, status: "cancel_requested" }; };
+	const a = actAs(world, personActor(world, "A"));
+	const b = asB();
+	try {
+		assert.equal((await listSpineEventsPage("run", run, { limit: 1, subjectId: A().subject })).events.length, 0);
+		assert.equal((await a.as(`/_ref/runs/${run}`)).status, 200);
+		assert.equal((await a.as(`/_ref/runs/${run}/interaction`, { method: "POST", body: { interaction_id: "interaction_just_started", status: "success" } })).status, 202);
+		const foreign = await b.as(`/_ref/runs/${run}/cancel`, { method: "POST" });
+		const absent = await b.as("/_ref/runs/run_missing_just_started/cancel", { method: "POST" });
+		assert.equal(foreign.status, absent.status);
+		const normalizedError = (body: unknown, id: string) => {
+			const error = { ...(body as { error: Record<string, unknown> }).error };
+			delete error.request_id;
+			return JSON.stringify(error).replaceAll(id, "<run>");
+		};
+		assert.equal(normalizedError(foreign.body, run), normalizedError(absent.body, "run_missing_just_started"));
+		assert.equal(cancelled, 0);
+		assert.equal((await a.as(`/_ref/runs/${run}/cancel`, { method: "POST" })).status, 202);
+		assert.equal(cancelled, 1);
+	} finally {
+		Object.assign(controller, previous);
+	}
+});
+
+peopleTest("review-12-saved-explore-views-do-not-survive-sign-out", async () => {
+	const savedViewsUrl = new URL("../../apps/console/src/app/(console)/explore/explore-saved-views.ts", import.meta.url);
+	const { parseSavedViews, SAVED_VIEWS_STORAGE_KEY } = await import(savedViewsUrl.href);
+	const storage = new Map<string, string>();
+	storage.set(SAVED_VIEWS_STORAGE_KEY, JSON.stringify([{ id: "private", name: "A private view", href: "/explore?q=private" }]));
+	assert.equal(parseSavedViews(storage.get(SAVED_VIEWS_STORAGE_KEY) ?? null)[0]?.name, "A private view", "control: A sees the saved view");
+	const cookie = await signInAs(world.asUrl, "ada", OWNER_PASSWORD);
+	const logout = await fetch(`${world.asUrl}/owner/logout`, {
+		body: "{}", headers: { Accept: "application/json", "Content-Type": "application/json", Cookie: cookie }, method: "POST",
+	});
+	assert.equal(logout.status, 204, "control: A signs out");
+	if (/"storage"/i.test(logout.headers.get("clear-site-data") ?? "")) storage.clear();
+	assert.equal((await asB().as("/_ref/connections")).status, 200, "control: B is signed in");
+	const views = parseSavedViews(storage.get(SAVED_VIEWS_STORAGE_KEY) ?? null);
+	assert.equal(views.length, 0, "B sees A's saved Explore view after sign-out");
+});
+
+peopleTest("review-13-semantic-query-cache-separates-people", async () => {
+	const previous = getSemanticBackend();
+	const base = makeStubBackend();
+	let embeddings = 0;
+	configureSemanticBackend({ ...base, embedQuery: (query) => { embeddings++; return base.embedQuery(query); } });
+	const a = actAs(world, credentialActor("A", A().subject, "owner_token"));
+	const b = actAs(world, credentialActor("B", B().subject, "owner_token"));
+	try {
+		const path = "/v1/search/semantic?q=review-thirteen-private-query";
+		assert.equal((await a.rs(path)).status, 200, "control: A can search");
+		assert.equal((await a.rs(path)).status, 200, "control: A can repeat the search");
+		assert.equal(embeddings, 1, "control: repeated searches for A reuse A's embedding");
+		assert.equal((await b.rs(path)).status, 200, "control: B can search");
+		assert.equal(embeddings, 2, "B reused A's cached query embedding");
+	} finally {
+		configureSemanticBackend(previous);
+	}
+});
+
+peopleTest("review-8-deployment-requires-admin", async () => {
+	const admin = actAs(world, personActor(world, "A"));
+	assert.equal((await admin.as("/_ref/deployment")).status, 200, "control: admin can read deployment");
+	const response = await asB().as("/_ref/deployment");
+	assert.equal(response.status, 403, "non-admin can read deployment progress");
+});
+
+peopleTest("review-8-provider-app-settings-require-admin", async () => {
+	const admin = actAs(world, personActor(world, "A"));
+	const manifest = readShippedManifests().find((entry) => entry.file === "google_calendar.json");
+	assert.ok(manifest);
+	await registerConnector(manifest.manifest as Record<string, unknown>);
+	const previousKey = process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY;
+	process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY = "people-provider-settings-test-key";
+	const group = "shared-google-oauth-app";
+	const store = world.backend === "postgres" ? createPostgresProviderAppConfigStore() : createSqliteProviderAppConfigStore();
+	const path = `/_ref/provider-app-config?identity_group=${group}`;
+	const post = (client: ReturnType<typeof actAs>, value: string, secret: string) => client.as("/_ref/provider-app-config", {
+		method: "POST", body: { identity_group: group, values: { client_id: value, client_secret: secret } },
+	});
+	try {
+		assert.equal((await admin.as(path)).status, 200, "control: admin can read provider settings");
+		const initial = await post(admin, "admin-fixture", "admin-secret");
+		assert.equal(initial.status, 200, `control: admin can write provider settings: ${initial.text}`);
+		const read = await asB().as(path);
+		const write = await post(asB(), "non-admin-fixture", "non-admin-secret");
+		const value = await store.get({ identityGroup: group, logicalKey: "client_id" });
+		const secret = await store.get({ identityGroup: group, logicalKey: "client_secret" });
+		const violations = [
+			...(secret === "admin-secret" ? [] : ["write changed the shared client secret"]),
+			...(read.status === 403 ? [] : [`read returned ${read.status}`]),
+			...(write.status === 403 ? [] : [`write returned ${write.status}`]),
+			...(value === "admin-fixture" ? [] : ["write changed the shared client ID"]),
+		];
+		assert.deepEqual(violations, [], `non-admin can access shared provider settings: ${violations.join(", ")}`);
+	} finally {
+		await store.delete({ identityGroup: group, logicalKey: "client_id" });
+		await store.delete({ identityGroup: group, logicalKey: "client_secret" });
+		if (previousKey === undefined) delete process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY;
+		else process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY = previousKey;
+	}
+});
+
+async function withInstalledGmail(fn: () => Promise<void>) {
+	const store = createConnectorInstallStore();
+	const connectorId = A().connectorId;
+	const previous = await store.getActive(connectorId);
+	await store.activate({
+		activatedAt: "2026-01-01T00:00:00.000Z", bindings: {}, configDigest: "test", connectorId,
+		digest: "test", entrypointPath: "test", entrypointSha256: "test", manifest: { connector_id: connectorId },
+		manifestPath: "test", manifestSha256: "test", provenancePath: "test", provenanceSha256: "test",
+		registry: "ghcr.io", repository: "test", root: "test", tier: null, version: null,
+	});
+	try { await fn(); }
+	finally {
+		if (previous) await store.activate(previous);
+		else await store.deactivate(connectorId);
+	}
+}
+
+peopleTest("review-8-uninstall-does-not-disclose-foreign-run", async () => {
+	await withInstalledGmail(async () => {
+		const run = "review-8-private-run";
+		await sqlAll("INSERT INTO controller_active_runs(connector_instance_id, connector_id, run_id, trace_id, scenario_id, started_at) VALUES (?, ?, ?, ?, ?, ?) RETURNING run_id", ["review-8-instance", A().connectorId, run, "trace-review-8", "scenario-review-8", "2026-01-01T00:00:00Z"]);
+		try {
+			const b = actAs(world, credentialActor("B", B().subject, "owner_token"));
+			const response = await b.rs("/v1/owner/connector-install/uninstall", { method: "POST", body: { connector_key: A().connectorId } });
+			assert.equal(response.status, 409, `control: uninstall is refused while a run is active: ${response.text}`);
+			assert.ok(!response.text.includes(run), "uninstall disclosed another person's active run");
+		} finally {
+			await sqlAll("DELETE FROM controller_active_runs WHERE run_id = ? RETURNING run_id", [run]);
+		}
+	});
+});
+
+peopleTest("review-8-uninstall-does-not-disclose-source-count", async () => {
+	await withInstalledGmail(async () => {
+		const b = actAs(world, credentialActor("B", B().subject, "owner_token"));
+		const response = await b.rs("/v1/owner/connector-install/uninstall", { method: "POST", body: { connector_key: A().connectorId } });
+		assert.equal(response.status, 409, `control: uninstall is refused while sources exist: ${response.text}`);
+		assert.doesNotMatch(response.text, /\b\d+ sources? still use/, "uninstall disclosed the number of sources");
+	});
+});
+
+test("recovery kit export requires an active admin owner bearer", async () => {
+	const key = process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY;
+	process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY = "test-recovery-kit-key";
+	const a = actAs(world, credentialActor("A", A().subject, "owner_token"));
+	const b = actAs(world, credentialActor("B", B().subject, "owner_token"));
+	const path = "/v1/owner/recovery-kit/export";
+	try {
+		assert.equal((await a.rs(path, { method: "POST", body: { currentPassword: OWNER_PASSWORD } })).status, 200);
+		assert.equal((await b.rs(path, { method: "POST", body: { currentPassword: OWNER_PASSWORD } })).status, 403);
+		const login = await fetch(`${world.asUrl}/owner/login`, { headers: { Accept: "text/html" } });
+		const csrfCookie = login.headers.getSetCookie().find((cookie) => cookie.startsWith("pdpp_owner_csrf="))?.split(";")[0];
+		const csrf = (await login.text()).match(/name="_csrf" value="([^"]+)"/)?.[1];
+		assert.ok(csrfCookie && csrf, "control: sign-in page supplies a CSRF pair");
+		const sessionExport = (session: string, token: string) => fetch(`${world.rsUrl}${path}`, {
+			body: JSON.stringify({ _csrf: token, currentPassword: OWNER_PASSWORD }), method: "POST",
+			headers: { Accept: "application/json", "Content-Type": "application/json", Cookie: `${session}; ${csrfCookie}` },
+		});
+		assert.equal((await sessionExport(A().sessionCookie, csrf)).status, 200, "active admin session can export");
+		assert.equal((await sessionExport(B().sessionCookie, csrf)).status, 403, "non-admin session cannot export");
+		assert.equal((await sessionExport(A().sessionCookie, "invalid")).status, 403, "session export checks CSRF");
+		await sqlAll("UPDATE people SET removed_at = ? WHERE subject_id = ? RETURNING subject_id", [1, A().subject]);
+		assert.equal((await a.rs(path, { method: "POST", body: { currentPassword: OWNER_PASSWORD } })).status, 401);
+	} finally {
+		await sqlAll("UPDATE people SET removed_at = NULL WHERE subject_id = ? RETURNING subject_id", [A().subject]);
+		if (key === undefined) delete process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY;
+		else process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY = key;
+	}
+});
+
+test("pending run interactions are available only to their owner", async () => {
+	const controller = world.server.controller as unknown as {
+		getActiveRunOwnerSubjectId: (runId: string) => string | null;
+		getPendingInteraction: (runId: string) => unknown;
+		respondToInteraction: (...args: unknown[]) => unknown;
+	};
+	const previous = {
+		getActiveRunOwnerSubjectId: controller.getActiveRunOwnerSubjectId,
+		getPendingInteraction: controller.getPendingInteraction,
+		respondToInteraction: controller.respondToInteraction,
+	};
+	const run = "run_pending_isolation";
+	let responses = 0;
+	controller.getActiveRunOwnerSubjectId = (id) => id === run ? A().subject : null;
+	controller.getPendingInteraction = (id) => id === run
+		? { connector_id: "gmail", interaction_id: "interaction-private", kind: "otp", run_id: run }
+		: null;
+	controller.respondToInteraction = () => { responses++; return { status: "success" }; };
+	const a = actAs(world, personActor(world, "A"));
+	const b = asB();
+	const calls = [
+		{ path: `/_ref/inbox/${run}.json` },
+		{ path: `/_ref/inbox/${run}` },
+		{ path: `/_ref/inbox/${run}/respond`, method: "POST", body: { interaction_id: "interaction-private", data_json: "{}" } },
+		{ path: `/_ref/inbox/${run}/dismiss`, method: "POST", body: { interaction_id: "interaction-private" } },
+		{ path: `/_ref/runs/${run}/interaction`, method: "POST", body: { interaction_id: "interaction-private", status: "success" } },
+		{ path: `/_ref/runs/${run}/run-interaction-stream/reach-failure`, method: "POST", body: { interaction_id: "wrong" } },
+	] as const;
+	try {
+		assert.equal((await a.as(`/_ref/inbox/${run}.json`)).status, 200);
+		assert.equal((await b.as(`/_ref/inbox/${run}.json`)).status, 404);
+		assert.equal((await b.as(`/_ref/inbox/${run}`)).status, 404);
+		assert.equal((await b.as(`/_ref/inbox/${run}/respond`, { method: "POST", body: { interaction_id: "interaction-private" } })).status, 404);
+		assert.equal((await b.as(`/_ref/inbox/${run}/dismiss`, { method: "POST", body: { interaction_id: "interaction-private" } })).status, 404);
+		assert.equal((await b.as(`/_ref/runs/${run}/interaction`, { method: "POST", body: { interaction_id: "interaction-private", status: "success" } })).status, 404);
+		assert.equal((await b.as(`/_ref/runs/${run}/run-interaction-stream/reach-failure`, { method: "POST", body: { interaction_id: "wrong" } })).status, 404);
+		for (const { path, ...init } of calls) {
+			const foreign = await b.as(path, init);
+			const absent = await b.as(path.replace(run, "unknown-run"), init);
+			assert.equal(foreign.status, 404, path);
+			assert.equal(foreign.status, absent.status, path);
+			assert.equal((foreign.body as { error: { code: string } }).error.code, (absent.body as { error: { code: string } }).error.code);
+			assert.ok(!foreign.text.includes("interaction-private"));
+		}
+		assert.equal(responses, 0);
+		assert.equal((await a.as(`/_ref/runs/${run}/interaction`, { method: "POST", body: { interaction_id: "interaction-private", status: "success" } })).status, 202);
+		assert.equal(responses, 1);
+	} finally {
+		controller.getActiveRunOwnerSubjectId = previous.getActiveRunOwnerSubjectId;
+		controller.getPendingInteraction = previous.getPendingInteraction;
+		controller.respondToInteraction = previous.respondToInteraction;
+	}
+});
 
 /** Names from A's objects that must never appear in an answer given to B. */
 function leakedFromA(text: string): string[] {
@@ -102,6 +572,74 @@ peopleTest("P1-console-bearer-belongs-to-the-asking-person", async () => {
 		text.includes(B().connectionId),
 		"after the fix, B's bearer must read B's own connection",
 	);
+});
+
+// Exercise each console transport with a real cached token. The downstream response
+// is stubbed so unavailable search backends do not hide which bearer was sent;
+// the reference server's real token store resolves that bearer to its person.
+async function consoleBearerSubject(path: string, invoke: () => Promise<unknown>): Promise<string | null | undefined> {
+	consoleHarness.ownerToken.clearOwnerToken();
+	await consoleHarness.asRequest("A", () => consoleHarness.ownerToken.getOwnerToken());
+	const originalFetch = globalThis.fetch;
+	let bearer: string | undefined;
+	globalThis.fetch = async (input, init) => {
+		const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+		if (url.origin === world.rsUrl && url.pathname === path) {
+			bearer = new Headers(init?.headers).get("authorization")?.replace(/^Bearer /, "");
+			return Response.json({ data: [], warnings: [] });
+		}
+		return originalFetch(input, init);
+	};
+	try {
+		await consoleHarness.asRequest("B", invoke);
+	} finally {
+		globalThis.fetch = originalFetch;
+		consoleHarness.ownerToken.clearOwnerToken();
+	}
+	assert.ok(bearer, `control: console sent a bearer to ${path}`);
+	const token = await introspect(bearer);
+	assert.equal(token.active, true, "control: outbound bearer is active");
+	return token.subject_id;
+}
+
+const consoleLibUrl = new URL("../../apps/console/src/app/(console)/lib/", import.meta.url);
+async function consoleReaders() {
+	const rsPath: string = new URL("rs-client.ts", consoleLibUrl).href;
+	const configPath: string = new URL("connection-config-client.ts", consoleLibUrl).href;
+	const rs = await import(rsPath) as {
+		queryRecords: (connector: string, stream: string) => Promise<unknown>;
+		searchRecordsLexical: (q: string) => Promise<unknown>;
+		searchRecordsSemantic: (q: string) => Promise<unknown>;
+		searchRecordsHybrid: (q: string) => Promise<unknown>;
+	};
+	const config = await import(configPath) as { getConnectionConfig: (id: string) => Promise<unknown> };
+	return { ...rs, ...config };
+}
+
+peopleTest("console-connection-config-bearer-belongs-to-caller", async () => {
+	const client = await consoleReaders();
+	const subject = await consoleBearerSubject(`/v1/owner/connections/${B().connectionId}/config`, () => client.getConnectionConfig(B().connectionId));
+	assert.equal(subject, B().subject, "connection config used another person's bearer");
+});
+peopleTest("console-stream-bearer-belongs-to-caller", async () => {
+	const client = await consoleReaders();
+	const subject = await consoleBearerSubject("/v1/streams/messages/records", () => client.queryRecords(B().connectorId, "messages"));
+	assert.equal(subject, B().subject, "stream read used another person's bearer");
+});
+peopleTest("console-lexical-search-bearer-belongs-to-caller", async () => {
+	const client = await consoleReaders();
+	const subject = await consoleBearerSubject("/v1/search", () => client.searchRecordsLexical("fixture"));
+	assert.equal(subject, B().subject, "lexical search used another person's bearer");
+});
+peopleTest("console-semantic-search-bearer-belongs-to-caller", async () => {
+	const client = await consoleReaders();
+	const subject = await consoleBearerSubject("/v1/search/semantic", () => client.searchRecordsSemantic("fixture"));
+	assert.equal(subject, B().subject, "semantic search used another person's bearer");
+});
+peopleTest("console-hybrid-search-bearer-belongs-to-caller", async () => {
+	const client = await consoleReaders();
+	const subject = await consoleBearerSubject("/v1/search/hybrid", () => client.searchRecordsHybrid("fixture"));
+	assert.equal(subject, B().subject, "hybrid search used another person's bearer");
 });
 
 // P2. Consent resolves the configured install owner, not the person signed in.
@@ -193,8 +731,9 @@ peopleTest(
 			client_id: string;
 		};
 		const { createHash, randomBytes } = await import("node:crypto");
+		const verifier = randomBytes(32).toString("base64url");
 		const challenge = createHash("sha256")
-			.update(randomBytes(32).toString("base64url"))
+			.update(verifier)
 			.digest("base64url");
 		const query = new URLSearchParams({
 			client_id: clientId,
@@ -204,6 +743,63 @@ peopleTest(
 			response_type: "code",
 			state: "people",
 		});
+		const asA = actAs(world, personActor(world, "A"));
+		const aAuthorize = await asA.as(`/oauth/authorize?${query}`);
+		const aChallenge = new URL(aAuthorize.headers.get("location") ?? "", world.asUrl).searchParams.get("challenge");
+		assert.ok(aChallenge, "control: A starts an approval challenge");
+		assert.equal((await asA.as(`/oauth/authorize/consent-challenges/${aChallenge}`)).status, 200, "control: A can review A's challenge");
+		const foreignReview = await asB().as(`/oauth/authorize/consent-challenges/${aChallenge}`);
+		const foreignReject = await asB().as(`/oauth/authorize/consent-challenges/${aChallenge}/reject`, { method: "POST", body: {} });
+		const afterReject = await asA.as(`/oauth/authorize/consent-challenges/${aChallenge}`);
+		const extraViolations = [
+			...([401, 403, 404].includes(foreignReview.status) ? [] : [`B reviewed A's challenge (${foreignReview.status})`]),
+			...([401, 403, 404].includes(foreignReject.status) ? [] : [`B rejected A's challenge (${foreignReject.status})`]),
+			...(afterReject.status === 200 ? [] : ["B changed A's challenge"]),
+		];
+		// Exercise the compatibility form with its real signed CSRF pair.
+		const legacyAuthorize = await asB().as(`/oauth/authorize?${query}`);
+		const legacyChallenge = new URL(legacyAuthorize.headers.get("location") ?? "", world.asUrl).searchParams.get("challenge");
+		assert.ok(legacyChallenge, "control: B starts a legacy approval challenge");
+		const legacyModel = await asB().as(`/oauth/authorize/consent-challenges/${legacyChallenge}`);
+		assert.equal(legacyModel.status, 200, "control: B reads the legacy picker");
+		const legacyPicker = legacyModel.body as HostedMcpConsentChallengeModel;
+		assert.ok(legacyPicker.sources.length, "control: the legacy picker offers sources");
+		const loginPage = await fetch(`${world.asUrl}/owner/login`, { headers: { Cookie: B().sessionCookie } });
+		const csrfCookie = loginPage.headers.getSetCookie().find((value) => value.startsWith("pdpp_owner_csrf="))?.split(";")[0];
+		assert.ok(csrfCookie, "control: sign-in page issues CSRF cookie");
+		const csrf = csrfCookie.slice("pdpp_owner_csrf=".length);
+		const legacyForm = new URLSearchParams({
+			_csrf: csrf, consent_challenge: legacyChallenge, access_mode: "continuous",
+			grant_expiry: legacyPicker.grantExpiry.defaultId, review_digest: legacyPicker.reviewDigest,
+			decision_digest: computeHostedMcpDecisionDigest({ accessMode: "continuous", clientId,
+				grantExpiry: legacyPicker.grantExpiry.defaultId,
+				sources: legacyPicker.sources.map((source) => ({ sourceKey: source.id, streamNames: source.streams.map((stream) => stream.name).sort() })) }),
+		});
+		for (const source of legacyPicker.sources) {
+			legacyForm.append("selection", source.selectionValue);
+			for (const stream of source.streams) legacyForm.append("stream", stream.selectionValue);
+		}
+		const legacyApproval = await fetch(`${world.asUrl}/oauth/authorize/mcp-package`, {
+			method: "POST", body: legacyForm, redirect: "manual",
+			headers: { Accept: "text/html", "Content-Type": "application/x-www-form-urlencoded", Cookie: `${B().sessionCookie}; ${csrfCookie}` },
+		});
+		assert.equal(legacyApproval.status, 302, `control: legacy approval succeeds: ${await legacyApproval.clone().text()}`);
+		const legacyCode = new URL(legacyApproval.headers.get("location") ?? "").searchParams.get("code");
+		assert.ok(legacyCode, "control: legacy form issues a code");
+		const legacyToken = await asB().as("/oauth/token", { method: "POST", body: new URLSearchParams({
+			client_id: clientId, code: legacyCode, code_verifier: verifier, grant_type: "authorization_code", redirect_uri: redirectUri,
+		}), headers: { "Content-Type": "application/x-www-form-urlencoded" } });
+		assert.equal(legacyToken.status, 200, "control: legacy code exchanges");
+		const legacyId = (legacyToken.body as { grant_package_id?: string }).grant_package_id;
+		assert.ok(legacyId, "control: legacy form creates a package");
+		const [legacyGrant] = await sqlAll<{ subject_id: string }>("SELECT subject_id FROM grant_packages WHERE package_id = ?", [legacyId]);
+		assert.ok(legacyGrant, "control: legacy package is stored");
+		if (legacyGrant.subject_id !== B().subject) extraViolations.push(`legacy form issued for ${legacyGrant.subject_id}`);
+		const legacyAccess = await getGrantPackageAccess(legacyId) as { members?: Array<{ connection_id: string | null }> } | null;
+		assert.ok(legacyAccess?.members?.length, "control: legacy package has active members");
+		const legacyMemberIds = legacyAccess.members.map((member) => member.connection_id);
+		if (legacyMemberIds.includes(A().connectionId)) extraViolations.push("legacy form included A's connection");
+		if (!legacyMemberIds.includes(B().connectionId)) extraViolations.push("legacy form omitted B's connection");
 		const authorize = await asB().as(`/oauth/authorize?${query}`);
 		const location = authorize.headers.get("location") ?? "";
 		const challengeId = new URL(location, world.asUrl).searchParams.get(
@@ -221,21 +817,68 @@ peopleTest(
 			200,
 			`control: B must be able to read the consent picker, got ${model.status}`,
 		);
-		const seen = leakedFromA(model.text);
-		assert.equal(
-			seen.length,
-			0,
-			`the authorize picker offered B a connection that is A's: ${seen.join(", ")}`,
-		);
-		assert.ok(
-			model.text.includes(B().connectionId),
-			"after the fix, B's picker must offer B's own connection",
-		);
+		const picker = model.body as HostedMcpConsentChallengeModel;
+		assert.ok(picker.sources.length > 0, "control: picker offers a source for approval");
+		const selected = picker.sources;
+		const approval = await asB().as(`/oauth/authorize/consent-challenges/${challengeId}/accept`, {
+			method: "POST",
+			body: {
+				access_mode: "continuous",
+				decision_digest: computeHostedMcpDecisionDigest({
+					accessMode: "continuous", clientId, grantExpiry: picker.grantExpiry.defaultId,
+					sources: selected.map((source) => ({ sourceKey: source.id, streamNames: source.streams.map((stream) => stream.name).sort() })),
+				}),
+				grant_expiry: picker.grantExpiry.defaultId,
+				review_digest: picker.reviewDigest,
+				source_id: selected.map((source) => source.id),
+				stream: selected.flatMap((source) => source.streams.map((stream) => stream.id)),
+			},
+		});
+		assert.equal(approval.status, 200, `control: B can approve the offered sources: ${approval.text}`);
+		const callback = new URL((approval.body as { redirect_url: string }).redirect_url);
+		const code = callback.searchParams.get("code");
+		assert.ok(code, "approval returns an authorization code");
+		const token = await asB().as("/oauth/token", { method: "POST", body: new URLSearchParams({
+			client_id: clientId, code, code_verifier: verifier, grant_type: "authorization_code", redirect_uri: redirectUri,
+		}), headers: { "Content-Type": "application/x-www-form-urlencoded" } });
+		assert.equal(token.status, 200, `control: approval code can be exchanged: ${token.text}`);
+		const packageId = (token.body as { grant_package_id?: string }).grant_package_id;
+		assert.ok(packageId, "approval creates a grant package");
+		const [grant] = await sqlAll<{ subject_id: string; package_json: string }>("SELECT subject_id, package_json FROM grant_packages WHERE package_id = ?", [packageId]);
+		assert.ok(grant);
+		const access = await getGrantPackageAccess(packageId) as { members?: Array<{ connection_id: string | null }> } | null;
+		assert.ok(access?.members?.length, "control: issued package has active members");
+		const memberIds = access.members.map((member) => member.connection_id);
+		const accessToken = (token.body as { access_token?: string }).access_token;
+		assert.ok(accessToken, "control: exchange returned an access token");
+		const read = async (connectionId: string) => {
+			const response = await fetch(`${world.rsUrl}/mcp`, { method: "POST", headers: {
+				Accept: "application/json, text/event-stream", Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json",
+			}, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: {
+				name: "query_records", arguments: { connection_id: connectionId, stream: "messages", limit: 10 },
+			} }) });
+			assert.equal(response.status, 200, "control: package token reaches MCP");
+			return await response.json() as { result?: { isError?: boolean } };
+		};
+		for (const person of [A(), B()]) {
+			const result = await read(person.connectionId);
+			assert.ok(result.result, "control: MCP returns a tool result");
+			const allowed = result.result?.isError === false || (result.result !== undefined && result.result.isError === undefined);
+			if (allowed !== memberIds.includes(person.connectionId)) extraViolations.push(`token read disagrees with package membership for ${person.subject}`);
+			if (person.subject === A().subject && allowed) extraViolations.push("token read A's connection");
+		}
+		const violations = [
+			...extraViolations,
+			...leakedFromA(model.text).map((value) => `picker offered A's ${value}`),
+			...(model.text.includes(B().connectionId) ? [] : ["picker omitted B's connection"]),
+			...(grant.subject_id === B().subject ? [] : [`approval belonged to ${grant.subject_id}`]),
+			...leakedFromA(JSON.stringify(grant.package_json)).map((value) => `approval included A's ${value}`),
+		];
+		assert.deepEqual(violations, [], `B's picker or approval crossed people: ${violations.join(", ")}`);
 	},
 );
 
-// P4. History and audit reads have no acting-person filter. Lists, details
-// and timelines are separate handlers, so each is read on its own.
+// P4. Check lists, run details and timelines under both browser sessions.
 peopleTest(
 	"P4-activity-and-audit-reads-show-only-the-signed-in-persons",
 	async () => {
@@ -264,17 +907,29 @@ peopleTest(
 			);
 		}
 		const leaks: string[] = [];
-		for (const path of [...lists, ...details]) {
+		for (const path of lists) {
 			const response = await asB().as(path);
 			for (const needle of leakedFromA(response.text)) {
 				leaks.push(`${path} -> ${needle}`);
 			}
 		}
-		assert.equal(
-			leaks.length,
-			0,
-			`B's session read A's activity: ${leaks.join("; ")}`,
-		);
+		assert.equal(leaks.length, 0, `B's session read A's activity: ${leaks.join("; ")}`);
+
+		const detailResponses = await Promise.all(details.map((path) => asB().as(path)));
+		for (const [index, response] of detailResponses.entries()) {
+			assert.equal(response.status, 404, `B's session can read A's activity at ${details[index]}`);
+		}
+
+		const traceId = "trc_people_legacy_unowned";
+		await emitSpineEvent({
+			actor_id: "pdpp_as",
+			actor_type: "authorization_server",
+			event_type: "request.submitted",
+			status: "succeeded",
+			trace_id: traceId,
+		});
+		assert.equal((await asA.as(`/_ref/traces/${traceId}`)).status, 404);
+		assert.equal((await asB().as(`/_ref/traces/${traceId}`)).status, 404);
 	},
 );
 
@@ -388,8 +1043,7 @@ peopleTest(
 	},
 );
 
-// P12. The resource server's webhook routes act for one trusted owner agent,
-// the same for every person's owner token, so subscriptions are not per person.
+// P12. A shared owner-agent client must not confer access across people.
 peopleTest(
 	"P12-resource-server-webhooks-belong-to-the-person-who-made-them",
 	async () => {
@@ -417,6 +1071,10 @@ peopleTest(
 			[403, 404].includes(detail.status),
 			`B reads A's webhook (status ${detail.status})`,
 		);
+		for (const [suffix, method, body] of [["", "PATCH", { enabled: false }], ["/test-event", "POST", {}]] as const) {
+			const attempt = await bToken.rs(`/v1/event-subscriptions/${id}${suffix}`, { method, body });
+			assert.equal(attempt.status, 404, `B could act on A's webhook with ${method}`);
+		}
 		const removed = await bToken.rs(`/v1/event-subscriptions/${id}`, {
 			method: "DELETE",
 		});
@@ -503,10 +1161,15 @@ peopleTest(
 		];
 		for (const path of reads) {
 			const response = await bToken.rs(path);
-			assert.ok(
-				response.status === 403 || response.status === 404,
-				`${path} gave ${response.status}`,
-			);
+			const absent = await bToken.rs(path.replace(a.connectionId, "missing-connection-id"));
+			assert.equal(absent.status, 404, `control: absent connection ${path}`);
+			assert.equal(response.status, absent.status, `${path} reveals whether the connection exists`);
+			const normalizeError = (body: unknown, connectionId: string) => {
+				const error = { ...(body as { error: Record<string, unknown> }).error };
+				delete error.request_id;
+				return JSON.stringify(error).replaceAll(connectionId, "<connection>");
+			};
+			assert.equal(normalizeError(response.body, a.connectionId), normalizeError(absent.body, "missing-connection-id"));
 			assert.deepEqual(
 				leakedFromA(response.text).filter((n) => n !== a.connectionId),
 				[],

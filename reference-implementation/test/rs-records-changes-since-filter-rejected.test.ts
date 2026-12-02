@@ -194,6 +194,7 @@ async function runScenario(backend: Backend): Promise<void> {
 
   try {
     server = await startServer({
+    ownerAuthSubjectId: OWNER_ID,
       asPort: 0,
       ...(backend.databaseUrl ? { databaseUrl: backend.databaseUrl, storageBackend: "postgres" as const } : {}),
       dbPath: ":memory:",

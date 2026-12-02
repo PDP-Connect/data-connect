@@ -181,6 +181,7 @@ interface SchedulerManagerOptions {
   readonly createConnectorInstanceStore: () => ConnectorInstanceStore;
   readonly getLatestConnectorRunSummary: (
     connectorId: string,
+    ownerSubjectId: string,
     status: string,
     connectorInstanceId?: string | null
   ) => Promise<{ last_at?: string | null } | null>;
@@ -518,7 +519,7 @@ export function createRunManagedConnectorViaController(
     // itself never settles: the watchdog (maxRunWallClockMs) force-finalizes
     // the run and resolves the race independently of the raw promise.
     const terminalStatus = await controller.awaitRun(handle.run_id);
-    const terminalEvent = (await getRunTerminalEvent(handle.run_id)) as TerminalEvent | null;
+    const terminalEvent = (await getRunTerminalEvent(handle.run_id, opts.ownerSubjectId)) as TerminalEvent | null;
     return projectManagedControllerTerminalRun(handle, terminalStatus, terminalEvent);
   };
 }
@@ -728,9 +729,9 @@ export function createReferenceSchedulerManager({
       // the back-off gate clear a stale failure streak when a genuine success
       // has occurred since, so automation resumes. Returns null on no success or
       // probe error (never fabricates a success that would suppress back-off).
-      getLastSuccessfulRunAt: async (connectorId, connectorInstanceId) => {
+      getLastSuccessfulRunAt: async (connectorId, connectorInstanceId, scheduledOwnerSubjectId) => {
         try {
-          const summary = await getLatestConnectorRunSummary(connectorId, "succeeded", connectorInstanceId);
+          const summary = await getLatestConnectorRunSummary(connectorId, scheduledOwnerSubjectId, "succeeded", connectorInstanceId);
           const at = summary?.last_at ? Date.parse(summary.last_at) : Number.NaN;
           return Number.isFinite(at) ? at : null;
         } catch (err) {

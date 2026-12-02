@@ -25,6 +25,7 @@ import {
   type RefSpineEventsPageInputPagination,
   type RefSpineRunTerminalStatus,
 } from "../../operations/ref-spine-events-page/index.ts";
+import { ownDataOwner, type ReadAuthority } from "../read-authority.ts";
 import type { MiddlewareHandler, PdppErrorFn } from "./_route-contract.ts";
 
 // Express-shaped surface, structurally typed to avoid pulling in the
@@ -32,6 +33,7 @@ import type { MiddlewareHandler, PdppErrorFn } from "./_route-contract.ts";
 // `server/routes/ref-spine-correlations.ts`.
 
 interface RouteRequest {
+  readonly readAuthority?: ReadAuthority;
   readonly params: Readonly<Record<string, string>>;
   readonly query: Readonly<Record<string, unknown>>;
 }
@@ -58,15 +60,16 @@ export interface MountRefSpineTimelinesContext {
    * returns `null` when the run has no terminal event. Only invoked for
    * `kind === "run"` (trace/grant timelines have no terminal status).
    */
-  getRunTerminalStatus: (runId: string) => Promise<RefSpineRunTerminalStatus | null> | RefSpineRunTerminalStatus | null;
+  getRunTerminalStatus: (runId: string, subjectId: string) => Promise<RefSpineRunTerminalStatus | null> | RefSpineRunTerminalStatus | null;
   handleError: (res: unknown, err: unknown) => void;
   listSpineEventsPage: (
     kind: RefSpineEventsKind,
     id: string,
-    opts: TimelinePageOptions
+    opts: TimelinePageOptions & { subjectId: string }
   ) => Promise<RefSpineEventsPageInputPagination> | RefSpineEventsPageInputPagination;
   pdppError: PdppErrorFn;
   requireOwnerSession: MiddlewareHandler;
+  requireReadAuthority: MiddlewareHandler;
 }
 
 // Mirrors the inline limit policy that previously lived at module scope
@@ -115,7 +118,7 @@ function mountTimeline(
   idParamKey: string,
   notFoundMessage: string
 ): void {
-  app.get(routePath, ctx.requireOwnerSession, async (req: RouteRequest, res: RouteResponse) => {
+  app.get(routePath, ctx.requireOwnerSession, ctx.requireReadAuthority, async (req: RouteRequest, res: RouteResponse) => {
     try {
       // Express route matching guarantees the id param is present whenever
       // this handler fires (the path pattern requires a non-empty segment).
@@ -126,7 +129,8 @@ function mountTimeline(
       if (!opts) {
         return;
       }
-      const page = await ctx.listSpineEventsPage(kind, id, opts);
+      const subjectId = ownDataOwner(req);
+      const page = await ctx.listSpineEventsPage(kind, id, { ...opts, subjectId });
       if (!(page.events.length || opts.cursor)) {
         ctx.pdppError(res, 404, "not_found", notFoundMessage);
         return;
@@ -134,7 +138,7 @@ function mountTimeline(
       // Window-independent run terminal status: resolved from the run's
       // most-recent terminal event (bounded `LIMIT 1`), NOT from this page.
       // Run kind only — trace/grant timelines have no terminal status.
-      const terminalStatus = kind === "run" ? await ctx.getRunTerminalStatus(id) : null;
+      const terminalStatus = kind === "run" ? await ctx.getRunTerminalStatus(id, subjectId) : null;
       const envelope = executeRefSpineEventsPage({
         cursor: opts.cursor,
         id,

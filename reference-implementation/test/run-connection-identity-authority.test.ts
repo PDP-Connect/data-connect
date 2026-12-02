@@ -7,6 +7,7 @@ import Database from "./helpers/sqlite-driver.ts";
 import { emitSpineEvent, listSpineCorrelations, listSpineEventsPage } from "../lib/spine.ts";
 import { runConnector } from "../runtime/index.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { createPeopleStore } from "../server/stores/people-store.ts";
 import { makeTemporaryDbPath } from "./helpers/temp-dir.ts";
 
 const RUN_START_WRITERS = [
@@ -146,10 +147,11 @@ test("historical null spine identity remains readable and unknown", async () => 
     raw.close();
     rawClosed = true;
     initDb(dbPath);
+    await createPeopleStore().adoptInstallOwner("owner_local");
 
-    const timeline = listSpineEventsPage("run", "run_historical", { limit: 10 });
+    const timeline = listSpineEventsPage("run", "run_historical", { subjectId: "owner_local", limit: 10 });
     assert.equal(timeline.events.length, 1, "historical row remains visible through the public run timeline");
-    const projection = (await listSpineCorrelations("run", { limit: 10 })).summaries.find(
+    const projection = (await listSpineCorrelations("run", { subjectId: "owner_local", limit: 10 })).summaries.find(
       (summary) => summary.run_id === "run_historical"
     );
     assert.ok(projection, "historical row remains visible through the public run projection");

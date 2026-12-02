@@ -545,6 +545,9 @@ async function seedPerson(
 }
 
 export interface PeopleWorldOptions {
+	readonly credentialCaptureTest?: boolean;
+	/** Observe A's data before the fixture adds B's data to the same server. */
+	readonly beforeSecondPersonData?: (asUrl: string, a: Person) => Promise<void>;
 	/**
 	 * Keep the sign-in password in the app's own store instead of the
 	 * `PDPP_OWNER_PASSWORD` environment, which is what a real install does and
@@ -646,6 +649,10 @@ export async function startPeopleWorld(
 		await setOwnerPassword(createOwnerPasswordVerifierStore(), OWNER_PASSWORD);
 		if (!postgresUrl) closeDb();
 	}
+	const credentialKey = process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY;
+	if (options.credentialCaptureTest) {
+		process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY = "throwaway-people-capture-fixture";
+	}
 	const server = await startServer({
 		asPort: 0,
 		autoEnrollEligibleSchedules: false,
@@ -658,6 +665,9 @@ export async function startPeopleWorld(
 		quiet: true,
 		rsPort: 0,
 		startClientEventDeliveryWorker: false,
+		...(options.credentialCaptureTest ? {
+			staticSecretCredentialProber: () => Promise.resolve({ ok: true as const, skipped: true as const }),
+		} : {}),
 		storageBackend: postgresUrl ? "postgres" : "sqlite",
 		...(options.webPushSubscriptionStore
 			? { webPushSubscriptionStore: options.webPushSubscriptionStore }
@@ -674,6 +684,13 @@ export async function startPeopleWorld(
 	const rsUrl = `http://localhost:${server.rsPort}`;
 	const close = async () => {
 		await closeTestServer(server);
+		if (options.credentialCaptureTest) {
+			if (credentialKey === undefined) {
+				delete process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY;
+			} else {
+				process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY = credentialKey;
+			}
+		}
 		if (postgresUrl) {
 			await closePostgresStorage();
 		} else {
@@ -711,6 +728,7 @@ export async function startPeopleWorld(
 		const sessionA = await signInAs(asUrl, SIGN_IN_NAMES.A, OWNER_PASSWORD);
 		const sessionB = await signInAs(asUrl, SIGN_IN_NAMES.B, B_PASSWORD);
 		const A = await seedPerson(urls, "A", sessionA, manifest);
+		await options.beforeSecondPersonData?.(asUrl, A);
 		const B = await seedPerson(urls, "B", sessionB, manifest);
 		return {
 			asUrl,

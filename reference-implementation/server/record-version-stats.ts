@@ -52,6 +52,7 @@ interface StreamKey {
 
 /** Optional connector-instance / stream filter for a ground-truth read. */
 interface StreamFilter {
+  subjectId?: string | undefined;
   connectorInstanceId?: string | undefined;
   stream?: string | undefined;
 }
@@ -126,7 +127,7 @@ export function classifyRecordVersionChurn({
 }
 
 function buildGroundTruthWhere(
-  { connectorInstanceId, stream }: StreamFilter = {},
+  { connectorInstanceId, stream, subjectId }: StreamFilter = {},
   dialect: "sqlite" | "postgres" = "sqlite"
 ): { params: string[]; where: string } {
   const clauses: string[] = [];
@@ -139,6 +140,10 @@ function buildGroundTruthWhere(
   if (stream) {
     clauses.push(`stream = ${placeholder()}`);
     params.push(stream);
+  }
+  if (subjectId) {
+    clauses.push(`connector_instance_id IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ${placeholder()})`);
+    params.push(subjectId);
   }
   return {
     params,
@@ -358,8 +363,8 @@ function getRecordVersionStatsStore(): RecordVersionStatsStore {
   };
 }
 
-export async function listRecordVersionGroundTruthStreams({ connectorInstanceId, stream }: StreamFilter = {}) {
-  const rows = await getRecordVersionStatsStore().listGroundTruthStreams({ connectorInstanceId, stream });
+export async function listRecordVersionGroundTruthStreams({ connectorInstanceId, stream, subjectId }: StreamFilter = {}) {
+  const rows = await getRecordVersionStatsStore().listGroundTruthStreams({ connectorInstanceId, stream, subjectId });
   return rows.map(shapeGroundTruthRow);
 }
 

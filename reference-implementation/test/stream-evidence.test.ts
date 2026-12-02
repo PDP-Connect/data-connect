@@ -65,6 +65,7 @@ interface ClosableServer {
 }
 
 interface StartServerOptions {
+  ownerAuthSubjectId?: string;
   asPort?: number;
   dbPath?: string;
   quiet?: boolean;
@@ -259,7 +260,7 @@ interface TestServerHandle {
 }
 
 async function setupServer(): Promise<TestServerHandle> {
-  const server = await typedStartServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
+  const server = await typedStartServer({ ownerAuthSubjectId: "test_user", asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
   const asUrl = `http://localhost:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
   const ownerToken = await issueOwnerToken(asUrl);

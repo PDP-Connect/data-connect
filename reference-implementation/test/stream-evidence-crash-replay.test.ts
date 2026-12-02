@@ -37,12 +37,8 @@ interface ClosableServer {
   stopClientEventDeliveryWorker: () => Promise<void>;
 }
 
-const typedStartServer = startServerUntyped as unknown as (opts: {
-  asPort?: number;
-  dbPath?: string;
-  quiet?: boolean;
-  rsPort?: number;
-}) => Promise<ClosableServer>;
+const typedStartServer = (opts: { asPort?: number; dbPath?: string; quiet?: boolean; rsPort?: number }) =>
+  startServerUntyped({ ...opts, ownerAuthSubjectId: "test_user" }) as unknown as Promise<ClosableServer>;
 
 async function closeServer(server: ClosableServer): Promise<void> {
   server.abortStartupBackfill("test shutdown");

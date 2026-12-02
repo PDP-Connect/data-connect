@@ -622,7 +622,7 @@ test("batch consent gate: approved sources become independent child grants under
     assert.equal(new Set(members.map((member) => member.token_id)).size, 2);
     assert.ok(!members.some((member) => member.token_id === unwrapBody(approved).token));
 
-    const owned = (await listGrantPackagesForOwner({ limit: 50 })) as {
+    const owned = (await listGrantPackagesForOwner({ subjectId: "owner_local", limit: 50 })) as {
       data: { package_id: string; member_count: number }[];
     };
     const listed = owned.data.find((entry) => entry.package_id === unwrapBody(approved).package_id);

@@ -390,8 +390,8 @@ test("resumed GET fails closed when the persisted artifact or digest is corrupt"
     assert.equal(digestMismatch.status, 400, await digestMismatch.text());
 
     getDb()
-      .prepare("UPDATE pending_consents SET approval_review_json = ? WHERE device_code = ?")
-      .run("{not-json", deviceCode);
+      .prepare("UPDATE pending_consents SET approval_review_json = ?, subject_id = ? WHERE device_code = ?")
+      .run("{not-json", "owner_local", deviceCode);
     const malformed = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(requestUri)}`, {
       headers: { Accept: "application/json" },
     });

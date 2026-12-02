@@ -57,6 +57,7 @@ import {
 } from "../runtime/controller.ts";
 import type { RuntimeRunConnectorResult } from "../runtime/index.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { createPeopleStore } from "../server/stores/people-store.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { getDefaultProviderInvalidationProofStore } from "../server/stores/provider-invalidation-proof-store.ts";
 import type {
@@ -138,6 +139,7 @@ function schedulerStore(): SchedulerStore {
 async function freshDb(t: TestContext): Promise<void> {
 	closeDb();
 	initDb(makeTemporaryDbPath("pdpp-sign-in-fence-"));
+	await createPeopleStore().adoptInstallOwner("owner_local");
 	__resetControllerInteractionStateForTests();
 	getDb()
 		.prepare(

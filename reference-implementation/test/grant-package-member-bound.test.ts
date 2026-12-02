@@ -128,11 +128,11 @@ test("a package at the declared bound (256 members) lists and reads", async () =
 	try {
 		const packageId = await issuePackageWithMembers(driver, "at", PAGE_SIZE);
 
-		const detail = await getGrantPackageForOwner(packageId);
+		const detail = await getGrantPackageForOwner(packageId, "owner_local");
 		assert.ok(detail, "the detail route must return the package");
 		assert.equal(detail.member_count, PAGE_SIZE);
 
-		const listed = await listGrantPackagesForOwner({ limit: 10 });
+		const listed = await listGrantPackagesForOwner({ subjectId: "owner_local", limit: 10 });
 		const data = listed.data as { package_id: string; status: string }[];
 		const found = data.find((row) => row.package_id === packageId);
 		assert.ok(found, "the list route must return the package");
@@ -155,7 +155,7 @@ test("a package PAST the declared bound (257 members) still lists and reads", as
 			PAGE_SIZE + 1,
 		);
 
-		const listed = await listGrantPackagesForOwner({ limit: 10 });
+		const listed = await listGrantPackagesForOwner({ subjectId: "owner_local", limit: 10 });
 		const data = listed.data as { package_id: string; status: string }[];
 		const found = data.find((row) => row.package_id === packageId);
 		assert.ok(found, "a 257-member package must not fail the list route");
@@ -165,7 +165,7 @@ test("a package PAST the declared bound (257 members) still lists and reads", as
 		// earlier revision of this test stopped at the list route above, so the
 		// detail route went on throwing SmallEnumerationOverflowError past 256
 		// while the suite stayed green.
-		const detail = await getGrantPackageForOwner(packageId);
+		const detail = await getGrantPackageForOwner(packageId, "owner_local");
 		assert.ok(detail, "a 257-member package must not fail the detail route");
 		assert.equal(detail.member_count, PAGE_SIZE + 1);
 		assert.equal(
@@ -187,7 +187,7 @@ test("the detail route returns members in (added_at, grant_id) order across page
 	await driver.setup();
 	try {
 		const packageId = await issuePackageWithMembers(driver, "order", 600);
-		const detail = await getGrantPackageForOwner(packageId);
+		const detail = await getGrantPackageForOwner(packageId, "owner_local");
 		assert.ok(detail);
 		const children = detail.children as {
 			added_at: string;
@@ -241,7 +241,7 @@ test("paging survives members that share one added_at", async () => {
 			)
 			.run("2026-01-01T00:00:00.000Z", packageId);
 
-		const detail = await getGrantPackageForOwner(packageId);
+		const detail = await getGrantPackageForOwner(packageId, "owner_local");
 		assert.ok(detail);
 		const children = detail.children as { grant_id: string }[];
 		assert.equal(
@@ -274,7 +274,7 @@ test("an oversized package is still revokable", async () => {
 
 		await revokeGrantPackage(packageId);
 
-		const detail = await getGrantPackageForOwner(packageId);
+		const detail = await getGrantPackageForOwner(packageId, "owner_local");
 		assert.ok(detail);
 		assert.equal(detail.status, "revoked");
 		const children = detail.children as { grant_status: string }[];
@@ -325,7 +325,7 @@ test("an oversized package in the LOOKAHEAD row does not fail the visible page",
 		);
 		const visibleId = await issuePackageWithMembers(driver, "visible", 1);
 
-		const listed = await listGrantPackagesForOwner({ limit: 1 });
+		const listed = await listGrantPackagesForOwner({ subjectId: "owner_local", limit: 1 });
 		const data = listed.data as { package_id: string }[];
 		assert.equal(data.length, 1, "limit=1 must return exactly one package");
 		const onlyRow = data[0];

@@ -231,7 +231,7 @@ test("owner-session resumes an exact paused historical_archive connection (200)"
 
     const traceId = resume.resp.headers.get("PDPP-Reference-Trace-Id");
     assert.ok(traceId, "expected a trace id header");
-    const events = listSpineEventsPage("trace", traceId as string, { limit: 20 }).events.filter(
+    const events = listSpineEventsPage("trace", traceId as string, { subjectId: OWNER_SUBJECT_ID, limit: 20 }).events.filter(
       (e) => e.event_type === "owner.connection.resume"
     );
     const succeeded = events.find((e) => e.status === "succeeded");
@@ -314,10 +314,7 @@ test("owner-session resume cannot cross owners (another owner's paused historica
 
     const resume = await postResume(asUrl, cookie, "cin_session_resume_other_owner");
 
-    // The store's namespace resolver reports a cross-owner target as
-    // `connector_instance_owner_mismatch` (403), not a 404 — the row exists,
-    // it just isn't this owner's. Either way, resume must not proceed.
-    assert.equal(resume.status, 403);
+    assert.equal(resume.status, 404);
     const row = await store.get("cin_session_resume_other_owner");
     assert.equal(row?.status, "paused", "a cross-owner resume attempt must not mutate the foreign row");
   });

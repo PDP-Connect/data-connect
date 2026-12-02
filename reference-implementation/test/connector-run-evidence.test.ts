@@ -23,16 +23,12 @@ import {
   getMaximumStalenessSeconds,
 } from "../server/connector-run-evidence.ts";
 import { closeDb, initDb } from "../server/db.ts";
-
-const getLatestConnectorRunSummaryForTest = getLatestConnectorRunSummary as unknown as (
-  connectorId: string,
-  status: string,
-  connectorInstanceId: string
-) => Promise<{ last_at: unknown; status: unknown } | null>;
+import { createPeopleStore } from "../server/stores/people-store.ts";
 
 async function withSpine(fn: () => Promise<void>): Promise<void> {
   initDb();
   try {
+    await createPeopleStore().adoptInstallOwner("owner_local");
     await fn();
   } finally {
     closeDb();
@@ -94,7 +90,7 @@ test("getLatestConnectorRunSummary scopes success evidence to the connector inst
       status: "succeeded",
     });
 
-    const summary = await getLatestConnectorRunSummaryForTest("amazon", "succeeded", "cin_amazon_a");
+    const summary = await getLatestConnectorRunSummary("amazon", "owner_local", "succeeded", "cin_amazon_a");
     assert.equal(summary?.last_at, "2026-08-01T00:00:00.000Z");
   });
 });
