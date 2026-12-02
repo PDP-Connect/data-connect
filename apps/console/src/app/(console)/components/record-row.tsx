@@ -18,10 +18,11 @@ export function RecordRow({ entry, now, underDayHeading = false, clockTime, deta
     ? formatRelative(new Date(entry.displayAt), now)
     : "Unknown time";
   const time = underDayHeading ? null : relativeTime;
+  const second = detail ?? exploreRecordSecond(entry);
   return (
     <Row
       name={<span className="rr-g-record-name">{row.title}</span>}
-      second={detail ?? exploreRecordSecond(entry)}
+      second={<span title={second}>{second}</span>}
       mark={<ConnectorMark connectorId={entry.connectorId} name={row.source} />}
       href={`/sources/${encodeURIComponent(entry.connectionId ?? entry.connectorId)}/${encodeURIComponent(entry.stream)}/${encodeURIComponent(entry.recordId)}`}
       time={
