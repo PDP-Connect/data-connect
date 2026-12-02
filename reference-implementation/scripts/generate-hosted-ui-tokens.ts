@@ -10,6 +10,10 @@
  * The output is checked in because the server ships without the console;
  * test/hosted-ui-tokens.test.ts fails when it is out of date.
  *
+ * The same command writes public/desktop-ui-tokens.generated.css for the
+ * desktop webviews, including the shared type definitions the server loads
+ * separately.
+ *
  *   npm --prefix reference-implementation run refresh:hosted-ui-tokens
  */
 
@@ -18,6 +22,8 @@ import { fileURLToPath } from "node:url";
 
 const INK_CARBON_CSS = new URL("../../apps/console/src/styles/ink-carbon.css", import.meta.url);
 const GRAMMAR_TOKENS_CSS = new URL("../../apps/console/src/styles/grammar-tokens.css", import.meta.url);
+const APPROVAL_TYPE_CSS = new URL("../vendor/brand/styles/tokens/approval-type.css", import.meta.url);
+export const DESKTOP_UI_TOKENS_OUTPUT = new URL("../../public/desktop-ui-tokens.generated.css", import.meta.url);
 export const HOSTED_UI_TOKENS_OUTPUT = new URL("../server/hosted-ui-tokens.generated.css", import.meta.url);
 
 const COMMENT = /\/\*[\s\S]*?\*\//gu;
@@ -95,7 +101,16 @@ ${indent([...inkNarrow, ...grammarNarrow], 2)}
 `;
 }
 
+export function buildDesktopUiTokensCss(): string {
+  return buildHostedUiTokensCss() + "\n" + readFileSync(APPROVAL_TYPE_CSS, "utf8");
+}
+
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-  writeFileSync(HOSTED_UI_TOKENS_OUTPUT, buildHostedUiTokensCss());
-  process.stdout.write(`wrote ${fileURLToPath(HOSTED_UI_TOKENS_OUTPUT)}\n`);
+  for (const [output, css] of [
+    [HOSTED_UI_TOKENS_OUTPUT, buildHostedUiTokensCss()],
+    [DESKTOP_UI_TOKENS_OUTPUT, buildDesktopUiTokensCss()],
+  ] as const) {
+    writeFileSync(output, css);
+    process.stdout.write(`wrote ${fileURLToPath(output)}\n`);
+  }
 }

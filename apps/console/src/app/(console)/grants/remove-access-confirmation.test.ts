@@ -3,7 +3,9 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import React from "react";
+import React, { act } from "react";
+import { JSDOM } from "jsdom";
+import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { RemoveAccessConfirmation, RemoveThisAccess } from "./remove-access-confirmation.tsx";
 
@@ -46,21 +48,22 @@ test("the confirmation posts the named ids with the confirmation field, and Canc
   assert.doesNotMatch(html.replace(/name="grant_id"/g, ""), BANNED);
 });
 
-test("Cancel closes the confirmation without calling the removal action", () => {
+test("Cancel closes the confirmation without calling the removal action", async () => {
   let actionCalls = 0;
   let cancelCalls = 0;
-  const confirmation = RemoveAccessConfirmation({
-    action: () => { actionCalls += 1; },
-    fields: [["package_id", "package-1"]],
-    id: "remove-package",
-    onCancel: () => { cancelCalls += 1; },
-    sentence: "Chat helper will no longer read your data. It keeps what it already read.",
-    submitLabel: "Remove access",
-  });
-  const [, controls] = confirmation.props.children as [unknown, { props: { children: [unknown, { props: { onClick: () => void } }] } }];
-  controls.props.children[1].props.onClick();
-  assert.equal(cancelCalls, 1);
-  assert.equal(actionCalls, 0);
+  const dom = new JSDOM('<div id="root"></div>');
+  const previous = { document: globalThis.document, window: globalThis.window };
+  Object.assign(globalThis, { document: dom.window.document, window: dom.window, IS_REACT_ACT_ENVIRONMENT: true });
+  const root = createRoot(dom.window.document.getElementById("root")!);
+  try {
+    await act(async () => root.render(React.createElement(RemoveAccessConfirmation, {
+      action: () => { actionCalls += 1; }, fields: [["package_id", "package-1"]], id: "remove-package",
+      onCancel: () => { cancelCalls += 1; }, sentence: "Access will be removed.", submitLabel: "Remove access",
+    })));
+    await act(async () => dom.window.document.querySelector<HTMLButtonElement>('button[type="button"]')!.click());
+    assert.equal(cancelCalls, 1);
+    assert.equal(actionCalls, 0);
+  } finally { await act(async () => root.unmount()); Object.assign(globalThis, previous); dom.window.close(); }
 });
 
 test("Remove this access starts closed: a plain button, no form", () => {
@@ -74,4 +77,20 @@ test("Remove this access starts closed: a plain button, no form", () => {
   );
   assert.match(html, /<button[^>]*type="button"[^>]*>[\s\S]*?Remove this access[\s\S]*?<\/button>/);
   assert.doesNotMatch(html, /<form/);
+});
+
+test("a missing access message stays in the open confirmation", async () => {
+  const dom = new JSDOM('<div id="root"></div>', { url: "https://console.example/grants" });
+  const previous = { document: globalThis.document, window: globalThis.window, FormData: globalThis.FormData };
+  Object.assign(globalThis, { document: dom.window.document, window: dom.window, FormData: dom.window.FormData, IS_REACT_ACT_ENVIRONMENT: true });
+  const root = createRoot(dom.window.document.getElementById("root")!);
+  try {
+    await act(async () => root.render(React.createElement(RemoveAccessConfirmation, {
+      action: async () => ({ message: "That access was already removed." }), fields: [["package_id", "missing"]],
+      id: "remove-package", onCancel: noAction, sentence: "Access will be removed.", submitLabel: "Remove access",
+    })));
+    await act(async () => dom.window.document.querySelector("form")!.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true })));
+    assert.equal(dom.window.document.querySelector('[role="alert"]')?.textContent, "That access was already removed.");
+    assert.ok(dom.window.document.querySelector('[role="alertdialog"]'));
+  } finally { await act(async () => root.unmount()); Object.assign(globalThis, previous); dom.window.close(); }
 });

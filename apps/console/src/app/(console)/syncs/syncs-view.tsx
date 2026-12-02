@@ -352,7 +352,7 @@ function RecentSyncRow({
         </span>
       </Link>
       <details className="pb-2 pl-11 text-[13px] text-muted-foreground">
-        <summary className="min-h-11 cursor-pointer py-2">Details</summary>
+        <summary className="min-h-11 cursor-pointer py-2">Sync information</summary>
         <p>Sync ID: <span className="font-mono">{entry.runId}</span></p>
         {entry.duration ? <p>Duration: {entry.duration}</p> : null}
         {sourceStatus ? <p>Sync status: {phrase}</p> : null}
@@ -714,7 +714,7 @@ export function SyncsView({
       />
 
       <details className="mt-6 border-t border-border/70">
-        <summary className="min-h-11 cursor-pointer py-3 text-[13px] text-muted-foreground">Details</summary>
+        <summary className="min-h-11 cursor-pointer py-3 text-[13px] text-muted-foreground">Data source health and setup</summary>
         <div className="grid gap-6 pb-4">
           <HealthBandStrip band={model.band} />
           {model.pendingSetupCards.length > 0 || model.failureCards.length > 0 ? (

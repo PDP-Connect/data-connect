@@ -30,6 +30,7 @@
  */
 
 import assert from "node:assert/strict";
+import "./helpers/configured-console-origin.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";

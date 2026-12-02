@@ -136,12 +136,17 @@ function serializeAuthorizeParams(query: Record<string, unknown>): Record<string
 }
 
 /**
- * Where the owner decides. The console renders the consent screen; this server
- * keeps the protocol. Configured with the console's public origin, defaulting
- * to the composed-mode dev origin the reference topology already assumes.
+ * Where the owner decides. The console renders the consent screen when an
+ * operator or launcher configured its public origin; this server keeps the
+ * protocol. With no configured origin there is no console to send the owner
+ * to, so the caller shows this server's own approval page. Nothing here
+ * guesses an address.
  */
-function consentConsoleUrl(challenge: string): string {
-  const base = process.env.PDPP_REFERENCE_ORIGIN || process.env.CONSOLE_PUBLIC_URL || "http://localhost:3000";
+function consentConsoleUrl(challenge: string): string | null {
+  const base = (process.env.PDPP_REFERENCE_ORIGIN || process.env.CONSOLE_PUBLIC_URL || "").trim();
+  if (!base) {
+    return null;
+  }
   const url = new URL("/consent", base);
   url.searchParams.set("challenge", challenge);
   return url.toString();
@@ -1612,7 +1617,26 @@ export function mountAsAuthorize(app: AppLike, ctx: MountAsAuthorizeContext): vo
             ownerSubjectId,
           },
         });
-        return res.redirect(302, consentConsoleUrl(id));
+        const consoleUrl = consentConsoleUrl(id);
+        if (consoleUrl) {
+          return res.redirect(302, consoleUrl);
+        }
+        // No console is configured: the server's own picker is the approval
+        // page. The form carries the challenge so its POST can issue.
+        return res.send(
+          await renderHostedMcpSourceSelection(
+            ownerSubjectId,
+            { ...authorizeParams, consent_challenge: id },
+            ctx.ensureCsrfToken(req, res),
+            ctx.providerName,
+            ctx.consentPickerCaps,
+            ctx.consentUi,
+            {
+              client: toPendingGrantRequestClient(client),
+              registeredRedirectUris: client.metadata?.redirect_uris ?? [],
+            }
+          )
+        );
       }
 
       return await initiateGrantAndRedirect(

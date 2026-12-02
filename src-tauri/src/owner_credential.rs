@@ -1446,7 +1446,7 @@ fn open_owner_password_window(app: &AppHandle) {
         OWNER_PASSWORD_WINDOW_LABEL,
         WebviewUrl::App("owner-password.html".into()),
     )
-    .title("DataConnect - Set owner password")
+    .title("DataConnect - Set a password")
     .inner_size(520.0, 420.0)
     .min_inner_size(460.0, 360.0)
     .center()
