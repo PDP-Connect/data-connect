@@ -1,12 +1,13 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import type { ViewerTimeZone } from "../../../../explore/record-calendar-day.ts";
 import { exploreRecordTime } from "../../../../explore/explore-presentation.ts";
 
-export function recordDateText(value: unknown, schema?: unknown, role?: string, now = Date.now()): string | null {
+export function recordDateText(value: unknown, schema?: unknown, role?: string, now = Date.now(), zone?: ViewerTimeZone): string | null {
   const format = schema && typeof schema === "object" && "format" in schema ? schema.format : undefined;
   if (typeof value !== "string" || (format !== "date-time" && format !== "date" && role !== "event-time")) return null;
-  return exploreRecordTime(value, now) || null;
+  return exploreRecordTime(value, now, zone) || null;
 }
 
 /** The schema owns ordering; declared naming roles lead and empty values stay out. */

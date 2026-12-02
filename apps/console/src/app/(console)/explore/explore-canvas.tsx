@@ -39,6 +39,7 @@
  */
 "use client";
 
+import { useViewerTimeZone } from "./use-viewer-time-zone.ts";
 import { Button } from "../components/button.tsx";
 import { ChosenFilter } from "../components/chosen-filter.tsx";
 import { FilterPill } from "../components/filter-pill.tsx";
@@ -2357,9 +2358,10 @@ function FeedBody({
   // With a kind chosen every row is that kind: no collapsed groups, no group heading, just the days.
   const kindChosen = data.selectedStreams.length > 0;
   const now = useExploreNow();
+  const zone = useViewerTimeZone(dayOffset);
   const past = useMemo(
-    () => (kindChosen ? groupFeedDaysNoBursts([...visibleFeed], now, dayOffset) : groupFeedWithBursts([...visibleFeed], now, dayOffset)),
-    [dayOffset, kindChosen, now, visibleFeed]
+    () => (kindChosen ? groupFeedDaysNoBursts([...visibleFeed], now, zone) : groupFeedWithBursts([...visibleFeed], now, zone)),
+    [kindChosen, now, visibleFeed, zone]
   );
   const rowContext = useMemo(() => {
     const perConnector = new Map<string, number>();
@@ -2373,7 +2375,7 @@ function FeedBody({
   }, [data.connections, kindChosen]);
   // Upcoming is ALREADY a collapsed disclosure — render its loaded records as a flat
   // day-bucketed list, NOT a second burst-collapse layer (the double-"expand" clunk).
-  const upcoming = useMemo(() => groupFeedDaysNoBursts([...data.upcoming], now, dayOffset), [dayOffset, data.upcoming, now]);
+  const upcoming = useMemo(() => groupFeedDaysNoBursts([...data.upcoming], now, zone), [data.upcoming, now, zone]);
   const upcomingCount = data.upcomingTotal;
   const loadMoreCursor =
     descriptorHasMore(data.descriptor) && descriptorNextCursor(data.descriptor)
