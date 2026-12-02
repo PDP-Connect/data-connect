@@ -20,6 +20,11 @@ const calls: { fetches: { auth: string | null; method: string; url: string }[]; 
   fetches: [],
   packages: [],
 };
+let missingGrant = false;
+let grantReadFailed = false;
+let timelineMissing = false;
+let accessMissing = false;
+let queriedGrants: string[] = [];
 
 mock.module("next/cache", { namedExports: { revalidatePath: () => {} } });
 mock.module("next/navigation", {
@@ -28,6 +33,16 @@ mock.module("next/navigation", {
       throw new Redirect(target);
     },
   },
+});
+
+test("missing app access is refused in place without revoking", async () => {
+  missingGrant = true;
+  calls.fetches = [];
+  const { revokeGrantAccessAction } = await import("./revoke-action.ts");
+  const result = await revokeGrantAccessAction(form([["grant_id", "missing"], ["confirm_revoke", "yes"], ["return_to", "/grants/missing"]]));
+  assert.deepEqual(result, { message: "That access was already removed." });
+  assert.deepEqual(calls.fetches, []);
+  missingGrant = false;
 });
 mock.module("../../lib/dashboard-access.ts", {
   namedExports: {
@@ -41,6 +56,13 @@ mock.module("../../lib/owner-token.ts", {
 });
 mock.module("../../lib/ref-client.ts", {
   namedExports: {
+    getGrantTimeline: async (id: string) => {
+      if (grantReadFailed) throw new Error("offline");
+      queriedGrants.push(id);
+      return missingGrant || timelineMissing ? null : { id };
+    },
+    listAppAccess: async () => ({ data: missingGrant || accessMissing ? [] : [{ sources: [{ grant_ids: ["other-1", "other-2", "other-3", "other-4", "other-5", ...queriedGrants] }] }] }),
+    getGrantPackage: async (id: string) => ({ grant_package_id: id }),
     revokeGrantPackage: async (packageId: string) => {
       calls.packages.push(packageId);
     },
@@ -64,6 +86,7 @@ async function run(entries: readonly (readonly [string, string])[]): Promise<str
   calls.access = [];
   calls.fetches = [];
   calls.packages = [];
+  queriedGrants = [];
   const { revokeGrantAccessAction } = await import("./revoke-action.ts");
   try {
     await revokeGrantAccessAction(form(entries));
@@ -87,6 +110,43 @@ test("one access is removed through POST /grants/{access id}/revoke with the own
   ]);
   assert.deepEqual(calls.packages, []);
   assert.equal(target, "/grants/grant-abc?access_removed=yes");
+});
+
+test("the last grant in a large account is found by exact ID and removed", async () => {
+  const target = await run([["grant_id", "grant-last"], ["confirm_revoke", "yes"], ["return_to", "/grants/grant-last"]]);
+  assert.equal(target, "/grants/grant-last?access_removed=yes");
+  assert.equal(calls.fetches[0]?.url, `${AS_URL}/grants/grant-last/revoke`);
+});
+
+test("a failed grant read does not claim access was removed", async () => {
+  grantReadFailed = true;
+  calls.fetches = [];
+  try {
+    const { revokeGrantAccessAction } = await import("./revoke-action.ts");
+    const result = await revokeGrantAccessAction(form([["grant_id", "grant-last"], ["confirm_revoke", "yes"]]));
+    assert.deepEqual(result, { message: "Access could not be removed. Try again." });
+    assert.deepEqual(calls.fetches, []);
+  } finally { grantReadFailed = false; }
+});
+
+test("a grant without a timeline is checked against the authoritative access list", async () => {
+  timelineMissing = true;
+  try {
+    const target = await run([["grant_id", "grant-last"], ["confirm_revoke", "yes"], ["return_to", "/grants/grant-last"]]);
+    assert.equal(target, "/grants/grant-last?access_removed=yes");
+    assert.equal(calls.fetches[0]?.url, `${AS_URL}/grants/grant-last/revoke`);
+  } finally { timelineMissing = false; }
+});
+
+test("an old timeline does not make a removed grant appear present", async () => {
+  accessMissing = true;
+  calls.fetches = [];
+  try {
+    const { revokeGrantAccessAction } = await import("./revoke-action.ts");
+    const result = await revokeGrantAccessAction(form([["grant_id", "missing"], ["confirm_revoke", "yes"]]));
+    assert.deepEqual(result, { message: "That access was already removed." });
+    assert.deepEqual(calls.fetches, []);
+  } finally { accessMissing = false; }
 });
 
 test("without the confirmation field nothing is removed", async () => {
