@@ -666,10 +666,15 @@ function sourceNeedsYou(status: MatchedStatus): boolean {
   return status.needsOwner ?? actionIsRequired(status.action);
 }
 
+const UNKNOWN_STOP = /doesn’t know why/;
+/** The last run was cut off by the app closing: the cause is known, so "doesn't know why" must not appear. */
+function cutOffByClose(source: RefConnectorSummary): boolean { return source.last_run?.terminal_reason === "orphaned_started_run"; }
+function cutOffNextStep(source: RefConnectorSummary): string { return source.source_kind === "manual" ? "Import the file again to copy the rest." : "Sync again to copy the rest."; }
 export function sourceAnswer(source: RefConnectorSummary, options: SourceStatusOptions): SourceAnswer {
   const matched = matchSourceStatus(options.scheduleConfirmed === false ? { ...source, schedule: null } : source, options);
   const { needsOwner: _needsOwner, ...rest } = matched;
-  return { ...rest, needsYou: sourceNeedsYou(matched) };
+  const answer = { ...rest, needsYou: sourceNeedsYou(matched) };
+  return cutOffByClose(source) && UNKNOWN_STOP.test(answer.sentence.text) ? { ...answer, words: cutOffNextStep(source), sentence: { text: cutOffNextStep(source), slot: null } } : answer;
 }
 export function sourceStatusWords(source: RefConnectorSummary, options: SourceStatusOptions): SourceStatusWords {
   const {sentence: _sentence, problem: _problem, ...status} = sourceAnswer(source, options);

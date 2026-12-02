@@ -1069,3 +1069,14 @@ test("source status sentences hide package suffixes", () => {
   const value = { ...fixture(8), connector_display_name: "Example (Live Session)" };
   assert.doesNotMatch(sourceStateSentence(value, { now: NOW, name: "Example" }).text, /\(Live Session\)/);
 });
+
+test("a run cut off by the app closing says how to finish, never 'doesn't know why'", () => {
+  const base = fixture(13);
+  const cut = (kind?: "manual") => source({ ...base, ...(kind ? { source_kind: kind } : {}), last_run: { ...base.last_run!, terminal_reason: "orphaned_started_run" } });
+  const options = { now: NOW, name: "Example source" };
+  for (const [src, line] of [[cut(), "Sync again to copy the rest."], [cut("manual"), "Import the file again to copy the rest."]] as const) {
+    assert.equal(sourceStatusWords(src, options).words, line);
+    assert.equal(sourceStateSentence(src, options).text, line);
+  }
+  assert.match(sourceStateSentence(source(base), options).text, /doesn’t know why/);
+});
