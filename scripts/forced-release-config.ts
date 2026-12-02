@@ -23,7 +23,7 @@
 // regress the published line.
 //
 // IMPORTANT — why the forced config is passed as OPTIONS, not `--extends`:
-// semantic-release's config loader (lib/get-config.js) computes
+// semantic-release's config loader (resolveConfig in @semantic-release/core) computes
 // `{...configFile, ...cliOptions}` and then `{...extendsOptions, ...options}`.
 // An extended config therefore loses every key the repository's own
 // .releaserc.yaml defines, `plugins` included — so `--extends forced.json`

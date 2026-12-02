@@ -5,12 +5,13 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { analyzeCommits } from "@semantic-release/commit-analyzer"
-import { load } from "js-yaml"
 // The REAL loader semantic-release runs, not a stand-in. Every "the forced
 // path publishes" assertion below goes through this, because the defect this
 // suite failed to catch lived entirely in the loader's merge order and was
 // invisible to any test that inspected the config object directly.
-import getConfig from "semantic-release/lib/get-config.js"
+import { resolveConfig } from "@semantic-release/core"
+import { load } from "js-yaml"
+import { SEMANTIC_RELEASE_DEFAULT_CONFIG } from "semantic-release/lib/definitions/constants.js"
 import { describe, expect, it } from "vitest"
 import { buildForcedReleaseConfig, loadReleaseConfig } from "./forced-release-config.ts"
 import { lockstepPackages } from "./lockstep-packages.ts"
@@ -56,7 +57,7 @@ async function releaseTypeFor(options: Record<string, unknown>, subjects: string
 //
 // This block exists because the suite it joins could not see a fatal defect:
 // the forced config was handed to semantic-release with `--extends`, and
-// lib/get-config.js computes `{...configFile, ...cliOptions}` and then
+// the loader (resolveConfig in @semantic-release/core) computes `{...configFile, ...cliOptions}` and then
 // `{...extendsOptions, ...options}` — so an EXTENDED config sits UNDERNEATH
 // the repository's own .releaserc.yaml. With .releaserc.yaml present, which
 // is every CI run, a forced dispatch resolved the gated rules, published
@@ -69,6 +70,18 @@ async function releaseTypeFor(options: Record<string, unknown>, subjects: string
 // that actually come out.
 // ---------------------------------------------------------------------------
 const REPO_ROOT = process.cwd()
+
+/**
+ * `resolveConfig` called the way semantic-release's own entry point calls it
+ * (index.js: its default plugin chain as `baseConfig`, plugins built), so the
+ * resolved options are what a real run would use.
+ */
+function getConfig(context: ReturnType<typeof silentContext>, cliOptions: Record<string, unknown>) {
+  return resolveConfig(context, cliOptions, {
+    baseConfig: SEMANTIC_RELEASE_DEFAULT_CONFIG,
+    buildPlugins: true,
+  })
+}
 
 function silentContext(cwd: string) {
   const noop = () => {}
