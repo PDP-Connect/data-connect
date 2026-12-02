@@ -141,7 +141,8 @@ test("the server restarts with the second admin after the original account is pu
     const session = await signInAs(url, SIGN_IN_NAMES.B, B_PASSWORD);
     const page = await fetch(`${url}/owner/people`, { headers: { Accept: "application/json", Cookie: session } });
     assert.equal(page.status, 200);
-    assert.match(await page.text(), new RegExp(replacement.personId, "u"));
+    const body = await page.json() as { people: { name: string; role: string }[] };
+    assert.ok(body.people.some((person) => person.name === replacement.name && person.role === "admin"));
     assert.equal((await createPeopleStore().findBySubject(B.subject))?.name, "");
   } finally {
     await closeTestServer(restarted);

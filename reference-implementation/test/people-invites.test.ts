@@ -89,6 +89,9 @@ test("inviting stays off through an ownership failure and opens when the same in
 
 test("an admin can list and cancel invites without exposing their secrets or anyone's sources", async () => {
   const { id, token, expiresAt } = await issue("Maya");
+  const page = await request("/owner/people", undefined, admin);
+  const pageBody = await page.json() as { invites: Record<string, unknown>[] };
+  assert.deepEqual(pageBody.invites, [{ name: "Maya", signInName: null, signInMethod: null, role: "person", state: "invited", storageBytes: 0 }]);
   const listed = await request(invitePath, undefined, admin);
   assert.equal(listed.status, 200);
   assert.deepEqual(await listed.json(), { invites: [{ id, name: "Maya", expiresAt }] });
