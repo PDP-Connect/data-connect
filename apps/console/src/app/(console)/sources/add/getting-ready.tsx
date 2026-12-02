@@ -8,6 +8,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "../../components/button.tsx";
 import { addSourceHref } from "./add-source-list-model.ts";
 import { gettingReadyCopy } from "./connect-copy.ts";
+import { ConnectWorkingMark } from "./connect-parts.tsx";
 import { installConnectorAction } from "./connector-install-actions.ts";
 import { type GettingReadyOutcome, getServiceReady, type InstallTarget } from "./getting-ready.ts";
 import { serviceReadinessAction } from "./service-ready-actions.ts";
@@ -26,7 +27,7 @@ export function GettingReadyBody({ name, onRetry, view }: {
     return (
       <div className="grid max-w-xl gap-3" data-testid="getting-ready-failed" role="alert">
         <p className="text-foreground">{downloadFailed ? gettingReadyCopy.downloadFailed(name) : gettingReadyCopy.unconfirmed(name)}</p>
-        {view.detail ? <p className="text-muted-foreground">{view.detail}</p> : null}
+        <p className="text-muted-foreground">{view.detail ?? (downloadFailed ? gettingReadyCopy.nothingInstalled : gettingReadyCopy.stillUnconfirmed)}</p>
         <div>
           <Button tone="filled" onClick={onRetry} type="button">
             {downloadFailed ? gettingReadyCopy.retry : gettingReadyCopy.checkAgain}
@@ -37,6 +38,7 @@ export function GettingReadyBody({ name, onRetry, view }: {
   }
   return (
     <div data-testid="getting-ready" role="status">
+      <ConnectWorkingMark label={view.kind === "installing" ? "Installing" : "Checking"} />
       <p className="text-foreground">{view.kind === "installing" ? gettingReadyCopy.installing(name) : gettingReadyCopy.checking(name)}</p>
     </div>
   );

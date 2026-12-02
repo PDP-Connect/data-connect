@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { type ReactNode, type SyntheticEvent, useState } from "react";
+import { FilePicker } from "../../../components/file-picker.tsx";
 import { accountCopy, acceptedFilesLine, fileCopy, formatBytes } from "../../../sources/add/connect-copy.ts";
 import { StartFailed } from "../../../sources/add/connect-parts.tsx";
 import { Button } from "../../../components/button.tsx";
@@ -746,13 +747,12 @@ export function ManualUploadForm({
         id="manual-upload-file"
         label={<span className="sr-only">{fileCopy.chooseStep}</span>}
       >
-        <input
+        <FilePicker
           accept={acceptAttribute || undefined}
           id="manual-upload-file"
           multiple
           name="import_file"
           required
-          type="file"
         />
       </Field>
       {state.ok === false && state.message ? (
@@ -760,7 +760,6 @@ export function ManualUploadForm({
       ) : null}
       {state.progress ? <ProgressCard progress={state.progress} /> : null}
       {state.preview ? <PreviewCard preview={state.preview} /> : null}
-      <p>DataConnect saves a copy of your imported records.</p>
       {note}
       <div className="rr-g-form__submit">
         <Button tone="filled" disabled={pending} name="intent" type="submit" value="import">
