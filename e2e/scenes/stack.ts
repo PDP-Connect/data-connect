@@ -158,7 +158,8 @@ async function startStackOn(
     PDPP_DATA_DIR: dataDir,
     PDPP_DB_PATH: join(dataDir, "scene.sqlite"),
     PDPP_EMBEDDING_DOWNLOAD_ALLOWED: "0",
-    PDPP_MANAGED_DESKTOP_HOST: "1",
+    // SCENES_SELF_HOSTED=1 photographs the same scene as a server someone else runs: no desktop app.
+    ...(process.env.SCENES_SELF_HOSTED === "1" ? {} : { PDPP_MANAGED_DESKTOP_HOST: "1" }),
     PDPP_OWNER_PASSWORD: password,
     PDPP_REFERENCE_MODE: "composed",
     PDPP_REFERENCE_ORIGIN: baseUrl,

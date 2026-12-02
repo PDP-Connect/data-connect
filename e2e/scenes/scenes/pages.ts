@@ -258,6 +258,7 @@ export const pageScenes = [
     pages: [
       { expect: "Password", name: "sign-in", path: "/settings/sign-in" },
       { expect: "Data source updates", name: "packages", path: "/settings/packages" },
+      { expect: "For developers", name: "for-developers", path: "/settings/developers" },
       { expect: "Tokens", name: "tokens", path: "/deployment/tokens" },
       { expect: "Notifications", name: "notifications", path: "/notifications" },
       { expect: "Privacy", name: "privacy", path: "/privacy" },

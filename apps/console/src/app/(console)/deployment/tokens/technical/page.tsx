@@ -2,12 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import { SCRIPT_ACCESS_LABEL } from "../script-access-label.ts";
 
-import { navTrail } from "../../../components/navigation-trail.ts";
+import { developersTrail } from "../../../settings/settings-trail.ts";
 import { buttonClass } from "../../../components/button.tsx";
-import {
-  buttonVariants,
-  IcTimestamp,
-} from "@pdpp/brand-react"
+import { IcTimestamp } from "@pdpp/brand-react"
 import { CopyButton } from "@pdpp/operator-ui/components/copy-button"
 import { Callout } from "@pdpp/operator-ui/components/primitives"
 import { TechnicalPage } from "../../../components/page-kinds.tsx"
@@ -369,8 +366,9 @@ export default async function DeploymentTokensPage({
     <RecordroomShellWithPalette>
       <TechnicalPage
         intro="For scripts and tools that read your data without signing in."
-        title={SCRIPT_ACCESS_LABEL}
-        trail={navTrail("/settings", { label: SCRIPT_ACCESS_LABEL })}
+       
+        title="Technical details for script access"
+        trail={developersTrail({ href: "/deployment/tokens", label: SCRIPT_ACCESS_LABEL }, { label: "Technical details" })}
       >
       {error ? (
         <div className="mb-4">

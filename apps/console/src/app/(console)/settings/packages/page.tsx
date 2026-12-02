@@ -36,7 +36,7 @@ export default async function DataSourcePackagesPage() {
           <div className="rr-g-stack" role="status">
             <p><StateMark tone="attention">{catalogNotice ?? packagesCopy.readFailed}</StateMark></p>
             <Link className={buttonClass()} href="/deployment">{packagesCopy.serverChecks}</Link>
-            {error ? <SupportCopy details={error} /> : null}
+            {error ? <SupportCopy kind="load_failed" /> : null}
           </div>
         ) : null}
         {!error && (rows.length > 0 || !catalogNotice) ? <PackageTable rows={rows} /> : null}

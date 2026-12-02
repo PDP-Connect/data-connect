@@ -97,8 +97,8 @@ test("practice sync rows stay inside their stated day just after midnight",()=>{
 });
 
 test("the former exact counters and source facts remain on the technical overview",()=>{
-  const document=new JSDOM(renderToStaticMarkup(<SyncsView title="Data sources technical overview" model={DEMO_SYNCS_MODEL} seeded />)).window.document;
-  assert.match(document.body.textContent ?? "",/Data sources technical overview/);
+  const document=new JSDOM(renderToStaticMarkup(<SyncsView title="Technical details for data sources" model={DEMO_SYNCS_MODEL} seeded />)).window.document;
+  assert.match(document.body.textContent ?? "",/Technical details for data sources/);
   assert.match(document.body.textContent ?? "",/streams on schedule/);
   assert.match(document.body.textContent ?? "",/Streams by source/);
 });

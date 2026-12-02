@@ -49,6 +49,9 @@ record per shot: picture, text, accessibility tree, console errors, checks, `con
 clock times folded, and picture), and for an opened control `reveal`, for a page `reveals` (found,
 opened, skipped and why)), `facts/<scene>.json`, `journeys.json` and `index.html`.
 
+Every scene runs as a desktop install. `SCENES_SELF_HOSTED=1` (set before `shoot`, `serve` or `up`) starts it as a
+server someone else runs instead: no desktop app, so the self-hosted wording shows.
+
 `--scene`, `serve` and `facts` also take the generated worlds: `one-of-each-kind` (one source for each
 connector kind, each a version behind the published one, one up to date, one connector installed and
 unused) and `household --shape <file>` (example: `world/shapes/household-example.json`; a shape taken
