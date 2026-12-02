@@ -17,6 +17,8 @@ import { largeAccount } from "./large-account.ts"
 import { redesignScenes } from "./redesign.ts"
 import { unknownFailureScenes } from "./unknown-failure.ts"
 
-export const scenes = [...firstSyncScenes, manifestWithoutDisplay, ...sourceRowScenes, ...listScenes, ...helperScenes, ...pageScenes, ...browseScenes, ...recordPlaceScenes, ...exploreStateScenes, ...routeScenes, ...worldStateScenes, ...redesignScenes, ...unknownFailureScenes, largeAccount] as const
+import { importantViewScenes } from "./important-views.ts"
+
+export const scenes = [...firstSyncScenes, manifestWithoutDisplay, ...sourceRowScenes, ...listScenes, ...helperScenes, ...pageScenes, ...browseScenes, ...recordPlaceScenes, ...exploreStateScenes, ...routeScenes, ...worldStateScenes, ...redesignScenes, ...unknownFailureScenes, ...importantViewScenes, largeAccount] as const
 
 export type SceneId = (typeof scenes)[number]["id"]

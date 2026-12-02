@@ -15,6 +15,7 @@ import { type Browser, type BrowserContext, chromium, type Page } from "playwrig
 // @ts-expect-error: plain JavaScript module without types.
 import { runOwnedHarness } from "../harness.mjs"
 import { personDay } from "../../apps/console/src/app/(console)/history/day-cut.ts"
+import type { DelayProxy } from "./delay-proxy.ts"
 import { type Finding, outlineCheck, type PageFacts, pageChecks, textChecks, unexpectedConsoleErrors } from "./checks.ts"
 import { claimDirectory } from "./claims.ts"
 import { writeGallery } from "./gallery.ts"
@@ -30,7 +31,7 @@ import { readCalls } from "./world/call-log.ts"
 import { formatSee } from "./hands/see.ts"
 import { chooseReveals, findReveals, hashOf, openReveal, pictureSignature, type RevealCandidate, seeWhole, stableText } from "./reveal.ts"
 
-export const SIZES = { desktop: { height: 900, width: 1280 }, phone: { height: 844, width: 390 } } as const
+export const SIZES = { desktop: { height: 900, width: 1440 }, phone: { height: 844, width: 390 } } as const
 export type SizeName = keyof typeof SIZES
 export type Theme = "light" | "dark"
 
@@ -220,7 +221,7 @@ async function describeState(page: Page, viewport: { width: number; height: numb
 async function capture(
   browser: Browser,
   owner: BrowserContext,
-  stack: Stack & { proxies: { delayMs: number; failRead?: RegExp | undefined }[] },
+  stack: Stack & { proxies: DelayProxy[] },
   scene: Scene,
   seeded: Seeded,
   options: ShootOptions,
@@ -233,7 +234,7 @@ async function capture(
   for (const sizeName of options.sizes) {
     for (const theme of options.themes) {
       const viewport = SIZES[sizeName]
-      const context = await browser.newContext({ extraHTTPHeaders: publicOriginHeaders(scene.publicOrigin), colorScheme: theme, hasTouch: sizeName === "phone", storageState, viewport })
+      const context = await browser.newContext({ extraHTTPHeaders: publicOriginHeaders(scene.publicOrigin), colorScheme: theme, deviceScaleFactor: sizeName === "phone" ? 2 : 1, hasTouch: sizeName === "phone", storageState, viewport })
       await context.addInitScript(NAME_SHIM)
       await context.clock.setFixedTime(new Date(seeded.sceneNow()))
       for (const [index, scenePage] of pages.entries()) {
@@ -241,7 +242,11 @@ async function capture(
         const asProxy = stack.proxies[0]
         if (asProxy) asProxy.failRead = scenePage.failRead ? new RegExp(scenePage.failRead) : undefined
         const pageName = scenePage.name ?? (path.split("/").filter(Boolean).slice(0, 2).join("-").replace(/[^\w-]/g, "") || "home")
-        for (const loading of options.loading ? [true, false] : [false]) {
+        const prolongedLoading = scenePage.captureFault === "loading-after-eight-seconds"
+        const serverUnavailable = scenePage.captureFault === "server-unavailable"
+        const backendProxies = stack.proxies.slice(0, 2)
+        for (const proxy of backendProxies) proxy.unavailable = serverUnavailable
+        for (const loading of options.loading && !scenePage.captureFault ? [true, false] : [prolongedLoading]) {
           const page = await context.newPage()
           const errors: string[] = []
           page.on("console", message => {
@@ -255,7 +260,7 @@ async function capture(
           let status: number | null = null
           const rejectCapture = async (candidate: Page, consoleErrors: string[], isLoading: boolean) => {
             const code = await capturePageFailure(candidate, isLoading)
-            if (!code) return false
+            if (!code || (code === "error_page" && (scenePage.captureFault === "error" || serverUnavailable))) return false
             const label = code === "error_page" ? "Application error page" : "Only loading placeholders"
             const message = `${label} on ${path} (${sizeName}, ${theme}${isLoading ? ", loading shot" : ""})`
             failures.push({
@@ -267,9 +272,9 @@ async function capture(
             return true
           }
           if (loading) {
-            for (const proxy of stack.proxies) proxy.delayMs = 6000
+            for (const proxy of backendProxies) proxy.delayMs = prolongedLoading ? 12_000 : 6_000
             await page.goto(`${stack.baseUrl}${path}`, { waitUntil: "commit" }).catch(() => null)
-            await delay(1500)
+            await delay(prolongedLoading ? 8_000 : 1500)
           } else {
             if (scenePage.pickerForm) {
               const csrf = (await context.cookies()).find(cookie => cookie.name === "pdpp_owner_csrf")?.value ?? ""
@@ -314,18 +319,18 @@ async function capture(
             await waitForSceneText(page, scenePage.expect)
           }
           if (await rejectCapture(page, errors, loading)) {
-            for (const proxy of stack.proxies) proxy.delayMs = 0
+            for (const proxy of backendProxies) proxy.delayMs = 0
             await page.close()
             continue
           }
           const facts = await checksOf(page, sizeName === "phone")
           const shots = await captureShots(page, viewport, { first: join(shotsDir, `${base}.png`), full: join(shotsDir, `${base}--full.png`) })
-          if (loading) for (const proxy of stack.proxies) proxy.delayMs = 0
+          if (loading) for (const proxy of backendProxies) proxy.delayMs = 0
           const text = await page.innerText("body").catch(() => "")
           const aria = await page.locator("body").ariaSnapshot().catch(() => "")
           await writeFile(join(shotsDir, `${base}.txt`), text)
           await writeFile(join(shotsDir, `${base}.aria.yml`), aria)
-          const checks = loading ? [] : ownerChecks(facts, text, path)
+          const checks = loading && !prolongedLoading ? [] : ownerChecks(facts, text, path)
           const unexpected = unexpectedConsoleErrors(errors, scenePage.expectedConsole, text)
           if (unexpected.length && !loading)
             checks.push({ bar: "C3", box: [0, 0, 0, 0], detail: unexpected.slice(0, 3).join(" | "), rule: "console-error", selector: "page", severity: "medium" })
@@ -334,7 +339,7 @@ async function capture(
             checks,
             codeRev: options.codeRev,
             consoleErrors: errors,
-            expect: { found: loading || text.includes(scenePage.expect), text: scenePage.expect },
+            expect: { found: (loading && !prolongedLoading) || text.includes(scenePage.expect), text: scenePage.expect },
             journey: scene.journey ?? null,
             loading,
             ms: Date.now() - started,
@@ -358,9 +363,9 @@ async function capture(
             title: scene.title,
             url: path,
           }
-          if (loading) (record as ShotRecord & { outline?: PageFacts }).outline = facts
+          if (loading && !prolongedLoading) (record as ShotRecord & { outline?: PageFacts }).outline = facts
           records.push(record)
-          if (!loading) try {
+          if (!loading && !scenePage.captureFault) try {
             Object.assign(record, await describeState(page, viewport, join(shotsDir, `${base}.see.txt`), join(shotsDir, `${base}.png`), stack.baseUrl))
             record.see = `shots/${base}.see.txt`
             if (options.reveal !== undefined) {
@@ -435,7 +440,7 @@ async function capture(
         }
         // Compare each loading shot with the page that followed it.
         const pair = records.slice(-2)
-        if (pair.length === 2 && pair[0].loading && !pair[1].loading) {
+        if (pair.length === 2 && options.loading && !scenePage.captureFault && pair[0].loading && !pair[1].loading) {
           const loadingFacts = (pair[0] as ShotRecord & { outline?: PageFacts }).outline
           const loadedFacts = await (async () => {
             const page = await context.newPage()

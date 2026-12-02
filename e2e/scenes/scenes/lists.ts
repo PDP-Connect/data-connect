@@ -112,7 +112,10 @@ export const listScenes = [
   defineScene({
     id: "updates-ready-same-name",
     journey: "data-sources",
-    pages: [{ expect: "Updates available for 1 service", name: "sources", path: "/sources" }],
+    pages: [
+      { expect: "You have two Steam accounts", name: "sources", path: "/sources" },
+      { expect: "1.0.0 → 2.0.0", name: "updates", path: "/settings/packages" },
+    ],
     steps: [
       steam("a", steamRun(2)),
       steam("b", steamRun(2), undefined, "76561190000000002"),
@@ -123,7 +126,10 @@ export const listScenes = [
   defineScene({
     id: "updates-ready-four-sources",
     journey: "data-sources",
-    pages: [{ expect: "Updates available for 1 service", name: "sources", path: "/sources" }],
+    pages: [
+      { expect: "You have four Steam accounts", name: "sources", path: "/sources" },
+      { expect: "1.0.0 → 2.0.0", name: "updates", path: "/settings/packages" },
+    ],
     steps: [
       steam("a", steamRun(2)),
       steam("b", steamRun(2), undefined, "76561190000000002"),

@@ -71,7 +71,7 @@ export const routeScenes = [
     id: "routes-app-request",
     pages: [
       { expect: "Scene Assistant", name: "consent", path: "/consent?request_uri={request:r}" },
-      { expect: "This is what I want to share.", name: "server-review", path: "/consent?request_uri={request:reviewed}" },
+      { expect: "What it can read", name: "server-review", path: "/consent?request_uri={request:reviewed}" },
       { expect: "Scene Assistant wants to read Steam", name: "approval", path: "/grants/approvals/{approval:reviewed}" },
       { expect: "Scene Assistant wants to read Steam", name: "console-confirmation", path: "/grants/approvals/{approval:reviewed}?confirm=1" },
     ],
@@ -93,7 +93,7 @@ export const routeScenes = [
     ],
     pages: [
       { expect: "Scene Assistant", name: "server-request", path: "/consent?request_uri={request:r}" },
-      { expect: "This is what I want to share.", name: "server-review", path: "/consent?request_uri={request:reviewed}" },
+      { expect: "What it can read", name: "server-review", path: "/consent?request_uri={request:reviewed}" },
     ],
   }),
   defineScene({
@@ -108,7 +108,7 @@ export const routeScenes = [
     ],
     pages: [
       { expect: "Scene Assistant", name: "server-request", path: "/consent?request_uri={request:r}" },
-      { expect: "This is what I want to share.", name: "server-review", path: "/consent?request_uri={request:reviewed}" },
+      { expect: "What it can read", name: "server-review", path: "/consent?request_uri={request:reviewed}" },
       { expect: "Scene Assistant", name: "console-picker", path: "/oauth/authorize?{picker:p}", actions: [{ role: "checkbox", name: "Share data from Steam, Personal" }, { role: "checkbox", name: "Share data from Steam, Work" }] },
       { expect: "Scene Assistant", name: "server-picker", pickerForm: true, path: "/oauth/authorize/mcp-package?{picker:p}", actions: [{ role: "checkbox", name: "Personal" }, { role: "checkbox", name: "Work" }] },
     ],
