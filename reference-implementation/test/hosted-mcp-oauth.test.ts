@@ -9,7 +9,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import Database from "./helpers/sqlite-driver.ts";
 import {
@@ -26,7 +26,9 @@ import { scopeFieldsInputName, scopeSinceInputName, scopeUntilInputName } from "
 import { computeHostedMcpDecisionDigest } from "../server/routes/as-consent-ui-helpers.ts";
 import { startServer } from "../server/index.ts";
 import { basicIntrospectionAuthorization } from "../server/introspection-http.ts";
+import { closePostgresStorage, getStorageBackendKind, postgresQuery } from "../server/postgres-storage.ts";
 import { ingestRecord, queryRecordsAcrossBindings, resolveReadRequestBindings } from "../server/records.ts";
+import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { bindHostedMcpConsentChallenge } from "./helpers/hosted-mcp-consent-challenge.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
@@ -34,6 +36,7 @@ import {
   TEST_INTROSPECTION_SERVER_OPTS,
   TEST_RS_INTROSPECTION_CREDENTIALS,
 } from "./helpers/introspection-test-credentials.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REFERENCE_IMPL_DIR = join(__dirname, "..");
@@ -308,7 +311,7 @@ function defaultHostedInstanceId(connectorId: string): string {
 async function seedDefaultHostedInstance(manifest: ConnectorManifest): Promise<string> {
   const connectorInstanceId = defaultHostedInstanceId(manifest.connector_id);
   const now = new Date().toISOString();
-  await createSqliteConnectorInstanceStore().upsert({
+  await createRequestConnectorInstanceStore().upsert({
     connectorId: manifest.connector_id,
     connectorInstanceId,
     createdAt: now,
@@ -640,11 +643,15 @@ async function completeMultiSourcePackageFlow({
   client,
   connectorIds,
   selectedFields,
+  resource,
+  submittedResource,
 }: {
   asUrl: string;
   client: RegisteredClient;
   connectorIds: string[];
   selectedFields?: (source: PickerConsentSource) => string[];
+  resource?: string;
+  submittedResource?: string;
 }): Promise<MultiSourcePackageFlowResult> {
   const verifier = randomBytes(32).toString("base64url");
   const state = "pkg-state-456";
@@ -657,6 +664,7 @@ async function completeMultiSourcePackageFlow({
     clientId: client.client_id,
     codeChallenge,
     state,
+    ...(resource ? { resource } : {}),
   });
   const model = await fetchPickerConsentModel(asUrl, challenge);
 
@@ -697,7 +705,10 @@ async function completeMultiSourcePackageFlow({
     asUrl,
     challenge,
     "accept",
-    pickerConsentAcceptBody({ chosen, clientId: client.client_id, model, ...(streamFields ? { streamFields } : {}) })
+    {
+      ...pickerConsentAcceptBody({ chosen, clientId: client.client_id, model, ...(streamFields ? { streamFields } : {}) }),
+      ...(submittedResource ? { resource: submittedResource } : {}),
+    }
   );
   if (approve.status !== 200) {
     assert.fail(`expected approval, got ${approve.status}: ${JSON.stringify(approve.body)}`);
@@ -796,13 +807,14 @@ async function postMcpWithHostHeader({
   });
 }
 
-function startOpenTestServer(): Promise<CloseableTestServer> {
+function startOpenTestServer(postgresUrl?: string): Promise<CloseableTestServer> {
   return startServer({
     asPort: 0,
     dbPath: ":memory:",
     ownerAuthPassword: "",
     quiet: true,
     rsPort: 0,
+    ...(postgresUrl ? { databaseUrl: postgresUrl, reconcilePolyfillManifests: false, storageBackend: "postgres" } : {}),
     ...TEST_INTROSPECTION_SERVER_OPTS,
   });
 }
@@ -833,12 +845,14 @@ async function startPickerConsentChallenge({
   redirectUri = "https://client.example/callback",
   state,
   codeChallenge,
+  resource,
 }: {
   asUrl: string;
   clientId: string;
   redirectUri?: string;
   state: string;
   codeChallenge?: string;
+  resource?: string;
 }): Promise<string> {
   const authorizeUrl = new URL(`${asUrl}/oauth/authorize`);
   authorizeUrl.searchParams.set("client_id", clientId);
@@ -850,6 +864,9 @@ async function startPickerConsentChallenge({
     codeChallenge ?? pkceChallenge(randomBytes(32).toString("base64url"))
   );
   authorizeUrl.searchParams.set("code_challenge_method", "S256");
+  if (resource) {
+    authorizeUrl.searchParams.set("resource", resource);
+  }
 
   const resp = await fetch(authorizeUrl, { redirect: "manual" });
   assert.equal(resp.status, 302, "the picker branch hands the decision to the console");
@@ -2437,8 +2454,8 @@ test("CIMD native loopback redirect matching ignores only runtime port", async (
 // revocation. The unit suite in `package-rs-client.test.js` covers the
 // adapter routing in isolation; this suite proves the live wiring.
 
-test("approved purchases expose filters, currency and cross-source search counts through MCP", async (t) => {
-  const server = await startOpenTestServer();
+async function testApprovedPurchases(t: TestContext, postgresUrl?: string) {
+  const server = await startOpenTestServer(postgresUrl);
   const asUrl = `http://localhost:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
   const money = { currency: "EUR", scope: "item", unit: "minor" };
@@ -2487,6 +2504,12 @@ test("approved purchases expose filters, currency and cross-source search counts
     return manifest;
   }
   try {
+    assert.equal(getStorageBackendKind(), postgresUrl ? "postgres" : "sqlite");
+    if (postgresUrl) {
+      const db = await postgresQuery<{ database: string }>("SELECT current_database() AS database");
+      assert.equal(db.rows[0]?.database, new URL(postgresUrl).pathname.slice(1));
+      t.diagnostic("Picker grant test uses the isolated PostgreSQL database.");
+    }
     const manifest = await registerShop("practice-shop-a");
     for (const shop of [manifest, await registerShop("practice-shop-b")]) {
       const connectorId = shop.connector_id;
@@ -2524,11 +2547,35 @@ test("approved purchases expose filters, currency and cross-source search counts
       asUrl,
       client,
       connectorIds: ["practice-shop-a", "practice-shop-b"],
+      resource: `${rsUrl}/mcp`,
       selectedFields: (source) => source.selectionValue === encodeHostedMcpSelection({
         connectionId: defaultHostedInstanceId("practice-shop-a"), connectorId: "practice-shop-a"
       }) ? ["charged", "price_cents"] : ["charged", "charged_currency", "price_cents"],
     });
     const connectionId = defaultHostedInstanceId("practice-shop-a");
+    await t.test("picker requests without the local MCP resource stay on v0.1", async () => {
+      for (const request of [{}, { resource: "https://unrelated.example/mcp" }]) {
+        const ordinary = await completeMultiSourcePackageFlow({
+          ...request,
+          asUrl,
+          client,
+          connectorIds: ["practice-shop-a", "practice-shop-b"],
+          submittedResource: `${rsUrl}/mcp`,
+        });
+        const pkg = await getGrantPackageAccess(ordinary.packageId) as GrantPackageAccess | null;
+        assert.ok(pkg);
+        const member = mustExist(pkg.members.find((entry) => entry.connection_id === connectionId), "shop A member");
+        assert.equal(member.grant.version, "0.1.0");
+        const info = await introspectAccessToken(asUrl, member.token);
+        const [{ streams }] = info.authorization_details as [{ streams: Array<Record<string, unknown>> }];
+        assert.equal(streams[0]?.filter_fields, undefined);
+        const filtered = await fetchJson(`${rsUrl}/v1/streams/purchases/records?filter%5Btitle%5D=Headphones`, {
+          headers: { Authorization: `Bearer ${member.token}` },
+        });
+        assert.equal(filtered.status, 400);
+        assert.match(JSON.stringify(filtered.body), /not supported for client-token reads in PDPP v0\.1/);
+      }
+    });
     async function call(name: string, args: Record<string, unknown>) {
       const response = await postMcpJson(rsUrl, accessToken, {
         id: 1,
@@ -2593,6 +2640,9 @@ test("approved purchases expose filters, currency and cross-source search counts
       assert.equal((info.pdpp as Record<string, unknown> | undefined)?.grant_version, "0.2.0");
       const legacyInfo = await introspectAccessToken(asUrl, legacy.accessToken);
       assert.equal((legacyInfo.pdpp as Record<string, unknown> | undefined)?.grant_version, undefined);
+      const foreign = await completeOauthCodeFlow({ asUrl, client, manifest, mcpResource: "https://unrelated.example/mcp" });
+      const foreignInfo = await introspectAccessToken(asUrl, foreign.accessToken);
+      assert.equal((foreignInfo.pdpp as Record<string, unknown> | undefined)?.grant_version, undefined);
     });
 
     await t.test("package counts describe matches across both sources", async () => {
@@ -2649,8 +2699,19 @@ test("approved purchases expose filters, currency and cross-source search counts
     });
   } finally {
     await closeServer(server);
+    if (postgresUrl) {
+      await closePostgresStorage();
+    }
   }
-});
+}
+
+test("approved purchases expose filters, currency and cross-source search counts through MCP", (t) =>
+  testApprovedPurchases(t)
+);
+
+test("approved purchases use PostgreSQL for the MCP grant and read flow", {
+  skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset",
+}, (t) => testApprovedPurchases(t, configuredPostgresTestUrl));
 
 test("multi-source hosted MCP picker issues a package token usable at /mcp with source-tagged reads", async () => {
   const server = await startOpenTestServer();

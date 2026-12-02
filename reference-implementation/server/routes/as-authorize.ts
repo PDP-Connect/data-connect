@@ -34,7 +34,7 @@ import type {
 } from "./as-consent-ui-helpers.ts";
 import { buildAuthorizationResponseUrl } from "../authorization-response.ts";
 import { resolveGrantExpiry } from "../hosted-mcp-grant-expiry.ts";
-import { withHostedMcpGrantVersion } from "../hosted-mcp-grant-version.ts";
+import { isLocalMcpResource, withHostedMcpGrantVersion } from "../hosted-mcp-grant-version.ts";
 import {
   type StreamScopeError,
   type StreamScopeSelection,
@@ -308,6 +308,8 @@ export interface MountAsAuthorizeContext {
    * `issuer` for the request.
    */
   resolveIssuer: (req: RouteRequest) => string;
+  /** Resolves the configured public resource server or its bound fallback. */
+  resolveMcpResourceBase?: () => string | null;
   /** Resolves the public base URL from the request and any explicit override. */
   resolvePublicUrl: (req: RouteRequest, explicitBaseUrl: string | null) => string;
   /** Hosted-MCP selection parsers (from hosted-mcp-selection.js). */
@@ -727,8 +729,7 @@ async function initiateGrantAndRedirect(
     details = buildHostedMcpAuthorizationDetailsForConnector(connectorId, source);
   }
   const explicitBaseUrl = ctx.asPublicUrl || (ctx.ignoreAmbientPublicUrls ? null : (process.env.AS_PUBLIC_URL ?? null));
-  const resource = typeof req.query?.resource === "string" ? URL.parse(req.query.resource) : null;
-  const hostedMcp = (resource?.protocol === "https:" || resource?.protocol === "http:") && resource.pathname === "/mcp";
+  const hostedMcp = isLocalMcpResource(req.query?.resource, ctx.resolveMcpResourceBase?.());
   const output = await ctx.consentStore.initiateGrant(
     { authorization_details: hostedMcp ? withHostedMcpGrantVersion(details) : details, client_id: pkce.clientId },
     { baseUrl: ctx.resolvePublicUrl(req, explicitBaseUrl), nativeManifest: ctx.nativeManifest }
@@ -1023,6 +1024,7 @@ async function buildPackageAndRedirect(
     | "oauthError"
     | "providerName"
     | "resolveIssuer"
+    | "resolveMcpResourceBase"
     | "revokeGrantPackage"
     | "stageOAuthAuthorizationCodeRequest"
   >,
@@ -1098,8 +1100,12 @@ async function buildPackageAndRedirect(
   // richer than the decision digest (it carries resolved instance_ids and the
   // minted entries verbatim) and bound into every child grant's `grant.issued`
   // spine event, so "what was resolved" stays reconstructable.
+  // Both picker submissions carry resource from the saved OAuth challenge.
+  const authorizationDetails = isLocalMcpResource(body.resource, ctx.resolveMcpResourceBase?.())
+    ? withHostedMcpGrantVersion(acc.authorizationDetails)
+    : acc.authorizationDetails;
   const reviewDigest = computeHostedMcpPickerReviewDigest({
-    authorizationDetails: acc.authorizationDetails,
+    authorizationDetails,
     clientId: pkce.clientId,
   });
 
@@ -1116,7 +1122,7 @@ async function buildPackageAndRedirect(
   let packageResult: Awaited<ReturnType<MountAsAuthorizeContext["createHostedMcpGrantPackage"]>>;
   try {
     packageResult = await ctx.createHostedMcpGrantPackage({
-      authorizationDetails: acc.authorizationDetails,
+      authorizationDetails,
       clientId: pkce.clientId,
       connectionIds: acc.connectionIds,
       opts: { grantExpiresAt: expiryResult.expiresAt, reviewDigest },

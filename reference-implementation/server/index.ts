@@ -251,7 +251,7 @@ import {
   parseHostedMcpSelections,
   parseHostedMcpStreamSelections,
 } from "./hosted-mcp-selection.ts";
-import { withHostedMcpGrantVersion } from "./hosted-mcp-grant-version.ts";
+import { isLocalMcpResource, withHostedMcpGrantVersion } from "./hosted-mcp-grant-version.ts";
 import {
   escapeHtml as hostedEscape,
   renderActionRow,
@@ -5012,6 +5012,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
   // same owner-session + CSRF enforcement, same PKCE validation, same
   // consentStore.initiateGrant delegation, same createHostedMcpGrantPackage
   // delegation, same auth-code staging and redirect.
+  const resolveMcpResourceBase = opts.resolveIntrospectionAudience ??
+    (() => opts.rsPublicUrl || (opts.ignoreAmbientPublicUrls ? null : process.env.RS_PUBLIC_URL) || null);
   mountAsAuthorize(app, {
     asPublicUrl: opts.asPublicUrl || null,
     ...(opts.clientLogoFetchDependencies ? { clientLogoFetchOptions: opts.clientLogoFetchDependencies } : {}),
@@ -5052,6 +5054,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
         }
       : {}),
     resolveIssuer: resolveAsIssuer as unknown as Parameters<typeof mountAsAuthorize>[1]["resolveIssuer"],
+    resolveMcpResourceBase,
     resolvePublicUrl: resolvePublicUrl as unknown as Parameters<typeof mountAsAuthorize>[1]["resolvePublicUrl"],
     selectionParsers: {
       parseHostedMcpSelections: parseHostedMcpSelections as unknown as Parameters<
@@ -5098,9 +5101,10 @@ export function buildAsApp(opts: ServerOpts = {}) {
         throw err;
       }
 
+      const hostedMcp = isLocalMcpResource(resourceUrl.href, resolveMcpResourceBase());
       const initiated = await consentStore.initiateGrant(
         {
-          authorization_details: withHostedMcpGrantVersion(authorizationDetails),
+          authorization_details: hostedMcp ? withHostedMcpGrantVersion(authorizationDetails) : authorizationDetails,
           client_id: clientId,
         },
         {
