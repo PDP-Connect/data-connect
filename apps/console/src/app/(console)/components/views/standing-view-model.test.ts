@@ -411,7 +411,7 @@ test("a damaged request still counts as a need and links to its page, which can 
   const home = buildHomeViewModel(base({ approvals: [damaged, approval("a1", "Atlas Mortgage", SUCCESS)] }));
   assert.equal(home.title, "2 requests need you");
   const row = home.needs.find((need) => need.id === "approval:a_damaged");
-  assert.ok(row, "the damaged request is a Needs you row");
+  assert.ok(row?.kind === "approval", "the damaged request is a Needs you row");
   assert.equal(row.href, row.actionHref);
   assert.match(row.href, /a_damaged/);
   assert.match(row.detail ?? "", /^This request is damaged, so it can't be allowed\. You can dismiss it\./);
@@ -604,7 +604,7 @@ test("needs-you rows contain their source or request details and follow the requ
   assert.equal(data.needs.filter((need) => need.kind !== "group").find((need) => need.name === "Amazon")?.status?.words, "Amazon needs to be installed again before it can sync.");
   // Each waiting request opens its own review page, never the Apps list.
   assert.deepEqual(
-    data.needs.filter((need) => need.kind === "approval").map((need) => need.actionHref),
+    data.needs.flatMap((need) => need.kind === "approval" ? [need.actionHref] : []),
     [HREFS.approval("a1"), HREFS.approval("a2")],
   );
   // DIRECTION.md, Home § Needs you: source action links land on that source's detail page.
@@ -635,7 +635,8 @@ test("a waiting request from an app that gave no name says who it is, and Review
     client: { display_name: "Acme Notes", registered_at: null, return_host: null, verified_domain: null },
   };
   const rows = buildHomeViewModel(base({ approvals: [nameless, verified, named] })).needs;
-  const byId = (id: string) => rows.find((need) => need.id === `approval:${id}`);
+  const approvalRows = rows.filter((need) => need.kind !== "group");
+  const byId = (id: string) => approvalRows.find((need) => need.id === `approval:${id}`);
   assert.equal(byId("a9")?.name, "An app that gave no name");
   assert.equal(byId("a9")?.href, "/grants/approvals/a9");
   assert.equal(byId("a9")?.who, "Sends you back to tools.example · not verified · registered 3 minutes ago");

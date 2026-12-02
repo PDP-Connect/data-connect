@@ -30,7 +30,8 @@ for(const state of AGREEMENT_STATES) { test(`five places agree: ${state}`,async(
  t.mock.timers.enable({apis:["Date"],now});
  const model=agreementPractice(state);assert.ok(model);const {source}=model;const status=sourceStatusWords(source,{now});
  const list=toSourceInstanceView(source);const home=buildHomeViewModel({...homeInputs,sourcePage:{kind:"ok",hasMore:false,sources:[source]}});
- const homeRow=[...home.needs,...home.dataSources].find(candidate=>candidate.id===source.connection_id);
+ const homeItems=home.needs.flatMap(need=>need.kind==="group"?need.items:[need]);
+ const homeRow=[...homeItems,...home.dataSources].find(candidate=>candidate.id===source.connection_id);
  const historySource:HistorySource={id:source.connection_id,connector:source.connector_id,name:source.display_name,serviceName:source.connector_display_name??undefined};
  applyCurrentSourceWords([source],[historySource]);
  const fixture=syncPractice("mixed",0);assert.equal(fixture.history.mode,"days");if(fixture.history.mode!=="days") { return; }

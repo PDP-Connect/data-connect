@@ -24,7 +24,7 @@ test("Review opens one need group at a time and its source actions remain outlin
     { id: "waiting", kind: "waiting", name: "Finish a step", names: "Library and Photos", items: [item("a", "Enter a code"), item("b", "Finish setup")] },
     { id: "stopped", kind: "stopped", name: "Sync stopped", names: "Mail and Calendar", items: [item("c", "Try again"), item("d", "Check sync")] },
   ];
-  const review = () => [...container.querySelectorAll("button[data-slot='button']")];
+  const review = () => [...container.querySelectorAll<HTMLButtonElement>("button[data-slot='button']")];
 
   try {
     await act(async () => root.render(createElement(NeedsYou, { entries, label: "Needs you" })));
