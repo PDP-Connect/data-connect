@@ -76,6 +76,7 @@ const localSource = {
 let dataDir = "";
 let real: ConnectorInstallService;
 const installOptions: Array<ConnectorInstallOptions | undefined> = [];
+const updateOptions: Array<ConnectorInstallOptions | undefined> = [];
 
 function writeFixture(root: string, version: string): void {
 	mkdirSync(join(root, "profile"), { recursive: true });
@@ -101,7 +102,7 @@ const recorder: ConnectorInstallService = {
 	selectLocalSource: async () => { calls.push("local-select"); },
 	status: async () => [],
 	uninstall: async () => { calls.push("uninstall"); },
-	update: async () => { calls.push("update"); return installed; },
+	update: (_connectorId, options) => { calls.push("update"); updateOptions.push(options); return Promise.resolve(installed); },
 };
 
 let world: PeopleWorld;
@@ -192,6 +193,13 @@ test("a non-admin person cannot roll the shared connector back to an older catal
 	assert.equal(allowed.status, 201, `A's rollback answered ${allowed.status}: ${allowed.text}`);
 	assert.equal(await active(), OLD_DIGEST, "an admin may choose the older version");
 	assert.deepEqual(installOptions, [undefined], "an admin's install carries no restriction");
+});
+
+test("updates carry the caller's version restriction", async () => {
+	updateOptions.length = 0;
+	assert.equal((await post("B", "update")).status, 200);
+	assert.equal((await post("A", "update")).status, 200);
+	assert.deepEqual(updateOptions, [{ currentVersionOnly: true }, undefined]);
 });
 
 test("a non-admin person cannot uninstall a connector or touch local sources", async () => {

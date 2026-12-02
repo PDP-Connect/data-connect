@@ -184,7 +184,10 @@ export function mountOwnerConnectorInstall(
         options.pdppError(res, 400, "invalid_request", "connector_id is required", "connector_id");
         return;
       }
-      const updated = await options.service.update(connectorId);
+      const updated = await options.service.update(
+        connectorId,
+        (await options.callerIsAdmin(req)) ? undefined : { currentVersionOnly: true }
+      );
       implementationChanged();
       res.json({ data: projectStatus(updated), object: "connector_install" });
     } catch (error) {
