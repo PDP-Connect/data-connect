@@ -78,6 +78,7 @@ import {
   type StreamsListDependencies,
   type StreamsListInput,
 } from "../../operations/rs-streams-list/index.ts";
+import { type MoneyFields, readGrantedMoneyFields, recordMoneyMetadata } from "../granted-money-fields.ts";
 import { validateReadQueryKeys } from "../read-query-params.ts";
 import { rejectUnsupportedClientQuery } from "../record-filters.ts";
 import {
@@ -374,6 +375,7 @@ export interface MountRsReadContext {
     grantStreams: GrantStreamLike[];
     freshness: unknown;
     manifestStreamNames?: Set<string> | null;
+    moneyFields?: MoneyFields | undefined;
   }) => unknown;
   canonicalConnectorKey: (connectorId: string) => string | null;
 
@@ -540,22 +542,19 @@ function sourceIdentityValue(...values: unknown[]): string | null {
 }
 
 function withRecordSourceIdentity(
-  record: unknown,
+  record: Record<string, unknown>,
   refs: {
     sourceDescriptor: SourceDescriptorLike | null;
     storageBinding: StorageBindingLike | null;
     requestConnectionId: string | null;
   }
-): unknown {
-  if (!record || typeof record !== "object" || Array.isArray(record)) {
-    return record;
-  }
+): Record<string, unknown> {
   const connectorKey = sourceIdentityValue(refs.sourceDescriptor?.id, refs.storageBinding?.connector_id);
   const connectionId = sourceIdentityValue(refs.requestConnectionId, refs.storageBinding?.connector_instance_id);
   return {
     ...(connectorKey ? { connector_key: connectorKey } : {}),
     ...(connectionId ? { connection_id: connectionId } : {}),
-    ...(record as Record<string, unknown>),
+    ...record,
   };
 }
 
@@ -1683,6 +1682,9 @@ export function mountRsStreamDetail(app: AppLike, ctx: MountRsReadContext): void
             const manifestStream = manifest.streams?.find((s) => s.name === name);
             const streamGrant =
               tokenInfo.pdpp_token_kind === "client" ? tokenInfo.grant?.streams?.find((s) => s.name === name) : null;
+            const moneyFields = streamGrant
+              ? (await readGrantedMoneyFields(tokenInfo.grant, name)).get(name)
+              : undefined;
             const freshness = await ctx.getVisibleStreamFreshness({
               manifest,
               source: sourceDescriptor,
@@ -1700,6 +1702,7 @@ export function mountRsStreamDetail(app: AppLike, ctx: MountRsReadContext): void
                   // biome-ignore lint/suspicious/noShadow: The local name follows the external payload vocabulary at this boundary.
                   .filter((name): name is string => typeof name === "string")
               ),
+              moneyFields,
               streamGrant,
             });
           },
@@ -2119,12 +2122,19 @@ export function mountRsRecordsList(app: AppLike, ctx: MountRsReadContext): void 
         }
 
         mergeResolverWarningsIntoBody(result.result, fieldWarnings);
+        const moneyMetadata = await recordMoneyMetadata(
+          tokenInfo.grant,
+          req.params.stream,
+          result.result.data,
+          result.result.meta
+        );
 
         return res.json(
           ctx.finalizeCanonicalEnvelope(
             withTokenKindRecordShape(
               {
                 ...result.result,
+                ...moneyMetadata,
                 url: req.path,
               },
               tokenInfo
@@ -2259,6 +2269,7 @@ export function mountRsRecordDetail(app: AppLike, ctx: MountRsReadContext): void
           sourceDescriptor,
           storageBinding,
         });
+        const moneyMetadata = await recordMoneyMetadata(tokenInfo.grant, req.params.stream, [record], record.meta);
         await emitDisclosureServed(ctx, {
           actorId,
           actorType,
@@ -2274,7 +2285,7 @@ export function mountRsRecordDetail(app: AppLike, ctx: MountRsReadContext): void
         });
         return res.json(
           ctx.finalizeCanonicalEnvelope(
-            withTokenKindRecordShape(record, tokenInfo) as Record<string, unknown>,
+            withTokenKindRecordShape({ ...record, ...moneyMetadata }, tokenInfo) as Record<string, unknown>,
             req
           )
         );
