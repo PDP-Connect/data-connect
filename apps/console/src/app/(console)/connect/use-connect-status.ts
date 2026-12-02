@@ -23,7 +23,7 @@ export async function readConnectStatus(appId: string, signal: AbortSignal, requ
   return (await response.json()) as ConnectStatus;
 }
 
-export function useConnectStatus(initial: ConnectModel, appId?: string, practice = false, requestId?: string) {
+export function useConnectStatus(initial: ConnectModel, appId?: string, practice = false, requestId?: string, onStatusRefresh?: () => void) {
   const [model, setModel] = useState(initial);
   const [shown, setShown] = useState({ appId, initial });
   if (shown.appId !== appId || shown.initial !== initial) {
@@ -41,6 +41,7 @@ export function useConnectStatus(initial: ConnectModel, appId?: string, practice
       visibility: document,
       read: (signal) => readConnectStatus(appId, signal, requestId),
       onStatus: (status) => {
+        onStatusRefresh?.();
         const apps = connectionApps(status, initial.sourceNames);
         waited = waitedClientIds(waited, apps);
         const approved = approvedFromWait(apps, waited);
@@ -63,7 +64,7 @@ export function useConnectStatus(initial: ConnectModel, appId?: string, practice
       },
       onError: () => setModel((current) => ({ ...current, readFailed: true })),
     });
-  }, [appId, connected, initial, practice, requestId]);
+  }, [appId, connected, initial, onStatusRefresh, practice, requestId]);
   return model;
 }
 
