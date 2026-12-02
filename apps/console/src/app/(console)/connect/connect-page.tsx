@@ -23,6 +23,7 @@ import type { ServerAddress } from "./server-address.ts";
 import { questionsForKinds } from "./questions.ts";
 import type { LatestAppRead } from "./use-connect-status.ts";
 import { QuestionRow } from "./question-row.tsx";
+import type { PasswordStatus } from "../settings/password-gate.ts";
 
 const primaryActionClass = buttonClass({ tone: "filled", size: "large" });
 export function ConnectView({
@@ -39,6 +40,7 @@ export function ConnectView({
   waited = [],
   outcome,
   onStartAgain,
+  passwordGate,
 }: {
   apps: AppAccess[];
   appId?: string;
@@ -53,6 +55,7 @@ export function ConnectView({
   serverAddress: ServerAddress;
   waited?: string[];
   onStartAgain?: () => void;
+  passwordGate?: { status: PasswordStatus; returned: boolean; setPassword: () => void; checkAgain: () => void; error?: string | null };
   outcome?: { state: "waiting" | "approved" | "refused" | "expired"; name: string | null; address: string | null; clientId?: string | null } | null;
 }) {
   const [showSetupSteps, setShowSetupSteps] = useState(false);
@@ -212,6 +215,25 @@ export function ConnectView({
   const assistantName = namedAssistantName(assistant);
   const blocked = !mcpUrl || assistantNeedsAddressKind(assistant.id, serverAddress.kind);
   const steps: SetupStep[] = [];
+  const passwordMissing = passwordGate?.status === "missing";
+  if (passwordGate && (passwordGate.status !== "set" || passwordGate.returned)) {
+    steps.push({
+      title: "Set a password",
+      state: passwordGate.status === "set" ? "done" : "current",
+      content: passwordGate.status === "missing" ? (
+        <>
+          <p className="rr-g-second">Your assistant's sign-in page will ask for it.</p>
+          <Button tone="outlined" onClick={passwordGate.setPassword} type="button">Set password</Button>
+          {passwordGate.error ? <p role="alert">{passwordGate.error}</p> : null}
+        </>
+      ) : passwordGate.status === "unknown" ? (
+        <>
+          <p className="rr-g-second">DataConnect could not check whether a password is set.</p>
+          <Button tone="outlined" onClick={passwordGate.checkAgain} type="button">Check again</Button>
+        </>
+      ) : undefined,
+    });
+  }
   if (blocked) {
     const explainLoopback = sameComputer && assistant.runsOn === "internet";
     steps.push({
@@ -249,8 +271,8 @@ export function ConnectView({
   }
   steps.push({
     title: `Add DataConnect in ${assistant.name}`,
-    state: blocked ? "later" : "current",
-    content: blocked || !mcpUrl ? undefined : (
+    state: blocked || passwordMissing ? "later" : "current",
+    content: blocked || passwordMissing || !mcpUrl ? undefined : (
       <>
         {sameComputer ? <p className="rr-g-second">{SAME_COMPUTER_ADDRESS_NOTE}</p> : null}
         <ol className="rr-g-steps">
