@@ -7,11 +7,11 @@ import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroo
 import { AddSourceTask } from "./add-source-header.tsx";
 import { AddSourceLoadFailed } from "./add-source-list.tsx";
 
-export default function AddSourceError({ reset }: { reset: () => void }) {
+export default function AddSourceError({ retry }: { retry: () => void }) {
   return (
     <RecordroomShellWithPalette>
       <AddSourceTask>
-        <AddSourceLoadFailed onRetry={reset} />
+        <AddSourceLoadFailed onRetry={retry} />
       </AddSourceTask>
     </RecordroomShellWithPalette>
   );

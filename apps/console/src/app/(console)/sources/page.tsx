@@ -190,26 +190,27 @@ export default async function RecordsIndexPage({
   return (
     <RecordroomShellWithPalette host={host}>
       <SourcesPage error={params.error} message={params.message} purgeRetryId={params.purge_retry} quietAdd={actionEmphasis(instances.some((instance) => instance.statusWords.needsYou)).optional === "quiet"}>
-      <SourcesView
-        instances={instances}
-        interactive={true}
-        pagingInPlay={isPagedRequest(pageState) || page.hasMore}
-        reactivateAction={reactivateConnectionAction}
-        resumeAction={resumeConnectionAction}
-        resumeScheduleAction={resumeConnectorScheduleAction}
-        revokeAction={revokeConnectionAction}
-        runNowAction={runConnectorNowAction}
-        runtimeAdvisory={runtimeAdvisory}
-        updatesReady={updatesReady}
-      />
-      <ConnectorSummaryPager
-        basePath={SOURCES_PATH}
-        currentParams={params}
-        hasMore={page.hasMore}
-        isPaged={isPagedRequest(pageState)}
-        nextCursor={page.nextCursor}
-      />
-      <RecordsPagePoller running={runningCount > 0} />
+        <RecordsPagePoller readAt={Date.now()} running={runningCount > 0}>
+          <SourcesView
+            instances={instances}
+            interactive={true}
+            pagingInPlay={isPagedRequest(pageState) || page.hasMore}
+            reactivateAction={reactivateConnectionAction}
+            resumeAction={resumeConnectionAction}
+            resumeScheduleAction={resumeConnectorScheduleAction}
+            revokeAction={revokeConnectionAction}
+            runNowAction={runConnectorNowAction}
+            runtimeAdvisory={runtimeAdvisory}
+            updatesReady={updatesReady}
+          />
+          <ConnectorSummaryPager
+            basePath={SOURCES_PATH}
+            currentParams={params}
+            hasMore={page.hasMore}
+            isPaged={isPagedRequest(pageState)}
+            nextCursor={page.nextCursor}
+          />
+        </RecordsPagePoller>
       </SourcesPage>
     </RecordroomShellWithPalette>
   );
