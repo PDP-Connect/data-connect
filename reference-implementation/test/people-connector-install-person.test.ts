@@ -95,7 +95,7 @@ const recorder: ConnectorInstallService = {
 		installOptions.push(options);
 		return real.install(connectorId, digest, options);
 	},
-	listLocalSources: async () => [],
+	listLocalSources: async () => { calls.push("local-list"); return []; },
 	reloadLocalSource: async () => { calls.push("local-reload"); return localSource; },
 	removeLocalSource: async () => { calls.push("local-remove"); },
 	selectLocalSource: async () => { calls.push("local-select"); },
@@ -143,16 +143,19 @@ const BODIES: Record<string, Record<string, unknown>> = {
 };
 
 /** The console's call: the person's own session and CSRF pair, as the console forwards them. */
+async function sessionHeaders(person: PersonId, csrf = true): Promise<Record<string, string>> {
+	const cookie = world.people[person].sessionCookie;
+	const page = await fetch(`${world.asUrl}/owner/login`, { headers: { Cookie: cookie } });
+	const csrfCookie = page.headers.getSetCookie().find((value) => value.startsWith("pdpp_owner_csrf="))?.split(";")[0];
+	assert.ok(csrfCookie, "control: the sign-in page supplies a CSRF pair");
+	return {
+		Cookie: `${cookie}; ${csrfCookie}`,
+		...(csrf ? { "x-pdpp-csrf": csrfCookie.slice("pdpp_owner_csrf=".length) } : {}),
+	};
+}
+
 async function post(person: PersonId | null, route: string, csrf = true, body: Record<string, unknown> = BODIES[route] ?? {}) {
-	const headers: Record<string, string> = { "content-type": "application/json" };
-	if (person) {
-		const cookie = world.people[person].sessionCookie;
-		const page = await fetch(`${world.asUrl}/owner/login`, { headers: { Cookie: cookie } });
-		const csrfCookie = page.headers.getSetCookie().find((value) => value.startsWith("pdpp_owner_csrf="))?.split(";")[0];
-		assert.ok(csrfCookie, "control: the sign-in page supplies a CSRF pair");
-		headers.Cookie = `${cookie}; ${csrfCookie}`;
-		if (csrf) headers["x-pdpp-csrf"] = csrfCookie.slice("pdpp_owner_csrf=".length);
-	}
+	const headers: Record<string, string> = { "content-type": "application/json", ...(person ? await sessionHeaders(person, csrf) : {}) };
 	const response = await fetch(`${world.rsUrl}/v1/owner/connector-install/${route}`, {
 		body: JSON.stringify(body), headers, method: "POST",
 	});
@@ -238,4 +241,28 @@ test("a person's session without its CSRF header is refused, even for install an
 		assert.equal(response.status, 403, `B ${route} without CSRF answered ${response.status}: ${response.text}`);
 		assert.deepEqual(calls, [], `B ${route} without CSRF reached the service`);
 	}
+});
+
+/** The listing names server folders and artifact paths, so it is for an admin's own session (with its CSRF pair, as the console sends it). */
+async function listLocalSources(headers: Record<string, string>) {
+	const response = await fetch(`${world.rsUrl}/v1/owner/connector-install/local-sources`, { headers });
+	return { status: response.status, text: await response.text() };
+}
+
+test("the local sources listing is for an admin's session only", async () => {
+	const person = world.people.B;
+	const admin = world.people.A;
+	calls.length = 0;
+	const byToken = await listLocalSources({ Authorization: `Bearer ${person.ownerToken}` });
+	assert.ok([401, 403].includes(byToken.status), `B's owner token answered ${byToken.status}: ${byToken.text}`);
+	const bySession = await listLocalSources(await sessionHeaders("B"));
+	assert.equal(bySession.status, 403, `B's session answered ${bySession.status}: ${bySession.text}`);
+	const unsigned = await listLocalSources({});
+	assert.ok([401, 403].includes(unsigned.status), `unsigned answered ${unsigned.status}`);
+	const adminToken = await listLocalSources({ Authorization: `Bearer ${admin.ownerToken}` });
+	assert.ok([401, 403].includes(adminToken.status), `an admin's owner token alone answered ${adminToken.status}`);
+	assert.deepEqual(calls, [], "none of those reached the service");
+	const adminSession = await listLocalSources(await sessionHeaders("A"));
+	assert.equal(adminSession.status, 200, `A's session answered ${adminSession.status}: ${adminSession.text}`);
+	assert.deepEqual(calls, ["local-list"]);
 });

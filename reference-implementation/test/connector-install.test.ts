@@ -2365,6 +2365,10 @@ test("owner connector-install routes register both guards and reject missing ins
       // Uninstall and developer-local sources stay with an admin.
       const person = route === "POST /v1/owner/connector-install/install" || route === "POST /v1/owner/connector-install/update";
       assert.equal(handlers[0], person ? personGuard : adminGuard, `${route} requires ${person ? "a signed-in person" : "an admin session"}`);
+    } else if (route === "GET /v1/owner/connector-install/local-sources") {
+      // The listing names server folders and artifact paths: an admin's own session, not a token kind.
+      assert.equal(handlers.length, 2, `${route} registers one session guard and handler`);
+      assert.equal(handlers[0], adminGuard, `${route} requires an admin session`);
     } else {
       assert.equal(handlers.length, 3, `${route} registers two guards and one handler`);
       assert.equal(handlers[0], tokenGuard, `${route} requires an owner token`);
