@@ -1,6 +1,6 @@
 # Home connectors info message matrix
 
-Scope: `src/pages/home/components/available-sources-list.tsx` + `src/components/elements/source-row.tsx`.
+Historical record for the retired desktop Home connector list and source row.
 
 This doc captures exactly what messaging the home connector cards show today.
 
@@ -35,7 +35,7 @@ Top-right line 2 (`infoSlot`, optional):
 
 Bottom-right indicator:
 
-- `Spinner` when this connector is actively connecting/importing.
+- A loading indicator when this connector is actively connecting/importing.
 - `PauseIcon` when another connector is running and this one is otherwise available.
 - `soon` badge when connector is not available (`comingSoon` state).
 - Chevron arrow only when connector is available and no connector is currently running.
@@ -46,10 +46,10 @@ All four connect-list connectors follow the same rendering rules. The only per-c
 
 | Connector | Card label | Line 1 while connecting | Line 2 while connecting | Bottom-right while connecting |
 |---|---|---|---|---|
-| ChatGPT | `Connect ChatGPT` | Shared rules above | Shared rules above | Spinner |
-| Instagram | `Connect Instagram` | Shared rules above | Shared rules above | Spinner |
-| LinkedIn | `Connect LinkedIn` | Shared rules above | Shared rules above | Spinner |
-| Spotify | `Connect Spotify` | Shared rules above | Shared rules above | Spinner |
+| ChatGPT | `Connect ChatGPT` | Shared rules above | Shared rules above | Loading indicator |
+| Instagram | `Connect Instagram` | Shared rules above | Shared rules above | Loading indicator |
+| LinkedIn | `Connect LinkedIn` | Shared rules above | Shared rules above | Loading indicator |
+| Spotify | `Connect Spotify` | Shared rules above | Shared rules above | Loading indicator |
 
 ## Instagram worked examples
 

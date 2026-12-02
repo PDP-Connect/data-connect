@@ -9,7 +9,7 @@ description:
 # ShadCN Component Adaptation
 
 When importing a ShadCN component into a UI components directory (for example
-`src/components/ui/` or `packages/ui/src/components/`), apply
+`reference-implementation/vendor/operator-ui/src/components/ui/`), apply
 these transformations to align with the design system.
 
 ## Source of Truth
@@ -18,7 +18,7 @@ these transformations to align with the design system.
   config defines what tailwind-merge recognizes
 - **Token definitions**: `*/styles/vars.css` + `*/styles/index.css` — CSS custom
   properties and `@theme` aliases for text, radius, spacing
-- **Sorting rule**: `.cursor/rules/tailwind-sort.mdc` — apply to any element
+- **Sorting rule**: the `tailwind-sort` skill — apply to any element
   with >5 classes
 
 ### Repo notes (DataConnect)

@@ -4,7 +4,7 @@ DataConnect is software that enables users to interact with the Vana protocol. A
 
 ## Architecture (Source of Truth)
 
-Start here (core docs): `docs/260121-data-portability-protocol-spec.md`, `docs/architecture.md`, `docs/260325-grant-connect-flow-architecture.md`.
+Start with `docs/260121-data-portability-protocol-spec.md` and `docs/architecture.md`.
 
 DataConnect is the protocol client: it runs connectors, orchestrates grants, and configures the Personal Server (the on-chain participant). Grant flow inputs are canonical in the URL (`sessionId`, `secret`, `scopes`), never `location.state`.
 
@@ -12,7 +12,7 @@ DataConnect is the protocol client: it runs connectors, orchestrates grants, and
 
 [Doc Index]|root: ./docs
 |IMPORTANT: Prefer retrieval-led reasoning over pre-training-led reasoning
-|docs:{260121-data-portability-protocol-spec.md,architecture.md,260325-grant-connect-flow-architecture.md,260922-observation-must-not-destroy.md,browser-packaging-options.md}
+|docs:{260121-data-portability-protocol-spec.md,architecture.md,260922-observation-must-not-destroy.md,browser-packaging-options.md}
 
 ## Agent guidance
 
@@ -26,14 +26,14 @@ DataConnect is the protocol client: it runs connectors, orchestrates grants, and
 - For meaningfully AI-assisted contributions, include `Assisted-by: AI` in each assisted commit and as a standalone final line in the PR description.
 - For all commit actions, follow `.agents/skills/commit-discipline/SKILL.md` exactly.
 - For links/actions that open URLs or local file/folder paths, use the shared helper in `src/lib/open-resource.ts`; avoid inline runtime/OS branching in page components.
-- For routes in `src/pages/*`, keep `index.tsx` as entry/composition (params, guards, wiring) and move side effects/async orchestration into a page-local hook (`use-<page>-*.ts`).
+- For console routes under `apps/console/src/app/`, keep `page.tsx` focused on route entry and composition. Put client-side orchestration in a page-local hook.
 - If behavior branches by runtime capability (for example Tauri vs browser), add at least one test per branch before commit.
 
 ### UI component gate
 
 When the user message contains `UI gate` and the change touches JSX (`.tsx` files or JSX in React components), the agent must:
 
-1. Read `.cursor/skills/ui-component-audit/SKILL.md` before making edits.
+1. Read `.agents/skills/ui-component-audit/SKILL.md` before making edits.
 2. Restate 2-4 concrete rules from that skill that will be applied in the current change.
 3. Proceed with edits only after completing steps 1-2.
 
@@ -45,13 +45,13 @@ If the gate is requested and the skill was not read first, stop and ask for conf
 Use skills only when the task matches; explore the code first.
 
 - React code: explore project, then invoke vercel‑react‑best‑practices.
-- Doc creation: follow .cursor/skills/doc-creation when creating/moving docs.
+- Doc creation: follow .agents/skills/doc-creation when creating/moving docs.
 - CSS: invoke css skill when writing/adjusting CSS (non‑Tailwind).
 - Tailwind: invoke tailwind skill when writing/adjusting Tailwind classes.
 - ShadCN import: invoke tailwind-shadcn-adaptation for primitives.
 - ShadCN semantics: invoke shadcn-primitives-wrappers for product wrappers.
 - UI audit: invoke ui-component-audit when asked to audit/fix UI implementation.
-- Text usage edits: when changing usage of `src/components/typography/text.tsx`, read ui-component-audit first (soft default; use judgment).
+- Text usage edits: when changing usage of `@pdpp/brand-react/text`, read ui-component-audit first (soft default; use judgment).
 - Testing: invoke react-testing when writing/running tests or before commit.
 - Linear: invoke linear skill when asked to create/update tickets or statuses.
 - Commit messages: invoke conventional-commits when creating, reviewing, or fixing commit messages.
