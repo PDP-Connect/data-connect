@@ -3827,6 +3827,12 @@ export async function renderHostedMcpSourceSelection(
   padding-block: 0;
   border: 0;
 }
+.hosted-ui-picker-duration .hosted-ui-access-mode-option {
+  align-items: center;
+}
+.hosted-ui-picker-duration .hosted-ui-access-mode-option input {
+  margin: 0;
+}
 [data-hosted-mcp-review]:not(:has([data-hosted-mcp-review-scope] > *)),
 [data-hosted-mcp-picker-form]:has([data-hosted-mcp-stream-checkbox]:checked) [data-hosted-mcp-picker-selection-note] {
   display: none;
