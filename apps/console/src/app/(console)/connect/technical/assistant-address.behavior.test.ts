@@ -71,13 +71,13 @@ test("technical details copy the shown address unchanged in every command", asyn
     assert.equal(html.includes("Add a custom app and paste"), kind === "public");
     assert.equal(copied.get("Copy Instructions URL"), `${new URL(address).origin}/llms.txt`);
     for (const label of ["Copy Claude Code command", "Copy Claude Code default command"]) {
-      assert.equal(copied.get(label), `claude mcp add --transport http pdpp ${quoted}`);
+      assert.equal(copied.get(label), `claude mcp add --transport http 'dataconnect' ${quoted}`);
     }
     for (const label of ["Copy Codex command", "Copy Codex default command"]) {
-      assert.equal(copied.get(label), `codex mcp add pdpp --url ${quoted}`);
+      assert.equal(copied.get(label), `codex mcp add 'dataconnect' --url ${quoted}`);
     }
-    assert.equal(copied.get("Copy Claude Code CIMD command"), `claude mcp add --transport http --client-id ${quotedClient} pdpp ${quoted}`);
-    assert.equal(copied.get("Copy Codex CIMD command"), `codex mcp add pdpp --url ${quoted} --oauth-resource ${quoted} --oauth-client-id ${quotedClient}`);
+    assert.equal(copied.get("Copy Claude Code CIMD command"), `claude mcp add --transport http --client-id ${quotedClient} 'dataconnect' ${quoted}`);
+    assert.equal(copied.get("Copy Codex CIMD command"), `codex mcp add 'dataconnect' --url ${quoted} --oauth-resource ${quoted} --oauth-client-id ${quotedClient}`);
   }
 });
 

@@ -118,7 +118,7 @@ test("Claude Code shows only the command with adjacent transport dashes", () => 
   const serverAddress = classifyServerAddress({ mcp_resource: address });
   const props = { origin: "https://browser.example", apps: [], serverAddress };
   const html = render({ ...props, appId: "claude-code" });
-  assert.ok(html.includes(`>claude mcp add --transport http dataconnect &#x27;${address}&#x27;</code>`));
+  assert.ok(html.includes(`>claude mcp add --transport http &#x27;dataconnect&#x27; &#x27;${address}&#x27;</code>`));
   assert.doesNotMatch(html, /aria-label="Server address"/);
   assert.ok(render({ ...props, appId: "other" }).includes(`>${address}</code>`));
 });

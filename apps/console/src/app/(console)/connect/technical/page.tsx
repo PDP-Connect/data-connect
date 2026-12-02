@@ -52,7 +52,7 @@ interface SetupEntry {
 function buildConnectTargets(address: string, mcpUrl: string) {
   return {
     agentEntrypoint: `${address}/llms.txt`,
-    claudeCodeCommand: claudeCodeCommand(mcpUrl, "pdpp"),
+    claudeCodeCommand: claudeCodeCommand(mcpUrl),
     codexCommand: codexCommand(mcpUrl),
     mcpUrl,
   };
@@ -216,7 +216,7 @@ function SelectedIdentityCommands({
       body: "Pins this local client to the selected stable metadata URL.",
       label: "Claude Code CIMD command",
       title: "Claude Code + CIMD",
-      value: claudeCodeCommand(mcpUrl, "pdpp", selected.client_id),
+      value: claudeCodeCommand(mcpUrl, selected.client_id),
     },
     {
       body: "Default discovery for the hosted MCP endpoint.",
