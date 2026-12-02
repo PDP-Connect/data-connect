@@ -23,11 +23,11 @@ import {
   createConnectorInstallService,
   createFileConnectorInstallStore,
 } from "../server/connector-install/index.ts";
-import { getConnectorActivation, listRunnableConnectorActivations } from "../server/connector-install/activation-authority.ts";
+import { completeConnectorActivation, getConnectorActivation, listRunnableConnectorActivations } from "../server/connector-install/activation-authority.ts";
 import { installedConnectorManifestRegistration } from "../server/connector-install/manifest-registration.ts";
 import { validateConnectorManifest } from "../server/connector-manifest-validation.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
-import { bootstrapPostgresSchema, closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
+import { bootstrapPostgresSchema, closePostgresStorage, getPostgresPool, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { queryRecords } from "../server/records.ts";
 import { rewriteRetiredSourceFieldActivation } from "../server/retired-source-field-migration.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
@@ -762,6 +762,31 @@ const SCENARIOS: Array<{ name: string; run: (backend: Backend) => Promise<void> 
       }),
   },
 ];
+
+test("PostgreSQL: activation repair completes while the migration holds the connector table lock", { skip: !configuredPostgresTestUrl, timeout: 10000 }, async () => {
+  assert.ok(configuredPostgresTestUrl);
+  await withTemporaryPostgresDatabase({ closeConnections: closePostgresStorage, connectionString: configuredPostgresTestUrl,
+    databaseName: `pdpp_test_identity_move_${Date.now().toString(36)}_${Math.random().toString(16).slice(2, 10)}`, templateName: null }, async (databaseUrl) => {
+    initDb(":memory:");
+    try {
+      await initPostgresStorage({ backend: "postgres", databaseUrl });
+      const old = oldActivationFixture("top");
+      const clean = rewriteRetiredSourceFieldActivation(JSON.stringify(old.record), old.canonical);
+      await postgresQuery("INSERT INTO connectors(connector_id,manifest) VALUES($1,$2::jsonb)", [KEY, clean.canonicalManifestJson]);
+      await postgresQuery(`INSERT INTO connector_activations(connector_id,state,record_json,canonical_manifest_json,manifest_revision,activation_id,attempt_id,updated_at)
+        VALUES($1,'repair_required',$2,$3,$4,$5,'repair-test',$6)`,
+      [KEY, clean.recordJson, clean.canonicalManifestJson, clean.manifestRevision, clean.activationId, ISSUED_AT]);
+      const scan = await getPostgresPool().connect();
+      try {
+        await scan.query("BEGIN");
+        await scan.query("LOCK TABLE connectors IN SHARE ROW EXCLUSIVE MODE");
+        await completeConnectorActivation(KEY, "repair-test");
+        await scan.query("LOCK TABLE connector_activations, connector_installs IN SHARE ROW EXCLUSIVE MODE");
+        await scan.query("ROLLBACK");
+      } finally { scan.release(); }
+    } finally { await closePostgresStorage(); closeDb(); }
+  });
+});
 
 test("PostgreSQL: migration processes a legacy connector inserted after its initial scan", { skip: !configuredPostgresTestUrl }, async () => {
   assert.ok(configuredPostgresTestUrl);
