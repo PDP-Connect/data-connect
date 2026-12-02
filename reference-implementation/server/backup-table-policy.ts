@@ -92,6 +92,10 @@ export const BACKUP_TABLE_INVENTORY: Record<string, BackupTableInventoryEntry> =
     classification: "backup_required",
     reason: "Installed connector activation state is durable runtime authority for which verified manifest revision may run.",
   },
+  connector_activation_source_identity_evidence: {
+    classification: "backup_required",
+    reason: "Immutable pre-migration activation declarations preserve the source identity evidence used to derive the current activation.",
+  },
   connector_checkpoint_withholds: {
     classification: "backup_required",
     reason:
