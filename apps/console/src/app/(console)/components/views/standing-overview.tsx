@@ -292,7 +292,7 @@ export function StandingOverview({ data, notice, records = [], recordsFailed = f
         <div className="min-w-0">
           <NeedsBlock data={data} />
           {todayChoicesUnavailable ? <p className="rr-g-second">Couldn't load your Today choices.</p> : null}
-          <NewRecords entries={records} failed={recordsFailed} hiddenKinds={hiddenTodayKinds} kindSentences={kindSentences} now={now} sources={sources} timezoneOffset={timezoneOffset} />
+          {todayChoicesUnavailable ? null : <NewRecords entries={records} failed={recordsFailed} hiddenKinds={hiddenTodayKinds} kindSentences={kindSentences} now={now} sources={sources} timezoneOffset={timezoneOffset} />}
           {data.needsVisible ? <SourcesSummary data={data} /> : <DataSourcesBlock data={data} />}
         </div>
         <div className="min-w-0">
