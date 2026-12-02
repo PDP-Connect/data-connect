@@ -8764,7 +8764,10 @@ export async function startServer(
 
   const referenceTopology = resolveReferenceTopology({
     ...(opts.referenceMode === null ? {} : { explicitMode: opts.referenceMode }),
-    referenceOrigin: reachabilityContract.referenceOrigin,
+    // Desktop supplies the console origin before this server starts. A configured
+    // public origin takes precedence when the console is reachable remotely.
+    referenceOrigin: reachabilityContract.referenceOrigin ||
+      (ignoreAmbientPublicUrls ? null : process.env.CONSOLE_PUBLIC_URL?.trim() || null),
     ...(opts.asPublicUrl === null ? {} : { asPublicUrl: opts.asPublicUrl }),
     ...(opts.rsPublicUrl === null ? {} : { rsPublicUrl: opts.rsPublicUrl }),
     ignoreAmbient: ignoreAmbientPublicUrls,
