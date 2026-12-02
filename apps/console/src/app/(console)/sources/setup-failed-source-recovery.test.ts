@@ -19,7 +19,8 @@ async function read(path: string): Promise<string> {
 test("the detail route keeps setup-failed identity and renders same-connection recovery", async () => {
   const page = await read(PAGE_FILE);
   assert.match(page, /setupFailed:\s*isSetupFailedSource\(summary\)/);
-  assert.match(page, /<ConnectionDangerZone[\s\S]*connectionId=\{connectorInstanceId \?\? connectionId\}/);
+  assert.match(page, /<ConnectionDangerZone\s+section="manage"[^>]*connectionId=\{connectorInstanceId \?\? connectionId\}/);
+  assert.match(page, /<ConnectionDangerZone\s+section="remove"[^>]*connectionId=\{connectionId\}/);
   // DIRECTION.md status table row 2: the resume-setup action is named "Continue setup". detail-page-2 decision 2:
   // it appears once, in the header, and posts the route's connection ID to the same server action.
   assert.match(page, /statusAction\?\.kind === "continue_setup"[\s\S]*?<form action=\{resumeSetupConnectionAction\}><input name="connection_id" type="hidden" value=\{routeConnectionId\} \/>[\s\S]*?>\{statusAction\.label\}<\/PendingButton>/);
@@ -51,7 +52,7 @@ test("setup-failed details reuse the single-connection danger-zone delete", asyn
     read(DANGER_ZONE_FILE),
     read(ACTIONS_FILE),
   ]);
-  assert.match(page, /<ConnectionDangerZone[\s\S]*connectionId=\{connectorInstanceId \?\? connectionId\}/);
-  assert.match(dangerZone, /<DeleteForm\s+neverConnected=\{neverConnected\}\s+activeRunId=\{activeRunId\}\s+connectionId=\{connectionId\}/);
+  assert.match(page, /<ConnectionDangerZone\s+section="remove"[^>]*connectionId=\{connectionId\}/);
+  assert.match(dangerZone, /<RemoveForm[\s\S]*neverConnected=\{neverConnected\}\s+activeRunId=\{activeRunId\}\s+connectionId=\{connectionId\}/);
   assert.match(actions, /await deleteConnectionWithRunCancel\(connectionId, cancelRunId, \{ cancelRun, deleteConnection \}\)/);
 });

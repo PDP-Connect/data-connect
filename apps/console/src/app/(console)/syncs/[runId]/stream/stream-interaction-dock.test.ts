@@ -7,15 +7,15 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 const source = readFileSync(fileURLToPath(new URL("./stream-viewer.tsx", import.meta.url)), "utf8");
-const manualCompletionLabelPattern = /let submitLabel = "Done";/;
-const submitButtonUsesLabelPattern = /<Button tone="filled" disabled=\{isPending\} type="submit">\s*\{submitLabel\}/;
-const hideInstructionsPattern = /Hide instructions/;
+const manualCompletionLabelPattern = /let submitLabel = "I've signed in";/;
+const submitButtonUsesLabelPattern = /<Button tone="filled" className="shrink-0" disabled=\{isPending[^>]*type="submit">\s*\{submitLabel\}/;
+const hideInstructionsPattern = /folded \? "Show instructions" : "Hide instructions"/;
 const showInstructionsPattern = /Show instructions/;
 const oldCompletionLabelPattern = /I'm done/;
 const oldBrowserStepLabelPattern = /Mark browser step complete/;
 const collapsedStatePattern = /const \[collapsed, setCollapsed\] = useState\(false\)/;
-const hideClickPattern = /onClick=\{\(\) => setCollapsed\(true\)\}/;
-const showClickPattern = /onClick=\{\(\) => setCollapsed\(false\)\}/;
+const hideClickPattern = /onClick=\{\(\) => setCollapsed\(!folded\)\}/;
+const showClickPattern = hideClickPattern;
 const hideButtonSubmitPattern = /onClick=\{\(\) => submitInteraction\(\)\}[\s\S]{0,120}>[\s\S]{0,80}Hide instructions/;
 // The corner close button is the only stream-killer on this surface. An owner
 // mid-auth read the icon-only X as "dismiss this notice" and lost the session,
@@ -47,7 +47,7 @@ const guardFallsThroughWhenIdlePattern = /if \(interactionPending\) \{[\s\S]{0,2
 // Hiding instructions (the dock's collapse control) must stay independent of
 // the close guard: it only flips `collapsed`, never arms the close bubble or
 // ends the session.
-const hideDoesNotArmClosePattern = /onClick=\{\(\) => setCollapsed\(true\)\}/;
+const hideDoesNotArmClosePattern = /onClick=\{\(\) => setCollapsed\(!folded\)\}/;
 const responseRequiredDockGatePattern =
   /if \(!\(interactionRequiresResponse && \(interactionKind === "otp" \|\| interactionKind === "manual_action"\)\)\) \{[\s\S]{0,80}return null;/;
 
@@ -105,4 +105,33 @@ test("hiding instructions does not arm the close guard or end the session", () =
 test("no-response browser assistance opens the stream without a continue dock", () => {
   assert.match(source, responseRequiredDockGatePattern);
   assert.match(source, guardGatedOnPendingPattern);
+});
+
+// The sign-in card folds to ONE row (step line, Done, chevron); Done is never
+// hidden. Moving the card lives in More, and the card folds once by itself the
+// first time the person taps the remote page.
+const foldedDock = source.slice(source.indexOf("const folded = collapsed && canCollapse;"));
+
+test("the folded sign-in card keeps the step line and the Done button on one row", () => {
+  // One form for both shapes: the step line and Done are drawn once, so Done cannot be left out of the fold.
+  assert.match(foldedDock, /\{stepLabel\}/);
+  assert.match(foldedDock, /<Button tone="filled"[^>]*type="submit">\s*\{submitLabel\}/);
+  assert.match(foldedDock, /folded \? \(\s*<>\s*\{doneButton\}\s*\{foldButton\}/);
+  assert.match(foldedDock, /"Show instructions"/);
+  assert.doesNotMatch(foldedDock, /Move to/);
+});
+
+test("the sign-in card is moved from More, not from a button on the card", () => {
+  assert.doesNotMatch(source, /Move to top<\/|Move to bottom<\//);
+  assert.match(source, /Move the sign-in card to the top/);
+});
+
+test("the first tap in the remote page folds the card once and never unfolds it", () => {
+  assert.match(
+    source,
+    /useEffect\(\(\) => \{\s*if \(remoteTapped && interactionKind === "manual_action"\) \{\s*setCollapsed\(true\);/
+  );
+  assert.doesNotMatch(source, /setCollapsed\(false\);\s*\}\s*,\s*\[(interactionKind, )?remoteTapped/);
+  assert.match(source, /onPointerDownCapture=\{handleRemotePageTap\}/);
+  assert.match(source, /closest\("\[data-pdpp-stream-ui\]"\)/);
 });

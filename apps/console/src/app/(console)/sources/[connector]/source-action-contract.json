@@ -13,12 +13,6 @@
     "resetAndSyncConnectionAction": [
       "resetAndSyncConnectionAction(connectionId)"
     ],
-    "revokeConnectionAction": [
-      "name=\"confirm_revoke\" value=\"yes\";name=\"connection_id\" value={connectionId}"
-    ],
-    "deleteConnectionAction": [
-      "name=\"cancel_run_id\" value={activeRunId};name=\"confirm_delete\" value={confirmed?connectionId:\"\"};name=\"connection_id\" value={connectionId}"
-    ],
     "installConnectorForSourceAction": [
       "installConnectorForSourceAction(connectorKey,routeId)"
     ],
@@ -41,15 +35,22 @@
       "updateConnectorAction(model.connectorKey)"
     ],
     "runConnectorNowAction": [
-      "runConnectorNowAction(connectorId,connectionId,{force})"
+      "runConnectorNowAction(connectorId,connectionId,{force,retryOlderItems})"
+    ],
+    "remove": [
+      "name=\"cancel_run_id\" value={activeRunId};name=\"confirm_delete\" value={confirmed?connectionId:\"\"};name=\"connection_id\" value={connectionId};name=\"remove_choice\" value=\"erase\";name=\"typed_name\" value={displayName}",
+      "name=\"confirm_revoke\" value=\"yes\";name=\"connection_id\" value={connectionId};name=\"remove_choice\" value=\"keep\""
+    ],
+    "removeConnectionInPlaceAction": [
+      "removeConnectionInPlaceAction(formData)"
     ]
   },
   "actions": {
-    "actions.ts": "6810f397afe17464faed7b55204983a2aacce46e015b1efbc9d4a5549345111e",
+    "actions.ts": "c824c4712948d57e57836b6f7017bce78bf6700678e6dda7cb9a0a5f95a3e4d6",
     "confirmation-actions.ts": "840eeec53abe8f88f4c0097159f8b4fa11e5862c714c16d237aedff1119a10c6",
     "config-actions.ts": "de9b5f92f072f8509b92aa3538b0a41412a6b4064953e143391c564375c5c1ef",
     "install-connector-action.ts": "4cbb6c81a6cd20719fe303e9abc760bb5ce27960c2ecd699d097adc8e7626316",
-    "../actions.ts": "4a3b094a65c5d93b327c9603c3d44df7463e5437aa6a9368739d5674352e6806",
-    "../add/connector-install-actions.ts": "2b1f98181e658ec255a97116c8c018ef926f35e9fcd2afec0ec83e3b8bed95a0"
+    "../actions.ts": "a225dc2bf0a782b98269cd1a3802417bc33c5d9b5fd59c0ecf8f217b827b7af7",
+    "../add/connector-install-actions.ts": "3c766057d73eb75afc69d47c5158f468b42ef26b2dff5f3998ea2f05ffe51a5f"
   }
 }

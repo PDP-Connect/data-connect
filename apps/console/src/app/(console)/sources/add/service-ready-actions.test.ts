@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import test, { mock } from "node:test";
 import type { AddSourceCatalogRead } from "./add-source-catalog-read.ts";
-import { installed, ynab } from "./add-flow-fixtures.ts";
+import { chase, installed, ynab } from "./add-flow-fixtures.ts";
 
 let read: AddSourceCatalogRead;
 mock.module("../../lib/dashboard-access.ts", { namedExports: { requireDashboardAccess: async () => undefined } });
@@ -34,6 +34,16 @@ test("a transient catalog with no install underway asks for retry instead of wai
   read = transientRead({ catalog: [ynab] });
   const { serviceReadinessAction } = await actions;
   assert.deepEqual(await serviceReadinessAction("ynab"), { state: "retry" });
+});
+
+test("a browser source waiting on the catalog keeps checking", async () => {
+  read = transientRead({
+    catalog: [{ ...chase, readiness: {
+      action: "retry", browserBound: true, connectorKey: chase.connectorKey, detail: null, reason: "catalog_loading",
+    } }],
+  });
+  const { serviceReadinessAction } = await actions;
+  assert.deepEqual(await serviceReadinessAction(chase.connectorKey), { state: "waiting" });
 });
 
 test("an installed service awaiting registration still waits during a transient catalog read", async () => {

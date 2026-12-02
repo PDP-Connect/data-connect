@@ -42,8 +42,3 @@ export function currentStateAddsToFailure(outcome: OneSyncModel["outcome"], caus
   if ((outcome === "syncing" || outcome === "finished") && SAYS_SYNCING_OR_SYNCED.test(currentState)) return false;
   return !(outcome === "failed" && currentState.includes(causeSentence));
 }
-
-/** What the totals under a run are called: after a failure that brought nothing, they are what came before. */
-export function hereNowTitle(outcome: OneSyncModel["outcome"], thisSyncBroughtRecords: boolean): string {
-  return outcome === "failed" && !thisSyncBroughtRecords ? "Already copied before this sync" : "What is here now";
-}

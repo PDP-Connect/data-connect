@@ -48,7 +48,7 @@ const pathOf = (url: string) => {
 }
 
 /** Where a page may not end: the sign-in and OAuth pages, the not-found and error pages (the consent page is a real page). */
-export const NOT_THE_PAGE = { routes: /^\/(owner|oauth)(\/|$)/, words: /^# (This page does not exist\.|This page could not be loaded\.)$/m }
+export const NOT_THE_PAGE = { routes: /^\/(owner|oauth)(\/|$)/, words: /^# (This page does not exist\.|This page could not be loaded\.|.+ couldn.t load\.)$/m }
 
 /** A scene path as a pattern: placeholders ({conn:a}, ...) match one path segment. */
 export const pathPattern = (path: string) => new RegExp(`^${pathOf(new URL(path.replace(/\{[\w:-]+\}/g, "PLACEHOLDER"), "http://x").href).replace(/[.*+?^$()|[\]\\]/g, "\\$&").replace(/PLACEHOLDER/g, "[^/]+")}$`)

@@ -1,57 +1,73 @@
 # DataConnect
 
-DataConnect keeps a current copy of your own data on a computer you choose and
-lets the apps and assistants you pick read it on your terms.
+DataConnect copies data from supported services to your own computer or
+server and asks your approval before an assistant such as ChatGPT or Claude
+can read it.
 
-You can connect supported data sources, browse the records DataConnect has
-collected, see when they last synced, and choose which apps can read them.
-An assistant that runs on the web, such as ChatGPT, needs an address it can
-reach. Settings offers several ways to get one, including a free way that
-needs no account.
+## Download the desktop app
 
-## Try sample data
+Choose an installer from the [latest release](https://github.com/PDP-Connect/data-connect/releases/latest).
 
-From the repository folder, run:
+- On macOS, open the `aarch64.dmg` for Apple silicon or the `x86_64.dmg` for Intel.
+  Move DataConnect to Applications.
+- On Windows (x64), run the `x64-setup.exe` installer.
+- On Linux (x86-64), install the `amd64.deb` on Debian or Ubuntu, or use the `amd64.AppImage`.
 
-```bash
-npm install
-npm run dev --prefix apps/console
-```
-
-Open <http://localhost:3000/?demo=calm>. This development-only demo uses
-fictional sample data. It does not need an account or a Personal Server.
-
-## Privacy
-
-- DataConnect stores your records and connection details on its Personal Server.
-  The desktop keeps its vault on that computer.
-- Apps can read records covered by the access you approve. Removing access does
-  not delete what an app already read.
-- Open **Settings > About > Privacy** for storage, access, network details, and
-  what is still unknown.
-
-## Installation
-
-Download the latest release from [Releases](../../releases).
-
-### macOS
-
-Install the DMG whose name ends in `_signed.dmg` when one is available. Once
-signing is configured, a successful signing run adds signed, notarized DMGs to
-the release after it is published. If you need the unsigned fallback and macOS
-blocks it, run this command and open the app again:
+If a signed macOS installer is available, choose the DMG ending in `_signed.dmg`.
+If macOS blocks an unsigned app after you move it to Applications, run this in
+Terminal and open the app again.
 
 ```bash
 xattr -cr /Applications/DataConnect.app
 ```
 
-### Windows
+Download a new installer when you want to update the app.
 
-Run the NSIS installer and follow the prompts.
+## Run on your own server
 
-### Linux
+Run this on a Linux server with Docker. It makes DataConnect available on
+that machine at port 7662.
 
-Use the `.deb` or `.AppImage` package.
+```sh
+docker run -d --name pdpp --restart unless-stopped \
+  --log-driver json-file --log-opt max-size=10m --log-opt max-file=5 \
+  -p 127.0.0.1:7662:3000 \
+  -e PDPP_BIND_HOST=127.0.0.1 \
+  -e PDPP_REFERENCE_ORIGIN=http://localhost:7662 \
+  -e PDPP_TRUSTED_HOSTS=localhost,127.0.0.1 \
+  -v pdpp_data:/var/lib/pdpp \
+  ghcr.io/pdp-connect/data-connect/core:latest && docker logs -f pdpp
+```
+
+On the Docker host, open <http://localhost:7662/setup>, enter the
+`setupToken` from the logs and choose a password. Press Ctrl+C to stop
+following the logs. Your data stays in the `pdpp_data` volume.
+
+For access over HTTPS or a PostgreSQL setup, see the
+[Docker deployment guide](deploy/docker/README.md#production).
+
+## Connect an assistant
+
+This walkthrough uses the redesign, which is newer than the v0.9.10
+downloads above. End-to-end setup with ChatGPT is still unverified.
+
+1. On Home, choose **Add a data source** and follow its steps to bring in your data.
+2. Go to **Apps > Connect an app** and choose your assistant. Follow the steps
+   to get an address it can reach. ChatGPT and Claude on the web need a public
+   HTTPS address.
+3. Copy **Server address** into the assistant's custom connection settings.
+   When it asks for access, choose what it may read and approve the request.
+4. In a chat, select DataConnect and ask a question about the records you shared.
+
+You can remove access in **Apps**. That stops future reads. The assistant can
+keep any records it already read.
+
+## Privacy
+
+DataConnect stores records and connection details on its Personal Server.
+Both stay on your computer when you use the desktop's local server.
+Local collection works without a cloud account. Open **Settings > About > Privacy**
+for details about storage, access and network connections.
 
 ## Build from source
 
@@ -59,7 +75,7 @@ Use this path if a binary is not available for your platform.
 
 ### Requirements
 
-- Node.js 24.15.0 or later. CI builds on 24.21.0.
+- Node.js 24.15.0 or later. Desktop release CI uses 24.22.1.
 - Rust stable and the Tauri build prerequisites for your operating system.
 - Internet access during setup to install dependencies and resolve bundled
   connectors when they are absent.
@@ -89,6 +105,18 @@ also builds the Windows NSIS installer.
 
 Treat local build output as a development build. Do not treat it as a signed
 public release.
+
+## Try sample data
+
+From the repository folder, run:
+
+```bash
+npm install
+npm run dev --prefix apps/console
+```
+
+Open <http://localhost:3000/?demo=calm>. This development-only demo uses
+fictional sample data. It does not need an account or a Personal Server.
 
 ## Browser Requirements
 
@@ -202,22 +230,19 @@ If AI helped with the release commit, run `npm run release:github -- --version X
 Do not create releases manually with `gh release create` or the GitHub UI. The
 CI workflow checks that `tauri.conf.json` matches the release tag.
 
-Release artifacts are manual installs: macOS DMGs, Linux `.deb` and AppImage
-files, and Windows NSIS installers. Once signing is configured, a successful
-signing run adds separately named signed and notarized DMGs to the release
-after it is published, alongside the unsigned macOS DMGs.
+The release workflow publishes macOS DMGs, Linux `.deb` and AppImage files,
+and Windows NSIS installers. It attests where the macOS builds came from so a
+downstream signer can verify them. Once signing is configured, a successful
+signing run adds signed and notarized DMGs after publication.
 
 The workflow can also run without uploading artifacts to validate all platform
 build legs.
 
 ## Not supported yet
 
-- Public code signing or notarization.
-- A cloud account or remote service as a requirement for local collection.
 - Timeline data from sources other than verified GitHub PDPP records.
 - A guarantee that every legacy connector works with every account, browser, or
   service change.
-- Automatic updates.
 
 ## License
 

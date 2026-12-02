@@ -12,6 +12,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import { connectionAccountLabels } from "@pdpp/display";
 import type {
   RefConnectionHealthSnapshot,
   RefConnectorSummary,
@@ -25,7 +26,6 @@ import {
   buildSourcesChurnAdvisory,
   buildSourcesRuntimeAdvisory,
   collapseDuplicateFallbackSources,
-  collapseSetupFailedSources,
   exploreHrefFor,
   filterSourcesForList,
   formatSchedule,
@@ -609,7 +609,7 @@ test("toSourceInstanceView uses the declared roster for the list count while ret
 test("buildSourcesRuntimeAdvisory renders one global runtime fault and ignores healthy runtime", () => {
   assert.equal(
     buildSourcesRuntimeAdvisory({
-      label: "Collection runtime ready",
+      label: "Syncing is available",
       message: null,
       object: "ref_runtime_status",
       ok: true,
@@ -619,15 +619,15 @@ test("buildSourcesRuntimeAdvisory renders one global runtime fault and ignores h
   );
   assert.deepEqual(
     buildSourcesRuntimeAdvisory({
-      label: "Collection runtime unavailable",
+      label: "Syncing is unavailable",
       message: null,
       object: "ref_runtime_status",
       ok: false,
       reason: "controller_unavailable",
     }),
     {
-      headline: "Collection runtime unavailable",
-      note: "Saved records remain available. Collection resumes when the reference runtime is back.",
+      headline: "Syncing is unavailable",
+      note: "Saved records remain available. Syncing resumes when DataConnect is back.",
     }
   );
 });
@@ -1060,6 +1060,28 @@ test("toSourceInstanceView: a revoked-and-draft row (should not arise in practic
   assert.equal(view.detailHref, "/connect/status/conn_1");
 });
 
+test("Data sources uses the same account labels as the approval picker", () => {
+  const accounts = [
+    { id: "cin_steam_1", displayName: "SteamUser" },
+    { id: "cin_steam_2", displayName: "User" },
+    { id: "cin_steam_3", displayName: "Work - Home" },
+  ];
+  const pickerLabels = connectionAccountLabels(accounts.map(account => ({
+    ...account, service: "steam", serviceName: "Steam",
+  })));
+  const rows = accounts.map(account => summary({
+    connection_id: account.id,
+    connector_display_name: "Steam",
+    connector_id: "steam",
+    display_name: account.displayName,
+  }));
+
+  const expected = ["SteamUser", "User", "Work - Home"];
+  assert.deepEqual(accounts.map(account => pickerLabels.get(account.id)), expected);
+  assert.deepEqual(toSourcesView(rows).map(view => view.rowLabel), expected);
+  assert.deepEqual(rows.map(row => toSourceInstanceView(row).rowLabel), expected);
+});
+
 test("toSourcesView disambiguates duplicate unnamed connections without exposing ids", () => {
   const views = toSourcesView([
     summary({
@@ -1082,12 +1104,32 @@ test("toSourcesView disambiguates duplicate unnamed connections without exposing
     }),
   ]);
 
-  assert.equal(views[0]?.displayName, "Amazon · account 1");
-  assert.equal(views[1]?.displayName, "Amazon · account 2");
+  assert.equal(views[0]?.displayName, "Amazon · Account 1");
+  assert.equal(views[1]?.displayName, "Amazon · Account 2");
   assert.equal(views[0]?.accountLine, "Amazon source · 100 records · 2 streams");
   assert.equal(views[2]?.displayName, "Amazon - Personal");
   assert.equal(views[2]?.accountLine, "100 records · 2 streams");
   assert.equal(views[2]?.listKind, null);
+});
+
+test("toSourcesView prefers a recorded sign-in over a saved name or date", () => {
+  const shared = { connector_id: "notebook", connector_display_name: "Notebook", display_name: "Work" };
+  const views = toSourcesView([
+    summary({ ...shared, connection_id: "cin_first", connection_added_at: "2026-03-03T12:00:00Z" }),
+    summary({ ...shared, connection_id: "cin_second", connection_added_at: "2026-03-03T12:00:00Z", connection_account_identity: "practice@example.test" }),
+  ]);
+  assert.deepEqual(views.map(view => view.displayName), ["Work", "Notebook · practice@example.test"]);
+});
+
+test("toSourcesView keeps the account label assigned before a page was filtered", () => {
+  const row = summary({
+    connection_id: "cin_second5678",
+    connection_account_label: "Work · Account 2",
+    connector_id: "notebook",
+    connector_display_name: "Notebook",
+    display_name: "Work",
+  });
+  assert.equal(toSourcesView([row])[0]?.displayName, "Notebook · Work · Account 2");
 });
 
 test("toSourcesView renders a pure recovered historical fragment as an archived row", () => {
@@ -1231,7 +1273,7 @@ test("toSourcesView classifies a never-succeeded revoked setup shell as setupFai
     }),
   ]);
 
-  assert.equal(views.length, 1, "a setup-failed source must still appear — it is the owner's only record of trying");
+  assert.equal(views.length, 1);
   assert.equal(views[0]?.setupFailed, true);
   assert.equal(views[0]?.archived, false, "setup-failed is distinct from archived — nothing was ever collected");
 });
@@ -1337,79 +1379,6 @@ test("a setup-failed source offers no action — no Reconnect, no Try-again CTA 
   assert.equal(setupFailed[0]?.ownerActionCue, null, "nor as a list-row cue");
 });
 
-test("collapseSetupFailedSources coalesces every setup-failed attempt for a connector into one representative row", () => {
-  const views = toSourcesView([
-    summary({
-      connection_id: "cin_venmo_1",
-      connector_id: "venmo",
-      display_name: "Venmo",
-      revoked_at: "2026-08-21T15:42:36.412Z",
-      source_visibility: "setup_failed",
-      status: "revoked",
-      total_records: 0,
-    }),
-    summary({
-      connection_id: "cin_venmo_2",
-      connector_id: "venmo",
-      display_name: "Venmo",
-      revoked_at: "2026-08-21T22:22:07.510Z",
-      source_visibility: "setup_failed",
-      status: "revoked",
-      total_records: 0,
-    }),
-    summary({
-      connection_id: "cin_venmo_3",
-      connector_id: "venmo",
-      display_name: "Venmo",
-      revoked_at: "2026-08-22T02:40:11.560Z",
-      source_visibility: "setup_failed",
-      status: "revoked",
-      total_records: 0,
-    }),
-  ]);
-
-  assert.equal(views.length, 3, "toSourcesView itself does not merge rows — every attempt is still classified");
-
-  const { setupFailedGroups } = collapseSetupFailedSources(views);
-  assert.equal(setupFailedGroups.length, 1, "three attempts against the same connector collapse to one UI row");
-  assert.equal(setupFailedGroups[0]?.attemptCount, 3);
-  assert.equal(
-    setupFailedGroups[0]?.representative.connectionId,
-    "cin_venmo_3",
-    "the most recent attempt (last in created_at-ordered input) is the representative"
-  );
-});
-
-// DIRECTION.md, “Data sources /sources”: the folded heading counts one representative row per kind.
-test("setup-failed groups keep one row per data source kind", () => {
-  const views = toSourcesView([
-    summary({ connection_id: "cin_mail_1", connector_id: "mail", revoked_at: "2026-11-20T00:00:00Z", source_visibility: "setup_failed", status: "revoked", total_records: 0 }),
-    summary({ connection_id: "cin_mail_2", connector_id: "mail", revoked_at: "2026-11-21T00:00:00Z", source_visibility: "setup_failed", status: "revoked", total_records: 0 }),
-    summary({ connection_id: "cin_calendar_1", connector_id: "calendar", revoked_at: "2026-11-20T00:00:00Z", source_visibility: "setup_failed", status: "revoked", total_records: 0 }),
-  ]);
-  const groups = collapseSetupFailedSources(views).setupFailedGroups;
-  assert.equal(groups.length, 2);
-  assert.deepEqual(groups.map((group) => group.connectorId), ["calendar", "mail"]);
-  assert.deepEqual(groups.map((group) => group.attemptCount), [1, 2]);
-});
-
-test("collapseSetupFailedSources keeps a single attempt as its own one-item group — coalescing does not require a minimum count", () => {
-  const views = toSourcesView([
-    summary({
-      connection_id: "cin_amazon_1",
-      connector_id: "amazon",
-      revoked_at: "2026-08-18T05:28:03.111Z",
-      source_visibility: "setup_failed",
-      status: "revoked",
-      total_records: 0,
-    }),
-  ]);
-
-  const { setupFailedGroups } = collapseSetupFailedSources(views);
-  assert.equal(setupFailedGroups.length, 1);
-  assert.equal(setupFailedGroups[0]?.attemptCount, 1);
-});
-
 test("toSourcesView keeps a UAT-transferred historical_archive row visible", () => {
   // Google Maps / WhatsApp UAT imports carry a historical_archive binding but
   // a UAT-transfer marker — server-side `source_visibility` reads "active"
@@ -1511,7 +1480,7 @@ test("duplicate source review flags same-type unnamed active sources without hid
   assert.equal(views.length, 3, "duplicate configured sources remain visible");
   assert.deepEqual(
     views.map((view) => view.displayName),
-    ["Amazon - Personal", "Amazon · account 1", "Amazon · account 2"]
+    ["Amazon - Personal", "Amazon · Account 1", "Amazon · Account 2"]
   );
   const reviews = buildDuplicateSourceReview(views);
   assert.equal(reviews.length, 1);
@@ -1611,7 +1580,7 @@ test("duplicate fallback collapse keeps named sources visible and groups 3+ unna
   assert.equal(collapsed.duplicateGroups[0]?.total, 3);
   assert.deepEqual(
     collapsed.duplicateGroups[0]?.items.map((view) => view.displayName),
-    ["Amazon · account 1", "Amazon · account 2", "Amazon · account 3"]
+    ["Amazon · Account 1", "Amazon · Account 2", "Amazon · Account 3"]
   );
 });
 
@@ -1840,7 +1809,7 @@ test("list schedule words use the schedule mode and interval as plain language",
   // DIRECTION.md, “Data sources /sources”: unknown schedules are a dash.
   assert.equal(formatSourceRowSchedule(scheduleFixture({ enabled: undefined as never })), "—");
   assert.equal(formatSourceRowSchedule(null), "Manual");
-  assert.equal(formatSourceRowSchedule(scheduleFixture({ interval_seconds: 3600 })), "Every hour");
+  assert.equal(formatSourceRowSchedule(scheduleFixture({ interval_seconds: 3600 })), "About every hour");
   assert.equal(formatSourceRowSchedule(scheduleFixture({ interval_seconds: 21_600 })), "Every 6 hours");
   assert.equal(formatSourceRowSchedule(scheduleFixture({ interval_seconds: 172_800 })), "Every 2 days");
   // DIRECTION.md, “Data sources /sources”: an enabled schedule keeps its cadence even if it cannot run now.
@@ -1914,6 +1883,7 @@ test("list rows use shared status priority and filter by source name or account"
     connector_id: "sample",
     connector_display_name: "Sample",
     display_name: "Bob",
+    last_run: { ...lastRun("started"), finished_at: null },
     owner_state: { evidence_as_of: "2026-11-24T10:00:00Z", owner_of_state: "system", posture: "observed", resolver: "collecting" },
   }));
   const ordinary = toSourceInstanceView(summary({
@@ -2013,4 +1983,9 @@ test("non-owner states get no generic sync action in either the row or menu", ()
     assert.notEqual(row.statusWords.action?.kind, "sync_now");
     assert.ok(!sourceRowMenuItems(row).some((item) => item.kind === "sync"));
   }
+});
+
+test("data source rows hide catalog package suffixes", () => {
+  const row = toSourceInstanceView(summary({ connector_id: "example", connector_display_name: "Example (Browser Sign-In)", display_name: "example" }));
+  assert.equal(row.displayName, "Example");
 });

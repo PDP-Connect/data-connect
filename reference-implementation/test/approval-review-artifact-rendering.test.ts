@@ -10,6 +10,8 @@ import { fileURLToPath } from "node:url";
 
 import { parsePendingConsentRequestUri, registerConnector, seedPreRegisteredClients } from "../server/auth.ts";
 import { canonicalConnectorKey } from "../server/connector-key.ts";
+import { createConnectorInstallService } from "../server/connector-install/index.ts";
+import { installedConnectorManifestRegistration } from "../server/connector-install/manifest-registration.ts";
 import { closeDb, getDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
 import { buildHostedMcpHeldDataDisclosure } from "../server/routes/as-consent-ui-helpers.ts";
@@ -134,7 +136,14 @@ function sourceManifest() {
 }
 
 async function setup(): Promise<{ asUrl: string; server: TestServerHandle }> {
-  const server = (await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 })) as TestServerHandle;
+  // The consent page names a source that is not registered under its declared ID by
+  // asking the signed registry catalog. An empty offline catalog keeps the test off the
+  // network: the real client retries for about a minute per page when it is unreachable.
+  const connectorInstallService = createConnectorInstallService({
+    ...installedConnectorManifestRegistration,
+    catalogLoader: async () => [],
+  });
+  const server = (await startServer({ asPort: 0, connectorInstallService, dbPath: ":memory:", quiet: true, rsPort: 0 })) as TestServerHandle;
   const asUrl = `http://localhost:${server.asPort}`;
   const manifest = { ...loadSpotifyManifest(), source_declaration: sourceManifest().source_declaration };
   const registered = await fetch(`${asUrl}/connectors`, {
@@ -503,9 +512,11 @@ test("final default approval distinguishes two accounts of the same provider and
       assert.ok(html.includes(label));
       assert.ok(!html.includes(other));
       assert.match(html, /Fields:.*Name.*Genres/);
-      assert.match(html, /From 2026-01-01T00:00:00Z through 2026-07-01T00:00:00Z/);
-      assert.match(html, /Only these: artist-frozen-42/);
-      assert.match(html, /Reviewed artists[\s\S]*Only these: artist-frozen-42/);
+      assert.match(html, /From 1 Jan 2026 through 1 Jul 2026/);
+      assert.match(html, /Reviewed artists[\s\S]*Only 1 specific record/);
+      assert.doesNotMatch(html, /artist-frozen-42/);
+      const technical = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(requestUri)}&technical=1`);
+      assert.match(await technical.text(), /artist-frozen-42/);
       const deviceCode = parsePendingConsentRequestUri(requestUri);
       if (!deviceCode) throw new Error("staged request URI did not contain a device code");
       mutateStagedRequest(deviceCode, () => {});
@@ -520,21 +531,42 @@ test("final default approval distinguishes two accounts of the same provider and
 });
 
 
-test("default initial and final approval show retention separately from read duration and the device code", async () => {
+test("default initial and final approval show duration and the app’s promise and place the request code in Technical details", async () => {
   const { asUrl, server } = await setup();
   try {
     const requestUri = await stage(asUrl, [selection("Recommendations")]);
     for (const final of [false, true]) {
       if (final) await finalizeJsonReview(asUrl, requestUri);
-      const html = (await defaultPage(asUrl, requestUri)).replace(/<\/?bdi>/gu, "");
-      assert.match(html, /Each record also shows its ID, its kind and which source it came from, even when you hide fields\./);
-      assert.match(html, /App promises to delete its copy after 30 days/);
-      assert.match(html, /Ongoing access/);
-      assert.match(html, /Verification code/);
+      const html = await defaultPage(asUrl, requestUri);
+      const { document } = parseHTML(html);
+      assert.doesNotMatch(html, /Each record also shows its ID/);
+      const facts = [
+        ">Who is asking</h2>",
+        ">What it can read</h2>",
+        ">For how long</h2>",
+        "Until you remove it.",
+        ">After you allow</h2>",
+        "Removing access stops new reads. Frozen approval client may keep what it has already read.",
+        "Frozen approval client promises to delete its copy after 30 days.",
+        ">Allow</button>",
+      ];
+      let previous = -1;
+      for (const fact of facts) {
+        const position = html.indexOf(fact, previous + 1);
+        assert.ok(position > previous, `${final ? "final" : "initial"} approval: missing or out of order: ${fact}`);
+        previous = position;
+      }
       const deviceCode = parsePendingConsentRequestUri(requestUri);
       const row = getDb().prepare("SELECT user_code FROM pending_consents WHERE device_code = ?").get<{ user_code: string }>(deviceCode);
       assert.ok(row?.user_code);
-      assert.ok(html.includes(row.user_code));
+      assert.ok(!html.includes(row.user_code));
+      const technical = document.querySelector('a[href$="technical=1"]');
+      assert.equal(technical?.textContent, "Technical details");
+      const href = technical?.getAttribute("href");
+      assert.ok(href);
+      const detail = await fetch(new URL(href, asUrl));
+      assert.equal(detail.status, 200);
+      assert.ok((await detail.text()).includes(row.user_code));
     }
   } finally { await closeServer(server); }
 });

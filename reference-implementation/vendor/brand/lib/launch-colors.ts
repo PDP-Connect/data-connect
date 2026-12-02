@@ -20,4 +20,10 @@ export const LAUNCH_COLORS = {
   light: "#fcfcfa",
   /** [data-theme="dark"] --background: oklch(0.16 0.005 260) → sRGB */
   dark: "#0c0d0f",
+  /** DataConnect mark gradient: top. */
+  markStart: "#304DC0",
+  /** DataConnect mark gradient: middle. */
+  markMiddle: "#121265",
+  /** DataConnect mark gradient: bottom. */
+  markEnd: "#090939",
 } as const;

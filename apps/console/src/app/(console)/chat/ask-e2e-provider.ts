@@ -8,17 +8,63 @@ import { createScriptedModel } from "@/lib/ask/harness/testing/scripted-model.ts
 
 /**
  * Browser-test seam, reached only from a build with `NEXT_PUBLIC_ASK_E2E=1`
- * (see ask-lazy.tsx). A provider whose model is always ready and answers every
- * question the same way: one search, then a short text from what came back.
+ * (see ask-lazy.tsx). A provider whose model is always ready. A question that
+ * starts with "broken", "stop" or "long" plays that story (a failed lookup, a
+ * run that never ends, a run of six lookups); any other question gets one
+ * search, then a short text from what came back.
  */
 export function scriptedProvider(): EngineModelProvider {
+	const search = (q: string) => ({ arguments: { q }, name: "search" });
 	const model = createScriptedModel((input) => {
-		const last = input.messages.at(-1);
-		if (last?.role === "tool") {
-			return { text: ["I found these in your records."] };
+		const lastUser = input.messages.map((m) => m.role).lastIndexOf("user");
+		const question = String(input.messages[lastUser]?.content ?? "");
+		const done = input.messages.slice(lastUser).filter((m) => m.role === "tool").length;
+		if (question.startsWith("stop")) {
+			return {
+				hang: true,
+				reasoning: ["The person wants a list, so I will start by reading what is there. "],
+				text: ["Let me look at the orders first, then"],
+			};
+		}
+		if (question.startsWith("long")) {
+			const topics = ["Proxmox", "backups", "Raspberry Pi", "Spotify", "tokens", "sync"];
+			return done < topics.length
+				? {
+						calls: [search(topics[done] ?? "")],
+						reasoning: [`Next I will look for ${topics[done]}. `],
+						text: [`Step ${done + 1} of ${topics.length}.`],
+					}
+				: { text: ["Those six searches found related posts and comments."] };
+		}
+		if (question.startsWith("broken")) {
+			if (done === 0) {
+				return {
+					calls: [{ arguments: { stream: "nope" }, name: "query_records" }],
+					reasoning: ["I will list the records in the stream the person named. "],
+					text: ["Listing the stream."],
+				};
+			}
+			if (done === 1) {
+				return {
+					calls: [search("Proxmox")],
+					reasoning: ["That stream does not exist, so I will search by word instead. "],
+					text: ["That did not work; searching instead."],
+				};
+			}
+			return { text: ["Proxmox comes up in these records."] };
+		}
+		if (done > 0) {
+			return {
+				reasoning: ["The search came back with records. ", "I can answer from them."],
+				text: ["Proxmox comes up in these records."],
+			};
 		}
 		return {
-			calls: [{ arguments: { query: "coffee filters" }, name: "search" }],
+			calls: [search("Proxmox")],
+			reasoning: [
+				"The person asks about Proxmox. ",
+				"A word search for the name is the quickest way to find where it comes up, so I will search first and read what comes back before I answer.",
+			],
 			text: ["Searching your records."],
 		};
 	}).model;

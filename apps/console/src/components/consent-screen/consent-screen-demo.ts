@@ -1,12 +1,13 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import type { ConsentScreenModel } from "./consent-screen-model.ts";
+import { approvalDurationChoiceLabels } from "@pdpp/display";
+import type { ConsentReviewFacts, ConsentScreenModel } from "./consent-screen-model.ts";
 
-export type ConsentDemoState = "normal" | "verified" | "not-verified" | "many" | "one" | "some" | "empty" | "kinds-open" | "picker" | "picker-error";
+export type ConsentDemoState = "normal" | "verified" | "not-verified" | "many" | "one" | "some" | "empty" | "kinds-open" | "picker" | "picker-error" | "review" | "review-unverified";
 export type ConsentDemoPageState = ConsentDemoState | "expired" | "error" | "answered" | "allowed" | "denied";
 
-const DEMO_STATES: readonly ConsentDemoPageState[] = ["normal", "verified", "not-verified", "many", "one", "some", "empty", "kinds-open", "expired", "error", "answered", "allowed", "denied", "picker", "picker-error"];
+const DEMO_STATES: readonly ConsentDemoPageState[] = ["normal", "verified", "not-verified", "many", "one", "some", "empty", "kinds-open", "expired", "error", "answered", "allowed", "denied", "picker", "picker-error", "review", "review-unverified"];
 
 export function resolveConsentDemoState(value: unknown, environment: string): ConsentDemoPageState | null {
   if (environment === "production" || typeof value !== "string") return null;
@@ -84,8 +85,10 @@ function sourceModel(name: string, index: number): ConsentScreenModel["sources"]
 
 export function buildConsentDemoModel(state: ConsentDemoState): ConsentScreenModel {
   const many = state === "many";
+  const reviewing = state === "review" || state === "review-unverified";
   const picker = state === "picker" || state === "picker-error";
   const clientDomain = "chatgpt.com";
+  const clientName = "ChatGPT";
   return {
     accessMode: { supported: ["continuous", "single_use"], value: "continuous" },
     challenge: "demo-only",
@@ -94,25 +97,42 @@ export function buildConsentDemoModel(state: ConsentDemoState): ConsentScreenMod
       id: "demo-app",
       logo: null,
       monogram: "C",
-      name: "ChatGPT",
+      name: clientName,
       policyLinks: [
         { href: "https://assistant.example/privacy", label: "Privacy policy" },
         { href: "https://assistant.example/terms", label: "Terms of service" },
       ],
       returnTo: "chatgpt.com",
-      trust: state === "verified" ? "domain" : state === "not-verified" || many ? "unverified" : "domain",
+      trust: state === "verified" || state === "review" ? "domain" : state === "not-verified" || state === "review-unverified" || many ? "unverified" : "domain",
     },
     grantExpiry: {
       defaultId: "90d",
       options: [
-        { days: 90, id: "90d", label: "90 days" },
-        { days: 365, id: "1y", label: "1 year" },
-        { days: null, id: "never", label: "No end date" },
+        { days: 90, id: "90d", label: approvalDurationChoiceLabels["90d"] },
+        { days: 365, id: "1y", label: approvalDurationChoiceLabels["1y"] },
+        { days: null, id: "never", label: approvalDurationChoiceLabels.never },
       ],
     },
-    purpose: { code: "personal-assistant", description: "Read your records to answer questions you ask." },
-    retention: "This app keeps the data it reads only as long as needed to answer you.",
+    purpose: { code: "personal-assistant", ...(reviewing ? { declared: true } : {}), description: "Read your records to answer questions you ask." },
+    retention: `${clientName} says it keeps copies only as long as needed to answer you. DataConnect cannot confirm when it deletes them.`,
     reviewDigest: "demo-only",
-    sources: (state === "empty" ? [] : picker ? Array.from({length:32}, (_, index) => DATA_SOURCES[Math.floor(index / 2) % DATA_SOURCES.length]!) : many ? DATA_SOURCES : DATA_SOURCES.slice(0, state === "one" ? 1 : 2)).map(sourceModel).map((source, index) => state === "some" && index === 0 ? { ...source, streams: source.streams.map((stream) => ({ ...stream, selected: true })) } : source),
+    sources: (state === "empty" ? [] : picker ? Array.from({length:34}, (_, index) => DATA_SOURCES[Math.floor(index / 2) % DATA_SOURCES.length]!) : many ? DATA_SOURCES : DATA_SOURCES.slice(0, state === "one" || reviewing ? 1 : 2)).map(sourceModel).map((source, index) => (state === "some" && index === 0) || reviewing ? { ...source, streams: source.streams.map((stream) => ({ ...stream, selected: true })) } : source),
+  };
+}
+
+/** The facts a demo review shows beside the model: what the saved review would carry. */
+export function buildConsentDemoReviewFacts(model: ConsentScreenModel): ConsentReviewFacts {
+  const limits: Record<string, string> = {};
+  for (const stream of model.sources.flatMap((source) => source.streams)) {
+    if (stream.timePhrase) limits[stream.id] = "Name, Last updated · from 1 Jan 2025";
+  }
+  return {
+    accessMode: "continuous",
+    approvalId: "demo-only",
+    askingNote: model.client.trust === "unverified" ? "registered 2 days ago" : "",
+    breadth: "",
+    expiresAt: null,
+    limits,
+    requestUri: "demo-only",
   };
 }

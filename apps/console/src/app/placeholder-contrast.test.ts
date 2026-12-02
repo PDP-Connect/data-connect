@@ -70,7 +70,7 @@ test("the sidebar search button and raw selects draw their edge with the control
   const read = (rel: string) => readFileSync(resolve(here, rel), "utf8");
   const shell = read("../../../../reference-implementation/vendor/brand-react/src/shell.css");
   assert.match(/\.rr-search-button \{[^}]*\}/.exec(shell)?.[0] ?? "", /border: 1px solid var\(--control-border, var\(--border\)\)/);
-  for (const rel of ["(console)/audit/activity-view.tsx", "(console)/syncs/daily-syncs-view.tsx", "(console)/sources/[connector]/[stream]/record-order-select.tsx"]) {
+  for (const rel of ["(console)/audit/activity-view.tsx", "(console)/syncs/daily-syncs-view.tsx"]) {
     const source = read(rel);
     for (const select of source.match(/<select[^>]*className="[^"]*"/g) ?? []) assert.doesNotMatch(select, /border-border\b/, rel);
   }
@@ -78,8 +78,8 @@ test("the sidebar search button and raw selects draw their edge with the control
 
 test("Explore's toolbar buttons, query chevron and lens buttons, and the sources filter use the control border", () => {
   const read = (rel: string) => readFileSync(resolve(here, rel), "utf8");
-  assert.match(/\.explore-page \.rr-x-toolbar-button,[^{]*\{[^}]*\}/.exec(read("(console)/explore/explore-page.css"))?.[0] ?? "", /border: 1px solid var\(--control-border\)/);
-  assert.match(/\.rr-s-filter__input \{[^}]*\}/.exec(read("(console)/sources/sources-view.css"))?.[0] ?? "", /var\(--control-border\)/);
+  assert.match(/\.explore-page \.rr-x-toolbar-button,[^{]*\{[^}]*\}/.exec(read("(console)/explore/explore-page.css"))?.[0] ?? "", /border: var\(--scale-1\) solid var\(--control-border\)/);
+  assert.match(/\.rr-s-filter__input \{[^}]*\}/.exec(read("../styles/grammar.css"))?.[0] ?? "", /var\(--control-border\)/);
   const components = read("../../../../reference-implementation/vendor/brand-react/src/components.css");
   for (const selector of [".rr-lens", ".rr-x-queryinput__chevron"]) {
     assert.match(new RegExp(`^\\${selector} \\{[^}]*\\}`, "m").exec(components)?.[0] ?? "", /var\(--control-border/, selector);

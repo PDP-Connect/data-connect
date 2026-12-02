@@ -28,16 +28,10 @@ const PREFERRED_PERSONAL_SERVER_PORTS: [u16; 6] = [8080, 8081, 8082, 8083, 8084,
 #[cfg(desktop)]
 pub(crate) const PERSONAL_SERVER_LEASE_LABEL: &str = "legacy-personal-server";
 
-/// The legacy Personal Server is part of the legacy runtime only. In unified
-/// mode the managed reference implementation is the server, and a second one
-/// started from here would be a parallel runtime with no visible owner.
-fn ensure_legacy_runtime(unified_enabled: bool) -> Result<(), String> {
-    if unified_enabled {
-        return Err(
-            "start_personal_server belongs to the legacy runtime and is unavailable in unified \
-             mode. Set DATACONNECT_LEGACY_STACK=1 to run the legacy app."
-                .to_string(),
-        );
+/// The desktop app owns its server lifecycle through the managed stack.
+fn ensure_standalone_personal_server_supported(desktop: bool) -> Result<(), String> {
+    if desktop {
+        return Err("The desktop app manages its Personal Server automatically.".to_string());
     }
     Ok(())
 }
@@ -224,10 +218,7 @@ pub async fn start_personal_server(
     use std::io::{BufRead, BufReader};
     use std::process::{Command, Stdio};
 
-    #[cfg(desktop)]
-    ensure_legacy_runtime(crate::unified::is_enabled())?;
-    #[cfg(not(desktop))]
-    ensure_legacy_runtime(false)?;
+    ensure_standalone_personal_server_supported(cfg!(desktop))?;
 
     // Clear the stopping flag from any previous stop
     if let Ok(mut s) = PERSONAL_SERVER_STOPPING.lock() {
@@ -842,10 +833,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn unified_mode_rejects_the_legacy_personal_server() {
-        let error = ensure_legacy_runtime(true).expect_err("unified mode must reject");
-        assert!(error.contains("DATACONNECT_LEGACY_STACK=1"), "{error}");
-        assert_eq!(ensure_legacy_runtime(false), Ok(()));
+    fn desktop_rejects_starting_a_second_personal_server() {
+        assert!(ensure_standalone_personal_server_supported(true).is_err());
+        assert_eq!(ensure_standalone_personal_server_supported(false), Ok(()));
     }
 
     #[test]

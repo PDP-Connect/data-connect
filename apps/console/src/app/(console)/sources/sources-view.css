@@ -4,8 +4,8 @@
 
 .rr-s-header {
   display: grid;
-  gap: 12px;
-  margin-bottom: 24px;
+  gap: var(--scale-12);
+  margin-bottom: var(--scale-24);
   max-width: 1040px;
 }
 
@@ -14,7 +14,7 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--scale-12);
 }
 
 .rr-s-header__title {
@@ -22,65 +22,44 @@
 }
 
 .rr-s-header__notice {
-  margin-top: 12px;
+  margin-top: var(--scale-12);
 }
 
 .rr-s-header__purge {
-  margin-top: 8px;
+  margin-top: var(--scale-8);
 }
 
 .rr-s {
   /* Lead decision (list-pictures 2): one set of column tracks for the header and
      every row. Name takes the free space; status, records, schedule, action and
      menu are fixed so a row with a button does not shift its cells. */
-  --rr-s-tracks: minmax(0, 1fr) minmax(240px, 1.2fr) 90px 120px 120px 40px;
+  --rr-s-tracks: minmax(0, 1fr) minmax(240px, 1.2fr) 90px 120px 120px var(--scale-40);
   container: rr-s-list / inline-size;
   display: grid;
-  gap: 20px;
+  gap: var(--scale-20);
   max-width: 1040px;
   min-width: 0;
 }
 
-.rr-s-filter {
-  display: grid;
-  gap: 6px;
-}
-
-.rr-s-filter__input {
-  width: 100%;
-  max-width: 420px;
-  padding: 6px 10px;
-  color: var(--foreground);
-  background: var(--background);
-  border: 1px solid var(--control-border);
-  border-radius: var(--radius-control);
-}
-
-.rr-s-filter__input:focus-visible,
 .rr-s-menu-trigger:focus-visible,
 .rr-s-menu__item:focus-visible,
 .rr-s-row__link:focus-visible {
-}
-
-.rr-s-filter__note {
-  margin: 0;
-  font-size: 13px;
 }
 
 .rr-s-columns,
 .rr-s-row {
   display: grid;
   grid-template-columns: var(--rr-s-tracks);
-  column-gap: 16px;
+  column-gap: var(--scale-16);
   min-width: 0;
 }
 
 .rr-s-columns {
   align-items: end;
-  padding: 0 4px 8px;
+  padding: 0 var(--scale-4) var(--scale-8);
   color: var(--foreground-faint);
-  border-bottom: 1px solid var(--border);
-  font-size: 13px;
+  border-bottom: var(--scale-1) solid var(--border);
+  font-size: var(--text-small);
 }
 
 .rr-s-columns__records {
@@ -101,10 +80,10 @@
 
 .rr-s-row {
   position: relative;
-  row-gap: 8px;
+  row-gap: var(--scale-8);
   align-items: center;
-  padding: 10px 4px;
-  border-bottom: 1px solid var(--border);
+  padding: var(--scale-10) var(--scale-4);
+  border-bottom: var(--scale-1) solid var(--border);
 }
 
 .rr-s-row__link {
@@ -122,49 +101,49 @@
 .rr-s-row__link:hover .rr-s-row__name {
   text-decoration: underline;
   text-decoration-color: var(--foreground-faint);
-  text-underline-offset: 3px;
+  text-underline-offset: var(--scale-3);
 }
 }
 
 .rr-s-row__source {
   display: flex;
-  gap: 10px;
+  gap: var(--scale-10);
   align-items: center;
   min-width: 0;
 }
 
 .rr-s-row__logo {
   display: grid;
-  flex: 0 0 36px;
+  flex: 0 0 var(--scale-36);
   place-items: center;
-  width: 36px;
-  height: 36px;
+  width: var(--scale-36);
+  height: var(--scale-36);
   overflow: hidden;
   border-radius: 26%;
 }
 
 .rr-s-row__identity {
   display: grid;
-  gap: 2px;
+  gap: var(--scale-2);
   min-width: 0;
 }
 
 /* A long name wraps to a second line; the row menu stays at the top right. */
 .rr-s-row__name {
-  font-size: 15px;
-  overflow-wrap: anywhere;
+  font-size: var(--text-body);
+  overflow-wrap: break-word;
 }
 
 .rr-s-row__kind {
-  font-size: 13px;
-  overflow-wrap: anywhere;
+  font-size: var(--text-small);
+  overflow-wrap: break-word;
 }
 
 .rr-s-row__status,
 .rr-s-row__records,
 .rr-s-row__schedule {
   min-width: 0;
-  font-size: 13px;
+  font-size: var(--text-small);
 }
 
 /* A status with a time: the time is one unbreakable item. When it wraps to its
@@ -178,12 +157,12 @@
 .rr-s-row__status-parts {
   display: flex;
   flex-wrap: wrap;
-  margin-left: -16px;
+  margin-left: calc(0px - var(--scale-16));
 }
 
 .rr-s-row__status-part {
   position: relative;
-  padding-left: 16px;
+  padding-left: var(--scale-16);
 }
 
 .rr-s-row__status-when {
@@ -192,13 +171,13 @@
 
 .rr-s-row__status-when::before {
   position: absolute;
-  left: 6px;
+  left: var(--scale-6);
   content: "·";
 }
 
 .rr-s-columns + .rr-s-list {
   /* Cancel the list's gap so the first row sits under the header line as rows sit under each other. */
-  margin-top: -20px;
+  margin-top: calc(0px - var(--scale-20));
 }
 
 .rr-s-row__records {
@@ -243,18 +222,18 @@
   /* Top right when the row wraps. The 2px keeps a one-line row where it was: the 36px logo
      is the tallest cell, so a 32px menu centred in it sat 2px down. */
   align-self: start;
-  margin-top: 2px;
+  margin-top: var(--scale-2);
   display: grid;
   place-items: center;
-  width: 32px;
-  height: 32px;
+  width: var(--scale-32);
+  height: var(--scale-32);
   padding: 0;
   color: var(--foreground);
   cursor: pointer;
   background: transparent;
-  border: 1px solid transparent;
+  border: var(--scale-1) solid transparent;
   border-radius: var(--radius-control);
-  font-size: 20px;
+  font-size: var(--scale-20);
   line-height: 1;
 }
 
@@ -273,11 +252,11 @@
 .rr-s-menu {
   display: grid;
   min-width: 220px;
-  max-width: min(320px, calc(100vw - 24px));
+  max-width: min(320px, calc(100vw - var(--scale-24)));
   padding: 5px;
   color: var(--foreground);
   background: var(--popover);
-  border: 1px solid var(--border-strong);
+  border: var(--scale-1) solid var(--border-strong);
   border-radius: var(--radius-control);
   box-shadow: var(--shadow-floating);
 }
@@ -285,16 +264,16 @@
 .rr-s-menu__item {
   display: block;
   width: 100%;
-  padding: 8px 10px;
+  padding: var(--scale-8) var(--scale-10);
   color: inherit;
   text-align: left;
   text-decoration: none;
   cursor: pointer;
   background: transparent;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--scale-4);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--text-small);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -314,15 +293,15 @@
 }
 
 .rr-s-menu__fact {
-  padding: 5px 10px;
+  padding: 5px var(--scale-10);
   color: var(--muted-foreground);
-  font-size: 12px;
+  font-size: var(--text-small);
   overflow-wrap: anywhere;
 }
 
 .rr-s-menu__separator {
-  height: 1px;
-  margin: 4px 6px;
+  height: var(--scale-1);
+  margin: var(--scale-4) var(--scale-6);
   background: var(--border);
 }
 
@@ -330,10 +309,10 @@
 .rr-s-confirm {
   grid-column: 1 / -1;
   margin: 0;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
+  padding: var(--scale-10) var(--scale-12);
+  border: var(--scale-1) solid var(--border);
   border-radius: var(--radius-control);
-  font-size: 13px;
+  font-size: var(--text-small);
 }
 
 .rr-s-row__toast[data-tone="error"] {
@@ -344,12 +323,12 @@
 .rr-s-notice__link {
   color: var(--primary);
   text-decoration: underline;
-  text-underline-offset: 3px;
+  text-underline-offset: var(--scale-3);
 }
 
 .rr-s-confirm {
   display: grid;
-  gap: 10px;
+  gap: var(--scale-10);
 }
 
 .rr-s-confirm p {
@@ -359,59 +338,59 @@
 .rr-s-confirm label {
   display: flex;
   align-items: flex-start;
-  gap: 8px;
+  gap: var(--scale-8);
 }
 
 /* The confirmation box is a real 44 px target on touch: the label is the press area for its checkbox. */
 @media (pointer: coarse) {
   .rr-s-menu-trigger {
-    width: 44px;
-    height: 44px;
+    width: var(--scale-44);
+    height: var(--scale-44);
     margin-top: 0;
   }
   .rr-s-confirm label {
     align-items: center;
-    min-height: 44px;
+    min-height: var(--scale-44);
   }
   .rr-s-confirm input[type="checkbox"] {
     flex: none;
-    height: 22px;
-    width: 22px;
+    height: var(--scale-22);
+    width: var(--scale-22);
   }
 }
 
 .rr-s-confirm__actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--scale-8);
 }
 
 .rr-s-folded {
   color: var(--foreground-faint);
-  border-bottom: 1px solid var(--border);
-  font-size: 13px;
+  border-bottom: var(--scale-1) solid var(--border);
+  font-size: var(--text-small);
 }
 
 .rr-s-folded summary {
-  padding: 10px 4px;
+  padding: var(--scale-10) var(--scale-4);
   cursor: pointer;
   list-style-position: inside;
 }
 
 .rr-s-folded__note {
-  margin: 0 0 8px 20px;
+  margin: 0 0 var(--scale-8) var(--scale-20);
 }
 
 .rr-s-empty,
 .rr-s-notice {
   max-width: 1040px;
-  padding: 12px 0;
+  padding: var(--scale-12) 0;
 }
 
 .rr-s-notice {
   display: grid;
-  gap: 4px;
-  border-bottom: 1px solid var(--border);
+  gap: var(--scale-4);
+  border-bottom: var(--scale-1) solid var(--border);
 }
 
 .rr-s-updates-ready {
@@ -419,10 +398,10 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px 16px;
+  gap: var(--scale-8) var(--scale-16);
   max-width: 1040px;
-  padding: 10px 0;
-  border-bottom: 1px solid var(--border);
+  padding: var(--scale-10) 0;
+  border-bottom: var(--scale-1) solid var(--border);
 }
 
 .rr-s-updates-ready p {
@@ -432,18 +411,18 @@
 .rr-s-updates-ready a {
   color: var(--primary);
   text-decoration: underline;
-  text-underline-offset: 3px;
+  text-underline-offset: var(--scale-3);
 }
 
 .rr-s-updates-ready__action {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: var(--scale-8);
 }
 
 .rr-s-updates-ready__action span {
-  font-size: 13px;
+  font-size: var(--text-small);
 }
 
 .rr-s-empty p,
@@ -453,12 +432,12 @@
 
 .rr-s-notice__label {
   color: var(--foreground-faint);
-  font-size: 13px;
+  font-size: var(--text-small);
 }
 
 .rr-s-no-results {
   margin: 0;
-  padding: 16px 8px;
+  padding: var(--scale-16) var(--scale-8);
   color: var(--muted-foreground);
 }
 
@@ -479,7 +458,7 @@
   }
 
   .rr-s-row {
-    grid-template-columns: minmax(0, 1fr) 40px;
+    grid-template-columns: minmax(0, 1fr) var(--scale-40);
     align-items: start;
   }
 
@@ -487,7 +466,7 @@
     grid-column: 1;
     grid-row: 1;
     grid-template-columns: minmax(0, 1fr);
-    row-gap: 4px;
+    row-gap: var(--scale-4);
   }
 
   .rr-s-row__status {
@@ -511,21 +490,12 @@
   }
 }
 
-/* The list uses the same row as Home; optional actions sit at its foot. */
-.rr-s-shared-row { position: relative; padding-right: 40px; list-style: none; border-bottom: 1px solid var(--border); }
-.rr-s-shared-row > .rr-s-menu-trigger { position: absolute; top: 12px; right: 0; margin: 0; }
-.rr-s-shared-row .rr-s-row__status { display: inline; margin: 0; }
-.rr-s-shared-row .rr-s-row__status-parts { display: inline; }
-.rr-s-shared-row .rr-s-row__action, .rr-s-shared-row .rr-s-row__action-form { display: inline-flex; margin: 0 8px 8px 0; }
+/* The row's source-only status and menu. */
+.rr-g-need-row > .rr-s-menu-trigger { position: absolute; top: var(--scale-12); right: 0; margin: 0; }
+.rr-g-need-row .rr-s-row__status { display: block; margin: 0; overflow: visible; }
+.rr-g-need-row .rr-s-row__status-parts { display: block; margin: 0; }
+.rr-g-need-row .rr-s-row__status-part { display: block; padding-left: 0; }
+.rr-g-need-row .rr-s-row__status-when::before { content: none; }
+.rr-s-row__label { display: block; }
 
-/* message-order-3: attention actions trail the desktop row and fill the phone row. */
-.rr-s-needs-you { border: 1px solid var(--border); border-radius: var(--radius); padding-inline: var(--pad-block); }
-.rr-s-shared-row { display: flex; align-items: center; gap: var(--gap-tight); }
-.rr-s-shared-row > .rr-g-row { flex: 1; min-width: 0; }
-.rr-s-shared-row .rr-s-row__action, .rr-s-shared-row .rr-s-row__action-form { flex: none; margin: 0; }
-@media (max-width: 600px) {
-  .rr-s-shared-row { flex-wrap: wrap; padding-right: 0; padding-bottom: var(--pad-block); }
-  .rr-s-shared-row > .rr-g-row { flex-basis: 100%; padding-right: 40px; }
-  .rr-s-shared-row .rr-s-row__action, .rr-s-shared-row .rr-s-row__action-form { width: 100%; max-width: none; }
-  .rr-s-shared-row .rr-s-row__action-form > button, .rr-s-shared-row .rr-s-row__action { width: 100%; min-height: var(--button-large); }
-}
+.rr-s-banner { margin: 0 0 var(--pad-block); }

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
+import { JSDOM } from "jsdom";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
@@ -21,8 +22,19 @@ test("a run that needs the person says what the source page says, in the same to
     currentSource: { currentAnswer: { row: 8, tone: "attention", words: "Needs a code", action: null, needsYou: true, problem: true, sentence: { slot: null, text: "Venmo is waiting for a security code. Enter it to continue." } } },
   } as unknown as Parameters<typeof OneSyncView>[0]["model"];
   const html = renderToStaticMarkup(React.createElement(OneSyncView, { model, offset: 0, practice: true }));
-  assert.match(html, /Venmo is waiting for a security code\./);
+  const { window } = new JSDOM(html);
+  const mark = window.document.querySelector('[data-testid="sync-state"] [data-tone]');
+  window.close();
+  assert.equal(mark?.getAttribute("data-tone"), "attention");
+  assert.equal(mark?.textContent, "Venmo is waiting for a security code.");
   assert.doesNotMatch(html, /Needs you to finish signing in/);
-  assert.doesNotMatch(html, /text-destructive/);
-  assert.match(html, /text-attention/);
+});
+
+test("a finished sync does not offer the source's current retry", async () => {
+  const { OneSyncView } = await import("./one-sync-view.tsx");
+  const { oneSyncPractice } = await import("./one-sync-model.ts");
+  const base = oneSyncPractice("needs-you", Date.now())!;
+  const model = { ...base, outcome: "finished", retryHref: "/sources/venmo", currentSource: { currentAnswer: { action: { kind: "sync_now", label: "Try again" } } } } as unknown as Parameters<typeof OneSyncView>[0]["model"];
+  const html = renderToStaticMarkup(React.createElement(OneSyncView, { model, offset: 0, practice: true }));
+  assert.doesNotMatch(html, /Try again/);
 });

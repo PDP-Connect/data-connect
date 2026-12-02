@@ -310,17 +310,12 @@ export function ConnectionConfirmation({
       <div className="pdpp-caption mb-4 text-destructive" role="alert">
         <p>{ACTION_ERROR_COPY}</p>
         <details className="mt-1 text-muted-foreground">
-          <summary className="cursor-pointer">Details</summary>
+          <summary className="cursor-pointer">Technical details</summary>
           <code className="mt-1 block break-words font-mono text-xs">{error}</code>
         </details>
       </div>
     ) : null,
-    message ? (
-      <details className="pdpp-caption mb-4">
-        <summary className="cursor-pointer text-muted-foreground">Details</summary>
-        <code className="mt-1 block break-words font-mono text-xs">{message}</code>
-      </details>
-    ) : null,
+    message ? <p className="pdpp-caption mb-4" role="status">{message}</p> : null,
     pendingBoundaryGaps.map((candidate) => (
       <HorizonForm
         action={confirmCoverageHorizonAction}

@@ -10,6 +10,7 @@
  * - Issues opaque bearer tokens (random strings)
  * - Implements RFC 7662-style introspection with PDPP extensions
  */
+import { approvalTypeLabel, HOSTED_SINGLE_USE_TTL_MS } from "@pdpp/display";
 import { createHash, randomBytes } from "node:crypto";
 import { createRequire } from "node:module";
 import {
@@ -43,7 +44,6 @@ import { listActiveBindingsForGrant, projectBindingForWire } from "./connection-
 import { canonicalConnectorKey, canonicalConnectorKeyFromManifest } from "./connector-key.ts";
 import {
   invalidConnectorManifest,
-  declaredLegacySourceIds,
   resolveManifestSensitivity,
   validateConnectorManifest,
 } from "./connector-manifest-validation.ts";
@@ -60,8 +60,11 @@ import {
 } from "./core-source-authorization.ts";
 import { getDb, runWithSqliteBusyRetry } from "./db.ts";
 import {
+  classifyGrantDeadline,
   derivePackageLifecycle,
+  hasLivePackageMember,
   deriveGrantLifecycle,
+  isGrantLive,
   type PackageMemberLifecycleInput,
 } from "./grant-lifecycle.ts";
 import {
@@ -83,7 +86,7 @@ import { buildGrantedAuthorizationDetail } from "./source-approved-authorization
 import { InvalidSourceDeclarationError, snapshotSourceDeclaration } from "./source-declaration.ts";
 import {
   COLLECTION_PROFILE_URI,
-  retainCollectionSourceIdentity,
+  retainDeclaredCollectionSourceIdentity,
   snapshotContentAddressedSourceDeclarationFromLegacyConnectorManifest,
 } from "./source-declaration-legacy-collection.ts";
 import {
@@ -576,6 +579,8 @@ interface GrantIssuanceRow extends DbRow {
   client_id: string;
   consumed: boolean | number;
   expires_at: string | null;
+  /** `grants.expires_at` under the alias the issuance queries select. */
+  grant_expires_at?: string | null;
   grant_id: string;
   grant_json: string;
   scenario_id: string | null;
@@ -600,6 +605,8 @@ interface GrantRevocationRow extends DbRow {
 interface TokenIntrospectionRow extends DbRow {
   client_id: string | null;
   expires_at: string | null;
+  /** `grants.expires_at`; null means no expiry. */
+  grant_expires_at: string | null;
   grant_id: string | null;
   grant_json: string | null;
   grant_status: string | null;
@@ -3620,122 +3627,37 @@ function derivedRepairPlan(
   };
 }
 
-/**
- * Current source ids may be shared by multiple connectors. A legacy identity must belong to only one
- * connector and cannot equal another connector's current identity, or historical records are ambiguous.
- */
-function assertExclusiveLegacySourceOwnership(
-  incoming: Record<string, unknown>,
-  others: { manifest: unknown }[]
-): void {
-  const claimed = sourceIdentityClaims(incoming);
-  for (const { manifest } of others) {
-    const other = manifestRecordOf(manifest);
-    if (!other) continue;
-    const otherClaims = sourceIdentityClaims(other);
-    if (
-      [...claimed.legacy].some((id) => otherClaims.all.has(id)) ||
-      [...otherClaims.legacy].some((id) => claimed.all.has(id))
-    ) {
-      throw invalidConnectorManifest("Legacy source identity is already owned by another connector");
-    }
-  }
-}
-
-function sourceIdentityClaims(manifest: Record<string, unknown>): { all: Set<string>; legacy: Set<string> } {
-  const declaration = sourceDeclarationOf(manifest);
-  const source = sourceIdOfDeclaration(declaration);
-  const rawSource = isRecord(manifest.source) && typeof manifest.source.id === "string" ? manifest.source.id : undefined;
-  const extensions = isRecord(declaration?.extensions) ? declaration.extensions : undefined;
-  const collection =
-    extensions && isRecord(extensions[COLLECTION_PROFILE_URI]) ? extensions[COLLECTION_PROFILE_URI] : undefined;
-  const history = Array.isArray(collection?.legacy_source_ids)
-    ? collection.legacy_source_ids.filter((id): id is string => typeof id === "string")
-    : [];
-  const legacy = new Set([
-    ...declaredLegacySourceIds(manifest),
-    ...history,
-    ...(source !== undefined && isHistoricalSourceProjection(manifest) ? [source] : []),
-  ]);
-  return {
-    legacy,
-    all: new Set([...legacy, ...(source === undefined ? [] : [source]), ...(rawSource === undefined ? [] : [rawSource])]),
-  };
-}
-
-/** Retain durable current-id and legacy-membership facts, including when an id is also stated as current. */
-export function retainSourceIdentityFacts(manifestJson: string, previousManifest: unknown, movedFrom?: string): string {
+/** Retain a previously explicit source identity when an update omits source.id. */
+export function retainDeclaredSourceIdentity(manifestJson: string, previousManifest: unknown): string {
   const manifest = manifestRecordOf(manifestJson);
   const declaration = sourceDeclarationOf(manifest);
   if (!manifest || !declaration) {
     return manifestJson;
   }
-  const previousDeclaration = sourceDeclarationOf(previousManifest);
-  const previousExtensions = isRecord(previousDeclaration?.extensions) ? previousDeclaration.extensions : undefined;
-  const previousCollection =
-    previousExtensions && isRecord(previousExtensions[COLLECTION_PROFILE_URI])
-      ? previousExtensions[COLLECTION_PROFILE_URI]
-      : undefined;
-  const history = Array.isArray(previousCollection?.legacy_source_ids)
-    ? previousCollection.legacy_source_ids.filter((id): id is string => typeof id === "string")
-    : [];
-  const incomingClaims = sourceIdentityClaims(manifest);
-  const previousClaims = sourceIdentityClaims(manifestRecordOf(previousManifest) ?? {});
-  // Keep legacy status when an id remains claimed as current; dropped ids still fail publication.
-  const legacyMembershipToRetain = [...previousClaims.legacy].filter((id) =>
-    incomingClaims.all.has(id) && !incomingClaims.legacy.has(id)
-  );
-  history.push(...legacyMembershipToRetain);
-  if (movedFrom) {
-    history.push(movedFrom);
-  }
   const retainedDeclaredId = declaredCurrentSourceIdOf(manifestRecordOf(previousManifest));
   const declaredSourceId = retainedDeclaredId === sourceIdOfDeclaration(declaration) ? retainedDeclaredId : undefined;
-  if (history.length === 0 && declaredSourceId === undefined) {
+  const previousDeclaration = sourceDeclarationOf(previousManifest);
+  const previousExtensions = isRecord(previousDeclaration?.extensions) ? previousDeclaration.extensions : undefined;
+  const previousCollection = previousExtensions?.[COLLECTION_PROFILE_URI];
+  if (declaredSourceId === undefined || (
+    isRecord(manifest.source) && manifest.source.id === declaredSourceId &&
+    !(isRecord(previousCollection) && previousCollection.declared_source_id === declaredSourceId)
+  )) {
     return manifestJson;
   }
-  manifest.source_declaration = retainCollectionSourceIdentity(declaration, {
-    ...(declaredSourceId === undefined ? {} : { declaredSourceId }),
-    legacySourceIds: history,
-  });
+  manifest.source_declaration = retainDeclaredCollectionSourceIdentity(declaration, declaredSourceId);
   return JSON.stringify(manifest);
-}
-
-export function assertRetainedSourceIdentities(
-  previousManifest: unknown,
-  incomingManifest: Record<string, unknown>
-): void {
-  const incomingClaims = sourceIdentityClaims(incomingManifest);
-  const previousClaims = sourceIdentityClaims(manifestRecordOf(previousManifest) ?? {});
-  const dropped = [...previousClaims.all].filter((id) => !incomingClaims.all.has(id));
-  if (dropped.length > 0) {
-    throw invalidConnectorManifest(`Connector update cannot drop previously claimed source identity ${dropped[0]}`);
-  }
-  const clearedLegacy = [...previousClaims.legacy].filter((id) => !incomingClaims.legacy.has(id));
-  if (clearedLegacy.length > 0) {
-    throw invalidConnectorManifest(`Connector update cannot clear previously claimed legacy source identity ${clearedLegacy[0]}`);
-  }
-}
-
-export async function assertExclusiveLegacySourceOwnershipPostgres(
-  client: PostgresTransactionClient,
-  key: string,
-  manifest: Record<string, unknown>
-): Promise<void> {
-  // Serialize identity claims across different connector keys, including first registrations.
-  await client.query("SELECT pg_advisory_xact_lock(hashtext('connector_source_ownership'))");
-  const others = await client.query<{ manifest: unknown }>("SELECT manifest FROM connectors WHERE connector_id <> $1", [key]);
-  assertExclusiveLegacySourceOwnership(manifest, others.rows);
-}
-
-export function assertExclusiveLegacySourceOwnershipSqlite(key: string, manifest: Record<string, unknown>): void {
-  assertExclusiveLegacySourceOwnership(manifest, getDb().prepare("SELECT manifest FROM connectors WHERE connector_id <> ?").all<{ manifest: string }>(key));
 }
 
 async function persistManifestAndAdvanceGenerations(
   connectorId: string,
   manifestJson: string,
-  options: { queueDerivedRepair?: boolean; replaceAcceptedDigest?: boolean; verifiedSourceDeclaration?: boolean } = {}
+  options: {
+    queueDerivedRepair?: boolean;
+    replaceAcceptedDigest?: boolean;
+    skipIfAlreadyRegistered?: boolean;
+    verifiedSourceDeclaration?: boolean;
+  } = {}
 ): Promise<boolean> {
   const markedAt = new Date().toISOString();
   const identityOptions = { verifiedSourceDeclaration: options.verifiedSourceDeclaration === true };
@@ -3756,12 +3678,17 @@ async function persistManifestAndAdvanceGenerations(
         ])
       ).rows[0]?.manifest;
       const identityMove = retainedSourceIdentityChange(connectorId, previous, manifestJson, identityOptions);
-      const persistedManifestJson = retainSourceIdentityFacts(manifestJson, previous, identityMove?.from);
-      assertRetainedSourceIdentities(previous, JSON.parse(persistedManifestJson) as Record<string, unknown>);
+      const persistedManifestJson = retainDeclaredSourceIdentity(manifestJson, previous);
+      if (
+        options.skipIfAlreadyRegistered &&
+        previous &&
+        canonicalManifestJson(JSON.stringify(previous)) === canonicalManifestJson(persistedManifestJson)
+      ) {
+        return false;
+      }
       if (identityMove) {
         await moveSourceIdentityPostgres(client, identityMove);
       }
-      await assertExclusiveLegacySourceOwnershipPostgres(client, connectorId, JSON.parse(persistedManifestJson));
       // A manifest stored before digests were retained is the only record of
       // its version's accepted content: keep it before it is replaced.
       const previousDigest = previous ? declarationDigestOf(previous) : null;
@@ -3834,12 +3761,17 @@ async function persistManifestAndAdvanceGenerations(
       .prepare("SELECT manifest FROM connectors WHERE connector_id = ?")
       .get<{ manifest?: string }>(connectorId);
     const identityMove = retainedSourceIdentityChange(connectorId, existing?.manifest, manifestJson, identityOptions);
-    const persistedManifestJson = retainSourceIdentityFacts(manifestJson, existing?.manifest, identityMove?.from);
-    assertRetainedSourceIdentities(existing?.manifest, JSON.parse(persistedManifestJson) as Record<string, unknown>);
+    const persistedManifestJson = retainDeclaredSourceIdentity(manifestJson, existing?.manifest);
+    if (
+      options.skipIfAlreadyRegistered &&
+      existing?.manifest &&
+      canonicalManifestJson(existing.manifest) === canonicalManifestJson(persistedManifestJson)
+    ) {
+      return false;
+    }
     if (identityMove) {
       moveSourceIdentitySqlite(identityMove);
     }
-    assertExclusiveLegacySourceOwnershipSqlite(connectorId, JSON.parse(persistedManifestJson));
     if (options.queueDerivedRepair) {
       const plan = derivedRepairPlan(existing?.manifest ?? null, persistedManifestJson);
       const instances = db
@@ -4150,12 +4082,24 @@ function buildConsentDeclarationDisplay(
       throw new Error("Declaration digest differs from the reviewed declaration");
     }
     const declaration = snapshot.declaration;
-    const declared = declaration.streams as { name: string; description?: string; display?: { label?: string } }[];
+    const declared = declaration.streams as {
+      name: string;
+      description?: string;
+      display?: { label?: string };
+      schema?: { properties?: Record<string, unknown> };
+    }[];
     const selected = new Set(streams.map(stream => stream.name));
     return {
       sourceName: isRecord(declaration.display) && isNonEmptyString(declaration.display.name) ? declaration.display.name : null,
       streamLabels: Object.fromEntries(declared.map(stream => [stream.name,
-        stream.display?.label?.trim() || (stream.description && stream.description.trim().length <= 60 && !/[\r\n]/u.test(stream.description) ? stream.description.trim() : null),
+        approvalTypeLabel(stream.name, stream.display?.label, stream.description),
+      ])),
+      fieldCounts: Object.fromEntries(declared.flatMap(stream => stream.schema?.properties
+        ? [[stream.name, Object.keys(stream.schema.properties).length]]
+        : [])),
+      requiredFields: Object.fromEntries(declared.map(stream => [
+        stream.name,
+        coreSchemaRequiredFields(stream as import("@pdpp/reference-contract/public/source").SourceDeclarationStream),
       ])),
       allStreamsCount: declared.length > 0 && selected.size === declared.length && declared.every(stream => selected.has(stream.name)) ? declared.length : null,
     };
@@ -5828,10 +5772,12 @@ export async function registerConnector(
      */
     replaceAcceptedDigest?: boolean;
     skipDerivedRepair?: boolean;
+    /** Keep existing derived-repair work when this exact manifest is already registered. */
+    skipIfAlreadyRegistered?: boolean;
     skipManifestPersistence?: boolean;
     /**
      * The installer verified the manifest's `source_declaration` against the package it installed.
-     * Only such a declaration may move a legacy projected source identity (retainedSourceIdentityChange).
+     * Only such a declaration may retire the server's synthetic connector source identity.
      */
     verifiedSourceDeclaration?: boolean;
   } = {}
@@ -5847,6 +5793,7 @@ export async function registerConnector(
     await persistManifestAndAdvanceGenerations(connectorId, JSON.stringify(storedManifest), {
       queueDerivedRepair: options.queueDerivedRepair === true,
       replaceAcceptedDigest: options.replaceAcceptedDigest === true,
+      skipIfAlreadyRegistered: options.skipIfAlreadyRegistered === true,
       verifiedSourceDeclaration: options.verifiedSourceDeclaration === true,
     });
   }
@@ -6027,23 +5974,30 @@ function declaredCurrentSourceIdOf(manifest: Record<string, unknown> | undefined
 }
 
 /** Recognize the server's historical projection from its retained declaration, never document provenance. */
-function isHistoricalSourceProjection(manifest: Record<string, unknown> | undefined): boolean {
+function isSyntheticConnectorProjection(manifest: Record<string, unknown> | undefined): boolean {
   const declaration = sourceDeclarationOf(manifest);
-  const extensions = isRecord(declaration?.extensions) ? declaration.extensions : undefined;
-  const collection = extensions && isRecord(extensions[COLLECTION_PROFILE_URI])
-    ? extensions[COLLECTION_PROFILE_URI]
-    : undefined;
+  const connectorId = manifest ? storageConnectorIdOf(manifest) : undefined;
+  const sourceId = sourceIdOfDeclaration(declaration);
+  let hasSyntheticConnectorPath = false;
+  if (typeof connectorId === "string" && sourceId !== undefined) {
+    try {
+      hasSyntheticConnectorPath =
+        new URL(sourceId).href === `https://registry.pdpp.dev/connectors/${encodeURIComponent(connectorId)}`;
+    } catch {
+      hasSyntheticConnectorPath = false;
+    }
+  }
   return (
     isRecord(declaration?.publisher) &&
     declaration.publisher.id === LEGACY_CONNECTOR_PROJECTION_PUBLISHER_ID &&
     isRecord(declaration.source) && declaration.source.kind === "connector" &&
     declaredCurrentSourceIdOf(manifest) === undefined &&
-    !(Array.isArray(collection?.legacy_source_ids) && collection.legacy_source_ids.length > 0)
+    hasSyntheticConnectorPath
   );
 }
 
 /** A historical projection may move once under the same registration's admitted identity authority. */
-function legacyProjectionMove(
+function syntheticConnectorSourceMove(
   connectorId: string,
   previousManifest: unknown,
   incomingManifestJson: string,
@@ -6055,11 +6009,14 @@ function legacyProjectionMove(
   const declared = sourceDeclarationOf(incoming);
   const from = sourceIdOfDeclaration(retained);
   const to = sourceIdOfDeclaration(declared);
-  if (from === undefined || to === undefined || !isHistoricalSourceProjection(previous) || !incoming || storageConnectorIdOf(incoming) !== connectorId) {
+  if (
+    from === undefined ||
+    to === undefined ||
+    !isSyntheticConnectorProjection(previous) ||
+    !incoming ||
+    storageConnectorIdOf(incoming) !== connectorId
+  ) {
     return null;
-  }
-  if (declaredLegacySourceIds(incoming).includes(from)) {
-    return { connectorId, from, to };
   }
   const isPublishedDeclaration =
     isRecord(declared?.publisher) &&
@@ -6071,7 +6028,8 @@ function legacyProjectionMove(
 
 /**
  * Core Section 5: a retained source identity is never replaced by a registration that names another one,
- * except by `legacyProjectionMove`. Returns that move, or null when the identity is unchanged.
+ * except for a verified install replacing the server's synthetic connector identity.
+ * Returns that move, or null when the identity is unchanged.
  */
 export function retainedSourceIdentityChange(
   connectorId: string,
@@ -6087,7 +6045,7 @@ export function retainedSourceIdentityChange(
   if (incoming === retained) {
     return null;
   }
-  const move = legacyProjectionMove(
+  const move = syntheticConnectorSourceMove(
     connectorId,
     previousManifest,
     incomingManifestJson,
@@ -6116,7 +6074,23 @@ export async function moveSourceIdentityPostgres(client: PostgresTransactionClie
     move.from,
     move.to,
   ]);
-  assertSourceIdentityMovable(move, sharing.rows[0]?.connector_id, collision.rows.length > 0);
+  const webhookCollision = await client.query(
+    `SELECT 1 FROM source_webhook_run_receipts old
+      JOIN source_webhook_run_receipts current USING(event_id)
+     WHERE old.source_id = $1 AND current.source_id = $2 LIMIT 1`,
+    [move.from, move.to]
+  );
+  const webhookEventCollision = await client.query(
+    `SELECT 1 FROM source_webhook_events old JOIN source_webhook_events current USING(event_id)
+      WHERE old.source_id = $1 AND current.source_id = $2 AND old.body_hash <> current.body_hash LIMIT 1`,
+    [move.from, move.to]
+  );
+  assertSourceIdentityMovable(
+    move,
+    sharing.rows[0]?.connector_id,
+    collision.rows.length > 0,
+    webhookCollision.rows.length > 0 || webhookEventCollision.rows.length > 0
+  );
   await client.query(
     `UPDATE grants SET grant_json = jsonb_set(grant_json, '{source,id}', to_jsonb($2::text))
       WHERE grant_json->'source'->>'id' = $1 AND grant_json->'source'->>'kind' = 'connector'`,
@@ -6128,6 +6102,16 @@ export async function moveSourceIdentityPostgres(client: PostgresTransactionClie
     [move.from, move.to]
   );
   await client.query("UPDATE pairwise_identity_handles SET source_id = $2 WHERE source_id = $1", [move.from, move.to]);
+  // The current authority follows the live source; version rows retain the accepted historical declarations.
+  await client.query("UPDATE pairwise_as_instance_authority SET canonical_source_id = $2 WHERE canonical_source_id = $1", [move.from, move.to]);
+  await client.query(
+    `DELETE FROM source_webhook_events old USING source_webhook_events current
+      WHERE old.source_id = $1 AND current.source_id = $2 AND old.event_id = current.event_id
+        AND old.body_hash = current.body_hash`,
+    [move.from, move.to]
+  );
+  await client.query("UPDATE source_webhook_events SET source_id = $2 WHERE source_id = $1", [move.from, move.to]);
+  await client.query("UPDATE source_webhook_run_receipts SET source_id = $2 WHERE source_id = $1", [move.from, move.to]);
 }
 
 export function moveSourceIdentitySqlite(move: SourceIdentityMove) {
@@ -6141,7 +6125,17 @@ export function moveSourceIdentitySqlite(move: SourceIdentityMove) {
   const collision = db
     .prepare(`${HANDLE_COLLISION_SQL} WHERE a.source_id = ? AND b.source_id = ? LIMIT 1`)
     .get(move.from, move.to);
-  assertSourceIdentityMovable(move, sharing?.connector_id, collision !== undefined);
+  const webhookCollision = db.prepare(
+    `SELECT 1 FROM source_webhook_run_receipts old
+      JOIN source_webhook_run_receipts current ON old.event_id = current.event_id
+     WHERE old.source_id = ? AND current.source_id = ? LIMIT 1`
+  ).get(move.from, move.to);
+  const webhookEventCollision = db.prepare(
+    `SELECT 1 FROM source_webhook_events old
+      JOIN source_webhook_events current ON old.event_id = current.event_id
+     WHERE old.source_id = ? AND current.source_id = ? AND old.body_hash <> current.body_hash LIMIT 1`
+  ).get(move.from, move.to);
+  assertSourceIdentityMovable(move, sharing?.connector_id, collision !== undefined, webhookCollision !== undefined || webhookEventCollision !== undefined);
   db.prepare(
     `UPDATE grants SET grant_json = json_set(grant_json, '$.source.id', ?)
       WHERE json_extract(grant_json, '$.source.id') = ? AND json_extract(grant_json, '$.source.kind') = 'connector'`
@@ -6151,6 +6145,17 @@ export function moveSourceIdentitySqlite(move: SourceIdentityMove) {
       WHERE json_extract(source_json, '$.id') = ? AND json_extract(source_json, '$.kind') = 'connector'`
   ).run(move.to, move.from);
   db.prepare("UPDATE pairwise_identity_handles SET source_id = ? WHERE source_id = ?").run(move.to, move.from);
+  // The current authority follows the live source; version rows retain the accepted historical declarations.
+  db.prepare("UPDATE pairwise_as_instance_authority SET canonical_source_id = ? WHERE canonical_source_id = ?").run(move.to, move.from);
+  db.prepare(
+    `DELETE FROM source_webhook_events AS old
+      WHERE old.source_id = ? AND EXISTS (
+        SELECT 1 FROM source_webhook_events AS current
+         WHERE current.source_id = ? AND current.event_id = old.event_id AND current.body_hash = old.body_hash
+      )`
+  ).run(move.from, move.to);
+  db.prepare("UPDATE source_webhook_events SET source_id = ? WHERE source_id = ?").run(move.to, move.from);
+  db.prepare("UPDATE source_webhook_run_receipts SET source_id = ? WHERE source_id = ?").run(move.to, move.from);
 }
 
 const HANDLE_COLLISION_SQL = `SELECT 1 FROM pairwise_identity_handles a JOIN pairwise_identity_handles b
@@ -6160,7 +6165,8 @@ const HANDLE_COLLISION_SQL = `SELECT 1 FROM pairwise_identity_handles a JOIN pai
 function assertSourceIdentityMovable(
   move: SourceIdentityMove,
   sharedWith: string | undefined,
-  handleCollision: boolean
+  handleCollision: boolean,
+  webhookCollision: boolean
 ) {
   if (sharedWith !== undefined) {
     throw invalidConnectorManifest(
@@ -6170,6 +6176,11 @@ function assertSourceIdentityMovable(
   if (handleCollision) {
     throw invalidConnectorManifest(
       `Connector ${move.connectorId} cannot move source ${move.from} to ${move.to}: a pairwise handle is already issued under ${move.to} for an instance that also has one under ${move.from}.`
+    );
+  }
+  if (webhookCollision) {
+    throw invalidConnectorManifest(
+      `Connector ${move.connectorId} cannot move source ${move.from} to ${move.to}: a webhook event or run receipt already exists under ${move.to}.`
     );
   }
 }
@@ -6188,7 +6199,7 @@ export async function normalizeIncomingConnectorManifest(
       : undefined;
     const { storedManifest } = normalizeConnectorManifestForStorage(incoming, retainedStorageContext(previous));
     // Use the same normalization and durable-history retention as both publication paths.
-    const regenerated = sourceDeclarationOf(retainSourceIdentityFacts(JSON.stringify(storedManifest), previous));
+    const regenerated = sourceDeclarationOf(retainDeclaredSourceIdentity(JSON.stringify(storedManifest), previous));
     if (
       regenerated !== undefined &&
       canonicalManifestJson(JSON.stringify(declaration)) === canonicalManifestJson(JSON.stringify(regenerated))
@@ -6205,6 +6216,12 @@ export async function normalizeIncomingConnectorManifest(
 /** Validate an explicit declaration through the Core boundary before it is retained. */
 function acceptedSourceDeclaration(value: unknown): Record<string, unknown> {
   try {
+    const collection = isRecord(value) && isRecord(value.extensions)
+      ? value.extensions[COLLECTION_PROFILE_URI]
+      : undefined;
+    if (isRecord(collection) && Object.hasOwn(collection, "legacy_source_ids")) {
+      throw new InvalidSourceDeclarationError("collection legacy_source_ids is retired; omit it");
+    }
     return snapshotSourceDeclaration(value) as unknown as Record<string, unknown>;
   } catch (error) {
     if (error instanceof InvalidSourceDeclarationError) {
@@ -6255,7 +6272,6 @@ export function normalizeConnectorManifestForStorage(
   connectorId: string;
   storedManifest: Record<string, unknown>;
 } {
-  declaredLegacySourceIds(manifest);
   const connectorId = storageConnectorIdOf(manifest);
   if (!isNonEmptyString(connectorId)) {
     throw invalidConnectorManifest("connector_id is required");
@@ -6298,28 +6314,9 @@ export function normalizeConnectorManifestForStorage(
   } else if (context.retainedSourceDeclaration !== undefined) {
     storedManifest.source_declaration = projectRetainedSourceDeclaration(storedManifest, context.retainedSourceDeclaration);
   } else {
-    const ids = declaredLegacySourceIds(storedManifest);
-    if (ids.length === 0) return { connectorId, storedManifest };
-    if (ids.length !== 1) {
-      throw invalidConnectorManifest(`Connector ${connectorId} has no source declaration; register an explicit source_declaration or one legacy_source_ids identity`);
-    }
-    const sourceId = ids[0]!;
-    storedManifest.source_declaration = snapshotContentAddressedSourceDeclarationFromLegacyConnectorManifest(
-      storedManifest,
-      {
-        connectorImplementationId: implementationIdOf(storedManifest, sourceId),
-        publisherId: LEGACY_CONNECTOR_PROJECTION_PUBLISHER_ID,
-        sourceId,
-      }
-    );
+    return { connectorId, storedManifest };
   }
-  const current = sourceIdOfDeclaration(sourceDeclarationOf(storedManifest));
-  const stated = isRecord(storedManifest.source) ? storedManifest.source.id : undefined;
-  const declaredSourceId = current !== undefined &&
-    (stated === current || context.retainedDeclaredSourceId === current) ? current : undefined;
-  if (declaredSourceId !== undefined) {
-    storedManifest.source_declaration = retainCollectionSourceIdentity(storedManifest.source_declaration, { declaredSourceId });
-  }
+  // Old declaration fields are rewritten once during boot; normal publication has no compatibility rewrite.
   return { connectorId, storedManifest };
 }
 
@@ -7694,7 +7691,7 @@ async function buildReviewedBatchApprovalState(
   }
   const expiresAt =
     firstResolvedEntry.entry.selection.access_mode === "single_use"
-      ? (opts.reviewExpiresAt ?? new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString())
+      ? (opts.reviewExpiresAt ?? new Date(Date.now() + HOSTED_SINGLE_USE_TTL_MS).toISOString())
       : null;
   const review = buildBatchApprovalReviewArtifact({
     approvedIndexes,
@@ -8292,7 +8289,7 @@ async function displayPendingConsent(
         client: request.client,
         expiresAt:
           request.selection.access_mode === "single_use"
-            ? new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString()
+            ? new Date(Date.now() + HOSTED_SINGLE_USE_TTL_MS).toISOString()
             : null,
         request,
         resolvedStreams: resolvedStreams ?? [],
@@ -8535,7 +8532,10 @@ async function resumeApprovedGrant(
       err.code = "not_found";
       throw err;
     }
-    const members = await getGrantPackageStore().listAllMembers(pending.grant_id);
+    const members = liveAuthorizationPackageMembers(
+      await getGrantPackageStore().listActiveMembers(pending.grant_id),
+      Date.now()
+    );
     return {
       grant: buildConsentPackageGrant(pending.grant_id, members),
       package: true,
@@ -8901,7 +8901,7 @@ const postgresGrantPackageStore: GrantPackageStore = {
               t.expires_at AS token_expires_at
        FROM grant_package_members gm
        JOIN grants g ON gm.grant_id = g.grant_id
-       JOIN tokens t ON gm.token_id = t.token_id
+       JOIN tokens t ON gm.token_id = t.token_id AND t.grant_id = gm.grant_id
        WHERE gm.package_id = $1
          AND gm.status = 'active'
        ORDER BY gm.added_at, gm.grant_id`,
@@ -9605,7 +9605,7 @@ function prepareChildGrantForPackage({
   // what this flow always did before the control existed.
   const expiresAt =
     selection.access_mode === "single_use"
-      ? new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString()
+      ? new Date(Date.now() + HOSTED_SINGLE_USE_TTL_MS).toISOString()
       : grantExpiresAt;
 
   const snapshot = readRetainedSourceDeclarationSnapshot(request);
@@ -10034,7 +10034,7 @@ export async function getGrantPackageAccess(packageId: unknown): Promise<Record<
 
   const activeMembers: Record<string, unknown>[] = [];
   await forEachSequential(memberRows, async (row) => {
-    if (row.grant_status !== "active" || row.token_revoked) {
+    if (!isGrantLive(row.grant_status, row.grant_expires_at, Date.now()) || row.token_revoked) {
       return;
     }
     if (row.token_expires_at && new Date(row.token_expires_at).getTime() <= Date.now()) {
@@ -11180,6 +11180,14 @@ function hasRefreshAuthorizationBinding(row: RefreshTokenRow): boolean {
   return isNonEmptyString(row.package_id) !== isNonEmptyString(row.grant_id);
 }
 
+class RefreshGrantExpiredError extends Error {
+  readonly code = "invalid_grant";
+
+  constructor() {
+    super("Refresh token grant has expired");
+  }
+}
+
 function refreshGrantUnavailable(message: string): AuthError {
   return buildOAuthRefreshTokenError("invalid_grant", message);
 }
@@ -11250,6 +11258,13 @@ function requireRefreshGrantRow(
   if (!refreshAuthorizationRowMatches(candidate, refreshRow)) {
     throw refreshGrantUnavailable("Refresh token grant is no longer active");
   }
+  const lifecycle = deriveGrantLifecycle(candidate.status, candidate.grant_expires_at, Date.now());
+  if (lifecycle === "expired") {
+    throw new RefreshGrantExpiredError();
+  }
+  if (lifecycle !== "active") {
+    throw refreshGrantUnavailable("Refresh token grant is no longer active");
+  }
   return candidate;
 }
 
@@ -11317,6 +11332,56 @@ async function issuePostgresRefreshGrantAccessToken(
   return tokenId;
 }
 
+function liveAuthorizationPackageMembers(
+  rows: readonly GrantPackageMemberRow[],
+  nowMs: number
+): readonly GrantPackageMemberRow[] {
+  const boundRows = rows.filter((row) =>
+    typeof row.grant_subject_id === "string" && typeof row.grant_client_id === "string" &&
+    row.token_grant_id === row.grant_id && row.token_subject_id === row.grant_subject_id &&
+    row.token_client_id === row.grant_client_id
+  );
+  return boundRows.filter((row) =>
+    hasLivePackageMember(
+      [
+        {
+          expiresAt: row.grant_expires_at,
+          grantStatus: row.grant_status,
+          memberStatus: row.member_status ?? (typeof row.status === "string" ? row.status : ""),
+          tokenRevoked: row.token_revoked !== false && row.token_revoked !== 0,
+          tokenExpiresAt: row.token_expires_at,
+        },
+      ],
+      nowMs
+    )
+  );
+}
+
+function hasLiveAuthorizationPackageMember(rows: readonly GrantPackageMemberRow[], nowMs: number): boolean {
+  return liveAuthorizationPackageMembers(rows, nowMs).length > 0;
+}
+
+async function readPostgresPackageAuthorizationMembers(
+  client: PostgresTransactionClient,
+  packageId: string
+): Promise<readonly GrantPackageMemberRow[]> {
+  const result = await client.query<GrantPackageMemberRow>(
+    `SELECT gm.grant_id, gm.status AS member_status, gm.source_json::text AS source_json,
+            gm.added_at, g.status AS grant_status, g.expires_at AS grant_expires_at,
+            g.access_mode AS grant_access_mode, g.subject_id AS grant_subject_id, g.client_id AS grant_client_id,
+            t.grant_id AS token_grant_id, t.subject_id AS token_subject_id, t.client_id AS token_client_id,
+            t.revoked AS token_revoked, t.expires_at AS token_expires_at
+       FROM grant_package_members gm
+       JOIN grants g ON g.grant_id = gm.grant_id
+       LEFT JOIN tokens t ON gm.token_id = t.token_id AND t.grant_id = gm.grant_id
+                         AND t.subject_id = g.subject_id AND t.client_id = g.client_id
+      WHERE gm.package_id = $1
+      ORDER BY gm.added_at, gm.grant_id`,
+    [packageId]
+  );
+  return result.rows;
+}
+
 async function issuePostgresRefreshPackageAccessToken(
   client: PostgresTransactionClient,
   row: RefreshTokenRow,
@@ -11333,15 +11398,12 @@ async function issuePostgresRefreshPackageAccessToken(
     [packageId]
   );
   const packageRow = requireRefreshPackageRow(packageResult.rows[0], row);
-  const members = await client.query<{ access_mode: string }>(
-    `SELECT g.access_mode
-       FROM grant_package_members gm
-       JOIN grants g ON g.grant_id = gm.grant_id
-      WHERE gm.package_id = $1`,
-    [packageId]
-  );
-  if (members.rows.length === 0 || members.rows.some((member) => member.access_mode !== "continuous")) {
+  const members = await readPostgresPackageAuthorizationMembers(client, packageId);
+  if (members.length === 0 || members.some((member) => member.grant_access_mode !== "continuous")) {
     throw refreshGrantUnavailable("Refresh token package contains a non-continuous grant");
+  }
+  if (!hasLiveAuthorizationPackageMember(members, Date.now())) {
+    throw refreshGrantUnavailable("Refresh token package has no live grant");
   }
   await client.query(
     `INSERT INTO tokens(
@@ -11430,6 +11492,9 @@ function issueSqliteRefreshPackageAccessToken(
   const members = readAllMemberPages(referenceQueries.authGrantPackageMembersListAllByPackage, packageId);
   if (members.length === 0 || members.some((member) => member.grant_access_mode !== "continuous")) {
     throw refreshGrantUnavailable("Refresh token package contains a non-continuous grant");
+  }
+  if (!hasLiveAuthorizationPackageMember(readAllMemberPages(referenceQueries.authGrantPackageMembersListActiveByPackage, packageId), Date.now())) {
+    throw refreshGrantUnavailable("Refresh token package has no live grant");
   }
   exec(referenceQueries.authTokensInsertRefreshMcpPackage, [
     tokenId,
@@ -11529,7 +11594,7 @@ async function rotatePostgresOAuthRefreshToken({
     try {
       accessToken = await issuePostgresOAuthRefreshAccessToken(client, row, accessTokenExpiresAt);
     } catch (error: unknown) {
-      if (!(isAuthError(error) && error.code === "invalid_grant")) {
+      if (error instanceof RefreshGrantExpiredError || !isAuthError(error) || error.code !== "invalid_grant") {
         throw error;
       }
       await client.query(
@@ -11613,7 +11678,7 @@ function rotateSqliteOAuthRefreshToken({
     try {
       accessToken = issueSqliteOAuthRefreshAccessToken(row, accessTokenExpiresAt);
     } catch (error: unknown) {
-      if (!(isAuthError(error) && error.code === "invalid_grant")) {
+      if (error instanceof RefreshGrantExpiredError || !isAuthError(error) || error.code !== "invalid_grant") {
         throw error;
       }
       exec(referenceQueries.authOauthRefreshTokensRevokeFamily, [rotatedAt, row.family_id]);
@@ -11747,11 +11812,12 @@ interface BoundConsentExchangeRow extends ConsentExchangeRow {
 // A persisted token expiry is TEXT on both backends. Anything that is not a
 // parseable timestamp, including "", fails closed instead of comparing as NaN.
 function tokenExpiryIsActive(expiresAt: string | null): boolean {
+  // One end-time rule for grants and tokens: valid strictly before expires_at.
+  // An unreadable or empty value is not active.
   if (expiresAt === null) {
     return true;
   }
-  const expiresAtMs = Date.parse(expiresAt);
-  return Number.isFinite(expiresAtMs) && expiresAtMs > Date.now();
+  return expiresAt !== "" && classifyGrantDeadline(expiresAt, Date.now()) === "active";
 }
 
 function loadConsentExchangeBoundGrant(row: BoundConsentExchangeRow, grantRow: DbRow): DbRow | null {
@@ -11773,6 +11839,22 @@ function loadConsentExchangeBoundGrant(row: BoundConsentExchangeRow, grantRow: D
     }
     throw error;
   }
+}
+
+/**
+ * `grants.expires_at` is TEXT on both backends, so the pg codec and SQLite both
+ * hand back a string (or null). Any other type is a schema drift: refuse to
+ * guess. Reading it as "" would mean "no end date" and keep the grant live.
+ */
+export function consentExchangeGrantIsLive(grantRow: DbRow): boolean {
+  const status = typeof grantRow.status === "string" ? grantRow.status : "";
+  const expiresAt = grantRow.grant_expires_at;
+  if (typeof expiresAt !== "string" && expiresAt !== null && expiresAt !== undefined) {
+    throw new TypeError(
+      `grants.expires_at must be text or null, got ${expiresAt instanceof Date ? "Date" : typeof expiresAt}`
+    );
+  }
+  return isGrantLive(status, expiresAt, Date.now());
 }
 
 function consentExchangePackageBindingMatches(row: BoundConsentExchangeRow, packageRow: DbRow): boolean {
@@ -11874,14 +11956,14 @@ async function loadPostgresConsentExchangeGrant(
   client: PostgresTransactionClient,
   row: BoundConsentExchangeRow
 ): Promise<
-  | { ok: false; reason: "revoked" | "unknown" }
+  | { ok: false; reason: "expired" | "revoked" | "unknown" }
   | { grant: Record<string, unknown>; grantId?: string; ok: true; packageId?: string }
 > {
   if (row.grant_id) {
     const grantResult = await client.query<DbRow>(
       `SELECT grant_id AS persisted_grant_id, subject_id AS grant_subject_id,
               client_id AS grant_client_id, access_mode AS grant_access_mode,
-              expires_at AS grant_expires_at, grant_json::text AS grant_json,
+              expires_at AS grant_expires_at, status, grant_json::text AS grant_json,
               storage_binding_json::text AS storage_binding_json
        FROM grants
       WHERE grant_id = $1 AND status = 'active'
@@ -11891,6 +11973,9 @@ async function loadPostgresConsentExchangeGrant(
     const grantRow = grantResult.rows[0] || null;
     if (!(grantRow && isNonEmptyString(grantRow.grant_json))) {
       return { ok: false, reason: "revoked" };
+    }
+    if (!consentExchangeGrantIsLive(grantRow)) {
+      return { ok: false, reason: "expired" };
     }
     const parsed = loadConsentExchangeBoundGrant(row, grantRow);
     if (!parsed) {
@@ -11908,18 +11993,16 @@ async function loadPostgresConsentExchangeGrant(
   if (!packageResult.rows[0] || !consentExchangePackageBindingMatches(row, packageResult.rows[0])) {
     return { ok: false, reason: "revoked" };
   }
-  const members = await client.query<GrantPackageMemberRow>(
-    `SELECT gm.grant_id, gm.source_json::text AS source_json
-     FROM grant_package_members gm
-    WHERE gm.package_id = $1
-    ORDER BY gm.added_at, gm.grant_id`,
-    [row.package_id]
-  );
   if (!row.package_id) {
     return { ok: false, reason: "unknown" };
   }
+  const members = await readPostgresPackageAuthorizationMembers(client, row.package_id);
+  const liveMembers = liveAuthorizationPackageMembers(members, Date.now());
+  if (liveMembers.length === 0) {
+    return { ok: false, reason: "revoked" };
+  }
   return {
-    grant: buildConsentPackageGrant(row.package_id, members.rows),
+    grant: buildConsentPackageGrant(row.package_id, liveMembers),
     ok: true,
     packageId: row.package_id,
   };
@@ -12028,6 +12111,9 @@ export async function consumeConsentExchangeCode(
             if (!(grantRow && grantRow.status === "active" && isNonEmptyString(grantRow.grant_json))) {
               return { ok: false as const, reason: "revoked" };
             }
+            if (!consentExchangeGrantIsLive(grantRow)) {
+              return { ok: false as const, reason: "expired" };
+            }
             const parsed = loadConsentExchangeBoundGrant(row, grantRow);
             if (!parsed) {
               return { ok: false as const, reason: "unknown" };
@@ -12046,9 +12132,16 @@ export async function consumeConsentExchangeCode(
             ) {
               return { ok: false as const, reason: "revoked" };
             }
-            const members = sqliteGrantPackageStore.listAllMembers(row.package_id) as readonly GrantPackageMemberRow[];
+            const activeMembers = readAllMemberPages(
+              referenceQueries.authGrantPackageMembersListActiveByPackage,
+              row.package_id
+            );
+            const liveMembers = liveAuthorizationPackageMembers(activeMembers, Date.now());
+            if (liveMembers.length === 0) {
+              return { ok: false as const, reason: "revoked" };
+            }
             packageId = row.package_id;
-            grant = buildConsentPackageGrant(packageId, members);
+            grant = buildConsentPackageGrant(packageId, liveMembers);
           }
           if (!row.redeemed_at) {
             exec(referenceQueries.authConsentExchangeCodesMarkRedeemed, [redeemedAt, codeHash]);
@@ -12686,6 +12779,21 @@ export async function exchangeOwnerDeviceCode({
  */
 type PostgresTransactionClient = Parameters<Parameters<typeof withPostgresTransaction>[0]>[0];
 
+function requireGrantLiveForIssuance(row: GrantIssuanceRow): void {
+  if (isGrantLive(row.status, row.grant_expires_at, Date.now())) {
+    return;
+  }
+  const err: AuthError = new Error(
+    row.status === "revoked"
+      ? "Grant has been revoked"
+      : row.status === "active"
+        ? "Grant has expired"
+        : `Grant is not active: ${row.status}`
+  );
+  err.code = row.status === "revoked" ? "grant_revoked" : "grant_invalid";
+  throw err;
+}
+
 async function insertPostgresGrantToken(
   client: PostgresTransactionClient,
   {
@@ -12714,13 +12822,7 @@ async function insertPostgresGrantToken(
     err.code = "grant_invalid";
     throw err;
   }
-  if (row.status !== "active") {
-    const err: AuthError = new Error(
-      row.status === "revoked" ? "Grant has been revoked" : `Grant is not active: ${row.status}`
-    );
-    err.code = row.status === "revoked" ? "grant_revoked" : "grant_invalid";
-    throw err;
-  }
+  requireGrantLiveForIssuance(row);
   const persistedGrant = requirePersistedGrantState(row).grant;
   requirePersistedGrantColumnBindings(persistedGrant, row, "grant_invalid", {
     clientId,
@@ -12766,13 +12868,7 @@ function insertSqliteGrantTokenInCurrentTransaction({
     err.code = "grant_invalid";
     throw err;
   }
-  if (grantRow.status !== "active") {
-    const err: AuthError = new Error(
-      grantRow.status === "revoked" ? "Grant has been revoked" : `Grant is not active: ${grantRow.status}`
-    );
-    err.code = grantRow.status === "revoked" ? "grant_revoked" : "grant_invalid";
-    throw err;
-  }
+  requireGrantLiveForIssuance(grantRow);
   const { grant: persistedGrant } = requirePersistedGrantState(grantRow);
   requirePersistedGrantColumnBindings(persistedGrant, grantRow, "grant_invalid", {
     clientId,
@@ -12963,16 +13059,18 @@ function inactiveUnsupportedLegacyGrantToken(row: TokenIntrospectionRow): TokenI
   };
 }
 
-function enrichPackageTokenIntrospection(
+async function enrichPackageTokenIntrospection(
   row: TokenIntrospectionRow,
   result: TokenIntrospectionResult
-): TokenIntrospectionResult {
+): Promise<TokenIntrospectionResult> {
   const packageEnvelope = requireCurrentPackageEnvelope(row);
   if (
     !packageEnvelope ||
     row.package_id !== row.persisted_package_id ||
     row.subject_id !== row.package_subject_id ||
-    row.client_id !== row.package_client_id
+    row.client_id !== row.package_client_id ||
+    !row.package_id ||
+    !hasLiveAuthorizationPackageMember(await getGrantPackageStore().listActiveMembers(row.package_id), Date.now())
   ) {
     return {
       active: false,
@@ -13060,13 +13158,18 @@ export async function introspect(token: unknown): Promise<TokenIntrospectionResu
     };
   }
 
-  // Check grant still active (for client tokens)
-  if (row.token_kind === "client" && row.grant_status !== "active") {
+  // Check grant still live (for client tokens). A grant past its end date is
+  // inactive even though its stored status still says 'active'.
+  const grantLifecycle =
+    row.token_kind === "client"
+      ? deriveGrantLifecycle(row.grant_status ?? "", row.grant_expires_at, Date.now())
+      : "active";
+  if (grantLifecycle !== "active") {
     return {
       active: false,
       client_id: row.client_id,
       grant_id: row.grant_id,
-      inactive_reason: "grant_revoked",
+      inactive_reason: grantLifecycle === "expired" ? "grant_expired" : "grant_revoked",
       scenario_id: row.scenario_id,
       subject_id: row.subject_id,
       trace_id: row.trace_id,
@@ -13118,53 +13221,6 @@ interface GrantRevocationContext {
   trace_id?: string | null;
 }
 
-const REVOCATION_INVALID_GRANT_ERROR_CODES = new Set<string | undefined>([
-  "authorization_state.unsupported_legacy_shape",
-  "grant_invalid",
-]);
-
-async function requireRevocablePersistedGrant(
-  row: GrantRevocationRow,
-  grantId: string,
-  context: GrantRevocationContext
-): Promise<DbRow> {
-  try {
-    const { grant } = requirePersistedGrantState(row);
-    return grant;
-  } catch (err: unknown) {
-    if (!(isAuthError(err) && REVOCATION_INVALID_GRANT_ERROR_CODES.has(err.code))) {
-      throw err;
-    }
-    const sourceDescriptor = describePersistedGrantSource(row);
-    await emitSpineEvent({
-      actor_id: "pdpp_as",
-      actor_type: "authorization_server",
-      client_id: row.client_id,
-      data: {
-        ...(sourceDescriptor ? { source: sourceDescriptor } : {}),
-        error: {
-          code: "grant_invalid",
-          message: "Grant is malformed or no longer valid",
-        },
-      },
-      event_type: "grant.revoke_rejected",
-      grant_id: grantId,
-      object_id: grantId,
-      object_type: "grant",
-      request_id: context.request_id || undefined,
-      scenario_id: row.scenario_id || undefined,
-      status: "rejected",
-      subject_id: row.subject_id,
-      subject_type: "subject",
-      trace_id: row.trace_id || undefined,
-    });
-    throw buildGrantInvalidError({
-      ...(context.request_id === undefined ? {} : { request_id: context.request_id }),
-      ...(row.trace_id === undefined ? {} : { trace_id: row.trace_id }),
-    });
-  }
-}
-
 async function revokeGrantStorage(grantId: string): Promise<void> {
   // One transaction: a kill between statements rolls back the whole cascade.
   // Lock refresh rows, tokens, then the parent to match refresh and consent redemption.
@@ -13190,7 +13246,7 @@ async function revokeGrantStorage(grantId: string): Promise<void> {
 
 async function emitGrantRevoked(
   row: GrantRevocationRow,
-  parsedGrant: DbRow,
+  source: SourceBinding | null,
   grantId: string,
   context: GrantRevocationContext
 ): Promise<void> {
@@ -13199,7 +13255,7 @@ async function emitGrantRevoked(
     actor_type: "authorization_server",
     client_id: row.client_id,
     data: {
-      source: describeGrantSource(parsedGrant),
+      source,
     },
     event_type: "grant.revoked",
     grant_id: grantId,
@@ -13233,10 +13289,9 @@ export async function revokeGrant(
       )
     : getOne<GrantRevocationRow>(referenceQueries.authGrantsGetForRevocation, [grantId]);
 
-  const parsedGrant = row0 ? await requireRevocablePersistedGrant(row0, grantId, context) : null;
   await revokeGrantStorage(grantId);
-  if (row0 && parsedGrant) {
-    await emitGrantRevoked(row0, parsedGrant, grantId, context);
+  if (row0) {
+    await emitGrantRevoked(row0, describePersistedGrantSource(row0), grantId, context);
   }
 
   return {

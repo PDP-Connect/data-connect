@@ -74,8 +74,8 @@ test("on a touch screen every link, button and summary gets a 44 px hit area, wr
 	const segment = css.split("@media (pointer: coarse)").slice(1).find((part) => part.includes("a[href]"));
 	const block = segment?.match(/[\s\S]*?::after[\s\S]*?\}/);
 	assert.ok(block, "a coarse-pointer block with an ::after hit area");
-	assert.match(block[0], /width:\s*max\(100%,\s*44px\)/);
-	assert.match(block[0], /height:\s*max\(100%,\s*44px\)/);
+	assert.match(block[0], /width:\s*max\(100%,\s*var\(--scale-44\)\)/);
+	assert.match(block[0], /height:\s*max\(100%,\s*var\(--scale-44\)\)/);
 	assert.match(block[0], /a\[href\]/);
 });
 

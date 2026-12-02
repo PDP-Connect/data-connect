@@ -22,7 +22,7 @@ const REF_PREVIEW_ENDPOINT = /\/_ref\/connectors\/.*manual-upload-validation-pre
 const REF_RUN_ENDPOINT = /\/_ref\/connections\/.*\/run/;
 const REF_RUN_SETUP_ADMISSION = /run_admission:\s*"setup"/;
 const STAGED_CONTENT_TYPE = /application\/vnd\.pdpp\.manual-upload/;
-const FILE_INPUT = /type="file"/;
+const FILE_INPUT = /<FilePicker/;
 const MULTIPLE_FILES = /\bmultiple\b/;
 const ACCEPT_ATTR = /accepted_file_names/;
 const ACCEPT_EXTENSIONS = /accepted_file_extensions/;
@@ -36,7 +36,7 @@ const REQUIRE_ACCESS = /await requireDashboardAccess\(/;
 // Design "File services": "Import" and a quiet "Check the file first" replace "Import file" and "Preview only".
 const PREVIEW_ONLY_COPY = /fileCopy\.checkFirst/;
 const IMPORT_FILE_COPY = /fileCopy\.button/;
-const WHAT_DATACONNECT_FOUND_COPY = /What DataConnect found/;
+const FILE_CHECK_COPY = /File check/;
 // DIRECTION.md, “Data sources”: label the target as a data source.
 const TARGET_CHOICE_COPY = /fileCopy\.separate/;
 // DIRECTION.md, “Words”: say “data source” when referring to a source alone.
@@ -77,13 +77,14 @@ test("manual-upload form imports directly and offers preview without connector-s
   assert.match(src, REF_RUN_SETUP_ADMISSION);
   assert.match(src, STAGED_CONTENT_TYPE);
   assert.match(src, FILE_INPUT);
-  assert.match(src, MULTIPLE_FILES);
+  assert.doesNotMatch(src, MULTIPLE_FILES);
+  assert.match(src, /manualUploadSingleFileMessage\(/);
   assert.match(src, ACCEPT_ATTR);
   assert.match(src, ACCEPT_EXTENSIONS);
   assert.match(src, SIZE_PREFLIGHT);
   assert.match(src, PREVIEW_ONLY_COPY);
   assert.match(src, IMPORT_FILE_COPY);
-  assert.match(src, WHAT_DATACONNECT_FOUND_COPY);
+  assert.match(src, FILE_CHECK_COPY);
   assert.match(src, TARGET_CHOICE_COPY);
   assert.match(src, EXISTING_SOURCE_COPY);
   assert.match(src, LABEL_INPUT);

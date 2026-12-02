@@ -46,12 +46,13 @@ import {
 } from "../server/postgres-storage.ts";
 import { invalidateConnectorSummariesCache } from "../server/ref-control.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const OWNER = "owner_local";
 const NOW = "2026-07-29T00:00:00.000Z";
 const CONNECTOR_ID = "https://test.pdpp.dev/connectors/schedule-lifecycle-checkpoint";
 const INSTANCE_ID = "cin_schedule_lifecycle_checkpoint";
-const POSTGRES_URL = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 
 function requirePostgresUrl(): string {
   assert.ok(POSTGRES_URL, "PDPP_TEST_POSTGRES_URL is required for this test");
