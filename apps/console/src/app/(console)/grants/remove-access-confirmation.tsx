@@ -7,7 +7,7 @@ import { PendingButton } from "../components/pending-button.tsx";
 import { useState } from "react";
 import { Button } from "../components/button.tsx";
 
-type RemoveAction = (formData: FormData) => void | Promise<void>;
+type RemoveAction = (formData: FormData) => void | { message: string } | Promise<void | { message: string }>;
 
 /**
  * The confirmation step for removing access. Only the submit button sits
@@ -29,17 +29,24 @@ export function RemoveAccessConfirmation({
   sentence: string;
   submitLabel: string;
 }) {
+  const [error, setError] = useState<string | null>(null);
+  async function remove(formData: FormData) {
+    setError(null);
+    const result = await action(formData);
+    if (result) setError(result.message);
+  }
   return (
     <div aria-labelledby={id} aria-modal="true" className="col-span-full rounded-control border border-border-strong p-3" role="alertdialog">
       <p className="rr-g-text-body text-foreground" id={id}>
         {sentence}
       </p>
       <div className="mt-3 flex flex-wrap gap-2">
-        <form action={action}>
+        <form action={remove}>
           {fields.map(([name, value]) => (
             <input key={`${name}:${value}`} name={name} type="hidden" value={value} />
           ))}
           <input name="confirm_revoke" type="hidden" value="yes" />
+          {error ? <p role="alert">{error}</p> : null}
           <PendingButton tone="danger" type="submit" pendingLabel="Working…">
             {submitLabel}
           </PendingButton>
@@ -115,4 +122,22 @@ export function RemovePackageAccess({
       submitLabel="Remove access"
     />
   );
+}
+
+export function TechnicalRemovePackage({ action, packageId, childCount }: { action: RemoveAction; packageId: string; childCount: number }) {
+  const [error, setError] = useState<string | null>(null);
+  async function remove(formData: FormData) {
+    setError(null);
+    const result = await action(formData);
+    if (result) setError(result.message);
+  }
+  return <form action={remove} className="flex flex-wrap items-center gap-3">
+    <input name="package_id" type="hidden" value={packageId} />
+    <label className="pdpp-caption flex items-center gap-2 text-muted-foreground">
+      <input name="confirm_revoke" type="checkbox" value="yes" />
+      <span>Confirm revoke of package <code className="font-mono">{packageId}</code> and all {childCount} child grants.</span>
+    </label>
+    {error ? <p role="alert">{error}</p> : null}
+    <PendingButton tone="danger" type="submit" pendingLabel="Working…">Revoke package</PendingButton>
+  </form>;
 }
