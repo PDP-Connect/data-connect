@@ -7762,6 +7762,8 @@ async function migratePostgresRetiredCollectionSourceField(client: PoolClient): 
       try {
         await client.query("SELECT pg_advisory_xact_lock(hashtext('connector_source_ownership'))");
         await client.query("SELECT pg_advisory_xact_lock(hashtext('connector_activation'), hashtext($1))", [connectorId]);
+        // Match uninstall's install-before-activation row lock order.
+        const install = await client.query<{ record_json: string }>("SELECT record_json FROM connector_installs WHERE connector_id=$1 FOR UPDATE", [connectorId]);
         const activation = await client.query<{
           activation_id: string;
           canonical_manifest_json: string;
@@ -7790,7 +7792,6 @@ async function migratePostgresRetiredCollectionSourceField(client: PoolClient): 
             changedRows += 1;
           }
         }
-        const install = await client.query<{ record_json: string }>("SELECT record_json FROM connector_installs WHERE connector_id=$1 FOR UPDATE", [connectorId]);
         if (install.rows[0]) {
           const record = JSON.parse(install.rows[0].record_json) as Record<string, unknown>;
           if (record.manifest && typeof record.manifest === "object") {

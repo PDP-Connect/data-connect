@@ -763,6 +763,57 @@ const SCENARIOS: Array<{ name: string; run: (backend: Backend) => Promise<void> 
   },
 ];
 
+test("PostgreSQL: uninstall can overlap migration row locks", { skip: !configuredPostgresTestUrl, timeout: 15000 }, async () => {
+  assert.ok(configuredPostgresTestUrl);
+  await withTemporaryPostgresDatabase({ closeConnections: closePostgresStorage, connectionString: configuredPostgresTestUrl,
+    databaseName: `pdpp_test_identity_move_${Date.now().toString(36)}_${Math.random().toString(16).slice(2, 10)}`, templateName: null }, async (databaseUrl) => {
+    initDb(":memory:");
+    try {
+      await initPostgresStorage({ backend: "postgres", databaseUrl });
+      const fixture = oldActivationFixture("top");
+      await postgresQuery("INSERT INTO connector_installs(connector_id,record_json,updated_at) VALUES($1,$2,$3)", [KEY, JSON.stringify(fixture.record), ISSUED_AT]);
+      await postgresQuery(`INSERT INTO connector_activations(connector_id,state,record_json,canonical_manifest_json,manifest_revision,activation_id,attempt_id,updated_at)
+        VALUES($1,'active',$2,$3,$4,$5,'attempt',$6)`, [KEY, JSON.stringify(fixture.record), fixture.canonical, fixture.revision, fixture.activationId, ISSUED_AT]);
+      const pool = getPostgresPool();
+      const uninstall = await pool.connect();
+      const connect = pool.connect.bind(pool);
+      let started = false;
+      let blocked = false;
+      let deadlock: unknown;
+      pool.connect = (async () => {
+        const migration = await connect();
+        const query = migration.query.bind(migration);
+        const pid = (await query<{ pid: number }>("SELECT pg_backend_pid() AS pid")).rows[0]!.pid;
+        migration.query = (async (sql: string, ...args: unknown[]) => {
+          if (typeof sql !== "string" || !sql.includes("FOR UPDATE") || !/FROM connector_(installs|activations) WHERE connector_id=\$1/.test(sql)) return query(sql, ...args as []);
+          if (!started) {
+            started = true;
+            await uninstall.query("BEGIN");
+            await uninstall.query("DELETE FROM connector_installs WHERE connector_id=$1", [KEY]);
+          }
+          const pending = query(sql, ...args as []);
+          let settled = false;
+          void pending.then(() => { settled = true; }, (error) => { settled = true; if (error.code === "40P01") deadlock = error; });
+          const deadline = Date.now() + 5000;
+          while (!settled && Date.now() < deadline) {
+            const waiting = await uninstall.query<{ blocked: boolean }>("SELECT cardinality(pg_blocking_pids($1)) > 0 AS blocked", [pid]);
+            if (waiting.rows[0]?.blocked) { blocked = true; break; }
+          }
+          if (blocked) {
+            const deletion = uninstall.query("DELETE FROM connector_activations WHERE connector_id=$1", [KEY]);
+            try { await deletion; await uninstall.query("COMMIT"); }
+            catch (error) { if ((error as { code?: string }).code === "40P01") deadlock = error; await pending.catch(() => {}); throw error; }
+          }
+          return pending;
+        }) as typeof migration.query;
+        return migration;
+      }) as typeof pool.connect;
+      try { await bootstrapPostgresSchema(); assert.equal(blocked, true); if (deadlock) throw deadlock; }
+      finally { pool.connect = connect as typeof pool.connect; await uninstall.query("ROLLBACK"); uninstall.release(); }
+    } finally { await closePostgresStorage(); closeDb(); }
+  });
+});
+
 test("PostgreSQL: uninstall can overlap the migration's final scan", { skip: !configuredPostgresTestUrl, timeout: 15000 }, async () => {
   assert.ok(configuredPostgresTestUrl);
   await withTemporaryPostgresDatabase({ closeConnections: closePostgresStorage, connectionString: configuredPostgresTestUrl,
