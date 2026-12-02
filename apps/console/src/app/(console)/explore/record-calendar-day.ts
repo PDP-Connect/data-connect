@@ -2,9 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { parseTimestampValue } from "@pdpp/display";
-import { personDay } from "../history/day-cut.ts";
+import { clockLabel, personDay, personOffsetAt, type PersonClock } from "../history/day-cut.ts";
 
 export type ViewerTimeZone = number | string;
+
+export function recordTimeValue(entry: { eventAt?: string | undefined; displayAt: string }): string {
+  return entry.eventAt ?? entry.displayAt;
+}
 
 const WRITTEN_DATE = /^\d{4}-\d{2}-\d{2}(?:[Tt ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)?$/;
 const dayFormatters = new Map<string, Intl.DateTimeFormat>();
@@ -38,4 +42,10 @@ export function recordCalendarDay(value: string, zone: ViewerTimeZone): string {
   }
   const ms = Date.parse(value);
   return Number.isFinite(ms) ? calendarDayAt(ms, zone) : "";
+}
+
+/** A written clock stays as written. A date alone has no clock. */
+export function recordClockLabel(value: string, clock: PersonClock): string | null {
+  if (writtenRecordDay(value)) return value.trim().slice(11, 16) || null;
+  return Number.isFinite(Date.parse(value)) ? clockLabel(value, personOffsetAt(value, clock)) : null;
 }

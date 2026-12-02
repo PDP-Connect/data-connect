@@ -161,3 +161,13 @@ test("a long timeline source label keeps its full text available", () => {
   }));
   assert.ok(html.includes(`title="${label}"`), "the full source label remains reachable after truncation");
 });
+
+test("Home groups an 08:00 Chicago ride by its event time and gives date-only records no clock", () => {
+  const ride = { ...named("Canal ride", "00:00", "Rides"), displayAt: "2026-11-27", eventAt: "2026-11-27T08:00:00-06:00" };
+  const dateOnly = { ...named("Park ride", "00:00", "Rides"), displayAt: "2026-11-25" };
+  const html = show([ride, dateOnly], 360);
+  assert.match(html, />Fri 27 Nov</);
+  assert.match(html, />08:00</);
+  assert.match(html, />Wed 25 Nov</);
+  assert.doesNotMatch(html, />Thu 26 Nov<|>Tue 24 Nov<|>18:00</);
+});

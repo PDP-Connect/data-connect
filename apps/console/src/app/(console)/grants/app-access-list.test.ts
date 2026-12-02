@@ -59,3 +59,20 @@ test("the app's read time is the same on both sides of a hydration clock boundar
   assert.ok(html.includes("Read just now"));
   assert.equal(hydrated, html);
 });
+
+test("Apps appends the nearest live deadline and keeps the existing row facts", () => {
+  const [app] = buildAppPractice("one").apps;
+  assert.ok(app);
+  const [source] = app.sourceAccess;
+  assert.ok(source);
+  const now = Date.parse("2026-12-02T18:00:00Z");
+  const clock = { offset: -360, timeZone: "America/Chicago" };
+  const soon = { ...source, in_force: true, expires_at: "2026-12-03T12:23:00Z" };
+  const late = { ...source, in_force: true, expires_at: "2026-12-10T18:00:00Z" };
+  const permanent = { ...source, in_force: true, expires_at: null };
+  const render = (sourceAccess: typeof app.sourceAccess, viewerClock: typeof clock | null = clock) =>
+    renderToStaticMarkup(React.createElement(AppAccessList, { now, clock: viewerClock, apps: [{ ...app, lastRead: null, sourceAccess }] }));
+  assert.match(render([late, permanent, soon]), /Never read · Gmail · Ends 3 Dec at 06:23/);
+  assert.doesNotMatch(render([late, permanent]), /Ends /);
+  assert.doesNotMatch(render([soon], null), /Ends /);
+});

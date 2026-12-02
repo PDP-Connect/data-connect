@@ -178,7 +178,7 @@ function SourcesSummary({ data }: { data: HomeData }) {
 }
 
 function AppRow({ app }: { app: HomeData["apps"][number] }) {
-  return <Row href={app.href} name={app.name} second={appHomeReadingLine(app.reads, app.lastRead)} />;
+  return <Row href={app.href} name={app.name} second={[appHomeReadingLine(app.reads, app.lastRead), app.endSoon].filter(Boolean).join(" · ")} />;
 }
 
 function AppsBlock({ data }: { data: HomeData }) {
