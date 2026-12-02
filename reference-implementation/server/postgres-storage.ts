@@ -4158,6 +4158,7 @@ async function bootstrapPostgresSchemaOnce({
     await migratePostgresStreamEvidenceRunRegistry(client);
     await migratePostgresSemanticEmbeddingToVector(client, log);
     await ensurePostgresLexicalScopedGinIndex(client, log);
+    await ensurePostgresAppHistoryTimeIndex(client, log);
     await ensurePostgresRecordsCanonicalCountIndex(client, log);
     await ensurePostgresRecordsInstanceStreamIdIndex(client, log);
     await ensurePostgresRecordsInstanceDeletedIdIndex(client, log);
@@ -6487,6 +6488,18 @@ async function ensurePostgresLexicalScopedGinIndex(
        USING GIN (connector_instance_id, stream, document)`
   );
   log(`[PDPP] Lexical search migration: scoped GIN index ready in ${Math.round((Date.now() - startedAt) / 1000)}s`);
+}
+
+/** Build without blocking writes to an existing, potentially large spine. */
+async function ensurePostgresAppHistoryTimeIndex(client: PoolClient, log: StorageLog = NOOP_STORAGE_LOG): Promise<void> {
+  const existing = await client.query(`SELECT ix.indisvalid AS valid FROM pg_class idx
+    JOIN pg_namespace ns ON ns.oid=idx.relnamespace JOIN pg_index ix ON ix.indexrelid=idx.oid
+    WHERE ns.nspname=current_schema() AND idx.relname='idx_pg_spine_events_app_history_time'`);
+  if (existing.rows[0]?.valid === true) return;
+  if (existing.rows.length) await client.query("DROP INDEX CONCURRENTLY IF EXISTS idx_pg_spine_events_app_history_time");
+  log("[PDPP] Spine migration: building app-history time index");
+  await client.query(`CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_pg_spine_events_app_history_time
+    ON spine_events (occurred_at) WHERE event_type IN ('disclosure.served','query.rejected','consent.approved','consent.denied','grant.issued','grant.revoked','grant_package.issued','grant_package.revoked','client.deleted')`);
 }
 
 /**

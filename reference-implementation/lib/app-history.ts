@@ -27,6 +27,7 @@ export type AppHistory = (HistoryList<AppReadDay, "days"> & { changes: AccessCha
 export const DISCOVERY_SHAPES = ["schema", "stream_list", "connector_list", "stream_metadata"] as const;
 export const PERMISSION_REFUSALS = ["grant_invalid", "grant_revoked", "grant_expired", "field_not_granted", "grant_stream_not_allowed"] as const;
 const accessTypes = "'consent.approved','consent.denied','grant.issued','grant.revoked','grant_package.issued','grant_package.revoked','client.deleted'";
+const historyTypes = `'disclosure.served','query.rejected',${accessTypes}`;
 function field(key: string, backend: HistoryBackend): string {
   return backend === "postgres" ? `e.data_json->>'${key}'` : `json_extract(e.data_json, '$.${key}')`;
 }
@@ -91,6 +92,30 @@ export async function readAppHistory(subjectId: string, input: AppHistoryInput, 
   const day = historyDaySql("e.occurred_at", backend, input.offset);
   const disclosure = `e.event_type='disclosure.served' AND coalesce(${shape},'') NOT IN (${DISCOVERY_SHAPES.map(value => `'${value}'`).join(",")})`;
   const refusal = `e.event_type='query.rejected' AND ${reason} IN (${PERMISSION_REFUSALS.map(value => `'${value}'`).join(",")})`;
+  let page: { dates: string[]; selected: string[]; ids: string[]; where: string; values: unknown[] } | undefined;
+  if (input.days !== undefined) {
+    // Changes are assigned to the day of the newest event for each decision.
+    // Discover that day before paging so an older duplicate never creates a
+    // second row on an earlier page.
+    const change = `CASE WHEN e.event_type='consent.denied' THEN 'not_allowed' WHEN e.event_type IN ('grant.revoked','grant_package.revoked','client.deleted') THEN 'removed' ELSE 'allowed' END`;
+    const latestDay = historyDaySql("MAX(occurred_at)", backend, input.offset);
+    const occupied = await historyRows<{day:string; client_id:string}>(`WITH relevant AS MATERIALIZED (
+      SELECT ${day} AS day, ${client} AS client_id, e.trace_id, e.occurred_at, ${change} AS decision,
+        CASE WHEN (${disclosure}) OR (${refusal}) THEN 1 ELSE 0 END AS is_read
+      ${from} WHERE ${where} AND e.event_type IN (${historyTypes}) AND ((${disclosure}) OR (${refusal}) OR e.event_type IN (${accessTypes}))
+    )
+    SELECT day, client_id FROM relevant WHERE is_read=1 GROUP BY day, client_id
+    UNION ALL
+    SELECT ${latestDay} AS day, client_id FROM relevant WHERE is_read=0 GROUP BY trace_id, client_id, decision`,
+      values, backend, query);
+    const dates = [...new Set(occupied.map(row=>row.day))].sort().reverse();
+    const selected = dates.filter(value=>!input.before || value<input.before).slice(0,input.days);
+    const bounds = appHistorySql({ ...input, first:selected.at(-1) ?? input.last, last:selected[0] ?? input.last }, backend, subjectId);
+    page = { dates, selected, ids:[...new Set(occupied.map(row=>row.client_id))],
+      where: `${bounds.where} AND e.event_type IN (${historyTypes})${selected.length ? "" : " AND 1=0"}`, values:bounds.values };
+  }
+  const groupWhere = page?.where ?? where;
+  const groupValues = page?.values ?? values;
   const grouped = await historyRows<Record<string, unknown>>(`SELECT ${day} AS day, ${client} AS client_id,
     ${source} AS source_id, ${sourceKind} AS source_kind, ${connection} AS connection_id,
     SUM(CASE WHEN ${disclosure} THEN 1 ELSE 0 END) AS reads,
@@ -98,8 +123,8 @@ export async function readAppHistory(subjectId: string, input: AppHistoryInput, 
     MAX(CASE WHEN ${disclosure} THEN e.occurred_at END) AS last_at,
     MAX(CASE WHEN ${refusal} THEN e.occurred_at END) AS last_refusal_at,
     SUM(CASE WHEN ${refusal} THEN 1 ELSE 0 END) AS permission_refusals
-    ${from} WHERE ${where} AND e.event_type IN ('disclosure.served','query.rejected')
-    GROUP BY ${day}, ${client}, ${source}, ${sourceKind}, ${connection}`, values, backend, query);
+    ${from} WHERE ${groupWhere} AND e.event_type IN ('disclosure.served','query.rejected')
+    GROUP BY ${day}, ${client}, ${source}, ${sourceKind}, ${connection}`, groupValues, backend, query);
   const days = new Map<string, AppReadDay>();
   for (const row of grouped) {
     const reads = Number(row.reads); const refused = Number(row.permission_refusals);
@@ -114,12 +139,16 @@ export async function readAppHistory(subjectId: string, input: AppHistoryInput, 
     else entry.across_sources += reads;
   }
   for (const entry of days.values()) entry.sources.sort((a,b) => b.reads-a.reads || a.source_id.localeCompare(b.source_id));
-  const changes = await historyRows<AccessChange>(`SELECT e.event_id AS id, e.trace_id, ${day} AS day,
+  // Fetch all matching events for decisions touching the page: older events
+  // contribute sources, and a newer event can move a decision off this page.
+  const pageTraces = page ? `WITH page_traces AS MATERIALIZED (SELECT DISTINCT p.trace_id FROM spine_events p LEFT JOIN grants pg ON pg.grant_id=p.grant_id
+    WHERE ${page.where.replaceAll(/\be\./g,"p.").replaceAll(/\bg\./g,"pg.")} AND p.event_type IN (${accessTypes}))` : "";
+  const changes = await historyRows<AccessChange>(`${pageTraces} SELECT e.event_id AS id, e.trace_id, ${day} AS day,
     e.occurred_at AS at, ${client} AS client_id,
     CASE WHEN e.event_type='consent.denied' THEN 'not_allowed' WHEN e.event_type IN ('grant.revoked','grant_package.revoked','client.deleted') THEN 'removed' ELSE 'allowed' END AS change,
     ${source} AS source_id, ${sourceKind} AS source_kind, ${connection} AS connection_id
-    ${from} WHERE ${where} AND e.event_type IN (${accessTypes})
-    ORDER BY e.occurred_at DESC, e.event_id DESC`, values, backend, query);
+    ${from}${page ? " JOIN page_traces t ON t.trace_id=e.trace_id" : ""} WHERE ${where} AND e.event_type IN (${accessTypes})
+    ORDER BY e.occurred_at DESC, e.event_id DESC`, page ? [...page.values,...values] : values, backend, query);
   const byDecision = new Map<string,AccessChange>();
   for (const change of changes) {
     const key = `${change.trace_id}\0${change.client_id}\0${change.change}`;
@@ -129,7 +158,7 @@ export async function readAppHistory(subjectId: string, input: AppHistoryInput, 
     else if (source && !existing.sources?.some(row=>JSON.stringify(row)===JSON.stringify(source))) existing.sources?.push(source);
   }
   const decisions = [...byDecision.values()];
-  const ids = [...new Set([...days.values()].map(row => row.client_id).concat(changes.map(row=>row.client_id)))];
+  const ids = page?.ids ?? [...new Set([...days.values()].map(row => row.client_id).concat(changes.map(row=>row.client_id)))];
   const metadata = ids.length ? await historyRows<{client_id: string; metadata_json: unknown}>(`SELECT client_id, metadata_json FROM oauth_clients WHERE client_id IN (${ids.map(()=>"?").join(",")})`,ids,backend,query) : [];
   const identities: AppAccess[] = ids.map(id => {
     const data = jsonObject(metadata.find(row=>row.client_id===id)?.metadata_json);
@@ -138,10 +167,10 @@ export async function readAppHistory(subjectId: string, input: AppHistoryInput, 
     return { client_id: id, client_name: typeof data.client_name === "string" ? data.client_name : "", return_host: host, returns_to_this_computer: host !== null && ["localhost","127.0.0.1","[::1]"].includes(host), domain_control_verified: false, sources: [], reads_last_7_days: 0 };
   });
   const allData=[...days.values()].sort((a,b)=>b.day.localeCompare(a.day) || (b.last_at ?? "").localeCompare(a.last_at ?? "") || a.client_id.localeCompare(b.client_id));
-  const dates=[...new Set([...allData.map(row=>row.day),...decisions.map(row=>row.day)])].sort().reverse();
+  const dates=page?.dates ?? [...new Set([...allData.map(row=>row.day),...decisions.map(row=>row.day)])].sort().reverse();
   const eligible=dates.filter(day=>!input.before || day<input.before);
   if(input.days !== undefined && (!Number.isInteger(input.days) || input.days<1 || input.days>366)) throw new HistoryInputError("Invalid day page size");
-  const selected=input.days ? eligible.slice(0,input.days) : eligible;
+  const selected=page?.selected ?? eligible;
   const hasMore=selected.length<eligible.length;
   return { mode:"days", identities, data:allData.filter(row=>selected.includes(row.day)),changes:decisions.filter(row=>selected.includes(row.day)),has_more:hasMore,next_cursor:null,
     ...(input.days ? {first_day:dates.at(-1) ?? null,before_day:hasMore ? selected.at(-1) ?? null : null} : {}) };

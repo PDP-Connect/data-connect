@@ -87,6 +87,47 @@ async function check(backend: "sqlite" | "postgres") {
   assert.equal(clocks.data[0]?.last_at,"2026-11-24T23:40:00.000Z");
   assert.equal(clocks.data[0]?.sources.find(source=>source.connection_id==="mail_account")?.last_at,"2026-11-24T23:30:00.000Z");
   assert.equal(clocks.data[0]?.sources.find(source=>source.source_id==="mail" && !source.connection_id)?.last_at,"2026-11-24T23:35:00.000Z");
+  await write(`INSERT INTO oauth_clients(client_id,registration_mode,token_endpoint_auth_method,metadata_json,created_at,updated_at)
+    VALUES ('second_app','dynamic','none',?,'2026-11-01T00:00:00.000Z','2026-11-01T00:00:00.000Z')`, [JSON.stringify({client_name:"Second app"})]);
+  for (let n = 0; n < 12; n++) {
+    const at = `2026-11-${String(1 + n * 2).padStart(2,"0")}T12:00:00.000Z`;
+    await write(`INSERT INTO spine_events(event_id,event_seq,event_type,occurred_at,recorded_at,scenario_id,trace_id,
+      actor_type,actor_id,subject_id,object_type,object_id,status,client_id,source_kind,source_id,data_json,version)
+      VALUES (?, ?, 'disclosure.served', ?, ?, 'test', ?, 'client', 'app', 'owner', 'query', 'q', 'succeeded', ?, 'connector', ?, ?, '1')`,
+      [`paged_${n}`, 1000+n, at, at, `paged_trace_${n}`, n % 3 ? "app" : "second_app", n % 2 ? "mail" : "calendar", JSON.stringify({query_shape:"record_list",record_count:n})]);
+  }
+  for (const [id, seq, at, source] of [["cross_old", 2000, "2026-11-02T12:00:00.000Z", "old_source"], ["cross_new", 2001, "2026-11-24T12:00:00.000Z", "new_source"]] as const) {
+    await write(`INSERT INTO spine_events(event_id,event_seq,event_type,occurred_at,recorded_at,scenario_id,trace_id,
+      actor_type,actor_id,subject_id,object_type,object_id,status,client_id,source_kind,source_id,data_json,version)
+      VALUES (?, ?, 'grant.issued', ?, ?, 'test', 'cross_day', 'client', 'app', 'owner', 'grant', 'g', 'succeeded', 'app', 'connector', ?, '{}', '1')`, [id,seq,at,at,source]);
+  }
+  const range = {first:"1970-01-01",last:"2026-11-30",offset:0};
+  const full = await readAppHistory("owner",range,backend);
+  if (full.mode !== "days") throw Error("mode");
+  const queryCalls: {sql:string; values:unknown[]}[] = [];
+  const query = async (sql:string, values:unknown[]) => { queryCalls.push({sql,values:[...values]}); return postgresQuery(sql,values); };
+  const first = await readAppHistory("owner",{...range,days:7},backend,backend === "postgres" ? query : undefined);
+  if (first.mode !== "days") throw Error("mode");
+  const occupied = [...new Set([...full.data.map(row=>row.day), ...full.changes.map(row=>row.day)])].sort().reverse();
+  assert.deepEqual(first.data,full.data.filter(row=>occupied.slice(0,7).includes(row.day)));
+  assert.deepEqual(first.changes,full.changes.filter(row=>occupied.slice(0,7).includes(row.day)));
+  const identities = (rows: typeof first.identities) => [...rows].sort((a,b)=>a.client_id.localeCompare(b.client_id));
+  assert.deepEqual(identities(first.identities),identities(full.identities));
+  assert.equal(first.before_day,occupied[6]);
+  assert.equal(first.first_day,occupied.at(-1));
+  assert.deepEqual(first.changes.find(row=>row.trace_id==="cross_day")?.sources?.map(row=>row.source_id),["new_source","old_source"]);
+  assert.ok(first.before_day);
+  const earlier = await readAppHistory("owner",{...range,days:7,before:first.before_day},backend);
+  if (earlier.mode !== "days") throw Error("mode");
+  assert.deepEqual(earlier.data,full.data.filter(row=>occupied.slice(7,14).includes(row.day)));
+  assert.deepEqual(earlier.changes,full.changes.filter(row=>occupied.slice(7,14).includes(row.day)));
+  assert.equal(earlier.changes.some(row=>row.trace_id==="cross_day"),false);
+  if (backend === "postgres") {
+    assert.equal(queryCalls.filter(call=>call.sql.startsWith("WITH relevant AS MATERIALIZED")).length,1);
+    const grouping = queryCalls.find(call=>call.sql.includes("AS permission_refusals"));
+    assert.ok(grouping);
+    assert.notEqual(grouping.values[0],"1970-01-01T00:00:00.000Z","page grouping must use the selected day range");
+  }
 }
 test("SQLite app days exclude discovery, retain unknown source reads and separate permission refusals", async () => {
   initDb();
@@ -97,6 +138,11 @@ test("Postgres app days and single reads match the SQLite fixture", { skip: conf
   await withTemporaryPostgresDatabase({ connectionString: configuredPostgresTestUrl as string,
     databaseName: `dc_hist_test_${randomUUID().replaceAll("-", "")}`, closeConnections: closePostgresStorage }, async databaseUrl => {
       await initPostgresStorage({ backend: "postgres", databaseUrl });
+      const index = await postgresQuery<{indexdef:string}>("SELECT indexdef FROM pg_indexes WHERE schemaname=current_schema() AND indexname='idx_pg_spine_events_app_history_time'");
+      assert.match(index.rows[0]?.indexdef ?? "", /occurred_at/);
+      for (const type of ["disclosure.served", "query.rejected", "consent.approved", "consent.denied", "grant.issued", "grant.revoked", "grant_package.issued", "grant_package.revoked", "client.deleted"]) {
+        assert.ok(index.rows[0]?.indexdef.includes(type), `missing ${type} from activity index`);
+      }
       await fixture(async (sql, values) => { let n = 0; return postgresQuery(sql.replaceAll("?", () => `$${++n}`), values); });
       await check("postgres");
     });
