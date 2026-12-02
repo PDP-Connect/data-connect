@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import "./configured-console-origin.ts";
 import assert from "node:assert/strict";
 
 /** Start the real authorization transaction before submitting a legacy form. */
