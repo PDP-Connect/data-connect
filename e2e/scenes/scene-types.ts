@@ -137,7 +137,7 @@ export type SceneStep =
 
 /** These scenes run without the desktop service that handles reachability. */
 export const missingBackgroundReachability = {
-  match: "status of 409 \\(Conflict\\) \\[/api/reachability/(?:catalog|state|host-settings)(?:\\?[^\\]]*)?\\]$",
+  match: "status of 409 \\(Conflict\\) \\[/api/reachability/(?:catalog|state|host-settings|host-capabilities)(?:\\?[^\\]]*)?\\]$",
   why: "This scene has no desktop background service, so its reachability routes return 409.",
 } satisfies ExpectedConsole
 

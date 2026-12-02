@@ -222,7 +222,8 @@ test("a clipped record preview needs a record link or a visible same-page full b
 test("missing background service excuses only the fixture’s reachability conflicts", () => {
   const reachability = "Failed to load resource: the server responded with a status of 409 (Conflict) [/api/reachability/catalog?refresh=true]"
   const errors = [reachability, reachability.replace("409", "500"), reachability.replace("/api/reachability/catalog", "/api/remove")]
-  assert.deepEqual(unexpectedConsoleErrors(errors, [missingBackgroundReachability], ""), errors.slice(1))
+  const host = reachability.replace("catalog?refresh=true", "host-capabilities")
+  assert.deepEqual(unexpectedConsoleErrors([host, ...errors], [missingBackgroundReachability], ""), errors.slice(1))
   assert.deepEqual(unexpectedConsoleErrors(errors, undefined, ""), errors)
 })
 
