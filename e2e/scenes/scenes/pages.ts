@@ -20,17 +20,31 @@ export const pageScenes = [
   defineScene({
     id: "home-one-healthy",
     journey: "home",
-    pages: [{ expect: "Set up DataConnect", path: "/" }],
+    pages: [{ expect: "Nothing needs you", path: "/" }],
     step: 2,
-    steps: [steam("a", steamRun(2))],
+    steps: [
+      { clock: "-2d" },
+      steam("a", steamRun(2)),
+      { grant: { as: "g", client: "Scene Assistant", source: "steam", streams: ["owned_games"] } },
+      {
+        store: "earlier record timestamps",
+        why: "The record store timestamps samples with SQLite's real clock. This source synced two days ago.",
+        sql: ["UPDATE records SET emitted_at = (SELECT started_at FROM run_history WHERE run_id = '{run:a}')"],
+      },
+      { clock: "+2d" },
+    ],
     title: "Home: one source, healthy",
   }),
   defineScene({
     id: "home-one-needs-attention",
     journey: "home",
-    pages: [{ expect: "Set up DataConnect", path: "/" }],
+    pages: [{ expect: "Needs you", path: "/" }],
     step: 3,
-    steps: [steam("a", steamRun(2)), venmo("b", { answers: { req_security_check: "leave" }, messages: [venmoSecurityCheck, done(0)] })],
+    steps: [
+      steam("a", steamRun(2)),
+      { grant: { as: "g", client: "Scene Assistant", source: "steam", streams: ["owned_games"] } },
+      venmo("b", { answers: { req_security_check: "leave" }, messages: [venmoSecurityCheck, done(0)] }),
+    ],
     title: "Home: one healthy source, one waiting for a security code",
   }),
   defineScene({
