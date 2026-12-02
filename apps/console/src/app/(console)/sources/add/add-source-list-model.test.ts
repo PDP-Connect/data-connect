@@ -292,6 +292,22 @@ test("unmatched searches explain how to find a file import", () => {
   assert.equal(noMatchCopy("zzz"), "No services match ‘zzz’. Importing a file? Search for the service the file came from.");
 });
 
+test("file keywords match prefixes of at least two letters, not arbitrary substrings", () => {
+  const model = build();
+  const file = model.rows.find((row) => row.group === "file");
+  assert.ok(file);
+  const isolated = { ...model, rows: [{ ...file, displayName: "Zephyr" }], blocked: [] };
+  for (const query of ["file", "fil", "import", "imp", "csv"]) {
+    assert.equal(searchAddSourceList(isolated, query).kind, "rows", query);
+  }
+  for (const query of ["a", "i", "ort", "port", "ile", "zzz"]) {
+    const result = searchAddSourceList(isolated, query);
+    assert.deepEqual(result, { kind: "no-match", query });
+    assert.equal(noMatchCopy(query), `No services match ‘${query}’. Importing a file? Search for the service the file came from.`);
+  }
+  assert.equal(searchAddSourceList(isolated, "eph").kind, "rows", "names still match substrings");
+});
+
 test("Developer mode can search for services that cannot be added", () => {
   const result = searchAddSourceList(build(), "whoo", true);
   assert.equal(result.kind, "rows");
