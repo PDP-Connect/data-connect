@@ -25,7 +25,7 @@ export function StreamCollectionFactsLine({
   ownerActionAvailable = true,
 }: {
   facts: StreamCollectionFacts | null;
-  /** Server copy for why this kind is missing data; shown under the pending-gap count. */
+  /** Server copy for why this kind is missing data; shown with the pending-gap count. */
   gapReason?: string | null;
   ownerActionAvailable?: boolean;
 }) {
@@ -75,12 +75,7 @@ export function StreamCollectionFactsLine({
           }
         >
           {pendingDetailGapsLabel ?? "pending gaps"}
-        </span>
-      ) : null}
-
-      {gapReason ? (
-        <span className="pdpp-caption text-muted-foreground" data-testid="stream-gap-reason">
-          {gapReason}
+          {gapReason ? `. ${gapReason}.` : null}
         </span>
       ) : null}
 
