@@ -21,11 +21,19 @@ test("the console review, console picker and server pages use the shared approva
     "../../apps/console/src/components/consent-screen/consent-screen-client.tsx",
   ];
   const sharedImports = ['approvalLabels', 'approvalDuration', 'approvalCopies', 'unverifiedAppWarning'];
+  // The console review hands a pending request to the consent screen, so it shows
+  // these words through that screen and must not spell any of them itself.
+  const reviewHandsOff = renderers[1];
   for (const renderer of renderers) {
     const source = readFileSync(new URL(renderer, import.meta.url), "utf8");
-    const imports = source.split('} from "@pdpp/display";')[0]?.split("import {").at(-1) ?? "";
-    for (const name of sharedImports) {
-      assert.ok(imports.includes(name), `${renderer} imports ${name}`);
+    if (renderer === reviewHandsOff) {
+      assert.match(source, /import \{ ConsentScreen \} from "@\/components\/consent-screen\/consent-screen-client\.tsx";/);
+      assert.match(source, /<ConsentScreen\b/);
+    } else {
+      const imports = source.split('} from "@pdpp/display";')[0]?.split("import {").at(-1) ?? "";
+      for (const name of sharedImports) {
+        assert.ok(imports.includes(name), `${renderer} imports ${name}`);
+      }
     }
     for (const text of [
       shared.approvalLabels.types,
