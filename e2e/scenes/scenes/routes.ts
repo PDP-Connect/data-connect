@@ -100,6 +100,22 @@ export const routeScenes = [
     ],
   }),
   defineScene({
+    id: "approval-same-account-labels",
+    title: "Two accounts named Personal were added on different days",
+    steps: [
+      { clock: "-2d" },
+      steam("a", steamRun(2), "Personal", "76561190000000001"),
+      { clock: "+2d" },
+      steam("b", steamRun(2), "Personal", "76561190000000002"),
+      { request: { as: "reviewed", review: true, client: "Scene Assistant", source: "steam", streams: ["owned_games"], accounts: ["a", "b"] } },
+    ],
+    pages: [
+      { expect: "Personal · Account", name: "server-review", path: "/consent?request_uri={request:reviewed}" },
+      { expect: "Personal · Account", name: "console-review", path: "/grants/approvals/{approval:reviewed}" },
+      { expect: "Personal · Account", name: "sources", path: "/sources" },
+    ],
+  }),
+  defineScene({
     id: "approval-two-accounts",
     title: "An app requests games played since a date from two Steam accounts",
     steps: [

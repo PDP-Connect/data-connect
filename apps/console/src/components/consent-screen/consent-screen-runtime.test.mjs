@@ -170,8 +170,10 @@ test("many-source state keeps search and filters the source rows", () => {
   manyModel.sources = Array.from({ length: 12 }, (_, index) => ({
     ...template,
     id: `spotify:account-${index + 1}`,
+    connectionId: `account-${index + 1}`,
     name: `Source ${index + 1}`,
     account: `Source ${index + 1} - person${index + 1}@example.com`,
+    accountLabel: `person${index + 1}@example.com`,
     streams: template.streams.map((stream) => ({
       ...stream,
       id: `spotify:account-${index + 1}:${stream.name}`,
@@ -1066,7 +1068,7 @@ test("search distinguishes accounts with the same label in its live message", ()
   assert.equal(view.queryByText(`Person 2 · ${sample.sources[2].connectionId.slice(-8)}`), null);
   const search = view.getByRole("searchbox");
   for (let index = 0; index < 2; index++) {
-    const label = `Personal · abcd1234 · ${index + 1}`;
+    const label = `Personal · Account ${index + 1}`;
     assert.ok(view.getByText(label));
     fireEvent.keyDown(search, { key: "ArrowDown" });
     assert.ok(view.getByRole("status").textContent.includes(`Spotify, ${label}.`));
@@ -1093,7 +1095,7 @@ test("colliding account labels stay attached through filtering, reordering and s
   search.focus();
   fireEvent.keyDown(search, { key: "ArrowDown" });
   fireEvent.keyDown(search, { key: "ArrowDown" });
-  const label = "Personal · abcd1234 · 2";
+  const label = "Personal · Account 2";
   const status = view.getByRole("status").textContent;
   assert.ok(status.includes(`Spotify, ${label}.`));
   assert.ok(view.getByText(label));

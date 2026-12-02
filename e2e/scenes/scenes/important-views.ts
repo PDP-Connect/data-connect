@@ -8,7 +8,7 @@ import { largeAccountConnections } from "./large-account.ts"
 const removePath = "/sources/{conn:a}"
 const openRemove = {
   role: "button",
-  name: "Remove this data source Stops syncing Steam. You choose whether its saved records stay.",
+  name: "Remove Steam Stops syncing Steam. You choose whether its saved records stay.",
 } as const
 const longAccountNames = [
   "MeadowbrookHouseholdSharedArchiveForReadingAndGames",

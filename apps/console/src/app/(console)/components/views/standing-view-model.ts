@@ -16,7 +16,7 @@ import type {
   RefConnectorSummary,
   TraceSummary,
 } from "../../lib/ref-client.ts";
-import { connectionDisplayName, connectionNameDisambiguators } from "../../lib/connection-display-name.ts";
+import { sourceAccountLabels, sourceConnectionDisplayName } from "../../lib/connection-display-name.ts";
 import { personDay } from "../../history/day-cut.ts";
 import { lastSuccessfulSync } from "../../lib/schedule-words.ts";
 import { isUpToDateRow, type SourceStatusWords, sourceStatusWords } from "../../lib/source-status-words.ts";
@@ -220,12 +220,12 @@ function sourceSortTime(source: RefConnectorSummary): string | null {
 
 function prepareSources(sources: readonly RefConnectorSummary[], now: Date, hrefs: HomeHrefs, offset?:number): PreparedSource[] {
   const visible = sources.filter((source) => setupAttemptVisibility(source) !== "hide");
-  const disambiguators = connectionNameDisambiguators(visible);
+  const labels = sourceAccountLabels(visible);
   return visible.map((source) => ({
     actionSurface: sourceActionSurface(source),
     href: hrefs.source(source.connection_id),
     id: source.connection_id,
-    name: connectionDisplayName(source.display_name, source.connector_display_name, source.connector_id, disambiguators.get(source.connection_id)),
+    name: sourceConnectionDisplayName(source, labels.get(source.connection_id)),
     sortAt: sourceSortTime(source),
     source,
     status: sourceStatusWords(source, { now,offset }),

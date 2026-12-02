@@ -229,9 +229,9 @@ export async function pauseConnectionAction(formData: FormData) {
   try {
     const result = await pauseConnection(connectionId);
     if (result.status === "paused") {
-      message = "Collection paused. Your records, schedule, and sign-in are kept — resume whenever you're ready.";
+      message = "Syncing is paused. Your records, schedule, and sign-in are kept. Resume whenever you’re ready.";
     } else if (result.status === "not_active") {
-      message = "This connection wasn't collecting — no change was made.";
+      message = "This data source isn’t syncing.";
     } else {
       error = "Connection not found. It may have been deleted.";
     }
@@ -268,9 +268,9 @@ export async function resumeConnectionAction(formData: FormData) {
   try {
     const result = await resumeConnection(connectionId);
     if (result.status === "resumed") {
-      message = "Collection resumed. This source will collect again on its next run.";
+      message = "Syncing has resumed.";
     } else if (result.status === "not_paused") {
-      message = "This connection was already collecting — no change was made.";
+      message = "This data source isn’t paused.";
     } else {
       error = "Connection not found. It may have been deleted.";
     }
@@ -320,15 +320,7 @@ function recordsListHref(message?: string, error?: string, purgeRetryId?: string
 
 export async function removeConnectionInPlaceAction(formData: FormData): Promise<string | void> {
   if (asString(formData.get("remove_choice")) === "erase") return deleteConfirmedConnection(formData, true);
-  const connectionId = asString(formData.get("connection_id"));
-  await requireDashboardAccess(dangerZoneHref(connectionId));
-  try {
-    const summaries = await listConnectorSummaries({ connectionRouteId: connectionId, sourcesVisibility: true, signal: AbortSignal.timeout(5_000) });
-    if (!connectionForRemoval(summaries.data, connectionId)) return "That access was already removed.";
-  } catch {
-    return "Access could not be removed. Try again.";
-  }
-  return revokeConnectionAction(formData);
+  return revokeConfirmedConnection(formData, true);
 }
 
 /**
@@ -341,7 +333,11 @@ export async function removeConnectionInPlaceAction(formData: FormData): Promise
  * Revoke always targets a concrete `connection_id`; a type-only revoke is
  * meaningless when multiple connections share a connector.
  */
-export async function revokeConnectionAction(formData: FormData) {
+export async function revokeConnectionAction(formData: FormData): Promise<void> {
+  await revokeConfirmedConnection(formData, false);
+}
+
+async function revokeConfirmedConnection(formData: FormData, inPlace: boolean) {
   const connectionId = asString(formData.get("connection_id"));
   const routeId = connectionId;
   await requireDashboardAccess(dangerZoneHref(routeId));
@@ -356,12 +352,16 @@ export async function revokeConnectionAction(formData: FormData) {
   let message: string | undefined;
   let error: string | undefined;
   let purgeFailed = false;
+  const summaries = await listConnectorSummaries({ connectionRouteId: connectionId, sourcesVisibility: true, signal: AbortSignal.timeout(5_000) }).catch(() => null);
+  if (!summaries && inPlace) return "Access could not be removed. Try again.";
+  const summary = summaries && connectionForRemoval(summaries.data, connectionId);
+  if (!summary && inPlace) return "That access was already removed.";
+  const name = summary
+    ? connectionDisplayName(summary.display_name, summary.connector_display_name, summary.connector_id)
+    : "This data source";
   try {
     const result = await revokeConnection(connectionId);
-    message =
-      result.status === "already_revoked"
-        ? "This connection was already revoked. Future collection is stopped; its records are retained."
-        : "Connection revoked. Future collection is stopped; already-collected records and grants are retained.";
+    message = `${name} is disconnected. Its records are kept, and apps that could read them still can.`;
     purgeFailed = result.profilePurge?.status === "failed";
     message = withPurgeSentence(message, profilePurgeSentence(result.profilePurge));
   } catch (err) {
@@ -440,7 +440,7 @@ export async function reactivateConnectionAction(formData: FormData) {
   try {
     const result = await reactivateConnection(connectionId);
     if (result.status === "reactivated") {
-      message = "Connection reactivated. Collection will resume on the next scheduled run.";
+      message = "This data source is connected again. It will sync at its next scheduled time.";
     } else if (result.status === "not_revoked") {
       message = "This connection was already active — no change was made.";
     } else {
@@ -502,8 +502,8 @@ export async function resumeSetupConnectionAction(formData: FormData) {
  * action cancels that run and retries the delete. A scripted POST without the
  * matching confirmation never erases data.
  */
-export async function deleteConnectionAction(formData: FormData) {
-  return deleteConfirmedConnection(formData, false);
+export async function deleteConnectionAction(formData: FormData): Promise<void> {
+  await deleteConfirmedConnection(formData, false);
 }
 
 async function deleteConfirmedConnection(formData: FormData, inPlace: boolean) {
@@ -538,12 +538,13 @@ async function deleteConfirmedConnection(formData: FormData, inPlace: boolean) {
   }
   const summary = connectionForRemoval(summaries.data, connectionId);
   if (!summary && inPlace) return "That access was already removed.";
+  const name = summary
+    ? connectionDisplayName(summary.display_name, summary.connector_display_name, summary.connector_id)
+    : null;
   const refusal = deleteRefusal({
     choice: asString(formData.get("remove_choice")),
     typedName: asString(formData.get("typed_name")),
-    resolvedName: summary
-      ? connectionDisplayName(summary.display_name, summary.connector_display_name, summary.connector_id)
-      : null,
+    resolvedName: name,
   });
   if (refusal) {
     redirect(dangerZoneHref(routeId, undefined, refusal));
@@ -563,8 +564,8 @@ async function deleteConfirmedConnection(formData: FormData, inPlace: boolean) {
       const count = result.deletedRecordCount;
       message =
         typeof count === "number"
-          ? `Connection deleted. ${count.toLocaleString()} record${count === 1 ? "" : "s"} for this connection were erased.`
-          : "Connection deleted. Its records for this connection were erased.";
+          ? `${name ?? "This data source"} is removed. Its ${count.toLocaleString()} ${count === 1 ? "record was" : "records were"} erased.`
+          : `${name ?? "This data source"} is removed. Its records were erased.`;
       purgeFailed = result.profilePurge?.status === "failed";
       message = withPurgeSentence(message, profilePurgeSentence(result.profilePurge));
     } else if (result.status === "run_active") {
@@ -573,7 +574,7 @@ async function deleteConfirmedConnection(formData: FormData, inPlace: boolean) {
         ? "The run was asked to stop but is still finishing. Nothing was erased. Try the delete again in a moment."
         : "A run is in flight for this connection. Nothing was erased. Cancel the run, then delete.";
     } else if (result.status === "default_account") {
-      error = "This default-account connection can't be deleted from here. Revoke it to stop future collection.";
+      error = "This data source can’t be erased from here. Remove it and keep its records to stop syncing.";
     } else {
       error = "Connection not found. It may have already been deleted.";
     }
@@ -586,7 +587,7 @@ async function deleteConfirmedConnection(formData: FormData, inPlace: boolean) {
   // connections list, where the deleted row is now absent. A refusal stays on
   // the detail page with the typed banner.
   if (deleted) {
-    const deletedMessage = message ?? "Connection deleted.";
+    const deletedMessage = message ?? "This data source is removed.";
     // A failed purge is shown as an error banner with the retry button.
     redirect(
       purgeFailed ? recordsListHref(undefined, deletedMessage, connectionId) : recordsListHref(deletedMessage)

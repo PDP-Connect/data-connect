@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { isFallbackConnectionLabel } from "./connector-display.ts";
 import { humanizeFieldLabel } from "../record/field-label.ts";
 
 export const approvalLabels = {
@@ -28,42 +29,128 @@ export const approvalReviewNote = "This request cannot be changed here. Allow it
 /** Beside the tick the person sets before allowing a reviewed decision. */
 export const approvalConfirmation = "This is what I want to share.";
 
-/**
- * The account line under a data source: the account's saved name, plus the end of its id when the
- * name does not tell it apart. That is when the server knows another account with the same name
- * (`collides`), or when the request covers several accounts and this one has no name (`several`).
- * One unnamed account gets no line.
- */
-export function approvalAccountLine(
-  name: string | null | undefined,
-  id: string | null | undefined,
-  options: { collides?: boolean; several?: boolean } = {},
-): string {
-  const accountName = name?.trim() || null;
-  const suffix = id && (options.collides || (options.several && !accountName)) ? `Account ending in ${id.slice(-8)}` : null;
-  return [accountName, suffix].filter(Boolean).join(" · ");
+export interface ConnectionAccount {
+  id: string;
+  service: string;
+  serviceName?: string | null | undefined;
+  displayName?: string | null | undefined;
+  accountIdentity?: string | null | undefined;
+  addedAt?: string | null | undefined;
+  firstSeenAt?: string | null | undefined;
 }
 
-/**
- * Account labels drawn side by side. Accounts of one service whose labels match get the end of their
- * id ("Work · 89abcdef"; "Account · 89abcdef" when unnamed), then a number when those ends match too.
- */
-export function approvalDistinctAccounts(entries: ReadonlyArray<{ service: string; label: string; id: string }>): string[] {
-  return entries.map((entry) => {
-    const peers = entries.filter(item => item.service === entry.service && item.label === entry.label);
-    if (peers.length < 2) {
-      return entry.label;
+const addedDateFormat = new Intl.DateTimeFormat("en-GB", {
+  day: "numeric",
+  month: "short",
+  timeZone: "UTC",
+});
+
+function accountTime(value: string | null | undefined): number | null {
+  const timestamp = value ? Date.parse(value) : NaN;
+  return Number.isFinite(timestamp) ? timestamp : null;
+}
+
+function accountText(value: string | null | undefined, id: string): string {
+  const text = value?.trim() ?? "";
+  const tail = id.length >= 8 ? id.slice(-8) : id;
+  if (!text || URL.canParse(text) || /^cin_/iu.test(text)) return "";
+  const hasIdentifier = id && text.split(" · ").some(part =>
+    part === id || part === tail || part === `Account ${id}` || part === `Account ending in ${tail}`
+  );
+  return hasIdentifier ? "" : text;
+}
+
+function preferredAccountLabel(account: ConnectionAccount): string {
+  const identity = accountText(account.accountIdentity, account.id);
+  if (identity) return identity;
+
+  const saved = accountText(account.displayName, account.id);
+  if (saved && !isFallbackConnectionLabel({ connectorId: account.service, displayName: saved, name: account.serviceName ?? null })) {
+    const prefix = saved.match(/^(.+?)\s*-\s*(.*)$/u);
+    if (prefix && isFallbackConnectionLabel({ connectorId: account.service, displayName: prefix[1] ?? null, name: account.serviceName ?? null })) {
+      const accountName = accountText(prefix[2], account.id);
+      if (accountName) return accountName;
+    } else {
+      return saved;
     }
-    const suffix = entry.id.slice(-8);
-    const collisions = peers.filter(item => item.id.slice(-8) === suffix).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-    const ordinal = collisions.length > 1 ? ` · ${collisions.indexOf(entry) + 1}` : "";
-    return `${entry.label || "Account"} · ${suffix}${ordinal}`;
-  });
+  }
+
+  const date = accountTime(account.addedAt);
+  return date === null ? "" : `added ${addedDateFormat.format(date)}`;
 }
 
-/** The app's stated purpose, as its own claim: "<App> says this is for: <purpose>." */
-export function approvalPurpose(app: string, purpose: string): string {
-  return `${app} says this is for: ${purpose.trim().replace(/[.!?]$/u, "")}.`;
+function accountOrder(a: ConnectionAccount, b: ConnectionAccount): number {
+  const time = (row: ConnectionAccount) => accountTime(row.addedAt) ?? accountTime(row.firstSeenAt) ?? Infinity;
+  return (time(a) - time(b)) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+}
+
+const labelKey = (label: string) => label.toLowerCase().replace(/\s+/gu, " ");
+
+/** Assign captions before filtering the service’s inventory. Only the order uses the id. */
+export function connectionAccountLabels(accounts: readonly ConnectionAccount[]): Map<string, string> {
+  const services = new Map<string, Map<string, ConnectionAccount[]>>();
+  const result = new Map<string, string>();
+  for (const account of accounts) {
+    if (result.has(account.id)) continue;
+    const label = preferredAccountLabel(account);
+    result.set(account.id, label);
+    const groups = services.get(account.service) ?? new Map<string, ConnectionAccount[]>();
+    services.set(account.service, groups);
+    const key = labelKey(label);
+    const matches = groups.get(key) ?? [];
+    matches.push(account);
+    groups.set(key, matches);
+  }
+  for (const groups of services.values()) {
+    const used = new Set(groups.keys());
+    for (const [key, matches] of groups) {
+      if (matches.length < 2) continue;
+      // Use one prefix for case or space variants of a saved label.
+      matches.sort(accountOrder);
+      const prefix = result.get(matches[0]!.id) ?? key;
+      let next = 1;
+      for (const account of matches) {
+        let label: string;
+        do {
+          label = prefix ? `${prefix} · Account ${next++}` : `Account ${next++}`;
+        } while (used.has(labelKey(label)));
+        used.add(labelKey(label));
+        result.set(account.id, label);
+      }
+    }
+  }
+  return result;
+}
+
+const purposePhrases = new Map([
+  ["https://pdpp.dev/purpose/agent_context", "to give its assistant context for your requests"],
+  ["https://pdpp.dev/purpose/ai_training", "to train an AI model"],
+  ["https://pdpp.dev/purpose/analytics", "to analyze how you use the service"],
+  ["https://pdpp.dev/purpose/assist_export", "to copy your data somewhere you can use it"],
+  ["https://pdpp.dev/purpose/assist_search", "to find what you asked for"],
+  ["https://pdpp.dev/purpose/assist_summarize", "to summarize your data"],
+  ["https://pdpp.dev/purpose/financial_planning", "to help you plan your finances"],
+  ["https://pdpp.dev/purpose/personal_ai_assistant", "to help its assistant answer your requests"],
+  ["https://pdpp.dev/purpose/personal_assistant", "to help its assistant answer your requests"],
+  ["https://pdpp.dev/purpose/personalization", "to personalize what it shows you"],
+  ["https://pdpp.dev/purpose/recommendation", "to suggest things you might like"],
+  ["https://pdpp.dev/purpose/research", "to conduct research"],
+  ["assist.draft", "to write a draft for you"],
+  ["assist.export", "to copy your data somewhere you can use it"],
+  ["assist.review", "to review your data and flag things for you"],
+  ["assist.search", "to find what you asked for"],
+  ["assist.summarize", "to summarize your data"],
+]);
+
+/** The app's stated purpose, as its own claim. An unfamiliar code has no readable claim. */
+export function approvalPurpose(app: string, description?: string | null, code?: string | null): string {
+  const text = description?.trim().replace(/[.!?]$/u, "") || "";
+  const phrase = purposePhrases.get(text) ?? (
+    text && text !== code && !URL.canParse(text) && !/^(?:www\.|\/\/|\S+\.[a-z]{2,}(?:[/:?#]\S*)?$)/iu.test(text)
+      ? text
+      : purposePhrases.get(code?.trim() || text)
+  );
+  return phrase ? `${app} says this is for: ${phrase}.` : "";
 }
 
 export const recordIdentifierDisclosure =

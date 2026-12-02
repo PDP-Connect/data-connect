@@ -704,6 +704,9 @@ export interface RefConnectorSummary {
   collection_report?: readonly RefCollectionReportEntry[];
   connection_health: RefConnectionHealthSnapshot;
   connection_id: string;
+  connection_added_at?: string | null;
+  connection_account_identity?: string | null;
+  connection_account_label?: string;
   connector_display_name?: string;
   connector_id: string;
   /**
@@ -866,6 +869,7 @@ export interface RefConnectorSummary {
  */
 export interface RefConnectorIdentitySummary {
   connection_id: string;
+  connection_account_label?: string | undefined;
   connector_display_name: string;
   connector_id: string;
   connector_instance_id: string;
@@ -3174,7 +3178,7 @@ export interface ConsentApprovalReview {
     allStreamsCount?: number | null;
     fieldCounts?: Readonly<Record<string, number>>;
     streamLabels: Readonly<Record<string, string | null>>;
-    accounts?: readonly (string | { name: string | null; showAccountId: boolean } | null)[];
+    accounts?: readonly (string | { name: string | null; accountLabel?: string } | null)[];
   };
   kind: "consent";
   object: "approval_review";

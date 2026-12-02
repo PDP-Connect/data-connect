@@ -37,6 +37,7 @@ test("a failed connection read does not claim it was removed", async () => {
     const { removeConnectionInPlaceAction } = await import("./actions.ts");
     const form = new FormData();
     form.set("connection_id", "missing");
+    form.set("confirm_revoke", "yes");
     assert.equal(await removeConnectionInPlaceAction(form), "Access could not be removed. Try again.");
     assert.equal(mutations, 0);
   } finally { readFailed = false; }

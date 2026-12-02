@@ -73,6 +73,7 @@ const REVOKED_INSTANCE_ID = "cin_identity_revoked";
 const PRE_SWEEP_INSTANCE_ID = "cin_identity_pre_sweep";
 
 const PINNED_KEYS = [
+  "connection_account_label",
   "connection_id",
   "connector_display_name",
   "connector_id",

@@ -36,7 +36,7 @@ import {
   approvalAllowed,
   approvalRefused,
   approvalCopies,
-  approvalDistinctAccounts,
+  connectionAccountLabels,
   approvalPurpose,
   approvalDuration,
   approvalHeadline,
@@ -69,7 +69,7 @@ import type {
   ConsentSourceModel,
   ConsentStreamModel,
 } from "./consent-screen-model.ts";
-import { clientPublishedLinks, sourceAccountLabel } from "./consent-screen-model.ts";
+import { clientPublishedLinks } from "./consent-screen-model.ts";
 import { Button, buttonClass } from "../../app/(console)/components/button.tsx";
 import { PendingButton } from "../../app/(console)/components/pending-button.tsx";
 
@@ -429,13 +429,17 @@ function StreamRow({
   );
 }
 
-function sourceShownAccount(source: ConsentSourceModel, sources: readonly ConsentSourceModel[]): string {
-  const shown = approvalDistinctAccounts(sources.map(item => ({
-    id: item.connectionId || item.id,
-    label: sourceAccountLabel(item.name, item.account),
-    service: item.connectorId || item.name,
+function displayedAccounts(sources: readonly ConsentSourceModel[]): Map<string, string> {
+  const labels = connectionAccountLabels(sources.filter(source => source.accountLabel === undefined).map(source => ({
+    id: source.connectionId || source.id,
+    displayName: source.account,
+    service: source.connectorId || source.name,
+    serviceName: source.name,
   })));
-  return shown[sources.indexOf(source)] ?? sourceAccountLabel(source.name, source.account);
+  for (const source of sources) {
+    if (source.accountLabel !== undefined) labels.set(source.connectionId || source.id, source.accountLabel);
+  }
+  return labels;
 }
 
 function SourceRow({
@@ -694,10 +698,7 @@ function purposeLine(model: ConsentScreenModel): string | undefined {
   if (purpose.statement) {
     return purpose.statement;
   }
-  if (!purpose.description) {
-    return undefined;
-  }
-  return approvalPurpose(model.client.name, plainCopy(purpose.description));
+  return approvalPurpose(model.client.name, plainCopy(purpose.description), purpose.code) || undefined;
 }
 
 export function ConsentScreen({ acceptAction, demoOnly = false, model: inputModel, openKinds = false, dataConnectHost, rejectAction, review }: ConsentScreenProps) {
@@ -730,6 +731,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
   const [hydrated, setHydrated] = useState(false);
   useEffect(() => setHydrated(true), []);
 
+  const accountLabels = useMemo(() => displayedAccounts(inputModel.sources), [inputModel.sources]);
   const chosenSources = model.sources.flatMap(source => {
     const streams = source.streams.filter(stream => selection[source.id]?.[stream.name]);
     return streams.length ? [{ source, streams }] : [];
@@ -741,12 +743,12 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
       return model.sources;
     }
     return model.sources.filter((source) => {
-      const text = [source.name, source.account, ...source.streams.flatMap((stream) => [stream.label, stream.name, ...stream.fields.map(fieldDisplayLabel)])]
+      const text = [source.name, accountLabels.get(source.connectionId || source.id), ...source.streams.flatMap((stream) => [stream.label, stream.name, ...stream.fields.map(fieldDisplayLabel)])]
         .join(" ")
         .toLowerCase();
       return text.includes(query);
     });
-  }, [model.sources, query]);
+  }, [accountLabels, model.sources, query]);
 
   const hiddenTickedCount = model.sources.filter(source => !visibleSources.includes(source) && source.streams.some(stream => selection[source.id]?.[stream.name])).length;
   const activeSource = visibleSources[activeIndex];
@@ -1052,7 +1054,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
         )}
       </div>
       <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">
-        {activeSource && !reviewing ? `${activeSource.name}, ${sourceShownAccount(activeSource, model.sources) || activeSource.connectionId || activeSource.id}. Enter ${activeSource.streams.every(stream => selection[activeSource.id]?.[stream.name]) ? "unticks" : "ticks"} it.` : ""}
+        {activeSource && !reviewing ? `${activeSource.name}, ${accountLabels.get(activeSource.connectionId || activeSource.id) || "data source"}. Enter ${activeSource.streams.every(stream => selection[activeSource.id]?.[stream.name]) ? "unticks" : "ticks"} it.` : ""}
       </span>
       {query ? <div className={styles.searchCount}>
         {visibleSources.length} of {model.sources.length} data sources match
@@ -1116,7 +1118,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
                         key={source.id}
                         limits={review.facts.limits}
                         searchQuery={query}
-                        shownAccount={sourceShownAccount(source, model.sources)}
+                        shownAccount={accountLabels.get(source.connectionId || source.id) ?? ""}
                         source={source}
                       />
                     ))}
@@ -1148,7 +1150,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
                   return (
                     <SourceRow
                       grouped={accounts.length > 1}
-                      shownAccount={sourceShownAccount(source, model.sources)}
+                      shownAccount={accountLabels.get(source.connectionId || source.id) ?? ""}
                       active={visibleIndex >= 0 && visibleIndex === activeIndex}
                       fieldSelection={fieldSelection}
                       hidden={isHidden}

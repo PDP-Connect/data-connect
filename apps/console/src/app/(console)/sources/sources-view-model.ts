@@ -1,4 +1,5 @@
 import { groupKnownStopped, needKind, sourceActionSurface } from "../lib/need-groups.ts";
+import { REMOVE_KEEP_LABEL } from "./sources-copy.ts";
 import type { NeedKind } from "../lib/need-groups.ts";
 import { sourceRecordCount } from "../lib/source-record-count.ts";
 // Copyright The PDP-Connect Contributors
@@ -46,7 +47,7 @@ import {
 } from "pdpp-reference-implementation/connection-setup-plan";
 import { formatStreamCollectionFacts, indexCollectionReportByStream } from "../lib/collection-report.ts";
 import { isConnectorNotInstalled } from "../lib/connector-implementation.ts";
-import { connectionDisplayName, connectionNameDisambiguators } from "../lib/connection-display-name.ts";
+import { sourceAccountLabels, sourceConnectionDisplayName } from "../lib/connection-display-name.ts";
 import { isActiveConnectorRunSummaryStatus } from "../lib/connector-run-summary-status.ts";
 import type { FormattedNextAction } from "../lib/next-action.ts";
 import type {
@@ -348,8 +349,8 @@ export function formatConnectorHeaderCount({
  */
 export function reactivateRecordCopy(totalRecords: number, totalRecordsState?: RefCountState): string {
   return isTotalRecordsAuthoritative(totalRecordsState) && totalRecords > 0
-    ? `${totalRecords.toLocaleString()} collected record${totalRecords === 1 ? "" : "s"} are`
-    : "collected records are";
+    ? `${totalRecords.toLocaleString()} saved ${totalRecords === 1 ? "record is" : "records are"}`
+    : "saved records are";
 }
 
 export function formatSourceRowRecords(totalRecords: number, state?: RefCountState): string {
@@ -365,7 +366,7 @@ export type SourceRowMenuItem =
   | { kind: "sync"; label: "Sync now" }
   | { kind: "add_export"; href: string; label: "Add another export" }
   | { kind: "reprocess"; label: "Reprocess all exports" }
-  | { kind: "revoke"; label: "Remove the connection only" }
+  | { kind: "revoke"; label: typeof REMOVE_KEEP_LABEL }
   | { kind: "reactivate"; label: "Reactivate" }
   | { kind: "open"; href: string; label: "Open this data source" };
 
@@ -389,7 +390,7 @@ export function sourceRowMenuItems(instance: SourceInstanceView, interactive = t
     items.push({ kind: "reprocess", label: "Reprocess all exports" });
   }
   if (interactive && instance.connectionId && !instance.revoked && !instance.setupFailed) {
-    items.push({ kind: "revoke", label: "Remove the connection only" });
+    items.push({ kind: "revoke", label: REMOVE_KEEP_LABEL });
   }
   if (interactive && instance.connectionId && instance.revoked && !instance.setupFailed) {
     items.push({ kind: "reactivate", label: "Reactivate" });
@@ -604,25 +605,6 @@ function normalizeLabelForContainment(value: string): string {
  */
 const GENERIC_KIND_WORDS: ReadonlySet<string> = new Set(["app", "cli", "desktop", "inc", "web"]);
 
-/**
- * The service name is the row title; the person's own label or account follows it quietly.
- * A leading "Service - " or "Service · " is dropped and inner " - " joins read as " · ", so a
- * name never carries two hyphen joins.
- */
-export function splitRowName(displayName: string, serviceName: string): { rowTitle: string; rowLabel: string | null } {
-  let rest = displayName.trim();
-  const lower = rest.toLocaleLowerCase();
-  const service = serviceName.trim();
-  if (service && lower.startsWith(service.toLocaleLowerCase())) {
-    rest = rest.slice(service.length).replace(/^\s*[-·–—:]\s*/, "");
-  }
-  rest = rest.replace(/\s+[-–—]\s+/g, " · ").trim();
-  if (!rest || rest.toLocaleLowerCase() === service.toLocaleLowerCase()) {
-    return { rowTitle: service || displayName, rowLabel: null };
-  }
-  return { rowTitle: service || displayName, rowLabel: rest };
-}
-
 export function listKindForDisplayName(displayName: string, kind: string): string | null {
   const display = normalizeLabelForContainment(displayName);
   const kindLabel = normalizeLabelForContainment(kind);
@@ -669,7 +651,7 @@ export function toSourceInstanceView(
   summary: RefConnectorSummary,
   options: {
     connectorIcons?: Readonly<Record<string, ConnectorIconLike | null | undefined>>;
-    fallbackDisambiguator?: string | null;
+    accountLabel?: string | null;
     manifests?: readonly SourceManifestLike[];
     now?: Date;
     offset?: number;
@@ -706,9 +688,6 @@ export function toSourceInstanceView(
   const streamRecordsByStream = new Map((summary.stream_records ?? []).map((entry) => [entry.stream, entry]));
   const sourceStreamNames = streamNamesForSource(summary, collectionFactsByStream, streamRecordsByStream);
 
-  const displayName = connectionDisplayName(
-    summary.display_name, summary.connector_display_name, connectorId, options.fallbackDisambiguator
-  );
   const hasFallbackLabel = isFallbackConnectionLabel({
     connectorId,
     displayName: summary.display_name,
@@ -719,6 +698,8 @@ export function toSourceInstanceView(
     displayName: summary.connector_display_name,
     name: summary.connector_display_name,
   });
+  const accountLabel = options.accountLabel ?? sourceAccountLabels([summary]).get(summary.connection_id);
+  const displayName = sourceConnectionDisplayName(summary, accountLabel);
 
   const listKind = listKindForDisplayName(displayName, kind);
   let accountLine: string;
@@ -831,7 +812,8 @@ export function toSourceInstanceView(
     setupUnfinished: isSetupInProgressSource(summary) && !setupFailed && !summary.last_run,
     needKind: needKind({ actionSurface: sourceActionSurface(summary), source: summary, status: statusWordsNow }),
     lastRunFailed: summary.last_run?.status === "failed",
-    ...splitRowName(displayName, kind),
+    rowTitle: kind,
+    rowLabel: accountLabel || null,
     setupFailedForwardStatement: setupFailed ? (summary.rendered_verdict?.forward_statement ?? null) : null,
     status,
     statusWords: statusWordsNow,
@@ -937,10 +919,9 @@ export function toSourcesView(
 ): SourceInstanceView[] {
   const now = options.now ?? new Date();
   const viewOptions = { ...options, now };
-  const visibleSummaries = summaries;
-  const disambiguators = connectionNameDisambiguators(visibleSummaries);
-  return visibleSummaries.map(summary => toSourceInstanceView(summary, {
-    ...viewOptions, fallbackDisambiguator: disambiguators.get(summary.connection_id),
+  const labels = sourceAccountLabels(summaries);
+  return summaries.map(summary => toSourceInstanceView(summary, {
+    ...viewOptions, accountLabel: labels.get(summary.connection_id),
   }));
 }
 
@@ -973,7 +954,7 @@ export function buildSourcesRuntimeAdvisory(
   }
   return {
     headline: runtime.label,
-    note: runtime.message ?? "Saved records remain available. Collection resumes when the reference runtime is back.",
+    note: runtime.message ?? "Saved records remain available. Syncing resumes when DataConnect is back.",
   };
 }
 

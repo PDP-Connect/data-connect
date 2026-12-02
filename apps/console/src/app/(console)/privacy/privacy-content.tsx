@@ -4,7 +4,7 @@
 import Link from "next/link";
 
 const overview = [
-  "DataConnect keeps a copy of the records it collects. Where that copy is stored depends on your setup.",
+  "DataConnect keeps a copy of the records it syncs. Where that copy is stored depends on your setup.",
   "Apps can read records covered by the access you approve. Removing an approval stops the app from using it to read more records. It does not delete copies an app already has.",
 ] as const;
 
@@ -13,7 +13,7 @@ const sections = [
     id: "storage",
     title: "Storage and deletion details",
     paragraphs: [
-      "DataConnect stores collected records, source connections, app approvals, and sign-in and access history.",
+      "DataConnect stores synced records, source connections, app approvals, and sign-in and access history.",
       "The desktop server uses your computer’s protected storage for the key that unlocks your records when it can. Otherwise it saves the key in its app folder. Saved browser sign-ins and logs are stored separately.",
       "A separate server can use a database file or a database service.",
       "DataConnect encrypts some saved sign-in details. Your server can unlock them when it needs them.",
@@ -25,9 +25,9 @@ const sections = [
     id: "network",
     title: "Other services DataConnect contacts",
     paragraphs: [
-      "DataConnect can fetch an app's description and approved logo from the app's website when it asks for access. Those requests do not send your collected records.",
+      "DataConnect can fetch an app's description and approved logo from the app's website when it asks for access. Those requests do not send your synced records.",
       "Webhooks notify other apps about events by sending information to the app's address. Browser notifications send encrypted notices through your browser's notification service. A notice can include a source name and a link to a sync.",
-      "Downloading collection software contacts GitHub's package service. Downloading a browser for collection contacts the browser download service.",
+      "Downloading software to sync a data source contacts GitHub's package service. Downloading a browser to sync records contacts the browser download service.",
       "The server downloads models only when the operator enables model downloads.",
     ],
   },
@@ -64,7 +64,7 @@ export function PrivacyContent({ builtInDesktopServer = false }: { builtInDeskto
       </section>
       <section className="rr-g-prose" id="deleting-records">
         <h2>Disconnecting and deleting data</h2>
-        <p>Disconnecting a data source stops future collection and keeps the records already collected. Deleting the data source removes its records and schedule and keeps its activity and sync history. Wait for an active sync to finish before deleting.</p>
+        <p>Disconnecting a data source stops future syncs and keeps the records already saved. Deleting the data source removes its records and schedule and keeps its activity and sync history. Wait for an active sync to finish before deleting.</p>
       </section>
       <section className="rr-g-prose" id="remote-access">
         <h2>Access from other devices</h2>
@@ -85,8 +85,8 @@ export function PrivacyContent({ builtInDesktopServer = false }: { builtInDeskto
         </p>
       </section>
       <section className="rr-g-prose" id="collecting-records">
-        <h2>Collecting records</h2>
-        <p>DataConnect contacts the services you choose to collect your records. The software and websites it uses can also contact other services.</p>
+        <h2>Syncing records</h2>
+        <p>DataConnect contacts the services you choose to sync your records. The software and websites it uses can also contact other services.</p>
       </section>
       {sections.map((section) => (
         <details className="rr-g-prose" id={section.id} key={section.id}>
