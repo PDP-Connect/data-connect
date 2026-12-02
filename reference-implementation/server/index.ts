@@ -8202,7 +8202,15 @@ function buildRsApp(opts: ServerOpts = {}) {
       const auth = opts.recoveryOwnerAuth;
       if (!auth) return pdppError(res, 401, "no_credential", noCredentialMessage);
       const check = readAuthorityMiddleware<ReadAuthorityRequest & { readAuthority?: ReadAuthority }, ResLike>(
-        { people: createPeopleStore(), readSession: (request) => auth.readOwnerSession(request as unknown as Parameters<typeof auth.readOwnerSession>[0]) },
+        {
+          people: createPeopleStore(),
+          // With owner sign-in off nobody has a session; the install's only active person is the
+          // caller, exactly as for reads (`openInstanceSession`). Two or more people refuse.
+          readSession: (request) =>
+            auth.enabled
+              ? auth.readOwnerSession(request as unknown as Parameters<typeof auth.readOwnerSession>[0])
+              : openInstanceSession(createPeopleStore(), () => undefined),
+        },
         { purpose, refuse: (response, refusal) => pdppError(response, refusal.status, refusal.code, refusal.message) },
       );
       const originalBody = req.body;
