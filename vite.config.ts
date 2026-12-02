@@ -1,50 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import { defineConfig } from "vitest/config"
-import react from "@vitejs/plugin-react"
-import { execSync } from "child_process"
-import path from "path"
-import tailwindcss from "@tailwindcss/vite"
-
-// Get git commit hash
-const commitHash = execSync("git rev-parse --short HEAD").toString().trim()
-
-// https://vite.dev/config/
-export default defineConfig(({ mode }) => ({
-  plugins: [react(), tailwindcss()],
-  resolve: {
-    alias: {
-      "@": path.resolve(__dirname, "./src"),
-      ...(mode === "legacy"
-        ? {
-            "@tauri-apps/api/core": path.resolve(
-              __dirname,
-              "./src/legacy-harness/mock-tauri.ts"
-            ),
-            "@tauri-apps/api/event": path.resolve(
-              __dirname,
-              "./src/legacy-harness/mock-tauri.ts"
-            ),
-            "@tauri-apps/api/app": path.resolve(
-              __dirname,
-              "./src/legacy-harness/mock-tauri.ts"
-            ),
-            "@tauri-apps/plugin-http": path.resolve(
-              __dirname,
-              "./src/legacy-harness/mock-tauri.ts"
-            ),
-            "@tauri-apps/plugin-shell": path.resolve(
-              __dirname,
-              "./src/legacy-harness/mock-tauri.ts"
-            ),
-            "@tauri-apps/plugin-clipboard-manager": path.resolve(
-              __dirname,
-              "./src/legacy-harness/mock-tauri.ts"
-            ),
-          }
-        : {}),
-    },
-  },
+export default defineConfig({
   test: {
     environment: "node",
     // Matches test-sandbox's default 400% CPU budget: more workers than CPUs
@@ -102,7 +59,4 @@ export default defineConfig(({ mode }) => ({
     exclude: ["src-tauri/target/**"],
     setupFiles: ["./src/test/setup.ts"],
   },
-  define: {
-    __COMMIT_HASH__: JSON.stringify(commitHash),
-  },
-}))
+})
