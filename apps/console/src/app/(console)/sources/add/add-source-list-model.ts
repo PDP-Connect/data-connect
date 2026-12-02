@@ -304,8 +304,9 @@ export type AddSourceSearchResult =
 
 export function searchAddSourceList(model: AddSourceListModel, query: string, developerMode = false): AddSourceSearchResult {
   const needle = query.trim().toLowerCase();
-  const matchingRows = (rows: readonly AddSourceRow[]) => rows.filter((row) => row.accountCount > 0 || ((developerMode || row.publicTier !== "development") && row.displayName.toLowerCase().includes(needle)))
-    .sort((a, b) => Number(b.displayName.toLowerCase() === needle) - Number(a.displayName.toLowerCase() === needle));
+  const rank = (row: AddSourceRow) => row.displayName.toLowerCase() === needle ? 2 : row.displayName.toLowerCase().includes(needle) ? 1 : 0;
+  const matchingRows = (rows: readonly AddSourceRow[]) => rows.filter((row) => row.accountCount > 0 || ((developerMode || row.publicTier !== "development") && (rank(row) > 0 || row.method?.toLowerCase().includes(needle))))
+    .sort((a, b) => rank(b) - rank(a));
   const rows = matchingRows(model.rows);
   const blocked = needle || developerMode || rows.length === 0 ? matchingRows(model.blocked) : [];
   if (needle && rows.length === 0 && blocked.length === 0) return { kind: "no-match", query: query.trim() };
