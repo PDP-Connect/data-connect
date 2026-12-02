@@ -33,11 +33,12 @@ function open(invoke = vi.fn(async () => undefined)) {
 }
 
 describe("the owner password window", () => {
-  it("uses the decided title in the desktop window and the form", () => {
-    document.body.innerHTML = body;
-    expect(document.querySelector("h1")?.textContent).toBe("Set a password");
+  it("asks the owner to set a password", () => {
+    const page = new DOMParser().parseFromString(html, "text/html");
+    expect(page.title).toBe("DataConnect - Set a password");
+    expect(page.querySelector("h1")?.textContent).toBe("Set a password");
     const native = readFileSync(resolve(process.cwd(), "src-tauri/src/owner_credential.rs"), "utf8");
-    expect(native).toContain('.title("Set a password")');
+    expect(native).toContain('.title("DataConnect - Set a password")');
   });
 
   it("does not leave the length check to the browser's own bubble", () => {
