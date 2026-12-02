@@ -191,6 +191,7 @@ export const defaultHttpTransport: HttpTransport = async (
 };
 
 export interface DeliveryWorkerOptions {
+  readonly beforeSendForTest?: () => Promise<void>;
   readonly nowMs?: () => number;
   readonly randomJitterFactor?: () => number;
   readonly tickIntervalMs?: number;
@@ -227,30 +228,46 @@ export function createDeliveryWorker(opts: DeliveryWorkerOptions = {}): Delivery
   }
 
   async function processOne(row: QueueRow): Promise<DeliveryOutcome | null> {
+    const inactive = new Error("person_inactive_before_send");
     const deliveryDeps: DeliveryDependencies = {
       nowIso: () => new Date(nowMs()).toISOString(),
       nowSeconds: () => Math.floor(nowMs() / 1000),
-      request: transport,
+      request: async (request) => {
+        if (!(await mayDeliver(row))) throw inactive;
+        return transport(request);
+      },
       ...(opts.randomJitterFactor ? { randomJitterFactor: opts.randomJitterFactor } : {}),
     };
     if (!(await mayDeliver(row))) {
       await dropRow(row, "person_inactive");
       return null;
     }
-    const outcome = await executeDelivery(
-      {
-        attemptCount: row.attempt_count,
-        callbackUrl: row.callback_url,
-        eventId: row.event_id,
-        eventType: row.event_type,
-        payloadJson: row.payload_json,
-        queueId: row.queue_id,
-        secret: row.secret_text,
-        subscriptionId: row.subscription_id,
-        verificationChallenge: row.verification_challenge,
-      },
-      deliveryDeps
-    );
+    await opts.beforeSendForTest?.();
+    let outcome: DeliveryOutcome;
+    try {
+      outcome = await executeDelivery(
+        {
+          attemptCount: row.attempt_count,
+          callbackUrl: row.callback_url,
+          eventId: row.event_id,
+          eventType: row.event_type,
+          payloadJson: row.payload_json,
+          queueId: row.queue_id,
+          secret: row.secret_text,
+          subscriptionId: row.subscription_id,
+          verificationChallenge: row.verification_challenge,
+        },
+        deliveryDeps
+      );
+    } catch (error) {
+      if (error !== inactive) throw error;
+      await dropRow(row, "person_inactive");
+      return null;
+    }
+    if (!(await mayDeliver(row))) {
+      await dropRow(row, "person_inactive");
+      return null;
+    }
     const attemptedAt = new Date(nowMs()).toISOString();
 
     if (outcome.kind === "delivered" || outcome.kind === "verified") {
