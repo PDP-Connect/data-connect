@@ -493,18 +493,23 @@
 /* The list uses the same row as Home; optional actions sit at its foot. */
 .rr-s-shared-row { position: relative; padding-right: var(--scale-40); list-style: none; border-bottom: var(--scale-1) solid var(--border); }
 .rr-s-shared-row > .rr-s-menu-trigger { position: absolute; top: var(--scale-12); right: 0; margin: 0; }
-.rr-s-shared-row .rr-s-row__status { display: inline; margin: 0; }
-.rr-s-shared-row .rr-s-row__status-parts { display: inline; }
+.rr-s-shared-row .rr-s-row__status { display: block; margin: 0; overflow: visible; }
+.rr-s-shared-row .rr-s-row__status-parts { display: block; margin: 0; }
+.rr-s-shared-row .rr-s-row__status-part { display: block; padding-left: 0; }
+.rr-s-shared-row .rr-s-row__status-when::before { content: none; }
+.rr-s-row__label { display: block; }
 .rr-s-shared-row .rr-s-row__action, .rr-s-shared-row .rr-s-row__action-form { display: inline-flex; margin: 0 var(--scale-8) var(--scale-8) 0; }
 
 /* message-order-3: attention actions trail the desktop row and fill the phone row. */
 .rr-s-needs-you { border: var(--scale-1) solid var(--border); border-radius: var(--radius); padding-inline: var(--pad-block); }
-.rr-s-shared-row { display: flex; align-items: center; gap: var(--gap-tight); }
-.rr-s-shared-row > .rr-g-row { flex: 1; min-width: 0; }
-.rr-s-shared-row .rr-s-row__action, .rr-s-shared-row .rr-s-row__action-form { flex: none; margin: 0; }
+.rr-s-shared-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gap-tight); }
+.rr-s-shared-row > .rr-g-row { flex: 1 1 16rem; min-width: 0; }
+.rr-s-shared-row .rr-s-row__action, .rr-s-shared-row .rr-s-row__action-form { flex: none; margin: 0; max-width: 100%; }
 @media (max-width: 600px) {
   .rr-s-shared-row { flex-wrap: wrap; padding-right: 0; padding-bottom: var(--pad-block); }
   .rr-s-shared-row > .rr-g-row { flex-basis: 100%; padding-right: var(--scale-40); }
   .rr-s-shared-row .rr-s-row__action, .rr-s-shared-row .rr-s-row__action-form { width: 100%; max-width: none; }
   .rr-s-shared-row .rr-s-row__action-form > button, .rr-s-shared-row .rr-s-row__action { width: 100%; min-height: var(--button-large); }
 }
+
+.rr-s-banner { margin: 0 0 var(--pad-block); }

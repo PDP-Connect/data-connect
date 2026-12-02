@@ -38,7 +38,7 @@ test("same failed-sync evidence gives every current surface the history cause an
     ["connector_exit_without_done","The sync stopped before it reported a result.",null],
     ["stream_collection_failed","DataConnect could not copy some records from Northwind.","Try again"],
     ["venmo_login_incomplete_after_submit","The sign-in wasn't finished.","Try again"],
-    ["unknown","The last sync stopped for a reason DataConnect could not name. Records already copied are kept.","Try again"],
+    ["unknown","The last sync stopped and DataConnect doesn’t know why. Your records are kept.","Try again"],
   ] as const) {
     const shared={...source,display_name:"Northwind",connector_display_name:"Northwind",last_run:{...source.last_run!,status:"failed",failure_reason:reason},owner_state:{...source.owner_state!,resolver:"system_degraded" as const}};
     const history=resolveSyncCause({reason},"Northwind");

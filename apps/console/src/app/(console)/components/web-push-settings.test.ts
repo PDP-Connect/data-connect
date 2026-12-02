@@ -242,7 +242,7 @@ test("notification availability uses plain words and explains the next step", as
   // Round 4 item 6: the server provides its keys through environment settings.
   assert.match(src, SERVER_NOTIFICATION_SETUP_PATTERN);
   // DIRECTION.md, Notifications: browser support details are folded under Details.
-  assert.match(src, /<summary className="rr-g-text-small min-h-11 cursor-pointer py-3 text-muted-foreground">Details<\/summary>/);
+  assert.match(src, /<summary className="rr-g-text-small min-h-11 cursor-pointer py-3 text-muted-foreground">Notification devices and diagnostics<\/summary>/);
 });
 
 test("notification list states keep visible words plain and show only receiving devices", () => {

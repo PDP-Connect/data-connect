@@ -22,12 +22,11 @@
  */
 
 import { navTrail } from "../components/navigation-trail.ts";
-import { PendingButton } from "../components/pending-button.tsx";
+import { FilterLine } from "../components/filter-line.tsx";
 import { TechnicalPage } from "../components/page-kinds.tsx";
-import { Body, Caption, Endorse, IcInput, IcSelect, Sheet, SheetBody, SheetHead, SheetTitle, Table, TableCell, TableHeader, TableHeaderRow, TableRow, Tag, TypedSm } from "@pdpp/brand-react";
+import { Body, Caption, Endorse, Sheet, SheetBody, SheetHead, SheetTitle, Table, TableCell, TableHeader, TableHeaderRow, TableRow, Tag, TypedSm } from "@pdpp/brand-react";
 import { formatRelative } from "@pdpp/display";
 import Link from "next/link";
-import type { ReactNode } from "react";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { ServerUnreachable } from "../components/server-unreachable.tsx";
 import { ReferenceServerUnreachableError } from "../lib/owner-token.ts";
@@ -115,7 +114,7 @@ export default async function TracesPage({ searchParams }: { searchParams: Promi
     if (err instanceof ReferenceServerUnreachableError) {
       return (
         <RecordroomShellWithPalette>
-          <TechnicalPage intro="What apps read and when." title="Activity" trail={navTrail("/audit", { label: "Technical details" })}>
+          <TechnicalPage intro="What apps read and when." title="Technical details for Activity" trail={navTrail("/audit", { label: "Technical details" })}>
             <ServerUnreachable />
           </TechnicalPage>
         </RecordroomShellWithPalette>
@@ -130,9 +129,9 @@ export default async function TracesPage({ searchParams }: { searchParams: Promi
 
   return (
     <RecordroomShellWithPalette>
-      <TechnicalPage intro="What apps read and when." title="Activity" trail={navTrail("/audit", { label: "Technical details" })}>
+      <TechnicalPage intro="What apps read and when." title="Technical details for Activity" trail={navTrail("/audit", { label: "Technical details" })}>
 
-      <TraceFilterBand hasFilters={hasFilters} params={params} />
+      <TraceFilterBand params={params} />
       {hasFilters ? <ActiveFilterChips params={params} /> : null}
 
       <div
@@ -186,58 +185,18 @@ function ActiveFilterChips({ params }: { params: Params }) {
   );
 }
 
-function TraceFilterBand({ params, hasFilters }: { params: Params; hasFilters: boolean }) {
+function TraceFilterBand({ params }: { params: Params }) {
   return (
-    <form
+    <FilterLine
       action="/audit/technical"
-      method="get"
-      style={{ display: "flex", flexWrap: "wrap", gap: "var(--scale-8)", marginBottom: "var(--scale-20)" }}
-    >
-      <FilterPopover label={params.q ? "Search set" : "Search"}>
-        <IcInput aria-label="Search activity id" defaultValue={params.q ?? ""} name="q" placeholder="Activity ID" type="search" />
-      </FilterPopover>
-      <FilterPopover label={params.status ? `Status: ${params.status}` : "Status"}>
-        <IcSelect
-          aria-label="Filter by status"
-          defaultValue={params.status ?? ""}
-          name="status"
-          options={[
-            { label: "All statuses", value: "" },
-            { label: "Succeeded", value: "succeeded" },
-            { label: "Failed", value: "failed" },
-            { label: "Rejected", value: "rejected" },
-            { label: "Started", value: "started" },
-          ]}
-        />
-      </FilterPopover>
-      <FilterPopover label={params.client_id ? "App set" : "App"}>
-        <IcInput aria-label="Filter by app id" defaultValue={params.client_id ?? ""} name="client_id" placeholder="App id" />
-      </FilterPopover>
-      <FilterPopover label={params.provider_id ? "Data source set" : "Data source"}>
-        <IcInput aria-label="Filter by data source" defaultValue={params.provider_id ?? ""} name="provider_id" placeholder="Data source" />
-      </FilterPopover>
-      <PendingButton tone="outlined" type="submit" pendingLabel="Working…">
-        Apply
-      </PendingButton>
-      {hasFilters ? (
-        <a className={buttonClass({ tone: "outlined" })} href="/audit/technical">
-          Reset
-        </a>
-      ) : null}
-    </form>
-  );
-}
-
-function FilterPopover({ children, label }: { children: ReactNode; label: string }) {
-  return (
-    <details className="relative">
-      <summary className="flex min-h-11 cursor-pointer list-none items-center rounded-md border border-border px-3 py-1 text-foreground text-sm">
-        {label}
-      </summary>
-      <div className="absolute left-0 z-20 mt-1 min-w-48 rounded-md border border-border bg-background p-3 shadow-md">
-        {children}
-      </div>
-    </details>
+      clearHref="/audit/technical"
+      fields={[
+        { kind: "search", label: "Activity ID", name: "q", placeholder: "Activity ID", value: params.q },
+        { kind: "select", label: "Status", name: "status", options: [{ label: "Succeeded", value: "succeeded" }, { label: "Failed", value: "failed" }, { label: "Rejected", value: "rejected" }, { label: "Started", value: "started" }], placeholder: "All statuses", value: params.status },
+        { kind: "search", label: "App", name: "client_id", placeholder: "App id", value: params.client_id },
+        { kind: "search", label: "Data source", name: "provider_id", placeholder: "Data source", value: params.provider_id },
+      ]}
+    />
   );
 }
 

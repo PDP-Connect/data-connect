@@ -29,10 +29,12 @@
   max-width: var(--page-width);
   margin-inline: auto;
 }
-.rr-g-page[data-page-kind="task"] {
+/* Every page kind starts its column at the same left edge. A task or a document keeps its narrower
+   measure on its own parts, so it never moves the column's origin. */
+.rr-g-page[data-page-kind="task"] > * {
   max-width: var(--page-width-task);
 }
-.rr-g-page[data-page-kind="document"] {
+.rr-g-page[data-page-kind="document"] > * {
   max-width: var(--page-width-reading);
 }
 .rr-g-page[data-wide] {
@@ -138,6 +140,11 @@
 .rr-g-page__title {
   margin: 0;
   min-width: 0;
+  /* A title is at most two lines; a record titled by its first sentence ends in an ellipsis. */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
   overflow-wrap: anywhere;
   font-size: var(--text-title);
   font-weight: var(--weight-title);
@@ -163,8 +170,9 @@
 .rr-g-page__state {
   margin: 0;
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+  /* The state sentence, then its one action under it, never beside it. */
+  flex-direction: column;
+  align-items: flex-start;
   gap: var(--gap-inline) var(--gap-form);
   font-size: var(--text-state);
   line-height: var(--leading-state);
@@ -309,6 +317,10 @@
   .rr-g-split {
     grid-template-columns: minmax(0, 1fr) var(--aside-width);
   }
+  /* The head's action belongs to the main column, so it ends at that column's right edge. */
+  .rr-g-page:has(.rr-g-split) .rr-g-page__title-row {
+    max-width: calc(100% - var(--aside-width) - var(--group-gap));
+  }
 }
 
 /* ─── Group of rows ──────────────────────────────────────────────────── */
@@ -431,6 +443,13 @@
 .rr-g-group__body > .rr-g-row__more {
   border-top: 0;
 }
+/* "and 2 more from Gmail" is one line, however long the account label: it shortens with an ellipsis. */
+.rr-g-row__more > .rr-g-second {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 /* Under a row with a mark, what it opened starts where the name starts. */
 .rr-g-row[data-mark] + .rr-g-row__more {
   padding-left: calc(var(--row-mark) + var(--row-gap));
@@ -531,6 +550,11 @@ button.rr-g-row {
   font-size: var(--text-second);
   line-height: var(--leading-second);
   color: var(--muted-foreground);
+}
+.rr-g-row[data-second="one"] .rr-g-row__second {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .rr-g-row__trail {
   display: inline-flex;
@@ -922,6 +946,42 @@ button.rr-g-chip:focus-visible {
 
 .rr-g-record-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+/* A chosen filter: one chip-like line; the words give way (ellipsis), the clear control and the count stay. */
+.rr-g-chosen {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-stack);
+  min-width: 0;
+}
+.rr-g-chosen__chip {
+  min-width: 0;
+  max-width: 100%;
+}
+.rr-g-chosen__words {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rr-g-chosen__clear {
+  display: inline-flex;
+  flex: none;
+  padding: 0;
+  font: inherit;
+  color: var(--muted-foreground);
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+}
+.rr-g-chosen__clear svg {
+  width: var(--text-second);
+  height: var(--text-second);
+}
+.rr-g-chosen__count {
+  flex: none;
+  white-space: nowrap;
+}
+
 /* The filter box over a long list (FilterBox in components/filter-box.tsx): one field, one optional note. */
 .rr-s-filter {
   display: grid;
@@ -941,4 +1001,22 @@ button.rr-g-chip:focus-visible {
 .rr-s-filter__note {
   margin: 0;
   font-size: var(--text-second);
+}
+
+/* One line of filters over a technical list (FilterLine in components/filter-line.tsx). */
+.rr-s-filter-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--gap-tight);
+}
+
+.rr-s-filter-line__field {
+  display: grid;
+  gap: var(--gap-tight);
+}
+
+.rr-s-filter-line__label {
+  font-size: var(--text-second);
+  color: var(--muted-foreground);
 }

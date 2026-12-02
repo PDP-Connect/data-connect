@@ -17,7 +17,7 @@ const STANDING_OVERVIEW_RENDER = /<StandingOverview\b/;
 const HOME_READS =
   /listAppAccess\(\)[\s\S]*listTraces\(\{ limit: 6 \}\)[\s\S]*listPendingApprovals\(\)[\s\S]*listOwnerIssuedClients\(\)/;
 const BOUNDED_SOURCE_READ =
-  /loadConnectorSummaryPage\(pageState,[\s\S]*listConnectorSummaries\(\{ \.\.\.opts, includeFleetHealth: false, sourcesVisibility: true \}\)/;
+  /loadHomeSourcePages\(pageState,[\s\S]*listConnectorSummaries\(\{ \.\.\.opts, includeFleetHealth: false, sourcesVisibility: true \}\)/;
 const SOFT_READS = /function safeRead[\s\S]*rethrowControlFlow\(err\)[\s\S]*return \{ issue, value: fallback \}/;
 const NO_RETIRED_READS = /getFleetHealthVerdict|getGrantPackageCount|listWebPushSubscriptions/;
 const STATUS_ATTRS = /data-source-id=\{[^}]+\} data-status-row=\{[^}]+\}/;
@@ -25,7 +25,7 @@ const SOURCE_STATUS_PRIMITIVE = /<SourceStatusText/;
 const ERROR_WORDS = /\{message\}[\s\S]*Try again/;
 const FIRST_RUN_LOGOS = /data\.offeredSources\.map/;
 const SYNC_CONTROL = /SyncNowButton|runConnectorNowAction/;
-const NEED_ACTION_LINK = /className=\{`\$\{buttonClass\(\{ tone: "filled" \}\)\}[^`]*`\}\s*href=\{need\.actionHref\}\s*>\s*\{need\.actionLabel\}/;
+const NEED_ACTION_LINK = /className=\{`\$\{buttonClass\(\{ tone: first \? "filled" : "outlined" \}\)\}[^`]*`\}\s*href=\{need\.actionHref\}\s*>\s*\{need\.actionLabel\}/;
 const NEEDS_BOX_STRONG_LINE = /home-needs-heading[\s\S]*rounded-md border border-border-strong/;
 
 test("Home uses the existing reads, limits, and soft-failure boundary", async () => {

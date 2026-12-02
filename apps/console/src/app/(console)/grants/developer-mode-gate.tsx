@@ -5,6 +5,7 @@
 
 import { useSyncExternalStore, type ReactNode } from "react";
 import Link from "next/link";
+import { DEVELOPER_MODE_HREF } from "../settings/developer-mode-target.ts";
 import { getDeveloperModeServerSnapshot, getDeveloperModeSnapshot, subscribeToDeveloperMode } from "../lib/source-setup-development.ts";
 
 function useDeveloperMode(): boolean {
@@ -16,7 +17,7 @@ export function DeveloperModeGate({ children }: { children: ReactNode }) {
   if (enabled) return children;
   return (
     <p className="rr-g-text-small text-muted-foreground">
-      This page is for developers. Turn on <Link className="text-primary underline-offset-2 hover:underline" href="/settings#developer-mode">Developer mode</Link> to open it.
+      This page is for developers. Turn on <Link className="text-primary underline-offset-2 hover:underline" href={DEVELOPER_MODE_HREF}>Developer mode</Link> to open it.
     </p>
   );
 }

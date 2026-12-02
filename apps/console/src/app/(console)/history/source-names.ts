@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { canonicalConnectorKey } from "pdpp-reference-implementation/connection-setup-plan";
 import { formatConnectorKeyForDisplay, humanizeFieldLabel, streamDisplayLabel } from "@pdpp/display";
-import { connectionDisplayName } from "../lib/connection-display-name.ts";
+import { connectionDisplayName, connectionNameDisambiguators } from "../lib/connection-display-name.ts";
 export interface HistorySource { setupFailed?: boolean; currentKinds?: Record<string,ReturnType<typeof import("../lib/source-kind-line.ts").sourceKindLine>>; currentAnswer?: import("../lib/source-status-words.ts").SourceAnswer; currentState?: string; currentProblem?: boolean; id: string; connector: string; name: string; serviceName?:string; kinds?: { name:string; display?: {label?:string} }[] }
 export function historySourceDetailHref(source?: HistorySource): string | undefined {
   return source && !source.setupFailed ? `/sources/${encodeURIComponent(source.id)}` : undefined;
@@ -23,12 +23,9 @@ export function historyKindName(sources: HistorySource[], id: string | null, kin
   return label === kind ? humanizeFieldLabel(kind) : label;
 }
 
-/** Longest account label an Activity line shows, so an entry stays within two lines on a phone. */
-const ACCOUNT_LABEL_MAX = 18;
-
 /**
  * A data source as an app's read names it: the service ("Gmail") when the person has one account for
- * it; with several, the service and a short account label ("Gmail (work-inbox)") to tell them apart.
+ * it; with several, the service and the account ("Gmail (work-inbox)"), kept whole; rows trim it on screen to tell them apart.
  */
 export function readSourceName(sources: HistorySource[], id: string | null, connector?: string | null): string {
   const known = sources.find(source => source.id === id);
@@ -38,6 +35,17 @@ export function readSourceName(sources: HistorySource[], id: string | null, conn
   const serviceName = known.serviceName ?? known.name;
   const parts = known.name.split(" - ");
   const account = parts.length > 1 ? parts[parts.length - 1]!.trim() : "";
-  const short = account.length > ACCOUNT_LABEL_MAX ? `${account.slice(0, ACCOUNT_LABEL_MAX - 1)}…` : account;
-  return account && account !== serviceName ? `${serviceName} (${short})` : known.name;
+  return account && account !== serviceName ? `${serviceName} (${account})` : known.name;
 }
+
+/** The sources Home has already read, in the shape the shared source names take. */
+export function historySourcesOf(rows: readonly { connection_id: string; connector_id: string; connector_display_name?: string | null; display_name: string | null }[]): HistorySource[] {
+  const disambiguators = connectionNameDisambiguators(rows);
+  return rows.map(row => ({
+    id: row.connection_id,
+    connector: row.connector_id,
+    name: connectionDisplayName(row.display_name, row.connector_display_name, row.connector_id, disambiguators.get(row.connection_id)),
+    ...(row.connector_display_name ? { serviceName: row.connector_display_name } : {}),
+  }));
+}
+

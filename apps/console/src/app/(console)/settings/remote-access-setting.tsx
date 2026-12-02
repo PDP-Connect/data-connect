@@ -59,6 +59,8 @@ import {
 } from "./choose-way.ts";
 import { AllowCard, TurnOnCard, TurningOnChecklist, checklistStep } from "./turn-on.tsx";
 import { Button } from "../components/button.tsx";
+import { canRestartDesktop, type DesktopRestartOffer } from "./desktop-restart.ts";
+import { restartDataConnect } from "./failure-recovery.ts";
 
 type Inventory = ReturnType<typeof projectInventory>;
 type Route = ReturnType<typeof projectRoute> & { stopRequested?: boolean };
@@ -138,6 +140,7 @@ export function RemoteAccessSetting({
   request = requestReachability,
   appVersion,
   technical = false,
+  restart = null,
   canOpenPasswordWindow = canOpenOwnerPasswordWindowAction,
   openPasswordWindow = requestOwnerPasswordWindowAction,
   migrateReservations = migrateLegacySetupReservations,
@@ -146,6 +149,8 @@ export function RemoteAccessSetting({
   request?: typeof requestReachability;
   appVersion?: string;
   technical?: boolean;
+  /** The desktop host's restart offer; null where DataConnect is not run by the desktop app. */
+  restart?: DesktopRestartOffer | null;
   /**
    * The page's head. Given, the setting draws the page kind its state calls for (GRAMMAR, round 2):
    * a Task while remote access is set up or on, a Check when something is wrong (an error, a
@@ -1094,6 +1099,7 @@ export function RemoteAccessSetting({
     request,
     onTryAgain: refresh,
     onRefresh: refresh,
+    ...(restart && canRestartDesktop(restart) ? { onRestart: () => restartDataConnect(restart.launchId) } : {}),
     onTryAnotherWay: () => {
       setError(null);
       setPrepError(null);

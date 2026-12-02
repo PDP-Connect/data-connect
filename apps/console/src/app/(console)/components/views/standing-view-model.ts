@@ -17,9 +17,12 @@ import type {
   TraceSummary,
 } from "../../lib/ref-client.ts";
 import { connectionDisplayName, connectionNameDisambiguators } from "../../lib/connection-display-name.ts";
+import { personDay } from "../../history/day-cut.ts";
 import { lastSuccessfulSync } from "../../lib/schedule-words.ts";
 import { isUpToDateRow, type SourceStatusWords, sourceStatusWords } from "../../lib/source-status-words.ts";
-import { ADD_SOURCE_INTRO, HOME_REVIEW, homeAllApps, homeLastSyncedLine, homeMoreNames, homeMoreNeeds, homeNeedGroupLine, homeNeedsTitle, homeOldestLine, type HomeNeedKind } from "./home-copy.ts";
+import { joinHuman } from "../../lib/join-human.ts";
+import { needGroupLine, needGroupNames, needKind, NEED_ORDER, sourceActionSurface, groupKnownStopped, type NeedKind as HomeNeedKind } from "../../lib/need-groups.ts";
+import { ADD_SOURCE_INTRO, HOME_REVIEW, homeAllApps, homeLastSyncedLine, homeMoreNeeds, homeNeedsTitle, homeOldestLine, homeServiceNames, homeSourcesSummary } from "./home-copy.ts";
 
 
 export interface HomeHrefs {
@@ -131,6 +134,8 @@ export interface HomeData {
   setupSourceCount: number;
   needsVisible: boolean;
   noSources: boolean;
+  /** "34 data sources · 22 synced today": the one line that replaces the sources list while something needs the person. Counts only what was read in full. */
+  sourcesSummary: string | null;
   /** The one sentence for an empty Data sources list; null when the list is shown or the section needs none. */
   sourcesEmptyLine: string | null;
   /** Logos for the first-run row: only services this install's catalog offers. */
@@ -163,14 +168,6 @@ interface PreparedSource extends HomeSourceRow {
   sortAt: string | null;
 }
 
-/** Join source names without dropping any of them. */
-export function joinHuman(parts: readonly string[]): string {
-  const list = parts.filter(Boolean);
-  if (list.length <= 1) return list[0] ?? "";
-  if (list.length === 2) return `${list[0]} and ${list[1]}`;
-  return `${list.slice(0, -1).join(", ")}, and ${list.at(-1)}`;
-}
-
 /** Name the data source attached to an app's access. */
 export function grantReads(grant: GrantSummary): string {
   const source =
@@ -201,10 +198,6 @@ function oldestFirst<T>(items: T[], at: (item: T) => string | null): T[] {
     if (leftAt === rightAt) return 0;
     return leftAt < rightAt ? -1 : 1;
   });
-}
-
-function sourceActionSurface(source: RefConnectorSummary): string | null {
-  return source.rendered_verdict?.required_actions.find((action) => action.audience === "owner")?.surface?.kind ?? null;
 }
 
 function sourceSortTime(source: RefConnectorSummary): string | null {
@@ -259,26 +252,9 @@ function approvalRow(
   };
 }
 
-const NEED_ORDER = ["waiting", "sign_in", "install", "stopped", "collector"] as const;
 const HOME_NEEDS_LIMIT = 4;
 const HOME_SOURCE_LIMIT = 5;
 export const HOME_APP_LIMIT = 3;
-
-function needKind({ actionSurface, source, status }: PreparedSource): HomeNeedKind {
-  if (status.action?.kind === "install") {
-    return "install";
-  }
-  if (source.source_kind === "local_device" || actionSurface === "local_device") {
-    return "collector";
-  }
-  if (status.row === 2 || status.row === 9 || actionSurface === "provider_interaction") {
-    return "waiting";
-  }
-  if (status.action?.kind === "repair_sign_in" || ["browser_session", "stored_credential"].includes(actionSurface ?? "")) {
-    return "sign_in";
-  }
-  return "stopped";
-}
 
 function whenOlderThanAWeek(at: string | null, now: Date): string | null {
   return at && now.getTime() - Date.parse(at) > 7 * 86_400_000 ? relativeWhen(at, now) : null;
@@ -295,14 +271,13 @@ function sourceNeedGroup(kind: HomeNeedKind, sources: PreparedSource[], now: Dat
   const iconId = first.source.connector_id;
   if (others.length) {
     const when = whenOlderThanAWeek(ageAt(first), now);
-    const names = [first, ...others.slice(0, 2)].map(({ name }) => name);
-    if (others.length > 2) {
-      names.push(homeMoreNames(others.length - 2));
-    }
+    const serviceOf = ({ source }: PreparedSource) => connectionDisplayName(null, source.connector_display_name, source.connector_id);
+    const services = [...new Set([first, ...others].map(serviceOf))].slice(0, 2);
+    const unnamed = sources.filter((row) => !services.includes(serviceOf(row))).length;
     return [{
-      actionHref: href, actionLabel: HOME_REVIEW, detail: joinHuman(names), groupSize: sources.length,
-      href, iconId, id: `group:${kind}`, kind: "group", name: homeNeedGroupLine(kind, sources.length,
-        sources.every(({ source }) => source.last_run?.status === "failed")),
+      actionHref: href, actionLabel: HOME_REVIEW, detail: homeServiceNames(services, unnamed), groupSize: sources.length,
+      href, iconId, id: `group:${kind}`, kind: "group", name: needGroupLine(kind, sources.length,
+        groupKnownStopped(sources.map(({ source }) => source))),
       syncNote: when ? homeOldestLine(when) : null,
     }];
   }
@@ -442,6 +417,11 @@ export function buildHomeViewModel(input: HomeInputs): HomeData {
   // stale summary can say 0 while the full source list shows three. Without a
   // current summary, count the source list when it was read in full.
   const dataSourceTotal = sourceReadComplete ? preparedSources.length : null;
+  const today = personDay(input.now.getTime(), input.offset ?? 0);
+  const syncedTodayCount = preparedSources.filter((source) => {
+    const at = lastSuccessfulSync(source.source);
+    return at !== null && Number.isFinite(Date.parse(at)) && personDay(at, input.offset ?? 0) === today;
+  }).length;
   const dataSourceCount = dataSourceTotal === null ? null : number(dataSourceTotal);
   const sourceCounts = preparedSources.map(({ source }) => sourceRecordCount(source).count);
   const recordTotal = sourceReadComplete && sourceCounts.every((count) => count !== null) ? sourceCounts.reduce<number>((sum, count) => sum + (count ?? 0), 0) : null;
@@ -493,8 +473,11 @@ export function buildHomeViewModel(input: HomeInputs): HomeData {
     setupSourceCount: sortedDataSources.length + needingSources.length,
     needsVisible: needs.length > 0 || needsReadIncomplete,
     noSources,
-    sourcesEmptyLine: dataSources.length === 0 && !sourceReadFailed && !firstRun && !noSources
-      ? sourcesEmptyLine({ needingSources, total: dataSourceTotal })
+    sourcesSummary: sourceReadComplete
+      ? homeSourcesSummary(preparedSources.length, syncedTodayCount)
+      : null,
+    sourcesEmptyLine: dataSources.length === 0 && !sourceReadFailed
+      ? (firstRun || noSources ? "No data sources yet." : sourcesEmptyLine({ needingSources, total: dataSourceTotal }))
       : null,
     offeredSources: (input.offeredSources ?? []).slice(0, 5).map((entry) => ({ iconId: entry.connectorKey, name: entry.displayName })),
     recordCount: recordTotal === null ? null : number(recordTotal),

@@ -12,7 +12,7 @@ Object.assign(globalThis, { React });
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
 test("Explore opens ordinary record rows without a Details fold or boxed chevron", () => {
   const source = read("./explore/explore-canvas.tsx");
-  assert.ok(source.includes("return <RecordRow entry={entry} now={useExploreNow()} />"));
+  assert.ok(source.includes("return <RecordRow account={account} entry={entry} hideKind={kindChosen} now={useExploreNow()} />"));
   assert.ok(!source.includes("<summary>Details</summary>"));
   assert.ok(!source.includes('aria-label="Show filter chips"'));
 });
@@ -72,18 +72,21 @@ for (const { sources, apps, primaryHref, primaryLabel } of [
 
     const text = document.body.textContent ?? "";
     const headings = [...document.querySelectorAll("h2")].map((heading) => heading.textContent);
-    assert.equal(headings.includes("Data sources"), sources);
-    assert.equal(headings.includes("Apps that can read your data"), apps);
+    // Every Today section shows, with one line when it is empty.
+    // (With sources and no apps, the head's Connect an app button is that section's one action.)
+    assert.ok(headings.includes("Data sources"));
+    assert.equal(headings.includes("Apps that can read your data"), apps || !sources);
     if (!apps) {
       assert.ok(!text.includes("0 apps can read your data"));
     }
     if (!sources) {
       assert.doesNotMatch(text, ZERO_TOTALS);
-      assert.ok(header.textContent?.includes("DataConnect keeps a copy of your own data"));
-      assert.equal(document.querySelector('a[href="/sources/add"]')?.textContent, "Add a data source");
+      assert.ok(!text.includes("DataConnect keeps a copy of your own data"));
+      assert.ok(text.includes("No data sources yet."));
+      assert.equal(document.querySelector('header a[href="/sources/add"]')?.textContent, "Add a data source");
       if (!apps) {
-        assert.ok(text.indexOf("Add a data source") < text.indexOf("Connect an app"));
-        assert.equal(document.querySelector('a[href="/connect"]')?.className, "rr-g-row");
+        assert.ok(text.includes("No app can read your data yet."));
+        assert.equal(document.querySelector('a.rr-g-row[href="/connect"]'), null, "no lone Connect an app row");
       }
     }
     if (sources) {
