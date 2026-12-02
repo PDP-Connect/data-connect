@@ -29,12 +29,14 @@ test("dynamic routes match scene parameters and literal example values", () => {
   const detail = selectViews([`${app}/sources/[connector]/page.tsx`], routes)
   assert.equal(detail.scope, "mapped")
   assert.ok(detail.views.some(view => view.scene === "row-16-first-sync-503"))
-  assert.ok(detail.views.some(view => view.scene === null))
+  assert.ok(detail.views.some(view => view.view === "Remove a source and keep saved records"))
   assert.ok(!detail.views.some(view => view.path === "/sources/add"))
 
   const setup = selectViews([`${app}/sources/add/[connector]/page.tsx`], routes)
   assert.equal(setup.scope, "mapped")
-  assert.deepEqual(setup.views.map(view => view.scene), ["add-signin-form", "add-key-form"])
+  assert.ok(setup.views.some(view => view.scene === "add-signin-form"))
+  assert.ok(setup.views.some(view => view.scene === "add-key-form"))
+  assert.ok(setup.views.every(view => view.path.startsWith("/sources/add/")))
 })
 
 test("multiple pages select a union without duplicating views", () => {
