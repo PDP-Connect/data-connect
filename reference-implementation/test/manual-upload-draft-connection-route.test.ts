@@ -665,7 +665,11 @@ for (const [connector, stream, fileName, body, count] of [
   ["whatsapp", "messages", "WhatsApp Chat - Practice.txt", "[6/5/24, 9:15:22 AM] Practice: Hello there", 1],
   ["google_maps", "timeline_points", "Timeline.json", VALID_TIMELINE_BODY, 1],
 ] as const) {
-  test(`staged browser upload reaches the shipped ${connector} connector`, async () => {
+  test(`staged browser upload reaches the shipped ${connector} connector`, {
+    skip: connector === "apple_health" && !process.env.PDPP_REPRO_APPLE_ENTRYPOINT
+      ? "Set PDPP_REPRO_APPLE_ENTRYPOINT to the pinned Apple Health collection profile"
+      : false,
+  }, async () => {
     await withServer(async ({ asUrl, tmp }) => {
       await registerConnector(asUrl, connector);
       const cookie = await login(asUrl);
