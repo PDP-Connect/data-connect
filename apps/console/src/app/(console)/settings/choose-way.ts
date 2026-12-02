@@ -3,6 +3,7 @@
 // Which way Remote access recommends, and the "Other ways" list. A projection
 // of the host's catalog: it reads each way's availability and prerequisites and
 // nothing about the operating system.
+import type { DataHome } from "../sources/add/data-home.ts";
 import { type Inventory, pickUsage } from "./prepare-remote-access.ts";
 import { plain } from "./plain-text.ts";
 
@@ -99,6 +100,13 @@ function blockedStep(provider: Provider): Missing | null {
     const missing = provider.prerequisites.find(
       (item) => item.state === "denied" || (item.state === "missing" && !typedDuringSetup(item.remedy))
     );
+    if (provider.providerId === "ngrok-https-edge" && missing?.id === "guided-setup") {
+      const needsToken = prerequisiteState(provider, "credential") === "missing";
+      const needsDomain = prerequisiteState(provider, "domain") === "missing";
+      if (needsToken && needsDomain) return { text: "Needs an ngrok account token and an ngrok domain." };
+      if (needsToken) return { text: "Needs an ngrok account token." };
+      if (needsDomain) return { text: "Needs an ngrok domain." };
+    }
     return missing ? { text: "This way needs another step before it can work." } : null;
   }
   const local = prerequisiteState(provider, "local-setup");
@@ -112,9 +120,6 @@ function blockedStep(provider: Provider): Missing | null {
   }
   return null;
 }
-
-// Reasons the host gives for a way it cannot run, in the owner's words.
-const unsupportedText = "Can't run on this computer.";
 
 /**
  * Ways whose own setup ended blocked on a step only an administrator can do,
@@ -135,15 +140,16 @@ export function funnelPolicyBlock(href: string | undefined): Missing {
   };
 }
 
-function missingFor(provider: Provider, capabilities: Capabilities, blocks: Blocks = {}): Missing | null {
+function missingFor(provider: Provider, capabilities: Capabilities, blocks: Blocks = {}, home: DataHome = "desktop"): Missing | null {
   if (provider.configuration.known === false) return { text: "Earlier setup needs attention." };
   const blocked = blocks[provider.providerId];
   if (blocked) return blocked;
   const step = blockedStep(provider);
   if (step) return step;
   if (pickUsage(provider, capabilities) !== null) return null;
-  if (provider.providerId.startsWith("ngrok-") && Object.values(provider.availability).some(item => item.reason === "not-installed")) return { text: "Install ngrok on this computer before choosing this way." };
-  return { text: unsupportedText };
+  const host = home === "desktop" ? "this computer" : "this server";
+  if (provider.providerId.startsWith("ngrok-") && Object.values(provider.availability).some(item => item.reason === "not-installed")) return { text: `Install ngrok on ${host} before choosing this way.` };
+  return { text: `Can't run on ${host}.` };
 }
 
 /**
@@ -199,9 +205,9 @@ export function recommendedWay(
   );
 }
 
-export function wayRow(provider: Provider, capabilities: Capabilities, blocks: Blocks = {}): WayRow {
+export function wayRow(provider: Provider, capabilities: Capabilities, blocks: Blocks = {}, home: DataHome = "desktop"): WayRow {
   const known = copy[provider.providerId];
-  const missing = missingFor(provider, capabilities, blocks);
+  const missing = missingFor(provider, capabilities, blocks, home);
   return {
     providerId: provider.providerId,
     reach: provider.reach,
@@ -214,10 +220,10 @@ export function wayRow(provider: Provider, capabilities: Capabilities, blocks: B
 }
 
 /** The visible ways under "Other ways": three groups, ways that can run first, the recommended way left out. */
-export function otherWays(inventory: Inventory, capabilities: Capabilities, recommendedId: string | null, blocks: Blocks = {}) {
+export function otherWays(inventory: Inventory, capabilities: Capabilities, recommendedId: string | null, blocks: Blocks = {}, home: DataHome = "desktop") {
   const rows = inventory.providers
     .filter((item) => !isDevelopmentOnly(item) && item.providerId !== recommendedId)
-    .map((item) => wayRow(item, capabilities, blocks));
+    .map((item) => wayRow(item, capabilities, blocks, home));
   return groupOrder.map((id) => ({
     id,
     ...groupTitles[id],

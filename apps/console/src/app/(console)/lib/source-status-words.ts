@@ -83,6 +83,10 @@ export interface SourceStatusOptions {
   streams?: readonly StreamManifestEntry[];
 }
 
+export function connectedAccountCountWords(count: number): string {
+  return `${count} connected`;
+}
+
 /** The label of the step that leads to the sync where a security code is entered. */
 export const ENTER_THE_CODE = "Enter the code";
 

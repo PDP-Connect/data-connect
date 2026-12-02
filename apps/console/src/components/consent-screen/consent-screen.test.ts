@@ -23,7 +23,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { clientPublishedLinks, sourceAccountLabel } from "./consent-screen-model.ts";
+import { connectionAccountLabels } from "@pdpp/display";
+import { clientPublishedLinks } from "./consent-screen-model.ts";
 
 const COMPONENT_DIR = fileURLToPath(new URL(".", import.meta.url));
 const APP_DIR = fileURLToPath(new URL("../../app/", import.meta.url));
@@ -43,10 +44,14 @@ const AS_HELPERS_SOURCE = readFileSync(
 );
 
 test("a repeated source name is stripped from the account label", () => {
-  assert.equal(sourceAccountLabel("Amazon", "Amazon - jane.doe@example.com"), "jane.doe@example.com");
-  assert.equal(sourceAccountLabel("Apple Contacts", "Apple Contacts - jane.doe@example.com"), "jane.doe@example.com");
-  assert.equal(sourceAccountLabel("ChatGPT", "alex.roe@example.com"), "alex.roe@example.com");
-  assert.equal(sourceAccountLabel("H-E-B", "HEB - x"), "x");
+  for (const [serviceName, displayName, expected] of [
+    ["Amazon", "Amazon - practice@example.test", "practice@example.test"],
+    ["Apple Contacts", "Apple Contacts - practice@example.test", "practice@example.test"],
+    ["ChatGPT", "practice@example.test", "practice@example.test"],
+    ["H-E-B", "HEB - practice", "practice"],
+  ] as const) {
+    assert.equal(connectionAccountLabels([{ id: "cin_fixture1234", service: serviceName, serviceName, displayName }]).get("cin_fixture1234"), expected);
+  }
 });
 
 test("trust explanation is visible with no extra press", () => {

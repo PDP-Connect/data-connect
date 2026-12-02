@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { addSourceBlockCopy, browserSetupBlock } from "./connect-copy.ts";
+import { addSourceBlockCopy, browserSetupBlock, fileRejectionCopy } from "./connect-copy.ts";
 
 test("each browser readiness reason gives a recovery action or a new check", () => {
   const reasons = ["host_requirement_unmet", "not_implemented", "not_published", "catalog_unavailable", "artifact_invalid", "inspection_unavailable", "not_installed", "runnable", "not_browser_bound"] as const;
@@ -30,4 +30,10 @@ test("an unsupported browser option explains the browser restriction", () => {
     browserSetupBlock("Example (browser session)", "not_implemented").message,
     "This version of DataConnect can't set up browser sign-in for Example.",
   );
+});
+
+test("a recognized export error takes precedence over the run-start fallback", () => {
+  const fallback = "Couldn’t start reading the export";
+  assert.equal(fileRejectionCopy("unexpected_run_error", "Example", fallback), fallback);
+  assert.match(fileRejectionCopy("manual_upload_artifact_not_found", "Example", fallback), /Choose it again/);
 });

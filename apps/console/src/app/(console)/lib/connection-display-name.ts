@@ -1,6 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { formatConnectionDisplayName, isFallbackConnectionLabel } from "@pdpp/display";
+import { connectionAccountLabels, formatConnectionDisplayName } from "@pdpp/display";
 
 /** What `formatConnectionDisplayName` returns when neither the connection nor its service has a name. */
 export const NO_NAME_FALLBACK = "this data source";
@@ -20,32 +20,43 @@ export function connectionDisplayName(
 }
 export interface ConnectionNameRow {
   connection_id: string;
+  connection_account_identity?: string | null;
+  connection_account_label?: string;
+  connection_added_at?: string | null;
   connector_display_name?: string | null;
   connector_id: string;
   display_name: string | null;
 }
-/** Ordinals follow the same inventory order as the source list, including unnamed accounts. */
+
+/** Legacy summary consumers append a caption only when the name needs clarification. */
 export function connectionNameDisambiguators(rows: readonly ConnectionNameRow[]): Map<string, string> {
-  const fallback = (row: ConnectionNameRow) =>
-    isFallbackConnectionLabel({
-      connectorId: row.connector_id,
-      displayName: row.display_name,
-      name: row.connector_display_name,
-    });
-  const counts = new Map<string, number>();
-  for (const row of rows) {
-    if (fallback(row)) {
-      counts.set(row.connector_id, (counts.get(row.connector_id) ?? 0) + 1);
-    }
-  }
-  const ordinals = new Map<string, number>();
+  const labels = sourceAccountLabels(rows);
+  const duplicates = Map.groupBy(rows, row => JSON.stringify([
+    row.connector_id,
+    connectionDisplayName(row.display_name, row.connector_display_name, row.connector_id).toLowerCase().replace(/\s+/gu, " "),
+  ]));
   const result = new Map<string, string>();
-  for (const row of rows) {
-    if ((counts.get(row.connector_id) ?? 0) > 1 && fallback(row)) {
-      const ordinal = (ordinals.get(row.connector_id) ?? 0) + 1;
-      ordinals.set(row.connector_id, ordinal);
-      result.set(row.connection_id, `account ${ordinal}`);
+  for (const group of duplicates.values()) {
+    if (group.length < 2) continue;
+    for (const row of group) {
+      const label = labels.get(row.connection_id);
+      if (label && label !== row.display_name) result.set(row.connection_id, label);
     }
   }
   return result;
+}
+
+export function sourceAccountLabels(rows: readonly ConnectionNameRow[]): Map<string, string> {
+  const labels = connectionAccountLabels(rows.map(row => ({
+    accountIdentity: row.connection_account_identity,
+    addedAt: row.connection_added_at,
+    displayName: row.display_name,
+    id: row.connection_id,
+    service: row.connector_id,
+    serviceName: row.connector_display_name,
+  })));
+  for (const row of rows) {
+    if (row.connection_account_label !== undefined) labels.set(row.connection_id, row.connection_account_label);
+  }
+  return labels;
 }

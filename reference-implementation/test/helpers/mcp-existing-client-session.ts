@@ -1826,7 +1826,7 @@ export async function captureExistingClientContract(
     quiet: true,
     rsPort: 0,
   })
-  const asUrl = `http://localhost:${server.asPort}`
+  const asUrl = `http://127.0.0.1:${server.asPort}`
   const rsUrl = `http://localhost:${server.rsPort}`
   try {
     await seedFixture(asUrl)

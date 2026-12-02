@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import { RecordroomShellWithPalette } from "../components/recordroom-shell-with-palette.tsx";
 import { RemoteAccessSetting } from "../settings/remote-access-setting.tsx";
+import { dataHome } from "../sources/add/data-home.ts";
+import { namedAssistantName, selectedAssistant } from "./assistants.ts";
 import { loadConnect } from "./load-connect.ts";
 import { RefreshConnect } from "./refresh-connect.tsx";
 export const dynamic = "force-dynamic";
@@ -16,7 +18,7 @@ export default async function ConnectPage({ searchParams }: { searchParams: Prom
         initial={model}
         key={`${app || "chooser"}:${request || ""}`}
         practice={process.env.NODE_ENV !== "production" && Boolean(demo)}
-        remoteAccess={<RemoteAccessSetting />}
+        remoteAccess={<RemoteAccessSetting assistantName={namedAssistantName(selectedAssistant(app))} home={dataHome()} />}
       />
     </RecordroomShellWithPalette>
   );
