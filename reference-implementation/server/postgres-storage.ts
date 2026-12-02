@@ -7703,6 +7703,7 @@ async function migratePostgresRenamedConnectorIds(
 }
 
 const RETIRED_SOURCE_FIELD_MIGRATION_ID = "retired_collection_source_ids_v1";
+const RETIRED_SOURCE_FIELD_MAX_PASSES = 5;
 
 async function postgresRetiredSourceFieldIds(client: PoolClient): Promise<string[]> {
   const rows = await client.query<{ connector_id: string; kind: string; manifest: string; record_json: string | null }>(
@@ -7754,7 +7755,7 @@ async function migratePostgresRetiredCollectionSourceField(client: PoolClient): 
     }
   }
   let changedRows = 0;
-  for (;;) {
+  for (let pass = 0; pass < RETIRED_SOURCE_FIELD_MAX_PASSES; pass += 1) {
     for (const connectorId of ids) {
       // One client and per-connector locks require serial transactions.
       // biome-ignore lint/performance/noAwaitInLoops: each transaction must complete before the next begins.
@@ -7816,6 +7817,9 @@ async function migratePostgresRetiredCollectionSourceField(client: PoolClient): 
       // the boot-time scan repairs that row on the next start, even with a receipt.
       ids = await postgresRetiredSourceFieldIds(client);
       if (ids.length > 0) {
+        if (pass === RETIRED_SOURCE_FIELD_MAX_PASSES - 1) {
+          throw new Error(`${RETIRED_SOURCE_FIELD_MIGRATION_ID}: legacy rows were still arriving after ${RETIRED_SOURCE_FIELD_MAX_PASSES} passes`);
+        }
         await client.query("ROLLBACK");
         continue;
       }

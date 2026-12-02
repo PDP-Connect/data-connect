@@ -897,6 +897,30 @@ test("PostgreSQL: activation repair completes while a connector table lock is he
   });
 });
 
+test("PostgreSQL: migration fails when legacy connectors keep arriving", { skip: !configuredPostgresTestUrl }, async () => {
+  assert.ok(configuredPostgresTestUrl);
+  await withTemporaryPostgresDatabase({ closeConnections: closePostgresStorage, connectionString: configuredPostgresTestUrl,
+    databaseName: `pdpp_test_identity_move_${Date.now().toString(36)}_${Math.random().toString(16).slice(2, 10)}`, templateName: null }, async (databaseUrl) => {
+    initDb(":memory:");
+    try {
+      await initPostgresStorage({ backend: "postgres", databaseUrl });
+      const fixture = oldActivationFixture("top");
+      await postgresQuery("DELETE FROM storage_migration_ledger WHERE migration_id='retired_collection_source_ids_v1'");
+      await postgresQuery("INSERT INTO connectors(connector_id,manifest) VALUES($1,$2::jsonb)", [KEY, fixture.canonical]);
+      await postgresQuery(`CREATE FUNCTION insert_repeated_legacy() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN IF length(OLD.connector_id) < 14 THEN
+          INSERT INTO connectors(connector_id,manifest) VALUES (OLD.connector_id || 'x', OLD.manifest);
+        END IF; RETURN NEW; END $$`);
+      await postgresQuery("CREATE TRIGGER insert_repeated_legacy AFTER UPDATE ON connectors FOR EACH ROW EXECUTE FUNCTION insert_repeated_legacy()");
+      await assert.rejects(() => bootstrapPostgresSchema(), /retired_collection_source_ids_v1.*legacy rows were still arriving/);
+      const rows = await postgresQuery<{ total: string; legacy: string }>("SELECT count(*) AS total, count(*) FILTER (WHERE manifest::text LIKE '%legacy_source_ids%') AS legacy FROM connectors");
+      assert.deepEqual(rows.rows[0], { total: "6", legacy: "1" });
+      const receipt = await postgresQuery("SELECT status FROM storage_migration_ledger WHERE migration_id='retired_collection_source_ids_v1'");
+      assert.equal(receipt.rowCount, 0);
+    } finally { await closePostgresStorage(); closeDb(); }
+  });
+});
+
 test("PostgreSQL: migration processes a legacy connector inserted after its initial scan", { skip: !configuredPostgresTestUrl }, async () => {
   assert.ok(configuredPostgresTestUrl);
   await withTemporaryPostgresDatabase({ closeConnections: closePostgresStorage, connectionString: configuredPostgresTestUrl,
