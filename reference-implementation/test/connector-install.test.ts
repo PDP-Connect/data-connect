@@ -2977,7 +2977,7 @@ test("a kept catalog is served as not fresh when the registry cannot be reached"
     });
     const first = await service.catalogView?.();
     assert.equal(first?.fresh, true);
-    assert.equal(contexts[0]?.bounded, false);
+    assert.equal(contexts[0]?.bounded, true);
     online = false;
     const second = await service.catalogView?.();
     assert.equal(second?.fresh, false);
@@ -3044,7 +3044,7 @@ test("a pinned-core reach failure falls back, a pinned-core verification failure
   }
 });
 
-test("with no kept catalog an unreachable registry still fails, with the full retry ladder", async () => {
+test("with no kept catalog an unreachable registry fails after a bounded catalog read", async () => {
   const dataDir = mkdtempSync(join(tmpdir(), "pdpp-catalog-offline-"));
   try {
     const contexts: Array<{ bounded: boolean } | undefined> = [];
@@ -3053,7 +3053,7 @@ test("with no kept catalog an unreachable registry still fails, with the full re
       throw new TypeError("fetch failed");
     });
     await assert.rejects(() => service.catalogView?.() ?? Promise.resolve(), /fetch failed/);
-    assert.equal(contexts[0]?.bounded, false);
+    assert.equal(contexts[0]?.bounded, true);
   } finally {
     rmSync(dataDir, { force: true, recursive: true });
   }
@@ -3310,7 +3310,7 @@ for (const concurrentRead of [false, true]) {
       const installed = await service.install(entry.connector_id, entry.digest);
       await read;
       assert.equal(installed.digest, entry.digest);
-      assert.deepEqual(contexts, concurrentRead ? [false, true, false] : [false, false]);
+      assert.deepEqual(contexts, concurrentRead ? [true, true, false] : [true, false]);
     } finally { rmSync(dataDir, { force: true, recursive: true }); }
   });
 }

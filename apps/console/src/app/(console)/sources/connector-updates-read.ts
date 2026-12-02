@@ -23,7 +23,6 @@ export { existingSourcesByConnectorCatalog, getConnectorInstallSnapshot };
  * take tens of seconds, and the page stream stays open until this read ends.
  */
 export const UPDATES_READ_DEADLINE_MS = 3000;
-export const ADD_SOURCE_READ_DEADLINE_MS = 10_000;
 
 export function withinDeadline<T>(read: Promise<T>, deadlineMs: number): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;

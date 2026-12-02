@@ -3,8 +3,6 @@
 
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { ReferenceServerUnreachableError } from "../../lib/owner-token.ts";
-import { ADD_SOURCE_READ_DEADLINE_MS, withinDeadline } from "../connector-updates-read.ts";
-import { ServerReadTimeoutError } from "../../lib/server-read.ts";
 import { readAddSourceCatalog } from "./add-source-catalog-read.ts";
 import { AddSourceTask } from "./add-source-header.tsx";
 import { StateMark } from "../../components/state-mark.tsx";
@@ -25,15 +23,15 @@ export default async function AddSourcePage({ searchParams }: { searchParams: Pr
   let model: ReturnType<typeof buildAddSourceList>;
   let notFresh: Awaited<ReturnType<typeof readAddSourceCatalog>>["catalogNotFresh"];
   try {
-    const read = await withinDeadline(readAddSourceCatalog({ boundedCatalog: true, checkKeyStorage: true }), ADD_SOURCE_READ_DEADLINE_MS);
+    const read = await readAddSourceCatalog({ boundedCatalog: true, checkKeyStorage: true });
     notFresh = read.catalogNotFresh;
     model = buildAddSourceList(read);
   } catch (err) {
-    if (err instanceof ServerReadTimeoutError || err instanceof ReferenceServerUnreachableError || isDeterministicSourcesReadError(err)) {
+    if (err instanceof ReferenceServerUnreachableError || isDeterministicSourcesReadError(err)) {
       return (
         <RecordroomShellWithPalette>
           <AddSourceTask>
-            <AddSourceLoadFailed reason={err instanceof ServerReadTimeoutError ? "registry_unreachable" : undefined} />
+            <AddSourceLoadFailed />
           </AddSourceTask>
         </RecordroomShellWithPalette>
       );

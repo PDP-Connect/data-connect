@@ -21,7 +21,7 @@ let failingRoutes: Record<string, number> = {};
 let failureBody = "not served";
 /** Milliseconds the fake server waits before answering a route suffix. */
 let routeDelays: Record<string, number> = {};
-let catalogNeverResolves = false;
+let catalogFetch: (() => Promise<Response>) | undefined;
 
 mock.module("server-only", { namedExports: {} });
 mock.module("./verify-session.ts", { namedExports: { verifyDashboardSession: async () => undefined } });
@@ -45,7 +45,7 @@ mock.module("./owner-token.ts", {
 });
 globalThis.fetch = (async (url: string | URL | Request) => {
   const path = String(url);
-  if (catalogNeverResolves && path.includes("/connector-install/catalog")) return await new Promise<Response>(() => {});
+  if (catalogFetch && path.includes("/connector-install/catalog")) { return await catalogFetch(); }
   const delay = Object.entries(routeDelays).find(([suffix]) => path.endsWith(suffix));
   if (delay) {
     await new Promise((resolve) => setTimeout(resolve, delay[1]));
@@ -232,7 +232,7 @@ test("a busy catalog without saved results keeps known services and shows a fail
       lifecycleFor: () => ({ catalog: null, installed: null }),
     });
     assert.equal(model.rows.length, 2, "services already known to the server survive a busy catalog read");
-    const html = renderToStaticMarkup(createElement(AppRouterContext.Provider, { value: { refresh() {} } as never },
+    const html = renderToStaticMarkup(createElement(AppRouterContext.Provider, { value: { refresh: () => undefined } as never },
       createElement(AddSourceList, { model, query: "" }),
     ));
     assert.match(html, /data-testid="add-source-row-claude-code"/);
@@ -246,29 +246,63 @@ test("a busy catalog without saved results keeps known services and shows a fail
   }
 });
 
-test("Add Source shows the internet instruction when its catalog never answers", async (t) => {
-  const { default: Page } = await import("../sources/add/page.tsx");
-  const { CommandPaletteProvider } = await import("../components/command-palette.tsx");
-  catalogNeverResolves = true;
-  t.mock.timers.enable({ apis: ["setTimeout"] });
-  try {
-    const pending = Page({ searchParams: Promise.resolve({}) });
-    await new Promise(resolve => setImmediate(resolve));
-    t.mock.timers.tick(10_000);
-    const html = renderToStaticMarkup(createElement(AppRouterContext.Provider, { value: { refresh() {} } as never }, createElement(CommandPaletteProvider, null, await pending)));
-    assert.ok(html.includes("DataConnect needs the internet to add a data source. Check your connection, then try again."));
-    assert.ok(html.includes("Try again"));
-  } finally { catalogNeverResolves = false; }
-});
-
 test("Add Source shows the internet instruction immediately when the registry is unreachable", async (t) => {
   const { default: Page } = await import("../sources/add/page.tsx");
   const { CommandPaletteProvider } = await import("../components/command-palette.tsx");
   failingRoutes = { "/catalog?bounded=1": 503 };
   t.mock.timers.enable({ apis: ["setTimeout"] });
   try {
-    const html = renderToStaticMarkup(createElement(AppRouterContext.Provider, { value: { refresh() {} } as never }, createElement(CommandPaletteProvider, null, await Page({ searchParams: Promise.resolve({}) }))));
+    const html = renderToStaticMarkup(createElement(AppRouterContext.Provider, { value: { refresh: () => undefined } as never }, createElement(CommandPaletteProvider, null, await Page({ searchParams: Promise.resolve({}) }))));
     assert.ok(html.includes("DataConnect needs the internet to add a data source. Check your connection, then try again."));
     assert.ok(html.includes("Try again"));
   } finally { failingRoutes = {}; }
+});
+
+test("repeated loading pages share a ten-second deadline and Try again starts a new one", async (t) => {
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { createConnectorInstallService, createFileConnectorInstallStore, isRegistryUnreachable } = await import(new URL("../../../../../../reference-implementation/server/connector-install/index.ts", import.meta.url).href);
+  const { waitForCatalogRead } = await import(new URL("../../../../../../reference-implementation/server/connector-readiness.ts", import.meta.url).href);
+  const { default: Page } = await import("../sources/add/page.tsx");
+  const { CommandPaletteProvider } = await import("../components/command-palette.tsx");
+  const dir = mkdtempSync(join(tmpdir(), "catalog-page-deadline-"));
+  let starts = 0;
+  const service = createConnectorInstallService({ dataDir: dir, store: createFileConnectorInstallStore(dir), registerManifest: async () => undefined, catalogLoader: async () => { starts += 1; return await new Promise(() => undefined); } });
+  catalogFetch = async () => {
+    try {
+      const view = await waitForCatalogRead(service.catalogView());
+      return Response.json(view === "loading" ? { object: "connector_install_catalog", data: [], catalog_loading: true } : { object: "connector_install_catalog", data: view.entries, fresh: view.fresh }, { status: view === "loading" ? 202 : 200 });
+    } catch (error) {
+      if (!isRegistryUnreachable(error)) { throw error; }
+      return new Response("registry_unreachable", { status: 503 });
+    }
+  };
+  const page = () => Page({ searchParams: Promise.resolve({}) });
+  const render = (element: React.ReactElement) => renderToStaticMarkup(createElement(AppRouterContext.Provider, { value: { refresh: () => undefined } as never }, createElement(CommandPaletteProvider, null, element)));
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const first = page();
+    await new Promise(resolve => setImmediate(resolve));
+    t.mock.timers.tick(5000);
+    assert.ok(render(await first).includes("Checking what can be installed"));
+    t.mock.timers.tick(500);
+    const second = page();
+    await new Promise(resolve => setImmediate(resolve));
+    t.mock.timers.tick(4500);
+    const failed = render(await second);
+    assert.ok(failed.includes("DataConnect needs the internet to add a data source. Check your connection, then try again."));
+    assert.ok(failed.includes("Try again"));
+    assert.equal(starts, 1);
+    const retry = page();
+    await new Promise(resolve => setImmediate(resolve));
+    t.mock.timers.tick(5000);
+    assert.ok(render(await retry).includes("Checking what can be installed"));
+    assert.equal(starts, 2);
+    t.mock.timers.tick(500);
+    const retrySecond = page();
+    await new Promise(resolve => setImmediate(resolve));
+    t.mock.timers.tick(4500);
+    assert.ok(render(await retrySecond).includes("DataConnect needs the internet to add a data source. Check your connection, then try again."));
+  } finally { catalogFetch = undefined; rmSync(dir, { recursive: true, force: true }); }
 });

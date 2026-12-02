@@ -129,9 +129,10 @@ export interface ConnectorCatalogView {
  * Comparable clients fall back after one failed attempt of 5-60 s, 30 s typical
  * (Home Assistant, HACS, Homebrew, apt, dnf); divan/software-supply-chain/
  * when-a-remote-add-on-registry-is-unreachable-shipping-clients-keep-the-last-good-local-catalog-...
- * Used only when a kept catalog exists; installs keep the full retry ladder.
+ * Limits a refresh when a kept catalog exists; installs keep the full retry ladder.
  */
 export const CATALOG_FALLBACK_WAIT_MS = 12_000;
+const CATALOG_OFFER_WAIT_MS = 10_000;
 
 /**
  * After a refresh fails to reach the registry, serve the kept catalog at once
@@ -1070,7 +1071,7 @@ export function createConnectorInstallService(options: {
   readonly dataDir?: string;
   readonly store?: ConnectorInstallStore;
   readonly catalogLoader?: (context?: {
-    /** True when a kept catalog exists: make one attempt and give up fast. */
+    /** True for bounded catalog views: make one attempt and give up fast. */
     readonly bounded: boolean;
   }) => Promise<readonly ConnectorCatalogEntry[] | ConnectorCatalogSnapshot>;
   /** Test seam for the in-memory catalog read window. */
@@ -1140,13 +1141,16 @@ export function createConnectorInstallService(options: {
         return { entries: kept.entries, fetchedAt: kept.fetchedAt, fresh: false };
       }
       let loaded: readonly ConnectorCatalogEntry[] | ConnectorCatalogSnapshot;
+      let waitMs = bounded || (kept && !requireFresh) ? fallbackWaitMs : null;
+      if (bounded && !requireFresh) {
+        waitMs = Math.min(fallbackWaitMs, CATALOG_OFFER_WAIT_MS);
+      }
       try {
         loaded = await withinCatalogWait(
-          (bounded) =>
-            options.catalogLoader
-              ? options.catalogLoader({ bounded })
-              : loadCatalogFromPinnedCore(rollbackFloor, bounded),
-          bounded || (kept && !requireFresh) ? fallbackWaitMs : null
+          (isBounded, deadlineSignal) => options.catalogLoader
+            ? options.catalogLoader({ bounded: isBounded })
+            : loadCatalogFromPinnedCore(rollbackFloor, isBounded, waitMs, bounded && !requireFresh ? deadlineSignal : undefined),
+          waitMs
         );
       } catch (error) {
         // Only "could not reach the registry" falls back. A verification
@@ -1238,7 +1242,7 @@ export function createConnectorInstallService(options: {
     if (verifiedCatalog && Date.now() < verifiedCatalog.refreshAt) {
       return verifiedCatalog.view;
     }
-    return await refreshCatalog();
+    return await refreshCatalog(false, true);
   };
   const catalog = async (): Promise<readonly ConnectorCatalogEntry[]> => (await catalogView()).entries;
   const freshCatalog = async (lockedInstallSignal?: AbortSignal): Promise<readonly ConnectorCatalogEntry[]> => {
@@ -1816,13 +1820,14 @@ class CatalogWaitExpiredError extends Error {
   }
 }
 
-async function withinCatalogWait<T>(run: (bounded: boolean) => Promise<T>, waitMs: number | null): Promise<T> {
+async function withinCatalogWait<T>(run: (bounded: boolean, signal?: AbortSignal) => Promise<T>, waitMs: number | null): Promise<T> {
   if (waitMs === null) return run(false);
   let timer: ReturnType<typeof setTimeout> | undefined;
+  const controller = new AbortController();
   const expired = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new CatalogWaitExpiredError(waitMs)), waitMs);
+    timer = setTimeout(() => { controller.abort(); reject(new CatalogWaitExpiredError(waitMs)); }, waitMs);
   });
-  const work = run(true);
+  const work = run(true, controller.signal);
   work.catch(() => undefined);
   try {
     return await Promise.race([work, expired]);
@@ -1867,14 +1872,17 @@ export function isRegistryUnreachable(error: unknown): boolean {
 
 async function loadCatalogFromPinnedCore(
   lastAcceptedGeneratedAt: string | null,
-  bounded = false
+  bounded = false,
+  waitMs: number | null = null,
+  signal?: AbortSignal
 ): Promise<ConnectorCatalogSnapshot> {
   const core = await loadPinnedCore();
   const value = (await core.fetchCatalog({
     identity: core.DEFAULT_OCI_SIGSTORE_CERTIFICATE_IDENTITY,
     registry: "ghcr.io",
-    // One attempt, each request bounded, when a kept catalog can stand in.
-    ...(bounded ? { retryOptions: { attempts: 1 }, timeoutMs: CATALOG_FALLBACK_WAIT_MS } : {}),
+    // Catalog views use one attempt; fresh installs retain their retry policy.
+    ...(bounded ? { retryOptions: { attempts: 1 }, timeoutMs: waitMs ?? CATALOG_FALLBACK_WAIT_MS } : {}),
+    ...(signal ? { fetchImpl: (url: string | URL | Request, init?: RequestInit) => fetch(url, { ...init, signal: init?.signal ? AbortSignal.any([signal, init.signal]) : signal }) } : {}),
     ...(lastAcceptedGeneratedAt ? { lastAcceptedGeneratedAt } : {}),
   })) as { catalog?: { generated_at?: string; connectors?: unknown[] } };
   const connectors = value.catalog?.connectors;
