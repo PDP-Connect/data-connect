@@ -110,3 +110,8 @@ export function trustedRsResource(base: string): string {
 export function trustedMcpResource(base: string): string {
 	return `${base}/mcp`;
 }
+
+/** What every caller answers when `resolveTrustedResourceBase` returns null. */
+export const RESOURCE_UNCONFIGURED_CODE = "resource_unconfigured";
+export const RESOURCE_UNCONFIGURED_MESSAGE =
+	"This server has no trustworthy address for itself. Set RS_PUBLIC_URL (or PDPP_REFERENCE_ORIGIN) to an https URL; plain http is accepted only on loopback.";
