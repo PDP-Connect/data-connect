@@ -4,9 +4,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useEffect, useState } from "react";
-import { buttonClass } from "../components/button.tsx";
 import { createReadErrorBoundary, type ReadErrorProps } from "../components/read-error-boundary.tsx";
-import { RecordroomShellWithPalette } from "../components/recordroom-shell-with-palette.tsx";
+import { ErrorFrame, ErrorPage } from "../components/error-frame.tsx";
 import { ListLoadingSkeleton } from "../components/route-loading.tsx";
 import { readLastRecordsReadAt } from "./last-known-read.ts";
 import { shouldRetrySourcesReadError } from "./read-error-classification.ts";
@@ -57,22 +56,13 @@ function SourcesRecovering() {
   );
 }
 
-const serverChecks = (
-  <a className={buttonClass({ tone: "outlined" })} href="/deployment">
-    Server checks
-  </a>
-);
-
 const SourcesReadError = createReadErrorBoundary("Data sources", {
   loading: <SourcesRecovering />,
-  secondaryAction: serverChecks,
 });
 
 export default function SourcesError(props: ReadErrorProps) {
   return (
-    <RecordroomShellWithPalette>
-      <SourcesErrorContent {...props} />
-    </RecordroomShellWithPalette>
+    <SourcesErrorContent {...props} />
   );
 }
 
@@ -88,13 +78,14 @@ function SourcesErrorContent({ error, reset }: ReadErrorProps) {
   // Deterministic request rejections skip the quiet retry window.
   if (!shouldRetry) {
     return (
-      <div className="rr-s-toast" data-tone="error" role="alert">
-        <p>
-          The reference server rejected this request. If the console and reference server image revisions do not match,
-          redeploy both from the same revision. Then reload this page.
-        </p>
-        {serverChecks}
-      </div>
+      <ErrorFrame>
+        <ErrorPage
+          description="The server turned this request down. If DataConnect was just updated, reload the page."
+          error={error}
+          onRetry={reset}
+          pageName="Data sources"
+        />
+      </ErrorFrame>
     );
   }
 

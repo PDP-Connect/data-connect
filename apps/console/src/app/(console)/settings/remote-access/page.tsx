@@ -4,6 +4,7 @@ import type { Metadata } from "next"
 import { TaskPage } from "../../components/page-kinds.tsx"
 import { RecordroomShellWithPalette } from "../../components/recordroom-shell-with-palette.tsx"
 import { getProductIdentity } from "../../lib/product-identity.ts"
+import { desktopRestartOffer } from "../desktop-restart.ts"
 import { RemoteAccessPractice } from "../remote-access-practice.tsx"
 import { RemoteAccessSetting } from "../remote-access-setting.tsx"
 import { ServerRemoteAccess } from "../server-remote-access.tsx"
@@ -27,7 +28,7 @@ export default async function RemoteAccessPage({ searchParams }: { searchParams?
       ) : practice ? (
         <RemoteAccessPractice appVersion={identity.version} frame={{ title: "Remote access", trail: settingsTrail("Remote access") }} name={practice.name} />
       ) : (
-        <RemoteAccessSetting appVersion={identity.version} frame={{ title: "Remote access", trail: settingsTrail("Remote access") }} />
+        <RemoteAccessSetting appVersion={identity.version} restart={desktopRestartOffer()} frame={{ title: "Remote access", trail: settingsTrail("Remote access") }} />
       )}
     </RecordroomShellWithPalette>
   )

@@ -47,7 +47,7 @@ import { bindDrawerDrag } from "./drawer-drag.ts";
 
 export type { NavGroup, NavItem, NavSection } from "./navigation.ts";
 export { NAV_GROUPS, NAV_ITEMS } from "./navigation.ts";
-import { NAV_GROUPS, type NavItem, type NavSection } from "./navigation.ts";
+import { isDeveloperPagePath, NAV_GROUPS, type NavItem, type NavSection } from "./navigation.ts";
 
 const NAV_ICONS = { home: Home, database: Database, compass: Compass, apps: AppWindow, settings: Settings2, chat: MessageSquare };
 
@@ -78,9 +78,8 @@ function isConnectSourceSetupRoute(pathname: string): boolean {
 // noun off root, so an exact match is required for the root and a prefix match
 // (segment-boundary aware) for the rest.
 export function isNavItemActive(href: string, pathname: string): boolean {
-  if (pathname.startsWith("/deployment/tokens")) {
-    if (href === "/deployment") return false;
-    if (href === "/settings") return true;
+  if (isDeveloperPagePath(pathname)) {
+    return href === "/settings";
   }
   if (href === "/") {
     return pathname === "/";
@@ -99,8 +98,6 @@ export function navSectionForPathname(pathname: string): NavSection | null {
     path.startsWith("/sources/") ||
     path === "/syncs" ||
     path.startsWith("/syncs/") ||
-    path === "/device-exporters" ||
-    path.startsWith("/device-exporters/") ||
     path === "/schedules" ||
     path.startsWith("/schedules/") ||
     isConnectSourceSetupRoute(path)
@@ -113,8 +110,6 @@ export function navSectionForPathname(pathname: string): NavSection | null {
   if (
     path === "/grants" ||
     path.startsWith("/grants/") ||
-    path === "/event-subscriptions" ||
-    path.startsWith("/event-subscriptions/") ||
     path === "/audit" ||
     path.startsWith("/audit/")
   ) {
@@ -125,8 +120,7 @@ export function navSectionForPathname(pathname: string): NavSection | null {
     path.startsWith("/settings/") ||
     path === "/notifications" ||
     path.startsWith("/notifications/") ||
-    path === "/deployment" ||
-    path.startsWith("/deployment/")
+    isDeveloperPagePath(path)
   ) {
     return "settings";
   }
