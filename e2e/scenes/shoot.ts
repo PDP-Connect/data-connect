@@ -311,6 +311,10 @@ async function capture(
                 await seeded.readAsApp(token, readStream)
               }
             }
+            if (scenePage.file) {
+              const { name, mimeType, text } = scenePage.file
+              await page.locator('input[type="file"]').setInputFiles({ buffer: Buffer.from(text), mimeType, name })
+            }
             if (scenePage.press) await page.getByRole("button", { exact: true, name: scenePage.press }).click()
             await waitForSceneText(page, scenePage.expect)
           }

@@ -342,6 +342,10 @@ export async function seedScene(scene: Scene, stack: Stack, context: BrowserCont
     try {
       await page.goto(`${stack.baseUrl}${step.path}`, { waitUntil: "networkidle" })
       for (const [label, value] of Object.entries(step.fill)) await page.getByLabel(label, { exact: false }).first().fill(value)
+      if (step.file) {
+        const { name, mimeType, text } = step.file
+        await page.locator('input[type="file"]').setInputFiles({ buffer: Buffer.from(text), mimeType, name })
+      }
       await Promise.all([
         page.waitForURL(url => !url.pathname.startsWith(step.path.split("?")[0]!), { timeout: 30_000 }),
         page.getByRole("button", { name: step.button }).click(),

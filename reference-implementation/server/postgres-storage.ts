@@ -2085,6 +2085,22 @@ async function bootstrapPostgresSchemaOnce({
         ON acquisition_batches(owner_subject_id, connector_id, artifact_sha256)
         WHERE artifact_sha256 IS NOT NULL;
 
+      CREATE TABLE IF NOT EXISTS manual_import_sets (
+        set_id TEXT PRIMARY KEY,
+        owner_subject_id TEXT NOT NULL,
+        connector_id TEXT NOT NULL REFERENCES connectors(connector_id) ON DELETE CASCADE,
+        set_hash TEXT NOT NULL,
+        connection_id TEXT REFERENCES connector_instances(connector_instance_id) ON DELETE CASCADE,
+        run_id TEXT UNIQUE,
+        expires_at TEXT NOT NULL,
+        released INTEGER NOT NULL DEFAULT 0,
+        cleaned INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_manual_import_sets_active_hash
+        ON manual_import_sets(owner_subject_id, connector_id, set_hash) WHERE released = 0;
+      CREATE INDEX IF NOT EXISTS idx_manual_import_sets_connection
+        ON manual_import_sets(connection_id);
+
       CREATE TABLE IF NOT EXISTS manual_upload_artifacts (
         artifact_id TEXT PRIMARY KEY,
         owner_subject_id TEXT NOT NULL,
@@ -7694,6 +7710,15 @@ async function migratePostgresRenamedConnectorIds(
       // A ledger write failure must not hide the original migration error.
     }
     throw err;
+  }
+  if (result.deferred) {
+    const reason = describeConnectorIdRename(result)!;
+    await blockPostgresMigration(client, CONNECTOR_ID_RENAME_MIGRATION_ID, {
+      error: reason,
+      nowIso: new Date().toISOString(),
+    });
+    log(`[PDPP] ${reason}`);
+    return;
   }
   await completePostgresMigration(client, CONNECTOR_ID_RENAME_MIGRATION_ID, { nowIso: new Date().toISOString() });
   const summary = describeConnectorIdRename(result);

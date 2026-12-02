@@ -9,6 +9,7 @@ import { emitSpineEvent } from "../lib/spine.ts";
 import { getDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
 import { CREDENTIAL_ENCRYPTION_KEY_ENV } from "../server/stores/credential-encryption.ts";
+import { prepareManualImportRun } from "../server/stores/manual-import-set-store.ts";
 import { createBrowserArtifactFixtures, setBrowserHostCapability } from "./helpers/browser-artifact-fixtures.ts";
 
 // Integration coverage for the owner-session static-secret SETUP-STATUS route —
@@ -317,7 +318,8 @@ async function ingest(
   connectorId: string,
   connectionId: string,
   stream: string,
-  records: Array<{ id: string; emitted_at: string; [key: string]: unknown }>
+  records: Array<{ id: string; emitted_at: string; [key: string]: unknown }>,
+  runId?: string
 ): Promise<JsonResult> {
   const lines = records
     .map((record) => JSON.stringify({ data: record, emitted_at: record.emitted_at, key: record.id }))
@@ -325,7 +327,8 @@ async function ingest(
   const url =
     `${rsUrl}/v1/ingest/${encodeURIComponent(stream)}` +
     `?connector_id=${encodeURIComponent(connectorId)}` +
-    `&connector_instance_id=${encodeURIComponent(connectionId)}`;
+    `&connector_instance_id=${encodeURIComponent(connectionId)}` +
+    (runId ? `&run_id=${encodeURIComponent(runId)}` : "");
   return fetchJson(url, {
     body: lines,
     headers: { Authorization: `Bearer ${ownerToken}`, "Content-Type": "application/x-ndjson" },
@@ -856,7 +859,7 @@ test("active static-secret source without draft binding still surfaces credentia
   });
 });
 
-test("manual/upload setup status shows committed acquisition-batch counts after ingest", async () => {
+test("manual/upload setup status shows committed acquisition-batch counts after the associated run ingests", async () => {
   await withOpenServer(async ({ asUrl, rsUrl }) => {
     await registerConnector(asUrl, "google_maps");
     const cookie = "";
@@ -866,7 +869,7 @@ test("manual/upload setup status shows committed acquisition-batch counts after 
     assert.equal(created.status, 201, created.text);
     const connectionId = requireString(created.body.connection_id, "created.body.connection_id");
 
-    const ingested = await ingest(rsUrl, ownerToken, "google-maps", connectionId, "timeline_points", [
+    const points = [
       {
         emitted_at: "2024-06-05T13:45:22.000Z",
         id: "point_1",
@@ -876,8 +879,26 @@ test("manual/upload setup status shows committed acquisition-batch counts after 
         source_kind: "raw_location",
         timestamp: "2024-06-05T13:45:22.000Z",
       },
-    ]);
+    ];
+    const unrelated = await ingest(rsUrl, ownerToken, "google-maps", connectionId, "timeline_points", points);
+    assert.equal(unrelated.status, 200, unrelated.text);
+    const checked = await getStatus(asUrl, cookie, connectionId);
+    assert.equal(subObject(checked.body, "import_receipt").status, "validated");
+    assert.equal(subObject(checked.body, "import_receipt").accepted_count, 0);
+
+    const run = await prepareManualImportRun({
+      connectionId,
+      ownerSubjectId: OWNER_SUBJECT_ID,
+      setId: requireString(created.body.batch_id, "created.body.batch_id"),
+    });
+    assert.ok(run?.start);
+    getDb()
+      .prepare(`INSERT INTO run_history(run_id, connector_instance_id, connector_id, source_json, status, started_at)
+                VALUES (?, ?, 'google-maps', '{}', 'running', '2026-06-10T00:00:00.000Z')`)
+      .run(run.runId, connectionId);
+    const ingested = await ingest(rsUrl, ownerToken, "google-maps", connectionId, "timeline_points", points, run.runId);
     assert.equal(ingested.status, 200, ingested.text);
+    await emitTerminalRunEvent("google-maps", run.runId, "succeeded", { records_emitted: 1 }, connectionId);
 
     const active = await getStatus(asUrl, cookie, connectionId);
     assert.equal(active.status, 200, active.text);

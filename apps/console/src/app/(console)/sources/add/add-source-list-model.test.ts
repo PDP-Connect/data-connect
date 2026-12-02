@@ -103,7 +103,7 @@ test("a service with no package and no registration is not listed", () => {
   assert.equal(isConnectableEntry({ ...chase, registrationStatus: undefined }, { catalog: null, installed: null }, false), false);
 });
 
-test("fresh Core offers install-before-proof only for supported or preview local collectors", () => {
+test("fresh Core offers install-before-proof for supported or preview local collectors", () => {
   // Latest signed catalog entries, normalized by Core; a fresh image has no
   // registered manifests, templates, or installed packages to supply proof yet.
   const packages: ConnectorInstallCatalogEntry[] = [
@@ -157,6 +157,42 @@ test("fresh Core offers install-before-proof only for supported or preview local
       catalog: { ...state.catalog!, bindings: { filesystem: { available: false } } },
     }, false), false);
   }
+});
+
+test("a fresh signed file source offers import and waits for the installed setup declaration", () => {
+  const archive = {
+    connector_id: "archive",
+    connector_key: "archive",
+    digest: "sha256:13687c6441cede6b6a50169f9d66c28878bdb1212c694c4152896612453f5d68",
+    display_name: "Archive",
+    latest: true,
+    setup_modality: "manual_or_upload",
+    tier: "supported",
+    version: "1.0.0",
+    bindings: { filesystem: { required: true } },
+  } satisfies ConnectorInstallCatalogEntry;
+  const [entry] = buildOwnerConnectorCatalog([], [], [archive]);
+  assert.ok(entry);
+  assert.equal(entry.disposition, "manual_upload_pending");
+  const [lifecycle] = Object.values(buildConnectorInstallLifecycleByConnector([archive], []));
+  assert.ok(lifecycle);
+  const model = buildAddSourceList({
+    catalog: [entry],
+    existingAccountsUnavailable: false,
+    catalogTransientlyUnavailable: false,
+    existingConnectionIds: {},
+    lifecycleFor: () => lifecycle,
+  });
+  assert.deepEqual(model.rows[0]?.action, { href: "/sources/add/archive", label: "Import a file" });
+  const card = sourceSetupCardModel(entry, lifecycle, false);
+  assert.equal(card.packageNeedsInstall, true);
+  assert.equal(card.setupAction, null, "install before opening a form that needs the full declaration");
+  assert.equal(isConnectableEntry({ ...entry, registrationStatus: "registered" }, lifecycle, false), false);
+  assert.equal(isConnectableEntry(entry, { ...lifecycle, catalog: null }, false), false);
+  assert.equal(isConnectableEntry(entry, {
+    ...lifecycle,
+    catalog: { ...archive, bindings: { filesystem: { available: false } } },
+  }, false), false);
 });
 
 test("preview permits install-before-proof, but development and unknown tiers do not", () => {

@@ -82,8 +82,7 @@ function hasAddPath(
   catalogTransientlyUnavailable: boolean,
   card: SourceSetupCardModel,
 ): boolean {
-  // A fresh local collector gets its setup proof from the installed package.
-  if (sourceSetupAction(entry) === null && !(entry.disposition === "local_collector_unproven" && !card.noSetupPath)) {
+  if (sourceSetupAction(entry) === null && !card.setupAwaitsPackage) {
     return false;
   }
   if (!catalogTransientlyUnavailable && isUninstallableCatalogEntry(entry, lifecycle)) {

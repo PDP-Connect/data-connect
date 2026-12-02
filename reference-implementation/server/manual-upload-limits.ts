@@ -27,6 +27,8 @@
  * validation.
  */
 
+export const MAX_MANUAL_IMPORT_FILES = 100;
+
 const DEFAULT_MANUAL_UPLOAD_MAX_BYTES = 24 * 1024 * 1024 * 1024;
 
 export function manualUploadMaxBytes(): number {
