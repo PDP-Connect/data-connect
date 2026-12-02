@@ -67,6 +67,7 @@ test("the optional saved sign-in fields are marked invalid and linked to the ale
       checkboxName: "save",
       errorId: "connect-error",
       fields: [{ autocomplete: null, label: "Password", name: "pw", placeholder: null, required: false, secret: true, type: "password" }],
+      home: "server",
       initiallySaving: true,
       name: "Venmo",
     })
@@ -96,7 +97,7 @@ test("a field's long help sits behind 'More help', not a second 'Where to find i
 
 test("optional sign-in capture starts unchecked and promises no automatic login", () => {
   const html = renderToStaticMarkup(
-    React.createElement(OptionalSignIn, { checkboxName: "save_credentials", fields: [], name: "Example" }),
+    React.createElement(OptionalSignIn, { checkboxName: "save_credentials", fields: [], home: "server", name: "Example" }),
   );
   assert.match(html, /type="checkbox"/);
   assert.doesNotMatch(html, /checked|automatically log|automatically sign/i);

@@ -116,7 +116,7 @@ test("an ordinary direct link to an otherwise ready development service shows a 
   read = transientRead({ catalog: [{ ...ynab, publicTier: "development" }], catalogTransientlyUnavailable: false });
   const { default: ConnectServicePage } = await page;
   const html = renderToStaticMarkup(await ConnectServicePage({ params: Promise.resolve({ connector: "ynab" }) }));
-  assert.match(html, /This version of DataConnect can&#x27;t add YNAB\./);
+  assert.match(html, /YNAB is still in testing here\./);
   assert.match(html, /Choose another service/);
   assert.doesNotMatch(html, /getting-ready/);
 });
@@ -129,8 +129,10 @@ test("when the server cannot store keys, the direct setup page keeps the service
   });
   const { default: ConnectServicePage } = await page;
   const html = renderToStaticMarkup(await ConnectServicePage({ params: Promise.resolve({ connector: "ynab" }) }));
-  assert.match(html, /This server can&#x27;t save your sign-in key yet\./);
-  assert.match(html, /PDPP_CREDENTIAL_ENCRYPTION_KEY_FILE/);
+  assert.match(html, /This server is not set up to store sign-in keys yet\./);
+  // The setting name sits behind "Technical details".
+  assert.match(html, /<details[^>]*><summary>Technical details<\/summary>.*PDPP_CREDENTIAL_ENCRYPTION_KEY_FILE/);
+  assert.doesNotMatch(html.split("<details")[0] ?? "", /PDPP_CREDENTIAL_ENCRYPTION_KEY_FILE/);
   assert.match(html, /Open setup guide/);
   assert.match(html, />Check again</);
 });

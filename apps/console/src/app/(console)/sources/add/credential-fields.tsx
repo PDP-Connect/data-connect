@@ -7,6 +7,7 @@ import { fieldLabelWords, splitHelpText } from "./credential-help.ts";
 import { IcInput } from "@pdpp/brand-react";
 import { useState } from "react";
 import { signInCopy } from "./connect-copy.ts";
+import type { DataHome } from "./data-home.ts";
 import { Field } from "../../components/field.tsx";
 
 /** One field the service names, as the server describes it. */
@@ -84,6 +85,7 @@ export function OptionalSignIn({
   checkboxName,
   errorId,
   fields,
+  home,
   initiallySaving = false,
   name,
 }: {
@@ -91,6 +93,8 @@ export function OptionalSignIn({
   /** Set when the form was rejected: the id of the alert that says why. */
   errorId?: string | undefined;
   fields: readonly CredentialFieldSpec[];
+  /** Where the saved sign-in lives, in the same words as the top of the page. */
+  home: DataHome;
   initiallySaving?: boolean;
   name: string;
 }) {
@@ -111,7 +115,7 @@ export function OptionalSignIn({
       {saving ? (
         <>
           <CredentialFields errorId={errorId} fields={fields} idPrefix="sign-in" required={false} />
-          <p className="rr-g-second">{signInCopy.storage(name)}</p>
+          <p className="rr-g-second">{signInCopy.storage(name, home)}</p>
         </>
       ) : null}
     </div>

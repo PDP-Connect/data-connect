@@ -17,6 +17,7 @@ import { isIP } from "node:net";
 import { tmpdir } from "node:os";
 import { join as joinPath } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { stringifyForJsonl } from "@pdpp/connector-protocol";
 import {
   type ConnectorProtocolCapability,
   HOST_BLOB_CAPABILITY,
@@ -3494,7 +3495,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
     ...(startRecoveryOnly ? { recovery_only: true } : {}),
   };
   reportRuntimeStart(
-    () => writeChildStdin(`${JSON.stringify(startMsg)}\n`, "start"),
+    () => writeChildStdin(stringifyForJsonl(startMsg), "start"),
     onProgress,
     childStdinClosedReason,
     startDetailGapAdmission
@@ -6424,12 +6425,12 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
         streams: request.streams ?? startScope.streams.map((stream) => stream.name),
       });
       const accepted = writeChildStdin(
-        `${JSON.stringify({
+        stringifyForJsonl({
           detail_gaps: page.detailGaps,
           reference_only: true,
           request_id: request.requestId,
           type: "DETAIL_GAPS_PAGE_RESPONSE",
-        })}\n`,
+        }),
         "detail_gaps_page_response"
       );
       onProgress({
@@ -6558,7 +6559,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       if (msg.kind === "otp") {
         completedOtpInteractionRequestIds.add(interactionRequestId);
       }
-      if (!writeChildStdin(`${JSON.stringify({ ...response, status: responseStatus })}\n`, "interaction_response")) {
+      if (!writeChildStdin(stringifyForJsonl({ ...response, status: responseStatus }), "interaction_response")) {
         onProgress({ phase: "interaction_response", reason: childStdinClosedReason, type: "connector_stdin_closed" });
       }
       pendingInteractionViolationReject = null;

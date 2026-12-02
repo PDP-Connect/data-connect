@@ -30,11 +30,11 @@ function build(existing: Record<string, readonly string[]> = {}, catalog: readon
 }
 
 // Design "Page 1" / "Rows with no way to connect: Not listed".
-test("the list shows only services that can be connected, A to Z", () => {
+test("the list shows only services that can be connected: sign-in, key, file, then another computer, A to Z within each", () => {
   const model = build();
   assert.deepEqual(
-    model.rows.map((row) => row.displayName),
-    ["Amazon", "Apple Health", "Chase", "Claude Code", "YNAB"]
+    model.rows.map((row) => `${row.group}:${row.displayName}`),
+    ["sign-in:Amazon", "sign-in:Chase", "key:YNAB", "file:Apple Health", "other-computer:Claude Code"]
   );
   assert.equal(model.rows.some((row) => row.connectorKey === whoop.connectorKey), false);
   assert.deepEqual(model.blocked.map((row) => row.displayName), ["WHOOP"]);
@@ -347,7 +347,7 @@ test("known missing key storage blocks a key service before its package download
     lifecycleFor: () => notInstalled("ynab"),
   });
   assert.equal(model.rows.length, 0);
-  assert.equal(model.blocked[0]?.block?.message, "This server can't save your sign-in key yet.");
+  assert.equal(model.blocked[0]?.block?.message, "This server is not set up to store sign-in keys yet.");
   assert.equal(model.blocked[0]?.block?.links[0]?.label, "Open setup guide");
 });
 
