@@ -40,6 +40,7 @@ test("Home shows three app names and reading times, then links to the remaining 
     name: `Practice app ${index}`,
     reads: "9 data sources",
     lastRead: index === 0 ? null : `${index} hours ago`,
+    ...(index === 0 ? { endSoon: "Ends today at 16:40" } : {}),
   }));
   data.allAppsLink = "All 8 apps";
   const html = renderToStaticMarkup(React.createElement(StandingOverview, { data }));
@@ -48,6 +49,7 @@ test("Home shows three app names and reading times, then links to the remaining 
   assert.doesNotMatch(html, PRACTICE_APP_3_PRIVATE_SOURCE_NAME_RE);
   assert.match(html, ALL_APPS_RE);
   assert.match(html, HAS_NOT_READ_ANYTHING_YET_RE);
+  assert.match(html, /9 data sources · Has not read anything yet · Ends today at 16:40/);
   assert.match(html, EIGHT_APPS_CAN_READ_YOUR_DATA_RE);
   assert.ok(html.includes("9 data sources · read 2 hours ago"));
   // First-answer brief C: adjacent shared groups own the gap between records and sources.

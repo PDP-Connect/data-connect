@@ -1,12 +1,14 @@
 "use client";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import type { PersonClock } from "../history/day-cut.ts";
 import { Row, RowList } from "../components/row.tsx";
 import { useState } from "react";
 import type { AppAccess } from "./app-access.ts";
 import { appRowData } from "./app-rows.tsx";
 export function AppAccessList({
   apps,
+  clock,
   demo,
   now,
   stopped = false,
@@ -14,6 +16,7 @@ export function AppAccessList({
   markUnverified = false,
 }: {
   apps: readonly AppAccess[];
+  clock?: PersonClock | null;
   demo?: string;
   now: number;
   stopped?: boolean;
@@ -26,7 +29,7 @@ export function AppAccessList({
   const visible = stopped && !showAll ? filtered.slice(0, 5) : filtered;
   return (
     <>
-      <RowList rows={visible.map((app) => appRowData(app, { demo, now, stopped, markUnverified }))} />
+      <RowList rows={visible.map((app) => appRowData(app, { clock, demo, now, stopped, markUnverified }))} />
       {stopped && filtered.length > 5 && !showAll ? (
         <Row name={`Show all ${filtered.length}`} onClick={() => setShowAll(true)} />
       ) : null}

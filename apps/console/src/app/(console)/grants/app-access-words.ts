@@ -76,11 +76,28 @@ export function appHomeReadingLine(scope: string, lastRead: string | null): stri
   return `${scope} · ${lastRead ? `read ${lastRead}` : "Has not read anything yet"}`;
 }
 
-export function appAccessEndLine(expiresAt: string | null, clock: PersonClock, now = Date.now()): string {
+export function appAccessEndLine(expiresAt: string | null, clock: PersonClock, now = Date.now(), includeYear = true): string {
   if (expiresAt === null) return "No scheduled end date";
   if (!Number.isFinite(Date.parse(expiresAt))) return "";
   const endOffset = personOffsetAt(expiresAt, clock);
   const nowOffset = personOffsetAt(now, clock);
-  const date = personDay(expiresAt, endOffset) === personDay(now, nowOffset) ? "today" : personDate(expiresAt, endOffset);
+  const date = personDay(expiresAt, endOffset) === personDay(now, nowOffset) ? "today" : personDate(expiresAt, endOffset, includeYear);
   return `Ends ${date} at ${clockLabel(expiresAt, endOffset)}`;
+}
+
+/** First live data-source permission that will stop within the coming week. */
+export function appAccessEndingSoon(app: Pick<AppAccess, "state" | "sourceAccess">, clock: PersonClock | null | undefined, now: number): string {
+  if (!clock || app.state !== "reading") return "";
+  const cutoff = now + 7 * 86_400_000;
+  let nearest: string | null = null;
+  let nearestTime = Infinity;
+  for (const source of app.sourceAccess) {
+    if (!source.in_force || !source.expires_at) continue;
+    const end = Date.parse(source.expires_at);
+    if (end > now && end <= cutoff && end < nearestTime) {
+      nearest = source.expires_at;
+      nearestTime = end;
+    }
+  }
+  return nearest ? appAccessEndLine(nearest, clock, now, false) : "";
 }

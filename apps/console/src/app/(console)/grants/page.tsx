@@ -4,6 +4,9 @@ import { buttonClass } from "../components/button.tsx";
 import { ListPage } from "../components/page-kinds.tsx";
 import { EmptyRows, RowGroup, type ListGroupData } from "../components/row.tsx";
 import Link from "next/link";
+import { cookies } from "next/headers";
+import { DayCut } from "../history/day-cut-client.tsx";
+import { DAY_COOKIE, TIME_ZONE_COOKIE, reportedPersonClock } from "../history/day-cut.ts";
 import { unstable_rethrow } from "next/navigation";
 import { StateMark } from "../components/state-mark.tsx";
 import { RecordroomShellWithPalette } from "../components/recordroom-shell-with-palette.tsx";
@@ -29,10 +32,12 @@ export default async function AppsPage({
   async function denyPracticeAction() {
     "use server";
   }
-  const [{ apps, approvals, connectorDetailsUnavailable }, refusedApp] = await Promise.all([
+  const [{ apps, approvals, connectorDetailsUnavailable }, refusedApp, store] = await Promise.all([
     loadApps(demo),
     !query.approval_error && query.refused_request ? loadRefusedApp(query.refused_request) : null,
+    cookies(),
   ]);
+  const clock = reportedPersonClock(store.get(DAY_COOKIE)?.value, store.get(TIME_ZONE_COOKIE)?.value);
   const waiting = new Map<string, typeof approvals>();
   for (const approval of approvals) {
     const app = apps.find((item) => item.state !== "waiting" && item.clientIds.includes(approval.client_id || ""));
@@ -61,6 +66,7 @@ export default async function AppsPage({
   };
   return (
     <RecordroomShellWithPalette>
+      <DayCut />
       <ListPage
         action={(
           <Link className={buttonClass({ tone: empty ? "filled" : "outlined" })} href="/connect">
@@ -85,6 +91,7 @@ export default async function AppsPage({
         {!empty && (apps.length > 0 || approvals.length > 0 || keys.length > 0) ? (
           <AppsGroups
             apps={apps}
+            clock={clock}
             fullAccess={fullAccess}
             demo={demo}
             now={now}

@@ -10,7 +10,7 @@ import { loadHomeSourcePages } from "./lib/home-source-pages.ts";
 import { kindSentencesFor } from "./lib/kind-sentence.ts";
 import { historySourcesOf } from "./history/source-names.ts";
 import { DayCut } from "./history/day-cut-client.tsx";
-import { DAY_COOKIE, reportedPersonOffset } from "./history/day-cut.ts";
+import { DAY_COOKIE, TIME_ZONE_COOKIE, personOffsetAt, reportedPersonClock } from "./history/day-cut.ts";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
@@ -163,7 +163,7 @@ function stripScheme(url: string): string {
 
 type HomeTimeline = { kind: "data"; read: SafeRead<Awaited<ReturnType<typeof liveDashboardDataSource.listExploreTimeline>> | null> } | { kind: "error"; error: unknown };
 
-async function HomeRecentRecords({ timeline, sources, hiddenKinds, now, timezoneOffset }: { timeline: Promise<HomeTimeline>; sources: HomeInputs["sourcePage"]["sources"]; hiddenKinds: NonNullable<ComponentProps<typeof NewRecords>["hiddenKinds"]>; now: number; timezoneOffset: number | null }) {
+async function HomeRecentRecords({ timeline, sources, hiddenKinds, now, timezoneOffset, timeZone }: { timeline: Promise<HomeTimeline>; sources: HomeInputs["sourcePage"]["sources"]; hiddenKinds: NonNullable<ComponentProps<typeof NewRecords>["hiddenKinds"]>; now: number; timezoneOffset: number | null; timeZone?: string }) {
   const settled = await timeline;
   if (settled.kind === "error") throw settled.error;
   const page = settled.read.value;
@@ -172,7 +172,7 @@ async function HomeRecentRecords({ timeline, sources, hiddenKinds, now, timezone
   // A failed read of the kinds' names only leaves bare titles as they were.
   const kindSentences = recent.value.length === 0 ? undefined : (await safeRead("kind_names", async () =>
     kindSentencesFor(await liveDashboardDataSource.listConnectorManifests(), recent.value), new Map<string, string>())).value;
-  return <NewRecords entries={recent.value} failed={recent.issue !== null} hiddenKinds={hiddenKinds} kindSentences={kindSentences} now={now} sources={historySourcesOf(sources)} timezoneOffset={timezoneOffset} />;
+  return <NewRecords entries={recent.value} failed={recent.issue !== null} hiddenKinds={hiddenKinds} kindSentences={kindSentences} now={now} sources={historySourcesOf(sources)} timezoneOffset={timezoneOffset} timeZone={timeZone} />;
 }
 
 export default async function DashboardPage({
@@ -206,9 +206,10 @@ export default async function DashboardPage({
     })(),
     cookies(),
   ]);
-  const offset = reportedPersonOffset(cookieStore.get(DAY_COOKIE)?.value);
+  const clock = reportedPersonClock(cookieStore.get(DAY_COOKIE)?.value, cookieStore.get(TIME_ZONE_COOKIE)?.value);
+  const offset = clock ? personOffsetAt(inputs.now.getTime(), clock) : null;
   const timezoneOffset = offset === null ? null : -offset;
-  const data = buildHomeViewModel({ ...inputs, offset });
+  const data = buildHomeViewModel({ ...inputs, offset, clock });
   const host = stripScheme(origin);
   const skipped = cookieStore.get("dc-setup-skipped")?.value === "1";
   const setup = !skipped && needsHomeSetup({
@@ -228,7 +229,7 @@ export default async function DashboardPage({
           </RowGroup>
         </div>
       }>
-        <HomeRecentRecords timeline={timeline} hiddenKinds={today.hiddenTodayKinds} sources={inputs.sourcePage.sources} now={inputs.now.getTime()} timezoneOffset={timezoneOffset} />
+        <HomeRecentRecords timeline={timeline} hiddenKinds={today.hiddenTodayKinds} sources={inputs.sourcePage.sources} now={inputs.now.getTime()} timezoneOffset={timezoneOffset} timeZone={clock?.timeZone} />
       </Suspense>
     </div>
   );

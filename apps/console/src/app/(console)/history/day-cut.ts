@@ -29,6 +29,12 @@ export function reportedPersonOffset(value: string | undefined): number | null {
   const offset = value === undefined || value.trim() === "" ? NaN : Number(value);
   return Number.isInteger(offset) && Math.abs(offset) <= 840 ? offset : null;
 }
+export function reportedPersonClock(offsetValue?: string, zoneValue?: string): PersonClock | null {
+  const offset = reportedPersonOffset(offsetValue);
+  const timeZone = personTimeZone(zoneValue);
+  return offset === null && !timeZone ? null : { offset: offset ?? 0, timeZone };
+}
+
 export function personOffset(value: string | undefined, serverOffset = -new Date().getTimezoneOffset()): number {
   return reportedPersonOffset(value) ?? serverOffset;
 }
@@ -81,6 +87,6 @@ export function startedAgo(at: string, now = Date.now()): string {
 }
 
 /** Absolute dates first use the same day cut as the reader's history. */
-export function personDate(at: string | number, offset: number): string {
-  return new Date(`${personDay(at,offset)}T12:00:00Z`).toLocaleDateString("en-GB", {day:"numeric",month:"short",year:"numeric",timeZone:"UTC"});
+export function personDate(at: string | number, offset: number, includeYear = true): string {
+  return new Date(`${personDay(at,offset)}T12:00:00Z`).toLocaleDateString("en-GB", {day:"numeric",month:"short",year:includeYear ? "numeric" : undefined,timeZone:"UTC"});
 }

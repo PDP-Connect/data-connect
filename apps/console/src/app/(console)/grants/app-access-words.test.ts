@@ -73,3 +73,22 @@ test("a live permission names its actual deadline in the reader's time", async (
   assert.equal(appAccessEndLine("2026-12-04T02:00:00Z", { offset: -360 }, now), "Ends 3 Dec 2026 at 20:00");
   assert.equal(appAccessEndLine(null, { offset: -360 }, now), "No scheduled end date");
 });
+
+test("near deadlines use the actual time zone at expiry and a seven-day cutoff", async () => {
+  const { appAccessEndingSoon } = await import("./app-access-words.ts");
+  const { buildAppPractice } = await import("./app-practice.ts");
+  const [app] = buildAppPractice("one").apps;
+  assert.ok(app);
+  const [source] = app.sourceAccess;
+  assert.ok(source);
+  const now = Date.parse("2026-03-07T14:00:00Z");
+  const clock = { offset: -360, timeZone: "America/Chicago" };
+  const render = (expires_at: string, in_force = true) =>
+    appAccessEndingSoon({ ...app, sourceAccess: [{ ...source, expires_at, in_force }] }, clock, now);
+  assert.equal(render("2026-03-07T22:40:00Z"), "Ends today at 16:40");
+  assert.equal(render("2026-03-08T15:00:00Z"), "Ends 8 Mar at 10:00");
+  assert.equal(render("2026-03-14T14:00:00Z"), "Ends 14 Mar at 09:00");
+  assert.equal(render("2026-03-14T14:00:00.001Z"), "");
+  assert.equal(render("2026-03-07T14:00:00Z"), "");
+  assert.equal(render("2026-03-08T15:00:00Z", false), "");
+});

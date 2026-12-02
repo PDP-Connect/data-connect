@@ -5,7 +5,7 @@ import { sourceRecordCount } from "../../lib/source-record-count.ts";
 
 import { formatRelative, humanizeFieldLabel } from "@pdpp/display";
 import { appConnectionIds, appNamesByClientId, appSourceName, groupGrantAccessByApp, pendingApprovalAppName, UNKNOWN_APP_NAME } from "../../grants/app-access.ts";
-import { appAccessLines, appReadableSourceCount, pendingClientLine } from "../../grants/app-access-words.ts";
+import { appAccessEndingSoon, appAccessLines, appReadableSourceCount, pendingClientLine } from "../../grants/app-access-words.ts";
 import { DAMAGED_REQUEST_LINE } from "../../grants/damaged-request-words.ts";
 import type {
   AppAccess,
@@ -17,7 +17,7 @@ import type {
   TraceSummary,
 } from "../../lib/ref-client.ts";
 import { sourceAccountLabels, sourceConnectionDisplayName } from "../../lib/connection-display-name.ts";
-import { personDay } from "../../history/day-cut.ts";
+import { personDay, type PersonClock } from "../../history/day-cut.ts";
 import { lastSuccessfulSync } from "../../lib/schedule-words.ts";
 import { isUpToDateRow, type SourceStatusWords, sourceStatusWords } from "../../lib/source-status-words.ts";
 import { joinHuman } from "../../lib/join-human.ts";
@@ -106,6 +106,7 @@ export interface HomeAppRow {
   href: string;
   id: string;
   lastRead: string | null;
+  endSoon?: string;
   name: string;
   reads: string;
 }
@@ -175,6 +176,7 @@ export interface HomeInputs extends HomeReads {
   now: Date;
   reloadHref: string;
   offset?: number | null;
+  clock?: PersonClock | null;
 }
 
 interface PreparedSource extends HomeSourceRow {
@@ -367,12 +369,14 @@ export function buildHomeViewModel(input: HomeInputs): HomeData {
   const apps = input.grantsFailed ? [] : appGroups
     .filter((app) => app.state === "reading").map((app) => {
       const access = appAccessLines(app);
+      const endSoon = appAccessEndingSoon(app, input.clock, input.now.getTime());
       return {
         href: input.hrefs.grant(app.hrefId),
         id: app.hrefId,
         name: app.name,
         reads: access.length === 1 ? access[0]! : appReadableSourceCount(appConnectionIds(app).size),
         lastRead: relativeWhen(app.lastRead, input.now),
+        ...(endSoon ? { endSoon } : {}),
       };
     });
   const activeTokenCount = input.ownerClients.reduce((sum, client) => sum + Math.max(0, client.active_token_count), 0);

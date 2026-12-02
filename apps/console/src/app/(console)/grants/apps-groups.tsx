@@ -1,6 +1,7 @@
 "use client";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import type { PersonClock } from "../history/day-cut.ts";
 import { Text } from "@pdpp/brand-react";
 import Link from "next/link";
 import { FilterBox } from "../components/filter-box.tsx";
@@ -17,12 +18,14 @@ import { Button } from "../components/button.tsx";
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: The three access states share one filter and one removal state; keeping the composition together makes their boundaries visible.
 export function AppsGroups({
   apps,
+  clock,
   demo,
   fullAccess,
   now,
   waiting,
 }: {
   apps: AppAccess[];
+  clock?: PersonClock | null;
   /** The Full access keys, drawn under the filter so one box searches every group. */
   fullAccess?: ListGroupData;
   demo?: string;
@@ -92,7 +95,7 @@ export function AppsGroups({
               label={`Can read your data${reading.length > 5 ? ` · ${reading.length}` : ""}`}
               note={unverifiedNormal ? "DataConnect couldn’t confirm who runs these apps. If you don’t recognise one, remove its access." : undefined}
             >
-              <AppAccessList apps={recent} demo={demo} markUnverified={markUnverified} now={now} query={query} />
+              <AppAccessList apps={recent} clock={clock} demo={demo} markUnverified={markUnverified} now={now} query={query} />
             </RowGroup>
           ) : null}
           {unused.length ? (
@@ -138,7 +141,7 @@ export function AppsGroups({
                       </Button>
                     </div>
                   ) : null}
-                  {choosing ? sortedUnused.filter(matches).map(app=><Row control={<input aria-label={`Remove ${app.name}`} checked={selected.includes(app.hrefId)} id={`remove-${app.hrefId}`} onChange={event=>setSelected(previous=>event.target.checked?[...previous,app.hrefId]:previous.filter(id=>id!==app.hrefId))} type="checkbox" value={app.hrefId} />} htmlFor={`remove-${app.hrefId}`} key={app.hrefId} name={`${app.name}${app.place && app.place !== "no address given" ? ` · ${app.place}` : ""}`} />) : <AppAccessList apps={sortedUnused} demo={demo} markUnverified={markUnverified} now={now} query={query} />}
+                  {choosing ? sortedUnused.filter(matches).map(app=><Row control={<input aria-label={`Remove ${app.name}`} checked={selected.includes(app.hrefId)} id={`remove-${app.hrefId}`} onChange={event=>setSelected(previous=>event.target.checked?[...previous,app.hrefId]:previous.filter(id=>id!==app.hrefId))} type="checkbox" value={app.hrefId} />} htmlFor={`remove-${app.hrefId}`} key={app.hrefId} name={`${app.name}${app.place && app.place !== "no address given" ? ` · ${app.place}` : ""}`} />) : <AppAccessList apps={sortedUnused} clock={clock} demo={demo} markUnverified={markUnverified} now={now} query={query} />}
                 </RowGroup>
               ) : null}
             </>
