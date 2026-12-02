@@ -21,6 +21,7 @@ export interface ScriptedTurn {
 	hang?: boolean;
 	/** Report an error instead of finishing. */
 	error?: string;
+	errorCode?: "context-length-exceeded";
 	errorSource?: "diagnostic" | "provider";
 	/** The model's thinking, streamed before its text. */
 	reasoning?: string[];
@@ -74,6 +75,7 @@ export function createScriptedModel(plan: ScriptedPlan, name = "scripted") {
 			}
 			if (turn.error) {
 				yield {
+					...(turn.errorCode ? { code: turn.errorCode } : {}),
 					message: turn.error,
 					source: turn.errorSource ?? "provider",
 					type: "error",

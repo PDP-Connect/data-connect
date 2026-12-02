@@ -1174,6 +1174,29 @@ test("continuation keeps streamed reasoning separate from the answer", async () 
 	assert.deepEqual(result.parts.map((p) => `${p.type}:${"text" in p ? p.text : ""}`), ["text:first", "reasoning:thinking", "text: second"]);
 });
 
+test("a continuation memory failure keeps the answer and reports the recovery action", async () => {
+	const { harness } = harnessFor(
+		[{ cutOff: true, text: ["First answer"] }, { error: "limit", errorCode: "context-length-exceeded" }],
+		createFakeMcp({ tools: [] }).fetch,
+	);
+	const result = await ask(harness, "q");
+	assert.equal(result.status, "error");
+	assert.match(result.message ?? "", /memory.*Clear the thread/);
+	assert.equal(result.parts.filter((p) => p.type === "text").map((p) => p.text).join(""), "First answer");
+});
+
+test("a continuation provider failure keeps the answer and reports the provider error", async () => {
+	const { harness } = harnessFor(
+		[{ cutOff: true, text: ["First answer"] }, { error: "private provider detail" }],
+		createFakeMcp({ tools: [] }).fetch,
+	);
+	const result = await ask(harness, "q");
+	assert.equal(result.status, "error");
+	assert.equal(result.failureCode, "provider_error");
+	assert.doesNotMatch(result.message ?? "", /private provider detail/);
+	assert.equal(result.parts.filter((p) => p.type === "text").map((p) => p.text).join(""), "First answer");
+});
+
 test("continuation trims only exact overlap of at least 20 characters and discards failed partials", async () => {
 	const original = "Beginning: abcdefghijklmnopqrst";
 	for (const [more, expected] of [

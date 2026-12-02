@@ -167,6 +167,19 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 		return snapshot();
 	};
 
+	function finishFailure(failure: NonNullable<TurnResult["failure"]>): Snapshot {
+		if (failure.message === DOWNLOAD_DECLINED_MESSAGE) {
+			return finish("error", failure.message);
+		}
+		if (failure.code === "context-length-exceeded") {
+			return finish("error", "The conversation no longer fits in the model's memory. Clear the thread and ask again.");
+		}
+		if (failure.code === PROVIDER_ERROR_CODE) {
+			return finish("error", PROVIDER_ERROR_MESSAGE, undefined, "provider_error");
+		}
+		return finish("error", failureSentence("unknown"), failure.message, "model_error");
+	}
+
 	yield snapshot();
 	let tools: ToolSpec[] = [];
 	let toolsShown: ToolSpec[] = [];
@@ -211,20 +224,7 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 				return;
 			}
 			if (turn.failure) {
-				if (turn.failure.message === DOWNLOAD_DECLINED_MESSAGE) {
-					yield finish("error", turn.failure.message);
-				} else if (turn.failure.code === "context-length-exceeded") {
-					yield finish("error", "The conversation no longer fits in the model's memory. Clear the thread and ask again.");
-				} else if (turn.failure.code === PROVIDER_ERROR_CODE) {
-					yield finish("error", PROVIDER_ERROR_MESSAGE, undefined, "provider_error");
-				} else {
-					yield finish(
-						"error",
-						failureSentence("unknown"),
-						turn.failure.message,
-						"model_error",
-					);
-				}
+				yield finishFailure(turn.failure);
 				return;
 			}
 			if (signal.aborted) {
@@ -249,6 +249,12 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 					if (signal.aborted) {
 						messages.push({ content: text + more.text, role: "assistant" });
 						yield finish("stopped");
+						return;
+					}
+					if (more.failure) {
+						exchange.parts.splice(continuationStart);
+						messages.push({ content: text, role: "assistant" });
+						yield finishFailure(more.failure);
 						return;
 					}
 					if (!more.failure && more.calls.length === 0) {
