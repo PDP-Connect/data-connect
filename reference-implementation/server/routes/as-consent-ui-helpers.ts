@@ -2885,8 +2885,8 @@ ${hiddenInputs(csrfHidden, ui)}<input type="hidden" name="request_uri" value="${
   return renderConsentActionPair([allowAction, denyAction].join("\n"), pending.reviewRevision ? renderReviewedConfirmation() : "", summary);
 }
 
-function renderApprovalCopies(app: string, ui: ConsentUiRenderer, retention: string[] = []): string {
-  return [approvalCopies(app), ...new Set(retention.filter(Boolean))]
+function renderApprovalCopies(app: string, ui: ConsentUiRenderer, retention: string[] = [], keep = approvalCopies(app)): string {
+  return [keep, ...new Set(retention.filter(Boolean))]
     .map(sentence => `<p class="pdpp-body"><bdi>${ui.escapeHtml(sentence)}</bdi></p>`).join("");
 }
 
@@ -2894,6 +2894,7 @@ export function renderHostedMcpDecisionReview(
   input: {
     client: ConsentClientDisplay;
     duration: string;
+    keep: string;
     sources: ConsentSummarySource[];
     hidden: Array<{ name: string; value: string }>;
     returnTo: string;
@@ -2901,10 +2902,10 @@ export function renderHostedMcpDecisionReview(
   providerName: string,
   ui: ConsentUiRenderer
 ): string {
-  const { client, duration, hidden, returnTo, sources } = input;
+  const { client, duration, hidden, keep, returnTo, sources } = input;
   const title = approvalHeadline(client.displayName, sources.map(source => source.service || source.name));
   const actions = ui.renderActionRow([
-    { action: "/oauth/authorize/mcp-package", hidden, label: approvalLabels.allow, method: "POST", variant: "primary" },
+    { action: "/oauth/authorize/mcp-package/confirm", hidden, label: approvalLabels.allow, method: "POST", variant: "primary" },
     { action: "/oauth/authorize/mcp-package/cancel", hidden, label: approvalLabels.deny, method: "POST", variant: "ghost" },
   ]);
   return ui.renderHostedDocument({
@@ -2913,7 +2914,7 @@ export function renderHostedMcpDecisionReview(
       renderSingleConsentIdentity(client, ui, "", approvalReturnTo(hostLabelFromClientId(returnTo))),
       renderConsentKinds(sources, ui),
       renderApprovalDuration(duration, ui),
-      renderAfterYouAllow(renderApprovalCopies(client.displayName, ui, [buildHostedMcpRetentionSentence(client.displayName)])),
+      renderAfterYouAllow(renderApprovalCopies(client.displayName, ui, [buildHostedMcpRetentionSentence(client.displayName)], keep)),
       renderConsentActionPair(actions),
     ].join("\n"),
     consoleStyle: true,
