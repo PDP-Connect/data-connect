@@ -989,8 +989,8 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
     // learns of them only from the run that finishes. They apply only to the
     // state, scope and connector they were saved against.
     const scanResumeBasis = hashCanonicalJson({
-      artifact_digest: config.connector.artifactDigest ?? null,
       args: config.connector.args,
+      artifact_digest: config.connector.artifactDigest ?? null,
       command: config.connector.command,
       connector_id: config.connector.connector_id,
       scope: collectorScopeFingerprint(declaredScope),
