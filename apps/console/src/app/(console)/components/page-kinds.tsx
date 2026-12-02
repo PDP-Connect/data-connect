@@ -67,7 +67,7 @@ function Trail({ items }: { items: readonly Crumb[] }) {
       <p className="rr-g-page__trail">
         {items.map((item, index) => (
           <span key={`${item.href ?? "here"}:${item.label}`}>
-            {item.href ? <Link href={item.href}>{item.label}</Link> : <span>{item.label}</span>}
+            {item.href ? <Link href={item.href}>{item.label}</Link> : <span aria-current={index === items.length - 1 ? "page" : undefined}>{item.label}</span>}
             {index < items.length - 1 ? <span aria-hidden="true"> / </span> : null}
           </span>
         ))}
