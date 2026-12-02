@@ -126,3 +126,12 @@ test("a matching lookahead alone can supply one more record", () => {
   assert.ok(html.includes("and 1 more from Mail"));
   assert.ok(!html.includes("Next mail"));
 });
+
+test("a long timeline source label keeps its full text available", () => {
+  const label = "Archive for weekly purchases and games across family accounts. ".repeat(3);
+  const html = renderToStaticMarkup(React.createElement(NewRecords, {
+    entries: [{ ...entry("first", "2026-11-29T12:00:00Z"), connectionDisplayName: label }],
+    failed: false, now: Date.parse("2026-11-29T13:00:00Z"), timezoneOffset: 0,
+  }));
+  assert.ok(html.includes(`title="${label}"`), "the full source label remains reachable after truncation");
+});

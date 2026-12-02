@@ -1,7 +1,10 @@
+import { Suspense, type ComponentProps, type CSSProperties } from "react";
+import { RowGroup } from "./components/row.tsx";
+import "./home-records.css";
 import { cookies } from "next/headers";
 import { HomeSetup } from "./components/views/home-setup.tsx";
 import { needsHomeSetup } from "./components/views/setup-state.ts";
-import { HOME_RECORD_SAMPLE } from "./components/views/new-records.tsx";
+import { HOME_RECORD_SAMPLE, NewRecords } from "./components/views/new-records.tsx";
 import { presentTimelineRecords } from "@pdpp/operator-ui/explore/explore-data-assembler";
 import { readPersonOffset } from "./history/server-day.ts";
 // Copyright The PDP-Connect Contributors
@@ -153,6 +156,17 @@ function stripScheme(url: string): string {
   return url.replace(/^https?:\/\//, "");
 }
 
+type HomeTimeline = { kind: "data"; read: SafeRead<Awaited<ReturnType<typeof liveDashboardDataSource.listExploreTimeline>> | null> } | { kind: "error"; error: unknown };
+
+async function HomeRecentRecords({ timeline, sources, hiddenKinds, now, timezoneOffset }: { timeline: Promise<HomeTimeline>; sources: HomeInputs["sourcePage"]["sources"]; hiddenKinds: NonNullable<ComponentProps<typeof NewRecords>["hiddenKinds"]>; now: number; timezoneOffset: number }) {
+  const settled = await timeline;
+  if (settled.kind === "error") throw settled.error;
+  const page = settled.read.value;
+  const recent = page === null ? { value: [], issue: settled.read.issue }
+    : await safeRead("recent_records", () => presentTimelineRecords(page.data, sources, liveDashboardDataSource), []);
+  return <NewRecords entries={recent.value} failed={recent.issue !== null} hiddenKinds={hiddenKinds} now={now} timezoneOffset={timezoneOffset} />;
+}
+
 export default async function DashboardPage({
   searchParams,
 }: {
@@ -160,23 +174,22 @@ export default async function DashboardPage({
 }) {
   const params = await searchParams;
   const demoValue = typeof params.demo === "string" ? params.demo : undefined;
-  const demoAllowed = process.env.NODE_ENV !== "production";
-  let inputs: HomeInputs;
-  let notice: string | undefined;
-
-  if (demoAllowed && demoValue) {
-    const { buildDemoInputs, isDemoScenario } = await import("./components/views/standing-demo-data.ts");
-    const scenario = isDemoScenario(demoValue) ? demoValue : "calm";
-    inputs = buildDemoInputs(scenario, HREFS);
-    notice = `Seeded demo · ${scenario} state · fictional data`;
-  } else {
-    inputs = await loadHomeInputs(params);
-  }
-
-  const offset = await readPersonOffset();
-  const data = buildHomeViewModel({...inputs,offset});
-  const host = stripScheme(
-    await (async () => {
+  const demo = process.env.NODE_ENV !== "production" && demoValue ? demoValue : undefined;
+  const timeline: Promise<HomeTimeline> = demo ? Promise.resolve({ kind: "data", read: { value: null, issue: null } })
+    : safeRead<Awaited<ReturnType<typeof liveDashboardDataSource.listExploreTimeline>> | null>("recent_records", () => liveDashboardDataSource.listExploreTimeline({ limit: HOME_RECORD_SAMPLE + 1 }), null)
+      .then(read => ({ kind: "data" as const, read }), error => ({ kind: "error" as const, error }));
+  const contextRead = (async () => {
+    if (demo) {
+      const { buildDemoInputs, isDemoScenario } = await import("./components/views/standing-demo-data.ts");
+      const scenario = isDemoScenario(demo) ? demo : "calm";
+      return { inputs: buildDemoInputs(scenario, HREFS), notice: `Seeded demo · ${scenario} state · fictional data` };
+    }
+    return { inputs: await loadHomeInputs(params), notice: undefined };
+  })();
+  const [{ inputs, notice }, offset, origin, cookieStore] = await Promise.all([
+    contextRead,
+    readPersonOffset(),
+    (async () => {
       try {
         return await getReferencePublicOrigin();
       } catch (err) {
@@ -184,24 +197,35 @@ export default async function DashboardPage({
         return "this server";
       }
     })(),
-  );
-
-  const skipped = (await cookies()).get("dc-setup-skipped")?.value === "1";
+    cookies(),
+  ]);
+  const data = buildHomeViewModel({...inputs,offset});
+  const host = stripScheme(origin);
+  const skipped = cookieStore.get("dc-setup-skipped")?.value === "1";
   const setup = !skipped && needsHomeSetup({
     noSources: data.firstRun || data.noSources,
     everAllowed: Boolean(inputs.appRegistrations?.length || inputs.grants.length),
     activeToken: data.activeTokenCount > 0,
     known: !data.dataSourceError && !data.appError && !data.summaryError,
   });
-  const recent = setup ? { value: [], issue: null } : await safeRead("recent_records", async () => {
-    const page = await liveDashboardDataSource.listExploreTimeline({ limit: HOME_RECORD_SAMPLE + 1 });
-    return presentTimelineRecords(page.data, inputs.sourcePage.sources, liveDashboardDataSource);
-  }, []);
   const todayChoices: TodayKindChoices = setup ? { hidden: [], state: "ready" } : await readTodayKindChoices();
   const today = todayHomeInputs(todayChoices);
+  const recordsSlot = demo || data.firstRun || data.noSources ? undefined : (
+    <div className="rr-g-group rr-home-records">
+      <Suspense fallback={
+        <div aria-busy="true" className={data.recordPlaceholderRows > 0 ? "rr-home-records__pending" : undefined} style={{ "--home-record-rows": data.recordPlaceholderRows } as CSSProperties}>
+          {data.recordPlaceholderRows === 0
+            ? <NewRecords entries={[]} failed={false} now={inputs.now.getTime()} timezoneOffset={-offset} />
+            : <RowGroup label="New in your data" action={<a href="/explore">Explore</a>}><span /></RowGroup>}
+        </div>
+      }>
+        <HomeRecentRecords timeline={timeline} hiddenKinds={today.hiddenTodayKinds} sources={inputs.sourcePage.sources} now={inputs.now.getTime()} timezoneOffset={-offset} />
+      </Suspense>
+    </div>
+  );
   return (
     <RecordroomShellWithPalette host={host}>
-      {setup ? <HomeSetup data={data} /> : <StandingOverview data={data} notice={notice} records={recent.value} recordsFailed={recent.issue !== null} hiddenTodayKinds={today.hiddenTodayKinds} todayChoicesUnavailable={today.todayChoicesUnavailable} now={inputs.now.getTime()} timezoneOffset={-offset} />}
+      {setup ? <HomeSetup data={data} /> : <StandingOverview data={data} notice={notice} recordsSlot={recordsSlot} hiddenTodayKinds={today.hiddenTodayKinds} todayChoicesUnavailable={today.todayChoicesUnavailable} now={inputs.now.getTime()} timezoneOffset={-offset} />}
     </RecordroomShellWithPalette>
   );
 }
