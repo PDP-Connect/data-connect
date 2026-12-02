@@ -1,6 +1,7 @@
 "use client";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import type { DataHome } from "../sources/add/data-home.ts";
 import { Text } from "@pdpp/brand-react";
 import { CheckPage, type Crumb, TaskPage } from "../components/page-kinds.tsx";
 import type { HostSettings } from "pdpp-reference-implementation/reachability-host-settings";
@@ -139,6 +140,8 @@ function OffStatusRow({ possiblyLive, framed = false, localOnly = true }: { poss
 const PASSWORD_SET_FRAGMENT = "#remote-access-password-set";
 
 export function RemoteAccessSetting({
+  assistantName,
+  home = "desktop",
   request = requestReachability,
   appVersion,
   technical = false,
@@ -148,6 +151,8 @@ export function RemoteAccessSetting({
   migrateReservations = migrateLegacySetupReservations,
   frame,
 }: {
+  assistantName?: string;
+  home?: DataHome;
   request?: typeof requestReachability;
   appVersion?: string;
   technical?: boolean;
@@ -487,7 +492,7 @@ export function RemoteAccessSetting({
   const wayId = way?.providerId ?? null;
   const wayLabel = way ? plain(familyName(way.providerId, way.label)) : undefined;
   // The selected way's card title, as the Turn on card's caption reads it.
-  const wayTitle = way ? plain(wayRow(way, capabilities, blocks).title) : null;
+  const wayTitle = way ? plain(wayRow(way, capabilities, blocks, home).title) : null;
   // Read by a sign-in step already under way: it must not show or open for a way the owner has left.
   const wayIdNow = useRef<string | null>(null);
   wayIdNow.current = wayId;
@@ -624,17 +629,17 @@ export function RemoteAccessSetting({
   useEffect(() => {
     if (!wayId && pinnedWay && wayUnusable(pinnedWay, capabilities, blocks)) {
       selection.current += 1;
-      const from = wayRow(pinnedWay, capabilities, blocks);
+      const from = wayRow(pinnedWay, capabilities, blocks, home);
       setSwitchNote(`${from.title} can\'t be used now: ${from.missing?.text ?? "No usable way is available."}`);
       return;
     }
     if (!readyToPrepare || !way || !wayId || pinned === wayId) return;
     if (pinned !== null) {
       selection.current += 1;
-      const from = pinnedWay ? wayRow(pinnedWay, capabilities, blocks) : null;
+      const from = pinnedWay ? wayRow(pinnedWay, capabilities, blocks, home) : null;
       setSwitchNote(
         from
-          ? `${from.title} can't be used now${from.missing ? `: ${from.missing.text}` : "."} Using ${plain(wayRow(way, capabilities, blocks).title)} instead.`
+          ? `${from.title} can't be used now${from.missing ? `: ${from.missing.text}` : "."} Using ${plain(wayRow(way, capabilities, blocks, home).title)} instead.`
           : null
       );
     }
@@ -1219,7 +1224,7 @@ export function RemoteAccessSetting({
         <p className="text-sm" role="status">Password saved ✓ Step 2: turn on.</p>
       ) : null}
       {way?.detection ? <p role="status">
-        {way.detection.checkedAt ? `Provider checked ${formatLocalTime(way.detection.checkedAt)}${way.detection.fresh ? "" : " (stale)"}.` : "Provider has not been checked."}
+        {way.detection.checkedAt ? `Checked at ${formatLocalTime(way.detection.checkedAt)}${way.detection.fresh ? "" : " (stale)"}.` : "Not checked yet."}
       </p> : null}
       <RecoveryContext.Provider value={recover}>
         {error ? <ErrorNotice error={noAnswer ? { ...error, serverMessage: [error.serverMessage, diagnosticsText(noAnswer, appVersion)].filter(Boolean).join("\n") } : error} /> : null}
@@ -1261,8 +1266,8 @@ export function RemoteAccessSetting({
         <section aria-label="Turn on remote access" className="grid gap-4">
           {showOffStatus && visibleRoutes.length === 0 && !operation && reservations.length === 0 ? <OffStatusRow localOnly={localOnly} possiblyLive={possiblyLive} /> : null}
           <div className="grid gap-4">
-            <p className="text-sm text-muted-foreground">Choose whether to use DataConnect from your phone or with ChatGPT.</p>
-            {inventory ? <WaysList inventory={inventory} capabilities={capabilities} blocks={blocks} disabled={mutationBlocked || recoveryPending || recoveryBlocked} pickedId={wayId} onPick={pickWay} /> : null}
+            <p className="text-sm text-muted-foreground">Choose whether to use DataConnect from your phone or with {assistantName ?? "an app"}.</p>
+            {inventory ? <WaysList home={home} inventory={inventory} capabilities={capabilities} blocks={blocks} disabled={mutationBlocked || recoveryPending || recoveryBlocked} pickedId={wayId} onPick={pickWay} /> : null}
             {switchNote ? <p className="text-sm text-muted-foreground" role="status">{switchNote}</p> : null}
             {prep.status === "preparing" ? <p className="text-sm text-muted-foreground" role="status">Checking this computer…</p> : null}
             {done?.kind === "allow" && declined !== wayId ? (

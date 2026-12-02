@@ -209,6 +209,31 @@ test("a way the host cannot run says so in plain words", () => {
   assert.equal(row.missing!.text, "Can't run on this computer.");
 });
 
+test("the unavailable row names the server on a self-hosted install", () => {
+  const broken = way("lan", { availability: { session: { reason: "usage-not-supported", state: "unsupported" } } });
+  const inventory = inv({ ...noTailscale, providers: [broken] });
+  const row = otherWays(inventory, caps, null, {}, "server").flatMap(group => group.rows)[0]!;
+  assert.equal(row.missing?.text, "Can't run on this server.");
+});
+
+test("ngrok explains which observed requirements are missing", () => {
+  for (const [credential, domain, message] of [
+    ["missing", "missing", "Needs an ngrok account token and an ngrok domain."],
+    ["missing", "present", "Needs an ngrok account token."],
+    ["present", "missing", "Needs an ngrok domain."],
+    ["unknown", "unknown", "This way needs another step before it can work."],
+  ] as const) {
+    const ngrok = way("ngrok-https-edge", { prerequisites: [
+      { ...prerequisite("guided-setup", "missing"), remedy: { id: "ngrok-setup", kind: "gozar-runs" } },
+      { ...prerequisite("credential", credential), remedy: { id: "auth", kind: "provide-secret" } },
+      { ...prerequisite("domain", domain), remedy: { id: "reserved-domain", kind: "provide-value" } },
+    ] });
+    const row = otherWays(inv({ ...noTailscale, providers: [ngrok] }), caps, null)[0]!.rows[0]!;
+    assert.equal(row.usable, false);
+    assert.equal(row.missing?.text, message);
+  }
+});
+
 // ---------- the screen ----------
 
 const draft = (id: string) => ({ draftId: id, configuration: { revision: "r2", actions: [], inputRequirements: [], values: {}, credentials: {} } });

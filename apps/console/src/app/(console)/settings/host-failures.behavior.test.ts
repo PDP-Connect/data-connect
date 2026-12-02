@@ -90,7 +90,8 @@ async function withScreen<T>(
     alerts: () => number;
     buttons: () => string[];
   }) => Promise<T>,
-  technical = false
+  technical = false,
+  assistantName?: string
 ): Promise<T> {
   const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost" });
   Object.assign(globalThis, { React, window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true, Element: dom.window.Element, HTMLElement: dom.window.HTMLElement, HTMLButtonElement: dom.window.HTMLButtonElement });
@@ -105,7 +106,7 @@ async function withScreen<T>(
   }) as typeof requestReachability;
   const settle = () => act(async () => {});
   try {
-    await act(async () => root.render(createElement(RemoteAccessSetting, { request, appVersion: "0.0.0-test", technical })));
+    await act(async () => root.render(createElement(RemoteAccessSetting, { request, appVersion: "0.0.0-test", technical, assistantName })));
     await settle();
     return await run({
       calls,
@@ -404,10 +405,16 @@ test("a fresh server reports that it has no remote address and offers setup", as
   }) });
   await withScreen(handler, async ({ mainText, buttons }) => {
     assert.match(mainText(), /This server has no address yet\./);
-    assert.match(mainText(), /Choose whether to use DataConnect from your phone or with ChatGPT/);
+    assert.match(mainText(), /Choose whether to use DataConnect from your phone or with an app\./);
     assert.doesNotMatch(mainText(), /earlier address|already changing|possibly live/i);
     assert.ok(!buttons().includes("Check earlier addresses"));
   });
+});
+
+test("the next step uses the name of the selected assistant", async () => {
+  await withScreen(host(), async ({ mainText }) => {
+    assert.match(mainText(), /Choose whether to use DataConnect from your phone or with Claude\./);
+  }, false, "Claude");
 });
 
 test("an empty journal during startup checking does not imply an earlier address", async () => {
