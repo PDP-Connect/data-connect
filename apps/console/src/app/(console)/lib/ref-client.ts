@@ -125,6 +125,7 @@ export interface RunStatusEnvelope {
 
 interface TimelinePageOptions {
   cursor?: string | null;
+  limit?: number;
 }
 
 /**
@@ -270,11 +271,11 @@ function normalizeRunStatus(raw: unknown): RunStatusEnvelope {
 }
 
 function withTimelinePage(path: string, options: TimelinePageOptions = {}): string {
-  if (!options.cursor) {
-    return path;
-  }
-  const params = new URLSearchParams({ cursor: options.cursor });
-  return `${path}?${params.toString()}`;
+  const params = new URLSearchParams();
+  if (options.cursor) params.set("cursor", options.cursor);
+  if (options.limit !== undefined) params.set("limit", String(options.limit));
+  const query = params.toString();
+  return query ? `${path}?${query}` : path;
 }
 
 export interface ListResponse<T> {
