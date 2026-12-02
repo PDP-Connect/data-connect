@@ -31,6 +31,8 @@ export type Recover = {
   onTryAnotherWay: () => void;
   // Reads the host again and prepares again, with no page reload.
   onRefresh: () => void;
+  // Set only where the desktop host can restart itself.
+  onRestart?: () => void;
 };
 export const RecoveryContext = createContext<Recover | null>(null);
 
@@ -174,10 +176,10 @@ function StatePathsFix({ recover }: { recover: Recover }) {
 }
 
 const handlerFor = (kind: ButtonKind, recover: Recover): (() => void) | null =>
-  kind === "try-again" ? recover.onTryAgain : kind === "try-another-way" ? recover.onTryAnotherWay : kind === "review" ? recover.onRefresh : null;
+  kind === "try-again" ? recover.onTryAgain : kind === "try-another-way" ? recover.onTryAnotherWay : kind === "review" ? recover.onRefresh : kind === "restart" ? recover.onRestart ?? null : null;
 
 export function ErrorNotice({ error, action = "turn-on" }: { error: DisplayError; action?: ActionKind }) {
-  const { appVersion } = useContext(DiagnosticsContext);
+  const { appVersion, technical } = useContext(DiagnosticsContext);
   const recover = useContext(RecoveryContext);
   const text = diagnosticsText(error, appVersion);
   const recovery = recoveryFor(error.code, action);
@@ -201,7 +203,8 @@ export function ErrorNotice({ error, action = "turn-on" }: { error: DisplayError
             {nextAction.label}
           </Button>
         ) : null}
-        <CopyButton label="Copy details for support" text={text} />
+        {/* A technical page already opens with its own Copy details for support. */}
+        {technical ? null : <CopyButton label="Copy details for support" text={text} />}
       </div>
     </div>
   );

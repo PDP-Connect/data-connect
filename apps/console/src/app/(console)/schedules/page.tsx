@@ -50,7 +50,7 @@ export default async function SchedulesPage({ searchParams }: { searchParams?: P
             <p>
               Couldn’t load schedules. <Link className="text-primary underline" href="/schedules">Reload</Link>
             </p>
-            <SupportCopy details={err.message} />
+            <SupportCopy kind="load_failed" />
           </ListPage>
         </RecordroomShellWithPalette>
       );
@@ -67,7 +67,7 @@ export default async function SchedulesPage({ searchParams }: { searchParams?: P
           ) : (
             <p>Couldn’t load schedules. <Link className="text-primary underline" href={SCHEDULES_PATH}>Reload</Link></p>
           )}
-          <SupportCopy details={page.message} />
+          <SupportCopy kind="load_failed" />
         </ListPage>
       </RecordroomShellWithPalette>
     );

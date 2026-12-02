@@ -7,6 +7,7 @@ import { Row, RowGroup } from "../components/row.tsx";
 import { Steps, type SetupStep } from "../components/steps.tsx";
 import { CopyField } from "../components/copy-field.tsx";
 import { StateMark } from "../components/state-mark.tsx";
+import { SIGNED_OUT_VERDICT, SignInAgainLink } from "../components/signed-out.tsx";
 import { Button, buttonClass } from "../components/button.tsx";
 import { waitingRequestLine } from "../grants/app-access-words.ts";
 import type { AppAccess } from "../grants/app-access.ts";
@@ -30,6 +31,7 @@ export function ConnectView({
   latestReadFailed = false,
   moreApprovals = 0,
   readFailed = false,
+  signedOut = false,
   remoteAccess,
   waited = [],
   outcome,
@@ -43,12 +45,17 @@ export function ConnectView({
   latestReadFailed?: boolean;
   moreApprovals?: number;
   readFailed?: boolean;
+  /** The owner's session ended while this view stayed open. */
+  signedOut?: boolean;
   remoteAccess?: ReactNode;
   waited?: string[];
   onStartAgain?: () => void;
   outcome?: { state: "waiting" | "approved" | "refused" | "expired"; name: string | null; address: string | null; clientId?: string | null } | null;
 }) {
   const assistant = selectedAssistant(appId);
+  if (signedOut) {
+    return <TaskPage title={SIGNED_OUT_VERDICT} submit={<SignInAgainLink className={primaryActionClass} />} />;
+  }
   if (outcome?.state === "refused" || outcome?.state === "expired") {
     const refused = outcome.state === "refused";
     const startAgainHref = assistant ? `/connect?app=${encodeURIComponent(assistant.id)}` : "/connect";
