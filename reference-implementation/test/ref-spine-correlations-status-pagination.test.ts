@@ -43,7 +43,9 @@ const BACKENDS: readonly Backend[] = [
   {
     close: async () => closeDb(),
     name: "sqlite",
-    open: async () => initDb(),
+    open: async () => {
+      initDb();
+    },
   },
   {
     close: async () => {
