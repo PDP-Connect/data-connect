@@ -1,0 +1,140 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import { defineScene, done } from "../scene-types.ts"
+import { steam, steamRun, venmo, venmoSecurityCheck } from "./kit.ts"
+import { largeAccountConnections } from "./large-account.ts"
+
+const removePath = "/sources/{conn:a}"
+const openRemove = {
+  role: "button",
+  name: "Remove this data source Stops syncing Steam. You choose whether its saved records stay.",
+} as const
+const longAccountNames = [
+  "MeadowbrookHouseholdSharedArchiveForReadingAndGames",
+  "JuniperHarborWeekendAccountForReadingAndGames",
+] as const
+
+export const importantViewScenes = [
+  defineScene({
+    id: "approval-picker-one-unchecked",
+    title: "An app asks the owner to choose from one data source, with nothing selected",
+    steps: [steam("a", steamRun(2)), { picker: { as: "p", client: "Scene Assistant" } }],
+    pages: [{ path: "/oauth/authorize?{picker:p}", name: "approval-picker", expect: "Tick at least one data source." }],
+  }),
+  defineScene({
+    id: "approval-picker-large",
+    title: "An app asks the owner to choose from 34 data sources",
+    steps: [...largeAccountConnections, { picker: { as: "p", client: "Scene Assistant" } }],
+    pages: [{ path: "/oauth/authorize?{picker:p}", name: "approval-picker", expect: "34 data sources" }],
+  }),
+  defineScene({
+    id: "approval-review-unverified",
+    title: "Review the exact Steam data an unverified app requested",
+    steps: [
+      steam("a", steamRun(2)),
+      { request: { as: "r", client: "Scene Assistant", source: "steam", streams: ["owned_games"], review: true } },
+    ],
+    pages: [{ path: "/grants/approvals/{approval:r}", expect: "Scene Assistant wants to read Steam" }],
+  }),
+  defineScene({
+    id: "approval-server-single-request",
+    title: "The server draws the approval of one specific request",
+    steps: [
+      steam("a", steamRun(2)),
+      { request: { as: "r", client: "Scene Assistant", source: "steam", streams: ["owned_games"], review: true } },
+    ],
+    pages: [{ path: "/consent?request_uri={request:r}", name: "server-review", expect: "This request cannot be changed here." }],
+  }),
+  defineScene({
+    id: "approval-review-expired",
+    title: "The owner opens the review after the request has expired",
+    steps: [
+      steam("a", steamRun(2)),
+      { request: { as: "r", client: "Scene Assistant", source: "steam", streams: ["owned_games"], review: true } },
+      { clock: "+2d" },
+    ],
+    pages: [{ path: "/consent?request_uri={request:r}", name: "expired-review", expect: "Nothing was shared" }],
+  }),
+  defineScene({
+    id: "home-setup-needs-attention",
+    title: "Home shows a waiting security code above the setup steps",
+    steps: [
+      steam("a", steamRun(2)),
+      venmo("b", { answers: { req_security_check: "leave" }, messages: [venmoSecurityCheck, done(0)] }),
+    ],
+    pages: [{ path: "/", expect: "Venmo is waiting for a security code" }],
+  }),
+  defineScene({
+    id: "page-could-not-load",
+    title: "A page cannot open while the rest of the server still answers",
+    steps: [],
+    pages: [{
+      path: "/search",
+      failRead: "^/owner/session$",
+      captureFault: "error",
+      expect: "This page could not be loaded.",
+    }],
+  }),
+  defineScene({
+    id: "explore-still-loading",
+    title: "Explore is still waiting for the server after eight seconds",
+    steps: [],
+    pages: [{ path: "/explore", captureFault: "loading-after-eight-seconds", expect: "Loading records." }],
+  }),
+  defineScene({
+    id: "explore-reads-failed",
+    title: "Explore cannot load its records and offers Try again",
+    steps: [steam("a", steamRun(2))],
+    pages: [{
+      path: "/explore",
+      failRead: "^/_ref/connector-manifests(?:[?]|$)",
+      captureFault: "error",
+      expect: "Couldn’t load records.",
+    }],
+  }),
+  defineScene({
+    id: "home-server-unavailable",
+    title: "Home cannot reach the server",
+    steps: [],
+    pages: [{ path: "/", captureFault: "server-unavailable", expect: "Couldn’t load the Home summary." }],
+  }),
+  defineScene({
+    id: "source-remove-confirm",
+    title: "Remove a data source, with each of the two choices selected in turn",
+    steps: [steam("a", steamRun(2)), { clock: "+2d" }],
+    pages: [
+      { path: removePath, name: "keep-records", actions: [openRemove], expect: "Keep its saved records" },
+      {
+        path: removePath,
+        name: "delete-records",
+        actions: [openRemove, { role: "radio", name: "Also delete its saved records" }],
+        expect: "Delete the records and remove",
+      },
+    ],
+  }),
+  defineScene({
+    id: "activity-long-account-names",
+    title: "Activity after an app reads from two sources with long one-word account names",
+    steps: [
+      steam("a", steamRun(2), `Steam - ${longAccountNames[0]}`, "76561190000000001"),
+      steam("b", steamRun(2), `Steam - ${longAccountNames[1]}`, "76561190000000002"),
+      { grant: { as: "g", allConnections: true, client: "Scene Assistant", source: "steam", streams: ["owned_games"] } },
+      {
+        store: "read history for two accounts",
+        why: "The scene's live read endpoint records one connector-wide event. Show two previous reads with individual account attribution.",
+        sql: ["a", "b"].map(account => `INSERT INTO spine_events
+          (event_id, event_type, occurred_at, recorded_at, scenario_id, trace_id, actor_type, actor_id,
+           subject_type, subject_id, object_type, object_id, status, grant_id, client_id, source_kind,
+           source_id, connector_instance_id, data_json, version)
+          SELECT 'scene-read-${account}', 'disclosure.served', g.issued_at, g.issued_at,
+            'scn_reference_default', 'scene-read-trace-${account}', 'client', g.client_id,
+            'owner', g.subject_id, 'grant', g.grant_id, 'succeeded', g.grant_id, g.client_id,
+            'connector', json_extract(g.grant_json, '$.source.id'), '{conn:${account}}',
+            '{"query_shape":"record_list","record_count":2}', 'reference.spine.v1'
+          FROM grants g`),
+      },
+    ],
+    pages: [{ path: "/audit", expect: longAccountNames[1] }],
+  }),
+] as const

@@ -51,9 +51,16 @@ export const sourceRowScenes = [
   ),
   sourceRow(
     "row-12-scheduled-503",
-    "Steam: a scheduled sync found Steam unavailable (503)",
-    [ok, { run: "a", script: { messages: [steamProfile, failedDone("upstream_unavailable", "Steam answered 503", 1, true)] }, via: "schedule" }],
-    "Steam was not available",
+    "Steam: three scheduled syncs failed and DataConnect will try again",
+    [
+      ok,
+      ...Array.from({ length: 3 }, () => ({
+        run: "a",
+        script: { messages: [failedDone("upstream_unavailable", "Steam answered 503", 0, true)] },
+        via: "schedule" as const,
+      })),
+    ],
+    "DataConnect will try again on its own",
     "Steam"
   ),
   sourceRow(
