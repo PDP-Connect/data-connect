@@ -127,6 +127,8 @@ test("Apps shows one manifest outage notice and keeps the grant and pending requ
         return Response.json({ object: "list", data: [], has_more: false });
       case "/_ref/app-history":
         return Response.json({ mode: "days", data: [] });
+      case "/_ref/app-history/last-read":
+        return Response.json([{client_id:"app",last_at:"2026-11-24T11:30:00.000Z",sources:[]}]);
       case "/_ref/connector-manifests":
         return new Response(null, { status: 503 });
       default:
@@ -140,6 +142,7 @@ test("Apps shows one manifest outage notice and keeps the grant and pending requ
   const shell = await workAsyncStorage.run({ forceStatic: true }, () => AppsPage({ searchParams: Promise.resolve({}) }));
   const html = renderToStaticMarkup(React.createElement(AppRouterContext.Provider, { value: {} }, shell.props.children));
   assert.ok(html.includes("Receipt organizer"));
+  assert.doesNotMatch(html, /Never read/);
   assert.match(html, /Practice Notebook/);
   assert.match(html, /127\.0\.0\.1/);
   assert.doesNotMatch(html, /An app that gave no name/);
@@ -166,6 +169,8 @@ for (const [id, state, name = "Practice Notebook", refusedByOwner = true] of [
           return new Response(null, { status: 204 });
         case "/_ref/app-history":
           return Response.json({ mode: "days", data: [] });
+        case "/_ref/app-history/last-read":
+          return Response.json([]);
         case "/_ref/app-access":
         case "/_ref/approvals":
         case "/_ref/connectors":

@@ -6,7 +6,7 @@ import { applyAppReading } from "./app-reading.ts";
 import { historyRange, personOffset, personOffsetAt } from "../history/day-cut.ts";
 import { readReportedPersonClock } from "../history/server-day.ts";
 import { canonicalConnectorKey } from "pdpp-reference-implementation/connection-setup-plan";
-import { findApprovalOutcome, listAppAccess, listAppHistory, listPendingApprovals } from "../lib/ref-client.ts";
+import { findApprovalOutcome, listAppAccess, listAppLastReads, listPendingApprovals } from "../lib/ref-client.ts";
 import { isOwnerRecordKind, sourceRecordLabel } from "../lib/source-record-label.ts";
 import { appSourceNamer, appSourceNames, groupGrantAccessByApp, pendingApprovalAppName } from "./app-access.ts";
 import { loadGrantConnectorManifests } from "./load-grant-connector-manifests.ts";
@@ -35,12 +35,12 @@ export async function loadApps(demo?: string) {
   }
   const clock = await readReportedPersonClock();
   const offset = clock ? personOffsetAt(Date.now(), clock) : personOffset(undefined);
-  const [list, approvals, sourceNames, manifestRead, readingHistory] = await Promise.all([
+  const [list, approvals, sourceNames, manifestRead, lastReads] = await Promise.all([
     listAppAccess(),
     listPendingApprovals(),
     loadSourceNames(),
     loadGrantConnectorManifests(),
-    listAppHistory(historyRange(offset)),
+    listAppLastReads(historyRange(offset)),
   ]);
   const { manifests, unavailable: connectorDetailsUnavailable } = manifestRead;
   const apps = groupGrantAccessByApp(list.data, Date.now(), approvals.data, sourceNames, {
@@ -59,5 +59,5 @@ export async function loadApps(demo?: string) {
   for (const app of apps) {
     app.sources = appSourceNames(app);
   }
-  return { apps: apps.map(app => applyAppReading({...app, offset}, readingHistory.mode === "days" ? readingHistory.data : [])), approvals: approvals.data, clock, connectorDetailsUnavailable, readingHistory };
+  return { apps: apps.map(app => applyAppReading({...app, offset}, lastReads)), approvals: approvals.data, clock, connectorDetailsUnavailable };
 }

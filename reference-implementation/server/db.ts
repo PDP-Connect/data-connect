@@ -2240,6 +2240,10 @@ CREATE INDEX IF NOT EXISTS idx_spine_events_trace
 CREATE INDEX IF NOT EXISTS idx_spine_events_grant
   ON spine_events(grant_id, occurred_at, recorded_at);
 
+CREATE INDEX IF NOT EXISTS idx_spine_events_client_read_time
+  ON spine_events(client_id, occurred_at DESC)
+  WHERE event_type = 'disclosure.served' AND client_id IS NOT NULL;
+
 CREATE INDEX IF NOT EXISTS idx_spine_events_run
   ON spine_events(run_id, occurred_at, recorded_at);
 

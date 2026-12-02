@@ -65,6 +65,12 @@ export interface AppAccessEventRow {
   reads_last_7_days: string | number;
 }
 
+/** Attach the grant-scoped timestamps from the shared read projection. */
+export function attachGrantLastReads(events: AppAccessEventRow[], reads: {grant_id:string;connector_instance_id:string|null;last_read_at:string}[]): AppAccessEventRow[] {
+  const byGrant = new Map(reads.map(row=>[JSON.stringify([row.grant_id,row.connector_instance_id]),row.last_read_at]));
+  return events.map(row=>({...row,last_read_at:byGrant.get(JSON.stringify([row.grant_id,row.connector_instance_id])) ?? null}));
+}
+
 export interface AppAccessMemberRow {
   created_at?: string;
   grant_id: string;

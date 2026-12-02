@@ -27,6 +27,20 @@ test("app history uses the owner gate and rejects invalid UTC distances before r
   assert.deepEqual(errors, [400]);
 });
 
+test("last-read history uses the owner gate and rejects an invalid date", async () => {
+  const gate = () => undefined;
+  let handlers: unknown[] = [];
+  const errors: number[] = [];
+  mountRefAppHistory({ get: (path, ...args) => { if (path === "/_ref/app-history/last-read") handlers = args; } }, {
+    requireOwnerSession: gate, ownerSubjectId: () => "owner",
+    pdppError: (_res, status) => { errors.push(status); },
+    handleError: (_res, error) => { throw error; },
+  });
+  assert.equal(handlers[0],gate);
+  await (handlers[1] as HistoryHandler)({query:{first:"invalid",last:"2026-11-25"}}, {json:()=>assert.fail("invalid date returned data")});
+  assert.deepEqual(errors,[400]);
+});
+
 type Write = (sql: string, values: unknown[]) => Promise<unknown>;
 type HistoryRequest = (subject: string, query: Record<string, string>) => Promise<unknown>;
 
