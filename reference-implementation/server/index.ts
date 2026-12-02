@@ -10431,6 +10431,7 @@ function createReferenceSchedulerManager({
             connectorDisplayName,
             ownerSubjectId,
             reason,
+            shared: !instanceOwner,
             store: webPushSubscriptionStore,
             ...(renderedVerdict === null
               ? {}

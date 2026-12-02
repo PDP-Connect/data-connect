@@ -2007,5 +2007,28 @@ test("connector-wide interaction push contains no run or account details", () =>
   const serialized = JSON.stringify(payload);
   assert.equal(serialized.includes("private-"), false);
   assert.equal(payload.url, "/deployment");
-  assert.match(payload.body, /action|input/u);
+  assert.equal(payload.body, "A source needs attention.");
+});
+
+test("shared source alerts disclose no cause or private run details", () => {
+  const expected = JSON.stringify({
+    body: "A source needs attention.",
+    connector_display_name: "Example",
+    title: "PDPP Example: action needed",
+    type: "pdpp.escalation",
+    url: "/deployment",
+  });
+  for (const kind of ["manual_action", "secret", "informational", "external"]) {
+    assert.equal(JSON.stringify(buildPendingInteractionPushPayload({
+      connectorDisplayName: "Example",
+      interaction: { kind, request_id: "private-request", message: "private-message" },
+      routeTo: "connector",
+      runId: "private-run",
+    })), expected);
+  }
+  for (const reason of ["blocked", "needs_attention"] as const) {
+    assert.equal(JSON.stringify(buildEscalationPushPayload({
+      connectorDisplayName: "Example", reason, connectionUrl: "/private-connection", shared: true,
+    })), expected);
+  }
 });

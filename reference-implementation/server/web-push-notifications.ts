@@ -825,16 +825,7 @@ export function buildPendingInteractionPushPayload({
       ? `/syncs/${encodedRunId}/stream?interaction_id=${encodedInteractionId}`
       : `/syncs/${encodedRunId}`;
   const sensitivity = classifyInteractionSensitivity(kind);
-  if (routeTo === "connector") {
-    return Object.freeze({
-      body: interactionPushBody(sensitivity),
-      connector_display_name: connectorDisplayName,
-      interaction_sensitivity: sensitivity,
-      title: `PDPP ${connectorDisplayName}: action needed`,
-      type: "pdpp.pending_interaction",
-      url: "/deployment",
-    });
-  }
+  if (routeTo === "connector") return buildSharedSourcePushPayload(connectorDisplayName);
   // Freeze the payload shape so a future contributor cannot accidentally
   // attach connector-supplied free text (`interaction.message`, `.schema`,
   // `.data`) by spreading the interaction object in.
@@ -1369,17 +1360,33 @@ export async function fanoutTestWebPush({
 
 export type EscalationReason = "blocked" | "needs_attention";
 
+function buildSharedSourcePushPayload(connectorDisplayName: string): Readonly<{
+  body: string; connector_display_name: string; title: string; type: string; url: string;
+  interaction_id?: never; interaction_sensitivity?: never; escalation_reason?: never;
+}> {
+  return Object.freeze({
+    body: "A source needs attention.",
+    connector_display_name: connectorDisplayName,
+    title: `PDPP ${connectorDisplayName}: action needed`,
+    type: "pdpp.escalation",
+    url: "/deployment",
+  });
+}
+
 export interface BuildEscalationPushPayloadArgs {
   connectionUrl?: string;
   connectorDisplayName: string;
   reason: EscalationReason;
+  shared?: boolean;
 }
 
 export function buildEscalationPushPayload({
   connectorDisplayName,
   reason,
   connectionUrl,
+  shared = false,
 }: BuildEscalationPushPayloadArgs) {
+  if (shared) return buildSharedSourcePushPayload(connectorDisplayName);
   // Body copy is deliberately generic and reason-independent: whatever
   // caused the escalation (blocked credentials, repeated failures,
   // dead-but-429ing provider), the only actionable message is "check the
@@ -1415,6 +1422,7 @@ export interface FanoutEscalationWebPushArgs {
   ownerSubjectId: unknown;
   reason: EscalationReason;
   renderedVerdict?: EscalationRenderedVerdict;
+  shared?: boolean;
   sender?: WebPushSender;
   store?: WebPushSubscriptionStore;
 }
@@ -1434,6 +1442,7 @@ export async function fanoutEscalationWebPush({
   reason,
   connectionUrl = "/",
   renderedVerdict,
+  shared = false,
   log = console,
 }: FanoutEscalationWebPushArgs): Promise<WebPushFanoutResult> {
   await Promise.resolve();
@@ -1448,7 +1457,7 @@ export async function fanoutEscalationWebPush({
     log.warn?.(`[controller] escalation push skipped: missing owner subject (reason=${reason})`);
     return { attempted: 0, sent: 0, unavailable: false };
   }
-  const payload = buildEscalationPushPayload({ connectionUrl, connectorDisplayName, reason });
+  const payload = buildEscalationPushPayload({ connectionUrl, connectorDisplayName, reason, shared });
   return sendPayloadToOwnerSubscriptions({
     config,
     log,
