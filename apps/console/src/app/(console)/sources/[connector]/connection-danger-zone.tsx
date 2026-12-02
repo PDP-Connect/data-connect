@@ -19,6 +19,7 @@ import { Row, RowGroup } from "../../components/row.tsx";
 import { StateMark } from "../../components/state-mark.tsx";
 import { Button } from "../../components/button.tsx";
 import { dataHomePhrase, type DataHome } from "../add/data-home.ts";
+import { preserveRemovalConfirmation } from "../preserve-removal-confirmation.ts";
 import { REMOVE_KEEP_LABEL } from "../sources-copy.ts";
 
 interface Props {
@@ -317,7 +318,7 @@ function RemoveForm({
 				<ActionQuestion label={label} sentence={sentence} onCancel={close}>
 					{removalError ? <p role="alert">{removalError}</p> : null}
 					{erasing ? (
-						<form action={remove} className="rr-g-form">
+						<form action={remove} className="rr-g-form" ref={preserveRemovalConfirmation}>
 							<input name="connection_id" type="hidden" value={connectionId} />
 							{activeRunId ? <input name="cancel_run_id" type="hidden" value={activeRunId} /> : null}
 							<input name="confirm_delete" type="hidden" value={confirmed ? connectionId : ""} />
@@ -335,7 +336,7 @@ function RemoveForm({
 							<QuestionButtons onCancel={close}><PendingButton tone="danger" disabled={!confirmed} type="submit" pendingLabel="Working…">{submitLabel}</PendingButton></QuestionButtons>
 						</form>
 					) : (
-						<form action={remove} className="rr-g-form">
+						<form action={remove} className="rr-g-form" ref={preserveRemovalConfirmation}>
 							<input name="connection_id" type="hidden" value={connectionId} />
 							<input name="confirm_revoke" type="hidden" value="yes" />
 							<input name="remove_choice" type="hidden" value="keep" />
