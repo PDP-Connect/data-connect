@@ -18,6 +18,8 @@ import { redesignScenes } from "./redesign.ts"
 import { desktopWalkScenes } from "./desktop-walk.ts"
 import { unknownFailureScenes } from "./unknown-failure.ts"
 
-export const scenes = [...firstSyncScenes, manifestWithoutDisplay, ...sourceRowScenes, ...listScenes, ...helperScenes, ...pageScenes, ...browseScenes, ...recordPlaceScenes, ...exploreStateScenes, ...routeScenes, ...worldStateScenes, ...redesignScenes, ...unknownFailureScenes, ...desktopWalkScenes, largeAccount] as const
+import { importantViewScenes } from "./important-views.ts"
+
+export const scenes = [...firstSyncScenes, manifestWithoutDisplay, ...sourceRowScenes, ...listScenes, ...helperScenes, ...pageScenes, ...browseScenes, ...recordPlaceScenes, ...exploreStateScenes, ...routeScenes, ...worldStateScenes, ...redesignScenes, ...unknownFailureScenes, ...importantViewScenes, ...desktopWalkScenes, largeAccount] as const
 
 export type SceneId = (typeof scenes)[number]["id"]

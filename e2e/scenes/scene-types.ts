@@ -146,13 +146,17 @@ export interface ScenePage {
   readonly expect: string
   /** Fail this reference-server read with HTTP 503 while photographing the page. */
   readonly failRead?: string
+  /** Expected fault states are photographed and still checked for their expected text. */
+  readonly captureFault?: "error" | "loading-after-eight-seconds" | "server-unavailable"
+  /** Hold the first server action so the scene captures the pending form. */
+  readonly holdFirstAction?: boolean
   /** Press this button before the shot. Each size and theme starts with a fresh world. */
   readonly press?: string
   /** Approve while the Connect page is open, then optionally read as the app. */
   readonly approveRequest?: { readonly as: string; readonly readStream?: string }
   readonly name?: string
   /** Click through to a review, or change the selection before the photograph. */
-  readonly actions?: readonly { readonly role: "button" | "checkbox"; readonly name: string }[]
+  readonly actions?: readonly { readonly role: "button" | "checkbox" | "radio"; readonly name: string }[]
   /** Send the authorize parameters to the compatibility form to photograph the server picker. */
   readonly pickerForm?: boolean
   /** Pair the collector with the code on screen, then optionally upload the practice records. */
