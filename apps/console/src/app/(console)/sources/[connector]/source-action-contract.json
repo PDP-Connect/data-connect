@@ -13,12 +13,6 @@
     "resetAndSyncConnectionAction": [
       "resetAndSyncConnectionAction(connectionId)"
     ],
-    "revokeConnectionAction": [
-      "name=\"confirm_revoke\" value=\"yes\";name=\"connection_id\" value={connectionId}"
-    ],
-    "deleteConnectionAction": [
-      "name=\"cancel_run_id\" value={activeRunId};name=\"confirm_delete\" value={confirmed?connectionId:\"\"};name=\"connection_id\" value={connectionId};name=\"remove_choice\" value=\"erase\";name=\"typed_name\" value={displayName}"
-    ],
     "installConnectorForSourceAction": [
       "installConnectorForSourceAction(connectorKey,routeId)"
     ],
@@ -42,10 +36,17 @@
     ],
     "runConnectorNowAction": [
       "runConnectorNowAction(connectorId,connectionId,{force,retryOlderItems})"
+    ],
+    "remove": [
+      "name=\"cancel_run_id\" value={activeRunId};name=\"confirm_delete\" value={confirmed?connectionId:\"\"};name=\"connection_id\" value={connectionId};name=\"remove_choice\" value=\"erase\";name=\"typed_name\" value={displayName}",
+      "name=\"confirm_revoke\" value=\"yes\";name=\"connection_id\" value={connectionId};name=\"remove_choice\" value=\"keep\""
+    ],
+    "removeConnectionInPlaceAction": [
+      "removeConnectionInPlaceAction(formData)"
     ]
   },
   "actions": {
-    "actions.ts": "a4b3d9c2d002de62275e1c32a5c5177970ee9c107b15d789d76938dc4466f695",
+    "actions.ts": "59889bc930efacf97b516022b692b37603113a16534900990685eb3a82ce1be4",
     "confirmation-actions.ts": "840eeec53abe8f88f4c0097159f8b4fa11e5862c714c16d237aedff1119a10c6",
     "config-actions.ts": "de9b5f92f072f8509b92aa3538b0a41412a6b4064953e143391c564375c5c1ef",
     "install-connector-action.ts": "4cbb6c81a6cd20719fe303e9abc760bb5ce27960c2ecd699d097adc8e7626316",

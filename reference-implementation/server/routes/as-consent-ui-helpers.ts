@@ -3605,6 +3605,7 @@ export async function renderHostedMcpSourceSelection(
     "state",
     "code_challenge",
     "code_challenge_method",
+    "consent_challenge",
   ]
     .map((name) => {
       const value = name === "redirect_uri" ? redirectUri : query?.[name];

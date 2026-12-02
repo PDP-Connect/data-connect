@@ -387,6 +387,13 @@ import { resolveReferenceRevision, setReferenceRevisionHeader } from "./referenc
 import { servedRootLandingIfBrowser } from "./reference-root-landing.ts";
 import { resolveReferenceTopology } from "./reference-topology.ts";
 import {
+  RESOURCE_UNCONFIGURED_CODE,
+  RESOURCE_UNCONFIGURED_MESSAGE,
+  resolveTrustedResourceBase,
+  trustedMcpResource,
+  trustedRsResource,
+} from "./trusted-resource.ts";
+import {
   applyRetainedSizeBlobDelta,
   getRetainedSizeGlobal,
   listRetainedSizeConnections,
@@ -1004,7 +1011,13 @@ interface ServerOpts {
   referenceMode?: string | null;
   referenceOrigin?: string | null;
   referenceRevision?: string | null;
-  resolveIntrospectionAudience?: (() => string | null) | null;
+  /**
+   * The one source of this server's own resource address (`trusted-resource.ts`):
+   * the AS `resource` check, the introspected `aud` it stamps, the protected-resource
+   * metadata, and the RS `aud` check all read it. Lazy because a loopback runtime URL
+   * exists only after the listener binds. Absent, it falls back to `rsPublicUrl` alone.
+   */
+  resolveTrustedResourceBase?: (() => string | null) | null;
   resolveIntrospectionIssuer?: (() => string | null) | null;
   rsInternalUrl?: string | null;
   rsIntrospectionCredentials?: IntrospectionCallerCredentials;
@@ -1663,16 +1676,24 @@ function httpQuotedString(value: unknown) {
   return String(value).replace(/["\\]/g, "\\$&");
 }
 
+function resourceUnconfiguredError(): ApiError {
+  return Object.assign(new Error(RESOURCE_UNCONFIGURED_MESSAGE), { code: RESOURCE_UNCONFIGURED_CODE }) as ApiError;
+}
+
+function resolveServerTrustedResourceBase(opts: ServerOpts): () => string | null {
+  return opts.resolveTrustedResourceBase ?? (() => resolveTrustedResourceBase({ configuredPublicUrl: opts.rsPublicUrl }));
+}
+
 function resolveTrustedProtectedResourceMetadataUrl(
   req: ReqLike,
-  explicitResource: string | null | undefined,
+  trustedBase: string | null,
   trustedHosts: string | null | undefined
 ) {
-  if (!isTrustedMetadataRequestOrigin(req, explicitResource, trustedHosts)) {
+  if (!(trustedBase && isTrustedMetadataRequestOrigin(req, trustedBase, trustedHosts))) {
     return null;
   }
   try {
-    return protectedResourceMetadataUrlForResource(resolvePublicUrl(req, explicitResource));
+    return protectedResourceMetadataUrlForResource(trustedRsResource(trustedBase));
   } catch {
     return null;
   }
@@ -5069,6 +5090,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
   // `split-reference-server-by-route-family` (§6). Behaviour-preserving:
   // same contract metadata, same auth posture (none — public endpoints),
   // same trace-id header wiring, same response envelopes, same status codes.
+  const trustedResourceBase = resolveServerTrustedResourceBase(opts);
   const asDeviceAuthContext = {
     initiateDeviceAuth: (clientId: string, opts2?: Record<string, unknown>) =>
       ownerDeviceAuthStore.initiate(clientId, opts2),
@@ -5080,19 +5102,13 @@ export function buildAsApp(opts: ServerOpts = {}) {
       }: { clientId: string; resource: string; authorizationDetails: unknown },
       opts2: { baseUrl: string }
     ) => {
-      let resourceUrl: URL | undefined;
-      try {
-        resourceUrl = new URL(resource);
-      } catch {
-        const err = Object.assign(new Error("resource must be an absolute MCP protected-resource URL"), {
-          code: "invalid_request",
-        }) as unknown as ApiError;
-        // biome-ignore lint/style/useErrorCause: This compatibility path preserves the established error shape and propagation.
-        throw err;
-      }
-      if (resourceUrl.pathname !== "/mcp") {
-        const err = Object.assign(new Error("resource must identify the hosted MCP protected resource"), {
-          code: "invalid_request",
+      // RFC 8707: the only acceptable `resource` is this server's own MCP resource,
+      // the one its protected-resource metadata publishes. With no trusted address
+      // nothing is acceptable.
+      const trustedBase = trustedResourceBase();
+      if (!trustedBase || resource !== trustedMcpResource(trustedBase)) {
+        const err = Object.assign(new Error("resource must be this server's hosted MCP protected resource"), {
+          code: "invalid_target",
         }) as unknown as ApiError;
         throw err;
       }
@@ -5233,7 +5249,10 @@ export function buildAsApp(opts: ServerOpts = {}) {
       authenticateIntrospectionCaller(authorization, introspectionCallerCredentials),
     introspect: async (token) => projectSourceIntrospectionWireContext(await introspect(token)),
     pdppError,
-    resolveAudience: opts.resolveIntrospectionAudience ?? (() => opts.rsPublicUrl ?? null),
+    resolveAudience: () => {
+      const trustedBase = trustedResourceBase();
+      return trustedBase ? trustedRsResource(trustedBase) : null;
+    },
     resolveIssuer: opts.resolveIntrospectionIssuer ?? (() => opts.asIssuer ?? opts.asPublicUrl ?? null),
   });
 
@@ -7138,7 +7157,14 @@ function buildRsApp(opts: ServerOpts = {}) {
   const referenceRevision = resolveReferenceRevision({
     ...(opts.referenceRevision === null ? {} : { referenceRevision: opts.referenceRevision }),
   });
-  const explicitResource = opts.rsPublicUrl || (opts.ignoreAmbientPublicUrls ? null : process.env.RS_PUBLIC_URL);
+  const trustedResourceBase = resolveServerTrustedResourceBase(opts);
+  const requireTrustedResource = (): string => {
+    const trustedBase = trustedResourceBase();
+    if (!trustedBase) {
+      throw resourceUnconfiguredError();
+    }
+    return trustedRsResource(trustedBase);
+  };
   // Trusted INTERNAL resource-server base for the hosted-MCP adapter's own
   // child-grant self-calls, plumbed in via `opts.rsInternalUrl` from startServer
   // (which sources it from the explicit `PDPP_RS_URL` / opt — no new env). It is
@@ -7167,7 +7193,10 @@ function buildRsApp(opts: ServerOpts = {}) {
   const introspectToken = createRemoteIntrospector({
     ...rsIntrospectionCredentials,
     endpoint: opts.rsIntrospectionEndpoint ?? `http://${introspectionUrlHost}:${opts.asPort ?? AS_PORT}/introspect`,
-    expectedAudience: opts.resolveIntrospectionAudience ?? (() => explicitResource ?? null),
+    expectedAudience: () => {
+      const trustedBase = trustedResourceBase();
+      return trustedBase ? trustedRsResource(trustedBase) : null;
+    },
     expectedIssuer: opts.resolveIntrospectionIssuer ?? (() => opts.asIssuer ?? opts.asPublicUrl ?? null),
     ...(opts.introspectionFetch ? { fetchImpl: opts.introspectionFetch } : {}),
   });
@@ -7230,7 +7259,7 @@ function buildRsApp(opts: ServerOpts = {}) {
     res.setHeader("PDPP-Version", CURRENT_VERSION);
     const metadataUrl = resolveTrustedProtectedResourceMetadataUrl(
       req as Parameters<typeof resolveTrustedProtectedResourceMetadataUrl>[0],
-      explicitResource,
+      trustedResourceBase(),
       trustedMetadataHosts
     );
     if (metadataUrl) {
@@ -7250,7 +7279,6 @@ function buildRsApp(opts: ServerOpts = {}) {
   mountRsHostedMcp(app, {
     createPackageRsClient,
     createRsClient,
-    explicitResource,
     getGrantPackageAccess,
     handleStreamableHttpRequest,
     internalResource,
@@ -7259,6 +7287,7 @@ function buildRsApp(opts: ServerOpts = {}) {
     referenceRevision,
     requireClientOrMcpPackage,
     requireToken,
+    resolveTrustedResourceBase: trustedResourceBase,
     trustedMetadataHosts,
   } as unknown as Parameters<typeof mountRsHostedMcp>[1]);
 
@@ -7408,7 +7437,7 @@ function buildRsApp(opts: ServerOpts = {}) {
     agentDiscoveryOrigin: opts.agentDiscoveryOrigin || null,
     asPort: opts.asPort || AS_PORT,
     buildOwnerAgentOnboardingMetadata,
-    explicitResource,
+    pdppError,
     providerName,
     referenceRevision,
     rejectUntrustedMetadataHost,
@@ -7420,6 +7449,7 @@ function buildRsApp(opts: ServerOpts = {}) {
     resolvePublicUrl: (req: unknown, explicitUrl?: string | null) =>
       resolvePublicUrl(req as Parameters<typeof resolvePublicUrl>[0], explicitUrl),
     resolveSiblingPublicUrl,
+    resolveTrustedResourceBase: trustedResourceBase,
     servedRootLandingIfBrowser,
     shouldUseDirectRequestOrigin,
     trustedMetadataHosts,
@@ -7446,9 +7476,9 @@ function buildRsApp(opts: ServerOpts = {}) {
       }),
     buildOwnerAgentOnboardingMetadata,
     buildProtectedResourceMetadata,
-    explicitResource,
     isHybridSuppressed: () => opts.hybridRetrievalSupported === false,
     nativeMode,
+    pdppError,
     pdppProviderConnectVersion: PDPP_PROVIDER_CONNECT_VERSION,
     providerName,
     rejectUntrustedMetadataHost,
@@ -7503,6 +7533,7 @@ function buildRsApp(opts: ServerOpts = {}) {
     },
     resolveSiblingPublicUrl,
     resolveSourceDeclarationUri: () => opts.sourceDeclarationUri ?? null,
+    resolveTrustedResourceBase: trustedResourceBase,
     shouldUseDirectRequestOrigin,
     trustedMetadataHosts,
   };
@@ -7629,8 +7660,7 @@ function buildRsApp(opts: ServerOpts = {}) {
     // Same trusted, forwarded-origin-safe RS base resolution the control
     // entrypoint uses, so a row's supported_actions URLs match the advertised
     // resource and the per-connection catalog agrees with GET /v1/owner/control.
-    resolveResource: (req: unknown) =>
-      resolvePublicUrl(req as Parameters<typeof resolvePublicUrl>[0], explicitResource),
+    resolveResource: requireTrustedResource,
     resolveSingleConnectorIdQueryValue,
     setReferenceTraceId,
   };
@@ -8156,8 +8186,7 @@ function buildRsApp(opts: ServerOpts = {}) {
     requireOwner,
     requireToken,
     resolveDeploymentEnv: resolveProviderAuthDeploymentEnv,
-    resolveResource: (req: unknown) =>
-      resolvePublicUrl(req as Parameters<typeof resolvePublicUrl>[0], explicitResource),
+    resolveResource: requireTrustedResource,
     uatConnectorAllowlist: parseUatConnectorAllowlist(process.env.PDPP_UAT_CONNECTOR_ALLOWLIST),
     uatExposeUnlistedConnectors: process.env.PDPP_EXPOSE_UNPROVEN_CONNECTORS_UAT === "1",
   } as unknown as Parameters<typeof mountOwnerConnectorTemplates>[1]);
@@ -8302,8 +8331,7 @@ function buildRsApp(opts: ServerOpts = {}) {
     handleError,
     requireOwner,
     requireToken,
-    resolveResource: (req: unknown) =>
-      resolvePublicUrl(req as Parameters<typeof resolvePublicUrl>[0], explicitResource),
+    resolveResource: requireTrustedResource,
   } as unknown as Parameters<typeof mountOwnerControl>[1]);
 
   // GET /v1/blobs/:blob_id is mounted via `server/routes/rs-read.ts` (§3),
@@ -8749,6 +8777,14 @@ export async function startServer(
     selfCallReferenceBaseUrl: null as string | null,
     selfCallRsUrl: null as string | null,
   };
+  // The one place this server decides its own resource address: configuration, or the
+  // bound loopback listener, never a request header. Both apps read it lazily.
+  const resolveRuntimeTrustedResourceBase = () =>
+    resolveTrustedResourceBase({
+      configuredPublicUrl: configuredRsPublicUrl,
+      listenHost: reachabilityContract.bindHost,
+      runtimeRsUrl: runtimeContext.rsUrl,
+    });
   const resolvedOwnerAuthConfig = earlyOwnerAuthConfig;
   const ownerAuthSubjectId = resolvedOwnerAuthConfig.subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID;
 
@@ -9146,8 +9182,8 @@ export async function startServer(
     providerName,
     publicDynamicClientRegistrationRateLimit: opts.publicDynamicClientRegistrationRateLimit,
     referenceRevision: opts.referenceRevision,
-    resolveIntrospectionAudience: () => configuredRsPublicUrl || runtimeContext.rsUrl,
     resolveIntrospectionIssuer: () => configuredAsIssuer || runtimeContext.referenceBaseUrl,
+    resolveTrustedResourceBase: resolveRuntimeTrustedResourceBase,
     staticSecretCredentialProber,
     streamingClearTimeout: opts.streamingClearTimeout,
     streamingCompanionFactory: opts.streamingCompanionFactory,
@@ -9277,8 +9313,8 @@ export async function startServer(
     reachability,
     reachabilityOperations,
     reachabilityContract,
-    resolveIntrospectionAudience: () => configuredRsPublicUrl || runtimeContext.rsUrl,
     resolveIntrospectionIssuer: () => configuredAsIssuer || runtimeContext.referenceBaseUrl,
+    resolveTrustedResourceBase: resolveRuntimeTrustedResourceBase,
     // Explicitly-configured internal RS base for the hosted-MCP adapter's
     // child-grant self-calls (null when only the bare default would apply, so
     // the adapter falls back to the public resource). See explicitRsInternalUrl.

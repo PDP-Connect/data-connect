@@ -47,9 +47,8 @@ const PAGE_FILE = `${HERE}source-page.tsx`;
 const PAGE_RESOLVES_CONNECTION_RE = /resolveConnectionForRecordsRoute/;
 const PAGE_NOT_FOUND_RE = /notFound\(\)/;
 const PAGE_RENDERS_DANGER_ZONE_RE = /<ConnectionDangerZone/;
-const PAGE_ADDRESSES_RESOLVED_RE = /connectionId=\{connectorInstanceId \?\? connectionId\}/;
 const DZ_CONNECTION_ID_FIELD_RE = /name="connection_id"/;
-const DZ_DELETE_ACTION_RE = /action=\{deleteConnectionAction\}/;
+const DZ_DELETE_ACTION_RE = /action=\{remove\}/;
 
 const ACT_REVOKE_FN_RE = /export async function revokeConnectionAction/;
 const ACT_DELETE_FN_RE = /export async function deleteConnectionAction/;
@@ -89,7 +88,10 @@ test("the danger zone is rendered on the resolved connection detail page", async
   assert.match(page, PAGE_RESOLVES_CONNECTION_RE);
   assert.match(page, PAGE_NOT_FOUND_RE);
   assert.match(page, PAGE_RENDERS_DANGER_ZONE_RE);
-  assert.match(page, PAGE_ADDRESSES_RESOLVED_RE);
+  const sections = [...page.matchAll(/<ConnectionDangerZone\s+section="(manage|remove)"[\s\S]*?\/>/g)];
+  assert.equal(sections.length, 2);
+  assert.match(sections.find((section) => section[1] === "manage")?.[0] ?? "", /connectionId=\{connectorInstanceId \?\? connectionId\}/);
+  assert.match(sections.find((section) => section[1] === "remove")?.[0] ?? "", /connectionId=\{connectionId\}/);
 });
 
 test("a connector with no addressable connection renders disabled guidance, not destructive forms", async () => {
@@ -150,7 +152,7 @@ test("lifecycle actions use their group title without a bordered red box", async
 
 test("revoke uses a confirm checkbox and the shared revoke action", async () => {
   const src = await read(DANGER_ZONE_FILE);
-  assert.match(src, /action=\{revokeConnectionAction\}/);
+  assert.match(src, /action=\{remove\}/);
   assert.match(src, /name="confirm_revoke" type="hidden" value="yes"/);
   assert.match(src, /open \? \(\s*<ActionQuestion/);
   // The confirm offers a choice, and keeping the records is the default.

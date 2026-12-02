@@ -749,6 +749,7 @@ export function ManualUploadForm({
       >
         <FilePicker
           accept={acceptAttribute || undefined}
+          disabled={pending}
           id="manual-upload-file"
           multiple
           name="import_file"
