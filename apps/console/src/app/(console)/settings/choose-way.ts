@@ -61,7 +61,7 @@ const copy: Record<string, { title: string; line: string; group: GroupId }> = {
     line: "Needs an ngrok account. Check your plan for cost. Uses an address without a domain name. The connection stays encrypted until it reaches this computer.",
     group: "advanced",
   },
-  "tunnl-gg": { title: "Temporary hosted address", line: "Free. Needs no account.", group: "advanced" },
+  "tunnl-gg": { title: "Temporary hosted address", line: "Free. Needs a tunnl.gg account for a new installation.", group: "advanced" },
 };
 
 export const groupTitles: Record<GroupId, { title: string; note: string }> = {
