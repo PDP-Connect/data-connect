@@ -18,8 +18,35 @@ test("chooser puts assistant selection in the URL and does not offer an address"
   assert.doesNotMatch(render({ origin: "bad", apps: [], appId: "invalid" }), /Server address/);
 });
 
+test("a published server can connect an internet assistant through a forwarded localhost browser", () => {
+  const html = render({
+    apps: [],
+    appId: "chatgpt",
+    origin: "http://localhost:18700",
+    serverAddress: { kind: "public", address: "https://data.example" },
+  });
+  assert.match(html, /Add DataConnect in ChatGPT/);
+  assert.doesNotMatch(html, /Get an address|cannot reach|could not check how this server is reached/);
+});
+
+test("an unknown server address leaves setup help with no address or local availability claim", () => {
+  for (const appId of [undefined, "chatgpt", "claude-code"]) {
+    const html = render({
+      apps: [],
+      appId,
+      origin: "http://127.0.0.1:18700",
+      serverAddress: { kind: "unknown" },
+    });
+    assert.match(html, /DataConnect could not check how this server is reached\./);
+    assert.match(html, /Server setup guide/);
+    assert.doesNotMatch(html, /127\.0\.0\.1|Works with this address|works only on this computer|aria-label="(?:Server address|Command)"/);
+  }
+});
+
+const loopbackServer = { kind: "this-computer", address: "http://localhost:18700" } as const;
+
 test("the same-computer chooser identifies the assistant that can use the address", () => {
-  const html = render({ origin: "http://localhost:18700", apps: [] });
+  const html = render({ origin: "http://localhost:18700", apps: [], serverAddress: loopbackServer });
   for (const assistant of assistants) {
     const row = html.match(new RegExp(`<a[^>]+href="/connect\\?app=${assistant.id}"[^>]*>[\\s\\S]+?</a>`))?.[0];
     assert.ok(row);
@@ -366,7 +393,7 @@ test("another app uses sentence case and the generic address step", () => {
   assert.match(html, /Connect another app/);
   assert.match(html, /Get an address the app can reach/);
   assert.doesNotMatch(html, /Connect Another app|Get an address Another app/);
-  const named = render({ origin: "http://localhost:18700", apps: [], appId: "chatgpt" });
+  const named = render({ origin: "http://localhost:18700", apps: [], appId: "chatgpt", serverAddress: loopbackServer });
   assert.match(named, /Connect ChatGPT/);
   assert.match(named, /Get an address ChatGPT can reach/);
   assert.match(named, /ChatGPT runs on the internet\. It cannot reach an address that works only on this computer\./);
@@ -386,7 +413,7 @@ test("the same-computer advice is only for blocked assistants on a self-hosted l
     desktop,
     render({ ...base, origin: "http://192.168.2.1:18700", appId: "chatgpt" }),
     render({ ...base, origin: "https://data.example", appId: "chatgpt" }),
-    render({ ...base, origin: "http://127.0.0.1:18700", appId: "claude-code" }),
+    render({ ...base, origin: "http://127.0.0.1:18700", appId: "claude-code", serverAddress: loopbackServer }),
   ]) {
     assert.doesNotMatch(html, /works only on this computer|Use an assistant on this computer instead/);
   }

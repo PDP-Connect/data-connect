@@ -32,7 +32,7 @@ function loadPage(): Promise<Page> {
         },
       })
     mock.module(new URL("./settings-summary-data.ts", import.meta.url).href, { namedExports: { loadSettingsSummary: async () => ({ tokens: 2, collectors: 4, webhooks: 0, updates: 0, publicAddress: null }) } })
-    mock.module(new URL("../lib/owner-token.ts", import.meta.url).href, { namedExports: { getReferencePublicOrigin: async () => "http://127.0.0.1:18700" } })
+    mock.module(new URL("../connect/load-server-address.ts", import.meta.url).href, { namedExports: { loadServerAddress: async () => ({ kind: "this-computer", address: "http://127.0.0.1:18700" }) } })
     stub("./remote-access-setting.tsx", "RemoteAccessSetting", "remote-access")
     stub("./owner-password-setting.tsx", "OwnerPasswordSetting", "owner-password")
     stub("./signed-in-sessions.tsx", "SignedInSessions", "owner-sessions")

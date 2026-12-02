@@ -5,18 +5,26 @@ import test from "node:test";
 import * as React from "react";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import type { ServerAddress } from "../connect/server-address.ts";
 import { ServerRemoteAccess } from "./server-remote-access.tsx";
 Object.assign(globalThis, { React });
-for (const address of [null, "https://maple.example.test", "http://127.0.0.1:18700"]) test(`server remote access has truthful configured-address state: ${!!address}`, () => {
-  const html = renderToStaticMarkup(createElement(ServerRemoteAccess, { address }));
-  assert.match(html, address ? /DataConnect is reached at/ : /Server setup guide/);
-  if (address?.includes("127.0.0.1")) {
-    assert.match(html, /http:\/\/127\.0\.0\.1:18700<\/span>\. This address works only on this computer\./);
-    assert.match(html, /To reach DataConnect from another device, or to connect an assistant that runs on the internet, give this server an address the internet can reach\./);
+const cases: ServerAddress[] = [
+  { kind: "unknown" },
+  { kind: "public", address: "https://maple.example.test" },
+  { kind: "this-computer", address: "http://127.0.0.1:18700" },
+  { kind: "this-computer", address: null },
+];
+for (const serverAddress of cases) test(`server Remote access displays only reported addresses: ${JSON.stringify(serverAddress)}`, () => {
+  const html = renderToStaticMarkup(createElement(ServerRemoteAccess, { serverAddress }));
+  if (serverAddress.kind === "unknown") {
+    assert.match(html, /DataConnect could not check how this server is reached\./);
     assert.match(html, /Server setup guide/);
+    assert.doesNotMatch(html, /DataConnect is reached at|works only on this computer/);
   } else {
-    assert.doesNotMatch(html, /This address works only on this computer/);
+    assert.equal(html.includes("DataConnect is reached at"), serverAddress.address !== null);
+    if (serverAddress.address) assert.ok(html.includes(serverAddress.address));
+    assert.equal(html.includes("works only on this computer"), serverAddress.kind === "this-computer");
+    assert.equal(html.includes("Server setup guide"), serverAddress.kind === "this-computer");
   }
-  assert.doesNotMatch(html, /whoever runs this server/);
   assert.doesNotMatch(html, /Quit and reopen|host_runtime|<details|Code:/);
 });

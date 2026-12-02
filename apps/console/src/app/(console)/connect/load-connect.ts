@@ -8,6 +8,7 @@ import { getReferencePublicOrigin } from "../lib/owner-token.ts";
 import { selectedAssistant } from "./assistants.ts";
 import { approvedFromWait, type ConnectSource, connectedRecordKinds, connectionApps, waitedClientIds } from "./connect-status.ts";
 import { loadAppsForConnect } from "./load-connect-status.ts";
+import type { ServerAddress } from "./server-address.ts";
 
 export interface ConnectModel {
   apps: AppAccess[];
@@ -17,6 +18,7 @@ export interface ConnectModel {
   heldSources: ConnectSource[];
   origin: string;
   readFailed: boolean;
+  serverAddress?: ServerAddress | undefined;
   /** Set by the live status read when the owner's session has ended. */
   signedOut?: boolean;
   /** Undefined when the source inventory was not loaded; `{}` when it loaded and is empty. */
