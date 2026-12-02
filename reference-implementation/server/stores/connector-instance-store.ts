@@ -186,7 +186,7 @@ import {
 import {
   type ManualImportSetForSourceDeletion,
   manualImportSetsForSourceDeletionSql,
-  withManualImportSetDeletion,
+  removeManualImportSetDirectories,
 } from "../manual-import-set-deletion.ts";
 import type { PostgresTransactionClient } from "../postgres-storage.ts";
 import { postgresQuery, withPostgresTransaction } from "../postgres-storage.ts";
@@ -1377,7 +1377,7 @@ export function createSqliteConnectorInstanceStore() {
       const { streams } = await purge.enumerateStreams(storageTarget);
 
       const stamp = now ?? new Date().toISOString();
-      const { deletedRecordCount, scheduleDeleted, deviceRefsCleared } = await withManualImportSetDeletion(importBaseDir, detach => writeTransaction(() => {
+      const { deletedRecordCount, scheduleDeleted, deviceRefsCleared, sets } = writeTransaction(() => {
         // Check the reservation inside the write transaction. A manual run
         // binds the claim before it can acquire the controller's active lease.
         const sets = Array.from(iterateDynamicSqlAcknowledged(
@@ -1435,16 +1435,17 @@ export function createSqliteConnectorInstanceStore() {
           instance.sourceBindingKey,
           stamp,
         ]);
-        detach(sets);
         exec(referenceQueries.connectorInstancesDeleteById, [connectorInstanceId]);
         return {
           deletedRecordCount: recordCount,
+          sets,
           // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
           deviceRefsCleared: device?.changes ?? 0,
           // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
           scheduleDeleted: (schedule?.changes ?? 0) > 0,
         };
-      }));
+      });
+      await removeManualImportSetDirectories(importBaseDir, sets);
 
       // Post-commit, rebuildable projection teardown. A failure here leaves
       // orphaned (but unreachable — the records are gone) index rows; it does
@@ -2320,7 +2321,7 @@ export function createPostgresConnectorInstanceStore() {
       const { streams } = await purge.enumerateStreams(storageTarget);
 
       const stamp = now ?? new Date().toISOString();
-      const { deletedRecordCount, scheduleDeleted, deviceRefsCleared } = await withManualImportSetDeletion(importBaseDir, detach => withPostgresTransaction(
+      const { deletedRecordCount, scheduleDeleted, deviceRefsCleared, sets } = await withPostgresTransaction(
         async (client: PostgresTransactionClient) => {
           // Order table and source locks before inspecting claims. The source
           // lock fences a publisher attaching a previously unbound claim.
@@ -2391,16 +2392,17 @@ export function createPostgresConnectorInstanceStore() {
               stamp,
             ]
           );
-          detach(sets);
           await client.query("DELETE FROM connector_instances WHERE connector_instance_id = $1", [connectorInstanceId]);
           return {
             deletedRecordCount: recordCount,
+            sets,
             deviceRefsCleared: device.rowCount,
             scheduleDeleted: Number(schedule.rowCount ?? 0) > 0,
           };
         },
         { lockConnectorInstanceId: connectorInstanceId }
-      ));
+      );
+      await removeManualImportSetDirectories(importBaseDir, sets);
 
       // Post-commit, rebuildable projection teardown (see SQLite arm).
       await purge.teardownProjection({

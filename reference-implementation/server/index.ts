@@ -8688,13 +8688,9 @@ export async function startServer(
   }
 
   const importBaseDir = manualUploadBaseDirectory(opts.dbPath || DB_PATH);
-  const cleanManualImports = async () => {
-    await Promise.all([
-      cleanRetryableManualImportSets(importBaseDir),
-      cleanExpiredManualUploadStaging(importBaseDir, createRequestManualUploadArtifactStore()),
-    ]);
-  };
-  await cleanManualImports();
+  const sweepManualUploadStaging = () =>
+    cleanExpiredManualUploadStaging(importBaseDir, createRequestManualUploadArtifactStore());
+  await sweepManualUploadStaging();
 
   (configureNativeManifest as (m: ConnectorManifest | null) => void)(nativeConfig?.nativeManifest || null);
 
@@ -9739,7 +9735,9 @@ export async function startServer(
   }
   const manualImportCleanup = setInterval(
     () => {
-      cleanManualImports().catch((err) => logger.warn({ err }, "manual upload cleanup failed"));
+      Promise.all([cleanRetryableManualImportSets(importBaseDir), sweepManualUploadStaging()]).catch((err) =>
+        logger.warn({ err }, "manual upload cleanup failed")
+      );
     },
     15 * 60 * 1000
   );

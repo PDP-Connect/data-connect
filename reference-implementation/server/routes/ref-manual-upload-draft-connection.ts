@@ -27,6 +27,7 @@ import {
   displayNameForConnector,
   manualUploadSetupFromManifest,
 } from "../connection-setup-plan.ts";
+import { cleanUnclaimedManualImportSets } from "../manual-import-set-deletion.ts";
 import { MAX_MANUAL_IMPORT_FILES, manualUploadMaxBytes } from "../manual-upload-limits.ts";
 import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract.ts";
 
@@ -959,13 +960,13 @@ export async function cleanRetryableManualImportSets(
   );
 }
 
-// Includes a browser that closed before finalization and a process that stopped printing the
-// receipt before an artifact row was written. Only directories below the staging tree are eligible.
+// Clean unclaimed published sets and per-artifact staging left behind by uploads or checks.
 export async function cleanExpiredManualUploadStaging(
   baseDir: string,
   artifactStore: Pick<SqliteManualUploadArtifactStore | PostgresManualUploadArtifactStore, "get" | "claimExpiredStaging">,
   now = Date.now()
 ): Promise<void> {
+  await cleanUnclaimedManualImportSets(baseDir);
   const cutoff = new Date(now - MANUAL_IMPORT_SET_TTL_MS).toISOString();
   const nowIso = new Date(now).toISOString();
   const staging = join(baseDir, "_staging");
@@ -984,12 +985,15 @@ export async function cleanExpiredManualUploadStaging(
             .filter((entry) => entry.isDirectory())
             .map(async (entry) => {
               const directory = join(namespace, entry.name);
-              const info = await stat(directory).catch((err: NodeJS.ErrnoException) => {
-                if (err.code === "ENOENT") return null;
-                throw err;
-              });
-              if (!info || info.mtimeMs > now - MANUAL_IMPORT_SET_TTL_MS) {
-                return;
+              // Older source deletes quarantined sets here. New deletes leave
+              // any failed removal in _sets, where claim ownership is checked.
+              const isDeleteTrash = name === "_deleted_sources" && entry.name.startsWith("source-");
+              if (!isDeleteTrash) {
+                const info = await stat(directory).catch((err: NodeJS.ErrnoException) => {
+                  if (err.code === "ENOENT") return null;
+                  throw err;
+                });
+                if (!info || info.mtimeMs > now - MANUAL_IMPORT_SET_TTL_MS) return;
               }
               const artifact = await artifactStore.get(entry.name);
               if (artifact && dirname(artifact.stagingPath) === directory) {
