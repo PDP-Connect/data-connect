@@ -16,6 +16,11 @@ export function exploreRecordTitle({ preview, stream, recordLabel }: Pick<Explor
   return rowPrimary(preview ?? null, recordLabel ?? humanizeFieldLabel(stream));
 }
 
+/** A record whose title is only its kind's name ("User", "Balances") says nothing about the record. */
+export function isBareKindTitle(entry: Pick<ExplorerFeedEntry, "preview" | "stream" | "recordLabel">): boolean {
+  return exploreRecordTitle(entry) === (entry.recordLabel ?? humanizeFieldLabel(entry.stream));
+}
+
 export function exploreKindLabel(stream: string): string {
   return humanizeFieldLabel(stream);
 }

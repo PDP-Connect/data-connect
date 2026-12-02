@@ -34,10 +34,15 @@
 import { grantExpiryDateBounds } from "pdpp-reference-implementation/hosted-mcp-grant-expiry";
 import {
   approvalCopies,
+  approvalDistinctAccounts,
+  approvalPurpose,
   approvalDuration,
   approvalHeadline,
   approvalLabels,
+  approvalPickerNote,
   approvalReturnTo,
+  approvalReviewNote,
+  approvalSummaryLine,
   recordIdentifierDisclosure,
   unverifiedAppWarning,
 } from "@pdpp/display";
@@ -420,20 +425,12 @@ function StreamRow({
 }
 
 function sourceShownAccount(source: ConsentSourceModel, sources: readonly ConsentSourceModel[]): string {
-  const accountLabel = sourceAccountLabel(source.name, source.account);
-  const peers = sources.filter(item =>
-    (item.connectorId || item.name) === (source.connectorId || source.name) &&
-    sourceAccountLabel(item.name, item.account) === accountLabel
-  );
-  if (peers.length < 2) return accountLabel;
-  const suffix = (source.connectionId || source.id).slice(-8);
-  const collisions = peers.filter(item => (item.connectionId || item.id).slice(-8) === suffix).sort((a, b) => {
-    const aId = a.connectionId || a.id;
-    const bId = b.connectionId || b.id;
-    return aId < bId ? -1 : aId > bId ? 1 : 0;
-  });
-  const ordinal = collisions.length > 1 ? ` · ${collisions.indexOf(source) + 1}` : "";
-  return `${accountLabel || "Account"} · ${suffix}${ordinal}`;
+  const shown = approvalDistinctAccounts(sources.map(item => ({
+    id: item.connectionId || item.id,
+    label: sourceAccountLabel(item.name, item.account),
+    service: item.connectorId || item.name,
+  })));
+  return shown[sources.indexOf(source)] ?? sourceAccountLabel(source.name, source.account);
 }
 
 function SourceRow({
@@ -680,11 +677,6 @@ type ConsentScreenProps = {
   | { acceptAction?: undefined; rejectAction?: undefined; review: ConsentReviewProps }
 );
 
-/** "Until 1 Mar 2027." as the middle of the Allow bar's one summary line: "until 1 Mar 2027". */
-function inSummaryLine(sentence: string): string {
-  return sentence.replace(/\.$/u, "").replace(/^./u, letter => letter.toLowerCase());
-}
-
 /** The app's stated purpose, kept apart from what DataConnect itself states: an app's words are its claim. */
 function purposeLine(model: ConsentScreenModel): string | undefined {
   const { purpose } = model;
@@ -697,8 +689,7 @@ function purposeLine(model: ConsentScreenModel): string | undefined {
   if (!purpose.description) {
     return undefined;
   }
-  const said = plainCopy(purpose.description).replace(/[.!?]$/u, "");
-  return `${model.client.name} says this is for: ${said}.`;
+  return approvalPurpose(model.client.name, plainCopy(purpose.description));
 }
 
 export function ConsentScreen({ acceptAction, demoOnly = false, model: inputModel, openKinds = false, dataConnectHost, rejectAction, review }: ConsentScreenProps) {
@@ -951,7 +942,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
     } else if (invalidRange) {
       summary = "Check the dates you limited.";
     } else {
-      summary = `${count} data source${count === 1 ? "" : "s"} · ${inSummaryLine(durationSentence)}`;
+      summary = approvalSummaryLine(count, durationSentence);
     }
   }
 
@@ -1076,8 +1067,8 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
         />
         <fieldset disabled={busy} className={styles.controls}>
         <RowGroup
-          label={model.sources.length ? "What it can read" : undefined}
-          note={model.sources.length ? (reviewing ? "This request cannot be changed here. Allow it as asked, or don't allow it." : "Anything you leave unticked stays private.") : undefined}
+          label={model.sources.length ? approvalLabels.read : undefined}
+          note={model.sources.length ? (reviewing ? approvalReviewNote : approvalPickerNote) : undefined}
         >
           <section aria-labelledby={undefined} className={styles.recordsSection}>
             {model.sources.length === 0 ? (
@@ -1163,7 +1154,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
         {model.sources.length ? duration : null}
         </fieldset>
         {model.sources.length ? (
-          <RowGroup label="After you allow">
+          <RowGroup label={approvalLabels.after}>
             <p>{approvalCopies(model.client.name)}</p>
             {model.retention ? <p><bdi>{plainCopy(model.retention)}</bdi></p> : null}
             {model.afterGrant ? <div className={styles.endNotes}>

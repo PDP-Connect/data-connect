@@ -29,10 +29,12 @@
   max-width: var(--page-width);
   margin-inline: auto;
 }
-.rr-g-page[data-page-kind="task"] {
+/* Every page kind starts its column at the same left edge. A task or a document keeps its narrower
+   measure on its own parts, so it never moves the column's origin. */
+.rr-g-page[data-page-kind="task"] > * {
   max-width: var(--page-width-task);
 }
-.rr-g-page[data-page-kind="document"] {
+.rr-g-page[data-page-kind="document"] > * {
   max-width: var(--page-width-reading);
 }
 .rr-g-page[data-wide] {
@@ -288,6 +290,10 @@
   .rr-g-split {
     grid-template-columns: minmax(0, 1fr) var(--aside-width);
   }
+  /* The head's action belongs to the main column, so it ends at that column's right edge. */
+  .rr-g-page:has(.rr-g-split) .rr-g-page__title-row {
+    max-width: calc(100% - var(--aside-width) - var(--group-gap));
+  }
 }
 
 /* ─── Group of rows ──────────────────────────────────────────────────── */
@@ -409,6 +415,13 @@
 }
 .rr-g-group__body > .rr-g-row__more {
   border-top: 0;
+}
+/* "and 2 more from Gmail" is one line, however long the account label: it shortens with an ellipsis. */
+.rr-g-row__more > .rr-g-second {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 /* Under a row with a mark, what it opened starts where the name starts. */
 .rr-g-row[data-mark] + .rr-g-row__more {

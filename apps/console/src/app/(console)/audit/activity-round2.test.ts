@@ -150,13 +150,12 @@ test("when no app has ever read, there is no filter and the never-read line show
   assert.doesNotMatch(html, /All apps/);
 });
 
-test("a long account name is shortened so an Activity entry stays within two lines", () => {
+test("a long account name stays whole in the label; the entry wraps", () => {
   const sources = [
     { id: "c1", connector: "gmail", name: "Gmail - avery.rivera-with-a-long-account-name@example.com", serviceName: "Gmail" },
     { id: "c2", connector: "gmail", name: "Gmail - two@example.com", serviceName: "Gmail" },
   ];
   const label = readSourceName(sources as never, "c1", "gmail");
-  assert.ok(label.length <= "Gmail ()".length + 18, label);
-  assert.ok(label.endsWith("…)"));
+  assert.equal(label, "Gmail (avery.rivera-with-a-long-account-name@example.com)");
   assert.equal(readSourceName(sources as never, "c2", "gmail"), "Gmail (two@example.com)");
 });
