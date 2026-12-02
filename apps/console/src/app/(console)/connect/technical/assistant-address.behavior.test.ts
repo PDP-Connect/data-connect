@@ -4,9 +4,20 @@ import assert from "node:assert/strict";
 import test, { mock } from "node:test";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { classifyServerAddress } from "../server-address.ts";
 
 let serverAddress: import("../server-address.ts").ServerAddress = { kind: "unknown" };
+const copied = new Map<string, string>();
+const clientId = "https://client.example.test/owner's-identity";
 mock.module("server-only", { namedExports: {} });
+mock.module("@pdpp/operator-ui/components/copy-button", {
+  namedExports: {
+    CopyButton: ({ ariaLabel, value }: { ariaLabel: string; value: string }) => {
+      copied.set(ariaLabel, value);
+      return null;
+    },
+  },
+});
 mock.module("../actions.ts", {
   namedExports: { createCimdClientIdentityAction() {}, deleteCimdClientIdentityAction() {} },
 });
@@ -23,7 +34,7 @@ mock.module("../../lib/ref-client.ts", {
   namedExports: {
     listAppAccess: async () => ({ data: [] }),
     listCimdClientDocuments: async () => ({ data: [{
-      client_id: "https://client.example.test/identity",
+      client_id: clientId,
       client_name: "Practice assistant",
       created_at: "2026-11-27T12:00:00.000Z",
       document_id: "practice",
@@ -35,26 +46,59 @@ mock.module("../../grants/load-source-names.ts", {
   namedExports: { loadSourceNames: async () => new Map() },
 });
 
-test("technical details use the selected address for the plain and registered-client commands", async () => {
+async function renderTechnical() {
   Object.assign(globalThis, { React });
   const { default: ConnectTechnicalPage } = await import("./page.tsx");
-  const render = async () => renderToStaticMarkup(await ConnectTechnicalPage({ searchParams: Promise.resolve({}) }));
-  serverAddress = { kind: "this-computer", address: "http://[::1]:17982", mcpUrl: "http://[::1]:17982/mcp" };
-  const local = await render();
-  assert.match(local, /only on this computer/);
-  assert.ok(local.includes("http://[::1]:17982/mcp"));
-  assert.doesNotMatch(local, /Add a custom app and paste/);
-  serverAddress = { kind: "public", address: "https://data.example.test", mcpUrl: "https://data.example.test/mcp" };
-  const remote = await render();
-  assert.match(remote, /claude mcp add --transport http pdpp https:\/\/data\.example\.test\/mcp/);
-  assert.match(remote, /codex mcp add pdpp --url https:\/\/data\.example\.test\/mcp/);
-  assert.match(remote, /https:\/\/data\.example\.test\/llms\.txt/);
-  assert.match(remote, /--oauth-resource https:\/\/data\.example\.test\/mcp/);
-  assert.match(remote, /--client-id https:\/\/client\.example\.test\/identity pdpp https:\/\/data\.example\.test\/mcp/);
-  assert.doesNotMatch(remote, /only on this computer/);
-  serverAddress = { kind: "unknown" };
-  const unknown = await render();
-  assert.match(unknown, /DataConnect could not check how this server is reached\./);
-  assert.match(unknown, /Server setup guide/);
-  assert.doesNotMatch(unknown, /data\.example\.test|17982|mcp add|Instructions URL|Copy this address/);
+  const page = await ConnectTechnicalPage({ searchParams: Promise.resolve({}) });
+  copied.clear();
+  return renderToStaticMarkup(page);
+}
+
+test("technical details copy the shown address unchanged in every command", async () => {
+  const quotedClient = "'https://client.example.test/owner'\\''s-identity'";
+  for (const [address, kind] of [
+    ["http://127.0.0.1:17982/mcp", "this-computer"],
+    ["http://[::1]:17982/mcp", "this-computer"],
+    ["https://data.example.test/safe_path-1~/mcp", "public"],
+  ] as const) {
+    serverAddress = classifyServerAddress({ mcp_resource: address });
+    assert.equal(serverAddress.kind, kind);
+    // biome-ignore lint/performance/noAwaitInLoops: The address and copy-button mock are shared across renders.
+    const html = await renderTechnical();
+    const quoted = `'${address}'`;
+    assert.ok(html.includes(`>${address}</code>`));
+    assert.equal(html.includes("This address works only on this computer."), kind === "this-computer");
+    assert.equal(html.includes("Add a custom app and paste"), kind === "public");
+    assert.equal(copied.get("Copy Instructions URL"), `${new URL(address).origin}/llms.txt`);
+    for (const label of ["Copy Claude Code command", "Copy Claude Code default command"]) {
+      assert.equal(copied.get(label), `claude mcp add --transport http pdpp ${quoted}`);
+    }
+    for (const label of ["Copy Codex command", "Copy Codex default command"]) {
+      assert.equal(copied.get(label), `codex mcp add pdpp --url ${quoted}`);
+    }
+    assert.equal(copied.get("Copy Claude Code CIMD command"), `claude mcp add --transport http --client-id ${quotedClient} pdpp ${quoted}`);
+    assert.equal(copied.get("Copy Codex CIMD command"), `codex mcp add pdpp --url ${quoted} --oauth-resource ${quoted} --oauth-client-id ${quotedClient}`);
+  }
+});
+
+test("technical details offer no command for unsupported declared addresses", async () => {
+  for (const resource of [
+    "https://data.example.test/$(id)/mcp",
+    "https://data.example.test/`/mcp",
+    "https://data.example.test/ /mcp",
+    "https://data.example.test/'/mcp",
+    "https://data.example.test/;/mcp",
+    "https://user@data.example.test/mcp",
+    "https://data.example.test/[path]/mcp",
+    "https://data.example.test/\\/mcp",
+    "https://data.example.test/mcp\n",
+  ]) {
+    serverAddress = classifyServerAddress({ mcp_resource: resource });
+    // biome-ignore lint/performance/noAwaitInLoops: The address and copy-button mock are shared across renders.
+    const html = await renderTechnical();
+    assert.equal(serverAddress.kind, "unknown", resource);
+    assert.ok(html.includes("Server setup guide"), resource);
+    assert.ok(html.includes("DataConnect could not check how this server is reached."), resource);
+    assert.deepEqual([...copied], [], resource);
+  }
 });

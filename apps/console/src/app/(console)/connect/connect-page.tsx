@@ -17,8 +17,8 @@ import { type ReactNode, useState } from "react";
 import { approvedFromWait } from "./connect-status.ts";
 import { claudeCodeCommand } from "./assistant-instructions.ts";
 import { AssistantRows } from "./assistant-rows.tsx";
-import { assistantNeedsAddressKind, namedAssistantName, selectedAssistant } from "./assistants.ts";
-import { SERVER_ADDRESS_UNCHECKED } from "./remote-access.ts";
+import { assistantNeedsAddressKind, localAssistantNames, namedAssistantName, selectedAssistant } from "./assistants.ts";
+import { SAME_COMPUTER_ADDRESS_NOTE, SERVER_ADDRESS_UNCHECKED } from "./remote-access.ts";
 import type { ServerAddress } from "./server-address.ts";
 import { questionsForKinds } from "./questions.ts";
 import type { LatestAppRead } from "./use-connect-status.ts";
@@ -58,7 +58,6 @@ export function ConnectView({
   const [showSetupSteps, setShowSetupSteps] = useState(false);
   const assistant = selectedAssistant(appId);
   const sameComputer = serverAddress.kind === "this-computer";
-  const loopbackServer = sameComputer && !serverAddress.mcpUrl;
   const unknownServer = serverAddress.kind === "unknown";
   const mcpUrl = serverAddress.mcpUrl;
   if (signedOut) {
@@ -80,7 +79,7 @@ export function ConnectView({
         intro="Choose the assistant you use. It reads only what you allow."
       >
         <RowGroup label="Your assistant">
-          <AssistantRows sameComputer={sameComputer && Boolean(mcpUrl)} />
+          <AssistantRows sameComputer={sameComputer} />
         </RowGroup>
         {unknownServer ? (
           <RowGroup note={SERVER_ADDRESS_UNCHECKED}>
@@ -214,7 +213,7 @@ export function ConnectView({
   const blocked = !mcpUrl || assistantNeedsAddressKind(assistant.id, serverAddress.kind);
   const steps: SetupStep[] = [];
   if (blocked) {
-    const explainLoopback = loopbackServer && assistantName !== undefined && assistantNeedsAddressKind(assistant.id, "this-computer");
+    const explainLoopback = sameComputer && assistant.runsOn === "internet";
     steps.push({
       title: unknownServer ? "Check the server address" : `Get an address ${assistantName ?? "the app"} can reach`,
       state: "current",
@@ -225,19 +224,22 @@ export function ConnectView({
           </p>
           {explainLoopback ? (
             <>
-              <p className="rr-g-second">{assistantName} runs on the internet. It cannot reach an address that works only on this computer.</p>
-              <p className="rr-g-second">To use {assistantName}, give this server an address the internet can reach. The server setup guide shows how. If someone else runs this server, ask them.</p>
+              <p className="rr-g-second">{assistant.name} runs on the internet. It cannot reach an address that works only on this computer.</p>
+              <p className="rr-g-second">To use {assistant.name}, give this server an address the internet can reach. The server setup guide shows how. If someone else runs this server, ask them.</p>
             </>
           ) : null}
           {unknownServer ? <p className="rr-g-second">{SERVER_ADDRESS_UNCHECKED}</p> : null}
-          {loopbackServer && !assistantNeedsAddressKind(assistant.id, "this-computer") ? (
-            <p className="rr-g-second">DataConnect does not have an address to give this assistant.</p>
-          ) : null}
-          {remoteAccess ?? (
+          {remoteAccess}
+          {!remoteAccess || explainLoopback ? (
             <RowGroup note={explainLoopback || unknownServer ? undefined : "If someone else runs this server, ask them."}>
               <Row external href={keyStorageSetupGuide} name="Server setup guide" />
             </RowGroup>
-          )}
+          ) : null}
+          {explainLoopback ? (
+            <p className="rr-g-second">
+              <Link className="underline" href="/connect">{localAssistantNames} on this computer can connect now.</Link>
+            </p>
+          ) : null}
           {remoteAccess
             ? <Row name="Other ways" href="/settings/remote-access" />
             : null}
@@ -250,6 +252,7 @@ export function ConnectView({
     state: blocked ? "later" : "current",
     content: blocked || !mcpUrl ? undefined : (
       <>
+        {sameComputer ? <p className="rr-g-second">{SAME_COMPUTER_ADDRESS_NOTE}</p> : null}
         <ol className="rr-g-steps">
           {assistant.steps.map((step) => (
             <li key={step}>{step.replace("address above", "address below")}</li>

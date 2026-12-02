@@ -37,7 +37,17 @@ export const assistantInstructions = [
   },
 ] as const;
 
-/** Matches the existing technical setup command; quote the address for a shell. */
-export function claudeCodeCommand(address: string): string {
-  return `claude mcp add --transport http dataconnect '${address.replaceAll("'", "'\\''")}'`;
+function shellArgument(value: string): string {
+  return `'${value.replaceAll("'", "'\\''")}'`;
+}
+
+export function claudeCodeCommand(address: string, name: "dataconnect" | "pdpp" = "dataconnect", clientId?: string): string {
+  const clientOption = clientId === undefined ? "" : ` --client-id ${shellArgument(clientId)}`;
+  return `claude mcp add --transport http${clientOption} ${name} ${shellArgument(address)}`;
+}
+
+export function codexCommand(address: string, clientId?: string): string {
+  const url = shellArgument(address);
+  const command = `codex mcp add pdpp --url ${url}`;
+  return clientId === undefined ? command : `${command} --oauth-resource ${url} --oauth-client-id ${shellArgument(clientId)}`;
 }
