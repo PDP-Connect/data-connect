@@ -7810,7 +7810,9 @@ async function migratePostgresRetiredCollectionSourceField(client: PoolClient): 
     }
     await client.query("BEGIN");
     try {
-      await client.query("LOCK TABLE connectors, connector_activations, connector_installs IN SHARE ROW EXCLUSIVE MODE");
+      await client.query("SELECT pg_advisory_xact_lock(hashtext('connector_source_ownership'))");
+      // A writer that does not take this advisory lock can insert after the scan;
+      // the boot-time scan repairs that row on the next start, even with a receipt.
       ids = await postgresRetiredSourceFieldIds(client);
       if (ids.length > 0) {
         await client.query("ROLLBACK");

@@ -763,6 +763,64 @@ const SCENARIOS: Array<{ name: string; run: (backend: Backend) => Promise<void> 
   },
 ];
 
+test("PostgreSQL: uninstall can overlap the migration's final scan", { skip: !configuredPostgresTestUrl, timeout: 15000 }, async () => {
+  assert.ok(configuredPostgresTestUrl);
+  await withTemporaryPostgresDatabase({ closeConnections: closePostgresStorage, connectionString: configuredPostgresTestUrl,
+    databaseName: `pdpp_test_identity_move_${Date.now().toString(36)}_${Math.random().toString(16).slice(2, 10)}`, templateName: null }, async (databaseUrl) => {
+    initDb(":memory:");
+    try {
+      await initPostgresStorage({ backend: "postgres", databaseUrl });
+      const fixture = oldActivationFixture("top");
+      const clean = rewriteRetiredSourceFieldActivation(JSON.stringify(fixture.record), fixture.canonical);
+      await postgresQuery("INSERT INTO connectors(connector_id,manifest) VALUES($1,$2::jsonb)", [KEY, clean.canonicalManifestJson]);
+      await postgresQuery("INSERT INTO connector_installs(connector_id,record_json,updated_at) VALUES($1,$2,$3)", [KEY, clean.recordJson, ISSUED_AT]);
+      await postgresQuery(`INSERT INTO connector_activations(connector_id,state,record_json,canonical_manifest_json,manifest_revision,activation_id,attempt_id,updated_at)
+        VALUES($1,'active',$2,$3,$4,$5,'attempt',$6)`, [KEY, clean.recordJson, clean.canonicalManifestJson, clean.manifestRevision, clean.activationId, ISSUED_AT]);
+      const pool = getPostgresPool();
+      const uninstall = await pool.connect();
+      const connect = pool.connect.bind(pool);
+      let observedFinalScan = false;
+      pool.connect = (async () => {
+        const scan = await connect();
+        const query = scan.query.bind(scan);
+        const pid = (await query<{ pid: number }>("SELECT pg_backend_pid() AS pid")).rows[0]!.pid;
+        let sawCandidateScan = false;
+        scan.query = (async (sql: string, ...args: unknown[]) => {
+          if (typeof sql === "string" && sql.startsWith("SELECT connector_id,'connector' AS kind")) sawCandidateScan = true;
+          if (sawCandidateScan && typeof sql === "string" && (sql.startsWith("LOCK TABLE connectors, connector_activations") || sql === "SELECT pg_advisory_xact_lock(hashtext('connector_source_ownership'))")) {
+            sawCandidateScan = false;
+            observedFinalScan = true;
+            await uninstall.query("BEGIN");
+            await uninstall.query("DELETE FROM connector_installs WHERE connector_id=$1", [KEY]);
+            const pending = query(sql, ...args as []);
+            // Wait until the old table lock blocks, or the new advisory lock succeeds.
+            let settled = false;
+            void pending.then(() => { settled = true; }, () => { settled = true; });
+            const deadline = Date.now() + 5000;
+            while (!settled && Date.now() < deadline) {
+              const waiting = await uninstall.query<{ blocked: boolean }>("SELECT cardinality(pg_blocking_pids($1)) > 0 AS blocked", [pid]);
+              if (waiting.rows[0]?.blocked) break;
+            }
+            const deletion = uninstall.query("DELETE FROM connector_activations WHERE connector_id=$1", [KEY]);
+            void deletion.catch(() => {});
+            try { const result = await pending; await deletion; await uninstall.query("COMMIT"); return result; }
+            catch (error) {
+              await deletion.catch(() => {});
+              await uninstall.query("ROLLBACK");
+              if ((error as { code?: string }).code === "40P01") throw new Error("PostgreSQL 40P01: deadlock detected");
+              throw error;
+            }
+          }
+          return query(sql, ...args as []);
+        }) as typeof scan.query;
+        return scan;
+      }) as typeof pool.connect;
+      try { await bootstrapPostgresSchema(); assert.equal(observedFinalScan, true); }
+      finally { pool.connect = connect as typeof pool.connect; await uninstall.query("ROLLBACK"); uninstall.release(); }
+    } finally { await closePostgresStorage(); closeDb(); }
+  });
+});
+
 test("PostgreSQL: activation repair completes while the migration holds the connector table lock", { skip: !configuredPostgresTestUrl, timeout: 10000 }, async () => {
   assert.ok(configuredPostgresTestUrl);
   await withTemporaryPostgresDatabase({ closeConnections: closePostgresStorage, connectionString: configuredPostgresTestUrl,
