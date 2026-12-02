@@ -84,7 +84,9 @@ function HomeNeedItemRow({ need }: { need: HomeNeedItem }) {
 }
 
 function homeNeedEntry(need: HomeNeedRow): NeedEntry {
-  if (need.kind !== "group") return { id: need.id, row: <HomeNeedItemRow need={need} /> };
+  if (need.kind !== "group") {
+    return { id: need.id, hasAction: Boolean(need.actionLabel), row: <HomeNeedItemRow need={need} /> };
+  }
   return {
     id: need.id,
     kind: need.needKind,

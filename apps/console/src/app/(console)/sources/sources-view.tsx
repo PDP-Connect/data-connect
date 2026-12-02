@@ -168,6 +168,7 @@ function sourceNeedsEntries(rows: SourceInstanceView[], flat: boolean, rowProps:
     const sources = rows.filter((instance) => instance.needKind === kind);
     const items = sources.map((instance) => ({
       id: instance.id,
+      hasAction: instance.statusWords.action !== null,
       row: <SourceRow instance={instance} {...rowProps} />,
     }));
     if (flat || sources.length < 2) return items;

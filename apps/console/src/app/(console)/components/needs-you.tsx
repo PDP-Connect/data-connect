@@ -9,7 +9,7 @@ import { Button, buttonClass } from "./button.tsx";
 import { Row, RowGroup } from "./row.tsx";
 
 type NeedItem = { id: string; row: ReactNode };
-export type NeedEntry = NeedItem | {
+export type NeedEntry = (NeedItem & { hasAction: boolean }) | {
   id: string;
   kind: NeedKind;
   name: string;
@@ -49,6 +49,7 @@ export function NeedsYou({ entries, label, id, children }: {
   children?: ReactNode;
 }) {
   const [open, setOpen] = useState<string | null>(null);
+  const firstAction = entries.findIndex((entry) => "row" in entry ? entry.hasAction : true);
   return (
     <div className="rr-g-needs">
       <RowGroup id={id} label={label}>
@@ -56,14 +57,14 @@ export function NeedsYou({ entries, label, id, children }: {
           <ul className="rr-g-needs-list">
             {entries.map((entry, index) => {
               if ("row" in entry) {
-                return <PrimaryNeed.Provider key={entry.id} value={index === 0}>{entry.row}</PrimaryNeed.Provider>;
+                return <PrimaryNeed.Provider key={entry.id} value={index === firstAction}>{entry.row}</PrimaryNeed.Provider>;
               }
               const expanded = open === entry.id;
               const toggle = () => setOpen(expanded ? null : entry.id);
               return (
                 <li data-need-kind={entry.kind} key={entry.id}>
                   <Row
-                    action={<Button aria-expanded={expanded} onClick={toggle} tone={needActionTone(index === 0)} type="button">{expanded ? "Hide" : "Review"}</Button>}
+                    action={<Button aria-expanded={expanded} onClick={toggle} tone={needActionTone(index === firstAction)} type="button">{expanded ? "Hide" : "Review"}</Button>}
                     expanded={expanded}
                     name={entry.name}
                     onClick={toggle}
