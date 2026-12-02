@@ -1,6 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { accountDistinction, formatConnectionDisplayName } from "@pdpp/display";
+import { connectionAccountLabels, formatConnectionDisplayName } from "@pdpp/display";
 
 /** What `formatConnectionDisplayName` returns when neither the connection nor its service has a name. */
 export const NO_NAME_FALLBACK = "this data source";
@@ -21,34 +21,42 @@ export function connectionDisplayName(
 export interface ConnectionNameRow {
   connection_id: string;
   connection_account_identity?: string | null;
+  connection_account_label?: string;
   connection_added_at?: string | null;
   connector_display_name?: string | null;
   connector_id: string;
   display_name: string | null;
 }
 
-/** Equal labels for one service share the same inventory ordering. */
+/** Legacy summary consumers append a caption only when the name needs clarification. */
 export function connectionNameDisambiguators(rows: readonly ConnectionNameRow[]): Map<string, string> {
-  const groups = new Map<string, ConnectionNameRow[]>();
-  for (const row of rows) {
-    const name = connectionDisplayName(row.display_name, row.connector_display_name, row.connector_id);
-    const key = JSON.stringify([row.connector_id, name.toLowerCase().replace(/\s+/gu, " ")]);
-    const group = groups.get(key);
-    if (group) group.push(row);
-    else groups.set(key, [row]);
-  }
-
+  const labels = sourceAccountLabels(rows);
+  const duplicates = Map.groupBy(rows, row => JSON.stringify([
+    row.connector_id,
+    connectionDisplayName(row.display_name, row.connector_display_name, row.connector_id).toLowerCase().replace(/\s+/gu, " "),
+  ]));
   const result = new Map<string, string>();
-  for (const group of groups.values()) {
+  for (const group of duplicates.values()) {
     if (group.length < 2) continue;
-    const labels = group.map((row, index) => accountDistinction({
-      accountIdentity: row.connection_account_identity,
-      addedAt: row.connection_added_at,
-    }, `account ${index + 1}`));
-    group.forEach((row, index) => {
-      const label = labels[index]!;
-      result.set(row.connection_id, labels.indexOf(label) === labels.lastIndexOf(label) ? label : `${label} · account ${index + 1}`);
-    });
+    for (const row of group) {
+      const label = labels.get(row.connection_id);
+      if (label && label !== row.display_name) result.set(row.connection_id, label);
+    }
   }
   return result;
+}
+
+export function sourceAccountLabels(rows: readonly ConnectionNameRow[]): Map<string, string> {
+  const labels = connectionAccountLabels(rows.map(row => ({
+    accountIdentity: row.connection_account_identity,
+    addedAt: row.connection_added_at,
+    displayName: row.display_name,
+    id: row.connection_id,
+    service: row.connector_id,
+    serviceName: row.connector_display_name,
+  })));
+  for (const row of rows) {
+    if (row.connection_account_label !== undefined) labels.set(row.connection_id, row.connection_account_label);
+  }
+  return labels;
 }

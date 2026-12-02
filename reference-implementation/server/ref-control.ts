@@ -12,6 +12,8 @@
 // reference implementation exposes for its own dashboard. Clients must
 // not depend on the response shape.
 
+import { labelsForConnectionBindings } from "./account-labels.ts";
+import { projectBindingForWire } from "./connection-identity.ts";
 import { isIP } from "node:net";
 import { resolveSyncCause } from "../lib/sync-cause.ts";
 // biome-ignore lint/correctness/noUnresolvedImports: Biome cannot resolve this installed package export; Node and TypeScript resolve it.
@@ -922,6 +924,7 @@ export interface ConnectorSummary {
   readonly connection_id: string;
   readonly connection_added_at?: string | null;
   readonly connection_account_identity?: string | null;
+  readonly connection_account_label?: string;
   readonly connector_display_name: string;
   readonly connector_id: string;
   /**
@@ -2427,7 +2430,8 @@ async function getAcquisitionCoverageSummary(connectorInstanceId: string): Promi
  * failure, while reading a different subject can expose its identities.
  */
 export async function listOwnerVisibleConnectorInstances(
-  ownerSubjectId: string
+  ownerSubjectId: string,
+  connectorId: string | readonly string[] | null = null,
 ): Promise<readonly ConnectorInstanceRow[]> {
   // A read SHALL NOT persist a connection. The dashboard / catalog read
   // projects exactly the owner's real (configured or ingest-materialized)
@@ -2480,7 +2484,7 @@ export async function listOwnerVisibleConnectorInstances(
     }
     visitedBoundaries.add(boundaryKey);
     const page: { readonly hasMore: boolean; readonly rows: readonly ConnectorInstanceRow[] } =
-      await store.listOwnerVisibleIdentityPage(ownerSubjectId, { after, limit: 100 });
+      await store.listOwnerVisibleIdentityPage(ownerSubjectId, { after, connectorId, limit: 100 });
     rows.push(...page.rows);
     const last = page.rows.at(-1);
     const nextAfter = last?.createdAt
@@ -9156,9 +9160,19 @@ export async function listConnectorSourcesSummaryPage(
     ownerSubjectId,
     rows: identityPage.rows,
   });
+  const serviceNames = new Map(data.map(row => [row.connector_id, row.connector_display_name]));
+  const bindings = serviceNames.size
+    ? await listOwnerVisibleConnectorInstances(ownerSubjectId, [...serviceNames.keys()])
+    : [];
+  const labels = new Map([...Map.groupBy(bindings, binding => binding.connectorId)].flatMap(([connectorId, accounts]) =>
+    [...labelsForConnectionBindings(connectorId, serviceNames.get(connectorId) ?? connectorId, accounts, projectBindingForWire)]
+  ));
   const last = identityPage.rows.at(-1);
   return {
-    data,
+    data: data.map(row => {
+      const accountLabel = labels.get(row.connection_id);
+      return accountLabel === undefined ? row : { ...row, connection_account_label: accountLabel };
+    }),
     has_more: identityPage.hasMore,
     inventory: identityPage.rows,
     next_cursor:

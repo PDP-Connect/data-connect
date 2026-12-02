@@ -47,7 +47,7 @@ import {
 } from "pdpp-reference-implementation/connection-setup-plan";
 import { formatStreamCollectionFacts, indexCollectionReportByStream } from "../lib/collection-report.ts";
 import { isConnectorNotInstalled } from "../lib/connector-implementation.ts";
-import { connectionDisplayName, connectionNameDisambiguators } from "../lib/connection-display-name.ts";
+import { connectionDisplayName, sourceAccountLabels } from "../lib/connection-display-name.ts";
 import { isActiveConnectorRunSummaryStatus } from "../lib/connector-run-summary-status.ts";
 import type { FormattedNextAction } from "../lib/next-action.ts";
 import type {
@@ -670,7 +670,7 @@ export function toSourceInstanceView(
   summary: RefConnectorSummary,
   options: {
     connectorIcons?: Readonly<Record<string, ConnectorIconLike | null | undefined>>;
-    fallbackDisambiguator?: string | null;
+    accountLabel?: string | null;
     manifests?: readonly SourceManifestLike[];
     now?: Date;
     offset?: number;
@@ -707,9 +707,7 @@ export function toSourceInstanceView(
   const streamRecordsByStream = new Map((summary.stream_records ?? []).map((entry) => [entry.stream, entry]));
   const sourceStreamNames = streamNamesForSource(summary, collectionFactsByStream, streamRecordsByStream);
 
-  const displayName = connectionDisplayName(
-    summary.display_name, summary.connector_display_name, connectorId, options.fallbackDisambiguator
-  );
+  const savedName = connectionDisplayName(summary.display_name, summary.connector_display_name, connectorId);
   const hasFallbackLabel = isFallbackConnectionLabel({
     connectorId,
     displayName: summary.display_name,
@@ -720,6 +718,9 @@ export function toSourceInstanceView(
     displayName: summary.connector_display_name,
     name: summary.connector_display_name,
   });
+  const displayName = options.accountLabel === undefined || options.accountLabel === splitRowName(savedName, kind).rowLabel
+    ? savedName
+    : connectionDisplayName(null, summary.connector_display_name, connectorId, options.accountLabel);
 
   const listKind = listKindForDisplayName(displayName, kind);
   let accountLine: string;
@@ -833,6 +834,7 @@ export function toSourceInstanceView(
     needKind: needKind({ actionSurface: sourceActionSurface(summary), source: summary, status: statusWordsNow }),
     lastRunFailed: summary.last_run?.status === "failed",
     ...splitRowName(displayName, kind),
+    ...(options.accountLabel === undefined ? {} : { rowLabel: options.accountLabel || null }),
     setupFailedForwardStatement: setupFailed ? (summary.rendered_verdict?.forward_statement ?? null) : null,
     status,
     statusWords: statusWordsNow,
@@ -938,10 +940,9 @@ export function toSourcesView(
 ): SourceInstanceView[] {
   const now = options.now ?? new Date();
   const viewOptions = { ...options, now };
-  const visibleSummaries = summaries;
-  const disambiguators = connectionNameDisambiguators(visibleSummaries);
-  return visibleSummaries.map(summary => toSourceInstanceView(summary, {
-    ...viewOptions, fallbackDisambiguator: disambiguators.get(summary.connection_id),
+  const labels = sourceAccountLabels(summaries);
+  return summaries.map(summary => toSourceInstanceView(summary, {
+    ...viewOptions, accountLabel: labels.get(summary.connection_id),
   }));
 }
 

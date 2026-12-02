@@ -5006,6 +5006,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
     hostedMcpSourceKey,
     isInternalConnectorId,
     listActiveBindingsForGrant,
+    listBindingsForLabels: ({ connectorId, ownerSubjectId }: { connectorId: string; ownerSubjectId: string }) =>
+      listOwnerVisibleConnectorInstances(ownerSubjectId, connectorId),
     listRegisteredConnectorIds,
     listStreamsWithRecords: async ({
       connectorId,

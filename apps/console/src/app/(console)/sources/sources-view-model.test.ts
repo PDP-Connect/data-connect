@@ -1081,21 +1081,32 @@ test("toSourcesView disambiguates duplicate unnamed connections without exposing
     }),
   ]);
 
-  assert.equal(views[0]?.displayName, "Amazon · account 1");
-  assert.equal(views[1]?.displayName, "Amazon · account 2");
+  assert.equal(views[0]?.displayName, "Amazon · Account 1");
+  assert.equal(views[1]?.displayName, "Amazon · Account 2");
   assert.equal(views[0]?.accountLine, "Amazon source · 100 records · 2 streams");
   assert.equal(views[2]?.displayName, "Amazon - Personal");
   assert.equal(views[2]?.accountLine, "100 records · 2 streams");
   assert.equal(views[2]?.listKind, null);
 });
 
-test("toSourcesView uses the added date and recorded sign-in for duplicate labels", () => {
+test("toSourcesView prefers a recorded sign-in over a saved name or date", () => {
   const shared = { connector_id: "notebook", connector_display_name: "Notebook", display_name: "Work" };
   const views = toSourcesView([
     summary({ ...shared, connection_id: "cin_first", connection_added_at: "2026-03-03T12:00:00Z" }),
     summary({ ...shared, connection_id: "cin_second", connection_added_at: "2026-03-03T12:00:00Z", connection_account_identity: "practice@example.test" }),
   ]);
-  assert.deepEqual(views.map(view => view.displayName), ["Work · added 3 Mar", "Work · practice@example.test"]);
+  assert.deepEqual(views.map(view => view.displayName), ["Work", "Notebook · practice@example.test"]);
+});
+
+test("toSourcesView keeps the account label assigned before a page was filtered", () => {
+  const row = summary({
+    connection_id: "cin_second5678",
+    connection_account_label: "Work · Account 2",
+    connector_id: "notebook",
+    connector_display_name: "Notebook",
+    display_name: "Work",
+  });
+  assert.equal(toSourcesView([row])[0]?.displayName, "Notebook · Work · Account 2");
 });
 
 test("toSourcesView renders a pure recovered historical fragment as an archived row", () => {
@@ -1446,7 +1457,7 @@ test("duplicate source review flags same-type unnamed active sources without hid
   assert.equal(views.length, 3, "duplicate configured sources remain visible");
   assert.deepEqual(
     views.map((view) => view.displayName),
-    ["Amazon - Personal", "Amazon · account 1", "Amazon · account 2"]
+    ["Amazon - Personal", "Amazon · Account 1", "Amazon · Account 2"]
   );
   const reviews = buildDuplicateSourceReview(views);
   assert.equal(reviews.length, 1);
@@ -1546,7 +1557,7 @@ test("duplicate fallback collapse keeps named sources visible and groups 3+ unna
   assert.equal(collapsed.duplicateGroups[0]?.total, 3);
   assert.deepEqual(
     collapsed.duplicateGroups[0]?.items.map((view) => view.displayName),
-    ["Amazon · account 1", "Amazon · account 2", "Amazon · account 3"]
+    ["Amazon · Account 1", "Amazon · Account 2", "Amazon · Account 3"]
   );
 });
 

@@ -15,14 +15,11 @@
 //   test/security-consent-risk-disclosure.test.js
 //   test/security-consent-token-handoff.test.js
 
-import { staticSecretVerifiedIdentityFromBinding } from "../static-secret-identity.ts";
+import { labelsForConnectionBindings, type AccountBinding } from "../account-labels.ts";
 import {
-  accountDistinction,
-  approvalAccountLine,
-  type AccountLabelDetails,
+  connectionAccountLabels,
   approvalBreadth,
   approvalConfirmation,
-  approvalDistinctAccounts,
   approvalCopies,
   humanizeFieldLabel,
   approvalDuration,
@@ -102,6 +99,10 @@ export interface ConsentPickerCapabilities {
     ownerSubjectId: string;
     connectorId: string;
   }) => Promise<ConsentPickerBinding[]>;
+  listBindingsForLabels?: (opts: {
+    ownerSubjectId: string;
+    connectorId: string;
+  }) => Promise<readonly ConsentPickerBinding[]>;
   listRegisteredConnectorIds: () => Promise<string[]>;
   /**
    * Names of streams that actually hold at least one record for a connector
@@ -160,10 +161,7 @@ export interface ConsentPickerManifest {
   }> | null;
 }
 
-export interface ConsentPickerBinding {
-  readonly connectorInstanceId?: string | null;
-  readonly createdAt?: string | null;
-  readonly sourceBinding?: unknown;
+export interface ConsentPickerBinding extends AccountBinding {
   [key: string]: unknown;
 }
 
@@ -183,7 +181,7 @@ export class ActiveBindingLookupError extends Error {
 
 // Picker row shape.
 
-export interface HostedMcpPickerRow extends AccountLabelDetails {
+export interface HostedMcpPickerRow {
   connectionId: string | null;
   connectionName: string | null;
   connectorId: string;
@@ -812,6 +810,7 @@ export interface HostedMcpConsentChallengeModel {
   readonly reviewDigest: string;
   readonly sources: ReadonlyArray<{
     readonly account: string;
+    readonly accountLabel?: string;
     readonly connectionId?: string | null;
     /** Display provenance only; grant selection still uses the opaque values below. */
     readonly connectorId: string;
@@ -949,6 +948,7 @@ export async function buildHostedMcpConsentChallengeModel(
       // separately, so using it as a fallback would display two conflicting
       // "data types" facts on the same collapsed row.
       account: row.connectionName ?? "",
+      accountLabel: row.connectionName ?? "",
       connectionId: row.connectionId,
       connectorId: row.connectorId,
       icon: row.icon ?? null,
@@ -1056,16 +1056,13 @@ async function buildConnectorPickerRows(
     // holdings.
     return [];
   }
+  const accountInventory = await caps.listBindingsForLabels?.({ connectorId, ownerSubjectId }) ?? connections;
+  const labels = labelsForConnectionBindings(connectorId, connectorLabel, accountInventory, caps.projectBindingForWire);
   return await Promise.all(
     connections.map(async (conn) => {
       const projected = caps.projectBindingForWire(conn);
-      const displayName = projected?.display_name;
       const connectionId = projected?.connection_id || conn.connectorInstanceId || null;
-      const connectionName = ownerFacingConnectionName(displayName, {
-        connectorId,
-        connectorKey: connectorMetaToken,
-        connectorLabel,
-      });
+      const connectionName = connectionId ? labels.get(connectionId) || null : null;
       // Real holdings for THIS connection: count manifest-declared streams
       // that actually have at least one record, never the manifest's full
       // offering. A read failure degrades to "0 held" (honest: we don't know
@@ -1079,8 +1076,6 @@ async function buildConnectorPickerRows(
         0
       );
       return {
-        accountIdentity: staticSecretVerifiedIdentityFromBinding(conn.sourceBinding),
-        addedAt: conn.createdAt ?? null,
         connectionId: connectionId ?? null,
         connectionName,
         connectorId,
@@ -1138,32 +1133,6 @@ function ownerFacingConnectorLabel(label: string | null | undefined, fallbackKey
   }
 }
 
-function ownerFacingConnectionName(
-  displayName: string | null | undefined,
-  { connectorId, connectorLabel, connectorKey }: { connectorId: string; connectorLabel: string; connectorKey: string }
-): string | null {
-  const trimmed = typeof displayName === "string" ? displayName.trim() : "";
-  if (!trimmed) {
-    return null;
-  }
-  const normalized = normalizeConnectorLabel(trimmed);
-  const redundantLabels = new Set(
-    [connectorId, connectorLabel, connectorKey, ownerFacingConnectorLabel(connectorId, connectorKey)]
-      .filter(Boolean)
-      .map((value) => normalizeConnectorLabel(value))
-  );
-  if (redundantLabels.has(normalized) || trimmed.startsWith("cin_")) {
-    return null;
-  }
-  try {
-    // biome-ignore lint/correctness/noUnusedInstantiation: Construction intentionally triggers the compatibility side effect.
-    new URL(trimmed);
-    return null;
-  } catch {
-    return trimmed;
-  }
-}
-
 /** Builds the consent route lookup from the same manifest and binding reads as the picker. */
 export function createConsentSourceNameLookup(
   caps: ConsentPickerCapabilities,
@@ -1195,62 +1164,29 @@ export function createConsentSourceNameLookup(
           manifest = match.manifest;
         }
       } catch {
-        return connectionId ? { name: null, showAccountId: true } : null;
+        return null;
       }
     }
-    if (!manifest) return connectionId ? { name: null, showAccountId: true } : null;
+    if (!manifest) return null;
 
     if (manifest.connector_id) displayConnectorId = caps.canonicalConnectorKey(manifest.connector_id) || manifest.connector_id;
     const connectorKey = ownerFacingConnectorKey(displayConnectorId, caps);
-    const connectorLabel = consentSourceName ?? ownerFacingConnectorLabel(manifest.display_name || manifest.name, connectorKey);
+    const serviceName = ownerFacingConnectorLabel(manifest.display_name || manifest.name, connectorKey);
+    const connectorLabel = consentSourceName ?? serviceName;
     const iconSvg = manifest.icon?.svg;
-    const named = (name: string | null, showAccountId: boolean, binding?: ConsentPickerBinding): ConsentSourceName =>
-      iconSvg || showAccountId ? {
-        name, showAccountId, ...(iconSvg ? { iconSvg } : {}),
-        ...(binding ? { accountIdentity: staticSecretVerifiedIdentityFromBinding(binding.sourceBinding), addedAt: binding.createdAt ?? null } : {}),
-      } : name;
+    let accountLabel: string | undefined;
     if (connectionId) {
-      let showAccountId = true;
       try {
-        const bindings = await caps.listActiveBindingsForGrant({ connectorId: displayConnectorId, ownerSubjectId });
-        showAccountId = bindings.length > 1;
-        const binding = bindings.find((candidate) => {
-          const projected = caps.projectBindingForWire(candidate);
-          return (projected?.connection_id || candidate.connectorInstanceId || null) === connectionId;
-        });
-        if (binding) {
-          const projected = caps.projectBindingForWire(binding);
-          const connectionName = ownerFacingConnectionName(projected?.display_name, {
-            connectorId,
-            connectorKey,
-            connectorLabel,
-          });
-          // Like the picker row, keep the service beside the owner's connection name.
-          if (connectionName) {
-            const prefix = connectionName.match(/^(.+?)\s*-\s*(.*)$/u);
-            const account = prefix && normalizeConnectorLabel(prefix[1] || "") === normalizeConnectorLabel(connectorLabel) ? prefix[2] : connectionName;
-            const sameAccount = (value: string) => value.replace(/\s+/gu, " ").trim();
-            showAccountId = bindings.filter(candidate => sameAccount(caps.projectBindingForWire(candidate)?.display_name || "") === sameAccount(projected?.display_name || "")).length > 1;
-            const name = `${connectorLabel} · ${account}`;
-            return named(name, showAccountId, binding);
-          }
-          return named(connectorLabel || null, showAccountId, binding);
-        }
+        const readBindings = caps.listBindingsForLabels ?? caps.listActiveBindingsForGrant;
+        const bindings = await readBindings({ connectorId: displayConnectorId, ownerSubjectId });
+        accountLabel = labelsForConnectionBindings(displayConnectorId, serviceName, bindings, caps.projectBindingForWire).get(connectionId);
       } catch {
         // A failed connection-name read falls back to the known connector label.
       }
-      const name = connectorLabel || null;
-      return named(name, showAccountId);
     }
-    return named(connectorLabel || null, false);
+    const name = accountLabel ? `${connectorLabel} · ${accountLabel}` : connectorLabel || null;
+    return iconSvg || accountLabel !== undefined ? { name, accountLabel, ...(iconSvg ? { iconSvg } : {}) } : name;
   };
-}
-
-function normalizeConnectorLabel(value: string): string {
-  return value
-    .trim()
-    .toLowerCase()
-    .replace(/[\s_-]+/g, "-");
 }
 
 function buildPickerRowMeta({
@@ -1412,17 +1348,7 @@ export async function listHostedMcpPickerRows(
     }
     return (a.connectionName || "").localeCompare(b.connectionName || "");
   });
-  const labels = approvalDistinctAccounts(rows.map(row => ({
-    accountIdentity: row.accountIdentity,
-    addedAt: row.addedAt,
-    id: row.connectionId ?? row.sourceKey,
-    label: row.connectionName ?? "",
-    service: row.connectorId,
-  })));
-  return rows.map((row, index) => ({
-    ...row,
-    connectionName: accountDistinction(row, "") ? labels[index] || null : row.connectionName,
-  }));
+  return rows;
 }
 
 // Consent page renderers.
@@ -1749,7 +1675,7 @@ export interface PendingGrant {
   returnHostUnreadable?: boolean;
 }
 
-export type ConsentSourceName = string | (AccountLabelDetails & { name: string | null; showAccountId: boolean; iconSvg?: string }) | null;
+export type ConsentSourceName = string | { name: string | null; accountLabel?: string | undefined; iconSvg?: string } | null;
 
 export type ConsentSourceNameLookup = (source: {
   consentSourceName?: string;
@@ -1781,11 +1707,11 @@ export async function resolvePendingSourceNames(
     try {
       const fallbackName = display?.sourceName || (URL.canParse(connectorId) ? connectorId : humanizeStreamLabel(connectorId));
       const resolved = await resolve({ consentSourceName: fallbackName, connectorId, connectionId: connectionIds.length === 1 ? connectionIds[0] as string : null, ...(matchSourceDeclaration ? { matchSourceDeclaration: true } : {}), ...(matchSourceDeclaration || matchSourceKind ? { sourceKind: source?.kind ?? null } : {}) });
-      return fallbackName && (!resolved || (typeof resolved === "object" && !resolved.name))
-        ? { name: fallbackName, showAccountId: typeof resolved === "object" && resolved !== null ? resolved.showAccountId : connectionIds.length > 0 }
-        : resolved;
+      return typeof resolved === "object" && resolved !== null
+        ? { ...resolved, name: resolved.name || fallbackName }
+        : resolved || fallbackName;
     } catch {
-      return { name: display?.sourceName || (URL.canParse(connectorId) ? connectorId : humanizeStreamLabel(connectorId)), showAccountId: connectionIds.length > 0 };
+      return display?.sourceName || (URL.canParse(connectorId) ? connectorId : humanizeStreamLabel(connectorId));
     }
   };
 
@@ -2279,29 +2205,23 @@ function sourceNameOrFallback(sourceNames: ConsentSourceName[] | undefined, inde
   return name?.trim() || fallback;
 }
 
-/**
- * Source rows named as the console review names them: "<service> · <account line>" (approvalAccountLine),
- * then any remaining ties are numbered (approvalDistinctAccounts).
- * A saved name without " · " names the source only.
- */
-function sourcesWithAccountLines(rows: ReadonlyArray<AccountLabelDetails & { name: string; service: string; key: string; id: string | null | undefined; collides?: boolean; several?: boolean }>): string[] {
-  const split = rows.map((row) => {
-    // A saved name is "<service> · <account>". The console names the service itself; the server
-    // may only know a source id, so the saved name's own service part is kept when they differ.
+/** If the saved binding lookup failed, label the accounts the request still knows. */
+function sourcesWithAccountLines(rows: ReadonlyArray<{ name: string; service: string; key: string; id: string | null | undefined; accountLabel?: string | undefined }>): string[] {
+  const split = rows.map(row => {
     const at = row.name.indexOf(" · ");
-    const head = at > 0 ? row.name.slice(0, at) : row.name;
-    const accountName = at > 0 ? row.name.slice(at + 3) : null;
-    return { head, line: approvalAccountLine(accountName, row.id, row) };
+    return { head: at > 0 ? row.name.slice(0, at) : row.name, saved: at > 0 ? row.name.slice(at + 3) : null };
   });
-  const shown = approvalDistinctAccounts(split.map((entry, index) => ({
-    accountIdentity: rows[index]!.accountIdentity,
-    addedAt: rows[index]!.addedAt,
-    distinguished: true,
-    id: rows[index]!.id ?? "",
-    label: entry.line,
-    service: rows[index]!.key,
-  })));
-  return split.map((entry, index) => (shown[index] ? `${entry.head} · ${shown[index]}` : entry.head));
+  const fallback = connectionAccountLabels(rows.flatMap((row, index) => row.accountLabel === undefined ? [{
+    id: row.id ?? `request-row-${index}`,
+    service: row.key,
+    serviceName: row.service,
+    displayName: split[index]?.saved,
+  }] : []));
+  return rows.map((row, index) => {
+    const head = split[index]?.head ?? row.service;
+    const label = row.accountLabel ?? fallback.get(row.id ?? `request-row-${index}`);
+    return label ? `${head} · ${label}` : head;
+  });
 }
 
 function batchAccountNames(cards: PendingConsentCard[], sourceNames?: ConsentSourceName[]): string[] {
@@ -2312,8 +2232,7 @@ function batchAccountNames(cards: PendingConsentCard[], sourceNames?: ConsentSou
     const ids = [...new Set((card.resolvedStreams ?? []).flatMap(stream => stream.instance_ids ?? []))];
     const resolved = sourceNames?.[index];
     return {
-      ...(typeof resolved === "object" ? resolved : null),
-      collides: typeof resolved === "object" && resolved !== null && resolved.showAccountId,
+      accountLabel: typeof resolved === "object" ? resolved?.accountLabel : undefined,
       id: ids.length === 1 ? ids[0] : null,
       key: card.source?.id ?? String(index),
       name,
@@ -2938,13 +2857,11 @@ function singleSourceGroups(
   const names = sourcesWithAccountLines(groups.map((account, index) => {
     const resolved = sourceNames?.[index];
     return {
-      ...(typeof resolved === "object" ? resolved : null),
-      collides: typeof resolved === "object" && resolved !== null && resolved.showAccountId,
+      accountLabel: typeof resolved === "object" ? resolved?.accountLabel : undefined,
       id: account ?? accountIds[0],
       key: sourceId,
       name: sourceNameOrFallback(sourceNames, index, service),
       service,
-      several: multiple,
     };
   }));
   return groups.map((account, index) => {
@@ -3661,11 +3578,6 @@ export async function renderHostedMcpSourceSelection(
       ? resolvedSourceKinds[0]
       : null;
 
-  const reviewAccounts = approvalDistinctAccounts(rows.map(row => ({
-    id: row.connectionId ?? "",
-    label: row.connectionName ?? "",
-    service: row.connectorId,
-  })));
   const options = rows.length
     ? rows
         .map((row, index) => {
@@ -3709,7 +3621,7 @@ export async function renderHostedMcpSourceSelection(
             .filter(Boolean)
             .join(" ")
             .toLowerCase();
-          const reviewName = [row.connectorTypeLabel, reviewAccounts[index]].filter(Boolean).join(" · ");
+          const reviewName = [row.connectorTypeLabel, row.connectionName].filter(Boolean).join(" · ");
           return `
           <details class="hosted-ui-option-source" data-review-name="${ui.escapeHtml(reviewName)}" data-hosted-mcp-source data-source-key="${sourceKey}" data-source-selected="false" data-filter-text="${ui.escapeHtml(filterText)}">
             <summary class="hosted-ui-option-source-legend hosted-ui-option-summary">

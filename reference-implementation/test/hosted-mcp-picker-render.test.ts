@@ -342,7 +342,7 @@ test("redundant URL / placeholder connection labels never surface as owner-visib
   // payloads — so a blanket substring check would be wrong. "Owner-visible"
   // means rendered text nodes: the content between `>` and `<`. The three
   // adversarial GitHub bindings (URL display name, `cin_*` placeholder, label
-  // echoing the connector) must produce NO visible label text.
+  // echoing the connector) must produce only stable account numbers.
   const textNodes = [...html.matchAll(/>([^<]+)</g)].map((m) => mustExist(m[1], "capture group must exist"));
   for (const text of textNodes) {
     assert.equal(
@@ -358,14 +358,14 @@ test("redundant URL / placeholder connection labels never surface as owner-visib
     );
   }
 
-  // Only Spotify's genuinely distinct name survives as a connection-name span.
+  // The three unnamed GitHub connections use numbers; Spotify keeps its saved name.
   const connectionNames = [...html.matchAll(/<span class="hosted-ui-connection-name"><bdi>([^<]*)<\/bdi><\/span>/g)].map((m) =>
     mustExist(m[1], "capture group must exist")
   );
   assert.deepEqual(
     connectionNames.sort((a, b) => a.localeCompare(b)),
-    ["Personal listening"],
-    "only the distinct, non-redundant connection name is shown"
+    ["Account 1", "Account 2", "Account 3", "Personal listening"],
+    "the picker shows only safe account labels"
   );
 
   // The connector type label itself stays clean (no scheme leak in the row title).
@@ -393,6 +393,31 @@ test("picker rows distinguish filtered-out names when they have a sign-in or add
   const html = await renderPicker(caps);
   const names = [...html.matchAll(/<span class="hosted-ui-connection-name"><bdi>([^<]*)<\/bdi><\/span>/g)].map(match => match[1]);
   assert.deepEqual(names, ["added 3 Mar", "practice@example.test"]);
+});
+
+test("a filtered review keeps the account label it had in the picker", async () => {
+  const bindings = ["cin_first1234", "cin_second5678", "cin_third9012"].map(connectorInstanceId => ({
+    _display: "Work",
+    connectorInstanceId,
+  }));
+  const caps = makeCaps({
+    listActiveBindingsForGrant: async () => [...bindings].reverse(),
+    listRegisteredConnectorIds: async () => [SPOTIFY_ID],
+  });
+  const picker = await listHostedMcpPickerRows(caps, "owner_local");
+  const secondId = "cin_second5678";
+  const expected = picker.find(row => row.connectionId === secondId)?.connectionName;
+  assert.equal(expected, "Work · Account 2");
+  const pending = {
+    request: {
+      selection: { streams: [{ name: "top_artists", instance_ids: [secondId] }] },
+      source_binding: { id: SPOTIFY_ID, kind: "connector" },
+    },
+  };
+  const names = await resolvePendingSourceNames(pending, createConsentSourceNameLookup(caps, "owner_local"));
+  const reviewed = renderPendingGrantConsentHtml(pending, "request-uri", null, "_csrf", "PDPP", ui, names);
+  assert.match(reviewed.replace(/<[^>]+>/gu, " "), /Work · Account 2/);
+  assert.doesNotMatch(reviewed.replace(/<[^>]+>/gu, " "), /cond5678/);
 });
 
 test("picker row meta never repeats a URL-shaped connector id as the technical key", async () => {
@@ -430,10 +455,9 @@ test("listHostedMcpPickerRows skips internal connectors and emits canonical owne
     );
   }
 
-  // GitHub's three adversarial binding names all suppress to null; Spotify's
-  // distinct name survives.
+  // GitHub gets stable numbers; Spotify keeps its distinct name.
   const names = rows.map((r) => r.connectionName).filter(Boolean);
-  assert.deepEqual(names, ["Personal listening"], "only the distinct connection name survives");
+  assert.deepEqual(names.sort(), ["Account 1", "Account 2", "Account 3", "Personal listening"]);
 });
 
 // ── Instances-not-catalog fix: an unheld connector renders no row at all ─────
@@ -1261,7 +1285,7 @@ test("consent source names resolve from their single connection id and fall back
   );
 
   const lookup = createConsentSourceNameLookup(makeCaps(), "owner_local");
-  assert.equal(await lookup({ connectorId: SPOTIFY_ID, connectionId: "cin_spotify_1" }), "Spotify · Personal listening");
+  assert.deepEqual(await lookup({ connectorId: SPOTIFY_ID, connectionId: "cin_spotify_1" }), { name: "Spotify · Personal listening", accountLabel: "Personal listening" });
   assert.equal(await lookup({ connectorId: SPOTIFY_ID, connectionId: "unknown" }), "Spotify");
   assert.equal(await lookup({ connectorId: "unknown-connector", connectionId: null }), null);
 });

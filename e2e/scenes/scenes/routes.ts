@@ -107,9 +107,9 @@ export const routeScenes = [
       { request: { as: "reviewed", review: true, client: "Scene Assistant", source: "steam", streams: ["owned_games"], accounts: ["a", "b"] } },
     ],
     pages: [
-      { expect: "Personal · added", name: "server-review", path: "/consent?request_uri={request:reviewed}" },
-      { expect: "Personal · added", name: "console-review", path: "/grants/approvals/{approval:reviewed}" },
-      { expect: "Personal · added", name: "sources", path: "/sources" },
+      { expect: "Personal · Account", name: "server-review", path: "/consent?request_uri={request:reviewed}" },
+      { expect: "Personal · Account", name: "console-review", path: "/grants/approvals/{approval:reviewed}" },
+      { expect: "Personal · Account", name: "sources", path: "/sources" },
     ],
   }),
   defineScene({

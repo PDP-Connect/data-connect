@@ -338,10 +338,10 @@ test("reviewed accounts with the same display name are told apart as the console
 	}, pending);
 	const response = await invoke(app, "GET /consent", "html");
 	const html = (String(response.body)).replace(/<\/?bdi>/gu, "");
-	// Same label under one service: the end of each id, then a number because those ends match too.
+	// Same label under one service: a stable number for each account.
 	assert.deepEqual(accountLines(html), {
-		"first-account": "Listening · -account · 1",
-		"second-account": "Listening · -account · 2",
+		"first-account": "Listening · Account 1",
+		"second-account": "Listening · Account 2",
 	});
 	assert.deepEqual(seen, ["first-account", "second-account"]);
 	assert.match(
@@ -379,8 +379,8 @@ test("final default page labels one account without a name as the console does",
 		);
 		assert.equal(response.statusCode, 200);
 		const html = String(response.body).replace(/<\/?bdi>/gu, "");
-		// No line for one unnamed account; the end of its id when the connection count could not be read.
-		assert.deepEqual(accountLines(html), { cin_spotify_1: scenario === "throws" ? "Account ending in potify_1" : "" }, scenario);
+		// No line for one unnamed account, including a failed lookup.
+		assert.deepEqual(accountLines(html), { cin_spotify_1: "" }, scenario);
 		assertNoFullAccountId(html, ["cin_spotify_1"], scenario);
 	}
 });
@@ -430,8 +430,8 @@ test("final default page groups each account with only its frozen kinds and limi
 		assert.ok(second);
 		const expected = {
 			distinct: ["First listening", "Second listening"],
-			same: ["Listening · -account · 1", "Listening · -account · 2"],
-			throws: ["Account ending in -account · -account · 1", "Account ending in -account · -account · 2"],
+			same: ["Listening · Account 1", "Listening · Account 2"],
+			throws: ["Account 1", "Account 2"],
 		}[scenario]!;
 		assert.deepEqual(accountLines(html), { "first-account": expected[0], "second-account": expected[1] }, scenario);
 		assert.match(first, /Saved tracks/);
@@ -457,7 +457,7 @@ test("final default page shows the number of specific records and keeps their id
   assert.match(html, /Technical details/);
 });
 
-test("multi-account final groups named without a service part are told apart by id ending", async () => {
+test("multi-account final groups named without a service part are told apart by stable account numbers", async () => {
 	const pending = structuredClone(PENDING);
 	assert.ok(pending.review?.version === "reference.approval-review.v1");
 	pending.review.resolved_streams = [
@@ -486,16 +486,16 @@ test("multi-account final groups named without a service part are told apart by 
 	);
 	assert.ok(first);
 	assert.ok(second);
-	// A saved name without " · " names the source; the accounts are then told apart by their id endings.
-	assert.match(first, /Work Listening · Account ending in -account · -account · 1/);
-	assert.match(second, /Work {2}Listening · Account ending in -account · -account · 2/);
+	// A saved name without " · " names the source; the accounts are then told apart by a stable number.
+	assert.match(first, /Work Listening · Account 1/);
+	assert.match(second, /Work {2}Listening · Account 2/);
 	assert.match(first, /Saved tracks/);
 	assert.doesNotMatch(first, /Playlists/);
 	assert.match(second, /Playlists/);
 	assert.doesNotMatch(second, /Saved tracks/);
 });
 
-test("one requested account shows its name, and the end of its id only when another connection shares that name or counting fails", async () => {
+test("one requested account shows its name, and a number when another connection shares that name", async () => {
 	for (const scenario of ["same", "lookalike", "one", "throws"]) {
 		const caps = {
 			canonicalConnectorKey: (id: string) => id,
@@ -540,7 +540,7 @@ test("one requested account shows its name, and the end of its id only when anot
 			);
 			assert.equal(response.statusCode, 200);
 			const html = (String(response.body)).replace(/<\/?bdi>/gu, "");
-			const expected = { one: "Work Listening", same: "Work Listening · Account ending in potify_1", lookalike: "Work Listening · Account ending in potify_1", throws: "Account ending in potify_1" }[scenario];
+			const expected = { one: "Work Listening", same: "Work Listening · Account 1", lookalike: "Work Listening · Account 1", throws: "" }[scenario];
 			assert.deepEqual(Object.values(accountLines(html)), [expected], scenario);
 			assertNoFullAccountId(html, ["cin_spotify_1", "cin_spotify_2"], scenario);
 		}
@@ -667,7 +667,7 @@ test("a manifest names a frozen source only when both id and kind match", async 
   const {renderPendingGrantConsentHtml} = await import("../server/routes/as-consent-ui-helpers.ts");
   const html = (renderPendingGrantConsentHtml(pending,"request-uri",null,"csrf","DataConnect",consentUi,["Spotify","Spotify"])).replace(/<\/?bdi>/gu, "");
   const rows = [...html.matchAll(/class="hosted-ui-consent-account">([^<]*)</gu)].map(row => row[1]);
-  assert.deepEqual(rows, ["Account · ccount-0", "Account · ccount-1"]);
+  assert.deepEqual(rows, ["Account 1", "Account 2"]);
  });
 
  test("missing display projections always pass a frozen source-name fallback", async () => {

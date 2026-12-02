@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { isFallbackConnectionLabel } from "./connector-display.ts";
 import { humanizeFieldLabel } from "../record/field-label.ts";
 
 export const approvalLabels = {
@@ -27,9 +28,14 @@ export const approvalReviewNote = "This request cannot be changed here. Allow it
 /** Beside the tick the person sets before allowing a reviewed decision. */
 export const approvalConfirmation = "This is what I want to share.";
 
-export interface AccountLabelDetails {
+export interface ConnectionAccount {
+  id: string;
+  service: string;
+  serviceName?: string | null | undefined;
+  displayName?: string | null | undefined;
   accountIdentity?: string | null | undefined;
   addedAt?: string | null | undefined;
+  firstSeenAt?: string | null | undefined;
 }
 
 const addedDateFormat = new Intl.DateTimeFormat("en-GB", {
@@ -38,52 +44,79 @@ const addedDateFormat = new Intl.DateTimeFormat("en-GB", {
   timeZone: "UTC",
 });
 
-export function accountDistinction(details: AccountLabelDetails, fallback: string): string {
-  const identity = details.accountIdentity?.trim();
+function accountTime(value: string | null | undefined): number | null {
+  const timestamp = value ? Date.parse(value) : NaN;
+  return Number.isFinite(timestamp) ? timestamp : null;
+}
+
+function accountText(value: string | null | undefined, id: string): string {
+  const text = value?.trim() ?? "";
+  const tail = id.length >= 8 ? id.slice(-8) : id;
+  return text && !URL.canParse(text) && !/^cin_/iu.test(text)
+    && (!id || text !== id && text !== tail && text !== `Account ${id}` && text !== `Account ending in ${tail}`)
+    ? text : "";
+}
+
+function preferredAccountLabel(account: ConnectionAccount): string {
+  const identity = accountText(account.accountIdentity, account.id);
   if (identity) return identity;
-  const addedAt = details.addedAt ? new Date(details.addedAt) : null;
-  return addedAt && Number.isFinite(addedAt.getTime())
-    ? `added ${addedDateFormat.format(addedAt)}`
-    : fallback;
+
+  const saved = accountText(account.displayName, account.id);
+  if (saved && !isFallbackConnectionLabel({ connectorId: account.service, displayName: saved, name: account.serviceName ?? null })) {
+    const prefix = saved.match(/^(.+?)\s*-\s*(.*)$/u);
+    if (prefix && isFallbackConnectionLabel({ connectorId: account.service, displayName: prefix[1] ?? null, name: account.serviceName ?? null })) {
+      const accountName = accountText(prefix[2], account.id);
+      if (accountName) return accountName;
+    } else {
+      return saved;
+    }
+  }
+
+  const date = accountTime(account.addedAt);
+  return date === null ? "" : `added ${addedDateFormat.format(date)}`;
 }
 
-/**
- * The account line under a data source: the account's saved name, plus a clue when the
- * name does not tell it apart. That is when the server knows another account with the same name
- * (`collides`), or when the request covers several accounts and this one has no name (`several`).
- * One unnamed account gets no line.
- */
-export function approvalAccountLine(
-  name: string | null | undefined,
-  id: string | null | undefined,
-  options: AccountLabelDetails & { collides?: boolean; several?: boolean } = {},
-): string {
-  const accountName = name?.trim() || null;
-  if (!(options.collides || (options.several && !accountName))) return accountName || "";
-  const suffix = accountDistinction(options, id ? `Account ending in ${id.slice(-8)}` : "");
-  return [accountName, suffix].filter(Boolean).join(" · ");
+function accountOrder(a: ConnectionAccount, b: ConnectionAccount): number {
+  const time = (row: ConnectionAccount) => accountTime(row.addedAt) ?? accountTime(row.firstSeenAt) ?? Infinity;
+  return (time(a) - time(b)) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 }
 
-/**
- * Accounts of one service whose labels match get a recognizable clue, then a number if they still match.
- */
-export function approvalDistinctAccounts(entries: ReadonlyArray<AccountLabelDetails & { service: string; label: string; id: string; distinguished?: boolean }>): string[] {
-  return entries.map((entry) => {
-    const peers = entries.filter(item => item.service === entry.service && item.label === entry.label);
-    if (peers.length < 2) {
-      return entry.label;
+const labelKey = (label: string) => label.toLowerCase().replace(/\s+/gu, " ");
+
+/** Assign captions before filtering the service’s inventory. Only the order uses the id. */
+export function connectionAccountLabels(accounts: readonly ConnectionAccount[]): Map<string, string> {
+  const services = new Map<string, Map<string, ConnectionAccount[]>>();
+  const result = new Map<string, string>();
+  for (const account of accounts) {
+    if (result.has(account.id)) continue;
+    const label = preferredAccountLabel(account);
+    result.set(account.id, label);
+    const groups = services.get(account.service) ?? new Map<string, ConnectionAccount[]>();
+    services.set(account.service, groups);
+    const key = labelKey(label);
+    const matches = groups.get(key) ?? [];
+    matches.push(account);
+    groups.set(key, matches);
+  }
+  for (const groups of services.values()) {
+    const used = new Set(groups.keys());
+    for (const [key, matches] of groups) {
+      if (matches.length < 2) continue;
+      // Use one prefix for case or space variants of a saved label.
+      matches.sort(accountOrder);
+      const prefix = result.get(matches[0]!.id) ?? key;
+      let next = 1;
+      for (const account of matches) {
+        let label: string;
+        do {
+          label = prefix ? `${prefix} · Account ${next++}` : `Account ${next++}`;
+        } while (used.has(labelKey(label)));
+        used.add(labelKey(label));
+        result.set(account.id, label);
+      }
     }
-    const distinction = (item: typeof entry) => accountDistinction(item, item.id.slice(-8));
-    const suffix = distinction(entry);
-    const collisions = peers.filter(item => distinction(item) === suffix).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-    const ordinal = collisions.length > 1 ? ` · ${collisions.indexOf(entry) + 1}` : "";
-    const recognizableClue = accountDistinction(entry, "");
-    if (entry.distinguished && recognizableClue && (entry.label === recognizableClue || entry.label.endsWith(` · ${recognizableClue}`))) {
-      return `${entry.label}${ordinal}`;
-    }
-    const label = entry.label || (recognizableClue ? "" : "Account");
-    return [label, suffix].filter(Boolean).join(" · ") + ordinal;
-  });
+  }
+  return result;
 }
 
 const purposePhrases = new Map([

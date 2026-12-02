@@ -12,7 +12,7 @@
  */
 
 import type { ConnectorIconLike } from "@pdpp/brand-react";
-import { approvalAccountLine, approvalBreadth, approvalRetention, approvalSelectionLimits, formatRelative, humanizeFieldLabel } from "@pdpp/display";
+import { connectionAccountLabels, approvalBreadth, approvalRetention, approvalSelectionLimits, formatRelative, humanizeFieldLabel } from "@pdpp/display";
 import type {
   ConsentReviewFacts,
   ConsentScreenModel,
@@ -70,33 +70,6 @@ function askingNote(client: PendingApprovalClient | null | undefined, unreadable
   return [when, unreadable && !client ? "Could not check who is asking." : ""].filter(Boolean).join(" · ");
 }
 
-function accountDetails(display: ConsentApprovalReview["consent_display"], position: number) {
-  const stored = display?.accounts?.[position];
-  return typeof stored === "object" && stored !== null ? stored : undefined;
-}
-
-/** The saved name and, when needed, a clue to tell this account apart. */
-function accountLine(
-  display: ConsentApprovalReview["consent_display"],
-  position: number,
-  sourceName: string,
-  account: string | null,
-  firstAccount: string | undefined
-): string {
-  const storedName = display?.accounts?.[position];
-  const label = typeof storedName === "string" ? storedName : storedName?.name;
-  const id = account ?? firstAccount;
-  const candidate = label?.startsWith(`${sourceName} · `) ? label.slice(sourceName.length + 3) : null;
-  const accountName = candidate === `Account ${id}` ? null : candidate;
-  const details = accountDetails(display, position);
-  return approvalAccountLine(accountName, id, {
-    accountIdentity: details?.accountIdentity,
-    addedAt: details?.addedAt,
-    collides: details?.showAccountId ?? false,
-    several: Boolean(account),
-  });
-}
-
 function streamModel(
   sourceKey: string,
   stream: ReviewedStreamArtifact,
@@ -132,6 +105,19 @@ export function reviewedConsent(input: ReviewedConsentInput): ReviewedConsent | 
   const sourceName = nameSource(artifact.source) || display?.sourceName || "this data source";
   const accountIds = [...new Set(artifact.resolved_streams.flatMap((stream) => stream.instance_ids))];
   const groups = accountIds.length > 1 ? accountIds : [null];
+  const savedAccounts = accountIds.map((id, index) => {
+    const stored = display?.accounts?.[index];
+    const label = typeof stored === "string" ? stored : stored?.name;
+    const prefix = `${display?.sourceName || sourceName} · `;
+    return {
+      id,
+      service: artifact.source.id,
+      serviceName: sourceName,
+      displayName: label?.startsWith(prefix) ? label.slice(prefix.length) : null,
+      accountLabel: typeof stored === "object" ? stored?.accountLabel : undefined,
+    };
+  });
+  const fallback = connectionAccountLabels(savedAccounts.filter(account => account.accountLabel === undefined));
   const limits: Record<string, string> = {};
   const sources: ConsentSourceModel[] = groups.map((account, position) => {
     const key = account ? `${artifact.source.id}#${account}` : artifact.source.id;
@@ -143,9 +129,10 @@ export function reviewedConsent(input: ReviewedConsentInput): ReviewedConsent | 
       limits[model.id] = approvalSelectionLimits(stream, display?.fieldCounts?.[stream.name]);
       return model;
     });
+    const accountLabel = savedAccounts[position]?.accountLabel ?? fallback.get(account ?? accountIds[0] ?? "") ?? "";
     return {
-      account: accountLine(display, position, sourceName, account, accountIds[0]),
-      accountDetails: accountDetails(display, position),
+      account: accountLabel,
+      accountLabel,
       connectionId: account ?? accountIds[0] ?? null,
       connectorId: artifact.source.id,
       icon: connectorIcons[artifact.source.id] ?? null,
