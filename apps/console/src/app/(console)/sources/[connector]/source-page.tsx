@@ -24,6 +24,7 @@ import type { StreamManifestEntry } from "@pdpp/display";
 import {
   formatConnectorKeyForDisplay,
   formatConnectorNameForDisplay,
+  stripConnectorPackageSuffix,
   formatRelative,
   isFallbackConnectionLabel,
   isSetupFailedSource,
@@ -807,7 +808,7 @@ export function ConnectorPageView({
     source,
   } = model;
   const displayName = connectionDisplayName(source.display_name, source.connector_display_name, source.connector_id);
-  const serviceName = canonicalConnectorKey(connectorId) === "google-maps" ? "Google Maps" : (source.connector_display_name ?? manifest.display_name ?? manifest.name ?? formatConnectorKeyForDisplay(connectorId)).replace(/ \(Browser Sign-In\)$/i, "");
+  const serviceName = canonicalConnectorKey(connectorId) === "google-maps" ? "Google Maps" : stripConnectorPackageSuffix(source.connector_display_name ?? manifest.display_name ?? manifest.name ?? formatConnectorKeyForDisplay(connectorId));
   const running = overview.isRunning;
   const revoked = isRevokedConnection(overview);
   const paused = !revoked && overview.connectionStatus === "paused";

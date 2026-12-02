@@ -93,7 +93,7 @@ export function AppsGroups({
           {recent.length || !unused.length ? (
             <RowGroup
               label={`Can read your data${reading.length > 5 ? ` · ${reading.length}` : ""}`}
-              note={unverifiedNormal ? "DataConnect couldn’t confirm who runs these apps. If you don’t recognise one, remove its access." : undefined}
+              note={unverifiedNormal ? "DataConnect couldn’t confirm who runs these apps. If you don’t recognize one, remove its access." : undefined}
             >
               <AppAccessList apps={recent} clock={clock} demo={demo} markUnverified={markUnverified} now={now} query={query} />
             </RowGroup>
@@ -110,7 +110,7 @@ export function AppsGroups({
                 </RowGroup>
               ) : null}
               {foldShown ? (
-                <RowGroup note="Don't recognise an app, or no longer use it? Remove its access. It keeps anything it already read.">
+                <RowGroup note="Don't recognize an app, or no longer use it? Remove its access. It keeps anything it already read.">
                   {choosing ? <div className="rr-g-buttons">
                     <Button tone="outlined" onClick={() => setSelected(unused.map(app=>app.hrefId))}>Tick all</Button>
                     <Button tone="outlined" onClick={() => {setChoosing(false);setSelected([]);setConfirm(false);}}>Cancel</Button>

@@ -58,6 +58,7 @@ export {
   formatSourceForDisplay,
   formatSourceWithConnectionForDisplay,
   isFallbackConnectionLabel,
+  stripConnectorPackageSuffix,
 } from "./identity/connector-display.ts";
 export type { StreamManifestEntry } from "./identity/stream-display.ts";
 export { streamDisplayDetail, streamDisplayLabel } from "./identity/stream-display.ts";
@@ -143,3 +144,5 @@ export {
   parseTimestampValue,
   RELATIVE_CUTOFF,
 } from "./time/timestamp.ts";
+
+export { labelOwnerSession } from "./identity/owner-session-label.ts";

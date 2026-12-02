@@ -349,7 +349,7 @@ export function sourceSetupStatus(entry: ConnectorCatalogEntry): SourceSetupStat
 }
 
 /**
- * Guidance for an entry whose disposition this dashboard does not recognise.
+ * Guidance for an entry whose disposition this dashboard does not recognize.
  *
  * "Not available here" must never be a dead end: an owner reading it learns
  * nothing about where to act. This says the one honest thing — the reference
@@ -373,16 +373,16 @@ function unclassifiedSetupGuidance(entry: ConnectorCatalogEntry): string {
     return `This source is waiting on server settings: ${blockers.join(", ")}. Set them as environment variables where this instance runs, then restart the server — the source becomes available here automatically once its settings are present.`;
   }
   if (entry.runbookPath) {
-    return `This dashboard does not recognise this source's setup path (${entry.connectorKey}), so it cannot offer an add flow. An operator can follow this source's runbook at ${entry.runbookPath} on the machine running this instance.`;
+    return `This dashboard does not recognize this source's setup path (${entry.connectorKey}), so it cannot offer an add flow. An operator can follow this source's runbook at ${entry.runbookPath} on the machine running this instance.`;
   }
-  return `This dashboard does not recognise this source's setup path, so it cannot offer an add flow yet. Nothing is wrong with your data — existing syncs keep working. An operator can check this instance's connector manifest for '${entry.connectorKey}' (reported setup state '${entry.disposition}') and upgrade the instance, or report it so the setup path can be added.`;
+  return `This dashboard does not recognize this source's setup path, so it cannot offer an add flow yet. Nothing is wrong with your data — existing syncs keep working. An operator can check this instance's connector manifest for '${entry.connectorKey}' (reported setup state '${entry.disposition}') and upgrade the instance, or report it so the setup path can be added.`;
 }
 
 /**
  * Dispositions this module classifies deliberately. Each has its own `case`
  * below, so a member of this set keeps its specific copy even though the broad
  * {@link isUnavailableSetupEntry} predicate also matches it. Anything OUTSIDE
- * this set that reaches an unavailable branch is by definition unrecognised,
+ * this set that reaches an unavailable branch is by definition unrecognized,
  * and gets the actionable unclassified guidance instead of a flat refusal.
  */
 const CLASSIFIED_UNAVAILABLE_DISPOSITIONS = new Set([
@@ -417,10 +417,10 @@ function isDevelopmentSelfTestDisposition(disposition: ConnectorCatalogEntry["di
 
 /**
  * Fallback guidance for a Development entry with no self-test action and no
- * useful disposition-specific copy of its own (an unrecognised/proof-gated/
+ * useful disposition-specific copy of its own (an unrecognized/proof-gated/
  * unproven disposition, the same set that would otherwise reach
- * `unclassifiedSetupGuidance`'s generic "this dashboard does not recognise
- * this source" text). A Development connector IS recognised -- it is just
+ * `unclassifiedSetupGuidance`'s generic "this dashboard does not recognize
+ * this source" text). A Development connector IS recognized -- it is just
  * unproven or unimplemented -- so this names that honestly instead.
  */
 function developmentFallbackGuidance(entry: ConnectorCatalogEntry): string {

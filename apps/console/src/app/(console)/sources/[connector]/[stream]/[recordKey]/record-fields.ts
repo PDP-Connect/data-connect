@@ -18,11 +18,12 @@ function isMachineEnum(value: unknown, schema: unknown): boolean {
 }
 
 /** The schema owns ordering; declared naming roles lead and empty values stay out. */
-export function recordFieldEntries(data: Record<string, unknown>, capabilities: { name: string; role?: string }[], properties?: Record<string, unknown>, title?: string, headingTimeField?: string) {
+export function recordFieldEntries(data: Record<string, unknown>, capabilities: { name: string; role?: string }[], properties?: Record<string, unknown>, title?: string, headingTimeField?: string, conversation = false) {
   const names = [...new Set([...Object.keys(properties ?? {}), ...Object.keys(data)])];
   const leading = new Set(capabilities.filter(field => ["primary-title", "secondary", "actor", "amount"].includes(field.role ?? "")).map(field => field.name));
   return names.filter(name => name !== headingTimeField && !/^(?:charset|character_set|content_encoding)$/i.test(name)).filter(name => !/^(?:steamid|appid)$|(?:^|_)id$|Id$/.test(name)).sort((a, b) => Number(leading.has(b)) - Number(leading.has(a)))
     .filter(name => (title === undefined || String(data[name]) !== title) && data[name] != null && !(typeof data[name] === "string" && !data[name].trim()) && !(Array.isArray(data[name]) && data[name].length === 0))
     .filter(name => !isMachineEnum(data[name], properties?.[name]))
+    .filter(name => !conversation || !((/^(?:is|has)_/.test(name) && data[name] === false) || (/_count$/.test(name) && data[name] === 0) || (name === "labels" && Array.isArray(data[name]) && data[name].every((label: unknown) => typeof label === "string" && label.startsWith("\\")))))
     .map(name => [name, data[name]] as const);
 }

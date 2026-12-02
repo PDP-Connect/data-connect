@@ -14,6 +14,8 @@
  * into the compact catalog shape this page renders.
  */
 
+import { formatConnectorNameForDisplay } from "@pdpp/display";
+
 import {
   buildConnectionSetupPlan,
   type ConnectorCatalogDisposition,
@@ -468,7 +470,7 @@ export function buildConnectorCatalog(
       acquisitionPaths: acquisitionPathsFromManifest(manifest),
       connectorKey,
       deploymentReadiness: plan.deploymentReadiness,
-      displayName: displayNameFor(manifest, connectorKey),
+      displayName: formatConnectorNameForDisplay({ displayName: displayNameFor(manifest, connectorKey), connectorId: connectorKey }),
       disposition: plan.catalogDisposition,
       externalDocs: externalDocsFromManifest(manifest),
       icon: manifest.icon ?? null,
@@ -695,7 +697,7 @@ export function buildOwnerConnectorCatalog(
       acquisitionPaths: acquisitionPathsFromManifest(manifestForCopy),
       connectorKey: canonicalConnectorKey(connectorKey),
       deploymentReadiness,
-      displayName: cleanManifestText(template.display_name) ?? displayNameFor(manifestForCopy, connectorKey),
+      displayName: formatConnectorNameForDisplay({ displayName: cleanManifestText(template.display_name) ?? displayNameFor(manifestForCopy, connectorKey), connectorId: connectorKey }),
       disposition,
       externalDocs: externalDocsFromManifest(manifestForCopy),
       icon: template.icon ?? localManifest?.icon ?? null,

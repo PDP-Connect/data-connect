@@ -16,3 +16,8 @@ test("a saved name equal to the connector key in any case is not a name", () => 
   assert.equal(connectionDisplayName(" SPOTIFY ", "Spotify", "spotify"), "Spotify");
   assert.equal(connectionDisplayName(" SPOTIFY ", "sPoTiFy", "spotify"), "sPoTiFy");
 });
+
+test("connection names hide package suffixes for source lists", () => {
+  assert.equal(connectionDisplayName("Example (browser session)", "Example (Browser Sign-In)", "example"), "Example");
+  assert.equal(connectionDisplayName(null, "Example (Live Session)", "example"), "Example");
+});

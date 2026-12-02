@@ -9,6 +9,8 @@ import { presentTimelineRecords } from "@pdpp/operator-ui/explore/explore-data-a
 import { loadHomeSourcePages } from "./lib/home-source-pages.ts";
 import { kindSentencesFor } from "./lib/kind-sentence.ts";
 import { historySourcesOf } from "./history/source-names.ts";
+import { loadApps } from "./grants/load-apps.ts";
+import type { AppAccess as ProjectedApp } from "./grants/app-access.ts";
 import { DayCut } from "./history/day-cut-client.tsx";
 import { DAY_COOKIE, TIME_ZONE_COOKIE, personOffsetAt, reportedPersonClock } from "./history/day-cut.ts";
 // Copyright The PDP-Connect Contributors
@@ -90,7 +92,7 @@ function listFallback<T>(): ListResponse<T> {
 async function loadHomeInputs(params: Record<string, string | string[] | undefined>): Promise<HomeInputs> {
   const ds = liveDashboardDataSource;
   const pageState = parseConnectorSummaryPageState(params);
-  const [summary, grants, traces, approvals, ownerClients, sourcePage, offered] = await Promise.all([
+  const [summary, grants, traces, approvals, ownerClients, sourcePage, offered, projectedApps] = await Promise.all([
     safeRead<DatasetSummary | null>("dataset_summary", () => ds.getDatasetSummary(), null),
     safeRead("grants", () => listAppAccess(), listFallback<AppAccess>()),
     safeRead("traces", () => ds.listTraces({ limit: 6 }), listFallback<TraceSummary>()),
@@ -110,6 +112,7 @@ async function loadHomeInputs(params: Record<string, string | string[] | undefin
       async () => buildAddSourceList(await readAddSourceCatalog({ withAccounts: false })).rows.map((row) => ({ connectorKey: row.connectorKey, displayName: row.displayName })),
       [] as { connectorKey: string; displayName: string }[],
     ),
+    safeRead("apps", async () => (await loadApps()).apps, [] as ProjectedApp[]),
   ]);
 
   const sourceResult = sourcePage.value;
@@ -134,7 +137,8 @@ async function loadHomeInputs(params: Record<string, string | string[] | undefin
     approvalsHaveMore: approvals.value.has_more,
     grants: [],
     appRegistrations: grants.value.data,
-    grantsFailed: grants.issue !== null,
+    projectedApps: projectedApps.value,
+    grantsFailed: grants.issue !== null || projectedApps.issue !== null,
     grantsHaveMore: grants.value.has_more,
     offeredSources: offered.value,
     ownerClients: ownerClients.value.data,

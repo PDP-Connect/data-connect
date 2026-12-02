@@ -7,6 +7,12 @@ test("encoding fields stay out of the readable record", () => {
   assert.deepEqual(recordFieldEntries({ charset: "UTF-8", subject: "Library hours" }, []), [["subject", "Library hours"]]);
 });
 
+test("conversation fields omit empty flags, counts and mailbox labels", () => {
+  const data = { subject: "Plans", participant_emails: ["alex@example.test"], message_count: 2, labels: ["\\Inbox"], unread_count: 0, flagged_count: 0, has_attachments: false };
+  assert.deepEqual(recordFieldEntries(data, [], undefined, "Plans", undefined, true), [["participant_emails", ["alex@example.test"]], ["message_count", 2]]);
+  assert.ok(recordFieldEntries(data, []).some(([name]) => name === "has_attachments"));
+});
+
 test("record fields follow schema order with naming fields first and no empty fields or identifiers", () => {
   assert.deepEqual(recordFieldEntries({ id: "private", blank: "", missing: null, tags: [], title: "Portal", playtime: 0, enabled: false, note: "Two\nlines" }, [{ name: "title", role: "primary-title" }], { note: {}, playtime: {}, title: {}, enabled: {} }), [["title", "Portal"], ["note", "Two\nlines"], ["playtime", 0], ["enabled", false]]);
 });
