@@ -55,7 +55,7 @@ const MAX_QUIET_ATTEMPTS = 5;
  */
 const retryCounter = createRetryCounter();
 
-export default function SettingsError({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
+export default function SettingsError({ error, retry }: { error: Error & { digest?: string }; retry: () => void }) {
   const [gaveUp, setGaveUp] = useState(() => retryCounter.attempts >= MAX_QUIET_ATTEMPTS);
 
   useEffect(() => {
@@ -76,10 +76,10 @@ export default function SettingsError({ error, reset }: { error: Error & { diges
         setGaveUp(true);
         return;
       }
-      reset();
+      retry();
     }, delay);
     return () => clearTimeout(id);
-  }, [gaveUp, reset, signedOut]);
+  }, [gaveUp, retry, signedOut]);
 
   if (!gaveUp && !signedOut) {
     return (
@@ -99,7 +99,7 @@ export default function SettingsError({ error, reset }: { error: Error & { diges
         onRetry={() => {
           retryCounter.attempts = 0;
           setGaveUp(false);
-          reset();
+          retry();
         }}
         pageName="Settings"
       />

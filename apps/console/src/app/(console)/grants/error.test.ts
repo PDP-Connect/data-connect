@@ -11,7 +11,7 @@ import GrantsError from "./error.tsx";
 (globalThis as { React?: typeof React }).React = React;
 
 test("failed Apps read gives one sentence and a Try again button", () => {
-  const html = renderToStaticMarkup(React.createElement(CommandPaletteProvider, { children: React.createElement(GrantsError, { error: new Error("private server text"), reset() {} }) }));
+  const html = renderToStaticMarkup(React.createElement(CommandPaletteProvider, { children: React.createElement(GrantsError, { error: new Error("private server text"), retry() {} }) }));
   assert.match(html, /Apps couldn(?:'|&#x27;)t load\./);
   assert.match(html, />Try again<\/button>/);
   assert.doesNotMatch(html, /private server text|setTimeout|grants-read-recovering/);

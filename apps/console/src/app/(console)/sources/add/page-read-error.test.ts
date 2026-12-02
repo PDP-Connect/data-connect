@@ -49,5 +49,6 @@ test("Add Source's error boundary keeps the shell and the page header around the
   const src = await readFile(`${HERE}error.tsx`, "utf8");
   assert.match(src, /<RecordroomShellWithPalette>/);
   assert.match(src, /<AddSourceTask>/);
-  assert.match(src, /<AddSourceLoadFailed onRetry=\{reset\}/);
+  assert.match(src, /function AddSourceError\(\{ retry \}: \{ retry: \(\) => void \}\)/);
+  assert.match(src, /<AddSourceLoadFailed onRetry=\{retry\}/);
 });
