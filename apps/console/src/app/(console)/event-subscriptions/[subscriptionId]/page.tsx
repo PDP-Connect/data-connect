@@ -1,7 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import { navTrail } from "../../components/navigation-trail.ts";
-import Link from "next/link"
 import { readServerData } from "../../lib/server-read.ts"
 import { ThingPage } from "../../components/page-kinds.tsx"
 import { StateMark } from "../../components/state-mark.tsx"
@@ -25,7 +24,7 @@ export default async function WebhookPage({
   const { subscriptionId } = await params
   const query = await searchParams
   const subscriptionRead = await readServerData(getClientEventSubscription(subscriptionId))
-  if (!subscriptionRead.available) return <RecordroomShellWithPalette><ThingPage title="Webhook" trail={navTrail("/event-subscriptions", { label: "Webhook" })}><p role="alert"><StateMark tone="attention">Could not load this webhook. <Link href={`/event-subscriptions/${encodeURIComponent(subscriptionId)}`}>Try again</Link>.</StateMark></p></ThingPage></RecordroomShellWithPalette>
+  if (!subscriptionRead.available) return <RecordroomShellWithPalette><ThingPage title="Webhook" trail={navTrail("/event-subscriptions", { label: "Webhook" })}><p role="alert"><StateMark tone="attention">Could not load this webhook. <a href={`/event-subscriptions/${encodeURIComponent(subscriptionId)}`}>Try again</a>.</StateMark></p></ThingPage></RecordroomShellWithPalette>
   const subscription = subscriptionRead.data
   if (!subscription) notFound()
   const [grants, clients] = await Promise.all([

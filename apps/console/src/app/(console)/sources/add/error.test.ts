@@ -17,7 +17,7 @@ const boundary = import("./error.tsx");
 
 test("a failed source setup refresh shows an error and a retry action", async () => {
 	const { default: AddSourceError } = await boundary;
-	const html = renderToStaticMarkup(React.createElement(AddSourceError, { reset: () => {} }));
+	const html = renderToStaticMarkup(React.createElement(AddSourceError, { retry: () => {} }));
 	assert.match(html, /role="alert"/);
 	assert.match(html, />Try again<\/button>/);
 });

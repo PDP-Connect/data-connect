@@ -87,7 +87,7 @@ export default async function DeviceExportersPage({
           <CollectorPage>
             <p>
               This could not be loaded.{" "}
-              <Link href="/device-exporters">Try again</Link>.
+              <a href="/device-exporters">Try again</a>.
             </p>
             <SupportCopy details={err.message} />
           </CollectorPage>

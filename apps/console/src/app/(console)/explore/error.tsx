@@ -21,7 +21,7 @@ import { EXPLORE_FAILED_MESSAGE } from "./explore-presentation.ts";
  * component). Self-contained on purpose — no server-only imports (App Router
  * error boundaries are Client Components).
  */
-export default function ExploreError({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
+export default function ExploreError({ error, retry }: { error: Error & { digest?: string }; retry: () => void }) {
   useEffect(() => {
     console.error(error);
   }, [error]);
@@ -30,7 +30,7 @@ export default function ExploreError({ error, reset }: { error: Error & { digest
     <main className="mx-auto flex min-h-[50vh] max-w-xl flex-col items-start justify-center gap-3 px-6 py-16">
       <p className="pdpp-body max-w-prose text-muted-foreground">{EXPLORE_FAILED_MESSAGE}</p>
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        <button className={buttonClass({ tone: "filled" })} onClick={() => reset()} type="button">
+        <button className={buttonClass({ tone: "filled" })} onClick={retry} type="button">
           Try again
         </button>
         <a className={buttonClass({ tone: "outlined" })} href="/">

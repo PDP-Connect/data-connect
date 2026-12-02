@@ -132,14 +132,14 @@ export default async function WebhooksPage({
             Apply
           </PendingButton>
         </form> : null}
-        {scopesUnavailable ? <p role="alert"><StateMark tone="attention">Could not load scope for some webhooks. <Link href={retryDetailHref}>Try again</Link>.</StateMark></p> : null}
-        {detailReadFailed ? <p role="alert"><StateMark tone="attention">Could not load this webhook. <Link href={retryDetailHref}>Try again</Link>.</StateMark></p> : null}
+        {scopesUnavailable ? <p role="alert"><StateMark tone="attention">Could not load scope for some webhooks. <a href={retryDetailHref}>Try again</a>.</StateMark></p> : null}
+        {detailReadFailed ? <p role="alert"><StateMark tone="attention">Could not load this webhook. <a href={retryDetailHref}>Try again</a>.</StateMark></p> : null}
         {labelsFailed ? <p role="alert"><StateMark tone="attention">App names could not be loaded. Reload this page to try again.</StateMark></p> : null}
         {failed ? (
           <div>
           <p>
             This could not be loaded.{" "}
-            <Link href="/event-subscriptions">Try again</Link>.
+            <a href="/event-subscriptions">Try again</a>.
           </p>
           <SupportCopy details={loadError} />
           </div>

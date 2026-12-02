@@ -76,7 +76,7 @@ export default function SourcesError(props: ReadErrorProps) {
   );
 }
 
-function SourcesErrorContent({ error, reset }: ReadErrorProps) {
+function SourcesErrorContent({ error, retry }: ReadErrorProps) {
   const shouldRetry = shouldRetrySourcesReadError(error);
 
   useEffect(() => {
@@ -98,5 +98,5 @@ function SourcesErrorContent({ error, reset }: ReadErrorProps) {
     );
   }
 
-  return <SourcesReadError error={error} reset={reset} />;
+  return <SourcesReadError error={error} retry={retry} />;
 }

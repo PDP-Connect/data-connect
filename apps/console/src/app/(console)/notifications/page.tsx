@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { Metadata } from "next";
-import Link from "next/link";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { WebPushSettings } from "@/app/(console)/components/web-push-settings.tsx";
 import { SupportCopy } from "../components/support-copy.tsx";
@@ -46,7 +45,7 @@ export default async function NotificationsPage({ searchParams }: { searchParams
       <RecordroomShellWithPalette>
         <NotificationsFrame>
           <p>
-            Couldn’t load notification settings. <Link className="text-primary underline" href="/notifications">Try again</Link>.
+            Couldn’t load notification settings. <a className="text-primary underline" href="/notifications">Try again</a>.
           </p>
           <SupportCopy details={loadError} />
         </NotificationsFrame>

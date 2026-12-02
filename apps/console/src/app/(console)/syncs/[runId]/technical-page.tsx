@@ -123,6 +123,8 @@ export default async function RunDetailPage({
     [envelope, runStatus] = sample ? technicalPractice(runId) : await Promise.all([getRunTimeline(runId, { cursor }), getRunStatus(runId)]);
   } catch (err) {
     if (err instanceof ReferenceServerUnreachableError) {
+      const path = `/syncs/${encodeURIComponent(runId)}/technical`;
+      const retryHref = receiptsCursor ? runReceiptsHref(runId, cursor, receiptsCursor) : cursor ? runTimelineHref(runId, cursor) : path;
       return (
         <RecordroomShellWithPalette>
           <section className="rounded-lg border border-destructive/30 p-6">
@@ -131,9 +133,9 @@ export default async function RunDetailPage({
               Check server settings if it still does not work.
             </p>
             <div className="mt-5 flex flex-wrap gap-4 text-sm">
-              <Link className={buttonClass({ tone: "outlined" })} href={`/syncs/${encodeURIComponent(runId)}`}>
+              <a className={buttonClass({ tone: "outlined" })} href={retryHref}>
                 Try again
-              </Link>
+              </a>
               <Link className="text-primary underline-offset-2 hover:underline" href="/deployment">
                 Server settings
               </Link>
