@@ -2096,8 +2096,14 @@ async function bootstrapPostgresSchemaOnce({
         released INTEGER NOT NULL DEFAULT 0,
         cleaned INTEGER NOT NULL DEFAULT 0
       );
-      CREATE UNIQUE INDEX IF NOT EXISTS idx_manual_import_sets_active_hash
-        ON manual_import_sets(owner_subject_id, connector_id, set_hash) WHERE released = 0;
+      ALTER TABLE manual_import_sets ADD COLUMN IF NOT EXISTS requested_connection_id
+        TEXT REFERENCES connector_instances(connector_instance_id) ON DELETE CASCADE;
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_manual_import_sets_new_source_hash
+        ON manual_import_sets(owner_subject_id, connector_id, set_hash)
+        WHERE released = 0 AND requested_connection_id IS NULL;
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_manual_import_sets_source_hash
+        ON manual_import_sets(COALESCE(connection_id, requested_connection_id), set_hash) WHERE released = 0;
+      DROP INDEX IF EXISTS idx_manual_import_sets_active_hash;
       CREATE INDEX IF NOT EXISTS idx_manual_import_sets_connection
         ON manual_import_sets(connection_id);
 

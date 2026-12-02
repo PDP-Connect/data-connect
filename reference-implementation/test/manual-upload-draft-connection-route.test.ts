@@ -14,6 +14,9 @@ import { readShippedManifests } from "./helpers/shipped-manifests.ts";
 
 import { listSpineEventsPage, type SpineEventRecord } from "../lib/spine.ts";
 import { getDb } from "../server/db.ts";
+import { closePostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
+import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 import { startServer } from "../server/index.ts";
 import {
   cleanExpiredManualUploadStaging,
@@ -52,7 +55,7 @@ async function closeServer(server: StartedServer): Promise<void> {
 
 async function withServer(
   fn: (ctx: { asUrl: string; tmp: string; server: StartedServer }) => Promise<void>,
-  options: Pick<NonNullable<Parameters<typeof startServer>[0]>, "connectorPathResolver"> = {}
+  options: Pick<NonNullable<Parameters<typeof startServer>[0]>, "connectorPathResolver" | "storageBackend" | "databaseUrl"> = {}
 ): Promise<void> {
   const validationTasks: Promise<void>[] = [];
   const tmp = mkdtempSync(join(tmpdir(), "pdpp-manual-upload-"));
@@ -1518,6 +1521,97 @@ test("staged duplicate upload points at the existing receipt without creating a 
     assert.equal(batchCount, 1, "duplicate staged upload must reuse the existing acquisition batch");
   }, { connectorPathResolver: timelineConnectorPath });
 });
+
+for (const backend of ["sqlite", "postgres"] as const) {
+  const skip = backend === "postgres" && !configuredPostgresTestUrl ? "PDPP_TEST_POSTGRES_URL unset" : false;
+  async function withReceiptServer(fn: Parameters<typeof withServer>[0]) {
+    if (backend === "sqlite") {
+      await withServer(fn, { connectorPathResolver: timelineConnectorPath });
+      return;
+    }
+    await withTemporaryPostgresDatabase({
+      connectionString: configuredPostgresTestUrl!,
+      databaseName: `pdpp_test_upload_receipt_${process.pid}_${Date.now()}`,
+      closeConnections: closePostgresStorage,
+    }, async databaseUrl => {
+      await withServer(fn, { connectorPathResolver: timelineConnectorPath, storageBackend: backend, databaseUrl });
+    });
+  }
+
+  test(`${backend}: the same export can be imported into two selected sources`, { skip }, async () => {
+    await withReceiptServer(async ({ asUrl }) => {
+      await registerConnector(asUrl, "google_maps");
+      const cookie = await login(asUrl);
+      const first = await createDraft(asUrl, cookie, "google-maps");
+      const firstId = requireConnectionId(asBody(first.body).connection_id);
+      await runTimelineImport(asUrl, cookie, firstId, "completed");
+      const second = await createDraft(asUrl, cookie, "google-maps", "Records.json");
+      const secondId = requireConnectionId(asBody(second.body).connection_id);
+
+      const preview = await validateUpload(asUrl, cookie, "google-maps", "Timeline.json", VALID_TIMELINE_BODY, {
+        connectionId: secondId,
+      });
+      assert.equal(asBody(preview.body).duplicate, null);
+      const selected = await createDraft(asUrl, cookie, "google-maps", "Timeline.json", VALID_TIMELINE_BODY, {
+        connectionId: secondId,
+      });
+      assert.equal(selected.status, 201, selected.text);
+      assert.equal(asBody(selected.body).connection_id, secondId);
+      await runTimelineImport(asUrl, cookie, secondId, "completed", asBody(selected.body).batch_id);
+
+      for (const connectionId of [firstId, secondId]) {
+        const repeated = await createDraft(asUrl, cookie, "google-maps", "Timeline.json", VALID_TIMELINE_BODY, {
+          connectionId,
+        });
+        assert.equal(repeated.status, 200, repeated.text);
+        assert.equal(asBody(repeated.body).connection_id, connectionId);
+        assert.equal(asBody(repeated.body).validation?.status, "duplicate");
+      }
+    });
+  });
+
+  for (const choice of ["keep records", "delete records"]) {
+    test(`${backend}: the same export can be imported after removing a source and choosing to ${choice}`, { skip }, async () => {
+      await withReceiptServer(async ({ asUrl }) => {
+        await registerConnector(asUrl, "google_maps");
+        const cookie = await login(asUrl);
+        const firstId = requireConnectionId(asBody((await createDraft(asUrl, cookie, "google-maps")).body).connection_id);
+        await runTimelineImport(asUrl, cookie, firstId, "completed");
+
+        const keep = choice === "keep records";
+        const removed = await fetchJson(`${asUrl}/_ref/connections/${firstId}${keep ? "/revoke" : ""}`, {
+          headers: { Accept: "application/json", Cookie: cookie },
+          method: keep ? "POST" : "DELETE",
+        });
+        assert.equal(removed.status, 200, removed.text);
+        const repeated = await createDraft(asUrl, cookie, "google-maps");
+        assert.equal(repeated.status, 201, repeated.text);
+        const newId = requireConnectionId(asBody(repeated.body).connection_id);
+        assert.notEqual(newId, firstId);
+        await runTimelineImport(asUrl, cookie, newId, "completed");
+      });
+    });
+  }
+
+  test(`${backend}: a receipt with no remaining records does not block an import`, { skip }, async () => {
+    await withReceiptServer(async ({ asUrl }) => {
+      await registerConnector(asUrl, "google_maps");
+      const cookie = await login(asUrl);
+      const firstId = requireConnectionId(asBody((await createDraft(asUrl, cookie, "google-maps")).body).connection_id);
+      await runTimelineImport(asUrl, cookie, firstId, "completed");
+
+      const sql = "UPDATE records SET deleted = TRUE WHERE connector_instance_id = ";
+      if (backend === "postgres") await postgresQuery(`${sql}$1`, [firstId]);
+      else getDb().prepare(`${sql}?`).run(firstId);
+
+      const upload = await createDraft(asUrl, cookie, "google-maps", "Timeline.json", VALID_TIMELINE_BODY, {
+        connectionId: firstId,
+      });
+      assert.equal(upload.status, 201, upload.text);
+      assert.equal(asBody(upload.body).connection_id, firstId);
+    });
+  });
+}
 
 test("repeated owner artifact returns the existing receipt without creating another draft", async () => {
   await withServer(async ({ asUrl }) => {

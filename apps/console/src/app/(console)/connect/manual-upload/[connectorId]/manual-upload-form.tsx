@@ -485,12 +485,12 @@ async function importManualUpload(
   const artifact = await stageManualUploadFile(setup, file, { ...target, setState });
   if (artifact.status === "failed") throw new ManualUploadRejected(artifact.error?.code);
   const connectionId = artifact.connection_id;
-  if (artifact.status === "duplicate" && artifact.error?.already_imported && connectionId) {
-    setState({ ok: true, importedConnectionId: connectionId });
-    return null;
-  }
   if (!connectionId || (target.connectionId && connectionId !== target.connectionId)) {
     throw new ManualUploadRejected(artifact.error?.code);
+  }
+  if (artifact.status === "duplicate" && artifact.error?.already_imported) {
+    setState({ ok: true, importedConnectionId: connectionId });
+    return null;
   }
   if (artifact.status === "duplicate" && (!target.connectionId || !artifact.batch_id)) {
     throw new ManualUploadRejected("import_file_duplicate");

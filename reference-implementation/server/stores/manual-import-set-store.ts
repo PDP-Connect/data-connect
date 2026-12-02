@@ -4,7 +4,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { execDynamicSqlAcknowledged, iterateDynamicSqlAcknowledged } from "../../lib/db.ts";
-import { IMPORTED_MANUAL_SET, SUCCESSFUL_IMPORT } from "../manual-import-set-evidence.ts";
+import { LIVE_IMPORTED_MANUAL_SET, SUCCESSFUL_IMPORT } from "../manual-import-set-evidence.ts";
 import { isPostgresStorageBackend, postgresQuery } from "../postgres-storage.ts";
 
 export const MANUAL_IMPORT_SET_TTL_MS = 24 * 60 * 60 * 1000;
@@ -19,6 +19,7 @@ interface SetIdentity {
   connectorId: string;
   hash: string;
   ownerSubjectId: string;
+  targetConnectionId?: string | null;
 }
 
 export function manualImportSetHash(files: readonly (readonly [string, string])[]): string {
@@ -43,7 +44,7 @@ function postgresPlaceholders(sql: string): string {
   });
 }
 
-async function rows<T extends object>(sql: string, args: string[]): Promise<T[]> {
+async function rows<T extends object>(sql: string, args: (string | null)[]): Promise<T[]> {
   if (isPostgresStorageBackend()) {
     return (await postgresQuery<T>(postgresPlaceholders(sql), args)).rows;
   }
@@ -51,7 +52,7 @@ async function rows<T extends object>(sql: string, args: string[]): Promise<T[]>
   return Array.from(iterateDynamicSqlAcknowledged(sql, args)) as T[];
 }
 
-async function change(sql: string, args: string[]): Promise<boolean> {
+async function change(sql: string, args: (string | null)[]): Promise<boolean> {
   if (isPostgresStorageBackend()) {
     return ((await postgresQuery(postgresPlaceholders(sql), args)).rowCount ?? 0) > 0;
   }
@@ -69,18 +70,27 @@ const RETRYABLE = `(
      WHERE rh.run_id = manual_import_sets.run_id
        AND rh.connector_instance_id = manual_import_sets.connection_id
        AND rh.completed_at IS NOT NULL
-  ) AND NOT ${IMPORTED_MANUAL_SET})
+  ) AND NOT ${LIVE_IMPORTED_MANUAL_SET})
 )`;
 
+function identityScope(identity: SetIdentity) {
+  const args = [identity.ownerSubjectId, identity.connectorId, identity.hash];
+  const source = identity.targetConnectionId
+    ? "COALESCE(connection_id, requested_connection_id) = ?"
+    : "requested_connection_id IS NULL";
+  if (identity.targetConnectionId) args.push(identity.targetConnectionId);
+  return { sql: `owner_subject_id = ? AND connector_id = ? AND set_hash = ? AND ${source}`, args };
+}
+
 export async function releaseRetryableImportSets(now = new Date().toISOString(), identity?: SetIdentity) {
-  const scoped = identity ? "AND owner_subject_id = ? AND connector_id = ? AND set_hash = ?" : "";
+  const scope = identity ? identityScope(identity) : { sql: "1 = 1", args: [] };
   await change(
-    `UPDATE manual_import_sets SET released = 1 WHERE released = 0 AND ${RETRYABLE} ${scoped}`,
-    identity ? [now, identity.ownerSubjectId, identity.connectorId, identity.hash] : [now]
+    `UPDATE manual_import_sets SET released = 1 WHERE released = 0 AND ${RETRYABLE} AND ${scope.sql}`,
+    [now, ...scope.args]
   );
   return rows<{ set_id: string }>(
-    `SELECT set_id FROM manual_import_sets WHERE released = 1 AND cleaned = 0 ${scoped} LIMIT 100`,
-    identity ? [identity.ownerSubjectId, identity.connectorId, identity.hash] : []
+    `SELECT set_id FROM manual_import_sets WHERE released = 1 AND cleaned = 0 AND ${scope.sql} LIMIT 100`,
+    scope.args
   );
 }
 
@@ -91,13 +101,14 @@ export async function markManualImportSetCleaned(id: string): Promise<void> {
 export async function claimManualImportSet(identity: SetIdentity, now = Date.now()): Promise<string | null> {
   const id = `ab_${randomUUID()}`;
   const claimed = await change(
-    `INSERT INTO manual_import_sets (set_id, owner_subject_id, connector_id, set_hash, expires_at)
-     VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
+    `INSERT INTO manual_import_sets (set_id, owner_subject_id, connector_id, set_hash, requested_connection_id, expires_at)
+     VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
     [
       id,
       identity.ownerSubjectId,
       identity.connectorId,
       identity.hash,
+      identity.targetConnectionId ?? null,
       new Date(now + MANUAL_IMPORT_SET_TTL_MS).toISOString(),
     ]
   );
@@ -115,11 +126,12 @@ export async function findClaimedManualImportSetIds(ids: readonly string[]): Pro
 }
 
 export async function findManualImportSet(identity: SetIdentity, importedOnly = false): Promise<(ImportSet & { imported: number | boolean }) | null> {
+  const scope = identityScope(identity);
   const [set] = await rows<ImportSet & { imported: number | boolean }>(
-    `SELECT set_id, connection_id, run_id, ${IMPORTED_MANUAL_SET} AS imported FROM manual_import_sets
-       WHERE owner_subject_id = ? AND connector_id = ? AND set_hash = ? AND released = 0
-       ${importedOnly ? `AND ${IMPORTED_MANUAL_SET}` : ""}`,
-    [identity.ownerSubjectId, identity.connectorId, identity.hash]
+    `SELECT set_id, connection_id, run_id, ${LIVE_IMPORTED_MANUAL_SET} AS imported FROM manual_import_sets
+       WHERE ${scope.sql} AND released = 0
+       ${importedOnly ? `AND ${LIVE_IMPORTED_MANUAL_SET}` : ""}`,
+    scope.args
   );
   return set ?? null;
 }

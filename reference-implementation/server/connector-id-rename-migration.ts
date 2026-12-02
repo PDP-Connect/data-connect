@@ -132,7 +132,8 @@ export const MANUAL_IMPORT_RENAME_DEFERRED = "Connector renames deferred until t
 
 /**
  * A duplicate submission uses the existing active claim or receives a
- * duplicate response. On rename, stage ownership wins over completed import
+ * duplicate response. Only claims made without a selected source can collide
+ * on connector rename. Stage ownership wins over completed import
  * evidence, then a pending claim wins over a failed run. The canonical id
  * breaks ties. Release losers while retaining their receipts and run history.
  * If even a loser owns staging, defer the entire rename transaction.
@@ -149,7 +150,7 @@ function manualImportSetRenamePlanSql(
       SELECT set_id, connector_id, owner_subject_id, set_hash,
              ${destination.sql} AS destination, ${manualImportSetRenameRankSql()} AS state_rank
       FROM manual_import_sets
-      WHERE released = 0 AND connector_id IN (${members})
+      WHERE released = 0 AND requested_connection_id IS NULL AND connector_id IN (${members})
     ), ranked AS (
       SELECT set_id, state_rank, ROW_NUMBER() OVER (
         PARTITION BY destination, owner_subject_id, set_hash

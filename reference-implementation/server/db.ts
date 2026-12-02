@@ -895,8 +895,6 @@ CREATE TABLE IF NOT EXISTS manual_import_sets (
   released INTEGER NOT NULL DEFAULT 0,
   cleaned INTEGER NOT NULL DEFAULT 0
 );
-CREATE UNIQUE INDEX IF NOT EXISTS idx_manual_import_sets_active_hash
-  ON manual_import_sets(owner_subject_id, connector_id, set_hash) WHERE released = 0;
 CREATE INDEX IF NOT EXISTS idx_manual_import_sets_connection
   ON manual_import_sets(connection_id);
 
@@ -6976,6 +6974,14 @@ function buildSqliteSchemaInTransaction(raw: SqliteDatabase, opts: InitDbOptions
       ON acquisition_batches(owner_subject_id, connector_id, artifact_sha256)
       WHERE artifact_sha256 IS NOT NULL AND superseded_by_batch_id IS NULL`);
   }
+  addColumnIfMissing(raw, "manual_import_sets", "requested_connection_id",
+    "TEXT REFERENCES connector_instances(connector_instance_id) ON DELETE CASCADE");
+  raw.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_manual_import_sets_new_source_hash
+    ON manual_import_sets(owner_subject_id, connector_id, set_hash)
+    WHERE released = 0 AND requested_connection_id IS NULL;
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_manual_import_sets_source_hash
+    ON manual_import_sets(COALESCE(connection_id, requested_connection_id), set_hash) WHERE released = 0;
+    DROP INDEX IF EXISTS idx_manual_import_sets_active_hash;`);
   const connectorIdRename = migrateRenamedConnectorIdsSqlite(raw);
   const connectorIdRenameSummary = describeConnectorIdRename(connectorIdRename);
   if (connectorIdRenameSummary) {

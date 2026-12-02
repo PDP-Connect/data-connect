@@ -2329,7 +2329,7 @@ export function createPostgresConnectorInstanceStore() {
           await client.query("SELECT 1 FROM connector_instances WHERE connector_instance_id = $1 FOR UPDATE", [connectorInstanceId]);
           // Get row locks in a separate statement so the next read sees any
           // reservation that committed while those locks were being acquired.
-          await client.query("SELECT set_id FROM manual_import_sets WHERE connection_id = $1 FOR UPDATE", [connectorInstanceId]);
+          await client.query("SELECT set_id FROM manual_import_sets WHERE COALESCE(connection_id, requested_connection_id) = $1 FOR UPDATE", [connectorInstanceId]);
           const { rows: sets } = await client.query<ManualImportSetForSourceDeletion>(
             manualImportSetsForSourceDeletionSql("$1"), [connectorInstanceId]
           );

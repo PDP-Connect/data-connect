@@ -125,6 +125,13 @@ for (const status of ["staged", "duplicate"] as const) {
     assert.equal(result.uploads[0]?.searchParams.get("connection_id"), "account-1");
   });
 }
+test("an imported receipt cannot link to an unchosen source", async () => {
+  const result = await importFiles([{ status: "duplicate", connectionId: "another-account", alreadyImported: true }], true);
+  assert.equal(result.failed, true);
+  assert.equal(result.recordsHref, undefined);
+  assert.equal(result.runs.length, 0);
+});
+
 test("the selected source stays the destination from staging to run", async () => {
   const result = await importFiles([{ status: "staged", connectionId: "account-1" }], true);
   assert.equal(result.uploads.length, 1);

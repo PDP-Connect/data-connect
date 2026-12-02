@@ -866,7 +866,15 @@ async function publishManualImportSet(
     ownerSubjectId: args.ownerSubjectId,
     connectorId: args.connectorId,
     hash: manualImportSetHash(pairs),
+    targetConnectionId: args.targetConnectionId ?? null,
   };
+  const target = args.targetConnectionId
+    ? await loadManualUploadTargetConnection(ctx, {
+        connectorId: args.connectorId,
+        ownerSubjectId: args.ownerSubjectId,
+        targetConnectionId: args.targetConnectionId,
+      })
+    : null;
   await cleanRetryableManualImportSets(ctx.importBaseDir, undefined, identity);
   const id = await claimManualImportSet(identity);
   if (!id) {
@@ -884,14 +892,6 @@ async function publishManualImportSet(
   try {
     const first = artifacts[0]!;
     const validation = artifacts.length === 1 ? (first.validation ?? null) : null;
-    const target = args.targetConnectionId
-      ? await loadManualUploadTargetConnection(ctx, {
-          connectorId: args.connectorId,
-          ownerSubjectId: args.ownerSubjectId,
-          targetConnectionId: args.targetConnectionId,
-        })
-      : null;
-
     await mkdir(directory, { recursive: true, mode: 0o700 });
     await Promise.all(artifacts.map((artifact) => link(artifact.stagingPath, join(directory, artifact.fileName))));
     const connection =
@@ -1115,6 +1115,7 @@ async function sendValidationPreviewResponse(
     ownerSubjectId: string;
     validation: ManualUploadValidationResult | null;
     sha256: string;
+    targetConnectionId: string | null;
   }
 ): Promise<void> {
   let duplicateBatch: AcquisitionBatch | null = null;
@@ -1124,6 +1125,7 @@ async function sendValidationPreviewResponse(
         connectorId: args.connectorId,
         ownerSubjectId: args.ownerSubjectId,
         hash: manualImportSetHash([[args.fileName, args.sha256]]),
+        targetConnectionId: args.targetConnectionId,
       },
       true
     );
@@ -1396,6 +1398,7 @@ function mountPostValidationPreview(app: AppLike, ctx: MountRefManualUploadDraft
           fileName: upload.fileName,
           ownerSubjectId,
           sha256: upload.sha256,
+          targetConnectionId,
           validation: upload.validation,
         });
       } catch (err) {
