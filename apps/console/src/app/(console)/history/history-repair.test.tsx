@@ -50,8 +50,12 @@ test("same failed-sync evidence gives every current surface the history cause an
     if(reason === "rate_limited") { assert.equal(words.action?.filled,false); assert.equal(words.needsYou,false); }
     const list=toSourceInstanceView(shared).statusWords;
     const homeModel=buildHomeViewModel({approvals:[],approvalsFailed:false,approvalsHaveMore:false,grants:[],grantsFailed:false,grantsHaveMore:false,ownerClients:[],ownerClientsFailed:false,ownerClientsHaveMore:false,sourcePage:{kind:"ok",hasMore:false,sources:[shared]},summary:null,summaryFailed:false,traces:[],tracesFailed:false,tracesHaveMore:false,now:new Date(),reloadHref:"/",hrefs:{addSource:"/sources/add",connect:"/connect",deployment:"/deployment",deploymentTokens:"/deployment/tokens",grant:(id)=>`/grants/${id}`,approval:(id)=>`/grants/approvals/${id}`,grants:"/grants",source:(id)=>`/sources/${id}`,sources:"/sources"}});
-    const home=(homeModel.dataSources[0] ?? homeModel.needs[0])!.status!;
-    if(label === "Sign in again") { assert.equal(homeModel.needs[0]?.actionLabel,label); }
+    const [need] = homeModel.needs;
+    assert.notEqual(need?.kind, "group", "a single source has its own row");
+    const item = need?.kind === "group" ? undefined : need;
+    const home = homeModel.dataSources[0]?.status ?? item?.status;
+    assert.ok(home);
+    if (label === "Sign in again") assert.equal(item?.actionLabel, label);
     for(const status of [list,home]) {assert.equal(status.words,sentence);assert.equal(status.action?.label ?? null,surfaceLabel);}
     assert.equal(words.words,sentence);assert.equal(words.action?.label ?? null,surfaceLabel);
   }

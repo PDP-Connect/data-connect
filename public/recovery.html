@@ -17,78 +17,29 @@
   the global into WebviewUrl::App pages, never into WebviewUrl::External
   pages like the console's, regardless of withGlobalTauri.
 -->
-<html lang="en">
+<html lang="en" data-theme="system">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>DataConnect — Restore vault access</title>
+    <link rel="stylesheet" href="desktop-ui-tokens.generated.css" />
+    <link rel="stylesheet" href="desktop-window.css" />
     <style>
-      :root {
-        color-scheme: light dark;
-      }
-      body {
-        margin: 0;
-        padding: 2rem;
-        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
-        background: Canvas;
-        color: CanvasText;
-      }
-      h1 {
-        font-size: 1.1rem;
-        margin: 0 0 0.5rem;
-      }
-      p {
-        font-size: 0.9rem;
-        line-height: 1.4;
-        opacity: 0.85;
-      }
       textarea {
-        width: 100%;
-        box-sizing: border-box;
-        min-height: 4.5rem;
+        min-height: calc(var(--scale-36) * 2);
+        margin-top: var(--gap-form);
         font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-        font-size: 0.95rem;
-        padding: 0.6rem;
-        margin-top: 1rem;
-        border-radius: 6px;
-        border: 1px solid color-mix(in srgb, CanvasText 25%, transparent);
-        background: Canvas;
-        color: CanvasText;
       }
-      button {
-        margin-top: 0.75rem;
-        padding: 0.5rem 1rem;
-        font-size: 0.9rem;
-        border-radius: 6px;
-        border: 1px solid color-mix(in srgb, CanvasText 25%, transparent);
-        background: CanvasText;
-        color: Canvas;
-        cursor: pointer;
-      }
-      button:disabled {
-        opacity: 0.5;
-        cursor: default;
-      }
-      #error {
-        margin-top: 1rem;
-        padding: 0.6rem 0.8rem;
-        border-radius: 6px;
-        border: 1px solid #d33;
-        color: #d33;
-        font-size: 0.85rem;
-        display: none;
-      }
-      #error.visible {
-        display: block;
-      }
+      button { margin-top: var(--gap-stack); }
+      #error { margin-top: var(--gap-form); }
     </style>
   </head>
   <body>
     <div id="vault-recovery">
-      <h1>Restore vault access</h1>
+      <h1>Unlock your data</h1>
       <p>
-        DataConnect could not find the key to your encrypted Personal Server vault. If you have a recovery code
-        saved from Settings, paste it below to restore access.
+        DataConnect could not find the key that unlocks your data on this computer. If you saved a recovery code
+        from Settings, paste it here.
       </p>
       <textarea
         id="code-input"
@@ -99,7 +50,7 @@
         spellcheck="false"
       ></textarea>
       <div>
-        <button id="submit-button" type="button">Restore access</button>
+        <button id="submit-button" type="button">Unlock</button>
       </div>
     </div>
     <div id="startup-recovery" hidden>
@@ -120,6 +71,7 @@
       const startupRecovery = new URLSearchParams(window.location.search).has("startup-secrets");
       document.getElementById("vault-recovery").hidden = startupRecovery;
       document.getElementById("startup-recovery").hidden = !startupRecovery;
+      if (!startupRecovery) document.title = "DataConnect — Unlock your data";
 
       function showError(message) {
         errorBox.textContent = message;
@@ -152,7 +104,7 @@
         } catch (error) {
           showError(typeof error === "string" ? error : "That code did not open your vault. Check for a typo and try again.");
           button.disabled = false;
-          button.textContent = "Restore access";
+          button.textContent = "Unlock";
         }
       }
 

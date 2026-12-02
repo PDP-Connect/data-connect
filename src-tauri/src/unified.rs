@@ -10,7 +10,7 @@
 //! escape hatch.
 
 use crate::commands::process_supervisor::{
-    allocate_loopback_port, loopback_port_range_is_free, EnvironmentSpec, EventSink,
+    allocate_loopback_port, loopback_port_range_is_free, pick_loopback_port, EnvironmentSpec, EventSink,
     LifecycleState, ProcessLifecycleEvent, ProcessSpec, Readiness, RestartPolicy, StopPolicy,
     Supervisor, SupervisorError, SupervisorHandle, DESKTOP_PROCESS_GROUP_GRACE,
 };
@@ -1073,6 +1073,18 @@ fn add_browser_host_environment(app: &AppHandle, env: &mut BTreeMap<OsString, Os
     }
 }
 
+/// The environment variable the RI reads to learn where its console is.
+const CONSOLE_PUBLIC_URL_ENV: &str = "CONSOLE_PUBLIC_URL";
+
+/// Tell the RI where the console it redirects owners to really listens.
+/// The RI starts first, so the console's port is chosen before this runs.
+fn add_console_origin_environment(env: &mut BTreeMap<OsString, OsString>, console_port: u16) {
+    env.insert(
+        OsString::from(CONSOLE_PUBLIC_URL_ENV),
+        OsString::from(format!("http://127.0.0.1:{console_port}")),
+    );
+}
+
 fn ri_process_spec(
     app: &AppHandle,
     node_binary: &Path,
@@ -1505,7 +1517,7 @@ fn start_managed_stack(
         .map_err(|error| format!("Failed to resolve DataConnect app-data directory: {error}"))?
         .join(UNIFIED_DB_DIRECTORY);
     let owner_credential_reveal_proof = owner_credential_reveal_proof_key()?;
-    let ri_env = prepare_ri_start(
+    let mut ri_env = prepare_ri_start(
         &data_dir,
         owner_password,
         owner_password_source,
@@ -1514,6 +1526,27 @@ fn start_managed_stack(
         database_encryption_key,
         owner_session_reset,
     )?;
+
+    // The console's port is chosen here, before the RI starts, because the RI
+    // redirects owners to the console and must be told where it listens. It
+    // is persisted on disk, not only remembered for this session: see
+    // `crate::console_port` for why, and for the order of choices (pin,
+    // persisted port, this session's port, fresh).
+    let persisted_console_port = crate::console_port::read_persisted_console_port(&data_dir);
+    let console_port_plan = crate::console_port::plan_console_port(
+        remote_access.console_port,
+        persisted_console_port,
+        read_preferred_console_port(app),
+        |port| loopback_port_range_is_free(port, false),
+        || allocate_loopback_port(false, None).ok(),
+    );
+    let console_port = pick_loopback_port(
+        false,
+        remote_access.console_port,
+        console_port_plan.preferred,
+    )
+    .map_err(|error| format!("Failed to choose the console port: {error}"))?;
+    add_console_origin_environment(&mut ri_env, console_port);
 
     let sink = UnifiedEventSink { app: app.clone() };
     // One observer per supervisor (each owns its own label's lease file).
@@ -1555,18 +1588,6 @@ fn start_managed_stack(
     // exactly the same one-restart-to-settle shape the RI has always used,
     // now shared by the console instead of the console being privileged
     // with same-boot knowledge the RI never had.
-    //
-    // The console's port is persisted on disk, not only remembered for this
-    // session: see `crate::console_port` for why, and for the order of
-    // choices (pin, persisted port, this session's port, fresh).
-    let persisted_console_port = crate::console_port::read_persisted_console_port(&data_dir);
-    let console_port_plan = crate::console_port::plan_console_port(
-        remote_access.console_port,
-        persisted_console_port,
-        read_preferred_console_port(app),
-        |port| loopback_port_range_is_free(port, false),
-        || allocate_loopback_port(false, None).ok(),
-    );
     let console = Supervisor::new(
         console_process_spec(
             &node_binary,
@@ -1583,7 +1604,7 @@ fn start_managed_stack(
         sink.clone(),
     )
     .with_observer(lease_observer())
-    .start_on_port(console_port_plan.preferred);
+    .start_on_port(Some(console_port));
     let console = match console {
         Ok(console) => console,
         Err(error) => {
@@ -1596,6 +1617,23 @@ fn start_managed_stack(
             });
         }
     };
+    if console.port() != console_port {
+        // Another process took the port after it was chosen. The RI already
+        // redirects owners to `console_port`, so keep going only if the
+        // console is really there.
+        let stops = [console.stop(), ri.stop()]
+            .into_iter()
+            .filter_map(|result| result.err().map(|error| error.to_string()))
+            .collect::<Vec<_>>();
+        return Err(format!(
+            "The console port {console_port} was taken before the console started{}",
+            if stops.is_empty() {
+                String::new()
+            } else {
+                format!("; failed to stop: {}", stops.join("; "))
+            }
+        ));
+    }
     report_console_port_outcome(
         app,
         &data_dir,
@@ -4411,7 +4449,7 @@ enum RecoveryPage {
 /// resource-root-relative.
 fn open_recovery_window(app: &AppHandle, page: RecoveryPage) {
     let (path, title) = match page {
-        RecoveryPage::Vault => ("recovery.html", "DataConnect — Restore vault access"),
+        RecoveryPage::Vault => ("recovery.html", "DataConnect — Unlock your data"),
         RecoveryPage::StartupSecrets => (
             "recovery.html?startup-secrets",
             "DataConnect — Could not start",
@@ -6579,6 +6617,38 @@ server.listen(Number(process.env.PORT), '127.0.0.1');
             body.contains("log::warn!"),
             "a failed deep health check must still be visible somewhere, just not fatal"
         );
+    }
+
+    #[test]
+    fn the_ri_is_told_the_console_origin_the_window_loads() {
+        let mut env = BTreeMap::new();
+        add_console_origin_environment(&mut env, 7664);
+        assert_eq!(
+            env.get(std::ffi::OsStr::new(CONSOLE_PUBLIC_URL_ENV)),
+            Some(&OsString::from("http://127.0.0.1:7664"))
+        );
+    }
+
+    /// The console's port is chosen before the RI starts, and the RI's
+    /// environment carries it. A runtime test would need a real `AppHandle`
+    /// (see `console_deep_health_watch_can_only_log_never_act`), so this pins
+    /// the order in the source.
+    #[test]
+    fn the_console_port_is_chosen_before_the_ri_starts() {
+        let source = include_str!("unified.rs");
+        let body = source
+            .split_once("fn start_managed_stack(")
+            .expect("start_managed_stack must exist")
+            .1;
+        let position = |needle: &str| {
+            body.find(needle)
+                .unwrap_or_else(|| panic!("start_managed_stack must call {needle}"))
+        };
+        let pick = position("pick_loopback_port(");
+        let origin = position("add_console_origin_environment(");
+        let ri_start = position("ri_process_spec(");
+        assert!(pick < origin, "the port is chosen before the RI environment names it");
+        assert!(origin < ri_start, "the RI environment names the console before the RI starts");
     }
 
     #[test]
