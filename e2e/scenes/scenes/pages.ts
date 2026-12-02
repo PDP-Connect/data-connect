@@ -20,17 +20,31 @@ export const pageScenes = [
   defineScene({
     id: "home-one-healthy",
     journey: "home",
-    pages: [{ expect: "Set up DataConnect", path: "/" }],
+    pages: [{ expect: "Nothing needs you", path: "/" }],
     step: 2,
-    steps: [steam("a", steamRun(2))],
+    steps: [
+      { clock: "-2d" },
+      steam("a", steamRun(2)),
+      { grant: { as: "g", client: "Scene Assistant", source: "steam", streams: ["owned_games"] } },
+      {
+        store: "earlier record timestamps",
+        why: "The record store timestamps samples with SQLite's real clock. This source synced two days ago.",
+        sql: ["UPDATE records SET emitted_at = (SELECT started_at FROM run_history WHERE run_id = '{run:a}')"],
+      },
+      { clock: "+2d" },
+    ],
     title: "Home: one source, healthy",
   }),
   defineScene({
     id: "home-one-needs-attention",
     journey: "home",
-    pages: [{ expect: "Set up DataConnect", path: "/" }],
+    pages: [{ expect: "Needs you", path: "/" }],
     step: 3,
-    steps: [steam("a", steamRun(2)), venmo("b", { answers: { req_security_check: "leave" }, messages: [venmoSecurityCheck, done(0)] })],
+    steps: [
+      steam("a", steamRun(2)),
+      { grant: { as: "g", client: "Scene Assistant", source: "steam", streams: ["owned_games"] } },
+      venmo("b", { answers: { req_security_check: "leave" }, messages: [venmoSecurityCheck, done(0)] }),
+    ],
     title: "Home: one healthy source, one waiting for a security code",
   }),
   defineScene({
@@ -40,6 +54,21 @@ export const pageScenes = [
     step: 4,
     steps: [steam("a", { messages: [failedDone("upstream_unavailable", "Steam answered 503", 0, true)] })],
     title: "Home: a first sync failed because Steam was not available",
+  }),
+  defineScene({
+    id: "home-source-check-failed",
+    title: "Today: an app request is visible while the data source check fails",
+    steps: [
+      steam("a", steamRun(2)),
+      { skipSetup: true },
+      { request: { as: "r", client: "Field Journal Assistant", source: "steam", streams: ["owned_games"] } },
+    ],
+    pages: [{
+      expect: "Couldn't check your data sources.",
+      failRead: "^/_ref/connectors[?].*sources_visibility=1",
+      name: "home",
+      path: "/",
+    }],
   }),
   defineScene({
     id: "home-many-sources",

@@ -318,6 +318,19 @@ function recordsListHref(message?: string, error?: string, purgeRetryId?: string
   return `/sources${query ? `?${query}` : ""}`;
 }
 
+export async function removeConnectionInPlaceAction(formData: FormData): Promise<string | void> {
+  const connectionId = asString(formData.get("connection_id"));
+  await requireDashboardAccess(dangerZoneHref(connectionId));
+  try {
+    const summaries = await listConnectorSummaries({ connectionRouteId: connectionId, sourcesVisibility: true });
+    if (!connectionForRemoval(summaries.data, connectionId)) return "That access was already removed.";
+  } catch {
+    return "Access could not be removed. Try again.";
+  }
+  if (asString(formData.get("remove_choice")) === "erase") return deleteConnectionAction(formData);
+  return revokeConnectionAction(formData);
+}
+
 /**
  * Owner-revoke a connection from the console. Re-verifies the owner session
  * (every Server Action must re-check its own gate), enforces the confirm
