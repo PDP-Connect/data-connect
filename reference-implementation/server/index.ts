@@ -2830,8 +2830,9 @@ async function getAcquisitionBatchForIngest(connectorInstanceId: string, runId: 
   const store = createRequestAcquisitionBatchStore();
   const setId = runId ? await getManualImportSetForRun(connectorInstanceId, runId) : null;
   if (setId) return store.get(setId);
-  if (await getMostRecentlyImportedSet(connectorInstanceId)) return null;
-  return (await store.listByConnection(connectorInstanceId, { limit: 1, legacyOnly: true }))[0] ?? null;
+  const [legacyBatch] = await store.listByConnection(connectorInstanceId, { limit: 1, legacyOnly: true });
+  if (legacyBatch && runId && await getMostRecentlyImportedSet(connectorInstanceId)) return null;
+  return legacyBatch ?? null;
 }
 
 function buildControllerManualUploadRunEnvResolver(dbPath: string) {
