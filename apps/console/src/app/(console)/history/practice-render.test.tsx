@@ -66,7 +66,10 @@ for (const state of SYNC_DAY_STATES) test(`one data source day practice ${state}
 
 for (const state of SYNC_DETAIL_STATES) test(`one sync practice ${state} uses plain words and honest missing facts`, async () => {
   const { OneSyncView } = await import("../syncs/[runId]/one-sync-view.tsx");
-  assertPlain(<OneSyncView model={oneSyncPractice(state)} offset={120} practice />);
+  const doc = assertPlain(<OneSyncView model={oneSyncPractice(state)} offset={120} practice />);
+  if (state === "interrupted") {
+    assert.ok(doc.body.textContent?.includes("Stopped when DataConnect closed. What it had copied is kept."));
+  }
 });
 
 for (const state of ACTIVITY_STATES) test(`activity practice ${state} names apps and counts only data reads`, () => {
