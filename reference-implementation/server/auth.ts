@@ -44,7 +44,6 @@ import { listActiveBindingsForGrant, projectBindingForWire } from "./connection-
 import { canonicalConnectorKey, canonicalConnectorKeyFromManifest } from "./connector-key.ts";
 import {
   invalidConnectorManifest,
-  declaredLegacySourceIds,
   resolveManifestSensitivity,
   validateConnectorManifest,
 } from "./connector-manifest-validation.ts";
@@ -87,7 +86,7 @@ import { buildGrantedAuthorizationDetail } from "./source-approved-authorization
 import { InvalidSourceDeclarationError, snapshotSourceDeclaration } from "./source-declaration.ts";
 import {
   COLLECTION_PROFILE_URI,
-  retainCollectionSourceIdentity,
+  retainDeclaredCollectionSourceIdentity,
   snapshotContentAddressedSourceDeclarationFromLegacyConnectorManifest,
 } from "./source-declaration-legacy-collection.ts";
 import {
@@ -3628,116 +3627,26 @@ function derivedRepairPlan(
   };
 }
 
-/**
- * Current source ids may be shared by multiple connectors. A legacy identity must belong to only one
- * connector and cannot equal another connector's current identity, or historical records are ambiguous.
- */
-function assertExclusiveLegacySourceOwnership(
-  incoming: Record<string, unknown>,
-  others: { manifest: unknown }[]
-): void {
-  const claimed = sourceIdentityClaims(incoming);
-  for (const { manifest } of others) {
-    const other = manifestRecordOf(manifest);
-    if (!other) continue;
-    const otherClaims = sourceIdentityClaims(other);
-    if (
-      [...claimed.legacy].some((id) => otherClaims.all.has(id)) ||
-      [...otherClaims.legacy].some((id) => claimed.all.has(id))
-    ) {
-      throw invalidConnectorManifest("Legacy source identity is already owned by another connector");
-    }
-  }
-}
-
-function sourceIdentityClaims(manifest: Record<string, unknown>): { all: Set<string>; legacy: Set<string> } {
-  const declaration = sourceDeclarationOf(manifest);
-  const source = sourceIdOfDeclaration(declaration);
-  const rawSource = isRecord(manifest.source) && typeof manifest.source.id === "string" ? manifest.source.id : undefined;
-  const extensions = isRecord(declaration?.extensions) ? declaration.extensions : undefined;
-  const collection =
-    extensions && isRecord(extensions[COLLECTION_PROFILE_URI]) ? extensions[COLLECTION_PROFILE_URI] : undefined;
-  const history = Array.isArray(collection?.legacy_source_ids)
-    ? collection.legacy_source_ids.filter((id): id is string => typeof id === "string")
-    : [];
-  const legacy = new Set([
-    ...declaredLegacySourceIds(manifest),
-    ...history,
-    ...(source !== undefined && isHistoricalSourceProjection(manifest) ? [source] : []),
-  ]);
-  return {
-    legacy,
-    all: new Set([...legacy, ...(source === undefined ? [] : [source]), ...(rawSource === undefined ? [] : [rawSource])]),
-  };
-}
-
-/** Retain durable current-id and legacy-membership facts, including when an id is also stated as current. */
-export function retainSourceIdentityFacts(manifestJson: string, previousManifest: unknown, movedFrom?: string): string {
+/** Retain a previously explicit source identity when an update omits source.id. */
+export function retainDeclaredSourceIdentity(manifestJson: string, previousManifest: unknown): string {
   const manifest = manifestRecordOf(manifestJson);
   const declaration = sourceDeclarationOf(manifest);
   if (!manifest || !declaration) {
     return manifestJson;
   }
-  const previousDeclaration = sourceDeclarationOf(previousManifest);
-  const previousExtensions = isRecord(previousDeclaration?.extensions) ? previousDeclaration.extensions : undefined;
-  const previousCollection =
-    previousExtensions && isRecord(previousExtensions[COLLECTION_PROFILE_URI])
-      ? previousExtensions[COLLECTION_PROFILE_URI]
-      : undefined;
-  const history = Array.isArray(previousCollection?.legacy_source_ids)
-    ? previousCollection.legacy_source_ids.filter((id): id is string => typeof id === "string")
-    : [];
-  const incomingClaims = sourceIdentityClaims(manifest);
-  const previousClaims = sourceIdentityClaims(manifestRecordOf(previousManifest) ?? {});
-  // Keep legacy status when an id remains claimed as current; dropped ids still fail publication.
-  const legacyMembershipToRetain = [...previousClaims.legacy].filter((id) =>
-    incomingClaims.all.has(id) && !incomingClaims.legacy.has(id)
-  );
-  history.push(...legacyMembershipToRetain);
-  if (movedFrom) {
-    history.push(movedFrom);
-  }
   const retainedDeclaredId = declaredCurrentSourceIdOf(manifestRecordOf(previousManifest));
   const declaredSourceId = retainedDeclaredId === sourceIdOfDeclaration(declaration) ? retainedDeclaredId : undefined;
-  if (history.length === 0 && declaredSourceId === undefined) {
+  const previousDeclaration = sourceDeclarationOf(previousManifest);
+  const previousExtensions = isRecord(previousDeclaration?.extensions) ? previousDeclaration.extensions : undefined;
+  const previousCollection = previousExtensions?.[COLLECTION_PROFILE_URI];
+  if (declaredSourceId === undefined || (
+    isRecord(manifest.source) && manifest.source.id === declaredSourceId &&
+    !(isRecord(previousCollection) && previousCollection.declared_source_id === declaredSourceId)
+  )) {
     return manifestJson;
   }
-  manifest.source_declaration = retainCollectionSourceIdentity(declaration, {
-    ...(declaredSourceId === undefined ? {} : { declaredSourceId }),
-    legacySourceIds: history,
-  });
+  manifest.source_declaration = retainDeclaredCollectionSourceIdentity(declaration, declaredSourceId);
   return JSON.stringify(manifest);
-}
-
-export function assertRetainedSourceIdentities(
-  previousManifest: unknown,
-  incomingManifest: Record<string, unknown>
-): void {
-  const incomingClaims = sourceIdentityClaims(incomingManifest);
-  const previousClaims = sourceIdentityClaims(manifestRecordOf(previousManifest) ?? {});
-  const dropped = [...previousClaims.all].filter((id) => !incomingClaims.all.has(id));
-  if (dropped.length > 0) {
-    throw invalidConnectorManifest(`Connector update cannot drop previously claimed source identity ${dropped[0]}`);
-  }
-  const clearedLegacy = [...previousClaims.legacy].filter((id) => !incomingClaims.legacy.has(id));
-  if (clearedLegacy.length > 0) {
-    throw invalidConnectorManifest(`Connector update cannot clear previously claimed legacy source identity ${clearedLegacy[0]}`);
-  }
-}
-
-export async function assertExclusiveLegacySourceOwnershipPostgres(
-  client: PostgresTransactionClient,
-  key: string,
-  manifest: Record<string, unknown>
-): Promise<void> {
-  // Serialize identity claims across different connector keys, including first registrations.
-  await client.query("SELECT pg_advisory_xact_lock(hashtext('connector_source_ownership'))");
-  const others = await client.query<{ manifest: unknown }>("SELECT manifest FROM connectors WHERE connector_id <> $1", [key]);
-  assertExclusiveLegacySourceOwnership(manifest, others.rows);
-}
-
-export function assertExclusiveLegacySourceOwnershipSqlite(key: string, manifest: Record<string, unknown>): void {
-  assertExclusiveLegacySourceOwnership(manifest, getDb().prepare("SELECT manifest FROM connectors WHERE connector_id <> ?").all<{ manifest: string }>(key));
 }
 
 async function persistManifestAndAdvanceGenerations(
@@ -3764,12 +3673,10 @@ async function persistManifestAndAdvanceGenerations(
         ])
       ).rows[0]?.manifest;
       const identityMove = retainedSourceIdentityChange(connectorId, previous, manifestJson, identityOptions);
-      const persistedManifestJson = retainSourceIdentityFacts(manifestJson, previous, identityMove?.from);
-      assertRetainedSourceIdentities(previous, JSON.parse(persistedManifestJson) as Record<string, unknown>);
+      const persistedManifestJson = retainDeclaredSourceIdentity(manifestJson, previous);
       if (identityMove) {
         await moveSourceIdentityPostgres(client, identityMove);
       }
-      await assertExclusiveLegacySourceOwnershipPostgres(client, connectorId, JSON.parse(persistedManifestJson));
       // A manifest stored before digests were retained is the only record of
       // its version's accepted content: keep it before it is replaced.
       const previousDigest = previous ? declarationDigestOf(previous) : null;
@@ -3842,12 +3749,10 @@ async function persistManifestAndAdvanceGenerations(
       .prepare("SELECT manifest FROM connectors WHERE connector_id = ?")
       .get<{ manifest?: string }>(connectorId);
     const identityMove = retainedSourceIdentityChange(connectorId, existing?.manifest, manifestJson, identityOptions);
-    const persistedManifestJson = retainSourceIdentityFacts(manifestJson, existing?.manifest, identityMove?.from);
-    assertRetainedSourceIdentities(existing?.manifest, JSON.parse(persistedManifestJson) as Record<string, unknown>);
+    const persistedManifestJson = retainDeclaredSourceIdentity(manifestJson, existing?.manifest);
     if (identityMove) {
       moveSourceIdentitySqlite(identityMove);
     }
-    assertExclusiveLegacySourceOwnershipSqlite(connectorId, JSON.parse(persistedManifestJson));
     if (options.queueDerivedRepair) {
       const plan = derivedRepairPlan(existing?.manifest ?? null, persistedManifestJson);
       const instances = db
@@ -5851,7 +5756,7 @@ export async function registerConnector(
     skipManifestPersistence?: boolean;
     /**
      * The installer verified the manifest's `source_declaration` against the package it installed.
-     * Only such a declaration may move a legacy projected source identity (retainedSourceIdentityChange).
+     * Only such a declaration may retire the server's synthetic connector source identity.
      */
     verifiedSourceDeclaration?: boolean;
   } = {}
@@ -6047,23 +5952,30 @@ function declaredCurrentSourceIdOf(manifest: Record<string, unknown> | undefined
 }
 
 /** Recognize the server's historical projection from its retained declaration, never document provenance. */
-function isHistoricalSourceProjection(manifest: Record<string, unknown> | undefined): boolean {
+function isSyntheticConnectorProjection(manifest: Record<string, unknown> | undefined): boolean {
   const declaration = sourceDeclarationOf(manifest);
-  const extensions = isRecord(declaration?.extensions) ? declaration.extensions : undefined;
-  const collection = extensions && isRecord(extensions[COLLECTION_PROFILE_URI])
-    ? extensions[COLLECTION_PROFILE_URI]
-    : undefined;
+  const connectorId = manifest ? storageConnectorIdOf(manifest) : undefined;
+  const sourceId = sourceIdOfDeclaration(declaration);
+  let hasSyntheticConnectorPath = false;
+  if (typeof connectorId === "string" && sourceId !== undefined) {
+    try {
+      hasSyntheticConnectorPath =
+        new URL(sourceId).href === `https://registry.pdpp.dev/connectors/${encodeURIComponent(connectorId)}`;
+    } catch {
+      hasSyntheticConnectorPath = false;
+    }
+  }
   return (
     isRecord(declaration?.publisher) &&
     declaration.publisher.id === LEGACY_CONNECTOR_PROJECTION_PUBLISHER_ID &&
     isRecord(declaration.source) && declaration.source.kind === "connector" &&
     declaredCurrentSourceIdOf(manifest) === undefined &&
-    !(Array.isArray(collection?.legacy_source_ids) && collection.legacy_source_ids.length > 0)
+    hasSyntheticConnectorPath
   );
 }
 
 /** A historical projection may move once under the same registration's admitted identity authority. */
-function legacyProjectionMove(
+function syntheticConnectorSourceMove(
   connectorId: string,
   previousManifest: unknown,
   incomingManifestJson: string,
@@ -6075,11 +5987,14 @@ function legacyProjectionMove(
   const declared = sourceDeclarationOf(incoming);
   const from = sourceIdOfDeclaration(retained);
   const to = sourceIdOfDeclaration(declared);
-  if (from === undefined || to === undefined || !isHistoricalSourceProjection(previous) || !incoming || storageConnectorIdOf(incoming) !== connectorId) {
+  if (
+    from === undefined ||
+    to === undefined ||
+    !isSyntheticConnectorProjection(previous) ||
+    !incoming ||
+    storageConnectorIdOf(incoming) !== connectorId
+  ) {
     return null;
-  }
-  if (declaredLegacySourceIds(incoming).includes(from)) {
-    return { connectorId, from, to };
   }
   const isPublishedDeclaration =
     isRecord(declared?.publisher) &&
@@ -6091,7 +6006,8 @@ function legacyProjectionMove(
 
 /**
  * Core Section 5: a retained source identity is never replaced by a registration that names another one,
- * except by `legacyProjectionMove`. Returns that move, or null when the identity is unchanged.
+ * except for a verified install replacing the server's synthetic connector identity.
+ * Returns that move, or null when the identity is unchanged.
  */
 export function retainedSourceIdentityChange(
   connectorId: string,
@@ -6107,7 +6023,7 @@ export function retainedSourceIdentityChange(
   if (incoming === retained) {
     return null;
   }
-  const move = legacyProjectionMove(
+  const move = syntheticConnectorSourceMove(
     connectorId,
     previousManifest,
     incomingManifestJson,
@@ -6136,7 +6052,23 @@ export async function moveSourceIdentityPostgres(client: PostgresTransactionClie
     move.from,
     move.to,
   ]);
-  assertSourceIdentityMovable(move, sharing.rows[0]?.connector_id, collision.rows.length > 0);
+  const webhookCollision = await client.query(
+    `SELECT 1 FROM source_webhook_run_receipts old
+      JOIN source_webhook_run_receipts current USING(event_id)
+     WHERE old.source_id = $1 AND current.source_id = $2 LIMIT 1`,
+    [move.from, move.to]
+  );
+  const webhookEventCollision = await client.query(
+    `SELECT 1 FROM source_webhook_events old JOIN source_webhook_events current USING(event_id)
+      WHERE old.source_id = $1 AND current.source_id = $2 AND old.body_hash <> current.body_hash LIMIT 1`,
+    [move.from, move.to]
+  );
+  assertSourceIdentityMovable(
+    move,
+    sharing.rows[0]?.connector_id,
+    collision.rows.length > 0,
+    webhookCollision.rows.length > 0 || webhookEventCollision.rows.length > 0
+  );
   await client.query(
     `UPDATE grants SET grant_json = jsonb_set(grant_json, '{source,id}', to_jsonb($2::text))
       WHERE grant_json->'source'->>'id' = $1 AND grant_json->'source'->>'kind' = 'connector'`,
@@ -6148,6 +6080,16 @@ export async function moveSourceIdentityPostgres(client: PostgresTransactionClie
     [move.from, move.to]
   );
   await client.query("UPDATE pairwise_identity_handles SET source_id = $2 WHERE source_id = $1", [move.from, move.to]);
+  // The current authority follows the live source; version rows retain the accepted historical declarations.
+  await client.query("UPDATE pairwise_as_instance_authority SET canonical_source_id = $2 WHERE canonical_source_id = $1", [move.from, move.to]);
+  await client.query(
+    `DELETE FROM source_webhook_events old USING source_webhook_events current
+      WHERE old.source_id = $1 AND current.source_id = $2 AND old.event_id = current.event_id
+        AND old.body_hash = current.body_hash`,
+    [move.from, move.to]
+  );
+  await client.query("UPDATE source_webhook_events SET source_id = $2 WHERE source_id = $1", [move.from, move.to]);
+  await client.query("UPDATE source_webhook_run_receipts SET source_id = $2 WHERE source_id = $1", [move.from, move.to]);
 }
 
 export function moveSourceIdentitySqlite(move: SourceIdentityMove) {
@@ -6161,7 +6103,17 @@ export function moveSourceIdentitySqlite(move: SourceIdentityMove) {
   const collision = db
     .prepare(`${HANDLE_COLLISION_SQL} WHERE a.source_id = ? AND b.source_id = ? LIMIT 1`)
     .get(move.from, move.to);
-  assertSourceIdentityMovable(move, sharing?.connector_id, collision !== undefined);
+  const webhookCollision = db.prepare(
+    `SELECT 1 FROM source_webhook_run_receipts old
+      JOIN source_webhook_run_receipts current ON old.event_id = current.event_id
+     WHERE old.source_id = ? AND current.source_id = ? LIMIT 1`
+  ).get(move.from, move.to);
+  const webhookEventCollision = db.prepare(
+    `SELECT 1 FROM source_webhook_events old
+      JOIN source_webhook_events current ON old.event_id = current.event_id
+     WHERE old.source_id = ? AND current.source_id = ? AND old.body_hash <> current.body_hash LIMIT 1`
+  ).get(move.from, move.to);
+  assertSourceIdentityMovable(move, sharing?.connector_id, collision !== undefined, webhookCollision !== undefined || webhookEventCollision !== undefined);
   db.prepare(
     `UPDATE grants SET grant_json = json_set(grant_json, '$.source.id', ?)
       WHERE json_extract(grant_json, '$.source.id') = ? AND json_extract(grant_json, '$.source.kind') = 'connector'`
@@ -6171,6 +6123,17 @@ export function moveSourceIdentitySqlite(move: SourceIdentityMove) {
       WHERE json_extract(source_json, '$.id') = ? AND json_extract(source_json, '$.kind') = 'connector'`
   ).run(move.to, move.from);
   db.prepare("UPDATE pairwise_identity_handles SET source_id = ? WHERE source_id = ?").run(move.to, move.from);
+  // The current authority follows the live source; version rows retain the accepted historical declarations.
+  db.prepare("UPDATE pairwise_as_instance_authority SET canonical_source_id = ? WHERE canonical_source_id = ?").run(move.to, move.from);
+  db.prepare(
+    `DELETE FROM source_webhook_events AS old
+      WHERE old.source_id = ? AND EXISTS (
+        SELECT 1 FROM source_webhook_events AS current
+         WHERE current.source_id = ? AND current.event_id = old.event_id AND current.body_hash = old.body_hash
+      )`
+  ).run(move.from, move.to);
+  db.prepare("UPDATE source_webhook_events SET source_id = ? WHERE source_id = ?").run(move.to, move.from);
+  db.prepare("UPDATE source_webhook_run_receipts SET source_id = ? WHERE source_id = ?").run(move.to, move.from);
 }
 
 const HANDLE_COLLISION_SQL = `SELECT 1 FROM pairwise_identity_handles a JOIN pairwise_identity_handles b
@@ -6180,7 +6143,8 @@ const HANDLE_COLLISION_SQL = `SELECT 1 FROM pairwise_identity_handles a JOIN pai
 function assertSourceIdentityMovable(
   move: SourceIdentityMove,
   sharedWith: string | undefined,
-  handleCollision: boolean
+  handleCollision: boolean,
+  webhookCollision: boolean
 ) {
   if (sharedWith !== undefined) {
     throw invalidConnectorManifest(
@@ -6190,6 +6154,11 @@ function assertSourceIdentityMovable(
   if (handleCollision) {
     throw invalidConnectorManifest(
       `Connector ${move.connectorId} cannot move source ${move.from} to ${move.to}: a pairwise handle is already issued under ${move.to} for an instance that also has one under ${move.from}.`
+    );
+  }
+  if (webhookCollision) {
+    throw invalidConnectorManifest(
+      `Connector ${move.connectorId} cannot move source ${move.from} to ${move.to}: a webhook event or run receipt already exists under ${move.to}.`
     );
   }
 }
@@ -6208,7 +6177,7 @@ export async function normalizeIncomingConnectorManifest(
       : undefined;
     const { storedManifest } = normalizeConnectorManifestForStorage(incoming, retainedStorageContext(previous));
     // Use the same normalization and durable-history retention as both publication paths.
-    const regenerated = sourceDeclarationOf(retainSourceIdentityFacts(JSON.stringify(storedManifest), previous));
+    const regenerated = sourceDeclarationOf(retainDeclaredSourceIdentity(JSON.stringify(storedManifest), previous));
     if (
       regenerated !== undefined &&
       canonicalManifestJson(JSON.stringify(declaration)) === canonicalManifestJson(JSON.stringify(regenerated))
@@ -6225,6 +6194,12 @@ export async function normalizeIncomingConnectorManifest(
 /** Validate an explicit declaration through the Core boundary before it is retained. */
 function acceptedSourceDeclaration(value: unknown): Record<string, unknown> {
   try {
+    const collection = isRecord(value) && isRecord(value.extensions)
+      ? value.extensions[COLLECTION_PROFILE_URI]
+      : undefined;
+    if (isRecord(collection) && Object.hasOwn(collection, "legacy_source_ids")) {
+      throw new InvalidSourceDeclarationError("collection legacy_source_ids is retired; omit it");
+    }
     return snapshotSourceDeclaration(value) as unknown as Record<string, unknown>;
   } catch (error) {
     if (error instanceof InvalidSourceDeclarationError) {
@@ -6275,7 +6250,6 @@ export function normalizeConnectorManifestForStorage(
   connectorId: string;
   storedManifest: Record<string, unknown>;
 } {
-  declaredLegacySourceIds(manifest);
   const connectorId = storageConnectorIdOf(manifest);
   if (!isNonEmptyString(connectorId)) {
     throw invalidConnectorManifest("connector_id is required");
@@ -6318,28 +6292,9 @@ export function normalizeConnectorManifestForStorage(
   } else if (context.retainedSourceDeclaration !== undefined) {
     storedManifest.source_declaration = projectRetainedSourceDeclaration(storedManifest, context.retainedSourceDeclaration);
   } else {
-    const ids = declaredLegacySourceIds(storedManifest);
-    if (ids.length === 0) return { connectorId, storedManifest };
-    if (ids.length !== 1) {
-      throw invalidConnectorManifest(`Connector ${connectorId} has no source declaration; register an explicit source_declaration or one legacy_source_ids identity`);
-    }
-    const sourceId = ids[0]!;
-    storedManifest.source_declaration = snapshotContentAddressedSourceDeclarationFromLegacyConnectorManifest(
-      storedManifest,
-      {
-        connectorImplementationId: implementationIdOf(storedManifest, sourceId),
-        publisherId: LEGACY_CONNECTOR_PROJECTION_PUBLISHER_ID,
-        sourceId,
-      }
-    );
+    return { connectorId, storedManifest };
   }
-  const current = sourceIdOfDeclaration(sourceDeclarationOf(storedManifest));
-  const stated = isRecord(storedManifest.source) ? storedManifest.source.id : undefined;
-  const declaredSourceId = current !== undefined &&
-    (stated === current || context.retainedDeclaredSourceId === current) ? current : undefined;
-  if (declaredSourceId !== undefined) {
-    storedManifest.source_declaration = retainCollectionSourceIdentity(storedManifest.source_declaration, { declaredSourceId });
-  }
+  // Old declaration fields are rewritten once during boot; normal publication has no compatibility rewrite.
   return { connectorId, storedManifest };
 }
 
