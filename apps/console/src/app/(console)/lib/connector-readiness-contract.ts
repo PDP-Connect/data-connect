@@ -19,6 +19,7 @@ export const READINESS_REASONS = [
   "not_installed",
   "not_published",
   "catalog_unavailable",
+  "catalog_loading",
   "artifact_invalid",
   "inspection_unavailable",
   "not_browser_bound",

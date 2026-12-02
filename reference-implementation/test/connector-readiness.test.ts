@@ -350,14 +350,14 @@ test("a list reuses a host result for a short time; a single read asks the host 
   assert.equal(probes, 3, "an expired result is asked for again");
 });
 
-test("a catalog that never answers is retry, within the bound", async () => {
+test("a catalog that has not answered is still loading at the read deadline", async () => {
   const resolver = createBrowserEnrollmentReadinessResolver({
     catalogTimeoutMs: 20,
     installService: { catalog: () => new Promise(() => undefined), inspectSelected: async () => ({ status: "none" as const }) },
   });
   const readiness = await resolver.resolve("acme-shop");
   assert.equal(readiness.action, "retry");
-  assert.equal(readiness.reason, "catalog_unavailable");
+  assert.equal(readiness.reason, "catalog_loading");
 });
 
 test("an installed artifact that does not use a browser: unavailable for browser setup", async () => {

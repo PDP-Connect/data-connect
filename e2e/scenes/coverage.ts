@@ -187,6 +187,7 @@ export const coverage = {
     not_installed: ["add-picker-first-signin"],
     not_published: { none: "Every shipped manifest is published in every world" },
     catalog_unavailable: notYet("add-signin-form with --dial catalogue=down (a fault variant from faults.json)"),
+    catalog_loading: notYet("hold a cold catalog load longer than the readiness read deadline"),
     artifact_invalid: { none: "Needs an installed package whose bytes fail verification; world installs are written by the world and verify (a release that fails verification is not reachable, DEPENDENCIES.md)" },
     inspection_unavailable: { none: "Needs the install store to fail when read; no dial breaks the server's own disk" },
     not_implemented: { none: "No shipped manifest is a placeholder" },

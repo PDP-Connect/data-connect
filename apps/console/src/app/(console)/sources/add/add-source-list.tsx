@@ -98,14 +98,19 @@ export function AddSourceList({
     !searchText.trim() && result.kind === "rows" && result.rows.length === 0 && result.blocked.length > 0;
   return (
     <div className={`grid gap-4 ${LIST_WIDTH}`}>
-      {notFresh ? (
+      {model.catalogLoading ? (
+        <div className="rr-g-stack">
+          <p className="rr-g-second" role="status">{ADD_SOURCE_COPY.catalogLoading}</p>
+          <RetrySourceSetup autoCheck label={ADD_SOURCE_COPY.retry} />
+        </div>
+      ) : notFresh ? (
         <div className="rr-g-buttons" data-testid="add-source-not-fresh">
           <p className="rr-g-second" role="status">{ADD_SOURCE_COPY.stale}</p>
           <RetrySourceSetup tone="plain" />
         </div>
       ) : model.catalogTransientlyUnavailable ? <AddSourceLoadFailed reason={model.catalogUnavailableReason} /> : null}
       {model.existingAccountsUnavailable ? <p role="status">{ADD_SOURCE_COPY.accountsUnavailable}</p> : null}
-      {model.accountsNotInCatalog ? <p role="status">Some connected sources aren't in this catalog. <Link href="/sources">View Sources</Link></p> : null}
+      {model.accountsNotInCatalog && !model.catalogLoading ? <p role="status">Some connected sources aren't in this catalog. <Link href="/sources">View Sources</Link></p> : null}
       {nothingToSearch ? null : (
         <>
           <label className="sr-only" htmlFor="source_q">
@@ -158,7 +163,7 @@ export function AddSourceList({
               <SourceSetupLink link={ADD_SOURCE_COPY.dataSourceUpdates} tone="outlined" />
             </div>
           ) : null}
-          {result.blocked.length ? (
+          {result.blocked.length && !model.catalogLoading ? (
             <RowGroup
               action={allServicesBlocked ? <SourceSetupLink link={ADD_SOURCE_COPY.backToSources} tone="plain" /> : undefined}
               label={ADD_SOURCE_COPY.unavailable}

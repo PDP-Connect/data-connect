@@ -32,6 +32,7 @@ export const READINESS_REASONS = [
   "not_installed",
   "not_published",
   "catalog_unavailable",
+  "catalog_loading",
   "artifact_invalid",
   "inspection_unavailable",
   "not_browser_bound",
@@ -40,7 +41,7 @@ export const READINESS_REASONS = [
 ] as const;
 export type ReadinessReason = (typeof READINESS_REASONS)[number];
 
-export type CatalogFact = "offered" | "not_offered" | "unavailable" | "not_consulted";
+export type CatalogFact = "offered" | "not_offered" | "loading" | "unavailable" | "not_consulted";
 
 export interface BrowserEnrollmentReadiness {
   readonly action: ReadinessAction;
@@ -197,6 +198,9 @@ export function projectBrowserEnrollmentReadiness(facts: ReadinessFacts): Browse
   if (facts.catalog === "unavailable") {
     return result("retry", "catalog_unavailable");
   }
+  if (facts.catalog === "loading") {
+    return result("retry", "catalog_loading");
+  }
   return result("unavailable", "not_published");
 }
 
@@ -213,6 +217,8 @@ export function readinessReasonMessage(reason: ReadinessReason): string {
       return "it is not published, and no local source or installed package provides it";
     case "catalog_unavailable":
       return "the connector catalog could not be reached";
+    case "catalog_loading":
+      return "the connector catalog is still being checked";
     case "artifact_invalid":
       return "its installed package failed verification";
     case "inspection_unavailable":
@@ -239,20 +245,24 @@ export interface BrowserEnrollmentReadinessResolver {
     registeredManifest?: object | null
   ) => Promise<BrowserEnrollmentReadiness>;
   /** One catalog read for the whole list. */
-  resolveMany: (connectorKeys: readonly string[], catalog?: readonly ConnectorCatalogEntry[] | null) => Promise<readonly BrowserEnrollmentReadiness[]>;
-  /** A bounded observation shared with discovery; null means unavailable, not empty. */
-  readCatalog?: () => Promise<readonly ConnectorCatalogEntry[] | null>;
+  resolveMany: (connectorKeys: readonly string[], catalog?: ReadinessCatalog) => Promise<readonly BrowserEnrollmentReadiness[]>;
+  /** A bounded observation shared with discovery. */
+  readCatalog?: CatalogRead;
 }
 
-type CatalogRead = () => Promise<readonly ConnectorCatalogEntry[] | null>;
+type ReadinessCatalog = readonly ConnectorCatalogEntry[] | "loading" | null;
+type CatalogRead = () => Promise<ReadinessCatalog>;
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function catalogFactFor(connectorKey: string, entries: readonly ConnectorCatalogEntry[] | null) {
+function catalogFactFor(connectorKey: string, entries: ReadinessCatalog) {
   if (entries === null) {
     return { browserBound: null, fact: "unavailable" as const };
+  }
+  if (entries === "loading") {
+    return { browserBound: null, fact: "loading" as const };
   }
   const matches = entries.filter(
     (candidate) =>
@@ -276,14 +286,16 @@ function catalogFactFor(connectorKey: string, entries: readonly ConnectorCatalog
 const HOST_CHECK_TTL_MS = 30_000;
 const CATALOG_READ_TIMEOUT_MS = 5000;
 
-/** Resolves to `null` if `work` has not settled within `ms`. */
-async function withTimeout<T>(work: Promise<T>, ms: number): Promise<T | null> {
+/** Bound the observation without aborting the shared catalog load. */
+export async function waitForCatalogRead<T>(
+  work: Promise<T>, ms = CATALOG_READ_TIMEOUT_MS
+): Promise<T | "loading"> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
       work,
-      new Promise<null>((resolve) => {
-        timer = setTimeout(() => resolve(null), ms);
+      new Promise<"loading">((resolve) => {
+        timer = setTimeout(() => resolve("loading"), ms);
         timer.unref?.();
       }),
     ]);
@@ -295,8 +307,8 @@ async function withTimeout<T>(work: Promise<T>, ms: number): Promise<T | null> {
 export function readReadinessCatalog(
   read: () => Promise<readonly ConnectorCatalogEntry[]>,
   timeoutMs = CATALOG_READ_TIMEOUT_MS
-): Promise<readonly ConnectorCatalogEntry[] | null> {
-  return withTimeout(Promise.resolve().then(read).catch(() => null), timeoutMs);
+): Promise<ReadinessCatalog> {
+  return waitForCatalogRead(Promise.resolve().then(read).catch(() => null), timeoutMs);
 }
 
 export function createBrowserEnrollmentReadinessResolver(deps: {
@@ -395,7 +407,7 @@ export function createBrowserEnrollmentReadinessResolver(deps: {
   };
 
   const catalogReader = (): CatalogRead => {
-    let pending: Promise<readonly ConnectorCatalogEntry[] | null> | undefined;
+    let pending: Promise<ReadinessCatalog> | undefined;
     return () => {
       pending ??= readReadinessCatalog(() => deps.installService.catalog(), catalogTimeoutMs);
       return pending;
