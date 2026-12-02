@@ -375,7 +375,7 @@ function unclassifiedSetupGuidance(entry: ConnectorCatalogEntry): string {
   if (entry.runbookPath) {
     return `This dashboard does not recognise this source's setup path (${entry.connectorKey}), so it cannot offer an add flow. An operator can follow this source's runbook at ${entry.runbookPath} on the machine running this instance.`;
   }
-  return `This dashboard does not recognise this source's setup path, so it cannot offer an add flow yet. Nothing is wrong with your data — existing collection keeps working. An operator can check this instance's connector manifest for '${entry.connectorKey}' (reported setup state '${entry.disposition}') and upgrade the instance, or report it so the setup path can be added.`;
+  return `This dashboard does not recognise this source's setup path, so it cannot offer an add flow yet. Nothing is wrong with your data — existing syncs keep working. An operator can check this instance's connector manifest for '${entry.connectorKey}' (reported setup state '${entry.disposition}') and upgrade the instance, or report it so the setup path can be added.`;
 }
 
 /**
@@ -486,14 +486,14 @@ export function sourceSetupGuidance(entry: ConnectorCatalogEntry): string {
     case "browser_bound_runbook":
       return "This source can collect through a logged-in browser, but this dashboard cannot start a new account from here yet.";
     case "local_collector_unproven":
-      return "This source needs a local collection setup before it can start from this dashboard.";
+      return "This source needs to be set up for syncing on your computer before it can start from this dashboard.";
     case "provider_auth_proof_gated":
       return "Server setup is complete, but this provider's owner authorization flow has not yet completed live validation with a real provider account. Provider authorization is not available here yet.";
     case "api_network_unsupported":
       // A KNOWN reason, not an unclassified one: this provider exposes no
       // owner-reachable collection path, so name that rather than implying a
       // setup step exists somewhere.
-      return "This source has no owner-reachable collection path — the provider offers no export or API this instance can collect from. Nothing to set up here; provider documentation below explains what the provider does offer.";
+      return "This source cannot sync here because it offers no supported way to get your records. Nothing to set up here; provider documentation below explains what the provider does offer.";
     default:
       // Any future unclassified disposition: never a blank wall, and never a
       // dead end. Name what is unknown and who can act on it.

@@ -183,7 +183,7 @@ export function EnrollmentForm({
           </div>
 
           <div>
-            <div className="pdpp-eyebrow text-muted-foreground">2. Start collection</div>
+            <div className="pdpp-eyebrow text-muted-foreground">2. Start syncing</div>
             <p className="pdpp-caption mt-1 text-muted-foreground">
               Use the three values from step 1's output. The collector resumes from its saved state, so running it again
               is safe.

@@ -1685,21 +1685,22 @@ test("PDPP CLI smoke", async (t) => {
 
   await t.test("provider show summarizes discovery metadata from the RS", async () => {
     await withHarness(async ({ asUrl, rsUrl }) => {
+      const advertisedAsUrl = asUrl.replace("http://localhost:", "http://127.0.0.1:");
       const result = await runCli(["provider", "show", "--rs-url", rsUrl, "--format", "json"]);
       assert.ok(result.json, "expected CLI --format json output to parse");
 
       assert.equal(result.json.object, "provider_metadata");
       assert.equal(result.json.resource_server, rsUrl);
-      assert.equal(result.json.authorization_server, asUrl);
-      assert.deepEqual(result.json.authorization_servers_advertised, [asUrl]);
+      assert.equal(result.json.authorization_server, advertisedAsUrl);
+      assert.deepEqual(result.json.authorization_servers_advertised, [advertisedAsUrl]);
       assert.equal(result.json.authorization_server_advertised, true);
       assert.equal(result.json.resource_name, "DataConnect Resource Server");
       assert.equal(result.json.pdpp_self_export_supported, true);
       assert.equal(result.json.device_authorization_supported, true);
       assert.equal(result.json.pushed_authorization_request_supported, true);
-      assert.equal(result.json.pushed_authorization_request_endpoint, `${asUrl}/oauth/par`);
-      assert.equal(result.json.registration_endpoint, `${asUrl}/oauth/register`);
-      assert.equal(result.json.authorization_endpoint, `${asUrl}/oauth/authorize`);
+      assert.equal(result.json.pushed_authorization_request_endpoint, `${advertisedAsUrl}/oauth/par`);
+      assert.equal(result.json.registration_endpoint, `${advertisedAsUrl}/oauth/register`);
+      assert.equal(result.json.authorization_endpoint, `${advertisedAsUrl}/oauth/authorize`);
       assert.deepEqual(result.json.response_types_supported, ["code"]);
       assert.deepEqual(result.json.code_challenge_methods_supported, ["S256"]);
       assert.deepEqual(result.json.token_endpoint_auth_methods_supported, ["none", "private_key_jwt"]);

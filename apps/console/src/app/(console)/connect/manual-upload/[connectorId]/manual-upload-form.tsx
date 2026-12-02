@@ -227,19 +227,19 @@ function ownerLoginHref(): string {
 class ManualUploadRejected extends Error {
   readonly code: string | undefined;
 
-  constructor(code?: string) {
-    super();
+  constructor(code?: string, fallback?: string) {
+    super(fallback);
     this.code = code;
   }
 }
 
-function rejectionFromResponse(text: string): ManualUploadRejected {
+function rejectionFromResponse(text: string, fallback?: string): ManualUploadRejected {
   try {
     const parsed = JSON.parse(text) as { error?: { code?: unknown } } | null;
     const code = parsed?.error?.code;
-    return new ManualUploadRejected(typeof code === "string" ? code : undefined);
+    return new ManualUploadRejected(typeof code === "string" ? code : undefined, fallback);
   } catch {
-    return new ManualUploadRejected();
+    return new ManualUploadRejected(undefined, fallback);
   }
 }
 
@@ -360,7 +360,7 @@ async function startImportRun(connectionId: string, importSetId?: string | null)
     return {};
   }
   if (!res.ok) {
-    throw rejectionFromResponse(text);
+    throw rejectionFromResponse(text, "Couldn’t start reading the export");
   }
   return text ? (JSON.parse(text) as { run_id?: string | null }) : {};
 }
@@ -624,7 +624,8 @@ export function ManualUploadForm({
       }
       window.location.href = await importManualUploads(setup, submission.files, submission.target, setState);
     } catch (err) {
-      setState({ message: fileRejectionCopy(err instanceof ManualUploadRejected ? err.code : undefined, name), ok: false });
+      const rejection = err instanceof ManualUploadRejected ? err : undefined;
+      setState({ message: fileRejectionCopy(rejection?.code, name, rejection?.message || undefined), ok: false });
     } finally {
       setPending(false);
     }

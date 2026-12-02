@@ -1458,7 +1458,7 @@ test("owner catalog: presentation consistency between actionability and availabi
 
 const ENDS_IN_REFUSAL_RE = /cannot add this source yet\.$/;
 const OPERATOR_RE = /operator/i;
-const DATA_SAFE_RE = /existing collection keeps working/i;
+const DATA_SAFE_RE = /existing syncs keep working/i;
 const ENV_VARS_RE = /environment variables/i;
 const RESTART_RE = /restart/i;
 

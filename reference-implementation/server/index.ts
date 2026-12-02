@@ -305,6 +305,7 @@ import {
 } from "./stores/owner-password-verifier-store.ts";
 import {
   type ReachabilityContract,
+  defaultAsPublicUrl,
   evaluateReachabilityRequest,
   isLoopbackOriginHost,
   isNonLoopbackBindHost,
@@ -5037,6 +5038,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
     hostedMcpSourceKey,
     isInternalConnectorId,
     listActiveBindingsForGrant,
+    listBindingsForLabels: ({ connectorId, ownerSubjectId }: { connectorId: string; ownerSubjectId: string }) =>
+      listOwnerVisibleConnectorInstances(ownerSubjectId, connectorId),
     listRegisteredConnectorIds,
     listStreamsWithRecords: async ({
       connectorId,
@@ -5986,16 +5989,16 @@ export function buildAsApp(opts: ServerOpts = {}) {
   const getRuntimeStatus = () =>
     controller
       ? {
-          label: "Collection runtime ready",
+          label: "Syncing is available",
           message: null,
           object: "ref_runtime_status",
           ok: true,
           reason: null,
         }
       : {
-          label: "Collection runtime unavailable",
+          label: "Syncing is unavailable",
           message:
-            "PDPP can still show saved sources, but automatic collection is paused until the reference runtime is back.",
+            "Your saved records are still available. Automatic syncs will resume when DataConnect is back.",
           object: "ref_runtime_status",
           ok: false,
           reason: "controller_unavailable",
@@ -8772,6 +8775,7 @@ export async function startServer(
     configuredAsPublicUrl ||
     (ignoreAmbientPublicUrls ? null : process.env.AS_ISSUER || process.env.AS_PUBLIC_URL) ||
     null;
+  let asPublicUrl = configuredAsPublicUrl || configuredAsIssuer;
   const configuredRsPublicUrl = referenceTopology.rsPublicUrl || null;
   // Internal RS base for the hosted-MCP adapter's own child-grant self-calls
   // (F1: avoid hairpinning PATCH self-calls through the public edge that 405s
@@ -9244,7 +9248,7 @@ export async function startServer(
     providerName,
     publicDynamicClientRegistrationRateLimit: opts.publicDynamicClientRegistrationRateLimit,
     referenceRevision: opts.referenceRevision,
-    resolveIntrospectionIssuer: () => configuredAsIssuer || runtimeContext.referenceBaseUrl,
+    resolveIntrospectionIssuer: () => configuredAsIssuer || asPublicUrl,
     resolveTrustedResourceBase: resolveRuntimeTrustedResourceBase,
     staticSecretCredentialProber,
     streamingClearTimeout: opts.streamingClearTimeout,
@@ -9287,7 +9291,7 @@ export async function startServer(
   const asPort = (asServer.address() as import("net").AddressInfo).port;
   const bindUrlHost = bindHost.includes(":") && !bindHost.startsWith("[") ? `[${bindHost}]` : bindHost;
   const selfCallUrlHost = selfCallUrlHostForBindHost(bindHost);
-  const asPublicUrl = configuredAsPublicUrl || configuredAsIssuer || `http://localhost:${asPort}`;
+  asPublicUrl ||= defaultAsPublicUrl(bindHost, asPort);
   // Update the controller's lazy reference-base-URL view now that the AS
   // listener has actually allocated a port. Spawned connector children
   // PUT their streaming-target registration here.
@@ -9375,7 +9379,7 @@ export async function startServer(
     reachability,
     reachabilityOperations,
     reachabilityContract,
-    resolveIntrospectionIssuer: () => configuredAsIssuer || runtimeContext.referenceBaseUrl,
+    resolveIntrospectionIssuer: () => configuredAsIssuer || asPublicUrl,
     resolveTrustedResourceBase: resolveRuntimeTrustedResourceBase,
     // Explicitly-configured internal RS base for the hosted-MCP adapter's
     // child-grant self-calls (null when only the bare default would apply, so

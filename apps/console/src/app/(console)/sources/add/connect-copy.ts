@@ -61,7 +61,7 @@ export const fileCopy = {
 } as const;
 
 /** Only authored sentences reach the form. Service messages can include paths or file contents. */
-export function fileRejectionCopy(code: string | undefined, name: string): string {
+export function fileRejectionCopy(code: string | undefined, name: string, fallback: string = fileCopy.unknownError): string {
   switch (code) {
     case "import_file_unsupported": return `This file doesn’t match the format of a supported export from ${name}.`;
     case "import_file_empty": return "No records were found in this file. Choose a different export.";
@@ -78,7 +78,7 @@ export function fileRejectionCopy(code: string | undefined, name: string): strin
     case "manual_upload_connection_required":
       return "This file can’t be added to the selected data source. Choose another data source or start a new one.";
     case "manual_upload_unsupported": return `This server can’t import files from ${name}.`;
-    default: return fileCopy.unknownError;
+    default: return fallback;
   }
 }
 
@@ -106,7 +106,7 @@ export const programCopy = {
   waiting: "Waiting for it to check in…",
   checkedIn: (name: string) => `${name} checked in.`,
   seeData: "See your data",
-  startStep: "Then start collecting:",
+  startStep: "Then start syncing:",
 } as const;
 
 export interface SetupLink {
