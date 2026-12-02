@@ -10,6 +10,7 @@ import { StartFailed } from "../../../sources/add/connect-parts.tsx";
 import { Button } from "../../../components/button.tsx";
 import { Field } from "../../../components/field.tsx";
 import { recordCountLabel } from "../../../lib/record-count-label.ts";
+import { firstSyncWords } from "../../../lib/source-status-words.ts";
 
 interface ManualUploadSetupForForm {
   accepted_file_extensions: string[];
@@ -563,14 +564,15 @@ export function ManualUploadForm({
   const [pending, setPending] = useState(false);
   const [addToExisting, setAddToExisting] = useState(false);
   const acceptAttribute = [...setup.accepted_file_names, ...setup.accepted_file_extensions].join(",");
-  const hasValidator = setup.validation_expectations.length > 0;
+  const rejected = state.ok === false;
+  const canCheck = setup.validation_expectations.length > 0 && !state.preview;
   const choosesTarget = !targetConnectionId && existingSources.length > 0;
   const firstExisting = existingSources[0];
   const targetSource = existingSources.find((source) => source.connection_id === targetConnectionId);
 
   async function handleSubmit(event: SyntheticEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pending) {
+    if (pending || rejected) {
       return;
     }
     const submission = prepareSubmission(event, setup);
@@ -649,6 +651,9 @@ export function ManualUploadForm({
           />
         </Field>
       ) : null}
+      {state.ok === false && state.message ? (
+        <StartFailed detail={state.message} sentence={fileCopy.failed} />
+      ) : null}
       <Field
         help={<span data-testid="accepted-files">{acceptedFilesLine(setup.accepted_file_extensions, setup.accepted_file_names, setup.max_file_bytes)}</span>}
         id="manual-upload-file"
@@ -656,28 +661,30 @@ export function ManualUploadForm({
       >
         <FilePicker
           accept={acceptAttribute || undefined}
+          disabled={pending}
           id="manual-upload-file"
           multiple
           name="import_file"
+          onChange={() => setState({ ok: null })}
+          replacementLabel={rejected ? firstSyncWords.chooseDifferentFile : undefined}
           required
         />
       </Field>
-      {state.ok === false && state.message ? (
-        <StartFailed detail={state.message} sentence={fileCopy.failed} />
-      ) : null}
       {state.progress ? <ProgressCard progress={state.progress} /> : null}
       {state.preview ? <PreviewCard name={name} preview={state.preview} /> : null}
       {note}
-      <div className="rr-g-form__submit">
-        <Button tone="filled" disabled={pending} name="intent" type="submit" value="import">
-          {pending ? "Importing…" : fileCopy.button}
-        </Button>
-        {hasValidator ? (
-          <Button tone="outlined" disabled={pending} name="intent" type="submit" value="preview">
-            {pending ? "Checking…" : fileCopy.checkFirst}
+      {rejected ? null : (
+        <div className="rr-g-form__submit">
+          <Button tone="filled" disabled={pending} name="intent" type="submit" value="import">
+            {pending ? "Importing…" : fileCopy.button}
           </Button>
-        ) : null}
-      </div>
+          {canCheck ? (
+            <Button tone="outlined" disabled={pending} name="intent" type="submit" value="preview">
+              {pending ? "Checking…" : fileCopy.checkFirst}
+            </Button>
+          ) : null}
+        </div>
+      )}
     </form>
   );
 }

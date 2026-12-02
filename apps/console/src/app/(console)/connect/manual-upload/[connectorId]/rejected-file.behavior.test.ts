@@ -63,6 +63,8 @@ test("a rejected file creates no import or receipt and explains the retained cop
     );
     assert.equal(requests, 0);
     assert.ok(container.querySelector('[role="alert"]'));
+    assert.equal(container.querySelector('label[for="manual-upload-file"][data-tone="filled"]')?.textContent, "Choose a different file");
+    assert.equal(container.querySelector('button[value="import"]'), null);
     assert.equal(container.querySelector('[data-testid="manual-upload-preview"]'), null);
     assert.equal(container.querySelector('a[href*="/connect/status/"]'), null);
   } finally {
@@ -125,7 +127,7 @@ test("server file errors explain the reason and a successful check shows plain f
     const input = container.querySelector<HTMLInputElement>('input[type="file"]');
     const preview = container.querySelector<HTMLButtonElement>('button[value="preview"]');
     assert.ok(input && preview);
-    Object.defineProperty(input, "files", { value: [new dom.window.File(["sample"], "activities.csv")] });
+    Object.defineProperty(input, "files", { configurable: true, value: [new dom.window.File(["sample"], "activities.csv")] });
     await act(async () => {
       preview.form?.dispatchEvent(new dom.window.SubmitEvent("submit", { bubbles: true, cancelable: true, submitter: preview }));
       await Promise.resolve();
@@ -135,9 +137,22 @@ test("server file errors explain the reason and a successful check shows plain f
     assert.ok(!alert?.textContent?.includes("import_file_unsupported"));
     assert.ok(!alert?.textContent?.includes("/private/path"));
 
+    assert.equal(container.querySelector('button[value="import"]'), null);
+    assert.equal(container.querySelector('button[value="preview"]'), null);
+
     code = null;
+    Object.defineProperty(input, "files", {
+      configurable: true,
+      value: [new dom.window.File(["replacement"], "activities.csv")],
+    });
     await act(async () => {
-      preview.form?.dispatchEvent(new dom.window.SubmitEvent("submit", { bubbles: true, cancelable: true, submitter: preview }));
+      await Promise.resolve(input.dispatchEvent(new dom.window.Event("change", { bubbles: true })));
+    });
+    assert.equal(container.querySelector('[role="alert"]'), null);
+    const checkReplacement = container.querySelector<HTMLButtonElement>('button[value="preview"]');
+    assert.ok(checkReplacement);
+    await act(async () => {
+      checkReplacement.form?.dispatchEvent(new dom.window.SubmitEvent("submit", { bubbles: true, cancelable: true, submitter: checkReplacement }));
       await Promise.resolve();
     });
     const result = container.querySelector('[data-testid="manual-upload-preview"]')?.textContent ?? "";
@@ -145,6 +160,14 @@ test("server file errors explain the reason and a successful check shows plain f
     assert.ok(result.includes("Activity CSV"));
     assert.ok(result.includes("2 records"));
     assert.doesNotMatch(result, INTERNAL_FILE_CHECK_TEXT);
+    assert.equal(container.querySelector('button[value="preview"]'), null);
+    assert.equal(container.querySelector('button[value="import"]')?.textContent, "Import");
+
+    await act(async () => {
+      await Promise.resolve(input.dispatchEvent(new dom.window.Event("change", { bubbles: true })));
+    });
+    assert.equal(container.querySelector('[data-testid="manual-upload-preview"]'), null);
+    assert.ok(container.querySelector('button[value="preview"]'));
   } finally {
     Object.assign(globalThis, { XMLHttpRequest: original });
     await act(async () => root.unmount());

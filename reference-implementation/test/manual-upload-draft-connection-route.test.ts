@@ -45,7 +45,8 @@ async function closeServer(server: StartedServer): Promise<void> {
 }
 
 async function withServer(
-  fn: (ctx: { asUrl: string; tmp: string; server: StartedServer }) => Promise<void>
+  fn: (ctx: { asUrl: string; tmp: string; server: StartedServer }) => Promise<void>,
+  options: Pick<NonNullable<Parameters<typeof startServer>[0]>, "connectorPathResolver"> = {}
 ): Promise<void> {
   const validationTasks: Promise<void>[] = [];
   const tmp = mkdtempSync(join(tmpdir(), "pdpp-manual-upload-"));
@@ -62,6 +63,7 @@ async function withServer(
     ownerAuthSubjectId: OWNER_SUBJECT_ID,
     quiet: true,
     rsPort: 0,
+    ...options,
   })) as StartedServer;
   const asUrl = `http://localhost:${server.asPort}`;
   const bodyResults = await Promise.allSettled([fn({ asUrl, server, tmp })]);
@@ -931,6 +933,68 @@ test("staged invalid upload fails without creating a source", async () => {
   });
 });
 
+async function runTimelineImport(asUrl: string, cookie: string, connectionId: string, expected: "completed" | "failed") {
+  const run = await fetchJson(`${asUrl}/_ref/connections/${connectionId}/run`, {
+    body: JSON.stringify({ run_admission: "setup" }),
+    headers: { Accept: "application/json", "Content-Type": "application/json", Cookie: cookie },
+    method: "POST",
+  });
+  assert.ok(run.resp.ok, run.text);
+  const { run_id } = run.body as { run_id: string };
+  assert.ok(run_id);
+  let last: JsonResult | undefined;
+  const deadline = Date.now() + 10_000;
+  while (Date.now() < deadline) {
+    // biome-ignore lint/performance/noAwaitInLoops: Each poll observes the same run as it advances.
+    last = await fetchJson(`${asUrl}/_ref/runs/${run_id}`, { headers: { Accept: "application/json", Cookie: cookie } });
+    assert.equal(last.status, 200, last.text);
+    const { status } = last.body as { status: string };
+    if (status === "completed" || status === "failed") {
+      assert.equal(status, expected, last.text);
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  assert.fail(`Import did not finish: ${last?.text}`);
+}
+
+const timelineConnectorPath = () => fileURLToPath(import.meta.resolve("@pdpp/polyfill-connectors/connectors/google_maps"));
+
+test("a file that passed validation can be uploaded again after a failed sync", async () => {
+  let connectorPath = "";
+  await withServer(async ({ asUrl, tmp }) => {
+    await registerConnector(asUrl, "google_maps");
+    connectorPath = join(tmp, "failing-connector.mjs");
+    await fsPromises.writeFile(connectorPath, `
+      process.stdin.once("data", () => {
+        console.log(JSON.stringify({ type: "DONE", status: "failed", records_emitted: 0 }));
+        process.stdin.pause();
+        process.exitCode = 1;
+      });
+    `);
+    const cookie = await login(asUrl);
+    const first = await stageUpload(asUrl, cookie, "google-maps");
+    const firstId = asBody(first.body).artifact_id;
+    assert.ok(firstId, first.text);
+    const firstDone = asBody((await waitForArtifact(asUrl, cookie, firstId, ["staged"])).body);
+    const connectionId = requireConnectionId(firstDone.connection_id);
+    await runTimelineImport(asUrl, cookie, connectionId, "failed");
+    const batch = () => getDb().prepare("SELECT status, accepted_count FROM acquisition_batches WHERE connector_instance_id = ?").get(connectionId);
+    assert.deepEqual({ ...batch() }, { status: "validated", accepted_count: 0 });
+
+    const preview = await validateUpload(asUrl, cookie, "google-maps", "Timeline.json", VALID_TIMELINE_BODY, { connectionId });
+    assert.equal(asBody(preview.body).next_step?.kind, "confirm_import", preview.text);
+    const retry = await stageUpload(asUrl, cookie, "google-maps", "Timeline.json", VALID_TIMELINE_BODY, { connectionId });
+    const retryId = asBody(retry.body).artifact_id;
+    assert.ok(retryId, retry.text);
+    const retried = await waitForArtifact(asUrl, cookie, retryId, ["staged", "duplicate", "failed"]);
+    assert.equal(asBody(retried.body).next_step?.kind, "run_connection", retried.text);
+    connectorPath = timelineConnectorPath();
+    await runTimelineImport(asUrl, cookie, connectionId, "completed");
+    assert.deepEqual({ ...batch() }, { status: "committed", accepted_count: 1 });
+  }, { connectorPathResolver: () => connectorPath });
+});
+
 test("staged duplicate upload points at the existing receipt without creating a source", async () => {
   await withServer(async ({ asUrl }) => {
     await registerConnector(asUrl, "google_maps");
@@ -945,6 +1009,8 @@ test("staged duplicate upload points at the existing receipt without creating a 
     assert.equal(firstDoneBody.status, "staged");
     // biome-ignore lint/performance/useTopLevelRegex: localized test assertion preserves its explicit contract.
     assert.match(firstDoneBody.connection_id ?? "", /^cin_/);
+
+    await runTimelineImport(asUrl, cookie, requireConnectionId(firstDoneBody.connection_id), "completed");
 
     const second = await stageUpload(asUrl, cookie, "google-maps");
     const secondBody = asBody(second.body);
@@ -965,7 +1031,7 @@ test("staged duplicate upload points at the existing receipt without creating a 
     const batchCount = (getDb().prepare("SELECT COUNT(*) AS count FROM acquisition_batches").get() as { count: number })
       .count;
     assert.equal(batchCount, 1, "duplicate staged upload must reuse the existing acquisition batch");
-  });
+  }, { connectorPathResolver: timelineConnectorPath });
 });
 
 test("repeated owner artifact returns the existing receipt without creating another draft", async () => {
@@ -975,6 +1041,8 @@ test("repeated owner artifact returns the existing receipt without creating anot
     const first = await createDraft(asUrl, cookie, "google-maps");
     const firstBody = asBody(first.body);
     assert.equal(first.status, 201, first.text);
+
+    await runTimelineImport(asUrl, cookie, requireConnectionId(firstBody.connection_id), "completed");
 
     const second = await createDraft(asUrl, cookie, "google-maps");
     const secondBody = asBody(second.body);
@@ -998,7 +1066,7 @@ test("repeated owner artifact returns the existing receipt without creating anot
     assert.equal(previewDuplicateBody.validation?.status, "duplicate");
     assert.equal(previewDuplicateBody.duplicate?.connection_id, firstBody.connection_id);
     assert.equal(previewDuplicateBody.next_step?.kind, "show_status");
-  });
+  }, { connectorPathResolver: timelineConnectorPath });
 });
 
 test("WhatsApp chat export is manifest-driven and accepts owner .txt artifacts", async () => {

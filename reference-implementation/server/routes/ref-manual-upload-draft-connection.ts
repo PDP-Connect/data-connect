@@ -865,7 +865,8 @@ async function validateAndStageArtifact(
 
     const acquisitionStore = ctx.createRequestAcquisitionBatchStore();
     if (validation?.file_sha256) {
-      const existingBatch = await acquisitionStore.findByArtifactHash(
+      const existingBatch = await findImportedArtifact(
+        acquisitionStore,
         args.ownerSubjectId,
         args.connectorId,
         validation.file_sha256
@@ -981,6 +982,17 @@ async function validateAndStageArtifact(
   }
 }
 
+/** Validation is only a file check. Deduplicate after a sync stores records. */
+async function findImportedArtifact(
+  store: AcquisitionBatchStore,
+  ownerSubjectId: string,
+  connectorId: string,
+  sha256: string
+): Promise<AcquisitionBatch | null> {
+  const batch = await store.findByArtifactHash(ownerSubjectId, connectorId, sha256);
+  return batch && (batch.acceptedCount ?? 0) > 0 ? batch : null;
+}
+
 async function sendValidationPreviewResponse(
   ctx: MountRefManualUploadDraftConnectionContext,
   req: RouteRequest,
@@ -996,7 +1008,8 @@ async function sendValidationPreviewResponse(
 ): Promise<void> {
   let duplicateBatch: AcquisitionBatch | null = null;
   if (args.validation?.file_sha256 && args.validation.status === "valid") {
-    duplicateBatch = await args.acquisitionStore.findByArtifactHash(
+    duplicateBatch = await findImportedArtifact(
+      args.acquisitionStore,
       args.ownerSubjectId,
       args.connectorId,
       args.validation.file_sha256
@@ -1065,7 +1078,8 @@ async function maybeSendKnownArtifactResponse(
   if (!(args.validation?.file_sha256 && args.validation.status === "valid")) {
     return false;
   }
-  const existingBatch = await args.acquisitionStore.findByArtifactHash(
+  const existingBatch = await findImportedArtifact(
+    args.acquisitionStore,
     args.ownerSubjectId,
     args.connectorId,
     args.validation.file_sha256
