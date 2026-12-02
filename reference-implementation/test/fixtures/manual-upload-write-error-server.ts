@@ -7,7 +7,7 @@
  * server with `node:fs`'s `createWriteStream` mocked to return a stream
  * that emits a genuine `'error'` event (ENOSPC) after a partial write --
  * simulating a real disk-full/IO condition without needing an actual full
- * disk. The mock is registered via `test.mock.module` BEFORE `server/index.ts`
+ * disk. The mock is installed on the real fs module before `server/index.ts`
  * (and everything it transitively imports, including
  * `ref-manual-upload-draft-connection.ts`) is loaded, so the production
  * `writeUploadBodyToPath` call goes through the mocked stream exactly as it
@@ -25,8 +25,8 @@
  * Requires --experimental-test-module-mocks (passed by the spawning test).
  */
 
-// biome-ignore lint/performance/noNamespaceImport: the mock's namedExports needs the FULL real node:fs export surface to spread from (see realFsExportsExcludingNonConfigurable below); a named-import subset would silently drop every other node:fs export server/index.ts transitively uses.
-import * as realFs from "node:fs";
+import realFs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { Writable } from "node:stream";
 import test from "node:test";
 
@@ -43,48 +43,29 @@ if (!MODULE_MOCKS_AVAILABLE) {
 // fixture body can stay tiny.
 const BYTES_BEFORE_ERROR = 64;
 
-// F_OK/R_OK/W_OK/X_OK/constants are non-configurable own properties on
-// node:fs's real module namespace object -- spreading them back into a
-// mock's namedExports throws "Cannot redefine property" from node:test's
-// own module-mock machinery. Every OTHER export (readFileSync, mkdir,
-// closeSync, openSync, ...) must still be real: the rest of this server
-// process's code (and everything server/index.ts transitively imports)
-// depends on the genuine implementations, not just createWriteStream.
-// The four F_OK/R_OK/W_OK/X_OK legacy access-mode constants exist on the
-// real node:fs module at runtime but are not part of @types/node's typed
-// export surface (only fs.constants.* is), so the exclusion is done via a
-// runtime property-name filter rather than object destructuring.
-const NON_CONFIGURABLE_FS_EXPORT_NAMES = new Set(["F_OK", "R_OK", "W_OK", "X_OK", "constants"]);
-const realFsExportsExcludingNonConfigurable = Object.fromEntries(
-  Object.entries(realFs).filter(([name]) => !NON_CONFIGURABLE_FS_EXPORT_NAMES.has(name))
-);
-
-test.mock.module("node:fs", {
-  namedExports: {
-    ...realFsExportsExcludingNonConfigurable,
-    createWriteStream: (_path: string, _opts?: unknown) => {
-      let written = 0;
-      let errored = false;
-      const stream = new Writable({
-        write(chunk: Buffer, _encoding, callback) {
-          written += chunk.length;
-          if (!errored && written >= BYTES_BEFORE_ERROR) {
-            errored = true;
-            const err = Object.assign(new Error("ENOSPC: no space left on device, write"), { code: "ENOSPC" });
-            // Emitting asynchronously (not throwing synchronously from
-            // write()) matches how a real disk-full condition surfaces --
-            // the kernel/libuv layer reports it back to the stream via its
-            // own 'error' event, not a synchronous throw from write().
-            process.nextTick(() => stream.emit("error", err));
-            return;
-          }
-          callback();
-        },
-      });
-      return stream;
+// Replace only the stream factory so other consumers retain the real fs exports.
+test.mock.method(realFs, "createWriteStream", () => {
+  let written = 0;
+  let errored = false;
+  const stream = new Writable({
+    write(chunk: Buffer, _encoding, callback) {
+      written += chunk.length;
+      if (!errored && written >= BYTES_BEFORE_ERROR) {
+        errored = true;
+        const err = Object.assign(new Error("ENOSPC: no space left on device, write"), { code: "ENOSPC" });
+        // Emitting asynchronously (not throwing synchronously from
+        // write()) matches how a real disk-full condition surfaces --
+        // the kernel/libuv layer reports it back to the stream via its
+        // own 'error' event, not a synchronous throw from write().
+        process.nextTick(() => stream.emit("error", err));
+        return;
+      }
+      callback();
     },
-  },
+  });
+  return stream as ReturnType<typeof realFs.createWriteStream>;
 });
+syncBuiltinESMExports();
 
 const { mkdtempSync, rmSync } = await import("node:fs");
 const { tmpdir } = await import("node:os");

@@ -384,6 +384,7 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly providerAppConfigDeleteByIdentityGroupAndLogicalKey: MutationQuery;
   readonly providerAppConfigGetByIdentityGroupAndLogicalKey: ReadOneQuery;
   readonly providerAppConfigListConfiguredKeysByIdentityGroup: SmallEnumerationQuery;
+  readonly providerAppConfigInsertIfAbsent: MutationQuery;
   readonly providerAppConfigUpsert: MutationQuery;
   readonly recordRejectionsAdmitQuota: MutationQuery;
   readonly recordRejectionsCountForConnection: ReadOneQuery;
@@ -453,7 +454,6 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly recordsIngestRepairCurrentDerivedFacts: MutationQuery;
   readonly recordsIngestUpsertRecord: MutationQuery;
   readonly recordsListStreamVisibleCandidates: IterateQuery;
-  readonly recordsSnapshotsGetMinRecordChangeVersion: ReadOneQuery;
   // Records — change-log snapshot/page reads for /changes feed.
   readonly recordsSnapshotsGetSnapshotAtVersion: ReadOneQuery;
   readonly recordsSnapshotsListChangeGroups: IterateQuery;
@@ -471,15 +471,20 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly searchIndexDeleteByStream: MutationQuery;
   // Search — scope-keyed (connector_instance_id, stream) dirty flag for
   // deferred lexical+semantic index maintenance.
+  readonly searchIndexDirtyBacklogByConnector: SmallEnumerationQuery;
   readonly searchIndexDirtyClear: MutationQuery;
   readonly searchIndexDirtyCountDirty: ReadOneQuery;
   readonly searchIndexDirtyGetByScope: ReadOneQuery;
   readonly searchIndexDirtyListDirty: IterateQuery;
   readonly searchIndexDirtyMarkDirty: MutationQuery;
+  readonly searchIndexDirtyMarkStartupFailure: MutationQuery;
   readonly searchIndexDirtyPark: MutationQuery;
   readonly searchIndexDirtyRearm: MutationQuery;
   readonly searchIndexDirtyRecordEvidence: MutationQuery;
   readonly searchIndexDirtyRecordFailure: MutationQuery;
+  readonly searchIndexDirtyStartupIndexInstances: IterateQuery;
+  readonly searchIndexDirtyStartupSemanticState: ReadOneQuery;
+  readonly searchIndexDirtyStartupStreams: IterateQuery;
   readonly searchIndexInsertRow: MutationQuery;
   readonly searchIndexPageAfterRowid: ReadManyQuery;
   readonly searchIndexPageByRecordKeysAfterRowid: ReadManyQuery;
@@ -514,6 +519,7 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly searchSemanticProgressDeleteAll: MutationQuery;
   readonly searchSemanticProgressDeleteByStream: MutationQuery;
   readonly searchSemanticProgressExistsAny: ReadOneQuery;
+  readonly searchSemanticProgressLatestUpdate: ReadOneQuery;
   readonly searchSemanticProgressGetByStream: ReadOneQuery;
   readonly searchSemanticProgressListStreamsForConnector: SmallEnumerationQuery;
   // Semantic retrieval — interrupted-rebuild progress tracking.
@@ -551,7 +557,10 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly sourceWebhooksClaimEvent: MutationQuery;
   // Spine — controller-side terminal-event existence probe.
   readonly spineCheckRunTerminal: ReadOneQuery;
+  // Spine — declaration retained when the grant was issued.
+  readonly spineGetIssuedGrantDeclaration: ReadOneQuery;
   // Spine — run-handle status lookups (bounded LIMIT 1 lifecycle reads).
+  readonly spineGetRunRecordOutcomes: ReadOneQuery;
   readonly spineGetRunStartedEvent: ReadOneQuery;
   readonly spineGetRunTerminalEvent: ReadOneQuery;
   readonly spineGetTerminalRunCommitReceipt: ReadOneQuery;
@@ -801,6 +810,8 @@ export function loadReferenceQueries(queryDir = QUERIES_DIR): ReferenceQueryRegi
     "spineListEventsByTraceId",
     "spineListEventsByGrantId",
     "spineListEventsByRunId",
+    "spineGetIssuedGrantDeclaration",
+    "spineGetRunRecordOutcomes",
     "spineGetRunStartedEvent",
     "spineGetRunTerminalEvent",
     "spineGetTerminalRunCommitReceipt",
@@ -892,7 +903,6 @@ export function loadReferenceQueries(queryDir = QUERIES_DIR): ReferenceQueryRegi
     "recordsGetFieldWindow",
     // Records — change-log snapshot/page.
     "recordsSnapshotsGetSnapshotAtVersion",
-    "recordsSnapshotsGetMinRecordChangeVersion",
     "recordsSnapshotsListChangeGroups",
     // Records — deletion.
     "recordsDeleteCountRecordsByStream",
@@ -1048,6 +1058,7 @@ export function loadReferenceQueries(queryDir = QUERIES_DIR): ReferenceQueryRegi
     "searchSemanticProgressDeleteByStream",
     "searchSemanticProgressGetByStream",
     "searchSemanticProgressExistsAny",
+    "searchSemanticProgressLatestUpdate",
     "searchSemanticProgressDeleteAll",
     "searchSemanticProgressListStreamsForConnector",
     // Semantic retrieval — record paging for backfill scans + counts + lookups.

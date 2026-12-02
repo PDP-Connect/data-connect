@@ -27,6 +27,12 @@
  * validation.
  */
 
+export const MAX_MANUAL_IMPORT_FILES = 100;
+
+export function manualUploadSingleFileMessage(source: string): string {
+  return `${source} takes one export file at a time. Import them one after another.`;
+}
+
 const DEFAULT_MANUAL_UPLOAD_MAX_BYTES = 24 * 1024 * 1024 * 1024;
 
 export function manualUploadMaxBytes(): number {

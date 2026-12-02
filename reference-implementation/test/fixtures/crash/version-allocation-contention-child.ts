@@ -16,11 +16,14 @@
 // host clock shared by all children.
 // A rejected write prints {"writer","key","index","error"} and the child
 // exits 1 after the loop, so the parent sees both the ack set and the failure.
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { crashPoint } from "../../../server/crash-point.ts";
 import { closeDb, initDb } from "../../../server/db.ts";
 import { closePostgresStorage, initPostgresStorage } from "../../../server/postgres-storage.ts";
 import { ingestRecord } from "../../../server/records.ts";
 import { armCrashPoints } from "../../helpers/crash-harness.ts";
+import { configuredPostgresTestUrl } from "../../helpers/postgres-test-urls.ts";
 
 armCrashPoints();
 
@@ -31,7 +34,7 @@ const [backend, sqlitePath, writerId, writesArg] = process.argv.slice(2) as [str
 const writes = Number(writesArg);
 
 if (backend === "postgres") {
-  const databaseUrl = process.env.PDPP_TEST_POSTGRES_URL;
+  const databaseUrl = configuredPostgresTestUrl;
   if (!databaseUrl) throw new Error("postgres contention child requires PDPP_TEST_POSTGRES_URL");
   initDb(":memory:");
   const attachment = process.env.CONTENTION_CHILD_ATTACHMENT;
@@ -51,6 +54,8 @@ for (let index = 0; index < writes; index += 1) {
   crashPoint("contention:before-ingest");
   const resumed = Date.now();
   try {
+    const startDir = process.env.CONTENTION_START_DIR;
+    if (startDir) writeFileSync(join(startDir, `${writerId}-${index}`), "", { flag: "wx" });
     await ingestRecord(
       CONTENTION_CONNECTOR_ID,
       {

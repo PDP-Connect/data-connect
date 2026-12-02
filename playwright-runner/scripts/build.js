@@ -7,6 +7,7 @@
  */
 
 import { execSync } from "child_process"
+import { createRequire } from "node:module"
 import {
   existsSync,
   mkdirSync,
@@ -39,9 +40,22 @@ function exec(cmd, opts = {}) {
 }
 
 // Get Playwright browser path
-function getPlaywrightBrowserPath() {
-  if (process.env.PLAYWRIGHT_BROWSERS_PATH) {
-    return process.env.PLAYWRIGHT_BROWSERS_PATH
+export function getPlaywrightBrowserPath({
+  env = process.env,
+  resolveCoreManifest = () =>
+    createRequire(createRequire(import.meta.url).resolve("playwright")).resolve(
+      "playwright-core/package.json"
+    ),
+} = {}) {
+  const configuredPath = env.PLAYWRIGHT_BROWSERS_PATH
+  if (configuredPath === "0") {
+    return join(
+      dirname(resolveCoreManifest()),
+      ".local-browsers"
+    )
+  }
+  if (configuredPath) {
+    return configuredPath
   }
   // Playwright stores browsers in different locations depending on OS:
   // - macOS: ~/Library/Caches/ms-playwright
@@ -50,22 +64,22 @@ function getPlaywrightBrowserPath() {
   if (PLATFORM === "darwin") {
     return join(homedir(), "Library", "Caches", "ms-playwright")
   } else if (PLATFORM === "win32") {
-    return join(process.env.LOCALAPPDATA || "", "ms-playwright")
+    return join(env.LOCALAPPDATA || "", "ms-playwright")
   }
   return join(homedir(), ".cache", "ms-playwright")
 }
 
 // Find the chromium directory
-function findChromiumDir(basePath) {
+export function findChromiumDir(basePath, platformName = PLATFORM) {
   if (!existsSync(basePath)) {
     return null
   }
 
   const entries = readdirSync(basePath)
-  const chromiumDir = entries.find(e => e.startsWith("chromium-"))
-
-  if (chromiumDir) {
-    return join(basePath, chromiumDir)
+  for (const entry of entries) {
+    if (!/^chromium-\d+$/.test(entry)) continue
+    const dir = join(basePath, entry)
+    if (findChromiumExecutable(dir, platformName)) return dir
   }
   return null
 }
@@ -86,7 +100,7 @@ export function getBrowserDirectoryName(browserPath, platformName = PLATFORM) {
     : posix.basename(browserPath)
 }
 
-function findChromiumExecutable(chromiumDir) {
+function findChromiumExecutable(chromiumDir, platformName = PLATFORM) {
   const candidates = {
     darwin: [
       join(
@@ -138,7 +152,7 @@ function findChromiumExecutable(chromiumDir) {
       join(chromiumDir, "chrome-win64", "chrome.exe"),
       join(chromiumDir, "chrome-win", "chrome.exe"),
     ],
-  }[PLATFORM]
+  }[platformName]
   return candidates?.find(existsSync) || null
 }
 
@@ -187,7 +201,12 @@ function getOutputName() {
 
 function optionValue(argv, name) {
   const index = argv.indexOf(name)
-  return index === -1 ? null : argv[index + 1] || null
+  if (index === -1) return null
+  const value = argv[index + 1]
+  if (!value || value.startsWith("--")) {
+    throw new Error(`${name} requires a value`)
+  }
+  return value
 }
 
 export function parseBuildOptions(argv) {
@@ -206,6 +225,16 @@ export function parseBuildOptions(argv) {
     : join(DIST, getOutputName())
 
   return { isLean, outputPath, requireBrowser, target }
+}
+
+export function reportBuildCompletion(platformName, signBinary, writeLog) {
+  // macOS builds are not complete unless the required signer succeeds.
+  if (platformName === "darwin") {
+    writeLog("Signing binary for macOS...")
+    signBinary()
+    writeLog("Binary signed successfully")
+  }
+  writeLog("Build complete!")
 }
 
 async function build(options) {
@@ -289,22 +318,11 @@ async function build(options) {
     log("Skipping browser copy (lean build)")
   }
 
-  // Sign the binary on macOS (required for it to run after being copied)
-  if (PLATFORM === "darwin") {
-    log("Signing binary for macOS...")
-    try {
-      execSync(`codesign --force --sign - "${outputPath}"`, {
-        stdio: "inherit",
-      })
-      log("Binary signed successfully")
-    } catch (e) {
-      log(
-        "Warning: Failed to sign binary (may cause issues running the binary)"
-      )
-    }
-  }
-
-  log("Build complete!")
+  reportBuildCompletion(PLATFORM, () => {
+    execSync(`codesign --force --sign - "${outputPath}"`, {
+      stdio: "inherit",
+    })
+  }, log)
   log(`Output: ${DIST}`)
 
   // List output

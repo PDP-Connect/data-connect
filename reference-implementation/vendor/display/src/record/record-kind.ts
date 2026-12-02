@@ -74,7 +74,7 @@ const KIND_LABELS: Record<PreviewKind, string> = {
 // `person`, `text`, `blob`, …) and the read-contract's declared `type`; an
 // unrecognized declared type simply contributes no signal and the row falls
 // through to the field-name heuristic.
-const MONEY_TYPE_RE = /^(currency|currency_minor_units|money|monetary|amount|price|cents)$/;
+const MONEY_TYPE_RE = /^(currency|currency_minor_units|currency_major_units|currency_milliunits|milliunits|milli_units|money|monetary|amount|price|cents)$/;
 const TEMPORAL_TYPE_RE = /^(timestamp|datetime|date[-_]?time|date|time)$/;
 const PERSON_TYPE_RE = /^(person|actor|contact|author|sender|user)$/;
 const TEXT_TYPE_RE = /^(text|message|body|content|richtext|rich_text|markdown|prose)$/;
@@ -84,6 +84,7 @@ const GEO_TYPE_RE = /^(geo|geopoint|geo_point|coordinate|coordinates|location|la
 const ACTIVITY_TYPE_RE = /^(distance|duration|elevation|pace|speed|heart_rate|steps)$/;
 
 function normalizeType(value: unknown): string | null {
+  if (value && typeof value === "object") value = (value as {type?: unknown}).type;
   if (typeof value !== "string") {
     return null;
   }

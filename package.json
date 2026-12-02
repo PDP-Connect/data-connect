@@ -14,9 +14,8 @@
   },
   "scripts": {
     "dev": "vite",
-    "dev:app": "vite --port 5173 --strictPort",
-    "legacy:ui": "vite --mode legacy --open /legacy.html",
-    "build": "tsc -b && vite build",
+    "dev:app": "npm run dev --workspace=apps/console",
+    "build": "tsc -b && vite build && node scripts/check-startup-asset.mjs",
     "prebuild:all": "node scripts/ensure-connectors.js && node scripts/ensure-pdpp-runtime.js && node scripts/ensure-playwright-runner.js && node scripts/ensure-personal-server.js",
     "connectors:resolve": "node scripts/resolve-connectors.js",
     "connectors:install": "npm run connectors:resolve",
@@ -76,14 +75,13 @@
     "@tauri-apps/api": "~2.12.4",
     "@tauri-apps/cli": "~2.12.3",
     "@tauri-apps/plugin-clipboard-manager": "^2.5.0",
-    "@tauri-apps/plugin-deep-link": "^2.6.2",
-    "@tauri-apps/plugin-http": "^2.8.3",
-    "@tauri-apps/plugin-shell": "^2.5.0",
+    "@tauri-apps/plugin-http": "^2.9.0",
+    "@tauri-apps/plugin-shell": "^2.6.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "lucide-react": "^1.50.0",
     "motion": "^14.0.0",
-    "patchright": "1.64.1",
+    "patchright": "1.63.0",
     "radix-ui": "^1.8.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
@@ -97,7 +95,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
-    "@opendatalabs/data-connectors-tools": "github:PDP-Connect/data-connectors#6c71697a1523926fe8d475cd243a8219ea21aa5b",
+    "@opendatalabs/data-connectors-tools": "github:PDP-Connect/data-connectors#708a6cc17d6821fad222a652084f2bc270c40052",
     "@semantic-release/exec": "^7.1.0",
     "@stryker-mutator/core": "10.0.0",
     "@stryker-mutator/vitest-runner": "10.0.0",
@@ -111,6 +109,7 @@
     "@vitejs/plugin-react": "^6.1.2",
     "autoprefixer": "^10.6.1",
     "conventional-changelog-conventionalcommits": "^10.4.1",
+    "data-connectors-legacy-installer": "github:PDP-Connect/data-connectors#e1e497f3bca842c0489c472c1ca286630eef5078",
     "eslint": "^10.12.0",
     "eslint-config-prettier": "^10.1.8",
     "eslint-plugin-react-hooks": "^7.1.1",
@@ -124,7 +123,7 @@
     "semantic-release": "^25.0.9",
     "shadcn": "^4.21.1",
     "sharp": "^0.35.5",
-    "tailwindcss": "^4.1.18",
+    "tailwindcss": "^4.3.3",
     "tsx": "^4.23.15",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
     "typescript-eslint": "^8.71.0",
@@ -135,6 +134,6 @@
     "@huggingface/transformers": {
       "sharp": "^0.35.4"
     },
-    "qs": "^6.15.2"
+    "qs": "^6.16.1"
   }
 }

@@ -37,8 +37,23 @@ export interface AutostartStore {
   requestChange: (desiredEnabled: boolean) => Promise<AutostartState>
 }
 
+export class AutostartStateNotReportedError extends Error {
+  readonly code = "autostart_state_not_reported"
+
+  constructor() {
+    super("Autostart state is not available yet. The DataConnect desktop app has not reported its autostart state.")
+    this.name = "AutostartStateNotReportedError"
+  }
+}
+
 export function autostartStatePath(dataDir: string): string {
   return join(dataDir, "autostart-state.json")
+}
+
+/** True for a published command file ("<id>.json"), false for the store's
+ * in-flight "<id>.json.<uuid>.tmp" staging file and anything else. */
+export function isCommandFileName(name: string): boolean {
+  return /^ast_[A-Za-z0-9_-]{22}\.json$/.test(name)
 }
 
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms))
@@ -64,6 +79,18 @@ function parseObserved(value: unknown): ObservedState {
   return state as ObservedState
 }
 
+function parseAutostartResult(value: unknown, commandId: string,
+  desiredEnabled: boolean): AutostartResult | null {
+  if (!value || typeof value !== "object") return null
+  const result = value as Partial<AutostartResult>
+  if (result.commandId !== commandId || result.kind !== "set_autostart_enabled" ||
+      result.desiredEnabled !== desiredEnabled ||
+      (result.status !== "succeeded" && result.status !== "failed") ||
+      typeof result.enabled !== "boolean" ||
+      (result.error !== null && typeof result.error !== "string")) return null
+  return result as AutostartResult
+}
+
 async function writeCommand(path: string, command: object): Promise<void> {
   await mkdir(dirname(path), { recursive: true })
   const temporary = `${path}.${randomUUID()}.tmp`
@@ -87,7 +114,7 @@ export function createAutostartStore(dataDir: string, onWrite: () => void = () =
     })
     let latest = 0
     for (const name of names) {
-      if (!/^ast_[A-Za-z0-9_-]{22}\.json$/.test(name)) continue
+      if (!isCommandFileName(name)) continue
       const command = await readJson(join(directory, name)) as { createdAt?: unknown } | null
       if (typeof command?.createdAt !== "string") continue
       const createdAt = Date.parse(command.createdAt)
@@ -103,10 +130,14 @@ export function createAutostartStore(dataDir: string, onWrite: () => void = () =
       throw error
     })
     for (const name of names) {
-      if (!/^ast_[A-Za-z0-9_-]{22}\.json$/.test(name)) continue
-      const command = await readJson(join(directory, name)) as { createdAt?: string } | null
-      if (!command?.createdAt || Date.now() - Date.parse(command.createdAt) >= 600_000) continue
-      if (!await readJson(join(dataDir, "autostart-results", name))) return true
+      if (!isCommandFileName(name)) continue
+      const commandId = name.slice(0, -5)
+      const command = await readJson(join(directory, name)) as { createdAt?: unknown; desiredEnabled?: unknown } | null
+      if (typeof command?.createdAt !== "string" || typeof command.desiredEnabled !== "boolean") continue
+      const createdAt = Date.parse(command.createdAt)
+      if (!Number.isFinite(createdAt) || Date.now() - createdAt >= 600_000) continue
+      if (!parseAutostartResult(await readJson(join(dataDir, "autostart-results", name)),
+        commandId, command.desiredEnabled)) return true
     }
     return false
   }
@@ -114,7 +145,7 @@ export function createAutostartStore(dataDir: string, onWrite: () => void = () =
   async function load(): Promise<AutostartState> {
     const raw = await readJson(statePath)
     if (!raw) {
-      throw new Error("Autostart state is not available yet. The DataConnect desktop app has not reported its autostart state.")
+      throw new AutostartStateNotReportedError()
     }
     const state = parseObserved(raw)
     return { enabled: state.enabled, error: state.error, pending: await hasPendingCommand() }
@@ -131,21 +162,20 @@ export function createAutostartStore(dataDir: string, onWrite: () => void = () =
         commandId, kind: "set_autostart_enabled", desiredEnabled,
         createdAt: new Date(lastAcceptedAt).toISOString(), status: "accepted",
       })
-      onWrite()
+      // The command is already visible. Observe the desktop's actual result
+      // even if the local wake callback fails after publication.
+      try { onWrite() } catch { /* the regular result wait still owns the outcome */ }
     })
     publishQueue = published.catch(() => undefined)
     await published
 
-    const deadline = Date.now() + timeoutMs
-    while (Date.now() < deadline) {
-      await sleep(pollIntervalMs)
-      const raw = await readJson(resultPath)
-      if (!raw) continue
-      const result = raw as Partial<AutostartResult>
-      if (result.commandId !== commandId || result.kind !== "set_autostart_enabled" ||
-          result.desiredEnabled !== desiredEnabled ||
-          (result.status !== "succeeded" && result.status !== "failed") ||
-          typeof result.enabled !== "boolean") continue
+    const deadline = performance.now() + timeoutMs
+    for (let remaining = deadline - performance.now(); remaining > 0; remaining = deadline - performance.now()) {
+      await sleep(Math.min(pollIntervalMs, remaining))
+      if (performance.now() >= deadline) break
+      const result = parseAutostartResult(await readJson(resultPath), commandId, desiredEnabled)
+      if (performance.now() >= deadline) break
+      if (!result) continue
       if (result.status === "failed" || result.enabled !== desiredEnabled || result.error) {
         throw new Error(result.error || "Desktop autostart did not reach the requested state")
       }

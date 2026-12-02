@@ -1,0 +1,63 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+import { isConnectRequestId } from "../lib/connect-request-id.ts";
+import { unstable_rethrow } from "next/navigation";
+import { applyAppReading } from "./app-reading.ts";
+import { historyRange, personOffset, personOffsetAt } from "../history/day-cut.ts";
+import { readReportedPersonClock } from "../history/server-day.ts";
+import { canonicalConnectorKey } from "pdpp-reference-implementation/connection-setup-plan";
+import { findApprovalOutcome, listAppAccess, listAppLastReads, listPendingApprovals } from "../lib/ref-client.ts";
+import { isOwnerRecordKind, sourceRecordLabel } from "../lib/source-record-label.ts";
+import { appSourceNamer, appSourceNames, groupGrantAccessByApp, pendingApprovalAppName } from "./app-access.ts";
+import { loadGrantConnectorManifests } from "./load-grant-connector-manifests.ts";
+import { loadSourceNames } from "./load-source-names.ts";
+export async function loadRefusedApp(approvalId: string | undefined) {
+  if (!isConnectRequestId(approvalId)) return null;
+  try {
+    const outcome = await findApprovalOutcome(approvalId);
+    if (outcome?.state !== "refused") return null;
+    const refusedByOwner = outcome.refusedByOwner === true;
+    return {
+      approvalId,
+      name: pendingApprovalAppName(outcome.name, refusedByOwner ? "this app" : "This app"),
+      refusedByOwner,
+    };
+  } catch (error) {
+    unstable_rethrow(error);
+    return null;
+  }
+}
+
+export async function loadApps(demo?: string) {
+  if (process.env.NODE_ENV !== "production" && demo) {
+    const { buildAppPractice } = await import("./app-practice.ts");
+    return { ...buildAppPractice(demo), clock: null, connectorDetailsUnavailable: false };
+  }
+  const clock = await readReportedPersonClock();
+  const offset = clock ? personOffsetAt(Date.now(), clock) : personOffset(undefined);
+  const [list, approvals, sourceNames, manifestRead, lastReads] = await Promise.all([
+    listAppAccess(),
+    listPendingApprovals(),
+    loadSourceNames(),
+    loadGrantConnectorManifests(),
+    listAppLastReads(historyRange(offset)),
+  ]);
+  const { manifests, unavailable: connectorDetailsUnavailable } = manifestRead;
+  const apps = groupGrantAccessByApp(list.data, Date.now(), approvals.data, sourceNames, {
+    namePendingSource: appSourceNamer(manifests),
+  });
+  for (const app of apps) {
+    for (const row of app.sourceAccess) {
+      const connector = row.source.connector_id ?? row.source.id;
+      const manifest = manifests.find(
+        (item) => canonicalConnectorKey(item.connector_id) === canonicalConnectorKey(connector)
+      );
+      row.declaredSourceId = manifest?.source?.id;
+      row.kindNames = row.kinds.filter(kind=>isOwnerRecordKind(kind,canonicalConnectorKey(connector))).map((name) => sourceRecordLabel(name, manifest?.streams));
+    }
+  }
+  for (const app of apps) {
+    app.sources = appSourceNames(app);
+  }
+  return { apps: apps.map(app => applyAppReading({...app, offset}, lastReads)), approvals: approvals.data, clock, connectorDetailsUnavailable };
+}

@@ -16,7 +16,7 @@ const STREAM_NAME_CONVERSATIONS = /stream name="conversations"/;
 const CONNECTOR_KEY_CLAUDE_CODE = /connector_key="claude-code"/;
 const DISPLAY_NAME_CLAUDE_CODE = /display_name="Claude Code"/;
 const CONNECTIONS_CONNECTION_ID_CONN_WORK = /connections=\{connection_id:conn_work,display_name:Work_Claude\}/;
-const CALL_SCHEMA_STREAM_CONNECTION_ID = /call schema\(stream, connection_id\?\) for per-field capability flags/;
+const CALL_SCHEMA_STREAM_CONNECTION_ID = /call schema with stream \(and connection_id if several sources/;
 const ID_T_STRING_EQ = /id\[t=string,eq\]/;
 const T_STRING = /t=string/;
 const EQ = /(^|,)eq(,|$)/;
@@ -663,6 +663,8 @@ test("discovery tools include parseable stream and schema facts in text content"
   assert.match(schemaText, DISPLAY_NAME_CLAUDE_CODE);
   assert.match(schemaText, CONNECTIONS_CONNECTION_ID_CONN_WORK);
   assert.match(schemaText, CALL_SCHEMA_STREAM_CONNECTION_ID);
+  // A parameter written as `name?` taught a small model to put `sort?`, `expand?` into "fields".
+  assert.doesNotMatch(schemaText, /\w\?[,)\s]/);
   assert.doesNotMatch(schemaText, ID_T_STRING_EQ);
 
   const scopedSchema = await client.callTool({ name: "schema", arguments: { stream: "conversations" } });
@@ -1687,6 +1689,25 @@ test("Streamable HTTP helper handles initialize and tools/list statelessly", asy
   assert.ok(listed.result?.tools.some((tool) => tool.name === "fetch"));
   // biome-ignore lint/suspicious/noUnnecessaryConditions: tsc disagrees — listed.result is genuinely optional (JSON-RPC only includes it on success); dropping ?. fails tsc (TS18048).
   assert.ok(listed.result?.tools.some((tool) => tool.name === "search"));
+});
+
+test("hosted GET /mcp answers 405 instead of an SSE stream that closes at once", async () => {
+  let upstreamCalls = 0;
+  const fakeFetch = (async () => {
+    upstreamCalls += 1;
+    return new Response("{}", { status: 500 });
+  }) as typeof fetch;
+  const response = await handleStreamableHttpRequest(
+    new Request("https://provider.test/mcp", { method: "GET", headers: { accept: "text/event-stream" } }),
+    { providerUrl: "https://provider.test", accessToken: "scoped-token", fetch: fakeFetch }
+  );
+  assert.equal(response.status, 405);
+  assert.equal(response.headers.get("allow"), "POST, DELETE");
+  assert.notEqual(response.headers.get("content-type"), "text/event-stream");
+  const body = (await response.json()) as { jsonrpc: string; error: { code: number } };
+  assert.equal(body.jsonrpc, "2.0");
+  assert.equal(body.error.code, -32000);
+  assert.equal(upstreamCalls, 0);
 });
 
 async function postMcpJson(message: unknown, fakeFetch: typeof fetch, path = "/mcp") {

@@ -9,17 +9,15 @@ description: Audit and refactor React UI components to match DataConnect UI impl
 
 Use this skill to audit or refactor React components to align with:
 
-- `docs/260202-ui-implementation-typography.md`
 - `AGENTS.md` (no comment overwrites; do not change styles/classes unless asked)
 - Vercel React best practices + composition patterns
 
 ## Quick Start (Audit)
 
 1. Read target component(s).
-2. Read `docs/260202-ui-implementation-typography.md` and `AGENTS.md`.
+2. Read `AGENTS.md`.
 3. List violations by file with terse bullets.
 4. If asked to fix, apply minimal diff.
-5. If you touched any `Text` props, run a scoped check on touched files for verbose color props (`color="mutedForeground"` and `color="foregroundDim"`), then replace with boolean props (`muted` and `dim` respectively) unless a specific semantic color token is required.
 
 ## Primary principle
 
@@ -30,39 +28,32 @@ about component internals — verify them. Do not pass props that match defaults
 
 ## UI Implementation Rules (must enforce)
 
-- All user-visible text should use `Text` (`src/components/typography/text.tsx`) where appropriate. Exceptions include button labels inside `Button`, form labels, and aria-only content. When unsure, read the `Text` source to check if it fits.
-- Buttons must use `Button`; do not add custom focus rings.
-- `Text` uses `intent` for type size/role (e.g. `title`, `heading`, `subtitle`, `eyebrow`). Read the component source to check default prop values and do not pass props that match the default (e.g. if `intent` defaults to `"body"`, omit it for body text).
-- Use `as` to keep semantic HTML (`h1`, `p`, `li`, etc.).
-- Prefer `muted`/`dim` boolean props on `Text` for muted/dim copy; avoid verbose `color="mutedForeground"` unless a specific semantic color token is required.
-- `Text` has props for icon layout (`withIcon`) and link styling (`link`). Read the component source to understand how they work before using them — do not guess at prop values or manually replicate behavior the component already handles.
-- When `Text` uses `withIcon`, do not add icon sizing classes (`size-*`) to nested icons by default; `Text` already applies fallback icon sizing for nested SVGs. Only add `size-*` when design explicitly requires a non-default icon size.
-- For links, use `Text as="a"` and pass link props (`href`, `target`, `rel`) directly; do not wrap `Text` in an `<a>`.
+- Use shared `Text` from `@pdpp/brand-react/text` when it fits. Read `reference-implementation/vendor/brand-react/src/text.tsx` and its variants before changing typography.
+- Choose `size` for the typography and `as` for the semantic element. For text links, use `Text as="a"` with the link attributes.
+- Use the shared console `Button` from `apps/console/src/app/(console)/components/button.tsx` where appropriate and preserve its focus styles.
+- Read the `withIcon` and `withInlineIcon` behavior before laying out text and icons.
 - Use typographic ellipsis (`…`) in user-visible UI copy for in-progress/loading/truncated labels (e.g. `Loading…`, `Refreshing…`, `Testing…`), not three periods (`...`).
 - Do not set `weight` unless the Figma design explicitly shows non-normal weight. Models tend to over-apply `font-medium` and `font-bold` — normal weight is almost always correct.
 - No inline styles; use Tailwind classes + tokens.
 - **Do not introduce `cn` as a formatting tool.** Use `cn` only when class names are dynamic or need conditional logic. For static classes (even 5-7 of them), prefer a plain string literal `className="..."`. Only group into `cn(...)` arrays when the element has 8+ classes (per Tailwind sort rule) or when classes are extracted into a reusable constant.
 - Use tokenized colors (`text-foreground`, `bg-muted`, etc.), not hex.
-- No raw colors anywhere outside `src/styles/vars.css` (no hex/rgb/hsl/oklch in components or CSS).
+- Keep color values in the theme sheets imported by `apps/console/src/app/globals.css`. Use semantic tokens in components.
 - No palette classes like `text-gray-*`, `bg-slate-*`, etc. Use tokens only.
 - Prefer layout spacing via `gap-*`, `space-*`; avoid margins on text.
 - Defer to base component styles (padding, radius, borders) unless the UI markup explicitly specifies an override.
 - Use semantic radius/color tokens (e.g., `rounded-button`, tokenized color classes) instead of raw Tailwind radius/color classes.
 - Icon sizing: use `size-*` for square icons instead of paired `w-*`/`h-*`.
 - Icons inside `Button`: do not set explicit icon sizing classes by default. `Button` already sizes nested SVGs via its base styles; only add `size-*` when the design explicitly requires an override.
-- SVG sizing: `useBoxSize` sets inline `width/height` (`1em` by default). Use it when icons should scale with text; avoid mixing with `size-*` in the same element.
 - Lucide icon imports must end with `Icon` suffix (e.g., `DownloadIcon`).
-- Loading indicators: prefer the shared `Spinner` (`src/components/elements/spinner.tsx`) over Lucide `LoaderIcon`/`LoaderCircleIcon` for in-progress UI. First verify `Spinner` fits the surface; only use a Lucide loader when `Spinner` cannot satisfy a specific visual requirement.
-- Do not add `animate-spin`/motion classes to `Spinner` instances. `Spinner` owns its animation internally; only pass sizing/color/layout classes (for example `size-*`, spacing, tokenized text color).
+- For route loading, use the appropriate shared skeleton or `LoadingRegion` from `apps/console/src/app/(console)/components/`. Use a clear pending label for actions.
 - Component filenames are kebab-case.
 
 ## Typography Notes
 
-- `Text` runs formatting on string children (smart quotes). Pass a ReactNode if you need raw text.
-- Display typography uses Inter Variable optical sizing: `title`, `display`, and `hero` auto-apply display opsz; override with `optical="auto"` or force with `optical="display"`.
-- The typography system is defined in `textVariants` inside `src/components/typography/text.tsx`.
-- When introducing new theme tokens (spacing, text, color, radius), update the custom Tailwind merge in `src/lib/classes.ts` so `cn` handles them correctly.
-- Lucide stroke width is globally set to `1.5` via `.lucide` in `src/styles/index.css`.
+- Opt into `smartQuotes` for editorial text where appropriate. Keep it off for displayed data.
+- `Text` derives its default optical sizing from `size`. Read the source before overriding `optical`.
+- When introducing new theme tokens, check the custom Tailwind merge in `reference-implementation/vendor/brand/lib/tw-merge.ts`.
+
 
 ## React + Composition Rules
 
@@ -83,7 +74,7 @@ UI implementation correctness, not general React guidance.
 ## Fix Workflow (when asked to refactor)
 
 1. Convert inline styles → Tailwind classes + tokens.
-2. Replace raw text nodes with `Text` (skip button labels inside `Button`).
+2. Use the shared text component where the existing text and label conventions call for it.
 3. Convert raw `<button>` to `Button` and drop custom focus rings.
 4. If a file is not kebab-case, flag it and suggest the new name — do not rename automatically. Wait for confirmation before renaming and updating imports.
 5. Enforce icon suffix and direct imports.
@@ -95,13 +86,7 @@ UI implementation correctness, not general React guidance.
 
 ## Output Format
 
-Group findings by file.
-
-```
-## src/components/example.tsx
-src/components/example.tsx:12 - inline style; use Tailwind tokens
-src/components/example.tsx:21 - raw text; use Text
-```
+Group findings by current file path. Give the line, the issue and the proposed fix.
 
 ## Notes
 

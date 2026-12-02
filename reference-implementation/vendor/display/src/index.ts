@@ -18,14 +18,47 @@ export {
   formatFreshnessAxis,
   formatOutboxAxis,
 } from "./health/axis-vocabulary.ts";
+export {
+  connectionAccountLabels,
+  type ConnectionAccount,
+  approvalAllowed,
+  approvalAppName,
+  approvalRefused,
+  approvalBreadth,
+  approvalConfirmation,
+  approvalCopies,
+  approvalDuration,
+  approvalDurationChoiceLabels,
+  approvalDurationWords,
+  approvalHeadline,
+  approvalLabels,
+  approvalPickerNeedsSource,
+  approvalHostedSingleUseDetail,
+  approvalHostedSingleUseLabel,
+  HOSTED_SINGLE_USE_TTL_MS,
+  approvalPickerNote,
+  approvalPurpose,
+  approvalRetention,
+  approvalReturnTo,
+  approvalReviewNote,
+  approvalSelectionLimits,
+  approvalSummaryLine,
+  approvalTypeLabel,
+  recordIdentifierDisclosure,
+  unverifiedAppWarning,
+} from "./identity/approval-words.ts";
+export { connectionDisplayName, connectionNameDisambiguators, NO_NAME_FALLBACK, sourceAccountLabels, sourceConnectionDisplayName } from "./identity/connection-display-name.ts";
+export type { ConnectionNameRow } from "./identity/connection-display-name.ts";
 export type { ConnectorDisplayInput, SourceDisplayInput } from "./identity/connector-display.ts";
 export {
   deriveSourceDisplayNameFallback,
+  formatConnectionDisplayName,
   formatConnectorKeyForDisplay,
   formatConnectorNameForDisplay,
   formatSourceForDisplay,
   formatSourceWithConnectionForDisplay,
   isFallbackConnectionLabel,
+  stripConnectorPackageSuffix,
 } from "./identity/connector-display.ts";
 export type { StreamManifestEntry } from "./identity/stream-display.ts";
 export { streamDisplayDetail, streamDisplayLabel } from "./identity/stream-display.ts";
@@ -45,10 +78,13 @@ export {
 } from "./record/declared-field-roles.ts";
 export type { DeclaredFieldTypes } from "./record/declared-field-types.ts";
 export { humanizeFieldLabel } from "./record/field-label.ts";
-export type { FormattedAmount } from "./record/record-format.ts";
+export type { FormattedAmount, FormattedRecordFieldValue } from "./record/record-format.ts";
 export {
   deriveDeclaredFieldTypes,
+  deriveFieldSchemaTypes,
+  fieldSchemaType,
   formatDeclaredAmount,
+  formatRecordFieldValue,
   isMonetaryDeclaredType,
 } from "./record/record-format.ts";
 export type {
@@ -59,7 +95,7 @@ export type {
 } from "./record/record-kind.ts";
 export { classifyRecordKind } from "./record/record-kind.ts";
 export type { GenericField, RecordPreview } from "./record/record-preview.ts";
-export { buildRecordPreview, rowPrimary, rowSecondary } from "./record/record-preview.ts";
+export { buildRecordPreview, humanRecordTitle, rowPrimary, rowSecondary } from "./record/record-preview.ts";
 export type { StructuredCell } from "./record/structured-value.ts";
 export { formatStructuredCell } from "./record/structured-value.ts";
 export type { FusedSourceStatus } from "./source/fused-source-status.ts";
@@ -108,3 +144,5 @@ export {
   parseTimestampValue,
   RELATIVE_CUTOFF,
 } from "./time/timestamp.ts";
+
+export { labelOwnerSession } from "./identity/owner-session-label.ts";

@@ -1,0 +1,29 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+import { listRuns, type RunSummary } from "../lib/ref-client.ts";
+import type { HistorySource } from "../history/source-names.ts";
+
+function isLiveRun(run: RunSummary): boolean {
+  return !["cancelled", "completed", "deferred", "failed", "rejected", "succeeded"].includes(run.status);
+}
+
+export async function currentRuns(sources: HistorySource[]) {
+  const runs: RunSummary[] = [];
+  let cursor: string | undefined;
+  do {
+    // biome-ignore lint/performance/noAwaitInLoops: Each cursor depends on the preceding page.
+    const page = await listRuns({ status: "in_progress", limit: 100, ...(cursor ? { cursor } : {}) });
+    runs.push(...page.data);
+    if (page.has_more && !page.next_cursor) {
+      throw new Error("Running syncs could not be read completely");
+    }
+    cursor = page.has_more ? page.next_cursor ?? undefined : undefined;
+  } while (cursor);
+  return runs.filter(isLiveRun).map(run => ({
+    id: run.run_id,
+    connection: run.connector_instance_id ?? run.connection_id ?? run.source?.connection_id,
+    name: sources.find(source => source.id === (run.connector_instance_id ?? run.connection_id ?? run.source?.connection_id))?.name ?? "Data source",
+    needs: run.needs_input,
+    at: run.first_at,
+  }));
+}

@@ -43,6 +43,7 @@
  *     node --import tsx --test test/polyfill-manifest-reconcile-invalidation-postgres.test.ts
  */
 
+import { FIXTURE_PUBLISHER } from "./helpers/fixture-source-declaration.ts";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -58,8 +59,9 @@ import { createAlreadyAdmittedTestDatabaseChildAttachment } from "../server/post
 import { snapshotContentAddressedSourceDeclarationFromLegacyConnectorManifest } from "../server/source-declaration-legacy-collection.ts";
 import { ingestRecord as ingestRecordUntyped } from "../server/records.ts";
 import { createPostgresConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 const DEFAULT_VALUE_ZERO_RE = /0/;
 
 interface Manifest {
@@ -91,7 +93,7 @@ if (POSTGRES_URL) {
       ...manifest,
       source_declaration: snapshotContentAddressedSourceDeclarationFromLegacyConnectorManifest(manifest, {
         connectorImplementationId: MANIFEST_URI,
-        publisherId: "https://pdpp.dev/reference-implementation",
+        publisherId: FIXTURE_PUBLISHER,
         sourceId: MANIFEST_URI,
       }),
     };

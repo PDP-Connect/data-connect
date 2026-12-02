@@ -2,19 +2,24 @@
   "name": "@pdpp/brand-react",
   "version": "0.1.0",
   "private": true,
-  "description": "Ink Carbon React component library — the framework-bound layer atop @pdpp/brand tokens. Ships .tsx sources directly (no build step); transpiled by the consuming app's Next bundler via transpilePackages. Component styling (components.css / shell.css) ships alongside the components.",
+  "description": "Ink Carbon React component library \u2014 the framework-bound layer atop @pdpp/brand tokens. Ships .tsx sources directly (no build step); transpiled by the consuming app's Next bundler via transpilePackages. Component styling (components.css / shell.css) ships alongside the components.",
   "license": "Apache-2.0",
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./button": "./src/button.tsx",
     "./components.css": "./src/components.css",
+    "./hex-color": "./src/hex-color.ts",
     "./product-identity": "./src/product-identity.ts",
-    "./shell.css": "./src/shell.css"
+    "./sanitize-svg": "./src/sanitize-svg.ts",
+    "./shell.css": "./src/shell.css",
+    "./pending-submit": "./src/pending-submit.tsx",
+    "./navigation": "./src/navigation.ts"
   },
   "scripts": {
     "check": "ultracite check",
     "fix": "ultracite fix",
-    "test": "node --import tsx ../../scripts/test-scratch/run-command.ts -- node ../../scripts/run-node-tests.mjs --test --import tsx --import ./css-stub-register.ts \"src/**/*.test.ts\"",
+    "test": "node --import tsx ../../../scripts/test-scratch/run-command.ts -- node ../../../scripts/run-node-tests.mjs --test --import tsx --import ./css-stub-register.ts \"src/**/*.test.ts\"",
     "typecheck": "tsc --noEmit",
     "verify": "pnpm typecheck && pnpm check && pnpm test"
   },
