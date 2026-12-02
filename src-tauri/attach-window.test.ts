@@ -104,6 +104,7 @@ it("shows the normalized server address only when there is one and preserves val
     },
   })
   expect(page.hidden("target")).toBe(true)
+  expect(page.text("target")).toBe("")
 
   await page.type(page.server, "a.example.test")
   expect(page.hidden("target")).toBe(false)
@@ -116,6 +117,7 @@ it("shows the normalized server address only when there is one and preserves val
 
   await page.type(page.server, "")
   expect(page.hidden("target")).toBe(true)
+  expect(page.text("target")).toBe("")
   expect(page.hidden("target-error")).toBe(true)
 })
 
