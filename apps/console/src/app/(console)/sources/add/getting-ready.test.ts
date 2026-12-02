@@ -170,6 +170,8 @@ test("installation and readiness show distinct progress", async () => {
   const installing = renderToStaticMarkup(createElement(GettingReadyBody, { name: "Amazon", onRetry() {}, view: { kind: "installing" } }));
   const checking = renderToStaticMarkup(createElement(GettingReadyBody, { name: "Amazon", onRetry() {}, view: { kind: "checking" } }));
   assert.match(installing, /Installing support for Amazon…/);
+  assert.match(installing, /The first time this can take up to a minute\. The form opens by itself when it is ready\./);
+  assert.doesNotMatch(checking, /The first time this can take up to a minute/);
   assert.match(checking, /Checking that Amazon is ready…/);
 });
 
