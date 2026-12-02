@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import Link from "next/link";
+import type { ReactNode } from "react";
 import { TaskPage } from "../page-kinds.tsx";
 import { Steps } from "../steps.tsx";
 import { Row } from "../row.tsx";
@@ -13,7 +14,7 @@ import type { HomeData } from "./standing-view-model.ts";
 import { ADD_SOURCE_INTRO } from "./home-copy.ts";
 import { NeedsBlock } from "./standing-overview.tsx";
 import { SkipSetup } from "./skip-setup.tsx";
-export function HomeSetup({ data }: { data: HomeData }) {
+export function HomeSetup({ data, offeredSourcesSlot }: { data: HomeData; offeredSourcesSlot?: ReactNode }) {
   const noSources = data.firstRun || data.noSources;
   // What needs the person is above the steps, in the same box as Today; the step lists only what is fine.
   const sources = data.dataSources;
@@ -33,11 +34,11 @@ export function HomeSetup({ data }: { data: HomeData }) {
                 <p className="rr-g-second">
                   {ADD_SOURCE_INTRO}
                 </p>
-                <div className="rr-g-buttons">
+                {offeredSourcesSlot ?? <div className="rr-g-buttons">
                   {data.offeredSources.map((source) => (
                     <ConnectorMark key={source.iconId} connectorId={source.iconId} name={source.name} />
                   ))}
-                </div>
+                </div>}
                 <Link className={buttonClass({ tone: "filled", size: "large" })} href={data.addSourceHref}>
                   Add a data source
                 </Link>
