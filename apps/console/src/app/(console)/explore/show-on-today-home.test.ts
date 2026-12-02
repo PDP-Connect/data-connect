@@ -56,12 +56,14 @@ const UNAVAILABLE_LINE = "Couldn't load your Today choices.";
 const hiddenEntry = { connectionId: "one", connectorId: "mail", stream: "messages", displayAt: "2026-11-28T12:00:00Z", object: "timeline_record", recordId: "hidden-mail", preview: { title: "Hidden mail kind" }, source: "mail" } as never;
 const shownEntry = { connectionId: "two", connectorId: "bank", stream: "transactions", displayAt: "2026-11-28T11:00:00Z", object: "timeline_record", recordId: "shown-bank", preview: { title: "Shown bank kind" }, source: "bank" } as never;
 
-test("Today shows every kind and the one-line notice when the choices read fails", async () => {
+test("Today leaves the preview out and shows the one-line notice when the choices read fails", async () => {
   const html = await renderToday({ state: "unavailable" }, [hiddenEntry, shownEntry]);
   assert.ok(html.includes(UNAVAILABLE_LINE));
   assert.equal(html.split(UNAVAILABLE_LINE).length - 1, 1);
-  assert.ok(html.includes("Hidden mail kind"), "a kind the person hid must show when the choices cannot be read");
-  assert.ok(html.includes("Shown bank kind"));
+  // Hiding wins over showing: until the choices are known no kind appears, so a hidden one cannot.
+  assert.ok(!html.includes("Hidden mail kind"), "a kind the person hid must not show when the choices cannot be read");
+  assert.ok(!html.includes("Shown bank kind"));
+  assert.ok(!html.includes("New in your data"));
   assert.doesNotMatch(html, /Could not|\(\d{3}\)|HTTP|Today preferences/);
 });
 

@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { buttonClass } from "../button.tsx";
 import { buildDemoInputs } from "./standing-demo-data.ts";
 import { StandingOverview } from "./standing-overview.tsx";
 import { buildHomeViewModel } from "./standing-view-model.ts";
@@ -25,7 +26,7 @@ const HREFS = {
     source: (id: string) => `/sources/${id}`,
     sources: "/sources",
   };
-const AGE_ON_OWN_LINE = />Library and Photos<\/p>\s*<p[^>]*>oldest: 100 days ago<\/p>/;
+const AGE_ON_OWN_LINE = />Library and Photos<\/p>\s*<p[^>]*>Oldest: 100 days ago<\/p>/;
 
 Object.assign(globalThis, { React });
 // First-answer brief Part C: name the group and show the sources an app can read.
@@ -58,8 +59,56 @@ test("a grouped action row puts the oldest age below its source names", () => {
   data.needs = [{
     actionHref: "/sources", actionLabel: "Review", detail: "Library and Photos", groupSize: 2,
     href: "/sources", iconId: "library", id: "group:install", kind: "group",
-    name: "2 data sources need installing again.", syncNote: "oldest: 100 days ago",
+    name: "2 data sources need installing again.", syncNote: "Oldest: 100 days ago",
   }];
   const html = renderToStaticMarkup(React.createElement(StandingOverview, { data }));
   assert.match(html, AGE_ON_OWN_LINE);
+});
+
+test("only the first row in Needs you has a filled button", () => {
+  const data = buildHomeViewModel(buildDemoInputs("calm", HREFS));
+  data.needsVisible = true;
+  data.needs = ["one", "two", "three"].map((id) => ({
+    actionHref: `/sources/${id}`, actionLabel: "Review", detail: null, href: `/sources/${id}`,
+    iconId: id, id, kind: "source" as const, name: id, syncNote: null,
+  }));
+  const html = renderToStaticMarkup(React.createElement(StandingOverview, { data }));
+  const reviews = [...html.matchAll(/<a[^>]*>Review<\/a>/g)].map((match) => match[0]);
+  assert.equal(reviews.length, 3);
+  const filled = (tag: string) => tag.includes(`class="${buttonClass({ tone: "filled" })} `) && !tag.includes(buttonClass({ tone: "outlined" }));
+  assert.deepEqual(reviews.map(filled), [true, false, false]);
+});
+
+test("while something needs the person Home shows one summary line, not a second sources list", () => {
+  const data = buildHomeViewModel(buildDemoInputs("calm", HREFS));
+  data.needsVisible = true;
+  data.needs = [{
+    actionHref: "/sources", actionLabel: "Review", detail: null, href: "/sources",
+    iconId: "x", id: "x", kind: "source" as const, name: "Needs a look", syncNote: null,
+  }];
+  data.sourcesSummary = "34 data sources · 22 synced today";
+  const html = renderToStaticMarkup(React.createElement(StandingOverview, { data }));
+  assert.ok(html.includes("34 data sources · 22 synced today"));
+  assert.ok(!html.includes("Add a data source"));
+  assert.ok(!html.includes("Showing"));
+});
+
+test("a sign-in with full access is described as a script or tool that can read everything, linked to Apps", () => {
+  const data = buildHomeViewModel(buildDemoInputs("calm", HREFS));
+  data.activeTokenCount = 1;
+  const html = renderToStaticMarkup(React.createElement(StandingOverview, { data }));
+  assert.match(html, /href="\/grants"[^>]*>1 script or tool can read everything</);
+  data.activeTokenCount = 3;
+  assert.ok(renderToStaticMarkup(React.createElement(StandingOverview, { data })).includes("3 scripts or tools can read everything"));
+});
+
+test("Home after skipping setup has no Add a data source link in the Data sources header; the top action stays", () => {
+  const data = buildHomeViewModel(buildDemoInputs("calm", HREFS));
+  data.firstRun = false;
+  data.noSources = true;
+  data.sourcesEmptyLine = "No data sources yet.";
+  const html = renderToStaticMarkup(React.createElement(StandingOverview, { data }));
+  assert.ok(html.includes("No data sources yet."));
+  const group = html.slice(html.indexOf(">Data sources<"));
+  assert.ok(!group.includes("Add a data source"), "no header link in the Data sources section");
 });
