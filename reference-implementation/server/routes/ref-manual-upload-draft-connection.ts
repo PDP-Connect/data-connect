@@ -41,6 +41,10 @@ import {
   releaseManualImportSet,
   releaseRetryableImportSets,
 } from "../stores/manual-import-set-store.ts";
+import type {
+  PostgresManualUploadArtifactStore,
+  SqliteManualUploadArtifactStore,
+} from "../stores/manual-upload-artifact-store.ts";
 
 const PATH_SEP_RE = /[\\/]/;
 const UNSAFE_FILENAME_CHARS_RE = /[^\w .-]/g;
@@ -204,21 +208,21 @@ interface ManualUploadArtifact {
 }
 
 interface ManualUploadArtifactStore {
+  claimExpiredStaging: (artifactId: string, cutoff: string, now: string) => Promise<boolean> | boolean;
+  deleteInFlight: (artifactId: string) => Promise<void> | void;
   claimStagedForSet: (id: string, ownerEpoch: string | null) => Promise<boolean> | boolean;
   claimForSweep: (artifactId: string, currentEpoch: string | null, nowIso: string) => Promise<boolean> | boolean;
   get: (artifactId: string) => Promise<ManualUploadArtifact | null> | ManualUploadArtifact | null;
   insert: (record: {
     artifactId: string;
-    artifactSha256: string;
     connectorId: string;
     connectorInstanceId?: string | null;
     fileName: string;
-    fileSizeBytes: number;
     ownerEpoch?: string | null;
     ownerSubjectId: string;
     stagingPath: string;
     status?: "uploaded" | "validating" | "staged" | "duplicate" | "failed";
-  }) => Promise<ManualUploadArtifact> | ManualUploadArtifact;
+  }) => Promise<ManualUploadArtifact | null> | ManualUploadArtifact | null;
   listByConnection: (
     connectorInstanceId: string,
     options?: { limit?: number }
@@ -419,6 +423,42 @@ async function requireManualUploadSetup(
   });
 }
 
+interface StagingClaim {
+  artifactId: string;
+  stagingPath: string;
+}
+
+async function claimManualUploadStaging(
+  ctx: MountRefManualUploadDraftConnectionContext,
+  args: { connectorId: string; fileName: string; ownerSubjectId: string; connectorInstanceId?: string | null }
+): Promise<StagingClaim> {
+  const artifactId = `mua_${randomBytes(18).toString("base64url")}`;
+  const stagingPath = join(ctx.importBaseDir, "_staging", safePathSegment(args.connectorId), artifactId, args.fileName);
+  // Commit the claim before creating the directory so the sweep can treat an old unclaimed path as abandoned.
+  const artifact = await ctx.createRequestManualUploadArtifactStore().insert({
+    artifactId,
+    connectorId: args.connectorId,
+    connectorInstanceId: args.connectorInstanceId ?? null,
+    fileName: args.fileName,
+    ownerSubjectId: args.ownerSubjectId,
+    ownerEpoch: currentBootEpochId(),
+    stagingPath,
+    status: "uploaded",
+  });
+  if (!artifact) {
+    throw new Error("Could not start staging the upload.");
+  }
+  return { artifactId, stagingPath };
+}
+
+async function discardStagingClaim(
+  ctx: MountRefManualUploadDraftConnectionContext,
+  claim: StagingClaim
+): Promise<void> {
+  await removeStagingArtifact(claim.stagingPath);
+  await ctx.createRequestManualUploadArtifactStore().deleteInFlight(claim.artifactId);
+}
+
 /**
  * Shared streaming-upload primitive for every manual-upload route that
  * accepts a raw file body (staged-artifact, validation-preview, and the
@@ -429,11 +469,9 @@ async function requireManualUploadSetup(
  * `/manual-upload-staged-artifact` already used exclusively. No caller of
  * this function reads the body as a buffer.
  *
- * The caller owns the returned `stagingPath`'s lifecycle: on a `valid`
- * result, either move/rename it into a permanent location (the create path)
- * or delete it once its metadata has been used (the preview path, which
- * never needs to keep the bytes). `removeStagingArtifact` is the existing
- * whole-directory cleanup helper for this.
+ * The caller owns the returned staging claim's lifecycle: on a `valid`
+ * result, the create path publishes it into an import set and the preview
+ * path only uses its metadata. Both discard the staging claim when done.
  */
 async function stageAcceptedUpload(
   ctx: MountRefManualUploadDraftConnectionContext,
@@ -442,16 +480,17 @@ async function stageAcceptedUpload(
   args: {
     connectorId: string;
     operation?: "create" | "validate" | undefined;
-    ownerSubjectId: string | null;
+    ownerSubjectId: string;
     setup: NonNullable<ReturnType<typeof manualUploadSetupFromManifest>>;
   }
-): Promise<{
-  fileSizeBytes: number;
-  fileName: string;
-  sha256: string;
-  stagingPath: string;
-  validation: ManualUploadValidationResult | null;
-} | null> {
+): Promise<
+  | (StagingClaim & {
+      fileName: string;
+      sha256: string;
+      validation: ManualUploadValidationResult | null;
+    })
+  | null
+> {
   const fileName = normalizeFileName(firstQueryValue(req.query?.file_name));
   if (!fileName) {
     return await rejectManualUploadRequest(ctx, req, res, {
@@ -476,67 +515,72 @@ async function stageAcceptedUpload(
     });
   }
 
-  const stagingId = `mua_preview_${randomBytes(18).toString("base64url")}`;
-  const stagingDir = join(ctx.importBaseDir, "_staging", safePathSegment(args.connectorId), stagingId);
-  const stagingPath = join(stagingDir, fileName);
+  const claim = await claimManualUploadStaging(ctx, {
+    connectorId: args.connectorId,
+    fileName,
+    ownerSubjectId: args.ownerSubjectId,
+  });
+  const { stagingPath } = claim;
   const maxFileBytes = args.setup.validation?.maxFileBytes ?? null;
-  await mkdir(stagingDir, { recursive: true });
-  let written: { fileSizeBytes: number; sha256: string };
+  let handoff = false;
   try {
-    written = await writeUploadBodyToPath(req.body, stagingPath, maxFileBytes);
-  } catch (err) {
-    await rm(stagingDir, { force: true, recursive: true }).catch(() => undefined);
-    // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
-    if ((err as { code?: unknown })?.code === "manual_upload_too_large") {
+    let written: { fileSizeBytes: number; sha256: string };
+    try {
+      written = await writeUploadBodyToPath(req.body, stagingPath, maxFileBytes);
+    } catch (err) {
+      // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
+      if ((err as { code?: unknown })?.code === "manual_upload_too_large") {
+        return await rejectManualUploadRequest(ctx, req, res, {
+          connectorId: args.connectorId,
+          errorCode: "import_file_too_large",
+          httpStatus: 413,
+          message: maxFileBytes
+            ? `This connector accepts browser uploads up to ${maxFileBytes} bytes.`
+            : "This import file is too large.",
+          operation: args.operation,
+          ownerSubjectId: args.ownerSubjectId,
+          param: "import_file",
+        });
+      }
+      // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
+      if ((err as { code?: unknown })?.code === "import_file_required") {
+        return await rejectManualUploadRequest(ctx, req, res, {
+          connectorId: args.connectorId,
+          errorCode: "import_file_required",
+          httpStatus: 400,
+          message: "A non-empty import file body must be provided.",
+          operation: args.operation,
+          ownerSubjectId: args.ownerSubjectId,
+        });
+      }
+      throw err;
+    }
+
+    const validation = await validateStagedArtifact(
+      { fileSha256: written.sha256, fileSizeBytes: written.fileSizeBytes, stagingPath },
+      args.setup.validation?.kind ?? null,
+      args.setup.validation?.fileBacked ?? false,
+      fileName,
+      maxFileBytes
+    );
+    if (validation && validation.status !== "valid") {
       return await rejectManualUploadRequest(ctx, req, res, {
         connectorId: args.connectorId,
-        errorCode: "import_file_too_large",
-        httpStatus: 413,
-        message: maxFileBytes
-          ? `This connector accepts browser uploads up to ${maxFileBytes} bytes.`
-          : "This import file is too large.",
+        errorCode: `import_file_${validation.status}`,
+        httpStatus: validation.status === "too_large" ? 413 : 400,
+        message: validation.remediation ?? "Choose a supported import file.",
         operation: args.operation,
         ownerSubjectId: args.ownerSubjectId,
         param: "import_file",
       });
     }
-    // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
-    if ((err as { code?: unknown })?.code === "import_file_required") {
-      return await rejectManualUploadRequest(ctx, req, res, {
-        connectorId: args.connectorId,
-        errorCode: "import_file_required",
-        httpStatus: 400,
-        message: "A non-empty import file body must be provided.",
-        operation: args.operation,
-        ownerSubjectId: args.ownerSubjectId,
-      });
+    handoff = true;
+    return { ...claim, fileName, sha256: written.sha256, validation };
+  } finally {
+    if (!handoff) {
+      await discardStagingClaim(ctx, claim);
     }
-    throw err;
   }
-
-  const validation = await validateStagedArtifact(
-    { fileSha256: written.sha256, fileSizeBytes: written.fileSizeBytes, stagingPath },
-    args.setup.validation?.kind ?? null,
-    args.setup.validation?.fileBacked ?? false,
-    fileName,
-    maxFileBytes
-  ).catch(async (err) => {
-    await removeStagingArtifact(stagingPath);
-    throw err;
-  });
-  if (validation && validation.status !== "valid") {
-    await rm(stagingDir, { force: true, recursive: true }).catch(() => undefined);
-    return await rejectManualUploadRequest(ctx, req, res, {
-      connectorId: args.connectorId,
-      errorCode: `import_file_${validation.status}`,
-      httpStatus: validation.status === "too_large" ? 413 : 400,
-      message: validation.remediation ?? "Choose a supported import file.",
-      operation: args.operation,
-      ownerSubjectId: args.ownerSubjectId,
-      param: "import_file",
-    });
-  }
-  return { fileName, fileSizeBytes: written.fileSizeBytes, sha256: written.sha256, stagingPath, validation };
 }
 
 function manualUploadTooLargeError(maxFileBytes: number): Error & { code?: string; maxFileBytes?: number } {
@@ -584,7 +628,8 @@ async function writeUploadBodyToPath(
 ): Promise<{ fileSizeBytes: number; sha256: string }> {
   const hash = createHash("sha256");
   let fileSizeBytes = 0;
-  const out = createWriteStream(path, { flags: "wx" });
+  await mkdir(dirname(path), { mode: 0o700, recursive: true });
+  const out = createWriteStream(path, { flags: "wx", mode: 0o600 });
   // Attached before any write -- see the doc comment above for why this
   // ordering is load-bearing, not stylistic.
   const settled = finished(out);
@@ -916,7 +961,13 @@ export async function cleanRetryableManualImportSets(
 
 // Includes a browser that closed before finalization and a process that stopped printing the
 // receipt before an artifact row was written. Only directories below the staging tree are eligible.
-export async function cleanExpiredManualUploadStaging(baseDir: string, now = Date.now()): Promise<void> {
+export async function cleanExpiredManualUploadStaging(
+  baseDir: string,
+  artifactStore: Pick<SqliteManualUploadArtifactStore | PostgresManualUploadArtifactStore, "get" | "claimExpiredStaging">,
+  now = Date.now()
+): Promise<void> {
+  const cutoff = new Date(now - MANUAL_IMPORT_SET_TTL_MS).toISOString();
+  const nowIso = new Date(now).toISOString();
   const staging = join(baseDir, "_staging");
   const namespaces = await readdir(staging, { withFileTypes: true }).catch((err: NodeJS.ErrnoException) => {
     if (err.code === "ENOENT") return [];
@@ -937,9 +988,25 @@ export async function cleanExpiredManualUploadStaging(baseDir: string, now = Dat
                 if (err.code === "ENOENT") return null;
                 throw err;
               });
-              if (info && info.mtimeMs <= now - MANUAL_IMPORT_SET_TTL_MS) {
-                await rm(directory, { recursive: true, force: true });
+              if (!info || info.mtimeMs > now - MANUAL_IMPORT_SET_TTL_MS) {
+                return;
               }
+              const artifact = await artifactStore.get(entry.name);
+              if (artifact && dirname(artifact.stagingPath) === directory) {
+                if (artifact.status === "uploaded" || artifact.status === "validating") {
+                  return;
+                }
+                // Take the deferred artifact out of circulation before removing its bytes.
+                // A simultaneous finalizer may already own it, even if the read above saw "staged".
+                if (
+                  artifact.status === "staged" &&
+                  !artifact.finalPath &&
+                  !(await artifactStore.claimExpiredStaging(artifact.artifactId, cutoff, nowIso))
+                ) {
+                  return;
+                }
+              }
+              await rm(directory, { recursive: true, force: true });
             })
         );
       })
@@ -1259,7 +1326,7 @@ function mountPostValidationPreview(app: AppLike, ctx: MountRefManualUploadDraft
       const rawConnectorId = decodeURIComponent(req.params.connectorId as string);
       const connectorId = ctx.canonicalConnectorKey(rawConnectorId) ?? rawConnectorId;
       let ownerSubjectId: string | null = null;
-      let stagingPath: string | null = null;
+      let staging: StagingClaim | null = null;
       try {
         ownerSubjectId = ctx.getOwnerSubjectId(req);
         const manifest = await resolveManualUploadConnectorManifest(ctx, connectorId);
@@ -1293,7 +1360,7 @@ function mountPostValidationPreview(app: AppLike, ctx: MountRefManualUploadDraft
         if (!upload) {
           return;
         }
-        stagingPath = upload.stagingPath;
+        staging = upload;
         const targetConnectionId = optionalConnectionId(req);
         let targetConnection: ConnectorInstance | null = null;
         if (targetConnectionId) {
@@ -1308,11 +1375,9 @@ function mountPostValidationPreview(app: AppLike, ctx: MountRefManualUploadDraft
             return;
           }
         }
-        // A preview never keeps the staged bytes -- the response is built
-        // entirely from `validation` (aggregates/metadata), never the file
-        // content itself (see sendValidationPreviewResponse's own body: it
-        // has no `fileBytes` field at all). Clean up staging unconditionally
-        // once validation has produced its result, success or not.
+        // The preview response only needs validation metadata.
+        await discardStagingClaim(ctx, staging);
+        staging = null;
         await sendValidationPreviewResponse(ctx, req, res, {
           acquisitionStore: ctx.createRequestAcquisitionBatchStore(),
           connectorId,
@@ -1327,8 +1392,8 @@ function mountPostValidationPreview(app: AppLike, ctx: MountRefManualUploadDraft
       } catch (err) {
         ctx.handleError(res, err);
       } finally {
-        if (stagingPath) {
-          await removeStagingArtifact(stagingPath);
+        if (staging) {
+          await discardStagingClaim(ctx, staging);
         }
       }
     }
@@ -1371,7 +1436,7 @@ function mountPostStagedArtifact(app: AppLike, ctx: MountRefManualUploadDraftCon
       const rawConnectorId = decodeURIComponent(req.params.connectorId as string);
       const connectorId = ctx.canonicalConnectorKey(rawConnectorId) ?? rawConnectorId;
       let ownerSubjectId: string | null = null;
-      let stagingPath: string | null = null;
+      let staging: StagingClaim | null = null;
       let maxFileBytesForError: number | null = null;
       try {
         ownerSubjectId = ctx.getOwnerSubjectId(req);
@@ -1421,12 +1486,6 @@ function mountPostStagedArtifact(app: AppLike, ctx: MountRefManualUploadDraftCon
           return;
         }
 
-        const artifactId = `mua_${randomBytes(18).toString("base64url")}`;
-        const stagingDir = join(ctx.importBaseDir, "_staging", safePathSegment(connectorId), artifactId);
-        stagingPath = join(stagingDir, fileName);
-        await mkdir(stagingDir, { recursive: true });
-        const written = await writeUploadBodyToPath(req.body, stagingPath, setup.validation?.maxFileBytes ?? null);
-
         const rawDisplayName = firstQueryValue(req.query?.display_name);
         const targetConnectionId = optionalConnectionId(req);
         let targetConnection: ConnectorInstance | null = null;
@@ -1440,26 +1499,24 @@ function mountPostStagedArtifact(app: AppLike, ctx: MountRefManualUploadDraftCon
           });
         }
         if (targetConnectionId && !targetConnection) {
-          await rm(stagingDir, { force: true, recursive: true }).catch(() => undefined);
           return;
         }
 
-        const artifact = await ctx.createRequestManualUploadArtifactStore().insert({
-          artifactId,
-          artifactSha256: written.sha256,
+        staging = await claimManualUploadStaging(ctx, {
           connectorId,
-          // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
-          connectorInstanceId: targetConnection?.connectorInstanceId ?? null,
           fileName,
-          fileSizeBytes: written.fileSizeBytes,
-          // Stamp this process as the owner: while it is alive the row is
-          // live work, and the boot sweep must never terminalize it. Only a
-          // LATER incarnation (a different epoch) may claim it.
-          ownerEpoch: currentBootEpochId(),
           ownerSubjectId,
-          stagingPath,
-          status: "uploaded",
+          connectorInstanceId: targetConnection?.connectorInstanceId ?? null,
         });
+        const { artifactId, stagingPath } = staging;
+        const written = await writeUploadBodyToPath(req.body, stagingPath, setup.validation?.maxFileBytes ?? null);
+        const artifact = await ctx.createRequestManualUploadArtifactStore().update(artifactId, {
+          artifactSha256: written.sha256,
+          fileSizeBytes: written.fileSizeBytes,
+        });
+        if (!artifact) {
+          throw new Error("Could not finish staging the upload.");
+        }
 
         const validationTask = new Promise<void>((resolve, reject) => {
           setImmediate(() => {
@@ -1478,6 +1535,7 @@ function mountPostStagedArtifact(app: AppLike, ctx: MountRefManualUploadDraftCon
         });
         // Keep the original promise available to lifecycle owners, including tests.
         // The observer can report rejection even though the HTTP response is already 202.
+        staging = null;
         validationTask.catch(() => undefined);
         ctx.onManualUploadValidationTask?.(validationTask);
 
@@ -1491,7 +1549,7 @@ function mountPostStagedArtifact(app: AppLike, ctx: MountRefManualUploadDraftCon
         });
         res.status(202).json(publicArtifact(artifact));
       } catch (err) {
-        if (stagingPath) await removeStagingArtifact(stagingPath);
+        if (staging) await discardStagingClaim(ctx, staging);
         // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
         if ((err as { code?: unknown })?.code === "manual_upload_too_large" && ownerSubjectId) {
           await rejectManualUploadRequest(ctx, req, res, {
@@ -1652,7 +1710,7 @@ function mountPostDraftConnection(app: AppLike, ctx: MountRefManualUploadDraftCo
       const rawConnectorId = decodeURIComponent(req.params.connectorId as string);
       const connectorId = ctx.canonicalConnectorKey(rawConnectorId) ?? rawConnectorId;
       let ownerSubjectId: string | null = null;
-      let stagingPath: string | null = null;
+      let staging: StagingClaim | null = null;
       try {
         ownerSubjectId = ctx.getOwnerSubjectId(req);
         const manifest = await resolveManualUploadConnectorManifest(ctx, connectorId);
@@ -1679,7 +1737,7 @@ function mountPostDraftConnection(app: AppLike, ctx: MountRefManualUploadDraftCo
         if (!upload) {
           return;
         }
-        stagingPath = upload.stagingPath;
+        staging = upload;
 
         const displayName = requestedOrSuggestedDisplayName(
           req,
@@ -1759,8 +1817,8 @@ function mountPostDraftConnection(app: AppLike, ctx: MountRefManualUploadDraftCo
       } catch (err) {
         ctx.handleError(res, err);
       } finally {
-        if (stagingPath) {
-          await removeStagingArtifact(stagingPath);
+        if (staging) {
+          await discardStagingClaim(ctx, staging);
         }
       }
     }
@@ -1951,10 +2009,8 @@ function currentBootEpochId(): string | null {
  * approximated that exclusion. A NULL `owner_epoch` (a row written before
  * the column existed) is treated as orphaned: no live process claims it.
  *
- * Does NOT sweep orphaned `_staging/` entries that have no DB row at all
- * (a narrower crash window between the file write completing and the DB
- * insert committing) -- a disclosed residual, not silently unhandled: see
- * this task's report.
+ * The age-based sweep handles old directories with no claim, including
+ * leftovers from servers that used to create files before claiming them.
  */
 export async function reconcileAbandonedManualUploadArtifactsAtBoot(
   ctx: Pick<MountRefManualUploadDraftConnectionContext, "createRequestManualUploadArtifactStore" | "now">,

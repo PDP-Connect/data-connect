@@ -8685,7 +8685,10 @@ export async function startServer(
 
   const importBaseDir = manualUploadBaseDirectory(opts.dbPath || DB_PATH);
   const cleanManualImports = async () => {
-    await Promise.all([cleanRetryableManualImportSets(importBaseDir), cleanExpiredManualUploadStaging(importBaseDir)]);
+    await Promise.all([
+      cleanRetryableManualImportSets(importBaseDir),
+      cleanExpiredManualUploadStaging(importBaseDir, createRequestManualUploadArtifactStore()),
+    ]);
   };
   await cleanManualImports();
 

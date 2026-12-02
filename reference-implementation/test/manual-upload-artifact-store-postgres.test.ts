@@ -148,6 +148,27 @@ if (POSTGRES_URL) {
     })
   );
 
+  test(
+    "[postgres] staging expiry and finalization cannot both claim the same artifact",
+    withPostgresFixture(async () => {
+      const store = createPostgresManualUploadArtifactStore();
+      const now = "2026-06-10T00:00:00.000Z";
+      const cutoff = "2026-06-09T00:00:00.000Z";
+      const old = "2026-06-01T00:00:00.000Z";
+      await insertArtifact({ artifactId: "mua_active", status: "uploaded", updatedAt: old });
+      assert.equal(await store.claimExpiredStaging("mua_active", cutoff, now), false);
+      await insertArtifact({ artifactId: "mua_recent", status: "staged", updatedAt: now });
+      assert.equal(await store.claimExpiredStaging("mua_recent", cutoff, now), false);
+      await insertArtifact({ artifactId: "mua_race", status: "staged", updatedAt: old });
+      const [expired, finalizing] = await Promise.all([
+        store.claimExpiredStaging("mua_race", cutoff, now),
+        store.claimStagedForSet("mua_race", CURRENT_EPOCH),
+      ]);
+      assert.notEqual(expired, finalizing);
+      assert.equal((await store.get("mua_race"))?.status, expired ? "failed" : "validating");
+    })
+  );
+
   function insertArtifact(
     overrides: Partial<Parameters<ReturnType<typeof createPostgresManualUploadArtifactStore>["insert"]>[0]> & {
       artifactId: string;

@@ -7,7 +7,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node
 import fsPromises from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { readShippedManifests } from "./helpers/shipped-manifests.ts";
@@ -19,6 +19,7 @@ import {
   cleanExpiredManualUploadStaging,
   cleanRetryableManualImportSets,
 } from "../server/routes/ref-manual-upload-draft-connection.ts";
+import { createSqliteManualUploadArtifactStore } from "../server/stores/manual-upload-artifact-store.ts";
 import { MANUAL_IMPORT_SET_TTL_MS } from "../server/stores/manual-import-set-store.ts";
 
 const OWNER_PASSWORD = "manual-upload-owner-password";
@@ -589,6 +590,8 @@ test("owner upload preview validates without creating a draft or writing acquisi
     const batchRows = (getDb().prepare("SELECT COUNT(*) AS count FROM acquisition_batches").get() as { count: number })
       .count;
     assert.equal(batchRows, 0, "validation preview must not create an acquisition batch");
+    const artifactRows = (getDb().prepare("SELECT COUNT(*) AS count FROM manual_upload_artifacts").get() as { count: number }).count;
+    assert.equal(artifactRows, 0, "the preview must release its temporary staging claim");
     findManualUploadAudit(preview.resp, "succeeded", "validate");
   });
 });
@@ -1204,6 +1207,75 @@ function finishSet(asUrl: string, cookie: string, connectorId: string, ids: stri
   });
 }
 
+for (const route of [
+  "manual-upload-staged-artifact",
+  "manual-upload-validation-preview",
+  "manual-upload-draft-connection",
+]) {
+  test(`expiry keeps an open ${route} file and removes abandoned staging`, async () => {
+    await withServer(async ({ asUrl, tmp }) => {
+      await registerConnector(asUrl, "google_maps");
+      const cookie = await login(asUrl);
+      const namespace = join(tmp, "imports", "_staging", "google-maps");
+      const abandoned = join(namespace, "mua_abandoned");
+      await fsPromises.mkdir(abandoned, { recursive: true });
+      await fsPromises.writeFile(join(abandoned, "Timeline.json"), VALID_TIMELINE_BODY);
+
+      let finish = () => undefined;
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(Buffer.from(VALID_TIMELINE_BODY));
+          // The server keeps its output stream open until the request body ends.
+          finish = () => {
+            controller.close();
+            return undefined;
+          };
+        },
+      });
+      const previousMask = process.platform === "win32" ? null : process.umask(0);
+      const response = fetch(`${asUrl}/_ref/connectors/google-maps/${route}?file_name=Timeline.json`, {
+        body,
+        duplex: "half",
+        headers: { "Content-Type": "application/vnd.pdpp.manual-upload", Cookie: cookie },
+        method: "POST",
+      } as RequestInit);
+      let result: Response;
+      try {
+        let path = "";
+        for (let attempt = 0; attempt < 250; attempt += 1) {
+          const stagingId = readdirSync(namespace).find((name) => name !== "mua_abandoned");
+          if (stagingId) {
+            const candidate = join(namespace, stagingId, "Timeline.json");
+            if (existsSync(candidate) && readFileSync(candidate, "utf8") === VALID_TIMELINE_BODY) {
+              path = candidate;
+              break;
+            }
+          }
+          // biome-ignore lint/performance/noAwaitInLoops: Poll for bytes from the still-open request.
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+        assert.ok(path, "the server must start writing before the request ends");
+        await cleanExpiredManualUploadStaging(
+          join(tmp, "imports"),
+          createSqliteManualUploadArtifactStore(),
+          Date.now() + MANUAL_IMPORT_SET_TTL_MS + 1000
+        );
+        assert.equal(existsSync(abandoned), false);
+        assert.equal(readFileSync(path, "utf8"), VALID_TIMELINE_BODY, "the live file must remain at its path");
+        if (previousMask !== null) {
+          assert.equal((await fsPromises.stat(path)).mode & 0o777, 0o600);
+          assert.equal((await fsPromises.stat(dirname(path))).mode & 0o777, 0o700);
+        }
+      } finally {
+        if (previousMask !== null) process.umask(previousMask);
+        finish();
+        result = await response;
+      }
+      assert.equal(result.ok, true, await result.text());
+    });
+  });
+}
+
 test("abandoned and rejected sets release their uploaded bytes", async () => {
   await withServer(async ({ asUrl, tmp }) => {
     await registerConnector(asUrl, "google_maps");
@@ -1220,12 +1292,29 @@ test("abandoned and rejected sets release their uploaded bytes", async () => {
     assert.equal(existsSync(bytes(valid)), false);
     assert.equal(existsSync(bytes(invalid)), false);
 
-    const [abandoned] = await stagedSetFiles(asUrl, cookie, "google-maps", [
+    const [abandoned, inUse] = await stagedSetFiles(asUrl, cookie, "google-maps", [
       { name: "Timeline.json", data: VALID_TIMELINE_BODY },
+      { name: "Records.json", data: VALID_TIMELINE_BODY },
     ]);
-    assert.ok(abandoned && existsSync(bytes(abandoned)));
-    await cleanExpiredManualUploadStaging(root, Date.now() + MANUAL_IMPORT_SET_TTL_MS + 1000);
-    assert.equal(existsSync(bytes(abandoned)), false);
+    assert.ok(abandoned && inUse && existsSync(bytes(abandoned)));
+    const store = createSqliteManualUploadArtifactStore();
+    const old = new Date(Date.now() - MANUAL_IMPORT_SET_TTL_MS - 1000);
+    await fsPromises.utimes(bytes(abandoned), old, old);
+    await cleanExpiredManualUploadStaging(root, store);
+    assert.ok(existsSync(bytes(abandoned)), "a recent deferred receipt holds older staged bytes");
+
+    assert.ok(store.claimStagedForSet(inUse, "live-finalizer"));
+    const held = await fsPromises.open(join(bytes(inUse), "Records.json"), "r");
+    try {
+      await cleanExpiredManualUploadStaging(root, store, Date.now() + MANUAL_IMPORT_SET_TTL_MS + 1000);
+      assert.equal(existsSync(bytes(abandoned)), false);
+      assert.equal(store.get(abandoned)?.status, "failed");
+      assert.equal(store.claimStagedForSet(abandoned, "late-finalizer"), false);
+      assert.equal(readFileSync(join(bytes(inUse), "Records.json"), "utf8"), VALID_TIMELINE_BODY);
+      assert.equal(store.get(inUse)?.status, "validating");
+    } finally {
+      await held.close();
+    }
 
     const receipt = asBody((await createDraft(asUrl, cookie, "google-maps")).body);
     assert.ok(receipt.batch_id);
