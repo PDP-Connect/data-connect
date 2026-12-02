@@ -303,6 +303,7 @@ import {
 } from "./stores/owner-password-verifier-store.ts";
 import {
   type ReachabilityContract,
+  defaultAsPublicUrl,
   evaluateReachabilityRequest,
   isLoopbackOriginHost,
   isNonLoopbackBindHost,
@@ -8715,6 +8716,7 @@ export async function startServer(
     configuredAsPublicUrl ||
     (ignoreAmbientPublicUrls ? null : process.env.AS_ISSUER || process.env.AS_PUBLIC_URL) ||
     null;
+  let asPublicUrl = configuredAsPublicUrl || configuredAsIssuer;
   const configuredRsPublicUrl = referenceTopology.rsPublicUrl || null;
   // Internal RS base for the hosted-MCP adapter's own child-grant self-calls
   // (F1: avoid hairpinning PATCH self-calls through the public edge that 405s
@@ -9186,7 +9188,7 @@ export async function startServer(
     providerName,
     publicDynamicClientRegistrationRateLimit: opts.publicDynamicClientRegistrationRateLimit,
     referenceRevision: opts.referenceRevision,
-    resolveIntrospectionIssuer: () => configuredAsIssuer || runtimeContext.referenceBaseUrl,
+    resolveIntrospectionIssuer: () => configuredAsIssuer || asPublicUrl,
     resolveTrustedResourceBase: resolveRuntimeTrustedResourceBase,
     staticSecretCredentialProber,
     streamingClearTimeout: opts.streamingClearTimeout,
@@ -9229,7 +9231,7 @@ export async function startServer(
   const asPort = (asServer.address() as import("net").AddressInfo).port;
   const bindUrlHost = bindHost.includes(":") && !bindHost.startsWith("[") ? `[${bindHost}]` : bindHost;
   const selfCallUrlHost = selfCallUrlHostForBindHost(bindHost);
-  const asPublicUrl = configuredAsPublicUrl || configuredAsIssuer || `http://localhost:${asPort}`;
+  asPublicUrl ||= defaultAsPublicUrl(bindHost, asPort);
   // Update the controller's lazy reference-base-URL view now that the AS
   // listener has actually allocated a port. Spawned connector children
   // PUT their streaming-target registration here.
@@ -9317,7 +9319,7 @@ export async function startServer(
     reachability,
     reachabilityOperations,
     reachabilityContract,
-    resolveIntrospectionIssuer: () => configuredAsIssuer || runtimeContext.referenceBaseUrl,
+    resolveIntrospectionIssuer: () => configuredAsIssuer || asPublicUrl,
     resolveTrustedResourceBase: resolveRuntimeTrustedResourceBase,
     // Explicitly-configured internal RS base for the hosted-MCP adapter's
     // child-grant self-calls (null when only the bare default would apply, so

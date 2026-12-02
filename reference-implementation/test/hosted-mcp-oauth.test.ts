@@ -1962,7 +1962,7 @@ test("grant-scoped MCP device authorization issues a client token usable at /mcp
 
 test("/mcp rejects missing and owner bearers", async () => {
   const server = await startOpenTestServer();
-  const asUrl = `http://localhost:${server.asPort}`;
+  const asUrl = `http://127.0.0.1:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
 
   try {
