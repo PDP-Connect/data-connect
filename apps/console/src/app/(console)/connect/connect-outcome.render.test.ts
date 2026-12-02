@@ -65,5 +65,46 @@ test("an approved outcome with no matching reading app borrows no other app's qu
   }));
   assert.ok(html.includes("Example can read your data now"), html);
   assert.ok(!html.includes("Ask it one of these."), html);
+  assert.ok(!html.includes("This page will show what it reads."), html);
   assert.ok(!html.includes("What it can read"), html);
+});
+test("an approved outcome names its own app and asks its questions even when another app was approved earlier", () => {
+  const base = buildAppPractice("several").apps.find((app) => app.state === "reading");
+  assert.ok(base);
+  const earlier = { ...base, name: "Earlier", clientIds: ["client-earlier"], hrefId: "grant-earlier" };
+  const requested = { ...base, name: "Requested", clientIds: ["client-requested"], hrefId: "grant-requested" };
+  const model = { apps: [earlier, requested], heldKinds: [], heldSources: [] };
+  const outcome = { state: "approved" as const, name: "Requested", address: null, clientId: "client-requested" };
+  const now = Date.now();
+  for (const latestRead of [undefined, { count: 2, sourceNames: ["Steam"], records: [], recordsFailed: false, now }]) {
+    const html = renderToStaticMarkup(React.createElement(ConnectView, {
+      origin: "http://localhost",
+      apps: [earlier, requested],
+      waited: ["client-earlier"],
+      appId: "claude-code",
+      heldKinds: outcomeHeldKinds(model, outcome),
+      latestRead,
+      outcome,
+    }));
+    assert.ok(html.includes("Requested"), html);
+    assert.ok(!html.includes("Earlier just read your data") && !html.includes("Earlier can read your data now"), html);
+  }
+});
+
+test("an approved outcome that cannot name its app lists no other app's access", () => {
+  const base = buildAppPractice("several").apps.find((app) => app.state === "reading");
+  assert.ok(base);
+  const earlier = { ...base, name: "Earlier", clientIds: ["client-earlier"], hrefId: "grant-earlier" };
+  const outcome = { state: "approved" as const, name: "Requested", address: null, clientId: null };
+  const html = renderToStaticMarkup(React.createElement(ConnectView, {
+    origin: "http://localhost",
+    apps: [earlier],
+    waited: ["client-earlier"],
+    appId: "claude-code",
+    heldKinds: [],
+    outcome,
+  }));
+  assert.ok(html.includes("Requested can read your data now"), html);
+  assert.ok(!html.includes("grant-earlier"), html);
+  assert.ok(!html.includes("This page will show what it reads"), html);
 });
