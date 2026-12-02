@@ -22,6 +22,7 @@
 // above at the level they were actually observed: in-browser behavior.
 
 import assert from "node:assert/strict";
+import "./helpers/configured-console-origin.ts";
 import { approvalCopies, approvalDuration, approvalLabels, unverifiedAppWarning } from "@pdpp/display";
 import { createHash, randomBytes, webcrypto } from "node:crypto";
 import { readFileSync } from "node:fs";

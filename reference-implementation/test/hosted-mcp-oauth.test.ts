@@ -4,6 +4,7 @@
 // biome-ignore-all lint/suspicious/useAwait: async helper wrappers preserve the existing test API and call-site behavior.
 
 import assert from "node:assert/strict";
+import "./helpers/configured-console-origin.ts";
 import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import http from "node:http";

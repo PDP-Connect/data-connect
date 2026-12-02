@@ -36,6 +36,7 @@ import {
 } from "./connector-instance-utils.ts";
 import { canonicalConnectorKey } from "./connector-key.ts";
 import { RUN_HISTORY_DEVICE_RUN_PROVENANCE_MIGRATION_ID } from "./postgres-migration-ledger.ts";
+import { rewriteRetiredSourceFieldActivation, rewriteRetiredSourceFieldManifest } from "./retired-source-field-migration.ts";
 import { RECORD_REJECTION_GENERATION, recordRejectionReplayKey } from "./record-rejection-replay-key.ts";
 import { SqliteDriver } from "./sqlite-driver.ts";
 import {
@@ -395,15 +396,19 @@ function resolveSqliteBusyTimeoutMs(
  * retry on top so we don't re-enter SQLite immediately after a busy
  * failure — backoff gives the sibling process time to finish closing.
  */
-const TRANSIENT_LOCK_CODES = new Set(["SQLITE_BUSY", "SQLITE_LOCKED", "SQLITE_BUSY_SNAPSHOT"]);
+// The whole BUSY and LOCKED result-code family, extended codes included
+// (SQLITE_BUSY_RECOVERY, SQLITE_BUSY_TIMEOUT, SQLITE_LOCKED_SHAREDCACHE, ...).
+const TRANSIENT_LOCK_CODE = /^SQLITE_(?:BUSY|LOCKED)(?:_[A-Z]+)*$/;
 
 export function isTransientSqliteLockError(err: unknown): boolean {
   if (!err) {
     return false;
   }
   const sqliteError = typeof err === "object" ? (err as SqliteErrorLike) : null;
-  if (sqliteError?.code && TRANSIENT_LOCK_CODES.has(sqliteError.code)) {
-    return true;
+  // An explicit SQLite code is definitive: a nontransient code is never
+  // retried because its message happens to mention a lock.
+  if (typeof sqliteError?.code === "string" && sqliteError.code.length > 0) {
+    return TRANSIENT_LOCK_CODE.test(sqliteError.code);
   }
   const message = typeof sqliteError?.message === "string" ? sqliteError.message : "";
   return message.includes("database is locked") || message.includes("database table is locked");
@@ -414,13 +419,17 @@ export function isTransientSqliteLockError(err: unknown): boolean {
  * Each attempt also observes the connection's busy_timeout; the backoff below
  * adds 1.5s across the default five attempts, not a wall-clock timeout itself.
  */
+const MAX_BUSY_RETRY_ATTEMPTS = 10;
+
 // Normalize the shared retry knobs for the busy-retry helpers. Defaults: 5
 // attempts, 100ms initial backoff doubling to a 1.5s ceiling. Clamps keep the
 // invariants the loop relies on (attempts >= 1, delays non-negative, ceiling
 // never below the floor).
 function normalizeBusyRetryOptions(opts: BusyRetryOptions): NormalizedBusyRetryOptions {
-  const maxAttempts =
-    typeof opts.maxAttempts === "number" && Number.isFinite(opts.maxAttempts) ? Math.max(1, opts.maxAttempts) : 5;
+  const maxAttempts = opts.maxAttempts ?? 5;
+  if (!Number.isInteger(maxAttempts) || maxAttempts < 1 || maxAttempts > MAX_BUSY_RETRY_ATTEMPTS) {
+    throw new RangeError(`maxAttempts must be an integer from 1 to ${MAX_BUSY_RETRY_ATTEMPTS}`);
+  }
   const initialDelayMs =
     typeof opts.initialDelayMs === "number" && Number.isFinite(opts.initialDelayMs)
       ? Math.max(0, opts.initialDelayMs)
@@ -502,7 +511,7 @@ export function runWithSqliteBusyRetrySync<T>(fn: () => T, opts: BusyRetryOption
   }
 }
 
-export function runWithSqliteBusyRetry<T>(fn: () => T | Promise<T>, opts: BusyRetryOptions = {}): Promise<T> {
+export async function runWithSqliteBusyRetry<T>(fn: () => T | Promise<T>, opts: BusyRetryOptions = {}): Promise<T> {
   const cfg = normalizeBusyRetryOptions(opts);
   const sleep = selectBusyRetryWait(opts, false);
 
@@ -559,6 +568,14 @@ CREATE TABLE IF NOT EXISTS connector_activations (
   repair_reason TEXT,
   repair_error_json TEXT,
   updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS connector_activation_source_identity_evidence (
+  connector_id TEXT NOT NULL,
+  old_activation_id TEXT NOT NULL,
+  canonical_manifest_json TEXT NOT NULL,
+  preserved_at TEXT NOT NULL,
+  PRIMARY KEY (connector_id, old_activation_id)
 );
 
 CREATE TABLE IF NOT EXISTS connector_install_catalog_state (
@@ -6206,6 +6223,58 @@ function migrateSpineEventsConnectorInstanceIdBackfill(
  * pages answer a cost this table does not have. The COMPLETE receipt skips it
  * on later boots.
  */
+const RETIRED_SOURCE_FIELD_MIGRATION_ID = "retired_collection_source_ids_v1";
+
+function migrateRetiredCollectionSourceField(raw: SqliteDatabase): void {
+  const done = raw
+    .prepare("SELECT 1 FROM storage_migration_ledger WHERE migration_id=? AND status='complete'")
+    .get(RETIRED_SOURCE_FIELD_MIGRATION_ID);
+  if (done) return;
+  if (!raw.prepare(`SELECT 1 FROM connectors UNION ALL SELECT 1 FROM connector_activations
+      UNION ALL SELECT 1 FROM connector_installs LIMIT 1`).get()) return;
+  raw.transaction(() => {
+    const now = new Date().toISOString();
+    let changedRows = 0;
+    for (const row of raw.prepare("SELECT connector_id,manifest FROM connectors ORDER BY connector_id")
+      .all<{ connector_id: string; manifest: string }>()) {
+      const rewritten = rewriteRetiredSourceFieldManifest(row.manifest);
+      if (rewritten !== row.manifest) {
+        raw.prepare("UPDATE connectors SET manifest=? WHERE connector_id=?").run(rewritten, row.connector_id);
+        changedRows += 1;
+      }
+    }
+    for (const row of raw.prepare("SELECT connector_id,record_json FROM connector_installs ORDER BY connector_id")
+      .all<{ connector_id: string; record_json: string }>()) {
+      const record = JSON.parse(row.record_json) as Record<string, unknown>;
+      if (record.manifest && typeof record.manifest === "object") {
+        const before = JSON.stringify(record.manifest);
+        const rewritten = rewriteRetiredSourceFieldManifest(before);
+        if (rewritten !== before) {
+          raw.prepare("UPDATE connector_installs SET record_json=? WHERE connector_id=?")
+            .run(JSON.stringify({ ...record, manifest: JSON.parse(rewritten) }), row.connector_id);
+          changedRows += 1;
+        }
+      }
+    }
+    for (const row of raw.prepare("SELECT connector_id,record_json,canonical_manifest_json,activation_id FROM connector_activations ORDER BY connector_id")
+      .all<{ connector_id: string; record_json: string; canonical_manifest_json: string; activation_id: string }>()) {
+      const next = rewriteRetiredSourceFieldActivation(row.record_json, row.canonical_manifest_json);
+      if (!next.changed) continue;
+      raw.prepare(`INSERT OR IGNORE INTO connector_activation_source_identity_evidence
+        (connector_id,old_activation_id,canonical_manifest_json,preserved_at) VALUES(?,?,?,?)`)
+        .run(row.connector_id, row.activation_id, next.oldCanonicalManifestJson, now);
+      raw.prepare(`UPDATE connector_activations SET record_json=?,canonical_manifest_json=?,manifest_revision=?,activation_id=?
+        WHERE connector_id=? AND activation_id=?`)
+        .run(next.recordJson, next.canonicalManifestJson, next.manifestRevision, next.activationId, row.connector_id, row.activation_id);
+      changedRows += 1;
+    }
+    raw.prepare(`INSERT INTO storage_migration_ledger(migration_id,status,attempt_count,changed_rows,started_at,updated_at,completed_at)
+      VALUES(?,'complete',1,?,?,?,?) ON CONFLICT(migration_id) DO UPDATE SET status='complete',attempt_count=attempt_count+1,
+      changed_rows=excluded.changed_rows,updated_at=excluded.updated_at,completed_at=excluded.completed_at`)
+      .run(RETIRED_SOURCE_FIELD_MIGRATION_ID, changedRows, now, now, now);
+  }).immediate();
+}
+
 function migrateRunHistoryDeviceRunProvenance(raw: SqliteDatabase): void {
   if (!(tableColumns(raw, "run_history").length && hasTableColumn(raw, "spine_events", "connector_instance_id"))) {
     return;
@@ -7057,6 +7126,7 @@ CREATE INDEX IF NOT EXISTS idx_blob_bindings_record ON blob_bindings(connector_i
   // connector-summary-read-model.ts exactly: `data.connector_instance_id`
   // first, then `data.connection_id`.
   migrateSpineEventsConnectorInstanceIdBackfill(raw, opts);
+  migrateRetiredCollectionSourceField(raw);
   migrateRunHistoryDeviceRunProvenance(raw);
   // Index gives us a fast lookup-by-approval-id and approximates the
   // UNIQUE constraint on the column (the inline CREATE TABLE form
