@@ -3810,12 +3810,15 @@ export async function abandonBrowserEnrollmentShell(
 }
 
 export type { SyncHistory, SyncHistoryInput, SyncDay, SyncEntry, SyncOutcome } from "pdpp-reference-implementation/sync-history";
-export type { AppHistory, AppHistoryInput, AppReadDay, AppReadEntry, AccessChange } from "pdpp-reference-implementation/app-history";
+export type { AppHistory, AppHistoryInput, AppReadDay, AppReadEntry, AppLastRead, AccessChange } from "pdpp-reference-implementation/app-history";
 export async function listSyncHistory(input: import("pdpp-reference-implementation/sync-history").SyncHistoryInput): Promise<import("pdpp-reference-implementation/sync-history").SyncHistory> {
   return await refFetch(`/_ref/sync-history?${historyQuery(input)}`) as import("pdpp-reference-implementation/sync-history").SyncHistory;
 }
 export async function listAppHistory(input: import("pdpp-reference-implementation/app-history").AppHistoryInput): Promise<import("pdpp-reference-implementation/app-history").AppHistory> {
   return await refFetch(`/_ref/app-history?${historyQuery(input)}`) as import("pdpp-reference-implementation/app-history").AppHistory;
+}
+export async function listAppLastReads(input: import("pdpp-reference-implementation/app-history").AppHistoryInput): Promise<import("pdpp-reference-implementation/app-history").AppLastRead[]> {
+  return await refFetch(`/_ref/app-history/last-read?${historyQuery(input)}`) as import("pdpp-reference-implementation/app-history").AppLastRead[];
 }
 export async function listRecentAppRecords(input: import("pdpp-reference-implementation/app-history").AppReadScope): Promise<import("pdpp-reference-implementation/app-history").RecentAppRecords> {
   return await refFetch(`/_ref/app-history/records?${historyQuery(input)}`) as import("pdpp-reference-implementation/app-history").RecentAppRecords;

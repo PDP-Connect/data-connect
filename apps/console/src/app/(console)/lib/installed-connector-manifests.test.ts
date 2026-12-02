@@ -127,6 +127,8 @@ test("Apps shows one manifest outage notice and keeps the grant and pending requ
         return Response.json({ object: "list", data: [], has_more: false });
       case "/_ref/app-history":
         return Response.json({ mode: "days", data: [] });
+      case "/_ref/app-history/last-read":
+        return Response.json([]);
       case "/_ref/connector-manifests":
         return new Response(null, { status: 503 });
       default:
@@ -166,6 +168,8 @@ for (const [id, state, name = "Practice Notebook", refusedByOwner = true] of [
           return new Response(null, { status: 204 });
         case "/_ref/app-history":
           return Response.json({ mode: "days", data: [] });
+        case "/_ref/app-history/last-read":
+          return Response.json([]);
         case "/_ref/app-access":
         case "/_ref/approvals":
         case "/_ref/connectors":

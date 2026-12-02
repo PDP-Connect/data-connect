@@ -128,10 +128,52 @@ async function check(backend: "sqlite" | "postgres") {
     assert.ok(grouping);
     assert.notEqual(grouping.values[0],"1970-01-01T00:00:00.000Z","page grouping must use the selected day range");
   }
+  for (const [id, client, status, expires] of [["active_g", "grant_app", "active", null], ["revoked_g", "revoked_app", "revoked", null], ["expired_g", "expired_app", "active", "2025-01-01T00:00:00.000Z"]] as const) {
+    await write(`INSERT INTO grants(grant_id,subject_id,client_id,grant_json,access_mode,status,issued_at,expires_at)
+      VALUES (?,'owner',?,'{}','continuous',?,'2024-01-01T00:00:00.000Z',?)`, [id,client,status,expires]);
+  }
+  for (const [id, seq, client, grant, actor] of [
+    ["former_read",3001,"former_app",null,"former_app"], ["grant_read",3002,null,"active_g","grant_app"],
+    ["revoked_read",3003,"revoked_app","revoked_g","revoked_app"], ["expired_read",3004,"expired_app","expired_g","expired_app"],
+    ["owner_read",3005,"pdpp-polyfill-owner-bootstrap",null,"owner"], ["missing_client",3006,null,null,"unknown"],
+    ["console_read",3007,"dataconnect-console",null,"console"],
+    ["client_without_grant",3008,"grant_app",null,"grant_app"],
+  ] as const) {
+    await write(`INSERT INTO spine_events(event_id,event_seq,event_type,occurred_at,recorded_at,scenario_id,trace_id,
+      actor_type,actor_id,subject_id,object_type,object_id,status,client_id,grant_id,source_kind,source_id,data_json,version)
+      VALUES (?,?,'disclosure.served','2026-11-29T12:00:00.000Z','2026-11-29T12:00:00.000Z','test',?,'client',?,'owner','query','q','succeeded',?,?,'connector','mail',?,'1')`,
+      [id,seq,id,actor,client,grant,JSON.stringify({query_shape:"record_list"})]);
+  }
+  await write("UPDATE spine_events SET occurred_at='2026-11-28T12:00:00.000Z' WHERE event_id='grant_read'",[]);
+  const allReads = await readAppHistory("owner",range,backend);
+  if (allReads.mode !== "days") throw Error("mode");
+  const expectedReads = new Map<string,{client_id:string;last_at:string|null;sources:Map<string,{source_id:string;source_kind:string|null;connection_id:string|null;last_at:string|null}>}>();
+  for (const row of allReads.data) {
+    if (row.client_id === "pdpp-polyfill-owner-bootstrap") continue;
+    let app = expectedReads.get(row.client_id);
+    if (!app) { app = {client_id:row.client_id,last_at:null,sources:new Map()}; expectedReads.set(row.client_id,app); }
+    if (row.last_at && row.last_at > (app.last_at ?? "")) app.last_at=row.last_at;
+    for (const source of row.sources) {
+      const key=JSON.stringify([source.source_id,source.source_kind,source.connection_id]);
+      const old=app.sources.get(key);
+      if (!old || (source.last_at ?? "") > (old.last_at ?? "")) app.sources.set(key,{source_id:source.source_id,source_kind:source.source_kind,connection_id:source.connection_id,last_at:source.last_at ?? null});
+    }
+  }
+  const normalize = (rows: {client_id:string;last_at:string|null;sources:{source_id:string;source_kind:string|null;connection_id:string|null;last_at:string|null}[]}[]) => rows.map(row=>({...row,sources:[...row.sources].sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)))})).sort((a,b)=>a.client_id.localeCompare(b.client_id));
+  const expected = normalize([...expectedReads.values()].filter(row=>row.last_at).map(row=>({...row,sources:[...row.sources.values()]})));
+  for (const client of ["former_app","grant_app","revoked_app","expired_app"]) assert.ok(expected.some(row=>row.client_id===client));
+  assert.equal(expected.find(row=>row.client_id==="grant_app")?.last_at,"2026-11-29T12:00:00.000Z");
+  assert.ok(!expected.some(row=>["pdpp-polyfill-owner-bootstrap","dataconnect-console"].includes(row.client_id)));
+  const lastReadModule = await import("../lib/app-history.ts") as unknown as {readAppLastReads: (subject:string,input:typeof range,backend:"sqlite"|"postgres")=>Promise<typeof expected>};
+  assert.deepEqual(normalize(await lastReadModule.readAppLastReads("owner",range,backend)),expected);
 }
 test("SQLite app days exclude discovery, retain unknown source reads and separate permission refusals", async () => {
   initDb();
-  try { await fixture(async (sql, values) => getDb().prepare(sql).run(...values)); await check("sqlite"); }
+  try {
+    const index = getDb().prepare("SELECT sql FROM sqlite_master WHERE type='index' AND name='idx_spine_events_client_read_time'").get() as {sql:string}|undefined;
+    assert.match(index?.sql ?? "", /client_id, occurred_at DESC/);
+    await fixture(async (sql, values) => getDb().prepare(sql).run(...values)); await check("sqlite");
+  }
   finally { closeDb(); }
 });
 test("Postgres app days and single reads match the SQLite fixture", { skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset" }, async () => {
@@ -143,6 +185,8 @@ test("Postgres app days and single reads match the SQLite fixture", { skip: conf
       for (const type of ["disclosure.served", "query.rejected", "consent.approved", "consent.denied", "grant.issued", "grant.revoked", "grant_package.issued", "grant_package.revoked", "client.deleted"]) {
         assert.ok(index.rows[0]?.indexdef.includes(type), `missing ${type} from activity index`);
       }
+      const lastIndex = await postgresQuery<{indexdef:string}>("SELECT indexdef FROM pg_indexes WHERE schemaname=current_schema() AND indexname='idx_pg_spine_events_client_read_time'");
+      assert.match(lastIndex.rows[0]?.indexdef ?? "", /client_id, occurred_at DESC/);
       await fixture(async (sql, values) => { let n = 0; return postgresQuery(sql.replaceAll("?", () => `$${++n}`), values); });
       await check("postgres");
     });

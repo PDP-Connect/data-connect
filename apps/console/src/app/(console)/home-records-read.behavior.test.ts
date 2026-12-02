@@ -26,7 +26,7 @@ mock.module(new URL("./lib/data-source.ts", import.meta.url).href, { exports: { 
     return { data: timelineEmpty ? [] : [{ record_id: "record-1" }], has_more: false };
   },
 } } });
-mock.module(new URL("./lib/ref-client.ts", import.meta.url).href, { exports: { listAppAccess: async () => list(), listOwnerIssuedClients: async () => list() } });
+mock.module(new URL("./lib/ref-client.ts", import.meta.url).href, { exports: { listAppAccess: async () => list(), listAppLastReads: async () => [], listOwnerIssuedClients: async () => list() } });
 mock.module(new URL("./components/connector-summary-page.tsx", import.meta.url).href, { exports: {
   loadConnectorSummaryPage: async () => { if (blocked === "sources") await gate; return { kind: "ok", items: [{ connection_id: "account-1" }], hasMore: false }; },
 } });

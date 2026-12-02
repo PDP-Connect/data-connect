@@ -11,7 +11,8 @@ import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../ser
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { removeAppAccess } from "../lib/remove-app-access.ts";
 import { revokeGrant, revokeGrantPackage, requirePersistedGrantState } from "../server/auth.ts";
-import { isLoopbackHost, projectAppAccess, type AppAccess } from "../lib/app-access.ts";
+import { attachGrantLastReads, isLoopbackHost, projectAppAccess, type AppAccess, type AppAccessEventRow } from "../lib/app-access.ts";
+import { readAppReadingProjection } from "../lib/app-history.ts";
 import { createCimdDocument, createHostedMcpGrantPackage } from "../server/auth.ts";
 import { createSqliteConsentDeviceAuthDriver } from "./helpers/sqlite-consent-device-auth-driver.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
@@ -354,10 +355,11 @@ test("Postgres app access equals SQLite for the same persisted fixtures", {
           FROM spine_events e WHERE e.grant_id = g.grant_id
             AND e.event_type IN ('disclosure.served', 'grant.revoked') GROUP BY e.connector_instance_id
         ) reads WHERE g.subject_id = $1`, values);
-      const current = await postgresQuery(APP_ACCESS_EVENTS_SQL, values);
+      const current = await postgresQuery<AppAccessEventRow>(APP_ACCESS_EVENTS_SQL, values);
+      const reading = await readAppReadingProjection("owner_apps",{first:"0001-01-01",last:"9999-12-30",offset:0},"postgres");
       assert.ok(current.rows.length > 0);
       const sorted = (rows: unknown[]) => rows.sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
-      assert.deepEqual(sorted(current.rows), sorted(old.rows));
+      assert.deepEqual(sorted(attachGrantLastReads(current.rows,reading.grants)), sorted(old.rows));
     },
   );
 });

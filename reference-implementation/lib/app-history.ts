@@ -1,6 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { CONSOLE_OWNER_CLIENT_ID } from "../server/reference-local-defaults.ts";
+import { CONSOLE_OWNER_CLIENT_ID, LEGACY_POLYFILL_OWNER_CLIENT_ID } from "../server/reference-local-defaults.ts";
 import { jsonObject, type AppAccess } from "./app-access.ts";
 import { decodeHistoryPageCursor, HistoryInputError, historyBackend, historyBounds, historyDaySql, historyLimit, historyPage, historyRows, type HistoryQuery, type HistoryBackend, type HistoryInput, type HistoryList } from "./history-query.ts";
 export interface AppHistoryInput extends HistoryInput { client_ids?: string[] }
@@ -23,6 +23,10 @@ export interface AppReadEntry {
   refused: boolean; reason: string | null;
 }
 export type AppHistory = (HistoryList<AppReadDay, "days"> & { changes: AccessChange[]; identities: AppAccess[] }) | (HistoryList<AppReadEntry, "reads"> & { discovery?: AppReadEntry[] });
+export interface AppLastRead {
+  client_id: string; last_at: string | null;
+  sources: { source_id: string; source_kind: string | null; connection_id: string | null; last_at: string | null }[];
+}
 /** Discovery describes available data rather than disclosing its contents. */
 export const DISCOVERY_SHAPES = ["schema", "stream_list", "connector_list", "stream_metadata"] as const;
 export const PERMISSION_REFUSALS = ["grant_invalid", "grant_revoked", "grant_expired", "field_not_granted", "grant_stream_not_allowed"] as const;
@@ -174,6 +178,59 @@ export async function readAppHistory(subjectId: string, input: AppHistoryInput, 
   const hasMore=selected.length<eligible.length;
   return { mode:"days", identities, data:allData.filter(row=>selected.includes(row.day)),changes:decisions.filter(row=>selected.includes(row.day)),has_more:hasMore,next_cursor:null,
     ...(input.days ? {first_day:dates.at(-1) ?? null,before_day:hasMore ? selected.at(-1) ?? null : null} : {}) };
+}
+
+/** Latest disclosed read per app, with source timestamps for the Apps page. */
+export async function readAppReadingProjection(subjectId: string, input: AppHistoryInput, backend: HistoryBackend = historyBackend(), query?: HistoryQuery): Promise<{apps: AppLastRead[]; grants: {grant_id:string; connector_instance_id:string|null; last_read_at:string}[]}> {
+  const {client,source,sourceKind,connection,shape,values,where,from} = appHistorySql(input,backend,subjectId);
+  const eligible = `e.event_type='disclosure.served' AND coalesce(${shape},'') NOT IN (${DISCOVERY_SHAPES.map(value=>`'${value}'`).join(",")})`;
+  // The direct-client branch can seek the partial (client_id, occurred_at)
+  // index. Older events without client attribution fall back through grants.
+  const latest = await historyRows<{client_id:string;direct_at:string|null;fallback_at:string|null}>(`WITH clients AS MATERIALIZED (
+    SELECT client_id FROM grants WHERE subject_id=? AND client_id IS NOT NULL
+    UNION SELECT DISTINCT client_id FROM spine_events WHERE event_type='disclosure.served' AND client_id IS NOT NULL
+  ), fallback AS MATERIALIZED (
+    SELECT g.client_id, MAX(e.occurred_at) AS last_at ${from}
+    WHERE ${where} AND ${eligible} AND e.client_id IS NULL GROUP BY g.client_id
+  ) SELECT c.client_id, (SELECT e.occurred_at ${from} WHERE ${where} AND ${eligible}
+    AND e.client_id=c.client_id AND e.client_id IS NOT NULL ORDER BY e.occurred_at DESC LIMIT 1) AS direct_at,
+    fallback.last_at AS fallback_at FROM clients c LEFT JOIN fallback ON fallback.client_id=c.client_id
+    WHERE c.client_id<>? AND c.client_id<>?`,
+    [subjectId,...values,...values,CONSOLE_OWNER_CLIENT_ID,LEGACY_POLYFILL_OWNER_CLIENT_ID],backend,query);
+  const [first,end] = historyBounds(input);
+  let appScope = `${client} IS NOT NULL AND ${client}<>? AND ${client}<>?`;
+  const sourceValues: unknown[] = [CONSOLE_OWNER_CLIENT_ID,LEGACY_POLYFILL_OWNER_CLIENT_ID];
+  if (input.client_ids?.length) { appScope += ` AND ${client} IN (${input.client_ids.map(()=>"?").join(",")})`; sourceValues.push(...input.client_ids); }
+  if (input.connection_id) { appScope += ` AND (${source}=? OR ${connection}=?)`; sourceValues.push(input.connection_id,input.connection_id); }
+  const sourceSql = (clientPredicate: string) => `SELECT ${client} AS client_id, ${source} AS source_id, ${sourceKind} AS source_kind,
+    ${connection} AS connection_id, e.grant_id, e.connector_instance_id AS event_connection, g.subject_id AS grant_subject,
+    MAX(CASE WHEN ${eligible} AND ${appScope} THEN e.occurred_at END) AS last_at, MAX(e.occurred_at) AS grant_at ${from}
+    WHERE e.occurred_at>=? AND e.occurred_at<? AND (e.subject_id=? OR g.subject_id=?) AND e.event_type='disclosure.served' AND ${clientPredicate}
+    GROUP BY ${client}, ${source}, ${sourceKind}, ${connection}, e.grant_id, e.connector_instance_id, g.subject_id`;
+  const sourceParams=[...sourceValues,first,end,subjectId,subjectId];
+  const rows = await historyRows<{client_id:string|null;source_id:string|null;source_kind:string|null;connection_id:string|null;grant_id:string|null;event_connection:string|null;grant_subject:string|null;last_at:string|null;grant_at:string}>(
+    backend === "sqlite" ? `${sourceSql("e.client_id IS NOT NULL")} UNION ALL ${sourceSql("e.client_id IS NULL AND e.grant_id IS NOT NULL")}` : sourceSql("1=1"),
+    backend === "sqlite" ? [...sourceParams,...sourceParams] : sourceParams,backend,query);
+  const apps = new Map(latest.map(row=>({client_id:row.client_id,last_at:[row.direct_at,row.fallback_at].filter((at): at is string=>Boolean(at)).sort().at(-1) ?? null,sources:[]} as AppLastRead)).filter(row=>row.last_at).map(row=>[row.client_id,row]));
+  const grants = new Map<string,{grant_id:string;connector_instance_id:string|null;last_read_at:string}>();
+  for (const row of rows) {
+    if (row.grant_id && row.grant_subject === subjectId) {
+      const key=JSON.stringify([row.grant_id,row.event_connection]);
+      const existing=grants.get(key);
+      if (!existing || row.grant_at > existing.last_read_at) grants.set(key,{grant_id:row.grant_id,connector_instance_id:row.event_connection,last_read_at:row.grant_at});
+    }
+    if (row.client_id && row.source_id && row.last_at) {
+      const sources=apps.get(row.client_id)?.sources;
+      const existing=sources?.find(source=>source.source_id===row.source_id && source.source_kind===row.source_kind && source.connection_id===row.connection_id);
+      if (existing && row.last_at > (existing.last_at ?? "")) existing.last_at=row.last_at;
+      else if (!existing) sources?.push({source_id:row.source_id,source_kind:row.source_kind,connection_id:row.connection_id,last_at:row.last_at});
+    }
+  }
+  return {apps:[...apps.values()],grants:[...grants.values()]};
+}
+
+export async function readAppLastReads(subjectId: string, input: AppHistoryInput, backend: HistoryBackend = historyBackend(), query?: HistoryQuery): Promise<AppLastRead[]> {
+  return (await readAppReadingProjection(subjectId,input,backend,query)).apps;
 }
 
 export const READ_RECORD_SAMPLE_LIMIT = 12;

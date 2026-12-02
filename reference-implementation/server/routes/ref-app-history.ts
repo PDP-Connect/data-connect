@@ -1,9 +1,17 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { readAppHistory, readRecentAppRecords } from "../../lib/app-history.ts";
+import { readAppHistory, readAppLastReads, readRecentAppRecords } from "../../lib/app-history.ts";
 import { HistoryInputError } from "../../lib/history-query.ts";
 import { parseHistoryInput, type HistoryRequest, type HistoryResponse, type HistoryRouteApp, type HistoryRouteContext } from "./ref-sync-history.ts";
 export function mountRefAppHistory(app: HistoryRouteApp, ctx: HistoryRouteContext & { ownerSubjectId: (req: HistoryRequest) => string }): void {
+  app.get("/_ref/app-history/last-read", ctx.requireOwnerSession, async (req: HistoryRequest, res: HistoryResponse) => {
+    try {
+      return res.json(await readAppLastReads(ctx.ownerSubjectId(req), parseHistoryInput(req.query ?? {})));
+    } catch (error) {
+      if (error instanceof HistoryInputError) return ctx.pdppError(res, 400, "invalid_request", error.message);
+      return ctx.handleError(res, error);
+    }
+  });
   app.get("/_ref/app-history", ctx.requireOwnerSession, async (req: HistoryRequest, res: HistoryResponse) => {
     try {
       const input = parseHistoryInput(req.query ?? {});

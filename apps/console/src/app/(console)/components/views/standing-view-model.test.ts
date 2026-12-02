@@ -1188,6 +1188,12 @@ test("Home uses the successful app-scoped read time and gives denied-only apps n
   assert.equal(data.apps.find((app) => app.name === "Atlas")?.lastRead, "2 hours ago");
   assert.equal(data.apps.find((app) => app.name === "Beacon")?.lastRead, null);
 });
+test("Home uses the same later client-attributed read as Apps even without a grant on that read", () => {
+  const inputs = base({grants:[grant("a","Atlas")]});
+  const lastReads = [{client_id:"Atlas",last_at:"2026-11-24T11:30:00.000Z",sources:[]}];
+  const data = buildHomeViewModel({...inputs,lastReads});
+  assert.equal(data.apps.find(app=>app.name==="Atlas")?.lastRead,"30 minutes ago");
+});
 test("Home never names apps from opaque or URL identifiers and stopped access is not readable", () => {
   for (const id of ["client_8f7150a998", "https://untrusted.example/oauth/client"]) {
     const inputs = base({ grants: [grant("g", id)] });
