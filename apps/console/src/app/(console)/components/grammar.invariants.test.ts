@@ -214,10 +214,13 @@ function rawCssFontSizes(source: string): string[] {
 	return [...withoutComments.matchAll(/font-size\s*:\s*([^;}]+)/gim)]
 		.map((match) => match[1]?.trim() ?? "")
 		.filter(
-			(value) =>
-				!/^(?:var|calc|clamp|min|max)\s*\(|^(?:inherit|initial|unset|revert)\b/i.test(
-					value,
-				),
+			(value) => {
+				if (/^(?:var|inherit|initial|unset|revert)\b/i.test(value)) return false;
+				if (/^(?:calc|clamp|min|max)\s*\(/i.test(value)) {
+					return /(?:\d|\.)\s*(?:px|rem|em|%|vw|vh|ch|ex)\b/i.test(value);
+				}
+				return true;
+			},
 		)
 		.map((value) => `font-size: ${value}`);
 }
@@ -423,10 +426,16 @@ test("the no-hand-set-style matchers catch bad values and allow tokens", () => {
 		rawCssFontSizes(".good { font-size: var(--text-body); }"),
 		[],
 	);
+	assert.deepEqual(rawCssFontSizes(".bad { font-size: clamp(1rem, 2vw, 2rem); }"), [
+		"font-size: clamp(1rem, 2vw, 2rem)",
+	]);
+	assert.deepEqual(rawCssFontSizes(".good { font-size: clamp(var(--text-small), var(--text-body), var(--text-title)); }"), []);
 	assert.deepEqual(jsxHexColorValues('<svg fill={"#123456"} />'), [
 		'fill={"#123456"}',
 	]);
 	assert.deepEqual(jsxHexColorValues("<svg fill={computedColor} />"), []);
+	assert.equal(staticInlineStyleElements("fixture.tsx", '<div style={{ color: "red" }} />').length, 1);
+	assert.deepEqual(staticInlineStyleElements("fixture.tsx", '<div style={{ color: colorToken }} />'), []);
 });
 
 test("what each page reaches adds no more margins, font sizes, lists without Row, folds or filled buttons than its budget", () => {

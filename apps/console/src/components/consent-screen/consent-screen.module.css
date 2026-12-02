@@ -524,12 +524,7 @@
     position: static;
   }
   .decisionDock {
-    position: fixed;
-    z-index: 10;
-    right: 0;
-    bottom: 0;
-    left: 0;
-    top: auto;
+    position: static;
     gap: var(--scale-8);
     padding: 0.625rem 1rem calc(0.625rem + env(safe-area-inset-bottom));
     border: 0;
@@ -549,10 +544,10 @@
 }
 
 /* Consent controls keep their tap area and scroll clearance at every width. */
-.page { --consent-bar-height: 0px; padding-bottom: var(--consent-bar-height); gap: var(--scale-20); }
+.page { gap: var(--scale-20); }
 .page :global(.rr-g-page) { gap: var(--scale-20); }
 .page :global(.rr-g-page__body) { gap: var(--scale-24); }
-.page :global(.rr-g-page__submit[data-sticky]) { position: fixed; bottom: 0; left: 0; right: 0; width: 100%; max-width: none; padding: var(--scale-12) var(--scale-16); z-index: 10; background: var(--background); border-top: var(--scale-1) solid var(--border); }
+.page :global(.rr-g-page__submit[data-sticky]) { position: sticky; bottom: 0; width: 100%; max-width: none; padding: var(--scale-12) var(--scale-16); z-index: 10; background: var(--background); border-top: var(--scale-1) solid var(--border); }
 .page :global(.rr-g-page__head) { gap: var(--scale-8); }
 /* Keep approval type roles above the primitive sheet when Next loads it later. */
 .page :global(.pdpp-btn) { font-size: var(--approval-control-size); font-weight: var(--approval-control-weight); }
@@ -560,7 +555,7 @@
 .page :global(input:not([type=checkbox])) { min-height: var(--scale-44); }
 .page :global(summary), .page :global(button), .page :global(a) { min-height: var(--scale-44); }
 .page :global(summary), .page :global(a) { align-content: center; }
-.page :global(input), .page :global(summary), .page :global(button), .page :global(a), .sourceLabel { scroll-margin-block: var(--scale-16) calc(var(--consent-bar-height) + var(--scale-16)); }
+.page :global(input), .page :global(summary), .page :global(button), .page :global(a), .sourceLabel { scroll-margin-block: var(--scale-16); }
 .identity { display: flex; flex-direction: column; gap: var(--scale-8); }
 .identityWarning { font-size: var(--text-body); color: var(--foreground); }
 .decision { display: flex; flex-direction: column; gap: var(--scale-8); }
