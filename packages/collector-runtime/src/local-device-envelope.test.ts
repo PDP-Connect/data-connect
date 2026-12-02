@@ -242,10 +242,15 @@ test("local-device batch identity agrees with every envelope", () => {
   assert.equal(valid.batch_seq, envelopeFixture.batchSeq);
   assert.equal(valid.connector_id, envelopeFixture.connectorId);
   assert.equal(valid.device_id, envelopeFixture.deviceId);
-  for (const mismatch of [{ batchId: "different-batch" }, { batchSeq: 2 }]) {
+  for (const [mismatch, field] of [
+    [{ batchId: "different-batch" }, "batchId"],
+    [{ batchSeq: 2 }, "batchSeq"],
+    [{ connectorId: "different-connector" }, "connectorId"],
+    [{ deviceId: "different-device" }, "deviceId"],
+  ] as const) {
     assert.throws(
       () => buildLocalDeviceIngestBatchRequest({ ...batch, ...mismatch }),
-      /batch (batchId|batchSeq) must match every record envelope/
+      { message: `batch ${field} must match every record envelope` }
     );
   }
   assert.equal(valid.body_hash, hashCanonicalJson([first]));
