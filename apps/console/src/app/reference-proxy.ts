@@ -1,10 +1,10 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { existsSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { isIP } from "node:net";
 import { SERVICE_CHALLENGE_PATH } from "pdpp-reference-implementation/reachability-service-challenge";
+import { referenceHasStarted } from "./(console)/lib/reference-ready.ts";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -110,11 +110,6 @@ function buildResponseHeaders(headers: Headers): Headers {
   nextHeaders.delete("content-length");
   nextHeaders.delete("content-encoding");
   return nextHeaders;
-}
-
-function referenceHasStarted(): boolean {
-  const readyFile = process.env.PDPP_REFERENCE_READY_FILE?.trim();
-  return !readyFile || existsSync(readyFile);
 }
 
 function acceptsHtml(request: Request): boolean {
