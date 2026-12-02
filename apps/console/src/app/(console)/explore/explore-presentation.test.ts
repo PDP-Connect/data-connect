@@ -12,6 +12,8 @@ import {
   exploreDataSourceRows,
   exploreKindLabel,
   exploreRecordRow,
+  exploreResultsLine,
+  exploreScopeWords,
   exploreRecordTime,
   exploreRecordTitle,
   EXPLORE_EMPTY_MESSAGE,
@@ -148,4 +150,18 @@ test("record names reject placeholders, identifiers and field-name values", () =
     assert.equal(exploreRecordTitle({ stream: "user_stats", preview: {kind: "generic", title} }), "User stats");
   }
   assert.equal(exploreRecordTitle({stream: "user", preview: {kind: "generic", fields: [{name: "login", label: "Login", value: "login"}]}}), "User");
+});
+
+test("exploreScopeWords names the chosen kind and source in words", () => {
+  const connections = [{ connectionId: "c1", displayName: "Gmail" }];
+  const none = { connections, excludeConnectionIds: [], excludeStreams: [], selectedConnectionIds: [], selectedStreams: [] };
+  assert.equal(exploreScopeWords(none), null);
+  assert.equal(exploreScopeWords({ ...none, selectedStreams: ["message_bodies"], selectedConnectionIds: ["c1"] }), "Message bodies · Gmail");
+  assert.equal(exploreScopeWords({ ...none, excludeStreams: ["labels"] }), "Not Labels");
+});
+
+test("exploreResultsLine never invents a total", () => {
+  assert.equal(exploreResultsLine({ kind: "filtered_exact", total: 1 } as never, 1), "1 result");
+  assert.equal(exploreResultsLine({ kind: "relevance_bounded", total: 40 } as never, 10), "Top 10 of 40 results");
+  assert.equal(exploreResultsLine({ kind: "keyword_pageable", has_more: true } as never, 20), "20 or more results");
 });
