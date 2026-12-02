@@ -79,7 +79,7 @@ export function ReenrollButton({
         </div>
 
         <div>
-          <div className="pdpp-eyebrow text-muted-foreground">2. Start collection</div>
+          <div className="pdpp-eyebrow text-muted-foreground">2. Start syncing</div>
           <div className="rounded-md border border-border/70 bg-muted/30 p-3">
             <div className="flex min-w-0 items-baseline justify-between gap-2">
               <div className="pdpp-caption text-muted-foreground">

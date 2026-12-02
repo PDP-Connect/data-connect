@@ -62,7 +62,7 @@ export const programCopy = {
   waiting: "Waiting for it to check in…",
   checkedIn: (name: string) => `${name} checked in.`,
   seeData: "See your data",
-  startStep: "Then start collecting:",
+  startStep: "Then start syncing:",
 } as const;
 
 export interface SetupLink {

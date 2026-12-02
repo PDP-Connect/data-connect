@@ -18,10 +18,13 @@ import { Field } from "../../components/field.tsx";
 import { Row, RowGroup } from "../../components/row.tsx";
 import { StateMark } from "../../components/state-mark.tsx";
 import { Button } from "../../components/button.tsx";
+import { dataHomePhrase, type DataHome } from "../add/data-home.ts";
+import { REMOVE_KEEP_LABEL } from "../sources-copy.ts";
 
 interface Props {
 	/** Which part to draw: the reset row (in Manage), the Remove group, or both (default). */
 	section?: "manage" | "remove" | "both";
+	dataHome?: DataHome;
 	activeRunId?: string | null;
 	connectionId: string | null;
 	displayName: string;
@@ -38,7 +41,6 @@ interface Props {
 	initialDialog?: "reset" | "disconnect" | "delete";
 }
 
-export const REMOVE_KEEP_LABEL = "Remove the connection only";
 /** The radio for the safe default; the button that follows it keeps `REMOVE_KEEP_LABEL`. */
 export const REMOVE_KEEP_CHOICE = "Keep its saved records";
 export const REMOVE_ERASE_LABEL = "Also delete its saved records";
@@ -48,13 +50,14 @@ export const sourceRemovalCopy = {
 	reset: (name: string, credentialKind?: string | null) =>
 		`Starts over and copies all of ${name} again. Your records and ${keptSecretWord(credentialKind)} are kept while it runs.`,
 	disconnect: (name: string) =>
-		`Stops checking and signs DataConnect out of ${name}. Your records stay, and apps that can read them still can. Other accounts keep their own browser sessions.`,
-	delete: (name: string) =>
-		`Erases every record from ${name} on this computer. This cannot be undone. Apps keep any copies they already took, but stop receiving future records from this account. Other accounts keep their own browser sessions.`,
+		`Stops syncing and signs DataConnect out of ${name}. Your records stay, and apps that can read them still can.`,
+	delete: (name: string, home: DataHome) =>
+		`Erases every record from ${name} ${dataHomePhrase(home)}. This cannot be undone. Apps keep any copies they already took, but stop receiving future records from this account.`,
 };
 
 export function ConnectionDangerZone({
 	section = "both",
+	dataHome = "server",
 	activeRunId = null,
 	connectionId,
 	displayName,
@@ -95,6 +98,7 @@ export function ConnectionDangerZone({
 			{message ? <ActionFeedback message={message} tone="success" /> : null}
 			<RemoveForm
 				canKeep={!(setupFailed || inactive)}
+				dataHome={dataHome}
 				neverConnected={neverConnected}
 				activeRunId={activeRunId}
 				connectionId={connectionId}
@@ -243,6 +247,7 @@ type RemoveChoice = "keep" | "erase";
 /** One Remove step with a choice (keep the saved records by default); both ways use the server's own revoke and delete. */
 function RemoveForm({
 	canKeep,
+	dataHome,
 	neverConnected,
 	activeRunId,
 	connectionId,
@@ -252,6 +257,7 @@ function RemoveForm({
 	initialChoice,
 }: {
 	canKeep: boolean;
+	dataHome: DataHome;
 	neverConnected: boolean;
 	activeRunId: string | null;
 	connectionId: string;
@@ -277,7 +283,7 @@ function RemoveForm({
 		? `Takes ${serviceName} off your list. There is nothing to erase.`
 		: keepOffered
 			? sourceRemovalCopy.remove(serviceName)
-			: sourceRemovalCopy.delete(serviceName);
+			: sourceRemovalCopy.delete(serviceName, dataHome);
 	const submitLabel = erasing ? (activeRunId ? "Stop the sync and delete" : keepOffered ? "Delete the records and remove" : label) : REMOVE_KEEP_LABEL;
 	const close = () => {
 		setOpen(false);
@@ -300,7 +306,7 @@ function RemoveForm({
 				<span>
 					{REMOVE_ERASE_LABEL}
 					<br />
-					<span className="rr-g-second">{sourceRemovalCopy.delete(serviceName)}</span>
+					<span className="rr-g-second">{sourceRemovalCopy.delete(serviceName, dataHome)}</span>
 				</span>
 			</label>
 		</fieldset>

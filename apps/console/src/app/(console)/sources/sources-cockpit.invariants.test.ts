@@ -89,7 +89,7 @@ test("duplicate sources are not collapsed out of the list", async () => {
   assert.match(view, OTHER_ROWS);
   assert.match(view, BOTH_GROUPS_RENDER);
   assert.doesNotMatch(view, /collapseDuplicateFallbackSources/);
-  assert.match(model, /return visibleSummaries\.map\(/);
+  assert.match(model, /return summaries\.map\(/);
 });
 
 // DIRECTION.md, “Data sources /sources”: the status action owns the row action; other labels open the safe detail address.

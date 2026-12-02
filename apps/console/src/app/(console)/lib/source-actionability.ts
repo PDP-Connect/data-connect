@@ -130,7 +130,7 @@ export const EMPTY_SOURCE_WORK_GROUPS: SourceWorkGroups = {
 export const SOURCE_WORK_GROUP_COPY: Record<SourceWorkGroupId, { label: string; note: string }> = {
   needsOwner: {
     label: "Needs you",
-    note: "Requires your input before collection can continue.",
+    note: "Needs your input before syncing can continue.",
   },
   notMeasured: {
     label: "Not measured",
@@ -473,7 +473,7 @@ export function sourceWorkItemFromConnector(connector: RefConnectorSummary): Sou
     return itemFromConnector(connector, "review", {
       actionLabel: RESUME_PAUSED_CTA_LABEL,
       statusLabel: "is paused",
-      what: "Collection is paused. Your existing records and schedule are kept — resume to start collecting again.",
+      what: "Syncing is paused. Your records and schedule are kept. Resume to sync again.",
     });
   }
 
