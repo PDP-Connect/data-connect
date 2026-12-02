@@ -90,12 +90,13 @@ async function fetchInstallCatalog(): Promise<{
   entries: ConnectorInstallCatalogEntry[];
   fetchedAt: string | null;
   fresh: boolean;
+  setupAvailability?: ConnectorInstallSnapshot["setupAvailability"];
   skipped: number;
 }> {
   const payload = await connectorInstallFetch("/v1/owner/connector-install/catalog");
   const parsed = parseConnectorInstallCatalogResponse(payload);
   warnSkippedCatalogEntries(parsed.skipped);
-  return { entries: [...parsed.data], fetchedAt: parsed.fetchedAt, fresh: parsed.fresh, skipped: parsed.skipped };
+  return { entries: [...parsed.data], fetchedAt: parsed.fetchedAt, fresh: parsed.fresh, setupAvailability: parsed.setupAvailability, skipped: parsed.skipped };
 }
 
 async function fetchInstallStatus(): Promise<{ entries: ConnectorInstallStatus[]; skipped: number }> {
@@ -161,13 +162,13 @@ async function readConnectorInstallSnapshot(): Promise<ConnectorInstallSnapshot>
     fetchInstallCatalog().catch((err: unknown) => {
       if (isTransientConnectorInstallCatalogError(err)) {
         catalogUnavailableReason = "transient_busy";
-        return { entries: [], fetchedAt: null, fresh: false, skipped: 0 };
+        return { entries: [], fetchedAt: null, fresh: false, setupAvailability: undefined, skipped: 0 };
       }
       // Offline with no kept list: the services already on this computer
       // still list, so this leg does not decide the page.
       if (isRegistryUnreachableCatalogError(err)) {
         catalogUnavailableReason = "registry_unreachable";
-        return { entries: [], fetchedAt: null, fresh: false, skipped: 0 };
+        return { entries: [], fetchedAt: null, fresh: false, setupAvailability: undefined, skipped: 0 };
       }
       return Promise.reject(err);
     }),
@@ -198,6 +199,7 @@ async function readConnectorInstallSnapshot(): Promise<ConnectorInstallSnapshot>
     ...(catalog.fresh ? {} : { catalogNotFresh: { fetchedAt: catalog.fetchedAt } }),
     ...(catalogUnavailableReason ? { catalogUnavailableReason } : {}),
     localSources: localSourcesLeg.value,
+    ...(catalog.setupAvailability ? { setupAvailability: catalog.setupAvailability } : {}),
     ...(skippedEntries > 0 ? { skippedEntries } : {}),
     status: status.entries,
   };

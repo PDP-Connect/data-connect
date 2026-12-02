@@ -106,7 +106,7 @@ test("getting ready: a read that throws ends as failed", async () => {
       },
     })
   );
-  assert.deepEqual(outcome, { kind: "unconfirmed", detail: "Cannot reach resource server" });
+  assert.deepEqual(outcome, { kind: "unconfirmed" });
 });
 
 // Design 6B: checking is distinct from installing.
@@ -119,17 +119,16 @@ test("getting ready: checking view gives the service and the current step", asyn
   assert.deepEqual(bannedCopyProblems(html), []);
 });
 
-test("getting ready: failed view shows the cause before the retry button", async () => {
+test("getting ready: failed download names the source and offers a retry", async () => {
   const { GettingReadyBody } = await bodyModule;
   const html = renderToStaticMarkup(
-    createElement(GettingReadyBody, { name: "Amazon", onRetry() {}, view: { kind: "download-failed", detail: "registry unreachable" } })
+    createElement(GettingReadyBody, { name: "Amazon", onRetry: () => undefined, view: { kind: "download-failed" } })
   );
   const text = visibleText(html).replace(/\s+/g, " ");
   assert.match(text, /Couldn't download support for Amazon\./);
   assert.match(html, />Try again</);
 
   assert.ok(!html.includes("<details"));
-  assert.match(html, /registry unreachable/);
   assert.deepEqual(bannedCopyProblems(html), []);
 });
 
@@ -196,7 +195,15 @@ test("an unconfirmed registration offers a check action without a download verdi
   assert.match(html, />Check again</);
 });
 
-test("getting ready retains the install failure message", async () => {
-  const result = await getServiceReady(deps({ check: async () => ({ state: "waiting" }), needsInstall: true, install: async () => ({ ok: false, downloadFailed: true, message: "registry unreachable" }) }));
-  assert.deepEqual(result, { kind: "download-failed", detail: "registry unreachable" });
+test("a failed install offers retry without checking registration or exposing diagnostics", async () => {
+  const result = await getServiceReady(deps({
+    check: async () => assert.fail("failed installs must not advance to readiness"),
+    install: async () => ({ ok: false, message: "package path: /server/private/path" }),
+  }));
+  assert.ok(result.kind === "install-failed");
+  const { GettingReadyBody } = await bodyModule;
+  const html = renderToStaticMarkup(createElement(GettingReadyBody, { name: "Example", onRetry: () => undefined, view: result }));
+  assert.ok(visibleText(html).includes("Couldn't install support for Example."));
+  assert.ok(html.includes(">Try again<"));
+  assert.ok(!html.includes("/server/private/path"));
 });

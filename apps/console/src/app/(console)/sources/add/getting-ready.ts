@@ -9,7 +9,7 @@ export interface InstallTarget {
 export type GettingReadyOutcome =
   | { readonly href: string; readonly kind: "ready" }
   | { readonly kind: "blocked" }
-  | { readonly detail?: string; readonly kind: "download-failed" | "unconfirmed" };
+  | { readonly kind: "download-failed" | "install-failed" | "unconfirmed" };
 
 export type ReadinessCheck =
   | { readonly href: string; readonly state: "ready" }
@@ -45,7 +45,9 @@ export async function getServiceReady(deps: GettingReadyDeps): Promise<GettingRe
     if (first?.state === "blocked") return { kind: "blocked" };
     if (first?.state === "install" || (!first && deps.needsInstall)) {
       const installed = await deps.install(first?.target);
-      if (!installed.ok) return { kind: installed.downloadFailed ? "download-failed" : "unconfirmed", ...(installed.message ? { detail: installed.message } : {}) };
+      if (!installed.ok) {
+        return { kind: installed.downloadFailed ? "download-failed" : "install-failed" };
+      }
     }
     deps.onChecking?.();
     const startedAt = now();
@@ -57,7 +59,7 @@ export async function getServiceReady(deps: GettingReadyDeps): Promise<GettingRe
       await sleep(intervalMs);
       result = await deps.check();
     }
-  } catch (error) {
-    return { kind: "unconfirmed", ...(error instanceof Error ? { detail: error.message } : {}) };
+  } catch {
+    return { kind: "unconfirmed" };
   }
 }

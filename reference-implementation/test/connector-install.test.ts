@@ -2615,6 +2615,7 @@ test("owner catalog route returns the verified catalog projection", async () => 
     pdppError: () => assert.fail("unexpected error"),
     requireOwner: () => undefined,
     requireToken: () => undefined,
+    setupAvailability: () => ({ browser: false, credential_storage: true }),
     service: {
       inspectSelected: async () => ({ status: "none" }),
       catalog: async () => [
@@ -2659,6 +2660,7 @@ test("owner catalog route returns the verified catalog projection", async () => 
     ],
     fresh: true,
     object: "connector_install_catalog",
+    setup_availability: { browser: false, credential_storage: true },
   });
 });
 

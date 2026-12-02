@@ -111,9 +111,9 @@ export const pageScenes = [
   defineScene({
     id: "add-source-blocked",
     journey: "add-source",
-    pages: [{ expect: "GitHub", path: "/sources/add/github_browser" }],
+    pages: [{ expect: "is still in testing here", path: "/sources/add/character-ai" }],
     step: 3,
-    steps: [{ register: ["steam", "venmo", "github", "amazon", "chase", "github_browser"] }, { catalog: [{ available: "1.0.0", connector: "steam", installed: "1.0.0" }, { available: "1.0.0", connector: "venmo", installed: "1.0.0" }, { available: "1.0.0", connector: "github", installed: "1.0.0" }, { available: "1.0.0", connector: "amazon", installed: "1.0.0" }, { available: "1.0.0", connector: "chase", installed: "1.0.0" }] }],
+    steps: [],
     title: "Add a data source: a browser-sign-in source this computer cannot set up yet",
   }),
   defineScene({
@@ -171,11 +171,57 @@ export const pageScenes = [
     title: "Add a data source: waiting for a service download",
   }),
   defineScene({
+    id: "add-picker-first-key",
+    journey: "add-source",
+    pages: [{
+      actions: [{ name: "Steam", role: "link" }],
+      expect: "Steam API Key",
+      path: "/sources/add?source_q=Steam",
+    }],
+    steps: [],
+    title: "Add a data source: enter a key after choosing a service on a fresh install",
+  }),
+  defineScene({
+    id: "add-picker-first-signin",
+    journey: "add-source",
+    pages: [
+      { expect: "Venmo", name: "fresh", path: "/sources/add" },
+      { expect: "Installing support for Venmo", holdFirstAction: true, name: "installing", path: "/sources/add/venmo" },
+      {
+        actions: [{ name: "Venmo", role: "link" }],
+        expect: "Connect Venmo",
+        name: "form",
+        path: "/sources/add",
+      },
+    ],
+    steps: [],
+    title: "Add a data source: sign in after choosing a service on a fresh install",
+  }),
+  defineScene({
+    dials: { catalogue: "install-fails" },
+    id: "add-picker-first-signin-failed",
+    journey: "add-source",
+    pages: [{
+      actions: [{ name: "Venmo", role: "link" }],
+      expect: "Couldn't download support for Venmo",
+      name: "failed",
+      path: "/sources/add",
+    }],
+    steps: [],
+    title: "Add a data source: retry a failed first sign-in package download",
+  }),
+  defineScene({
     id: "add-picker-file-source",
     journey: "add-source",
     pages: [
       { expect: "Import a file", name: "picker", path: "/sources/add?source_q=Strava" },
       { expect: "Installing", holdFirstAction: true, name: "installing", path: "/sources/add/strava" },
+      {
+        actions: [{ name: "Strava", role: "link" }],
+        expect: "Choose a file",
+        name: "form",
+        path: "/sources/add?source_q=Strava",
+      },
     ],
     steps: [],
     title: "Add a data source: a file source can be installed from the picker",

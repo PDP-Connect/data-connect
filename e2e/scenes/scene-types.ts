@@ -162,7 +162,7 @@ export interface ScenePage {
   readonly approveRequest?: { readonly as: string; readonly readStream?: string }
   readonly name?: string
   /** Click through to a review, or change the selection before the photograph. */
-  readonly actions?: readonly { readonly role: "button" | "checkbox" | "radio"; readonly name: string }[]
+  readonly actions?: readonly { readonly role: "button" | "checkbox" | "link" | "radio"; readonly name: string }[]
   /** Send the authorize parameters to the compatibility form to photograph the server picker. */
   readonly pickerForm?: boolean
   /**

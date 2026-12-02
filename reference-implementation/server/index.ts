@@ -104,7 +104,9 @@ import {
   withConnectorLifecycleLock,
 } from "./connector-lifecycle-lock.ts";
 import { createFileLocalConnectorSourceStore } from "./connector-install/local-source.ts";
+import { attendedBrowserHostAvailable } from "../runtime/scheduler-readiness.ts";
 import { createBrowserEnrollmentReadinessResolver } from "./connector-readiness.ts";
+import { isCredentialEncryptionConfigured } from "./stores/credential-encryption.ts";
 import { remoteAccessConfigPath } from "./remote-access-store.ts";
 import { createOwnerPasswordCheck } from "./owner-password-check.ts";
 import { ownerPasswordManagedByDesktop } from "./owner-password-owner-set.ts";
@@ -8252,6 +8254,10 @@ function buildRsApp(opts: ServerOpts = {}) {
     requireOwner,
     requireToken,
     service: ownerConnectorInstallService,
+    setupAvailability: () => ({
+      browser: attendedBrowserHostAvailable(),
+      credential_storage: isCredentialEncryptionConfigured(),
+    }),
   } as unknown as Parameters<typeof mountOwnerConnectorInstall>[1]);
 
   // RS owner routes authenticate explicit bearer credentials. Cookie-only

@@ -128,6 +128,8 @@ export function mountOwnerConnectorInstall(
     readonly pdppError: PdppErrorFn;
     /** The server-owned browser-setup verdict, shared with the template list and the enrollment route. */
     readonly readinessResolver: BrowserEnrollmentReadinessResolver;
+    /** Host-wide prerequisites for Add before an artifact's own requirements can be checked. */
+    readonly setupAvailability?: () => { browser: boolean; credential_storage: boolean };
   }
 ): void {
   const guarded = [options.requireToken, options.requireOwner] as const;
@@ -144,6 +146,7 @@ export function mountOwnerConnectorInstall(
         ...(view.fetchedAt ? { fetched_at: view.fetchedAt } : {}),
         fresh: view.fresh,
         object: "connector_install_catalog",
+        ...(options.setupAvailability ? { setup_availability: options.setupAvailability() } : {}),
       });
     } catch (error) {
       if (isRegistryUnreachable(error)) {
