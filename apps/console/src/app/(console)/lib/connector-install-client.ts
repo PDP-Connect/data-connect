@@ -41,9 +41,13 @@ import {
 } from "./owner-token.ts";
 import { verifyDashboardSession } from "./verify-session.ts";
 
+const LOCAL_SOURCES_PATH = "/v1/owner/connector-install/local-sources";
+
 async function connectorInstallFetch(path: string, init: RequestInit = {}): Promise<unknown> {
   await verifyDashboardSession();
-  const mutation = init.method === "POST";
+  // Writes, and the local sources listing (it names server folders), need an admin's own session
+  // and CSRF pair. Every other read takes the owner token.
+  const mutation = init.method === "POST" || path === LOCAL_SOURCES_PATH;
   const token = mutation ? null : await getOwnerToken();
   const session = mutation ? await getOwnerSessionCookieHeader() : null;
   let csrf = mutation ? (await cookies()).get("pdpp_owner_csrf")?.value : undefined;
@@ -117,7 +121,7 @@ export async function listConnectorInstallStatus(): Promise<ConnectorInstallStat
 }
 
 export async function listConnectorLocalSources(): Promise<ConnectorLocalSource[]> {
-  const payload = await connectorInstallFetch("/v1/owner/connector-install/local-sources");
+  const payload = await connectorInstallFetch(LOCAL_SOURCES_PATH);
   return [...parseConnectorLocalSourcesResponse(payload)];
 }
 

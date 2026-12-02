@@ -12,11 +12,19 @@ let failingRoutes: Record<string, number> = {};
 /** Milliseconds the fake server waits before answering a route suffix. */
 let routeDelays: Record<string, number> = {};
 
+/** Headers each request carried, newest last, as `path -> headers`. */
+const sentHeaders: Array<{ path: string; headers: Record<string, string> }> = [];
+
 mock.module("server-only", { namedExports: {} });
+mock.module("next/headers", {
+  namedExports: { cookies: async () => ({ get: (name: string) => (name === "pdpp_owner_csrf" ? { value: "csrf-token" } : undefined) }) },
+});
 mock.module("./verify-session.ts", { namedExports: { verifyDashboardSession: async () => undefined } });
 mock.module("./owner-token.ts", {
   namedExports: {
     getOwnerToken: async () => "token",
+    getOwnerSessionCookieHeader: async () => "pdpp_owner_session=session-value",
+    getAsInternalUrl: () => "http://authorization.invalid",
     getRsInternalUrl: () => "http://reference.invalid",
     ReferenceServerUnreachableError: class extends Error {},
     ResourceServerHttpError: class extends Error {
@@ -30,8 +38,9 @@ mock.module("./owner-token.ts", {
     },
   },
 });
-globalThis.fetch = (async (url: string | URL | Request) => {
+globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
   const path = String(url);
+  sentHeaders.push({ headers: Object.fromEntries(new Headers(init?.headers).entries()), path });
   const delay = Object.entries(routeDelays).find(([suffix]) => path.endsWith(suffix));
   if (delay) {
     await new Promise((resolve) => setTimeout(resolve, delay[1]));
@@ -193,5 +202,23 @@ test("a person who is not an admin reads the package facts without touching the 
     await assert.rejects(getConnectorInstallSnapshot({ includeLocalSources: true }), (err: unknown) => (err as { status?: number }).status === 500);
   } finally {
     failingRoutes = {};
+  }
+});
+
+test("the local sources listing is read with the admin's session and CSRF pair, never a bearer token; the other reads keep the bearer", async () => {
+  const { getConnectorInstallSnapshot } = await client;
+  catalogPayload = connectorInstallCatalogFixture;
+  statusPayload = connectorInstallStatusFixture;
+  sentHeaders.length = 0;
+  await getConnectorInstallSnapshot({ includeLocalSources: true });
+  const local = sentHeaders.find((sent) => sent.path.endsWith("/local-sources"));
+  assert.ok(local, "the local sources listing was read");
+  assert.equal(local.headers.authorization, undefined, "no bearer token on the listing");
+  assert.match(local.headers.cookie ?? "", /pdpp_owner_session=session-value/);
+  assert.equal(local.headers["x-pdpp-csrf"], "csrf-token");
+  for (const route of ["/catalog", "/status"]) {
+    const sent = sentHeaders.find((entry) => entry.path.endsWith(route));
+    assert.equal(sent?.headers.authorization, "Bearer token", `${route} keeps the bearer token`);
+    assert.equal(sent?.headers.cookie, undefined, `${route} sends no session cookie`);
   }
 });
