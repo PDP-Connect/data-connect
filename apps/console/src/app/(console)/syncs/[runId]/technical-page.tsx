@@ -59,6 +59,7 @@ import {
   describeProgressStatLabel,
   resolveRunConnectionId,
 } from "./run-detail-labels.ts";
+import { LiveRunStatus } from "../../components/live-run-status.tsx";
 import { RunDetailPoller } from "./run-detail-poller.tsx";
 import {
   isRunActive,
@@ -246,12 +247,10 @@ export default async function RunDetailPage({
   const exploreHref = exploreHrefFromEnvelope(dashboardRoutes, envelope);
   const pivotLinks = getRunPivotLinks(events);
 
-  return (
-    <RecordroomShellWithPalette>
-      <RunDetailPoller enabled={active} />
+  const page = (
       <TechnicalPage mark={connectorId ? <ConnectorMark connectorId={connectorId} icon={connectorManifest?.icon} name={connectorName} /> : undefined} title="Technical details for this sync" trail={navTrail("/syncs", ...(sourceHref ? [{ href: sourceHref, label: connectorName }] : []), { href: `/syncs/${encodeURIComponent(runId)}`, label: `${connectorName} sync` }, { label: "Technical details" })} intro={
           <>
-            {stateSentence} Started {startedAt ? formatRelative(new Date(startedAt), Date.now()) : "at an unknown time"}.
+            <LiveRunStatus active={active}>{stateSentence}</LiveRunStatus> Started {startedAt ? formatRelative(new Date(startedAt), Date.now()) : "at an unknown time"}.
           </>
         }>
       <CurrentAssistanceSection
@@ -314,6 +313,11 @@ export default async function RunDetailPage({
         </div>
       </div>
       </TechnicalPage>
+  );
+
+  return (
+    <RecordroomShellWithPalette>
+      <RunDetailPoller enabled={active && !sample} readAt={Date.now()}>{page}</RunDetailPoller>
     </RecordroomShellWithPalette>
   );
 }

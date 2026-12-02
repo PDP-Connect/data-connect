@@ -4,7 +4,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useVisibleRouteRefresh } from "../components/use-visible-route-refresh.ts";
-import { useEffect } from "react";
+import { type ReactNode, useEffect } from "react";
+import { RouteRefreshUnavailable } from "../components/live-run-status.tsx";
 import { markRecordsReadFresh } from "./last-known-read.ts";
 import { recordsPollIntervalMs } from "./records-poll-interval.ts";
 
@@ -25,7 +26,7 @@ import { recordsPollIntervalMs } from "./records-poll-interval.ts";
  * of a self-reconciling quiet page — a soft refresh of a single `no-store`
  * route is cheap and React reconciles unchanged DOM with no visible flash.
  */
-export function RecordsPagePoller({ running }: { running: boolean }) {
+export function RecordsPagePoller({ children, readAt, running }: { children: ReactNode; readAt: number; running: boolean }) {
   // This component is part of the records server tree, so a mount (and every
   // re-render after a clean `router.refresh()`) is itself proof the data read
   // succeeded. Stamp the last-known-good time so the segment error boundary can
@@ -33,9 +34,8 @@ export function RecordsPagePoller({ running }: { running: boolean }) {
   // without itself reading any server-only module. See `last-known-read.ts`.
   useEffect(() => {
     markRecordsReadFresh();
-  });
+  }, [readAt]);
 
-  useVisibleRouteRefresh(recordsPollIntervalMs(running));
-
-  return null;
+  const unavailable = useVisibleRouteRefresh(recordsPollIntervalMs(running), readAt);
+  return <RouteRefreshUnavailable.Provider value={unavailable}>{children}</RouteRefreshUnavailable.Provider>;
 }

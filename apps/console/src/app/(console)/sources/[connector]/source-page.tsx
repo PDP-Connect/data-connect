@@ -899,9 +899,7 @@ export function ConnectorPageView({
           />
   );
 
-  return (
-    <RecordroomShellWithPalette>
-      {!practiceState ? <RunDetailPoller enabled={running} /> : null}
+  const page = (
       <ThingPage
         count={neverConnected ? undefined : visibleTotal}
         mark={<ConnectorMark connectorId={connectorId} icon={manifest.icon} name={displayName} />}
@@ -998,6 +996,11 @@ export function ConnectorPageView({
           />}
 
       </ThingPage>
+  );
+
+  return (
+    <RecordroomShellWithPalette>
+      {practiceState ? page : <RunDetailPoller enabled={running} readAt={renderedAt.getTime()}>{page}</RunDetailPoller>}
     </RecordroomShellWithPalette>
   );
 }

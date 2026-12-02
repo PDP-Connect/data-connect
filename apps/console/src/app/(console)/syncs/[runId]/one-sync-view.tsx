@@ -6,6 +6,7 @@ import { buttonClass } from "../../components/button.tsx";
 import { SyncNowButton } from "../../sources/[connector]/sync-now-button.tsx";
 import { ThingPage } from "../../components/page-kinds.tsx";
 import { Row, RowGroup } from "../../components/row.tsx";
+import { LiveRunStatus } from "../../components/live-run-status.tsx";
 import { StateMark } from "../../components/state-mark.tsx";
 import Link from "next/link";
 import { ConnectorMark } from "../../components/connector-mark.tsx";
@@ -35,7 +36,7 @@ export function OneSyncView({ model, offset, practice = false }: { model: OneSyn
   return <ThingPage
     mark={<ConnectorMark connectorId={m.connector} name={m.name} />}
     state={<div className="rr-g-stack" data-testid="sync-state">
-      <p><StateMark tone={tone}>{sentence}</StateMark></p>
+      <p><LiveRunStatus active={m.outcome === "syncing" || m.outcome === "needs_you"}><StateMark tone={tone}>{sentence}</StateMark></LiveRunStatus></p>
       {m.outcome === "failed" ? <p>{cause.sentence}</p> : null}
       {m.currentSource?.currentState && m.outcome !== "needs_you" && currentStateAddsToFailure(m.outcome, cause.sentence, m.currentSource.currentState) ? <p>{m.currentSource.currentState}</p> : null}
       {m.currentSource?.currentAnswer?.action && m.retryHref && m.outcome !== "needs_you" && m.outcome !== "finished" ? <div>{m.currentSource.currentAnswer.action.kind === "sync_now" && m.connection ? <SyncNowButton connectionId={m.connection} connectorId={m.connector} displayName={m.name} idleLabel={m.currentSource.currentAnswer.action.label} retryOlderItems={m.currentSource.currentAnswer.action.retryOlderItems} initialRunning={false} variant="default" /> : <Link className={buttonClass({ tone: "filled" })} href={m.retryHref}>{m.currentSource.currentAnswer.action.label}</Link>}</div> : null}
