@@ -85,22 +85,22 @@ If auth exists but the server is still starting, the grant route enters
 
 ```mermaid
 flowchart TD
-  A["Deep link or direct entry"] --> B["useDeepLink normalizes params"]
+  A["Deep link or direct entry"] --> B["Legacy route normalizes request parameters"]
   B --> C["/connect?sessionId&secret&scopes"]
   C --> D["Optional prefetch: claim session + verify builder"]
   D --> E["Connector/import run"]
   E --> F["/grant?sessionId&secret&scopes"]
-  F --> G["useGrantFlow"]
+  F --> G["Legacy approval flow"]
   G --> H["Claim + verify if not already prefetched"]
   H --> I["Consent screen"]
-  I -->|Cancel| J["denySession (best effort) then navigate home"]
+  I -->|Cancel| J["Attempt to deny the session, then navigate home"]
   I -->|Allow| K{"Auth available?"}
   K -->|No| L["Error with account.vana.org handoff"]
   K -->|Yes| M{"Personal Server ready?"}
   M -->|No| N["preparing-server"]
   N --> M
-  M -->|Yes| O["createGrant"]
-  O --> P["approveSession"]
+  M -->|Yes| O["Create the grant"]
+  O --> P["Approve the session"]
   P --> Q["success"]
 ```
 
@@ -154,9 +154,9 @@ Notes:
 
 ## Auth and deep-link behavior
 
-`useDeepLink` is responsible for normalizing external entry into app routes.
+The retired interface normalized external entry into its own routes.
 
-Current behavior:
+Behavior of the retired interface:
 
 - grant query params on any route are normalized into `/connect` or `/grant`
 - when `masterKeySig` is present, the app derives the wallet address and restores
@@ -207,7 +207,7 @@ infinite retry loops on expired sessions.
 
 If the user clicks Cancel on the consent screen:
 
-- the app makes a best-effort `denySession` call for real sessions
+- the app attempted to deny real sessions
 - deny failure does not block navigation away
 - the route then navigates home
 

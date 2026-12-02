@@ -34,7 +34,7 @@ As a rule of thumb:
 
 Remember: only label groups if there are more than 3 groups.
 
-Here's an example in CVA (components/ui/button: buttonVariants).
+CVA example
 
 From:
 
@@ -69,7 +69,7 @@ cva(
 )
 ```
 
-Here's an example in JSX (components/ui/tabs: TabsTrigger).
+JSX example
 
 From:
 

@@ -60,10 +60,10 @@ All four connect-list connectors follow the same rendering rules. The only per-c
 | _(empty)_ | _(empty)_ | `Opening browser…` | _(none)_ |
 | _(empty)_ | `Signed in as jane@brand.com` | `Signed in as jane@brand.com` | `Using jane@brand.com` |
 
-## Follow-up recommendation
+## Follow-up proposed at the time
 
 Line 2 should become first-class from connector events (for in-flight state), instead of regex fallback:
 
 - Add `activeAccount?: string` on `Run`.
-- Populate it from connector status payload in `useEvents`.
-- Prefer `activeAccount` in `getConnectingAccountLine`.
+- Populate it from connector status events.
+- Use the field when deriving the connecting-account label.
