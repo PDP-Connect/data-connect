@@ -229,6 +229,7 @@ export default async function RecordDetailPage({
     streamName,
     recordLabel
   );
+  const detailRecordLabel = recordLabel ?? sourceRecordLabel(streamName, connectorStreams as never);
   // The reliable, server-declared image signal (declared blob field with a usable
   // fetch_url) — the SAME signal the inspector resolves; passed to the cell so the H1
   // shows the image mark from a reliable signal, never a preview sniff.
@@ -286,14 +287,14 @@ export default async function RecordDetailPage({
       />
       </TechnicalPage> : <ThingPage
         title={detailPreview.title}
-        intro={textPartCount ? undefined : <>{exploreRecordSecond({stream: streamName, preview: detailPreview, recordLabel, connectionDisplayName: sourceLabel}, {account: sourceLabel})} · {updatedAt}</>}
+        intro={textPartCount ? undefined : <>{exploreRecordSecond({stream: streamName, preview: detailPreview, recordLabel: detailRecordLabel, connectionDisplayName: sourceLabel}, {account: sourceLabel})} · {updatedAt}</>}
         trail={navTrail("/sources", { href: connectorHref, label: sourceLabel }, { href: streamHref, label: sourceRecordLabel(streamName, connectorStreams as never) })}
         technical={`${streamHref}/${encodeURIComponent(recordId)}?technical=1`}
       >
         {parts.filter(part => part.texts.length).map(part => <RowGroup key={part.relation ?? part.stream} label={textPartCount > 1 ? humanizeFieldLabel(part.stream) : undefined}>{part.texts.map(text => <p key={text} className="rr-g-record-text">{text}</p>)}</RowGroup>)}
-        {textPartCount ? <p className="rr-g-page__intro">{exploreRecordSecond({stream: streamName, preview: detailPreview, recordLabel, connectionDisplayName: sourceLabel}, {account: sourceLabel})} · {updatedAt}</p> : null}
+        {textPartCount ? <p className="rr-g-page__intro">{exploreRecordSecond({stream: streamName, preview: detailPreview, recordLabel: detailRecordLabel, connectionDisplayName: sourceLabel}, {account: sourceLabel})} · {updatedAt}</p> : null}
         <RowGroup>
-          {recordFieldEntries(record.data, fieldCapabilities, (childManifestStream as { schema?: { properties?: Record<string, unknown> } } | undefined)?.schema?.properties, detailPreview.title, semanticTs?.field).map(([name, value]) => {
+          {recordFieldEntries(record.data, fieldCapabilities, (childManifestStream as { schema?: { properties?: Record<string, unknown> } } | undefined)?.schema?.properties, detailPreview.title, semanticTs?.field, streamName === "threads").map(([name, value]) => {
             const date = recordDateText(value, recordMetadata?.field_capabilities?.[name]?.schema ?? (childManifestStream as {schema?: {properties?: Record<string, unknown>}} | undefined)?.schema?.properties?.[name], fieldCapabilities.find(field => field.name === name)?.role, now, initialOffset);
             return (
               <Field key={name} label={manifestFieldLabels(childManifestStream as Parameters<typeof manifestFieldLabels>[0])[name] ?? humanizeFieldLabel(name)}>

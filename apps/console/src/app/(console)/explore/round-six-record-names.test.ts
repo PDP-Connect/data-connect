@@ -8,13 +8,16 @@ import { exploreRecordTitle, exploreRecordSecond } from "./explore-presentation.
 test("round-6: only a declared title names a record", () => {
   for (const preview of [
     {kind: "generic" as const, fields: [{name: "charset", label: "Charset", value: "UTF-8"}]},
-    {kind: "message" as const, body: "Body without a title"},
     {kind: "message" as const, author: "Sender"},
     {kind: "money" as const, amount: "24.00"},
   ]) assert.equal(exploreRecordTitle({stream: "message_bodies", preview}), "Message bodies");
   assert.equal(exploreRecordTitle({stream: "messages", snippet: "Matched words"}), "Messages");
   assert.equal(exploreRecordTitle({stream: "messages", recordLabel: "Email", preview: {kind: "message", title: "A"}}), "A");
   assert.equal(exploreRecordTitle({stream: "messages", recordLabel: "Email"}), "Email");
+});
+test("untitled mail uses its first nonempty text line", () => {
+  assert.equal(exploreRecordTitle({stream: "messages", preview: {kind: "message", body: "\n  Hello Alex  \nNext line"}}), "Hello Alex");
+  assert.equal(exploreRecordTitle({stream: "threads", recordLabel: "Your conversations", preview: {kind: "generic", body: ""}}), "Your conversations");
 });
 test("round-6: empty Gmail body never borrows charset", () => {
   for (const roles of [{body_text: "primary-title"}, {}] as import("@pdpp/display").DeclaredFieldRoles[]) {

@@ -6,6 +6,8 @@ import { sourceRecordCount } from "../../lib/source-record-count.ts";
 import { formatRelative, humanizeFieldLabel } from "@pdpp/display";
 import { appConnectionIds, appNamesByClientId, appSourceName, groupGrantAccessByApp, pendingApprovalAppName, UNKNOWN_APP_NAME } from "../../grants/app-access.ts";
 import { appAccessEndingSoon, appAccessLines, appReadableSourceCount, pendingClientLine } from "../../grants/app-access-words.ts";
+import { appReadsPhrase } from "../../grants/app-rows.tsx";
+import { formatAppLastRead, type AppAccess as ProjectedApp } from "../../grants/app-access.ts";
 import { DAMAGED_REQUEST_LINE } from "../../grants/damaged-request-words.ts";
 import type {
   AppAccess,
@@ -39,6 +41,7 @@ export interface HomeHrefs {
 }
 
 export interface HomeReads {
+  projectedApps?: ProjectedApp[];
   appRegistrations?: AppAccess[];
   approvals: PendingApproval[];
   approvalsFailed: boolean;
@@ -327,7 +330,7 @@ function counted(value: number, one: string, many: string): string {
 export function buildHomeViewModel(input: HomeInputs): HomeData {
   const sourceReadFailed = input.sourcePage.kind === "error";
   const preparedSources = sourceReadFailed ? [] : prepareSources(input.sourcePage.sources, input.now, input.hrefs, input.offset ?? undefined);
-  const appGroups = groupGrantAccessByApp(input.appRegistrations ?? [], input.now.getTime());
+  const appGroups = input.projectedApps ?? groupGrantAccessByApp(input.appRegistrations ?? [], input.now.getTime());
   const knownNames = appNamesByClientId([], input.ownerClientsFailed ? [] : input.ownerClients);
   for (const app of appGroups) {
     for (const id of app.clientIds) {
@@ -374,8 +377,8 @@ export function buildHomeViewModel(input: HomeInputs): HomeData {
         href: input.hrefs.grant(app.hrefId),
         id: app.hrefId,
         name: app.name,
-        reads: access.length === 1 ? access[0]! : appReadableSourceCount(appConnectionIds(app).size),
-        lastRead: relativeWhen(app.lastRead, input.now),
+        reads: input.projectedApps ? appReadsPhrase(app) : access.length === 1 ? access[0]! : appReadableSourceCount(appConnectionIds(app).size),
+        lastRead: input.projectedApps && app.lastRead ? formatAppLastRead(app.lastRead, input.now.getTime()) : relativeWhen(app.lastRead, input.now),
         ...(endSoon ? { endSoon } : {}),
       };
     });

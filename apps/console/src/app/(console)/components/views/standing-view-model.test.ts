@@ -1322,6 +1322,17 @@ test("Home counts distinct readable data sources, including overlap with an all-
   assert.match(buildHomeViewModel(inputs).apps[0]?.reads ?? "", /messages/i);
 });
 
+test("Home uses the same app projection as Apps for counts and last read", async () => {
+  const { buildAppPractice } = await import("../../grants/app-practice.ts");
+  const { appReadsPhrase } = await import("../../grants/app-rows.tsx");
+  const { formatAppLastRead } = await import("../../grants/app-access.ts");
+  const app = buildAppPractice("five").apps[0]!;
+  app.lastRead = "2026-11-21T00:00:00Z";
+  const home = buildHomeViewModel({ ...base(), projectedApps: [app] });
+  assert.equal(home.apps[0]?.reads, appReadsPhrase(app));
+  assert.equal(home.apps[0]?.lastRead, formatAppLastRead(app.lastRead, NOW.getTime()));
+});
+
 
 test("Home and Syncs agree on unknown failure attention", () => {
   for (const [name, count, scheduled, expected] of [["first", 1, true, 0], ["third", 3, true, 1], ["after success", 1, true, 0], ["manual", 0, false, 1]] as const) {
