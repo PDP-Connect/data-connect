@@ -350,6 +350,7 @@ test("redundant URL / placeholder connection labels never surface as owner-visib
       false,
       `a registry-URL display name must never render as visible text (saw: ${text.trim().slice(0, 60)})`
     );
+    assert.doesNotMatch(text, /Account · (?:ceholder|hub_echo|thub_url)/);
     assert.equal(
       text.includes("cin_github_placeholder"),
       false,
@@ -375,6 +376,23 @@ test("redundant URL / placeholder connection labels never surface as owner-visib
   for (const label of typeLabels) {
     assert.equal(label.includes("https"), false, "connector type label must not leak a URL scheme");
   }
+});
+
+test("picker rows distinguish filtered-out names when they have a sign-in or added date", async () => {
+  const caps = makeCaps({
+    listActiveBindingsForGrant: async ({ connectorId }) => connectorId === GITHUB_ID ? [
+      { ...BINDINGS[GITHUB_ID]![0]!, createdAt: "2026-03-03T12:00:00Z" },
+      {
+        ...BINDINGS[GITHUB_ID]![1]!,
+        createdAt: "2026-03-04T12:00:00Z",
+        sourceBinding: { verified_identity: "practice@example.test" },
+      },
+      BINDINGS[GITHUB_ID]![2]!,
+    ] : [],
+  });
+  const html = await renderPicker(caps);
+  const names = [...html.matchAll(/<span class="hosted-ui-connection-name"><bdi>([^<]*)<\/bdi><\/span>/g)].map(match => match[1]);
+  assert.deepEqual(names, ["added 3 Mar", "practice@example.test"]);
 });
 
 test("picker row meta never repeats a URL-shaped connector id as the technical key", async () => {

@@ -17,6 +17,7 @@
 
 import { staticSecretVerifiedIdentityFromBinding } from "../static-secret-identity.ts";
 import {
+  accountDistinction,
   approvalAccountLine,
   type AccountLabelDetails,
   approvalBreadth,
@@ -1418,7 +1419,10 @@ export async function listHostedMcpPickerRows(
     label: row.connectionName ?? "",
     service: row.connectorId,
   })));
-  return rows.map((row, index) => ({ ...row, connectionName: labels[index] || null }));
+  return rows.map((row, index) => ({
+    ...row,
+    connectionName: accountDistinction(row, "") ? labels[index] || null : row.connectionName,
+  }));
 }
 
 // Consent page renderers.
@@ -3656,6 +3660,11 @@ export async function renderHostedMcpSourceSelection(
       ? resolvedSourceKinds[0]
       : null;
 
+  const reviewAccounts = approvalDistinctAccounts(rows.map(row => ({
+    id: row.connectionId ?? "",
+    label: row.connectionName ?? "",
+    service: row.connectorId,
+  })));
   const options = rows.length
     ? rows
         .map((row, index) => {
@@ -3699,7 +3708,7 @@ export async function renderHostedMcpSourceSelection(
             .filter(Boolean)
             .join(" ")
             .toLowerCase();
-          const reviewName = [row.connectorTypeLabel, row.connectionName].filter(Boolean).join(" · ");
+          const reviewName = [row.connectorTypeLabel, reviewAccounts[index]].filter(Boolean).join(" · ");
           return `
           <details class="hosted-ui-option-source" data-review-name="${ui.escapeHtml(reviewName)}" data-hosted-mcp-source data-source-key="${sourceKey}" data-source-selected="false" data-filter-text="${ui.escapeHtml(filterText)}">
             <summary class="hosted-ui-option-source-legend hosted-ui-option-summary">
