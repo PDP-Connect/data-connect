@@ -9,7 +9,7 @@ const REJECTED_SIGN_IN = /\b(auth_failed|invalid_credentials|authentication_fail
 export interface SyncCauseEvidence { reason?: string | null; error?: string | null; connector_error?: unknown }
 export interface SyncCause { sentence: string; action: "Sign in again" | "Try again" | null; known: boolean; needsPerson: boolean; /** The service itself did not answer (retryable). Not a fault in DataConnect's program. */ unavailable?: boolean; /** The service refused the saved credential. */ credentialRejected?: boolean; /** The service asked DataConnect to slow down: waiting is the remedy, not another try now. */ slowDown?: boolean }
 export function unknownSyncStop(_name: string): string {
-  return "The last sync stopped for a reason DataConnect could not name. Records already copied are kept.";
+  return "The last sync stopped and DataConnect doesn’t know why. Your records are kept.";
 }
 
 /** Stored evidence only. Raw text selects an authored sentence; it is never displayed. */
@@ -48,11 +48,6 @@ export function resolveSyncCause(evidence: SyncCauseEvidence, name: string): Syn
 
 export function copiedRecords(count: number): string {
   return count === 0 ? "Nothing to copy" : `copied ${count.toLocaleString("en-US")} record${count === 1 ? "" : "s"}`;
-}
-
-/** One sentence for a first sync that connected and brought nothing, on the list row and on the first-sync page. */
-export function emptyFirstSyncWords(name: string): string {
-  return `${name} is connected, but nothing came back.`;
 }
 
 /** The one thing to check after an empty first sync. */
