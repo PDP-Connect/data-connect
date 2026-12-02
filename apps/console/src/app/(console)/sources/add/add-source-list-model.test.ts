@@ -8,7 +8,7 @@ import { parseConnectorInstallCatalogResponse, type ConnectorInstallCatalogEntry
 import type { ConnectorInstallLifecycle } from "../../lib/connector-install-presentation.ts";
 import { buildConnectorInstallLifecycleByConnector, connectorLookupKey } from "../../lib/connector-install-presentation.ts";
 import { sourceSetupCardModel } from "../../lib/source-setup-presentation.ts";
-import { buildAddSourceList, isConnectableEntry, searchAddSourceList } from "./add-source-list-model.ts";
+import { buildAddSourceList, isConnectableEntry, noMatchCopy, searchAddSourceList } from "./add-source-list-model.ts";
 import { ALL_ENTRIES, amazon, appleHealth, chase, claudeCode, installed, notInstalled, whoop, ynab } from "./add-flow-fixtures.ts";
 
 const lifecycles: Record<string, ConnectorInstallLifecycle> = {
@@ -277,7 +277,7 @@ test("standard search distinguishes a blocked service from an unknown service", 
 
 test("search finds the displayed setup method after name matches", () => {
   const model = build();
-  for (const query of ["FILE", "import"]) {
+  for (const query of ["CSV", "FILE", "import"]) {
     const result = searchAddSourceList(model, query);
     assert.equal(result.kind, "rows");
     if (result.kind === "rows") assert.ok(result.rows.some((row) => row.method === "Import a file"));
@@ -286,6 +286,10 @@ test("search finds the displayed setup method after name matches", () => {
   const result = searchAddSourceList({ ...model, rows: [fileRow, { ...fileRow, displayName: "File Service", connectorKey: "file-service" }] }, "file");
   assert.equal(result.kind, "rows");
   if (result.kind === "rows") assert.equal(result.rows[0]?.displayName, "File Service");
+});
+
+test("unmatched searches explain how to find a file import", () => {
+  assert.equal(noMatchCopy("zzz"), "No services match ‘zzz’. Importing a file? Search for the service the file came from.");
 });
 
 test("Developer mode can search for services that cannot be added", () => {

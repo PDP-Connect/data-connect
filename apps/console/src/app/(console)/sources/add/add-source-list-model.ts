@@ -305,7 +305,7 @@ export type AddSourceSearchResult =
 export function searchAddSourceList(model: AddSourceListModel, query: string, developerMode = false): AddSourceSearchResult {
   const needle = query.trim().toLowerCase();
   const rank = (row: AddSourceRow) => row.displayName.toLowerCase() === needle ? 2 : row.displayName.toLowerCase().includes(needle) ? 1 : 0;
-  const matchingRows = (rows: readonly AddSourceRow[]) => rows.filter((row) => row.accountCount > 0 || ((developerMode || row.publicTier !== "development") && (rank(row) > 0 || row.method?.toLowerCase().includes(needle))))
+  const matchingRows = (candidates: readonly AddSourceRow[]) => candidates.filter((row) => row.accountCount > 0 || ((developerMode || row.publicTier !== "development") && (rank(row) > 0 || row.method?.toLowerCase().includes(needle) || (needle === "csv" && row.group === "file"))))
     .sort((a, b) => rank(b) - rank(a));
   const rows = matchingRows(model.rows);
   const blocked = needle || developerMode || rows.length === 0 ? matchingRows(model.blocked) : [];
@@ -338,5 +338,5 @@ export const ADD_SOURCE_COPY = {
 } as const;
 
 export function noMatchCopy(query: string): string {
-  return `No services match ‘${query}’.`;
+  return `No services match ‘${query}’. Importing a file? Search for the service the file came from.`;
 }
