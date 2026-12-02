@@ -975,3 +975,21 @@ button.rr-g-chip:focus-visible {
   margin: 0;
   font-size: var(--text-second);
 }
+
+/* One line of filters over a technical list (FilterLine in components/filter-line.tsx). */
+.rr-s-filter-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--gap-tight);
+}
+
+.rr-s-filter-line__field {
+  display: grid;
+  gap: var(--gap-tight);
+}
+
+.rr-s-filter-line__label {
+  font-size: var(--text-second);
+  color: var(--muted-foreground);
+}

@@ -125,7 +125,8 @@ test("renderHostedDocument applies the shared DataConnect style only when asked"
   assert.match(page, /aria-label="DataConnect">DataConnect<\/span>/);
   assert.doesNotMatch(page, /hosted-ui-footer-attribution/);
   assert.match(HOSTED_UI_CSS, /--background: oklch\(0\.995 0\.001 90\)/);
-  assert.match(HOSTED_UI_CSS, /html\[data-theme="dark"\]\[data-console-style="true"\]/);
+  // Every hosted page takes the console palette (hosted-ui-tokens.test.ts); dark mode is not console-style only.
+  assert.match(HOSTED_UI_CSS, /html\[data-theme="dark"\] \{/);
   // server-consent.md #4: shared buttons and fields meet the 44px hosted-page target.
   assert.match(HOSTED_UI_CSS, /\.hosted-ui-console-page \.hosted-ui-button \{[^}]*min-height: 44px/s);
   const desktopCss = HOSTED_UI_CSS.slice(0, HOSTED_UI_CSS.indexOf("@media (max-width: 600px)"));

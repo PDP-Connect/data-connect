@@ -30,7 +30,7 @@ import { readCalls } from "./world/call-log.ts"
 import { formatSee } from "./hands/see.ts"
 import { chooseReveals, findReveals, hashOf, openReveal, pictureSignature, type RevealCandidate, seeWhole, stableText } from "./reveal.ts"
 
-export const SIZES = { desktop: { height: 900, width: 1280 }, phone: { height: 844, width: 390 } } as const
+export const SIZES = { desktop: { height: 900, width: 1440 }, phone: { height: 844, width: 390 } } as const
 export type SizeName = keyof typeof SIZES
 export type Theme = "light" | "dark"
 
@@ -108,9 +108,8 @@ const PAGE_TITLE = ':is(h1, [role="heading"][aria-level="1"]):not([aria-busy="tr
 
 /** A loaded capture must show the page, even when its shell contains the expected text. */
 export async function capturePageFailure(page: Page, loading: boolean): Promise<"error_page" | "loading_only" | null> {
-  const errorHeading = page.getByRole("heading", { name: /^(This page could not be loaded\.|Something went wrong)$/ })
-  const appsError = page.getByText("Apps could not be loaded.", { exact: true })
-  if (await errorHeading.or(appsError).locator("visible=true").count()) return "error_page"
+  const errorHeading = page.getByRole("heading", { name: /^(.+ couldn.t load\.|This page could not be loaded\.|Something went wrong)$/ })
+  if (await errorHeading.locator("visible=true").count()) return "error_page"
   if (loading) return null
 
   return (await page.locator(LOADING_REGION).count()) && !(await page.locator(PAGE_TITLE).count()) ? "loading_only" : null

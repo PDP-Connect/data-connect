@@ -128,7 +128,7 @@ export function WebhookDetail({
         {error ? (
           <div role="status">
             <p>This could not be stopped. Try again.</p>
-            <SupportCopy details={error} />
+            <SupportCopy kind="load_failed" />
           </div>
         ) : null}
       </RowGroup>
@@ -141,7 +141,7 @@ export function WebhookDetail({
               time={new Date(attempt.attempted_at).toLocaleString()}
             >
               {!attempt.ok ? (
-                <SupportCopy details={JSON.stringify({ attempt_id: attempt.attempt_id, attempted_at: attempt.attempted_at, ok: attempt.ok })} />
+                <SupportCopy kind="action_failed" />
               ) : null}
             </Row>
           ))

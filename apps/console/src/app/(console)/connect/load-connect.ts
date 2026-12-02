@@ -17,6 +17,8 @@ export interface ConnectModel {
   heldSources: ConnectSource[];
   origin: string;
   readFailed: boolean;
+  /** Set by the live status read when the owner's session has ended. */
+  signedOut?: boolean;
   /** Undefined when the source inventory was not loaded; `{}` when it loaded and is empty. */
   sourceNames?: Record<string, string>;
   /** Client ids of requests this page has seen waiting. */

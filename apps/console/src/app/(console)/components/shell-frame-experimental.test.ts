@@ -27,29 +27,30 @@ test("the menu places every moved entry beside its task without Advanced", async
   const { NAV_GROUPS, RecordroomShell, navSectionForPathname } = await loadFrame();
   const items = NAV_GROUPS.flatMap((group) => group.items);
   for (const [parent, children] of [
-    ["Data sources", ["Sync history", "Schedules", "Collectors on your devices"]],
-    ["Apps", ["Connect an app", "Activity", "Webhooks"]],
-    ["Settings", ["Notifications", "Server checks"]],
+    ["Data sources", ["Sync history", "Schedules"]],
+    ["Apps", ["Connect an app", "Activity"]],
+    ["Settings", ["Notifications"]],
   ] as const) {
     assert.deepEqual(
       items.find((item) => item.label === parent)?.children?.map((item) => item.label),
       children
     );
   }
-  for (const path of ["/device-exporters", "/device-exporters/nested"]) {
-    assert.equal(navSectionForPathname(path), "data-sources");
-  }
-  for (const path of ["/event-subscriptions", "/event-subscriptions/123"]) {
-    assert.equal(navSectionForPathname(path), "apps");
+  // Pages for someone who runs the server belong to Settings and are not in the menu.
+  for (const path of ["/device-exporters", "/device-exporters/nested", "/event-subscriptions", "/event-subscriptions/123", "/deployment", "/deployment/tokens", "/settings/developers"]) {
+    assert.equal(navSectionForPathname(path), "settings");
   }
   const html = renderToStaticMarkup(createElement(RecordroomShell, null, "page"));
   assert.equal(html.includes(">Advanced<"), false);
-  assert.ok(html.includes(">Server checks<"));
+  for (const label of ["Server checks", "Collectors on your devices", "Webhooks"]) {
+    assert.equal(html.includes(`>${label}<`), false, label);
+  }
 });
 
-test("Tokens belongs to Settings and does not select Server", async () => {
+test("the pages for someone who runs the server light up Settings", async () => {
   const { isNavItemActive } = await loadFrame();
-  assert.equal(isNavItemActive("/settings", "/deployment/tokens"), true);
-  assert.equal(isNavItemActive("/deployment", "/deployment/tokens"), false);
-  assert.equal(isNavItemActive("/deployment", "/deployment"), true);
+  for (const path of ["/deployment/tokens", "/deployment", "/device-exporters", "/event-subscriptions/1", "/settings/developers"]) {
+    assert.equal(isNavItemActive("/settings", path), true, path);
+    assert.equal(isNavItemActive("/sources", path), false, path);
+  }
 });

@@ -21,6 +21,16 @@ export interface NavGroup {
 }
 
 /**
+ * Pages for someone who runs the server (Tokens, Collectors, Webhooks, Server checks, sign-in apps)
+ * are not in the menu: Settings > For developers lists them. They belong to the Settings section.
+ */
+export const DEVELOPER_PAGE_PREFIXES = ["/deployment", "/device-exporters", "/event-subscriptions"] as const;
+
+export function isDeveloperPagePath(path: string): boolean {
+  return DEVELOPER_PAGE_PREFIXES.some((prefix) => path === prefix || path.startsWith(`${prefix}/`));
+}
+
+/**
  * Edit this array to change the menu. The flat list and rendered links derive
  * from it.
  */
@@ -37,7 +47,6 @@ export const NAV_GROUPS: NavGroup[] = [
         children: [
           { label: "Sync history", href: "/syncs" },
           { label: "Schedules", href: "/schedules" },
-          { label: "Collectors on your devices", href: "/device-exporters" },
         ],
       },
       { label: "Explore", href: "/explore", icon: "compass" },
@@ -49,7 +58,6 @@ export const NAV_GROUPS: NavGroup[] = [
         children: [
           { label: "Connect an app", href: "/connect" },
           { label: "Activity", href: "/audit" },
-          { label: "Webhooks", href: "/event-subscriptions" },
         ],
       },
       {
@@ -59,7 +67,6 @@ export const NAV_GROUPS: NavGroup[] = [
         section: "settings",
         children: [
           { label: "Notifications", href: "/notifications" },
-          { label: "Server checks", href: "/deployment" },
         ],
       },
     ],
@@ -76,4 +83,15 @@ export const NAV_ITEMS: NavItem[] = NAV_GROUPS.flatMap((group) => flattenNavItem
 /** Search is reached through the menu's search control. */
 export const SEARCH_DESTINATION = { href: "/search", label: "Search" };
 
-export const NAV_DESTINATIONS = [...NAV_ITEMS, SEARCH_DESTINATION];
+/**
+ * Pages that are not in the menu but still have a place in a trail: Settings > For developers and
+ * the pages it lists. Trails and the command palette find them here.
+ */
+export const DEVELOPER_DESTINATIONS: NavItem[] = [
+  { label: "For developers", href: "/settings/developers" },
+  { label: "Server checks", href: "/deployment" },
+  { label: "Collectors on your devices", href: "/device-exporters" },
+  { label: "Webhooks", href: "/event-subscriptions" },
+];
+
+export const NAV_DESTINATIONS = [...NAV_ITEMS, ...DEVELOPER_DESTINATIONS, SEARCH_DESTINATION];

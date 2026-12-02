@@ -1094,16 +1094,18 @@ export function SourceTechnicalDetails({ model, now, dangerError, dangerMessage 
     </details> : null}
     {autoPausedBanner ? <div data-testid="auto-paused-banner"><AutoPausedBannerRow banner={autoPausedBanner} connectorId={connectorId} /></div> : null}
             <div className="pt-4">
-              <ConnectionIdentityLine
-                connectionId={connectionId}
-                connectorId={connectorId}
-                deviceLabels={deviceLabels}
-                providerId={manifest.provider_id ?? null}
-              />
-              {retainedStorage ? <p className="mt-2 text-sm text-muted-foreground">{retainedStorage.total} retained</p> : null}
-              {sourceRecordCount(model.source).conflicting || model.source.owner_state?.posture === "frozen-since-last-run" ? <p className="rr-g-second" data-testid="unmeasured-caveat">{UNMEASURED_CAVEAT}</p> : null}
-              <p className="mt-2 text-sm text-muted-foreground">Connector: {formatConnectorKeyForDisplay(connectorId)}</p>
-              {model.source.manifest_version ? <p className="mt-2 text-sm text-muted-foreground">Version {model.source.manifest_version}</p> : null}
+              <RowGroup label="Ids and versions">
+                <ConnectionIdentityLine
+                  connectionId={connectionId}
+                  connectorId={connectorId}
+                  deviceLabels={deviceLabels}
+                  providerId={manifest.provider_id ?? null}
+                />
+                {retainedStorage ? <p className="mt-2 text-sm text-muted-foreground">{retainedStorage.total} retained</p> : null}
+                {sourceRecordCount(model.source).conflicting || model.source.owner_state?.posture === "frozen-since-last-run" ? <p className="rr-g-second" data-testid="unmeasured-caveat">{UNMEASURED_CAVEAT}</p> : null}
+                <p className="mt-2 text-sm text-muted-foreground">Connector: {formatConnectorKeyForDisplay(connectorId)}</p>
+                {model.source.manifest_version ? <p className="mt-2 text-sm text-muted-foreground">Version {model.source.manifest_version}</p> : null}
+              </RowGroup>
               {recentRuns.some((sync) => sync.failure_reason || typeof sync.event_count === "number") ? (
                 <details className="mt-4 border-t border-border pt-3" data-testid="sync-details">
                   <summary className="cursor-pointer text-sm text-muted-foreground">Sync details</summary>

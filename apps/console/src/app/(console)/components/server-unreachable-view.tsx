@@ -15,6 +15,7 @@ import {
 } from "./server-unreachable-copy.ts";
 import { markerFromCookie, markUnreachableLaunch, stateAfterLaunchChange } from "./server-unreachable-state.ts";
 import { restartDataConnect } from "../settings/failure-recovery.ts";
+import { isDesktopWebview } from "../settings/desktop-restart.ts";
 
 function operatingSystem(): string {
   const platform = navigator.platform || "";
@@ -28,10 +29,6 @@ function operatingSystem(): string {
 function subscribeToStorage(onChange: () => void): () => void {
   window.addEventListener("storage", onChange);
   return () => window.removeEventListener("storage", onChange);
-}
-
-function isDesktopWebview(): boolean {
-  return (window as Window & { __PDPP_DESKTOP_WEBVIEW__?: boolean }).__PDPP_DESKTOP_WEBVIEW__ === true;
 }
 
 function readUnreachableState(desktop: boolean, launchId: string): UnreachableState {
