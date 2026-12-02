@@ -1240,11 +1240,28 @@ export function createConnectorInstallService(options: {
     return await refreshCatalog();
   };
   const catalog = async (): Promise<readonly ConnectorCatalogEntry[]> => (await catalogView()).entries;
-  const freshCatalog = async (): Promise<readonly ConnectorCatalogEntry[]> => {
-    let view = await refreshCatalog(true);
-    if (!view.fresh) view = await refreshCatalog(true);
+  const freshCatalog = async (lockedInstallSignal?: AbortSignal): Promise<readonly ConnectorCatalogEntry[]> => {
+    if (lockedInstallSignal) {
+      // A refresh already in flight may have fetched its catalog before the
+      // Add request acquired the lifecycle lock.
+      await catalogRefresh?.catch(() => undefined);
+      lockedInstallSignal.throwIfAborted();
+    }
+    let view = await refreshCatalog(true, false, lockedInstallSignal);
+    if (!view.fresh) view = await refreshCatalog(true, false, lockedInstallSignal);
     if (!view.fresh) throw registryReachFailure;
     return view.entries;
+  };
+  const addInstallEntry = async (connectorId: string, digest: string, signal: AbortSignal): Promise<ConnectorCatalogEntry> => {
+    const latest = connectorCatalogInstallTarget(await freshCatalog(signal), connectorId);
+    if (latest && latest.digest !== digest) {
+      throw new ConnectorAddInstallRefusal(ADD_RELEASE_CHANGED, "A newer version of this service is available.");
+    }
+    if (!latest || !isAddInstallTarget(latest)) {
+      throw new ConnectorAddInstallRefusal(ADD_RELEASE_NOT_OFFERED, "This service is no longer available to add.");
+    }
+    assertCatalogEntry(latest, connectorId, digest);
+    return latest;
   };
   const installEntryCore = async (
     connectorId: string,
@@ -1348,12 +1365,15 @@ export function createConnectorInstallService(options: {
       if (derivedRepairs.get(record.connectorId) === next) derivedRepairs.delete(record.connectorId);
     });
   };
-  function installEntry(connectorId: string, entry: ConnectorCatalogEntry): Promise<ConnectorInstallRecord>;
+  function installEntry(
+    connectorId: string, target: ConnectorCatalogEntry | { addDigest: string }
+  ): Promise<ConnectorInstallRecord>;
   function installEntry(
     connectorId: string, entry: ConnectorCatalogEntry, onlyIfMissing: true, stopSignal?: AbortSignal
   ): Promise<ConnectorInstallRecord | null>;
   async function installEntry(
-    connectorId: string, entry: ConnectorCatalogEntry, onlyIfMissing = false, stopSignal?: AbortSignal
+    connectorId: string, target: ConnectorCatalogEntry | { addDigest: string }, onlyIfMissing = false,
+    stopSignal?: AbortSignal
   ): Promise<ConnectorInstallRecord | null> {
     const lock = acquireInstallLock(dataDir);
     const deadline = new AbortController();
@@ -1371,12 +1391,27 @@ export function createConnectorInstallService(options: {
             signal.throwIfAborted();
             const existing = await store.getActive(connectorId);
             if (onlyIfMissing && (existing || isConnectorLifecycleUninstalled(dataDir, connectorId))) {
-              return null;
+              return { record: null, changed: false };
+            }
+            const entry = "addDigest" in target
+              ? await addInstallEntry(connectorId, target.addDigest, signal)
+              : target;
+            if (
+              "addDigest" in target &&
+              existing?.digest === entry.digest &&
+              resolve(existing.root) === resolve(dataDir, "connectors", connectorId, entry.digest) &&
+              (entry.config_digest === undefined || existing.configDigest === entry.config_digest)
+            ) {
+              const inspected = await inspectActiveConnector(store, connectorId);
+              signal.throwIfAborted();
+              if (inspected.status === "active") {
+                return { record: inspected.record, changed: false };
+              }
             }
             signal.throwIfAborted();
             const record = await installEntryCore(connectorId, entry, existing, signal, onlyIfMissing);
             clearConnectorLifecycleUninstalled(dataDir, connectorId);
-            return record;
+            return { record, changed: true };
           },
           { signal }
         );
@@ -1385,31 +1420,24 @@ export function createConnectorInstallService(options: {
       }
     })();
     // Registered here, outside the lifecycle lock, so the repair never inherits it.
-    work.then((record) => {
-      if (record) {
+    work.then(({ record, changed }) => {
+      if (changed && record) {
         scheduleDerivedRepair(record);
       }
     }, () => undefined);
-    return await settleBeforeDeadline(work, installTimeoutMs, () => {
+    const result = await settleBeforeDeadline(work, installTimeoutMs, () => {
       const error = new ConnectorInstallTimeoutError(connectorId, installTimeoutMs);
       lock.markTimedOut();
       deadline.abort(error);
       return error;
     });
+    return result.record;
   }
   const install: ConnectorInstallService["install"] = async (connectorId, digest, mode = "pinned") => {
-    const entries = await freshCatalog();
     if (mode === "add") {
-      const latest = connectorCatalogInstallTarget(entries, connectorId);
-      if (latest && latest.digest !== digest) {
-        throw new ConnectorAddInstallRefusal(ADD_RELEASE_CHANGED, "A newer version of this service is available.");
-      }
-      if (!latest || !isAddInstallTarget(latest)) {
-        throw new ConnectorAddInstallRefusal(ADD_RELEASE_NOT_OFFERED, "This service is no longer available to add.");
-      }
-      assertCatalogEntry(latest, connectorId, digest);
-      return await installEntry(connectorId, latest);
+      return await installEntry(connectorId, { addDigest: digest });
     }
+    const entries = await freshCatalog();
     const entry = entries.find((candidate) => candidate.connector_id === connectorId && candidate.digest === digest);
     if (!entry) {
       throw new Error("Connector digest is not present in the verified catalog.");

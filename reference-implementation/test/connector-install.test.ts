@@ -2202,6 +2202,124 @@ test("a live older build's lifecycle lock row keeps the lock busy and stays in p
   }
 });
 
+test("Add refuses a release superseded while a different install holds the lifecycle lock", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-add-install-"));
+  const firstDir = join(dataDir, "release-a");
+  const secondDir = join(dataDir, "release-b");
+  const store = createFileConnectorInstallStore(secondDir);
+  const nextDigest = `sha256:${"8".repeat(64)}`;
+  let catalog = [
+    { ...entry, latest: true },
+    { ...entry, digest: nextDigest, latest: false },
+  ];
+  const downloadingB = deferred();
+  const publishB = deferred();
+  const first = fixtureService(firstDir, { catalogLoader: async () => catalog, store });
+  const second = fixtureService(secondDir, {
+    catalogLoader: async () => catalog,
+    installArtifact: async (root) => {
+      downloadingB.resolve();
+      await publishB.promise;
+      writeFixture(root);
+    },
+    store,
+  });
+  // Both installs share the real lifecycle lock and active record. Give them
+  // separate directory fences so the test can reach the lifecycle queue.
+  initDb(join(dataDir, "pdpp.sqlite"));
+  let installingB: Promise<unknown> | undefined;
+  let installingA: Promise<unknown> | undefined;
+  try {
+    await first.catalog();
+    installingB = second.install("github", nextDigest);
+    await Promise.race([downloadingB.promise, installingB]);
+    installingA = first.install("github", digest, "add");
+    const refused = assert.rejects(installingA, { code: "connector_add_release_changed" });
+    void refused.catch(() => undefined);
+    await waitFor(() => !installFenceIsFree(firstDir));
+    catalog = catalog.map((release) => ({ ...release, latest: release.digest === nextDigest }));
+    publishB.resolve();
+    await installingB;
+    await refused;
+    assert.equal((await second.status())[0]?.digest, nextDigest);
+    assert.equal(existsSync(join(firstDir, "connectors", "github", digest)), false);
+    assert.ok(installFenceIsFree(firstDir));
+    withConnectorLifecycleLockSync(firstDir, "github", () => undefined);
+  } finally {
+    publishB.resolve();
+    await Promise.allSettled([installingA, installingB]);
+    closeDb();
+    rmSync(dataDir, { force: true, recursive: true });
+  }
+});
+
+test("Add refreshes again when a catalog read started before it acquired the lifecycle lock", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-add-install-"));
+  const store = createFileConnectorInstallStore(dataDir);
+  const catalogReadStarted = deferred();
+  const releaseCatalogRead = deferred();
+  const installReachedLock = deferred();
+  let reads = 0;
+  const service = fixtureService(dataDir, {
+    catalogLoader: async () => {
+      if (++reads === 1) {
+        catalogReadStarted.resolve();
+        await releaseCatalogRead.promise;
+        return [{ ...entry, latest: true }];
+      }
+      return [{ ...entry, digest: `sha256:${"8".repeat(64)}`, latest: true }];
+    },
+    store: {
+      ...store,
+      getActive: (connectorId) => {
+        installReachedLock.resolve();
+        return store.getActive(connectorId);
+      },
+    },
+  });
+  const reading = service.catalog();
+  let installing: Promise<unknown> | undefined;
+  try {
+    await Promise.race([catalogReadStarted.promise, reading]);
+    installing = service.install("github", digest, "add");
+    const refused = assert.rejects(installing, { code: "connector_add_release_changed" });
+    void refused.catch(() => undefined);
+    await Promise.race([installReachedLock.promise, installing]);
+    releaseCatalogRead.resolve();
+    assert.equal((await reading)[0]?.digest, digest);
+    await refused;
+    assert.equal(await store.getActive("github"), null);
+    assert.equal(existsSync(join(dataDir, "connectors", "github", digest)), false);
+    assert.ok(installFenceIsFree(dataDir));
+  } finally {
+    releaseCatalogRead.resolve();
+    await Promise.allSettled([reading, installing]);
+    rmSync(dataDir, { force: true, recursive: true });
+  }
+});
+
+test("Add succeeds on an already active, verified latest release without reinstalling it", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-add-install-"));
+  let downloads = 0;
+  let registrations = 0;
+  try {
+    const service = fixtureService(dataDir, {
+      catalogLoader: async () => [{ ...entry, latest: true }],
+      installArtifact: (root) => {
+        downloads++;
+        writeFixture(root);
+      },
+      registerManifest: async () => { registrations++; },
+    });
+    const first = await service.install("github", digest, "add");
+    assert.deepEqual(await service.install("github", digest, "add"), first);
+    assert.deepEqual({ downloads, registrations }, { downloads: 1, registrations: 1 });
+    assert.ok(installFenceIsFree(dataDir));
+  } finally {
+    rmSync(dataDir, { force: true, recursive: true });
+  }
+});
+
 test("a deadline while an install waits for the lifecycle lock releases the install fence", async () => {
   const dataDir = mkdtempSync(join(tmpdir(), "pdpp-connector-install-"));
   initDb(join(dataDir, "pdpp.sqlite"));
