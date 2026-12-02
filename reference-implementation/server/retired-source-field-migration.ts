@@ -31,23 +31,25 @@ function stableJson(value: unknown): string {
 }
 
 function withoutRetiredField(manifest: Record<string, unknown>): Record<string, unknown> {
-  const declaration = manifest.source_declaration;
+  const cleaned = { ...manifest };
+  delete cleaned.legacy_source_ids;
+  const declaration = cleaned.source_declaration;
   if (!declaration || typeof declaration !== "object" || Array.isArray(declaration)) {
-    return manifest;
+    return cleaned;
   }
   const source = declaration as Record<string, unknown>;
   const extensions = source.extensions;
   if (!extensions || typeof extensions !== "object" || Array.isArray(extensions)) {
-    return manifest;
+    return cleaned;
   }
   const extensionMap = extensions as Record<string, unknown>;
   const collection = extensionMap[COLLECTION_PROFILE_URI];
   if (!collection || typeof collection !== "object" || Array.isArray(collection)) {
-    return manifest;
+    return cleaned;
   }
   const oldCollection = collection as Record<string, unknown>;
   if (!Object.hasOwn(oldCollection, "legacy_source_ids")) {
-    return manifest;
+    return cleaned;
   }
 
   const nextCollection = { ...oldCollection };
@@ -63,7 +65,7 @@ function withoutRetiredField(manifest: Record<string, unknown>): Record<string, 
     const digest = createHash("sha256").update(stableJson(content)).digest("hex");
     nextDeclaration.declaration_version = `reference.legacy-connector-projection.v1:sha256:${digest}`;
   }
-  return { ...manifest, source_declaration: nextDeclaration };
+  return { ...cleaned, source_declaration: nextDeclaration };
 }
 
 export interface RewrittenActivation {
@@ -108,7 +110,8 @@ export function rewriteRetiredSourceFieldActivation(
     canonicalManifestJson: nextCanonical,
     manifestRevision,
     recordJson: JSON.stringify(nextRecord),
-    changed: nextCanonical !== canonicalJson(oldManifest),
+    changed: nextCanonical !== canonicalJson(oldManifest) ||
+      (record.manifest !== undefined && canonicalJson(recordManifest) !== canonicalJson(record.manifest)),
     oldCanonicalManifestJson: canonicalManifestJson,
   };
 }

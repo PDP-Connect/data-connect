@@ -29,6 +29,7 @@ import { validateConnectorManifest } from "../server/connector-manifest-validati
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { bootstrapPostgresSchema, closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { queryRecords } from "../server/records.ts";
+import { rewriteRetiredSourceFieldActivation } from "../server/retired-source-field-migration.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
 import {
   COLLECTION_PROFILE_URI,
@@ -338,12 +339,14 @@ const UNMOVED: References = {
   unrelatedGrant: UNRELATED_SOURCE,
 };
 
-function oldActivationFixture(): { record: Record<string, unknown>; canonical: string; revision: string; activationId: string } {
+function oldActivationFixture(shape: "nested" | "top" | "both" = "nested"): { record: Record<string, unknown>; canonical: string; revision: string; activationId: string } {
   const profile = profileFor("0.9.0");
   const declaration = structuredClone(declarationFor(profile, LEGACY_SOURCE)) as unknown as Record<string, unknown>;
   const extensions = declaration.extensions as Record<string, unknown>;
   const collection = extensions[COLLECTION_PROFILE_URI] as Record<string, unknown>;
-  declaration.extensions = { ...extensions, [COLLECTION_PROFILE_URI]: { ...collection, legacy_source_ids: ["https://old.example/id"] } };
+  if (shape !== "top") {
+    declaration.extensions = { ...extensions, [COLLECTION_PROFILE_URI]: { ...collection, legacy_source_ids: ["https://old.example/id"] } };
+  }
   const content = { ...declaration };
   delete content.declaration_version;
   const stableJson = (value: unknown): string => {
@@ -356,7 +359,7 @@ function oldActivationFixture(): { record: Record<string, unknown>; canonical: s
     return JSON.stringify(value) ?? "null";
   };
   declaration.declaration_version = `reference.legacy-connector-projection.v1:sha256:${createHash("sha256").update(stableJson(content)).digest("hex")}`;
-  const manifest = { ...profile, source_declaration: declaration };
+  const manifest = { ...profile, ...(shape === "nested" ? {} : { legacy_source_ids: ["https://old.example/id"] }), source_declaration: declaration };
   const record = {
     activatedAt: ISSUED_AT, bindings: {}, configDigest: CONFIG_DIGEST, connectorId: KEY,
     digest: `sha256:${"a".repeat(64)}`, entrypointPath: "dist/index.mjs", entrypointSha256: `sha256:${"b".repeat(64)}`,
@@ -377,6 +380,15 @@ function oldActivationFixture(): { record: Record<string, unknown>; canonical: s
   })).digest("hex")}`;
   return { record, canonical, revision, activationId };
 }
+
+test("migration repairs an activation record even when its canonical manifest is already clean", () => {
+  const fixture = oldActivationFixture("top");
+  const canonical = JSON.parse(fixture.canonical) as Record<string, unknown>;
+  delete canonical.legacy_source_ids;
+  const rewritten = rewriteRetiredSourceFieldActivation(JSON.stringify(fixture.record), JSON.stringify(canonical));
+  assert.equal(rewritten.changed, true);
+  assert.equal(rewritten.recordJson.includes("legacy_source_ids"), false);
+});
 
 /** The connector as an instance registered it before declarations: the legacy projection of its manifest. */
 async function seedHistoricalProjection(
@@ -422,14 +434,14 @@ async function withDataDir(run: (dataDir: string) => Promise<void>): Promise<voi
 }
 
 const SCENARIOS: Array<{ name: string; run: (backend: Backend) => Promise<void> }> = [
-  {
-    name: "boot migration repairs a pre-upgrade activation before listing and rejects retired-field replay",
-    run: (backend) => withDataDir(async (dataDir) => {
+  ...(["nested", "top", "both"] as const).map((shape) => ({
+    name: `boot migration removes ${shape} retired fields from stored manifests and activations`,
+    run: (backend: Backend) => withDataDir(async (dataDir) => {
       if (backend === "sqlite") {
         closeDb();
         initDb(join(dataDir, "upgrade.sqlite"));
       }
-      const fixture = oldActivationFixture();
+      const fixture = oldActivationFixture(shape);
       const now = new Date().toISOString();
       await execute(backend,
         "INSERT INTO connectors(connector_id,manifest) VALUES($1,$2::jsonb)",
@@ -452,19 +464,38 @@ const SCENARIOS: Array<{ name: string; run: (backend: Backend) => Promise<void> 
         closeDb();
         initDb(join(dataDir, "upgrade.sqlite"));
       }
+      const stored = await getConnectorManifest(KEY);
+      assert.ok(stored);
+      assert.equal(JSON.stringify(stored).includes("legacy_source_ids"), false);
       const rows = await listRunnableConnectorActivations();
       assert.equal(rows.length, 1);
       assert.equal(rows[0]?.record.connectorId, KEY);
       assert.equal(JSON.stringify(rows[0]?.canonicalManifest).includes("legacy_source_ids"), false);
+      assert.equal(JSON.stringify(rows[0]?.record.manifest).includes("legacy_source_ids"), false);
+      const install = backend === "postgres"
+        ? (await postgresQuery<{ record_json: string }>("SELECT record_json FROM connector_installs WHERE connector_id=$1", [KEY])).rows[0]
+        : getDb().prepare("SELECT record_json FROM connector_installs WHERE connector_id=?").get<{ record_json: string }>(KEY);
+      assert.ok(install);
+      assert.equal(install.record_json.includes("legacy_source_ids"), false);
+      const before = JSON.stringify(rows[0]);
+      if (backend === "postgres") {
+        await postgresQuery("DELETE FROM storage_migration_ledger WHERE migration_id='retired_collection_source_ids_v1'");
+        await bootstrapPostgresSchema();
+      } else {
+        getDb().prepare("DELETE FROM storage_migration_ledger WHERE migration_id='retired_collection_source_ids_v1'").run();
+        closeDb();
+        initDb(join(dataDir, "upgrade.sqlite"));
+      }
+      assert.equal(JSON.stringify((await listRunnableConnectorActivations())[0]), before, "migration is idempotent");
       const evidence = backend === "postgres"
         ? await postgresQuery("SELECT 1 FROM connector_activation_source_identity_evidence WHERE connector_id=$1", [KEY])
         : getDb().prepare("SELECT 1 FROM connector_activation_source_identity_evidence WHERE connector_id=?").get(KEY);
       if (backend === "postgres") assert.equal((evidence as { rowCount: number }).rowCount, 1);
       else assert.ok(evidence);
-      const replay = { ...profileFor("1.0.0"), source_declaration: (fixture.record.manifest as Record<string, unknown>).source_declaration };
+      const replay = fixture.record.manifest as Record<string, unknown>;
       await assert.rejects(() => registerConnector(replay), /legacy_source_ids is retired/);
     }),
-  },
+  })),
   {
     name: "a verified install cannot move a real retained source identity",
     run: (backend) => withDataDir(async (dataDir) => {
