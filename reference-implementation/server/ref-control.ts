@@ -1686,17 +1686,16 @@ function readLocalTerminalCoverage(
   };
 }
 
-function runSummaryMatchesConnection(
-  summary: SpineSummary,
-  connectorInstanceId: string,
-  browserSurfaceProfileKey: string | null
-): boolean {
-  if (summary.browser_surface_profile_key) {
-    return summary.browser_surface_profile_key === (browserSurfaceProfileKey ?? connectorInstanceId);
-  }
-
+// The connection a run explicitly names. `undefined`: the run names none
+// (legacy, unscoped). `null`: its two alias fields disagree, so the run
+// cannot be attributed to any connection.
+function explicitRunConnectionId(summary: SpineSummary): string | null | undefined {
   const data = summary as SpineSummary & { connector_instance_id?: unknown; connection_id?: unknown };
-  return data.connector_instance_id === connectorInstanceId || data.connection_id === connectorInstanceId;
+  const named = [data.connector_instance_id, data.connection_id].filter((id) => id != null);
+  if (named.length === 0) {
+    return undefined;
+  }
+  return named.every((id) => id === named[0]) && typeof named[0] === "string" ? named[0] : null;
 }
 
 export function canUseConnectorWideRunSummaryFallback(input: {
@@ -1708,22 +1707,23 @@ export function canUseConnectorWideRunSummaryFallback(input: {
   if (input.activeVisibleConnectionCount !== 1) {
     return false;
   }
-  if (runSummaryMatchesConnection(input.summary, input.connectorInstanceId, input.browserSurfaceProfileKey)) {
-    return true;
+  // A run that names a connection must name this one, and consistently. A run
+  // tagged to another connection is never reclassified as unscoped.
+  const explicit = explicitRunConnectionId(input.summary);
+  if (explicit === null || (explicit !== undefined && explicit !== input.connectorInstanceId)) {
+    return false;
   }
   // Browser-backed runs carry a profile key when the runtime knows which
   // browser identity produced the run. A mismatched profile belongs to a sibling
   // or an expired setup shell and must not be borrowed by a singleton fallback.
   if (input.summary.browser_surface_profile_key) {
-    return false;
+    return input.summary.browser_surface_profile_key === (input.browserSurfaceProfileKey ?? input.connectorInstanceId);
   }
-  // Legacy API/static/manual connectors often emitted connector-wide run events
-  // before connection_id existed on the spine. When there is exactly one active
+  // Explicitly bound to this connection, or a legacy API/static/manual run
+  // emitted before connection_id existed on the spine. With exactly one active
   // visible connection for that connector type, the connector-wide run is the
-  // only honest source of last-run/freshness evidence for that row. A run
-  // tagged to another connection is not unscoped: never reclassify it.
-  const tagged = input.summary as SpineSummary & { connector_instance_id?: unknown; connection_id?: unknown };
-  return tagged.connector_instance_id == null && tagged.connection_id == null;
+  // only honest source of last-run/freshness evidence for that row.
+  return true;
 }
 
 // A connection's retained-size projection is reliable evidence for synthesizing

@@ -173,3 +173,33 @@ test("a run tagged to another connection is never borrowed as unscoped by the si
   assert.equal(fallback({}), true);
   assert.equal(fallback({ connector_instance_id: "cin_target" }), true);
 });
+
+test("a run whose explicit identities disagree is refused even when one matches", () => {
+  const fallback = (extra: Record<string, unknown>, browserSurfaceProfileKey: string | null = null) =>
+    canUseConnectorWideRunSummaryFallback({
+      ...SINGLETON,
+      browserSurfaceProfileKey,
+      connectorInstanceId: "cin_target",
+      summary: baseSummary({ id: "r", run_id: "r", ...extra }),
+    });
+  assert.equal(fallback({ connection_id: "cin_other", connector_instance_id: "cin_target" }), false);
+  assert.equal(fallback({ connection_id: "cin_target", connector_instance_id: "cin_other" }), false);
+  assert.equal(fallback({ connection_id: "cin_target", connector_instance_id: "cin_target" }), true);
+  // A matching browser profile key does not skip the explicit identity check.
+  assert.equal(
+    fallback({ browser_surface_profile_key: "p:target", connector_instance_id: "cin_other" }, "p:target"),
+    false
+  );
+  assert.equal(
+    fallback(
+      { browser_surface_profile_key: "p:target", connection_id: "cin_other", connector_instance_id: "cin_target" },
+      "p:target"
+    ),
+    false
+  );
+  assert.equal(
+    fallback({ browser_surface_profile_key: "p:target", connector_instance_id: "cin_target" }, "p:target"),
+    true
+  );
+  assert.equal(fallback({ browser_surface_profile_key: "p:target" }, "p:target"), true);
+});
