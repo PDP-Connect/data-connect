@@ -21,8 +21,9 @@ import { admitOwnerRunConnection } from "../server/stores/connector-instance-sto
 import { getDefaultConnectorObservationStore } from "../server/stores/connector-observation-store.ts";
 import { closeTestServer } from "./helpers/close-test-server.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const POSTGRES_URL = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 const OWNER_PASSWORD = "collection-profile-owner-fixture-password";
 
 test("owner can discover profile support and read diagnostics through the real session gate", async () => {

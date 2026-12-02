@@ -18,8 +18,9 @@ import { acknowledgedLossStatement, readAcknowledgedLoss } from "../runtime/ackn
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { createPostgresConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const POSTGRES_URL = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 const POSTGRES_SKIP = POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL unset";
 
 const NOW = "2026-08-23T20:00:00.000Z";

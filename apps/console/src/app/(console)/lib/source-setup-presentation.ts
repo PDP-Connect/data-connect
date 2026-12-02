@@ -217,6 +217,13 @@ export function sourceSetupRowIsUnavailable(entry: ConnectorCatalogEntry): boole
 
 /** The owner-facing status label + tone for first-account setup. */
 export function sourceSetupStatus(entry: ConnectorCatalogEntry): SourceSetupStatus {
+  if (entry.deploymentReadiness.state === "unchecked") {
+    return {
+      description: "Couldn't check this source's setup. Try again.",
+      label: "Couldn't check setup",
+      tone: "border-border bg-muted/30 text-muted-foreground",
+    };
+  }
   if (entry.publicTier === "development") {
     // The tier says how much live-account proof exists. Whether the owner can
     // act now is the server's readiness verdict, shown separately.
@@ -432,6 +439,9 @@ function developmentFallbackGuidance(entry: ConnectorCatalogEntry): string {
 
 /** One short owner-facing guidance line for first-account setup. */
 export function sourceSetupGuidance(entry: ConnectorCatalogEntry): string {
+  if (entry.deploymentReadiness.state === "unchecked") {
+    return "Couldn't check this source's setup. Try again.";
+  }
   // A self-testable Development entry (real, non-scaffold, disposition in
   // the self-test allowlist) keeps the normal disposition-specific copy
   // below -- the same text a Preview/Supported entry with that disposition
@@ -492,6 +502,9 @@ export function sourceSetupGuidance(entry: ConnectorCatalogEntry): string {
 
 /** The primary next action for first-account setup, or null when none exists. */
 export function sourceSetupAction(entry: ConnectorCatalogEntry): SourceSetupAction | null {
+  if (entry.deploymentReadiness.state === "unchecked") {
+    return null;
+  }
   if (entry.publicTier === "development") {
     // A Development entry falls through to the same disposition switch below,
     // so it gets the exact action a Preview entry with the same disposition
@@ -601,9 +614,15 @@ export function sourceSetupCardModel(
   // only because nothing has been installed to prove it. Hiding the install
   // action for it would leave no way to ever register it. Install stays
   // offered, and the claim is judged from the manifest once it is registered.
+  //
+  // Because the listing carries no proof claim, install-before-proof is
+  // allowed only for supported/preview packages: a development package whose
+  // manifest proves nothing would be installed and then refused. Replace this
+  // tier check with a proof field from the signed catalog when one exists.
   const proofJudgedAfterInstall =
     entry.disposition === "local_collector_unproven" &&
     entry.registrationStatus !== "registered" &&
+    (entry.publicTier === "supported" || entry.publicTier === "preview") &&
     Boolean(lifecycle?.catalog || lifecycle?.installed);
   const noSetupPath = sourceSetupRowIsUnavailable(entry) && !proofJudgedAfterInstall;
   const installModel = lifecycle && !noSetupPath ? connectorInstallRowModel(entry, lifecycle) : null;

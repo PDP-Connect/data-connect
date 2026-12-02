@@ -28,6 +28,7 @@ import {
 import { describeErrorText } from "./describe-error.ts";
 import {
   isConnectorInstallRouteUnavailableError,
+  isRegistryUnreachableCatalogError,
   isTransientConnectorInstallCatalogError,
 } from "./connector-install-transient.ts";
 import {
@@ -37,6 +38,16 @@ import {
   ResourceServerHttpError,
 } from "./owner-token.ts";
 import { verifyDashboardSession } from "./verify-session.ts";
+
+export class ConnectorDownloadError extends ResourceServerHttpError {}
+
+function isRegistryUnavailable(body: string): boolean {
+  try {
+    return (JSON.parse(body) as { error?: { code?: string } } | null)?.error?.code === "registry_unreachable";
+  } catch {
+    return false;
+  }
+}
 
 async function connectorInstallFetch(path: string, init: RequestInit = {}): Promise<unknown> {
   await verifyDashboardSession();
@@ -60,11 +71,11 @@ async function connectorInstallFetch(path: string, init: RequestInit = {}): Prom
   }
   if (!response.ok) {
     const body = await response.text();
-    throw new ResourceServerHttpError(
-      path,
-      response.status,
-      describeErrorText(body, `connector install request failed (${response.status})`)
-    );
+    const message = describeErrorText(body, `connector install request failed (${response.status})`);
+    if (path === "/v1/owner/connector-install/install" && response.status === 503 && isRegistryUnavailable(body)) {
+      throw new ConnectorDownloadError(path, response.status, message);
+    }
+    throw new ResourceServerHttpError(path, response.status, message);
   }
   return response.json();
 }
@@ -75,11 +86,16 @@ function warnSkippedCatalogEntries(skipped: number): void {
   }
 }
 
-async function fetchInstallCatalog(): Promise<{ entries: ConnectorInstallCatalogEntry[]; skipped: number }> {
+async function fetchInstallCatalog(): Promise<{
+  entries: ConnectorInstallCatalogEntry[];
+  fetchedAt: string | null;
+  fresh: boolean;
+  skipped: number;
+}> {
   const payload = await connectorInstallFetch("/v1/owner/connector-install/catalog");
   const parsed = parseConnectorInstallCatalogResponse(payload);
   warnSkippedCatalogEntries(parsed.skipped);
-  return { entries: [...parsed.data], skipped: parsed.skipped };
+  return { entries: [...parsed.data], fetchedAt: parsed.fetchedAt, fresh: parsed.fresh, skipped: parsed.skipped };
 }
 
 async function fetchInstallStatus(): Promise<{ entries: ConnectorInstallStatus[]; skipped: number }> {
@@ -145,7 +161,13 @@ async function readConnectorInstallSnapshot(): Promise<ConnectorInstallSnapshot>
     fetchInstallCatalog().catch((err: unknown) => {
       if (isTransientConnectorInstallCatalogError(err)) {
         catalogUnavailableReason = "transient_busy";
-        return { entries: [], skipped: 0 };
+        return { entries: [], fetchedAt: null, fresh: false, skipped: 0 };
+      }
+      // Offline with no kept list: the services already on this computer
+      // still list, so this leg does not decide the page.
+      if (isRegistryUnreachableCatalogError(err)) {
+        catalogUnavailableReason = "registry_unreachable";
+        return { entries: [], fetchedAt: null, fresh: false, skipped: 0 };
       }
       return Promise.reject(err);
     }),
@@ -173,6 +195,7 @@ async function readConnectorInstallSnapshot(): Promise<ConnectorInstallSnapshot>
   const skippedEntries = catalog.skipped + status.skipped;
   return {
     catalog: catalog.entries,
+    ...(catalog.fresh ? {} : { catalogNotFresh: { fetchedAt: catalog.fetchedAt } }),
     ...(catalogUnavailableReason ? { catalogUnavailableReason } : {}),
     localSources: localSourcesLeg.value,
     ...(skippedEntries > 0 ? { skippedEntries } : {}),

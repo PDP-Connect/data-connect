@@ -1,0 +1,74 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import { formatRelative } from "@pdpp/display";
+import type { PendingApprovalClient } from "../lib/ref-client.ts";
+import { isOwnerRecordKind } from "../lib/source-record-label.ts";
+import { sourceRecordLabel } from "../lib/source-record-label.ts";
+import type { AppAccess } from "./app-access.ts";
+import { appSourceName, UNKNOWN_APP_NAME } from "./app-access.ts";
+
+export function appServiceLabel(name: string, accountCount: number): string {
+  return accountCount > 1 ? `${name} (${accountCount} accounts)` : name;
+}
+
+/** The kinds of record one source row lets the app read, as the app's own page lists them. */
+export function appAccessKinds(row: AppAccess["sourceAccess"][number]): string[] {
+  return row.kindNames ?? row.kinds.filter((kind) => isOwnerRecordKind(kind, row.source.connector_id ?? "")).map((kind) => sourceRecordLabel(kind));
+}
+
+/** What a reading app can read, in the same words on the list and on its page: "Steam: Your owned games". */
+export function appAccessLines(app: Pick<AppAccess, "sourceAccess">): string[] {
+  return app.sourceAccess
+    .filter((row) => row.in_force)
+    .map((row) => {
+      const name = row.name || appSourceName(row.source) || "Data source";
+      const kinds = appAccessKinds(row);
+      const shown = kinds.length > 5 ? `${kinds.slice(0, 3).join(", ")} and ${kinds.length - 3} more` : kinds.join(", ");
+      return shown ? `${name}: ${shown}` : name;
+    });
+}
+
+/** Where the app runs, then "not verified" when DataConnect could not confirm who runs it. */
+export function appPlaceLine(app: Pick<AppAccess, "name" | "place" | "verified">): string {
+  const place = !app.place || app.place === "no address given" || app.place === app.name ? "" : app.place;
+  return [place, app.verified ? "" : "not verified"].filter(Boolean).join(" · ");
+}
+
+/** A waiting request as it describes itself: its name, and the address this server verified or "not verified". */
+export function waitingRequestLine(app: Pick<AppAccess, "name" | "place" | "verified">): string {
+  if (app.verified) {
+    return `${app.name} · verified at ${app.place}`;
+  }
+  return app.name === UNKNOWN_APP_NAME ? `${app.name} · not verified` : `says it is ${app.name} · not verified`;
+}
+
+/**
+ * Who a waiting request comes from, for an app that gave no name: the domain
+ * DataConnect verified, else where the app sends you back to with "not verified",
+ * then when it registered. The home notice and the approval page both say this.
+ */
+export function pendingClientLine(client: PendingApprovalClient | null | undefined, now = Date.now()): string {
+  const who = client?.verified_domain
+    ? `${client.verified_domain} · verified domain`
+    : client?.return_host
+      ? `Sends you back to ${client.return_host} · not verified`
+      : "not verified";
+  const registered = client?.registered_at ? new Date(client.registered_at) : null;
+  const when = registered && !Number.isNaN(registered.getTime()) ? `registered ${formatRelative(registered, now)}` : "";
+  return [who, when].filter(Boolean).join(" · ");
+}
+
+export function appReadableSourceCount(count: number, all: boolean): string {
+  if (all) {
+    return "All your data sources";
+  }
+  if (!count) {
+    return "Data source count unavailable";
+  }
+  return `${count.toLocaleString("en-US")} data source${count === 1 ? "" : "s"}`;
+}
+
+export function appHomeReadingLine(scope: string, lastRead: string | null): string {
+  return `${scope} · ${lastRead ? `read ${lastRead}` : "Has not read anything yet"}`;
+}

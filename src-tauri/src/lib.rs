@@ -81,7 +81,7 @@ use commands::{get_autostart_enabled, set_autostart_enabled};
 #[cfg(desktop)]
 use commands::export_database_encryption_recovery_code;
 #[cfg(desktop)]
-use unified::import_database_encryption_recovery_code;
+use unified::{import_database_encryption_recovery_code, show_startup_recovery_log};
 use tauri::{ipc::Invoke, Listener, Manager, Runtime};
 
 /// Label of the legacy desktop app's window, declared in tauri.conf.json.
@@ -168,6 +168,7 @@ pub fn run() {
             #[cfg(not(desktop))]
             let window = app.get_webview_window("main");
             if let Some(window) = window {
+                let _ = window.show();
                 let _ = window.set_focus();
             } else {
                 #[cfg(desktop)]
@@ -351,6 +352,9 @@ pub(crate) fn app_invoke_handler() -> impl Fn(Invoke) -> bool + Send + Sync + 's
     route_invoke(
         runtime_generic_invoke_handler(),
         tauri::generate_handler![
+        unified::startup_window_status,
+        unified::startup_retry,
+        unified::startup_show_logs,
         get_platforms,
         add_developer_connector_source,
         list_developer_connector_sources,
@@ -419,6 +423,8 @@ pub(crate) fn app_invoke_handler() -> impl Fn(Invoke) -> bool + Send + Sync + 's
         export_database_encryption_recovery_code,
         #[cfg(desktop)]
         import_database_encryption_recovery_code,
+        #[cfg(desktop)]
+        show_startup_recovery_log,
         ],
     )
 }

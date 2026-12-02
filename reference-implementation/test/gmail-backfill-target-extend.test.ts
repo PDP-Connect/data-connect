@@ -37,6 +37,7 @@ import {
   validateArgs,
 } from "../scripts/repair/gmail-backfill-target-extend.ts";
 import { connectorInstanceAdvisoryLockKey } from "../server/connector-instance-write-coordinator.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const REGEXP_MISSING_ID = /connector-instance-id/;
 const REGEXP_MISSING_TARGET = /--new-target-uid must be a positive integer/;
@@ -51,7 +52,7 @@ const REGEXP_FORWARD_OVERLAP = /must stay below all_mail\.forward_uidnext/;
 const REGEXP_ADMISSION_SATURATED = /connector-instance writer admission is saturated/;
 
 const { Pool } = pg;
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 
 // Pure units
 

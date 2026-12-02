@@ -2646,6 +2646,14 @@ async function bootstrapPostgresSchemaOnce({
       CREATE INDEX IF NOT EXISTS idx_owner_sessions_subject_active
         ON owner_sessions(subject_id, revoked_at, expires_at);
 
+      CREATE TABLE IF NOT EXISTS owner_show_on_today_preferences (
+        owner_subject_id TEXT NOT NULL,
+        connection_id TEXT NOT NULL,
+        stream TEXT NOT NULL,
+        show_on_today BOOLEAN NOT NULL,
+        PRIMARY KEY (owner_subject_id, connection_id, stream)
+      );
+
       CREATE TABLE IF NOT EXISTS owner_password_verifier (
         singleton SMALLINT PRIMARY KEY CHECK (singleton = 1),
         verifier_json TEXT NOT NULL,
@@ -3421,7 +3429,7 @@ async function bootstrapPostgresSchemaOnce({
 
       CREATE TABLE IF NOT EXISTS lexical_search_snapshots (
         snapshot_id TEXT PRIMARY KEY,
-        query TEXT NOT NULL,
+        query_digest TEXT NOT NULL,
         plan_hash TEXT NOT NULL,
         results_json JSONB NOT NULL,
         created_at TEXT NOT NULL DEFAULT (now() AT TIME ZONE 'utc')::text
@@ -3448,11 +3456,23 @@ async function bootstrapPostgresSchemaOnce({
       ALTER TABLE semantic_search_blob ADD COLUMN IF NOT EXISTS input_identity TEXT;
       CREATE TABLE IF NOT EXISTS semantic_search_snapshots (
         snapshot_id TEXT PRIMARY KEY,
-        query TEXT NOT NULL,
+        query_digest TEXT NOT NULL,
         plan_hash TEXT NOT NULL,
         results_json JSONB NOT NULL,
         created_at TEXT NOT NULL DEFAULT (now() AT TIME ZONE 'utc')::text
       );
+
+      DO $$
+      DECLARE snapshot_table TEXT;
+      BEGIN
+        FOREACH snapshot_table IN ARRAY ARRAY['lexical_search_snapshots', 'semantic_search_snapshots'] LOOP
+          IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema()
+                     AND table_name = snapshot_table AND column_name = 'query') THEN
+            EXECUTE format('DELETE FROM %I', snapshot_table);
+            EXECUTE format('ALTER TABLE %I RENAME COLUMN query TO query_digest', snapshot_table);
+          END IF;
+        END LOOP;
+      END $$;
 
       CREATE TABLE IF NOT EXISTS semantic_search_meta (
         connector_id TEXT NOT NULL,

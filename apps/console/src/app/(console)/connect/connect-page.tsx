@@ -1,0 +1,259 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+import Link from "next/link";
+import { AppReadRecordRows, AppReadRecordsUnavailable, VISIBLE_READ_RECORDS } from "../components/app-read-records.tsx";
+import { TaskPage } from "../components/page-kinds.tsx";
+import { Row, RowGroup } from "../components/row.tsx";
+import { Steps, type SetupStep } from "../components/steps.tsx";
+import { CopyField } from "../components/copy-field.tsx";
+import { StateMark } from "../components/state-mark.tsx";
+import { Button, buttonClass } from "../components/button.tsx";
+import { waitingRequestLine } from "../grants/app-access-words.ts";
+import type { AppAccess } from "../grants/app-access.ts";
+import type { ReactNode } from "react";
+import { approvedFromWait } from "./connect-status.ts";
+import { claudeCodeCommand } from "./assistant-instructions.ts";
+import { AssistantRows } from "./assistant-rows.tsx";
+import { assistantNeedsAddress, selectedAssistant } from "./assistants.ts";
+import { mcpEndpoint } from "./remote-access.ts";
+import { questionsForKinds } from "./questions.ts";
+import type { LatestAppRead } from "./use-connect-status.ts";
+import { QuestionRow } from "./question-row.tsx";
+
+const primaryActionClass = buttonClass({ tone: "filled", size: "large" });
+export function ConnectView({
+  origin,
+  apps,
+  appId,
+  heldKinds = [],
+  latestRead,
+  latestReadFailed = false,
+  moreApprovals = 0,
+  readFailed = false,
+  remoteAccess,
+  waited = [],
+  outcome,
+  onStartAgain,
+}: {
+  origin: string;
+  apps: AppAccess[];
+  appId?: string;
+  heldKinds?: string[];
+  latestRead?: LatestAppRead | undefined;
+  latestReadFailed?: boolean;
+  moreApprovals?: number;
+  readFailed?: boolean;
+  remoteAccess?: ReactNode;
+  waited?: string[];
+  onStartAgain?: () => void;
+  outcome?: { state: "waiting" | "approved" | "refused" | "expired"; name: string | null; address: string | null; clientId?: string | null } | null;
+}) {
+  const assistant = selectedAssistant(appId);
+  if (outcome?.state === "refused" || outcome?.state === "expired") {
+    const refused = outcome.state === "refused";
+    const startAgainHref = assistant ? `/connect?app=${encodeURIComponent(assistant.id)}` : "/connect";
+    return <TaskPage
+      title={refused ? `You did not allow ${outcome.name || "this app"}.` : "That request ran out."}
+      intro={refused ? `${outcome.name || "This app"} can’t read your data. Nothing was shared.` : "Nothing was shared. Start again to send a new request."}
+      submit={<Link className={primaryActionClass} href={startAgainHref} onClick={onStartAgain}>Start again</Link>} />;
+  }
+  if (!assistant)
+    return (
+      <TaskPage
+        title="Connect an app"
+
+        intro="Choose the assistant you use. It reads only what you allow."
+      >
+        <RowGroup label="Your assistant">
+          <AssistantRows />
+        </RowGroup>
+      </TaskPage>
+    );
+  // The assistant chosen here selects instructions only. A request is shown as what it says it is, never matched to it.
+  const approvedApps = approvedFromWait(apps, waited);
+  const accessSummary = (app: AppAccess) => {
+    const names = app.sources.slice(0, 2);
+    const remaining = app.sources.length - names.length;
+    return remaining > 0
+      ? `${names.join(", ")} and ${remaining} more data sources`
+      : names.join(" and ");
+  };
+  const accessRow = (app: AppAccess) => {
+    const place = ["this computer", "no address given", app.name].includes(app.place) ? "" : app.place;
+    return (
+      <Row
+        key={app.hrefId}
+        name={accessSummary(app) || "Review access"}
+        second={[place, app.verified ? "" : "Identity not verified"].filter(Boolean).join(" · ")}
+        href={`/grants/${encodeURIComponent(app.hrefId)}`}
+      />
+    );
+  };
+  const namedApps = apps.filter((app) => app.state === "reading" && app.name.toLowerCase() === assistant.name.toLowerCase());
+  const assistantOrigin = assistant.url ? URL.parse(assistant.url)?.origin ?? null : null;
+  // A name or a return address alone does not establish who runs the app.
+  const namedAppsVerified = assistantOrigin !== null && namedApps.every((app) =>
+    app.verified && app.clientIds.length > 0 && app.clientIds.every((id) => URL.parse(id)?.origin === assistantOrigin));
+  const pending = apps.filter((app) => app.state === "waiting" && app.pendingId);
+  const pendingRows = (
+    <>
+      {pending.map((app) => (
+        <div key={app.pendingId}>
+          <p className="rr-g-second">{waitingRequestLine(app)}</p>
+          <Link className={primaryActionClass} href={`/grants/approvals/${encodeURIComponent(app.pendingId!)}`} onClick={() => {
+            const url = new URL(window.location.href);
+            url.searchParams.set("request", app.pendingId!);
+            window.history.replaceState(window.history.state, "", url);
+          }}>See what it wants to read</Link>
+        </div>
+      ))}
+      {moreApprovals > 0 ? <Row name={`${moreApprovals} more requests`} href="/grants" /> : null}
+    </>
+  );
+  const [approvedApp] = approvedApps;
+  const outcomeClientId = outcome?.state === "approved" ? outcome.clientId : null;
+  const outcomeApp = outcomeClientId
+    ? apps.find((app) => app.state === "reading" && app.clientIds.includes(outcomeClientId))
+    : undefined;
+  // While an approved outcome is shown, only its own app may own the page; another app approved earlier never does.
+  const readApp = outcome?.state === "approved" ? outcomeApp : approvedApp;
+  if (readApp && latestRead && (!outcome || outcome.state === "approved" && outcomeApp)) {
+    const names = latestRead.sourceNames.slice(0, 2);
+    const otherSources = latestRead.sourceNames.length - names.length;
+    if (otherSources > 0) {
+      names.push(`${otherSources} more data sources`);
+    }
+    const from = names.length ? ` from ${new Intl.ListFormat("en-US").format(names)}` : "";
+    const countLine = `It read ${latestRead.count.toLocaleString("en-US")} ${latestRead.count === 1 ? "record" : "records"}${from}.`;
+    const title = `${readApp.name} just read your data`;
+    const recordsFailed = latestRead.recordsFailed || latestReadFailed;
+    if (!latestRead.records.length && !recordsFailed) {
+      return <TaskPage title={title} intro={countLine} />;
+    }
+    const records = latestRead.records.toSorted((a, b) => b.displayAt.localeCompare(a.displayAt));
+    const more = latestRead.count - Math.min(records.length, VISIBLE_READ_RECORDS);
+    return (
+      <TaskPage
+        title={title}
+        intro={countLine}
+        submit={<Link className={primaryActionClass} href="/">Done</Link>}
+      >
+        {records.length ? (
+          <div>
+            <RowGroup>
+              <AppReadRecordRows records={records} now={latestRead.now} />
+            </RowGroup>
+            {more > 0 && !recordsFailed ? <p className="rr-g-group__note">and {more.toLocaleString("en-US")} more</p> : null}
+          </div>
+        ) : null}
+        {recordsFailed ? <AppReadRecordsUnavailable /> : null}
+        <p className="rr-g-second">Everything an app reads is listed in <Link className="underline" href="/audit">Activity</Link>.</p>
+      </TaskPage>
+    );
+  }
+  if (approvedApp || outcome?.state === "approved") {
+    const questions = questionsForKinds(heldKinds);
+    // A fresh load after approval has no wait list, so the outcome's client selects the app.
+    // An approved outcome that names no client lists no app, never one approved earlier.
+    const outcomeApps = outcomeClientId
+      ? apps.filter((app) => app.state === "reading" && app.clientIds.includes(outcomeClientId))
+      : outcome?.state === "approved" ? [] : approvedApps;
+    const readIsBound = outcome?.state !== "approved" || Boolean(outcomeApp?.grantIds.length);
+    const approvedName = outcome?.state === "approved" ? outcome.name || "This app" : approvedApp?.name || "This app";
+    return (
+      <TaskPage
+        title={`${approvedName} can read your data now`}
+        intro={readIsBound
+          ? questions.length ? "Ask it one of these. This page will show what it reads." : "This page will show what it reads."
+          : "Your data remains under your control."}
+      >
+        {questions.length ? (
+          <RowGroup>
+            {questions.map((row) => (
+              <QuestionRow key={row.kind} question={row.question} />
+            ))}
+          </RowGroup>
+        ) : null}
+        {latestReadFailed ? <p className="rr-g-second" role="status">Couldn’t load what it reads.</p> : null}
+        <RowGroup>
+          {assistant.url ? <Row name={`Open ${assistant.name}`} href={assistant.url} external /> : null}
+          {outcomeApps.map((app) => (
+            <Row
+              key={app.hrefId}
+              name="What it can read"
+              second={accessSummary(app)}
+              href={`/grants/${encodeURIComponent(app.hrefId)}`}
+            />
+          ))}
+        </RowGroup>
+        {pendingRows}
+      </TaskPage>
+    );
+  }
+  const blocked = assistantNeedsAddress(assistant.id, origin);
+  const steps: SetupStep[] = [];
+  if (blocked)
+    steps.push({
+      title: `Get an address ${assistant.name} can reach`,
+      state: "current",
+      content: (
+        <>
+          <p className="rr-g-second">
+            An address does not open your data. An app still has to ask, and you still have to allow it.
+          </p>
+          {remoteAccess}
+          <Row name="Other ways" href="/settings/remote-access" />
+        </>
+      ),
+    });
+  steps.push({
+    title: `Add DataConnect in ${assistant.name}`,
+    state: blocked ? "later" : "current",
+    content: blocked ? undefined : (
+      <>
+        <ol className="rr-g-steps">
+          {assistant.steps.map((step) => (
+            <li key={step}>{step.replace("address above", "address below")}</li>
+          ))}
+        </ol>
+        {assistant.id === "claude-code"
+          ? <CopyField value={claudeCodeCommand(origin)} label="Command" />
+          : <CopyField value={mcpEndpoint(origin)} label="Server address" />}
+        {assistant.url ? <Row name={`Open ${assistant.name}`} href={assistant.url} external /> : null}
+        {assistant.help ? <Row name={`${assistant.name} help`} href={assistant.help} external /> : null}
+      </>
+    ),
+  });
+  let requestStatus = pendingRows;
+  if (readFailed) {
+    requestStatus = (
+      <form action="/connect" method="get">
+        <input name="app" type="hidden" value={assistant.id} />
+        <p><StateMark tone="attention">Couldn’t load app requests.</StateMark></p>
+        <Button tone="outlined" type="submit">Reload</Button>
+      </form>
+    );
+  } else if (!pending.length) {
+    requestStatus = (
+      <>
+        <StateMark tone="accent">Waiting for {assistant.name} to ask to read your data.</StateMark>
+        <p className="rr-g-second">This page updates when {assistant.name} asks.</p>
+      </>
+    );
+  }
+  steps.push({
+    title: `Choose what ${assistant.name} may read`,
+    state: pending.length ? "current" : blocked ? "later" : "waiting",
+    content: blocked && !pending.length ? undefined : requestStatus,
+  });
+  return (
+    <TaskPage title={`Connect ${assistant.name}`} technical="/connect/technical">
+      <Steps steps={steps} />
+      {namedApps.length ? (
+        <RowGroup label={namedAppsVerified ? `${assistant.name} can already read` : `Apps listed as ${assistant.name}`}>
+          {namedApps.map(accessRow)}
+        </RowGroup>
+      ) : null}
+    </TaskPage>
+  );
+}

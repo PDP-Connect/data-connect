@@ -14,6 +14,7 @@
  */
 
 import { listGrantedConnectionsForStream } from "./connection-identity.ts";
+import { grantFieldNames } from "./readable-fields.ts";
 import {
   getLatestConnectorRunSummary,
   getManifestRefreshPolicy,
@@ -24,6 +25,7 @@ import { listStreamsByResolvedBindings, resolveReadRequestBindings } from "./rec
 import {
   buildExpandCapabilities,
   buildFieldCapabilities,
+  buildStreamDisplay,
   buildStreamDiscoveryCapabilities,
 } from "./schema-capabilities.ts";
 
@@ -121,6 +123,7 @@ export function buildStreamMetadataEntry({
       expandStreamGrant as CapabilityStreamGrant,
       manifestStreamNames
     ),
+    display: buildStreamDisplay(manifestStream),
     field_capabilities: buildFieldCapabilities(
       asCapabilityStream(projectedManifestStream),
       streamGrant as CapabilityStreamGrant
@@ -160,10 +163,7 @@ function projectManifestStreamForGrant(streamGrant: Record<string, unknown>): Re
   // relationships from the current declaration into a client projection.
   // A future grant shape can retain a typed schema snapshot explicitly; until
   // then, empty field schemas are the only honest projection.
-  const fields = Array.isArray(streamGrant.fields)
-    ? (streamGrant.fields as unknown[]).filter((field): field is string => typeof field === "string")
-    : [];
-  const grantedFields = new Set(fields);
+  const grantedFields = new Set(grantFieldNames(streamGrant));
   const schema: Record<string, unknown> = {
     additionalProperties: false,
     properties: Object.fromEntries([...grantedFields].map((field) => [field, {}])),

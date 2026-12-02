@@ -9,6 +9,7 @@ import {
   ownerPasswordVerifierRevision,
 } from "./owner-password-verifier-store.ts";
 import type { OwnerBearerSummary, OwnerSessionRecord, OwnerSessionStore } from "../owner-session.ts";
+import { LEGACY_POLYFILL_OWNER_CLIENT_ID, LEGACY_POLYFILL_OWNER_KEY_LABEL } from "../reference-local-defaults.ts";
 
 interface SessionRow {
   created_at: number | string;
@@ -66,7 +67,9 @@ function toUtcTimestamp(value: string | null): string | null {
 function projectBearer(row: OwnerBearerRow): OwnerBearerSummary {
   return {
     id: publicBearerId(row.token_id),
-    label: row.client_name || row.client_id || "Command line app",
+    label: row.client_id === LEGACY_POLYFILL_OWNER_CLIENT_ID
+      ? LEGACY_POLYFILL_OWNER_KEY_LABEL
+      : row.client_name || row.client_id || "Command line app",
     createdAt: toUtcTimestamp(row.created_at) ?? row.created_at,
     expiresAt: toUtcTimestamp(row.expires_at),
   };

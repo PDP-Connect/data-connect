@@ -1,0 +1,186 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * Each mechanical check fires on a page made to break it and stays silent on
+ * a clean page. Needs the Chromium headless shell; run with:
+ * node --import tsx --test e2e/scenes/checks.test.ts
+ */
+
+import assert from "node:assert/strict"
+import { after, before, test } from "node:test"
+import { type Browser, chromium } from "playwright"
+import { outlineCheck, pageChecks, textChecks, unexpectedConsoleErrors } from "./checks.ts"
+import type { Seeded } from "./seed.ts"
+import { capturePageFailure, fillPath, findChromium } from "./shoot.ts"
+
+let browser: Browser
+before(async () => {
+  browser = await chromium.launch({ executablePath: findChromium() })
+})
+after(() => browser.close())
+
+const CLEAN = `<header><a href="/" style="display:inline-block;padding:14px"><svg width="20" height="20"></svg>DataConnect</a></header>
+<nav aria-label="Breadcrumb"><ol><li><a href="/sources" style="display:inline-block;padding:14px">Data sources</a></li><li><span aria-current="page">Steam</span></li></ol></nav>
+<main class="rr-content" style="padding:0 16px"><div class="rr-g-page" data-page-kind="thing"><h1>Steam is connected.</h1><p>Your Steam data is copied.</p><a href="/x" style="display:inline-block;padding:14px 16px">See your Steam data</a></div></main>`
+
+async function rules(body: string, phone = true, width = 390) {
+  const page = await browser.newPage({ viewport: { height: 844, width } })
+  await page.setContent(`<html><body style="font:16px sans-serif;color:#111;background:#fff;margin:8px">${body}</body></html>`)
+  await page.evaluate("globalThis.__name = globalThis.__name || ((f) => f)")
+  const facts = await page.evaluate(pageChecks, phone)
+  await page.close()
+  return new Set(facts.findings.map(f => f.rule))
+}
+
+test("a clean page has no findings", async () => {
+  assert.deepEqual([...(await rules(CLEAN))], [])
+})
+
+test("capture rejects an error screen even when the scene expects its shell text", async () => {
+  const page = await browser.newPage()
+  try {
+    await page.setContent('<header>DataConnect</header><main><h1>This page could not be loaded.</h1><button>Try again</button></main>')
+    assert.equal(await capturePageFailure(page, false), "error_page")
+    assert.equal(await capturePageFailure(page, true), "error_page")
+  } finally {
+    await page.close()
+  }
+})
+
+test("capture rejects a loading-only screen but allows explicit loading shots and slow sections", async () => {
+  const page = await browser.newPage()
+  try {
+    const skeleton = '<span role="status">Loading Sources…</span><div aria-busy="true"><h1>Data sources</h1><div style="height:50px"></div></div>'
+    await page.setContent(`<header>DataConnect</header><main>${skeleton}</main>`)
+    assert.equal(await capturePageFailure(page, false), "loading_only")
+    assert.equal(await capturePageFailure(page, true), null)
+    await page.setContent(`<main><h1>Steam</h1>${skeleton}</main>`)
+    assert.equal(await capturePageFailure(page, false), null)
+  } finally {
+    await page.close()
+  }
+})
+
+test("history scenes use the viewer's date when UTC is already tomorrow", () => {
+  const tz = process.env.TZ
+  process.env.TZ = "America/Chicago"
+  const seeded: Seeded = {
+    approvals: {}, connections: {}, grants: {}, pickerQueries: {}, requests: {}, runs: {}, runStatus: {}, traces: {},
+    sceneNow: () => Date.parse("2026-12-01T02:00:00Z"),
+  }
+  try {
+    assert.equal(fillPath("/syncs/day?day={date}", seeded), "/syncs/day?day=2026-11-30")
+  } finally {
+    if (tz === undefined) delete process.env.TZ
+    else process.env.TZ = tz
+  }
+})
+
+const broken: [string, string][] = [
+  ["overflow", `<div style="width:600px">wide</div>`],
+  ["cut-off", `<p style="width:80px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">A long name that does not fit</p>`],
+  ["cut-off", `<div style="width:120px"><code style="display:block;overflow-x:auto;white-space:nowrap">claude mcp add --transport http dataconnect</code></div>`],
+  ["control-boundary", `<div style="background:#121110;padding:8px"><input style="border:1px solid #373533;background:transparent;color:#eee;min-height:44px" aria-label="Name"/></div>`],
+  ["tap-target", `<button style="all:unset;font-size:10px">A</button><button style="all:unset;font-size:10px">B</button>`],
+  ["button-height-phone", `<style>button.t{position:relative}button.t::after{content:"";position:absolute;top:50%;left:50%;width:max(100%,44px);height:max(100%,44px);transform:translate(-50%,-50%)}</style><button class="t" style="border:1px solid #666;background:#fff;padding:4px 12px">Try again</button>`],
+  ["tap-target-phone", `<a href="/y" style="display:inline-block;padding:4px 8px">Alone</a>`],
+  ["contrast", `<p style="color:#bbb">Hard to read</p>`],
+  ["tiny-text", `<p style="font-size:10px">Small print</p>`],
+  ["placeholder-name", `<p>Sign in to this data source again.</p>`],
+  ["duplicate-neighbour", `<a href="/a" style="display:inline-block;padding:14px">Try again</a><a href="/b" style="display:inline-block;padding:14px">Try again</a>`],
+  ["orphan-heading", `<h2>Didn't come</h2><h2>Next</h2><p>x</p>`],
+  ["orphan-heading", `<h2>Didn't come</h2><p>Didn't come</p><h2>Next</h2><p>x</p>`],
+  ["orphan-heading", `<h2>Items</h2><ul aria-label="Items"></ul>`],
+  ["brand-mark", `<header><a href="/" style="display:inline-block;padding:14px"><svg width="12" height="12"></svg>DataConnect</a></header>`],
+  ["brand-mark", `<header style="background:#111"><a href="/" style="display:inline-block;padding:14px"><svg width="24" height="24"><path d="M0 0h24v24H0z" fill="#222"/></svg>DataConnect</a></header>`],
+  ["logo-link", `<header><svg width="20" height="20"></svg>DataConnect</header>`],
+  ["trail-title", `<nav aria-label="Breadcrumb"><ol><li>Data sources</li><li>Venmo</li></ol></nav><h1>Steam is connected.</h1>`],
+  ["two-button-heights", `<button style="border:1px solid #666;background:#fff;padding:0 12px;height:30px">One</button><p>x</p><button style="border:1px solid #666;background:#fff;padding:0 12px;height:44px">Two</button><p>x</p><button style="border:1px solid #666;background:#fff;padding:0 12px;height:56px">Three</button>`],
+  ["one-filled-button", `<button style="border:0;background:#111;color:#fff;padding:0 12px;height:44px">Save</button><p>x</p><button style="border:0;background:#111;color:#fff;padding:0 12px;height:44px">Send</button>`],
+  ["filled-not-smaller", `<button style="border:0;background:#111;color:#fff;padding:0 12px;height:32px">Sign in again</button><p>x</p><button style="border:1px solid #666;background:#fff;padding:0 12px;height:44px">Rename</button>`],
+  ["line-heights-differ", `<div style="display:flex;gap:8px;align-items:center"><input aria-label="Search" style="height:44px"/><button style="border:1px solid #666;background:#fff;padding:0 12px;height:30px">Go</button></div>`],
+  ["control-text-wraps", `<button style="border:1px solid #666;background:#fff;padding:0 12px;width:70px;min-height:44px">Copy details for support</button>`],
+  ["row-height-family", `<ul style="list-style:none;padding:0"><li style="height:56px">A</li><li style="height:56px">B</li><li style="height:56px">C</li><li style="height:30px">D</li></ul>`],
+  ["button-alone-on-line", `<ul style="list-style:none;padding:0"><li><p>Steam: every day at 9:00</p><button style="border:1px solid #666;background:#fff;padding:0 12px;height:44px">Pause</button></li></ul>`],
+  ["page-margin", `<main class="rr-content"><div class="rr-g-page" style="margin-left:24px"><h1>Settings</h1><p>x</p></div></main>`],
+  ["fold-outside-technical", `<details><summary>What will be shared</summary><p>Your Venmo transactions</p></details>`],
+  ["no-page-kind", `<main><h1>Settings</h1><p>x</p></main>`],
+]
+for (const [rule, body] of broken) {
+  test(`${rule} fires on a page that breaks it`, async () => {
+    assert.ok((await rules(body)).has(rule), rule)
+  })
+}
+
+test("raw codes and stack text are found in owner text", () => {
+  assert.ok(textChecks("Failed: session_expired").some(f => f.rule === "raw-code"))
+  assert.ok(textChecks("TypeError: x at run (/app/a.js:1:2)").some(f => f.rule === "raw-code"))
+  assert.equal(textChecks("Venmo asked for a new sign-in.").length, 0)
+})
+
+test("a line that starts with ! and an emoji are found in owner text", () => {
+  assert.ok(textChecks("! Storage\nThe search index needs attention.").some(f => f.rule === "bang-mark"))
+  assert.ok(textChecks("Search 🔍").some(f => f.rule === "emoji"))
+  assert.equal(textChecks("Done! Your data is copied.").filter(f => f.rule === "bang-mark" || f.rule === "emoji").length, 0)
+})
+
+const GRAMMAR_PASSING = [
+  ["one filled button and outlined ones of its height", `<button style="border:0;background:#111;color:#fff;padding:0 12px;height:44px">Allow</button><p>x</p><button style="border:1px solid #666;background:#fff;padding:0 12px;height:44px">Don't allow</button>`],
+  ["a fold behind Technical details", `<details><summary>Technical details</summary><p>ids</p></details>`],
+  ["rows made taller by a wrapped second line", `<ul style="list-style:none;padding:0"><li style="min-height:56px">A</li><li style="min-height:56px">B</li><li style="min-height:56px">C<br/>second line<br/>third</li></ul>`],
+  ["a row whose button is at the end of its line", `<ul style="list-style:none;padding:0"><li style="display:flex;justify-content:space-between;align-items:center"><span>Steam</span><button style="border:1px solid #666;background:#fff;padding:0 12px;height:44px">Pause</button></li></ul>`],
+  ["a control whose key hint sits beside its words", `<button style="border:1px solid #666;background:#fff;padding:0 12px;height:44px;display:inline-flex;align-items:center;gap:8px;width:220px">Search or jump to… <kbd style="font-size:11px;padding:2px 4px;border:1px solid #999">Ctrl K</kbd></button>`],
+  ["a search field and its button of one height", `<div style="display:flex;gap:8px"><input aria-label="Search" style="height:44px;box-sizing:border-box"/><button style="border:1px solid #666;background:#fff;padding:0 12px;height:44px">Go</button></div>`],
+]
+for (const [name, body] of GRAMMAR_PASSING)
+  test(`${name} raises no grammar finding`, async () => {
+    const found = await rules(body)
+    assert.ok(![...found].some(rule => ["two-button-heights", "one-filled-button", "filled-not-smaller", "line-heights-differ", "control-text-wraps", "control-text-clipped", "row-height-family", "button-alone-on-line", "fold-outside-technical"].includes(rule)), [...found].join(","))
+  })
+
+test("a loading screen with a bar where the title goes is not 'no title'; an empty one is", () => {
+  const loaded = [{ box: [0, 120, 300, 40] as [number, number, number, number], selector: "main > h1" }]
+  assert.equal(outlineCheck([{ box: [0, 40, 300, 12], selector: "main > div" }, { box: [0, 120, 300, 40], selector: "main > div:nth-of-type(1)" }], loaded, "").length, 0)
+  assert.ok(outlineCheck([], loaded, "").some(f => f.detail.includes("no title")))
+})
+
+test("a loading screen whose title moves is found", () => {
+  const loaded = [{ box: [0, 120, 300, 40] as [number, number, number, number], selector: "main > h1" }]
+  assert.equal(outlineCheck(loaded, loaded, "Steam").length, 0)
+  assert.ok(outlineCheck([{ box: [0, 40, 300, 40], selector: "main > h1" }], loaded, "").some(f => f.rule === "loading-outline"))
+})
+
+const PASSING = [
+  ["an input whose border reaches 3:1 on a dark page", `<div style="background:#121110;padding:8px"><input style="border:1px solid #8a8885;background:transparent;color:#eee;min-height:44px" aria-label="Name"/></div>`],
+  ["a link-style button with a transparent border", `<div style="background:#121110;padding:8px"><button style="border:1px solid transparent;background:transparent;color:#8cf;min-height:44px">Remove</button></div>`],
+  ["a floating helper control over the remote picture", `<div style="background:#121110;padding:8px"><div class="pdpp-stream-corner-controls"><button style="border:1px solid #373533;background:transparent;color:#eee;min-height:44px;min-width:44px;padding:0 16px">Stop</button></div></div>`],
+  ["a filled button with no border", `<div style="background:#fff;padding:8px"><button style="border:0;background:#111;color:#fff;min-height:44px;padding:0 16px">Save</button></div>`],
+  ["a separator with low contrast", `<nav aria-label="Breadcrumb"><span style="color:#bbb">/</span><a href="/x" style="display:inline-block;padding:14px">Home</a></nav><h1>Home</h1><p>Welcome.</p>`],
+  ["a checkbox inside a large label", `<label style="display:flex;padding:16px;min-height:48px"><input type="checkbox" style="width:13px;height:13px"/> Failed only</label>`],
+  ["a one-item trail above the title", `<nav aria-label="Breadcrumb"><ol><li><a href="/s" style="display:inline-block;padding:14px">Data sources</a></li></ol></nav><h1>Steam</h1><p>Connected.</p>`],
+  ["a small link with an invisible 44px hit area", `<style>a.t{position:relative;display:inline-block}a.t::after{content:"";position:absolute;top:50%;left:50%;width:max(100%,44px);height:max(100%,44px);transform:translate(-50%,-50%)}</style><a class="t" href="/z" style="font-size:12px">Small</a>`],
+  ["a drawn button 44px high", `<button style="border:1px solid #666;background:#fff;padding:4px 12px;min-height:44px">Try again</button>`],
+  ["a heading with its own content", `<h2>Didn't come</h2><ul aria-label="Didn't come"><li>Transactions</li></ul>`],
+  ["a mark of 24px with strong contrast on a dark bar", `<header style="background:#111;color:#fff"><a href="/" style="display:inline-block;padding:14px;color:#fff"><svg width="24" height="24"><path d="M0 0h24v24H0z" fill="#fff"/></svg>DataConnect</a></header>`],
+]
+for (const [name, body] of PASSING)
+  test(`${name} raises no finding of the kinds it could be mistaken for`, async () => {
+    const found = await rules(body)
+    assert.ok(![...found].some(rule => ["orphan-heading", "brand-mark", "contrast", "trail-title", "tap-target", "tap-target-phone", "button-height-phone", "control-boundary"].includes(rule)), [...found].join(","))
+  })
+
+test("an expected console message is dropped only when its page text is there", () => {
+  const errors = ["Failed to load resource: the server responded with a status of 409 (Conflict)", "pageerror: boom"]
+  const rule = { match: "status of 409", requireText: "service isn't running" }
+  assert.deepEqual(unexpectedConsoleErrors(errors, [rule], "The background service isn't running"), ["pageerror: boom"])
+  assert.deepEqual(unexpectedConsoleErrors(errors, [rule], "A different page"), errors)
+  assert.deepEqual(unexpectedConsoleErrors(errors, undefined, ""), errors)
+})
+
+test("a plain-text last crumb counts, so a trail that ends in the page's title is clean", async () => {
+  const body = `<nav aria-label="Breadcrumb"><a href="/">Home</a><span>/</span><a href="/sources">Data sources</a><span>/ Add a data source</span></nav><h1>Add a data source</h1>`
+  assert.equal((await rules(body)).has("trail-title"), false)
+  const wrong = `<nav aria-label="Breadcrumb"><a href="/">Home</a><span>/</span><a href="/sources">Data sources</a><span>/ Venmo</span></nav><h1>Add a data source</h1>`
+  assert.equal((await rules(wrong)).has("trail-title"), true)
+})

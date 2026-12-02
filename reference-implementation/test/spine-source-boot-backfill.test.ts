@@ -24,8 +24,9 @@ import { mergeEventRows, postgresListSpineCorrelations } from "../lib/postgres-s
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { closePostgresStorage, getPostgresPool, initPostgresStorage } from "../server/postgres-storage.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 type SpineEventRow = Parameters<typeof mergeEventRows>[0][number];
 
 function spineEventRow(eventId: string, eventSeq: number | null, status: string): SpineEventRow {
