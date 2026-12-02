@@ -9,13 +9,14 @@ import {
 	withStatusDemoVariant,
 } from "./source-detail-demo-data.ts";
 import type { ConnectorPageModel } from "./source-page.tsx";
+import { DEVICE_STEPS_LABEL } from "../../lib/source-status-words.ts";
 
 export const SOURCE_PRACTICE_STATES = [
   ...AGREEMENT_STATES.map(state => `agreement-${state}`),
   "manual-only", "apps-some", "apps-none", "summary-zero-held", "device-zero-pending", "device-no-steps",
   "raw-error", "settings-machine-change", "settings-migration-choice", "settings-long-list", "waiting-unknown", "waiting-for-code", "archive-leftover", "trouble-unknown", "strong-state-pending", "records-zero-one", "measurement-shortfall", "bookkeeping-kinds", "long-account-name", "own-account",
   "unmeasured-completeness",
-	"unknown-count",
+	"unknown-count", "uncounted-kind",
   "atlas",
 	...Array.from({ length: 24 }, (_, i) => `status-${i + 1}`),
 	"status-8-stored-credential",
@@ -159,6 +160,7 @@ function buildPracticeModel(
     };
     model = { ...model, connectionRenderedVerdict: verdict, source: { ...model.source, last_run: model.source.last_successful_run, owner_state: { ...fixtureValue(model.source.owner_state), resolver: "blocked_maintainer" }, rendered_verdict: verdict } };
   }
+  if (state === "uncounted-kind") model.streams = model.streams.map((stream) => stream.name === "sessions" ? { ...stream, record_count: null, retained_record_count: null, count_state: "unobserved", last_updated: "2026-11-20T12:00:00Z" } : stream);
   if (state === "unknown-count") model.streams = model.streams.map((stream) => stream.name === "messages" ? { ...stream, record_count: 999, count_state: "stale" } : { ...stream, record_count: null, count_state: "known_zero" });
 	if (state.startsWith("settings-")) {
 		const revision: ConfigRevisionWire = {
@@ -217,7 +219,11 @@ function buildPracticeModel(
     const condition = { expires_at: null, id: "AttentionClear:otp_required", message: "Owner action is required before collection can continue.", observed_at: null, origin: "runtime", reason: "otp_required", remediation: null, sensitivity: "owner", severity: "blocked", status: "false", type: "AttentionClear" } as never;
     model.source = { ...model.source, owner_state: { ...fixtureValue(model.source.owner_state), resolver: "needs_owner" }, connection_health: { ...model.source.connection_health, conditions: [condition] }, rendered_verdict: { ...fixtureValue(model.source.rendered_verdict), required_actions: [action] } };
     model.connectionPrimaryAction = action;
-    model.activeRunId = "run-code";
+    const live = buildRecoveryDemoModel(11);
+    const runId = action.target.run_id;
+    model.source.last_run = { ...fixtureValue(live.source.last_run), run_id: runId };
+    model.overview = { ...model.overview, isRunning: true, lastRun: { ...fixtureValue(live.overview.lastRun), run_id: runId } };
+    model.activeRunId = runId;
   }
   if (state === "trouble-unknown") model.source = { ...model.source, owner_state: { ...fixtureValue(model.source.owner_state), resolver: "system_degraded" }, rendered_verdict: { ...fixtureValue(model.source.rendered_verdict), pill: { label: "Can't collect", tone: "red" } } };
   if (state === "strong-state-pending" || state === "archive-leftover") {
@@ -289,7 +295,7 @@ export function buildSourcePracticeModel(state: string): ConnectorPageModel | nu
     model = buildRecoveryDemoModel(16, true);
     const pending = state === "device-zero-pending" ? 0 : 3;
     const progress = { ...fixtureValue(model.overview.localDeviceProgress), records_pending: pending, outbox_counts: { total: pending, pending, dead_letter: pending } };
-    const deviceAction = { ...fixtureValue(model.connectionPrimaryAction), audience: "owner" as const, surface: { kind: "local_device" as const }, cta: "See what to do on that computer" };
+    const deviceAction = { ...fixtureValue(model.connectionPrimaryAction), audience: "owner" as const, surface: { kind: "local_device" as const }, cta: DEVICE_STEPS_LABEL };
     model.connectionPrimaryAction = deviceAction;
     model.connectionRenderedVerdict = { ...fixtureValue(model.connectionRenderedVerdict), required_actions: [deviceAction] };
     model.source = { ...model.source, source_kind: "local_device", local_device_progress: progress, owner_state: { ...fixtureValue(model.source.owner_state), resolver: "needs_owner" }, rendered_verdict: model.connectionRenderedVerdict, collection_report: [] };
@@ -298,7 +304,7 @@ export function buildSourcePracticeModel(state: string): ConnectorPageModel | nu
     model.sourceInstances = state === "device-no-steps" ? [] : model.sourceInstances.map((device) => ({ ...device, records_pending: pending, outbox_diagnostics: { total: 0, pending: 0, dead_letter: 0 } }));
     if (state === "device-no-steps") model.providerOrigin = null;
   }
-  if (model.overview.isRunning) {model.source = {...model.source,owner_state:{...fixtureValue(model.source.owner_state),resolver:"collecting"}};}
+  if (model.overview.isRunning && model.source.owner_state?.resolver !== "needs_owner") {model.source = {...model.source,owner_state:{...fixtureValue(model.source.owner_state),resolver:"collecting"}};}
   if (state === "manual-only" && model.schedule) {model.schedule={...model.schedule,effective_mode:"manual"};model.source={...model.source,schedule:model.schedule};}
   if (state === "status-22" || state === "status-22-failed-last-run") model.manualUploadHref = `/connect/manual-upload/${model.connectorId}?connection_id=${model.connectionId}`;
   const counts = model.streams.map((stream) => stream.count_state === "stale" || stream.count_state === "unknown" || stream.count_state === "unobserved" ? null : stream.record_count);

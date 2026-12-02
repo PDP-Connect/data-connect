@@ -10,6 +10,7 @@ import {
 } from "./connector-install-contract.ts";
 
 export interface ConnectorInstallLifecycle {
+  readonly browserSetupUnavailable?: true;
   readonly catalog: ConnectorInstallCatalogEntry | null;
   readonly installed: ConnectorInstallStatus | null;
 }
@@ -64,11 +65,16 @@ function displayBindingName(binding: string): string {
  * not block. A claim that is present but unreadable (`available` is neither
  * `true` nor `false`) blocks: the signal gates an action, so it fails closed.
  */
-function explicitBindingBlockReason(bindings: Readonly<Record<string, unknown>>): string | null {
+function explicitBindingBlock(bindings: Readonly<Record<string, unknown>>): {
+  state: "unavailable" | "unchecked";
+  reason: string;
+} | null {
   const reasons: string[] = [];
+  let knownUnavailable = false;
   for (const [binding, value] of Object.entries(bindings)) {
     const name = displayBindingName(binding);
     if (value === false) {
+      knownUnavailable = true;
       reasons.push(`${name} is unavailable on this host.`);
       continue;
     }
@@ -83,13 +89,20 @@ function explicitBindingBlockReason(bindings: Readonly<Record<string, unknown>>)
       reasons.push(`${name} availability could not be read.`);
       continue;
     }
+    knownUnavailable = true;
     reasons.push(
       typeof availability.reason === "string" && availability.reason.trim()
         ? availability.reason.trim()
         : `${name} is unavailable on this host.`
     );
   }
-  return reasons.length > 0 ? reasons.join(" ") : null;
+  return reasons.length
+    ? { reason: reasons.join(" "), state: knownUnavailable ? "unavailable" : "unchecked" }
+    : null;
+}
+
+export function connectorInstallHostBlock(lifecycle: ConnectorInstallLifecycle) {
+  return explicitBindingBlock(lifecycle.catalog?.bindings ?? lifecycle.installed?.bindings ?? {});
 }
 
 function targetDigest(lifecycle: ConnectorInstallLifecycle): string | null {
@@ -189,7 +202,7 @@ export function connectorInstallRowModel(
 ): ConnectorInstallRowModel {
   const { catalog: target, installed } = lifecycle;
   const digest = targetDigest(lifecycle);
-  const hostBlockReason = explicitBindingBlockReason(target?.bindings ?? installed?.bindings ?? {});
+  const hostBlockReason = connectorInstallHostBlock(lifecycle)?.reason ?? null;
   let activationState: ConnectorInstallActivationState = "not_listed";
   // "not_listed" means the OCI catalog has never carried an artifact for
   // this connector, so there is nothing to install. A registered connector in

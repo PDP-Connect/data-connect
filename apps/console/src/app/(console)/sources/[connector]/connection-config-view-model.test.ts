@@ -52,7 +52,7 @@ const CONFIRM_WORD_RE = /confirm/i;
 const ENTIRE_CHANGE_RE = /entire change needs your confirmation/;
 const NOT_CLASSIFIED_YET_RE = /has not been classified yet/;
 const NOT_CLASSIFIED_SETTING_RE = /has not classified this setting yet/;
-const WHAT_SOURCE_COLLECTS_RE = /what this data source collects/;
+const WHICH_RECORDS_SOURCE_SYNCS_RE = /which records this data source syncs/;
 const MIN_BOUND_RE = /1 or more/;
 const MAX_BOUND_RE = /365 or less/;
 const NOT_ALLOWED_CHOICE_RE = /not one of the allowed choices/;
@@ -277,7 +277,7 @@ test("an empty change set never classifies as transport", () => {
 test("a transport option carries no per-field confirmation warning", () => {
   assert.equal(confirmationReason(SKIP_FILES), null);
   // DIRECTION.md §One data source: use “data source” in visible settings copy.
-  assert.match(confirmationReason(LOOKBACK) ?? "", WHAT_SOURCE_COLLECTS_RE);
+  assert.match(confirmationReason(LOOKBACK) ?? "", WHICH_RECORDS_SOURCE_SYNCS_RE);
 });
 
 // ─── Defaults are not owner choices ─────────────────────────────────────────

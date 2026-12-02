@@ -16,7 +16,7 @@ import { join } from "node:path"
 import { type BrowserContext, chromium, type Dialog, type Page } from "playwright"
 // @ts-expect-error: plain JavaScript module without types.
 import { runOwnedHarness } from "../../harness.mjs"
-import { publicOriginHeaders } from "../public-origin.ts"
+import { publicOriginHeaders, simulatePublicPostOrigin } from "../public-origin.ts"
 import type { Scene } from "../scene-types.ts"
 import { scenes } from "../scenes/index.ts"
 import { autoScript, seedScene, signIn } from "../seed.ts"
@@ -74,7 +74,7 @@ try {
   await runOwnedHarness(
     async ({ root, launch, signal }: { root: string; launch: never; signal: AbortSignal }) => {
       const scene = findWorldScene()
-      const stack = await startStack({ dials: options.dials, launch, root, signal }, options.codeRoot)
+      const stack = await startStack({ advertisedOrigin: scene.advertisedOrigin, catalogueWithdrawn: scene.catalogueWithdrawn, localDesktop: scene.localDesktop, dials: options.dials, launch, root, signal }, options.codeRoot)
       try {
         const owner = await browser.newContext()
         await signIn(owner, stack)
@@ -93,6 +93,7 @@ try {
           viewport,
           ...(options.signedOut ? {} : { storageState: await owner.storageState() }),
         })
+        await simulatePublicPostOrigin(person, stack.baseUrl, scene.publicOrigin)
         const page: Page = await person.newPage()
         let dialog: Dialog | null = null
         page.on("dialog", opened => {

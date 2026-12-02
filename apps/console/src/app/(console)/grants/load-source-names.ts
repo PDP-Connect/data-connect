@@ -31,7 +31,7 @@ export async function loadSourceNames(): Promise<Map<string, string>> {
         return finish();
       }
       if (!page.next_cursor || seen.has(page.next_cursor)) {
-        return new Map();
+        throw new Error("Source inventory pagination did not advance");
       }
       cursor = page.next_cursor;
       seen.add(cursor);

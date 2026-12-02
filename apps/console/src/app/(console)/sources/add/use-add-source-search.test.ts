@@ -7,7 +7,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { useAddSourceSearch } from "./use-add-source-search.ts";
-import { searchAddSourceList } from "./add-source-list-model.ts";
+import { type AddSourceListModel, searchAddSourceList } from "./add-source-list-model.ts";
 Object.assign(globalThis, {React, IS_REACT_ACT_ENVIRONMENT: true});
 
 test("search restores the URL on mount and Back without adding typing history", async () => {
@@ -15,7 +15,15 @@ test("search restores the URL on mount and Back without adding typing history", 
   const previous = {window: globalThis.window, document: globalThis.document};
   Object.assign(globalThis, {window: dom.window, document: dom.window.document});
   let update: (value: string) => void;
-  const model = {accountsNotInCatalog:false,existingAccountsUnavailable:false,notAddable: [], rows: ["Gmail", "Strava"].map(displayName => ({displayName, connectorKey: displayName, href: "/", icon: null, added: false, blockedNote: null}))};
+  const model: AddSourceListModel = {
+    accountsNotInCatalog: false,
+    blocked: [],
+    catalogTransientlyUnavailable: false,
+    existingAccountsUnavailable: false,
+    rows: ["Gmail", "Strava"].map(displayName => ({
+      accountCount: 0, action: null, block: null, connectorKey: displayName, displayName, group: "sign-in", icon: null, method: null, publicTier: "supported",
+    })),
+  };
   function Harness() {
     const [query, setQuery] = useAddSourceSearch("");
     update = setQuery;

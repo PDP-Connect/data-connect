@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
+import { HOME_RECORD_ROW_LIMIT } from "./components/views/home-copy.ts";
 import { LoadingRegion } from "./components/route-loading.tsx";
 
-const KEYS = ["a", "b", "c", "d"] as const;
+const KEYS = Array.from({ length: HOME_RECORD_ROW_LIMIT }, (_, index) => index);
 
 function Bar({ className }: { className: string }) {
   return <span aria-hidden className={`block animate-pulse rounded bg-muted ${className}`} />;
@@ -20,7 +21,7 @@ export default function HomeLoading() {
     <RecordroomShellWithPalette>
       <LoadingRegion className="mx-auto max-w-6xl pb-8" label="this page">
         <header className="mb-8">
-          <h1 className="font-semibold text-[23px] leading-tight min-[860px]:text-[26px]">
+          <h1 className="text-title min-[860px]:text-title">
             <Bar className="h-7 w-56 max-w-[70%]" />
           </h1>
           <Bar className="mt-3 h-4 w-40" />

@@ -148,7 +148,14 @@ export function createEngineModel(options: EngineModelOptions): Model {
 				);
 			} catch (error) {
 				if (input.signal.aborted || isAbort(error)) throw error;
-				yield { message: plainEngineError(error), type: "error" };
+				yield {
+					message: plainEngineError(error),
+					source: "provider",
+					type: "error",
+					...((error as { code?: unknown })?.code === "context-length-exceeded"
+						? { code: "context-length-exceeded" as const }
+						: {}),
+				};
 				return;
 			}
 			const calls = new Map<number, PendingCall>();
@@ -160,6 +167,10 @@ export function createEngineModel(options: EngineModelOptions): Model {
 				for await (const chunk of stream) {
 					const choice = chunk.choices[0];
 					const delta = choice?.delta;
+					if (delta?.reasoning_content) {
+						firstTextMs ??= now() - started;
+						yield { delta: delta.reasoning_content, type: "reasoning" };
+					}
 					if (delta?.content) {
 						firstTextMs ??= now() - started;
 						yield { delta: delta.content, type: "text" };
@@ -177,7 +188,14 @@ export function createEngineModel(options: EngineModelOptions): Model {
 				}
 			} catch (error) {
 				if (input.signal.aborted || isAbort(error)) throw error;
-				yield { message: plainEngineError(error), type: "error" };
+				yield {
+					message: plainEngineError(error),
+					source: "provider",
+					type: "error",
+					...((error as { code?: unknown })?.code === "context-length-exceeded"
+						? { code: "context-length-exceeded" as const }
+						: {}),
+				};
 				return;
 			}
 			const ordered = [...calls.entries()]
@@ -187,6 +205,7 @@ export function createEngineModel(options: EngineModelOptions): Model {
 				if (!call.name) {
 					yield {
 						message: "The model started a tool call without naming a tool.",
+						source: "diagnostic",
 						type: "error",
 					};
 					return;
@@ -199,6 +218,11 @@ export function createEngineModel(options: EngineModelOptions): Model {
 				};
 			}
 			const usage: Usage = {
+				...(usageSeen?.prompt_tokens_details?.cached_tokens === undefined
+					? {}
+					: {
+							cachedPromptTokens: usageSeen.prompt_tokens_details.cached_tokens,
+						}),
 				...(usageSeen?.completion_tokens === undefined
 					? {}
 					: { completionTokens: usageSeen.completion_tokens }),

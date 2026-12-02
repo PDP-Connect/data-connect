@@ -10,6 +10,8 @@ import {
   type DeclaredFieldTypes,
   EMPTY_DECLARED_FIELD_ROLES,
   type FieldRole,
+  sourceAccountLabels,
+  sourceConnectionDisplayName,
   formatConnectionDisplayName,
   humanizeFieldLabel,
   parseFieldRole,
@@ -48,6 +50,7 @@ import type { RecordsWindowMeta, SearchRecallMeta, SearchResultPage, StreamMetad
 import {
   lookupSearchTimestampMetadata,
   pickSearchDisplayTimestamp,
+  recordEventTime,
   type SearchTimestampMetadata,
   searchTimestampMetadataKey,
 } from "../lib/search-record-timestamps.ts";
@@ -200,7 +203,7 @@ function toConnectionFacet(summary: RefConnectorIdentitySummary): ExplorerConnec
 }
 
 function connectorSummaryDisplayName(summary: TimelineSource): string {
-  return formatConnectionDisplayName(summary.display_name, summary.connector_display_name, summary.connector_id);
+  return sourceConnectionDisplayName(summary);
 }
 
 function summaryByConnectionId(
@@ -798,6 +801,7 @@ function timelineRecordToEntry(
   const serverSemanticTime =
     typeof rec.semantic_time === "string" && rec.semantic_time.length > 0 ? rec.semantic_time : null;
   const displayValue = serverSemanticTime ?? localDisplay.value;
+  const eventAt = recordEventTime(displayValue, data, droles);
   // Resolve connection identity from the known summaries (best-effort).
   // F3 fix: prefer matching by connector_instance_id (connection INSTANCE) so a
   // record whose connector_id (type) is "amazon" resolves to the specific Amazon
@@ -824,6 +828,7 @@ function timelineRecordToEntry(
     connectorId: rec.connector_id,
     displayAt: displayValue,
     displayIsSemantic: serverSemanticTime !== null || localDisplay.isSemantic,
+    eventAt: eventAt === displayValue ? undefined : eventAt,
     emittedAt: rec.emitted_at,
     // No `summary`: a body-backed timeline row renders from declared-role `preview`
     // slots (rowPrimary/rowSecondary), never the old field-name-guessing summarize().
@@ -1334,7 +1339,8 @@ function toTimeRangeEntry({
   summary: RefConnectorIdentitySummary;
   untilMs: number | null;
 }): ExplorerFeedEntry | null {
-  const ms = parseRecordTimestamp(data[consentTimeField]);
+  const sourceTime = data[consentTimeField];
+  const ms = parseRecordTimestamp(sourceTime);
   if (ms === null || !isWithinWindow(ms, sinceMs, untilMs)) {
     return null;
   }
@@ -1352,6 +1358,7 @@ function toTimeRangeEntry({
     // field resolved to a valid timestamp on this record (the `ms === null`
     // guard above).
     displayIsSemantic: true,
+    eventAt: typeof sourceTime === "string" ? recordEventTime(sourceTime.trim(), data, declaredFieldRoles) : undefined,
     emittedAt,
     // No `summary`: this body-backed row renders from declared-role `preview` slots.
     kind,
@@ -2575,7 +2582,7 @@ export function manifestConnectorKey(manifest: { connector_id: string; connector
   return manifest.connector_id;
 }
 
-async function buildManifestMetadata(dataSource: DashboardDataSource): Promise<ManifestMetadata> {
+async function buildManifestMetadata(dataSource: Pick<DashboardDataSource, "listConnectorManifests">): Promise<ManifestMetadata> {
   const maps = {
     feedRoles: new Map<string, FeedRole>(),
     recordLabels: new Map<string, string>(),
@@ -2604,7 +2611,7 @@ async function buildManifestMetadata(dataSource: DashboardDataSource): Promise<M
 export async function presentTimelineRecords(
   records: ExploreTimelinePage["data"],
   sources: readonly TimelineSource[],
-  dataSource: DashboardDataSource,
+  dataSource: Pick<DashboardDataSource, "listConnectorManifests">,
 ): Promise<ExplorerFeedEntry[]> {
   const meta = await buildManifestMetadata(dataSource);
   return records.map(record => timelineRecordToEntry(record, sources, meta.declaredFieldTypes,
@@ -2871,7 +2878,7 @@ function chartTargets(
 /**
  * Compute the over-time chart's bucket-request INPUTS for the active filtered set,
  * WITHOUT awaiting the 3.6s server bucket call. Returns null when the chart should
- * not render (a free-text search, a `relevance_bounded` set — no honest exhaustive
+ * not render (no source selected, a free-text search, a `relevance_bounded` set — no honest exhaustive
  * time-distribution — or no in-scope targets at all). The actual bucket aggregate
  * is loaded client-side post-mount via the `loadExploreBuckets` server action so
  * the feed paints immediately (Linear/Vercel "list instant, chart fills in").
@@ -2880,11 +2887,12 @@ function chartTargets(
  * `filteredSummaries` the old inline load used, so the deferred bars reconcile
  * with the feed's structural scope (chart scope == feed scope), and the gate is
  * the SAME `chartIsVisible` — search-suppression is byte-for-byte preserved, just
- * moved off the await path. The resulting `total` (loaded later) stays the
- * server's exact reachable `extent.count` (count == reachability).
+ * moved off the await path. The resulting `total` is the server's exact count
+ * within the chart's date range.
  */
 function computeBucketRequest(args: {
   descriptor: SetDescriptor;
+  sourceSelected: boolean;
   /**
    * True when the feed is a free-text SEARCH result. The chart is suppressed in
    * that case: the aggregate endpoint structurally cannot scope to the query, so
@@ -2902,7 +2910,7 @@ function computeBucketRequest(args: {
   // Visibility gating: suppress over a set with no honest exhaustive
   // time-distribution (relevance_bounded) AND over any free-text search lens
   // (the aggregate cannot scope to the query). design §4.1 / §5.
-  if (!chartIsVisible(args.descriptor.kind, args.fromSearch)) {
+  if (!args.sourceSelected || !chartIsVisible(args.descriptor.kind, args.fromSearch)) {
     return null;
   }
   const { targets } = chartTargets(args.filteredSummaries, args.filterStreams, args.excludeStreams);
@@ -2920,8 +2928,11 @@ function computeBucketRequest(args: {
   );
   const streams = uniqueStrings(targets.map((t) => t.stream));
 
+  const defaultRange = !args.since && !args.until;
+  const now = Date.now();
   return {
     connections,
+    defaultRange,
     descriptorKind: args.descriptor.kind,
     // EXCLUDED connections: `chartTargets` iterates `filteredSummaries` (the
     // INCLUDE-filtered set) and does NOT drop the `-con:` exclusions, so an
@@ -2935,9 +2946,9 @@ function computeBucketRequest(args: {
     // include scope already narrows it, but passing it keeps the request honest).
     excludeStreams: [...args.excludeStreams],
     fromSearch: args.fromSearch,
-    since: args.since,
+    since: defaultRange ? new Date(now - 30 * 86_400_000).toISOString() : args.since,
     streams,
-    until: args.until,
+    until: defaultRange ? new Date(now).toISOString() : args.until,
   };
 }
 
@@ -3029,19 +3040,27 @@ async function loadExploreConnectionsFacet(
     resolveExactSelectedSummaries(selectedConnectionIds, dataSource),
   ]);
   const facetPageSummaries = facetPageResult.error ? [] : facetPageResult.items;
+  const labels = sourceAccountLabels([...facetPageSummaries, ...exactSelectedSummaries.filter(
+    (summary) => !facetPageSummaries.some(({ connection_id }) => connection_id === summary.connection_id)
+  )]);
+  const withLabel = (summary: RefConnectorIdentitySummary) => ({
+    ...summary,
+    connection_account_label: labels.get(summary.connection_id),
+  });
+  const labelledPage = facetPageSummaries.map(withLabel);
 
   // Merge the exact-selection lookup into the facet page's summaries so every
   // OTHER consumer (record filtering, peek lookups, chart targets) sees a
   // selected connection regardless of which facet page the rail is showing —
   // including when the facet page itself failed to load. The facet page's
   // own copy wins on id collision (same data, no-op either way).
-  const summariesById = new Map(exactSelectedSummaries.map((s) => [s.connection_id, s] as const));
-  for (const s of facetPageSummaries) {
+  const summariesById = new Map(exactSelectedSummaries.map((s) => [s.connection_id, withLabel(s)] as const));
+  for (const s of labelledPage) {
     summariesById.set(s.connection_id, s);
   }
 
   return {
-    connections: facetPageSummaries.map(toConnectionFacet).sort((a, b) => a.displayName.localeCompare(b.displayName)),
+    connections: labelledPage.map(toConnectionFacet).sort((a, b) => a.displayName.localeCompare(b.displayName)),
     connectionsPageError: facetPageResult.error,
     connectionsPageHasMore: facetPageResult.error ? false : facetPageResult.hasMore,
     connectionsPageIsPaged: requestedFacetCursor !== undefined,
@@ -3161,6 +3180,10 @@ export async function assembleExplorerData(
           const data = recordData(record.data);
           const kind = classifyRecordKind(entry.stream, data, declaredFieldTypes.get(key), manifestFieldNames.get(key), declaredFieldRoles.get(key)).kind;
           entry.preview = buildRecordPreview(kind, data, declaredFieldTypes.get(key), declaredFieldRoles.get(key)) ?? undefined;
+          const display = pickSearchDisplayTimestamp({ data, emittedAt: entry.emittedAt, metadata: timestampMetadata.get(key) });
+          if (display.isSemantic) {
+            entry.eventAt = recordEventTime(display.value, data, declaredFieldRoles.get(key));
+          }
         } catch {
           // A missing body leaves the honest kind and matched excerpt available.
         }
@@ -3180,6 +3203,7 @@ export async function assembleExplorerData(
     excludeStreams: excludeStreamSet,
     filteredSummaries,
     filterStreams: filterStreamSet,
+    sourceSelected: filterConnectionSet.size > 0,
     fromSearch: feedResult.fromSearch,
     since,
     until,

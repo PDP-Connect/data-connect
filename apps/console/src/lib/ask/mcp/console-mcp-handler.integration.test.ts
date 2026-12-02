@@ -34,7 +34,7 @@ const ref = async () => {
   };
 };
 type Ref = Awaited<ReturnType<typeof ref>>;
-import { type ConsoleMcpDeps, handleConsoleMcp } from "./console-mcp-handler.ts";
+import { type ConsoleMcpDeps, handleConsoleMcp, type RequestLogLine } from "./console-mcp-handler.ts";
 
 const HOST = "console.test";
 const ORIGIN = `http://${HOST}`;
@@ -259,4 +259,59 @@ test("Chat reads appear in Activity exactly as Explore's do", async () => {
     assert.equal((await post(call("query_records", { stream: "saved_tracks" }))).status, 200);
     assert.equal(events() - before, readDelta + schemaDelta);
   });
+});
+
+test("each request leaves one log line with the status, the time, the method and the tool, and nothing the person asked or got back", async () => {
+  const lines: RequestLogLine[] = [];
+  await withWorld(
+    async ({ post }) => {
+      await post(call("query_records", { filter: { name: "Coffee Filter Blues" }, stream: "saved_tracks" }));
+      await post(call("search", { q: "secret-person-words" }));
+      await post(call("delete_everything", { q: "secret-person-words" }));
+    },
+    { log: (line) => lines.push(line) }
+  );
+  assert.equal(lines.length, 3);
+  assert.deepEqual(
+    lines.map((l) => [l.status, l.method, l.tool, l.errorClass]),
+    [
+      [200, "tools/call", "query_records", undefined],
+      [200, "tools/call", "search", undefined],
+      [403, undefined, undefined, "not_allowed"],
+    ]
+  );
+  for (const line of lines) {
+    assert.ok(Number.isInteger(line.durationMs) && line.durationMs >= 0);
+    assert.ok(Object.keys(line).every((k) => ["durationMs", "errorClass", "method", "status", "tool"].includes(k)));
+  }
+  const logged = JSON.stringify(lines);
+  assert.doesNotMatch(logged, /Coffee Filter Blues|secret-person-words|saved_tracks|delete_everything|owner_local|Bearer/);
+});
+
+test("a signed-out request is logged with its refusal code, and a failure to get the owner token with its own", async () => {
+  const lines: RequestLogLine[] = [];
+  await withWorld(
+    async ({ post }) => {
+      await post(rpc("tools/list"));
+    },
+    { hasOwnerSession: async () => false, log: (line) => lines.push(line) }
+  );
+  await withWorld(
+    async ({ post }) => {
+      await post(rpc("tools/list"));
+    },
+    {
+      getOwnerToken: async () => {
+        throw new Error("no token");
+      },
+      log: (line) => lines.push(line),
+    }
+  );
+  assert.deepEqual(
+    lines.map((l) => [l.status, l.errorClass]),
+    [
+      [401, "authentication_error"],
+      [503, "unavailable"],
+    ]
+  );
 });

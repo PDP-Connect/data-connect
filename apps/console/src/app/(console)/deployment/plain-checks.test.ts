@@ -192,22 +192,37 @@ test("search waiting its turn says catching up and never asks for anything", () 
   assert.doesNotMatch(row.sentence, /needs attention|missing/)
 })
 
-test("failed groups are counted with their sources and last reason", () => {
-  const row = storageRow({ behind_sources: ["Slack", "Codex"], cause: null, failed_groups: 3, kind: "behind", last_reason: "embedding service returned 503", parked_groups: 0 })
-  assert.equal(row.sentence, "3 groups could not be indexed (sources: Slack and Codex). Last reason: embedding service returned 503.")
-  assert.equal(row.status, "warn")
-  assert.equal(storageRow({ behind_sources: ["Slack"], cause: null, failed_groups: 1, kind: "behind", last_reason: null, parked_groups: 0 }).sentence, "1 group could not be indexed (sources: Slack).")
+test("each failing data source has its own check and reason", () => {
+  const model = buildServerPractice("fine")!
+  const vectorIndexHealth = {
+    behind_sources: ["Alpha", "Beta", "Parked"],
+    cause: null,
+    failed_groups: 3,
+    kind: "behind" as const,
+    last_reason: "the search model did not respond",
+    parked_groups: 1,
+    source_failures: [
+      { connector_id: "alpha", name: "Alpha", reason: "storage could not be read or written" },
+      { connector_id: "beta", name: "Beta", reason: "the search model did not respond" },
+      { connector_id: "parked", name: "Parked", reason: "Indexing is paused until resumed" },
+    ],
+  }
+  const rows = plainServerChecks({ ...model.inputs, vectorIndexHealth }, model.address, model.probe)
+  assert.deepEqual(rows.filter((row) => row.status === "warn").map(({ name, sentence }) => [name, sentence]), [
+    ["Alpha", "Search could not index recent records. Storage could not be read or written."],
+    ["Beta", "Search could not index recent records. The search model did not respond."],
+    ["Parked", "Search could not index recent records. Indexing is paused until resumed."],
+  ])
 })
 
-test("parked groups say parked, and a mix says both", () => {
-  assert.equal(
-    storageRow({ behind_sources: ["Slack"], cause: null, failed_groups: 0, kind: "behind", last_reason: null, parked_groups: 2 }).sentence,
-    "2 groups are parked and will not be indexed until resumed (sources: Slack)."
-  )
-  assert.equal(
-    storageRow({ behind_sources: ["Slack"], cause: null, failed_groups: 1, kind: "behind", last_reason: "boom", parked_groups: 1 }).sentence,
-    "1 group could not be indexed (sources: Slack). Last reason: boom. 1 group is parked and will not be indexed until resumed."
-  )
+test("older servers cannot give a reason for each failing source", () => {
+  const model = buildServerPractice("fine")!
+  const vectorIndexHealth = { behind_sources: ["Alpha", "Beta"], cause: null, failed_groups: 3, kind: "behind" as const, last_reason: "shared reason" }
+  const rows = plainServerChecks({ ...model.inputs, vectorIndexHealth }, model.address, model.probe)
+  assert.deepEqual(rows.filter((row) => row.status === "warn").map(({ name, sentence }) => [name, sentence]), [
+    ["Alpha", "Search is missing recent records. DataConnect could not check why."],
+    ["Beta", "Search is missing recent records. DataConnect could not check why."],
+  ])
 })
 
 test("a search status that could not be read says so and is never ok", () => {

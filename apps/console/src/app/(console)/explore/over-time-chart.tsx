@@ -5,9 +5,8 @@
 
 /**
  * OverTimeChart — a quiet Grafana-style VOLUME BAND above the feed (design
- * over-time-chart §1/§5). Records-per-time-bucket of the SAME filtered set the
- * feed shows, from the server `group_by_time` aggregate (TRUE totals over the
- * filtered grant-scoped corpus — bar height == reachable reality). Brushable
+ * over-time-chart §1/§5). Records per time bucket for the selected source and
+ * chart range, from the server aggregate. Brushable
  * (drag a span) + click-a-bar + hover tooltips. The brush writes the ONE
  * canonical `(since, until)` Date object via the same widened `setRange` the
  * Date controls use; the shaded selection overlay is a PURE function of the URL
@@ -43,6 +42,11 @@ interface OverTimeChartProps {
 interface DragState {
   end: number;
   start: number;
+}
+
+export function chartHeading(granularity: BucketSeries["granularity"], since: string, until: string): string {
+  if (!since && !until) return `Records per ${granularity}, last month`;
+  return `Records per ${granularity}, ${since.slice(0, 10) || "beginning"} – ${until.slice(0, 10) || "now"}`;
 }
 
 /**
@@ -182,7 +186,10 @@ export function OverTimeChart({ series, since, until, descriptorKind, onSelectRa
       : `${bucketLabel(loB, granularity)} – ${bucketLabel(hiB, granularity)}`;
   }, [drag, buckets, granularity]);
 
-  if (buckets.filter((bucket) => bucket.count > 0).length < 2) {
+  const enoughBuckets = granularity === "day"
+    ? rawBuckets.filter((bucket) => bucket.count > 0).length >= 7
+    : buckets.filter((bucket) => bucket.count > 0).length >= 2;
+  if (!enoughBuckets) {
     return null;
   }
 
@@ -192,14 +199,15 @@ export function OverTimeChart({ series, since, until, descriptorKind, onSelectRa
   return (
     <div className="rr-x-chart">
       <div className="rr-x-chart__head">
-        <span className="rr-x-chart__caption">Records by {granularity}</span>
+        <span className="rr-x-chart__caption">{chartHeading(granularity, since, until)}</span>
+        <span className="rr-x-chart__total">Peak: {maxCount.toLocaleString()} {maxCount === 1 ? "record" : "records"}</span>
       </div>
       {/* The band groups the bars; each bar is a button (or a static slot when
           not brushable) carrying its day + honest count. The brush overlay is the
           focus+context band — the whole distribution stays visible. */}
       {/* biome-ignore lint/a11y/useSemanticElements: a chart band is an ARIA grouping of bars, not a form fieldset; role="group" with an aria-label is the correct semantic. */}
       <div
-        aria-label={`Records by ${granularity}${brushable ? ", brush to filter" : ""}`}
+        aria-label={`${chartHeading(granularity, since, until)}${brushable ? ", brush to filter" : ""}`}
         className={["rr-x-chart__band", brushable ? "is-brushable" : ""].filter(Boolean).join(" ")}
         onPointerLeave={() => {
           setHovered(null);
@@ -284,7 +292,7 @@ function ChartBar({
       className="rr-x-chart__bar-fill"
       // The height percentage is a data-driven value, not a theme token; inline
       // style is the honest place for a per-bar measurement.
-      style={{ height: `${Math.max(ratio * 100, bucket.count > 0 ? 6 : 0)}%` }}
+      style={{ height: `${ratio * 100}%` }}
     />
   );
   if (!brushable) {

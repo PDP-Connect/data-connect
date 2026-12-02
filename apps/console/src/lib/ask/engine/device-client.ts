@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { DeviceFacts } from "./device-check.ts";
+import { freeStorageBytes } from "./device-check.ts";
 import type {
 	DeviceRequest,
 	DeviceResponse,
@@ -33,7 +34,7 @@ async function browserFacts(): Promise<
 		deviceMemory?: number;
 		userAgentData?: { mobile?: boolean };
 	};
-	const estimate = await navigator.storage?.estimate?.().catch(() => undefined);
+	const free = await freeStorageBytes();
 	return {
 		...(nav.deviceMemory === undefined
 			? {}
@@ -48,15 +49,17 @@ async function browserFacts(): Promise<
 		...(nav.maxTouchPoints === undefined
 			? {}
 			: { touch: nav.maxTouchPoints > 0 }),
-		...(estimate?.quota === undefined || estimate.usage === undefined
-			? {}
-			: { storageFreeBytes: estimate.quota - estimate.usage }),
+		...(free === undefined ? {} : { storageFreeBytes: free }),
 	};
 }
 
 export function createDeviceProbe(): DeviceProbe {
 	let worker: Worker | undefined;
 	let next = 1;
+	const startWorker = () =>
+		new Worker(new URL("./device-worker.ts", import.meta.url), {
+			type: "module",
+		});
 	const ask = <T extends DeviceResponse["type"]>(
 		request: DeviceRequest extends infer R
 			? R extends unknown
@@ -68,21 +71,25 @@ export function createDeviceProbe(): DeviceProbe {
 		signal?: AbortSignal,
 	) =>
 		new Promise<Extract<DeviceResponse, { type: T }>>((resolve, reject) => {
-			worker ??= new Worker(new URL("./device-worker.ts", import.meta.url), {
-				type: "module",
-			});
-			const w = worker;
+			signal?.throwIfAborted();
+			// A cancelled hash stops its worker mid-read without interrupting a GPU probe.
+			const hashing = request.type === "hash";
+			let w: Worker;
+			if (hashing) {
+				w = startWorker();
+			} else {
+				worker ??= startWorker();
+				w = worker;
+			}
 			const id = next++;
 			const done = () => {
 				w.removeEventListener("message", onMessage);
 				signal?.removeEventListener("abort", onAbort);
+				if (hashing) w.terminate();
 			};
 			const onAbort = () => {
 				done();
-				// The worker cannot be interrupted mid-read: end it, and the next call starts a fresh one.
-				w.terminate();
-				if (worker === w) worker = undefined;
-				reject(new DOMException("Aborted", "AbortError"));
+				reject(signal?.reason);
 			};
 			const onMessage = (event: MessageEvent<DeviceResponse>) => {
 				const m = event.data;

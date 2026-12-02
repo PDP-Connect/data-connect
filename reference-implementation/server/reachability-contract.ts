@@ -144,6 +144,11 @@ export function selfCallUrlHostForBindHost(bindHost: string): string {
   return isIP(host) === 6 ? `[${host}]` : host
 }
 
+export function defaultAsPublicUrl(bindHost: string, port: number): string {
+  const host = isLoopbackBindHost(bindHost) ? selfCallUrlHostForBindHost(bindHost) : "localhost"
+  return `http://${host}:${port}`
+}
+
 function isLoopbackRemoteAddress(address: string | undefined): boolean {
   if (!address) {
     return false

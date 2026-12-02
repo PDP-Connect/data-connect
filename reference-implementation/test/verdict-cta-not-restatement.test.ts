@@ -221,7 +221,7 @@ test("the two H-E-B rows still render different, honest verdicts", () => {
   assert.equal(staleAccount.forward_statement, "Run a refresh to bring this up to date.");
   const refresh = staleAccount.required_actions.find((action) => action.audience === "owner");
   assert.ok(refresh, "the stale account is owner-repairable and must keep its button");
-  assert.equal(refresh.cta, "Refresh now");
+  assert.equal(refresh.cta, "Sync now");
 
   // ...while the terminal account still has no owner action at all.
   assert.ok(!terminalCoverage.required_actions.some((action) => action.audience === "owner"));

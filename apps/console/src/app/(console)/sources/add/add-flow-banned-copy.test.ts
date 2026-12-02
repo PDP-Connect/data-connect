@@ -55,22 +55,22 @@ test("the list page, in every state, uses none of the banned words, badges or fo
   for (const [label, html] of states) assertClean(html, label);
 });
 
-// Design "Page 1": each row is the logo and name; "Added" is the only extra.
-test("a row shows the name once and Added only for a service that has an account", async () => {
+// Design 6A: a known setup method and account action sit with the service.
+test("a row shows the name once and the account count only when known", async () => {
   const { AddSourceList } = await listModule;
   const html = renderToStaticMarkup(createElement(AddSourceList, { model, query: "" }));
-  assert.equal((html.match(/>Added</g) ?? []).length, 1);
+  assert.equal((html.match(/>1 connected</g) ?? []).length, 1);
   assert.equal((html.match(/>Amazon</g) ?? []).length, 1);
   assert.doesNotMatch(html, />WHOOP</);
   assert.doesNotMatch(html, /<button/);
 });
 
-// Design "Page 1": no match and can't-be-added are followed by one "Show all services".
-test("the empty search answers each carry one Show all services action", async () => {
+// Design "Page 1": no match and can't-be-added are followed by one "Clear search".
+test("the empty search answers each carry one Clear search action", async () => {
   const { AddSourceList } = await listModule;
   for (const query of ["zzz", "whoop"]) {
     const html = renderToStaticMarkup(createElement(AddSourceList, { model, query }));
-    assert.equal((html.match(/Show all services/g) ?? []).length, 1, query);
+    assert.equal((html.match(/Clear search/g) ?? []).length, 1, query);
     assertClean(html, `empty: ${query}`);
   }
 });
@@ -134,7 +134,7 @@ test("the sign-in page shows each design sentence for its state, and the account
   const render = (props: Parameters<typeof SignInConnectBody>[0]) => visibleText(renderToStaticMarkup(createElement(SignInConnectBody, props))).replace(/\s+/g, " ");
   const optional = { checkboxName: "remember_sign_in_details", fields: signInFields, required: false };
   const fresh = render({ canConnect: true, capture: optional, service: service({ tier: "development" }) });
-  assert.match(fresh, /DataConnect signs in to Amazon for you, in a browser you can watch\. If Amazon asks for a code, you type it there\./);
+  assert.match(fresh, /If Amazon asks you to sign in or enter a code, do it in the browser\./);
   assert.match(fresh, /Amazon is new here\. It works in our tests, but it has not been tried with many accounts yet\./);
   assert.match(fresh, /Save my sign-in so DataConnect can sign in again without me/);
   assert.doesNotMatch(fresh, /Name for this account|Amazon password/);
@@ -143,7 +143,7 @@ test("the sign-in page shows each design sentence for its state, and the account
   assert.match(second, /Name for this account/);
   const required = render({ canConnect: true, capture: { ...optional, required: true }, service: service() });
   assert.match(required, /Amazon email or phone/);
-  assert.match(required, /Your password is stored encrypted on the computer that runs DataConnect\. It is sent only to Amazon\./);
+  assert.match(required, /DataConnect saves your password encrypted on (the computer running DataConnect|your server) so it can sign in to Amazon again\./);
   assert.doesNotMatch(required, /is new here/);
 });
 
@@ -153,6 +153,7 @@ test("the key page, in every state, uses none of the banned words, badges or fol
   const base = {
     action: noop,
     blockers: [{ key: "PDPP_CREDENTIAL_ENCRYPTION_KEY" }],
+    credentialKind: "personal_access_token",
     fields: [keyField],
     helpUrl: "https://app.ynab.com/settings/developer",
     keyIsOptional: false,
@@ -172,23 +173,35 @@ test("the key page, in every state, uses none of the banned words, badges or fol
   for (const [label, props] of cases) {
     const html = renderToStaticMarkup(createElement(KeyConnectBody, props));
     // Repair brief 2 permits "install guide" only in the blocked storage guidance.
-    assert.deepEqual(bannedCopyProblems(html, { allowWords: props.storageReady ? [] : ["install"] }), [], `key: ${label}`);
+    assert.deepEqual(bannedCopyProblems(html, props.storageReady ? {} : { allowedFold: "Technical details", allowWords: ["install"] }), [], `key: ${label}`);
   }
   const notReadyHtml = renderToStaticMarkup(createElement(KeyConnectBody, { ...base, storageReady: false }));
   const notReady = visibleText(notReadyHtml).replace(/\s+/g, " ");
   // Repair brief 2: explain the block and link to the instructions that resolve it.
-  assert.match(notReady, /This server can't store keys yet, so YNAB can't be connected\./);
-  assert.match(notReady, /Whoever set up this server needs to turn on key storage\. The install guide shows how\./);
+  assert.match(notReady, /This server is not set up to store sign-in keys yet\./);
+  assert.match(notReady, /Whoever runs this server needs to turn it on\. The install guide shows how\./);
   assert.match(notReadyHtml, /href="https:\/\/github.com\/PDP-Connect\/data-connect\/blob\/main\/deploy\/docker\/README.md"[^>]*>install guide<\/a>/);
-  assert.match(notReady, /The settings are/);
+  // The setting names sit behind "Technical details", never in the main text.
+  const [notReadyMain = "", notReadyFold = ""] = notReadyHtml.split("<details");
+  assert.doesNotMatch(visibleText(notReadyMain), /PDPP_CREDENTIAL_ENCRYPTION_KEY/);
+  assert.match(notReadyFold, /PDPP_CREDENTIAL_ENCRYPTION_KEY/);
   assert.doesNotMatch(notReady, /YNAB personal access token/);
   // Design "Key services": storage not ready shows the heading and the blocked text, no lead or help link.
   assert.doesNotMatch(notReady, /gives you a key|Where to find it/);
   assert.match(notReady, /Connect YNAB/);
   const ready = visibleText(renderToStaticMarkup(createElement(KeyConnectBody, base))).replace(/\s+/g, " ");
-  assert.match(ready, /YNAB gives you a key that lets DataConnect read your data\./);
-  assert.match(ready, /Where to find it/);
+  assert.match(ready, /Get your key YNAB gives you a key that lets DataConnect read your data\. Where to find it/);
+  assert.match(ready, /Paste it here/);
   assert.match(ready, /Connect YNAB/);
+  const details = visibleText(renderToStaticMarkup(createElement(KeyConnectBody, {
+    ...base,
+    credentialKind: "username_password",
+    fields: [field("address", "Server address", false), field("username", "Username", true), field("password", "Password", true)],
+  }))).replace(/\s+/g, " ");
+  assert.match(details, /Enter your sign-in details/);
+  assert.match(details, /Sign-in help/);
+  assert.match(details, /Your sign-in details are stored encrypted on (your server|this computer)\. They are sent only to YNAB\./);
+  assert.doesNotMatch(details, /Paste it here|Get your key/);
 });
 
 test("the file page, in every state, uses none of the banned words, badges or folds", async () => {
@@ -224,9 +237,9 @@ test("the file page, in every state, uses none of the banned words, badges or fo
     const html = renderToStaticMarkup(createElement(FileConnectBody, { form, instructions, service: svc }));
     assertClean(html, `file: ${label}`);
     const text = visibleText(html).replace(/\s+/g, " ");
-    assert.match(text, /Apple Health has no sign-in\. You export a file from it and give the file to DataConnect\./);
-    assert.match(text, /1\. Export your data/);
-    assert.match(text, /2\. Choose the file/);
+    assert.match(text, /DataConnect does not sign in to Apple Health\. You download an export from Apple Health and give the file to DataConnect\./);
+    assert.match(text, /1 Export your data/);
+    assert.match(text, /2 Choose the file/);
     assert.match(text, /Accepted: \.zip, \.xml, up to 8 GB each\./);
     assert.match(text, /Import/);
     // Design "File services": one sentence per line; the "new here" sentence sits just above the buttons.
@@ -248,47 +261,51 @@ test("a program you run yourself, in every state, uses none of the banned words,
   const { ProgramConnectBody } = await programModule;
   const views = [
     { kind: "preparing" as const },
-    { command: "npx -y @pdpp/local-collector setup --code abc", issuedAt: "2026-11-25T00:00:00.000Z", kind: "waiting" as const },
-    { command: "npx -y @pdpp/local-collector setup --code abc", kind: "checked-in" as const },
+    { command: "npx -y @pdpp/local-collector setup --code abc", displayCommand: "npx -y @pdpp/local-collector setup --code ••••••", expiresInMinutes: 15, issuedAt: "2026-11-25T00:00:00.000Z", kind: "waiting" as const, reach: "public" as const },
+    { command: "npx -y @pdpp/local-collector run --connection-id practice", issuedAt: "2026-11-25T00:00:00.000Z", kind: "checked-in" as const },
+    { kind: "local-only" as const },
+    { kind: "remote-required" as const },
+    { kind: "synced" as const, connectionId: "practice" },
     { kind: "failed" as const, message: "no enrollment key (connector missing)" },
   ];
   for (const view of views) {
-    const html = renderToStaticMarkup(createElement(ProgramConnectBody, { name: "Claude Code", onRetry: noop, view }));
+    const html = renderToStaticMarkup(createElement(ProgramConnectBody, { name: "Claude Code", onRetry: noop, onSetupHere: noop, view }));
     assert.deepEqual(bannedCopyProblems(html, { allowWords: ["setup"] }), [], view.kind);
-    assert.match(visibleText(html), /This one runs on the computer that has the data\./);
-    // Design "Programs you run yourself": terminal sentence, and Node.js only for an npx command.
-    if (view.kind === "waiting" || view.kind === "checked-in") {
-      assert.match(visibleText(html), /Open a terminal on that computer, paste this command and press Enter\. It needs Node\.js\./);
-    } else {
-      assert.doesNotMatch(visibleText(html), /Open a terminal/);
+    const text = visibleText(html);
+    if (view.kind === "waiting") {
+      assert.match(text, /Run this command in a terminal on the computer that has the data\. The command requires Node\.js\./);
+      assert.match(text, /Waiting for it to check in…/);
+      assert.match(text, /This command works once and for 15 minutes\./);
     }
-    if (view.kind === "waiting") assert.match(visibleText(html), /Waiting for it to check in…/);
-    if (view.kind === "checked-in") assert.match(visibleText(html), /Claude Code checked in\./);
+    if (view.kind === "checked-in") assert.match(text, /Claude Code checked in\. Waiting for the first sync/);
   }
 });
 
 test("a program whose command does not start with npx does not mention Node.js", async () => {
   const { ProgramConnectBody } = await programModule;
-  const html = renderToStaticMarkup(createElement(ProgramConnectBody, { name: "Codex", onRetry: noop, view: { command: "pdpp-collector setup --code abc", issuedAt: "2026-11-25T00:00:00.000Z", kind: "waiting" } }));
-  assert.match(visibleText(html), /paste this command and press Enter\./);
+  const html = renderToStaticMarkup(createElement(ProgramConnectBody, { name: "Codex", onRetry: noop, onSetupHere: noop, view: { command: "pdpp-collector setup --code abc", displayCommand: "pdpp-collector setup --code ••••••", expiresInMinutes: 15, issuedAt: "2026-11-25T00:00:00.000Z", kind: "waiting", reach: "public" } }));
+  assert.match(visibleText(html), /Run this command in a terminal/);
   assert.doesNotMatch(visibleText(html), /Node\.js/);
 });
 
 test("a service that cannot be connected shows its sentence, an acted-on reason, and one way back", async () => {
   const { CannotBeAddedHere } = await partsModule;
-  const plain = renderToStaticMarkup(createElement(CannotBeAddedHere, { name: "WHOOP" }));
+  const { addSourceBlockCopy } = await import("./connect-copy.ts");
+  const plain = renderToStaticMarkup(createElement(CannotBeAddedHere, { block: addSourceBlockCopy("WHOOP", "unsupported"), name: "WHOOP" }));
   assertClean(plain, "cannot be added here");
   const text = visibleText(plain).replace(/\s+/g, " ");
-  assert.match(text, /WHOOP can't be added here yet\.|couldn't tell whether WHOOP/);
-  assert.match(plain, /href="\/sources\/add"[^>]*>Back to all services</);
-  const withReason = renderToStaticMarkup(createElement(CannotBeAddedHere, { name: "WHOOP", reason: "This server is not set up to run it yet." }));
+  assert.match(text, /This version of DataConnect can't add WHOOP\./);
+  assert.match(plain, /href="\/sources\/add"[^>]*>Choose another service</);
+  const withReason = renderToStaticMarkup(createElement(CannotBeAddedHere, { block: addSourceBlockCopy("WHOOP", "host"), name: "WHOOP" }));
   assertClean(withReason, "cannot be added here with reason");
 });
 
 test("the getting-ready states use none of the banned words", async () => {
   const { GettingReadyBody } = await gettingReadyModule;
-  for (const view of [{ kind: "waiting" as const }, { detail: "install timed out after 300000 ms", kind: "failed" as const }]) {
-    assertClean(renderToStaticMarkup(createElement(GettingReadyBody, { name: "Amazon", onRetry: noop, view })), `getting ready: ${view.kind}`);
+  for (const view of [{ kind: "checking" as const }, { kind: "installing" as const }, { kind: "unconfirmed" as const }, { kind: "download-failed" as const }]) {
+    const html = renderToStaticMarkup(createElement(GettingReadyBody, { name: "Amazon", onRetry: noop, view }));
+    const allowWords = view.kind === "installing" ? ["Installing"] : [];
+    assert.deepEqual(bannedCopyProblems(html, { allowWords }), [], `getting ready: ${view.kind}`);
   }
 });
 

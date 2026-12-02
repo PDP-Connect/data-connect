@@ -26,7 +26,7 @@ const LAUNCH_START_ROUTE_FILE = `${HERE}[connectorId]/launch/start/route.ts`;
 async function readPage(): Promise<string> {
   return `${await readFile(PAGE_ONLY_FILE, "utf8")}\n${await readFile(BODIES_FILE, "utf8")}`;
 }
-const SIGN_IN_LEAD_RE = /description=\{signInCopy\.lead\(name\)\}/;
+const SIGN_IN_LEAD_RE = /\{signInCopy\.lead\(name\)\}/;
 const OPERATOR_ARTIFACT_RE = /browser-collector runbook|\bneko\b|n\.eko|hosted Chromium/;
 const SERVER_ACTION_TRANSPORT_RE = /startBrowserEnrollmentAction|from "\.\/actions\.ts"|<form action=\{[^}]+Action/;
 const POST_ROUTE_TRANSPORT_RE =
@@ -86,7 +86,8 @@ test("browser-session setup page shows the design's pieces and none of the remov
   assert.match(src, /<NewServiceNote name=\{name\} tier=\{service\.tier\} \/>/);
   assert.match(src, /<OptionalSignIn checkboxName=\{capture\.checkboxName\}/);
   assert.match(src, /repairMode \? `Reconnect \$\{name\}` : signInCopy\.button\(name\)/);
-  assert.match(src, /<CannotBeAddedHere connectorKey=\{service.connectorKey\} icon=\{service.icon\} instead=\{why.instead\} name=\{name\} reason=\{why.reason\} \/>/);
+  assert.match(src, /browserSetupBlock\(name, blockedReason \?\? null\)/);
+  assert.match(src, /<CannotBeAddedHere block=\{block\} connectorKey=\{service\.connectorKey\}/);
   // Removed: "Connection name (optional)", the Details fold, "Create a new account in a secure browser", the second logo.
   assert.doesNotMatch(src, /connectionName|<details|Details|Create a new account|Choose an existing data source|ConnectorMark/);
   assert.doesNotMatch(src, PAGE_CONNECTION_ID_FIELD_RE);

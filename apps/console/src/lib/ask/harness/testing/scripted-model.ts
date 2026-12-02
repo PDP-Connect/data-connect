@@ -21,6 +21,9 @@ export interface ScriptedTurn {
 	hang?: boolean;
 	/** Report an error instead of finishing. */
 	error?: string;
+	errorSource?: "diagnostic" | "provider";
+	/** The model's thinking, streamed before its text. */
+	reasoning?: string[];
 	text?: string[];
 	usage?: Usage;
 }
@@ -52,6 +55,10 @@ export function createScriptedModel(plan: ScriptedPlan, name = "scripted") {
 			if (turn.delayMs) {
 				await sleep(turn.delayMs, input.signal);
 			}
+			for (const delta of turn.reasoning ?? []) {
+				input.signal.throwIfAborted();
+				yield { delta, type: "reasoning" } satisfies ModelEvent;
+			}
 			for (const delta of turn.text ?? []) {
 				input.signal.throwIfAborted();
 				yield { delta, type: "text" } satisfies ModelEvent;
@@ -66,7 +73,11 @@ export function createScriptedModel(plan: ScriptedPlan, name = "scripted") {
 				});
 			}
 			if (turn.error) {
-				yield { message: turn.error, type: "error" } satisfies ModelEvent;
+				yield {
+					message: turn.error,
+					source: turn.errorSource ?? "provider",
+					type: "error",
+				} satisfies ModelEvent;
 				return;
 			}
 			for (const call of turn.calls ?? []) {

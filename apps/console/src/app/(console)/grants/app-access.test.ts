@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import test from "node:test";
+import { groupAppHistory } from "../history/history-apps.ts";
 import { appSourceCount } from "./unused-apps.ts";
 import type { AppAccess as Registration } from "../lib/ref-client.ts";
-import { type AppAccess, deriveAppReadingView, groupGrantAccessByApp, UNKNOWN_APP_NAME } from "./app-access.ts";
+import { type AppAccess, appSourceNamer, deriveAppReadingView, groupGrantAccessByApp, UNKNOWN_APP_NAME } from "./app-access.ts";
 
 function registration(id = "one", patch: Partial<Registration> = {}): Registration {
   return {
@@ -32,6 +33,29 @@ function registration(id = "one", patch: Partial<Registration> = {}): Registrati
     ...patch,
   };
 }
+test("inventory-aware app count excludes retired connections and includes service permissions", () => {
+  const inventory = new Map(Array.from({ length: 34 }, (_, index) => [`source-${index}`, `Source ${index}`]));
+  const [source] = registration().sources;
+  assert.ok(source);
+  const sources: Registration["sources"] = [...inventory.keys(), "retired"].map(id => ({ ...source, source: { ...source.source, connection_id: id } }));
+  for (let i = 0; i < 5; i++) sources.push({ ...source, source: { ...source.source, id: `missing-${i}`, connector_id: `missing-${i}`, connection_id: null } });
+  const [app] = groupGrantAccessByApp([
+    registration("one", { sources: sources.slice(0, 20) }),
+    registration("two", { sources: sources.slice(20) }),
+  ], Date.now(), [], inventory);
+  assert.ok(app);
+  assert.equal(appSourceCount(app), 39);
+});
+test("Apps shortens a 500-character name without merging distinct registrations", () => {
+  const prefix = "W".repeat(499);
+  const apps = groupGrantAccessByApp([
+    registration("one", { client_name: prefix + "a" }),
+    registration("two", { client_name: prefix + "b" }),
+  ]);
+  assert.deepEqual(apps.map(({ name }) => name), Array(2).fill(`${"W".repeat(59)}…`));
+  assert.deepEqual(apps.map(({ clientIds }) => clientIds), [["one"], ["two"]]);
+});
+
 test("removing the last active source switches to the stopped app view immediately", () => {
   const [app] = groupGrantAccessByApp([registration()]) as [AppAccess];
   const removal = JSON.stringify(app.sourceAccess[0]!.source);
@@ -41,6 +65,8 @@ test("removing the last active source switches to the stopped app view immediate
   assert.equal(current.showRemoveAll, false);
   assert.equal(current.stopped, true);
   assert.equal(current.justRemoved, true);
+  assert.equal(current.lastSourceRemoved, true);
+  assert.equal(deriveAppReadingView(app, ["all"]).lastSourceRemoved, false);
 });
 
 test("removing one of two active sources leaves only the other readable", () => {
@@ -138,7 +164,7 @@ test("connection names and the all-sources phrase come only from a complete inve
   assert.equal(groupGrantAccessByApp([registration()], Date.now(), [], names)[0]?.readsAllSources, false);
 });
 
-test("the app summary and detail count the same connection rows even when labels are identical", () => {
+test("the app counts distinct connections even when the names are identical", () => {
   const registrations = [registration()];
   const first = registrations[0]!;
   first.sources = [
@@ -146,8 +172,8 @@ test("the app summary and detail count the same connection rows even when labels
     { ...first.sources[0]!, source: { ...first.sources[0]!.source, connection_id: "two" } },
   ];
   const app = groupGrantAccessByApp(registrations)[0]!;
-  assert.equal(app.sources.length, app.sourceAccess.filter((source) => source.in_force).length);
-  assert.equal(app.sources.length, 2);
+  assert.deepEqual(app.sources, ["Gmail"]);
+  assert.equal(appSourceCount(app), 2);
 });
 
 test("all-data access has one row per inventory source including service-wide duplicates", () => {
@@ -195,4 +221,140 @@ test("kinds from an expired grant never join the kinds an active grant can read"
   const second = registration("second");
   second.sources[0]!.kinds = ["steam_profile"];
   assert.deepEqual(groupGrantAccessByApp([active, second], now)[0]?.sourceAccess[0]?.kinds, ["owned_games", "steam_profile"]);
+});
+
+test("an app lists equivalent grant sources once across registrations", () => {
+  const bare = registration("bare");
+  const registry = registration("registry");
+  const [row] = registry.sources;
+  assert.ok(row);
+  row.source.id = "https://registry.pdpp.dev/connectors/gmail";
+  row.source.connector_id = null;
+  const [app] = groupGrantAccessByApp([bare, registry]);
+  assert.deepEqual(app?.sources, ["Gmail"]);
+  assert.deepEqual(app?.sourceAccess[0]?.active_grant_ids, ["bare", "registry"]);
+});
+
+test("app access uses the installed connector's display name", () => {
+  const app = registration();
+  const [row] = app.sources;
+  assert.ok(row);
+  row.source.id = "https://registry.pdpp.dev/connectors/heb";
+  row.source.connector_id = null;
+  row.connector_display_name = "H-E-B";
+  const [access] = groupGrantAccessByApp([app]);
+  assert.deepEqual(access?.sources, ["H-E-B"]);
+});
+
+test("the legacy owner key stays in Activity and is excluded from app access", () => {
+  const label = "PDPP Polyfill Owner Bootstrap";
+  const owner = registration("pdpp-polyfill-owner-bootstrap", { client_name: label, return_host: null });
+  const app = registration("unrelated-app", { client_name: label, return_host: null });
+  assert.deepEqual(groupGrantAccessByApp([owner, app]).map(({ clientIds }) => clientIds), [["unrelated-app"]]);
+  const activity = groupGrantAccessByApp([owner, app], undefined, [], undefined, { includeOwnerKey: true });
+  const reads = [owner, app].map(({ client_id }) => ({
+    client_id, day: "2026-01-01", reads: 1, across_sources: 1, sources: [], last_at: null, permission_refusals: 0,
+  }));
+  const named = groupAppHistory(reads, activity);
+  assert.equal(named.find((row) => row.client_id === owner.client_id)?.app.name, "You (owner key)");
+  assert.equal(named.find((row) => row.client_id === app.client_id)?.app.name, label);
+});
+
+test("an app's access names each account once when its permissions overlap", () => {
+  const row = registration();
+  const [base] = row.sources;
+  assert.ok(base);
+  row.sources = [
+    { ...base, source: { ...base.source, id: "usaa", connector_id: "usaa", connection_id: "mail" } },
+    { ...base, source: { ...base.source, id: "usaa", connector_id: "usaa", connection_id: null }, all_accounts: true, connection_ids: ["mail", "other"] },
+  ];
+  const names = new Map([["mail", "USAA - Household"], ["other", "USAA - Savings"], ["unshared", "Contacts"]]);
+  const [app] = groupGrantAccessByApp([row], Date.now(), [], names);
+  assert.deepEqual(app?.sources, ["USAA - Household", "USAA - Savings"]);
+  assert.equal(app?.sourceAccess[0]?.source.connection_id, null, "removing service-wide access keeps its existing scope");
+});
+
+
+test("package naming prefers the account name and falls back to the installed service name", () => {
+  const name = appSourceNamer([{ connector_id: "gmail", display_name: "Gmail" }]);
+  const source = { kind: "connector", id: "gmail", connection_id: "opaque-account-id" } as const;
+  assert.equal(name(source, new Map([["opaque-account-id", "Personal mail"]])), "Personal mail");
+  assert.equal(name(source, new Map()), "Gmail");
+});
+
+test("a removed last source is absent from current access when the inventory is empty", () => {
+  const [app] = groupGrantAccessByApp([registration()], Date.now(), [], new Map());
+  assert.deepEqual(app?.sourceAccess, []);
+  assert.deepEqual(app?.sources, []);
+});
+
+test("a removed source with no expiry does not make the app's expiry indefinite", () => {
+  const base = registration();
+  const survivor = { ...base.sources[0]!, expires_at: "2026-12-02T00:00:00Z" };
+  const removed = {
+    ...base.sources[0]!,
+    source: { kind: "connector" as const, id: "photos", connector_id: "photos", connection_id: "photos-old" },
+    expires_at: null,
+  };
+  const [app] = groupGrantAccessByApp([{ ...base, sources: [survivor, removed] }], Date.parse("2026-11-30T00:00:00Z"), [], new Map([["mail", "Gmail work"]])) as [AppAccess];
+  assert.equal(app?.state, "reading");
+  assert.equal(app?.expiresAt, "2026-12-02T00:00:00Z");
+});
+
+test("a removed source with a later expiry does not set the app's expiry", () => {
+  const base = registration();
+  const survivor = { ...base.sources[0]!, expires_at: "2026-12-02T00:00:00Z" };
+  const removed = {
+    ...base.sources[0]!,
+    source: { kind: "connector" as const, id: "photos", connector_id: "photos", connection_id: "photos-old" },
+    expires_at: "2026-12-05T00:00:00Z",
+  };
+  const [app] = groupGrantAccessByApp([{ ...base, sources: [survivor, removed] }], Date.parse("2026-11-30T00:00:00Z"), [], new Map([["mail", "Gmail work"]])) as [AppAccess];
+  assert.equal(app?.state, "reading");
+  assert.equal(app?.expiresAt, "2026-12-02T00:00:00Z");
+});
+
+test("app and setup guidance use US spelling of recognize", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const apps = await readFile(new URL("./apps-groups.tsx", import.meta.url), "utf8");
+  const setup = await readFile(new URL("../lib/source-setup-presentation.ts", import.meta.url), "utf8");
+  assert.doesNotMatch(apps, /recognis/i);
+  assert.doesNotMatch(setup, /recognis/i);
+});
+
+test("inventory retains service access in counts and detail rows", () => {
+  const [source] = registration().sources;
+  assert.ok(source);
+  const [app] = groupGrantAccessByApp([registration("one", { sources: [source, { ...source, source: { ...source.source, id: "other", connector_id: "other", connection_id: null } }] })], Date.now(), [], new Map([["mail", "Mail"]]));
+  assert.ok(app);
+  assert.equal(appSourceCount(app), 2);
+  assert.equal(deriveAppReadingView(app, []).currentRows.length, 2);
+});
+
+
+test("active service access survives inventory and stays removable", () => {
+  const base = registration();
+  const [source] = base.sources;
+  assert.ok(source);
+  const service = { ...source, source: { ...source.source, connection_id: null }, all_accounts: false, last_read_at: "2026-11-30T12:00:00Z" };
+  const removed = { ...source, source: { ...source.source, connection_id: "gone" }, last_read_at: "2026-12-01T12:00:00Z" };
+  const inventory = new Map([["mail", "Mail"], ["mail2", "Mail 2"]]);
+  for (const sources of [[service], [service, removed]]) {
+    const [app] = groupGrantAccessByApp([{ ...base, sources }], Date.parse("2026-12-02T00:00:00Z"), [], inventory) as [AppAccess];
+    const view = deriveAppReadingView(app, []);
+    assert.equal(app.state, "reading");
+    assert.equal(app.status, null);
+    assert.equal(view.showRemoveAll, true);
+    assert.equal(view.currentRows.length, 1);
+    assert.equal(app.sourceAccess.length, 1);
+    assert.equal(app.sourceAccess[0]?.source.connection_id, null);
+    assert.deepEqual(app.sources, ["Gmail"]);
+    assert.equal(appSourceCount(app), 1);
+    assert.equal(app.lastRead, service.last_read_at);
+  }
+  const [stopped] = groupGrantAccessByApp([{ ...base, sources: [removed] }], Date.parse("2026-12-02T00:00:00Z"), [], inventory) as [AppAccess];
+  assert.equal(stopped.state, "stopped");
+  assert.equal(stopped.status, "Removed");
+  assert.deepEqual(stopped.sourceAccess, []);
+  assert.equal(deriveAppReadingView(stopped, []).showRemoveAll, false);
 });

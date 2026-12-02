@@ -3,10 +3,13 @@
 
 import type { Exchange, ExchangePart, ToolStep } from "./exchange.ts";
 import { STEP_CAP_MESSAGE } from "./exchange.ts";
+import { DOWNLOAD_DECLINED_MESSAGE } from "../engine/model-gate.ts";
+import { failureSentence, type FailureCode } from "./failure-words.ts";
 import {
 	isAbortError,
 	McpAccessEndedError,
 	type McpClient,
+	McpTransportError,
 } from "./mcp-client.ts";
 import {
 	clipResult,
@@ -33,6 +36,8 @@ import type {
 
 /** What the person reads when the model ends a turn without writing anything. */
 export const EMPTY_ANSWER_MESSAGE = "The answer came back empty.";
+const PROVIDER_ERROR_CODE = "provider_error";
+const PROVIDER_ERROR_MESSAGE = "The model provider failed while generating an answer.";
 
 /** Said to the model on the one turn after the last step, when it may not call tools. */
 export const FINAL_TURN_NUDGE =
@@ -44,6 +49,7 @@ export const CONTINUE_NUDGE = "Go on from exactly where you stopped.";
 /** What the model gets back instead of running the same call twice in one question. */
 export const REPEATED_CALL_REPLY =
 	"You already looked this up in this question; the result is above. Use it, or look for something different.";
+const REPEATED_FAILURE_REPLY = "This lookup failed twice; try something different.";
 
 /** JSON with object keys in order, so the same arguments written in a different order are the same. */
 function canonicalJson(value: unknown): string {
@@ -87,7 +93,7 @@ export interface AgentRun {
 interface TurnResult {
 	calls: ToolCall[];
 	cutOff?: boolean;
-	failure?: string;
+	failure?: { code: string; message: string };
 	text: string;
 }
 
@@ -115,6 +121,7 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 			completionTokens: 0,
 			limits,
 			modelName: run.model.name,
+			promptSteps: [],
 			promptTokens: 0,
 			steps: 0,
 			timeToFirstTokenMs: null,
@@ -135,20 +142,32 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 		},
 		messages: [...messages],
 	});
-	const finish = (status: Exchange["status"], message?: string): Snapshot => {
+	const finish = (
+		status: Exchange["status"],
+		message?: string,
+		detail?: string,
+		failureCode?: FailureCode,
+		failureStatus?: number,
+	): Snapshot => {
 		closeOpenCalls();
 		exchange.status = status;
 		if (message !== undefined) {
 			exchange.message = message;
+		}
+		if (detail !== undefined) {
+			exchange.detail = detail;
+		}
+		if (failureCode !== undefined) {
+			exchange.failureCode = failureCode;
+		}
+		if (failureStatus !== undefined) {
+			exchange.failureStatus = failureStatus;
 		}
 		exchange.details.totalMs = run.now() - startedAt;
 		return snapshot();
 	};
 
 	yield snapshot();
-	/** A successful call or second failure blocks repeats; one failed call may be retried. */
-	const doNotRepeat = new Set<string>();
-	const failedOnce = new Set<string>();
 	let tools: ToolSpec[] = [];
 	let toolsShown: ToolSpec[] = [];
 	try {
@@ -192,7 +211,20 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 				return;
 			}
 			if (turn.failure) {
-				yield finish("error", turn.failure);
+				if (turn.failure.message === DOWNLOAD_DECLINED_MESSAGE) {
+					yield finish("error", turn.failure.message);
+				} else if (turn.failure.code === "context-length-exceeded") {
+					yield finish("error", "The conversation no longer fits in the model's memory. Clear the thread and ask again.");
+				} else if (turn.failure.code === PROVIDER_ERROR_CODE) {
+					yield finish("error", PROVIDER_ERROR_MESSAGE, undefined, "provider_error");
+				} else {
+					yield finish(
+						"error",
+						failureSentence("unknown"),
+						turn.failure.message,
+						"model_error",
+					);
+				}
 				return;
 			}
 			if (signal.aborted) {
@@ -210,7 +242,6 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 				) {
 					// Cut at the length limit: go on once, in the same answer.
 					const continuationStart = exchange.parts.length;
-					const previousPart = exchange.parts.at(-1);
 					const more = yield* takeTurn(step, { partial: text });
 					if (!run.isCurrent()) {
 						return;
@@ -225,12 +256,20 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 						while (overlap >= 20 && !more.text.startsWith(text.slice(-overlap))) {
 							overlap--;
 						}
+						let remove = overlap >= 20 ? overlap : 0;
+						for (const part of exchange.parts.slice(continuationStart)) {
+							if (part.type === "text" && remove > 0) {
+								const count = Math.min(remove, part.text.length);
+								part.text = part.text.slice(count);
+								remove -= count;
+							}
+						}
 						const continuation = more.text.slice(overlap >= 20 ? overlap : 0);
-						exchange.parts.splice(continuationStart);
-						if (previousPart?.type === "text") {
-							previousPart.text += continuation;
-						} else {
-							exchange.parts.push({ type: "text", text: continuation });
+						const previous = exchange.parts[continuationStart - 1];
+						const first = exchange.parts[continuationStart];
+						if (previous?.type === "text" && first?.type === "text") {
+							previous.text += first.text;
+							exchange.parts.splice(continuationStart, 1);
 						}
 						text += continuation;
 						cutOff = more.cutOff === true;
@@ -275,7 +314,7 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 			? yield* takeTurn(limits.maxSteps + 1, { nudge: FINAL_TURN_NUDGE })
 			: ({
 					calls: [],
-					failure: MEMORY_FULL_MESSAGE,
+					failure: { code: "model_error", message: MEMORY_FULL_MESSAGE },
 					text: "",
 				} satisfies TurnResult);
 		if (!run.isCurrent()) {
@@ -292,9 +331,16 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 			return;
 		}
 		exchange.parts.splice(finalStart);
-		exchange.diagnostic = last.failure
-			? `Final answer failed: ${last.failure}`
-			: last.calls.length ? "Final answer requested a tool when none were available." : "Final answer was empty.";
+		if (last.failure?.code === PROVIDER_ERROR_CODE) {
+			exchange.diagnostic = `Final answer failed (${last.failure.code}): ${last.failure.message}`;
+		} else if (last.failure) {
+			exchange.failureCode = "model_error";
+			exchange.detail = last.failure.message;
+		} else {
+			exchange.diagnostic = last.calls.length
+				? "Final answer requested a tool when none were available."
+				: "Final answer was empty.";
+		}
 		yield finish("step-cap", STEP_CAP_MESSAGE);
 	} catch (error) {
 		if (!run.isCurrent()) {
@@ -303,11 +349,34 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 		if (signal.aborted || isAbortError(error)) {
 			yield finish("stopped");
 		} else if (error instanceof McpAccessEndedError) {
-			yield finish("access-ended");
-		} else {
+			const stepHasDetail = exchange.parts.some(
+				(part) => part.type === "tool" && part.isError,
+			);
+			yield finish(
+				"access-ended",
+				failureSentence(error.failureCode),
+				stepHasDetail ? undefined : error.message,
+				error.failureCode,
+				error.status,
+			);
+		} else if (error instanceof McpTransportError) {
+			const stepHasDetail = exchange.parts.some(
+				(part) => part.type === "tool" && part.isError,
+			);
 			yield finish(
 				"error",
-				error instanceof Error ? error.message : "Something went wrong.",
+				failureSentence(error.failureCode),
+				stepHasDetail ? undefined : error.message,
+				error.failureCode,
+				error.status,
+			);
+		} else {
+			const detail = error instanceof Error ? error.message : "Something went wrong.";
+			yield finish(
+				"error",
+				failureSentence("unknown"),
+				detail,
+				"unknown",
 			);
 		}
 	}
@@ -322,8 +391,9 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 			special?.partial === undefined ? special?.nudge : CONTINUE_NUDGE;
 		const calls: ToolCall[] = [];
 		let text = "";
-		let textPart: (ExchangePart & { type: "text" }) | null = null;
 		let cutOff = false;
+		/** The part now being written: a run of reasoning or of words, closed when the other kind or a tool call comes. */
+		let open: { text: string; type: "reasoning" | "text" } | null = null;
 		const usage: Usage = {};
 		const messagesForModel: ModelMessage[] = run.systemPrompt
 			? [{ content: run.systemPrompt, role: "system" }, ...messages]
@@ -345,19 +415,22 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 				if (!run.isCurrent()) {
 					return { calls, text };
 				}
-				if (
-					event.type !== "done" &&
-					exchange.details.timeToFirstTokenMs === null
-				) {
-					exchange.details.timeToFirstTokenMs = run.now() - startedAt;
-				}
-				if (event.type === "text") {
-					text += event.delta;
-					if (!textPart) {
-						textPart = { text: "", type: "text" };
-						exchange.parts.push(textPart);
+				if (event.type === "text" || event.type === "reasoning") {
+					if (event.delta && exchange.details.timeToFirstTokenMs === null) {
+						exchange.details.timeToFirstTokenMs = run.now() - startedAt;
 					}
-					textPart.text += event.delta;
+					if (event.type === "text") {
+						text += event.delta;
+					}
+					if (open?.type !== event.type) {
+						const part: ExchangePart =
+							event.type === "text"
+								? { text: "", type: "text" }
+								: { text: "", type: "reasoning" };
+						exchange.parts.push(part);
+						open = part as { text: string; type: "reasoning" | "text" };
+					}
+					open.text += event.delta;
 					yield snapshot();
 				} else if (event.type === "tool_call") {
 					const call: ToolCall = {
@@ -367,10 +440,18 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 					};
 					calls.push(call);
 					exchange.parts.push(runningStep(call));
-					textPart = null;
+					open = null;
 					yield snapshot();
 				} else if (event.type === "error") {
-					return { calls, failure: event.message, text };
+					return {
+						calls,
+						failure: event.code === "context-length-exceeded"
+							? { code: "context-length-exceeded", message: "" }
+							: event.source === "provider"
+							? { code: PROVIDER_ERROR_CODE, message: PROVIDER_ERROR_MESSAGE }
+							: { code: "model_error", message: event.message },
+						text,
+					};
 				} else {
 					Object.assign(usage, event.usage);
 					cutOff = event.cutOff === true;
@@ -382,18 +463,16 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 			}
 			return {
 				calls,
-				failure:
-					error instanceof Error
-						? error.message
-						: "The model stopped unexpectedly.",
+				failure: { code: PROVIDER_ERROR_CODE, message: PROVIDER_ERROR_MESSAGE },
 				text,
 			};
 		}
 		exchange.details.promptTokens += usage.promptTokens ?? 0;
+		exchange.details.promptSteps.push({
+			cached: usage.cachedPromptTokens ?? null,
+			prompt: usage.promptTokens ?? 0,
+		});
 		exchange.details.completionTokens += usage.completionTokens ?? 0;
-		if (step === 1 && usage.timeToFirstTokenMs !== undefined) {
-			exchange.details.timeToFirstTokenMs = usage.timeToFirstTokenMs;
-		}
 		return { calls, cutOff, text };
 	}
 
@@ -409,6 +488,7 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 		const began = run.now();
 		const spec = offered.find((tool) => tool.name === call.name);
 		let outcome: { isError: boolean; structured?: unknown; text: string };
+		let suppressed = false;
 		if (!spec) {
 			outcome = {
 				isError: true,
@@ -417,24 +497,38 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 		} else {
 			const parsed = parseToolArguments(spec, call.arguments);
 			const key = `${spec.name} ${canonicalJson(parsed.ok ? parsed.value : null)}`;
-			if (parsed.ok && doNotRepeat.has(key)) {
-				outcome = { isError: false, text: REPEATED_CALL_REPLY };
+			const currentMessages = messages.slice(
+				messages.findLastIndex((message) => message.role === "user"),
+			);
+			const matchingIds = currentMessages.flatMap((message) =>
+				message.role === "assistant"
+					? (message.toolCalls ?? [])
+							.filter((previous) => `${previous.name} ${canonicalJson(previous.arguments)}` === key)
+							.map((previous) => previous.id)
+					: [],
+			);
+			const retained = currentMessages.filter(
+				(result) => result.role === "tool" && matchingIds.includes(result.toolCallId) && result.content !== result.summary,
+			);
+			const failedTwice = retained.filter((result) => result.role === "tool" && result.isError).length >= 2;
+			const succeeded = retained.some((result) => result.role === "tool" && !result.isError);
+			if (parsed.ok && (failedTwice || succeeded)) {
+				suppressed = true;
+				outcome = failedTwice && !succeeded
+					? { isError: true, text: REPEATED_FAILURE_REPLY }
+					: { isError: false, text: REPEATED_CALL_REPLY };
 			} else if (parsed.ok) {
 				try {
 					outcome = await run.mcp.callTool(spec.name, parsed.value, signal);
-					if (outcome.isError) {
-						if (failedOnce.has(key)) {
-							doNotRepeat.add(key);
-						} else {
-							failedOnce.add(key);
-						}
-					} else {
-						doNotRepeat.add(key);
-					}
 				} catch (error) {
+					const failure = mcpFailure(error);
 					settle(part, began, {
+						...failure,
 						isError: true,
-						text: "The request did not complete.",
+						text:
+							isAbortError(error) || !(error instanceof Error)
+								? "The request did not complete."
+								: error.message,
 					});
 					throw error;
 				}
@@ -456,7 +550,7 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 			isError: outcome.isError,
 			name: call.name,
 			role: "tool",
-			summary: lookupSummary(call, {
+			summary: suppressed ? clipped.text : lookupSummary(call, {
 				isError: outcome.isError,
 				...(recordCount === undefined ? {} : { recordCount }),
 			}),
@@ -469,6 +563,8 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 		began: number,
 		outcome: {
 			isError: boolean;
+			failureCode?: FailureCode;
+			failureStatus?: number;
 			shownChars?: number;
 			structured?: unknown;
 			text: string;
@@ -481,6 +577,8 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 		part.status = "done";
 		part.durationMs = run.now() - began;
 		part.isError = outcome.isError;
+		part.failureCode = outcome.failureCode;
+		part.failureStatus = outcome.failureStatus;
 		part.text = outcome.text;
 		part.structured = outcome.structured;
 		part.shownChars = outcome.shownChars ?? outcome.text.length;
@@ -491,9 +589,7 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 	function closeOpenCalls() {
 		for (const part of exchange.parts) {
 			if (part.type === "tool" && part.status === "running") {
-				part.status = "done";
-				part.isError = true;
-				part.text = "Not run: the question stopped first.";
+				part.status = "not-run";
 			}
 		}
 		const lastAssistant = [...messages]
@@ -521,6 +617,22 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 			messages.push({ content: text, role: "assistant" });
 		}
 	}
+}
+
+function mcpFailure(error: unknown): {
+	failureCode: FailureCode;
+	failureStatus?: number;
+} {
+	if (error instanceof McpTransportError) {
+		return {
+			failureCode: error.failureCode,
+			...(error.status === undefined ? {} : { failureStatus: error.status }),
+		};
+	}
+	if (error instanceof McpAccessEndedError) {
+		return { failureCode: error.failureCode, failureStatus: error.status };
+	}
+	return { failureCode: "unknown" };
 }
 
 function runningStep(call: ToolCall): ExchangePart & { type: "tool" } {

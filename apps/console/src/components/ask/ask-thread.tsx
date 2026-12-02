@@ -24,9 +24,11 @@ import { DOWNLOAD_DECLINED_MESSAGE } from "../../lib/ask/engine/model-gate.ts";
 import { AnswerFooter } from "./answer-footer.tsx";
 import { AnswerMarkdown } from "./answer-markdown.tsx";
 import { AnswerRecords, recordsFromSteps } from "./ask-record-row.tsx";
+import { recencyNote } from "../../lib/ask/records/recency-note.ts";
 import { EMPTY_ANSWER_MESSAGE } from "../../lib/ask/harness/agent-loop.ts";
 import { createAskChatAdapter } from "./ask-runtime.ts";
 import { OpenRecordContext, RecordSheet } from "./record-sheet.tsx";
+import { useFollowNewest } from "./follow-newest.ts";
 import { StepsView, WorkingLine } from "./tool-step.tsx";
 import { useKeyboardInset } from "./use-keyboard-inset.ts";
 
@@ -43,8 +45,10 @@ export function AskThread({
 	harness,
 	headerAction,
 	loadProgress,
+	onCompose,
 	onDownload,
 	panel,
+	runsOn,
 }: {
 	/** Shown directly above the composer: the model download prompt and its progress. */
 	aboveComposer?: ReactNode;
@@ -59,8 +63,11 @@ export function AskThread({
 	loadProgress?: number | null;
 	/** Starts the model download from a question that ended for lack of it; resolves true once the model is on the device. */
 	onDownload?: () => Promise<boolean>;
+	onCompose?: (() => void) | undefined;
 	/** Replaces the thread while it is set; the conversation underneath is kept. */
 	panel?: ReactNode;
+	/** The graphics the model runs on, as the device check read it; "unknown" when it has not. */
+	runsOn?: string;
 }) {
 	const adapter = useMemo(() => createAskChatAdapter(harness), [harness]);
 	const runtime = useLocalRuntime(adapter);
@@ -79,8 +86,10 @@ export function AskThread({
 					harness={harness}
 					headerAction={headerAction}
 					loadProgress={loadProgress ?? null}
+					onCompose={onCompose}
 					onDownload={onDownload}
 					panel={panel}
+					runsOn={runsOn}
 				/>
 			</div>
 		</AssistantRuntimeProvider>
@@ -94,8 +103,10 @@ function ThreadBody({
 	harness,
 	headerAction,
 	loadProgress,
+	onCompose,
 	onDownload,
 	panel,
+	runsOn,
 }: {
 	aboveComposer: ReactNode;
 	awaitingDownload: boolean;
@@ -103,10 +114,14 @@ function ThreadBody({
 	harness: AskHarness;
 	headerAction: ReactNode;
 	loadProgress: number | null;
+	onCompose: (() => void) | undefined;
 	onDownload: (() => Promise<boolean>) | undefined;
 	panel: ReactNode;
+	runsOn: string | undefined;
 }) {
 	const aui = useAui();
+	const running = useAuiState((s) => s.thread.isRunning);
+	const follow = useFollowNewest(running);
 	const epoch = useSyncExternalStore(
 		harness.subscribe,
 		() => harness.epoch,
@@ -156,25 +171,26 @@ function ThreadBody({
 					harness={harness}
 					loadProgress={loadProgress}
 					onDownload={onDownload}
+					runsOn={runsOn}
 				/>
 			),
 			UserMessage,
 		}),
-		[awaitingDownload, harness, loadProgress, onDownload],
+		[awaitingDownload, harness, loadProgress, onDownload, runsOn],
 	);
 
 	return (
 		<OpenRecordContext.Provider value={openRecord}>
 			<header className="flex shrink-0 flex-wrap items-center justify-between gap-x-3">
 				<div className="flex items-center gap-2">
-					<span className="rounded-sm bg-secondary px-1.5 py-0.5 text-[11px]">
+					<span className="rr-g-text-small rounded-sm bg-secondary px-1.5 py-0.5">
 						Experimental
 					</span>
 				</div>
 				<div className="flex min-w-0 flex-wrap items-center justify-end gap-x-4">
 					{headerAction}
 					<button
-						className="min-h-11 text-primary text-sm"
+						className="rr-g-text-body min-h-11 text-primary"
 						onClick={() => harness.reset()}
 						type="button"
 					>
@@ -190,24 +206,26 @@ function ThreadBody({
 			>
 				<ThreadPrimitive.Viewport
 					autoScroll={false}
-					className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-4 [overflow-wrap:anywhere] data-[scrolled]:[mask-image:linear-gradient(to_bottom,transparent_1rem,black_1.25rem)]"
+					className="rr-g-wrap-anywhere relative min-h-0 flex-1 overflow-y-auto overscroll-contain pb-4 data-[scrolled]:[mask-image:linear-gradient(to_bottom,transparent_1rem,black_1.25rem)]"
 					data-ask-viewport=""
-					onScroll={(event) =>
+					onScroll={(event) => {
 						event.currentTarget.toggleAttribute(
 							"data-scrolled",
 							event.currentTarget.scrollTop > 0,
-						)
-					}
+						);
+						follow.onScroll();
+					}}
+					ref={follow.viewport}
 				>
 					<p
-						className="mb-4 text-muted-foreground text-sm"
+						className="rr-g-text-body mb-4 text-muted-foreground"
 						data-ask-caution=""
 					>
 						Chat is new and can be wrong. Check the records under each answer.
 					</p>
 					<ThreadPrimitive.Empty>
 						<div
-							className="space-y-2 pt-12 text-muted-foreground text-sm"
+							className="rr-g-text-body space-y-2 pt-12 text-muted-foreground"
 							data-ask-empty=""
 						>
 							{blocked ? (
@@ -218,16 +236,18 @@ function ThreadBody({
 							<p>Chats aren't saved.</p>
 						</div>
 					</ThreadPrimitive.Empty>
-					<ThreadPrimitive.Messages
-						components={messageComponents}
-					/>
+					<div ref={follow.content}>
+						<ThreadPrimitive.Messages
+							components={messageComponents}
+						/>
+					</div>
 					<AuiIf condition={(s) => !s.thread.isEmpty}>
 						{/* Room below the last answer, so a new question can sit at the top of the view. */}
-						<div aria-hidden="true" className="h-[50dvh] shrink-0" />
+						<div aria-hidden="true" className="h-[50dvh] shrink-0" ref={follow.end} />
 					</AuiIf>
 				</ThreadPrimitive.Viewport>
 				{aboveComposer}
-				<Composer awaiting={awaitingDownload} disabled={Boolean(blocked)} />
+				<Composer awaiting={awaitingDownload} disabled={Boolean(blocked)} onCompose={onCompose} />
 			</ThreadPrimitive.Root>
 			{open ? (
 				<RecordSheet
@@ -244,16 +264,20 @@ function UserMessage() {
 	// A question that has just been sent goes to the top of the view; the answer grows below it.
 	const ref = useRef<HTMLDivElement>(null);
 	useEffect(() => {
-		ref.current?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+		const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+		ref.current?.scrollIntoView?.({
+			behavior: reduced ? "auto" : "smooth",
+			block: "start",
+		});
 	}, []);
 	return (
 		<MessagePrimitive.Root
-			className="mb-5 flex justify-end"
+			className="rr-g-text-body mb-5 flex justify-end"
 			data-ask-question=""
 			ref={ref}
-			style={{ scrollMarginTop: "1.25rem" }}
+			style={{ scrollMarginTop: "var(--scale-20)" }}
 		>
-			<div className="max-w-[90%] whitespace-pre-wrap break-words rounded-lg bg-secondary px-4 py-3 text-[15px]">
+			<div className="rr-g-text-body max-w-[90%] whitespace-pre-wrap break-words rounded-lg bg-secondary px-4 py-3">
 				<MessagePrimitive.Parts />
 			</div>
 		</MessagePrimitive.Root>
@@ -265,11 +289,13 @@ function AssistantMessage({
 	harness,
 	loadProgress,
 	onDownload,
+	runsOn,
 }: {
 	awaitingDownload: boolean;
 	harness: AskHarness;
 	loadProgress: number | null;
 	onDownload: (() => Promise<boolean>) | undefined;
+	runsOn: string | undefined;
 }) {
 	const aui = useAui();
 	const exchangeId = useAuiState(
@@ -306,6 +332,7 @@ function AssistantMessage({
 					onContinue={() => resend("Continue")}
 					onMark={(marked) => harness.mark(exchange.id, marked)}
 					onRetry={() => resend(exchange.question)}
+					runsOn={runsOn}
 				/>
 			) : null}
 		</MessagePrimitive.Root>
@@ -320,6 +347,7 @@ function ExchangeView({
 	onContinue,
 	onMark,
 	onRetry,
+	runsOn,
 }: {
 	awaitingDownload: boolean;
 	exchange: Exchange;
@@ -328,18 +356,24 @@ function ExchangeView({
 	onDownload: (() => void) | undefined;
 	onMark: (marked: boolean) => void;
 	onRetry: () => void;
+	runsOn: string | undefined;
 }) {
 	const steps = exchange.parts.filter(
 		(part): part is ToolStep & { type: "tool" } => part.type === "tool",
 	);
 	const records = recordsFromSteps(steps);
-	// What the model wrote before its last tool call ("Searching your records.") is part of the steps; the answer is what follows them.
+	// What the model wrote before its last tool call ("Searching your records.") is part of the trace, and so is all its thinking; the answer is the words that follow the last call.
 	const lastStep = exchange.parts.findLastIndex((part) => part.type === "tool");
-	const lead = exchange.parts.slice(0, lastStep + 1);
-	const answer = exchange.parts.slice(lastStep + 1);
+	const lead = exchange.parts.filter(
+		(part, index) => index <= lastStep || part.type === "reasoning",
+	);
+	const answer = exchange.parts.filter(
+		(part, index) => index > lastStep && part.type === "text",
+	);
 	const running = exchange.status === "running";
 	const emptyAnswer =
 		exchange.status === "error" && exchange.message === EMPTY_ANSWER_MESSAGE;
+	const note = recencyNote(exchange);
 	const words =
 		emptyAnswer && records.length > 0
 			? `${EMPTY_ANSWER_MESSAGE} Here's what I found:`
@@ -355,13 +389,17 @@ function ExchangeView({
 					Earlier messages are no longer in the model's memory.
 				</p>
 			) : null}
-			{steps.length > 0 ? <StepsView
+			{lead.length > 0 ? (
+				<StepsView
 					answering={answer.some(
 						(part) => part.type === "text" && part.text.trim().length > 0,
 					)}
+					folded={exchange.status === "answered"}
 					parts={lead}
 					running={running}
-				/> : null}
+					unfinished={!running && exchange.status !== "answered"}
+				/>
+			) : null}
 			{answer.map((part, index) =>
 				part.type === "text" ? (
 					<AnswerMarkdown
@@ -374,9 +412,14 @@ function ExchangeView({
 			{running && exchange.parts.length === 0 && !awaitingDownload ? (
 				<WorkingLine loadProgress={loadProgress} />
 			) : null}
-			{words ? (
-				<p className="mb-3 text-sm" role="status">
+			{words || note ? (
+				<p className="rr-g-text-body mb-3" role="status">
 					{words}
+					{note ? (
+						<span className="block text-muted-foreground" data-ask-note="">
+							{note}
+						</span>
+					) : null}
 				</p>
 			) : null}
 			{exchange.status === "cut-off" ? (
@@ -388,11 +431,13 @@ function ExchangeView({
 					Continue
 				</button>
 			) : null}
-			{exchange.status === "step-cap" || (emptyAnswer && steps.length > 0) ? (
+			{exchange.status === "step-cap" ||
+			(exchange.status === "error" &&
+				exchange.message !== DOWNLOAD_DECLINED_MESSAGE) ? (
 				<>
 					<AnswerRecords records={records} />
 					<button
-						className="min-h-11 text-primary text-sm"
+						className="rr-g-text-body min-h-11 text-primary"
 						onClick={onRetry}
 						type="button"
 					>
@@ -406,14 +451,14 @@ function ExchangeView({
 			exchange.message === DOWNLOAD_DECLINED_MESSAGE &&
 			onDownload ? (
 				<button
-					className="min-h-11 rounded-md border border-border bg-primary px-4 font-medium text-primary-foreground text-sm"
+					className="rr-g-text-body min-h-11 rounded-md border border-border bg-primary px-4 font-medium text-primary-foreground"
 					onClick={onDownload}
 					type="button"
 				>
 					Download
 				</button>
 			) : null}
-			{running ? null : <AnswerFooter exchange={exchange} onMark={onMark} />}
+			{running ? null : <AnswerFooter exchange={exchange} onMark={onMark} runsOn={runsOn} />}
 		</>
 	);
 }
@@ -421,7 +466,7 @@ function ExchangeView({
 function notice(exchange: Exchange, foundRecords: boolean): string | null {
 	switch (exchange.status) {
 		case "access-ended":
-			return "Chat's access ended. Sign in again to keep going.";
+			return exchange.message ?? "Chat's access ended. Sign in again to keep going.";
 		case "step-cap":
 			return foundRecords
 				? `${exchange.message} Here's what I found:`
@@ -438,15 +483,27 @@ function notice(exchange: Exchange, foundRecords: boolean): string | null {
 }
 
 const SEND_BUTTON =
-	"min-h-11 min-w-[68px] rounded-md bg-primary px-4 font-medium text-primary-foreground text-sm";
+	"min-h-11 min-w-[68px] rounded-md bg-primary px-4 font-medium text-primary-foreground rr-g-text-body";
 
 function Composer({
 	awaiting,
 	disabled,
+	onCompose,
 }: {
 	awaiting: boolean;
 	disabled: boolean;
+	onCompose: (() => void) | undefined;
 }) {
+	const hasDraft = useAuiState((s) => Boolean(s.composer.text.trim()));
+	const attempted = useRef(false);
+	useEffect(() => {
+		if (!hasDraft) {
+			attempted.current = false;
+		} else if (!attempted.current && onCompose && document.visibilityState === "visible") {
+			attempted.current = true;
+			onCompose();
+		}
+	}, [hasDraft, onCompose]);
 	return (
 		<ComposerPrimitive.Root className="flex shrink-0 items-stretch gap-2 border-border border-t bg-background pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
 			<ComposerPrimitive.Input

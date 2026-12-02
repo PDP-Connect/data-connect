@@ -46,12 +46,15 @@ export function AskModelPrompt({
 	let body: React.ReactNode = null;
 	if (status.kind === "downloading" || status.kind === "verifying") {
 		const checking = status.kind === "verifying";
+		const saved = status.kind === "verifying" && status.saved;
 		body = (
 			<>
 				<p className="font-medium">
-					{checking
-						? "Checking the download"
-						: "Downloading for answers on this device"}
+					{saved
+						? "Checking the saved model"
+						: checking
+							? "Checking the download"
+							: "Downloading for answers on this device"}
 				</p>
 				{checking ? null : (
 					<p className="text-muted-foreground">
@@ -59,13 +62,13 @@ export function AskModelPrompt({
 					</p>
 				)}
 				<ProgressBar
-					label="Download progress"
+					label={saved ? "Saved model check progress" : "Download progress"}
 					percent={
-						checking || status.total <= 0
-							? checking
-								? 100
+						checking && !saved
+							? 100
+							: status.total > 0
+								? (status.loaded / status.total) * 100
 								: 0
-							: (status.loaded / status.total) * 100
 					}
 				/>
 				<div>
@@ -79,8 +82,21 @@ export function AskModelPrompt({
 				</div>
 			</>
 		);
+	} else if (status.kind === "checking-storage") {
+		body = (
+			<>
+				<p role="status">Checking storage…</p>
+				<button className={button} onClick={() => provider.cancel()} type="button">
+					Cancel
+				</button>
+			</>
+		);
 	} else if (status.kind === "loading") {
-		body = <p>Getting Chat's model ready…</p>;
+		body = <p>Preparing Chat to answer…</p>;
+	} else if (status.kind === "on-device" && status.loadError) {
+		body = <p role="alert">{status.loadError}</p>;
+	} else if (status.kind === "error" && !waiting) {
+		body = <p role="alert">{status.message}</p>;
 	} else if (waiting) {
 		body = (
 			<>

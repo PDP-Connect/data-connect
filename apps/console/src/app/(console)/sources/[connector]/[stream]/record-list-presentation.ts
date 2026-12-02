@@ -9,6 +9,14 @@ export function partialReadSentence(warnings: readonly CanonicalReadWarning[]): 
 }
 
 /**
+ * What an empty list says. A list is called empty only after a complete read;
+ * a partial read with nothing in it says the records could not all be read.
+ */
+export function emptyListNote(warnings: readonly CanonicalReadWarning[]): string {
+  return partialReadSentence(warnings) ?? "No records.";
+}
+
+/**
  * The data source's display name, by the same rule Explore uses for a
  * connection: the owner's label when it means something, else the connector's
  * presentation name. Never the lowercase connector key.

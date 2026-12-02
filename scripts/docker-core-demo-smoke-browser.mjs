@@ -187,13 +187,14 @@ try {
     200,
     `OAuth request must reach owner consent; body=${(await page.locator("body").innerText()).slice(0, 500)}`
   );
-  await page.getByRole("heading", { name: /wants to read your data/ }).waitFor({ state: "visible" });
+  await page.getByRole("heading", { name: "DataConnect Docker Core smoke wants to read Claude Code", exact: true })
+    .waitFor({ state: "visible" });
   // A toggle before hydration flips only the DOM checkbox; React then keeps
   // that DOM value without an onChange, so the selection stays empty and
   // Allow stays disabled. The consent screen sets data-hydrated from
   // an effect, which runs only after its handlers are live.
   await page.locator('[data-hydrated="true"]').waitFor({ state: "attached" });
-  const shareClaudeCode = page.getByLabel("Share data from Claude Code");
+  const shareClaudeCode = page.getByRole("checkbox", { name: "Claude Code", exact: true });
   const allowAccess = page.getByRole("button", { name: "Allow", exact: true });
   await shareClaudeCode.check();
   // Allow enables only when React state holds the selection. If a

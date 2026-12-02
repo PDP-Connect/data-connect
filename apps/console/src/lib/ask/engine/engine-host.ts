@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ChatClient } from "./engine-types.ts";
+import type { WeightResume } from "./resume-download.ts";
 
 export interface TransferProgress {
 	loaded: number;
@@ -16,7 +17,7 @@ export interface EngineHost {
 	/** Fetches the files into the browser's private storage. A stopped download keeps its bytes and the next one resumes. */
 	download(
 		ref: string,
-		options: { onProgress: (p: TransferProgress) => void; signal: AbortSignal },
+		options: { onProgress: (p: TransferProgress) => void; resume?: WeightResume; signal: AbortSignal },
 	): Promise<void>;
 	isDownloaded(ref: string): Promise<boolean>;
 	load(
@@ -35,6 +36,11 @@ export interface EngineHost {
 	unload(): Promise<void>;
 }
 
+const startWorker = () => new Worker(
+	new URL("./engine-worker.ts", import.meta.url),
+	{ type: "module" },
+);
+
 /**
  * The engine over the real package. The package is imported when first needed,
  * so no other page pays for it, and the worker starts then too.
@@ -45,10 +51,7 @@ export function createWebgllmHost(): EngineHost {
 		| undefined;
 	const start = () => {
 		instance ??= import("webgllm").then(({ WebGLLM }) => {
-			const worker = new Worker(
-				new URL("./engine-worker.ts", import.meta.url),
-				{ type: "module" },
-			);
+			const worker = startWorker();
 			return { llm: new WebGLLM({ worker }), worker };
 		});
 		return instance;
@@ -65,13 +68,37 @@ export function createWebgllmHost(): EngineHost {
 			instance = undefined;
 			current?.then(({ worker }) => worker.terminate());
 		},
-		async download(ref, { onProgress, signal }) {
-			const { llm } = await start();
-			await llm.downloadModel(ref, {
+		async download(ref, { onProgress, resume, signal }) {
+			const options = {
 				onProgress: (p) =>
 					onProgress({ loaded: p.loadedBytes ?? 0, total: p.totalBytes ?? 0 }),
 				signal,
+			} satisfies NonNullable<Parameters<import("webgllm").WebGLLM["downloadModel"]>[1]>;
+			if (!resume) {
+				const { llm, worker } = await start();
+				signal.throwIfAborted();
+				worker.postMessage({ allowModelDownload: true });
+				try { await llm.downloadModel(ref, options); } finally { worker.postMessage({ allowModelDownload: false }); }
+				return;
+			}
+			const { WebGLLM } = await import("webgllm");
+			signal.throwIfAborted();
+			// The guard belongs to one download. A new download or load uses a fresh policy.
+			const worker = startWorker();
+			let refusal: string | undefined;
+			worker.addEventListener("message", (event) => {
+				if (event.data?.type === "ask-resume-shortfall") refusal = event.data.message;
 			});
+			try {
+				worker.postMessage({ allowModelDownload: true });
+				worker.postMessage({ resume, type: "ask-guard-resume" });
+				await new WebGLLM({ worker }).downloadModel(ref, options);
+			} catch (error) {
+				if (refusal && !signal.aborted) throw new Error(refusal);
+				throw error;
+			} finally {
+				worker.terminate();
+			}
 		},
 		async isDownloaded(ref) {
 			const { llm } = await start();
@@ -79,6 +106,12 @@ export function createWebgllmHost(): EngineHost {
 		},
 		async load(ref, { contextLength, onProgress, signal }) {
 			const { llm } = await start();
+			// This storage-only lookup also restores the saved manifest in a fresh
+			// engine, so resolving the model for load does not look it up online.
+			if (!(await llm.models.downloaded(ref))) {
+				throw new DOMException("A saved model file is missing.", "NotFoundError");
+			}
+			signal.throwIfAborted();
 			await llm.loadModel(ref, {
 				contextLength,
 				onProgress: (p) => onProgress(p.progress),
