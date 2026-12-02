@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { formatRelative } from "@pdpp/display";
+import { clockLabel, personDate, personDay } from "../history/day-cut.ts";
 import type { PendingApprovalClient } from "../lib/ref-client.ts";
 import { isOwnerRecordKind } from "../lib/source-record-label.ts";
 import { sourceRecordLabel } from "../lib/source-record-label.ts";
@@ -73,4 +74,11 @@ export function appReadableSourceCount(count: number): string {
 
 export function appHomeReadingLine(scope: string, lastRead: string | null): string {
   return `${scope} · ${lastRead ? `read ${lastRead}` : "Has not read anything yet"}`;
+}
+
+export function appAccessEndLine(expiresAt: string | null, offset: number, now = Date.now()): string {
+  if (expiresAt === null) return "No scheduled end date";
+  if (!Number.isFinite(Date.parse(expiresAt))) return "";
+  const date = personDay(expiresAt, offset) === personDay(now, offset) ? "today" : personDate(expiresAt, offset);
+  return `Ends ${date} at ${clockLabel(expiresAt, offset)}`;
 }

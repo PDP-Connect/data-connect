@@ -174,7 +174,7 @@ export interface HomeInputs extends HomeReads {
   hrefs: HomeHrefs;
   now: Date;
   reloadHref: string;
-  offset?: number;
+  offset?: number | null;
 }
 
 interface PreparedSource extends HomeSourceRow {
@@ -324,7 +324,7 @@ function counted(value: number, one: string, many: string): string {
 
 export function buildHomeViewModel(input: HomeInputs): HomeData {
   const sourceReadFailed = input.sourcePage.kind === "error";
-  const preparedSources = sourceReadFailed ? [] : prepareSources(input.sourcePage.sources, input.now, input.hrefs,input.offset);
+  const preparedSources = sourceReadFailed ? [] : prepareSources(input.sourcePage.sources, input.now, input.hrefs, input.offset ?? undefined);
   const appGroups = groupGrantAccessByApp(input.appRegistrations ?? [], input.now.getTime());
   const knownNames = appNamesByClientId([], input.ownerClientsFailed ? [] : input.ownerClients);
   for (const app of appGroups) {
@@ -424,10 +424,11 @@ export function buildHomeViewModel(input: HomeInputs): HomeData {
   // stale summary can say 0 while the full source list shows three. Without a
   // current summary, count the source list when it was read in full.
   const dataSourceTotal = sourceReadComplete ? preparedSources.length : null;
-  const today = personDay(input.now.getTime(), input.offset ?? 0);
-  const syncedTodayCount = preparedSources.filter((source) => {
+  const offset = input.offset ?? 0;
+  const today = input.offset === null ? null : personDay(input.now.getTime(), offset);
+  const syncedTodayCount = today === null ? null : preparedSources.filter((source) => {
     const at = lastSuccessfulSync(source.source);
-    return at !== null && Number.isFinite(Date.parse(at)) && personDay(at, input.offset ?? 0) === today;
+    return at !== null && Number.isFinite(Date.parse(at)) && personDay(at, offset) === today;
   }).length;
   const dataSourceCount = dataSourceTotal === null ? null : number(dataSourceTotal);
   const sourceCounts = preparedSources.map(({ source }) => sourceRecordCount(source).count);

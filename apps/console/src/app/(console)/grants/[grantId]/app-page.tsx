@@ -1,7 +1,6 @@
 "use client";
 import { navTrail } from "../../components/navigation-trail.ts";
-import { approvalDuration, approvalOneSessionDetail } from "@pdpp/display";
-import { appAccessKindLine } from "../app-access-words.ts";
+import { appAccessEndLine, appAccessKindLine } from "../app-access-words.ts";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import Link from "next/link";
@@ -132,7 +131,7 @@ export function AppPage({
                 label="source"
                 mark={<ConnectorMark connectorId={source.source.connector_id || source.source.id} name={name} />}
                 name={sourceHref ? <Link href={sourceHref}>{source.accountNames?.join(", ") || name}</Link> : source.accountNames?.join(", ") || name}
-                second={[appAccessKindLine(source), reading && source.one_session ? approvalDuration("single_use") : ""].filter(Boolean).join(" · ")}
+                second={[appAccessKindLine(source), reading && source.in_force && source.one_session ? appAccessEndLine(source.expires_at, offset) : ""].filter(Boolean).join(" · ")}
               >
                 {question(
                   key,
@@ -145,7 +144,6 @@ export function AppPage({
               </Row>
             );
           })}
-          {reading && visibleRows.some((source) => source.one_session) ? <p className="rr-g-group__note">{approvalOneSessionDetail}</p> : null}
           {recent && !hasRecentReading ? <p className="rr-g-second">{recentReadingEmptyLine(app)}</p> : null}
         </RowGroup>
       )}

@@ -28,7 +28,7 @@ export const importantViewScenes = [
     steps: [...largeAccountConnections, { picker: { as: "p", client: "Scene Assistant" } }],
     pages: [
       { path: "/oauth/authorize?{picker:p}", name: "approval-picker", expect: "34 data sources" },
-      { path: "/oauth/authorize?{picker:p}", name: "one-session", actions: [{ role: "button", name: "One session" }], expect: "The app can read more than once during that session." },
+      { path: "/oauth/authorize?{picker:p}", name: "24-hours", actions: [{ role: "button", name: "24 hours" }], expect: "It can read for up to 24 hours. After that it has to ask again." },
     ],
   }),
   defineScene({

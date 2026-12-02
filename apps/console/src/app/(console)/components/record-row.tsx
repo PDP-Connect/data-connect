@@ -7,11 +7,11 @@ import { exploreRecordRow, exploreRecordSecond, isBareKindTitle } from "../explo
 import { Row } from "./row.tsx";
 import { ConnectorMark } from "./connector-mark.tsx";
 /** Same namer as Explore; undeclared generic fields never become a raw-data headline. */
-export function RecordRow({ entry, now, underDayHeading = false, clockTime, detail, kindSentence, account, hideKind }: {
+export function RecordRow({ entry, now, underDayHeading = false, timeLabel, detail, kindSentence, account, hideKind }: {
   entry: ExplorerFeedEntry;
   now: number;
   underDayHeading?: boolean;
-  clockTime?: string;
+  timeLabel?: string;
   detail?: string | undefined;
   /** What the record's kind says when the record has no title of its own; used only then. */
   kindSentence?: string | undefined;
@@ -37,7 +37,7 @@ export function RecordRow({ entry, now, underDayHeading = false, clockTime, deta
       time={
         <span>
           {entry.preview?.amount && entry.preview.amountHasCurrency !== false ? <span className="rr-g-record-figure">{entry.preview.amount}</span> : null}
-          {clockTime ?? time}
+          {timeLabel ?? time}
         </span>
       }
     />

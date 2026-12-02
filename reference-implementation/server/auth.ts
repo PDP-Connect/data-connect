@@ -10,7 +10,7 @@
  * - Issues opaque bearer tokens (random strings)
  * - Implements RFC 7662-style introspection with PDPP extensions
  */
-import { approvalTypeLabel } from "@pdpp/display";
+import { approvalTypeLabel, HOSTED_SINGLE_USE_TTL_MS } from "@pdpp/display";
 import { createHash, randomBytes } from "node:crypto";
 import { createRequire } from "node:module";
 import {
@@ -7669,7 +7669,7 @@ async function buildReviewedBatchApprovalState(
   }
   const expiresAt =
     firstResolvedEntry.entry.selection.access_mode === "single_use"
-      ? (opts.reviewExpiresAt ?? new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString())
+      ? (opts.reviewExpiresAt ?? new Date(Date.now() + HOSTED_SINGLE_USE_TTL_MS).toISOString())
       : null;
   const review = buildBatchApprovalReviewArtifact({
     approvedIndexes,
@@ -8267,7 +8267,7 @@ async function displayPendingConsent(
         client: request.client,
         expiresAt:
           request.selection.access_mode === "single_use"
-            ? new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString()
+            ? new Date(Date.now() + HOSTED_SINGLE_USE_TTL_MS).toISOString()
             : null,
         request,
         resolvedStreams: resolvedStreams ?? [],
@@ -9583,7 +9583,7 @@ function prepareChildGrantForPackage({
   // what this flow always did before the control existed.
   const expiresAt =
     selection.access_mode === "single_use"
-      ? new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString()
+      ? new Date(Date.now() + HOSTED_SINGLE_USE_TTL_MS).toISOString()
       : grantExpiresAt;
 
   const snapshot = readRetainedSourceDeclarationSnapshot(request);

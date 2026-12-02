@@ -32,10 +32,14 @@ export interface ConnectionNameRow {
 /** Legacy summary consumers append a caption only when the name needs clarification. */
 export function connectionNameDisambiguators(rows: readonly ConnectionNameRow[]): Map<string, string> {
   const labels = sourceAccountLabels(rows);
-  const duplicates = Map.groupBy(rows, row => JSON.stringify([
-    row.connector_id,
-    connectionDisplayName(row.display_name, row.connector_display_name, row.connector_id).toLowerCase().replace(/\s+/gu, " "),
-  ]));
+  const duplicates = new Map<string, ConnectionNameRow[]>();
+  for (const row of rows) {
+    const name = connectionDisplayName(row.display_name, row.connector_display_name, row.connector_id);
+    const key = JSON.stringify([row.connector_id, name.toLowerCase().replace(/\s+/gu, " ")]);
+    const group = duplicates.get(key) ?? [];
+    group.push(row);
+    duplicates.set(key, group);
+  }
   const result = new Map<string, string>();
   for (const group of duplicates.values()) {
     if (group.length < 2) continue;

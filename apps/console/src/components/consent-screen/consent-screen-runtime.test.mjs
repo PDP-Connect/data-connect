@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { after, afterEach, test } from "node:test";
 import { JSDOM } from "jsdom";
-import { approvalCopies, approvalDurationWords, approvalHeadline, approvalLabels, recordIdentifierDisclosure, unverifiedAppWarning } from "@pdpp/display";
+import { approvalCopies, approvalDurationWords, approvalHostedSingleUseDetail, approvalHeadline, approvalLabels, recordIdentifierDisclosure, unverifiedAppWarning } from "@pdpp/display";
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", {
   url: "http://localhost/consent?challenge=example",
@@ -1232,7 +1232,7 @@ test("all parent selection actions preserve visible limits and explicit resets r
  assert.equal(v.queryByText(/some limited/),null);
 });
 test("every duration posts the displayed terms and custom dates enforce server bounds",async()=>{
- for(const [label,mode,expiry] of [["One session","single_use","never"],["90 days","continuous","90d"],["1 year","continuous","1y"],["Until I remove it","continuous","never"],["Pick a date","continuous","custom"]]) {
+ for(const [label,mode,expiry] of [["24 hours","single_use","never"],["90 days","continuous","90d"],["1 year","continuous","1y"],["Until I remove it","continuous","never"],["Pick a date","continuous","custom"]]) {
   let sent;const v=pickerRegressionView(buildConsentDemoModel("one"),async d=>{sent=d;return {ok:false,message:"Captured."}});
   fireEvent.click(v.getByRole("button",{name:"Select all"}));
   fireEvent.click(v.getByRole("button",{name:label}));
@@ -1245,7 +1245,7 @@ test("every duration posts the displayed terms and custom dates enforce server b
    fireEvent.change(input,{target:{value:"2000-01-01"}});assert.equal(v.getByRole("button",{name:"Allow"}).disabled,true);
    date=tomorrow.toISOString().slice(0,10);fireEvent.change(input,{target:{value:date}});
   }
-  if (mode === "single_use") assert.ok(v.getByText(approvalDurationWords.once));
+  if (mode === "single_use") assert.ok(v.getByText(approvalHostedSingleUseDetail));
   else if (expiry === "never") assert.ok(v.getByText(approvalDurationWords.ongoing));
   else assert.ok(v.getByText(/^Until \d/));
   await act(async()=>fireEvent.click(v.getByRole("button",{name:"Allow"})));
@@ -1425,7 +1425,7 @@ test("picker shows the facts it states before Allow even when the selected data 
   }));
 
   fireEvent.click(view.getByRole("button", { name: /^Hide kinds of data/ }));
-  fireEvent.click(view.getByRole("button", { name: "One session" }));
+  fireEvent.click(view.getByRole("button", { name: "24 hours" }));
   const allow = view.getByRole("button", { name: "Allow" });
   const walker = document.createTreeWalker(view.container, window.NodeFilter.SHOW_TEXT);
   let visible = "";
@@ -1433,7 +1433,7 @@ test("picker shows the facts it states before Allow even when the selected data 
     if (!node.parentElement.closest("[hidden], details:not([open]), script, style")) visible += node.textContent + " ";
   }
   assert.match(visible.replace(/\s+/g, " "), /1 of 7 kinds/);
-  for (const fact of [fixture.client.name, source.name, "For one session.", "may keep what it has already read"]) {
+  for (const fact of [fixture.client.name, source.name, approvalHostedSingleUseDetail, "may keep what it has already read"]) {
     assert.ok(visible.includes(fact), `Missing before Allow: ${fact}`);
   }
 });

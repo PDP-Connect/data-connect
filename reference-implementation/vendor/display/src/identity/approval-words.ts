@@ -204,11 +204,12 @@ function approvalDate(value: string): string {
   return Number.isFinite(date.getTime()) ? approvalDateFormat.format(date) : value;
 }
 
-export const approvalOneSessionLabel = "One session";
-export const approvalOneSessionDetail = "The app can read more than once during that session.";
+const HOSTED_SINGLE_USE_HOURS = 24;
+export const HOSTED_SINGLE_USE_TTL_MS = HOSTED_SINGLE_USE_HOURS * 60 * 60 * 1000;
+export const approvalHostedSingleUseLabel = `${HOSTED_SINGLE_USE_HOURS} hours`;
+export const approvalHostedSingleUseDetail = `It can read for up to ${approvalHostedSingleUseLabel}. After that it has to ask again.`;
 
 export const approvalDurationWords = {
-  once: `For ${approvalOneSessionLabel.toLowerCase()}.`,
   ongoing: "Until you remove it.",
   pending: "The end date will be shown when you review this request.",
   dated: "Until",
@@ -216,12 +217,10 @@ export const approvalDurationWords = {
 };
 
 export function approvalDuration(mode: unknown, expiresAt?: string | null): string {
-  if (mode === "single_use") {
-    return approvalDurationWords.once;
-  }
   if (expiresAt) {
     return `${approvalDurationWords.dated} ${approvalDate(expiresAt)}.`;
   }
+  if (mode === "single_use") return approvalDurationWords.pending;
   if (mode === "continuous") {
     return expiresAt === undefined ? approvalDurationWords.pending : approvalDurationWords.ongoing;
   }
@@ -234,6 +233,7 @@ export function approvalDuration(mode: unknown, expiresAt?: string | null): stri
  */
 export function approvalSummaryLine(count: number, duration: string): string {
   const sources = `${count} data source${count === 1 ? "" : "s"}`;
+  if (duration === approvalHostedSingleUseDetail) return `${sources} · up to ${approvalHostedSingleUseLabel}`;
   // An end that is not known yet is said under "For how long", not squeezed into this line.
   if (duration === approvalDurationWords.pending || duration === approvalDurationWords.unknown) {
     return sources;

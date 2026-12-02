@@ -56,3 +56,11 @@ test("a request from an app with no name is never described by 'not verified' al
   );
   assert.equal(pendingClientLine(null, now), "not verified");
 });
+
+test("a live permission names its actual deadline in the reader's time", async () => {
+  const { appAccessEndLine } = await import("./app-access-words.ts");
+  const now = Date.parse("2026-12-02T18:00:00Z");
+  assert.equal(appAccessEndLine("2026-12-02T22:40:00Z", -360, now), "Ends today at 16:40");
+  assert.equal(appAccessEndLine("2026-12-04T02:00:00Z", -360, now), "Ends 3 Dec 2026 at 20:00");
+  assert.equal(appAccessEndLine(null, -360, now), "No scheduled end date");
+});

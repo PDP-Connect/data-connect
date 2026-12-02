@@ -670,7 +670,7 @@ test("grant access merges exact registry aliases and preserves unrelated identit
   assert.deepEqual(mail?.kinds, ["messages"]);
 });
 
-test("a source is marked one session only when all its active access is single use", () => {
+test("a source is marked only when all its active access is single use", () => {
   const grant = (id: string, mode: string, status = "active") => ({
     grant_id: id,
     client_id: "app",

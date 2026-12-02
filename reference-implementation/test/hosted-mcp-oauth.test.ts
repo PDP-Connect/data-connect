@@ -4,6 +4,7 @@
 // biome-ignore-all lint/suspicious/useAwait: async helper wrappers preserve the existing test API and call-site behavior.
 
 import assert from "node:assert/strict";
+import { HOSTED_SINGLE_USE_TTL_MS } from "@pdpp/display";
 import "./helpers/configured-console-origin.ts";
 import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -4365,7 +4366,9 @@ test("POST /oauth/authorize/mcp-package narrows every child grant to single_use 
       state,
     });
 
+    const approvedAfter = Date.now();
     const approveResp = await exchangePackageCode({ asUrl, client, params });
+    const approvedBefore = Date.now();
     assert.equal(approveResp.status, 302);
     const code = mustExist(
       new URL(mustExist(approveResp.headers.get("location"), "redirect must carry a Location header")).searchParams.get(
@@ -4397,6 +4400,9 @@ test("POST /oauth/authorize/mcp-package narrows every child grant to single_use 
     ) as GrantPackageAccess;
     assert.equal(access.members.length, 2);
     for (const member of access.members) {
+      const expiresAt = Date.parse(stringField(member.grant, "expires_at"));
+      assert.ok(expiresAt >= approvedAfter + HOSTED_SINGLE_USE_TTL_MS);
+      assert.ok(expiresAt <= approvedBefore + HOSTED_SINGLE_USE_TTL_MS);
       assert.equal(
         member.grant.access_mode,
         "single_use",

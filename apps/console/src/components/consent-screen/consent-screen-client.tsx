@@ -42,8 +42,8 @@ import {
   approvalHeadline,
   approvalLabels,
   approvalPickerNeedsSource,
-  approvalOneSessionDetail,
-  approvalOneSessionLabel,
+  approvalHostedSingleUseDetail,
+  approvalHostedSingleUseLabel,
   approvalPickerNote,
   approvalReturnTo,
   approvalReviewNote,
@@ -940,7 +940,9 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
   const failure = review?.failed ?? submitError;
   const durationSentence = review
     ? approvalDuration(review.facts.accessMode, review.facts.expiresAt)
-    : approvalDuration(accessMode, noEndDate ? null : expiry);
+    : accessMode === "single_use"
+      ? approvalHostedSingleUseDetail
+      : approvalDuration(accessMode, noEndDate ? null : expiry);
   const searchFrom = reviewing ? 12 : 8;
   let summary = "";
   if (model.sources.length) {
@@ -1206,7 +1208,7 @@ function GrantExpiryControls({ choice, setChoice, expiry, setExpiry, options }: 
   // page cannot offer a duration the accept route would reject. The bare date
   // input still accepts any date the server's bounds allow.
   return <div className={styles.grantExpiryRow}>
-    {[{id:"once",label:approvalOneSessionLabel,days:null}, ...options, {id:"custom",label:"Pick a date",days:null}].map(option =>
+    {[{id:"once",label:approvalHostedSingleUseLabel,days:null}, ...options, {id:"custom",label:"Pick a date",days:null}].map(option =>
       <Button tone="outlined" className={styles.chip} aria-pressed={choice === option.id} key={option.id}
         onClick={() => {
           setChoice(option.id);
@@ -1215,7 +1217,6 @@ function GrantExpiryControls({ choice, setChoice, expiry, setExpiry, options }: 
         }}>
         {option.id === "custom" && choice === "custom" && expiry ? humanDate(expiry) : option.id === "never" ? "Until I remove it" : option.label}
       </Button>)}
-    {choice === "once" ? <p>{approvalOneSessionDetail}</p> : null}
     {choice === "custom" ? <CalendarDateInput aria-label="Access end date" className={styles.dateInput} min={grantExpiryDateBounds().min} max={grantExpiryDateBounds().max} value={expiry} onChange={event => setExpiry(event.target.value)} /> : null}
   </div>;
 }

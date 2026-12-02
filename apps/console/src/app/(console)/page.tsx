@@ -10,7 +10,7 @@ import { loadHomeSourcePages } from "./lib/home-source-pages.ts";
 import { kindSentencesFor } from "./lib/kind-sentence.ts";
 import { historySourcesOf } from "./history/source-names.ts";
 import { DayCut } from "./history/day-cut-client.tsx";
-import { readPersonOffset } from "./history/server-day.ts";
+import { DAY_COOKIE, reportedPersonOffset } from "./history/day-cut.ts";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
@@ -163,7 +163,7 @@ function stripScheme(url: string): string {
 
 type HomeTimeline = { kind: "data"; read: SafeRead<Awaited<ReturnType<typeof liveDashboardDataSource.listExploreTimeline>> | null> } | { kind: "error"; error: unknown };
 
-async function HomeRecentRecords({ timeline, sources, hiddenKinds, now, timezoneOffset }: { timeline: Promise<HomeTimeline>; sources: HomeInputs["sourcePage"]["sources"]; hiddenKinds: NonNullable<ComponentProps<typeof NewRecords>["hiddenKinds"]>; now: number; timezoneOffset: number }) {
+async function HomeRecentRecords({ timeline, sources, hiddenKinds, now, timezoneOffset }: { timeline: Promise<HomeTimeline>; sources: HomeInputs["sourcePage"]["sources"]; hiddenKinds: NonNullable<ComponentProps<typeof NewRecords>["hiddenKinds"]>; now: number; timezoneOffset: number | null }) {
   const settled = await timeline;
   if (settled.kind === "error") throw settled.error;
   const page = settled.read.value;
@@ -194,9 +194,8 @@ export default async function DashboardPage({
     }
     return { inputs: await loadHomeInputs(params), notice: undefined };
   })();
-  const [{ inputs, notice }, offset, origin, cookieStore] = await Promise.all([
+  const [{ inputs, notice }, origin, cookieStore] = await Promise.all([
     contextRead,
-    readPersonOffset(),
     (async () => {
       try {
         return await getReferencePublicOrigin();
@@ -207,7 +206,9 @@ export default async function DashboardPage({
     })(),
     cookies(),
   ]);
-  const data = buildHomeViewModel({...inputs,offset});
+  const offset = reportedPersonOffset(cookieStore.get(DAY_COOKIE)?.value);
+  const timezoneOffset = offset === null ? null : -offset;
+  const data = buildHomeViewModel({ ...inputs, offset });
   const host = stripScheme(origin);
   const skipped = cookieStore.get("dc-setup-skipped")?.value === "1";
   const setup = !skipped && needsHomeSetup({
@@ -223,18 +224,18 @@ export default async function DashboardPage({
       <Suspense fallback={
         <div aria-busy="true" className={data.recordPlaceholderRows > 0 ? "rr-home-records__pending" : undefined} style={{ "--home-record-rows": data.recordPlaceholderRows } as CSSProperties}>
           {data.recordPlaceholderRows === 0
-            ? <NewRecords entries={[]} failed={false} now={inputs.now.getTime()} timezoneOffset={-offset} />
+            ? <NewRecords entries={[]} failed={false} now={inputs.now.getTime()} timezoneOffset={timezoneOffset} />
             : <RowGroup label="New in your data" action={<a href="/explore">Explore</a>}><span /></RowGroup>}
         </div>
       }>
-        <HomeRecentRecords timeline={timeline} hiddenKinds={today.hiddenTodayKinds} sources={inputs.sourcePage.sources} now={inputs.now.getTime()} timezoneOffset={-offset} />
+        <HomeRecentRecords timeline={timeline} hiddenKinds={today.hiddenTodayKinds} sources={inputs.sourcePage.sources} now={inputs.now.getTime()} timezoneOffset={timezoneOffset} />
       </Suspense>
     </div>
   );
   return (
     <RecordroomShellWithPalette host={host}>
       <DayCut />
-      {setup ? <HomeSetup data={data} /> : <StandingOverview data={data} notice={notice} recordsSlot={recordsSlot} hiddenTodayKinds={today.hiddenTodayKinds} todayChoicesUnavailable={today.todayChoicesUnavailable} now={inputs.now.getTime()} timezoneOffset={-offset} />}
+      {setup ? <HomeSetup data={data} /> : <StandingOverview data={data} notice={notice} recordsSlot={recordsSlot} hiddenTodayKinds={today.hiddenTodayKinds} todayChoicesUnavailable={today.todayChoicesUnavailable} now={inputs.now.getTime()} timezoneOffset={timezoneOffset} />}
     </RecordroomShellWithPalette>
   );
 }

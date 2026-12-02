@@ -421,7 +421,7 @@ LIMIT ?`;
 // `idx_connector_instances_owner_identity_page` on both
 // `owner_subject_id`/`connector_id`, rather than falling back to an
 // owner-only scan the way the old `OR`-shaped predicate did.
-export const SQLITE_OWNER_VISIBLE_IDENTITY_PAGE_SET_SQL = `
+const SQLITE_OWNER_VISIBLE_IDENTITY_SET = `
 SELECT connector_instance_id, owner_subject_id, connector_id, display_name, status,
        source_kind, source_binding_key, source_binding_json, created_at, updated_at, revoked_at
 FROM connector_instances
@@ -434,7 +434,9 @@ WHERE owner_subject_id = ?
   AND connector_id NOT LIKE '%pg_canonical_%'
   AND connector_id NOT LIKE '%pg_expand_%'
   AND connector_id NOT LIKE '%pg_lexical_backfill_%'
-  AND (status <> 'revoked' OR COALESCE(json_extract(source_binding_json, '$.kind'), '') NOT IN ('browser_enrollment_shell', 'static_secret_draft', 'manual_upload_draft'))
+  AND (status <> 'revoked' OR COALESCE(json_extract(source_binding_json, '$.kind'), '') NOT IN ('browser_enrollment_shell', 'static_secret_draft', 'manual_upload_draft'))`;
+
+export const SQLITE_OWNER_VISIBLE_IDENTITY_PAGE_SET_SQL = `${SQLITE_OWNER_VISIBLE_IDENTITY_SET}
   AND (
     ? IS NULL
     OR connector_id > ?
@@ -1704,6 +1706,16 @@ export function createSqliteConnectorInstanceStore() {
       return { hasMore, rows: rows.slice(0, limit).map((row) => mapInstanceWithGroups(row, groups)) };
     },
 
+    // Account labels need every visible sibling of the page's services, but
+    // use neither cursor ordering nor the connection groups.
+    listOwnerVisibleAccountBindings(ownerSubjectId: string, serviceIds: readonly string[]): ConnectorInstance[] {
+      if (serviceIds.length === 0) return [];
+      assertConnectorIdentityPageLimit(serviceIds.length);
+      return Array.from(iterateDynamicSqlAcknowledged<ConnectorInstanceRow>(
+        SQLITE_OWNER_VISIBLE_IDENTITY_SET, [ownerSubjectId, JSON.stringify(serviceIds)]
+      )).map(mapInstance);
+    },
+
     // Sources-page identity page. A pure recovered historical fragment is NO
     // LONGER excluded here: it is classified `source_visibility: "archived"`
     // by `deriveSourceVisibility` and rendered in the Sources list's own
@@ -2175,7 +2187,7 @@ LIMIT $10`;
 // pattern: a bound `text[]` array, never interpolated SQL, joining into a
 // plain sargable `connector_id = page_connector_ids.connector_id` equality
 // the composite index can seek on.
-export const POSTGRES_OWNER_VISIBLE_IDENTITY_PAGE_SET_SQL = `
+const POSTGRES_OWNER_VISIBLE_IDENTITY_SET = `
 SELECT ci.connector_instance_id, ci.owner_subject_id, ci.connector_id, ci.display_name, ci.status,
        ci.source_kind, ci.source_binding_key, ci.source_binding_json, ci.created_at, ci.updated_at, ci.revoked_at
 FROM connector_instances AS ci
@@ -2189,7 +2201,9 @@ WHERE ci.owner_subject_id = $1
   AND ci.connector_id NOT LIKE '%pg_canonical_%'
   AND ci.connector_id NOT LIKE '%pg_expand_%'
   AND ci.connector_id NOT LIKE '%pg_lexical_backfill_%'
-  AND (ci.status <> 'revoked' OR COALESCE(ci.source_binding_json->>'kind', '') NOT IN ('browser_enrollment_shell', 'static_secret_draft', 'manual_upload_draft'))
+  AND (ci.status <> 'revoked' OR COALESCE(ci.source_binding_json->>'kind', '') NOT IN ('browser_enrollment_shell', 'static_secret_draft', 'manual_upload_draft'))`;
+
+export const POSTGRES_OWNER_VISIBLE_IDENTITY_PAGE_SET_SQL = `${POSTGRES_OWNER_VISIBLE_IDENTITY_SET}
   AND (
     $3::text IS NULL
     OR ci.connector_id > $4
@@ -2645,6 +2659,13 @@ export function createPostgresConnectorInstanceStore() {
       const hasMore = rows.length > limit;
       const groups = await loadOwnerConnectorInstanceGroupsPostgres(ownerSubjectId);
       return { hasMore, rows: rows.slice(0, limit).map((row) => mapInstanceWithGroups(row, groups)) };
+    },
+
+    async listOwnerVisibleAccountBindings(ownerSubjectId: string, serviceIds: readonly string[]): Promise<ConnectorInstance[]> {
+      if (serviceIds.length === 0) return [];
+      assertConnectorIdentityPageLimit(serviceIds.length);
+      const result = await postgresQuery(POSTGRES_OWNER_VISIBLE_IDENTITY_SET, [ownerSubjectId, serviceIds]);
+      return (result.rows as ConnectorInstanceRow[]).map(mapInstance);
     },
 
     // Postgres mirror of the SQLite `listSourcesVisibleIdentityPage` arm

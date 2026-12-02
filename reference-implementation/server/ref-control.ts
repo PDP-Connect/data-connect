@@ -8654,23 +8654,43 @@ export function listConnectorSummaries(
  * `declaration_state` (a `dormant`/`unexpected` stream is still an observed,
  * complete membership fact — never a reason to relabel the whole row pending).
  */
+function summaryAccountLabels(
+  bindings: readonly ConnectorInstanceRow[],
+  serviceNames: ReadonlyMap<string, string>
+): Map<string, string> {
+  const byService = new Map<string, ConnectorInstanceRow[]>();
+  for (const binding of bindings) {
+    const accounts = byService.get(binding.connectorId) ?? [];
+    accounts.push(binding);
+    byService.set(binding.connectorId, accounts);
+  }
+  const labels = new Map<string, string>();
+  for (const [connectorId, accounts] of byService) {
+    for (const [id, label] of labelsForConnectionBindings(
+      connectorId, serviceNames.get(connectorId) ?? connectorId, accounts, projectBindingForWire
+    )) labels.set(id, label);
+  }
+  return labels;
+}
+
 async function projectConnectorIdentityInventoryPage(
-  rows: readonly ConnectorInstanceRow[]
+  rows: readonly ConnectorInstanceRow[],
+  ownerSubjectId: string,
+  complete: boolean
 ): Promise<readonly ConnectorIdentityInventorySummary[]> {
   const pageIds = rows.map((row) => row.connectorInstanceId);
-  const [connectorRows, summaryEvidenceRead] = await Promise.all([
+  const serviceIds = [...new Set(rows.map(row => row.connectorId))];
+  const [connectorRows, summaryEvidenceRead, bindings] = await Promise.all([
     listRegisteredConnectorRows(),
     readSummaryEvidenceRowsOrFailure(pageIds),
+    complete ? rows : getConnectorInstanceStore().listOwnerVisibleAccountBindings(ownerSubjectId, serviceIds),
   ]);
   const manifestsByConnectorId = new Map(
     connectorRows.map((row) => [row.connector_id, resolveSummaryManifest(row.manifest).manifest])
   );
   const evidenceByInstanceId = buildEvidenceIndex(summaryEvidenceRead.rows);
-  const accountLabels = new Map(
-    [...Map.groupBy(rows, (row) => row.connectorId)].flatMap(([id, bindings]) =>
-      [...labelsForConnectionBindings(id, manifestsByConnectorId.get(id)?.display_name || id, bindings, projectBindingForWire)]
-    )
-  );
+  const serviceNames = new Map(serviceIds.map(id => [id, manifestsByConnectorId.get(id)?.display_name || id]));
+  const accountLabels = summaryAccountLabels(bindings, serviceNames);
   return rows.flatMap((instance): readonly ConnectorIdentityInventorySummary[] => {
     const manifest = manifestsByConnectorId.get(instance.connectorId);
     if (!manifest) {
@@ -9100,7 +9120,7 @@ export async function listConnectorSummaryPage(
     | readonly ConnectorIdentityInventorySummary[]
     | readonly ConnectorRetainedCountSummary[];
   if (profile === "identity_inventory") {
-    data = await projectConnectorIdentityInventoryPage(identityPage.rows);
+    data = await projectConnectorIdentityInventoryPage(identityPage.rows, ownerSubjectId, !after && !identityPage.hasMore);
   } else if (profile === "retained_count_summary") {
     data = await projectConnectorRetainedCountSummaryPage(identityPage.rows);
   } else {
@@ -9169,21 +9189,8 @@ export async function listConnectorSourcesSummaryPage(
     rows: identityPage.rows,
   });
   const serviceNames = new Map(data.map(row => [row.connector_id, row.connector_display_name]));
-  const bindings = serviceNames.size
-    ? await listOwnerVisibleConnectorInstances(ownerSubjectId, [...serviceNames.keys()])
-    : [];
-  const byService = new Map<string, ConnectorInstanceRow[]>();
-  for (const binding of bindings) {
-    const accounts = byService.get(binding.connectorId) ?? [];
-    accounts.push(binding);
-    byService.set(binding.connectorId, accounts);
-  }
-  const labels = new Map<string, string>();
-  for (const [connectorId, accounts] of byService) {
-    for (const [id, label] of labelsForConnectionBindings(
-      connectorId, serviceNames.get(connectorId) ?? connectorId, accounts, projectBindingForWire
-    )) labels.set(id, label);
-  }
+  const bindings = await getConnectorInstanceStore().listOwnerVisibleAccountBindings(ownerSubjectId, [...serviceNames.keys()]);
+  const labels = summaryAccountLabels(bindings, serviceNames);
   const last = identityPage.rows.at(-1);
   return {
     data: data.map(row => {
@@ -9330,7 +9337,7 @@ export async function getConnectorSummaryForRoute(
     return null;
   }
   if (options.profile === "identity_inventory") {
-    const rows = await projectConnectorIdentityInventoryPage([match]);
+    const rows = await projectConnectorIdentityInventoryPage([match], match.ownerSubjectId, false);
     return rows[0] ?? null;
   }
   if (options.profile === "retained_count_summary") {
