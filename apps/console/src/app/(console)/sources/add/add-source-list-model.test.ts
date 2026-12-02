@@ -456,3 +456,9 @@ test("saved sources remain visible under search and development filters", () => 
   assert.equal(result.kind, "rows");
   if (result.kind === "rows") assert.deepEqual(result.rows.map(row => row.displayName), ["Amazon", "WHOOP"]);
 });
+
+test("catalog package suffixes are hidden on Add", () => {
+  const entries = ["Browser Sign-In", "browser session", "Live Session"].map((suffix, index) => ({ ...amazon, connectorKey: `example-${index}`, displayName: `Example ${index} (${suffix})` }));
+  const names = build({}, entries).rows.map(row => row.displayName);
+  assert.deepEqual(names, ["Example 0", "Example 1", "Example 2"]);
+});

@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { formatConnectorNameForDisplay } from "@pdpp/display";
 import type { ConnectorIconLike } from "@pdpp/brand-react";
 import type { ConnectorCatalogEntry } from "../../lib/connection-catalog.ts";
 import type { ConnectorInstallSnapshot } from "../../lib/connector-install-contract.ts";
@@ -257,7 +258,7 @@ export function buildAddSourceList(input: AddSourceListInput): AddSourceListMode
       action: action ?? null,
       block,
       connectorKey: entry.connectorKey,
-      displayName: entry.displayName,
+      displayName: formatConnectorNameForDisplay({ displayName: entry.displayName, connectorId: entry.connectorKey }),
       group: setupGroup(entry),
       icon: entry.icon,
       method,
@@ -277,7 +278,7 @@ export function buildAddSourceList(input: AddSourceListInput): AddSourceListMode
       action: { href: accountCount > 1 ? "/sources" : existingSourceHref(connectorKey, firstId), label: ADD_SOURCE_COPY.viewAccounts },
       block: null,
       connectorKey,
-      displayName: input.uncataloguedNames?.[connectorKey] ?? connectorKey,
+      displayName: formatConnectorNameForDisplay({ displayName: input.uncataloguedNames?.[connectorKey] ?? connectorKey, connectorId: connectorKey }),
       group: "unspecified",
       icon: null,
       method: null,

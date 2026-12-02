@@ -1984,3 +1984,8 @@ test("non-owner states get no generic sync action in either the row or menu", ()
     assert.ok(!sourceRowMenuItems(row).some((item) => item.kind === "sync"));
   }
 });
+
+test("data source rows hide catalog package suffixes", () => {
+  const row = toSourceInstanceView(summary({ connector_id: "example", connector_display_name: "Example (Browser Sign-In)", display_name: "example" }));
+  assert.equal(row.displayName, "Example");
+});

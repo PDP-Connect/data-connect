@@ -359,3 +359,12 @@ test("diagnostics feature probes are SSR-safe and called via typed helpers", asy
   assert.match(src, SSR_SAFE_DIAGNOSTIC_NOTIFICATION_PATTERN);
   assert.match(src, SSR_SAFE_DIAGNOSTIC_SERVICE_WORKER_PATTERN);
 });
+
+test("notification devices with the same label show browser and system", async () => {
+  const { receivingDeviceLabel } = await import("./web-push-settings.tsx");
+  const subscription = { endpoint: "https://push.example/one", device_label: "DataConnect browser", user_agent: "Mozilla/5.0 (X11; Linux x86_64) Chrome/144.0.0.0 Safari/537.36" } as WebPushSubscriptionSummary;
+  const other = { ...subscription, endpoint: "https://push.example/two", user_agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:144.0) Gecko/20100101 Firefox/144.0" };
+  assert.equal(receivingDeviceLabel(subscription, null), "DataConnect browser · Chrome on Linux");
+  assert.equal(receivingDeviceLabel(other, null), "DataConnect browser · Firefox on Windows");
+  assert.equal(receivingDeviceLabel({ ...subscription, user_agent: null }, null), "DataConnect browser");
+});

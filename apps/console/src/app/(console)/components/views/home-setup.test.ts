@@ -160,3 +160,11 @@ test("setup links a failed source's shared status and next action to its source 
   assert.equal(button?.textContent, status.action.label);
   assert.equal(document.querySelector("ol")?.textContent?.includes(status.action.label), false, "never inside a checked step");
 });
+
+test("Home hides catalog package suffixes in source rows", () => {
+  const inputs = buildDemoInputs("calm", homeHrefs);
+  const original = inputs.sourcePage.sources[0]!;
+  inputs.sourcePage.sources = [{ ...original, connector_id: "example", connector_display_name: "Example (Live Session)", display_name: "example" }];
+  const result = buildHomeViewModel(inputs);
+  assert.ok(result.dataSources.some(row => row.name === "Example"));
+});

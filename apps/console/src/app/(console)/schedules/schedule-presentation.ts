@@ -1,16 +1,19 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { AUTOMATIC_SYNC_OFF } from "../lib/source-status-words.ts";
 import type { RefConnectorSummary } from "../lib/ref-client.ts";
 import { formatIntervalWords } from "./schedule-cadence-words.ts";
 
 const MANUAL_SCHEDULE_LABEL = "Only when you choose Sync now";
 
 export function scheduleSentence(source: RefConnectorSummary, now = Date.now(), deviceName?: string): string {
-  if (source.status === "paused" || source.owner_state?.resolver === "owner_paused") return "Paused";
+  if (source.status === "paused") return "Paused";
+  if (source.owner_state?.resolver === "owner_paused") return AUTOMATIC_SYNC_OFF;
+  if (source.owner_state?.resolver === "needs_owner" && source.rendered_verdict?.required_actions.find((action) => action.audience === "owner")?.surface?.kind === "browser_session") return "Needs you to sign in again";
   if (source.source_kind === "local_device") return `Syncs when ${deviceName || "the computer with your data"} sends records`;
   const schedule = source.schedule;
   if (!schedule) return MANUAL_SCHEDULE_LABEL;
-  if (!schedule.enabled || schedule.effective_mode === "paused") return "Paused";
+  if (!schedule.enabled || schedule.effective_mode === "paused") return AUTOMATIC_SYNC_OFF;
   if (schedule.ineligibility_reason) return MANUAL_SCHEDULE_LABEL;
   let sentence = formatIntervalWords(schedule.interval_seconds);
   if (schedule.next_due_at) {
@@ -45,7 +48,7 @@ export function buildSchedulePractice(state: string): RefConnectorSummary[] | nu
 }
 
 export function pausedScheduleReason(source: RefConnectorSummary, deviceName?: string): string | null {
-  if (scheduleSentence(source) !== "Paused") return null;
+  if (!["Paused", AUTOMATIC_SYNC_OFF].includes(scheduleSentence(source))) return null;
   if (source.source_kind === "local_device") return `Resume syncing from ${deviceName || "the computer with your data"}.`;
   if (!source.schedule) return "Choose a sync frequency to resume automatic syncs.";
   return null;
