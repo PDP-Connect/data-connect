@@ -21,7 +21,7 @@ test("search restores the URL on mount and Back without adding typing history", 
     catalogTransientlyUnavailable: false,
     existingAccountsUnavailable: false,
     rows: ["Gmail", "Strava"].map(displayName => ({
-      accountCount: 0, action: null, block: null, connectorKey: displayName, displayName, icon: null, method: null, publicTier: "supported",
+      accountCount: 0, action: null, block: null, connectorKey: displayName, displayName, group: "sign-in", icon: null, method: null, publicTier: "supported",
     })),
   };
   function Harness() {

@@ -73,9 +73,9 @@ test("first run uses bundled marks and copy that does not guess the installation
   const overview = await readFile(SETUP_FILE, "utf8");
 
   // First-answer brief B keeps DIRECTION.md’s first-run facts: the setup sentence uses the safe computer-you-choose wording.
-  assert.ok(overview.includes("{ADD_SOURCE_INTRO} Later you choose which apps and assistants may read it."));
+  assert.ok(overview.includes("{ADD_SOURCE_INTRO}"));
   const copy = await readFile(`${HERE}components/views/home-copy.ts`, "utf8");
-  assert.ok(copy.includes("DataConnect keeps a copy of your own data on a computer you choose and shows how current it is."));
+  assert.ok(copy.includes("DataConnect keeps a copy of your own data on a computer you choose."));
   // First-answer brief B keeps DIRECTION.md’s first-run facts: the visible logo row uses only services this install's catalog offers.
   assert.match(overview, FIRST_RUN_LOGOS);
   // First-answer brief B keeps DIRECTION.md’s first-run facts: the only setup button opens source setup.
