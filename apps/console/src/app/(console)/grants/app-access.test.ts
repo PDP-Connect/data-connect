@@ -33,7 +33,7 @@ function registration(id = "one", patch: Partial<Registration> = {}): Registrati
     ...patch,
   };
 }
-test("inventory-aware app count excludes retired and unresolved sources", () => {
+test("inventory-aware app count excludes retired connections and includes service permissions", () => {
   const inventory = new Map(Array.from({ length: 34 }, (_, index) => [`source-${index}`, `Source ${index}`]));
   const [source] = registration().sources;
   assert.ok(source);
@@ -44,7 +44,7 @@ test("inventory-aware app count excludes retired and unresolved sources", () => 
     registration("two", { sources: sources.slice(20) }),
   ], Date.now(), [], inventory);
   assert.ok(app);
-  assert.equal(appSourceCount(app), 34);
+  assert.equal(appSourceCount(app), 39);
 });
 test("Apps shortens a 500-character name without merging distinct registrations", () => {
   const prefix = "W".repeat(499);
@@ -322,11 +322,39 @@ test("app and setup guidance use US spelling of recognize", async () => {
   assert.doesNotMatch(setup, /recognis/i);
 });
 
-test("inventory excludes unresolved access from counts and detail rows", () => {
+test("inventory retains service access in counts and detail rows", () => {
   const [source] = registration().sources;
   assert.ok(source);
   const [app] = groupGrantAccessByApp([registration("one", { sources: [source, { ...source, source: { ...source.source, id: "other", connector_id: "other", connection_id: null } }] })], Date.now(), [], new Map([["mail", "Mail"]]));
   assert.ok(app);
-  assert.equal(appSourceCount(app), 1);
-  assert.equal(deriveAppReadingView(app, []).currentRows.length, 1);
+  assert.equal(appSourceCount(app), 2);
+  assert.equal(deriveAppReadingView(app, []).currentRows.length, 2);
+});
+
+
+test("active service access survives inventory and stays removable", () => {
+  const base = registration();
+  const [source] = base.sources;
+  assert.ok(source);
+  const service = { ...source, source: { ...source.source, connection_id: null }, all_accounts: false, last_read_at: "2026-11-30T12:00:00Z" };
+  const removed = { ...source, source: { ...source.source, connection_id: "gone" }, last_read_at: "2026-12-01T12:00:00Z" };
+  const inventory = new Map([["mail", "Mail"], ["mail2", "Mail 2"]]);
+  for (const sources of [[service], [service, removed]]) {
+    const [app] = groupGrantAccessByApp([{ ...base, sources }], Date.parse("2026-12-02T00:00:00Z"), [], inventory) as [AppAccess];
+    const view = deriveAppReadingView(app, []);
+    assert.equal(app.state, "reading");
+    assert.equal(app.status, null);
+    assert.equal(view.showRemoveAll, true);
+    assert.equal(view.currentRows.length, 1);
+    assert.equal(app.sourceAccess.length, 1);
+    assert.equal(app.sourceAccess[0]?.source.connection_id, null);
+    assert.deepEqual(app.sources, ["Gmail"]);
+    assert.equal(appSourceCount(app), 1);
+    assert.equal(app.lastRead, service.last_read_at);
+  }
+  const [stopped] = groupGrantAccessByApp([{ ...base, sources: [removed] }], Date.parse("2026-12-02T00:00:00Z"), [], inventory) as [AppAccess];
+  assert.equal(stopped.state, "stopped");
+  assert.equal(stopped.status, "Removed");
+  assert.deepEqual(stopped.sourceAccess, []);
+  assert.equal(deriveAppReadingView(stopped, []).showRemoveAll, false);
 });

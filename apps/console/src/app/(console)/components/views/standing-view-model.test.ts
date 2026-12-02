@@ -1414,3 +1414,33 @@ test("a source that needs you on a later page of the read is in Needs you, not l
   const cut = buildHomeViewModel(base({ sourcePage: { hasMore: true, kind: "ok", sources: [statusSource(20, "Fine one")] } }));
   assert.notEqual(cut.title, "Nothing needs you");
 });
+
+
+test("Home and Apps show active service access and omit removed connections", async () => {
+  const { groupGrantAccessByApp } = await import("../../grants/app-access.ts");
+  const { appReadsPhrase, appRowData } = await import("../../grants/app-rows.tsx");
+  const { appSourceCount } = await import("../../grants/unused-apps.ts");
+  const inputs = base({ grants: [grant("a", "Atlas")] });
+  const [registration] = inputs.appRegistrations ?? [];
+  assert.ok(registration);
+  const [source] = registration.sources;
+  assert.ok(source);
+  const service = { ...source, source: { ...source.source, connection_id: null }, all_accounts: false, last_read_at: SUCCESS };
+  const removed = { ...source, source: { ...source.source, connection_id: "removed" } };
+  const inventory = new Map([["mail", "Mail"], ["mail2", "Mail 2"]]);
+  for (const sources of [[service], [service, removed]]) {
+    const projectedApps = groupGrantAccessByApp([{ ...registration, sources }], NOW.getTime(), [], inventory);
+    const [app] = projectedApps;
+    const [home] = buildHomeViewModel({ ...inputs, projectedApps }).apps;
+    assert.ok(app && home);
+    assert.equal(home.reads, appReadsPhrase(app));
+    assert.ok(String(appRowData(app, { now: NOW.getTime() }).second).includes(home.reads));
+    assert.equal(home.lastRead, "2 hours ago");
+    assert.equal(app.sourceAccess.length, 1);
+    assert.equal(appSourceCount(app), 1);
+    assert.equal(app.lastRead, SUCCESS);
+  }
+  const projectedApps = groupGrantAccessByApp([{ ...registration, sources: [removed] }], NOW.getTime(), [], inventory);
+  assert.equal(projectedApps[0]?.status, "Removed");
+  assert.equal(buildHomeViewModel({ ...inputs, projectedApps }).apps.length, 0);
+});
