@@ -3,8 +3,8 @@
 import { isConnectRequestId } from "../lib/connect-request-id.ts";
 import { unstable_rethrow } from "next/navigation";
 import { applyAppReading } from "./app-reading.ts";
-import { historyRange } from "../history/day-cut.ts";
-import { readPersonOffset } from "../history/server-day.ts";
+import { historyRange, personOffset, personOffsetAt } from "../history/day-cut.ts";
+import { readReportedPersonClock } from "../history/server-day.ts";
 import { canonicalConnectorKey } from "pdpp-reference-implementation/connection-setup-plan";
 import { findApprovalOutcome, listAppAccess, listAppHistory, listPendingApprovals } from "../lib/ref-client.ts";
 import { isOwnerRecordKind, sourceRecordLabel } from "../lib/source-record-label.ts";
@@ -31,9 +31,10 @@ export async function loadRefusedApp(approvalId: string | undefined) {
 export async function loadApps(demo?: string) {
   if (process.env.NODE_ENV !== "production" && demo) {
     const { buildAppPractice } = await import("./app-practice.ts");
-    return { ...buildAppPractice(demo), connectorDetailsUnavailable: false };
+    return { ...buildAppPractice(demo), clock: null, connectorDetailsUnavailable: false };
   }
-  const offset = await readPersonOffset();
+  const clock = await readReportedPersonClock();
+  const offset = clock ? personOffsetAt(Date.now(), clock) : personOffset(undefined);
   const [list, approvals, sourceNames, manifestRead, readingHistory] = await Promise.all([
     listAppAccess(),
     listPendingApprovals(),
@@ -58,5 +59,5 @@ export async function loadApps(demo?: string) {
   for (const app of apps) {
     app.sources = appSourceNames(app);
   }
-  return { apps: apps.map(app => applyAppReading({...app, offset}, readingHistory.mode === "days" ? readingHistory.data : [])), approvals: approvals.data, connectorDetailsUnavailable, readingHistory };
+  return { apps: apps.map(app => applyAppReading({...app, offset}, readingHistory.mode === "days" ? readingHistory.data : [])), approvals: approvals.data, clock, connectorDetailsUnavailable, readingHistory };
 }
