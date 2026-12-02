@@ -128,10 +128,12 @@ const RED_BUDGET = { conflict: 0, known_red: 212, needs_decision: 0 };
  * with a reviewer's change to both numbers.
  */
 const SETTLED_BUDGET = {
-	claimed_not_tested: 48,
+	claimed_not_tested: 49,
+
 	green_guard: 28,
-	not_applicable: 106,
-	refused: 125,
+	not_applicable: 107,
+	refused: 128,
+
 };
 
 /**
@@ -139,7 +141,9 @@ const SETTLED_BUDGET = {
  * slice that converts them. Converting a route changes its entry and lowers
  * this number; a new route cannot start as pending without a reviewer raising it.
  */
-const READ_AUTHORITY_BUDGET = { function: 92, "pending:S2": 74, "pending:S3": 59 };
+
+const READ_AUTHORITY_BUDGET = { function: 95, "pending:S2": 74, "pending:S3": 60 };
+
 
 let world: PeopleWorld;
 let inventory: string[];
@@ -334,6 +338,7 @@ test("each of the six background job kinds has an entry, and every job names its
 		"webhook",
 		"alert",
 		"search_index",
+		"person_purge",
 	]);
 	for (const kind of manifest.jobKinds) {
 		assert.ok(
@@ -498,6 +503,7 @@ test("a server route that reads a person's data goes through the read authority 
 		"AS GET /_ref/explore/records",
 		"AS GET /_ref/explore/records/buckets",
 		"AS GET /_ref/fleet-health",
+
 		"AS GET /_ref/grant-packages",
 		"AS GET /_ref/grant-packages/:id",
 		"AS GET /_ref/grant-packages/:id/cumulative",
@@ -518,6 +524,9 @@ test("a server route that reads a person's data goes through the read authority 
 		"AS GET /consent",
 		"AS GET /device",
 		"AS GET /oauth/client-metadata/:id",
+
+		"AS GET /owner/people",
+
 		"AS GET /owner/people/first-invite",
 		"AS GET /owner/people/invites",
 		"AS PATCH /_ref/connections/:connectorInstanceId",
@@ -540,6 +549,7 @@ test("a server route that reads a person's data goes through the read authority 
 		"AS POST /_ref/connectors/:connectorId/run",
 		"AS POST /_ref/connectors/:connectorId/schedule/pause",
 		"AS POST /_ref/connectors/:connectorId/schedule/resume",
+
 		"AS POST /_ref/dataset/size/rebuild",
 		"AS POST /_ref/dataset/size/reconcile",
 		"AS POST /_ref/dataset/summary/rebuild",
@@ -558,6 +568,10 @@ test("a server route that reads a person's data goes through the read authority 
 		"AS POST /consent/review",
 		"AS POST /device/approve",
 		"AS POST /device/deny",
+
+		"AS POST /owner/people/:personId/access",
+		"AS POST /owner/people/:personId/role",
+
 		"AS POST /owner/people/first-invite",
 		"AS POST /owner/people/invites",
 		"AS POST /owner/people/invites/:inviteId/cancel",

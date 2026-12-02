@@ -280,9 +280,13 @@ import {
 } from "./metadata.ts";
 import { unresolvedOwnerActionEvidenceFromSummary } from "./owner-action-gate.ts";
 import { createOwnerAuthPlaceholder, OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-auth.ts";
+
 import { personalDatasetReads } from "./personal-dataset.ts";
 import { type ReadAuthority, type ReadAuthorityDeps, type ReadAuthorityRequest, openInstanceSession, ownDataOwner, readAuthorityMiddleware } from "./read-authority.ts";
-import { createPeopleStore } from "./stores/people-store.ts";
+import { purgeExpiredPeople } from "./people-purge.ts";
+import { createPeopleStore, isPersonDisabled } from "./stores/people-store.ts";
+import { resolvePushRecipients } from "./push-recipients.ts";
+
 import { mountOwnerSetupRoutes } from "./owner-setup.ts";
 import { resolveOwnerExposurePosture } from "./owner-exposure-posture.ts";
 import {
@@ -871,7 +875,11 @@ interface ServerOpts {
   browserSurfaceLeaseManager?: BrowserSurfaceLeaseManager | null;
   browserSurfaceLeaseStore?: BrowserSurfaceLeaseStore;
   browserSurfaceReadinessProbe?: BrowserSurfaceReadinessProbe;
-  cancelScheduledRun?: ((runId: string, subjectId: string) => unknown) | null;
+
+  cancelScheduledRun?: ((runId: string, ownerSubjectId: string) => unknown) | null;
+  hasOtherPersonPassword?: boolean;
+  onPersonAccessChanged?: import("./owner-auth.ts").OwnerAuthPlaceholderOptions["onPersonAccessChanged"];
+
   cimdEnabled?: boolean;
   cimdFetchDependencies?: CimdFetchDependencies;
   clientLogoFetchDependencies?: import("./client-logo-cache.ts").FetchClientLogoOptions;
@@ -2485,6 +2493,54 @@ async function isOnlyConnectionOfItsConnector(connectorInstanceId: string): Prom
 
 function createRequestConnectorInstanceStore() {
   return isPostgresStorageBackend() ? createPostgresConnectorInstanceStore() : createSqliteConnectorInstanceStore();
+}
+
+type DeleteOwnedConnectionOptions = Omit<Parameters<ReturnType<typeof createRequestConnectorInstanceStore>["deleteConnection"]>[1], "purge">;
+
+function deleteOwnedConnection(connectorInstanceId: string, options: DeleteOwnedConnectionOptions) {
+  return createRequestConnectorInstanceStore().deleteConnection(connectorInstanceId, {
+    ...options,
+    purge: {
+      deleteRecordRejectionsPostgres: (client, id, ownerSubjectId) =>
+        deletePostgresRecordRejectionsForConnectionWithClient(
+          client as Parameters<typeof deletePostgresRecordRejectionsForConnectionWithClient>[0],
+          { connectorInstanceId: id, ownerSubjectId }
+        ),
+      deleteRecordRejectionsSqlite: (id, ownerSubjectId) =>
+        deleteSqliteRecordRejectionsForConnectionWithinTransaction({ connectorInstanceId: id, ownerSubjectId }),
+      deleteRecordRowsPostgres: (client, id) =>
+        deleteConnectionRecordRowsPostgres(client as Parameters<typeof deleteConnectionRecordRowsPostgres>[0], id),
+      deleteRecordRowsSqlite: deleteConnectionRecordRowsSqlite,
+      enumerateStreams: enumerateConnectionStreams,
+      teardownProjection: teardownConnectionSearchProjection,
+    },
+  });
+}
+
+function manualUploadImportBaseDir(dbPath = DB_PATH): string {
+  return dbPath === ":memory:" ? path.join(os.tmpdir(), "pdpp-imports") : path.join(path.dirname(dbPath), "imports");
+}
+
+export async function sweepExpiredPeople({
+  importBaseDir = manualUploadImportBaseDir(),
+  now = Math.floor(Date.now() / 1000),
+  purgeBrowserProfile = createOwnerBrowserProfilePurger({}),
+}: {
+  importBaseDir?: string;
+  now?: number;
+  purgeBrowserProfile?: BrowserProfilePurger;
+} = {}): Promise<void> {
+  await purgeExpiredPeople({
+    importBaseDir,
+    now,
+    async deleteConnection({ connectorId, connectorInstanceId, ownerSubjectId }) {
+      const connectorKey = canonicalConnectorKey(connectorId) ?? connectorId;
+      // Only the exact connection's profile can be attributed to this person.
+      const profile = await purgeBrowserProfile({ connectorInstanceId, connectorKey });
+      if (profile.status === "failed") throw new Error(profile.error_code);
+      await deleteOwnedConnection(connectorInstanceId, { ownerSubjectId });
+    },
+  });
 }
 
 async function resetOwnerConnectionAndStartFullSync({
@@ -4562,7 +4618,9 @@ export function buildAsApp(opts: ServerOpts = {}) {
           sameSite: ownerAuthConfig.sameSite as import("./owner-session.ts").OwnerSessionSameSite,
         }),
     allowUnauthenticatedWhenDisabled: allowUnauthenticatedOwnerWhenDisabled,
+    hasOtherPersonPassword: opts.hasOtherPersonPassword ?? false,
     loginRateLimit: ownerAuthConfig.loginRateLimit,
+    ...(opts.onPersonAccessChanged ? { onPersonAccessChanged: opts.onPersonAccessChanged } : {}),
     providerName,
     // Same resolver as OAuth metadata: PDPP_REFERENCE_ORIGIN on a hosted server,
     // otherwise the configured public URL, then the request.
@@ -4770,7 +4828,11 @@ export function buildAsApp(opts: ServerOpts = {}) {
       const device = await (exporterStore.getDevice as (id: unknown) => Promise<Record<string, unknown> | null>)(
         credential.deviceId
       );
-      if (device?.status !== "active") {
+      if (
+        device?.status !== "active" ||
+        typeof device.ownerSubjectId !== "string" ||
+        await isPersonDisabled(device.ownerSubjectId)
+      ) {
         return pdppError(res, 401, "authentication_error", "Invalid or revoked device exporter credential");
       }
       await (exporterStore.markCredentialUsed as (id: unknown, ts: string) => Promise<void>)(
@@ -5906,8 +5968,10 @@ export function buildAsApp(opts: ServerOpts = {}) {
       if (scheduled && (scheduled as { status?: string }).status !== "no_active_run") {
         return scheduled;
       }
+
       const terminal = await getRunTerminalStatus(runId, requestingOwnerSubjectId);
       return { run_id: runId, status: terminal ? "already_terminal" : "no_active_run" };
+
     },
     controller,
     handleError,
@@ -5986,29 +6050,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
       createRequestConnectorInstanceStore().clearDefaultAccountTombstone(input),
     createRequestConnectorInstanceStore,
     createTraceContext,
-    deleteConnection: (connectorInstanceId: string, options: unknown) =>
-      createRequestConnectorInstanceStore().deleteConnection(connectorInstanceId, {
-        ...(options as Record<string, unknown>),
-        purge: {
-          deleteRecordRejectionsPostgres: (client: unknown, id: string, ownerSubjectId: string) =>
-            deletePostgresRecordRejectionsForConnectionWithClient(
-              client as Parameters<typeof deletePostgresRecordRejectionsForConnectionWithClient>[0],
-              { connectorInstanceId: id, ownerSubjectId }
-            ),
-          deleteRecordRejectionsSqlite: (id: string, ownerSubjectId: string) =>
-            deleteSqliteRecordRejectionsForConnectionWithinTransaction({
-              connectorInstanceId: id,
-              ownerSubjectId,
-            }),
-          deleteRecordRowsPostgres: (client: unknown, id: string) =>
-            deleteConnectionRecordRowsPostgres(client as Parameters<typeof deleteConnectionRecordRowsPostgres>[0], id),
-          deleteRecordRowsSqlite: (id: string) => deleteConnectionRecordRowsSqlite(id),
-          enumerateStreams: (storageTarget: unknown) =>
-            enumerateConnectionStreams(storageTarget as Parameters<typeof enumerateConnectionStreams>[0]),
-          teardownProjection: (args: unknown) =>
-            teardownConnectionSearchProjection(args as Parameters<typeof teardownConnectionSearchProjection>[0]),
-        },
-      } as Parameters<ReturnType<typeof createRequestConnectorInstanceStore>["deleteConnection"]>[1]),
+    deleteConnection: deleteOwnedConnection,
     deleteSchedule: (connectorId: string, options: unknown) =>
       controller?.deleteSchedule(
         connectorId,
@@ -6468,11 +6510,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
   const connectorInstallService = opts.connectorInstallService ?? createOwnerConnectorInstallService();
 
   {
-    const resolvedDbPath = opts.dbPath || DB_PATH;
-    const importBaseDir =
-      resolvedDbPath === ":memory:"
-        ? path.join(os.tmpdir(), "pdpp-imports")
-        : path.join(path.dirname(resolvedDbPath), "imports");
+    const importBaseDir = manualUploadImportBaseDir(opts.dbPath || undefined);
     mountRefManualUploadDraftConnection(app, {
       canonicalConnectorKey,
       createRequestAcquisitionBatchStore,
@@ -7185,7 +7223,7 @@ function buildRsApp(opts: ServerOpts = {}) {
   // connector instance, or else the ordinary owner bearer. The credential is
   // recognised only here; every other route authenticates through
   // `requireToken`, where it is an unknown bearer and gets 401.
-  const requireBlobUploadAuth = (req: ReqLike, res: ResLike, next: () => void) => {
+  const requireBlobUploadAuth = async (req: ReqLike, res: ResLike, next: () => void) => {
     const auth = req.headers?.authorization;
     const presented = typeof auth === "string" && auth.startsWith("Bearer ") ? auth.slice(7) : null;
     const binding = presented ? (opts.blobUploadCredentials?.verify(presented) ?? null) : null;
@@ -7205,6 +7243,9 @@ function buildRsApp(opts: ServerOpts = {}) {
         "permission_error",
         "Run upload credential is bound to a different connector instance"
       );
+    }
+    if (await isPersonDisabled(binding.ownerSubjectId)) {
+      return pdppError(res, 401, "authentication_error", "Run upload credential was revoked");
     }
     req.tokenInfo = {
       active: true,
@@ -7998,32 +8039,7 @@ function buildRsApp(opts: ServerOpts = {}) {
     AmbiguousConnectionError,
     canonicalConnectorKey,
     createTraceContext,
-    deleteConnection: (connectorInstanceId: string, options: unknown) =>
-      // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
-      (
-        createRequestConnectorInstanceStore() as unknown as Record<string, (...args: unknown[]) => unknown>
-      ).deleteConnection?.(connectorInstanceId, {
-        ...(options as Record<string, unknown>),
-        purge: {
-          deleteRecordRejectionsPostgres: (client: unknown, id: string, ownerSubjectId: string) =>
-            deletePostgresRecordRejectionsForConnectionWithClient(
-              client as Parameters<typeof deletePostgresRecordRejectionsForConnectionWithClient>[0],
-              { connectorInstanceId: id, ownerSubjectId }
-            ),
-          deleteRecordRejectionsSqlite: (id: string, ownerSubjectId: string) =>
-            deleteSqliteRecordRejectionsForConnectionWithinTransaction({
-              connectorInstanceId: id,
-              ownerSubjectId,
-            }),
-          deleteRecordRowsPostgres: (client: unknown, id: string) =>
-            deleteConnectionRecordRowsPostgres(client as Parameters<typeof deleteConnectionRecordRowsPostgres>[0], id),
-          deleteRecordRowsSqlite: (id: string) => deleteConnectionRecordRowsSqlite(id),
-          enumerateStreams: (storageTarget: unknown) =>
-            enumerateConnectionStreams(storageTarget as Parameters<typeof enumerateConnectionStreams>[0]),
-          teardownProjection: (args: unknown) =>
-            teardownConnectionSearchProjection(args as Parameters<typeof teardownConnectionSearchProjection>[0]),
-        },
-      }),
+    deleteConnection: deleteOwnedConnection,
     emitSpineEvent,
     ensureRequestId,
     getOwnerTokenSubjectId,
@@ -8370,6 +8386,9 @@ function buildRsApp(opts: ServerOpts = {}) {
             connectorInstanceStore: createRequestConnectorInstanceStore(),
             ownerSubjectId,
           });
+          if (await isPersonDisabled(namespace.ownerSubjectId)) {
+            throw new ConnectorInstanceResolutionError("person_inactive", "This person cannot receive source webhooks.");
+          }
           return {
             connectorId: namespace.connectorId,
             connectorInstanceId: namespace.connectorInstanceId,
@@ -8475,15 +8494,18 @@ export async function startServer(opts: ServerOpts = {}) {
   // The install's existing owner becomes person #1 and admin, keeping their
   // subject, before anything reads a password verifier.
   const installOwnerSubjectId = earlyOwnerAuthConfig.subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID;
-  await createPeopleStore().adoptInstallOwner(installOwnerSubjectId);
+
+  const people = createPeopleStore();
+  const originalOwner = await people.adoptInstallOwner(installOwnerSubjectId);
   await adoptLegacyCimdDocuments(installOwnerSubjectId);
+
   const ownerPasswordStore = createOwnerPasswordVerifierStore(installOwnerSubjectId);
   let ownerPasswordVerifier: OwnerPasswordVerifier | null = null;
   const suppliedOwnerPasswordVerifier = opts.ownerAuthPasswordVerifier
     ? parseOwnerPasswordVerifier(opts.ownerAuthPasswordVerifier)
     : null;
   const ownerPasswordDatabaseIsDurable = ownerPasswordStore.isDurable();
-  if (ownerPasswordDatabaseIsDurable) {
+  if (originalOwner.purgedAt === null && ownerPasswordDatabaseIsDurable) {
     const ownerPasswordDbPath = opts.dbPath || process.env.PDPP_DB_PATH || process.env.DB_PATH;
     const legacyOwnerPasswordPath =
       ownerPasswordDbPath && ownerPasswordDbPath !== ":memory:"
@@ -8499,17 +8521,20 @@ export async function startServer(opts: ServerOpts = {}) {
   } else {
     ownerPasswordVerifier = suppliedOwnerPasswordVerifier ?? (await ownerPasswordStore.read());
   }
+  const hasOtherPersonPassword = !configuredOwnerPassword && ownerPasswordVerifier === null && (await people.list()).some(
+    (person) => person.subjectId !== installOwnerSubjectId &&
+      person.removedAt === null && person.pausedAt === null && person.hasVerifier
+  );
+  const hasOwnerPassword = configuredOwnerPassword || ownerPasswordVerifier !== null || hasOtherPersonPassword;
   const ownerExposurePosture = resolveOwnerExposurePosture({
     bindHost: reachabilityContract.bindHost,
     env: process.env,
-    hasOwnerPassword:
-      (typeof earlyOwnerAuthConfig.password === "string" && earlyOwnerAuthConfig.password.length > 0) ||
-      ownerPasswordVerifier !== null,
+    hasOwnerPassword,
     referenceOrigin: reachabilityContract.referenceOrigin,
   });
   const ownerAuthRequired = ownerExposurePosture.ownerAuthRequired ?? ownerExposurePosture.hosted === true;
   const ownerSetupToken =
-    ownerAuthRequired && !configuredOwnerPassword && ownerPasswordVerifier === null
+    ownerAuthRequired && !hasOwnerPassword
       ? (opts.ownerSetupToken ?? randomBytes(32).toString("base64url"))
       : null;
   if (ownerSetupToken) {
@@ -8962,7 +8987,13 @@ export async function startServer(opts: ServerOpts = {}) {
         "connector-maintenance sweep tick failed"
       );
     },
-    sweep: () => connectorMaintenanceSweep.run(),
+    sweep: async () => {
+      await connectorMaintenanceSweep.run();
+      await sweepExpiredPeople({
+        importBaseDir: manualUploadImportBaseDir(opts.dbPath || undefined),
+        purgeBrowserProfile: createOwnerBrowserProfilePurger(opts),
+      });
+    },
   });
   function stopConnectorMaintenanceSweep() {
     connectorMaintenanceSweepTimer.stop();
@@ -9004,7 +9035,10 @@ export async function startServer(opts: ServerOpts = {}) {
     postgresDerivedIndexMaintenanceTimer?.stop();
   }
   let schedulerManager: {
+
     cancelRun: (runId: string, requestingOwnerSubjectId: string) => Promise<{ status: string; run_id: string }> | { status: string; run_id: string };
+    cancelRunsForPerson: (subjectId: string) => void;
+
     refresh: () => Promise<void>;
     start: () => Promise<void>;
     stop: () => void;
@@ -9147,6 +9181,7 @@ export async function startServer(opts: ServerOpts = {}) {
     ownerAuthPassword: opts.ownerAuthPassword,
     ownerPasswordManagedByDesktop: opts.ownerPasswordManagedByDesktop,
     ownerAuthPasswordVerifier: ownerPasswordVerifier,
+    hasOtherPersonPassword,
     ownerDeviceApprovalBeforeDecision: opts.ownerDeviceApprovalBeforeDecision,
     ownerSetupToken: ownerSetupToken ?? undefined,
     ownerPasswordVerifierStore: ownerPasswordStore,
@@ -9176,7 +9211,17 @@ export async function startServer(opts: ServerOpts = {}) {
     webPushConfig,
     webPushSubscriptionStore: webPushStore,
     ...(browserSurfaceControllerOptions as Record<string, unknown>),
-    cancelScheduledRun: (runId: string, subjectId: string) => schedulerManager?.cancelRun?.(runId, subjectId) ?? null,
+
+    cancelScheduledRun: (runId: string, ownerSubjectId: string) => schedulerManager?.cancelRun(runId, ownerSubjectId) ?? null,
+    onPersonAccessChanged: (subjectId: string, action: import("./stores/people-store.ts").PersonAccessAction) => {
+      if (action === "restore") {
+        schedulerManager?.refresh().catch((err) => logger.error({ err }, "could not resume schedules after restoring access"));
+        return;
+      }
+      controller.cancelRunsForPerson(subjectId);
+      schedulerManager?.cancelRunsForPerson(subjectId);
+    },
+
     configuredProviderAuthConnectorKeys,
     logger,
     onScheduleMutation: () => schedulerManager?.refresh(),
@@ -10041,13 +10086,22 @@ function createReferenceSchedulerManager({
   webPushConfig?: WebPushConfig;
   webPushSubscriptionStore?: WebPushSubscriptionStore;
 }) {
-  const directRunCancellations = new Map<string, { runId: string; connectorInstanceId: string | null; cancel: () => void }>();
+
+  type ScheduledRun = import("../runtime/scheduler-domain-types.ts").RunCancellationRegistration;
+  const directRunCancellations = new Map<string, ScheduledRun>();
+
   let scheduler: import("../runtime/scheduler.ts").Scheduler | null = null;
   let stopped = false;
   let refreshChain = Promise.resolve();
 
-  function registerRunCancellation(registration: { runId: string; connectorInstanceId: string | null; cancel: () => void }) {
+
+  function registerRunCancellation(registration: ScheduledRun) {
+
     directRunCancellations.set(registration.runId, registration);
+    isPersonDisabled(registration.ownerSubjectId).then(
+      (disabled) => { if (disabled) registration.cancel(); },
+      () => registration.cancel()
+    );
     return () => {
       if (directRunCancellations.get(registration.runId) === registration) {
         directRunCancellations.delete(registration.runId);
@@ -10055,28 +10109,38 @@ function createReferenceSchedulerManager({
     };
   }
 
+
   async function cancelRun(runId: string, requestingOwnerSubjectId: string) {
     const registration = directRunCancellations.get(runId);
     const connectionId = registration?.connectorInstanceId;
-    if (!(registration && connectionId &&
+    if (!(registration && registration.ownerSubjectId === requestingOwnerSubjectId && connectionId &&
       await createRequestConnectorInstanceStore().getForOwner(connectionId, requestingOwnerSubjectId))) {
+
       return { run_id: runId, status: "no_active_run" };
     }
     registration.cancel();
     return { run_id: runId, status: "cancel_requested" };
   }
 
+  function cancelRunsForPerson(subjectId: string): void {
+    for (const run of directRunCancellations.values()) {
+      if (run.ownerSubjectId === subjectId) run.cancel();
+    }
+  }
+
   // The SAME connection-scoped setup-material resolver the controller uses for
-  // manual runs, bound to the scheduler's owner subject. Scheduled and manual
+  // manual runs, bound to the admitted connection's owner subject. Scheduled and manual
   // runs MUST resolve credentials/import bindings identically: a connection row
   // satisfies both, and a scheduled launch never falls back to process-global
   // setup material when a connection-scoped binding exists.
   const resolveScheduledConnectionScopedRunEnv = ({
     connectorId,
     connectorInstanceId,
+    ownerSubjectId,
   }: {
     connectorId: string;
     connectorInstanceId: string;
+    ownerSubjectId: string;
   }) =>
     connectionScopedRunEnvResolver({
       connectorId,
@@ -10130,11 +10194,15 @@ function createReferenceSchedulerManager({
         // Scheduler rows are not capabilities. Authorize their exact stored
         // connection (or materialize this owner's default only when the legacy
         // row lacks a selector) before the scheduler can create run.started.
+        const connectorInstanceStore = createRequestConnectorInstanceStore();
+        const instanceId = schedule.connector_instance_id;
+        const instance = instanceId ? await connectorInstanceStore.get(instanceId) : null;
+        if (instanceId && !instance) continue;
         const namespace = await admitOwnerRunConnection({
           connectorId,
-          connectorInstanceId: schedule.connector_instance_id ?? null,
-          connectorInstanceStore: createRequestConnectorInstanceStore(),
-          ownerSubjectId,
+          connectorInstanceId: instanceId ?? null,
+          connectorInstanceStore,
+          ownerSubjectId: instance?.ownerSubjectId ?? ownerSubjectId,
         });
         connectors.push({
           connectorId: namespace.connectorId,
@@ -10142,8 +10210,8 @@ function createReferenceSchedulerManager({
           connectorPath,
           intervalMs: Math.max(1, schedule.interval_seconds) * 1000,
           manifest,
-          ownerSubjectId,
-          ownerToken: await controller.issueRuntimeOwnerToken(ownerSubjectId),
+          ownerSubjectId: namespace.ownerSubjectId,
+          ownerToken: await controller.issueRuntimeOwnerToken(namespace.ownerSubjectId),
         });
       } catch (err) {
         logScheduleRefreshSkip(logger, schedule, err);
@@ -10459,13 +10527,15 @@ function createReferenceSchedulerManager({
       // so a push delivery failure never crashes the scheduler loop.
       // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: This protocol transition owns ordered state invariants that must remain local.
       onHumanRequiredStateEscalation: async ({ connectorId, connectorInstanceId, reason }) => {
+        const { ownerSubjectId: instanceOwner, recipients } = await resolvePushRecipients({ connectorId, instanceId: connectorInstanceId ?? null, store: createRequestConnectorInstanceStore(), log: logger });
+        if (!recipients.length) return;
         let connectorDisplayName = connectorId;
         let connectionUrl = "/deployment";
         // biome-ignore lint/suspicious/noEvolvingTypes: This runtime-untyped boundary requires staged type narrowing.
         let renderedVerdict = null;
         const routeId = connectorInstanceId || connectorId;
         try {
-          const summary = await getConnectorSummaryForRoute(routeId, controller);
+          const summary = instanceOwner ? await getConnectorSummaryForRoute(routeId, controller) : null;
           if (summary) {
             connectorDisplayName = summary.display_name || summary.connector_display_name || connectorId;
             connectionUrl = `/sources/${encodeURIComponent(summary.connection_id || routeId)}`;
@@ -10478,12 +10548,13 @@ function createReferenceSchedulerManager({
           );
         }
         try {
-          await fanoutEscalationWebPush({
+          await Promise.all(recipients.map((ownerSubjectId) => fanoutEscalationWebPush({
             config: webPushConfig,
             connectionUrl,
             connectorDisplayName,
             ownerSubjectId,
             reason,
+            shared: !instanceOwner,
             store: webPushSubscriptionStore,
             ...(renderedVerdict === null
               ? {}
@@ -10492,7 +10563,7 @@ function createReferenceSchedulerManager({
                     renderedVerdict as unknown as import("../server/web-push-notifications.ts").EscalationRenderedVerdict,
                 }),
             log: logger,
-          });
+          })));
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);
           logger?.warn?.(`[scheduler] §10-F escalation push failed for ${connectorId} (${reason}): ${message}`);
@@ -10513,11 +10584,14 @@ function createReferenceSchedulerManager({
               : "Connector";
         // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
         const runId = typeof interaction?.run_id === "string" ? (interaction.run_id as string) : null;
+        const instanceId = interaction?.connector_instance_id;
+        const connectorId = typeof interaction?.connector_id === "string" ? interaction.connector_id : "";
         if (runId) {
+          const { ownerSubjectId: instanceOwner, recipients } = await resolvePushRecipients({ connectorId, instanceId: typeof instanceId === "string" ? instanceId : null, store: createRequestConnectorInstanceStore(), log: logger });
           try {
-            await fanoutPendingInteractionWebPush({
+            await Promise.all(recipients.map((ownerSubjectId) => fanoutPendingInteractionWebPush({
               config: webPushConfig,
-              connectorDisplayName,
+              connectorDisplayName: instanceOwner ? connectorDisplayName : (connectorId || "Connector"),
               interaction: interaction as import("../server/web-push-notifications.ts").PendingInteractionInput,
               log: logger,
               ownerSubjectId,
@@ -10528,7 +10602,7 @@ function createReferenceSchedulerManager({
               // own the per-run writer instance) can address it. A non-default
               // factory is only used by tests, which do not flow through this
               // production push path.
-              recordOutcome: async ({ state, reason }) => {
+              recordOutcome: instanceOwner ? async ({ state, reason }) => {
                 const requestId =
                   // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
                   typeof interaction?.request_id === "string" ? (interaction.request_id as string) : null;
@@ -10545,15 +10619,15 @@ function createReferenceSchedulerManager({
                   outcome: state,
                   reason: reason || null,
                 });
-              },
+              } : null,
               // Scheduled interactions are immediately marked needs-human and
               // cancelled so the scheduler does not wait unattended. Notify the
               // owner, but route to the durable run context rather than a
               // transient stream that may already be closed.
-              routeTo: "run",
+              routeTo: instanceOwner ? "run" : "connector",
               runId,
               store: webPushSubscriptionStore,
-            });
+            })));
           } catch (err) {
             const message = err instanceof Error ? err.message : String(err);
             logger?.warn?.(`[scheduler] web push fire for run ${runId} failed: ${message}`);
@@ -10627,7 +10701,7 @@ function createReferenceSchedulerManager({
     scheduler = null;
   }
 
-  return { cancelRun, refresh, start: refresh, stop };
+  return { cancelRun, cancelRunsForPerson, refresh, start: refresh, stop };
 }
 
 export interface ShutdownStorageCloseDependencies {

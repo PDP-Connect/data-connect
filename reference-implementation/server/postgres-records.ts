@@ -19,7 +19,7 @@ import {
   projectStorageDisplayName,
   resolveRequestConnectionId,
 } from "./connection-id-request.ts";
-import { assertConnectorInstanceWritableStatus } from "./connector-instance-admission.ts";
+import { assertConnectorInstanceWritableStatus, assertPostgresConnectionOwnerMayWrite } from "./connector-instance-admission.ts";
 import { crashPoint } from "./crash-point.ts";
 import {
   type ConnectorInstanceWriteOwnership,
@@ -2014,6 +2014,7 @@ async function assertPostgresConnectorInstanceWritable(
     connectorInstanceId,
   });
   assertConnectorInstanceWritableStatus(row?.status ?? null, connectorInstanceId);
+  await assertPostgresConnectionOwnerMayWrite(client, connectorInstanceId);
 }
 
 export async function postgresIngestRecord(
