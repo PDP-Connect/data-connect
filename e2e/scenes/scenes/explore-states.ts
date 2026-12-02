@@ -43,6 +43,27 @@ export const exploreStateScenes = [defineScene({
     { path: "/sources/{conn:a}/owned_games/health", name: "what-arrived", expect: "Technical details" },
   ],
 }), defineScene({
+  id: "explore-calendar-days",
+  title: "Explore: records with a written date and a zoned event time",
+  steps: [{ connect: "strava", as: "ride", first: { messages: [
+    record("activities", "1001", {
+      id: "1001", activity_type: "Ride", start_date: "2026-11-25", start_date_local: null,
+      start_time: "2026-11-25T00:30:00", start_time_basis: "unknown",
+      freshness: "snapshot", exported_at: null, distance_m: 24800,
+    }),
+    record("activities", "1002", {
+      id: "1002", activity_type: "Ride", start_date: "2026-11-25", start_date_local: "2026-11-25",
+      start_time: "2026-11-25T00:30:00+00:00", start_time_basis: "utc",
+      freshness: "snapshot", exported_at: null, distance_m: 11500,
+    }),
+    done(2),
+  ] } }],
+  pages: [
+    { path: "/explore?connection={conn:ride}", name: "calendar-days", expect: "Ride" },
+    { path: "/sources/{conn:ride}/activities/1001", name: "written-day", expect: "Nov 25, 2026" },
+    { path: "/sources/{conn:ride}/activities/1002", name: "zoned-day", expect: "Ride" },
+  ],
+}), defineScene({
   id: "explore-search-nothing",
   title: "Explore: a search that finds nothing",
   steps: [{ connect: "gmail", as: "mail", first: { messages: [done(0)] } }],
