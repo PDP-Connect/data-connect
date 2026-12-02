@@ -601,14 +601,14 @@ test("needs-you rows contain their source or request details and follow the requ
   assert.equal(data.needs[0]?.detail, "Calendar and Browser");
   assert.equal(data.needs[0]?.syncNote, null);
   // Lead decision (home-pictures 1): status words sit on their own line, capital first, as the wording function gives them.
-  assert.equal(data.needs.find((need) => need.name === "Amazon")?.status?.words, "Amazon needs to be installed again before it can sync.");
+  assert.equal(data.needs.filter((need) => need.kind !== "group").find((need) => need.name === "Amazon")?.status?.words, "Amazon needs to be installed again before it can sync.");
   // Each waiting request opens its own review page, never the Apps list.
   assert.deepEqual(
     data.needs.filter((need) => need.kind === "approval").map((need) => need.actionHref),
     [HREFS.approval("a1"), HREFS.approval("a2")],
   );
   // DIRECTION.md, Home § Needs you: source action links land on that source's detail page.
-  assert.equal(data.needs.find((need) => need.name === "Amazon")?.actionHref, HREFS.source(oldOther.connection_id));
+  assert.equal(data.needs.filter((need) => need.kind !== "group").find((need) => need.name === "Amazon")?.actionHref, HREFS.source(oldOther.connection_id));
 });
 
 test("a waiting request from an app that gave no name says who it is, and Review opens that request", () => {
@@ -667,7 +667,7 @@ test("Needs you lists sources with a current action and leaves out retired setup
     data.needs.map((need) => need.name).sort(),
     ["Needs install", "Setting up"],
   );
-  assert.ok(data.needs.every((need) => need.href !== HREFS.source(sources[0]!.connection_id)));
+  assert.ok(data.needs.every((need) => need.kind === "group" || need.href !== HREFS.source(sources[0]!.connection_id)));
 
   for (const scenario of ["calm", "alarm", "decide"] as const) {
     const inputs = buildDemoInputs(scenario, HREFS);
@@ -697,7 +697,7 @@ test("a needs-you row shows age only after seven days", () => {
   assert.ok(data.needs.find((need) => need.name === "Amazon")?.syncNote?.startsWith("Last synced "));
   assert.equal(data.needs.find((need) => need.name === "Notion")?.syncNote, null);
   // Lead decision (home-pictures 1): the status words stay on the second line, capital first.
-  assert.equal(data.needs.find((need) => need.name === "Notion")?.status?.words, "Setup in progress");
+  assert.equal(data.needs.filter((need) => need.kind !== "group").find((need) => need.name === "Notion")?.status?.words, "Setup in progress");
 });
 
 test("Home names a waiting request from the app name in its grants read", () => {
@@ -1121,7 +1121,8 @@ test("a failed source in Needs you says what happens next, with the same cause s
     rendered_verdict: verdict("Can't collect", [requiredAction({ audience: "maintainer", kind: "code_fix", surface: { kind: "maintainer" }, satisfied_when: { kind: "none" } })]),
   });
   const data = buildHomeViewModel(base({ sourcePage: { hasMore: false, kind: "ok", sources: [failed] } }));
-  const need = data.needs[0]!;
+  const need = data.needs[0];
+  assert.ok(need && need.kind !== "group");
   assert.equal(need.status?.words, "Steam was not available.");
   assert.equal(need.actionLabel, "Try again");
   assert.equal(data.needs.length, 1);
@@ -1271,7 +1272,7 @@ test("Home and Data sources agree about stopped sources and explicit retry evide
   assert.equal(data.dataSources.find(row => row.name === "Retry in progress")?.status.row, 16);
 });
 
-test("Home groups multiple sources with the same action and links to Data sources", () => {
+test("Home groups multiple sources with the same action and keeps links to each source", () => {
   const sources = [statusSource(4, "Ava’s messages"), statusSource(4, "Old books", {
     connection_health: health({ last_success_at: "2026-09-01T12:00:00Z" }),
   })];
@@ -1279,7 +1280,11 @@ test("Home groups multiple sources with the same action and links to Data source
   assert.equal(data.needs.length, 1);
   assert.equal(data.title, "2 data sources need you");
   assert.equal(data.needs[0]?.name, "2 data sources need installing again.");
-  assert.equal(data.needs[0]?.actionHref, HREFS.sources);
+  const [group] = data.needs;
+  assert.ok(group?.kind === "group");
+  assert.deepEqual(group.items.map((item) => item.actionHref), [
+    HREFS.source(sources[1]!.connection_id), HREFS.source(sources[0]!.connection_id),
+  ]);
   assert.equal(data.needs[0]?.detail, "Old books and Ava’s messages");
   assert.ok(data.needs[0]?.syncNote?.startsWith("Oldest: "));
 });

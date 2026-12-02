@@ -975,3 +975,39 @@ button.rr-g-chip:focus-visible {
   margin: 0;
   font-size: var(--text-second);
 }
+
+/* Actions trail a Needs you row on desktop and have their own line on a phone. */
+.rr-g-needs {
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--radius);
+  padding-inline: var(--pad-block);
+}
+.rr-g-split .rr-g-needs + .rr-g-group { margin-top: var(--group-gap); }
+.rr-g-needs-list {
+  display: grid;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.rr-g-need-note { display: block; }
+.rr-g-need-row {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gap-tight);
+  list-style: none;
+  border-bottom: var(--hairline) solid var(--border);
+}
+.rr-g-need-row[data-menu] { padding-right: var(--need-row-menu-clearance); }
+.rr-g-need-row > .rr-g-row { flex: 1 1 var(--need-row-text-width); min-width: 0; }
+.rr-g-need-row > .rr-g-need-action { flex: none; margin: 0; max-width: 100%; }
+@media (max-width: 600px) {
+  .rr-g-need-row { padding-bottom: var(--pad-block); }
+  .rr-g-need-row[data-menu] { padding-right: 0; }
+  .rr-g-need-row > .rr-g-row { flex-basis: 100%; }
+  .rr-g-need-row[data-menu] > .rr-g-row { padding-right: var(--need-row-menu-clearance); }
+  .rr-g-need-row > .rr-g-need-action,
+  .rr-g-need-row > .rr-g-need-action > button { width: 100%; max-width: none; min-height: var(--button-large); }
+}

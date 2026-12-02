@@ -55,6 +55,15 @@ export const listScenes = [
     title: "Data sources: one source needs its program installed again",
   }),
   defineScene({
+    id: "sources-reinstall-group",
+    title: "Today and Data sources: two sources need installing again",
+    steps: [steam("a", steamRun(2)), auto("github", "b"), { uninstall: "a" }, { uninstall: "b" }, { skipSetup: true }],
+    pages: [
+      { expect: "2 data sources need installing again.", name: "home", path: "/" },
+      { expect: "2 data sources need installing again.", name: "sources", path: "/sources" },
+    ],
+  }),
+  defineScene({
     id: "history-empty",
     journey: "sync-history",
     pages: [{ expect: "Sync history", path: "/syncs" }],

@@ -4,6 +4,7 @@
 "use client";
 
 import { FilterBox } from "../components/filter-box.tsx";
+import { NeedsYou, NeedListRow, useNeedActionTone, type NeedEntry } from "../components/needs-you.tsx";
 import { PendingButton } from "../components/pending-button.tsx";
 import { Row, RowGroup } from "../components/row.tsx";
 import { Button, buttonClass } from "../components/button.tsx";
@@ -16,7 +17,6 @@ import { ConnectorMark } from "../components/connector-mark.tsx";
 import type { RunConnectorNowOptions, RunNowResult } from "./actions.ts";
 import { sourcesNeedsLabel, connectorReinstallWords } from "../lib/source-status-words.ts";
 import { NEED_ORDER, needGroupLine, needGroupNames } from "../lib/need-groups.ts";
-import type { NeedKind } from "../lib/need-groups.ts";
 import { CONTINUE_SETUP_LABEL, VIEW_SYNC_LABEL } from "./sources-copy.ts";
 import { RETRY_AFTER_FAILURE_LABEL } from "../lib/sync-cause.ts";
 import { SourceRowStatus } from "./source-row-status.tsx";
@@ -110,11 +110,7 @@ export function SourcesView({
 
 
         {needsRows.length > 0 ? (
-          <div className="rr-s-needs-you">
-            <RowGroup label={sourcesNeedsLabel(pagingInPlay ? null : needsRows.length)}>
-              <NeedsYouLines rows={needsRows} flat={!!query} rowProps={rowProps} />
-            </RowGroup>
-          </div>
+          <NeedsYou entries={sourceNeedsEntries(needsRows, !!query, rowProps)} label={sourcesNeedsLabel(pagingInPlay ? null : needsRows.length)} />
         ) : null}
         {otherRows.length > 0 || (needsRows.length === 0 && (setupAttempts.length === 0 || !!query)) ? (
           <RowGroup>
@@ -167,46 +163,22 @@ function PageBanner({ duplicate, needsInstall, runtimeAdvisory, updatesReady, up
   return duplicate;
 }
 
-/**
- * "Needs you", grouped by what the person must do, the way Home's Today groups it. A kind with
- * one data source is its own row; a kind with several is one line (count and first names) that
- * opens to its rows. The first line's action is the only filled button on the page.
- */
-function NeedsYouLines({ rows, flat, rowProps }: { rows: SourceInstanceView[]; flat: boolean; rowProps: RowProps }) {
-  const [open, setOpen] = useState<NeedKind | null>(null);
-  const groups = NEED_ORDER.map((kind) => ({ kind, items: rows.filter((instance) => instance.needKind === kind) })).filter((group) => group.items.length > 0);
-  return (
-    <ul className="rr-s-list">
-      {groups.map((group, index) => {
-        if (flat || group.items.length === 1) {
-          return group.items.map((instance, at) => (
-            <SourceRow instance={instance} key={instance.id} primary={index === 0 && at === 0} {...rowProps} />
-          ));
-        }
-        const expanded = open === group.kind;
-        const filled = index === 0;
-        return (
-          <li className="rr-s-need-group" data-need-kind={group.kind} key={group.kind}>
-            <Row
-              action={<Button onClick={() => setOpen(expanded ? null : group.kind)} tone={filled ? "filled" : "outlined"} type="button">{expanded ? "Hide" : "Review"}</Button>}
-              expanded={expanded}
-              name={needGroupLine(group.kind, group.items.length, group.items.every((instance) => instance.lastRunFailed))}
-              onClick={() => setOpen(expanded ? null : group.kind)}
-              second={needGroupNames(group.items.map((instance) => instance.rowTitle))}
-            >
-              {expanded ? (
-                <ul className="rr-s-list">
-                  {group.items.map((instance) => (
-                    <SourceRow instance={instance} key={instance.id} {...rowProps} />
-                  ))}
-                </ul>
-              ) : null}
-            </Row>
-          </li>
-        );
-      })}
-    </ul>
-  );
+function sourceNeedsEntries(rows: SourceInstanceView[], flat: boolean, rowProps: RowProps): NeedEntry[] {
+  return NEED_ORDER.flatMap((kind): NeedEntry[] => {
+    const sources = rows.filter((instance) => instance.needKind === kind);
+    const items = sources.map((instance) => ({
+      id: instance.id,
+      row: <SourceRow instance={instance} {...rowProps} />,
+    }));
+    if (flat || sources.length < 2) return items;
+    return [{
+      id: kind,
+      kind,
+      name: needGroupLine(kind, sources.length, sources.every((instance) => instance.lastRunFailed)),
+      names: needGroupNames(sources.map((instance) => instance.rowTitle)),
+      items,
+    }];
+  });
 }
 
 function SourceRow({
@@ -217,10 +189,8 @@ function SourceRow({
   resumeScheduleAction,
   revokeAction,
   runNowAction,
-  primary = false,
   continueSetup = false,
 }: {
-  primary?: boolean;
   continueSetup?: boolean;
   instance: SourceInstanceView;
   interactive: boolean;
@@ -259,13 +229,12 @@ function SourceRow({
     });
   }, [instance.connectionId, instance.connectorId, instance.connectorInstanceId, instance.detailHref, instance.displayName, router, runNowAction]);
   return (
-    <li className="rr-s-shared-row" data-source-row={instance.id}>
+    <NeedListRow menu sourceId={instance.id}>
       <Row href={instance.detailHref} showChevron={false} name={instance.rowTitle}
         mark={<ConnectorMark connectorId={instance.connectorId} icon={instance.icon} name={instance.displayName} />}
         second={<>{instance.rowLabel ? <span className="rr-s-row__label">{instance.rowLabel}</span> : null}<SourceRowStatus instance={instance} /></>}
         time={instance.recordsLabel === "—" || instance.recordsLabel.includes("not checked") ? undefined : `${instance.recordsLabel} record${instance.totalRecords === 1 ? "" : "s"}`} />
-      {continueSetup ? <Link className={`${buttonClass({ tone: "outlined" })} rr-s-row__action`} href={instance.detailHref}>{CONTINUE_SETUP_LABEL}</Link> : instance.statusWords.needsYou || (instance.statusWords.row === 16 && instance.statusWords.action?.label === RETRY_AFTER_FAILURE_LABEL) ? <RowAction
-        primary={primary}
+      {continueSetup ? <Link className={`${buttonClass({ tone: "outlined" })} rr-g-need-action`} href={instance.detailHref}>{CONTINUE_SETUP_LABEL}</Link> : instance.statusWords.needsYou || (instance.statusWords.row === 16 && instance.statusWords.action?.label === RETRY_AFTER_FAILURE_LABEL) ? <RowAction
         instance={instance}
         interactive={interactive}
         pending={pending}
@@ -291,12 +260,11 @@ function SourceRow({
           {pending ? " Starting…" : null}
         </p>
       ) : null}
-    </li>
+    </NeedListRow>
   );
 }
 
-function RowAction({ primary, instance, interactive, pending, onSync, resumeAction, resumeScheduleAction }: {
-  primary?: boolean;
+function RowAction({ instance, interactive, pending, onSync, resumeAction, resumeScheduleAction }: {
   instance: SourceInstanceView;
   interactive: boolean;
   pending: boolean;
@@ -304,22 +272,22 @@ function RowAction({ primary, instance, interactive, pending, onSync, resumeActi
   resumeAction: FormAction;
   resumeScheduleAction: FormAction;
 }) {
+  const tone = useNeedActionTone();
   const action = instance.statusWords.action;
 
   if (!action) return null;
   // DIRECTION.md, Values said a row's button is outlined. Changed (closing judge, round 6): a needed
   // action is the filled one and "Add a data source" goes quiet (lib/action-emphasis.ts).
-  const tone = primary ? "filled" : "outlined";
   if (action.kind === "sync_now" || action.kind === "retry_first_sync") {
     return (
-      <Button className="rr-s-row__action" disabled={!interactive || pending || instance.isRunning} onClick={onSync} type="button" tone={tone}>
+      <Button className="rr-g-need-action" disabled={!interactive || pending || instance.isRunning} onClick={onSync} type="button" tone={tone}>
         {pending ? "Starting…" : action.label}
       </Button>
     );
   }
   if (action.kind === "resume" && instance.connectionId) {
     return (
-      <form action={resumeAction} className="rr-s-row__action-form">
+      <form action={resumeAction} className="rr-g-need-action">
         <input name="connection_id" type="hidden" value={instance.connectionId} />
         <PendingButton disabled={!interactive} type="submit" tone={tone} pendingLabel="Working…">{action.label}</PendingButton>
       </form>
@@ -327,7 +295,7 @@ function RowAction({ primary, instance, interactive, pending, onSync, resumeActi
   }
   if (action.kind === "server_cta" && instance.primaryVerdictAction?.kind === "reattach_schedule" && instance.connectionId) {
     return (
-      <form action={resumeScheduleAction} className="rr-s-row__action-form">
+      <form action={resumeScheduleAction} className="rr-g-need-action">
         <input name="connector_id" type="hidden" value={instance.connectorId} />
         <input name="connection_id" type="hidden" value={instance.connectionId} />
         <PendingButton disabled={!interactive} type="submit" tone={tone} pendingLabel="Working…">{action.label}</PendingButton>
@@ -335,11 +303,11 @@ function RowAction({ primary, instance, interactive, pending, onSync, resumeActi
     );
   }
   if (action.kind === "server_cta" && instance.codeEntryHref) {
-    return <Link className={`${buttonClass({ tone })} rr-s-row__action`} href={instance.codeEntryHref}>{action.label}</Link>;
+    return <Link className={`${buttonClass({ tone })} rr-g-need-action`} href={instance.codeEntryHref}>{action.label}</Link>;
   }
   if (action.kind === "set_up_again") {
     return (
-      <Link className={`${buttonClass({ tone })} rr-s-row__action`} href={`/sources/add?source_q=${encodeURIComponent(instance.connectorId)}`}>
+      <Link className={`${buttonClass({ tone })} rr-g-need-action`} href={`/sources/add?source_q=${encodeURIComponent(instance.connectorId)}`}>
         {action.label}
       </Link>
     );
@@ -347,13 +315,13 @@ function RowAction({ primary, instance, interactive, pending, onSync, resumeActi
   if (action.kind === "server_cta" && instance.primaryVerdictAction?.ownerRunnable &&
       (instance.primaryVerdictAction.kind === "refresh_now" || instance.primaryVerdictAction.kind === "retry_gap")) {
     return (
-      <Button className="rr-s-row__action" disabled={!interactive || pending || instance.isRunning} onClick={onSync} type="button" tone={tone}>
+      <Button className="rr-g-need-action" disabled={!interactive || pending || instance.isRunning} onClick={onSync} type="button" tone={tone}>
         {pending ? "Starting…" : action.label}
       </Button>
     );
   }
   return (
-    <Link className={`${buttonClass({ tone })} rr-s-row__action`} href={instance.detailHref}>
+    <Link className={`${buttonClass({ tone })} rr-g-need-action`} href={instance.detailHref}>
       {action.label}
     </Link>
   );
