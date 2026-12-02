@@ -1,0 +1,33 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+// A stopped background service: the desktop app offers Restart; elsewhere the page says what to do.
+import assert from "node:assert/strict";
+import test from "node:test";
+import * as React from "react";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { DiagnosticsContext, ErrorNotice, RecoveryContext, type Recover, ReachabilityFailure, toDisplayError } from "./diagnostics.tsx";
+import { publicError } from "./reachability-errors.ts";
+
+Object.assign(globalThis, { React });
+
+const error = toDisplayError(new ReachabilityFailure(publicError("host_supervisor_unavailable")), "load");
+const noop = () => {};
+const recover = (onRestart?: () => void): Recover => ({ onRefresh: noop, onTryAgain: noop, onTryAnotherWay: noop, request: (async () => ({ ok: false })) as unknown as Recover["request"], ...(onRestart ? { onRestart } : {}) });
+
+test("desktop: a stopped background service offers Restart DataConnect and no quit-and-reopen sentence", () => {
+  const html = renderToStaticMarkup(createElement(RecoveryContext.Provider, { value: recover(noop) }, createElement(ErrorNotice, { error })));
+  assert.match(html, />Restart DataConnect</);
+  assert.doesNotMatch(html, /Quit and reopen/);
+});
+
+test("anywhere else: no restart button, and the sentence says what to do", () => {
+  const html = renderToStaticMarkup(createElement(RecoveryContext.Provider, { value: recover() }, createElement(ErrorNotice, { error })));
+  assert.doesNotMatch(html, /Restart DataConnect/);
+  assert.match(html, /Quit and reopen DataConnect\./);
+});
+
+test("on a technical page the page's own support button is the only one", () => {
+  const html = renderToStaticMarkup(createElement(DiagnosticsContext.Provider, { value: { appVersion: "1", technical: true } }, createElement(ErrorNotice, { error })));
+  assert.doesNotMatch(html, /Copy details for support/);
+});

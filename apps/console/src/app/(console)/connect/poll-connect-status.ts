@@ -20,7 +20,8 @@ export function startConnectPolling<T>({
 }: {
   read: (signal: AbortSignal) => Promise<T>;
   onStatus: (status: T) => boolean;
-  onError: () => void;
+  /** Return "stop" to end polling (the failure cannot recover by asking again). */
+  onError: (error: unknown) => "stop" | undefined;
   visibility: Visibility;
 }): () => void {
   const started = Date.now();
@@ -65,11 +66,14 @@ export function startConnectPolling<T>({
         return;
       }
       delay = Math.min(MAX_DELAY_MS, Math.max(INTERVAL_MS, (Date.now() - at) * 2));
-    } catch {
+    } catch (error) {
       if (stopped || abandoned === mine) {
         return;
       }
-      onError();
+      if (onError(error) === "stop") {
+        stop();
+        return;
+      }
       delay = Math.min(MAX_DELAY_MS, Math.max(delay * 2, (Date.now() - at) * 2));
     } finally {
       clearTimeout(deadline);

@@ -33,7 +33,7 @@ export const redesignScenes = [
     title: "Connect ChatGPT: a real request waits for review",
     publicOrigin,
     steps: [steam("a", steamRun(2)), { request: { as: "r", client: "ChatGPT", source: "steam", streams: ["owned_games"] } }],
-    pages: assistantPage("Review the request"),
+    pages: assistantPage("See what it wants to read"),
   }),
   ...([
     ["approved", "approved", "ChatGPT can read your data now"],

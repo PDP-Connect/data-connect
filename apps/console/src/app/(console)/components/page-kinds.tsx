@@ -20,6 +20,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { type ListGroupData, RowGroups } from "./row.tsx";
+import { SupportCopy } from "./support-copy.tsx";
 import { TechnicalDetailsLink } from "./technical-details-link.tsx";
 
 export type Crumb = { href?: string; label: string };
@@ -135,8 +136,13 @@ export function CheckPage({ verdict, ...rest }: Common & { verdict?: ReactNode }
  * The page "Technical details" opens: ids, raw answers and logs for whoever is helping with a problem.
  * Its own shape: the trail back to its owner, groups of rows and raw values (monospace, folds allowed).
  */
-export function TechnicalPage(props: Common & { mark?: ReactNode }) {
-  return <PageFrame kind="technical" {...props} />;
+export function TechnicalPage({ children, ...props }: Common & { mark?: ReactNode }) {
+  return (
+    <PageFrame kind="technical" {...props}>
+      <SupportCopy kind="technical_details" />
+      {children}
+    </PageFrame>
+  );
 }
 
 /** A page to read, not to act on (Privacy): the head, then prose at reading width. */
