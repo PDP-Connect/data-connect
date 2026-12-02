@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -664,6 +665,7 @@ async function assertConnectorEmittedDetailGapRoundTrip({
     reason: "upstream_pressure",
     record_key: "conv_deferred",
     retryable: true,
+    status: "pending",
     stream: "messages",
     type: "DETAIL_GAP",
   };
@@ -1875,6 +1877,7 @@ test(
         reason: "upstream_pressure",
         record_key: "conv_1",
         retryable: true,
+        status: "pending",
         stream: "conversations",
         type: "DETAIL_GAP",
       },
@@ -2572,6 +2575,7 @@ test(
         record_key: orderId,
         reference_only: true,
         retryable: true,
+        status: "pending",
         stream: "order_items",
         type: "DETAIL_GAP",
       },
@@ -2646,6 +2650,7 @@ test(
         record_key: orderId,
         reference_only: true,
         retryable: true,
+        status: "pending",
         stream: "order_items",
         type: "DETAIL_GAP",
       },
@@ -3634,7 +3639,7 @@ test(
   })
 );
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 
 if (POSTGRES_URL) {
   test("Postgres store refuses to requeue too_large even when --reason=too_large is named explicitly", async () => {
@@ -4353,18 +4358,16 @@ test(
         async listPendingGaps(): Promise<MockGap[]> {
           return [];
         },
+        // An unleased connector recovery claim goes through the atomic connector-origin
+        // operation; the generic `markGapStatus` is reserved for trusted internal callers.
         // biome-ignore lint/suspicious/useAwait: async test doubles retain the Promise-returning dependency contract and its microtask timing.
-        async markGapStatus(
-          gapId: string,
-          status: string,
-          options: MockMarkGapStatusCall["options"]
-        ): Promise<MockGap> {
-          statusCalls.push({ gapId, options, status });
+        async markConnectorGapRecovered(gapId: string, options: MockMarkGapStatusCall["options"]): Promise<MockGap> {
+          statusCalls.push({ gapId, options, status: "recovered" });
           return {
             gap_id: gapId,
             reason: "rate_limited",
             record_key: "conv_1",
-            status,
+            status: "recovered",
             stream: "messages",
           };
         },
@@ -4431,6 +4434,10 @@ test(
     const { connectorPath, cleanup } = createConnector([
       {
         detail_locator: { conversation_id: "conv_1" },
+        reason: "temporary_unavailable",
+        record_key: "conv_1",
+        retryable: true,
+        status: "pending",
         stream: "conversations",
         type: "DETAIL_GAP",
       },
@@ -4549,6 +4556,7 @@ test(
           reason: "upstream_pressure",
           record_key: "conv_1",
           retryable: true,
+          status: "pending",
           stream: "conversations",
           type: "DETAIL_GAP",
         },

@@ -4,7 +4,7 @@
 /**
  * Discriminating end-to-end journey test for the Netflix Export connector's
  * generic manual-upload wiring: catalog visibility -> owner upload -> a
- * connection-scoped import binding on disk in the exact shape the connector
+ * run-specific import set on disk in the exact shape the connector
  * runtime reads (see connectors/netflix_export/index.ts findUploadedArtifact
  * and NETFLIX_EXPORT_DIR). Mirrors the Google Maps/WhatsApp coverage in
  * manual-upload-draft-connection-route.test.ts but scoped to Netflix so a
@@ -16,7 +16,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { readPolyfillManifests } from "@pdpp/polyfill-connectors/manifests";
+import { readShippedManifests } from "./helpers/shipped-manifests.ts";
 
 import { getDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
@@ -136,7 +136,7 @@ async function fetchJson(url: string | URL, opts: RequestInit = {}): Promise<Jso
 }
 
 function loadManifest(name: string): unknown {
-  const entry = readPolyfillManifests().find((candidate) => candidate.file === `${name}.json`);
+  const entry = readShippedManifests().find((candidate) => candidate.file === `${name}.json`);
   if (!entry) {
     throw new Error(`no polyfill manifest found for ${name}.json`);
   }
@@ -194,6 +194,7 @@ async function createDraft(
 
 interface ManualUploadBody {
   accepted_file_extensions?: string[];
+  batch_id?: string;
   connection_id?: string | null;
   connector_id?: string;
   next_step?: { kind?: string };
@@ -291,11 +292,8 @@ test("Netflix Export owner upload of a raw ViewingActivity.csv creates a connect
     const connectionId = createdBody.connection_id;
     assert.ok(connectionId?.startsWith("cin_"), "draft has a connection_id");
 
-    // Binding-authority proof: NETFLIX_EXPORT_DIR points at exactly the
-    // directory the connector runtime's findUploadedArtifact() scans, and
-    // the uploaded bytes are written flat there under their original name --
-    // the same on-disk contract exercised by
-    // connectors/netflix_export/integration.test.ts's subprocess run.
+    // The binding declares the runtime variable. The upload keeps its original
+    // name directly in the directory for the run that will read this set.
     const row = getDb()
       .prepare(
         `SELECT source_kind, source_binding_key, source_binding_json
@@ -314,8 +312,9 @@ test("Netflix Export owner upload of a raw ViewingActivity.csv creates a connect
     assert.equal(binding.kind, "manual_upload_draft");
     assert.equal(binding.import_dir_env_var, "NETFLIX_EXPORT_DIR");
     assert.ok(binding.import_dir.startsWith(join(tmp, "imports", "netflix-export")), binding.import_dir);
+    assert.ok(createdBody.batch_id);
     assert.equal(
-      readFileSync(join(binding.import_dir, "ViewingActivity.csv"), "utf8"),
+      readFileSync(join(tmp, "imports", "_sets", createdBody.batch_id, "ViewingActivity.csv"), "utf8"),
       VIEWING_ACTIVITY_CSV,
       "uploaded bytes must land exactly where the connector runtime's flat-file discovery reads them"
     );
@@ -323,7 +322,7 @@ test("Netflix Export owner upload of a raw ViewingActivity.csv creates a connect
 });
 
 test("Netflix Export owner upload of the official getmyinfo zip archive validates and binds", async () => {
-  await withServer(async ({ asUrl }) => {
+  await withServer(async ({ asUrl, tmp }) => {
     await registerConnector(asUrl, "netflix_export");
     const cookie = await login(asUrl);
 
@@ -338,12 +337,8 @@ test("Netflix Export owner upload of the official getmyinfo zip archive validate
     assert.equal(createdBody.validation?.detected_format, "viewing_activity_zip");
     assert.equal(createdBody.validation?.estimated_records, 2);
 
-    const connectionId = createdBody.connection_id;
-    const row = getDb()
-      .prepare("SELECT source_binding_json FROM connector_instances WHERE connector_instance_id = ?")
-      .get(connectionId) as { source_binding_json: string };
-    const binding = JSON.parse(row.source_binding_json) as { import_dir: string };
-    const uploadedZip = readFileSync(join(binding.import_dir, "netflix-report.zip"));
+    assert.ok(createdBody.batch_id);
+    const uploadedZip = readFileSync(join(tmp, "imports", "_sets", createdBody.batch_id, "netflix-report.zip"));
     assert.equal(uploadedZip.length, zip.length, "uploaded zip bytes must be written verbatim");
   });
 });

@@ -13,6 +13,8 @@ import { rebuildConnectorSummaryEvidence } from "../server/connector-summary-rea
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import {
   type CollectionReportEntry,
+  type ConnectorRunSummary,
+  sourceWorkForUnknownFailure,
   getConnectorSummaryForRoute,
   invalidateConnectorSummariesCache,
   listConnectorSummaries,
@@ -1825,7 +1827,7 @@ test(
   })
 );
 
-// ChatGPT-shaped case (Tim's live symptom): a connector that is BOTH
+// ChatGPT-shaped case (a live symptom): a connector that is BOTH
 // static-secret-capable AND browser-bound, enrolled with a `browser_collector`
 // binding, with no stored credential. The steady-state repair the owner is
 // routed to MUST be a durable credential reauth/capture action — NOT a
@@ -1969,14 +1971,14 @@ test(
   "ChatGPT-shaped browser_collector connection with no credential does NOT project credential_required (binding-first: session repair, not static-secret capture)",
   withTmpDb(async () => {
     seedBrowserBoundStaticSecretConnector();
-    // Mirror the live dondochaka shape exactly: source_kind is `account`, and the
+    // Mirror the live janedoe shape exactly: source_kind is `account`, and the
     // browser_collector fact lives in source_binding.kind (not source_kind). This
     // connection logs in via the browser session (e.g. Google SSO), so an absent
     // credential row is normal — NOT a "capture a username/password" repair need.
     await seedInstance({
       connectorId: CHATGPT_SHAPED_CONNECTOR_ID,
       connectorInstanceId: CHATGPT_SHAPED_INSTANCE_ID,
-      displayName: "ChatGPT - dondochaka-like",
+      displayName: "ChatGPT - janedoe-like",
       sourceBinding: { device: "personal", kind: "browser_collector" },
       sourceBindingKey: "browser-static-secret",
       sourceKind: "account",
@@ -2009,15 +2011,27 @@ test(
   })
 );
 
-// Collection Profile 0.2.0 §5.11: binding capability does not prove sign-in rejection.
+// Live wedge regression (janedoe, cin_3f6a8c1e5d9b2047a6c0e8d4): after an
+// attended browser-session repair times out, the next scheduled run's
+// DOM/API auth probe reports a definitive auth failure (401/unauthorized)
+// wrapped in ChatGPT's `_session_failed` terminal-error prefix. The known-gap
+// classifier flattens this to the generic "credential_rejected" reason
+// literal, which — matched only against MESSAGE TEXT — would route to
+// stored-credential capture. This connection has no credential row at all
+// (`credential === null`) and IS browser-session-bound
+// (`browserSessionRepairCapable === true`): the durable connection-binding
+// authority in `credentialsValidCondition` (connection-health.ts) must win
+// over that generic message-text classification and route to browser-session
+// repair instead, per reference-connection-health's connection-binding-scoped
+// stored-credential-presence rule.
 test(
-  "browser_collector binding and connector auth claims do not manufacture a reauth action",
+  "ChatGPT-shaped browser_collector connection with no credential row: a connector-reported 401 gap routes to no credential repair, neither stored_credential nor browser_session (Section 5.11)",
   withTmpDb(async () => {
     seedBrowserBoundStaticSecretConnector();
     await seedInstance({
       connectorId: CHATGPT_SHAPED_CONNECTOR_ID,
       connectorInstanceId: CHATGPT_SHAPED_INSTANCE_ID,
-      displayName: "ChatGPT - browser auth claims",
+      displayName: "ChatGPT - janedoe-like",
       sourceBinding: { device: "personal", kind: "browser_collector" },
       sourceBindingKey: "browser-static-secret",
       sourceKind: "account",
@@ -2060,25 +2074,37 @@ test(
     const scoped = await getConnectorSummaryForRoute(CHATGPT_SHAPED_INSTANCE_ID);
     assert.ok(scoped, "the browser_collector connection projects a summary");
 
+    // Collection Profile Section 5.11: the `refresh_credentials` hint and the
+    // "apiFetch got 401" text in the gap are connector claims. Neither proves a
+    // credential was rejected, and this connection has no runtime credential
+    // rejection, so no credential repair of either kind is projected. The gap
+    // still shows as a failed run and as a coverage gap.
     const credentials = scoped.connection_health.conditions?.find((c) => c.type === "CredentialsValid");
     assert.equal(credentials?.status, "unknown");
-    assert.equal(credentials?.remediation, null);
-    assert.equal(
-      scoped.rendered_verdict.required_actions.find((action) => action.kind === "reauth"),
-      undefined,
-      "connector text and hints do not justify reconnecting this browser binding"
+    assert.equal(credentials?.reason, CONNECTION_CONDITION_REASONS.CREDENTIALS_NOT_PROBED);
+    assert.equal(credentials?.remediation, null, "a connector-reported 401 must not route to any credential repair");
+    assert.notEqual(
+      credentials?.reason,
+      CONNECTION_CONDITION_REASONS.CREDENTIAL_REJECTED,
+      "a connector-reported 401 must not collapse to credential_rejected"
     );
-
-    // A failed collection remains idle without diagnosing invalid credentials.
-    assert.equal(scoped.connection_health.axes.attention, "none", "no open attention from connector auth claims");
+    assert.equal(
+      scoped.connection_health.conditions?.find((c) => c.type === "CollectionSucceeded")?.status,
+      "false",
+      "the failed run is still reported"
+    );
+    assert.equal(
+      scoped.rendered_verdict.required_actions.filter((action) => action.kind === "reauth").length,
+      0,
+      "no reauth action is derived from connector text"
+    );
+    assert.equal(scoped.connection_health.axes.attention, "none", "no open attention");
     assert.equal(scoped.connection_health.badges.syncing, false, "no active run is in flight");
     assert.doesNotMatch(
       scoped.rendered_verdict.progress.headline,
       COLLECTING_PATTERN,
-      "idle blocked connection must not claim active collection"
+      "an idle connection must not claim active collection"
     );
-    const reauthActions = scoped.rendered_verdict.required_actions.filter((action) => action.kind === "reauth");
-    assert.equal(reauthActions.length, 0, "auth claims do not create a required repair action");
   })
 );
 
@@ -2319,8 +2345,8 @@ test(
 // `--device-label`. Nothing ever composed the connector name into it, so naming
 // depended entirely on what the client happened to send:
 //
-//     peregrine Codex   | codex    <- owner typed the connector name by hand
-//     peregrine         | signal   <- owner forgot; the row said nothing about
+//     workstation Codex   | codex    <- owner typed the connector name by hand
+//     workstation         | signal   <- owner forgot; the row said nothing about
 //                                     WHAT it collects (owner: "it should have
 //                                     been called 'signal' then")
 //
@@ -2335,9 +2361,9 @@ test(
     // The Signal-shaped case: the owner typed only a hostname.
     await seedInstance({
       connectorInstanceId: WORK_INSTANCE_ID,
-      displayName: "peregrine",
-      sourceBinding: { device: "peregrine", kind: "local_device" },
-      sourceBindingKey: "peregrine",
+      displayName: "workstation",
+      sourceBinding: { device: "workstation", kind: "local_device" },
+      sourceBindingKey: "workstation",
       sourceKind: "local_device",
     });
     const rows = (await listConnectorSummaries()).filter((row) => row.connector_id === CONNECTOR_ID);
@@ -2345,7 +2371,7 @@ test(
     assert.ok(row);
     assert.equal(
       row.display_name,
-      "peregrine Connection First Records",
+      "workstation Connection First Records",
       "a device row must identify both its device and its connector"
     );
     // The connector-type name stays a separate field — this composes for
@@ -2358,18 +2384,18 @@ test(
   "B8: a device label that already names the connector is not duplicated",
   withTmpDb(async () => {
     seedConnector();
-    // The "peregrine Codex" case: the owner already typed the connector name.
+    // The "workstation Codex" case: the owner already typed the connector name.
     await seedInstance({
       connectorInstanceId: WORK_INSTANCE_ID,
-      displayName: "peregrine Connection First Records",
-      sourceBinding: { device: "peregrine", kind: "local_device" },
-      sourceBindingKey: "peregrine",
+      displayName: "workstation Connection First Records",
+      sourceBinding: { device: "workstation", kind: "local_device" },
+      sourceBindingKey: "workstation",
       sourceKind: "local_device",
     });
     const rows = (await listConnectorSummaries()).filter((row) => row.connector_id === CONNECTOR_ID);
     const row = rows.find((r) => r.connector_instance_id === WORK_INSTANCE_ID);
     assert.ok(row);
-    assert.equal(row.display_name, "peregrine Connection First Records");
+    assert.equal(row.display_name, "workstation Connection First Records");
   })
 );
 
@@ -2379,15 +2405,15 @@ test(
     seedConnector();
     await seedInstance({
       connectorInstanceId: WORK_INSTANCE_ID,
-      displayName: "peregrine connection-first-records",
-      sourceBinding: { device: "peregrine", kind: "local_device" },
-      sourceBindingKey: "peregrine",
+      displayName: "workstation connection-first-records",
+      sourceBinding: { device: "workstation", kind: "local_device" },
+      sourceBindingKey: "workstation",
       sourceKind: "local_device",
     });
     const rows = (await listConnectorSummaries()).filter((row) => row.connector_id === CONNECTOR_ID);
     const row = rows.find((r) => r.connector_instance_id === WORK_INSTANCE_ID);
     assert.ok(row);
-    assert.equal(row.display_name, "peregrine connection-first-records");
+    assert.equal(row.display_name, "workstation connection-first-records");
   })
 );
 
@@ -2419,8 +2445,8 @@ test(
     await seedInstance({
       connectorInstanceId: WORK_INSTANCE_ID,
       displayName: "",
-      sourceBinding: { device: "peregrine", kind: "local_device" },
-      sourceBindingKey: "peregrine",
+      sourceBinding: { device: "workstation", kind: "local_device" },
+      sourceBindingKey: "workstation",
       sourceKind: "local_device",
     });
     const rows = (await listConnectorSummaries()).filter((row) => row.connector_id === CONNECTOR_ID);
@@ -2441,7 +2467,7 @@ test(
     await seedInstance({
       connectorInstanceId: WORK_INSTANCE_ID,
       displayName: "",
-      sourceBinding: { kind: "static_secret", verified_identity: "gezalsatx@yahoo.com" },
+      sourceBinding: { kind: "static_secret", verified_identity: "jane.doe@example.com" },
       sourceBindingKey: "identity_a",
       sourceKind: "account",
     });
@@ -2457,7 +2483,7 @@ test(
     const b = rows.find((r) => r.connector_instance_id === PERSONAL_INSTANCE_ID);
     assert.ok(a);
     assert.ok(b);
-    assert.equal(a.display_name, "Connection First Records - gezalsatx@yahoo.com");
+    assert.equal(a.display_name, "Connection First Records - jane.doe@example.com");
     assert.equal(b.display_name, "Connection First Records - owner@example.com");
     assert.notEqual(a.display_name, b.display_name, "two accounts of one connector must never render identically");
   })
@@ -2470,14 +2496,14 @@ test(
     await seedInstance({
       connectorInstanceId: WORK_INSTANCE_ID,
       displayName: "Shopping",
-      sourceBinding: { kind: "static_secret", verified_identity: "gezalsatx@yahoo.com" },
+      sourceBinding: { kind: "static_secret", verified_identity: "jane.doe@example.com" },
       sourceBindingKey: "identity_a",
       sourceKind: "account",
     });
     const rows = (await listConnectorSummaries()).filter((row) => row.connector_id === CONNECTOR_ID);
     const row = rows.find((r) => r.connector_instance_id === WORK_INSTANCE_ID);
     assert.ok(row);
-    assert.equal(row.display_name, "Shopping - gezalsatx@yahoo.com", "the owner's own name is preserved, not replaced");
+    assert.equal(row.display_name, "Shopping - jane.doe@example.com", "the owner's own name is preserved, not replaced");
   })
 );
 
@@ -2487,15 +2513,15 @@ test(
     seedConnector();
     await seedInstance({
       connectorInstanceId: WORK_INSTANCE_ID,
-      displayName: "Amazon gezalsatx@yahoo.com",
-      sourceBinding: { kind: "static_secret", verified_identity: "gezalsatx@yahoo.com" },
+      displayName: "Amazon jane.doe@example.com",
+      sourceBinding: { kind: "static_secret", verified_identity: "jane.doe@example.com" },
       sourceBindingKey: "identity_a",
       sourceKind: "account",
     });
     const rows = (await listConnectorSummaries()).filter((row) => row.connector_id === CONNECTOR_ID);
     const row = rows.find((r) => r.connector_instance_id === WORK_INSTANCE_ID);
     assert.ok(row);
-    assert.equal(row.display_name, "Amazon gezalsatx@yahoo.com");
+    assert.equal(row.display_name, "Amazon jane.doe@example.com");
   })
 );
 
@@ -2526,3 +2552,124 @@ test(
     );
   })
 );
+
+// Real store -> real projection (`listConnectorSummaries` /
+// `getConnectorSummaryForRoute`): a connection whose ONLY pending losses are
+// permanent (`retryable: false`) must keep the loss VISIBLE (terminal_gap, not
+// healthy, not resumable) while every recovery-derived backlog field —
+// pending, pending_other and the retry floor `next_attempt_at` — excludes it, so
+// the console's `hasRecoverableWork` cannot offer a retry. This is the state
+// that feeds `source-recovery-state`; rendered-state proof is separate.
+interface PermanentSeedStore {
+  upsertPendingGap: (input: Record<string, unknown>) => Promise<unknown>;
+}
+
+test(
+  "a permanent-only backlog stays visible as terminal_gap and exposes no recoverable work or retry floor",
+  withTmpDb(async () => {
+    seedConnector();
+    await seedInstances({ sourceKind: "manual" });
+    const store = getTestDetailGapStore() as unknown as PermanentSeedStore;
+    const future = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+    const base = {
+      connectorId: CONNECTOR_ID,
+      connectorInstanceId: WORK_INSTANCE_ID,
+      grantId: "grant_1",
+      stream: "files",
+    };
+    await store.upsertPendingGap({
+      ...base,
+      nextAttemptAfter: future,
+      reason: "source_unrepresentable",
+      recordKey: "lost_1",
+      retryable: false,
+    });
+    // A pressure-looking reason with an explicit false must not become a pressure backlog either.
+    await store.upsertPendingGap({
+      ...base,
+      nextAttemptAfter: future,
+      reason: "rate_limited",
+      recordKey: "lost_2",
+      retryable: false,
+    });
+
+    for (const [view, summary] of [
+      ["list", (await listConnectorSummaries()).find((row) => row.connector_instance_id === WORK_INSTANCE_ID)],
+      ["detail", await getConnectorSummaryForRoute(WORK_INSTANCE_ID)],
+    ] as const) {
+      assert.ok(summary, `the ${view} view projects a summary`);
+      const backlog = summary.connection_health.detail_gap_backlog;
+      assert.ok(backlog, "a readable store yields a rollup");
+      assert.equal(backlog.pending, 0);
+      assert.equal(backlog.pending_other, 0);
+      assert.equal(backlog.next_attempt_at, null, "a permanent gap's floor is not a retry time");
+      assert.equal(backlog.max_attempt_count, 0);
+
+      const files = collectionReportByStream(summary.collection_report).files;
+      assert.ok(files, "the stream is still reported");
+      assert.equal(files.coverage_condition, "terminal_gap", `the loss stays visible (${view} view)`);
+      assert.notEqual(files.forward_disposition, "resumable");
+      assert.equal(summary.connection_health.axes.coverage, "terminal_gap");
+      assert.notEqual(summary.connection_health.state, "healthy");
+      assert.notEqual(summary.rendered_verdict.pill.label, "Healthy");
+      assert.equal(
+        JSON.stringify(summary.connection_health).includes("retry_by_runtime"),
+        false,
+        "no retry_by_runtime remediation is offered for permanent loss"
+      );
+    }
+  })
+);
+
+test(
+  "a mixed permanent + transient backlog keeps retryable_gap priority and counts only the transient work",
+  withTmpDb(async () => {
+    seedConnector();
+    await seedInstances({ sourceKind: "manual" });
+    const store = getTestDetailGapStore() as unknown as PermanentSeedStore;
+    const base = {
+      connectorId: CONNECTOR_ID,
+      connectorInstanceId: WORK_INSTANCE_ID,
+      grantId: "grant_1",
+      stream: "files",
+    };
+    await store.upsertPendingGap({ ...base, reason: "source_unrepresentable", recordKey: "lost", retryable: false });
+    await store.upsertPendingGap({ ...base, reason: "upstream_pressure", recordKey: "later", retryable: true });
+
+    const summary = await getConnectorSummaryForRoute(WORK_INSTANCE_ID);
+    assert.ok(summary);
+    assert.equal(summary.connection_health.detail_gap_backlog?.pending, 1);
+    const files = collectionReportByStream(summary.collection_report).files;
+    assert.ok(files);
+    assert.equal(files.coverage_condition, "retryable_gap");
+    assert.equal(files.pending_detail_gaps, 1);
+  })
+);
+
+
+test("source summaries project the scheduler failure streak", withTmpDb(async () => {
+  seedConnector();
+  await seedInstances({ sourceKind: "account" });
+  const insert = getDb().prepare("INSERT INTO run_history (connector_instance_id, connector_id, run_id, source_json, status, started_at, completed_at, scheduler_managed) VALUES (?, ?, ?, '{}', ?, ?, ?, ?)");
+  for (let i = 0; i < 3; i++) {
+    const at = `2026-05-20T12:00:0${i}.000Z`;
+    insert.run(WORK_INSTANCE_ID, CONNECTOR_ID, `scheduled-${i}`, "failed", at, at, 1);
+  }
+  const rows = await listConnectorSummaries();
+  const work = rows.find(row => row.connection_id === WORK_INSTANCE_ID);
+  assert.equal(work?.scheduled_failure_streak, 3);
+  assert.equal(work?.source_work, "needs_owner", "a failed source without a scheduled check needs the owner");
+  const detail = await getConnectorSummaryForRoute(WORK_INSTANCE_ID);
+  assert.equal(detail?.scheduled_failure_streak, 3);
+}));
+
+
+test("unknown failure source work follows scheduled checks", () => {
+  const run = { status: "failed", failure_reason: "unclassified_failure" } as ConnectorRunSummary;
+  const schedule = { enabled: true, effective_mode: "automatic", next_due_at: "2026-11-24T13:00:00Z" };
+  const decide = (streak: number, next: unknown) => sourceWorkForUnknownFailure({ run, streak, schedule: next, nowIso: "2026-11-24T12:00:00Z", fallback: "system_issue" });
+  assert.equal(decide(1, schedule), "system_issue");
+  assert.equal(decide(3, schedule), "needs_owner");
+  assert.equal(decide(1, schedule), "system_issue", "success resets the count");
+  assert.equal(decide(0, null), "needs_owner");
+});

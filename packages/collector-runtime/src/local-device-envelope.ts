@@ -4,6 +4,13 @@
 import { createHash } from "node:crypto";
 import type { EmittedMessage, RecordData } from "@pdpp/connector-protocol";
 
+// Private source-only reference contract: the copied module is byte-checked
+// against reference-implementation/vendor by local-device-envelope.test.ts.
+import {
+  canonicalTerminalRunCommitEnvelope as canonicalV1Envelope,
+  type TerminalRunCommitEnvelopeInput as TerminalRunCommitEnvelopeV1Input,
+} from "./terminal-run-commit.ts";
+
 export interface LocalDeviceRecordEnvelope {
   batch_id: string;
   batch_seq: number;
@@ -53,53 +60,61 @@ export function hashCanonicalJson(value: unknown): string {
   return createHash("sha256").update(canonicalJson(value)).digest("hex");
 }
 
-export interface CanonicalTerminalFactInput {
-  readonly coverage_statuses: readonly string[];
-  readonly scoped?: boolean;
+export interface CanonicalCoverageFactInput {
+  readonly artifact_digest?: string;
+  readonly manifest_fingerprint?: string;
+  readonly runtime_accounting?: Record<string, unknown>;
+  readonly scoped: boolean;
+  readonly stores: readonly {
+    readonly store: string;
+    readonly status: "collected" | "partial" | "unavailable" | "failed";
+  }[];
   readonly stream: string;
 }
 
-export interface TerminalRunCommitEnvelopeInput {
-  readonly collection_boundary: string;
-  readonly commit_id: string;
-  readonly connector_id: string;
-  readonly connector_instance_id: string;
-  readonly device_id: string;
-  readonly run_id: string;
-  readonly source_instance_id: string;
-  readonly state_delta: Readonly<Record<string, unknown>>;
-  readonly terminal_facts: readonly CanonicalTerminalFactInput[];
-  readonly version: 1;
-}
+export type TerminalRunCommitEnvelopeInput =
+  | TerminalRunCommitEnvelopeV1Input
+  | (Omit<TerminalRunCommitEnvelopeV1Input, "terminal_facts" | "version"> & {
+      readonly terminal_facts: readonly CanonicalCoverageFactInput[];
+      readonly version: 2;
+    });
 
 /**
- * The one hash-authority projection shared by collector and reference server
- * (`pdpp/reference-implementation/operations/local-device-terminal-collection.ts`
- * via the real `@pdpp/reference-contract`). Both sides must keep this
- * function byte-for-byte identical to `packages/reference-contract/src/common/terminal-run-commit.ts`
- * in `pdpp` — that repo's golden-hash test is the cross-runtime oracle. Connector
- * identity MUST already be canonical before entry.
+ * The one hash-authority projection shared by collector and reference server.
+ * Version 1 is the private source-only copy in `./terminal-run-commit.ts`,
+ * byte-checked against the vendored `@pdpp/reference-contract` by
+ * `local-device-envelope.test.ts`. Version 2 (store-level coverage facts) lives
+ * here and is hashed by the collector and the reference server through this
+ * function. Connector identity MUST already be canonical before entry.
  */
 export function canonicalTerminalRunCommitEnvelope(input: TerminalRunCommitEnvelopeInput): unknown {
-  return toCanonicalValue({
-    collection_boundary: input.collection_boundary,
-    commit_id: input.commit_id,
-    connector_id: input.connector_id,
-    connector_instance_id: input.connector_instance_id,
-    device_id: input.device_id,
-    run_id: input.run_id,
-    source_instance_id: input.source_instance_id,
-    state_delta: input.state_delta,
-    terminal_facts: input.terminal_facts
-      .map((fact) => ({
-        coverage_statuses: [...new Set(fact.coverage_statuses)].sort(),
-        ...(typeof fact.scoped === "boolean" ? { scoped: fact.scoped } : {}),
-        stream: fact.stream,
-      }))
-      .sort((left, right) => left.stream.localeCompare(right.stream)),
-    version: 1,
-  });
+  validateSourceInstanceId(input.source_instance_id);
+  if (input.version === 2) {
+    return toCanonicalValue({
+      collection_boundary: input.collection_boundary,
+      commit_id: input.commit_id,
+      connector_id: input.connector_id,
+      connector_instance_id: input.connector_instance_id,
+      device_id: input.device_id,
+      run_id: input.run_id,
+      source_instance_id: input.source_instance_id,
+      state_delta: input.state_delta,
+      terminal_facts: input.terminal_facts
+        .map((fact) => ({
+          ...(fact.artifact_digest ? { artifact_digest: fact.artifact_digest } : {}),
+          ...(fact.manifest_fingerprint ? { manifest_fingerprint: fact.manifest_fingerprint } : {}),
+          ...(fact.runtime_accounting ? { runtime_accounting: fact.runtime_accounting } : {}),
+          scoped: fact.scoped,
+          stores: [...fact.stores].sort((left, right) => compareCodeUnits(left.store, right.store)),
+          stream: fact.stream,
+        }))
+        .sort((left, right) => compareCodeUnits(left.stream, right.stream)),
+      version: 2,
+    });
+  }
+  return canonicalV1Envelope(input);
 }
+export type { CanonicalTerminalFactInput } from "./terminal-run-commit.ts";
 
 /**
  * Canonical string form of a RECORD envelope key (spec-core.md "The RECORD
@@ -110,7 +125,14 @@ function canonicalRecordKey(key: string | readonly string[]): string {
   return typeof key === "string" ? key : JSON.stringify(key);
 }
 
+function validateSourceInstanceId(value: unknown): asserts value is string {
+  if (typeof value !== "string" || value.trim().length === 0) {
+    throw new Error("sourceInstanceId must be a non-blank string");
+  }
+}
+
 export function buildLocalDeviceRecordEnvelope(input: BuildLocalDeviceRecordEnvelopeInput): LocalDeviceRecordEnvelope {
+  validateSourceInstanceId(input.sourceInstanceId);
   const body = {
     connector_id: input.connectorId,
     data: toNormalizedRecordData(input.record.data),
@@ -138,6 +160,24 @@ export function buildLocalDeviceRecordEnvelope(input: BuildLocalDeviceRecordEnve
 export function buildLocalDeviceIngestBatchRequest(
   input: BuildLocalDeviceIngestBatchRequestInput
 ): LocalDeviceIngestBatchRequest {
+  validateSourceInstanceId(input.sourceInstanceId);
+  if (input.records.some((record) => record.source_instance_id !== input.sourceInstanceId)) {
+    throw new Error("batch sourceInstanceId must match every record envelope");
+  }
+  for (const record of input.records) {
+    if (record.batch_id !== input.batchId) {
+      throw new Error("batch batchId must match every record envelope");
+    }
+    if (record.batch_seq !== input.batchSeq) {
+      throw new Error("batch batchSeq must match every record envelope");
+    }
+    if (record.connector_id !== input.connectorId) {
+      throw new Error("batch connectorId must match every record envelope");
+    }
+    if (record.device_id !== input.deviceId) {
+      throw new Error("batch deviceId must match every record envelope");
+    }
+  }
   return {
     batch_id: input.batchId,
     batch_seq: input.batchSeq,
@@ -154,6 +194,14 @@ export function buildLocalDeviceIngestBatchRequest(
   };
 }
 
+/** Order strings by UTF-16 code unit, the order a bare sort() uses. */
+function compareCodeUnits(a: string, b: string): number {
+  if (a < b) {
+    return -1;
+  }
+  return a > b ? 1 : 0;
+}
+
 function toCanonicalValue(value: unknown): unknown {
   if (value === null || typeof value !== "object") {
     return value;
@@ -164,7 +212,8 @@ function toCanonicalValue(value: unknown): unknown {
   }
 
   const out: Record<string, unknown> = {};
-  for (const key of Object.keys(value).sort()) {
+  // Canonical JSON hashes depend on this key order; do not use localeCompare.
+  for (const key of Object.keys(value).sort(compareCodeUnits)) {
     const item = (value as Record<string, unknown>)[key];
     if (item !== undefined) {
       out[key] = toCanonicalValue(item);

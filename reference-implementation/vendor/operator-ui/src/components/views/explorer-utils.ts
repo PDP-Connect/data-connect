@@ -54,6 +54,8 @@ export interface ExplorerFeedEntry {
    * event/creation time.
    */
   displayIsSemantic: boolean;
+  /** The displayed event time when it is more precise than the timeline’s sort key. */
+  eventAt?: string | undefined;
   emittedAt: string;
   /**
    * Coarse presentation kind (message / money / event / titled / generic),
@@ -73,6 +75,11 @@ export interface ExplorerFeedEntry {
    * undefined" are already the same "no preview".
    */
   preview?: RecordPreview | undefined;
+  /** Whether the manifest declares human naming content or an amount, excluding identifier fields. */
+  hasNameOrAmountRole?: boolean;
+  /** Singular record noun supplied by a manifest summary for this exact stream. */
+  recordLabel?: string | undefined;
+  feedRole?: "row" | "part" | "facet" | "account" | undefined;
   recordId: string;
   /** Present when the entry came from a search hit, drives the badge. */
   retrievalMode?: "lexical" | "semantic" | "hybrid";
@@ -145,6 +152,8 @@ export interface ExplorerFieldCapability {
   role?: string;
   /** Declared presentation TYPE (field_capabilities[].type) — gates formatting. */
   type?: string;
+  currency?: string;
+  currency_field?: string;
 }
 
 export interface ExplorerBlobAffordance {
@@ -247,6 +256,8 @@ export interface ExplorerStreamSeeAllLink {
  */
 export interface ExploreBucketRequest {
   connections: string[];
+  /** True when the chart uses its default rolling 30-day range. */
+  defaultRange: boolean;
   /** The active set-descriptor kind — carried so the client/action can re-assert the visibility gate. */
   descriptorKind: SetDescriptor["kind"];
   /**
@@ -269,10 +280,9 @@ export interface RecordsExplorerData {
   activitySummary: ExplorerActivitySummary | null;
   /**
    * COMPUTED chart inputs for the DEFERRED (post-mount, client-side) over-time
-   * bucket load, or null when the chart is suppressed (search / relevance_bounded /
-   * no targets). See `ExploreBucketRequest`. The bucket aggregate counts the full
-   * corpus by month (a 3.6s scan that cannot be indexed away at all-scope), so the
-   * server component no longer awaits it on first paint — the feed renders
+   * bucket load, or null when the chart is suppressed (no source / search /
+   * relevance_bounded / no targets). See `ExploreBucketRequest`. The server
+   * component does not await the aggregate on first paint — the feed renders
    * immediately and the canvas fetches the band via the `loadExploreBuckets`
    * action when this is non-null. Null bucketRequest ⇒ no chart, no skeleton, no
    * request — exactly the prior search-suppression contract.

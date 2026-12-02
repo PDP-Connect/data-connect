@@ -1,6 +1,10 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { EventEmitter, on } from "node:events";
+import type { Readable, Writable } from "node:stream";
+import { StringDecoder } from "node:string_decoder";
+
 /**
  * Shared safe emit/parse helpers for the PDPP connector JSONL protocol.
  *
@@ -63,23 +67,55 @@ export function stringifyForJsonl(msg: unknown): string {
 }
 
 /**
- * Write a message to process.stdout as a JSONL line with backpressure
- * handling. Returns a Promise that resolves once the write is drained.
- *
- * Large records (>64 KB, above the default Linux pipe buffer) are written in
- * chunks by Node; wait for `drain` before the next write to avoid queueing
- * up unbounded memory. Small records return a resolved promise immediately.
+ * Write one complete JSONL frame. Acceptance into the writable buffer is
+ * not completion: settle from the callback, or reject if the sink fails first.
  */
-export function emitToStdout(msg: unknown): Promise<void> {
+export function emitToStdout(msg: unknown, sink: Writable = process.stdout): Promise<void> {
   const line = stringifyForJsonl(msg);
-  const ok = process.stdout.write(line);
-  if (ok) {
-    return Promise.resolve();
-  }
-  return new Promise<void>((resolve) => {
-    process.stdout.once("drain", () => {
-      resolve();
-    });
+  return new Promise<void>((resolve, reject) => {
+    let settled = false;
+    const cleanup = () => {
+      sink.off("error", onError);
+      sink.off("close", onClose);
+    };
+    const fail = (error: Error) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      reject(error);
+    };
+    const onError = (error: Error) => {
+      cleanup();
+      fail(error);
+    };
+    const onClose = () => {
+      cleanup();
+      fail(new Error("sink closed before JSONL write completed"));
+    };
+    sink.once("error", onError);
+    sink.once("close", onClose);
+    try {
+      sink.write(line, (error) => {
+        if (settled) {
+          return;
+        }
+        if (error) {
+          fail(error);
+          // Node can emit this same write error after invoking the callback.
+          // Leave the listener in place for that turn, including for stdout.
+          setImmediate(cleanup);
+          return;
+        }
+        settled = true;
+        cleanup();
+        resolve();
+      });
+    } catch (error) {
+      cleanup();
+      settled = true;
+      reject(error);
+    }
   });
 }
 
@@ -92,4 +128,65 @@ export function emitToStdout(msg: unknown): Promise<void> {
  */
 export function parseJsonlLine(line: string): unknown {
   return JSON.parse(line);
+}
+
+/**
+ * Reader half of the JSONL rule: split a child pipe on ASCII `\n` only, and
+ * strip one trailing `\r`. `readline` also splits on U+2028 / U+2029 (and a
+ * lone `\r`), which cuts a valid JSON line in two; this splitter never does,
+ * whatever the writer escaped.
+ *
+ * It keeps the parts of `readline.Interface` the connector protocol readers
+ * use: `line` events, one `close` after the input ends (a final unterminated
+ * line is delivered first), `error` forwarded from the input, and `for await`.
+ * Multi-byte UTF-8 split across chunks is decoded at line boundaries.
+ */
+export class JsonlLineReader extends EventEmitter implements AsyncIterable<string> {
+  #pending = "";
+  readonly #decoder = new StringDecoder("utf8");
+
+  constructor(input: Readable) {
+    super();
+    input.on("data", (chunk: Buffer | string) => {
+      this.#pending += typeof chunk === "string" ? chunk : this.#decoder.write(chunk);
+      this.#drain();
+    });
+    input.on("end", () => this.#finish());
+    input.on("error", (error) => this.emit("error", error));
+  }
+
+  [Symbol.asyncIterator](): AsyncIterator<string> {
+    const events = on(this, "line", { close: ["close"] });
+    return {
+      next: async () => {
+        const result = await events.next();
+        return result.done ? { done: true, value: undefined } : { done: false, value: result.value[0] as string };
+      },
+      return: async () => {
+        await events.return?.();
+        return { done: true, value: undefined };
+      },
+    };
+  }
+
+  #drain(): void {
+    let end = this.#pending.indexOf("\n");
+    while (end !== -1) {
+      const line = this.#pending.slice(0, end);
+      this.#pending = this.#pending.slice(end + 1);
+      this.emit("line", line.endsWith("\r") ? line.slice(0, -1) : line);
+      end = this.#pending.indexOf("\n");
+    }
+  }
+
+  #finish(): void {
+    this.#pending += this.#decoder.end();
+    this.#drain();
+    if (this.#pending.length > 0) {
+      const rest = this.#pending;
+      this.#pending = "";
+      this.emit("line", rest.endsWith("\r") ? rest.slice(0, -1) : rest);
+    }
+    this.emit("close");
+  }
 }

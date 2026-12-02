@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "vitest";
 import { fileURLToPath } from "node:url";
@@ -143,4 +145,45 @@ test("committed core env template fails only because non-owner values are intent
     violations.some((v) => v.includes("PDPP_RS_URL")),
     false
   );
+});
+
+const cli = path.join(repoRoot, "scripts/check-flyio-deploy-env.ts");
+
+test("CLI reports a valid dotenv file as structured JSON without deployment output", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "fly-preflight-"));
+  try {
+    const envFile = path.join(root, "core.env");
+    writeFileSync(
+      envFile,
+      [
+        "# synthetic values; no connection is made",
+        'PDPP_REFERENCE_ORIGIN = "https://core.example.invalid"',
+        'DATABASE_URL = "postgres://db.example.invalid/core?application_name=preflight"',
+        "",
+      ].join("\n")
+    );
+    const result = spawnSync(process.execPath, [cli, "--core", envFile, "--json"], {
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 0);
+    assert.equal(result.stderr, "");
+    assert.deepEqual(JSON.parse(result.stdout), { ok: true, violations: [] });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("CLI fails without a JSON verdict when the supplied dotenv file cannot be read", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "fly-preflight-"));
+  try {
+    const envFile = path.join(root, "absent.env");
+    const result = spawnSync(process.execPath, [cli, "--core", envFile, "--json"], {
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout, "");
+    assert.ok(result.stderr.includes(`Error reading env file "${envFile}"`));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

@@ -104,9 +104,21 @@ function failedRun(overrides: Partial<ConnectorRunSummary> = {}): ConnectorRunSu
   };
 }
 
-function runtimeSessionRequiredRun(): ConnectorRunSummary {
-  // A typed runtime readiness result, independent of connector text or hints.
-  return failedRun({ failure_reason: "session_required" });
+function chatGptSessionRequiredRun(): ConnectorRunSummary {
+  return failedRun({
+    failure_reason: "connector_reported_failed",
+    known_gaps: [
+      {
+        kind: "run_failed",
+        message:
+          "chatgpt_preprogress_failure: refresh_credentials: chatgpt_session_failed: chatgpt_session_required: ChatGPT session is not active.",
+        reason: "connector_reported_failed",
+        recovery_hint: { action: "refresh_credentials", retryable: false },
+        severity: "actionable",
+        stream: null,
+      },
+    ],
+  });
 }
 
 function readyBrowserSurface(): ConnectionRemoteSurfaceEvidence {
@@ -513,19 +525,24 @@ test("acceptance 7.1: expired prompt does not heal unresolved session-readiness 
     attentionRecords: [terminalOtpAttention("expired")],
     browserSessionRepairCapable: true,
     freshness: FRESH,
-    lastRun: runtimeSessionRequiredRun(),
+    lastRun: chatGptSessionRequiredRun(),
     lastSuccessfulRun: null,
     nowIso: NOW,
     remoteSurface: readyBrowserSurface(),
     schedule: { enabled: true },
   });
 
-  assertHeadline(snap, "blocked");
-  assert.equal(snap.reason_code, "session_required");
+  // Oracle: Section 5.11. The connector's session-required text and its
+  // refresh_credentials hint are claims, so they cannot raise a browser-session
+  // reconnect prompt. The invariant this test protects is unchanged: an expired
+  // prompt must not heal the run, so the connection stays degraded, not healthy.
+  assertHeadline(snap, "degraded");
+  assert.equal(snap.reason_code, "connector_reported_failed");
   assert.equal(snap.axes.attention, "none");
   assert.equal(
-    snap.conditions?.find((c) => c.type === "CredentialsValid")?.remediation?.surface?.kind,
-    "browser_session"
+    snap.conditions?.find((c) => c.type === "CredentialsValid" && c.status === "false"),
+    undefined,
+    "an expired prompt must not create a browser-session reconnect condition from connector text"
   );
 });
 
@@ -915,7 +932,9 @@ test("acceptance 7.3: succeeded run with unclassified known_gap conservatively p
   assertHeadline(snap, "degraded");
   assert.notEqual(snap.state, "healthy");
   assert.equal(snap.axes.coverage, "terminal_gap");
-  assert.equal(snap.reason_code, "http_429");
+  // A gap reason is the connector's own text (Section 5.11), so it is not the run's
+  // reason code. The gap itself still degrades the connection, as asserted above.
+  assert.equal(snap.reason_code, null);
 });
 
 test("acceptance 7.3: succeeded run with transient known_gap projects retryable_gap and is not healthy", () => {
@@ -1196,50 +1215,53 @@ test("acceptance 7.3: no manifest policy keeps the prior complete behaviour inta
   assert.equal(snap.axes.coverage, "complete");
 });
 
-// Collection Profile 0.2.0 Sections 5.5 and 5.11: connector claims do not authorize repair.
-test("connector auth text and hints do not manufacture a reconnect instruction", () => {
-  for (const message of [
-    "apiFetch got 401",
-    "403 forbidden",
-    "authentication_error",
-    "credential_rejected",
-    "session_required",
-    "session_expired",
-    "invalid_token",
-  ]) {
-    for (const recoveryHint of [undefined, { action: "refresh_credentials", retryable: false }]) {
-      const run = failedRun({
-        failure_reason: "connector_reported_failed",
-        known_gaps: [
-          {
-            kind: "run_failed",
-            message,
-            reason: "connector_reported_failed",
-            recovery_hint: recoveryHint,
-            severity: "actionable",
-          },
-        ],
-      });
-      const snap = projectConnectorSummaryConnectionHealth({
-        browserSessionRepairCapable: true,
-        credential: { capable: true, present: true, rejected: false },
-        freshness: FRESH,
-        lastRun: run,
-        lastSuccessfulRun: null,
-        schedule: { enabled: true },
-      });
-      assert.notEqual(snap.state, "healthy");
-      assert.equal(
-        snap.conditions?.find((c) => c.type === "CredentialsValid" && c.status === "false"),
-        undefined,
-        message
-      );
-    }
-  }
+// ─── §10-C: a flattened auth failure must surface as a credential prompt ──────
+
+test("§10-C: a connector-authored 401 in a flattened failed run does not drive a credential prompt (Section 5.11)", () => {
+  // Oracle: Collection Profile Section 5.11. The `refresh_credentials` hint and the
+  // "apiFetch got 401" text are connector claims. Neither proves a credential was
+  // rejected, and neither unlocks a reconnect prompt. Plausible defect caught: the
+  // projection re-derives a credential reason from connector text, which
+  // re-creates the prompt the contract removed. The run stays not-healthy with its
+  // generic reason. The owner sign-in route is separate (see the sign-in note in
+  // the report). Required backend: none (pure projection).
+  const run = failedRun({
+    failure_reason: "connector_reported_failed",
+    known_gaps: [
+      {
+        kind: "run_failed",
+        message: "apiFetch got 401 on GET /conversation/abc (auth - not retryable)",
+        reason: "connector_reported_failed",
+        recovery_hint: { action: "refresh_credentials", retryable: false },
+        severity: "actionable",
+        stream: null,
+      },
+    ],
+  });
+  const snap = projectConnectorSummaryConnectionHealth({
+    freshness: FRESH,
+    lastRun: run,
+    lastSuccessfulRun: null,
+    schedule: { enabled: true },
+  });
+  assert.notEqual(snap.state, "healthy");
+  assert.equal(snap.reason_code, "connector_reported_failed");
+  const credentialCondition = snap.conditions?.find((c) => c.type === "CredentialsValid" && c.status === "false");
+  assert.equal(
+    credentialCondition,
+    undefined,
+    `a connector-authored 401 must not produce a CredentialsValid:false prompt, got conditions: ${JSON.stringify(snap.conditions?.map((c) => `${c.type}:${c.status}`))}`
+  );
 });
 
-test("a runtime session-required gate projects browser session repair", () => {
-  const run = runtimeSessionRequiredRun();
+test("§10-C: a connector-authored session-required gap does not project session repair without runtime proof (Section 5.11)", () => {
+  // Oracle: Section 5.11. "chatgpt_session_required" text and a `refresh_credentials`
+  // hint are connector claims. The browser-session repair authority is a typed
+  // runtime provider proof (ProviderInvalidationProof), not this text. Plausible
+  // defect caught: idle browser-capable connections get a reconnect prompt from
+  // connector text alone. Positive typed-proof authority is covered by the
+  // `ref-control preserves exact typed provider-proof dedupe` test in this file.
+  const run = chatGptSessionRequiredRun();
   const snap = projectConnectorSummaryConnectionHealth({
     browserSessionRepairCapable: true,
     freshness: FRESH,
@@ -1258,12 +1280,12 @@ test("a runtime session-required gate projects browser session repair", () => {
   });
 
   const credentialCondition = snap.conditions?.find((c) => c.type === "CredentialsValid" && c.status === "false");
-  assert.ok(credentialCondition, "runtime readiness evidence should produce a reconnect condition");
-  assert.equal(credentialCondition.reason, "session_required");
-  assert.equal(credentialCondition.remediation?.action, "refresh_credentials");
-  assert.equal(credentialCondition.remediation?.surface?.kind, "browser_session");
-  assert.equal(credentialCondition.remediation?.target, "browser_session");
-  assert.equal(credentialCondition.message, "The authenticated browser session is not active.");
+  assert.equal(
+    credentialCondition,
+    undefined,
+    "a connector-authored session-required gap must not produce a reconnect condition without runtime proof"
+  );
+  assert.notEqual(snap.state, "healthy");
 });
 
 test("§10-C: ref-control preserves exact typed provider-proof dedupe", () => {
@@ -1277,7 +1299,7 @@ test("§10-C: ref-control preserves exact typed provider-proof dedupe", () => {
   };
   const base = {
     freshness: FRESH,
-    lastRun: runtimeSessionRequiredRun(),
+    lastRun: chatGptSessionRequiredRun(),
     lastSuccessfulRun: null,
     remoteSurface: readyBrowserSurface(),
     schedule: { enabled: true },
@@ -1437,43 +1459,96 @@ test("§10-C control: a login-flow stall with a competing manual_action gap does
   );
 });
 
-test("a connector 401 alongside a runtime interaction timeout does not prove credential rejection", () => {
+test("§10-C control: a connector-authored 401 does not drive a prompt beside a competing manual_action gap; a durable runtime rejection still does (Section 5.11)", () => {
+  // Oracle: Section 5.11. The "apiFetch got 401" text is a connector claim against a
+  // present, unrejected stored credential, so it must not raise a prompt. The
+  // positive control is the runtime's own durable rejection
+  // (`credential.rejected: true`). That is runtime evidence, and it must still
+  // raise the prompt beside the competing manual_action gap. Plausible defect
+  // caught in the first half: connector text re-creating a rejection. Caught in
+  // the second half: over-suppressing a real rejection.
   const run = failedRun({
     failure_reason: "connector_reported_failed",
     known_gaps: [
       {
         kind: "interaction_required",
+        message: "Manual action requested for an unrelated interactive step.",
         reason: "interaction_timeout",
-        recovery_hint: { action: "manual_action_required" },
+        recovery_hint: { action: "manual_action_required", retryable: false },
         severity: "actionable",
+        stream: null,
       },
       {
         kind: "run_failed",
-        message: "apiFetch got 401",
+        message: "apiFetch got 401 on GET /accounts (auth - not retryable)",
         reason: "connector_reported_failed",
-        recovery_hint: { action: "refresh_credentials" },
+        recovery_hint: { action: "refresh_credentials", retryable: false },
         severity: "actionable",
+        stream: null,
       },
     ],
   });
-  const base = { freshness: FRESH, lastRun: run, lastSuccessfulRun: null, schedule: { enabled: true } };
   const snap = projectConnectorSummaryConnectionHealth({
-    ...base,
     credential: { capable: true, present: true, rejected: false },
+    freshness: FRESH,
+    lastRun: run,
+    lastSuccessfulRun: null,
+    schedule: { enabled: true },
   });
+  const credentialCondition = snap.conditions?.find((c) => c.type === "CredentialsValid" && c.status === "false");
+  assert.equal(
+    credentialCondition,
+    undefined,
+    "a connector-authored 401 must not drive a credential prompt against a present, unrejected credential"
+  );
+
+  const rejectedSnap = projectConnectorSummaryConnectionHealth({
+    credential: { capable: true, present: true, rejected: true },
+    freshness: FRESH,
+    lastRun: run,
+    lastSuccessfulRun: null,
+    schedule: { enabled: true },
+  });
+  const rejectedCondition = rejectedSnap.conditions?.find((c) => c.type === "CredentialsValid" && c.status === "false");
+  assert.ok(
+    rejectedCondition,
+    "a durable runtime credential rejection must still drive a prompt even alongside a competing manual_action gap"
+  );
+  assert.equal(rejectedCondition.remediation?.action, "refresh_credentials");
+});
+
+// Oracle: Collection Profile Section 5.11. A SKIP_RESULT reason is the connector's
+// own text. On a succeeded run with no runtime proof behind it, it cannot become
+// the run's reason code, so it cannot reach the credential classifier either.
+// Plausible defect caught: a degrading known-gap reason such as `login_required`
+// is read as the run reason and the substring rule turns it into a reconnect prompt.
+test("a succeeded run whose SKIP_RESULT reason is login_required raises no credential prompt without runtime proof (Section 5.11)", () => {
+  const run = succeededRun({
+    known_gaps: [
+      {
+        kind: "skip_result",
+        message: "The source asked for a login",
+        reason: "login_required",
+        recovery_hint: { action: "unknown", retryable: false },
+        severity: "actionable",
+        stream: "items",
+      },
+    ],
+  });
+  const snap = projectConnectorSummaryConnectionHealth({
+    credential: { capable: true, present: true, rejected: false },
+    freshness: FRESH,
+    lastRun: run,
+    lastSuccessfulRun: run,
+    schedule: { enabled: true },
+  });
+  assert.notEqual(snap.reason_code, "login_required");
   assert.equal(
     snap.conditions?.find((c) => c.type === "CredentialsValid" && c.status === "false"),
-    undefined
+    undefined,
+    "a connector skip reason must not become a credential_rejected condition"
   );
-  // Durable credential-store evidence still requires repair, even with the same connector report.
-  const rejected = projectConnectorSummaryConnectionHealth({
-    ...base,
-    credential: { capable: true, present: true, rejected: true },
-  });
-  assert.equal(
-    rejected.conditions?.find((c) => c.type === "CredentialsValid" && c.status === "false")?.remediation?.action,
-    "refresh_credentials"
-  );
+  assert.notEqual(snap.next_action?.reason_code, "refresh_credentials");
 });
 
 test("stale skip regression: a scheduler-generated attention-skip's own error text must not manufacture a credential_rejected condition for a present, unrejected credential", () => {
@@ -1677,6 +1752,40 @@ test("acceptance: a never-run connection's unknown coverage axis is promoted to 
     refined.axes.coverage,
     "unknown",
     "the health-authority coverage-disagreement predicate (axes.coverage !== complete while every required stream is complete) must no longer see a disagreement"
+  );
+});
+
+test("acceptance: a caller that cannot date the proof keeps the unknown axis though the report is complete", () => {
+  // A local-device connection with no as-of passes promoteToComplete:false:
+  // "complete" there is a fact about one proof run, so it must not be lifted by the streams alone.
+  const healthInput: Parameters<typeof projectConnectorSummaryConnectionHealth>[0] = {
+    freshness: FRESH,
+    lastRun: null,
+    lastSuccessfulRun: null,
+    manifestStreams: [{ coverage_strategy: "checkpoint_window", name: "messages" }],
+    nowIso: NOW,
+    schedule: null,
+  };
+  const initial = projectConnectorSummaryConnectionHealth(healthInput);
+  const report = [
+    collectionReportEntry({
+      coverage_condition: "complete",
+      required: true,
+      stream: "messages",
+    }),
+  ];
+  assert.equal(refineConnectionHealthWithCollectionReport(healthInput, initial, report).axes.coverage, "complete");
+  assert.equal(
+    refineConnectionHealthWithCollectionReport(healthInput, initial, report, {
+      promoteToComplete: true,
+    }).axes.coverage,
+    "complete"
+  );
+  assert.equal(
+    refineConnectionHealthWithCollectionReport(healthInput, initial, report, {
+      promoteToComplete: false,
+    }).axes.coverage,
+    "unknown"
   );
 });
 

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
@@ -11,13 +12,25 @@ import { fileURLToPath } from "node:url";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 import Database from "./helpers/sqlite-driver.ts";
 import { emitSpineEvent, type SpineEventRecord } from "../lib/spine.ts";
+import { cursorAuditFact } from "../runtime/cursor-audit-fact.ts";
 import { runConnector } from "../runtime/index.ts";
+import {
+  approveGrant,
+  denyGrant,
+  exchangeGrantScopedDeviceCode,
+  getPendingConsent,
+  initiateGrant,
+  listActiveTokensForOwnerClient,
+  parsePendingConsentRequestUri,
+  revokeOwnerClientTokenByPublicId,
+} from "../server/auth.ts";
 import { canonicalConnectorKey } from "../server/connector-key.ts";
 import { closeDb as closeDbUntyped, getDb as getDbUntyped, initDb as initDbUntyped } from "../server/db.ts";
 import { startServer as startServerUntyped } from "../server/index.ts";
 import { ingestRecord as ingestRecordUntyped } from "../server/records.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
 import { admitOwnerRunConnection } from "../server/stores/connector-instance-store.ts";
+import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 
 // Real ingest resolves the acting owner subject from the request's bearer
 // token (`getOwnerTokenSubjectId` in server/index.ts), independent of
@@ -64,7 +77,7 @@ function fakeEchoAdmitRunConnection(): (input: {
   };
 }
 
-const REGEXP_1 = /Access Denied/;
+const REGEXP_1 = /Nothing was shared/;
 const REGEXP_2 = /view and fields are mutually exclusive/;
 const REGEXP_3 = /Unknown field: not_a_real_field/;
 const REGEXP_4 = /Unknown connector: missing_spotify_connector/;
@@ -296,12 +309,38 @@ interface DeviceAuthorizationBody {
   device_code: string;
   user_code: string;
 }
+
+function assertDeviceAuditStorage(
+  deviceCode: string,
+  userCode: string,
+  objectType: string,
+  expectedTypes: string[]
+): string {
+  const rows = getDb().prepare("SELECT * FROM spine_events").all();
+  for (const credential of [deviceCode, userCode]) {
+    assert.ok(credential);
+    assert.equal(JSON.stringify(rows).includes(credential), false, "no persisted column may contain a device credential");
+  }
+  const fingerprint = `dcfp_${createHash("sha256").update(deviceCode).digest("base64url")}`;
+  const events = rows.filter((row) => row.object_type === objectType && row.object_id === fingerprint);
+  assert.deepEqual(events.map((row) => row.event_type).sort(), [...expectedTypes].sort());
+  assert.equal(new Set(events.map((row) => row.object_id)).size, 1);
+  for (const event of events) {
+    const data = JSON.parse(String(event.data_json)) as Record<string, unknown>;
+    assert.equal("user_code" in data, false);
+  }
+  return fingerprint;
+}
+
 interface TokenBody {
   access_token: string;
 }
 
-async function issueOwnerToken(asUrl: string, subjectId = "owner_local"): Promise<string> {
-  const clientId = "cli_longview";
+async function issueOwnerToken(
+  asUrl: string,
+  subjectId = "owner_local",
+  clientId = "cli_longview"
+): Promise<string> {
   const { body: device } = await fetchJson<DeviceAuthorizationBody>(`${asUrl}/oauth/device_authorization`, {
     body: new URLSearchParams({ client_id: clientId }).toString(),
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -870,6 +909,107 @@ test("event spine", async (t) => {
     });
   });
 
+
+  for (const batch of [false, true]) {
+    await t.test(`persists credential-free ${batch ? "batch" : "grant"} device lifecycle events`, async () => {
+      await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
+        const ownerToken = await issueOwnerToken(asUrl, "u1");
+        await seedSpotify(rsUrl, spotifyManifest, ownerToken);
+        const details = (batch ? ["top_artists", "recently_played"] : ["top_artists"]).map((name) => ({
+          access_mode: "single_use",
+          purpose_code: "https://pdpp.dev/purpose/personalization",
+          purpose_description: "Device audit regression",
+          source: { id: spotifyManifest.connector_id, kind: "connector" },
+          streams: [{ name, view: "basic" }],
+          type: "https://pdpp.dev/data-access",
+        }));
+        const begin = () => initiateGrant({
+          authorization_details: details,
+          client_id: "concert_recommendation_app",
+        }, { deviceAuthorization: true });
+        const request = await begin();
+        const deviceCode = parsePendingConsentRequestUri(request.request_uri);
+        assert.ok(deviceCode);
+        assert.equal(typeof request.user_code, "string");
+        const review = await getPendingConsent(deviceCode, {
+          confirmedApproveAll: true,
+          finalizeReview: true,
+          subjectId: "u1",
+        });
+        assert.ok(review?.reviewRevision);
+        await approveGrant(deviceCode, "u1", { approval_review_revision: review.reviewRevision });
+        const exchange = await exchangeGrantScopedDeviceCode({
+          clientId: "concert_recommendation_app",
+          deviceCode,
+        });
+        assert.ok(exchange.access_token);
+        assertDeviceAuditStorage(deviceCode, String(request.user_code), "pending_consent",
+          ["request.submitted", "consent.approved"]);
+
+        const denied = await begin();
+        const deniedCode = parsePendingConsentRequestUri(denied.request_uri);
+        assert.ok(deniedCode);
+        await denyGrant(deniedCode);
+        await assert.rejects(exchangeGrantScopedDeviceCode({
+          clientId: "concert_recommendation_app",
+          deviceCode: deniedCode,
+        }), { code: "access_denied" });
+        assertDeviceAuditStorage(deniedCode, String(denied.user_code), "pending_consent",
+          ["request.submitted", "consent.denied"]);
+      });
+    });
+  }
+
+  await t.test("device audit ingress is deterministic, idempotent and leaves caller data intact", async () => {
+    await withHarness(async () => {
+      for (const objectType of ["pending_consent", "owner_device_auth"]) {
+        const deviceCode = `synthetic-device-${objectType}`;
+        const userCode = `synthetic-user-${objectType}`;
+        const fingerprint = `dcfp_${createHash("sha256").update(deviceCode).digest("base64url")}`;
+        const data = { retained: "yes", user_code: userCode };
+        for (const objectId of [deviceCode, fingerprint]) {
+          await emitSpineEvent({ data, event_type: "audit.test", object_id: objectId, object_type: objectType });
+        }
+        assert.equal(data.user_code, userCode);
+        assertDeviceAuditStorage(deviceCode, userCode, objectType, ["audit.test", "audit.test"]);
+      }
+    });
+  });
+
+  await t.test("persists stable token audit fingerprints across public issuance and revocation", async () => {
+    await withHarness(async ({ asUrl }) => {
+      const registration = await registerDynamicClient(asUrl, {
+        client_name: "Token audit regression",
+        redirect_uris: ["https://audit.example/callback"],
+        token_endpoint_auth_method: "none",
+      });
+      assert.equal(registration.status, 201);
+      const clientId = requirePathSegment(registration.body.client_id, "client_id");
+      const bearer = await issueOwnerToken(asUrl, "u1", clientId);
+      assert.ok(bearer);
+      const fingerprint = `tokfp_${createHash("sha256").update(bearer).digest("base64url")}`;
+      const readRows = () => getDb().prepare("SELECT * FROM spine_events").all();
+      assert.equal(JSON.stringify(readRows()).includes(bearer), false, "persisted events must not contain the bearer");
+
+      const issued = readRows().find((row) => row.event_type === "token.issued" && row.client_id === clientId);
+      assert.ok(issued);
+      assert.equal(issued.object_id, fingerprint);
+      assert.equal(issued.token_id, fingerprint);
+
+      const tokens = await listActiveTokensForOwnerClient(clientId, "u1");
+      assert.equal(tokens.length, 1);
+      const revoked = await revokeOwnerClientTokenByPublicId(clientId, tokens[0]?.token_id_public, "u1");
+      assert.equal(revoked.revoked, true);
+
+      const rows = readRows();
+      assert.equal(JSON.stringify(rows).includes(bearer), false, "no persisted field may retain the bearer");
+      const revocation = rows.find((row) => row.event_type === "token.revoked" && row.client_id === clientId);
+      assert.ok(revocation);
+      assert.equal(revocation.object_id, issued.object_id, "the same bearer must have a stable audit id");
+      assert.equal(revocation.token_id, issued.token_id);
+    });
+  });
+
   await t.test("captures a grant trace through disclosure and revocation", async () => {
     await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
       const ownerToken = await issueOwnerToken(asUrl, "u1");
@@ -902,6 +1042,25 @@ test("event spine", async (t) => {
       const approveResp = await approveReviewedConsent(asUrl, initiate.request_uri, "u1");
       assert.equal(approveResp.status, 200);
       const approval = (await approveResp.json()) as ConsentApprovalBody;
+      const persistedEvents = getDb().prepare("SELECT * FROM spine_events").all();
+      for (const bearer of [ownerToken, approval.token]) {
+        assert.ok(bearer);
+        const leakingFields = persistedEvents.flatMap((row) =>
+          Object.entries(row)
+            .filter(([, value]) => typeof value === "string" && value.includes(bearer))
+            .map(([field]) => `${String(row.event_type)}.${field}`)
+        );
+        assert.deepEqual(leakingFields, [], "persisted event fields containing a bearer");
+      }
+
+      const ownerFingerprint = `tokfp_${createHash("sha256").update(ownerToken).digest("base64url")}`;
+      for (const eventType of ["mutation.requested", "mutation.completed", "state.requested", "state.updated"]) {
+        const events = persistedEvents.filter((row) => row.event_type === eventType);
+        assert.ok(events.length > 0, `expected ${eventType} events from seed ingest`);
+        for (const event of events) {
+          assert.equal(event.token_id, ownerFingerprint, `${eventType} must use the same owner-token fingerprint`);
+        }
+      }
 
       const queryResp = await fetch(`${rsUrl}/v1/streams/top_artists/records?limit=3`, {
         headers: { Authorization: `Bearer ${approval.token}` },
@@ -1102,6 +1261,8 @@ test("event spine", async (t) => {
       assert.equal(exchangeResp.headers.get("PDPP-Reference-Trace-Id"), traceId);
       const exchangeBody = (await exchangeResp.json()) as DeviceTokenBody;
       assert.ok(exchangeBody.access_token);
+      assertDeviceAuditStorage(deviceBody.device_code, deviceBody.user_code, "owner_device_auth",
+        ["request.submitted", "consent.approved"]);
 
       const { body: traceTimeline } = await fetchJson<TraceTimelineBody>(
         `${asUrl}/_ref/traces/${encodeURIComponent(requirePathSegment(traceId, "traceId"))}`
@@ -1122,7 +1283,7 @@ test("event spine", async (t) => {
       assert.equal(submittedEvent.client_id, "cli_longview");
       assert.equal(submittedEvent.object_type, "owner_device_auth");
       assert.equal(submittedEvent.object_id, "<redacted-device-code>");
-      assert.equal(submittedEvent.data?.user_code, "<redacted-bearer>");
+      assert.equal(submittedEvent.data?.user_code, undefined);
 
       const approvedEvent = (traceTimeline.data || []).find(
         (event) => event.event_type === "consent.approved" && event.object_type === "owner_device_auth"
@@ -1131,7 +1292,7 @@ test("event spine", async (t) => {
       assert.equal(approvedEvent.request_id, requestId);
       assert.equal(approvedEvent.client_id, "cli_longview");
       assert.equal(approvedEvent.object_id, "<redacted-device-code>");
-      assert.equal(approvedEvent.data?.user_code, "<redacted-bearer>");
+      assert.equal(approvedEvent.data?.user_code, undefined);
 
       const tokenIssuedEvent = (traceTimeline.data || []).find(
         (event) => event.event_type === "token.issued" && event.data?.issuance_path === "owner_device_flow"
@@ -1139,7 +1300,7 @@ test("event spine", async (t) => {
       assert.ok(tokenIssuedEvent, "expected token.issued for owner device exchange");
       assert.equal(tokenIssuedEvent.request_id, requestId);
       assert.equal(tokenIssuedEvent.client_id, "cli_longview");
-      assert.equal(tokenIssuedEvent.data?.user_code, "<redacted-bearer>");
+      assert.equal(tokenIssuedEvent.data?.user_code, undefined);
     });
   });
 
@@ -1183,6 +1344,8 @@ test("event spine", async (t) => {
       assert.equal(exchangeResp.headers.get("PDPP-Reference-Trace-Id"), traceId);
       const exchangeBody = (await exchangeResp.json()) as DeviceTokenBody;
       assert.equal(exchangeBody.error, "access_denied");
+      assertDeviceAuditStorage(deviceBody.device_code, deviceBody.user_code, "owner_device_auth",
+        ["request.submitted", "request.rejected"]);
 
       const { body: traceTimeline } = await fetchJson<TraceTimelineBody>(
         `${asUrl}/_ref/traces/${encodeURIComponent(requirePathSegment(traceId, "traceId"))}`
@@ -1198,7 +1361,7 @@ test("event spine", async (t) => {
       assert.equal(submittedEvent.request_id, requestId);
       assert.equal(submittedEvent.client_id, "cli_longview");
       assert.equal(submittedEvent.object_id, "<redacted-device-code>");
-      assert.equal(submittedEvent.data?.user_code, "<redacted-bearer>");
+      assert.equal(submittedEvent.data?.user_code, undefined);
 
       const rejectedEvent = (traceTimeline.data || []).find(
         (event) => event.event_type === "request.rejected" && event.request_id === requestId
@@ -1208,7 +1371,7 @@ test("event spine", async (t) => {
       assert.equal(rejectedEvent.object_type, "owner_device_auth");
       assert.equal(rejectedEvent.object_id, "<redacted-device-code>");
       assert.equal(rejectedEvent.data?.issuance_path, "owner_device_flow");
-      assert.equal(rejectedEvent.data?.user_code, "<redacted-bearer>");
+      assert.equal(rejectedEvent.data?.user_code, undefined);
       assert.equal(rejectedEvent.data?.error?.code, "access_denied");
       assert.match(rejectedEvent.data?.error?.message || "", REGEXP_15);
     });
@@ -1502,7 +1665,7 @@ test("event spine", async (t) => {
         const rejectedResp = await fetch(`${rsUrl}/v1/streams`, {
           headers: { Authorization: `Bearer ${approval.token}` },
         });
-        assert.equal(rejectedResp.status, 403);
+        assert.equal(rejectedResp.status, 401);
         const requestId = rejectedResp.headers.get("Request-Id");
         const traceId = rejectedResp.headers.get("PDPP-Reference-Trace-Id");
         assert.ok(requestId?.startsWith("req_"));
@@ -1934,7 +2097,6 @@ test("event spine", async (t) => {
       assert.deepEqual(startedEvent.data.bindings, {
         browser: {},
         filesystem: {},
-        interactive: {},
         network: {},
       });
       assert.deepEqual(startedEvent.data.scope, {
@@ -2028,8 +2190,11 @@ rl.on('line', (line) => {
     });
     const asUrl = `http://localhost:${server.asPort}`;
     const rsUrl = `http://localhost:${server.rsPort}`;
-    const manifest = {
+    const manifest = withFixtureSourceDeclaration({
       connector_id: "event-spine-multi-stream-checkpoint-test",
+      connector_key: "event-spine-multi-stream-checkpoint-test",
+      display_name: "Event Spine Multi-Stream Checkpoint Test",
+      protocol_version: "0.1.0",
       streams: [
         {
           name: "items",
@@ -2042,6 +2207,8 @@ rl.on('line', (line) => {
             required: ["id"],
             type: "object",
           },
+          selection: { fields: true, resources: true },
+          semantics: "mutable_state",
         },
         {
           name: "other_items",
@@ -2054,22 +2221,11 @@ rl.on('line', (line) => {
             required: ["id"],
             type: "object",
           },
+          selection: { fields: true, resources: true },
+          semantics: "mutable_state",
         },
       ],
       version: "0.1.0",
-    };
-    Object.assign(manifest, {
-      source_declaration: {
-        declaration_version: "event-spine-multi-stream-checkpoint-test.v1",
-        display: { name: "Event Spine Multi-Stream Checkpoint Test" },
-        protocol_version: "0.1.0",
-        publisher: { id: "https://pdpp.dev/reference-implementation/tests" },
-        source: {
-          id: "https://registry.pdpp.dev/connectors/event-spine-multi-stream-checkpoint-test",
-          kind: "connector",
-        },
-        streams: manifest.streams,
-      },
     });
 
     const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-event-spine-multi-stream-commit-"));
@@ -2171,8 +2327,10 @@ rl.on('line', (line) => {
       rsPort: 0,
     });
     const asUrl = `http://localhost:${server.asPort}`;
-    const manifest = {
-      connector_id: "https://registry.pdpp.dev/connectors/event-spine-partial-checkpoint-failure-test",
+    const manifest = withFixtureSourceDeclaration({
+      connector_id: "event-spine-partial-checkpoint-failure-test",
+      connector_key: "event-spine-partial-checkpoint-failure-test",
+      display_name: "Event Spine Partial Checkpoint Failure Test",
       protocol_version: "0.1.0",
       streams: [
         {
@@ -2186,6 +2344,8 @@ rl.on('line', (line) => {
             required: ["id"],
             type: "object",
           },
+          selection: { fields: true, resources: true },
+          semantics: "mutable_state",
         },
         {
           name: "other_items",
@@ -2198,22 +2358,11 @@ rl.on('line', (line) => {
             required: ["id"],
             type: "object",
           },
+          selection: { fields: true, resources: true },
+          semantics: "mutable_state",
         },
       ],
       version: "0.1.0",
-    };
-    Object.assign(manifest, {
-      source_declaration: {
-        declaration_version: "event-spine-partial-checkpoint-failure-test.v1",
-        display: { name: "Event Spine Partial Checkpoint Failure Test" },
-        protocol_version: "0.1.0",
-        publisher: { id: "https://pdpp.dev/reference-implementation/tests" },
-        source: {
-          id: manifest.connector_id,
-          kind: "connector",
-        },
-        streams: manifest.streams,
-      },
     });
 
     const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-event-spine-partial-checkpoint-failure-"));
@@ -2272,7 +2421,7 @@ rl.on('line', (line) => {
         return;
       }
 
-      if (req.method === "PUT" && url.pathname === `/v1/state/${encodeURIComponent(manifest.connector_id)}`) {
+      if (req.method === "PUT" && url.pathname === `/v1/state/${encodeURIComponent(canonicalConnectorKey(manifest.connector_id) ?? manifest.connector_id)}`) {
         let body = "";
         for await (const chunk of req) {
           body += chunk;
@@ -2362,7 +2511,11 @@ rl.on('line', (line) => {
       const commitFailedEvent = commitFailedEvents[0];
       assert.ok(commitFailedEvent, "expected a run.state_commit_failed event");
       assert.equal(commitFailedEvent.stream_id, "other_items");
-      assert.deepEqual(commitFailedEvent.data.cursor, { cursor: "other_items_cursor_partial_commit" });
+      assert.equal("cursor" in commitFailedEvent.data, false, "commit-failed event must not embed the full cursor");
+      assert.deepEqual(
+        { cursor_bytes: commitFailedEvent.data.cursor_bytes, cursor_sha256: commitFailedEvent.data.cursor_sha256 },
+        cursorAuditFact({ cursor: "other_items_cursor_partial_commit" })
+      );
       assert.equal(commitFailedEvent.data.state_streams_staged, 2);
       assert.equal(commitFailedEvent.data.state_streams_committed, 1);
       assert.match(commitFailedEvent.data.error_message as string, REGEXP_7);
@@ -2376,7 +2529,7 @@ rl.on('line', (line) => {
 
       for (const event of [...advancedEvents, failedEvent]) {
         assert.equal(event.data.source?.kind, "connector");
-        assert.equal(event.data.source?.id, manifest.connector_id);
+        assert.equal(event.data.source?.id, canonicalConnectorKey(manifest.connector_id));
         assert.ok(
           !("connector_id" in event.data),
           `${event.event_type} should use source descriptors instead of raw connector_id`
@@ -2973,7 +3126,8 @@ rl.on('line', (line) => {
         assert.equal(failedEvent.data.reason, "connector_reported_failed");
         assert.equal(failedEvent.data.connector_error_message, "Remote provider rate limit");
         assert.equal(failedEvent.data.connector_error_retryable, true);
-        assert.equal(failedEvent.data.buffered_records_dropped, 1);
+        assert.equal(failedEvent.data.buffered_records_dropped, 0);
+        assert.equal(failedEvent.data.records_flushed, 1);
         assert.equal(failedEvent.data.checkpoint_commit_status, "not_committed");
       } finally {
         rmSync(tmpDir, { force: true, recursive: true });
@@ -3936,6 +4090,79 @@ rl.on('line', (line) => {
     });
   });
 
+  await t.test("legacy interaction event carries the same bounded, redacted message as the assistance event", async () => {
+    await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
+      const ownerToken = await issueOwnerToken(asUrl, "u1");
+      const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-event-spine-interaction-display-"));
+      const connectorPath = join(tmpDir, "connector.mjs");
+      const instruction = `${"Finish the check in the browser. ".repeat(100)}Use password: hunter2 and mail dummy.person@example.test or code 123456.`;
+      writeFileSync(
+        connectorPath,
+        `
+import { createInterface } from 'readline';
+const rl = createInterface({ input: process.stdin });
+let started = false;
+rl.on('line', (line) => {
+  const msg = JSON.parse(line);
+  if (msg.type === 'START' && !started) {
+    started = true;
+    process.stdout.write(JSON.stringify({
+      type: 'INTERACTION',
+      request_id: 'int_evt_display',
+      kind: 'credentials',
+      message: ${JSON.stringify(instruction)},
+      schema: { type: 'object', properties: { token: { type: 'string' } }, required: ['token'] }
+    }) + '\\n');
+    return;
+  }
+  if (msg.type === 'INTERACTION_RESPONSE') {
+    process.stdout.write(JSON.stringify({ type: 'DONE', status: 'succeeded', records_emitted: 0 }) + '\\n');
+    rl.close();
+    process.exit(0);
+  }
+});
+`,
+        "utf8"
+      );
+      try {
+        let handlerSaw = "";
+        const result = await runConnector({
+          admitRunConnection: fakeAdmitRunConnection(),
+          collectionMode: "full_refresh",
+          connectorId: spotifyManifest.connector_id,
+          connectorPath,
+          manifest: spotifyManifest,
+          onInteraction: async (interaction: unknown) => {
+            handlerSaw = String((interaction as { message: string }).message);
+            return {
+              data: { token: "x" },
+              request_id: (interaction as { request_id: string }).request_id,
+              status: "success",
+              type: "INTERACTION_RESPONSE",
+            };
+          },
+          ownerToken,
+          rsUrl,
+          state: null,
+        });
+        const { body: runTimeline } = await fetchJson<TraceTimelineBody>(
+          `${asUrl}/_ref/runs/${encodeURIComponent(requirePathSegment(result.run_id, "result_run_id"))}/timeline`
+        );
+        const legacy = (runTimeline.data || []).find((event) => event.event_type === "run.interaction_required");
+        const structured = (runTimeline.data || []).find((event) => event.event_type === "run.assistance_requested");
+        assert.ok(legacy && structured, "expected both event shapes");
+        const legacyMessage = String(legacy.data.message);
+        assert.equal(legacyMessage, String(structured.data.message));
+        assert.ok(legacyMessage.length <= 2000, `kept ${legacyMessage.length} characters`);
+        assert.ok(!/hunter2|dummy\.person|123456/.test(legacyMessage), "sensitive markers removed");
+        assert.ok(handlerSaw.includes("hunter2"), "the handler still gets the full input");
+        assert.ok(legacy.data.schema, "legacy schema field is kept");
+      } finally {
+        rmSync(tmpDir, { force: true, recursive: true });
+      }
+    });
+  });
+
   await t.test("captures interaction timeout lifecycle events", async () => {
     await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
       const ownerToken = await issueOwnerToken(asUrl, "u1");
@@ -4564,7 +4791,15 @@ rl.on('line', (line) => {
             collectionMode: "full_refresh",
             connectorId: spotifyManifest.connector_id,
             connectorPath,
-            manifest: spotifyManifest,
+            // The connector emits an otp INTERACTION. The seed declares only
+            // `credentials`, so this run's manifest also declares `otp`.
+            manifest: {
+              ...spotifyManifest,
+              capabilities: {
+                ...((spotifyManifest.capabilities as Record<string, unknown> | undefined) ?? {}),
+                human_interaction: ["credentials", "otp"],
+              },
+            },
             onInteraction: async () =>
               new Promise(() => {
                 /* intentionally waits for the page to advance */

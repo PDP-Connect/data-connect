@@ -22,6 +22,8 @@
  *       grant-enforced resource-server path"
  */
 
+import { readableFieldsHint } from "./readable-fields.ts";
+
 type WindowErrorCode = string;
 export type FieldClass = "absent" | "string" | "number" | "boolean" | "null" | "object" | "array" | "other";
 interface WindowParams {
@@ -354,9 +356,17 @@ export function classifyFieldType(engineType: unknown): FieldClass {
  * references in `record_json`, so they classify as `object` here and surface as
  * `field_not_text` with a hint that binary content is metadata-only.
  */
-export function assertReadableStringField(fieldPath: string, fieldClass: FieldClass | string): void {
+export function assertReadableStringField(
+  fieldPath: string,
+  fieldClass: FieldClass | string,
+  readableFields: readonly string[] = []
+): void {
   if (fieldClass === "absent") {
-    throw fieldWindowError("field_not_found", `field '${fieldPath}' is not present on this record`, 404);
+    throw fieldWindowError(
+      "field_not_found",
+      `field '${fieldPath}' is not present on this record.${readableFieldsHint(readableFields)}`,
+      404
+    );
   }
   if (fieldClass !== "string") {
     throw fieldWindowError(

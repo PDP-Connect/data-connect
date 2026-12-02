@@ -45,6 +45,7 @@
  * SQLite alone.
  */
 
+import { withReauthoredFixtureDeclaration } from "./helpers/fixture-source-declaration.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
@@ -64,8 +65,9 @@ import { __setSqliteRecordSortBackfillPhaseHookForTest } from "../server/records
 import { __setDeviceIngestPhaseFaultHookForTest } from "../server/routes/ref-device-exporters.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const DEDICATED_POSTGRES_URL = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+const DEDICATED_POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 const PROTOCOL_HEADERS = { "X-PDPP-Collector-Protocol": COLLECTOR_PROTOCOL_VERSION };
 const RE_PAYLOAD_SENTINEL = /payload-sentinel-never-in-spine/;
 
@@ -271,7 +273,7 @@ function createDriver(kind: string, server: { asPort: number }): Driver {
         : (row as { manifest: unknown }).manifest;
     },
     async registerManifest(manifest: unknown, options: Record<string, unknown> = {}) {
-      await registerConnector(manifest as never, options as never);
+      await registerConnector(manifest as Record<string, unknown>, options as never);
     },
     target(instanceId: string) {
       return { connector_id: "codex", connector_instance_id: instanceId };
@@ -340,8 +342,9 @@ async function configureMessagesManifest(driver: Driver) {
   assert.ok(messages, "shipped codex manifest must retain messages");
   messages.query.search.lexical_fields = ["content"];
   messages.query.search.semantic_fields = ["content"];
-  await driver.registerManifest(manifest);
-  return manifest;
+  const reauthored = withReauthoredFixtureDeclaration(manifest);
+  await driver.registerManifest(reauthored);
+  return reauthored;
 }
 
 async function enrollConfiguredDevice(driver: Driver, name: string) {
@@ -535,7 +538,7 @@ async function runManifestRaceOracle(driver: Driver) {
     // sort-backfill and pauses there — the exact "registration owns the
     // fence, then a device request races in" ordering
     // runManifestRegistrationOracle's second scenario constructs.
-    registration = driver.registerManifest(m2);
+    registration = driver.registerManifest(withReauthoredFixtureDeclaration(m2));
     await within(backfillAtTarget.promise, "M2 sort backfill to own the target instance");
 
     // While registration holds the fence, issue a real device batch against
