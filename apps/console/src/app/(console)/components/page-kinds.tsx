@@ -136,7 +136,7 @@ export function CheckPage({ verdict, ...rest }: Common & { verdict?: ReactNode }
  * The page "Technical details" opens: ids, raw answers and logs for whoever is helping with a problem.
  * Its own shape: the trail back to its owner, groups of rows and raw values (monospace, folds allowed).
  */
-export function TechnicalPage({ children, ...props }: Omit<Common, "intro"> & { mark?: ReactNode; /** One sentence saying who this page is for. */ intro: ReactNode; }) {
+export function TechnicalPage({ children, ...props }: Common & { mark?: ReactNode }) {
   return (
     <PageFrame kind="technical" {...props}>
       <SupportCopy kind="technical_details" />
