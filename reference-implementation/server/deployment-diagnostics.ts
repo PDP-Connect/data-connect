@@ -238,6 +238,7 @@ export interface DeploymentDiagnosticsInput {
   readonly lexicalBackend?: LexicalBackendPosture | null;
   readonly lexicalBackfillProgress?: LexicalBackfillProgress | null;
   readonly manifests: readonly DiagnosticsManifestEntry[];
+  readonly mcpResource?: string | null;
   // Disk headroom for the Postgres data mount. Only relevant when the backend
   // is Postgres and the data volume is a different mount from the data dir.
   // Absent/null = unmeasured or not applicable (SQLite, same FS as data dir).
@@ -389,6 +390,7 @@ export interface DeploymentDiagnosticsReport {
     readonly provenance: "native" | "polyfill-registered";
     readonly semantic_stream_count: number;
   }>;
+  readonly mcp_resource: string | null;
   // Null means this process has not completed a Postgres maintenance run.
   readonly postgres_derived_index_maintenance: PostgresDerivedIndexMaintenanceReceipt | null;
   readonly runtime_capabilities: {
@@ -1071,6 +1073,7 @@ export async function probeDiskHeadroom(dataPath: string): Promise<DiskHeadroom>
 export interface CollectDeploymentDiagnosticsOptions {
   readonly dbPath: string;
   readonly env?: DiagnosticsEnv;
+  readonly mcpResource?: string | null;
 }
 
 export interface DeploymentDiagnosticsRuntimeDeps {
@@ -1177,6 +1180,7 @@ export async function collectDeploymentDiagnostics(
     lexicalBackend: deps.getLexicalBackendPosture ? deps.getLexicalBackendPosture() : null,
     lexicalBackfillProgress: deps.getLexicalBackfillProgress ? deps.getLexicalBackfillProgress() : null,
     manifests,
+    mcpResource: opts.mcpResource ?? null,
     pgDiskHeadroom,
     physicalFootprint,
     postgresDerivedIndexMaintenanceReceipt,
@@ -1240,6 +1244,7 @@ export function buildDeploymentDiagnostics(input: DeploymentDiagnosticsInput): D
       },
     },
     manifests: summarizeManifests(input.manifests),
+    mcp_resource: input.mcpResource ?? null,
     postgres_derived_index_maintenance: input.postgresDerivedIndexMaintenanceReceipt ?? null,
     runtime_capabilities: buildRuntimeCapabilityReport(input.runtimeCapabilities ?? null),
     semantic: {

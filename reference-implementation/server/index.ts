@@ -5413,8 +5413,9 @@ export function buildAsApp(opts: ServerOpts = {}) {
   // capability-shaped substrate dependencies; the adapter owns owner-auth,
   // contract metadata, response writing, and query-string parsing.
   const refAdminContext = {
-    collectDeploymentReport: (req: unknown) =>
-      (collectDeploymentDiagnostics as (...a: unknown[]) => unknown)(
+    collectDeploymentReport: (req: unknown) => {
+      const base = trustedResourceBase();
+      return (collectDeploymentDiagnostics as (...a: unknown[]) => unknown)(
         {
           computeIndexHealth: () => computeSearchIndexHealth(),
           computeIndexState: () => computeSemanticIndexState(),
@@ -5487,8 +5488,12 @@ export function buildAsApp(opts: ServerOpts = {}) {
           },
           listRegisteredConnectorIds: () => listRegisteredConnectorIds(),
         },
-        { dbPath: opts.dbPath || DB_PATH }
-      ),
+        {
+          dbPath: opts.dbPath || DB_PATH,
+          mcpResource: base ? trustedMcpResource(base) : null,
+        }
+      );
+    },
     collectRecordsTimelineEntries: (input: unknown) =>
       (collectRecordsTimelineEntries as (i: unknown) => unknown)(input),
     createCimdDocument: (input: unknown) => (createCimdDocument as (i: unknown) => unknown)(input),

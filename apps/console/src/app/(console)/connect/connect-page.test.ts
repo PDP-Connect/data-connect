@@ -56,11 +56,8 @@ test("an unknown server address leaves setup help with no address or local avail
 });
 
 const localOrigin = "http://127.0.0.1:17842";
-const loopbackServer = classifyServerAddress([
-  { name: "PDPP_BIND_HOST", provenance: "present", secret: false, value: "127.0.0.1" },
-  { name: "PDPP_REFERENCE_ORIGIN", provenance: "present", secret: false, value: localOrigin },
-], { routes: [], journalScan: "ok", journalUnreadable: 0, operationsAvailable: true });
-const loopbackDesktop = { kind: "this-computer", address: "http://127.0.0.1:7664", mcpUrl: "http://127.0.0.1:7664/mcp" } as const;
+const loopbackServer = classifyServerAddress({ mcp_resource: mcpEndpoint(localOrigin) });
+const loopbackDesktop = classifyServerAddress({ mcp_resource: "http://127.0.0.1:7665/mcp" });
 
 test("the same-computer chooser identifies the assistant that can use the address", () => {
   const html = render({ origin: "http://localhost:18700", apps: [], serverAddress: loopbackDesktop });
@@ -79,7 +76,7 @@ test("a request-only refused or expired outcome is shown before the assistant ch
     assert.doesNotMatch(html, /Choose the assistant you use/);
   }
 });
-test("internet assistants wait for an address while the desktop command uses the configured console", () => {
+test("internet assistants wait for an address while the desktop command uses the declared resource", () => {
   for (const app of assistants) {
     const html = render({
       origin: "http://localhost:18700",
@@ -91,11 +88,14 @@ test("internet assistants wait for an address while the desktop command uses the
     if (app.id === "claude-code" || app.id === "other") {
       assert.ok(html.includes(app.id === "claude-code" ? 'aria-label="Command"' : 'aria-label="Server address"'));
       assert.ok(html.includes("This address works only on this computer."));
-      assert.match(html, /http:\/\/127\.0\.0\.1:7664\/mcp/);
-      assert.doesNotMatch(html, /localhost:18700/);
+      assert.ok(html.includes("http://127.0.0.1:7665/mcp"));
+      assert.ok(!html.includes("localhost:18700"));
+      assert.ok(!html.includes("127.0.0.1:7664"));
     } else {
       assert.match(html, /Existing turn-on component/);
-      assert.doesNotMatch(html, /127\.0\.0\.1:7664|aria-label="Server address"|Waiting for/);
+      assert.ok(!html.includes("127.0.0.1:7665"));
+      assert.ok(!html.includes('aria-label="Server address"'));
+      assert.ok(!html.includes("Waiting for"));
     }
   }
 });
@@ -421,7 +421,7 @@ test("an assistant with a relative or schemeless address still renders", () => {
   }
 });
 
-test("same-computer assistants copy the configured self-hosted address through either browser hostname", () => {
+test("same-computer assistants copy the declared self-hosted address through either browser hostname", () => {
   for (const origin of ["http://localhost:17842", localOrigin]) {
     for (const appId of ["claude-code", "other"]) {
       const html = render({ origin, apps: [], appId, serverAddress: loopbackServer });
