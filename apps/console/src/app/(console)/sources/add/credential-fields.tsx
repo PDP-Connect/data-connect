@@ -46,13 +46,10 @@ export function CredentialFields({
           <Field
             help={help ? (
               <>
-                <span id={`${idPrefix}-${field.name}-help`}>{help.short}</span>
-                {help.more ? (
-                  <details>
-                    <summary className="rr-g-inline">More help</summary>
-                    <span className="rr-g-second">{help.more}</span>
-                  </details>
-                ) : null}
+                <span id={`${idPrefix}-${field.name}-help`}>
+                  {help.short}
+                  {help.more ? <span className="rr-g-second"> {help.more}</span> : null}
+                </span>
               </>
             ) : undefined}
             id={`${idPrefix}-${field.name}`}

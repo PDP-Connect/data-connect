@@ -46,7 +46,7 @@
 .explore-page .rr-x-toolbar-button,
 .explore-page .rr-x-datechip__chip,
 .explore-page .rr-x-options__summary {
-  min-height: 30px;
+  min-height: var(--button-regular);
   font-family: var(--font-sans);
   font-size: 13px;
   font-weight: 500;
@@ -74,10 +74,6 @@
 .explore-page .rr-x-toolbar-button:focus-visible,
 .explore-page .rr-x-datechip__trigger:focus-visible,
 .explore-page .rr-x-options__summary:focus-visible {
-}
-
-.explore-page .rr-x-datechip__chip {
-  min-height: 30px;
 }
 
 .explore-page .rr-x-datechip__trigger {
@@ -133,6 +129,10 @@
   gap: 18px;
 }
 
+.explore-page .rr-x-facets__search {
+  border-color: var(--control-border);
+}
+
 .explore-page .rr-x-views {
   display: none;
 }
@@ -150,17 +150,7 @@
 }
 
 .explore-page .rr-x-source-group {
-  padding: 0 0 6px 34px;
-}
-
-.explore-page .rr-x-source-group__summary {
-  justify-content: flex-start;
-  min-height: 30px;
-  padding: 4px 0;
-  font-family: var(--font-sans);
-  font-size: 12px;
-  color: var(--muted-foreground);
-  cursor: pointer;
+  padding-inline-start: var(--gap-inline);
 }
 
 /* Name, count, check and the exclude button sit on one line: a row with a logo
@@ -177,9 +167,18 @@
 }
 
 .explore-page .rr-x-facet {
-  min-height: 38px;
-  padding-block: 6px;
-  border-radius: 6px;
+  min-height: var(--button-regular);
+  padding-block: var(--gap-tight);
+  border-radius: var(--radius-control);
+}
+
+.explore-page .rr-x-facet-not {
+  min-block-size: var(--button-regular);
+  min-inline-size: var(--button-regular);
+}
+
+.explore-page .rr-x-facet-not::before {
+  content: none;
 }
 
 .explore-page .rr-x-facet.is-on {
@@ -273,6 +272,8 @@
 }
 
 .explore-page .rr-x-loadmore {
+  min-height: var(--button-regular);
+  border-color: var(--control-border);
   font-family: var(--font-sans);
   font-size: 13px;
   font-variant-numeric: tabular-nums;
@@ -357,7 +358,19 @@
     width: 100%;
   }
 
-  .explore-page .rr-x-rail[open] {
+  .explore-page :is(.rr-x-facet, .rr-x-facet-not, .rr-x-toolbar-button, .rr-x-datechip__chip, .rr-x-options__summary, .rr-x-loadmore, .rr-x-rail__close > button) {
+    min-height: var(--touch-min);
+  }
+
+  .explore-page .rr-x-facet-not {
+    min-inline-size: var(--touch-min);
+  }
+
+  .explore-page .rr-x-rail:not([data-open]) {
+    display: none;
+  }
+
+  .explore-page .rr-x-rail[data-open] {
     position: fixed;
     z-index: 80;
     inset: auto 0 0;
@@ -370,7 +383,7 @@
     box-shadow: var(--shadow-floating);
   }
 
-  .explore-page .rr-x-rail[open] .rr-x-rail__scrim {
+  .explore-page .rr-x-rail[data-open] .rr-x-rail__scrim {
     position: fixed;
     z-index: 0;
     inset: 0;
@@ -434,10 +447,10 @@
   }
 }
 
-/* A kind's name wraps at its words ("Owned games" was cut at 86 px); a data source's name is cut with an ellipsis, never mid-word. */
-.explore-page .rr-x-facet__name:not(.rr-x-facet__name--source),
-.explore-page .rr-x-facet__name:not(.rr-x-facet__name--source) .rr-x-facet__label {
+/* Account and kind names stay readable even on touch screens and in the narrow rail. */
+.explore-page .rr-x-facet__name,
+.explore-page .rr-x-facet__label {
   overflow: visible;
-  text-overflow: clip;
+  overflow-wrap: anywhere;
   white-space: normal;
 }

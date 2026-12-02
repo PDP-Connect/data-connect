@@ -524,10 +524,12 @@ button.rr-g-row {
   line-height: var(--leading-second);
   color: var(--muted-foreground);
 }
-.rr-g-row[data-second="one"] .rr-g-row__second {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+@media (min-width: 601px) {
+  .rr-g-row[data-second="one"] .rr-g-row__second {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
 }
 .rr-g-row__trail {
   display: inline-flex;
@@ -786,7 +788,7 @@ code.rr-g-copy__value {
   color: var(--foreground);
   cursor: pointer;
   background: transparent;
-  border: var(--hairline) solid var(--border-strong);
+  border: var(--hairline) solid var(--control-border);
   border-radius: var(--radius-control);
 }
 @media (hover: hover) and (pointer: fine) {
@@ -868,6 +870,7 @@ code.rr-g-copy__value {
 }
 /* Filter chips: one height. A chip that opens a filter is a button. */
 button.rr-g-chip {
+  min-height: var(--button-regular);
   max-width: 100%;
   font: inherit;
   font-size: var(--text-second);
@@ -893,6 +896,13 @@ button.rr-g-chip:focus-visible {
   font-weight: var(--weight-label);
   border: var(--hairline) solid var(--control-border);
   border-radius: var(--pill);
+}
+
+@media (max-width: 600px) {
+  button.rr-g-chip,
+  .rr-g-copy__button {
+    min-height: var(--touch-min);
+  }
 }
 
 /* First-answer path: the shared Steps shape. All sizes derive from grammar tokens. */

@@ -268,7 +268,7 @@ function RemoveForm({
 	const choice = keepOffered ? picked : "erase";
 	const erasing = choice === "erase";
 	const confirmed = !erasing || neverConnected || typed === displayName;
-	const label = neverConnected ? "Delete it" : keepOffered ? "Remove this data source" : "Delete and erase the records";
+	const label = neverConnected ? "Delete it" : keepOffered ? `Remove ${displayName}` : "Delete and erase the records";
 	const sentence = neverConnected
 		? `Takes ${serviceName} off your list. There is nothing to erase.`
 		: keepOffered

@@ -1593,8 +1593,6 @@ export function FacetRow({
         onClick={onToggle}
         type="button"
       >
-        {/* F8: facet names ellipsis in the 230px rail (…gmail.c…); a native title
-            makes the full connection/stream name recoverable on hover. */}
         <span
           className={["rr-x-facet__name", mono ? "rr-x-facet__name--mono" : "", leading ? "rr-x-facet__name--source" : ""].filter(Boolean).join(" ")}
           title={label}
@@ -1718,8 +1716,8 @@ function ConnectionFacets({
                 onToggleExclude={() => onToggleExclude(connection.connectionId)}
               />
               {kinds.length ? (
-                <details className="rr-x-source-group" open={selected.includes(connection.connectionId) || Boolean(query)}>
-                  <summary className="rr-x-source-group__summary">{kinds.length === 1 ? "1 type of data" : `${kinds.length} types of data`}</summary>
+                <div className="rr-x-source-group">
+                  <span className="rr-g-second">{kinds.length === 1 ? "1 type of data" : `${kinds.length} types of data`}</span>
                   <div className="rr-x-source-group__body">
                     {kinds.map((kind) => (
                       <FacetRow
@@ -1733,7 +1731,7 @@ function ConnectionFacets({
                       />
                     ))}
                   </div>
-                </details>
+                </div>
               ) : null}
             </div>
         ))}
@@ -2732,37 +2730,13 @@ export function ExploreCanvas({
   // Pending = a request is live (non-null key) and no band for THIS key has landed.
   const bucketBandPending = demoState === undefined && bucketRequestKey !== null && !(loadedBand && loadedBand.key === bucketRequestKey);
 
-  // The facet rail is a <details> that renders CLOSED (feed-first on phones).
-  // On wide viewports we open it so the disclosure state matches the always-
-  // shown desktop rail, and we keep it in sync across resizes. Desktop CSS
-  // force-shows the body regardless, so first paint never hides desktop facets.
-  const railRef = useRef<HTMLDetailsElement | null>(null);
-  const [sourcesSheetOpen, setSourcesSheetOpen] = useState(false);
-  useEffect(() => {
-    let cleanup: (() => void) | undefined;
-    withPresentRef(railRef.current, (rail) => {
-      const mql = window.matchMedia("(min-width: 861px)");
-      const sync = () => {
-        rail.open = mql.matches;
-      };
-      sync();
-      if (demoOpen === "data-sources") {
-        rail.open = true;
-      }
-      mql.addEventListener("change", sync);
-      cleanup = () => mql.removeEventListener("change", sync);
-    });
-    return cleanup;
-  }, [demoOpen]);
+  const [sourcesSheetOpen, setSourcesSheetOpen] = useState(demoOpen === "data-sources");
   const openDataSources = useCallback(() => {
     if (window.matchMedia("(min-width: 861px)").matches) {
       document.getElementById("explore-data-sources")?.scrollIntoView({ block: "nearest" });
       return;
     }
-    withPresentRef(railRef.current, (rail) => {
-      rail.open = !rail.open;
-      setSourcesSheetOpen(rail.open);
-    });
+    setSourcesSheetOpen((open) => !open);
   }, []);
 
   // The search input holds local text; server tokens commit on Enter, while
@@ -3393,23 +3367,12 @@ export function ExploreCanvas({
           top remains visible). `pendingKind !== "loadmore"` is the explicit gate. */}
       <RouteProgress active={isPending && pendingKind !== "loadmore"} />
 
-      {/* ── Facet rail ──
-          A <details> disclosure so the rail can FOLD on phones (≤860px): the
-          feed is the primary reading surface there. On desktop the disclosure is
-          forced open and its summary chrome is hidden (see components.css). */}
-      <details className="rr-x-rail" onToggle={(event) => setSourcesSheetOpen(event.currentTarget.open)} ref={railRef}>
-        <summary className="rr-x-rail__toggle">
-          <span className="rr-x-rail__toggle-label">Data sources</span>
-        </summary>
+      {/* The filter rail is always visible on desktop and opens as a sheet on phones. */}
+      <div className="rr-x-rail" data-open={sourcesSheetOpen ? "" : undefined}>
         <button
           aria-label="Close data sources"
           className="rr-x-rail__scrim"
-          onClick={() => {
-            withPresentRef(railRef.current, (rail) => {
-              rail.open = false;
-              setSourcesSheetOpen(false);
-            });
-          }}
+          onClick={() => setSourcesSheetOpen(false)}
           type="button"
         />
         <div className="rr-x-rail__body">
@@ -3463,18 +3426,13 @@ export function ExploreCanvas({
         <div className="rr-x-rail__close">
           <button
             className="rr-lens"
-            onClick={() => {
-              withPresentRef(railRef.current, (rail) => {
-                rail.open = false;
-                setSourcesSheetOpen(false);
-              });
-            }}
+            onClick={() => setSourcesSheetOpen(false)}
             type="button"
           >
             Close filters ✕
           </button>
         </div>
-      </details>
+      </div>
 
       {/* ── Feed ──
           While any navigation is in flight the region carries aria-busy (so
