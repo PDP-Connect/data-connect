@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { makeConnectorInstanceSourceBindingKey as bindingKey } from "../../server/connector-instance-utils.ts";
 
-export const collisionTables = ["connector_instance_tombstones", "connector_observation_runs", "acquisition_batches", "browser_surface_leases"] as const;
+export const collisionTables = ["connector_instance_tombstones", "connector_observation_runs", "acquisition_batches", "browser_surface_leases", "manual_import_sets"] as const;
 export type Query = (sql: string) => Promise<Record<string, unknown>[]>;
 const now = "2026-11-14T00:00:00.000Z";
 export const key = (name: string) => bindingKey({ kind: "local_device", local_binding_name: name });
@@ -22,6 +22,19 @@ export async function seedCollision(query: Query, table: string): Promise<void> 
       await query(`INSERT INTO acquisition_batches (batch_id, owner_subject_id, connector_id, connector_instance_id, acquisition_method, artifact_sha256, status, created_at, updated_at)
         VALUES ('batch_${id}', 'owner_local', '${connector}', 'inst_${id}', 'owner_artifact', 'same-digest', 'committed', '${now}', '${now}')`);
       await query(`INSERT INTO record_acquisition_provenance (connector_instance_id, stream, record_key, batch_id, acquisition_method, created_at) VALUES ('inst_${id}', 'sessions', 'record', 'batch_${id}', 'owner_artifact', '${now}')`);
+    } else if (table === "manual_import_sets") {
+      await query(`INSERT INTO manual_import_sets (set_id, owner_subject_id, connector_id, set_hash, connection_id, expires_at)
+        VALUES ('set_${id}', 'owner_local', '${connector}', 'same-set', 'inst_${id}', '${now}'),
+               ('tie_${id}', 'owner_local', '${connector}', 'same-pending', 'inst_${id}', '${now}')`);
+      if (id === "old") {
+        await query(`INSERT INTO manual_import_sets (set_id, owner_subject_id, connector_id, set_hash, connection_id, expires_at)
+          VALUES ('unique_old', 'owner_local', '${connector}', 'unique-set', 'inst_old', '${now}')`);
+        await query(`INSERT INTO acquisition_batches (batch_id, owner_subject_id, connector_id, connector_instance_id, acquisition_method, status, accepted_count, created_at, updated_at)
+          VALUES ('set_old', 'owner_local', '${connector}', 'inst_old', 'owner_artifact', 'committed', 1, '${now}', '${now}')`);
+        await query(`INSERT INTO run_history (run_id, connector_instance_id, connector_id, source_json, status, started_at, completed_at)
+          VALUES ('run_imported', 'inst_old', '${connector}', '{}', 'succeeded', '${now}', '${now}')`);
+        await query("UPDATE manual_import_sets SET run_id = 'run_imported' WHERE set_id = 'set_old'");
+      }
     } else {
       await query(`INSERT INTO browser_surface_leases (lease_id, connector_id, profile_key, run_id, status, priority_class, requested_at, expires_at, fencing_token)
         VALUES ('lease_${id}', '${connector}', 'profile', 'run_${id}', 'waiting_for_browser_surface', 'interactive', '${now}', '${now}', 1)`);
@@ -31,8 +44,20 @@ export async function seedCollision(query: Query, table: string): Promise<void> 
 
 export async function assertCollision(query: Query, table: string): Promise<void> {
   const rows = await query(`SELECT * FROM ${table} ORDER BY connector_id`);
-  assert.equal(rows.length, table === "connector_observation_runs" || table === "acquisition_batches" ? 2 : 1);
   assert.ok(rows.every(row => row.connector_id === "claude-code"));
+  if (table === "manual_import_sets") {
+    const claims = rows.map(row => [row.set_id, Number(row.released), row.connection_id, row.run_id]);
+    assert.deepEqual(claims.sort(), [
+      ["set_new", 1, "inst_new", null],
+      ["set_old", 0, "inst_old", "run_imported"],
+      ["tie_new", 0, "inst_new", null],
+      ["tie_old", 1, "inst_old", null],
+      ["unique_old", 0, "inst_old", null],
+    ]);
+    assert.equal((await query("SELECT accepted_count FROM acquisition_batches WHERE batch_id = 'set_old'"))[0]?.accepted_count, 1);
+    return;
+  }
+  assert.equal(rows.length, table === "connector_observation_runs" || table === "acquisition_batches" ? 2 : 1);
   if (table === "connector_observation_runs") {
     const ordered = await query(`SELECT run_id FROM ${table} ORDER BY recorded_seq`);
     assert.deepEqual(ordered.map(row => row.run_id), ["run_old", "run_new"]);
