@@ -81,8 +81,7 @@ test("the sign-in body hands the alert id to the optional fields", async () => {
   assert.match(src, /<OptionalSignIn checkboxName=\{capture\.checkboxName\} errorId=\{error \? CONNECT_ERROR_ID : undefined\}/);
 });
 
-// Round 8 (F19): the page's "Where to find it" link and a field's disclosure never share one label.
-test("a field's long help sits behind 'More help', not a second 'Where to find it'", () => {
+test("a field describes its input with the full help text", () => {
   const html = renderToStaticMarkup(
     React.createElement(CredentialFields, {
       fields: [{ autocomplete: null, helpText: "Enter your 17-digit SteamID64. Use the profile page while logged in. Do not enter your login name.", label: "Steam identity", name: "steamid", placeholder: null, required: true, secret: false, type: "text" }],
@@ -90,7 +89,8 @@ test("a field's long help sits behind 'More help', not a second 'Where to find i
       required: true,
     })
   );
-  assert.match(html, /<summary[^>]*>More help<\/summary>/);
+  assert.match(html, /id="key-steamid-help">[\s\S]*Do not enter your login name\./);
+  assert.doesNotMatch(html, /<details/);
   assert.doesNotMatch(html, /Where to find it/);
 });
 
