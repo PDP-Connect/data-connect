@@ -279,7 +279,7 @@ export function pageChecks(phone: boolean): PageFacts {
   const title = h1 ? text(h1) : ""
   const currentCrumb = trailNav?.querySelector('[aria-current="page"]')
   const lastRenderedCrumb = trailNav && [...trailNav.querySelectorAll("li, a[href], span")]
-    .filter(item => visible(item) && !item.closest('[aria-hidden="true"]') && norm(text(item)))
+    .filter(item => visible(item) && norm(text(item)))
     .at(-1)
   const parentLink = lastRenderedCrumb?.closest("a[href]") || lastRenderedCrumb?.querySelector("a[href]")
   const titleCrumb = currentCrumb ?? (parentLink ? null : lastRenderedCrumb)

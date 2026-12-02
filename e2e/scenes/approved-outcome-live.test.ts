@@ -39,6 +39,7 @@ test("an approved request renders its outcome with no server error", {
         await expect(page.getByRole("heading", { name: "ChatGPT can read your data now" })).toBeVisible()
         assert.deepEqual(failed, [])
       } finally {
+        await owner.unrouteAll({ behavior: "wait" })
         await owner.close()
         for (const proxy of stack.proxies) {
           await new Promise<void>(resolve => proxy.server.close(() => resolve()))
