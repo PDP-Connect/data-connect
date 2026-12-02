@@ -1219,7 +1219,7 @@ export function RemoteAccessSetting({
         <p className="rr-g-text-body" role="status">Password saved ✓ Step 2: turn on.</p>
       ) : null}
       {way?.detection ? <p role="status">
-        {way.detection.checkedAt ? `Checked at ${formatLocalTime(way.detection.checkedAt)}${way.detection.fresh ? "" : " (stale)"}.` : "Not checked yet."}
+        {way.detection.checkedAt ? `Checked at ${formatLocalTime(way.detection.checkedAt)}.${way.detection.fresh ? "" : " Check again."}` : "Not checked yet."}
       </p> : null}
       <RecoveryContext.Provider value={recover}>
         {error ? <ErrorNotice error={noAnswer ? { ...error, serverMessage: [error.serverMessage, diagnosticsText(noAnswer, appVersion)].filter(Boolean).join("\n") } : error} /> : null}
