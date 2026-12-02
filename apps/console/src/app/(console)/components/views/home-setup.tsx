@@ -30,7 +30,7 @@ export function HomeSetup({ data }: { data: HomeData }) {
             content: noSources ? (
               <>
                 <p className="rr-g-second">
-                  {ADD_SOURCE_INTRO} Later you choose which apps and assistants may read it.
+                  {ADD_SOURCE_INTRO}
                 </p>
                 <div className="rr-g-buttons">
                   {data.offeredSources.map((source) => (

@@ -7,41 +7,68 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { signInCopy } from "../../../sources/add/connect-copy.ts";
 
-const PAGE_FILE = fileURLToPath(new URL("../../../sources/add/connect-bodies.tsx", import.meta.url));
-const COPY_FILE = fileURLToPath(new URL("../../../sources/add/connect-copy.ts", import.meta.url));
-const LAUNCH_FILE = fileURLToPath(new URL("./launch/page.tsx", import.meta.url));
-const LAUNCH_PANEL_FILE = fileURLToPath(new URL("./launch/launch-panel.tsx", import.meta.url));
+const PAGE_FILE = fileURLToPath(
+	new URL("../../../sources/add/connect-bodies.tsx", import.meta.url),
+);
+const COPY_FILE = fileURLToPath(
+	new URL("../../../sources/add/connect-copy.ts", import.meta.url),
+);
+const LAUNCH_FILE = fileURLToPath(
+	new URL("./launch/page.tsx", import.meta.url),
+);
+const LAUNCH_PANEL_FILE = fileURLToPath(
+	new URL("./launch/launch-panel.tsx", import.meta.url),
+);
 
 // Design "Sign-in services" and "Cannot be connected on this install".
 test("browser-session setup keeps one clear action and one way back", async () => {
-  const [page, launch, panel, copy] = await Promise.all([
-    readFile(PAGE_FILE, "utf8"),
-    readFile(LAUNCH_FILE, "utf8"),
-    readFile(LAUNCH_PANEL_FILE, "utf8"),
-    readFile(COPY_FILE, "utf8"),
-  ]);
-  assert.match(page, /title=\{repairMode \? `Reconnect \$\{name\}` : connectHeading\(name\)\}/);
-  assert.equal(signInCopy.lead("Gmail"), "If Gmail asks you to sign in or enter a code, do it in the browser.");
-  assert.equal(signInCopy.storage("Gmail"), "DataConnect encrypts your password on the computer it runs on and sends it only to Gmail.");
-  assert.match(copy, /Save my sign-in so DataConnect can sign in again without me/);
-  // Reconnect still works where adding a new account is unavailable.
-  assert.match(page, /if \(!\(repairMode \|\| canConnect\)\)/);
-  assert.match(await readFile(fileURLToPath(new URL("./page.tsx", import.meta.url)), "utf8"), /notFound\(\)/);
-  assert.match(launch, /<BrowserSessionLaunchPanel/);
-  assert.match(panel, /Opening \$\{displayName\}…/);
-  assert.match(panel, /couldn't be opened/);
-  assert.match(panel, /Back to all services/);
-  assert.match(panel, /<WentWrong/);
-  assert.doesNotMatch(panel, /Open sync history/);
+	const [page, launch, panel, copy] = await Promise.all([
+		readFile(PAGE_FILE, "utf8"),
+		readFile(LAUNCH_FILE, "utf8"),
+		readFile(LAUNCH_PANEL_FILE, "utf8"),
+		readFile(COPY_FILE, "utf8"),
+	]);
+	assert.match(
+		page,
+		/title=\{repairMode \? `Reconnect \$\{name\}` : connectHeading\(name\)\}/,
+	);
+	assert.equal(
+		signInCopy.lead("Gmail"),
+		"If Gmail asks you to sign in or enter a code, do it in the browser.",
+	);
+	assert.equal(
+		signInCopy.storage("Gmail", "desktop"),
+		"DataConnect encrypts your password on this computer and sends it only to Gmail.",
+	);
+	assert.match(
+		copy,
+		/Save my sign-in so DataConnect can sign in again without me/,
+	);
+	// Reconnect still works where adding a new account is unavailable.
+	assert.match(page, /if \(!\(repairMode \|\| canConnect\)\)/);
+	assert.match(
+		await readFile(
+			fileURLToPath(new URL("./page.tsx", import.meta.url)),
+			"utf8",
+		),
+		/notFound\(\)/,
+	);
+	assert.match(launch, /<BrowserSessionLaunchPanel/);
+	assert.match(panel, /Opening \$\{displayName\}…/);
+	assert.match(panel, /couldn't be opened/);
+	assert.match(panel, /Back to all services/);
+	assert.match(panel, /<WentWrong/);
+	assert.doesNotMatch(panel, /Open sync history/);
 });
 
 test("browser-session copy examples use plain words in start, repair, unavailable, and failed states", () => {
-  const samples = [
-    `Connect Gmail. ${signInCopy.lead("Gmail")}`,
-    "Reconnect Gmail. Reconnect Gmail.",
-    "Gmail can't be added here yet. Back to all services.",
-    "The sign-in could not start. Try again.",
-  ];
-  const banned = /\b(?:PDPP|verdict|coverage|fleet|projection|grant|bearer|manifest|run|stream|connector|instance|reference server)\b/i;
-  for (const sample of samples) assert.doesNotMatch(sample, banned);
+	const samples = [
+		`Connect Gmail. ${signInCopy.lead("Gmail")}`,
+		"Reconnect Gmail. Reconnect Gmail.",
+		"Gmail can't be added here yet. Back to all services.",
+		"The sign-in could not start. Try again.",
+	];
+	const banned =
+		/\b(?:PDPP|verdict|coverage|fleet|projection|grant|bearer|manifest|run|stream|connector|instance|reference server)\b/i;
+	for (const sample of samples) assert.doesNotMatch(sample, banned);
 });

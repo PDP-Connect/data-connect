@@ -22,7 +22,7 @@ const REF_PREVIEW_ENDPOINT = /\/_ref\/connectors\/.*manual-upload-validation-pre
 const REF_RUN_ENDPOINT = /\/_ref\/connections\/.*\/run/;
 const REF_RUN_SETUP_ADMISSION = /run_admission:\s*"setup"/;
 const STAGED_CONTENT_TYPE = /application\/vnd\.pdpp\.manual-upload/;
-const FILE_INPUT = /type="file"/;
+const FILE_INPUT = /<FilePicker/;
 const MULTIPLE_FILES = /\bmultiple\b/;
 const ACCEPT_ATTR = /accepted_file_names/;
 const ACCEPT_EXTENSIONS = /accepted_file_extensions/;
