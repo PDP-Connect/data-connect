@@ -104,6 +104,16 @@ export async function claimManualImportSet(identity: SetIdentity, now = Date.now
   return claimed ? id : null;
 }
 
+export async function findClaimedManualImportSetIds(ids: readonly string[]): Promise<Set<string>> {
+  const values = isPostgresStorageBackend()
+    ? "SELECT json_array_elements_text(?::json)"
+    : "SELECT value FROM json_each(?)";
+  const claimed = await rows<{ set_id: string }>(
+    `SELECT set_id FROM manual_import_sets WHERE set_id IN (${values})`, [JSON.stringify(ids)]
+  );
+  return new Set(claimed.map(({ set_id }) => set_id));
+}
+
 export async function findManualImportSet(identity: SetIdentity, importedOnly = false): Promise<ImportSet | null> {
   const [set] = await rows<ImportSet>(
     `SELECT set_id, connection_id, run_id FROM manual_import_sets

@@ -1,10 +1,9 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { mkdirSync, mkdtempSync, renameSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import fs from "node:fs/promises";
 import { MANUAL_IMPORT_SET_IN_FLIGHT } from "./manual-import-set-evidence.ts";
-import { manualImportSetDirectory } from "./stores/manual-import-set-store.ts";
+import { findClaimedManualImportSetIds, manualImportSetDirectory } from "./stores/manual-import-set-store.ts";
 
 export function manualImportSetsForSourceDeletionSql(parameter: string): string {
   return `SELECT set_id, run_id, CASE
@@ -19,49 +18,28 @@ export interface ManualImportSetForSourceDeletion {
   set_id: string;
 }
 
-/**
- * Detach the inputs immediately before the database cascade. If staging or
- * the transaction fails, restore the directories that already moved. After
- * commit the ordinary abandoned-upload sweep can retry a failed trash purge.
- */
-export async function withManualImportSetDeletion<T>(
+/** A failed unlink leaves an unclaimed directory for the next sweep. */
+export async function removeManualImportSetDirectories(
   baseDir: string | undefined,
-  removeSource: (detach: (sets: readonly ManualImportSetForSourceDeletion[]) => void) => T | Promise<T>
-): Promise<T> {
-  let trash: string | undefined;
-  const moved: { source: string; destination: string }[] = [];
-  const detach = (sets: readonly ManualImportSetForSourceDeletion[]) => {
-    if (!baseDir || !sets.length) return;
-    const parent = join(baseDir, "_staging", "_deleted_sources");
-    mkdirSync(parent, { recursive: true, mode: 0o700 });
-    trash = mkdtempSync(join(parent, "source-"));
-    for (const { set_id } of sets) {
-      const source = manualImportSetDirectory(baseDir, set_id);
-      const destination = join(trash, set_id);
-      try {
-        renameSync(source, destination);
-        moved.push({ source, destination });
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
-      }
-    }
-  };
+  sets: readonly { set_id: string }[]
+): Promise<void> {
+  if (!baseDir) return;
+  await Promise.allSettled(
+    sets.map(({ set_id }) => fs.rm(manualImportSetDirectory(baseDir, set_id), { recursive: true, force: true }))
+  );
+}
 
-  let result: T;
-  try {
-    result = await removeSource(detach);
-  } catch (err) {
-    for (const { source, destination } of moved.reverse()) renameSync(destination, source);
-    if (trash) rmSync(trash, { recursive: true, force: true });
+export async function cleanUnclaimedManualImportSets(baseDir: string): Promise<void> {
+  const root = manualImportSetDirectory(baseDir, "");
+  const entries = await fs.readdir(root, { withFileTypes: true }).catch((err: NodeJS.ErrnoException) => {
+    if (err.code === "ENOENT") return [];
     throw err;
-  }
+  });
+  const directories = entries.filter(entry => entry.isDirectory()).map(entry => entry.name);
+  if (!directories.length) return;
 
-  if (trash) {
-    try {
-      rmSync(trash, { recursive: true, force: true });
-    } catch {
-      // The committed source is gone. The staging sweep retries this trash.
-    }
-  }
-  return result;
+  // Read after listing the directories: a publisher commits the claim before
+  // creating its directory, and claim ids are never reused.
+  const claimed = await findClaimedManualImportSetIds(directories);
+  await removeManualImportSetDirectories(baseDir, directories.filter(id => !claimed.has(id)).map(set_id => ({ set_id })));
 }
