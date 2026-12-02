@@ -5,11 +5,18 @@ import assert from "node:assert/strict";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { after, before, test } from "node:test";
 import type { RuntimeRunConnectorOptions, RuntimeRunConnectorResult } from "../runtime/index.ts";
 import { runConnector } from "../runtime/index.ts";
 import { redactStderrTail } from "../runtime/stderr-redact.ts";
 import { createStderrTailBuffer, STDERR_TAIL_DEFAULT_CAP_BYTES } from "../runtime/stderr-tail.ts";
+import { closeDb, initDb } from "../server/db.ts";
+import { makeTemporaryDbPath } from "./helpers/temp-dir.ts";
+
+// Placement writes the run's effective-authority record before spawn, so these
+// spawn fixtures need a database.
+before(() => initDb(makeTemporaryDbPath("failure-diagnostics-db-")));
+after(() => closeDb());
 
 // Regression coverage for
 //   openspec/changes/persist-connector-failure-diagnostics
