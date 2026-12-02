@@ -233,8 +233,8 @@ export function groupGrantAccessByApp(
           previous.stopped_reason = row.stopped_reason;
         }
         if (inForce) {
-          if (row.one_session && (!wasInForce || previous.one_session)) previous.one_session = true;
-          else delete previous.one_session;
+          if (row.short_lived && (!wasInForce || previous.short_lived)) previous.short_lived = true;
+          else delete previous.short_lived;
           previous.expires_at = wasInForce
             ? previous.expires_at && row.expires_at
               ? previous.expires_at > row.expires_at

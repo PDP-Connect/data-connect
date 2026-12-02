@@ -19,8 +19,8 @@ export interface AppAccessSource {
   source: AppAccessSourceIdentity;
   connector_display_name?: string;
   all_accounts?: boolean;
-  /** True when every active grant represented here allows one access session. */
-  one_session?: true;
+  /** True when every active grant represented here uses the 24-hour access mode. */
+  short_lived?: true;
   connection_ids?: string[];
   kinds: string[];
   in_force: boolean;
@@ -332,8 +332,8 @@ export function projectAppAccess(
           : source.expires_at === null || row.expires_at === null
             ? null
             : later(source.expires_at, row.expires_at);
-        if (grant.access_mode === "single_use" && (!source.in_force || source.one_session)) source.one_session = true;
-        else delete source.one_session;
+        if (grant.access_mode === "single_use" && (!source.in_force || source.short_lived)) source.short_lived = true;
+        else delete source.short_lived;
         source.in_force = true;
         source.active_grant_ids.push(row.grant_id);
       } else {
@@ -412,8 +412,8 @@ export function mergeAppAccessSources(
     if (Date.parse(row.first_issued_at) < Date.parse(previous.first_issued_at)) previous.first_issued_at = row.first_issued_at;
     previous.last_read_at = later(previous.last_read_at, row.last_read_at);
     if (row.in_force) {
-      if (row.one_session && (!previous.in_force || previous.one_session)) previous.one_session = true;
-      else delete previous.one_session;
+      if (row.short_lived && (!previous.in_force || previous.short_lived)) previous.short_lived = true;
+      else delete previous.short_lived;
       previous.expires_at = !previous.in_force ? row.expires_at : !previous.expires_at || !row.expires_at ? null : later(previous.expires_at,row.expires_at);
       previous.in_force = true;
     }

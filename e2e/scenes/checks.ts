@@ -278,7 +278,12 @@ export function pageChecks(phone: boolean): PageFacts {
   const h1 = document.querySelector("main h1, h1")
   const title = h1 ? text(h1) : ""
   const currentCrumb = trailNav?.querySelector('[aria-current="page"]')
-  const last = currentCrumb ? text(currentCrumb) : ""
+  const lastRenderedCrumb = trailNav && [...trailNav.querySelectorAll("li, a[href], span")]
+    .filter(item => visible(item) && !item.closest('[aria-hidden="true"]') && norm(text(item)))
+    .at(-1)
+  const parentLink = lastRenderedCrumb?.closest("a[href]") || lastRenderedCrumb?.querySelector("a[href]")
+  const titleCrumb = currentCrumb ?? (parentLink ? null : lastRenderedCrumb)
+  const last = titleCrumb ? text(titleCrumb).replace(/^\/\s*/, "") : ""
   if (trailNav && last && title && !title.toLowerCase().includes(last.toLowerCase()) && !last.toLowerCase().includes(title.toLowerCase()))
     add("trail-title", "medium", "W9", trailNav, `trail ends "${last}" but the title is "${title.slice(0, 60)}"`)
 

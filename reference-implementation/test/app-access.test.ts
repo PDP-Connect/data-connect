@@ -683,10 +683,10 @@ test("a source is marked only when all its active access is single use", () => {
     metadata_json: null,
   });
   const project = (rows: ReturnType<typeof grant>[]) => projectAppAccess(rows, [], [], [], NOW)[0]?.sources[0];
-  const oneSession = grant("once", "single_use");
+  const shortLived = grant("once", "single_use");
   const ongoing = grant("ongoing", "continuous");
-  assert.equal(project([oneSession])?.one_session, true);
-  assert.equal(project([oneSession, ongoing])?.one_session, undefined);
-  assert.equal(project([ongoing, oneSession])?.one_session, undefined);
-  assert.equal(project([grant("old", "continuous", "revoked"), oneSession])?.one_session, true);
+  assert.equal(project([shortLived])?.short_lived, true);
+  assert.equal(project([shortLived, ongoing])?.short_lived, undefined);
+  assert.equal(project([ongoing, shortLived])?.short_lived, undefined);
+  assert.equal(project([grant("old", "continuous", "revoked"), shortLived])?.short_lived, true);
 });

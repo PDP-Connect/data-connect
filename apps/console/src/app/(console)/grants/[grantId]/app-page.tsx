@@ -117,7 +117,7 @@ export function AppPage({
             const kinds = appAccessKinds(source);
             const canRead = reading;
             const lines = [kinds.length > 5 ? `${kinds.slice(0, 3).join(", ")} and ${kinds.length - 3} more` : kinds.join(", ")];
-            if (reading && source.in_force && source.one_session) {
+            if (reading && source.in_force && source.short_lived) {
               lines.push(appAccessEndLine(source.expires_at, { offset, timeZone: recent?.timeZone }));
             }
             return (

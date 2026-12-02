@@ -187,6 +187,13 @@ test("a parent-only trail is allowed and an explicit wrong current crumb is caug
   assert.equal((await rules(trail('<span aria-current="page">Different record</span>'))).has("trail-title"), true)
 })
 
+test("a wrong unmarked final crumb is caught and a parent link remains exempt", async () => {
+  const trail = (last: string) => `<nav aria-label="Breadcrumb"><ol><li><a href="/sources">Data sources</a></li><li><a href="/sources/example">Inbox</a></li>${last}</ol></nav><h1>One record</h1>`
+  assert.equal((await rules(trail("<li>Different record</li>"))).has("trail-title"), true)
+  assert.equal((await rules(trail("<li><span>One record</span></li>"))).has("trail-title"), false)
+  assert.equal((await rules(trail('<li hidden>Hidden record</li>'))).has("trail-title"), false)
+})
+
 test("a visible text-and-chevron row separator is exempt, but a faint button border is caught", async () => {
   const row = (height: number, chevron = true) => `<button class="rr-g-row" style="display:block;width:100%;height:${height}px;border:0;border-top:1px solid #eee;background:transparent"><span class="rr-g-row__name">Inbox</span><span class="rr-g-row__trail">${chevron ? '<svg class="rr-g-row__chevron" width="16" height="16" aria-hidden="true"></svg>' : ""}</span></button>`
   const buttons = '<button style="height:40px;border:0;background:#ddd">One</button><button style="height:44px;border:0;background:#ddd">Two</button>'
