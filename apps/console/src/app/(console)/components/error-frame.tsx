@@ -8,7 +8,7 @@ import { isAuthFailure } from "../lib/auth-failure.ts";
 import { buttonClass } from "./button.tsx";
 import { CheckPage } from "./page-kinds.tsx";
 import { RecordroomShellWithPalette } from "./recordroom-shell-with-palette.tsx";
-import { SIGNED_OUT_VERDICT, SignInAgainButton } from "./signed-out.tsx";
+import { SIGNED_OUT_VERDICT, SignInAgainLink } from "./signed-out.tsx";
 import { SupportCopy } from "./support-copy.tsx";
 import { useDesktopWebview } from "./use-desktop-webview.ts";
 
@@ -41,7 +41,7 @@ export function ErrorPage({
     <CheckPage title={`${pageName} couldn't load.`} verdict={signedOut ? SIGNED_OUT_VERDICT : description}>
       <div className="rr-g-buttons">
         {signedOut ? (
-          <SignInAgainButton />
+          <SignInAgainLink className={buttonClass({ tone: "filled" })} />
         ) : (
           <button className={buttonClass({ tone: "filled" })} onClick={onRetry} type="button">
             Try again

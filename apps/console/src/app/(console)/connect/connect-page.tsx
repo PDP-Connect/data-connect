@@ -7,7 +7,7 @@ import { Row, RowGroup } from "../components/row.tsx";
 import { Steps, type SetupStep } from "../components/steps.tsx";
 import { CopyField } from "../components/copy-field.tsx";
 import { StateMark } from "../components/state-mark.tsx";
-import { SIGNED_OUT_VERDICT, SignInAgainButton } from "../components/signed-out.tsx";
+import { SIGNED_OUT_VERDICT, SignInAgainLink } from "../components/signed-out.tsx";
 import { Button, buttonClass } from "../components/button.tsx";
 import { waitingRequestLine } from "../grants/app-access-words.ts";
 import type { AppAccess } from "../grants/app-access.ts";
@@ -54,7 +54,7 @@ export function ConnectView({
 }) {
   const assistant = selectedAssistant(appId);
   if (signedOut) {
-    return <TaskPage title={SIGNED_OUT_VERDICT} submit={<SignInAgainButton />} />;
+    return <TaskPage title={SIGNED_OUT_VERDICT} submit={<SignInAgainLink className={primaryActionClass} />} />;
   }
   if (outcome?.state === "refused" || outcome?.state === "expired") {
     const refused = outcome.state === "refused";

@@ -3,7 +3,6 @@
 "use client";
 
 import { normalizeDashboardReturnTo } from "../lib/return-to.ts";
-import { buttonClass } from "./button.tsx";
 
 /** What every page says when the owner's session has ended; one wording, one action. */
 export const SIGNED_OUT_VERDICT = "You were signed out.";
@@ -13,9 +12,10 @@ export function signInHref(): string {
   return `/owner/login?return_to=${encodeURIComponent(normalizeDashboardReturnTo(here))}`;
 }
 
-export function SignInAgainButton() {
+/** The one sign-in action. The page that shows it chooses the button look (its own filled class), so the budget of filled buttons stays the page's to count. */
+export function SignInAgainLink({ className }: { className: string }) {
   return (
-    <a className={buttonClass({ tone: "filled" })} href={signInHref()}>
+    <a className={className} href={signInHref()}>
       Sign in again
     </a>
   );
