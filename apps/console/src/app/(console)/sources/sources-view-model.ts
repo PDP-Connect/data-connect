@@ -718,7 +718,7 @@ export function toSourceInstanceView(
     displayName: summary.connector_display_name,
     name: summary.connector_display_name,
   });
-  const displayName = options.accountLabel === undefined || options.accountLabel === splitRowName(savedName, kind).rowLabel
+  const displayName = options.accountLabel === undefined || options.accountLabel === savedName || options.accountLabel === splitRowName(savedName, kind).rowLabel
     ? savedName
     : connectionDisplayName(null, summary.connector_display_name, connectorId, options.accountLabel);
 
