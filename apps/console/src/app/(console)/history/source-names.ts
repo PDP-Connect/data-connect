@@ -23,12 +23,9 @@ export function historyKindName(sources: HistorySource[], id: string | null, kin
   return label === kind ? humanizeFieldLabel(kind) : label;
 }
 
-/** Longest account label an Activity line shows, so an entry stays within two lines on a phone. */
-const ACCOUNT_LABEL_MAX = 18;
-
 /**
  * A data source as an app's read names it: the service ("Gmail") when the person has one account for
- * it; with several, the service and a short account label ("Gmail (work-inbox)") to tell them apart.
+ * it; with several, the service and the account ("Gmail (work-inbox)"), kept whole; rows trim it on screen to tell them apart.
  */
 export function readSourceName(sources: HistorySource[], id: string | null, connector?: string | null): string {
   const known = sources.find(source => source.id === id);
@@ -38,8 +35,7 @@ export function readSourceName(sources: HistorySource[], id: string | null, conn
   const serviceName = known.serviceName ?? known.name;
   const parts = known.name.split(" - ");
   const account = parts.length > 1 ? parts[parts.length - 1]!.trim() : "";
-  const short = account.length > ACCOUNT_LABEL_MAX ? `${account.slice(0, ACCOUNT_LABEL_MAX - 1)}…` : account;
-  return account && account !== serviceName ? `${serviceName} (${short})` : known.name;
+  return account && account !== serviceName ? `${serviceName} (${account})` : known.name;
 }
 
 /** The sources Home has already read, in the shape the shared source names take. */
