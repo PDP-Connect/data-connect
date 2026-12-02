@@ -227,19 +227,11 @@ test("every picker source <details> renders collapsed (no open attribute)", asyn
 
 // ── Acceptance criterion 2: bulk affordances present ─────────────────────────
 
-test("picker exposes Select all / Clear all / Expand all / Collapse all controls", async () => {
+test("picker exposes the two bulk selection controls", async () => {
   const html = await renderPicker();
-  // Stable behavior hooks the picker JS binds to.
-  assert.match(html, /data-hosted-mcp-select-sources/, "select-all hook present");
-  assert.match(html, /data-hosted-mcp-clear-sources/, "clear-all hook present");
-  assert.match(html, /data-hosted-mcp-expand-all/, "expand-all hook present");
-  assert.match(html, /data-hosted-mcp-collapse-all/, "collapse-all hook present");
-  // Owner-facing labels.
-  assert.match(html, />Select every source</, "bulk select is owner-labelled");
-  assert.match(html, />Clear selection</, "bulk clear is owner-labelled");
-  // server-consent.md item 2: owner-facing copy says "types of data".
-  assert.match(html, />Show all types of data</, "expand is owner-labelled");
-  assert.match(html, />Hide all types of data</, "collapse is owner-labelled");
+  assert.match(html, /data-hosted-mcp-select-sources>Select all</);
+  assert.match(html, /data-hosted-mcp-clear-sources>Clear</);
+  assert.doesNotMatch(html, /data-hosted-mcp-(?:expand|collapse)-all|hosted-ui-toolbar-divider/);
   // The 54 per-source buttons are gone: the tri-state parent checkbox already
   // selects and clears its own source, and 27 sources x 2 buttons was the
   // page compensating for a list that should have been shorter.
@@ -518,6 +510,19 @@ test("an active-binding storage failure is not rendered as an unconnected source
     ActiveBindingLookupError,
     "a failed active-binding lookup must remain distinguishable from an honest empty binding list"
   );
+});
+
+test("a connected source with no held types omits its count and retains selectable kinds", async () => {
+  const caps = makeCaps({
+    listRegisteredConnectorIds: async () => [SPOTIFY_ID],
+    listStreamsWithRecords: async () => [],
+  });
+  const [row] = await listHostedMcpPickerRows(caps, "owner_local");
+  assert.ok(row);
+  assert.equal(row.meta, "");
+  const html = await renderPicker(caps);
+  assert.doesNotMatch(html, />0 types of data</);
+  assert.ok(inputsWith(html, "data-hosted-mcp-stream-checkbox").some(input => !/\sdisabled/.test(input)));
 });
 
 // ── Anti-over-correction guard: a HELD connector still renders its real streams ──

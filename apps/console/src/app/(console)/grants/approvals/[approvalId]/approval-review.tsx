@@ -11,7 +11,7 @@ import { ConnectorMark } from "@/app/(console)/components/connector-mark.tsx";
 import { buttonClass } from "../../../components/button.tsx";
 import { ConsentScreen } from "@/components/consent-screen/consent-screen-client.tsx";
 import { BATCH_ARTIFACT_VERSION, reviewedConsent, type ConnectorIconMap } from "./review-consent-model.ts";
-import { TaskPage } from "@/app/(console)/components/page-kinds.tsx";
+import { TaskPage, TechnicalPage } from "@/app/(console)/components/page-kinds.tsx";
 import { RowGroup } from "@/app/(console)/components/row.tsx";
 import { StateMark } from "@/app/(console)/components/state-mark.tsx";
 import type {
@@ -104,7 +104,7 @@ function StreamFacts({ streams }: { streams: readonly ReviewedStreamArtifact[] }
       {streams.map((stream) => (
         <li key={`${stream.name}:${stream.instance_ids.join(",")}`}>
           <span className="font-medium">{humanizeFieldLabel(stream.name)}</span>
-          <dl className="pdpp-caption mt-1 grid gap-x-4 gap-y-1 text-muted-foreground sm:grid-cols-[auto_minmax(0,1fr)]">
+          <dl className="pdpp-caption mt-1 grid gap-x-4 gap-y-1 text-muted-foreground grid-cols-1 break-words sm:grid-cols-[auto_minmax(0,1fr)]">
             <dt>Instance IDs</dt>
             <dd>{listLabel(stream.instance_ids, "No closed instance ids")}</dd>
             <dt>Fields</dt>
@@ -134,7 +134,7 @@ function SingleArtifactFacts({ artifact, connectorIcons, nameSource }: { artifac
         <h2 className="pdpp-title" id="artifact-authority">
           Reviewed authority
         </h2>
-        <dl className="pdpp-body mt-3 grid gap-x-6 gap-y-2 sm:grid-cols-[auto_minmax(0,1fr)]">
+        <dl className="pdpp-body mt-3 grid gap-x-6 gap-y-2 grid-cols-1 break-words sm:grid-cols-[auto_minmax(0,1fr)]">
           <dt className="text-muted-foreground">Artifact version</dt>
           <dd>{artifact.version}</dd>
           <dt className="text-muted-foreground">Subject</dt>
@@ -192,7 +192,7 @@ function BatchArtifactFacts({ artifact, connectorIcons, nameSource }: { artifact
         <h2 className="pdpp-title" id="batch-authority">
           Reviewed batch authority
         </h2>
-        <dl className="pdpp-body mt-3 grid gap-x-6 gap-y-2 sm:grid-cols-[auto_minmax(0,1fr)]">
+        <dl className="pdpp-body mt-3 grid gap-x-6 gap-y-2 grid-cols-1 break-words sm:grid-cols-[auto_minmax(0,1fr)]">
           <dt className="text-muted-foreground">Artifact version</dt>
           <dd>{artifact.version}</dd>
           <dt className="text-muted-foreground">Subject</dt>
@@ -212,7 +212,7 @@ function BatchArtifactFacts({ artifact, connectorIcons, nameSource }: { artifact
           <h2 className="pdpp-title" id={`source-${source.index}`}>
             Data source {source.index}
           </h2>
-          <dl className="pdpp-body mt-3 grid gap-x-6 gap-y-2 sm:grid-cols-[auto_minmax(0,1fr)]">
+          <dl className="pdpp-body mt-3 grid gap-x-6 gap-y-2 grid-cols-1 break-words sm:grid-cols-[auto_minmax(0,1fr)]">
             <dt className="text-muted-foreground">Data source</dt>
             <dd>
               {source.source.kind === "connector" ? (
@@ -258,7 +258,7 @@ function ExactArtifactJson({ artifact }: { artifact: ConsentApprovalArtifact }) 
       <h2 className="pdpp-title" id="exact-artifact">
         Exact reviewed artifact
       </h2>
-      <pre className="mt-3 overflow-auto rounded-md border border-border bg-muted/40 p-3 text-xs">
+      <pre className="mt-3 whitespace-pre-wrap break-words rounded-md border border-border bg-muted/40 p-3 text-xs">
         {JSON.stringify(artifact, null, 2)}
       </pre>
     </section>
@@ -271,6 +271,7 @@ export function ApprovalReview({
   denyAction,
   detail,
   error,
+  technical = false,
   client,
   clientUnreadable = false,
   connectorDetailsUnavailable = false,
@@ -283,6 +284,7 @@ export function ApprovalReview({
   denyAction: (formData: FormData) => void | Promise<void>;
   detail: ApprovalReviewData;
   error?: string;
+  technical?: boolean;
   /** Who is asking, from the approvals list; absent when that read failed. */
   client?: PendingApprovalClient | null;
   /** True when the approvals list could not be read, as opposed to the request not being on it. */
@@ -291,7 +293,17 @@ export function ApprovalReview({
   connectorIcons?: ConnectorIconMap;
   nameSource?: AppSourceNamer;
 }) {
+  const reviewHref = `/grants/approvals/${encodeURIComponent(detail.approval_id)}`;
+  const technicalHref = `${reviewHref}?technical=1`;
   if (detail.kind === "consent") {
+    if (technical) {
+      return (
+        <TechnicalPage title="Approval technical details" trail={[{ href: reviewHref, label: "Review request" }]}>
+          <ConsentFacts artifact={detail.approval_review} connectorIcons={connectorIcons} nameSource={nameSource} />
+          <ExactArtifactJson artifact={detail.approval_review} />
+        </TechnicalPage>
+      );
+    }
     // One design for choosing and reviewing: a single-source request is the consent screen in review
     // mode (the choices are fixed). review-consent-model.ts maps the saved review onto its model.
     const reviewed = reviewedConsent({ client, clientUnreadable, connectorIcons, detail, nameSource });
@@ -306,19 +318,13 @@ export function ApprovalReview({
               denyAction,
               facts: reviewed.facts,
               failed: error ? "This request could not be updated. Review it again before trying." : undefined,
-              technical: (
-                <>
-                  <ConsentFacts artifact={detail.approval_review} connectorIcons={connectorIcons} nameSource={nameSource} />
-                  <ExactArtifactJson artifact={detail.approval_review} />
-                </>
-              ),
+              technicalHref,
             }}
           />
         </>
       );
     }
   }
-  const reviewHref = `/grants/approvals/${encodeURIComponent(detail.approval_id)}`;
   const appName = pendingApprovalAppName(
     detail.kind === "consent" ? client?.display_name ?? detail.approval_review.client.client_display?.name : null,
     "This app"
@@ -366,7 +372,7 @@ export function ApprovalReview({
   return (
     <TaskPage
       submit={decisionControl}
-      technicalFold={artifact ? <><ConsentFacts artifact={artifact} connectorIcons={connectorIcons} nameSource={nameSource} /><ExactArtifactJson artifact={artifact} /></> : undefined}
+      technical={artifact ? technicalHref : undefined}
       title={detail.kind === "consent" ? approvalHeadline(appName, sourceNames) : `${appName} wants control of this device`}
     >
       {error ? (

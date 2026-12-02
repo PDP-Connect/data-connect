@@ -662,8 +662,9 @@ export interface ConsentReviewProps {
   readonly facts: ConsentReviewFacts;
   /** A sentence when the last attempt to record the decision failed. */
   readonly failed?: string;
-  /** The exact reviewed request, folded under Technical details. */
-  readonly technical: ReactNode;
+  /** The technical details page for the exact reviewed request. */
+  readonly technicalHref?: string;
+  readonly technical?: ReactNode;
 }
 
 type ConsentScreenProps = {
@@ -1069,12 +1070,13 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
   ) : null;
 
   return (
-    <div className={styles.page} data-hydrated={hydrated ? "true" : "false"}>
-      {review ? null : <DataConnectMark host={dataConnectHost} />}
+    <div className={styles.page} data-review={review?.technicalHref ? "" : undefined} data-hydrated={hydrated ? "true" : "false"}>
+      {review?.technicalHref ? null : <DataConnectMark host={dataConnectHost} />}
       <TaskPage
         mark={<ClientMark client={model.client} />}
         stickySubmit={!reviewing}
         submit={decision}
+        technical={review?.technicalHref}
         technicalFold={review ? review.technical : <pre>{JSON.stringify(model, null, 2)}</pre>}
         title={approvalHeadline(model.client.name, services.length === 1 ? [services[0]![1][0]!.name] : model.sources.map(source => source.name))}
       >
@@ -1242,10 +1244,12 @@ export function ConsentFinished({ appName, allowed, reopened }: {
 
 function DataConnectMark({ host }: { host?: string }) {
   return (
-    <div className={styles.railFooter}>
-      <img alt="" height={20} src="/icon" width={20} />
-      <span>DataConnect</span>
+    <header className={styles.railFooter}>
+      <a className={styles.railFooter} href="/">
+        <img alt="" height={20} src="/icon" width={20} />
+        <span>DataConnect</span>
+      </a>
       {host ? <span className="pdpp-caption">{host}</span> : null}
-    </div>
+    </header>
   );
 }

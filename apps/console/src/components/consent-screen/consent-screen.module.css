@@ -616,6 +616,7 @@
 
 .page :global(.rr-g-page) { gap: 8px; }
 .page :global(.rr-g-page__body) { margin-top: 0; }
+.page[data-review] { padding: 0; }
 .sourceRow { padding-block: 4px; }
 .sourceRow[open] { padding-bottom: 0; }
 .fieldList { gap: 0; }
