@@ -772,7 +772,7 @@ test("both single-source pages show the five facts before Allow", async () => {
     const before = String(response.body).replace(/<details\b[\s\S]*?<\/details>/gu, "").split(/<button[^>]*>Allow<\/button>/u);
     assert.equal(before.length, 2);
     const visible = before[0]!.replace(/<[^>]*>/gu, " ");
-    for (const word of [approvalLabels.types, approvalLabels.duration, approvalDuration("single_use"), approvalCopies("Listening Tools"), unverifiedAppWarning]) {
+    for (const word of [approvalLabels.types, approvalLabels.duration, approvalLabels.after, approvalDuration("single_use"), approvalCopies("Listening Tools"), unverifiedAppWarning]) {
       assert.ok(visible.includes(word), word);
     }
     for (const fact of [/Listening Tools/, /Spotify/, /Saved tracks/i, /Once\./, /may keep what it has read/]) {

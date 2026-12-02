@@ -1265,6 +1265,23 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   grid-column: 1 / -1;
   min-width: 0;
 }
+/* The Allow bar, as the console's sticky submit (grammar.css .rr-g-page__submit[data-sticky]):
+   one summary line, then the buttons, kept in view at the bottom. */
+.hosted-ui-console-page .hosted-ui-consent-pair {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  padding-block: var(--pad-block) var(--pad-sticky-end);
+  background: var(--background);
+  border-top: var(--hairline) solid var(--border);
+}
+.hosted-ui-consent-pair > [data-approval-summary] {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--foreground);
+}
+.hosted-ui-consent-kinds > [data-approval-note] { margin: 0; }
+.hosted-ui-consent-after { display: flex; flex-direction: column; gap: var(--gap-inline); }
 .hosted-ui-consent-source-mark[src] {
   padding: 4px;
   object-fit: contain;

@@ -37,7 +37,10 @@ import {
   approvalDuration,
   approvalHeadline,
   approvalLabels,
+  approvalPickerNote,
   approvalReturnTo,
+  approvalReviewNote,
+  approvalSummaryLine,
   recordIdentifierDisclosure,
   unverifiedAppWarning,
 } from "@pdpp/display";
@@ -680,11 +683,6 @@ type ConsentScreenProps = {
   | { acceptAction?: undefined; rejectAction?: undefined; review: ConsentReviewProps }
 );
 
-/** "Until 1 Mar 2027." as the middle of the Allow bar's one summary line: "until 1 Mar 2027". */
-function inSummaryLine(sentence: string): string {
-  return sentence.replace(/\.$/u, "").replace(/^./u, letter => letter.toLowerCase());
-}
-
 /** The app's stated purpose, kept apart from what DataConnect itself states: an app's words are its claim. */
 function purposeLine(model: ConsentScreenModel): string | undefined {
   const { purpose } = model;
@@ -951,7 +949,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
     } else if (invalidRange) {
       summary = "Check the dates you limited.";
     } else {
-      summary = `${count} data source${count === 1 ? "" : "s"} · ${inSummaryLine(durationSentence)}`;
+      summary = approvalSummaryLine(count, durationSentence);
     }
   }
 
@@ -1076,8 +1074,8 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
         />
         <fieldset disabled={busy} className={styles.controls}>
         <RowGroup
-          label={model.sources.length ? "What it can read" : undefined}
-          note={model.sources.length ? (reviewing ? "This request cannot be changed here. Allow it as asked, or don't allow it." : "Anything you leave unticked stays private.") : undefined}
+          label={model.sources.length ? approvalLabels.read : undefined}
+          note={model.sources.length ? (reviewing ? approvalReviewNote : approvalPickerNote) : undefined}
         >
           <section aria-labelledby={undefined} className={styles.recordsSection}>
             {model.sources.length === 0 ? (
@@ -1163,7 +1161,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
         {model.sources.length ? duration : null}
         </fieldset>
         {model.sources.length ? (
-          <RowGroup label="After you allow">
+          <RowGroup label={approvalLabels.after}>
             <p>{approvalCopies(model.client.name)}</p>
             {model.retention ? <p><bdi>{plainCopy(model.retention)}</bdi></p> : null}
             {model.afterGrant ? <div className={styles.endNotes}>

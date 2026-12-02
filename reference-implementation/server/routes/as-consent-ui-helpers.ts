@@ -23,9 +23,12 @@ import {
   approvalDurationWords,
   approvalHeadline,
   approvalLabels,
+  approvalPickerNote,
   approvalRetention,
   approvalReturnTo,
+  approvalReviewNote,
   approvalSelectionLimits,
+  approvalSummaryLine,
   approvalTypeLabel,
   recordIdentifierDisclosure,
   unverifiedAppWarning,
@@ -1500,7 +1503,7 @@ function renderConsentSourceMark(name: string, iconSvg: string | null | undefine
     : `<span class="hosted-ui-client-monogram hosted-ui-consent-source-mark" aria-hidden="true">${ui.escapeHtml(buildClientMonogram(name))}</span>`;
 }
 
-function renderConsentKinds(sources: ConsentSummarySource[], ui: ConsentUiRenderer, live = false): string {
+function renderConsentKinds(sources: ConsentSummarySource[], ui: ConsentUiRenderer, live = false, note = live ? "" : approvalReviewNote): string {
   const groups = sources.map(({ name, service, streams, display, index, accountId, evidence, iconSvg }) => {
     const servicePrefix = service ? `${service} · ` : "";
     const account = servicePrefix && name.startsWith(servicePrefix) ? name.slice(servicePrefix.length) : null;
@@ -1521,7 +1524,7 @@ function renderConsentKinds(sources: ConsentSummarySource[], ui: ConsentUiRender
     const breadth = display?.allStreamsCount === streams.length ? renderConsentBreadth(display, ui) : "";
     return `<div class="hosted-ui-consent-account-group"${index === undefined ? "" : ` data-approval-source="${index}"`}><div class="hosted-ui-consent-source"${evidence ?? ""}>${mark}<div><bdi>${ui.escapeHtml(source)}</bdi>${account ? `<span class="hosted-ui-consent-account"><bdi>${ui.escapeHtml(account)}</bdi></span>` : ""}${accountId ? `<p class="pdpp-caption">Account <bdi>${ui.escapeHtml(accountId)}</bdi></p>` : ""}</div></div>${breadth}${types}</div>`;
   }).join("");
-  return `<section class="hosted-ui-consent-kinds hosted-ui-surface" data-surface="human"><h2 class="pdpp-title">${approvalLabels.types}</h2>${groups}${live ? '<p data-hosted-consent-summary hidden>Nothing selected yet.</p>' : ""}</section>`;
+  return `<section class="hosted-ui-consent-kinds hosted-ui-surface" data-surface="human"><h2 class="pdpp-title">${approvalLabels.types}</h2>${note ? `<p class="pdpp-caption" data-approval-note>${ui.escapeHtml(note)}</p>` : ""}${groups}${live ? '<p data-hosted-consent-summary hidden>Nothing selected yet.</p>' : ""}</section>`;
 }
 
 function renderSingleConsentTechnical(children: string, requestUri: string, ui: ConsentUiRenderer, technical: boolean): string {
@@ -1535,8 +1538,25 @@ function renderConsentDetails(children: string): string {
   return `<details class="hosted-ui-details"><summary>${approvalLabels.technical}</summary>${children}</details>`;
 }
 
-function renderConsentActionPair(actions: string, confirmation = "", disclosure = ""): string {
-  return `<div class="hosted-ui-consent-pair">${confirmation}${disclosure ? `<div class="hosted-ui-approval-copies">${disclosure}</div>` : ""}${actions}</div>`;
+/** The Allow bar, as in the console: one summary line, then the buttons. */
+function renderConsentActionPair(actions: string, confirmation = "", summary = ""): string {
+  return `<div class="hosted-ui-consent-pair">${summary ? `<p data-approval-summary><bdi>${escapeSummary(summary)}</bdi></p>` : ""}${confirmation}${actions}</div>`;
+}
+
+function escapeSummary(text: string): string {
+  return text.replace(/&/gu, "&amp;").replace(/</gu, "&lt;").replace(/>/gu, "&gt;");
+}
+
+/** The section after the duration: what the app may keep, its promises, and what happens to data it has read. */
+function renderAfterYouAllow(copies: string, heldData = ""): string {
+  return `<section class="hosted-ui-consent-after hosted-ui-surface"><h2 class="pdpp-title">${approvalLabels.after}</h2><div class="hosted-ui-approval-copies">${copies}</div>${heldData}</section>`;
+}
+
+/** The Allow bar's summary for several sources: one line when they share an end, else the count alone. */
+function batchSummaryLine(cards: PendingConsentCard[], expiresAt: string | null): string {
+  const durations = new Set(cards.map(card => approvalDuration(card.access_mode, expiresAt)));
+  const [only] = durations;
+  return approvalSummaryLine(cards.length, durations.size === 1 && only ? only : approvalDurationWords.unknown);
 }
 
 function renderReviewedConfirmation(): string {
@@ -2616,8 +2636,8 @@ function renderReviewedBatchConsentHtml(
     renderConsentCode(pending, clientDisplay.displayName, ui),
     renderConsentKinds(sources, ui),
     renderBatchDuration(cards, review.expires_at, sources, ui),
-    renderFinalHeldDataDisclosure(clientDisplay.displayName, ui),
-    renderConsentActionPair(actions, renderReviewedConfirmation(), renderBatchCopies(clientDisplay.displayName, cards, sources, ui)),
+    renderAfterYouAllow(renderBatchCopies(clientDisplay.displayName, cards, sources, ui), renderFinalHeldDataDisclosure(clientDisplay.displayName, ui)),
+    renderConsentActionPair(actions, renderReviewedConfirmation(), batchSummaryLine(cards, review.expires_at)),
     renderConsentDetails(ui.renderSurface({
       ariaLabel: "Reviewed batch decision",
       children: ui.renderKeyValueList([
@@ -2717,7 +2737,8 @@ function renderBatchConsentHtml(
         [buildFinalBatchReviewForm(cards, requestUri, pending.reviewRevision as string, csrfToken, csrfFieldName, ui, sourceNames), denyForm]
           .filter(Boolean)
           .join("\n"),
-        renderReviewedConfirmation()
+        renderReviewedConfirmation(),
+        batchSummaryLine(cards, null),
       )
     : renderConsentActionPair([allowButton, denyForm].filter(Boolean).join("\n"));
 
@@ -2728,7 +2749,7 @@ function renderBatchConsentHtml(
   const sourceSelection = sourceFormId
     ? `<section class="hosted-ui-batch-sources" aria-label="Data sources">
         <h2 class="pdpp-title">Choose data sources</h2>
-        <p class="pdpp-caption">Anything you leave unticked stays private.</p>
+        <p class="pdpp-caption">${approvalPickerNote}</p>
         ${perSourceForm}${sourceCards}
       </section>`
     : "";
@@ -2768,7 +2789,7 @@ function renderBatchConsentHtml(
     sourceSelection,
     renderConsentKinds(sources, ui, Boolean(sourceFormId)),
     duration,
-    copies,
+    renderAfterYouAllow(copies),
     actions,
     sourceFormId && !approveAllSuppressed
       ? `<details class="hosted-ui-details"><summary>Allow every data source</summary>${renderConsentKinds(sources.map(({ index: _index, ...source }) => source), ui)}${renderBatchDuration(cards, null, sources, ui)}${renderBatchCopies(clientDisplay.displayName, cards, sources, ui)}${buildApproveAllForm(cards, requestUri, csrfToken, csrfFieldName, ui, sourceNames)}</details>`
@@ -2797,13 +2818,14 @@ function hiddenInputs(fields: Array<{ name: string; value: string }>, ui: Consen
 function buildSingleConsentActions({
   csrfFieldName,
   csrfToken,
-  disclosure,
+  summary,
   pending,
   requestUri,
   ui,
 }: {
   csrfFieldName: string;
-  disclosure: string;
+  /** The Allow bar's one summary line. */
+  summary: string;
   csrfToken: string | null;
   pending: PendingGrant;
   requestUri: string;
@@ -2832,7 +2854,7 @@ ${hiddenInputs(csrfHidden, ui)}<input type="hidden" name="request_uri" value="${
       variant: "ghost",
     },
   ]);
-  return renderConsentActionPair([allowAction, denyAction].join("\n"), pending.reviewRevision ? renderReviewedConfirmation() : "", disclosure);
+  return renderConsentActionPair([allowAction, denyAction].join("\n"), pending.reviewRevision ? renderReviewedConfirmation() : "", summary);
 }
 
 function renderApprovalCopies(app: string, ui: ConsentUiRenderer, retention: string[] = []): string {
@@ -2897,25 +2919,27 @@ function renderReviewedSingleConsentHtml(
   technical = false
 ): string {
   const clientDisplay = buildConsentClientDisplay(review.client, ui);
+  const service = pending.consentDisplay?.sourceName || (URL.canParse(review.source.id) ? review.source.id : humanizeStreamLabel(review.source.id));
+  const title = approvalHeadline(clientDisplay.displayName, [service]);
+  const groups = singleSourceGroups(review.resolved_streams, service, pending.consentDisplay, sourceNames, review.source.id, ui);
+  const duration = approvalDuration(review.access_mode, review.expires_at);
   const actions = buildSingleConsentActions({
     csrfFieldName,
     csrfToken,
-    disclosure: renderApprovalCopies(clientDisplay.displayName, ui, [approvalRetention(clientDisplay.displayName, review.retention)]),
+    summary: approvalSummaryLine(groups.length, duration),
     pending,
     requestUri,
     ui,
   });
-  const service = pending.consentDisplay?.sourceName || (URL.canParse(review.source.id) ? review.source.id : humanizeStreamLabel(review.source.id));
-  const title = approvalHeadline(clientDisplay.displayName, [service]);
-  const groups = singleSourceGroups(review.resolved_streams, service, pending.consentDisplay, sourceNames, review.source.id, ui);
   const body = [
     renderConsentIntro(clientDisplay, title, ui),
     renderSingleConsentIdentity(clientDisplay, ui, (review.purpose_description ? `<p>It says it will: <bdi>${ui.escapeHtml(review.purpose_description)}</bdi></p>` : "") + buildClientClaimsBlock(review.client_claims, ui), approvalReturnTo(pending.returnHost, pending.returnHostUnreadable)),
     renderConsentCode(pending, clientDisplay.displayName, ui),
     renderReviewedSourceProvenance(review, ui),
     renderConsentKinds(groups, ui),
-    renderApprovalDuration(approvalDuration(review.access_mode, review.expires_at), ui),
-    renderFinalHeldDataDisclosure(clientDisplay.displayName, ui),
+    renderApprovalDuration(duration, ui),
+    renderAfterYouAllow(renderApprovalCopies(clientDisplay.displayName, ui, [approvalRetention(clientDisplay.displayName, review.retention)]), renderFinalHeldDataDisclosure(clientDisplay.displayName, ui)),
+    renderConsentPolicyLinks(clientDisplay, ui),
     actions,
     renderSingleConsentTechnical(ui.renderSurface({
       ariaLabel: "Reviewed consent decision",
@@ -2954,7 +2978,6 @@ function renderReviewedSingleConsentHtml(
       ].join("\n"),
       surface: "human",
     }), requestUri, ui, technical),
-    renderConsentPolicyLinks(clientDisplay, ui),
   ].join("\n");
   return ui.renderHostedDocument({
     body,
@@ -3062,10 +3085,11 @@ export function renderPendingGrantConsentHtml(
   // and described by the resolved manifest (owner-trusted human descriptions).
   const manifestBlock = renderAuthorshipBlock("manifest", "Requested types of data", streamsBlock, ui);
 
+  const duration = approvalDuration(selection.access_mode, pending.resolvedStreams ? null : undefined);
   const actions = buildSingleConsentActions({
     csrfFieldName,
     csrfToken,
-    disclosure: renderApprovalCopies(clientDisplay.displayName, ui, [approvalRetention(clientDisplay.displayName, selection.retention)]),
+    summary: approvalSummaryLine(groups.length, duration),
     pending,
     requestUri,
     ui,
@@ -3076,7 +3100,9 @@ export function renderPendingGrantConsentHtml(
     renderSingleConsentIdentity(clientDisplay, ui, (selection.purpose_description ? `<p>It says it will: <bdi>${ui.escapeHtml(selection.purpose_description)}</bdi></p>` : "") + clientClaimsBlock, approvalReturnTo(pending.returnHost, pending.returnHostUnreadable)),
     renderConsentCode(pending, clientDisplay.displayName, ui),
     renderConsentKinds(groups, ui),
-    renderApprovalDuration(approvalDuration(selection.access_mode, pending.resolvedStreams ? null : undefined), ui),
+    renderApprovalDuration(duration, ui),
+    renderAfterYouAllow(renderApprovalCopies(clientDisplay.displayName, ui, [approvalRetention(clientDisplay.displayName, selection.retention)])),
+    renderConsentPolicyLinks(clientDisplay, ui),
     actions,
     renderSingleConsentTechnical(ui.renderSurface({
       ariaLabel: "Consent request",
@@ -3089,7 +3115,6 @@ export function renderPendingGrantConsentHtml(
         .join("\n"),
       surface: "human",
     }), requestUri, ui, technical),
-    renderConsentPolicyLinks(clientDisplay, ui),
   ].join("\n");
 
   return ui.renderHostedDocument({
@@ -4314,7 +4339,7 @@ export async function renderHostedMcpSourceSelection(
               ${validationBanner}
               <section class="hosted-ui-picker-sources" aria-label="Data sources">
                 <h2 class="pdpp-title">Choose data sources</h2>
-                <p class="pdpp-caption">Anything you leave unticked stays private.</p>
+                <p class="pdpp-caption">${approvalPickerNote}</p>
                 ${sourceSelection}
               </section>
               ${reviewPanel}

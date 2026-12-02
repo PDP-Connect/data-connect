@@ -15,27 +15,62 @@ test("consent uses permission expiry, never a data-retention duration, for how l
 test("the console review, console picker and server pages use the shared approval words", async () => {
   const { readFileSync } = await import("node:fs");
   const shared = await import("@pdpp/display");
+  const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
+  // The two programs that draw an approval: the server's own page and the console's ConsentScreen.
+  // The console review (/grants/approvals/<id>) draws a single request through ConsentScreen.
   const renderers = [
     "../server/routes/as-consent-ui-helpers.ts",
-    "../../apps/console/src/app/(console)/grants/approvals/[approvalId]/approval-review.tsx",
     "../../apps/console/src/components/consent-screen/consent-screen-client.tsx",
   ];
-  const sharedImports = ['approvalLabels', 'approvalDuration', 'approvalCopies', 'unverifiedAppWarning'];
+  const review = "../../apps/console/src/app/(console)/grants/approvals/[approvalId]/approval-review.tsx";
+  assert.match(read(review), /<ConsentScreen\b/, "the console review draws the shared consent screen");
+  const sharedImports = [
+    "approvalLabels",
+    "approvalDuration",
+    "approvalCopies",
+    "approvalPickerNote",
+    "approvalReviewNote",
+    "approvalSummaryLine",
+    "unverifiedAppWarning",
+  ];
+  const sharedText = [
+    shared.approvalLabels.identity,
+    shared.approvalLabels.read,
+    shared.approvalLabels.types,
+    shared.approvalLabels.duration,
+    shared.approvalLabels.after,
+    shared.approvalLabels.allow,
+    shared.approvalLabels.deny,
+    shared.approvalLabels.technical,
+    shared.approvalDurationWords.once,
+    shared.approvalDurationWords.ongoing,
+    shared.approvalPickerNote,
+    shared.approvalReviewNote,
+    shared.unverifiedAppWarning,
+    "may keep what it has read, even after you remove access.",
+  ];
   for (const renderer of renderers) {
-    const source = readFileSync(new URL(renderer, import.meta.url), "utf8");
+    const source = read(renderer);
     const imports = source.split('} from "@pdpp/display";')[0]?.split("import {").at(-1) ?? "";
     for (const name of sharedImports) {
       assert.ok(imports.includes(name), `${renderer} imports ${name}`);
     }
-    for (const text of [
-      shared.approvalLabels.types,
-      shared.approvalLabels.duration,
-      shared.approvalDurationWords.once,
-      shared.approvalDurationWords.ongoing,
-      shared.unverifiedAppWarning,
-      "may keep what it has read, even after you remove access.",
-    ]) {
-      assert.ok(!source.includes(`"${text}"`), `${renderer} uses the shared wording for ${text}`);
+  }
+  for (const renderer of [...renderers, review]) {
+    const source = read(renderer);
+    for (const text of sharedText) {
+      for (const quoted of [`"${text}"`, `>${text}<`]) {
+        assert.ok(!source.includes(quoted), `${renderer} uses the shared wording for ${text}`);
+      }
     }
   }
+});
+
+test("the Allow bar's summary line is one shared sentence", async () => {
+  const { approvalDuration, approvalSummaryLine } = await import("@pdpp/display");
+  assert.equal(approvalSummaryLine(2, approvalDuration("continuous", "2027-02-27T00:00:00Z")), "2 data sources · until 27 Feb 2027");
+  assert.equal(approvalSummaryLine(1, approvalDuration("continuous", null)), "1 data source · until you remove it");
+  assert.equal(approvalSummaryLine(1, approvalDuration("single_use")), "1 data source · once");
+  // An end not known yet stays under "For how long"; the bar does not repeat it.
+  assert.equal(approvalSummaryLine(3, approvalDuration("continuous")), "3 data sources");
 });

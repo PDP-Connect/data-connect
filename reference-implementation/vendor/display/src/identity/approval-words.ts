@@ -5,8 +5,10 @@ import { humanizeFieldLabel } from "../record/field-label.ts";
 
 export const approvalLabels = {
   identity: "Who is asking",
+  read: "What it can read",
   types: "Types of data",
   duration: "For how long",
+  after: "After you allow",
   allow: "Allow",
   deny: "Don't allow",
   technical: "Technical details",
@@ -15,6 +17,12 @@ export const approvalLabels = {
 
 export const unverifiedAppWarning =
   "DataConnect could not confirm who runs this app. Allow it only if you started this from the app yourself.";
+
+/** Under "What it can read" when the person chooses what to share. */
+export const approvalPickerNote = "Anything you leave unticked stays private.";
+
+/** Under "What it can read" when a request is reviewed as asked (no choices). */
+export const approvalReviewNote = "This request cannot be changed here. Allow it as asked, or don't allow it.";
 
 export const recordIdentifierDisclosure =
   "Each record also shows its ID, its type and which data source it came from, even when you hide fields.";
@@ -62,6 +70,20 @@ export function approvalDuration(mode: unknown, expiresAt?: string | null): stri
     return expiresAt === undefined ? approvalDurationWords.pending : approvalDurationWords.ongoing;
   }
   return approvalDurationWords.unknown;
+}
+
+/**
+ * The Allow bar's one summary line: "2 data sources · until 27 Feb 2027".
+ * `duration` is an approvalDuration sentence ("Until 27 Feb 2027.").
+ */
+export function approvalSummaryLine(count: number, duration: string): string {
+  const sources = `${count} data source${count === 1 ? "" : "s"}`;
+  // An end that is not known yet is said under "For how long", not squeezed into this line.
+  if (duration === approvalDurationWords.pending || duration === approvalDurationWords.unknown) {
+    return sources;
+  }
+  const until = duration.replace(/\.$/u, "").replace(/^./u, letter => letter.toLowerCase());
+  return `${sources} · ${until}`;
 }
 
 export function approvalCopies(app: string): string {
