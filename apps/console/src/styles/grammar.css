@@ -966,6 +966,12 @@ button.rr-g-chip:focus-visible {
 
 .rr-g-record-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 600px) {
+  .rr-g-record-name {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+  }
   .rr-g-record-second {
     display: -webkit-box;
     -webkit-box-orient: vertical;

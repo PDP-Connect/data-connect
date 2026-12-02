@@ -159,3 +159,15 @@ test("a long account name stays whole in the label; the entry wraps", () => {
   assert.equal(label, "Gmail - avery.rivera-with-a-long-account-name@example.com");
   assert.equal(readSourceName(sources as never, "c2", "gmail"), "Gmail - two@example.com");
 });
+
+test("owner reads say You and an empty earlier group leaves pagination available", () => {
+  const [base] = buildAppPractice("one").apps;
+  assert.ok(base);
+  const owner = { ...base, name: "You (owner key)", clientIds: ["pdpp-polyfill-owner-bootstrap"] };
+  const row = { app: owner, client_id: "pdpp-polyfill-owner-bootstrap", day: "2026-11-25", reads: 105, across_sources: 0, last_at: "2026-11-25T12:00:00Z", permission_refusals: 0, sources: [] } as never;
+  const html = renderToStaticMarkup(React.createElement(ActivityView, { apps: [owner], rows: [row], changes: [], sources: [], offset: 0, beforeDay: "2026-11-24", loadMore: async () => ({content: null, next: null}) }));
+  assert.match(html, /You searched across your data sources · 105 times/);
+  assert.doesNotMatch(html, /owner key/);
+  assert.doesNotMatch(html, /<h[1-6][^>]*>Earlier<\/h[1-6]>/);
+  assert.match(html, />Earlier<\/button>/);
+});

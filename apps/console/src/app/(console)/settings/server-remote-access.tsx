@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { keyStorageSetupGuide } from "../sources/add/connect-copy.ts";
 import { Row, RowGroup } from "../components/row.tsx";
-import { SERVER_ADDRESS_UNCHECKED } from "../connect/remote-access.ts";
+import { SAME_COMPUTER_ADDRESS_NOTE, SERVER_ADDRESS_UNCHECKED } from "../connect/remote-access.ts";
 import type { ServerAddress } from "../connect/server-address.ts";
 import { Text } from "@pdpp/brand-react";
 
@@ -12,9 +12,7 @@ export function ServerRemoteAccess({ serverAddress }: { serverAddress: ServerAdd
     <>
       {serverAddress.kind === "unknown" ? <Text as="p">{SERVER_ADDRESS_UNCHECKED}</Text> : (
         <Text as="p">
-          {serverAddress.address
-            ? <>DataConnect is reached at <span className="break-all">{serverAddress.address}</span>.{loopback ? " This address works only on this computer." : ""}</>
-            : "DataConnect works only on this computer."}
+          DataConnect is reached at <span className="break-all">{serverAddress.address}</span>.{loopback ? ` ${SAME_COMPUTER_ADDRESS_NOTE}` : ""}
         </Text>
       )}
       {loopback ? (

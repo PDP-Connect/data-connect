@@ -1,4 +1,5 @@
 "use client";
+import { labelOwnerSession } from "@pdpp/display";
 
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
@@ -388,9 +389,10 @@ export function unavailableSentence(reason: string, serverNotReady = false): str
   return "This browser can’t receive notifications. Use Chrome, Edge or Firefox, or on an iPhone add DataConnect to the Home Screen first.";
 }
 
-export function receivingDeviceLabel(subscription: WebPushSubscriptionSummary, currentEndpoint: string | null): string {
+export function receivingDeviceLabel(subscription: Pick<WebPushSubscriptionSummary, "endpoint" | "device_label" | "user_agent">, currentEndpoint: string | null): string {
   if (subscription.endpoint === currentEndpoint) return "This device";
-  return subscription.device_label?.trim() || "Another device";
+  const label = subscription.device_label?.trim() || "Another device";
+  return subscription.user_agent ? `${label} · ${labelOwnerSession(subscription.user_agent)}` : label;
 }
 
 export function isCurrentBrowserSubscriptionRegistered(
@@ -850,7 +852,7 @@ export function WebPushSettings({
     const blocked = !insecure && (practice ? practice === "blocked" : permission === "denied");
     const unsupported = practice ? ["unsupported", "insecure"].includes(practice) : Boolean(unavailable) && !blocked;
     const on = practice ? ["on", "devices"].includes(practice) : enabled;
-    const otherDevices = practice === "devices" ? [{ endpoint: "practice-phone", device_label: "Phone" }, { endpoint: "practice-tablet", device_label: "Tablet" }] : receivingDevices.filter((row) => row.endpoint !== endpoint);
+    const otherDevices = practice === "devices" ? [{ endpoint: "practice-phone", device_label: "Phone", user_agent: null }, { endpoint: "practice-tablet", device_label: "Tablet", user_agent: null }] : receivingDevices.filter((row) => row.endpoint !== endpoint);
     const setupNotice = config.enabled && config.public_key ? null : <p>{SERVER_NOTIFICATION_SETUP}</p>;
     return <section aria-label="Notification settings" className="grid gap-4">
       {setupNotice ?? (blocked ? <>
@@ -868,7 +870,7 @@ export function WebPushSettings({
         <Button tone="filled" className="w-fit" disabled={busy || Boolean(practice)} onClick={enable}>Turn on notifications</Button>
       </>)}
       {cleanupNotice}
-      {otherDevices.length ? <div className="grid gap-2"><h2>Other devices that get notifications</h2><ul className="divide-y divide-border">{otherDevices.map((row) => <li className="flex items-center justify-between gap-3 py-3" key={row.endpoint}><span>{row.device_label || "Another device"}</span><Button tone="outlined" disabled={busy || Boolean(practice)} onClick={() => setConfirmingEndpoint(row.endpoint)}>Turn off</Button></li>)}</ul></div> : null}
+      {otherDevices.length ? <div className="grid gap-2"><h2>Other devices that get notifications</h2><ul className="divide-y divide-border">{otherDevices.map((row) => <li className="flex items-center justify-between gap-3 py-3" key={row.endpoint}><span>{receivingDeviceLabel(row, endpoint)}</span><Button tone="outlined" disabled={busy || Boolean(practice)} onClick={() => setConfirmingEndpoint(row.endpoint)}>Turn off</Button></li>)}</ul></div> : null}
       {confirmingEndpoint ? <div role="alertdialog" aria-label="Turn off notifications" className="grid gap-2"><p>Turn off notifications for this device? It will stop receiving them.</p><div className="flex gap-2"><Button tone="filled" disabled={busy || Boolean(practice)} onClick={() => disable(confirmingEndpoint)}>Turn off</Button><Button tone="outlined" onClick={() => setConfirmingEndpoint(null)}>Cancel</Button></div></div> : null}
       {testStatus ? <p role="status">{testStatus.startsWith("Test notification sent") ? "Test sent. Check your notifications." : "The test could not be sent. Try again."}</p> : null}
       {pendingLocalCleanup || status.startsWith("Permission:") || status === "Checking this browser…" || status.includes("enabled") || status.includes("disabled") || status === "Unavailable in this browser" ? null : <div role="status"><p>This could not be completed. Try again.</p><Button tone="outlined" onClick={() => navigator.clipboard.writeText(status)}>Copy details for support</Button></div>}

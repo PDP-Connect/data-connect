@@ -35,3 +35,15 @@ test("the filter field sets no height of its own, so the shared 44 px touch rule
   assert.ok(rule);
   assert.doesNotMatch(rule, /(?:min-)?height/);
 });
+
+test("phone source rows keep words whole and record titles use two lines", async () => {
+  const css = await readFile(fileURLToPath(new URL("./sources-view.css", import.meta.url)), "utf8");
+  for (const selector of ["name", "kind"]) {
+    const body = css.match(new RegExp(`^\\.rr-s-row__${selector}\\s*\\{([^}]*)\\}`, "m"))?.[1];
+    assert.match(body ?? "", /overflow-wrap:\s*break-word/);
+  }
+  const grammar = await readFile(fileURLToPath(new URL("../../../styles/grammar.css", import.meta.url)), "utf8");
+  const phoneTitle = grammar.match(/@media \(max-width: 600px\)\s*\{\s*\.rr-g-record-name\s*\{([^}]*)\}/)?.[1];
+  assert.match(phoneTitle ?? "", /-webkit-line-clamp:\s*2/);
+  assert.match(phoneTitle ?? "", /white-space:\s*normal/);
+});

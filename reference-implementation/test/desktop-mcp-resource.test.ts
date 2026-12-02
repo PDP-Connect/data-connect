@@ -18,6 +18,7 @@ test("desktop console proxies the configured MCP resource address", async () => 
       ["http://127.0.0.1:7664", undefined],
       ["http://127.0.0.1:7664/", undefined],
       ["http://127.0.0.1:7664/app", undefined],
+      ["http://127.0.0.1:7664", "http://127.0.0.1:7665"],
       ["http://127.0.0.1:7664", "https://example.test"],
     ] as const) {
       process.env.CONSOLE_PUBLIC_URL = consoleUrl;
@@ -32,6 +33,12 @@ test("desktop console proxies the configured MCP resource address", async () => 
         const metadata = await response.json() as { resource: string; authorization_servers: string[] };
         assert.equal(metadata.resource, mcpEndpoint(publicOrigin ?? consoleUrl));
         assert.deepEqual(metadata.authorization_servers, [shownOrigin]);
+        if (!publicOrigin || new URL(publicOrigin).protocol === "http:") {
+          const diagnosticsResponse = await fetch(`http://127.0.0.1:${server.asPort}/_ref/deployment`);
+          assert.equal(diagnosticsResponse.status, 200);
+          const diagnostics = await diagnosticsResponse.json() as { mcp_resource: string | null };
+          assert.equal(diagnostics.mcp_resource, metadata.resource);
+        }
       } finally {
         await closeTestServer(server);
       }

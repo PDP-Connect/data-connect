@@ -2,21 +2,20 @@
 // SPDX-License-Identifier: Apache-2.0
 
 const PRIVATE_172_ADDRESS = /^172\.(1[6-9]|2\d|3[01])\./;
+const PLAIN_HTTP_ADDRESS = /^https?:\/\/(?:[a-z0-9._~-]+|\[[a-f0-9:.]+\])(?::[0-9]+)?(?:\/[a-z0-9._~:/-]*)?$/i;
 
+export const SAME_COMPUTER_ADDRESS_NOTE = "This address works only on this computer.";
 export const SERVER_ADDRESS_UNCHECKED = "DataConnect could not check how this server is reached.";
 
 export type AddressKind = "this-computer" | "private-network" | "public" | "unusable";
 
 /** Who can use an address: only this computer, only the owner's own network, or anyone on the internet. */
 export function addressReach(origin: string): { kind: AddressKind; phrase: string | null } {
-  let url: URL;
-  try {
-    url = new URL(origin);
-  } catch {
+  // Check the original string before URL parsing can normalize characters.
+  const url = PLAIN_HTTP_ADDRESS.test(origin) ? URL.parse(origin) : null;
+  if (!url) {
     return { kind: "unusable", phrase: null };
   }
-  // Not an address an assistant could use: other schemes, or sign-in details inside the address.
-  if (!["http:", "https:"].includes(url.protocol) || !url.hostname || url.username || url.password) return { kind: "unusable", phrase: null };
   let host = url.hostname.toLowerCase().replace(/^\[|\]$/g, "");
   host = host.replace(/\.+$/, "");
   if (host === "0.0.0.0" || host === "::" || host === "") return { kind: "unusable", phrase: null };
