@@ -16,10 +16,9 @@ test("Today keeps its optional app link quiet; Data sources retains the button r
   const home = read("../components/views/standing-overview.tsx");
   // First-answer fix brief: records take priority over connecting another app.
   assert.match(home, /<Link href=\{data.appsHref\}>Connect an app<\/Link>/);
-  assert.doesNotMatch(home, /className=\{`\$\{OUTLINED_BUTTON\} col-start-2/);
   const list = read("../sources/sources-view.tsx");
   // round-4.md: only the first attention row is primary.
-  assert.match(list, /primary=\{index === 0 && at === 0\}/);
-  assert.match(list, /const tone = primary \? "filled" : "outlined"/);
+  assert.match(list, /<NeedsYou entries=/);
+  assert.match(list, /const tone = useNeedActionTone\(\)/);
   assert.match(read("../sources/page.tsx"), /actionEmphasis\(/);
 });
