@@ -263,6 +263,12 @@ export interface MountRefConnectorsContext {
     connectorInstanceId: string;
     ownerSubjectId: string;
   }) => Promise<boolean>;
+  prepareManualImportRun?: (input: {
+    connectionId: string;
+    ownerSubjectId: string;
+    setId?: string | undefined;
+  }) => Promise<{ runId: string; start: boolean } | null>;
+  undoManualImportRun?: (connectionId: string, runId: string) => Promise<void>;
   runNow: (
     connectorId: string,
     options: {
@@ -270,6 +276,7 @@ export interface MountRefConnectorsContext {
       force?: boolean;
       fullRefresh?: boolean;
       runAdmission?: RunAdmission;
+      runId?: string;
       resources?: Readonly<Record<string, readonly string[]>>;
     }
   ) => Promise<unknown>;
@@ -935,6 +942,8 @@ async function executeRunNow(
     runAdmission: RunAdmission;
     tombstoneCleared?: boolean;
     retryOlderItems?: boolean;
+    importSetId?: string | undefined;
+    usePendingImportSet?: boolean;
   }
 ): Promise<void> {
   assertRemoteControlSupported(namespace);
@@ -959,14 +968,37 @@ async function executeRunNow(
       ctx.invalidateConnectorSummariesCache?.();
     }
   }
-  const started = await ctx.runNow(namespace.connectorId, {
-    connectorInstanceId: namespace.connectorInstanceId,
-    force: audit.force,
-    fullRefresh,
-    ...(audit.ownerSubjectId ? { ownerSubjectId: audit.ownerSubjectId } : {}),
-    ...(audit.runAdmission === "collection" ? {} : { runAdmission: audit.runAdmission }),
-    ...(resources ? { resources } : {}),
-  });
+  const importRun =
+    audit.usePendingImportSet && audit.ownerSubjectId && ctx.prepareManualImportRun
+      ? await ctx.prepareManualImportRun({
+          connectionId: namespace.connectorInstanceId,
+          ownerSubjectId: audit.ownerSubjectId,
+          setId: audit.importSetId,
+        })
+      : null;
+  if (audit.importSetId && !importRun) {
+    ctx.pdppError(res, 404, "manual_upload_artifact_not_found", "This import is unavailable for this source.");
+    return;
+  }
+  if (importRun && !importRun.start) {
+    res.status(202).json({ run_id: importRun.runId });
+    return;
+  }
+  let started: unknown;
+  try {
+    started = await ctx.runNow(namespace.connectorId, {
+      connectorInstanceId: namespace.connectorInstanceId,
+      force: audit.force,
+      fullRefresh,
+      ...(audit.ownerSubjectId ? { ownerSubjectId: audit.ownerSubjectId } : {}),
+      ...(audit.runAdmission === "collection" ? {} : { runAdmission: audit.runAdmission }),
+      ...(resources ? { resources } : {}),
+      ...(importRun ? { runId: importRun.runId } : {}),
+    });
+  } catch (err) {
+    if (importRun) await ctx.undoManualImportRun?.(namespace.connectorInstanceId, importRun.runId);
+    throw err;
+  }
   ctx.invalidateConnectorSummariesCache?.();
   // Scoped, awaited dirty marking: starting a run is a run-lifecycle event
   // that changes this connection's last-run evidence. Instance id known.
@@ -1083,12 +1115,15 @@ export function mountRefConnectionRun(app: AppLike, ctx: MountRefConnectorsConte
         });
         connectionId = namespace.connectorInstanceId;
         connectorKey = ctx.canonicalConnectorKey(namespace.connectorId) ?? namespace.connectorId;
+        const importSetId = (req.body as Record<string, unknown> | null | undefined)?.import_set_id;
         await executeRunNow(ctx, req, res, namespace, {
           connectionId,
           connectorKey,
           force,
           ownerSubjectId,
           runAdmission,
+          importSetId: typeof importSetId === "string" ? importSetId : undefined,
+          usePendingImportSet: runAdmission === "setup",
           retryOlderItems: (req.body as Record<string, unknown> | null | undefined)?.retry_older_items === true,
         });
       } catch (err) {

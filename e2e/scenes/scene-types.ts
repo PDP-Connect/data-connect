@@ -39,6 +39,8 @@ type ApprovalRequestSource = {
   readonly since?: string
 }
 
+type SceneFile = { readonly name: string; readonly text: string; readonly mimeType: string }
+
 export type SceneStep =
   /** Press the real Home setup skip action; its browser cookie survives later pages. */
   | { readonly skipSetup: true }
@@ -98,12 +100,14 @@ export type SceneStep =
    * The owner fills the connector's own setup form in the console and presses its button, as a person
    * does. The scene connector answers the first sync with `first` (a failed DONE is a rejected key).
    * `fill` maps a field's visible label (a substring) to what is typed.
+   * `file` supplies a fictional export to the file input.
    */
   | {
       readonly form: {
         readonly as: string
         readonly button: string
         readonly connector: ConnectorKey
+        readonly file?: SceneFile
         readonly fill: Readonly<Record<string, string>>
         readonly first: Script
         readonly path: string
@@ -150,6 +154,8 @@ export interface ScenePage {
   readonly path: string
   /** Visible text that proves the page shows the scene's state. */
   readonly expect: string
+  /** Choose this fictional export before pressing the page button. */
+  readonly file?: SceneFile
   /** Fail this reference-server read with HTTP 503 while photographing the page. */
   readonly failRead?: string
   /** Expected fault states are photographed and still checked for their expected text. */
@@ -162,9 +168,15 @@ export interface ScenePage {
   readonly approveRequest?: { readonly as: string; readonly readStream?: string }
   readonly name?: string
   /** Click through to a review, or change the selection before the photograph. */
-  readonly actions?: readonly { readonly role: "button" | "checkbox" | "radio"; readonly name: string }[]
+  readonly actions?: readonly { readonly role: "button" | "checkbox" | "link" | "radio"; readonly name: string }[]
   /** Start an approval challenge and open its server-rendered picker. */
   readonly pickerForm?: boolean
+  /** Copy the setup command and pair the collector, then optionally upload the practice records. */
+  readonly enrollCollector?: {
+    readonly as: string
+    readonly waitForSyncTime?: boolean
+    readonly records?: readonly { readonly stream: string; readonly key: string; readonly data: Record<string, unknown> }[]
+  }
   readonly approvalOrder?: { readonly mode: "picker" | "review"; readonly sources: number }
   /**
    * Console messages this page prints on purpose in this scene, with why. A message that
@@ -195,6 +207,8 @@ export interface Scene {
   readonly publicOrigin?: string
   /** Connector releases absent from this world’s catalogue, even if the owner has saved records. */
   readonly catalogueWithdrawn?: readonly ConnectorKey[]
+  /** Set the disposable proof the desktop app gives its own console webview. */
+  readonly localDesktop?: boolean
   /**
    * How the world's outside dependencies behave (world/dials.ts), e.g. `{ catalogue: "down" }`.
    * Boot dials (search, password) hold from the start; live dials once the steps are done.

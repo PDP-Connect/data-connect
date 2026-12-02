@@ -132,7 +132,7 @@ test("schedule editor and action errors remain visible when row details are clos
   const src = await readFile(ROW_FILE, "utf8");
   // PAGE-RULES.md #1: moving technical facts into Details must keep controls usable.
   const editorIndex = src.indexOf("{editState === \"editing\" && (");
-  const detailsIndex = src.indexOf("<details className=\"text-[13px] text-muted-foreground\">");
+  const detailsIndex = src.indexOf("<details className=\"rr-g-text-small text-muted-foreground\">");
   const toastIndex = src.indexOf("{toast && (");
   assert.ok(editorIndex >= 0 && editorIndex < detailsIndex);
   assert.ok(toastIndex >= 0 && toastIndex < detailsIndex);

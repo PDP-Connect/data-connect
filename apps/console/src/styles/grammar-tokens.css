@@ -94,6 +94,12 @@
   --text-row: var(--approval-row-size);
   --text-second: var(--approval-meta-size);
   --text-label: var(--approval-meta-size);
+  --text-copy-body: var(--text-body);
+  --text-copy-small: var(--text-small);
+  --leading-copy-body: var(--text-body--line-height);
+  --leading-copy-small: var(--text-small--line-height);
+  --weight-copy-body: var(--text-body--font-weight);
+  --weight-copy-small: var(--text-small--font-weight);
   --text-crumb: var(--approval-meta-size);
   --text-intro: var(--approval-row-size);
   --text-state: var(--type-16);

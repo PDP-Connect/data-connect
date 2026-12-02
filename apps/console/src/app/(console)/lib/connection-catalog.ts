@@ -88,6 +88,7 @@ export interface CatalogManifestLike {
       fields?: readonly StaticSecretSetupFieldLike[] | null;
       kind?: string | null;
       label?: string | null;
+      required?: boolean | null;
       submit_label?: string | null;
     } | null;
     deployment_config?: readonly string[] | null;
@@ -331,6 +332,8 @@ export interface ConnectorCatalogEntry {
   refreshPolicyRationale: string | null;
   /** Server-owned registration state. */
   registrationStatus?: string | null;
+  /** Some browser services require saved sign-in details to start. */
+  requiresCredentialStorage?: true;
   /** Optional runbook path surfaced in advanced/details copy. */
   runbookPath: string | null;
   /** Manifest-authored setup description, when the setup modality provides one. */
@@ -380,6 +383,7 @@ function setupCopyFromManifest(manifest: CatalogManifestLike): {
   description: string | null;
   helpText: string | null;
   helpUrl: string | null;
+  requiresCredentialStorage: boolean;
 } {
   const uploadSetup = manualUploadSetupFromManifest(manifest);
   const credentialSetup = staticSecretCredentialCaptureFromManifest(manifest);
@@ -387,6 +391,7 @@ function setupCopyFromManifest(manifest: CatalogManifestLike): {
     description: uploadSetup?.description ?? credentialSetup?.description ?? null,
     helpText: uploadSetup?.helpText ?? null,
     helpUrl: uploadSetup?.helpUrl ?? null,
+    requiresCredentialStorage: credentialSetup?.required === true,
   };
 }
 
@@ -469,11 +474,16 @@ export function buildConnectorCatalog(
       publicTier: manifest.capabilities?.public_listing?.tier ?? "development",
       readiness: null,
       refreshPolicyRationale: cleanManifestText(manifest.capabilities?.refresh_policy?.rationale),
+      ...(plan.connectorModality === "browser_bound" && setupCopy.requiresCredentialStorage
+        ? { requiresCredentialStorage: true }
+        : {}),
       runbookPath: plan.runbookPath,
       setupDescription: setupCopy.description,
       setupHelpText: setupCopy.helpText,
       setupHelpUrl: setupCopy.helpUrl,
-      setupModality: plan.setupModality,
+      setupModality: plan.setupModality === "unsupported" && manifest.setup?.modality === "static_secret"
+        ? "static_secret"
+        : plan.setupModality,
       supportState: plan.supportState,
     };
     if (plan.enrollmentKey) {
@@ -694,6 +704,9 @@ export function buildOwnerConnectorCatalog(
       readiness: parseConnectorReadiness(template.connector_readiness),
       refreshPolicyRationale: cleanManifestText(localManifest?.capabilities?.refresh_policy?.rationale),
       registrationStatus: template.registration_status,
+      ...(connectorModality === "browser_bound" && setupCopy.requiresCredentialStorage
+        ? { requiresCredentialStorage: true }
+        : {}),
       runbookPath: cleanManifestText(setupPlan.runbook_path),
       setupDescription: setupCopy.description,
       setupHelpText: setupCopy.helpText,

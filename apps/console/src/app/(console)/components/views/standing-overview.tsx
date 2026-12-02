@@ -20,7 +20,7 @@ import { homeFullAccessLine } from "./home-copy.ts";
 import type { HistorySource } from "../../history/source-names.ts";
 import { HOME_APP_LIMIT, type HomeData, type HomeNeedItem, type HomeNeedRow, type HomeSourceRow } from "./standing-view-model.ts";
 
-const SECOND_LINE = "text-[13px] leading-5 text-muted-foreground";
+const SECOND_LINE = "rr-g-text-small text-muted-foreground";
 
 function LogoTile({ iconId, name, size = "small" }: { iconId: string; name: string; size?: "large" | "small" }) {
   const dimensions = size === "large" ? "size-10" : "size-8";
@@ -38,7 +38,7 @@ function LogoTile({ iconId, name, size = "small" }: { iconId: string; name: stri
 
 function PageWarning({ href }: { href: string }) {
   return (
-    <Text as="p" className="mb-5 text-[13px] text-muted-foreground">
+    <Text as="p" className="rr-g-text-small mb-5 text-muted-foreground">
       DataConnect could not check the record totals, so they may be out of date.{" "}
       <Link
         className="text-primary underline-offset-4 hover:underline"
@@ -139,7 +139,7 @@ function DataSourcesBlock({ data }: { data: HomeData }) {
       {data.sourceTotalLink ? (
         <div className="border-border/70 border-t py-3">
           <Link
-            className="text-[13px] text-primary tabular-nums underline-offset-4 hover:underline"
+            className="rr-g-text-body text-primary tabular-nums underline-offset-4 hover:underline"
             href={data.sourcesHref}
           >
             {data.sourceTotalLink}
@@ -151,7 +151,7 @@ function DataSourcesBlock({ data }: { data: HomeData }) {
             Showing {data.shownSourceCount.toLocaleString("en-US")} of your data sources.
           </Text>
           <Link
-            className="text-[13px] text-primary underline-offset-4 hover:underline"
+            className="rr-g-text-body text-primary underline-offset-4 hover:underline"
             href={data.sourcesHref}
           >
             All data sources

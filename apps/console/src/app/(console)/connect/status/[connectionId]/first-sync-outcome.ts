@@ -39,6 +39,7 @@ export interface FirstSyncFacts {
   readonly gaps?: readonly KnownGap[];
   readonly gapsTruncated?: boolean;
   readonly recordOutcomes?: RunRecordOutcomes;
+  readonly recordsEmitted?: number | null;
   readonly failureReason?: string | null;
   /** The run's structured connector error, the same evidence the list row gives the cause resolver. */
   readonly connectorError?: unknown;
@@ -452,6 +453,16 @@ export function firstSyncOutcome(
     facts.noAppConnected
       ? { primary: CONNECT_APP, secondary: records, tertiary: others[0] }
       : { primary: records, secondary: others[0] };
+
+  if (!open && status.setup_kind === "manual_upload" && status.setup_material.present && facts.recordsEmitted === 0) {
+    return {
+      kind: "empty",
+      title: words.emptyImport,
+      primary: { href: setupHref(status), label: words.chooseDifferentFile },
+      secondary: retained,
+      technical,
+    };
+  }
 
   const partial = partialResult(status, name, facts);
   if (partial) {

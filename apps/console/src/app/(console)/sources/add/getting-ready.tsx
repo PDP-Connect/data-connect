@@ -22,15 +22,14 @@ export function GettingReadyBody({ name, onRetry, view }: {
   onRetry: () => void;
   view: GettingReadyView;
 }) {
-  if (view.kind === "download-failed" || view.kind === "unconfirmed") {
-    const downloadFailed = view.kind === "download-failed";
+  if (view.kind !== "installing" && view.kind !== "checking") {
     return (
       <div className="grid max-w-xl gap-3" data-testid="getting-ready-failed" role="alert">
-        <p className="text-foreground">{downloadFailed ? gettingReadyCopy.downloadFailed(name) : gettingReadyCopy.unconfirmed(name)}</p>
-        <p className="text-muted-foreground">{view.detail ?? (downloadFailed ? gettingReadyCopy.nothingInstalled : gettingReadyCopy.stillUnconfirmed)}</p>
+        <p className="text-foreground">{gettingReadyCopy.failure[view.kind](name)}</p>
+        {view.kind === "unconfirmed" ? <p className="text-muted-foreground">{gettingReadyCopy.stillUnconfirmed}</p> : null}
         <div>
           <Button tone="filled" onClick={onRetry} type="button">
-            {downloadFailed ? gettingReadyCopy.retry : gettingReadyCopy.checkAgain}
+            {view.kind === "unconfirmed" ? gettingReadyCopy.checkAgain : gettingReadyCopy.retry}
           </Button>
         </div>
       </div>

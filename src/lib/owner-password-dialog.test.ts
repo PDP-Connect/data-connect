@@ -37,6 +37,8 @@ describe("the owner password window", () => {
     const page = new DOMParser().parseFromString(html, "text/html");
     expect(page.title).toBe("DataConnect - Set a password");
     expect(page.querySelector("h1")?.textContent).toBe("Set a password");
+    const native = readFileSync(resolve(process.cwd(), "src-tauri/src/owner_credential.rs"), "utf8");
+    expect(native).toContain('.title("DataConnect - Set a password")');
   });
 
   it("does not leave the length check to the browser's own bubble", () => {

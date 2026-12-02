@@ -131,7 +131,7 @@ export default async function TracesPage({ searchParams }: { searchParams: Promi
     <RecordroomShellWithPalette>
       <TechnicalPage intro="What apps read and when." title="Technical details for Activity" trail={navTrail("/audit", { label: "Technical details" })}>
 
-      <TraceFilterBand hasFilters={hasFilters} params={params} />
+      <TraceFilterBand params={params} />
       {hasFilters ? <ActiveFilterChips params={params} /> : null}
 
       <div
@@ -185,7 +185,7 @@ function ActiveFilterChips({ params }: { params: Params }) {
   );
 }
 
-function TraceFilterBand({ params }: { params: Params; hasFilters: boolean }) {
+function TraceFilterBand({ params }: { params: Params }) {
   return (
     <FilterLine
       action="/audit/technical"
@@ -266,19 +266,8 @@ function TracesDesktopTable({ traces, params }: { traces: TraceSummary[]; params
 
 function TraceSubjectLink({ href, label }: { href: string; label: string }) {
   return (
-    <Link href={href} scroll={false} style={{ display: "block", textDecoration: "none" }}>
-      <span
-        style={{
-          color: "var(--foreground)",
-          display: "block",
-          fontFamily: "var(--font-sans)",
-          fontSize: "0.875rem",
-          fontWeight: 600,
-          overflow: "hidden",
-          textOverflow: "ellipsis",
-          whiteSpace: "nowrap",
-        }}
-      >
+    <Link className="block no-underline" href={href} scroll={false}>
+      <span className="rr-g-text-body block truncate text-foreground font-semibold">
         {label}
       </span>
     </Link>
@@ -312,48 +301,15 @@ function TraceMobileCard({
   trace: TraceSummary;
 }) {
   return (
-    <li
-      style={{
-        borderBottom: "1px solid var(--border)",
-        padding: "10px 0",
-      }}
-    >
-      <Link href={detailHref} style={{ display: "block", textDecoration: "none" }}>
-        <span
-          style={{
-            color: "var(--foreground)",
-            display: "block",
-            fontFamily: "var(--font-sans)",
-            fontSize: "0.875rem",
-            fontWeight: 600,
-            overflow: "hidden",
-            textOverflow: "ellipsis",
-            whiteSpace: "nowrap",
-          }}
-        >
+    <li className="border-border border-b" style={{ padding: "var(--scale-10) 0" }}>
+      <Link className="block no-underline" href={detailHref}>
+        <span className="rr-g-text-body block truncate text-foreground font-semibold">
           {label}
         </span>
-        <TypedSm
-          style={{
-            color: "var(--muted-foreground)",
-            display: "block",
-            marginTop: 1,
-            overflow: "hidden",
-            textOverflow: "ellipsis",
-            whiteSpace: "nowrap",
-          }}
-        >
+        <TypedSm className="block truncate text-muted-foreground" style={{ marginTop: "var(--scale-1)" }}>
           {traceWhatRead(trace)}
         </TypedSm>
-        <div
-          style={{
-            alignItems: "center",
-            display: "flex",
-            flexWrap: "wrap",
-            gap: "5px 10px",
-            marginTop: 6,
-          }}
-        >
+        <div className="flex flex-wrap items-center" style={{ gap: "5px var(--scale-10)", marginTop: "var(--scale-6)" }}>
           {relativeTime(trace.last_at)}
         </div>
       </Link>
@@ -374,12 +330,12 @@ function TracePagination({ result, params }: { result: ListResponse<TraceSummary
   return (
     <div
       style={{
-        borderTop: "1px solid var(--border)",
+        borderTop: "var(--scale-1) solid var(--border)",
         display: "flex",
-        gap: 8,
+        gap: "var(--scale-8)",
         justifyContent: "flex-end",
-        marginTop: 16,
-        paddingTop: 12,
+        marginTop: "var(--scale-16)",
+        paddingTop: "var(--scale-12)",
       }}
     >
       {params.cursor ? (
@@ -429,30 +385,21 @@ function TracesEmptyState({ hasFilters }: { hasFilters: boolean }) {
   return (
     <div
       style={{
-        borderBottom: "1px solid var(--border)",
-        borderTop: "1px solid var(--border-strong)",
-        padding: "40px 0",
+        borderBottom: "var(--scale-1) solid var(--border)",
+        borderTop: "var(--scale-1) solid var(--border-strong)",
+        padding: "var(--scale-40) 0",
         textAlign: "center",
       }}
     >
       <p
-        style={{
-          color: "var(--foreground)",
-          fontFamily: "var(--font-sans)",
-          fontSize: "0.875rem",
-          fontWeight: 600,
-          margin: "0 0 6px",
-        }}
+        className="rr-g-text-body text-foreground"
+        style={{ margin: "0 0 var(--scale-6)" }}
       >
         {hasFilters ? "Nothing matches these filters" : "Nothing has happened yet"}
       </p>
       <p
-        style={{
-          color: "var(--muted-foreground)",
-          fontFamily: "var(--font-sans)",
-          fontSize: 16,
-          margin: 0,
-        }}
+        className="rr-g-text-body text-muted-foreground"
+        style={{ margin: 0 }}
       >
         {hasFilters
           ? "Change a filter or clear them."
@@ -478,8 +425,8 @@ function TracesPeekPanel({ traceId, envelope, listParams }: PeekPanelProps) {
   return (
     <Sheet>
       <SheetHead>
-        <div style={{ alignItems: "flex-start", display: "flex", gap: 8, justifyContent: "space-between" }}>
-          <div style={{ minWidth: 0 }}>
+        <div className="flex items-start justify-between" style={{ gap: "var(--scale-8)" }}>
+          <div className="min-w-0">
             <SheetTitle as="h2">Activity</SheetTitle>
           </div>
           <Link className={buttonClass({ tone: "outlined" })} href={closeHref} scroll={false}>

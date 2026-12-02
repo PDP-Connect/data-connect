@@ -4,11 +4,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { type ReactNode, type SyntheticEvent, useState } from "react";
+import { MAX_MANUAL_IMPORT_FILES } from "../../../../../../../../reference-implementation/server/manual-upload-limits.ts";
 import { FilePicker } from "../../../components/file-picker.tsx";
-import { accountCopy, acceptedFilesLine, fileCopy, formatBytes } from "../../../sources/add/connect-copy.ts";
+import { accountCopy, acceptedFilesLine, fileCopy, fileFormatCopy, fileRejectionCopy, formatBytes } from "../../../sources/add/connect-copy.ts";
 import { StartFailed } from "../../../sources/add/connect-parts.tsx";
 import { Button } from "../../../components/button.tsx";
 import { Field } from "../../../components/field.tsx";
+import { recordCountLabel } from "../../../lib/record-count-label.ts";
+import { firstSyncWords } from "../../../lib/source-status-words.ts";
 
 interface ManualUploadSetupForForm {
   accepted_file_extensions: string[];
@@ -29,23 +32,11 @@ interface ExistingManualUploadSource {
 }
 
 interface ManualUploadPreview {
-  dateRange?: { end: string | null; start: string | null } | null;
-  detectedFormat?: string | null;
-  duplicateConnectionId?: string | null;
-  estimatedAttachments?: number | null;
-  estimatedChats?: number | null;
-  estimatedMessages?: number | null;
-  estimatedParticipants?: number | null;
-  estimatedPoints?: number | null;
-  estimatedRecords?: number | null;
-  estimatedSegments?: number | null;
-  mediaCoverage?: unknown;
+  detectedFormat: string | null;
+  duplicateConnectionId: string | null;
+  estimatedRecords: number | null;
   nextStep: "confirm_import" | "show_status";
-  remediation?: string | null;
-  sourceDisplayName?: string | null;
-  status?: string | null;
   uploadedFileName: string;
-  warnings?: string[];
 }
 
 interface UploadState {
@@ -62,24 +53,14 @@ interface UploadState {
 }
 
 interface ValidationWire {
-  date_range?: { end: string | null; start: string | null } | null;
   detected_format?: string | null;
-  estimated_attachments?: number | null;
-  estimated_chats?: number | null;
-  estimated_messages?: number | null;
-  estimated_participants?: number | null;
   estimated_points?: number | null;
   estimated_records?: number | null;
   estimated_segments?: number | null;
-  media_coverage?: unknown;
-  remediation?: string | null;
-  status?: string | null;
-  warnings?: string[];
 }
 
 interface ManualUploadValidationPreviewWire {
   connector_id: string;
-  display_name: string;
   duplicate: { connection_id: string } | null;
   next_step: { kind: "confirm_import" | "show_status" };
   object: "manual_upload_validation_preview";
@@ -92,48 +73,17 @@ interface ManualUploadArtifactWire {
   batch_id?: string | null;
   connection_id?: string | null;
   connector_id: string;
-  error?: { code?: string; message?: string } | null;
+  error?: { code?: string } | null;
   file_name: string;
-  next_step: { kind: "choose_another_file" | "poll_artifact" | "run_connection" | "show_status"; url: string };
+  next_step: {
+    kind: "choose_another_file" | "complete_set" | "poll_artifact" | "run_connection" | "show_status";
+    url: string;
+  };
   object: "manual_upload_artifact";
   status: "duplicate" | "failed" | "staged" | "uploaded" | "validating";
-  validation?: ValidationWire | null;
 }
 
-function countRows(preview: ManualUploadPreview) {
-  return [
-    ["Detected format", preview.detectedFormat],
-    ["Status", preview.status],
-    ["Coverage window", formatDateRange(preview.dateRange)],
-    ["Estimated records", preview.estimatedRecords],
-    ["Estimated points", preview.estimatedPoints],
-    ["Estimated segments", preview.estimatedSegments],
-    ["Estimated messages", preview.estimatedMessages],
-    ["Estimated chats", preview.estimatedChats],
-    ["Estimated participants", preview.estimatedParticipants],
-    ["Estimated attachments", preview.estimatedAttachments],
-    ["Media coverage", formatMediaCoverage(preview.mediaCoverage)],
-    ["Data source DataConnect will use", preview.sourceDisplayName],
-  ].filter(([, value]) => value !== null && value !== undefined && value !== "");
-}
-
-function formatDateRange(dateRange: { end: string | null; start: string | null } | null | undefined): string | null {
-  if (!(dateRange?.start || dateRange?.end)) {
-    return null;
-  }
-  return `${dateRange.start ?? "unknown"} to ${dateRange.end ?? "unknown"}`;
-}
-
-function formatMediaCoverage(value: unknown): string | null {
-  if (!value || typeof value !== "object") {
-    return null;
-  }
-  const { status } = value as { status?: unknown };
-  return typeof status === "string" && status.length > 0 ? status.replaceAll("_", " ") : null;
-}
-
-function PreviewCard({ preview }: { preview: ManualUploadPreview }) {
-  const rows = countRows(preview);
+function PreviewCard({ name, preview }: { name: string; preview: ManualUploadPreview }) {
   const duplicate = preview.nextStep === "show_status";
   return (
     <div className="rounded-md border border-border/80 bg-background px-4 py-3" data-testid="manual-upload-preview">
@@ -146,32 +96,10 @@ function PreviewCard({ preview }: { preview: ManualUploadPreview }) {
           {duplicate ? "Already imported" : "Ready to import"}
         </span>
       </div>
-      {rows.length > 0 ? (
-        <dl className="mt-3 grid gap-2 sm:grid-cols-2">
-          {rows.map(([label, value]) => (
-            <div className="rounded-sm border border-border/70 bg-muted/20 px-3 py-2" key={label}>
-              <dt className="pdpp-caption text-muted-foreground">{label}</dt>
-              <dd className="pdpp-caption mt-0.5 break-words text-foreground">{String(value)}</dd>
-            </div>
-          ))}
-        </dl>
-      ) : null}
-      {preview.warnings && preview.warnings.length > 0 ? (
-        <div className="mt-3 rounded-sm border border-attention/30 bg-attention/10 px-3 py-2 text-attention">
-          <ul className="mt-1 list-disc space-y-1 pl-4">
-            {preview.warnings.map((warning) => (
-              <li className="pdpp-caption text-muted-foreground" key={warning}>
-                {warning.replaceAll(/PDPP/giu, "DataConnect")}
-              </li>
-            ))}
-          </ul>
-        </div>
-      ) : null}
-      {preview.remediation ? (
-        <p className="pdpp-caption mt-3 text-muted-foreground">
-          {preview.remediation.replaceAll(/PDPP/giu, "DataConnect")}
-        </p>
-      ) : null}
+      <p className="pdpp-caption mt-3 text-muted-foreground">
+        {fileFormatCopy(preview.detectedFormat, name)}
+        {preview.estimatedRecords === null ? null : ` · About ${recordCountLabel(preview.estimatedRecords)}`}
+      </p>
       {duplicate && preview.duplicateConnectionId ? (
         <a
           className="pdpp-caption mt-3 inline-flex min-h-11 items-center underline decoration-dotted underline-offset-4"
@@ -220,27 +148,17 @@ function ProgressCard({ progress }: { progress: NonNullable<UploadState["progres
 
 function validationToPreview(preview: ManualUploadValidationPreviewWire): UploadState {
   const { validation } = preview;
+  const points = validation?.estimated_points;
+  const segments = validation?.estimated_segments;
   return {
     ok: true,
     preview: {
-      dateRange: validation?.date_range ?? null,
       detectedFormat: validation?.detected_format ?? null,
-      // biome-ignore lint/suspicious/noUnnecessaryConditions: the receiver here is a genuinely optional/nullable type per its declared interface; tsc rejects removing this guard.
       duplicateConnectionId: preview.duplicate?.connection_id ?? null,
-      estimatedAttachments: validation?.estimated_attachments ?? null,
-      estimatedChats: validation?.estimated_chats ?? null,
-      estimatedMessages: validation?.estimated_messages ?? null,
-      estimatedParticipants: validation?.estimated_participants ?? null,
-      estimatedPoints: validation?.estimated_points ?? null,
-      estimatedRecords: validation?.estimated_records ?? null,
-      estimatedSegments: validation?.estimated_segments ?? null,
-      mediaCoverage: validation?.media_coverage ?? null,
+      estimatedRecords: validation?.estimated_records ??
+        (typeof points === "number" && typeof segments === "number" ? points + segments : null),
       nextStep: preview.next_step.kind,
-      remediation: validation?.remediation ?? null,
-      sourceDisplayName: preview.display_name,
-      status: validation?.status ?? null,
       uploadedFileName: preview.uploaded_file_name,
-      warnings: validation?.warnings ?? [],
     },
   };
 }
@@ -256,16 +174,12 @@ function acceptedFile(file: File, setup: ManualUploadSetupForForm): boolean {
 
 function fileRejectedMessage(file: File, setup: ManualUploadSetupForForm): string | null {
   if (!acceptedFile(file, setup)) {
-    const accepted = [
-      ...setup.accepted_file_names,
-      ...setup.accepted_file_extensions.map((extension) => `*${extension}`),
-    ];
-    return `File '${file.name}' is not accepted. Expected: ${accepted.join(", ")}.`;
+    return fileRejectionCopy("import_file_name_rejected", setup.display_name);
   }
   const maxFileBytes = setup.max_file_bytes;
   if (maxFileBytes && file.size > maxFileBytes) {
     const fallback = setup.large_file_fallback ? ` ${setup.large_file_fallback}` : "";
-    return `File '${file.name}' is ${formatBytes(file.size)}. This connector accepts browser uploads up to ${formatBytes(maxFileBytes)}.${fallback}`;
+    return `This file is ${formatBytes(file.size)}. The upload limit is ${formatBytes(maxFileBytes)}.${fallback}`;
   }
   return null;
 }
@@ -310,17 +224,23 @@ function ownerLoginHref(): string {
   return `/owner/login?return_to=${encodeURIComponent(`${window.location.pathname}${window.location.search}`)}`;
 }
 
-function errorFromResponse(status: number, text: string, fallback: string): string {
-  try {
-    const parsed = JSON.parse(text) as { error?: { message?: unknown }; message?: unknown };
-    const message = parsed.error?.message ?? parsed.message;
-    if (typeof message === "string" && message.length > 0) {
-      return message;
-    }
-  } catch {
-    // Fall through to the generic message.
+class ManualUploadRejected extends Error {
+  readonly code: string | undefined;
+
+  constructor(code?: string, fallback?: string) {
+    super(fallback);
+    this.code = code;
   }
-  return `${fallback} (${status})`;
+}
+
+function rejectionFromResponse(text: string, fallback?: string): ManualUploadRejected {
+  try {
+    const parsed = JSON.parse(text) as { error?: { code?: unknown } } | null;
+    const code = parsed?.error?.code;
+    return new ManualUploadRejected(typeof code === "string" ? code : undefined, fallback);
+  } catch {
+    return new ManualUploadRejected(undefined, fallback);
+  }
 }
 
 function sendRawFile<T>(
@@ -336,6 +256,7 @@ function sendRawFile<T>(
      *  compile, not silently downgrade every future caller to that path. */
     contentType: string;
     displayName?: string | null;
+    deferPublication?: boolean;
     onProgress: (percent: number | null) => void;
   }
 ): Promise<T> {
@@ -344,6 +265,7 @@ function sendRawFile<T>(
   if (options.connectionId) {
     url.searchParams.set("connection_id", options.connectionId);
   }
+  if (options.deferPublication) url.searchParams.set("defer_publication", "true");
   if (options.displayName) {
     url.searchParams.set("display_name", options.displayName);
   }
@@ -362,7 +284,7 @@ function sendRawFile<T>(
         return;
       }
       if (xhr.status < 200 || xhr.status >= 300) {
-        reject(new Error(errorFromResponse(xhr.status, xhr.responseText, "Manual upload failed")));
+        reject(rejectionFromResponse(xhr.responseText));
         return;
       }
       try {
@@ -374,10 +296,6 @@ function sendRawFile<T>(
     xhr.onerror = () => reject(new Error("Manual upload failed before the reference server responded."));
     xhr.send(file);
   });
-}
-
-function artifactFailureMessage(artifact: ManualUploadArtifactWire): string {
-  return artifact.error?.message || artifact.validation?.remediation || "The import file failed validation.";
 }
 
 async function pollArtifactStatus(
@@ -411,7 +329,7 @@ async function pollArtifactStatus(
       };
     }
     if (!res.ok) {
-      throw new Error(errorFromResponse(res.status, text, "Manual upload status failed"));
+      throw rejectionFromResponse(text);
     }
     const artifact = JSON.parse(text) as ManualUploadArtifactWire;
     if (artifact.status === "staged" || artifact.status === "duplicate" || artifact.status === "failed") {
@@ -429,9 +347,9 @@ async function pollArtifactStatus(
   throw new Error("Manual upload validation is still running. Open the source status page to check again.");
 }
 
-async function startImportRun(connectionId: string): Promise<{ run_id?: string | null }> {
+async function startImportRun(connectionId: string, importSetId?: string | null): Promise<{ run_id?: string | null }> {
   const res = await fetch(`/_ref/connections/${encodeURIComponent(connectionId)}/run`, {
-    body: JSON.stringify({ run_admission: "setup" }),
+    body: JSON.stringify({ run_admission: "setup", ...(importSetId ? { import_set_id: importSetId } : {}) }),
     credentials: "same-origin",
     headers: { Accept: "application/json", "Content-Type": "application/json" },
     method: "POST",
@@ -442,7 +360,7 @@ async function startImportRun(connectionId: string): Promise<{ run_id?: string |
     return {};
   }
   if (!res.ok) {
-    throw new Error(errorFromResponse(res.status, text, "Couldn’t start reading the export"));
+    throw rejectionFromResponse(text, "Couldn’t start reading the export");
   }
   return text ? (JSON.parse(text) as { run_id?: string | null }) : {};
 }
@@ -468,6 +386,9 @@ function submitIntent(event: SyntheticEvent<HTMLFormElement>): PreparedSubmissio
 function selectedFilesError(files: File[], setup: ManualUploadSetupForForm): string | null {
   if (files.length === 0) {
     return "Choose at least one import file.";
+  }
+  if (files.length > MAX_MANUAL_IMPORT_FILES) {
+    return `Choose up to ${MAX_MANUAL_IMPORT_FILES} files for one import.`;
   }
   for (const file of files) {
     const rejection = fileRejectedMessage(file, setup);
@@ -561,6 +482,7 @@ async function stageManualUploadFile(
       connectionId: args.connectionId,
       contentType: "application/vnd.pdpp.manual-upload",
       displayName: args.connectionId ? null : args.displayName,
+      deferPublication: args.totalFiles > 1,
       onProgress: (percent) =>
         args.setState(uploadProgress(file, { currentFile, percent, phase: "uploading", totalFiles: args.totalFiles })),
     }
@@ -573,57 +495,78 @@ async function stageManualUploadFile(
   });
 }
 
+async function finishManualImportSet(
+  connectorId: string,
+  target: UploadTarget,
+  artifactIds: string[],
+  discard = false
+): Promise<{ connection_id: string; import_set_id: string; duplicate: boolean }> {
+  const url = new URL(`/_ref/connectors/${encodeURIComponent(connectorId)}/manual-upload-set`, window.location.origin);
+  if (target.connectionId) url.searchParams.set("connection_id", target.connectionId);
+  if (target.displayName) url.searchParams.set("display_name", target.displayName);
+  const result = await fetch(url, {
+    body: JSON.stringify({ artifact_ids: artifactIds, discard }),
+    credentials: "same-origin",
+    headers: { Accept: "application/json", "Content-Type": "application/json" },
+    method: "POST",
+  });
+  const text = await result.text();
+  if (result.status === 401) window.location.href = ownerLoginHref();
+  if (!result.ok) throw rejectionFromResponse(text);
+  return JSON.parse(text);
+}
+
+async function stageImportSet(
+  setup: ManualUploadSetupForForm,
+  files: File[],
+  target: UploadTarget,
+  setState: SetUploadState
+): Promise<{ connectionId: string; importSetId?: string | null; duplicate: boolean }> {
+  const artifactIds: string[] = [];
+  try {
+    for (const [index, file] of files.entries()) {
+      // Upload in sequence so progress tracks the current file and selecting several files stays streaming.
+      // biome-ignore lint/performance/noAwaitInLoops: see comment above.
+      const artifact = await stageManualUploadFile(setup, file, {
+        ...target,
+        index,
+        setState,
+        totalFiles: files.length,
+      });
+      artifactIds.push(artifact.artifact_id);
+      if (artifact.status === "failed") throw new ManualUploadRejected(artifact.error?.code);
+      if (target.connectionId && artifact.connection_id !== target.connectionId) throw new ManualUploadRejected();
+      if (files.length === 1) {
+        if (!artifact.connection_id || (!target.connectionId && artifact.status === "duplicate")) {
+          throw new ManualUploadRejected(artifact.error?.code ?? "import_file_duplicate");
+        }
+        return {
+          connectionId: artifact.connection_id,
+          importSetId: artifact.batch_id,
+          duplicate: artifact.status === "duplicate",
+        };
+      }
+    }
+    const receipt = await finishManualImportSet(setup.connector_id, target, artifactIds);
+    if (target.connectionId && receipt.connection_id !== target.connectionId) throw new ManualUploadRejected();
+    if (!target.connectionId && receipt.duplicate) throw new ManualUploadRejected("import_file_duplicate");
+    return { connectionId: receipt.connection_id, importSetId: receipt.import_set_id, duplicate: receipt.duplicate };
+  } catch (err) {
+    if (files.length > 1 && artifactIds.length > 0) {
+      await finishManualImportSet(setup.connector_id, target, artifactIds, true).catch(() => undefined);
+    }
+    throw err;
+  }
+}
+
 async function importManualUploads(
   setup: ManualUploadSetupForForm,
   files: File[],
   target: UploadTarget,
   setState: SetUploadState
 ): Promise<string> {
-  let { connectionId } = target;
-  let shouldRun = false;
-  let skippedDuplicate = false;
-  for (let index = 0; index < files.length; index += 1) {
-    const file = files[index] as File;
-    // Sequential by necessity: the connectionId resolved from staging file N
-    // (below) is passed into staging file N+1, so files can't upload in
-    // parallel without racing which upload creates the connection.
-    // biome-ignore lint/performance/noAwaitInLoops: see comment above.
-    const artifact = await stageManualUploadFile(setup, file, {
-      connectionId,
-      displayName: target.displayName,
-      index,
-      setState,
-      totalFiles: files.length,
-    });
-    if (artifact.status === "failed") {
-      throw new Error(artifactFailureMessage(artifact));
-    }
-    if (artifact.status === "staged" || artifact.status === "duplicate") {
-      if (!artifact.connection_id) {
-        throw new Error("Manual upload did not return a connection id.");
-      }
-      if (connectionId && artifact.connection_id !== connectionId) {
-        throw new Error("The import response names a different data source. Try again.");
-      }
-      if (!connectionId && artifact.status === "duplicate") {
-        // A new source was chosen: a copy already held by another source must not become the destination.
-        skippedDuplicate = true;
-        continue;
-      }
-      connectionId = connectionId ?? artifact.connection_id;
-      shouldRun = shouldRun || artifact.status === "staged";
-    }
-  }
-  if (!connectionId) {
-    throw new Error(
-      skippedDuplicate
-        ? "These files were already imported into another source, so nothing was added to a new one."
-        : "Manual upload did not return a connection id."
-    );
-  }
-  if (!shouldRun) {
-    return statusHref(connectionId, null);
-  }
+  const { connectionId, importSetId, duplicate } = await stageImportSet(setup, files, target, setState);
+  if (duplicate && !importSetId) return statusHref(connectionId, null);
   setState({
     ok: null,
     progress: {
@@ -634,7 +577,7 @@ async function importManualUploads(
       totalFiles: files.length,
     },
   });
-  const started = await startImportRun(connectionId);
+  const started = await startImportRun(connectionId, importSetId);
   return statusHref(connectionId, started.run_id ?? null);
 }
 
@@ -656,14 +599,15 @@ export function ManualUploadForm({
   const [pending, setPending] = useState(false);
   const [addToExisting, setAddToExisting] = useState(false);
   const acceptAttribute = [...setup.accepted_file_names, ...setup.accepted_file_extensions].join(",");
-  const hasValidator = setup.validation_expectations.length > 0;
+  const rejected = state.ok === false;
+  const canCheck = setup.validation_expectations.length > 0 && !state.preview;
   const choosesTarget = !targetConnectionId && existingSources.length > 0;
   const firstExisting = existingSources[0];
   const targetSource = existingSources.find((source) => source.connection_id === targetConnectionId);
 
   async function handleSubmit(event: SyntheticEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pending) {
+    if (pending || rejected) {
       return;
     }
     const submission = prepareSubmission(event, setup);
@@ -680,7 +624,8 @@ export function ManualUploadForm({
       }
       window.location.href = await importManualUploads(setup, submission.files, submission.target, setState);
     } catch (err) {
-      setState({ message: err instanceof Error ? err.message : "The import did not finish.", ok: false });
+      const rejection = err instanceof ManualUploadRejected ? err : undefined;
+      setState({ message: fileRejectionCopy(rejection?.code, name, rejection?.message || undefined), ok: false });
     } finally {
       setPending(false);
     }
@@ -742,6 +687,9 @@ export function ManualUploadForm({
           />
         </Field>
       ) : null}
+      {state.ok === false && state.message ? (
+        <StartFailed detail={state.message} sentence={fileCopy.failed} />
+      ) : null}
       <Field
         help={<span data-testid="accepted-files">{acceptedFilesLine(setup.accepted_file_extensions, setup.accepted_file_names, setup.max_file_bytes)}</span>}
         id="manual-upload-file"
@@ -753,25 +701,26 @@ export function ManualUploadForm({
           id="manual-upload-file"
           multiple
           name="import_file"
+          onChange={() => setState({ ok: null })}
+          replacementLabel={rejected ? firstSyncWords.chooseDifferentFile : undefined}
           required
         />
       </Field>
-      {state.ok === false && state.message ? (
-        <StartFailed message={state.message} sentence="The file could not be imported. Try again." />
-      ) : null}
       {state.progress ? <ProgressCard progress={state.progress} /> : null}
-      {state.preview ? <PreviewCard preview={state.preview} /> : null}
+      {state.preview ? <PreviewCard name={name} preview={state.preview} /> : null}
       {note}
-      <div className="rr-g-form__submit">
-        <Button tone="filled" disabled={pending} name="intent" type="submit" value="import">
-          {pending ? "Importing…" : fileCopy.button}
-        </Button>
-        {hasValidator ? (
-          <Button tone="outlined" disabled={pending} name="intent" type="submit" value="preview">
-            {pending ? "Checking…" : fileCopy.checkFirst}
+      {rejected ? null : (
+        <div className="rr-g-form__submit">
+          <Button tone="filled" disabled={pending} name="intent" type="submit" value="import">
+            {pending ? "Importing…" : fileCopy.button}
           </Button>
-        ) : null}
-      </div>
+          {canCheck ? (
+            <Button tone="outlined" disabled={pending} name="intent" type="submit" value="preview">
+              {pending ? "Checking…" : fileCopy.checkFirst}
+            </Button>
+          ) : null}
+        </div>
+      )}
     </form>
   );
 }

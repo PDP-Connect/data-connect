@@ -15,6 +15,7 @@ import { type Browser, type BrowserContext, chromium, type Page } from "playwrig
 // @ts-expect-error: plain JavaScript module without types.
 import { runOwnedHarness } from "../harness.mjs"
 import { personDay } from "../../apps/console/src/app/(console)/history/day-cut.ts"
+import { enrollPracticeCollector } from "./practice-collector.ts"
 import { approvalOrderProblems } from "./approval-order.ts"
 import type { DelayProxy } from "./delay-proxy.ts"
 import { type Finding, outlineCheck, type PageFacts, pageChecks, textChecks, unexpectedConsoleErrors } from "./checks.ts"
@@ -303,6 +304,10 @@ async function capture(
               await page.getByRole(action.role, { name: action.name, exact: action.role === "button" }).first().click({ timeout: 8_000 })
               await page.waitForLoadState(waitUntil)
             }
+            if (scenePage.enrollCollector) {
+              const entry = scenePage.enrollCollector
+              seeded.connections[entry.as] = await enrollPracticeCollector(page, stack, entry.records, seeded.sceneNow(), entry.waitForSyncTime)
+            }
             status = response?.status() ?? null
             if (scenePage.approveRequest) {
               const { as, readStream } = scenePage.approveRequest
@@ -313,6 +318,10 @@ async function capture(
                 await page.locator('html[data-live-state="live"]').waitFor({ state: "attached" })
                 await seeded.readAsApp(token, readStream)
               }
+            }
+            if (scenePage.file) {
+              const { name, mimeType, text } = scenePage.file
+              await page.locator('input[type="file"]').setInputFiles({ buffer: Buffer.from(text), mimeType, name })
             }
             if (scenePage.press) await page.getByRole("button", { exact: true, name: scenePage.press }).click()
             await waitForSceneText(page, scenePage.expect)
@@ -488,7 +497,7 @@ async function shootInto(options: ShootOptions): Promise<{ records: ShotRecord[]
   const records: ShotRecord[] = []
   const failures: SceneFailure[] = []
   const queue = options.scenes.flatMap(scene => {
-    if (!scene.pages.some(page => page.press || page.approveRequest)) return [{ scene, options, suffix: "" }]
+    if (!scene.pages.some(page => page.press || page.approveRequest || page.enrollCollector)) return [{ scene, options, suffix: "" }]
     return options.sizes.flatMap(size => options.themes.map(theme => ({
       scene,
       options: { ...options, sizes: [size], themes: [theme] },
@@ -502,7 +511,7 @@ async function shootInto(options: ShootOptions): Promise<{ records: ShotRecord[]
       try {
         await runOwnedHarness(
           async ({ root, launch, signal }: { root: string; launch: never; signal: AbortSignal }) => {
-            const stack = await startStack({ catalogueWithdrawn: current.catalogueWithdrawn, deployedImage: current.image === "deployed", dials: options.dialsFor?.(current) ?? DEFAULT_DIALS, launch, root, signal }, options.codeRoot)
+            const stack = await startStack({ catalogueWithdrawn: current.catalogueWithdrawn, localDesktop: current.localDesktop, deployedImage: current.image === "deployed", dials: options.dialsFor?.(current) ?? DEFAULT_DIALS, launch, root, signal }, options.codeRoot)
             const owner = await browser.newContext()
             try {
               try {

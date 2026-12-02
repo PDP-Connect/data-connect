@@ -60,6 +60,7 @@ export const whoop = entry({
   displayName: "WHOOP",
   disposition: "browser_bound_runbook",
   ownerActionable: false,
+  readiness: { action: "unavailable", browserBound: true, connectorKey: "whoop", detail: null, reason: "not_implemented" },
   registrationStatus: undefined,
 });
 
@@ -71,6 +72,7 @@ const catalogRow = (key: string, digest = "sha256:aaaa") => ({
   connector_key: key,
   digest,
   latest: true,
+  tier: "supported" as const,
   version: "1.2.3",
 });
 

@@ -13,6 +13,8 @@ import { dirname, join, relative, resolve } from "node:path";
 
 export const SRC = resolve(dirname(new URL(import.meta.url).pathname), "..", "..", "..");
 export const APP = join(SRC, "app");
+const TEST_FILE = /\.test\./;
+const SOURCE_EXTENSION = /\.(?:ts|tsx|css)$/;
 
 function walk(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
@@ -128,4 +130,9 @@ export function usesPageKind(page: string): boolean {
 /** Every `.tsx` file under `src/app` that is not a test. */
 export function appFiles(): string[] {
   return walk(APP).filter((path) => path.endsWith(".tsx") && !/\.test\./.test(path));
+}
+
+/** The console's authored TS, TSX and CSS, excluding test and generated files. */
+export function sourceFiles(): string[] {
+  return walk(SRC).filter((path) => SOURCE_EXTENSION.test(path) && !TEST_FILE.test(path));
 }
