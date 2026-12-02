@@ -29,7 +29,7 @@ type Trailing =
 export type RowProps = Trailing & Pick<AriaAttributes, "aria-current"> & {
   name: ReactNode;
   second?: ReactNode;
-  /** The second line is one line, cut with an ellipsis (a list of records, whose second lines vary in length). */
+  /** Keep long record context on one line at desktop widths. */
   oneLine?: boolean;
   mark?: ReactNode;
   /**
