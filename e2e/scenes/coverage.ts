@@ -75,6 +75,12 @@ export const coverage = {
     "first read": ["assistant-first-read"],
     "app detail with latest records": ["app-latest-records"],
   } satisfies Record<string, Entry>,
+  Approval: {
+    "picker with one source": ["routes-app-request"],
+    "picker with 34 sources": ["approval-order-picker-large"],
+    "request for one source": ["routes-app-request"],
+    "request for two sources": ["approval-two-sources", "approval-two-accounts"],
+  } satisfies Record<string, Entry>,
   ImportantViews: {
     "one data source, nothing selected": ["approval-picker-one-unchecked"],
     "large-account picker": ["approval-picker-large"],

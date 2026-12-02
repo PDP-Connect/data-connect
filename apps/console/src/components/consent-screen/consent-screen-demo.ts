@@ -87,6 +87,7 @@ export function buildConsentDemoModel(state: ConsentDemoState): ConsentScreenMod
   const reviewing = state === "review" || state === "review-unverified";
   const picker = state === "picker" || state === "picker-error";
   const clientDomain = "chatgpt.com";
+  const clientName = "ChatGPT";
   return {
     accessMode: { supported: ["continuous", "single_use"], value: "continuous" },
     challenge: "demo-only",
@@ -95,7 +96,7 @@ export function buildConsentDemoModel(state: ConsentDemoState): ConsentScreenMod
       id: "demo-app",
       logo: null,
       monogram: "C",
-      name: "ChatGPT",
+      name: clientName,
       policyLinks: [
         { href: "https://assistant.example/privacy", label: "Privacy policy" },
         { href: "https://assistant.example/terms", label: "Terms of service" },
@@ -112,7 +113,7 @@ export function buildConsentDemoModel(state: ConsentDemoState): ConsentScreenMod
       ],
     },
     purpose: { code: "personal-assistant", ...(reviewing ? { declared: true } : {}), description: "Read your records to answer questions you ask." },
-    retention: "This app keeps the data it reads only as long as needed to answer you.",
+    retention: `${clientName} says it keeps the data it reads only as long as needed to answer you.`,
     reviewDigest: "demo-only",
     sources: (state === "empty" ? [] : picker ? Array.from({length:34}, (_, index) => DATA_SOURCES[Math.floor(index / 2) % DATA_SOURCES.length]!) : many ? DATA_SOURCES : DATA_SOURCES.slice(0, state === "one" || reviewing ? 1 : 2)).map(sourceModel).map((source, index) => (state === "some" && index === 0) || reviewing ? { ...source, streams: source.streams.map((stream) => ({ ...stream, selected: true })) } : source),
   };

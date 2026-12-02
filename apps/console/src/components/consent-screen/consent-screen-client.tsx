@@ -41,6 +41,7 @@ import {
   approvalDuration,
   approvalHeadline,
   approvalLabels,
+  approvalPickerNeedsSource,
   approvalPickerNote,
   approvalReturnTo,
   approvalReviewNote,
@@ -940,7 +941,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
   if (model.sources.length) {
     const count = chosenSources.length;
     if (nothingChosen) {
-      summary = "Tick at least one data source.";
+      summary = approvalPickerNeedsSource;
     } else if (invalidExpiry) {
       summary = "Choose an end date first.";
     } else if (invalidRange) {
@@ -1009,6 +1010,17 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
       <p>{durationSentence}</p>
     </section>
   );
+  const afterYouAllow = model.sources.length ? (
+    <RowGroup label={approvalLabels.after}>
+      <p>{approvalCopies(model.client.name)}</p>
+      {model.retention ? <p><bdi>{plainCopy(model.retention)}</bdi></p> : null}
+      {model.afterGrant ? <div className={styles.endNotes}>
+        {model.afterGrant.summary.slice(1).map(sentence => <p key={sentence}><bdi>{sentence}</bdi></p>)}
+        <Button tone="link" className={styles.heldDataToggle} aria-expanded={showHeldData} aria-controls="held-data-details" onClick={() => setShowHeldData(open => !open)}><span aria-hidden="true" className={styles.chevron} data-open={showHeldData} />What happens to data it has read</Button>
+        <ul className={styles.heldDataList} id="held-data-details" hidden={!showHeldData}>{model.afterGrant.details.map(sentence => <li key={sentence}><bdi>{sentence}</bdi></li>)}</ul>
+      </div> : null}
+    </RowGroup>
+  ) : null;
   const services = Array.from(Map.groupBy(model.sources, source => source.connectorId || source.name));
   const search_ = model.sources.length > searchFrom ? (
     <>
@@ -1059,7 +1071,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
       {review ? null : <DataConnectMark host={dataConnectHost} />}
       <TaskPage
         mark={<ClientMark client={model.client} />}
-        stickySubmit
+        stickySubmit={!reviewing}
         submit={decision}
         technicalFold={review ? review.technical : <pre>{JSON.stringify(model, null, 2)}</pre>}
         title={approvalHeadline(model.client.name, services.length === 1 ? [services[0]![1][0]!.name] : model.sources.map(source => source.name))}
@@ -1070,6 +1082,8 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
           purpose={purposeLine(model)}
         />
         <fieldset disabled={busy} className={styles.controls}>
+        {!reviewing && model.sources.length ? duration : null}
+        {!reviewing ? afterYouAllow : null}
         <RowGroup
           label={model.sources.length ? approvalLabels.read : undefined}
           note={model.sources.length ? (reviewing ? approvalReviewNote : approvalPickerNote) : undefined}
@@ -1155,19 +1169,9 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
             )}
           </section>
         </RowGroup>
-        {model.sources.length ? duration : null}
+        {reviewing && model.sources.length ? duration : null}
         </fieldset>
-        {model.sources.length ? (
-          <RowGroup label={approvalLabels.after}>
-            <p>{approvalCopies(model.client.name)}</p>
-            {model.retention ? <p><bdi>{plainCopy(model.retention)}</bdi></p> : null}
-            {model.afterGrant ? <div className={styles.endNotes}>
-              {model.afterGrant.summary.slice(1).map(sentence => <p key={sentence}><bdi>{sentence}</bdi></p>)}
-              <Button tone="link" className={styles.heldDataToggle} aria-expanded={showHeldData} aria-controls="held-data-details" onClick={() => setShowHeldData(open => !open)}><span aria-hidden="true" className={styles.chevron} data-open={showHeldData} />What happens to data it has read</Button>
-              <ul className={styles.heldDataList} id="held-data-details" hidden={!showHeldData}>{model.afterGrant.details.map(sentence => <li key={sentence}><bdi>{sentence}</bdi></li>)}</ul>
-            </div> : null}
-          </RowGroup>
-        ) : null}
+        {reviewing ? afterYouAllow : null}
         {policyLinks.length > 0 ? (
           <div className={`rr-g-links ${styles.endNotes}`}>
             {policyLinks.map((link) => (
