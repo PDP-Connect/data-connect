@@ -83,7 +83,7 @@ export function formatConnectionDisplayName(
   const savedNameIsConnectorKey = rawSavedName !== null && rawSavedName.toLowerCase() === connectorKey;
   // A "legacy" placeholder, a `local-device:` binding id or a registry URL is
   // also not a name a person gave this connection.
-  const savedName = savedNameIsConnectorKey ? null : displayNameCandidate(rawSavedName);
+  const savedName = savedNameIsConnectorKey || !displayNameCandidate(rawSavedName) ? null : rawSavedName;
   return savedName ?? manifestName ?? "this data source";
 }
 
