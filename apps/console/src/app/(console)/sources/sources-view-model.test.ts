@@ -608,7 +608,7 @@ test("toSourceInstanceView uses the declared roster for the list count while ret
 test("buildSourcesRuntimeAdvisory renders one global runtime fault and ignores healthy runtime", () => {
   assert.equal(
     buildSourcesRuntimeAdvisory({
-      label: "Collection runtime ready",
+      label: "Syncing is available",
       message: null,
       object: "ref_runtime_status",
       ok: true,
@@ -618,15 +618,15 @@ test("buildSourcesRuntimeAdvisory renders one global runtime fault and ignores h
   );
   assert.deepEqual(
     buildSourcesRuntimeAdvisory({
-      label: "Collection runtime unavailable",
+      label: "Syncing is unavailable",
       message: null,
       object: "ref_runtime_status",
       ok: false,
       reason: "controller_unavailable",
     }),
     {
-      headline: "Collection runtime unavailable",
-      note: "Saved records remain available. Collection resumes when the reference runtime is back.",
+      headline: "Syncing is unavailable",
+      note: "Saved records remain available. Syncing resumes when DataConnect is back.",
     }
   );
 });
@@ -1087,6 +1087,15 @@ test("toSourcesView disambiguates duplicate unnamed connections without exposing
   assert.equal(views[2]?.displayName, "Amazon - Personal");
   assert.equal(views[2]?.accountLine, "100 records · 2 streams");
   assert.equal(views[2]?.listKind, null);
+});
+
+test("toSourcesView uses the added date and recorded sign-in for duplicate labels", () => {
+  const shared = { connector_id: "notebook", connector_display_name: "Notebook", display_name: "Work" };
+  const views = toSourcesView([
+    summary({ ...shared, connection_id: "cin_first", connection_added_at: "2026-03-03T12:00:00Z" }),
+    summary({ ...shared, connection_id: "cin_second", connection_added_at: "2026-03-03T12:00:00Z", connection_account_identity: "practice@example.test" }),
+  ]);
+  assert.deepEqual(views.map(view => view.displayName), ["Work · added 3 Mar", "Work · practice@example.test"]);
 });
 
 test("toSourcesView renders a pure recovered historical fragment as an archived row", () => {

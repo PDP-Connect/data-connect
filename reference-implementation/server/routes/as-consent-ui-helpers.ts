@@ -15,8 +15,10 @@
 //   test/security-consent-risk-disclosure.test.js
 //   test/security-consent-token-handoff.test.js
 
+import { staticSecretVerifiedIdentityFromBinding } from "../static-secret-identity.ts";
 import {
   approvalAccountLine,
+  type AccountLabelDetails,
   approvalBreadth,
   approvalConfirmation,
   approvalDistinctAccounts,
@@ -159,6 +161,8 @@ export interface ConsentPickerManifest {
 
 export interface ConsentPickerBinding {
   readonly connectorInstanceId?: string | null;
+  readonly createdAt?: string | null;
+  readonly sourceBinding?: unknown;
   [key: string]: unknown;
 }
 
@@ -178,7 +182,7 @@ export class ActiveBindingLookupError extends Error {
 
 // Picker row shape.
 
-export interface HostedMcpPickerRow {
+export interface HostedMcpPickerRow extends AccountLabelDetails {
   connectionId: string | null;
   connectionName: string | null;
   connectorId: string;
@@ -1074,6 +1078,8 @@ async function buildConnectorPickerRows(
         0
       );
       return {
+        accountIdentity: staticSecretVerifiedIdentityFromBinding(conn.sourceBinding),
+        addedAt: conn.createdAt ?? null,
         connectionId: connectionId ?? null,
         connectionName,
         connectorId,
@@ -1197,8 +1203,11 @@ export function createConsentSourceNameLookup(
     const connectorKey = ownerFacingConnectorKey(displayConnectorId, caps);
     const connectorLabel = consentSourceName ?? ownerFacingConnectorLabel(manifest.display_name || manifest.name, connectorKey);
     const iconSvg = manifest.icon?.svg;
-    const named = (name: string | null, showAccountId: boolean): ConsentSourceName =>
-      iconSvg || showAccountId ? { name, showAccountId, ...(iconSvg ? { iconSvg } : {}) } : name;
+    const named = (name: string | null, showAccountId: boolean, binding?: ConsentPickerBinding): ConsentSourceName =>
+      iconSvg || showAccountId ? {
+        name, showAccountId, ...(iconSvg ? { iconSvg } : {}),
+        ...(binding ? { accountIdentity: staticSecretVerifiedIdentityFromBinding(binding.sourceBinding), addedAt: binding.createdAt ?? null } : {}),
+      } : name;
     if (connectionId) {
       let showAccountId = true;
       try {
@@ -1222,8 +1231,9 @@ export function createConsentSourceNameLookup(
             const sameAccount = (value: string) => value.replace(/\s+/gu, " ").trim();
             showAccountId = bindings.filter(candidate => sameAccount(caps.projectBindingForWire(candidate)?.display_name || "") === sameAccount(projected?.display_name || "")).length > 1;
             const name = `${connectorLabel} · ${account}`;
-            return named(name, showAccountId);
+            return named(name, showAccountId, binding);
           }
+          return named(connectorLabel || null, showAccountId, binding);
         }
       } catch {
         // A failed connection-name read falls back to the known connector label.
@@ -1401,7 +1411,14 @@ export async function listHostedMcpPickerRows(
     }
     return (a.connectionName || "").localeCompare(b.connectionName || "");
   });
-  return rows;
+  const labels = approvalDistinctAccounts(rows.map(row => ({
+    accountIdentity: row.accountIdentity,
+    addedAt: row.addedAt,
+    id: row.connectionId ?? row.sourceKey,
+    label: row.connectionName ?? "",
+    service: row.connectorId,
+  })));
+  return rows.map((row, index) => ({ ...row, connectionName: labels[index] || null }));
 }
 
 // Consent page renderers.
@@ -1462,8 +1479,8 @@ function renderConsentIntro(client: ConsentClientDisplay, title: string, ui: Con
 
 /** Each distinct stated purpose, worded as the console words it: the description, else the purpose code. */
 function renderPurposeLines(app: string, requests: ReadonlyArray<{ purpose_description?: string | null; purpose_code?: string | null }>, ui: ConsentUiRenderer): string {
-  const purposes = [...new Set(requests.map(request => request.purpose_description?.trim() || request.purpose_code?.trim() || "").filter(Boolean))];
-  return purposes.map(purpose => `<p class="pdpp-caption"><bdi>${ui.escapeHtml(approvalPurpose(app, purpose))}</bdi></p>`).join("");
+  const lines = new Set(requests.map(request => approvalPurpose(app, request.purpose_description, request.purpose_code)).filter(Boolean));
+  return [...lines].map(line => `<p class="pdpp-caption"><bdi>${ui.escapeHtml(line)}</bdi></p>`).join("");
 }
 
 export function renderSingleConsentIdentity(
@@ -1728,7 +1745,7 @@ export interface PendingGrant {
   returnHostUnreadable?: boolean;
 }
 
-export type ConsentSourceName = string | { name: string | null; showAccountId: boolean; iconSvg?: string } | null;
+export type ConsentSourceName = string | (AccountLabelDetails & { name: string | null; showAccountId: boolean; iconSvg?: string }) | null;
 
 export type ConsentSourceNameLookup = (source: {
   consentSourceName?: string;
@@ -2260,10 +2277,10 @@ function sourceNameOrFallback(sourceNames: ConsentSourceName[] | undefined, inde
 
 /**
  * Source rows named as the console review names them: "<service> · <account line>" (approvalAccountLine),
- * then equal labels of one service told apart by the end of their id (approvalDistinctAccounts).
+ * then any remaining ties are numbered (approvalDistinctAccounts).
  * A saved name without " · " names the source only.
  */
-function sourcesWithAccountLines(rows: ReadonlyArray<{ name: string; service: string; key: string; id: string | null | undefined; collides?: boolean; several?: boolean }>): string[] {
+function sourcesWithAccountLines(rows: ReadonlyArray<AccountLabelDetails & { name: string; service: string; key: string; id: string | null | undefined; collides?: boolean; several?: boolean }>): string[] {
   const split = rows.map((row) => {
     // A saved name is "<service> · <account>". The console names the service itself; the server
     // may only know a source id, so the saved name's own service part is kept when they differ.
@@ -2272,7 +2289,14 @@ function sourcesWithAccountLines(rows: ReadonlyArray<{ name: string; service: st
     const accountName = at > 0 ? row.name.slice(at + 3) : null;
     return { head, line: approvalAccountLine(accountName, row.id, row) };
   });
-  const shown = approvalDistinctAccounts(split.map((entry, index) => ({ id: rows[index]!.id ?? "", label: entry.line, service: rows[index]!.key })));
+  const shown = approvalDistinctAccounts(split.map((entry, index) => ({
+    accountIdentity: rows[index]!.accountIdentity,
+    addedAt: rows[index]!.addedAt,
+    distinguished: true,
+    id: rows[index]!.id ?? "",
+    label: entry.line,
+    service: rows[index]!.key,
+  })));
   return split.map((entry, index) => (shown[index] ? `${entry.head} · ${shown[index]}` : entry.head));
 }
 
@@ -2284,6 +2308,7 @@ function batchAccountNames(cards: PendingConsentCard[], sourceNames?: ConsentSou
     const ids = [...new Set((card.resolvedStreams ?? []).flatMap(stream => stream.instance_ids ?? []))];
     const resolved = sourceNames?.[index];
     return {
+      ...(typeof resolved === "object" ? resolved : null),
       collides: typeof resolved === "object" && resolved !== null && resolved.showAccountId,
       id: ids.length === 1 ? ids[0] : null,
       key: card.source?.id ?? String(index),
@@ -2909,6 +2934,7 @@ function singleSourceGroups(
   const names = sourcesWithAccountLines(groups.map((account, index) => {
     const resolved = sourceNames?.[index];
     return {
+      ...(typeof resolved === "object" ? resolved : null),
       collides: typeof resolved === "object" && resolved !== null && resolved.showAccountId,
       id: account ?? accountIds[0],
       key: sourceId,
@@ -3673,10 +3699,7 @@ export async function renderHostedMcpSourceSelection(
             .filter(Boolean)
             .join(" ")
             .toLowerCase();
-          const peers = rows.filter(candidate => candidate.connectorId === row.connectorId);
-          const sameLabel = peers.filter(candidate => candidate.connectionName === row.connectionName).length > 1;
-          const account = sameLabel && row.connectionId ? `${row.connectionName || "Account"} · ${row.connectionId.slice(-8)}` : row.connectionName;
-          const reviewName = [row.connectorTypeLabel, account].filter(Boolean).join(" · ");
+          const reviewName = [row.connectorTypeLabel, row.connectionName].filter(Boolean).join(" · ");
           return `
           <details class="hosted-ui-option-source" data-review-name="${ui.escapeHtml(reviewName)}" data-hosted-mcp-source data-source-key="${sourceKey}" data-source-selected="false" data-filter-text="${ui.escapeHtml(filterText)}">
             <summary class="hosted-ui-option-source-legend hosted-ui-option-summary">

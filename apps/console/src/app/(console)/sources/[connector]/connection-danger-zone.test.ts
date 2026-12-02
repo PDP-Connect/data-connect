@@ -100,12 +100,13 @@ test("a connector with no addressable connection renders disabled guidance, not 
 
 test("revoke copy retains records, stops future collection, and says it signs out the browser session", async () => {
   const src = await read(DANGER_ZONE_FILE);
-  assert.match(src, /Stops checking and signs DataConnect out of/);
+  assert.match(src, /Stops syncing and signs DataConnect out of/);
   assert.match(src, /Your records stay, and apps that can read them still can/);
 });
 
-test("the danger zone says sibling connections keep their own browser sessions", async () => {
+test("the danger zone submits the exact connection without referring to sibling sessions", async () => {
   const src = await read(DANGER_ZONE_FILE);
+  assert.doesNotMatch(src, /their own browser sessions/);
   assert.match(src, /connectionId: string \| null/);
   assert.match(src, /name="connection_id" type="hidden" value=\{connectionId\}/);
 });
@@ -153,7 +154,8 @@ test("revoke uses a confirm checkbox and the shared revoke action", async () => 
   assert.match(src, /name="confirm_revoke" type="hidden" value="yes"/);
   assert.match(src, /open \? \(\s*<ActionQuestion/);
   // The confirm offers a choice, and keeping the records is the default.
-  assert.match(src, /REMOVE_KEEP_LABEL = "Remove the connection only"/);
+  assert.match(src, /import \{ REMOVE_KEEP_LABEL \} from "\.\.\/sources-copy\.ts"/);
+  assert.match(await read(new URL("../sources-copy.ts", import.meta.url).pathname), /REMOVE_KEEP_LABEL = "Remove and keep records"/);
   assert.match(src, /REMOVE_ERASE_LABEL = "Also delete its saved records"/);
   assert.match(src, /REMOVE_KEEP_CHOICE = "Keep its saved records"/);
   assert.match(src, /initialChoice: RemoveChoice/);

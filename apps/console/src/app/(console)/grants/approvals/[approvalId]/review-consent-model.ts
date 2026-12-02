@@ -70,7 +70,12 @@ function askingNote(client: PendingApprovalClient | null | undefined, unreadable
   return [when, unreadable && !client ? "Could not check who is asking." : ""].filter(Boolean).join(" · ");
 }
 
-/** The account label of one account group: its saved name, else the last characters of its id. */
+function accountDetails(display: ConsentApprovalReview["consent_display"], position: number) {
+  const stored = display?.accounts?.[position];
+  return typeof stored === "object" && stored !== null ? stored : undefined;
+}
+
+/** The saved name and, when needed, a clue to tell this account apart. */
 function accountLine(
   display: ConsentApprovalReview["consent_display"],
   position: number,
@@ -83,8 +88,13 @@ function accountLine(
   const id = account ?? firstAccount;
   const candidate = label?.startsWith(`${sourceName} · `) ? label.slice(sourceName.length + 3) : null;
   const accountName = candidate === `Account ${id}` ? null : candidate;
-  const showId = typeof storedName === "object" && storedName?.showAccountId;
-  return approvalAccountLine(accountName, id, { collides: Boolean(showId), several: Boolean(account) });
+  const details = accountDetails(display, position);
+  return approvalAccountLine(accountName, id, {
+    accountIdentity: details?.accountIdentity,
+    addedAt: details?.addedAt,
+    collides: details?.showAccountId ?? false,
+    several: Boolean(account),
+  });
 }
 
 function streamModel(
@@ -135,6 +145,7 @@ export function reviewedConsent(input: ReviewedConsentInput): ReviewedConsent | 
     });
     return {
       account: accountLine(display, position, sourceName, account, accountIds[0]),
+      accountDetails: accountDetails(display, position),
       connectionId: account ?? accountIds[0] ?? null,
       connectorId: artifact.source.id,
       icon: connectorIcons[artifact.source.id] ?? null,
@@ -169,7 +180,7 @@ export function reviewedConsent(input: ReviewedConsentInput): ReviewedConsent | 
     purpose: {
       code: artifact.purpose_code,
       declared: true,
-      description: artifact.purpose_description ?? artifact.purpose_code,
+      description: artifact.purpose_description ?? "",
     },
     retention: approvalRetention(appName, artifact.retention),
     reviewDigest: detail.approval_review_revision,

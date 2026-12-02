@@ -97,3 +97,30 @@ test("the Allow bar's summary line is one shared sentence", async () => {
   // An end not known yet stays under "For how long"; the bar does not repeat it.
   assert.equal(approvalSummaryLine(3, approvalDuration("continuous")), "3 data sources");
 });
+
+test("approval purpose displays known codes, prefers free text and omits unknown codes and addresses", async () => {
+  const { approvalPurpose } = await import("@pdpp/display");
+  const app = "Practice Reader";
+  const code = "https://pdpp.dev/purpose/personalization";
+  assert.equal(approvalPurpose(app, null, code), "Practice Reader says this is for: to personalize what it shows you.");
+  assert.equal(approvalPurpose(app, null, "assist.search"), "Practice Reader says this is for: to find what you asked for.");
+  assert.equal(approvalPurpose(app, "Plan meals.", code), "Practice Reader says this is for: Plan meals.");
+  assert.equal(approvalPurpose(app, null, "unknown"), "");
+  assert.equal(approvalPurpose(app, null, "https://pdpp.dev/purpose/unknown"), "");
+  assert.equal(approvalPurpose(app, "https://example.test/purpose"), "");
+  assert.equal(approvalPurpose(app, "example.test/purpose"), "");
+  assert.equal(approvalPurpose(app, "", ""), "");
+});
+
+test("ambiguous approval accounts prefer their recorded sign-in and then the added date", async () => {
+  const { approvalAccountLine, approvalDistinctAccounts } = await import("@pdpp/display");
+  const id = "cin_0123456789abcdef";
+  const addedAt = "2026-03-03T12:00:00Z";
+  assert.equal(approvalAccountLine("Work", id, { addedAt, accountIdentity: "practice@example.test", collides: true }), "Work · practice@example.test");
+  assert.equal(approvalAccountLine(null, id, { addedAt, several: true }), "added 3 Mar");
+  assert.equal(approvalAccountLine("Work", id, { addedAt: "invalid", collides: true }), "Work · Account ending in 89abcdef");
+  assert.deepEqual(approvalDistinctAccounts([
+    { addedAt, id: "a", label: "Work", service: "notebook" },
+    { addedAt, id: "b", label: "Work", service: "notebook" },
+  ]), ["Work · added 3 Mar · 1", "Work · added 3 Mar · 2"]);
+});

@@ -114,6 +114,7 @@ import { ConnectionConfiguration, ConnectionSettingsHistory } from "./connection
 import { ConnectionConfirmation } from "./connection-confirmation.tsx";
 import { DeviceSteps } from "./device-steps.tsx";
 import { ConnectionDangerZone } from "./connection-danger-zone.tsx";
+import { dataHome } from "../add/data-home.ts";
 import { ConnectionDeviceRecoverySteps, ConnectionDiagnostics, ConnectionRecoverySummary } from "./connection-diagnostics.tsx";
 import { ConnectorInstallPrompt } from "./connector-install-prompt.tsx";
 import { AddAnotherAccount } from "./add-another-account.tsx";
@@ -997,6 +998,7 @@ export function ConnectorPageView({
           </SourceManage>
           {<ConnectionDangerZone
             section="remove"
+            dataHome={dataHome()}
             connectorNotInstalled={connectorNotInstalled}
             activeRunId={dangerActiveRunId ?? scheduleActiveRunId}
             connectionId={connectionId}
@@ -1644,7 +1646,7 @@ function acquisitionMethodLabel(method: string | null): string {
     case "device_backup":
       return "Device backup import";
     case "browser_polyfill":
-      return "Browser collection";
+      return "Browser sync";
     case "provider_api":
       return "Provider API window";
     default:

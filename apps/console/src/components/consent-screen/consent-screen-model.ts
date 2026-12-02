@@ -62,6 +62,7 @@ export interface ConsentSourceModel {
   readonly connectionId?: string | null;
   /** Optional for compatibility with servers predating display identity. */
   readonly connectorId?: string;
+  readonly accountDetails?: { accountIdentity?: string | null; addedAt?: string | null };
   readonly icon?: ConsentSourceIcon | null;
   readonly id: string;
   readonly name: string;

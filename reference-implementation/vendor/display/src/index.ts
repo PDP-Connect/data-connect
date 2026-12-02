@@ -19,6 +19,8 @@ export {
   formatOutboxAxis,
 } from "./health/axis-vocabulary.ts";
 export {
+  accountDistinction,
+  type AccountLabelDetails,
   approvalAccountLine,
   approvalBreadth,
   approvalConfirmation,

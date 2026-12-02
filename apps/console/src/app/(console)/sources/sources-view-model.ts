@@ -1,4 +1,5 @@
 import { groupKnownStopped, needKind, sourceActionSurface } from "../lib/need-groups.ts";
+import { REMOVE_KEEP_LABEL } from "./sources-copy.ts";
 import type { NeedKind } from "../lib/need-groups.ts";
 import { sourceRecordCount } from "../lib/source-record-count.ts";
 // Copyright The PDP-Connect Contributors
@@ -348,8 +349,8 @@ export function formatConnectorHeaderCount({
  */
 export function reactivateRecordCopy(totalRecords: number, totalRecordsState?: RefCountState): string {
   return isTotalRecordsAuthoritative(totalRecordsState) && totalRecords > 0
-    ? `${totalRecords.toLocaleString()} collected record${totalRecords === 1 ? "" : "s"} are`
-    : "collected records are";
+    ? `${totalRecords.toLocaleString()} saved ${totalRecords === 1 ? "record is" : "records are"}`
+    : "saved records are";
 }
 
 export function formatSourceRowRecords(totalRecords: number, state?: RefCountState): string {
@@ -365,7 +366,7 @@ export type SourceRowMenuItem =
   | { kind: "sync"; label: "Sync now" }
   | { kind: "add_export"; href: string; label: "Add another export" }
   | { kind: "reprocess"; label: "Reprocess all exports" }
-  | { kind: "revoke"; label: "Remove the connection only" }
+  | { kind: "revoke"; label: typeof REMOVE_KEEP_LABEL }
   | { kind: "reactivate"; label: "Reactivate" }
   | { kind: "open"; href: string; label: "Open this data source" };
 
@@ -389,7 +390,7 @@ export function sourceRowMenuItems(instance: SourceInstanceView, interactive = t
     items.push({ kind: "reprocess", label: "Reprocess all exports" });
   }
   if (interactive && instance.connectionId && !instance.revoked && !instance.setupFailed) {
-    items.push({ kind: "revoke", label: "Remove the connection only" });
+    items.push({ kind: "revoke", label: REMOVE_KEEP_LABEL });
   }
   if (interactive && instance.connectionId && instance.revoked && !instance.setupFailed) {
     items.push({ kind: "reactivate", label: "Reactivate" });
@@ -973,7 +974,7 @@ export function buildSourcesRuntimeAdvisory(
   }
   return {
     headline: runtime.label,
-    note: runtime.message ?? "Saved records remain available. Collection resumes when the reference runtime is back.",
+    note: runtime.message ?? "Saved records remain available. Syncing resumes when DataConnect is back.",
   };
 }
 

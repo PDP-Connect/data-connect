@@ -5935,16 +5935,16 @@ export function buildAsApp(opts: ServerOpts = {}) {
   const getRuntimeStatus = () =>
     controller
       ? {
-          label: "Collection runtime ready",
+          label: "Syncing is available",
           message: null,
           object: "ref_runtime_status",
           ok: true,
           reason: null,
         }
       : {
-          label: "Collection runtime unavailable",
+          label: "Syncing is unavailable",
           message:
-            "PDPP can still show saved sources, but automatic collection is paused until the reference runtime is back.",
+            "Your saved records are still available. Automatic syncs will resume when DataConnect is back.",
           object: "ref_runtime_status",
           ok: false,
           reason: "controller_unavailable",

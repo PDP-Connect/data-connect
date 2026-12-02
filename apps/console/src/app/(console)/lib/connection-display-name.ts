@@ -1,6 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { formatConnectionDisplayName, isFallbackConnectionLabel } from "@pdpp/display";
+import { accountDistinction, formatConnectionDisplayName } from "@pdpp/display";
 
 /** What `formatConnectionDisplayName` returns when neither the connection nor its service has a name. */
 export const NO_NAME_FALLBACK = "this data source";
@@ -20,32 +20,35 @@ export function connectionDisplayName(
 }
 export interface ConnectionNameRow {
   connection_id: string;
+  connection_account_identity?: string | null;
+  connection_added_at?: string | null;
   connector_display_name?: string | null;
   connector_id: string;
   display_name: string | null;
 }
-/** Ordinals follow the same inventory order as the source list, including unnamed accounts. */
+
+/** Equal labels for one service share the same inventory ordering. */
 export function connectionNameDisambiguators(rows: readonly ConnectionNameRow[]): Map<string, string> {
-  const fallback = (row: ConnectionNameRow) =>
-    isFallbackConnectionLabel({
-      connectorId: row.connector_id,
-      displayName: row.display_name,
-      name: row.connector_display_name,
-    });
-  const counts = new Map<string, number>();
+  const groups = new Map<string, ConnectionNameRow[]>();
   for (const row of rows) {
-    if (fallback(row)) {
-      counts.set(row.connector_id, (counts.get(row.connector_id) ?? 0) + 1);
-    }
+    const name = connectionDisplayName(row.display_name, row.connector_display_name, row.connector_id);
+    const key = JSON.stringify([row.connector_id, name.toLowerCase().replace(/\s+/gu, " ")]);
+    const group = groups.get(key);
+    if (group) group.push(row);
+    else groups.set(key, [row]);
   }
-  const ordinals = new Map<string, number>();
+
   const result = new Map<string, string>();
-  for (const row of rows) {
-    if ((counts.get(row.connector_id) ?? 0) > 1 && fallback(row)) {
-      const ordinal = (ordinals.get(row.connector_id) ?? 0) + 1;
-      ordinals.set(row.connector_id, ordinal);
-      result.set(row.connection_id, `account ${ordinal}`);
-    }
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    const labels = group.map((row, index) => accountDistinction({
+      accountIdentity: row.connection_account_identity,
+      addedAt: row.connection_added_at,
+    }, `account ${index + 1}`));
+    group.forEach((row, index) => {
+      const label = labels[index]!;
+      result.set(row.connection_id, labels.indexOf(label) === labels.lastIndexOf(label) ? label : `${label} · account ${index + 1}`);
+    });
   }
   return result;
 }

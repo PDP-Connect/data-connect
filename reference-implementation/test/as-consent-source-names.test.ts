@@ -925,13 +925,16 @@ test("the server page states the app's purpose as the console does, falling back
   const coded = structuredClone(PENDING);
   const described = structuredClone(PENDING);
   assert.ok(coded.review?.version === "reference.approval-review.v1" && described.review?.version === "reference.approval-review.v1");
+  coded.review.purpose_code = "https://pdpp.dev/purpose/personalization";
   described.review.purpose_description = "Plan your week.";
   const facts = (pending: PendingGrant) => {
     const html = renderPendingGrantConsentHtml(pending, "request-uri", null, "csrf", "DataConnect", consentUi, ["Spotify"]).replace(/<\/?bdi>/gu, "");
     return html.slice(html.indexOf("hosted-ui-consent-identity"), html.indexOf("hosted-ui-consent-kinds"));
   };
   // Inside "Who is asking", after the trust line and the warning, as on the console screen.
-  assert.ok(facts(coded).includes(`<p class="pdpp-caption">${approvalPurpose(app, "data_access")}</p>`), facts(coded));
+  assert.ok(facts(coded).includes(`<p class="pdpp-caption">${app} says this is for: to personalize what it shows you.</p>`), facts(coded));
+  assert.doesNotMatch(facts(coded), /https:\/\/pdpp\.dev\/purpose/);
+  assert.doesNotMatch(facts(PENDING), /says this is for:|data_access/);
   assert.ok(facts(described).includes(`<p class="pdpp-caption">${approvalPurpose(app, "Plan your week.")}</p>`), facts(described));
   assert.doesNotMatch(facts(described), /data_access|It says it will/);
 });

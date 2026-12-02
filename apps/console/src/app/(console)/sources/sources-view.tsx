@@ -17,7 +17,7 @@ import type { RunConnectorNowOptions, RunNowResult } from "./actions.ts";
 import { sourcesNeedsLabel, connectorReinstallWords } from "../lib/source-status-words.ts";
 import { NEED_ORDER, needGroupLine, needGroupNames } from "../lib/need-groups.ts";
 import type { NeedKind } from "../lib/need-groups.ts";
-import { CONTINUE_SETUP_LABEL, VIEW_SYNC_LABEL } from "./sources-copy.ts";
+import { CONTINUE_SETUP_LABEL, REMOVE_KEEP_LABEL, VIEW_SYNC_LABEL } from "./sources-copy.ts";
 import { RETRY_AFTER_FAILURE_LABEL } from "../lib/sync-cause.ts";
 import { SourceRowStatus } from "./source-row-status.tsx";
 import type { DuplicateSourceReview, SourceInstanceView, SourcesRuntimeAdvisory } from "./sources-view-model.ts";
@@ -422,7 +422,7 @@ function RevokeCeremony({ action, connectionId, onCancel }: { action: FormAction
       <label><input checked={confirmed} name="confirm_revoke" onChange={(event) => setConfirmed(event.currentTarget.checked)} type="checkbox" value="yes" /> Stop syncing this data source; keep its records.</label>
       <div className="rr-s-confirm__actions">
         <Button onClick={onCancel} type="button" tone="outlined">Keep</Button>
-        <PendingButton disabled={!confirmed} type="submit" tone="danger" pendingLabel="Removing…">Remove the connection only</PendingButton>
+        <PendingButton disabled={!confirmed} type="submit" tone="danger" pendingLabel="Removing…">{REMOVE_KEEP_LABEL}</PendingButton>
       </div>
     </form>
   );
@@ -446,7 +446,7 @@ function ReactivateCeremony({
   return (
     <form action={action} aria-label="Confirm reactivate" className="rr-s-confirm" data-testid="sources-reactivate-ceremony">
       <input name="connection_id" type="hidden" value={connectionId} />
-      <p>Reactivate resumes collection for this data source. Your {records} preserved; nothing is erased. Collection resumes on the next scheduled sync.{signInNote}</p>
+      <p>This data source will sync again at its next scheduled time. Your {records} kept.{signInNote}</p>
       <div className="rr-s-confirm__actions">
         <Button onClick={onCancel} type="button" tone="outlined">Cancel</Button>
         <PendingButton type="submit" pendingLabel="Working…">Reactivate</PendingButton>

@@ -426,6 +426,8 @@ function StreamRow({
 
 function sourceShownAccount(source: ConsentSourceModel, sources: readonly ConsentSourceModel[]): string {
   const shown = approvalDistinctAccounts(sources.map(item => ({
+    ...item.accountDetails,
+    distinguished: Boolean(item.accountDetails),
     id: item.connectionId || item.id,
     label: sourceAccountLabel(item.name, item.account),
     service: item.connectorId || item.name,
@@ -686,10 +688,7 @@ function purposeLine(model: ConsentScreenModel): string | undefined {
   if (purpose.statement) {
     return purpose.statement;
   }
-  if (!purpose.description) {
-    return undefined;
-  }
-  return approvalPurpose(model.client.name, plainCopy(purpose.description));
+  return approvalPurpose(model.client.name, plainCopy(purpose.description), purpose.code) || undefined;
 }
 
 export function ConsentScreen({ acceptAction, demoOnly = false, model: inputModel, openKinds = false, dataConnectHost, rejectAction, review }: ConsentScreenProps) {

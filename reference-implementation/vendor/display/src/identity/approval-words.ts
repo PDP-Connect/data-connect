@@ -27,8 +27,28 @@ export const approvalReviewNote = "This request cannot be changed here. Allow it
 /** Beside the tick the person sets before allowing a reviewed decision. */
 export const approvalConfirmation = "This is what I want to share.";
 
+export interface AccountLabelDetails {
+  accountIdentity?: string | null | undefined;
+  addedAt?: string | null | undefined;
+}
+
+const addedDateFormat = new Intl.DateTimeFormat("en-GB", {
+  day: "numeric",
+  month: "short",
+  timeZone: "UTC",
+});
+
+export function accountDistinction(details: AccountLabelDetails, fallback: string): string {
+  const identity = details.accountIdentity?.trim();
+  if (identity) return identity;
+  const addedAt = details.addedAt ? new Date(details.addedAt) : null;
+  return addedAt && Number.isFinite(addedAt.getTime())
+    ? `added ${addedDateFormat.format(addedAt)}`
+    : fallback;
+}
+
 /**
- * The account line under a data source: the account's saved name, plus the end of its id when the
+ * The account line under a data source: the account's saved name, plus a clue when the
  * name does not tell it apart. That is when the server knows another account with the same name
  * (`collides`), or when the request covers several accounts and this one has no name (`several`).
  * One unnamed account gets no line.
@@ -36,33 +56,65 @@ export const approvalConfirmation = "This is what I want to share.";
 export function approvalAccountLine(
   name: string | null | undefined,
   id: string | null | undefined,
-  options: { collides?: boolean; several?: boolean } = {},
+  options: AccountLabelDetails & { collides?: boolean; several?: boolean } = {},
 ): string {
   const accountName = name?.trim() || null;
-  const suffix = id && (options.collides || (options.several && !accountName)) ? `Account ending in ${id.slice(-8)}` : null;
+  if (!(options.collides || (options.several && !accountName))) return accountName || "";
+  const suffix = accountDistinction(options, id ? `Account ending in ${id.slice(-8)}` : "");
   return [accountName, suffix].filter(Boolean).join(" · ");
 }
 
 /**
- * Account labels drawn side by side. Accounts of one service whose labels match get the end of their
- * id ("Work · 89abcdef"; "Account · 89abcdef" when unnamed), then a number when those ends match too.
+ * Accounts of one service whose labels match get a recognizable clue, then a number if they still match.
  */
-export function approvalDistinctAccounts(entries: ReadonlyArray<{ service: string; label: string; id: string }>): string[] {
+export function approvalDistinctAccounts(entries: ReadonlyArray<AccountLabelDetails & { service: string; label: string; id: string; distinguished?: boolean }>): string[] {
   return entries.map((entry) => {
     const peers = entries.filter(item => item.service === entry.service && item.label === entry.label);
     if (peers.length < 2) {
       return entry.label;
     }
-    const suffix = entry.id.slice(-8);
-    const collisions = peers.filter(item => item.id.slice(-8) === suffix).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    const distinction = (item: typeof entry) => accountDistinction(item, item.id.slice(-8));
+    const suffix = distinction(entry);
+    const collisions = peers.filter(item => distinction(item) === suffix).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
     const ordinal = collisions.length > 1 ? ` · ${collisions.indexOf(entry) + 1}` : "";
-    return `${entry.label || "Account"} · ${suffix}${ordinal}`;
+    const recognizableClue = accountDistinction(entry, "");
+    if (entry.distinguished && recognizableClue && (entry.label === recognizableClue || entry.label.endsWith(` · ${recognizableClue}`))) {
+      return `${entry.label}${ordinal}`;
+    }
+    const label = entry.label || (recognizableClue ? "" : "Account");
+    return [label, suffix].filter(Boolean).join(" · ") + ordinal;
   });
 }
 
-/** The app's stated purpose, as its own claim: "<App> says this is for: <purpose>." */
-export function approvalPurpose(app: string, purpose: string): string {
-  return `${app} says this is for: ${purpose.trim().replace(/[.!?]$/u, "")}.`;
+const purposePhrases = new Map([
+  ["https://pdpp.dev/purpose/agent_context", "to give its assistant context for your requests"],
+  ["https://pdpp.dev/purpose/ai_training", "to train an AI model"],
+  ["https://pdpp.dev/purpose/analytics", "to analyze how you use the service"],
+  ["https://pdpp.dev/purpose/assist_export", "to copy your data somewhere you can use it"],
+  ["https://pdpp.dev/purpose/assist_search", "to find what you asked for"],
+  ["https://pdpp.dev/purpose/assist_summarize", "to summarize your data"],
+  ["https://pdpp.dev/purpose/financial_planning", "to help you plan your finances"],
+  ["https://pdpp.dev/purpose/personal_ai_assistant", "to help its assistant answer your requests"],
+  ["https://pdpp.dev/purpose/personal_assistant", "to help its assistant answer your requests"],
+  ["https://pdpp.dev/purpose/personalization", "to personalize what it shows you"],
+  ["https://pdpp.dev/purpose/recommendation", "to suggest things you might like"],
+  ["https://pdpp.dev/purpose/research", "to conduct research"],
+  ["assist.draft", "to write a draft for you"],
+  ["assist.export", "to copy your data somewhere you can use it"],
+  ["assist.review", "to review your data and flag things for you"],
+  ["assist.search", "to find what you asked for"],
+  ["assist.summarize", "to summarize your data"],
+]);
+
+/** The app's stated purpose, as its own claim. An unfamiliar code has no readable claim. */
+export function approvalPurpose(app: string, description?: string | null, code?: string | null): string {
+  const text = description?.trim().replace(/[.!?]$/u, "") || "";
+  const phrase = purposePhrases.get(text) ?? (
+    text && text !== code && !URL.canParse(text) && !/^(?:www\.|\/\/|\S+\.[a-z]{2,}(?:[/:?#]\S*)?$)/iu.test(text)
+      ? text
+      : purposePhrases.get(code?.trim() || text)
+  );
+  return phrase ? `${app} says this is for: ${phrase}.` : "";
 }
 
 export const recordIdentifierDisclosure =

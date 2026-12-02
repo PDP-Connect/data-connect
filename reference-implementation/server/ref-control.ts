@@ -920,6 +920,8 @@ export interface ConnectorSummary {
   readonly collection_report: readonly CollectionReportEntry[];
   readonly connection_health: ConnectorConnectionHealth;
   readonly connection_id: string;
+  readonly connection_added_at?: string | null;
+  readonly connection_account_identity?: string | null;
   readonly connector_display_name: string;
   readonly connector_id: string;
   /**
@@ -7186,6 +7188,8 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
     collection_report: collectionReport,
     connection_health: { ...connectionHealth, coverage_as_of: coverageAsOf },
     connection_id: connectorInstanceId,
+    connection_added_at: instance.createdAt ?? null,
+    connection_account_identity: staticSecretVerifiedIdentityFromBinding(instance.sourceBinding),
     connector_display_name: connectorDisplayName,
     connector_id: connectorId,
     connector_implementation: input.connectorImplementation,
