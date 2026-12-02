@@ -21,6 +21,7 @@
  * triggers cannot see manifests.
  */
 
+import { SNAPSHOT_TTL_MS, snapshotQueryDigest, snapshotQueryMatches } from "./search-snapshot-digest.ts";
 import { randomBytes } from "node:crypto";
 import { setImmediate as yieldImmediate } from "node:timers/promises";
 import {
@@ -96,6 +97,7 @@ import {
 import { compileRequestFilters, passesGrantRecordConstraints, passesRequestFilters } from "./record-filters.ts";
 import { mapSearchFanout } from "./search-fanout.ts";
 import { sqliteCountIndexableTextValues } from "./search-index-counts.ts";
+import { assertCurrentStorageGeneration, currentStorageGeneration } from "./storage-generation.ts";
 import { makeDefaultAccountConnectorInstanceId } from "./stores/connector-instance-store.ts";
 import { countDirtySearchIndexScopes } from "./stores/search-index-dirty-store.ts";
 
@@ -342,6 +344,7 @@ let nextLexicalBackfillJobId = 1;
 let lexicalBackfillPhaseHook: LexicalBackfillPhaseHook = null;
 
 interface LexicalBackfillManifestStream {
+  absentStream?: string;
   name: string;
   query?: { search?: { lexical_fields?: string[] } };
 }
@@ -349,6 +352,12 @@ interface LexicalBackfillManifestStream {
 type LexicalBackfillManifest = LexicalManifest & { connector_id: string; streams: LexicalBackfillManifestStream[] };
 
 interface LexicalBackfillOptions {
+  /**
+   * Storage generation this backfill belongs to (default: the generation when it
+   * starts). Every write re-checks it, so a backfill that outlives a storage
+   * close and re-init cannot write into the new database.
+   */
+  generation?: number;
   log?: (message?: unknown) => void;
   manifest?: LexicalBackfillManifest;
   /**
@@ -392,36 +401,44 @@ async function assertLexicalBackfillManifestCurrent(
 async function withLexicalBackfillWrite(
   connectorId: string,
   connectorInstanceId: string,
+  generation: number,
   expected: LexicalBackfillManifestStream | { absentStream: string },
   sqliteWrite: () => void,
   postgresWrite: (client: PostgresTransactionClient) => Promise<unknown>
 ): Promise<void> {
   const manifest = { connector_id: connectorId, streams: [expected] };
-  await withConnectorInstanceWrite(connectorInstanceId, async () => {
-    if (isPostgresStorageBackend()) {
-      await withPostgresBulkTransaction(
-        async (client) => {
+  await withConnectorInstanceWrite(
+    connectorInstanceId,
+    async () => {
+      if (isPostgresStorageBackend()) {
+        await withPostgresBulkTransaction(
+          async (client) => {
+            if ("absentStream" in expected) {
+              await assertConnectorManifestStreamAbsentWithClient(client, connectorId, expected.absentStream);
+            } else {
+              await assertConnectorManifestStreamSubsetWithClient(client, connectorId, manifest);
+            }
+            await maybeLexicalBackfillPhaseForTest("before-derived-dml", { connectorId, connectorInstanceId });
+            assertCurrentStorageGeneration(generation);
+            await postgresWrite(client);
+          },
+          { lockConnectorInstanceId: connectorInstanceId }
+        );
+      } else {
+        transaction(() => {
+          assertCurrentStorageGeneration(generation);
           if ("absentStream" in expected) {
-            await assertConnectorManifestStreamAbsentWithClient(client, connectorId, expected.absentStream);
+            assertConnectorManifestStreamAbsentSync(connectorId, expected.absentStream);
           } else {
-            await assertConnectorManifestStreamSubsetWithClient(client, connectorId, manifest);
+            assertConnectorManifestStreamSubsetSync(connectorId, manifest);
           }
-          await maybeLexicalBackfillPhaseForTest("before-derived-dml", { connectorId, connectorInstanceId });
-          await postgresWrite(client);
-        },
-        { lockConnectorInstanceId: connectorInstanceId }
-      );
-    } else {
-      transaction(() => {
-        if ("absentStream" in expected) {
-          assertConnectorManifestStreamAbsentSync(connectorId, expected.absentStream);
-        } else {
-          assertConnectorManifestStreamSubsetSync(connectorId, manifest);
-        }
-        sqliteWrite();
-      });
-    }
-  });
+          sqliteWrite();
+        });
+      }
+    },
+    undefined,
+    { phase: "lexical-backfill" }
+  );
 }
 
 const lexicalBackfillJobs = new Map<string, LexicalBackfillJob>();
@@ -539,7 +556,7 @@ const postgresSearchIndexStore: LexicalSearchStore = {
   async loadSnapshotRow(snapshotId: string): Promise<LexicalSnapshotRow | null> {
     const { rows } = await postgresQuery(
       `
-      SELECT snapshot_id, query, plan_hash, results_json::text AS results_json, created_at
+      SELECT snapshot_id, query_digest AS query, plan_hash, results_json::text AS results_json, created_at
       FROM lexical_search_snapshots
       WHERE snapshot_id = $1
       `,
@@ -578,10 +595,10 @@ const postgresSearchIndexStore: LexicalSearchStore = {
   }): Promise<void> {
     await postgresQuery(
       `
-      INSERT INTO lexical_search_snapshots(snapshot_id, query, plan_hash, results_json)
+      INSERT INTO lexical_search_snapshots(snapshot_id, query_digest, plan_hash, results_json)
       VALUES ($1, $2, $3, $4::jsonb)
       ON CONFLICT(snapshot_id) DO UPDATE SET
-        query = excluded.query,
+        query_digest = excluded.query_digest,
         plan_hash = excluded.plan_hash,
         results_json = excluded.results_json,
         created_at = (now() AT TIME ZONE 'utc')::text
@@ -1036,6 +1053,7 @@ async function pruneStaleSqliteLexicalRows(
   connectorId: string,
   mStream: LexicalBackfillManifestStream,
   connectorInstanceId: string,
+  generation: number,
   stream: string,
   declaredFields: readonly string[]
 ): Promise<void> {
@@ -1064,6 +1082,7 @@ async function pruneStaleSqliteLexicalRows(
         connectorId,
         connectorInstanceId,
         declaredFields: declared,
+        generation,
         mStream,
         rows: stale,
         stream,
@@ -1077,6 +1096,7 @@ async function pruneStaleSqliteLexicalPage({
   connectorId,
   mStream,
   connectorInstanceId,
+  generation,
   stream,
   declaredFields,
   rows,
@@ -1084,6 +1104,7 @@ async function pruneStaleSqliteLexicalPage({
   connectorId: string;
   mStream: LexicalBackfillManifestStream;
   connectorInstanceId: string;
+  generation: number;
   stream: string;
   declaredFields: ReadonlySet<string>;
   rows: readonly { rowid: number; record_key: string; field: string }[];
@@ -1092,6 +1113,7 @@ async function pruneStaleSqliteLexicalPage({
   await withLexicalBackfillWrite(
     connectorId,
     connectorInstanceId,
+    generation,
     mStream,
     () => {
       for (const candidate of rows) {
@@ -1148,6 +1170,7 @@ function rebuildLexicalIndexForStream({
   connectorId,
   mStream,
   connectorInstanceId,
+  generation,
   stream,
   declaredFields,
   recordsToScan = null,
@@ -1157,6 +1180,7 @@ function rebuildLexicalIndexForStream({
   connectorId: string;
   mStream: LexicalBackfillManifestStream;
   connectorInstanceId: string | null;
+  generation: number;
   stream: string;
   declaredFields: readonly string[];
   recordsToScan?: number | null;
@@ -1179,6 +1203,7 @@ function rebuildLexicalIndexForStream({
       await withLexicalBackfillWrite(
         connectorId,
         resolvedConnectorInstanceId,
+        generation,
         mStream,
         () => {
           throw new Error("PostgreSQL stale prune requires PostgreSQL");
@@ -1191,7 +1216,7 @@ function rebuildLexicalIndexForStream({
           })
       );
     } else {
-      await pruneStaleSqliteLexicalRows(connectorId, mStream, resolvedConnectorInstanceId, stream, fields);
+      await pruneStaleSqliteLexicalRows(connectorId, mStream, resolvedConnectorInstanceId, generation, stream, fields);
     }
   };
 
@@ -1240,6 +1265,7 @@ function rebuildLexicalIndexForStream({
     await withLexicalBackfillWrite(
       connectorId,
       resolvedConnectorInstanceId,
+      generation,
       mStream,
       () =>
         writeSqliteLexicalPage({
@@ -1342,22 +1368,10 @@ async function lexicalMetaGetFingerprint({
   return await getSearchIndexStore().metaGetFingerprint({ connectorInstanceId, stream });
 }
 
-async function lexicalMetaExists({
-  connectorInstanceId,
-  stream,
-}: {
-  connectorInstanceId: string;
-  stream: string;
-}): Promise<boolean> {
-  if (isPostgresStorageBackend()) {
-    return !!(await lexicalMetaGetFingerprint({ connectorInstanceId, stream }));
-  }
-  return !!getOne(referenceQueries.searchMetaExistsByStream, [connectorInstanceId, stream]);
-}
-
 async function deleteLexicalBackfillStream(
   connectorId: string,
   connectorInstanceId: string,
+  generation: number,
   stream: string,
   expected: LexicalBackfillManifestStream | { absentStream: string }
 ): Promise<void> {
@@ -1365,6 +1379,7 @@ async function deleteLexicalBackfillStream(
   await withLexicalBackfillWrite(
     connectorId,
     connectorInstanceId,
+    generation,
     expected,
     () => {
       exec(referenceQueries.searchIndexDeleteByStream, [connectorInstanceId, stream]);
@@ -1654,6 +1669,7 @@ async function indexRowsAllCanonical({
 async function backfillLexicalStream({
   connectorId,
   connectorInstanceId,
+  generation,
   mStream,
   stream,
   progressJob,
@@ -1664,6 +1680,7 @@ async function backfillLexicalStream({
   verifyContent: boolean;
   connectorId: string;
   connectorInstanceId: string;
+  generation: number;
   mStream: LexicalBackfillManifestStream;
   stream: string;
   progressJob: LexicalBackfillJob;
@@ -1678,13 +1695,23 @@ async function backfillLexicalStream({
     // version declared lexical_fields for it, drop the stale index +
     // meta so historical data doesn't keep matching against a field set
     // that's no longer declared.
-    const metaExists = await lexicalMetaExists({ connectorInstanceId, stream });
-    if (metaExists) {
+    // Check the index rows too: a prior partial cleanup can delete the meta
+    // row and leave index rows behind, and those must still be removed.
+    const hasStaleState =
+      Boolean(await lexicalMetaGetFingerprint({ connectorInstanceId, stream })) ||
+      (await lexicalIndexCountByStream({ connectorInstanceId, stream })) > 0;
+    if (hasStaleState) {
       log(
         `[PDPP] Lexical index: stream='${stream}' connector='${connectorId}' ` +
           "no longer declares lexical_fields — dropping stale index + meta"
       );
-      await deleteLexicalBackfillStream(connectorId, connectorInstanceId, stream, mStream);
+      await deleteLexicalBackfillStream(
+        connectorId,
+        connectorInstanceId,
+        generation,
+        stream,
+        mStream.absentStream ? { absentStream: mStream.absentStream } : mStream
+      );
     }
     return progressJob;
   }
@@ -1765,6 +1792,7 @@ async function backfillLexicalStream({
     connectorId,
     connectorInstanceId,
     declaredFields,
+    generation,
     mStream,
     progressJob,
     recordsToScan: recordCount,
@@ -1782,6 +1810,7 @@ async function backfillLexicalStream({
   await withLexicalBackfillWrite(
     connectorId,
     connectorInstanceId,
+    generation,
     mStream,
     () => {
       exec(referenceQueries.searchMetaUpsertFingerprint, [
@@ -1810,6 +1839,7 @@ async function backfillLexicalStream({
 async function backfillLexicalConnectorInstance(
   connectorId: string,
   connectorInstanceId: string,
+  generation: number,
   manifestStreams: LexicalBackfillManifestStream[],
   progressJob: LexicalBackfillJob,
   log: (message?: unknown) => void,
@@ -1836,6 +1866,7 @@ async function backfillLexicalConnectorInstance(
     currentProgressJob = await backfillLexicalStream({
       connectorId,
       connectorInstanceId,
+      generation,
       log,
       mStream,
       progressJob: currentProgressJob,
@@ -1870,7 +1901,9 @@ async function backfillLexicalConnectorInstance(
       `[PDPP] Lexical index: stream='${row.stream}' connector='${connectorId}' ` +
         "no longer in manifest — dropping stale index + meta"
     );
-    await deleteLexicalBackfillStream(connectorId, connectorInstanceId, row.stream, { absentStream: row.stream });
+    await deleteLexicalBackfillStream(connectorId, connectorInstanceId, generation, row.stream, {
+      absentStream: row.stream,
+    });
   });
 
   return currentProgressJob;
@@ -1882,6 +1915,7 @@ export async function lexicalIndexBackfillForManifest({
   signal = null,
   orphanStreamCleanup = true,
   verifyContent = false,
+  generation = currentStorageGeneration(),
 }: LexicalBackfillOptions = {}): Promise<LexicalBackfillJob | undefined> {
   if (!(manifest?.connector_id && Array.isArray(manifest?.streams))) {
     return;
@@ -1918,7 +1952,11 @@ export async function lexicalIndexBackfillForManifest({
         connectorId,
         connectorInstanceId,
       });
-      await assertLexicalBackfillManifestCurrent(connectorId, manifest);
+      // Removed-stream scopes carry an absence-fenced sentinel. Their
+      // mutation validates absence inside the write transaction instead.
+      if (!manifest.streams.every((stream) => stream.absentStream)) {
+        await assertLexicalBackfillManifestCurrent(connectorId, manifest);
+      }
       // Keep scans outside writer admission. Each bounded mutation below
       // validates the manifest inside its instance-locked transaction. A
       // concurrent ingest also advances the dirty revision, so this pass
@@ -1926,6 +1964,7 @@ export async function lexicalIndexBackfillForManifest({
       progressJob = await backfillLexicalConnectorInstance(
         connectorId,
         connectorInstanceId,
+        generation,
         manifest.streams,
         progressJob,
         log,
@@ -2046,7 +2085,7 @@ function createLexicalSearchNativeDependencies({
       });
     },
     listOwnerVisibleConnectorIds: () => resolveOwnerVisibleConnectorIds(),
-    loadSnapshot: (snapshotId) => loadSnapshot(snapshotId),
+    loadSnapshot: (snapshotId, query, authority) => loadSnapshot(snapshotId, query, authority),
     persistSnapshot: (snapshot) => persistSnapshot(snapshot),
     resolveClientBindings: async (clientActor, { connectionId }) => {
       const grantResolved = await resolveGrantManifest(tokenInfo);
@@ -3318,8 +3357,6 @@ function roundRobinMerge(perConnectorHits: LexicalHit[][]): LexicalHit[] {
 // `rs.search.lexical` operation; only adapter-bound snapshot storage stays
 // here.
 
-const SNAPSHOT_TTL_MS = 5 * 60 * 1000; // 5 minutes
-
 function generateSnapshotId(): string {
   return `snap_${randomBytes(8).toString("hex")}`;
 }
@@ -3401,15 +3438,19 @@ async function persistSnapshot(snapshot: SearchLexicalSnapshot): Promise<void> {
   const resultsJson = serializeSnapshotResultsJson(snapshot);
   await getSearchIndexStore().persistSnapshot({
     planHash: String(snapshot.plan_hash),
-    query: snapshot.query,
+    query: snapshotQueryDigest(snapshot.authority_key ?? "", snapshot.query),
     resultsJson,
     snapshotId: snapshot.snapshot_id,
   });
 }
 
-async function loadSnapshot(snapshotId: string): Promise<SearchLexicalSnapshot | null> {
+async function loadSnapshot(snapshotId: string, query: string, authority: string): Promise<SearchLexicalSnapshot | null> {
   const row = await getSearchIndexStore().loadSnapshotRow(snapshotId);
-  return materializeSnapshot(row);
+  const snapshot = materializeSnapshot(row);
+  // A snapshot is only ever returned to the authority and query that created it.
+  if (!snapshot || !snapshotQueryMatches(snapshot.query, authority, query)) return null;
+  snapshot.query = query;
+  return snapshot;
 }
 
 function materializeSnapshot(row: LexicalSnapshotRow | null): SearchLexicalSnapshot | null {

@@ -74,6 +74,16 @@ export const BACKUP_TABLE_INVENTORY: Record<string, BackupTableInventoryEntry> =
     classification: "backup_required",
     reason: "Subscriptions are durable client delivery configuration.",
   },
+  collection_run_sequences: {
+    classification: "backup_required",
+    reason:
+      "The run sequence the server issued to each run at its start, with its storage epoch. It decides whether a terminal coverage proof can be current, and cannot be rebuilt from any other table. A restore that regresses it must be followed by the storage-epoch restore step (scripts/mark-storage-restored.ts).",
+  },
+  connector_accepted_declarations: {
+    classification: "backup_required",
+    reason:
+      "First accepted content digest per connector version. A restore that drops it lets a registration replace content the server had accepted (Core section 5 equivocation guard).",
+  },
   connector_attention_records: {
     classification: "backup_required",
     reason: "Owner-visible connector attention state must survive restore.",
@@ -81,6 +91,15 @@ export const BACKUP_TABLE_INVENTORY: Record<string, BackupTableInventoryEntry> =
   connector_activations: {
     classification: "backup_required",
     reason: "Installed connector activation state is durable runtime authority for which verified manifest revision may run.",
+  },
+  connector_activation_source_identity_evidence: {
+    classification: "backup_required",
+    reason: "Immutable pre-migration activation declarations preserve the source identity evidence used to derive the current activation.",
+  },
+  connector_checkpoint_withholds: {
+    classification: "backup_required",
+    reason:
+      "Consecutive-run withhold counts behind the checkpoint-stall report. A lost row only restarts a count, so a stall is reported a few runs late.",
   },
   connector_coverage_horizons: {
     classification: "backup_required",
@@ -133,6 +152,11 @@ export const BACKUP_TABLE_INVENTORY: Record<string, BackupTableInventoryEntry> =
   connector_maintenance_cursor: {
     classification: "backup_required",
     reason: "Maintenance sweep cursors can be retried after crash recovery.",
+  },
+  connector_observation_runs: {
+    classification: "backup_required",
+    reason:
+      "Collection Profile diagnostic record per completed run (runtime observation snapshot and diagnosis, bounded to 8 runs per connector). It is owner-visible evidence that cannot be rebuilt from connector state or records, so a restore that drops it loses the diagnosis of recent failed runs.",
   },
   connector_schedules: {
     classification: "backup_required",
@@ -269,6 +293,10 @@ export const BACKUP_TABLE_INVENTORY: Record<string, BackupTableInventoryEntry> =
     classification: "backup_required",
     reason: "Manifest write violations are durable diagnostics for connector integrity.",
   },
+  manual_import_sets: {
+    classification: "backup_required",
+    reason: "Import set claims and their run receipts prevent resubmitting stored exports.",
+  },
   manual_upload_artifacts: {
     classification: "backup_required",
     reason: "Manual upload artifact metadata must match restored artifact files.",
@@ -297,6 +325,10 @@ export const BACKUP_TABLE_INVENTORY: Record<string, BackupTableInventoryEntry> =
     classification: "backup_required",
     reason: "Owner session records are durable bearer inventory and revocation state until expiry.",
   },
+  owner_show_on_today_preferences: {
+    classification: "backup_required",
+    reason: "Per-owner Today visibility choices are user-set preferences that must survive restore.",
+  },
   pending_consents: {
     classification: "backup_required",
     reason: "Pending consent transactions must not be silently dropped by a coherent restore.",
@@ -313,6 +345,11 @@ export const BACKUP_TABLE_INVENTORY: Record<string, BackupTableInventoryEntry> =
   provider_app_config: {
     classification: "backup_required",
     reason: "Provider app secrets/config depend on the credential encryption key.",
+  },
+  provider_invalidation_proofs: {
+    classification: "backup_required",
+    reason:
+      "Runtime-observed sign-in proofs and their repaired markers; losing the markers would replay an already-handled sign-in prompt.",
   },
   record_acquisition_provenance: {
     classification: "backup_required",

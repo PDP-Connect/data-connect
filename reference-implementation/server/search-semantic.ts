@@ -28,6 +28,7 @@
  */
 
 import { createHash, randomBytes } from "node:crypto";
+import { SNAPSHOT_TTL_MS, snapshotQueryDigest, snapshotQueryMatches } from "./search-snapshot-digest.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { setImmediate as yieldImmediate } from "node:timers/promises";
@@ -73,6 +74,8 @@ import {
   assertConnectorManifestStreamSubsetWithClient,
 } from "./connector-manifest-write-fence.ts";
 import { getDb } from "./db.ts";
+import { classifySearchIndexHealth, type SearchIndexHealth } from "./search-index-health.ts";
+import { listSearchIndexBacklog, type SearchIndexBacklogRow } from "./stores/search-index-dirty-store.ts";
 import { intraOpNumThreadsForWorkLimit, resolveEmbeddingConcurrency } from "./embedding-concurrency.ts";
 import { LocalTransformerExecutor } from "./local-transformer-executor.ts";
 import { assertGrantedManifestReadAuthority, assertOwnerSearchFilterAuthority } from "./manifest-read-authority.ts";
@@ -84,6 +87,7 @@ import {
   postgresGetSemanticMeta,
   postgresGetSemanticProgress,
   postgresGetSemanticRecord,
+  postgresLatestSemanticProgressUpdate,
   postgresListAllSemanticMetaIdentities,
   postgresListExistingSemanticIdentitiesForRecords,
   postgresListSemanticConnectorInstanceIds,
@@ -113,6 +117,7 @@ import {
 import type { CompiledFilter } from "./record-filters.ts";
 import { compileRequestFilters, passesGrantRecordConstraints, passesRequestFilters } from "./record-filters.ts";
 import { mapSearchFanout } from "./search-fanout.ts";
+import { assertCurrentStorageGeneration, currentStorageGeneration } from "./storage-generation.ts";
 
 type SemanticManifestStream = SearchSemanticManifestStream & {
   query?: { search?: { semantic_fields?: string[] } };
@@ -204,6 +209,8 @@ interface SemanticRunOptions {
 }
 
 interface SemanticBackfillOptions {
+  /** Storage generation this backfill belongs to (default: when it starts). See the lexical twin in search.ts. */
+  generation?: number;
   log?: (message: string) => void;
   manifest?: SemanticBackfillManifest;
   /** Drop stored streams the manifest does not name; `false` for scope-pinned manifests. See lexical twin in search.ts. */
@@ -440,15 +447,41 @@ export async function hasSemanticIndexState({
   connectorInstanceId: string;
   stream: string;
 }): Promise<boolean> {
+  const scopePrefix = `[${JSON.stringify(stream)},`;
+  const escapedPrefix = scopePrefix.replaceAll("\\", "\\\\").replaceAll("%", "\\%").replaceAll("_", "\\_");
+  const scopePattern = `${escapedPrefix}%`;
   if (isPostgresStorageBackend()) {
-    return Boolean(
+    const metadataExists = Boolean(
       (await postgresGetSemanticMeta({ connectorInstanceId, stream })) ||
         (await postgresGetSemanticProgress({ connectorInstanceId, stream }))
     );
+    if (metadataExists) return true;
+    const { rows } = await postgresQuery<{ exists: boolean }>(
+      `SELECT EXISTS (
+         SELECT 1 FROM semantic_search_blob
+          WHERE connector_instance_id = $1 AND scope_key LIKE $2 ESCAPE '\\'
+       ) AS exists`,
+      [connectorInstanceId, scopePattern]
+    );
+    return Boolean(rows[0]?.exists);
   }
-  return Boolean(
+  const metadataExists = Boolean(
     getOne(referenceQueries.searchSemanticMetaGetByStream, [connectorInstanceId, stream]) ||
       getOne(referenceQueries.searchSemanticProgressGetByStream, [connectorInstanceId, stream])
+  );
+  if (metadataExists) return true;
+  return Boolean(
+    getDb()
+      .prepare(
+        `SELECT EXISTS (
+         SELECT 1 FROM semantic_search_blob
+          WHERE connector_instance_id = ? AND scope_key LIKE ? ESCAPE '\\'
+         UNION ALL
+         SELECT 1 FROM semantic_search_rowid
+          WHERE connector_instance_id = ? AND scope_key LIKE ? ESCAPE '\\'
+       ) AS present`
+      )
+      .get<{ present: number }>(connectorInstanceId, scopePattern, connectorInstanceId, scopePattern)?.present
   );
 }
 
@@ -560,7 +593,9 @@ const DEFAULT_SEMANTIC_WORK_QUEUE_LIMIT = 16;
 const DEFAULT_SEMANTIC_WORK_ACQUIRE_DEADLINE_MS = 30_000;
 const TRANSIENT_LOCAL_EXECUTOR_CODES = new Set([
   "transformer_deadline",
+  "transformer_session_restarted",
   "transformer_child_exited",
+  "transformer_unmatched_reply",
   "transformer_child_io_failed",
   "transformer_terminating",
   "transformer_spawn_failed",
@@ -2176,6 +2211,7 @@ export async function computeSemanticEntries({
   recordKey,
   data,
   declaredFields,
+  generation,
 }: {
   connectorId: string;
   connectorInstanceId: string;
@@ -2183,6 +2219,8 @@ export async function computeSemanticEntries({
   recordKey: string;
   data?: SemanticRecordData | null;
   declaredFields?: string[];
+  /** Storage generation the caller captured; re-checked before the lazy vector-index init. */
+  generation?: number;
 }): Promise<ComputedSemanticEntries | null> {
   if (!backend) {
     return null;
@@ -2233,9 +2271,15 @@ export async function computeSemanticEntries({
       recordKeys: [recordKey],
       scopeKeys: fieldsBatch.map((field) => encodeScopeKey(stream, field)),
     };
-    const existing = isPostgresStorageBackend()
-      ? await postgresListExistingSemanticIdentitiesForRecords(args)
-      : (ensureVectorIndex()?.inputIdentitiesFor?.(args) ?? new Map<string, string | null>());
+    let existing: Map<string, string | null>;
+    if (isPostgresStorageBackend()) {
+      existing = await postgresListExistingSemanticIdentitiesForRecords(args);
+    } else {
+      await semanticRepairPhase("before-record-index-init", { connectorInstanceId, stream });
+      // No await between this check and the lazy init: it can drop and recreate the vec0 table.
+      if (generation !== undefined) assertCurrentStorageGeneration(generation);
+      existing = ensureVectorIndex()?.inputIdentitiesFor?.(args) ?? new Map<string, string | null>();
+    }
     const batchEntries = await Promise.all(
       fieldsBatch.map(async (field) => {
         const text = normalizeSemanticEmbeddingInput(data?.[field]);
@@ -2671,6 +2715,7 @@ async function rebuildSemanticIndexForStream({
   manifest,
   frozenBackend,
   frozenBackendIdentity,
+  generation,
   physicalVecInventory,
 }: {
   connectorId: string;
@@ -2683,6 +2728,7 @@ async function rebuildSemanticIndexForStream({
   manifest: SemanticBackfillManifest;
   frozenBackend: SemanticEmbeddingBackend;
   frozenBackendIdentity: string;
+  generation: number;
   physicalVecInventory: Vec0PhysicalInventory | null;
 }): Promise<number> {
   const usePostgres = isPostgresStorageBackend();
@@ -2706,6 +2752,7 @@ async function rebuildSemanticIndexForStream({
     manifest,
     frozenBackend,
     frozenBackendIdentity,
+    generation,
     physicalVecInventory: physicalVecInventory ?? null,
     signal,
   };
@@ -2797,16 +2844,24 @@ async function rebuildSemanticIndexForStream({
               },
               { lockConnectorInstanceId: connectorInstanceId }
             )
+          ,
+            undefined,
+            { phase: "semantic-backfill" }
           )
         );
       } else {
-        await withConnectorInstanceWrite(connectorInstanceId, async () => {
-          transaction(() => {
-            assertConnectorManifestStreamSubsetSync(connectorId, manifest);
-            assertSemanticRepairBackend(repairScope);
-            vectorIndex.upsertMany(liveEntriesOnly(entries, connectorInstanceId, stream));
-          });
-        });
+        await withConnectorInstanceWrite(
+          connectorInstanceId,
+          async () => {
+            transaction(() => {
+              assertConnectorManifestStreamSubsetSync(connectorId, manifest);
+              assertSemanticRepairBackend(repairScope);
+              vectorIndex.upsertMany(liveEntriesOnly(entries, connectorInstanceId, stream));
+            });
+          },
+          undefined,
+          { phase: "semantic-backfill" }
+        );
       }
       await semanticRepairPhase("after-field-batch-publish", repairScope);
     }
@@ -2948,6 +3003,7 @@ interface SemanticBackfillContext {
   frozenBackend: SemanticEmbeddingBackend;
   connectorId: string;
   currentIdentity: SemanticBackfillIdentity;
+  generation: number;
   currentMetric: SemanticDistanceMetric;
   currentModel: string;
   index: SemanticIndex | null;
@@ -2970,6 +3026,8 @@ type SemanticRepairScope = {
   vectorIndex: SemanticIndex | null;
   frozenBackend: SemanticEmbeddingBackend;
   frozenBackendIdentity: string;
+  /** Storage generation of the backfill that owns this scope; every write re-checks it. */
+  generation: number;
   manifest: SemanticBackfillManifest;
   /** Removed streams have no declared fields; their actual index rows are still paged safely. */
   includesAllStreamScopes?: boolean;
@@ -2993,10 +3051,13 @@ export function __setSemanticVecInventoryFaultHookForTest(hook: typeof semanticV
 }
 
 type SemanticRepairPhase =
+  | "before-progress-upsert"
   | "after-field-batch-publish"
   | "after-page-publish"
   | "before-prune-page"
   | "before-orphan-prune"
+  | "before-backfill-index-init"
+  | "before-record-index-init"
   | "after-verification"
   | "after-physical-verification-page";
 let semanticRepairPhaseHook:
@@ -3008,7 +3069,10 @@ export function __setSemanticRepairPhaseHookForTest(hook: typeof semanticRepairP
   semanticRepairPhaseHook = hook;
 }
 
-async function semanticRepairPhase(phase: SemanticRepairPhase, scope: SemanticRepairScope): Promise<void> {
+async function semanticRepairPhase(
+  phase: SemanticRepairPhase,
+  scope: Pick<SemanticRepairScope, "connectorInstanceId" | "stream">
+): Promise<void> {
   await semanticRepairPhaseHook?.(phase, {
     connectorInstanceId: scope.connectorInstanceId,
     stream: scope.stream,
@@ -3026,8 +3090,13 @@ function assertSemanticBackfillNotAborted(scope: { signal?: AbortSignal | null }
 }
 
 function assertSemanticRepairBackend(
-  scope: Pick<SemanticRepairScope, "frozenBackend" | "frozenBackendIdentity"> & { signal?: AbortSignal | null }
+  scope: Pick<SemanticRepairScope, "frozenBackend" | "frozenBackendIdentity"> & {
+    /** Set by backfill scopes. Record-level callers re-check the generation before their own write. */
+    generation?: number;
+    signal?: AbortSignal | null;
+  }
 ): void {
+  if (scope.generation !== undefined) assertCurrentStorageGeneration(scope.generation);
   assertSemanticBackfillNotAborted(scope);
   if (backend !== scope.frozenBackend || backendStorageIdentity(scope.frozenBackend) !== scope.frozenBackendIdentity) {
     throw new Error("semantic backend changed during derived repair");
@@ -3538,6 +3607,7 @@ async function pruneRemovedSemanticStream({
   vectorIndex,
   frozenBackend,
   frozenBackendIdentity,
+  generation,
   physicalVecInventory,
   signal = null,
 }: Omit<SemanticRepairScope, "declaredFields" | "includesAllStreamScopes">): Promise<void> {
@@ -3550,6 +3620,7 @@ async function pruneRemovedSemanticStream({
     vectorIndex,
     frozenBackend,
     frozenBackendIdentity,
+    generation,
     manifest,
     physicalVecInventory: physicalVecInventory ?? null,
     includesAllStreamScopes: true,
@@ -3563,6 +3634,7 @@ async function pruneRemovedSemanticStream({
       await withPostgresBulkTransaction(
         async (client) => {
           await assertConnectorManifestStreamAbsentWithClient(client, connectorId, stream);
+          assertCurrentStorageGeneration(generation);
           await client.query("DELETE FROM semantic_search_meta WHERE connector_instance_id = $1 AND stream = $2", [
             connectorInstanceId,
             stream,
@@ -3578,6 +3650,7 @@ async function pruneRemovedSemanticStream({
     }
     transaction(() => {
       assertConnectorManifestStreamAbsentSync(connectorId, stream);
+      assertCurrentStorageGeneration(generation);
       execDynamicSqlAcknowledged("DELETE FROM semantic_search_meta WHERE connector_instance_id = ? AND stream = ?", [
         connectorInstanceId,
         stream,
@@ -3761,6 +3834,7 @@ async function inspectSemanticBackfillInstance({
           vectorIndex,
           frozenBackend: context.frozenBackend,
           frozenBackendIdentity: currentModel,
+          generation: context.generation,
           manifest: context.manifest,
           physicalVecInventory: context.physicalVecInventory,
           signal: context.signal,
@@ -3781,6 +3855,7 @@ async function inspectSemanticBackfillInstance({
           vectorIndex,
           frozenBackend: context.frozenBackend,
           frozenBackendIdentity: currentModel,
+          generation: context.generation,
           manifest: context.manifest,
           physicalVecInventory: context.physicalVecInventory,
           signal: context.signal,
@@ -3824,6 +3899,7 @@ async function inspectSemanticBackfillInstance({
       vectorIndex,
       frozenBackend: context.frozenBackend,
       frozenBackendIdentity: currentModel,
+      generation: context.generation,
       manifest: context.manifest,
       physicalVecInventory: context.physicalVecInventory,
       signal: context.signal,
@@ -3838,6 +3914,7 @@ async function inspectSemanticBackfillInstance({
         vectorIndex,
         frozenBackend: context.frozenBackend,
         frozenBackendIdentity: currentModel,
+        generation: context.generation,
         manifest: context.manifest,
         physicalVecInventory: context.physicalVecInventory,
         signal: context.signal,
@@ -3851,6 +3928,7 @@ async function inspectSemanticBackfillInstance({
       canResume = false;
       log(`[PDPP] Semantic index drift for ${connectorId} stream='${stream}' — rebuilding`);
     } else if (progressRow) {
+      assertCurrentStorageGeneration(context.generation);
       if (usePostgres) {
         await postgresDeleteSemanticProgress({ connectorInstanceId, stream });
       } else {
@@ -3879,6 +3957,8 @@ async function rebuildSemanticBackfillInstance({
   stream: string;
 }): Promise<SemanticBackfillJob> {
   const { connectorId, currentIdentity, currentMetric, currentModel, log, usePostgres } = context;
+  await semanticRepairPhase("before-progress-upsert", { connectorInstanceId, stream });
+  assertCurrentStorageGeneration(context.generation);
   if (usePostgres) {
     await postgresUpsertSemanticProgress({
       connectorId,
@@ -3918,6 +3998,7 @@ async function rebuildSemanticBackfillInstance({
     manifest: context.manifest,
     frozenBackend: context.frozenBackend,
     frozenBackendIdentity: currentModel,
+    generation: context.generation,
     physicalVecInventory: context.physicalVecInventory,
     signal: context.signal,
   });
@@ -3931,6 +4012,7 @@ async function rebuildSemanticBackfillInstance({
     manifest: context.manifest,
     frozenBackend: context.frozenBackend,
     frozenBackendIdentity: currentModel,
+    generation: context.generation,
     physicalVecInventory: context.physicalVecInventory,
     signal: context.signal,
   };
@@ -3940,10 +4022,6 @@ async function rebuildSemanticBackfillInstance({
   await semanticRepairPhase("after-verification", scope);
   await assertSemanticBackfillManifestCurrent(connectorId, context.manifest);
   assertSemanticRepairBackend(scope);
-  log(
-    `[PDPP] Semantic index rebuild completed for ${connectorId} stream='${stream}' ` +
-      `(records=${recordsToScan}, indexed=${indexed})`
-  );
   await withConnectorInstanceWrite(connectorInstanceId, async () => {
     if (usePostgres) {
       await withPostgresBulkTransaction(
@@ -3985,6 +4063,10 @@ async function rebuildSemanticBackfillInstance({
       });
     }
   });
+  log(
+    `[PDPP] Semantic index rebuild completed for ${connectorId} stream='${stream}' ` +
+      `(records=${recordsToScan}, indexed=${indexed})`
+  );
   return rebuildingJob;
 }
 
@@ -4009,6 +4091,7 @@ async function deleteSemanticNonParticipatingStream({
       manifest: context.manifest,
       frozenBackend: context.frozenBackend,
       frozenBackendIdentity: context.currentModel,
+      generation: context.generation,
       physicalVecInventory: context.physicalVecInventory,
       signal: context.signal,
     };
@@ -4067,7 +4150,7 @@ async function backfillSemanticManifestStream({
     if (ids.length > 0) {
       log(
         `[PDPP] Semantic index: stream='${stream}' connector='${connectorId}' ` +
-          "no longer declares semantic_fields — dropping stale index + meta/progress"
+          "checking cleanup for stream without semantic_fields"
       );
       await deleteSemanticNonParticipatingStream({
         connectorInstanceIds: ids.filter((id) => id === fencedConnectorInstanceId),
@@ -4142,6 +4225,7 @@ export async function semanticIndexBackfillForManifest({
   },
   signal = null,
   orphanStreamCleanup = true,
+  generation = currentStorageGeneration(),
 }: SemanticBackfillOptions = {}): Promise<void> {
   if (!(manifest?.connector_id && Array.isArray(manifest?.streams))) {
     return;
@@ -4162,6 +4246,7 @@ export async function semanticIndexBackfillForManifest({
     // ingest writer-admission gate this used to also hold hostage.
     await backfillSemanticIndexForConnectorInstance({
       fencedConnectorInstanceId: connectorInstanceId,
+      generation,
       log,
       manifest,
       orphanStreamCleanup,
@@ -4178,9 +4263,11 @@ async function backfillSemanticIndexForConnectorInstance({
   log,
   signal,
   fencedConnectorInstanceId,
+  generation,
   orphanStreamCleanup,
 }: {
   manifest: SemanticBackfillManifest;
+  generation: number;
   orphanStreamCleanup: boolean;
   log: (message: string) => void;
   signal: AbortSignal | null;
@@ -4211,6 +4298,12 @@ async function backfillSemanticIndexForConnectorInstance({
   let backfillError: unknown = null;
   try {
     const usePostgres = isPostgresStorageBackend();
+    await semanticRepairPhase("before-backfill-index-init", {
+      connectorInstanceId: fencedConnectorInstanceId,
+      stream: "",
+    });
+    // No await between this check and the lazy init: it can drop and recreate the vec0 table.
+    assertCurrentStorageGeneration(generation);
     const index = usePostgres ? null : ensureVectorIndex();
     if (!(usePostgres || index)) {
       return;
@@ -4235,6 +4328,7 @@ async function backfillSemanticIndexForConnectorInstance({
       progressJob = await backfillSemanticManifestStream({
         context: {
           frozenBackend: activeBackend,
+          generation,
           connectorId,
           currentIdentity: {
             dimensions: currentDims,
@@ -4321,6 +4415,7 @@ async function backfillSemanticIndexForConnectorInstance({
               connectorInstanceId,
               frozenBackend: activeBackend,
               frozenBackendIdentity: currentModel,
+              generation,
               manifest,
               stream: orphanStream,
               usePostgres,
@@ -4400,19 +4495,107 @@ export async function computeIndexState(
   if (rows.length === 0) {
     return "built";
   }
+  return metaDiffersFromBackend(rows) ? "stale" : "built";
+}
+
+/** The model name inside a stored identity ("model=x;dimensions=3;..."), shortened to a readable name. */
+function plainModelName(identity: string): string {
+  const model = /(?:^|;)model=([^;]*)/.exec(identity)?.[1] ?? identity;
+  const name = model.split(/[\\/]/).filter(Boolean).at(-1) ?? model;
+  return name.length > 60 ? `${name.slice(0, 59)}…` : name;
+}
+
+/**
+ * Null when every persisted index identity matches the configured backend;
+ * otherwise what differs, in plain words ("built with a, now using b").
+ */
+function describeMetaMismatch(rows: readonly SemanticDbRow[]): string | null {
+  if (!backend) return "built with a search model that is not set up now";
   const currentStorageIdentity = backendStorageIdentity(backend);
   const currentDims = backend.dimensions();
   const currentMetric = backend.distanceMetric();
   for (const row of rows) {
-    if (
-      row.model_id !== currentStorageIdentity ||
-      Number(row.dimensions) !== currentDims ||
-      row.distance_metric !== currentMetric
-    ) {
-      return "stale";
+    if (row.model_id !== currentStorageIdentity) {
+      const stored = plainModelName(row.model_id);
+      const current = plainModelName(currentStorageIdentity);
+      return stored === current
+        ? `built with other settings of ${current}`
+        : `built with ${stored}, now using ${current}`;
+    }
+    if (Number(row.dimensions) !== currentDims) {
+      return `built with ${Number(row.dimensions)} dimensions, now using ${currentDims}`;
+    }
+    if (row.distance_metric !== currentMetric) {
+      return `built with ${row.distance_metric} distance, now using ${currentMetric}`;
     }
   }
-  return "built";
+  return null;
+}
+
+/** True when any persisted index identity was built by a different model, dimension or metric than the configured backend. */
+function metaDiffersFromBackend(rows: readonly SemanticDbRow[]): boolean {
+  return describeMetaMismatch(rows) !== null;
+}
+
+/** When the rebuild running in this process last moved; null when none runs here. */
+function runningBackfillUpdatedAt(): string | null {
+  return isSemanticIndexBackfillActive() ? (latestBackfillJob()?.updatedAt ?? null) : null;
+}
+
+/**
+ * The owner-facing reading of the search index: ok, catching up, behind (with
+ * the connectors that are stuck) or broken (with the cause). Same facts as
+ * `computeIndexState`, plus recent rebuild progress and the sweep's blocked
+ * scopes. Read-only. `deps` is a test seam for the storage reads.
+ */
+export async function computeSearchIndexHealth(
+  deps: {
+    now?: () => Date;
+    isPostgresStorageBackend?: () => boolean;
+    backfillUpdatedAt?: () => string | null;
+    listBacklog?: () => Promise<readonly SearchIndexBacklogRow[]>;
+    readMetaIdentities?: () => Promise<SemanticDbRow[]>;
+    readProgressUpdatedAt?: () => Promise<string | null>;
+  } = {}
+): Promise<SearchIndexHealth> {
+  const now = (deps.now ?? (() => new Date()))();
+  if (backend === null) {
+    // Broken whatever else is true: skip the reads.
+    return classifySearchIndexHealth({
+      backendConfigured: false,
+      backfillUpdatedAt: null,
+      backlog: [],
+      now,
+      profileMismatch: null,
+      progressUpdatedAt: null,
+    });
+  }
+  const usePostgres = deps.isPostgresStorageBackend ? deps.isPostgresStorageBackend() : isPostgresStorageBackend();
+  const readProgressUpdatedAt =
+    deps.readProgressUpdatedAt ??
+    (usePostgres
+      ? postgresLatestSemanticProgressUpdate
+      : () =>
+          Promise.resolve(
+            (getOne(referenceQueries.searchSemanticProgressLatestUpdate, [])?.updated_at as string | null | undefined) ?? null
+          ));
+  const readMetaIdentities =
+    deps.readMetaIdentities ??
+    (usePostgres
+      ? () => postgresListAllSemanticMetaIdentities() as Promise<SemanticDbRow[]>
+      : () =>
+          // REVIEWED-BOUNDED: small_enumeration_table — same bounded read as computeIndexState.
+          Promise.resolve(
+            allowUnboundedReadAcknowledged(referenceQueries.searchSemanticMetaListAllIdentities, []) as SemanticDbRow[]
+          ));
+  return classifySearchIndexHealth({
+    backendConfigured: true,
+    backfillUpdatedAt: (deps.backfillUpdatedAt ?? runningBackfillUpdatedAt)(),
+    backlog: await (deps.listBacklog ?? listSearchIndexBacklog)(),
+    now,
+    profileMismatch: describeMetaMismatch(await readMetaIdentities()),
+    progressUpdatedAt: await readProgressUpdatedAt(),
+  });
 }
 
 // ─── Public-route entry point ──────────────────────────────────────────────
@@ -4874,7 +5057,7 @@ export async function runSemanticSearch({
       });
     },
     listOwnerVisibleConnectorIds: () => resolveOwnerVisibleConnectorIds(),
-    loadSnapshot: (snapshotId) => loadSemanticSnapshot(snapshotId),
+    loadSnapshot: (snapshotId, query, authority) => loadSemanticSnapshot(snapshotId, query, authority),
     persistSnapshot: (snapshot) => persistSemanticSnapshot(snapshot),
     resolveClientBindings: async (clientActor, { connectionId }) => {
       const grantResolved = await resolveGrantManifest(tokenInfo);
@@ -5259,7 +5442,7 @@ const postgresSemanticSearchStore: SemanticSearchStore = {
   async loadSnapshotRow(snapshotId) {
     const { rows } = await postgresQuery(
       `
-      SELECT snapshot_id, query, plan_hash, results_json::text AS results_json, created_at
+      SELECT snapshot_id, query_digest AS query, plan_hash, results_json::text AS results_json, created_at
       FROM semantic_search_snapshots
       WHERE snapshot_id = $1
       `,
@@ -5270,10 +5453,10 @@ const postgresSemanticSearchStore: SemanticSearchStore = {
   async persistSnapshot({ snapshotId, query, planHash, resultsJson }) {
     await postgresQuery(
       `
-      INSERT INTO semantic_search_snapshots(snapshot_id, query, plan_hash, results_json)
+      INSERT INTO semantic_search_snapshots(snapshot_id, query_digest, plan_hash, results_json)
       VALUES ($1, $2, $3, $4::jsonb)
       ON CONFLICT(snapshot_id) DO UPDATE SET
-        query = excluded.query,
+        query_digest = excluded.query_digest,
         plan_hash = excluded.plan_hash,
         results_json = excluded.results_json,
         created_at = (now() AT TIME ZONE 'utc')::text
@@ -5390,8 +5573,6 @@ function pickVerbatimExcerpt(text: string): string {
 }
 
 // ─── Snapshot persistence + cursor encoding ────────────────────────────────
-
-const SNAPSHOT_TTL_MS = 5 * 60 * 1000; // 5 minutes
 
 function generateSnapshotId(): string {
   return `snap_${randomBytes(8).toString("hex")}`;
@@ -5525,15 +5706,19 @@ async function persistSemanticSnapshot(snapshot: SearchSemanticSnapshot): Promis
 
   await getSemanticSearchStore().persistSnapshot({
     planHash,
-    query: snapshot.query,
+    query: snapshotQueryDigest(snapshot.authority_key ?? "", snapshot.query),
     resultsJson,
     snapshotId: snapshot.snapshot_id,
   });
 }
 
-async function loadSemanticSnapshot(snapshotId: string): Promise<SearchSemanticSnapshot | null> {
+async function loadSemanticSnapshot(snapshotId: string, query: string, authority: string): Promise<SearchSemanticSnapshot | null> {
   const row = await getSemanticSearchStore().loadSnapshotRow(snapshotId);
-  return materializeSemanticSnapshot(row);
+  const snapshot = materializeSemanticSnapshot(row);
+  // A snapshot is only ever returned to the authority and query that created it.
+  if (!snapshot || !snapshotQueryMatches(snapshot.query, authority, query)) return null;
+  snapshot.query = query;
+  return snapshot;
 }
 
 function materializeSemanticSnapshot(row: SemanticDbRow | null): SearchSemanticSnapshot | null {

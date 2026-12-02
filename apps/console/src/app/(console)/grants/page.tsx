@@ -1,270 +1,119 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-
-import { buttonVariants, IcTimestamp } from "@pdpp/brand-react";
-import { formatSourceForDisplay, grantRowLabel } from "@pdpp/display";
-import { DataList, PageHeader, Section, StatusBadge } from "@pdpp/operator-ui/components/primitives";
-import { GRANT_LIFECYCLE_VOCABULARY } from "@pdpp/operator-ui/components/status-vocabularies";
-import { type ListWithPeekParams, ListWithPeekView } from "@pdpp/operator-ui/components/views/list-with-peek";
-import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
+import { buttonClass } from "../components/button.tsx";
+import { ListPage } from "../components/page-kinds.tsx";
+import { EmptyRows, RowGroup, type ListGroupData } from "../components/row.tsx";
 import Link from "next/link";
-import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
-import { ConnectorMark } from "@/app/(console)/components/connector-mark.tsx";
-import { ServerUnreachable } from "../components/shell.tsx";
-import { getOwnerLoginPath, ReferenceServerUnreachableError } from "../lib/owner-token.ts";
-import {
-  type GrantSummary,
-  getGrantTimeline,
-  type ListResponse,
-  listGrants,
-  listPendingApprovals,
-  type PendingApproval,
-} from "../lib/ref-client.ts";
-import { listConnectorManifests } from "../lib/rs-client.ts";
-import { clientCaption } from "./client-caption.ts";
-import { denyPendingApprovalAction } from "./pending-actions.ts";
+import { DayCut } from "../history/day-cut-client.tsx";
+import { unstable_rethrow } from "next/navigation";
+import { StateMark } from "../components/state-mark.tsx";
+import { RecordroomShellWithPalette } from "../components/recordroom-shell-with-palette.tsx";
+import { madeDate } from "../deployment/tokens/token-model.ts";
+import { pendingApprovalAppName, UNKNOWN_APP_NAME } from "./app-access.ts";
+import { AppsGroups } from "./apps-groups.tsx";
+import { ConnectorDetailsNotice } from "./connector-details-notice.tsx";
+import { denyPendingGroupAction } from "./deny-pending-group-action.ts";
+import { listOwnerIssuedClients } from "../lib/ref-client.ts";
+import { loadApps, loadRefusedApp } from "./load-apps.ts";
+import { RefusalStatus } from "./refusal-status.tsx";
 import { PendingApprovalRow } from "./pending-approval-row.tsx";
-
 export const dynamic = "force-dynamic";
-
-interface Params {
-  approval_error?: string;
-  client_id?: string;
-  cursor?: string;
-  demo?: string;
-  peek?: string;
-  q?: string;
-  source_id?: string;
-  source_kind?: "connector" | "provider_native";
-  status?: string;
-}
-
-function listHref(params: Params, overrides: Partial<Params> = {}): string {
-  const merged = { ...params, ...overrides };
-  const qs = Object.entries(merged)
-    .flatMap(([k, v]) =>
-      v === undefined || v === "" ? [] : [`${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`]
-    )
-    .join("&");
-  return qs ? `/grants?${qs}` : "/grants";
-}
-
-export default async function GrantsPage({ searchParams }: { searchParams: Promise<Params> }) {
-  const params = await searchParams;
-  const filters = {
-    client_id: params.client_id,
-    cursor: params.cursor,
-    limit: 50,
-    q: params.q,
-    source_id: params.source_id,
-    source_kind: params.source_kind,
-    status: params.status,
-  };
-
-  let result: ListResponse<GrantSummary>;
-  let approvals: ListResponse<PendingApproval>;
-  const connectorManifests = await listConnectorManifests().catch(() => []);
-  const connectorIcons = Object.fromEntries(
-    connectorManifests.flatMap((manifest) => [
-      [manifest.connector_id, manifest.icon] as const,
-      ...(manifest.connector_key ? ([[manifest.connector_key, manifest.icon]] as const) : []),
-    ])
-  );
-  let peekEnvelope: Awaited<ReturnType<typeof getGrantTimeline>> = null;
-  if (process.env.NODE_ENV !== "production" && params.demo === "atlas") {
-    const demo = await import("./grants-demo-data.ts");
-    const demoData = demo.buildGrantsDemoData();
-    result = demoData.grants;
-    ({ approvals } = demoData);
-  } else {
-    try {
-      [result, approvals] = await Promise.all([listGrants(filters), listPendingApprovals()]);
-      if (params.peek) {
-        peekEnvelope = await getGrantTimeline(params.peek);
-      }
-    } catch (err) {
-      if (err instanceof ReferenceServerUnreachableError) {
-        return (
-          <RecordroomShellWithPalette>
-            <PageHeader title="Grants" />
-            <ServerUnreachable />
-          </RecordroomShellWithPalette>
-        );
-      }
-      throw err;
-    }
+/** The time a page is drawn at; named so the clock is read in one place, outside the component. */
+const currentTime = () => Date.now();
+export default async function AppsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ demo?: string; approval_error?: string; refused_request?: string }>;
+}) {
+  const query = await searchParams;
+  const demo = process.env.NODE_ENV === "production" ? undefined : query.demo;
+  async function denyPracticeAction() {
+    "use server";
   }
-
-  const ownerLoginUrl = getOwnerLoginPath();
-  const activeFilters = [
-    params.status ? { label: "state", value: params.status } : null,
-    params.q ? { label: "query", value: params.q } : null,
-  ].filter((item): item is { label: string; value: string } => Boolean(item));
-  const preHeader = (
-    <>
-      {params.approval_error ? (
-        <div className="pdpp-caption mb-6 rounded-md border border-destructive/30 bg-destructive/5 px-4 py-2.5 shadow-[inset_3px_0_0_0_color-mix(in_oklab,var(--destructive)_60%,transparent)]">
-          <span className="font-medium text-destructive">Approval error:</span> <span>{params.approval_error}</span>
-        </div>
-      ) : null}
-
-      {/* Zero pending approvals collapses entirely — no dead "Pending approvals
-          (0)" section with an empty-state at the top of the grants list every
-          render. The section (and its owner-approval affordances) appears only
-          when there is something waiting. */}
-      {approvals.data.length > 0 ? (
-        <Section
-          description="Approval requests waiting for you."
-          id="pending-approvals"
-          title={`Pending approvals (${approvals.data.length})`}
-        >
-          <DataList>
-            {approvals.data.map((approval) => (
-              <li key={approval.approval_id}>
-                <PendingApprovalRow approval={approval} connectorIcons={connectorIcons} denyAction={denyPendingApprovalAction} />
-              </li>
-            ))}
-          </DataList>
-          <p className="pdpp-caption mt-2 text-muted-foreground">
-            These approval shortcuts are available only in local approval mode. Otherwise, sign in through{" "}
-            <a className="underline-offset-2 hover:underline" href={ownerLoginUrl}>
-              owner access
-            </a>{" "}
-            and approve the request there.
-          </p>
-        </Section>
-      ) : null}
-    </>
-  );
-  const viewParams: ListWithPeekParams<GrantSummary> = {
-    active: "grants",
-    activeFilterChips: activeFilters,
-    buildListHref: (overrides) => listHref(params, overrides),
-    description: "Issued authorizations and lifecycle decisions for client access to owner data.",
-    emptyHint: "Grants appear after a connected app requests access and the request is approved, denied, or fails.",
-    emptyTitle: "No grants yet",
-    filters: {
-      query: { defaultValue: params.q ?? "", name: "q", placeholder: "id contains…" },
-      status: {
-        defaultValue: params.status ?? "",
-        name: "status",
-        options: [
-          { label: "issued", value: "issued" },
-          { label: "revoked", value: "revoked" },
-          { label: "denied", value: "denied" },
-          { label: "failed", value: "failed" },
-          { label: "pending", value: "pending" },
-        ],
-      },
-    },
-    headerActions: (
-      <Link className={buttonVariants({ size: "sm", variant: "ghost" })} href="/grants/request">
-        Grant request workspace
-      </Link>
-    ),
-    peekCliCommand: (id) => `pdpp ref grant timeline ${id}`,
-    peekEnvelope,
-    peekId: params.peek,
-    preHeader,
-    renderRow: (grant, { peeked, href, detailHref }) => (
-      <GrantRow connectorIcons={connectorIcons} detailHref={detailHref} grant={grant} href={href} peeked={peeked} />
-    ),
-    resetHref: "/grants",
-    result,
-    routes: dashboardRoutes,
-    rowKey: (grant) => grant.grant_id,
-    subject: "grant",
-    title: "Grants",
+  const [{ apps, approvals, clock, connectorDetailsUnavailable }, refusedApp] = await Promise.all([
+    loadApps(demo),
+    !query.approval_error && query.refused_request ? loadRefusedApp(query.refused_request) : null,
+  ]);
+  const waiting = new Map<string, typeof approvals>();
+  for (const approval of approvals) {
+    const app = apps.find((item) => item.state !== "waiting" && item.clientIds.includes(approval.client_id || ""));
+    const key = app ? JSON.stringify(app.clientIds) : approval.client_id || approval.approval_id;
+    waiting.set(key, [...(waiting.get(key) || []), approval]);
+  }
+  const keyPage = demo ? { data: [], has_more: false } : await listOwnerIssuedClients().catch((error) => { unstable_rethrow(error); return null; });
+  const keys = keyPage?.data.filter(client => client.active_token_count > 0) ?? [];
+  const keysIncomplete = keyPage === null || keyPage.has_more === true;
+  const now = currentTime();
+  const empty = !keysIncomplete && apps.length === 0 && approvals.length === 0 && keys.length === 0;
+  const fullAccess: ListGroupData = {
+    id: "full-access",
+    heading: "Full access",
+    rows: keys.map((client) => {
+      const name = pendingApprovalAppName(client.client_name, "Unnamed app");
+      // A key that shares an app's name is a script or tool, not that app: name it for what it is.
+      const sharesAppName = apps.some((app) => app.name === name);
+      return {
+        id: client.client_id,
+        title: sharesAppName ? `${name} (script or tool)` : name,
+        second: `${sharesAppName ? "Separate access · " : ""}Can read everything · ${madeDate(client.created_at)}`,
+        href: "/deployment/tokens",
+      };
+    }),
   };
-
   return (
     <RecordroomShellWithPalette>
-      <ListWithPeekView params={viewParams} />
-    </RecordroomShellWithPalette>
-  );
-}
-
-function GrantRow({
-  connectorIcons,
-  grant,
-  href,
-  detailHref,
-  peeked,
-}: {
-  connectorIcons: Readonly<Record<string, import("@pdpp/brand-react").ConnectorIconLike | null | undefined>>;
-  grant: GrantSummary;
-  href: string;
-  detailHref: string;
-  peeked: boolean;
-}) {
-  const packageHref = grant.grant_package_id ? `/grants/packages/${encodeURIComponent(grant.grant_package_id)}` : null;
-  const clientCaptionText = clientCaption(grant);
-  const connectorId = grant.connector_id ?? (grant.source?.kind === "connector" ? grant.source.id : null);
-
-  // Shared row content rendered inside both the mobile and desktop links.
-  const rowContent = (
-    <>
-      {/* Lead with the source/client + decision; the raw grant id is demoted
-          to a monospace lookup key on the detail line. */}
-      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          {connectorId ? (
-            <ConnectorMark className="size-5 shrink-0" icon={connectorIcons[connectorId]} name={grantRowLabel(grant)} />
-          ) : null}
-          <span className="truncate font-medium text-foreground">{grantRowLabel(grant)}</span>
-          <StatusBadge status={grant.status} vocabulary={GRANT_LIFECYCLE_VOCABULARY} />
-          {clientCaptionText ? (
-            <span
-              className="pdpp-caption max-w-[20ch] truncate text-muted-foreground"
-              title={grant.client_id ?? undefined}
-            >
-              {clientCaptionText}
-            </span>
-          ) : null}
-        </div>
-        <span className="pdpp-caption shrink-0 text-muted-foreground tabular-nums">
-          <IcTimestamp value={grant.last_at} />
-        </span>
-      </div>
-      <div className="pdpp-caption mt-0.5 flex flex-wrap items-center gap-x-2 text-muted-foreground">
-        <code className="max-w-[32ch] truncate font-mono" title={grant.grant_id}>
-          {grant.grant_id}
-        </code>
-        <span className="text-muted-foreground/50">·</span>
-        <span className="tabular-nums">{grant.event_count} events</span>
-        {grant.source ? (
-          <>
-            <span className="text-muted-foreground/50">·</span>
-            <span>source {formatSourceForDisplay(grant.source)}</span>
-          </>
-        ) : null}
-      </div>
-    </>
-  );
-
-  return (
-    <div
-      aria-current={peeked ? "true" : undefined}
-      className={`block px-3 py-2.5 transition-colors ${peeked ? "bg-muted" : "hover:bg-muted/40"}`}
-    >
-      {/* Mobile (below xl): navigate to full-page detail route. */}
-      <Link className="block xl:hidden" href={detailHref}>
-        {rowContent}
-      </Link>
-      {/* Desktop (xl+): open the side-panel peek via ?peek= param. */}
-      <Link className="hidden xl:block" href={href} scroll={false}>
-        {rowContent}
-      </Link>
-      {packageHref ? (
-        <div className="pdpp-caption mt-1">
-          <Link
-            className="rounded border border-border px-2 py-0.5 text-muted-foreground hover:bg-muted/60"
-            href={packageHref}
-          >
-            package {grant.grant_package_id} →
+      <ListPage
+        action={(
+          <Link className={buttonClass({ tone: empty ? "filled" : "outlined" })} href="/connect">
+            Connect an app
           </Link>
-        </div>
-      ) : null}
-    </div>
+        )}
+        intro={empty ? "Apps you’ve allowed to read your data." : undefined}
+        state={refusedApp ? <RefusalStatus {...refusedApp} /> : undefined}
+        technical="/grants/technical"
+        title="Apps"
+      >
+        {apps.some(app => app.state === "reading" && app.sourceAccess.some(source => source.in_force && source.expires_at)) ? <DayCut /> : null}
+        {query.approval_error ? (
+          <p role="alert">The request could not be updated. Review the request and try again.</p>
+        ) : null}
+        {connectorDetailsUnavailable ? <ConnectorDetailsNotice /> : null}
+        {keysIncomplete ? <p role="alert"><StateMark tone="attention">Couldn’t check all full-access apps. Reload this page to try again.</StateMark></p> : null}
+        {empty ? (
+          <RowGroup>
+            <EmptyRows note="No app can read your data yet." />
+          </RowGroup>
+        ) : null}
+        {!empty && (apps.length > 0 || approvals.length > 0 || keys.length > 0) ? (
+          <AppsGroups
+            apps={apps}
+            clock={clock}
+            fullAccess={fullAccess}
+            demo={demo}
+            now={now}
+            waiting={[...waiting.entries()].map(([key, requests]) => {
+              const approval = requests[0]!;
+              const app = apps.find((item) => item.pendingId === approval.approval_id);
+              return {
+                name: app?.name || UNKNOWN_APP_NAME,
+                place: app?.place || "",
+                node: (
+                  <PendingApprovalRow
+                    appName={app?.name || UNKNOWN_APP_NAME}
+                    approval={approval}
+                    denyAction={demo ? denyPracticeAction : denyPendingGroupAction}
+                    key={key}
+                    place={app?.place}
+                    requests={requests}
+                    sourceName={app?.sources[0]}
+                    reviewHref={demo ? "/consent?demo=one" : undefined}
+                  />
+                ),
+              };
+            })}
+          />
+        ) : null}
+      </ListPage>
+    </RecordroomShellWithPalette>
   );
 }

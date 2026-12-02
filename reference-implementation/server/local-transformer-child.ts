@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import readline from "node:readline";
+import { stringifyForJsonl } from "@pdpp/connector-protocol";
 import type { DataType, FeatureExtractionPipeline } from "@huggingface/transformers";
 
 /**
@@ -56,6 +57,7 @@ interface TransformerReply {
   error?: string;
   generation: unknown;
   jobId: unknown;
+  started?: boolean;
   telemetry: TransformerTelemetry;
   vector?: number[];
 }
@@ -132,7 +134,7 @@ function telemetry(): TransformerTelemetry {
 }
 
 function send(value: TransformerReply): void {
-  process.stdout.write(`${JSON.stringify(value)}\n`);
+  process.stdout.write(stringifyForJsonl(value));
 }
 
 function rejectJob(job: TransformerJob | null): void {
@@ -182,6 +184,15 @@ function pump(): void {
     }
     active += 1;
     highWater = Math.max(highWater, active);
+    // Tell the parent this job left the queue, so its run deadline starts now.
+    send({
+      attempt: job.attempt,
+      backendIdentity: job.backendIdentity,
+      generation: job.generation,
+      jobId: job.jobId,
+      started: true,
+      telemetry: telemetry(),
+    });
     runJob(job).catch(() => undefined);
   }
 }

@@ -12,7 +12,8 @@
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
-      "import": "./dist/index.js"
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
     },
     "./auth": {
       "types": "./dist/auth.d.ts",
@@ -61,7 +62,7 @@
     "@biomejs/biome": "2.5.15",
     "@types/node": "^26.6.4",
     "tsx": "^4.23.15",
-    "ultracite": "^7.12.2"
+    "ultracite": "^8.0.1"
   },
   "engines": {
     "node": ">=22.14.0"

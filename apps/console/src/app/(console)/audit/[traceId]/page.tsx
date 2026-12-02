@@ -15,10 +15,11 @@
  *   - No hardcoded hex/rgb; all color via CSS custom properties / data-surface.
  */
 
+import { navTrail } from "../../components/navigation-trail.ts";
+import { TechnicalPage } from "../../components/page-kinds.tsx";
 import {
   Band,
   BandCell,
-  Body,
   Caption,
   CopyMono,
   Endorse,
@@ -39,12 +40,17 @@ import {
   Typed,
   TypedSm,
 } from "@pdpp/brand-react";
-import { notFound } from "next/navigation";
+import { unstable_rethrow, notFound } from "next/navigation";
 import { OpenExternalLink } from "@/app/(console)/components/open-external-link.tsx";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
+import { formatRelative } from "@pdpp/display";
 import { getAsInternalUrl, ReferenceServerUnreachableError } from "../../lib/owner-token.ts";
-import { getTraceTimeline, type SpineEvent, type TimelineEnvelope } from "../../lib/ref-client.ts";
+import { isManagedDesktopHost } from "../../settings/settings-host.ts";
+import { ServerUnreachableView } from "../../components/server-unreachable-view.tsx";
+import { getProductIdentity } from "../../lib/product-identity.ts";
+import { getTraceTimeline, refSearch, type SpineEvent, type TimelineEnvelope, type TraceSummary } from "../../lib/ref-client.ts";
 import { eventEndorseStatus, traceOverall } from "../trace-timeline-status.ts";
+import { traceAppName, traceEntryReadFacts, traceEntryTitle } from "../trace-entry-title.ts";
 
 export const dynamic = "force-dynamic";
 
@@ -56,6 +62,15 @@ function getCursor(searchParams: { cursor?: string | string[] }): string | null 
 
 function traceTimelineHref(traceId: string, cursor: string): string {
   return `/audit/${encodeURIComponent(traceId)}?${new URLSearchParams({ cursor }).toString()}`;
+}
+
+async function findTraceSummary(traceId: string): Promise<TraceSummary | null> {
+  try {
+    const search = await refSearch(traceId);
+    return search.traces.find((trace) => trace.trace_id === traceId) ?? null;
+  } catch (error) { unstable_rethrow(error);
+    return null;
+  }
 }
 
 // ─── Event status → Endorse variant ──────────────────────────────────────────
@@ -94,35 +109,6 @@ function redactSecrets(data: Record<string, unknown>): Record<string, unknown> {
 
 function collectPivotIds(envelope: TimelineEnvelope, key: "grant_id" | "run_id"): string[] {
   return Array.from(new Set(envelope.events.flatMap((e) => (e[key] ? [e[key] as string] : []))));
-}
-
-// ─── Surface: server unreachable ──────────────────────────────────────────────
-
-function TraceServerUnreachable({ rsUrl }: { rsUrl: string }) {
-  return (
-    <Sheet>
-      <SheetHead>
-        <SheetTitle as="h2">Reference server unreachable</SheetTitle>
-      </SheetHead>
-      <SheetBody>
-        <Body>
-          The dashboard could not reach its PDPP authorization server at <Typed as="code">{rsUrl}</Typed>. It recovers
-          as soon as the server responds again.
-        </Body>
-        <ul className="pdpp-caption mt-3 grid gap-1" style={{ color: "var(--color-muted-foreground)" }}>
-          <li>Confirm the PDPP service is running in your deployment.</li>
-          <li>Check deployment logs for a startup error, then restart the PDPP service.</li>
-          <li>
-            Open{" "}
-            <a className="underline underline-offset-2" href="/deployment" style={{ color: "var(--color-foreground)" }}>
-              Deployment readiness
-            </a>{" "}
-            once the server is reachable.
-          </li>
-        </ul>
-      </SheetBody>
-    </Sheet>
-  );
 }
 
 // ─── Timeline Table ───────────────────────────────────────────────────────────
@@ -167,19 +153,27 @@ function padIndex(n: number): string {
   return String(n + 1).padStart(3, "0");
 }
 
+function relativeTime(value: string | null | undefined): string {
+  if (!value) {
+    return "Time not available";
+  }
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "Time not available" : formatRelative(date, Date.now());
+}
+
 function EventTableRow({ event, index }: { event: SpineEvent; index: number }) {
   const endorseStatus = eventEndorseStatus(event.status);
   return (
     <TableRow>
       <TableCell>
-        <TypedSm style={{ color: "var(--color-muted-foreground)" }}>{padIndex(index)}</TypedSm>
+        <TypedSm className="text-muted-foreground">{padIndex(index)}</TypedSm>
       </TableCell>
       <TableCell>
         <Typed as="code" id={event.event_id}>
           {event.event_type}
         </Typed>
         <br />
-        <TypedSm style={{ color: "var(--color-muted-foreground)" }}>
+        <TypedSm className="text-muted-foreground">
           {event.actor_type}/{event.actor_id}
           {event.stream_id ? ` · ${event.stream_id}` : ""}
         </TypedSm>
@@ -188,22 +182,22 @@ function EventTableRow({ event, index }: { event: SpineEvent; index: number }) {
         <Endorse label={event.status ?? "—"} status={endorseStatus} />
       </TableCell>
       <TableCell>
-        <TypedSm style={{ color: "var(--color-muted-foreground)" }}>
-          {event.occurred_at ? `${event.occurred_at.replace("T", " ").slice(0, 19)}Z` : "—"}
+        <TypedSm className="text-muted-foreground">
+          {relativeTime(event.occurred_at)}
         </TypedSm>
       </TableCell>
       <TableCell>
         <details>
-          <summary className="pdpp-caption" style={{ color: "var(--color-muted-foreground)", cursor: "pointer" }}>
-            data
+          <summary className="pdpp-caption cursor-pointer text-muted-foreground">
+            Event data
           </summary>
+          {/* Capped to the screen so a long payload scrolls inside its own box at 390px. */}
           <pre
-            className="pdpp-caption mt-1 overflow-x-auto"
+            className="pdpp-caption mt-1 max-w-[calc(100vw-3rem)] overflow-x-auto font-mono"
             style={{
               background: "var(--color-card)",
-              border: "1px solid var(--color-border)",
-              fontFamily: "var(--font-mono)",
-              padding: "calc(var(--spacing) * 2)",
+              border: "var(--scale-1) solid var(--color-border)",
+              padding: "var(--scale-8)",
             }}
           >
             {JSON.stringify(redactSecrets(event.data), null, 2)}
@@ -223,14 +217,14 @@ function ProgressGroupTableRow({ events, startIndex }: { events: SpineEvent[]; s
   return (
     <TableRow>
       <TableCell>
-        <TypedSm style={{ color: "var(--color-muted-foreground)" }}>
+        <TypedSm className="text-muted-foreground">
           {padIndex(startIndex)}–{padIndex(startIndex + events.length - 1)}
         </TypedSm>
       </TableCell>
       <TableCell>
         <Typed as="code">run.progress_reported</Typed>
         <br />
-        <TypedSm style={{ color: "var(--color-muted-foreground)" }}>
+        <TypedSm className="text-muted-foreground">
           {events.length.toLocaleString()} reports · {typeof last.data?.message === "string" ? last.data.message : "—"}
         </TypedSm>
       </TableCell>
@@ -238,14 +232,13 @@ function ProgressGroupTableRow({ events, startIndex }: { events: SpineEvent[]; s
         <Endorse label="progress" status="continuous" />
       </TableCell>
       <TableCell>
-        <TypedSm style={{ color: "var(--color-muted-foreground)" }}>
-          {first.occurred_at ? first.occurred_at.slice(0, 19).replace("T", " ") : "—"} →{" "}
-          {last.occurred_at ? last.occurred_at.slice(0, 19).replace("T", " ") : "—"}
+        <TypedSm className="text-muted-foreground">
+          {relativeTime(first.occurred_at)} → {relativeTime(last.occurred_at)}
         </TypedSm>
       </TableCell>
       <TableCell>
         <details>
-          <summary className="pdpp-caption" style={{ color: "var(--color-muted-foreground)", cursor: "pointer" }}>
+          <summary className="pdpp-caption cursor-pointer text-muted-foreground">
             {events.length.toLocaleString()} individual reports
           </summary>
           <ol className="mt-2" style={{ listStyle: "none", padding: 0 }}>
@@ -274,13 +267,23 @@ export default async function TraceDetailPage({
   const rsUrl = `${getAsInternalUrl()}/_ref/traces/${encodeURIComponent(traceId)}`;
 
   let envelope: TimelineEnvelope | null;
+  let matchedTrace: TraceSummary | null = null;
   try {
-    envelope = await getTraceTimeline(traceId, { cursor });
+    const [timeline, traceSummary] = await Promise.all([getTraceTimeline(traceId, { cursor }), findTraceSummary(traceId)]);
+    envelope = timeline;
+    matchedTrace = traceSummary;
   } catch (err) {
     if (err instanceof ReferenceServerUnreachableError) {
+      const desktop = isManagedDesktopHost(null);
       return (
         <RecordroomShellWithPalette>
-          <TraceServerUnreachable rsUrl={getAsInternalUrl()} />
+          <ServerUnreachableView
+            appVersion={getProductIdentity().version}
+            desktop={desktop}
+            launchId={process.env.PDPP_DESKTOP_LAUNCH_ID ?? ""}
+            restartViaNavigation={process.env.PDPP_DESKTOP_RESTART_VIA_NAVIGATION === "1"}
+            url={desktop ? "" : getAsInternalUrl()}
+          />
         </RecordroomShellWithPalette>
       );
     }
@@ -300,6 +303,13 @@ export default async function TraceDetailPage({
   const runIds = collectPivotIds(envelope, "run_id");
 
   const overall = traceOverall(events);
+  const readFacts = traceEntryReadFacts(events, !(cursor || envelope.truncated));
+  const { actor: appWord, kind: firstKind, title } = traceEntryTitle(
+    first,
+    readFacts,
+    traceAppName(matchedTrace)
+  );
+  const what = firstKind === "Data read" ? readFacts ?? "Data read" : firstKind;
 
   // Load-more
   const loadMoreHref =
@@ -313,21 +323,23 @@ export default async function TraceDetailPage({
 
   return (
     <RecordroomShellWithPalette>
-      {/* ─── Breadcrumb ─── */}
-      <nav aria-label="Breadcrumb" className="pdpp-caption mb-6" style={{ color: "var(--color-muted-foreground)" }}>
-        <a href="/audit" style={{ color: "inherit" }}>
-          Audit
-        </a>
-        <span aria-hidden="true" style={{ margin: "0 calc(var(--spacing) * 2)" }}>
-          /
-        </span>
-        <span style={{ color: "var(--color-foreground)" }}>Trace</span>
-      </nav>
-
+      <TechnicalPage intro={title} title="Technical details for this activity" trail={navTrail("/audit", { label: "Technical details" })}>
+      <Sheet className="mb-6">
+        <SheetBody>
+          <KV>
+            {appWord ? <KVRow k="App">{appWord}</KVRow> : null}
+            <KVRow k="What">{what}</KVRow>
+            <KVRow k="When">{first ? relativeTime(first.occurred_at) : "Time not available"}</KVRow>
+          </KV>
+        </SheetBody>
+      </Sheet>
+      <details className="mb-6">
+        <summary className="cursor-pointer text-sm">Technical details</summary>
+        <div className="pt-4">
       {/* ─── Identity sheet ─── */}
       <Sheet className="mb-6">
         <SheetHead>
-          <SheetTitle as="h1">Trace</SheetTitle>
+          <SheetTitle as="h2">Trace information</SheetTitle>
           <SheetSerial>
             <CopyMono text={traceId} />
           </SheetSerial>
@@ -346,22 +358,20 @@ export default async function TraceDetailPage({
               <Endorse label={overall.label} status={overall.status} />
             </KVRow>
             {first?.grant_id ? (
-              <KVRow k="grant">
+              <KVRow k="App access">
                 <a
-                  className="pdpp-typed"
+                  className="pdpp-typed text-foreground"
                   href={`/grants/${encodeURIComponent(first.grant_id)}`}
-                  style={{ color: "var(--color-foreground)" }}
                 >
-                  {first.grant_id} →
+                  View app access →
                 </a>
               </KVRow>
             ) : null}
             {first?.run_id ? (
               <KVRow k="run">
                 <a
-                  className="pdpp-typed"
+                  className="pdpp-typed text-foreground"
                   href={`/syncs/${encodeURIComponent(first.run_id)}`}
-                  style={{ color: "var(--color-foreground)" }}
                 >
                   {first.run_id} →
                 </a>
@@ -382,21 +392,19 @@ export default async function TraceDetailPage({
 
       {/* ─── Pivot links ─── */}
       {grantIds.length > 0 || runIds.length > 0 ? (
-        <div className="mb-6" style={{ display: "flex", flexWrap: "wrap", gap: "calc(var(--spacing) * 2)" }}>
+        <div className="mb-6" style={{ display: "flex", flexWrap: "wrap", gap: "var(--scale-8)" }}>
           {grantIds.map((id) => (
             <a
-              className="pdpp-caption"
+              className="pdpp-caption border border-border text-foreground"
               href={`/grants/${encodeURIComponent(id)}`}
               key={`grant:${id}`}
               style={{
                 alignItems: "center",
-                border: "1px solid var(--color-border)",
-                color: "var(--color-foreground)",
                 display: "inline-flex",
-                padding: "var(--spacing) calc(var(--spacing) * 2.5)",
+                padding: "var(--scale-4) var(--scale-10)",
               }}
             >
-              grant{" "}
+              App access{" "}
               <Typed as="code" className="ml-1">
                 {id}
               </Typed>{" "}
@@ -405,15 +413,13 @@ export default async function TraceDetailPage({
           ))}
           {runIds.map((id) => (
             <a
-              className="pdpp-caption"
+              className="pdpp-caption border border-border text-foreground"
               href={`/syncs/${encodeURIComponent(id)}`}
               key={`run:${id}`}
               style={{
                 alignItems: "center",
-                border: "1px solid var(--color-border)",
-                color: "var(--color-foreground)",
                 display: "inline-flex",
-                padding: "var(--spacing) calc(var(--spacing) * 2.5)",
+                padding: "var(--scale-4) var(--scale-10)",
               }}
             >
               run{" "}
@@ -430,13 +436,13 @@ export default async function TraceDetailPage({
       <ProtocolSurface className="mb-6">
         <header className="mb-3 flex items-baseline justify-between gap-4">
           <Eyebrow as="h2">Timeline</Eyebrow>
-          <Caption style={{ color: "var(--color-muted-foreground)" }}>
+          <Caption className="text-muted-foreground">
             {envelope.truncated ? `page · ${events.length} of ${envelope.event_count}` : `${events.length} events`}
           </Caption>
         </header>
 
         {events.length === 0 ? (
-          <Caption style={{ color: "var(--color-muted-foreground)" }}>No events on this page.</Caption>
+          <Caption className="text-muted-foreground">No events on this page.</Caption>
         ) : (
           <Table cols="3rem 1fr 8rem 13rem 6rem">
             <TableHeaderRow>
@@ -459,11 +465,7 @@ export default async function TraceDetailPage({
           <div className="pdpp-caption mt-4" style={{ display: "flex", justifyContent: "flex-end" }}>
             <a
               href={loadMoreHref}
-              style={{
-                color: "var(--color-muted-foreground)",
-                textDecoration: "underline",
-                textUnderlineOffset: "2px",
-              }}
+              className="text-muted-foreground underline underline-offset-2"
             >
               load more timeline events →
             </a>
@@ -478,25 +480,28 @@ export default async function TraceDetailPage({
         </Eyebrow>
         <Sheet>
           <SheetBody>
-            <pre className="pdpp-caption overflow-x-auto" style={{ fontFamily: "var(--font-mono)" }}>
+            <pre className="pdpp-caption overflow-x-auto font-mono">
               {cliCommand}
             </pre>
           </SheetBody>
         </Sheet>
-        <Caption className="mt-2" style={{ color: "var(--color-muted-foreground)" }}>
+        <Caption className="mt-2 text-muted-foreground">
           Requires{" "}
           <OpenExternalLink
             href="https://www.npmjs.com/package/@pdpp/cli"
-            style={{ textDecoration: "underline", textUnderlineOffset: "2px" }}
+            className="underline underline-offset-2"
           >
             @pdpp/cli
           </OpenExternalLink>{" "}
           on PATH. Set <Typed as="code">PDPP_OWNER_SESSION_COOKIE</Typed> when owner auth is enabled.
         </Caption>
-        <Caption className="mt-1 break-all" style={{ color: "var(--color-muted-foreground)" }}>
+        <Caption className="mt-1 break-all text-muted-foreground">
           raw: <Typed as="code">{rsUrl}</Typed>
         </Caption>
       </ProtocolSurface>
+        </div>
+      </details>
+      </TechnicalPage>
     </RecordroomShellWithPalette>
   );
 }

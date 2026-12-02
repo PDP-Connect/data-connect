@@ -43,6 +43,7 @@ import { admitOwnerRunConnection, isExpectedMissingConnectorInstance } from "./s
 import { getDefaultSchedulerStore } from "./stores/scheduler-store.ts";
 import type { StaticSecretCredentialStore } from "./stores/static-secret-run-credentials.ts";
 import {
+  buildSchedulerPushText,
   createWebPushSubscriptionStore,
   fanoutEscalationWebPush,
   fanoutPendingInteractionWebPush,
@@ -65,6 +66,7 @@ interface Logger {
 
 interface Controller {
   awaitRun: (runId: string) => Promise<string>;
+  blobUploadCredentialHooks?: SchedulerOptions["blobUploadCredentialHooks"];
   browserSurfaceLeaseManager?: {
     isManagedConnector: (connectorId: string) => boolean;
   };
@@ -88,6 +90,7 @@ interface Controller {
 }
 
 interface ManagedRunHandle {
+  readonly checkpoint_summary?: Record<string, unknown> | null;
   readonly connector_error?: Record<string, unknown> | null;
   readonly failure_reason?: string | null;
   readonly known_gaps?: readonly Record<string, unknown>[] | null;
@@ -308,16 +311,6 @@ function relevantAttentionRecord(records: readonly Parameters<typeof isAttention
   return null;
 }
 
-function interactionDisplayName(interaction: Interaction): string {
-  if (typeof interaction.connector_display_name === "string" && interaction.connector_display_name.trim()) {
-    return interaction.connector_display_name.trim();
-  }
-  if (typeof interaction.connector_id === "string" && interaction.connector_id.trim()) {
-    return interaction.connector_id.trim();
-  }
-  return "Connector";
-}
-
 // Reports one skipped schedule row at the level its cause deserves. A schedule
 // row naming a connection that no longer exists is expected and fully handled —
 // the row is skipped and the scheduler keeps running — so it reports at debug
@@ -388,7 +381,7 @@ async function projectEscalation(
     if (summary) {
       return {
         connectionUrl: `/sources/${encodeURIComponent(summary.connection_id || routeId)}`,
-        connectorDisplayName: summary.display_name || summary.connector_display_name || connectorId,
+        connectorDisplayName: buildSchedulerPushText({ connector_display_name: summary.connector_display_name, connector_id: connectorId }).connectorDisplayName,
         renderedVerdict:
           summary.rendered_verdict && typeof summary.rendered_verdict === "object" ? summary.rendered_verdict : null,
       };
@@ -408,6 +401,25 @@ type ConnectorPathResolver = (
   options?: { priorityClass: "background" }
 ) => string | null | Promise<string | null>;
 
+/** Both managed adapters preserve the controller's runtime facts without minting a connector error. */
+export function projectManagedRuntimeFailure(
+  terminalData: Record<string, unknown>,
+  connectorError: object | null
+) {
+  const runtimeFailure = terminalData.runtime_failure;
+  return {
+    failure_message: typeof terminalData.failure_message === "string" ? terminalData.failure_message : null,
+    failure_reason: typeof terminalData.reason === "string" ? terminalData.reason : null,
+    runtime_retryable:
+      connectorError === null &&
+      runtimeFailure &&
+      typeof runtimeFailure === "object" &&
+      typeof (runtimeFailure as { retryable?: unknown }).retryable === "boolean"
+        ? (runtimeFailure as { retryable: boolean }).retryable
+        : null,
+  };
+}
+
 function projectManagedControllerTerminalRun(
   handle: ManagedRunHandle,
   terminalStatus: string,
@@ -417,19 +429,38 @@ function projectManagedControllerTerminalRun(
     terminalEvent?.data && typeof terminalEvent.data === "object"
       ? (terminalEvent.data as Record<string, unknown>)
       : {};
+  // The runtime writes the connector error to the terminal event as flat
+  // `connector_error_*` fields, never as a nested `connector_error` object, so
+  // the object form below is `null` for every real run. Carry ONLY the code
+  // from the flat form: the streak walk (`scheduler-backoff.ts`) needs it to
+  // recognize a certified stream-scoped failure. `message` and `retryable`
+  // stay absent on purpose; adding them would change which managed failures
+  // `shouldRetryRunFailure` retries in-tick, which is out of scope here.
+  const connectorErrorCode =
+    typeof terminalData.connector_error_code === "string" && terminalData.connector_error_code.length > 0
+      ? terminalData.connector_error_code
+      : null;
   const connectorError =
     terminalData.connector_error && typeof terminalData.connector_error === "object"
       ? (terminalData.connector_error as ConnectorError)
+      : connectorErrorCode === null
+        ? null
+        : ({ code: connectorErrorCode } as ConnectorError);
+  // Same flat-field shape for the checkpoint outcome: the runtime reports it as
+  // `checkpoint_commit_status`; scheduler records read `commit_status`.
+  const checkpointSummary =
+    typeof terminalData.checkpoint_commit_status === "string"
+      ? { commit_status: terminalData.checkpoint_commit_status }
       : null;
-  const failureReason = typeof terminalData.reason === "string" ? terminalData.reason : null;
   const knownGaps = Array.isArray(terminalData.known_gaps)
     ? terminalData.known_gaps.filter((gap): gap is Record<string, unknown> => Boolean(gap && typeof gap === "object"))
     : [];
   const terminalReason =
     typeof terminalData.terminal_reason === "string" ? (terminalData.terminal_reason as TerminalReason) : null;
   return {
+    checkpoint_summary: checkpointSummary,
     connector_error: connectorError,
-    failure_reason: failureReason,
+    ...projectManagedRuntimeFailure(terminalData, connectorError),
     known_gaps: knownGaps,
     run_id: handle.run_id,
     status: terminalStatus,
@@ -605,6 +636,7 @@ export function createReferenceSchedulerManager({
         : runtimeContext.referenceBaseUrl;
     const schedulerRsUrl = "selfCallRsUrl" in runtimeContext ? runtimeContext.selfCallRsUrl : runtimeContext.rsUrl;
     scheduler = createScheduler({
+      ...(controller.blobUploadCredentialHooks ? { blobUploadCredentialHooks: controller.blobUploadCredentialHooks } : {}),
       admitRunConnection: async ({ connectorId, connectorInstanceId, ownerSubjectId: requestedOwnerSubjectId }) => {
         if (typeof requestedOwnerSubjectId !== "string" || requestedOwnerSubjectId.trim().length === 0) {
           throw new Error("scheduler ownerSubjectId is required for connection admission");
@@ -820,7 +852,7 @@ export function createReferenceSchedulerManager({
       },
       onInteraction: async (interaction: unknown) => {
         const interactionRecord: Interaction = isRecord(interaction) ? interaction : {};
-        const connectorDisplayName = interactionDisplayName(interactionRecord);
+        const connectorDisplayName = buildSchedulerPushText(interactionRecord, interactionRecord).connectorDisplayName;
         const runId = typeof interactionRecord.run_id === "string" ? interactionRecord.run_id : null;
         if (runId) {
           try {

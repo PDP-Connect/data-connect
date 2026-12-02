@@ -1,6 +1,11 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { parseFeedRole } from "@pdpp/connector-protocol";
+
+import type { FilterField } from "./client-request-filters.ts";
+import { resolveConfiguredExpandLimits } from "./record-expand-helpers.ts";
+
 /**
  * Stream schema capability introspection.
  *
@@ -13,7 +18,7 @@
  * inputs. It does NOT own the complete protocol/runtime implementation of field
  * types or aggregation operators: a genuinely NEW aggregation operator also
  * touches validation (connector-manifest-validation.ts) and execution
- * (record-aggregation.js, records.js). What lands ENTIRELY here is a change to how
+ * (records.js). What lands ENTIRELY here is a change to how
  * existing capabilities are PROJECTED into responses.
  *
  * Invariant: pure schema analysis — capability projection is centralised here.
@@ -54,6 +59,7 @@ interface ExpandCapability {
 }
 interface StreamGrant {
   fields?: string[];
+  filter_fields?: Record<string, FilterField>;
   grantStreams?: Array<{ name: string }>;
 }
 interface CapabilityContext {
@@ -65,8 +71,9 @@ interface CapabilityContext {
   semanticFields: Set<string>;
 }
 
-function hasObjectEntries(value: unknown): boolean {
-  return Boolean(value && typeof value === "object" && !Array.isArray(value) && Object.keys(value).length > 0);
+function rangeOperatorsFor(rangeFilters: Record<string, string[]>, field: string): string[] | null {
+  const operators = rangeFilters[field];
+  return Array.isArray(operators) && operators.length > 0 ? operators : null;
 }
 
 function getNonNullSchemaTypes(schema: Schema | null | undefined): Set<string> {
@@ -157,15 +164,52 @@ function buildFieldAggregationCapabilities(
 // presentation type/role, and the exact/range/lexical/semantic/aggregation
 // capability flags are all derived here byte-for-byte as before. Separated from the
 // Object.entries traversal so the per-field shape has a single-entry surface.
+// Filter capabilities come from the current declaration for an owner read,
+// from the grant's frozen `filter_fields` for a 0.2.0 client grant, and are
+// absent for any other client grant, whose reads reject filters.
+type FilterCapabilitySource = "declared" | Record<string, FilterField> | null;
+
+function buildFilterCapabilities(
+  field: string,
+  schema: Schema,
+  rangeOperators: string[] | null,
+  granted: boolean,
+  source: FilterCapabilitySource
+): Record<string, unknown> {
+  if (source === null) {
+    return {};
+  }
+  if (source === "declared") {
+    return {
+      exact_filter: buildFieldCapabilityFlag({ declared: isExactFilterableSchema(schema), granted }),
+      range_filter: buildFieldCapabilityFlag({
+        declared: Boolean(rangeOperators),
+        granted,
+        operators: rangeOperators || undefined,
+      }),
+    };
+  }
+  const frozen = Object.hasOwn(source, field) ? source[field] : undefined;
+  return {
+    ...(frozen ? { filter_type: frozen.type } : {}),
+    exact_filter: buildFieldCapabilityFlag({ declared: Boolean(frozen), granted }),
+    range_filter: buildFieldCapabilityFlag({
+      declared: Boolean(frozen?.range.length),
+      granted,
+      operators: frozen?.range ?? [],
+    }),
+  };
+}
+
 function buildFieldCapabilityEntry(
   field: string,
   schema: Schema,
   ctx: CapabilityContext,
-  advertiseFilterCapabilities: boolean
+  filterSource: FilterCapabilitySource
 ): [string, Record<string, unknown>] {
   const { grantedFields, rangeFilters, fieldDeclarations, lexicalFields, semanticFields, aggregations } = ctx;
   const granted = !grantedFields || grantedFields.has(field);
-  const rangeOperators = Array.isArray(rangeFilters[field]) ? rangeFilters[field] : null;
+  const rangeOperators = rangeOperatorsFor(rangeFilters, field);
   // Optional declared presentation type, sourced either from the JSON
   // Schema extension (`schema.properties[field].x_pdpp_type`) or from a
   // sandbox-shaped field declaration (`fields[]` or `schema.fields[]`,
@@ -190,6 +234,8 @@ function buildFieldCapabilityEntry(
     field,
     {
       ...(declaredType ? { type: declaredType } : {}),
+      ...(typeof schema?.x_pdpp_currency === "string" ? {currency: schema.x_pdpp_currency} : {}),
+      ...(typeof schema?.x_pdpp_currency_field === "string" ? {currency_field: schema.x_pdpp_currency_field} : {}),
       ...(declaredRole ? { role: declaredRole } : {}),
       aggregation: buildFieldAggregationCapabilities(aggregations, field, granted),
       granted,
@@ -202,19 +248,7 @@ function buildFieldCapabilityEntry(
         declared: semanticFields.has(field),
         granted,
       }),
-      ...(advertiseFilterCapabilities
-        ? {
-            exact_filter: buildFieldCapabilityFlag({
-              declared: isExactFilterableSchema(schema),
-              granted,
-            }),
-            range_filter: buildFieldCapabilityFlag({
-              declared: Boolean(rangeOperators),
-              granted,
-              operators: rangeOperators || undefined,
-            }),
-          }
-        : {}),
+      ...buildFilterCapabilities(field, schema, rangeOperators, granted, filterSource),
     },
   ];
 }
@@ -263,10 +297,10 @@ export function buildFieldCapabilities(
     rangeFilters,
     semanticFields,
   };
-  const advertiseFilterCapabilities = streamGrant === null;
+  const filterSource: FilterCapabilitySource = streamGrant === null ? "declared" : (streamGrant.filter_fields ?? null);
   return Object.fromEntries(
     Object.entries(properties).map(([field, schema]) =>
-      buildFieldCapabilityEntry(field, schema, fieldCapabilityContext, advertiseFilterCapabilities)
+      buildFieldCapabilityEntry(field, schema, fieldCapabilityContext, filterSource)
     )
   );
 }
@@ -300,7 +334,8 @@ function resolveExpandRelationReachability(
 // capability and its backing relationship. The closure environment that used to
 // be captured implicitly (the relationship map + the reachability sets) is now
 // passed EXPLICITLY, so this is a pure function of its inputs. Returns null when
-// no relationship backs the capability (the caller filters those out).
+// no relationship backs the capability or its configured limits are
+// invalid (the caller filters those out).
 function buildExpandCapabilityEntry(
   capability: ExpandCapability,
   relationships: Map<string, Relationship>,
@@ -308,7 +343,8 @@ function buildExpandCapabilityEntry(
   manifestStreamNames: Set<string> | null
 ): Record<string, unknown> | null {
   const relationship = relationships.get(capability.name);
-  if (!relationship) {
+  // A relation a read would reject for its configured limits is not offered.
+  if (!relationship || resolveConfiguredExpandLimits(capability) === null) {
     return null;
   }
   const targetStream = relationship.stream;
@@ -346,6 +382,16 @@ function buildExpandCapabilityEntry(
   return entry;
 }
 
+// Emit one `expand_capabilities` entry per enabled parent-stream relation (a
+// `query.expand[]` capability backed by a `relationships[]` declaration),
+// including relations whose target stream is unreadable under the current
+// request. Declared-but-unreadable relations stay visible with `usable: false`
+// and a `reason` enum value so a console can tell "no relation declared" apart
+// from "relation declared but not readable here".
+//
+// `manifestStreamNames`, when provided, is the set of streams the loaded
+// manifest declares; a relation pointing at a stream outside that set is
+// surfaced as `related_stream_unknown` rather than silently dropped.
 export function buildExpandCapabilities(
   manifestStream: ManifestStream,
   streamGrant: StreamGrant | null = null,
@@ -378,21 +424,35 @@ export function buildStreamDiscoveryCapabilities({
   stream: ManifestStream;
 }): Record<string, unknown> {
   const encodedStream = encodeURIComponent(stream.name);
-  const rangeFilters = stream.query?.range_filters;
-  const expand = stream.query?.expand;
-  const aggregations = stream.query?.aggregations;
-  const hasAggregations = hasObjectEntries(aggregations);
+  const fields = Object.keys(stream.schema?.properties ?? {});
+  const rangeFilters = stream.query?.range_filters ?? {};
+  const aggregations = stream.query?.aggregations ?? {};
+  // Count is stream-wide; the remaining operators must map to a detailed field capability.
+  const hasAggregations = aggregations.count === true || fields.some((field) =>
+    Object.values(buildFieldAggregationCapabilities(aggregations, field, true)).some(
+      (flag) => (flag as Record<string, unknown>).usable === true
+    )
+  );
+  const hasExpand = Array.isArray(stream.query?.expand) &&
+    buildExpandCapabilities(stream).some((entry) => entry.usable === true);
 
   return {
     aggregate: hasAggregations,
     aggregate_url: hasAggregations ? buildDiscoveryUrl(`/v1/streams/${encodedStream}/aggregate`, connectorId) : null,
     changes_since: true,
     exact_filters: true,
-    expand: Array.isArray(expand) && expand.length > 0,
+    expand: hasExpand,
     metadata_url: buildDiscoveryUrl(`/v1/streams/${encodedStream}`, connectorId),
-    range_filters: hasObjectEntries(rangeFilters),
+    range_filters: fields.some((field) => rangeOperatorsFor(rangeFilters, field) !== null),
     records: true,
     records_url: buildDiscoveryUrl(`/v1/streams/${encodedStream}/records`, connectorId),
     stream_metadata: true,
   };
+}
+
+/** Authored placement, separate from grant and query capabilities. */
+export function buildStreamDisplay(stream: { display?: unknown }) {
+  const display = stream.display as { feed_role?: unknown } | undefined;
+  const feed_role = parseFeedRole(display?.feed_role);
+  return feed_role ? { feed_role } : undefined;
 }

@@ -40,13 +40,14 @@
  *   14.35 — restart + drift: backend identity change → stale, rebuild restores
  */
 
+import { FIXTURE_PUBLISHER } from "./helpers/fixture-source-declaration.ts";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { readPolyfillManifests } from "@pdpp/polyfill-connectors/manifests";
+import { readShippedManifests } from "./helpers/shipped-manifests.ts";
 import { canonicalConnectorKeyFromManifest } from "../server/connector-key.ts";
 import { getDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
@@ -156,7 +157,7 @@ const MANIFEST_A = {
     declaration_version: "semantic-a-test-declaration-v1",
     display: { name: "Semantic A" },
     protocol_version: "0.1.0",
-    publisher: { id: "https://pdpp.dev/reference-implementation" },
+    publisher: { id: FIXTURE_PUBLISHER },
     source: { id: SEMANTIC_A_SOURCE_ID, kind: "connector" as const },
     streams: [] as unknown[],
   },
@@ -249,7 +250,7 @@ const MANIFEST_B = {
     declaration_version: "semantic-b-test-declaration-v1",
     display: { name: "Semantic B" },
     protocol_version: "0.1.0",
-    publisher: { id: "https://pdpp.dev/reference-implementation" },
+    publisher: { id: FIXTURE_PUBLISHER },
     source: { id: SEMANTIC_B_SOURCE_ID, kind: "connector" as const },
     streams: [] as unknown[],
   },
@@ -1238,6 +1239,12 @@ test("next_cursor round-trips within a session (owner)", async () => {
       "semantic cursors have a distinct prefix to prevent cross-surface reuse"
     );
 
+    const stored = isPostgresStorageBackend()
+      ? (await postgresQuery<{ query: string }>("SELECT query_digest AS query FROM semantic_search_snapshots")).rows
+      : getDb().prepare("SELECT query_digest AS query FROM semantic_search_snapshots").all<{ query: string }>();
+    assert.ok(stored.length > 0);
+    assert.ok(stored.every((row) => row.query !== "common query term"), "snapshot must not retain submitted query");
+
     const page1 = await fetchJson(
       `${rsUrl}/v1/search/semantic?q=${q}&limit=2&cursor=${encodeURIComponent(String(page0Body.next_cursor))}`,
       { headers: { Authorization: `Bearer ${ownerToken}` } }
@@ -2092,7 +2099,7 @@ test("backend identity change flips index_state to stale until rebuild restores"
 // coverage reaches existing records without connector re-ingest.
 
 function loadShippedManifest(name: string): Record<string, unknown> {
-  const entry = readPolyfillManifests().find((candidate) => candidate.file === name);
+  const entry = readShippedManifests().find((candidate) => candidate.file === name);
   if (!entry) {
     throw new Error(`no polyfill manifest found for ${name}`);
   }
@@ -2101,6 +2108,8 @@ function loadShippedManifest(name: string): Record<string, unknown> {
 
 function stripSemanticFields(manifest: Record<string, unknown>): Record<string, unknown> {
   const copy = JSON.parse(JSON.stringify(manifest));
+  // Different content is a different declaration revision (PDPP Core §5).
+  copy.version = `${String(copy.version)}-stripped`;
   for (const streamRaw of asArray(copy.streams)) {
     const stream = asRecord(streamRaw);
     const search = asRecord(asRecord(stream.query).search);

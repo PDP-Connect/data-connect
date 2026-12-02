@@ -1,0 +1,765 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import { recordCountLabel } from "./record-count-label.ts";
+import { substituteCommandTemplate } from "../../../lib/pdpp-cli-command.ts";
+import { keptSecretWord, savedSecretNoun, savedSecretUpdateLabel } from "./saved-secret-words.ts";
+import { EMPTY_FIRST_SYNC_CHECK, RETRY_AFTER_FAILURE_LABEL, resolveSyncCause, unknownSyncStop, type SyncCause } from "./sync-cause.ts";
+import { formatSourceRowSchedule, isScheduled, lastSuccessfulSync, sourceHasSynced } from "./schedule-words.ts";
+import { personDay } from "../history/day-cut.ts";
+import { formatLocalTime } from "../settings/plain-text.ts";
+import { formatConnectorKeyForDisplay, formatRelative, stripConnectorPackageSuffix } from "@pdpp/display";
+import type { RefConnectorSummary, RefRequiredAction } from "./ref-client.ts";
+import type { StreamManifestEntry } from "@pdpp/display";
+import { sourceRecordLabel, sourceRecordLabelInSentence } from "./source-record-label.ts";
+import { summarizeOutboxStallRemediation } from "./connection-evidence.ts";
+import { isConnectorNotInstalled } from "./connector-implementation.ts";
+import { projectSourceActionability } from "./source-actionability.ts";
+import { isActiveConnectorRunSummaryStatus } from "./connector-run-summary-status.ts";
+
+export type SourceStatusRow =
+  | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12
+  | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 | 22 | 23 | 24;
+export type SourceStatusTone = "plain" | "attention" | "accent" | "faint";
+export type SourceStatusActionKind =
+  | "continue_setup"
+  | "set_up_again"
+  | "install"
+  | "review_setup"
+  | "retry_first_sync"
+  | "review_result"
+  | "server_cta"
+  | "resume"
+  | "repair_sign_in"
+  | "repair_credential"
+  | "sync_now"
+  | "view_device";
+
+export interface SourceStatusAction {
+  kind: SourceStatusActionKind;
+  label: string;
+  filled: boolean;
+  retryOlderItems?: true;
+}
+
+export interface SourceStatusWords {
+  row: SourceStatusRow;
+  words: string;
+  tone: SourceStatusTone;
+  action: SourceStatusAction | null;
+  /** True when the shared answer offers a next step for the person. */
+  needsYou: boolean;
+}
+
+const FINAL_STOP = /\.$/;
+const POSSESSIVE_LABEL_PREFIX = /^your\s+/i;
+export const AUTOMATIC_SYNC_OFF = "Automatic sync is off";
+
+type MatchedStatus = Omit<SourceStatusWords, "needsYou"> & { sentence: SourceStateSentence; problem: boolean; /** The owner must act, whether or not this page has an action to offer for it. */ needsOwner?: boolean };
+
+export interface SourceAnswer extends SourceStatusWords { sentence: SourceStateSentence; problem: boolean }
+
+/** A sentence for the data source's own page. `slot` names a fact only the page holds. */
+export interface SourceStateSentence {
+  text: string;
+  slot: "what_is_kept_and_what_set_up_again_does" | "what_you_can_do" | null;
+}
+
+export interface SourceStatusOptions {
+  /** Set from a separate schedule read when attempted. Otherwise use the schedule in the current summary. */
+  scheduleConfirmed?: boolean;
+  now: Date;
+  /**
+   * Whether the data source's own page has an address where the person can
+   * update its sign-in. Only that page knows (it reads the connector's setup
+   * needs). Elsewhere, a paused archive uses the shared "Continue" label and
+   * links to the page, which then decides.
+   */
+  offset?: number;
+  pendingDetails?: boolean;
+  signInRepairAvailable?: boolean;
+  /** The manifest's credential kind: a saved username and password is signed in with again; any other saved secret is a key. */
+  credentialKind?: string | null;
+  /** The manifest's streams, so a record kind has the same name here as on the source page. */
+  streams?: readonly StreamManifestEntry[];
+}
+
+export function connectedAccountCountWords(count: number): string {
+  return `${count} connected`;
+}
+
+/** The label of the step that leads to the sync where a security code is entered. */
+export const ENTER_THE_CODE = "Enter the code";
+
+/** The label of the step that shows what to do at the computer that holds the data. Short: it must fit a row beside the row menu. */
+export const DEVICE_STEPS_LABEL = "What to do";
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** One form for "when" on every page: the relative form ("10 days ago"), as the Recent syncs list uses. */
+function formatWhen(value: string | null, now: Date, _offset = -now.getTimezoneOffset()): string | null {
+  if (!value) return null;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return null;
+  return date.getTime() > now.getTime() ? "just now" : formatRelative(date, now.getTime());
+}
+
+function action(kind: SourceStatusActionKind, label: string, filled: boolean): SourceStatusAction {
+  return { kind, label, filled };
+}
+
+function ownerAction(source: RefConnectorSummary): RefRequiredAction | null {
+  return source.rendered_verdict?.required_actions.find((item) => item.audience === "owner") ?? null;
+}
+
+function canStartSync(source: RefConnectorSummary): boolean {
+  return source.source_kind !== "local_device" &&
+    source.source_kind !== "manual" &&
+    !isConnectorNotInstalled(source) &&
+    source.status !== "paused" &&
+    source.status !== "revoked" &&
+    source.source_visibility !== "setup_failed" &&
+    !source.revoked_at;
+}
+
+/** The one rule for "the owner must do this": the status table marks a required action filled; an optional one (Sync now, View this device, Review result) is not. */
+export function actionIsRequired(action: SourceStatusAction | null): boolean {
+  return action?.filled === true;
+}
+
+function syncAction(source: RefConnectorSummary): SourceStatusAction | null {
+  if (source.source_kind === "local_device") return action("view_device", "View this device", false);
+  return canStartSync(source) ? action("sync_now", "Sync now", false) : null;
+}
+
+function retryAfterFailure(source: RefConnectorSummary, filled = true): SourceStatusAction | null {
+  return canStartSync(source) ? action("sync_now", RETRY_AFTER_FAILURE_LABEL, filled) : null;
+}
+
+export function sourceNeverConnected(source: RefConnectorSummary): boolean {
+  return source.source_visibility === "setup_failed";
+}
+
+// These are the two exact CTAs authored only by the unmeasured-completeness
+// branch in runtime/rendered-verdict.ts. Unknown or changed server copy stays
+// on the maintainer path; never infer this exception from code_fix alone.
+function onlyUnmeasuredCompleteness(source: RefConnectorSummary): boolean {
+  const actions = source.rendered_verdict?.required_actions ?? [];
+  const item = actions[0];
+  return Boolean(lastSuccessfulSync(source)) &&
+    (!source.last_run || ["succeeded", "completed", "success", "succeeded_with_gaps"].includes(source.last_run.status)) &&
+    actions.length === 1 &&
+    item?.audience === "maintainer" && item.kind === "code_fix" && !item.terminal &&
+    item.satisfied_when.kind === "none" && item.surface?.kind === "maintainer" &&
+    (item.cta === "Some data from this source isn't being measured yet" ||
+      item.cta === "Some data from this source ended before it could be measured, and this one-time import will not run again");
+}
+
+/** The one sentence for a copy DataConnect cannot yet check. The list row says "Synced {when}" only. */
+export const UNMEASURED_CAVEAT = "DataConnect can't yet tell whether it got everything. Nothing for you to do.";
+
+/** The sentence for a source whose last copy is old. Says "a refresh is due" only when a schedule is on. */
+function refreshRow(source: RefConnectorSummary, name: string, when: string | null, now: Date): MatchedStatus {
+  const syncedClause = when ? `Last synced ${when}.` : "";
+  if (!isScheduled(source.schedule ?? null)) {
+    const text = `${when ? `${syncedClause} ` : ""}DataConnect checks ${name} only when you ask.`;
+    return { row: 17, words: text, tone: "plain", action: syncAction(source), sentence: { text, slot: null }, problem: false };
+  }
+  // Only a next check the server named, and that its scheduler will run, is promised.
+  const nextDue = source.schedule?.ineligibility_reason ? null : Date.parse(source.schedule?.next_due_at ?? "");
+  if (nextDue !== null && nextDue > now.getTime()) {
+    const next = `Next sync ${formatRelative(new Date(nextDue), now.getTime())}`;
+    return { row: 17, words: when ? `${next} · last synced ${when}` : next, tone: "plain", action: syncAction(source), sentence: { text: `${next}.${when ? ` ${syncedClause}` : ""}`, slot: null }, problem: false };
+  }
+  const cadence = formatSourceRowSchedule(source.schedule ?? null);
+  const cadenceClause = cadence === "—" ? "" : `It should sync ${cadence.charAt(0).toLowerCase()}${cadence.slice(1)}.`;
+  return { row: 17, words: when ? (when.endsWith(" ago") ? `Hasn’t synced in ${when.slice(0, -4)}` : `Last synced ${when}`) : "Hasn’t synced yet", tone: "plain", action: syncAction(source), sentence: { text: `${when ? `${syncedClause} ` : ""}${cadenceClause}`.trim() || "Hasn’t synced yet.", slot: null }, problem: false };
+}
+
+export const REINSTALL_SOURCE = "Reinstall";
+
+export function connectorReinstallWords(name: string, installedFilesInvalid = false): string {
+  const installAgain = `${name} needs to be installed again before it can sync.`;
+  return installedFilesInvalid ? `DataConnect couldn't verify the installed files for ${name}. ${installAgain}` : installAgain;
+}
+
+function syncingStatus(startedAt: string | null, now: Date): MatchedStatus {
+  const started = startedAt ? formatWhen(startedAt, now) : null;
+  return {
+    row: 11,
+    words: "Syncing now",
+    tone: "accent",
+    action: null,
+    sentence: { text: `Syncing now.${started ? ` Started ${started}.` : ""}`, slot: null },
+    problem: false,
+  };
+}
+
+function lifecycleRow(
+  source: RefConnectorSummary,
+  projection: ReturnType<typeof projectSourceActionability>,
+  options: SourceStatusOptions
+): MatchedStatus | null {
+  const {signInRepairAvailable} = options;
+  const name = stripConnectorPackageSuffix(source.connector_display_name || formatConnectorKeyForDisplay(source.connector_id));
+  const when = formatWhen(lastSuccessfulSync(source), options.now, options.offset);
+  if (projection.renderedStatus.kind === "archived") return { row: 1, words: "Archived", tone: "faint", action: null , sentence: { text: "Archived. It no longer syncs. Your records are kept.", slot: null }, problem: false };
+  if (projection.renderedStatus.kind === "setup_failed") {
+    const text = sourceNeverConnected(source) ? `${name} was never connected.` : "Setup was never completed.";
+    return {row:2,needsOwner:false,words:text,tone:"faint",action:action("continue_setup","Set up again",true),sentence:{text,slot:null},problem:true};
+  }
+  if (projection.revoked) return { row: 3, words: "Disconnected", tone: "faint", action: action("set_up_again", "Set up again", false) , sentence: { text: "Disconnected. Your records stay.", slot: null }, problem: false };
+  if (isConnectorNotInstalled(source)) {
+    const state = source.connector_implementation?.state;
+    if (state === "restoring") {
+      const text = `Restoring the ${name} connection…`;
+      return { row: 4, words: text, tone: "faint", action: null, sentence: { text, slot: null }, problem: false };
+    }
+    let text = connectorReinstallWords(name);
+    if (state === "not_published") {
+      text = `${name} can't sync in this version of DataConnect yet. Your records are kept.`;
+    } else if (state === "catalog_unavailable") {
+      text = `${name} can't sync while DataConnect can't check the connector catalog. Your records are kept.`;
+    }
+    const installAction = state === "not_installed" ? action("install", REINSTALL_SOURCE, true) : null;
+    return { row: 4, words: text, tone: state === "not_published" ? "plain" : "attention", action: installAction, sentence: { text, slot: null }, problem: true };
+  }
+
+  const resolver = source.owner_state?.resolver;
+  const lastRun = source.last_run;
+  const activeRun = lastRun && isActiveConnectorRunSummaryStatus(lastRun.status);
+  const requiredAction = ownerAction(source);
+  // The server names the pending step in the health conditions (AttentionClear
+  // with reason otp_required). A code is a step for the person, not a failure.
+  const waitingForCode = resolver === "needs_owner" && requiredAction?.surface?.kind === "provider_interaction" &&
+    requiredAction.target?.kind === "sync" &&
+    Boolean(source.connection_health.conditions?.some(condition =>
+      condition.type === "AttentionClear" && condition.reason === "otp_required" && condition.status !== "true"));
+  const waitingOnActiveRun = waitingForCode && requiredAction.target?.run_id === lastRun?.run_id;
+  if (!projection.paused && activeRun && !waitingOnActiveRun) {
+    return syncingStatus(lastRun.started_at ?? null, options.now);
+  }
+
+  switch (source.terminal_setup_disposition) {
+    case "unverified_missing_counts": {
+      const serverAction = ownerAction(source);
+      const renderableServerAction = serverAction && serverAction.satisfied_when.kind !== "none";
+      const fallbackAction = source.source_kind === "local_device"
+        ? syncAction(source)
+        : source.status === "paused"
+          ? action("resume", "Resume", false)
+          : syncAction(source);
+      const firstSyncAction = fallbackAction?.kind === "sync_now"
+        ? { ...fallbackAction, label: "Try again" }
+        : fallbackAction;
+      return {
+        row: 5,
+        words: firstSyncWords.noneConfirmed(name),
+        tone: "attention",
+        action: renderableServerAction
+          ? action("review_setup", "Review setup", true)
+          : firstSyncAction ? { ...firstSyncAction, filled: true } : null,
+      sentence: { text: firstSyncWords.noneConfirmed(name), slot: "what_you_can_do" }, problem: true };
+    }
+    case "unverified_zero":
+      return { row: 6, words: firstSyncWords.noneConfirmed(name), tone: "attention", action: action("retry_first_sync", "Try again", true) , sentence: { text: `${firstSyncWords.noneConfirmed(name)} ${EMPTY_FIRST_SYNC_CHECK}`, slot: "what_you_can_do" }, problem: true };
+    case "verified_empty":
+      return { row: 7, words: firstSyncWords.empty(name).replace(FINAL_STOP, ""), tone: "plain", action: action("review_result", "Review result", false) , sentence: { text: firstSyncWords.empty(name), slot: "what_you_can_do" }, problem: false };
+  }
+
+  if (projection.paused) {
+    // A recovered archive usually has no sign-in on this server, so resuming it
+    // alone makes the next sync fail. Updating the sign-in resumes it too (the
+    // server resumes a paused archive when it saves the sign-in). Resume is the
+    // next step only when there is no sign-in to update.
+    const pausedAction = source.source_kind === "local_device"
+      ? action("view_device", "View this device", false)
+      : source.source_binding_kind === "historical_archive"
+        ? signInRepairAvailable === false
+          ? action("resume", "Resume", false)
+          : action("repair_credential", "Resume", false)
+        : action("resume", "Resume", false);
+    return { row: 10, words: "Paused", tone: "faint", action: pausedAction , sentence: { text: source.source_kind === "local_device" ? `Paused on ${source.local_device_progress?.device_name ?? "the computer that holds this data"}. Resume it there.` : source.status === "paused" ? `Paused. Your records${options.signInRepairAvailable ? ` and ${keptSecretWord(options.credentialKind)}` : ""} are kept.${when ? ` Last synced ${when}.` : ""}` : `${AUTOMATIC_SYNC_OFF}.${when ? ` Last synced ${when}.` : ""}`, slot: null }, problem: false };
+  }
+  if (resolver === "needs_owner" && requiredAction?.kind === "retry_gap") {
+    const olderItems = olderItemsStatus(source, options, name);
+    if (olderItems && (olderItems.problem || automaticRetry(source, options.now))) {
+      return olderItems;
+    }
+  }
+  if (resolver === "needs_owner") {
+    const surface = requiredAction?.surface?.kind;
+    // A collector on another computer owns this data: its answer is the
+    // device sentence and next step even when the server names no owner step.
+    const isDevice = surface === "local_device" || source.source_kind === "local_device";
+    if (isDevice && source.local_device_progress?.records_pending === 0) {
+      return { row: 20, words: "No records are waiting to be sent", tone: "plain", action: null , sentence: { text: "No records are waiting to be sent.", slot: null }, problem: false };
+    }
+    const unknownStep = !waitingForCode && surface === "provider_interaction" && (!requiredAction?.target || requiredAction.cta === "Complete the requested action");
+    const devicePending = source.local_device_progress?.records_pending;
+    const deviceName = source.local_device_progress?.device_name;
+    const deviceHasSteps = Boolean(requiredAction?.remediation?.commands.some(command=>substituteCommandTemplate(command.command_template,{connectionId:source.connection_id,connectorId:source.connector_id,sourceInstanceId:source.local_device_progress?.source_instance_id ?? null,providerUrl:null}) !== null)) ||
+      (!requiredAction?.remediation && summarizeOutboxStallRemediation(source.connection_health, source.local_device_progress) !== null);
+    const deviceText = deviceHasSteps && typeof devicePending === "number" && devicePending > 0
+      ? `The computer that holds this data${deviceName ? ` (${deviceName})` : ""} could not send ${devicePending.toLocaleString()} record${devicePending === 1 ? "" : "s"}.`
+      : `Open DataConnect on ${deviceName ?? "the computer that holds this data"} and look for a message about ${name}.`;
+    let sentence: string;
+    let words: string;
+    if (waitingForCode) {
+      sentence = `${name} is waiting for a security code.`;
+      words = sentence;
+    } else if (isDevice) {
+      sentence = deviceText;
+      words = typeof devicePending === "number" && devicePending > 0
+        ? deviceText.replace(FINAL_STOP, "") : "Needs attention on your device";
+    } else if (unknownStep || !requiredAction) {
+      sentence = unknownSyncStop(name);
+      words = sentence;
+    } else if (surface === "browser_session") {
+      sentence = `${name} needs you to sign in again.`;
+      words = "Needs you to sign in again";
+    } else if (surface === "stored_credential") {
+      const secret = savedSecretNoun(options.credentialKind);
+      sentence = `${name} needs its saved ${secret} updated.`;
+      words = `Needs its saved ${secret} updated`;
+    } else {
+      sentence = `${name} is waiting for you to finish a step.`;
+      words = surface === "provider_interaction" ? "Waiting for you to finish a step" : "Needs you";
+    }
+    return {
+      row: 8,
+      needsOwner: true,
+      words,
+      sentence: {text:sentence,slot:null}, problem:true,
+      tone: "attention",
+      action: waitingForCode ? action("server_cta", ENTER_THE_CODE, true) : isDevice ? (deviceHasSteps ? action("server_cta", DEVICE_STEPS_LABEL, true) : null) : unknownStep || !requiredAction ? (canStartSync(source) ? action("sync_now", "Try again", true) : null) : requiredAction ? action("server_cta", surface === "stored_credential" ? savedSecretUpdateLabel(options.credentialKind) : requiredAction.cta, true) : null,
+    };
+  }
+  if (resolver === "setup_in_progress") {
+    return { row: 9, words: "Setup in progress", tone: "attention", action: action("continue_setup", "Continue setup", true) , sentence: { text: "Setup is in progress.", slot: null }, problem: true };
+  }
+  return null;
+}
+
+function fallbackPillRow(source: RefConnectorSummary, options: SourceStatusOptions): MatchedStatus | null {
+  const name = stripConnectorPackageSuffix(source.connector_display_name || formatConnectorKeyForDisplay(source.connector_id));
+  const label = source.rendered_verdict?.pill.label;
+  if (!label) return null;
+  const when = formatWhen(lastSuccessfulSync(source), options.now, options.offset);
+  const withWhen = (prefix: string) => when ? `${prefix} · last synced ${when}` : prefix;
+  if (label === "Missing optional data") return { row: 14, words: withWhen("Some optional data is missing"), tone: "plain", action: null , sentence: { text: `${(withWhen("Some optional data is missing")) .replace(FINAL_STOP, "")}.`, slot: null }, problem: true };
+  if (label === "Some records stuck") return { row: 15, words: withWhen("Some records are stuck"), tone: "plain", action: null , sentence: { text: `${(withWhen("Some records are stuck")) .replace(FINAL_STOP, "")}.`, slot: null }, problem: true };
+  if (label === "Missing data" || label === "Can't collect") return { row: 16, words: withWhen("Trouble syncing"), tone: "plain", action: null , sentence: { text: withWhen("Trouble syncing"), slot: null }, problem: true };
+  if (label === "Import complete") return { row: 18, words: when ? `Imported ${when}` : "Imported", tone: "plain", action: null , sentence: { text: `${when ? `Imported ${when}` : "Imported"}. This was a one-time import; it does not sync on its own.`, slot: null }, problem: false };
+  if (label === "Needs refresh") return refreshRow(source, name, when, options.now);
+  if (label === "Not measured") {
+    if (sourceHasSynced(source)) return { row: 21, words: when ? `Synced ${when}` : "Synced", tone: "plain", action: null , sentence: { text: `Synced${when ? ` ${when}` : ""}.`, slot: null }, problem: false };
+    return { row: 23, words: source.source_kind === "manual" ? "Nothing imported yet" : "Not synced yet", tone: "plain", action: syncAction(source) , sentence: { text: source.source_kind === "manual" && !lastSuccessfulSync(source) ? "Nothing imported yet. Add an export to copy your records." : `${(source.source_kind === "manual" ? "Nothing imported yet" : "Not synced yet") .replace(FINAL_STOP, "")}.`, slot: null }, problem: false };
+  }
+  if (label === "Healthy" || label === "Collected, not independently checked") {
+    return { row: 20, words: when ? `Synced ${when}` : "Synced", tone: "plain", action: null , sentence: { text: source.local_device_progress?.records_pending === 0 && source.owner_state?.resolver === "needs_owner" ? "No records are waiting to be sent." : `Synced${when ? ` ${when}` : ""}.${source.connection_health.lateness?.state === "late" || source.connection_health.lateness?.state === "overdue" ? " The next sync is late." : ""}`, slot: null }, problem: false };
+  }
+  return { row: 23, words: "Status not available", tone: "faint", action: null , sentence: { text: source.source_kind === "manual" && !lastSuccessfulSync(source) ? "Nothing imported yet. Add an export to copy your records." : `${("Status not available") .replace(FINAL_STOP, "")}.`, slot: null }, problem: false };
+}
+
+/**
+ * The answer for a failed last run, or a run that finished with gaps, from that run's own
+ * cause (the failure, or the gaps' causes). With
+ * `any` false it answers only when the cause is a step for the person or an
+ * unavailable service (the cases the server's maintainer verdict gets wrong).
+ */
+/** The credential kind a manifest declares for saved sign-in details, if any. */
+export function manifestCredentialKind(manifest: { setup?: unknown } | null | undefined): string | null {
+  const setup = manifest?.setup;
+  if (typeof setup !== "object" || setup === null || !("credential_capture" in setup)) return null;
+  const capture = setup.credential_capture;
+  if (typeof capture !== "object" || capture === null) return null;
+  // The server reads `kind` first, then `credential_kind` (polyfill-connectors-runtime.ts).
+  for (const field of ["kind", "credential_kind"] as const) {
+    const value = field in capture ? (capture as Record<string, unknown>)[field] : undefined;
+    if (typeof value === "string" && value !== "") return value;
+  }
+  return null;
+}
+
+/** A rejected saved secret: "a key" unless the connector saves a username and password (the same rule first sync uses). */
+function savedKeyRejected(source: RefConnectorSummary, options: SourceStatusOptions, cause: { credentialRejected?: boolean }): boolean {
+  return cause.credentialRejected === true && source.source_binding_kind === "static_secret" && options.credentialKind !== "username_password";
+}
+
+/** A schedule is intent. Older items also need a dispatch time still in the future. */
+function automaticRetry(source: RefConnectorSummary, olderItemsAt?: Date): boolean {
+  const { schedule } = source;
+  if (schedule?.enabled !== true || schedule.effective_mode !== "automatic" ||
+      schedule.human_attention_needed || schedule.ineligibility_reason) {
+    return false;
+  }
+  const backoff = schedule.scheduler_backoff;
+  if (olderItemsAt) {
+    const nextRun = backoff?.next_run_at ?? schedule.next_due_at;
+    return backoff?.recommended_health_state !== "blocked" &&
+      Date.parse(nextRun ?? "") > olderItemsAt.getTime();
+  }
+  return backoff?.backoff_applied === true && backoff.recommended_health_state === "cooling_off";
+}
+
+function retryingStatus(source: RefConnectorSummary, options: SourceStatusOptions, name: string, olderItems = false, cause?: string): MatchedStatus {
+  if (olderItems) {
+    const words = "Up to date. A few older items are still being copied.";
+    return { row: 12, words, tone: "plain", action: null, sentence: { text: words, slot: null }, problem: false };
+  }
+  const when = formatWhen(lastSuccessfulSync(source), options.now, options.offset);
+  const sentence = backoffSentence(source, options, name, cause);
+  const words = cause ? sentence : when ? `Trying again on its own · last synced ${when}` : "Trying again on its own";
+  return { row: 12, words, tone: "plain", action: null, sentence: { text: sentence, slot: null }, problem: true };
+}
+
+function failedRunAnswer(source: RefConnectorSummary, options: SourceStatusOptions, name: string, any = false): MatchedStatus | null {
+  const run = source.last_run;
+  if (!run) {
+    return null;
+  }
+  const failed = run.status === "failed";
+  // A run that finished with gaps has no failure, but each gap carries its own cause.
+  const gaps = Array.isArray(run.known_gaps) ? run.known_gaps : [];
+  if (!failed && gaps.length === 0) {
+    return null;
+  }
+  const cause = failed
+    ? resolveSyncCause({ reason: run.failure_reason ?? run.terminal_reason, connector_error: run.connector_error }, name)
+    : resolveSyncCause({ connector_error: gaps }, name);
+  if (failed && !cause.known) {
+    const schedule = source.schedule;
+    const next = schedule?.scheduler_backoff?.next_run_at ?? schedule?.next_due_at;
+    const scheduled = schedule?.enabled === true && schedule.effective_mode === "automatic" && !schedule.human_attention_needed && !schedule.ineligibility_reason && Date.parse(next ?? "") > options.now.getTime();
+    const needsOwner = source.source_work === "needs_owner";
+    // The third failed scheduled check: the schedule is still armed, so the row says what happened
+    // instead of promising another check. With no successful sync there is no time to name.
+    const armed = schedule?.enabled === true && schedule.effective_mode === "automatic" && !schedule.human_attention_needed && !schedule.ineligibility_reason;
+    const thirdFailure = armed && (source.scheduled_failure_streak ?? 0) >= 3;
+    const lastSynced = lastSuccessfulSync(source);
+    const synced = lastSynced !== null && !Number.isNaN(Date.parse(lastSynced));
+    const sentence = thirdFailure && synced
+      ? `${name} has not synced since ${formatLocalTime(lastSynced, { now: options.now.getTime() })}. The last 3 checks did not finish.`
+      : thirdFailure
+        ? `${name} has not synced yet. The last 3 checks did not finish.`
+        : `${cause.sentence}${scheduled ? " DataConnect will try again at the next check." : ""}`;
+    return { needsOwner, row: 16, words: sentence, tone: "plain", action: canStartSync(source) ? action("sync_now", RETRY_AFTER_FAILURE_LABEL, needsOwner) : null, sentence: { text: sentence, slot: null }, problem: true };
+  }
+  if (!(failed && any || cause.needsPerson || cause.unavailable)) {
+    return null;
+  }
+  const savedKey = savedKeyRejected(source, options, cause);
+  const sentence = savedKey ? `${name} no longer accepts the saved key.` : cause.sentence;
+  // A slow-down has no authored action; its retry is offered but optional and never needs the person.
+  const label = savedKey ? "Enter the key again" : cause.action ?? (cause.slowDown ? RETRY_AFTER_FAILURE_LABEL : null);
+  if (!cause.needsPerson && automaticRetry(source)) {
+    return retryingStatus(source, options, name, false, cause.known ? sentence : undefined);
+  }
+  return { needsOwner: cause.needsPerson || (failed && canStartSync(source) && !cause.slowDown) ? true : undefined, row: 16, words: sentence, tone: cause.action === "Sign in again" ? "attention" : "plain", action: label && canStartSync(source) ? action(cause.action === "Sign in again" ? "repair_sign_in" : "sync_now", label, !cause.slowDown) : null, sentence: { text: sentence, slot: null }, problem: true };
+}
+
+const GAP_CONDITIONS = ["retryable_gap", "terminal_gap", "gaps", "partial"];
+
+/** "Friends", "Friends and Games", "Friends, Games and Level". */
+function joinNames(names: readonly string[]): string {
+  return names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}
+
+function notCopiedKinds(source: RefConnectorSummary): string[] {
+  return [...new Set((source.collection_report ?? []).filter(entry => GAP_CONDITIONS.includes(entry.coverage_condition)).map(entry => entry.stream))];
+}
+
+/** The recognized cause the partial sync's gaps name, if any. */
+function partialCause(source: RefConnectorSummary, name: string): SyncCause | null {
+  const kinds = notCopiedKinds(source);
+  const gaps = (Array.isArray(source.last_run?.known_gaps) ? source.last_run?.known_gaps ?? [] : [])
+    .filter(gap => typeof gap === "object" && gap !== null && "stream" in gap && kinds.includes(String((gap as { stream: unknown }).stream)));
+  const cause = gaps.length > 0 ? resolveSyncCause({ connector_error: gaps }, name) : null;
+  return cause?.known === true ? cause : null;
+}
+
+/** Some record kinds did not come at the last sync: which ones, why when known, and what happens next. */
+function didNotComeRow(source: RefConnectorSummary, options: SourceStatusOptions, name: string): MatchedStatus | null {
+  const kinds = notCopiedKinds(source);
+  if (kinds.length === 0) {
+    return null;
+  }
+  const labels = kinds.map(kind => sourceRecordLabelInSentence(kind, options.streams));
+  const known = partialCause(source, name);
+  const head = `Not copied: ${joinNames(labels)}.`;
+  const words = known ? `${head} ${known.sentence}` : head;
+  if (known?.needsPerson && known.action === "Sign in again") {
+    const savedKey = savedKeyRejected(source, options, known);
+    return { needsOwner: true, row: 16, words, tone: "attention", action: canStartSync(source) ? action("repair_sign_in", savedKey ? "Enter the key again" : "Sign in again", true) : null, sentence: { text: words, slot: null }, problem: true };
+  }
+  if (automaticRetry(source)) {
+    return retryingStatus(source, options, name, false, known?.sentence);
+  }
+  return { row: 16, words, tone: "plain", action: retryAfterFailure(source, !known?.slowDown), sentence: { text: words, slot: null }, problem: true };
+}
+
+function olderItemsStatus(source: RefConnectorSummary, options: SourceStatusOptions, name: string): MatchedStatus | null {
+  if (!canStartSync(source) || source.last_run?.status === "failed") {
+    return null;
+  }
+  const gaps = (source.collection_report ?? []).filter(entry => GAP_CONDITIONS.includes(entry.coverage_condition));
+  const exhausted = gaps.filter(entry => entry.detail_gap_retry === "exhausted");
+  if (exhausted.length > 0) {
+    const maintainerAction = source.rendered_verdict?.required_actions.find(item => item.kind === "code_fix");
+    if (maintainerAction && (
+      maintainerAction.affects.length === 0 ||
+      maintainerAction.affects.some(stream => !exhausted.some(entry => entry.stream === stream))
+    )) {
+      return null;
+    }
+    const nouns = exhausted.map(({ stream }) => {
+      const label = options.streams?.find(entry => entry.name === stream)?.display?.label;
+      const noun = label?.trim().replace(POSSESSIVE_LABEL_PREFIX, "") ?? "";
+      return noun.charAt(0).toLowerCase() + noun.slice(1);
+    });
+    const noun = nouns.every(Boolean) ? joinNames([...new Set(nouns)]) : "items";
+    const words = `Some older ${noun} could not be copied.`;
+    return {
+      row: 16, words, tone: "plain", problem: true,
+      action: { ...action("sync_now", RETRY_AFTER_FAILURE_LABEL, true), retryOlderItems: true },
+      sentence: { text: words, slot: null },
+    };
+  }
+  if (gaps.length > 0 && gaps.every(entry => entry.coverage_condition === "retryable_gap" && entry.detail_gap_retry === "pending")) {
+    const lateness = source.connection_health.lateness?.state;
+    if (lastSuccessfulSync(source) && lateness !== "late" && lateness !== "overdue" && automaticRetry(source, options.now)) {
+      return retryingStatus(source, options, name, true);
+    }
+    const words = "A few older items have not been copied yet.";
+    return { row: 16, words, tone: "plain", action: null, sentence: { text: words, slot: null }, problem: false };
+  }
+  return null;
+}
+
+function matchSourceStatus(source: RefConnectorSummary, options: SourceStatusOptions): MatchedStatus {
+  const name = stripConnectorPackageSuffix(source.connector_display_name || formatConnectorKeyForDisplay(source.connector_id));
+  const projection = projectSourceActionability(source);
+  const lifecycle = lifecycleRow(source, projection, options);
+  if (lifecycle) {
+    return lifecycle;
+  }
+
+  const resolver = source.owner_state?.resolver;
+  const when = formatWhen(lastSuccessfulSync(source), options.now, options.offset);
+  const withWhen = (prefix: string) => when ? `${prefix} · last synced ${when}` : prefix;
+
+  if (resolver === "owner_paused") {
+    const reattachAction = source.rendered_verdict?.required_actions.find((item) => item.kind === "reattach_schedule");
+    const ownerPausedAction = source.source_kind === "local_device"
+      ? action("view_device", "View this device", false)
+      : reattachAction
+        ? action("server_cta", reattachAction.cta, false)
+        : null;
+    return { row: 10, words: withWhen(AUTOMATIC_SYNC_OFF), tone: "faint", action: ownerPausedAction , sentence: { text: source.source_kind === "local_device" ? `Paused on ${source.local_device_progress?.device_name ?? "the computer that holds this data"}. Resume it there.` : source.status === "paused" ? `Paused. Your records${options.signInRepairAvailable ? ` and ${keptSecretWord(options.credentialKind)}` : ""} are kept.${when ? ` Last synced ${when}.` : ""}` : `${AUTOMATIC_SYNC_OFF}.${when ? ` Last synced ${when}.` : ""}`, slot: null }, problem: false };
+  }
+  if (resolver === "blocked_maintainer") {
+    if (onlyUnmeasuredCompleteness(source)) {
+      return { row: 13, words: `Synced${when ? ` ${when}` : ""}`, tone: "plain", action: null , sentence: { text: `Synced${when ? ` ${when}` : ""}.`, slot: null }, problem: false };
+    }
+    // The server blames the program for every failed run it cannot classify.
+    // When the run's own cause is a step for the person or an unavailable
+    // service, say that; only an unclassified cause keeps the maintainers.
+    const known = failedRunAnswer(source, options, name);
+    if (known) {
+      return known;
+    }
+    const olderItems = olderItemsStatus(source, options, name);
+    if (olderItems?.action?.retryOlderItems) {
+      return olderItems;
+    }
+    if (source.last_run?.status === "failed" && automaticRetry(source)) {
+      return retryingStatus(source, options, name);
+    }
+    const stopped = unknownSyncStop(name);
+    return { row: 13, words: stopped, tone: "plain", action: source.last_run?.status !== "failed" && source.rendered_verdict?.required_actions.some(item => item.audience !== "owner") ? null : retryAfterFailure(source), sentence: { text: stopped, slot: null }, problem: true };
+  }
+  if (source.last_run?.status === "failed") {
+    return failedRunAnswer(source, options, name, true)!;
+  }
+  // A sign-in the person must redo outranks a generic cooldown.
+  const gap = didNotComeRow(source, options, name);
+  if (gap?.needsOwner) {
+    return gap;
+  }
+  const olderItems = olderItemsStatus(source, options, name);
+  if (olderItems) {
+    return olderItems;
+  }
+  if (automaticRetry(source)) {
+    // The partial sync's recognized cause, when it has one, is the answer; a gap-less retry is the generic one.
+    return gap ?? retryingStatus(source, options, name);
+  }
+  if (resolver === "system_degraded" && source.rendered_verdict?.pill.label === "Needs refresh") {
+    // Nothing stopped: the last copy is old.
+    return refreshRow(source, name, when, options.now);
+  }
+  if (resolver === "system_degraded") {
+    const label = source.rendered_verdict?.pill.label;
+    // The run may name a cause even when the server did not.
+    if (label !== "Missing optional data" && label !== "Some records stuck") {
+      const known = failedRunAnswer(source, options, name);
+      if (known) {
+        return known;
+      }
+    }
+    // A recognized partial cause (for example a slow-down) outranks the generic degraded words and their filled retry.
+    if (gap && partialCause(source, name)) {
+      return gap;
+    }
+    let base = unknownSyncStop(name);
+    if (label === "Missing optional data") {
+      base = "Some optional data is missing";
+    } else if (label === "Some records stuck") {
+      base = "Some records are stuck";
+    }
+    return { row: label === "Missing optional data" ? 14 : label === "Some records stuck" ? 15 : 16, words: base === unknownSyncStop(name) ? base : withWhen(base), tone: "plain", action: label !== "Missing optional data" && label !== "Some records stuck" && !source.rendered_verdict?.required_actions.some(item => item.audience !== "owner") && canStartSync(source) ? action("sync_now", "Try again", true) : null , sentence: { text: base === unknownSyncStop(name) ? base : `${base}.${when ? ` Last synced ${when}.` : ""}`, slot: null }, problem: true };
+  }
+  if (resolver === "refresh_due") {
+    return refreshRow(source, name, when, options.now);
+  }
+  if (gap) {
+    return gap;
+  }
+  if (resolver === "healthy") {
+    if (options.pendingDetails || source.connection_health.detail_gap_backlog?.pending || source.collection_report?.some(entry=>entry.pending_detail_gaps>0)) {
+      const text=`Synced${when ? ` ${when}` : ""}. Still checking a few things.`;
+      return {row:20,words:text,tone:"plain",action:null,sentence:{text,slot:null},problem:false};
+    }
+    if (source.rendered_verdict?.pill.label === "Import complete") {
+      return { row: 18, words: when ? `Imported ${when}` : "Imported", tone: "plain", action: null , sentence: { text: `${when ? `Imported ${when}` : "Imported"}. This was a one-time import; it does not sync on its own.`, slot: null }, problem: false };
+    }
+    // "Up to date" needs all four facts. A healthy answer alone does not prove
+    // the data is current: a source that is late on its schedule is also healthy.
+    if (
+      source.rendered_verdict?.pill.label === "Healthy" &&
+      source.owner_state?.posture === "observed" &&
+      source.connection_health.lateness?.state === "on_time"
+    ) {
+      return { row: 19, words: when ? `Up to date · synced ${when}` : "Up to date", tone: "plain", action: null , sentence: { text: `Up to date.${when ? ` Synced ${when}.` : ""}`, slot: null }, problem: false };
+    }
+    return { row: 20, words: when ? `Synced ${when}` : "Synced", tone: "plain", action: null , sentence: { text: source.local_device_progress?.records_pending === 0 && source.owner_state?.resolver === "needs_owner" ? "No records are waiting to be sent." : `Synced${when ? ` ${when}` : ""}.${source.connection_health.lateness?.state === "late" || source.connection_health.lateness?.state === "overdue" ? " The next sync is late." : ""}`, slot: null }, problem: false };
+  }
+  if (resolver === "not_measured") {
+    if (sourceHasSynced(source)) return { row: 21, words: when ? `Synced ${when}` : "Synced", tone: "plain", action: null , sentence: { text: `Synced${when ? ` ${when}` : ""}.`, slot: null }, problem: false };
+    return { row: 22, words: source.source_kind === "manual" ? "Nothing imported yet" : "Not synced yet", tone: "plain", action: syncAction(source) , sentence: { text: source.source_kind === "manual" && !lastSuccessfulSync(source) ? "Nothing imported yet. Add an export to copy your records." : `${(source.source_kind === "manual" ? "Nothing imported yet" : "Not synced yet") .replace(FINAL_STOP, "")}.`, slot: null }, problem: false };
+  }
+
+  const fallback = fallbackPillRow(source, options);
+  if (fallback) {
+    if (!source.owner_state && fallback.row !== 23) return { ...fallback, row: 23 };
+    return fallback;
+  }
+  if (!source.owner_state && (source.status || source.source_visibility)) {
+    return { row: 23, words: "Status not available", tone: "faint", action: null , sentence: { text: source.source_kind === "manual" && !lastSuccessfulSync(source) ? "Nothing imported yet. Add an export to copy your records." : `${("Status not available") .replace(FINAL_STOP, "")}.`, slot: null }, problem: false };
+  }
+  return { row: 24, words: "Status not available", tone: "faint", action: null , sentence: { text: "Status not available.", slot: null }, problem: false };
+}
+
+/** Shared by Home’s count and rows, Data sources, and the source’s own page. */
+function sourceNeedsYou(status: MatchedStatus): boolean {
+  return status.needsOwner ?? actionIsRequired(status.action);
+}
+
+export function sourceAnswer(source: RefConnectorSummary, options: SourceStatusOptions): SourceAnswer {
+  const matched = matchSourceStatus(options.scheduleConfirmed === false ? { ...source, schedule: null } : source, options);
+  const { needsOwner: _needsOwner, ...rest } = matched;
+  return { ...rest, needsYou: sourceNeedsYou(matched) };
+}
+export function sourceStatusWords(source: RefConnectorSummary, options: SourceStatusOptions): SourceStatusWords {
+  const {sentence: _sentence, problem: _problem, ...status} = sourceAnswer(source, options);
+  return status;
+}
+export function isUpToDateRow(row: SourceStatusRow): boolean { return row === 19; }
+function backoffSentence(source: RefConnectorSummary, options: SourceStatusOptions, name: string, cause?: string): string {
+  const backoff = source.schedule?.scheduler_backoff;
+  const coming = backoff?.next_run_at && Date.parse(backoff.next_run_at) > options.now.getTime()+45_000 ? ` ${formatRelative(new Date(backoff.next_run_at), options.now.getTime())}` : "";
+  if (cause) return `${cause} DataConnect will try again on its own${coming}.`;
+  return backoff?.reason_class === "source_pressure" || backoff?.consecutive_failures === 0 ? `${name} asked DataConnect to slow down. It will try again on its own${coming}.` : `The last sync did not finish. DataConnect will try again on its own${coming}.`;
+}
+export interface SourceStateSentenceOptions extends SourceStatusOptions {
+  name: string;
+  deviceName?: string;
+  unsentRecords?: number;
+  pendingDetails?: boolean;
+}
+export function sourceStateSentence(source: RefConnectorSummary, options: SourceStateSentenceOptions): SourceStateSentence {
+  const progress = source.local_device_progress;
+  const enriched = options.deviceName || options.unsentRecords !== undefined ? {...source,local_device_progress:{last_heartbeat_at:null,last_heartbeat_status:null,last_ingest_at:null,source_count:0,...progress,device_name:progress?.device_name ?? options.deviceName,records_pending:progress?.records_pending ?? options.unsentRecords ?? null}} : source;
+  const answer = sourceAnswer(enriched, options);
+  return answer.sentence;
+}
+
+/** Copy for the verdict and next action after adding a data source. */
+export const firstSyncWords = {
+  ready: (name: string | null) => name ? `${name} records were copied.` : "Records were copied.",
+  partial: (name: string | null) => name ? `Some ${name} records were copied.` : "Some records were copied.",
+  nothingCopied: (name: string | null) => name ? `Nothing was copied from ${name}.` : "Nothing was copied.",
+  incomplete: (name: string | null) => name ? `Some ${name} records may be missing.` : "Some records may be missing.",
+  signInStep: "Step 1 of 2: sign in",
+  copying: (name: string | null) => name ? `Syncing ${name}.` : "Syncing.",
+  queued: (name: string | null) => name ? `Getting ready to sync ${name}.` : "Getting ready to sync.",
+  copiedBeforeStop: (count: number) => `${recordCountLabel(count)} ${count === 1 ? "was" : "were"} copied before you stopped.`,
+  noneConfirmedBeforeStop: "No records were confirmed before you stopped.",
+  leave: "You can leave this page. DataConnect will keep syncing.",
+  runningFor: (duration: string) => `Running for ${duration}.`,
+  soFar: "So far",
+  signedIn: "You’re signed in.",
+  finishSignIn: (name: string | null) => name ? `Finish signing in to ${name}` : "Finish signing in",
+  enterDetails: (name: string | null) => name ? `Enter your ${name} sign-in details` : "Enter your sign-in details",
+  empty: (name: string | null) => name ? `DataConnect checked ${name} and found no records. If you expected some, check that this is the account you meant.` : "DataConnect checked and found no records. If you expected some, check that this is the account you meant.",
+  unverifiedZero: "The sync finished with no records. DataConnect can’t tell whether there was nothing to copy or something went wrong. Trying again syncs once more.",
+  unverifiedNoCount: "The sync finished without saying how many records arrived, so DataConnect can’t tell whether anything did. Trying again syncs once more.",
+  noneConfirmed: (name: string | null) => name ? `No ${name} records were confirmed.` : "No records were confirmed.",
+  unavailable: (name: string | null) => name ? `We couldn’t show the ${name} result just now.` : "We couldn’t show the result just now.",
+  unavailableNote: "Your data source may still have synced.",
+  browserFailed: (name: string | null) => name ? `Couldn’t open the sign-in page for ${name}.` : "Couldn’t open the sign-in page.",
+  copyFailed: (name: string | null) => name ? `Couldn’t sync ${name}.` : "Couldn’t sync.",
+  stopped: (name: string | null) => name ? `You stopped syncing ${name}.` : "You stopped the sync.",
+  paused: (name: string | null) => name ? `${name} is paused.` : "Syncing is paused.",
+  disconnected: (name: string | null) => name ? `${name} was disconnected.` : "This data source was disconnected.",
+  serviceUnavailable: (name: string | null) => name ? `${name} didn’t respond.` : "The service didn’t respond.",
+  tryOnSchedule: (name: string | null) => name ? `DataConnect will try again when it next checks ${name}.` : "DataConnect will try again at the next scheduled sync.",
+  openRecords: "Open records",
+  viewSource: "View data source",
+  checkAgain: "Check again",
+  checkResult: "Check result",
+  retryFailed: "Couldn’t start the sync. Try again.",
+  startAgain: "Start again",
+  addAnother: "Add another data source",
+  dataSources: "Go to Data sources",
+  copied: "Copied",
+  missing: "Still missing",
+  unknownType: "Some records",
+  countMissing: (count: number) => `DataConnect couldn’t copy ${recordCountLabel(count)}.`,
+  countRejected: (count: number) => `DataConnect couldn’t save ${recordCountLabel(count)}.`,
+  unknownGap: "DataConnect couldn’t copy these records.",
+  unknownGaps: "Some records may be missing. DataConnect couldn’t tell which ones.",
+  continueSignIn: "Continue sign-in",
+  enterSignInDetails: "Enter sign-in details",
+  signInAgain: "Sign in again",
+  enterKeyAgain: "Enter key again",
+  importComplete: "Import complete.",
+  importAgain: "Import another file",
+  emptyImport: "No records were found in this file.",
+  chooseDifferentFile: "Choose a different file",
+  importUpdate: "To add more, import another export. Older and newer exports both work.",
+  resume: "Resume sync",
+  setUpAgain: "Set up again",
+  stopCopying: "Stop sync",
+  stoppedSetup: "You stopped setup.",
+  stopQuestion: (name: string | null) => name ? `Stop syncing ${name}?` : "Stop the sync?",
+  copyingProgress: "Syncing",
+  queuedProgress: "Getting ready",
+  browserBusy: "DataConnect was busy with another sign-in.",
+  connectApp: "Connect an app",
+  unknownStop: "DataConnect doesn’t know why it stopped. Trying again syncs once more.",
+} as const;
+export function sourcesNeedsLabel(count: number | null): string {
+  return count === null ? "Needs you" : `Needs you · ${count.toLocaleString("en-US")}`;
+}

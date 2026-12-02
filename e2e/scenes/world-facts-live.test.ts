@@ -1,0 +1,60 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * Reading facts must not change the world: two reads in a row, with nothing done in
+ * between, give the same facts. Starts one real world (server and console build), so it
+ * is skipped when the console is not built.
+ */
+
+import assert from "node:assert/strict"
+import { mkdirSync } from "node:fs"
+import { homedir } from "node:os"
+import { join } from "node:path"
+import { test } from "node:test"
+import { chromium } from "playwright"
+// @ts-expect-error: plain JavaScript module without types.
+import { runOwnedHarness } from "../harness.mjs"
+import { scenes } from "./scenes/index.ts"
+import { seedScene, signIn } from "./seed.ts"
+import { findChromium } from "./shoot.ts"
+import { consoleBuildId, releasePorts, repoRoot, startStack } from "./stack.ts"
+import { worldFacts } from "./world/facts.ts"
+
+process.env.TEST_TMPDIR ??= join(homedir(), ".tmp/dc-scenes-scratch")
+mkdirSync(process.env.TEST_TMPDIR, { recursive: true })
+
+test("two reads of facts in a row are identical", { skip: !consoleBuildId(repoRoot) && "no console build", timeout: 300_000 }, async () => {
+  const scene = scenes.find(item => item.id === "updates-ready-same-name")!
+  const browser = await chromium.launch({ executablePath: findChromium() })
+  try {
+    await runOwnedHarness(
+      async ({ root, launch, signal }: { root: string; launch: never; signal: AbortSignal }) => {
+        const stack = await startStack({ launch, root, signal })
+        try {
+          const owner = await browser.newContext()
+          await signIn(owner, stack)
+          const seeded = await seedScene(scene, stack, owner)
+          const first = await worldFacts(stack, owner.request, seeded.connections)
+          const second = await worldFacts(stack, owner.request, seeded.connections)
+          const { sceneTime: _a, ...one } = first
+          const { sceneTime: _b, ...two } = second
+          assert.deepEqual(two, one)
+          // The facts read what the steps made: two Steam sources, Steam installed at 1.0.0.
+          assert.ok(Array.isArray(one.sources) && one.sources.length === 2)
+          const steam = Array.isArray(one.connectors) ? one.connectors.find(item => item.connector === "steam") : undefined
+          assert.deepEqual((steam?.installed as { version: string }).version, "1.0.0")
+          assert.deepEqual(steam?.connectionRowsByStatus, { active: 2 })
+          await owner.close()
+        } finally {
+          for (const proxy of stack.proxies) await new Promise(done => (proxy as { server: { close: (cb: () => void) => void } }).server.close(() => done(null)))
+          releasePorts(stack.ports)
+        }
+        return 0
+      },
+      { timeoutMs: 240_000 }
+    )
+  } finally {
+    await browser.close()
+  }
+})
