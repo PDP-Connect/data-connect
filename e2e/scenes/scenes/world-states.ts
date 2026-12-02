@@ -78,13 +78,13 @@ export const worldStateScenes = [
   }),
   defineScene({
     id: "deployment-search-stale",
-    pages: [{ expect: "The search index needs attention", name: "server", path: "/deployment" }],
-    // GitHub's first two streams have fields searched by meaning (user.bio), so the index has rows to go stale.
+    pages: [{ expect: "Search is catching up on new records.", name: "server", path: "/deployment" }],
+    // A GitHub bio leaves a record for the index to catch up on when the model is unavailable.
     steps: [
       { as: "g", connect: "github", first: { messages: [record("user", "u1", { bio: "Bakes bread on weekends and writes about it.", id: "u1", login: "sam-bakes" }), done(1)] } },
       { dial: "search=model-missing" },
     ],
-    title: "Server checks: the search index was built by another model, and the new one is not on this computer",
+    title: "Server checks: search is catching up and the model is unavailable",
   }),
   defineScene({
     dials: { password: "desktop" },

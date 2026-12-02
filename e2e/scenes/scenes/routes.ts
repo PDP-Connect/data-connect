@@ -17,7 +17,7 @@ export const routeScenes = [
       { expect: "Scene Assistant", name: "audit-technical", path: "/audit/technical" },
       { expect: "Technical details for connecting an app", name: "connect-technical", path: "/connect/technical" },
       { expect: "Technical details", name: "deployment-technical", path: "/deployment/technical" },
-      { expect: "Tokens for scripts and tools", name: "tokens-technical", path: "/deployment/tokens/technical" },
+      { expect: "Access for scripts and tools", name: "tokens-technical", path: "/deployment/tokens/technical" },
       { expect: "Technical details for apps", name: "grants-technical", path: "/grants/technical" },
       { expect: "Data sources technical overview", name: "sources-history-technical", path: "/sources/technical/history" },
     ],
@@ -42,7 +42,7 @@ export const routeScenes = [
     id: "routes-tools",
     pages: [
       { expect: "No grant packages yet", name: "grant-packages", path: "/grants/packages" },
-      { expect: "Tokens for scripts and tools", name: "grant-bootstrap", path: "/grants/bootstrap" },
+      { expect: "Access for scripts and tools", name: "grant-bootstrap", path: "/grants/bootstrap" },
       { expect: "Turn on Developer mode", name: "grant-request", path: "/grants/request" },
       { expect: "Server", name: "sources-deployment", path: "/sources/deployment" },
       { expect: "Schedules", name: "sources-schedules", path: "/sources/schedules" },

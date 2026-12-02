@@ -249,9 +249,9 @@ export const coverage = {
   } satisfies Record<ConfigAvailability["kind"], Entry>,
   ServerCheckStatus: {
     ok: ["settings-sections"],
-    warn: ["deployment-search-stale"],
+    warn: notYet("a search index built with a different model from the one now in use"),
     error: notYet("a server with no owner password (password source absent): no dial removes it yet"),
-    info: notYet("an informational check row"),
+    info: ["deployment-search-stale"],
     unknown: notYet("the address check before it answers (a --loading shot of settings-sections may show it; not verified)"),
   } satisfies Record<ReadinessStatus, Entry>,
   OwnerPasswordSource: {
