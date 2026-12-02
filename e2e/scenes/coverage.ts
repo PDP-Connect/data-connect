@@ -37,7 +37,7 @@ const notYet = (how: string) => ({ none: `Not yet: ${how}` })
 
 export const coverage = {
   FirstSyncOutcome: {
-    empty: ["first-sync-empty"],
+    empty: ["first-sync-empty", "first-sync-empty-file"],
     failed: ["first-sync-failed", "first-sync-failed-after-records", "first-sync-stopped"],
     "needs-you": ["first-sync-needs-you"],
     partial: ["first-sync-partial-after-security-check"],
@@ -96,8 +96,10 @@ export const coverage = {
     "service list failed": ["add-picker-catalog-down"],
     "kept service list": ["add-picker-kept-catalog"],
     "download failed": ["add-picker-download-failed"],
-    "installing support": ["add-picker-installing"],
+    "installing support": ["add-picker-installing", "add-picker-file-source"],
+    "file source before installation": ["add-picker-file-source"],
     "key storage missing": ["add-picker-key-storage"],
+    "file rejected at the form": ["add-file-rejected"],
     "setup form, key kind": ["add-key-form"],
     "setup form, sign-in kind": ["add-signin-form"],
     "sign-in form submitted, browser opens": ["add-signin-form-submitted"],

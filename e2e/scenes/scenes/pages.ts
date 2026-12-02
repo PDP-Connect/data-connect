@@ -171,6 +171,28 @@ export const pageScenes = [
     title: "Add a data source: waiting for a service download",
   }),
   defineScene({
+    id: "add-picker-file-source",
+    journey: "add-source",
+    pages: [
+      { expect: "Import a file", name: "picker", path: "/sources/add?source_q=Strava" },
+      { expect: "Installing", holdFirstAction: true, name: "installing", path: "/sources/add/strava" },
+    ],
+    steps: [],
+    title: "Add a data source: a file source can be installed from the picker",
+  }),
+  defineScene({
+    id: "add-file-rejected",
+    journey: "add-source",
+    pages: [{
+      expect: "This file doesn’t match the format of a supported export from Strava.",
+      file: { mimeType: "text/csv", name: "activities.csv", text: "Date,Description\n2026-11-24,Practice ride\n" },
+      path: "/connect/manual-upload/strava",
+      press: "Import",
+    }],
+    steps: [{ register: ["strava"] }],
+    title: "Add a data source: an uploaded file has the wrong format",
+  }),
+  defineScene({
     dials: { catalogue: "install-fails" },
     id: "add-picker-download-failed",
     journey: "add-source",

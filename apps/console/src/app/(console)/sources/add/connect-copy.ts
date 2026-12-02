@@ -51,9 +51,50 @@ export const fileCopy = {
   chooseStep: "Choose the file",
   button: "Import",
   checkFirst: "Check the file first",
+  failed: "The file could not be imported.",
+  unknownError: "Try again. If the problem continues, choose another export.",
   addTo: (existingName: string) => `Add to ${existingName}`,
   separate: "Keep as a separate data source",
 } as const;
+
+/** Only authored sentences reach the form. Service messages can include paths or file contents. */
+export function fileRejectionCopy(code: string | undefined, name: string): string {
+  switch (code) {
+    case "import_file_unsupported": return `This file doesn’t match the format of a supported export from ${name}.`;
+    case "import_file_empty": return "No records were found in this file. Choose a different export.";
+    case "import_file_required": return "The file is empty. Choose a file that contains your export.";
+    case "import_file_name_rejected": return "Choose a file with one of the names or file types listed above.";
+    case "import_file_too_large": return "This file is too large to upload. Choose a smaller export.";
+    case "import_file_duplicate": return "This export was already uploaded. Choose a different export.";
+    case "manual_upload_artifact_not_found": return "DataConnect could not find the uploaded file. Choose it again.";
+    case "import_file_stale": return "This export contains no newer records. Choose a more recent export.";
+    case "import_file_ambiguous_date_order": return "The dates in this file could be read in two ways. Try downloading a new export.";
+    case "connector_instance_not_found":
+    case "connector_instance_connector_mismatch":
+    case "connector_instance_inactive":
+    case "manual_upload_connection_required":
+      return "This file can’t be added to the selected data source. Choose another data source or start a new one.";
+    case "manual_upload_unsupported": return `This server can’t import files from ${name}.`;
+    default: return fileCopy.unknownError;
+  }
+}
+
+export function fileFormatCopy(format: string | null | undefined, name: string): string {
+  switch (format) {
+    case "strava_account_export_csv": return "Activity CSV";
+    case "strava_account_export_zip": return "Activity archive";
+    case "whatsapp_chat_export": return "Chat text file";
+    case "whatsapp_chat_export_zip": return "Chat archive";
+    case "legacy_records":
+    case "semantic_segments":
+    case "timeline_objects": return "Timeline export";
+    case "apple_health_export_xml": return "Health data file";
+    case "apple_health_export_zip": return "Health data archive";
+    case "viewing_activity_csv": return "Viewing history CSV";
+    case "viewing_activity_zip": return "Viewing history archive";
+    default: return `${name} export`;
+  }
+}
 
 export const programCopy = {
   lead: "This setup uses the command line.",

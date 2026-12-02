@@ -77,11 +77,15 @@ export function WentWrong({ message }: { message: string }) {
 export const CONNECT_ERROR_ID = "connect-error";
 
 /** A failed start: one plain sentence, the cause in authored words under "What went wrong". */
-export function StartFailed({ message, sentence }: { message: string; sentence: string }) {
+export function StartFailed({
+  detail,
+  message,
+  sentence,
+}: { sentence: string } & ({ detail: string; message?: never } | { detail?: never; message: string })) {
   return (
     <div className="grid gap-2 rounded-md border border-destructive/30 bg-destructive/5 px-4 py-2.5 text-destructive" id={CONNECT_ERROR_ID} role="alert">
       <p className="pdpp-caption">{sentence}</p>
-      <p className="pdpp-caption break-words">{connectErrorWords(message)}</p>
+      <p className="pdpp-caption break-words">{detail ?? connectErrorWords(message)}</p>
     </div>
   );
 }
