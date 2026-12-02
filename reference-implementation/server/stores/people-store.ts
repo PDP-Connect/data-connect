@@ -351,7 +351,7 @@ async function endPersonAccess(tx: FenceTransaction, person: PersonRecord, now: 
 	for (const [sql, params] of accessEndOperations(person, now)) await tx.exec(sql, params);
 }
 
-interface SqliteFenceTransaction {
+export interface SqliteFenceTransaction {
 	exec: (sql: string, params?: readonly unknown[]) => number;
 	query: <T extends QueryResultRow>(sql: string, params?: readonly unknown[]) => T[];
 }

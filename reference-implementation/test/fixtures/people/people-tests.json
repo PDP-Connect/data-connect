@@ -187,13 +187,6 @@
 			"slice": "S2 lane 2",
 			"status": "known_red"
 		},
-		"sqlite-fence-preserves-unrelated-write": {
-			"failsWith": "an unrelated write was rolled back",
-			"file": "people-write-fence.test.ts",
-			"reason": "An unrelated write made while the first-invite ownership check runs can be lost on SQLite if the check rolls back.",
-			"slice": "S3",
-			"status": "known_red"
-		},
 		"webhook-transport-removal-window": {
 			"failsWith": "removed person's receiver got a delivery after removal",
 			"file": "people-access-fence.test.ts",
