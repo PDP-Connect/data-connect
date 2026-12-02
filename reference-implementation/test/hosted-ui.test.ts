@@ -215,7 +215,7 @@ test("hosted-ui: /consent uses the shared hosted-UI layer", async () => {
     // server-consent.md #1 and #2: first-look copy follows the shared title and plain summary.
     assert.match(html, /<h1[^>]*><bdi>Longview<\/bdi> wants to read Spotify<\/h1>/);
     // server-consent-r4 P1: a known connection is named on the consent screen.
-    assert.match(html, /Types of data[\s\S]*?Spotify[\s\S]*?Your most-listened artists/);
+    assert.match(html, /What it can read[\s\S]*?Spotify[\s\S]*?Your most-listened artists/);
     assert.equal((html.match(/<span class="hosted-ui-reviewed-check" aria-hidden="true">✓<\/span>/g) ?? []).length, 1, "shows exactly one allowed kind");
     // RAISE-RULES 7: Allow and Don't allow are the two equal cells of one pair, not one cell of a nested pair.
     assert.doesNotMatch(html, /<div class="hosted-ui-consent-pair">\s*<div class="hosted-ui-consent-pair">/);
@@ -245,7 +245,7 @@ test("hosted-ui: reviewed /consent keeps the same words and folds protocol facts
     // message-order-2.md: protocol facts live behind the Technical details foot link.
     assert.doesNotMatch(html, /<summary>Details<\/summary>/);
     assert.match(html, /Technical details<\/a>/);
-    assert.match(visibleTextOutsideDetails(html), /Types of data/);
+    assert.match(visibleTextOutsideDetails(html), /What it can read/);
     assert.doesNotMatch(
       visibleTextOutsideDetails(html),
       /\b(?:grant|client|scope|stream|token|oauth|pkce|par|request_uri|data types?)\b/i
@@ -443,7 +443,7 @@ test("hosted-ui: consent technical facts open one step away from visible record 
     const path = `/consent?request_uri=${encodeURIComponent(requestUri)}`;
     const main = await (await fetch(`${asUrl}${path}`)).text();
     assert.match(main, /Longview wants to read Spotify/);
-    assert.match(visibleTextOutsideDetails(main), /Types of data/);
+    assert.match(visibleTextOutsideDetails(main), /What it can read/);
     assert.doesNotMatch(main, /<summary>Details<\/summary>/);
     const technical = await (await fetch(`${asUrl}${path}&technical=1`)).text();
     assert.match(technical, /Protocol facts/);

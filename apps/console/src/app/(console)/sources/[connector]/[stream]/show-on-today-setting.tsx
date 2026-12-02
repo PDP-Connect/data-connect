@@ -5,6 +5,7 @@
 
 import { useState } from "react"
 import { Row } from "../../../components/row.tsx"
+import { Switch } from "../../../components/switch.tsx"
 import { saveTodayKindVisibility } from "./today-preference-action.ts"
 
 /** `initialShow` is null when the saved choice could not be read; the switch then stays off until the page reloads. */
@@ -17,9 +18,8 @@ export function ShowOnTodaySetting({ connectionId, streamName, initialShow }: {
   const [saving, setSaving] = useState(false)
   const [failed, setFailed] = useState(false)
   const unknown = initialShow === null
-  async function toggle() {
+  async function toggle(next: boolean) {
     if (saving || unknown) return
-    const next = !show
     setSaving(true)
     setFailed(false)
     const result = await saveTodayKindVisibility(connectionId, streamName, next)
@@ -36,17 +36,7 @@ export function ShowOnTodaySetting({ connectionId, streamName, initialShow }: {
     <Row
       name="Show on Today"
       second={second}
-      control={
-        <button
-          aria-checked={show}
-          aria-label="Show on Today"
-          className="rr-g-switch"
-          disabled={saving || unknown}
-          onClick={toggle}
-          role="switch"
-          type="button"
-        />
-      }
+      control={<Switch checked={show} disabled={saving || unknown} label="Show on Today" onChange={toggle} />}
     />
   )
 }

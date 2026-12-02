@@ -6,13 +6,15 @@ import { HomeSetup } from "./components/views/home-setup.tsx";
 import { needsHomeSetup } from "./components/views/setup-state.ts";
 import { HOME_RECORD_SAMPLE, NewRecords } from "./components/views/new-records.tsx";
 import { presentTimelineRecords } from "@pdpp/operator-ui/explore/explore-data-assembler";
+import { loadHomeSourcePages } from "./lib/home-source-pages.ts";
+import { kindSentencesFor } from "./lib/kind-sentence.ts";
+import { historySourcesOf } from "./history/source-names.ts";
 import { readPersonOffset } from "./history/server-day.ts";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
 import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
-import { loadConnectorSummaryPage } from "./components/connector-summary-page.tsx";
 import { parseConnectorSummaryPageState } from "./components/connector-summary-pager.ts";
 import { StandingOverview } from "./components/views/standing-overview.tsx";
 import {
@@ -95,7 +97,7 @@ async function loadHomeInputs(params: Record<string, string | string[] | undefin
     safeRead(
       "source_page",
       () =>
-        loadConnectorSummaryPage(pageState, (opts) =>
+        loadHomeSourcePages(pageState, (opts) =>
           ds.listConnectorSummaries({ ...opts, includeFleetHealth: false, sourcesVisibility: true }),
         ),
       { kind: "error" as const, message: "Could not load this page." },
@@ -164,7 +166,10 @@ async function HomeRecentRecords({ timeline, sources, hiddenKinds, now, timezone
   const page = settled.read.value;
   const recent = page === null ? { value: [], issue: settled.read.issue }
     : await safeRead("recent_records", () => presentTimelineRecords(page.data, sources, liveDashboardDataSource), []);
-  return <NewRecords entries={recent.value} failed={recent.issue !== null} hiddenKinds={hiddenKinds} now={now} timezoneOffset={timezoneOffset} />;
+  // A failed read of the kinds' names only leaves bare titles as they were.
+  const kindSentences = recent.value.length === 0 ? undefined : (await safeRead("kind_names", async () =>
+    kindSentencesFor(await liveDashboardDataSource.listConnectorManifests(), recent.value), new Map<string, string>())).value;
+  return <NewRecords entries={recent.value} failed={recent.issue !== null} hiddenKinds={hiddenKinds} kindSentences={kindSentences} now={now} sources={historySourcesOf(sources)} timezoneOffset={timezoneOffset} />;
 }
 
 export default async function DashboardPage({
