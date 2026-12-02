@@ -17,6 +17,14 @@ test("chooser puts assistant selection in the URL and does not offer an address"
   assert.doesNotMatch(html, /Server address|Waiting for/);
   assert.doesNotMatch(render({ origin: "bad", apps: [], appId: "invalid" }), /Server address/);
 });
+
+test("a request-only refused or expired outcome is shown before the assistant chooser", () => {
+  for (const state of ["refused", "expired"] as const) {
+    const html = render({ origin: "https://data.example", apps: [], outcome: { state, name: "Example", address: null } });
+    assert.match(html, state === "refused" ? /You did not allow Example/ : /That request ran out/);
+    assert.doesNotMatch(html, /Choose the assistant you use/);
+  }
+});
 test("each assistant renders appropriate steps for public, loopback, private and unusable addresses", () => {
   for (const app of assistants)
     for (const origin of ["https://data.example.com", "http://localhost:18700", "http://192.168.2.2:18700", "bad"]) {
