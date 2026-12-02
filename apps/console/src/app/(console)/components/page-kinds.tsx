@@ -109,9 +109,9 @@ function PageFrame({ kind, title, trail, mark, intro, state, action, submit, sti
   const pinned = Boolean(stickySubmit && submit);
   return (
     <div className="rr-g-page" data-page-kind={kind} data-fill={fill ? "" : undefined} data-wide={wide ? "" : undefined} id={id}>
-      {pinned ? <div className="rr-g-page__scroll">{content}{foot}</div> : content}
+      {pinned ? <div className="rr-g-page__scroll">{content}</div> : content}
       {submit ? <div className="rr-g-page__submit" data-sticky={pinned ? "" : undefined}>{submit}</div> : null}
-      {pinned ? null : foot}
+      {foot}
     </div>
   );
 }
