@@ -21,7 +21,7 @@ let failingRoutes: Record<string, number> = {};
 let failureBody = "not served";
 /** Milliseconds the fake server waits before answering a route suffix. */
 let routeDelays: Record<string, number> = {};
-let catalogFetch: (() => Promise<Response>) | undefined;
+let catalogFetch: ((path: string) => Promise<Response>) | undefined;
 
 mock.module("server-only", { namedExports: {} });
 mock.module("./verify-session.ts", { namedExports: { verifyDashboardSession: async () => undefined } });
@@ -45,7 +45,7 @@ mock.module("./owner-token.ts", {
 });
 globalThis.fetch = (async (url: string | URL | Request) => {
   const path = String(url);
-  if (catalogFetch && path.includes("/connector-install/catalog")) { return await catalogFetch(); }
+  if (catalogFetch && path.includes("/connector-install/catalog")) { return await catalogFetch(path); }
   const delay = Object.entries(routeDelays).find(([suffix]) => path.endsWith(suffix));
   if (delay) {
     await new Promise((resolve) => setTimeout(resolve, delay[1]));
@@ -269,11 +269,11 @@ test("repeated loading pages share a ten-second deadline and Try again starts a 
   const dir = mkdtempSync(join(tmpdir(), "catalog-page-deadline-"));
   let starts = 0;
   const service = createConnectorInstallService({ dataDir: dir, store: createFileConnectorInstallStore(dir), registerManifest: async () => undefined, catalogLoader: async () => { starts += 1; return await new Promise(() => undefined); } });
-  catalogFetch = async () => {
+  catalogFetch = async (path) => {
     try {
-      const read = service.catalogView({ retainUntilObserved: true });
+      const read = service.catalogView({ retainUntilObserved: true, retryToken: new URL(path).searchParams.get("retry") ?? undefined });
       let view: "loading" | { entries: readonly unknown[]; fresh: boolean };
-      try { view = await waitForCatalogRead(read); } catch (error) { service.releaseCatalogView(read); throw error; }
+      try { view = await waitForCatalogRead(read); } catch (error) { if (!isRegistryUnreachable(error)) { service.releaseCatalogView(read); } throw error; }
       if (view !== "loading") { service.releaseCatalogView(read); }
       return Response.json(view === "loading" ? { object: "connector_install_catalog", data: [], catalog_loading: true } : { object: "connector_install_catalog", data: view.entries, fresh: view.fresh }, { status: view === "loading" ? 202 : 200 });
     } catch (error) {
@@ -286,9 +286,11 @@ test("repeated loading pages share a ten-second deadline and Try again starts a 
   t.mock.timers.enable({ apis: ["setTimeout"] });
   try {
     const first = page();
+    const otherFirst = page();
     await new Promise(resolve => setImmediate(resolve));
     t.mock.timers.tick(5000);
     assert.ok(render(await first).includes("Checking what can be installed"));
+    assert.ok(render(await otherFirst).includes("Checking what can be installed"));
     t.mock.timers.tick(500);
     const second = page();
     await new Promise(resolve => setImmediate(resolve));
@@ -297,13 +299,19 @@ test("repeated loading pages share a ten-second deadline and Try again starts a 
     assert.ok(failed.includes("DataConnect needs the internet to add a data source. Check your connection, then try again."));
     assert.ok(failed.includes("Try again"));
     assert.equal(starts, 1);
-    const retry = page();
+    let otherResult: React.ReactElement | undefined;
+    const lateOtherTab = page().then(value => { otherResult = value; });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.ok(otherResult, "a second page must receive the same expired result");
+    await lateOtherTab;
+    assert.ok(render(otherResult).includes("DataConnect needs the internet to add a data source. Check your connection, then try again."));
+    const retry = Page({ searchParams: Promise.resolve({ catalog_retry: "retry-1" }) });
     await new Promise(resolve => setImmediate(resolve));
     t.mock.timers.tick(5000);
     assert.ok(render(await retry).includes("Checking what can be installed"));
     assert.equal(starts, 2);
     t.mock.timers.tick(500);
-    const retrySecond = page();
+    const retrySecond = Page({ searchParams: Promise.resolve({ catalog_retry: "retry-1" }) });
     await new Promise(resolve => setImmediate(resolve));
     t.mock.timers.tick(4500);
     assert.ok(render(await retrySecond).includes("DataConnect needs the internet to add a data source. Check your connection, then try again."));
@@ -327,7 +335,7 @@ for (const scenario of ["fresh-install", "slow-high-water", "late-poll"] as cons
       try {
         const read = service.catalogView({ retainUntilObserved: true });
         let view: "loading" | { entries: readonly unknown[]; fresh: boolean };
-        try { view = await waitForCatalogRead(read); } catch (error) { service.releaseCatalogView(read); throw error; }
+        try { view = await waitForCatalogRead(read); } catch (error) { if (!isRegistryUnreachable(error)) { service.releaseCatalogView(read); } throw error; }
         if (view !== "loading") { service.releaseCatalogView(read); }
         return Response.json(view === "loading" ? { object: "connector_install_catalog", data: [], catalog_loading: true } : { object: "connector_install_catalog", data: view.entries, fresh: view.fresh }, { status: view === "loading" ? 202 : 200 });
       } catch (error) {

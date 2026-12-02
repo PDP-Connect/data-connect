@@ -141,7 +141,7 @@ export function mountOwnerConnectorInstall(
     const bounded = req.query?.bounded === "1";
     let read: ReturnType<NonNullable<ConnectorInstallService["catalogView"]>> | undefined;
     try {
-      read = options.service.catalogView?.({ retainUntilObserved: bounded }) ??
+      read = options.service.catalogView?.({ retainUntilObserved: bounded, ...(typeof req.query?.retry === "string" ? { retryToken: req.query.retry } : {}) }) ??
         options.service.catalog().then((entries) => ({ entries, fetchedAt: null, fresh: true }));
       const view = bounded ? await waitForCatalogRead(read, options.catalogReadTimeoutMs) : await read;
       if (view === "loading") {
@@ -157,11 +157,11 @@ export function mountOwnerConnectorInstall(
         ...(options.setupAvailability ? { setup_availability: options.setupAvailability() } : {}),
       });
     } catch (error) {
-      if (bounded && read) { options.service.releaseCatalogView?.(read); }
       if (isRegistryUnreachable(error)) {
         options.pdppError(res, 503, "registry_unreachable", OFFLINE_CATALOG_MESSAGE);
         return;
       }
+      if (bounded && read) { options.service.releaseCatalogView?.(read); }
       options.handleError(res, error);
     }
   };

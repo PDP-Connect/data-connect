@@ -3357,7 +3357,7 @@ test("restore transitions notify list readers while another restore remains pend
   }
 });
 
-test("the catalog route retains a loading read until its failure is delivered", async (t) => {
+test("the catalog route retains an offline result after it is delivered", async (t) => {
   type Handler = (req: { query?: Record<string, unknown> }, res: { status: (value: number) => unknown; json: (value: unknown) => unknown }) => Promise<void>;
   const routes = new Map<string, Handler>();
   const app = { get(path: string, ...args: unknown[]) { routes.set(path, args.at(-1) as Handler); return this; }, post() { return this; } };
@@ -3390,5 +3390,47 @@ test("the catalog route retains a loading read until its failure is delivered", 
   rejectRead(Object.assign(new Error("offline"), { name: "OciRegistryError", reason: "unverifiable" }));
   await handler({ query: { bounded: "1" } }, res);
   assert.equal(status, 503);
-  assert.equal(releases, 1);
+  assert.equal(releases, 0);
+});
+
+test("a successful background catalog replaces a held offline result", async (t) => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-catalog-held-"));
+  let finish!: (entries: readonly ConnectorCatalogEntry[]) => void;
+  const service = createConnectorInstallService({ dataDir, store: createFileConnectorInstallStore(dataDir), catalogTtlMs: 60_000, registerManifest: async () => undefined, catalogLoader: () => new Promise(done => { finish = done; }) });
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    assert.ok(service.resolveManifestFromCatalog);
+    assert.ok(service.catalogView);
+    const background = service.resolveManifestFromCatalog("github");
+    await new Promise(done => setImmediate(done));
+    const held = service.catalogView({ retainUntilObserved: true });
+    const rejected = assert.rejects(held, isRegistryUnreachable);
+    t.mock.timers.tick(10_000);
+    await rejected;
+    finish([]);
+    await background;
+    assert.equal((await service.catalogView({ retainUntilObserved: true })).fresh, true);
+    assert.equal((await service.catalogView({ retainUntilObserved: true })).fresh, true);
+  } finally { rmSync(dataDir, { force: true, recursive: true }); }
+});
+
+test("an offline catalog result stays for thirty seconds or until an explicit retry", async (t) => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-catalog-hold-"));
+  let starts = 0;
+  const service = offlineCatalogService(dataDir, () => { starts += 1; return Promise.reject(new TypeError("fetch failed")); });
+  assert.ok(service.catalogView);
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 0 });
+  try {
+    await assert.rejects(service.catalogView({ retainUntilObserved: true }), isRegistryUnreachable);
+    t.mock.timers.tick(29_999);
+    await assert.rejects(service.catalogView({ retainUntilObserved: true }), isRegistryUnreachable);
+    assert.equal(starts, 1);
+    t.mock.timers.tick(1);
+    await assert.rejects(service.catalogView({ retainUntilObserved: true }), isRegistryUnreachable);
+    assert.equal(starts, 2);
+    await assert.rejects(service.catalogView({ retainUntilObserved: true, retryToken: "retry-one" }), isRegistryUnreachable);
+    assert.equal(starts, 3);
+    await assert.rejects(service.catalogView({ retainUntilObserved: true, retryToken: "retry-one" }), isRegistryUnreachable);
+    assert.equal(starts, 3);
+  } finally { rmSync(dataDir, { force: true, recursive: true }); }
 });

@@ -18,7 +18,7 @@ const RETURNS_PARTIAL_SOURCE_ROWS_RE = /return \{ rows: \[\.\.\.rows\.values\(\)
 test("Add Source renders a fixed deterministic read failure before it reaches Next's error boundary", async () => {
   const src = await readFile(PAGE_FILE, "utf8");
   assert.match(src, /isDeterministicSourcesReadError\(err\)/);
-  assert.ok(src.includes("<AddSourceLoadFailed />"));
+  assert.ok(src.includes("<AddSourceLoadFailed retryToken={retryToken} />"));
   assert.doesNotMatch(src, /err\.message/);
   assert.match(src, /<AddSourceTask>/);
   assert.ok(

@@ -133,6 +133,7 @@ export interface ConnectorCatalogView {
  */
 export const CATALOG_FALLBACK_WAIT_MS = 12_000;
 const CATALOG_OFFER_WAIT_MS = 10_000;
+const CATALOG_FAILURE_HOLD_MS = 30_000;
 
 /**
  * After a refresh fails to reach the registry, serve the kept catalog at once
@@ -1041,7 +1042,7 @@ export class ConnectorAddInstallRefusal extends Error {
 export interface ConnectorInstallService {
   catalog: () => Promise<readonly ConnectorCatalogEntry[]>;
   /** Like `catalog`, plus whether the list is fresh and when it was fetched. */
-  catalogView?: (options?: { retainUntilObserved?: boolean }) => Promise<ConnectorCatalogView>;
+  catalogView?: (options?: { retainUntilObserved?: boolean; retryToken?: string }) => Promise<ConnectorCatalogView>;
   releaseCatalogView?: (read: Promise<ConnectorCatalogView>) => void;
   /** Last verified catalog for read-only projections. Does not refresh it. */
   peekVerifiedCatalog?: () => ConnectorCatalogView | null;
@@ -1115,6 +1116,8 @@ export function createConnectorInstallService(options: {
   let catalogRefresh: Promise<ConnectorCatalogView> | undefined;
   let catalogViewRefresh: Promise<ConnectorCatalogView> | undefined;
   let catalogViewRetained = false;
+  let catalogViewFailedAt: number | undefined;
+  let catalogViewRetryToken: string | undefined;
   let catalogViewFallback: ConnectorCatalogView | undefined;
   let verifiedCatalog: { view: ConnectorCatalogView; refreshAt: number } | undefined;
   const catalogTtlMs = options.catalogTtlMs ?? connectorCatalogTtlMs();
@@ -1225,6 +1228,11 @@ export function createConnectorInstallService(options: {
       (view) => {
         if (view.fresh) {
           verifiedCatalog = { view, refreshAt: Date.now() + catalogTtlMs };
+          if (catalogViewFailedAt !== undefined) {
+            catalogViewRefresh = undefined;
+            catalogViewRetained = false;
+            catalogViewFailedAt = undefined;
+          }
           quietUntil = 0;
           registryReachFailure = undefined;
         }
@@ -1250,7 +1258,14 @@ export function createConnectorInstallService(options: {
       }
     }
   };
-  const catalogView = ({ retainUntilObserved = false }: { retainUntilObserved?: boolean } = {}): Promise<ConnectorCatalogView> => {
+  const catalogView = ({ retainUntilObserved = false, retryToken }: { retainUntilObserved?: boolean; retryToken?: string } = {}): Promise<ConnectorCatalogView> => {
+    const newRetry = retryToken !== undefined && retryToken !== catalogViewRetryToken;
+    if (retryToken !== undefined) { catalogViewRetryToken = retryToken; }
+    if (catalogViewFailedAt !== undefined && (newRetry || Date.now() - catalogViewFailedAt >= CATALOG_FAILURE_HOLD_MS)) {
+      catalogViewRefresh = undefined;
+      catalogViewRetained = false;
+      catalogViewFailedAt = undefined;
+    }
     // Add a source reads on every render; a verified memory hit needs no lock or fetch.
     if (!catalogViewRefresh && verifiedCatalog && Date.now() < verifiedCatalog.refreshAt) {
       return Promise.resolve(verifiedCatalog.view);
@@ -1268,7 +1283,13 @@ export function createConnectorInstallService(options: {
         if (!catalogViewRetained && catalogViewRefresh === read) { catalogViewRefresh = undefined; }
       };
       // biome-ignore lint/complexity/noVoid: cleanup handles both outcomes without creating an unhandled rejection.
-      void read.then(clearUnretained, clearUnretained);
+      void read.then(clearUnretained, (error: unknown) => {
+        if (catalogViewRetained && catalogViewRefresh === read && isRegistryUnreachable(error)) {
+          catalogViewFailedAt = Date.now();
+        } else {
+          clearUnretained();
+        }
+      });
     }
     return catalogViewRefresh;
   };
@@ -1276,6 +1297,7 @@ export function createConnectorInstallService(options: {
     if (catalogViewRefresh === read) {
       catalogViewRetained = false;
       catalogViewRefresh = undefined;
+      catalogViewFailedAt = undefined;
     }
   };
   const catalog = async (): Promise<readonly ConnectorCatalogEntry[]> => (await catalogView()).entries;
