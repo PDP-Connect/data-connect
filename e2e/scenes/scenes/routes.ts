@@ -130,7 +130,7 @@ export const routeScenes = [
       { expect: "Scene Assistant", name: "server-request", path: "/consent?request_uri={request:r}" },
       { expect: "What it can read", name: "server-review", path: "/consent?request_uri={request:reviewed}" },
       { expect: "Scene Assistant wants to read Steam", name: "console-review", path: "/grants/approvals/{approval:reviewed}", approvalOrder: { mode: "review", sources: 2 } },
-      { expect: "Scene Assistant", name: "console-picker", path: "/oauth/authorize?{picker:p}", actions: [{ role: "checkbox", name: "Share data from Steam, Personal" }, { role: "checkbox", name: "Share data from Steam, Work" }] },
+      { expect: "Scene Assistant", name: "console-picker", path: "/oauth/authorize?{picker:p}", actions: [{ role: "checkbox", name: "Personal" }, { role: "checkbox", name: "Work" }] },
       { expect: "Scene Assistant", name: "server-picker", pickerForm: true, path: "/oauth/authorize/mcp-package?{picker:p}", actions: [{ role: "checkbox", name: "Personal" }, { role: "checkbox", name: "Work" }] },
     ],
   }),

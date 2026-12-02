@@ -10,13 +10,20 @@ import { type DataHome, dataHomePhrase } from "./data-home.ts";
 
 export const connectHeading = (name: string): string => `Connect ${name}`;
 
+export const installFailureCopy = {
+  diskSpace: "There isn’t enough disk space to install this data source.",
+  download: "DataConnect couldn’t reach the download. Check your internet connection and try again.",
+  releaseChanged: "The release changed. Try again to use the newest version.",
+} as const;
+
 export const gettingReadyCopy = {
   installing: (name: string) => `Installing support for ${name}…`,
   checking: (name: string) => `Checking that ${name} is ready…`,
   failure: {
     "download-failed": (name: string) => `Couldn't download support for ${name}.`,
     "install-failed": (name: string) => `Couldn't install support for ${name}.`,
-    "release-changed": (name: string) => `A newer version of ${name} is available. Try again to use it.`,
+    "disk-space": () => installFailureCopy.diskSpace,
+    "release-changed": () => installFailureCopy.releaseChanged,
     unconfirmed: (name: string) => `DataConnect hasn't confirmed ${name} is ready.`,
   },
   stillUnconfirmed: "It may still be getting ready. Check again in a moment.",
@@ -29,7 +36,7 @@ export const signInCopy = {
   lead: (name: string) =>
     `If ${name} asks you to sign in or enter a code, do it in the browser.`,
   storage: (name: string, home: DataHome) =>
-    `DataConnect encrypts your password ${dataHomePhrase(home)} and sends it only to ${name}.`,
+    `DataConnect saves your password encrypted ${home === "desktop" ? "on the computer running DataConnect" : dataHomePhrase(home)} so it can sign in to ${name} again.`,
   detailsStep: "Enter your sign-in details",
   signInStep: (name: string) => `Sign in to ${name}`,
   saveSignIn: "Save my sign-in so DataConnect can sign in again without me",
@@ -113,7 +120,7 @@ export const programCopy = {
   remoteRequired: "Other computers can’t use this address. To set up on another computer, open",
   waitingForSync: "Waiting for the first sync…",
   synced: (name: string) => `${name} synced.`,
-  startStep: "Then start syncing in the same terminal.",
+  startStep: "Then start syncing in the same terminal:",
   copySync: "Copy sync command",
   copied: "Copied",
   copyFailed: "Couldn’t copy. Use the sync command shown in your terminal.",

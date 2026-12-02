@@ -42,6 +42,8 @@ import {
   approvalHeadline,
   approvalLabels,
   approvalPickerNeedsSource,
+  approvalHostedSingleUseDetail,
+  approvalHostedSingleUseLabel,
   approvalPickerNote,
   approvalReturnTo,
   approvalReviewNote,
@@ -489,6 +491,7 @@ function SourceRow({
   // row would hide the very stream text that matched the query.
   const [isOpen, setIsOpen] = useState(initiallyOpen || source.streams.some((s) => s.selected));
   const expanded = isOpen || Boolean(searchQuery);
+  const rowLabel = grouped ? shownAccount || "Account" : source.name;
 
   return (
     <section className={styles.sourceRow} data-active={active} data-grouped={grouped} hidden={hidden}>
@@ -510,7 +513,7 @@ function SourceRow({
             }}
           >
             <input
-              aria-label={`Share data from ${source.name}, ${shownAccount || source.connectionId || source.id}`}
+              aria-label={rowLabel}
               checked={allSelected}
               onChange={(e) => onToggleSource(e.target.checked)}
               ref={(el) => {
@@ -520,7 +523,7 @@ function SourceRow({
               }}
               type="checkbox"
             />
-            <span className={`pdpp-body ${styles.sourceName}`}><bdi>{grouped ? shownAccount || "Account" : source.name}</bdi></span>
+            <span className={`pdpp-body ${styles.sourceName}`}><bdi>{rowLabel}</bdi></span>
             <span className={styles.sourceCount}>{selected.length} of {total} kinds{limited ? " · some limited" : ""}</span>
           </label>
         </span>
@@ -938,7 +941,9 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
   const failure = review?.failed ?? submitError;
   const durationSentence = review
     ? approvalDuration(review.facts.accessMode, review.facts.expiresAt)
-    : approvalDuration(accessMode, noEndDate ? null : expiry);
+    : accessMode === "single_use"
+      ? approvalHostedSingleUseDetail
+      : approvalDuration(accessMode, noEndDate ? null : expiry);
   const searchFrom = reviewing ? 12 : 8;
   let summary = "";
   if (model.sources.length) {
@@ -1205,7 +1210,7 @@ function GrantExpiryControls({ choice, setChoice, expiry, setExpiry, options }: 
   // page cannot offer a duration the accept route would reject. The bare date
   // input still accepts any date the server's bounds allow.
   return <div className={styles.grantExpiryRow}>
-    {[{id:"once",label:"Just once",days:null}, ...options, {id:"custom",label:"Pick a date",days:null}].map(option =>
+    {[{id:"once",label:approvalHostedSingleUseLabel,days:null}, ...options, {id:"custom",label:"Pick a date",days:null}].map(option =>
       <Button tone="outlined" className={styles.chip} aria-pressed={choice === option.id} key={option.id}
         onClick={() => {
           setChoice(option.id);

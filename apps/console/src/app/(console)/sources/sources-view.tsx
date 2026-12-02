@@ -178,7 +178,7 @@ function sourceNeedsEntries(rows: SourceInstanceView[], flat: boolean, rowProps:
       id: kind,
       kind,
       name: needGroupLine(kind, sources.length, sources.every((instance) => instance.lastRunFailed)),
-      names: needGroupNames(sources.map((instance) => instance.rowTitle)),
+      names: needGroupNames(sources.map((instance) => instance.displayName)),
       items,
     }];
   });

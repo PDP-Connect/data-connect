@@ -301,7 +301,7 @@ test("the Allow control follows the facts the owner is deciding on", () => {
   const beforeAllow = visibleMarkup(render(consent())).split(/<button[^>]*>Allow<\/button>/);
   assert.equal(beforeAllow.length, 2);
   const visible = beforeAllow[0]!.replace(/<[^>]*>/g, " ");
-  for (const fact of [/Concert Finder/, /Spotify/, /Top artists/, /Until 11 Aug 2026\./, /may keep what it has read/]) {
+  for (const fact of [/Concert Finder/, /Spotify/, /Top artists/, /Until 11 Aug 2026\./, /may keep what it has already read/]) {
     assert.match(visible, fact, `${fact}`);
   }
   assert.match(visible, /2 specific records/);

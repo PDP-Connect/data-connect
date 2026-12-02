@@ -204,8 +204,12 @@ function approvalDate(value: string): string {
   return Number.isFinite(date.getTime()) ? approvalDateFormat.format(date) : value;
 }
 
+const HOSTED_SINGLE_USE_HOURS = 24;
+export const HOSTED_SINGLE_USE_TTL_MS = HOSTED_SINGLE_USE_HOURS * 60 * 60 * 1000;
+export const approvalHostedSingleUseLabel = `${HOSTED_SINGLE_USE_HOURS} hours`;
+export const approvalHostedSingleUseDetail = `It can read for up to ${approvalHostedSingleUseLabel}. After that it has to ask again.`;
+
 export const approvalDurationWords = {
-  once: "Once.",
   ongoing: "Until you remove it.",
   pending: "The end date will be shown when you review this request.",
   dated: "Until",
@@ -213,12 +217,10 @@ export const approvalDurationWords = {
 };
 
 export function approvalDuration(mode: unknown, expiresAt?: string | null): string {
-  if (mode === "single_use") {
-    return approvalDurationWords.once;
-  }
   if (expiresAt) {
     return `${approvalDurationWords.dated} ${approvalDate(expiresAt)}.`;
   }
+  if (mode === "single_use") return approvalDurationWords.pending;
   if (mode === "continuous") {
     return expiresAt === undefined ? approvalDurationWords.pending : approvalDurationWords.ongoing;
   }
@@ -231,6 +233,7 @@ export function approvalDuration(mode: unknown, expiresAt?: string | null): stri
  */
 export function approvalSummaryLine(count: number, duration: string): string {
   const sources = `${count} data source${count === 1 ? "" : "s"}`;
+  if (duration === approvalHostedSingleUseDetail) return `${sources} · up to ${approvalHostedSingleUseLabel}`;
   // An end that is not known yet is said under "For how long", not squeezed into this line.
   if (duration === approvalDurationWords.pending || duration === approvalDurationWords.unknown) {
     return sources;
@@ -240,7 +243,7 @@ export function approvalSummaryLine(count: number, duration: string): string {
 }
 
 export function approvalCopies(app: string): string {
-  return `${app} may keep what it has read, even after you remove access.`;
+  return `Removing access stops new reads. ${app} may keep what it has already read.`;
 }
 
 const RETENTION_DAYS = /^P(\d+)D$/;
@@ -291,9 +294,6 @@ export function approvalSelectionLimits(selection: {
     limits.push(`From ${approvalDate(time.since)} onward.`);
   } else if (time?.until) {
     limits.push(`Through ${approvalDate(time.until)}.`);
-  }
-  if (time?.field && (time.since || time.until)) {
-    limits.push(`Dates use ${humanizeFieldLabel(time.field)}.`);
   }
   return limits.join(" ");
 }

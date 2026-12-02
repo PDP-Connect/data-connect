@@ -8,7 +8,7 @@ import { largeAccountConnections } from "./large-account.ts"
 const removePath = "/sources/{conn:a}"
 const openRemove = {
   role: "button",
-  name: "Remove this data source Stops syncing Steam. You choose whether its saved records stay.",
+  name: "Remove Steam Stops syncing Steam. You choose whether its saved records stay.",
 } as const
 const longAccountNames = [
   "MeadowbrookHouseholdSharedArchiveForReadingAndGames",
@@ -26,7 +26,10 @@ export const importantViewScenes = [
     id: "approval-picker-large",
     title: "An app asks the owner to choose from 34 data sources",
     steps: [...largeAccountConnections, { picker: { as: "p", client: "Scene Assistant" } }],
-    pages: [{ path: "/oauth/authorize?{picker:p}", name: "approval-picker", expect: "34 data sources" }],
+    pages: [
+      { path: "/oauth/authorize?{picker:p}", name: "approval-picker", expect: "34 data sources" },
+      { path: "/oauth/authorize?{picker:p}", name: "24-hours", actions: [{ role: "button", name: "24 hours" }], expect: "It can read for up to 24 hours. After that it has to ask again." },
+    ],
   }),
   defineScene({
     id: "approval-review-unverified",
@@ -97,12 +100,12 @@ export const importantViewScenes = [
     id: "home-server-unavailable",
     title: "Home cannot reach the server",
     steps: [],
-    pages: [{ path: "/", captureFault: "server-unavailable", expect: "Couldn’t load the Home summary." }],
+    pages: [{ path: "/", captureFault: "server-unavailable", expect: "Home couldn’t load because DataConnect couldn’t reach your server." }],
   }),
   defineScene({
     id: "source-remove-confirm",
     title: "Remove a data source, with each of the two choices selected in turn",
-    steps: [steam("a", steamRun(2)), { clock: "+2d" }],
+    steps: [steam("a", steamRun(2), "Steam"), { clock: "+2d" }],
     pages: [
       { path: removePath, name: "keep-records", actions: [openRemove], expect: "Keep its saved records" },
       {

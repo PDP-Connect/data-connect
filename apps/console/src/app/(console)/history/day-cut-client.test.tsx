@@ -6,6 +6,7 @@ import * as React from "react";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { JSDOM } from "jsdom";
+import { clockLabel, personOffset } from "./day-cut.ts";
 let refreshes = 0;
 mock.module("next/navigation",{exports:{useRouter:()=>({refresh:()=>{refreshes+=1;}})}});
 (globalThis as typeof globalThis & { React: typeof React; IS_REACT_ACT_ENVIRONMENT: boolean }).React = React;
@@ -30,6 +31,8 @@ for (const [cookies, expected] of [
     await act(async()=>{root.render(<DayCut />);});
     assert.equal(refreshes,expected); assert.match(document.cookie,/dc-day-offset=120/);
     assert.ok(document.cookie.split("; ").includes(`dc-time-zone=${zone}`));
+    const offset = personOffset(document.cookie.split("; ").find(cookie => cookie.startsWith("dc-day-offset="))?.slice("dc-day-offset=".length), 0);
+    assert.equal(clockLabel("2026-11-30T18:15:00.000Z", offset), "20:15");
   } finally {
     await act(async()=>root.unmount()); Date.prototype.getTimezoneOffset=originalOffset;
     Object.assign(globalThis,{document:oldDocument,window:oldWindow});dom.window.close();

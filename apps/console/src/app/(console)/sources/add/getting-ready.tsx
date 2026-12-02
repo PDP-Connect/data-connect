@@ -7,7 +7,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "../../components/button.tsx";
 import { addSourceHref } from "./add-source-list-model.ts";
-import { gettingReadyCopy } from "./connect-copy.ts";
+import { gettingReadyCopy, installFailureCopy } from "./connect-copy.ts";
 import { ConnectWorkingMark } from "./connect-parts.tsx";
 import { installConnectorAction } from "./connector-install-actions.ts";
 import { type GettingReadyOutcome, getServiceReady, type InstallTarget } from "./getting-ready.ts";
@@ -26,6 +26,7 @@ export function GettingReadyBody({ name, onRetry, view }: {
     return (
       <div className="grid max-w-xl gap-3" data-testid="getting-ready-failed" role="alert">
         <p className="text-foreground">{gettingReadyCopy.failure[view.kind](name)}</p>
+        {view.kind === "download-failed" ? <p className="text-muted-foreground">{installFailureCopy.download}</p> : null}
         {view.kind === "unconfirmed" ? <p className="text-muted-foreground">{gettingReadyCopy.stillUnconfirmed}</p> : null}
         <div>
           <Button tone="filled" onClick={onRetry} type="button">

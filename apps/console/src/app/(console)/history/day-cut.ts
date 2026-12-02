@@ -25,9 +25,12 @@ export function personOffsetAt(at: string | number, clock: PersonClock): number 
   const match = /^GMT([+-])(\d{2}):(\d{2})/.exec(zone ?? "");
   return match ? (match[1] === "-" ? -1 : 1) * (Number(match[2]) * 60 + Number(match[3])) : clock.offset;
 }
-export function personOffset(value: string | undefined, serverOffset = -new Date().getTimezoneOffset()): number {
+export function reportedPersonOffset(value: string | undefined): number | null {
   const offset = value === undefined || value.trim() === "" ? NaN : Number(value);
-  return Number.isInteger(offset) && Math.abs(offset) <= 840 ? offset : serverOffset;
+  return Number.isInteger(offset) && Math.abs(offset) <= 840 ? offset : null;
+}
+export function personOffset(value: string | undefined, serverOffset = -new Date().getTimezoneOffset()): number {
+  return reportedPersonOffset(value) ?? serverOffset;
 }
 export function personDay(at: string | number, offset: number): string {
   return new Date((typeof at === "number" ? at : Date.parse(at)) + offset * 60_000).toISOString().slice(0,10);

@@ -52,7 +52,7 @@ export const sourceRemovalCopy = {
 	disconnect: (name: string) =>
 		`Stops syncing and signs DataConnect out of ${name}. Your records stay, and apps that can read them still can.`,
 	delete: (name: string, home: DataHome) =>
-		`Erases every record from ${name} ${dataHomePhrase(home)}. This cannot be undone. Apps keep any copies they already took, but stop receiving future records from this account.`,
+		`Deletes DataConnect’s saved copy for ${name} ${home === "desktop" ? "on the computer running DataConnect" : dataHomePhrase(home)}. This cannot be undone. Apps keep any copies they already took, but stop receiving future records from this account.`,
 };
 
 export function ConnectionDangerZone({
@@ -283,7 +283,7 @@ function RemoveForm({
 		? `Takes ${serviceName} off your list. There is nothing to erase.`
 		: keepOffered
 			? sourceRemovalCopy.remove(serviceName)
-			: sourceRemovalCopy.delete(serviceName, dataHome);
+			: sourceRemovalCopy.delete(displayName, dataHome);
 	const submitLabel = erasing ? (activeRunId ? "Stop the sync and delete" : keepOffered ? "Delete the records and remove" : label) : REMOVE_KEEP_LABEL;
 	const close = () => {
 		setOpen(false);
@@ -306,7 +306,7 @@ function RemoveForm({
 				<span>
 					{REMOVE_ERASE_LABEL}
 					<br />
-					<span className="rr-g-second">{sourceRemovalCopy.delete(serviceName, dataHome)}</span>
+					<span className="rr-g-second">{sourceRemovalCopy.delete(displayName, dataHome)}</span>
 				</span>
 			</label>
 		</fieldset>

@@ -7,8 +7,8 @@ import { exploreAccountLabel, exploreRecordSecond } from "./explore-presentation
 
 const plain = { connectionDisplayName: null, preview: undefined, recordLabel: undefined, stream: "owned_games" } as const;
 
-test("the account label is the part of the source name after the connector's own name", () => {
-  assert.equal(exploreAccountLabel("Gmail - ada@example.com", "gmail"), "ada@example.com");
+test("Explore keeps the shared source name", () => {
+  assert.equal(exploreAccountLabel("Gmail - ada@example.com", "gmail"), "Gmail - ada@example.com");
   assert.equal(exploreAccountLabel("Gmail", "gmail"), undefined);
   assert.equal(exploreAccountLabel(null, "gmail"), undefined);
   assert.equal(exploreAccountLabel("Work mail", "gmail"), "Work mail");

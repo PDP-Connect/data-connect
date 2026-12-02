@@ -227,6 +227,7 @@ async function startStackOn(
       cwd: consoleCwd,
       extraEnv: {
         ...shared,
+        ...(process.env.SCENES_CONSOLE_TIMEZONE ? { TZ: process.env.SCENES_CONSOLE_TIMEZONE } : {}),
         NEXT_TELEMETRY_DISABLED: "1",
         PDPP_AS_URL: `http://127.0.0.1:${asProxyPort}`,
         PDPP_RS_URL: `http://127.0.0.1:${rsProxyPort}`,

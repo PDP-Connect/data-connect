@@ -953,6 +953,14 @@ button.rr-g-chip:focus-visible {
 .rr-source-recovery :is(button, a.pdpp-btn) { min-height: var(--button-large); }
 
 .rr-g-record-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 600px) {
+  .rr-g-record-second {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+  }
+}
 
 /* A chosen filter: one chip-like line; the words give way (ellipsis), the clear control and the count stay. */
 .rr-g-chosen {

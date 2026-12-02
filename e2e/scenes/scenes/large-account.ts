@@ -158,6 +158,7 @@ export const largeAccountConnections: readonly SceneStep[] = [
 
 export const largeAccount = defineScene({
   id: "large-account",
+  timezoneId: "America/Chicago",
   title: "Large account: 34 data sources, mixed sync failures and 44 apps",
   catalogueWithdrawn: ["github"],
   steps: [
@@ -175,6 +176,7 @@ export const largeAccount = defineScene({
     { on: "primary", owner: "pause" },
     ...removed.map(uninstall => ({ uninstall })),
     collector("laptop", "doordash", "Travel laptop", 1),
+    collector("books", "doordash", "Household", 3),
     collector("studio-pc", "reddit", "Office computer", 2525),
     agedApps,
     activity,
@@ -192,7 +194,13 @@ export const largeAccount = defineScene({
         return record("messages", id, { id, thread_id: `thread-${id}`, subject, from_name,
           received_at: new Date(Date.now() - (52 + index) * 60_000).toISOString() })
       }),
-      done(4),
+      record("threads", "cedar-recent-thread", {
+        id: "cedar-recent-thread", subject: "Library book drop hours",
+        participant_emails: ["library@example.com"], message_count: 2,
+        first_message_date: new Date(Date.now() - 54 * 60_000).toISOString(),
+        last_message_date: new Date(Date.now() - 51 * 60_000).toISOString(),
+      }),
+      done(5),
     ] } },
     { run: "fresh-food", via: "owner", script: { messages: [
       record("orders", "cedar-recent-order", {

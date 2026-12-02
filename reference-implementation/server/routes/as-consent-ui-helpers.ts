@@ -25,6 +25,8 @@ import {
   humanizeFieldLabel,
   approvalDuration,
   approvalDurationWords,
+  approvalHostedSingleUseDetail,
+  approvalHostedSingleUseLabel,
   approvalHeadline,
   approvalLabels,
   approvalPickerNeedsSource,
@@ -3797,7 +3799,10 @@ export async function renderHostedMcpSourceSelection(
           </label>
           <label class="hosted-ui-access-mode-option">
             <input type="radio" name="access_mode" value="single_use" />
-            <span class="hosted-ui-access-mode-label">One-time access</span>
+            <span class="hosted-ui-access-mode-body">
+              <span class="hosted-ui-access-mode-label">${ui.escapeHtml(approvalHostedSingleUseLabel)}</span>
+              <span class="hosted-ui-access-mode-meta">${ui.escapeHtml(approvalHostedSingleUseDetail)}</span>
+            </span>
           </label>
         </fieldset>
         ${renderGrantExpiryControl(ui)}
@@ -4196,7 +4201,6 @@ export async function renderHostedMcpSourceSelection(
             const value = scope?.querySelector('input[name^="narrow_' + bound + '_"]')?.value;
             if (value) limits.push(preposition + " " + displayDate(value));
           }
-          if (scope?.dataset.timeLabel && stream.timeRange) limits.push("Dates use " + scope.dataset.timeLabel);
           if (limits.length) addRow(type, limits.join(" · "), "pdpp-caption");
         }
       }

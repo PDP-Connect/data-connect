@@ -319,17 +319,11 @@ function recordsListHref(message?: string, error?: string, purgeRetryId?: string
 }
 
 export async function removeConnectionInPlaceAction(formData: FormData): Promise<string | void> {
-  const connectionId = asString(formData.get("connection_id"));
-  await requireDashboardAccess(dangerZoneHref(connectionId));
-  try {
-    const summaries = await listConnectorSummaries({ connectionRouteId: connectionId, sourcesVisibility: true });
-    if (!connectionForRemoval(summaries.data, connectionId)) return "That access was already removed.";
-  } catch {
-    return "Access could not be removed. Try again.";
-  }
-  if (asString(formData.get("remove_choice")) === "erase") return deleteConnectionAction(formData);
-  const failure = await revokeConnectionAction(formData);
-  if (failure === "summary_unavailable") return "Access could not be removed. Try again.";
+  if (asString(formData.get("remove_choice")) === "erase") return deleteConfirmedConnection(formData, true);
+  const failure = await revokeConfirmedConnection(formData, true);
+  return failure === "summary_unavailable"
+    ? "Access could not be removed. Try again."
+    : "That access was already removed.";
 }
 
 /**
@@ -344,7 +338,12 @@ export async function removeConnectionInPlaceAction(formData: FormData): Promise
  */
 export type RevokeConnectionFailure = "summary_unavailable";
 
-export async function revokeConnectionAction(formData: FormData): Promise<RevokeConnectionFailure> {
+export async function revokeConnectionAction(formData: FormData): Promise<RevokeConnectionFailure | void> {
+  const failure = await revokeConfirmedConnection(formData, false);
+  if (failure === "summary_unavailable") return failure;
+}
+
+async function revokeConfirmedConnection(formData: FormData, inPlace: boolean): Promise<RevokeConnectionFailure | "already_removed"> {
   const connectionId = asString(formData.get("connection_id"));
   const routeId = connectionId;
   await requireDashboardAccess(dangerZoneHref(routeId));
@@ -366,6 +365,7 @@ export async function revokeConnectionAction(formData: FormData): Promise<Revoke
   }).catch(() => null);
   if (!summaries) return "summary_unavailable";
   const summary = connectionForRemoval(summaries.data, connectionId);
+  if (!summary && inPlace) return "already_removed";
   const name = summary
     ? connectionDisplayName(summary.display_name, summary.connector_display_name, summary.connector_id)
     : "This data source";
@@ -512,7 +512,11 @@ export async function resumeSetupConnectionAction(formData: FormData) {
  * action cancels that run and retries the delete. A scripted POST without the
  * matching confirmation never erases data.
  */
-export async function deleteConnectionAction(formData: FormData) {
+export async function deleteConnectionAction(formData: FormData): Promise<void> {
+  await deleteConfirmedConnection(formData, false);
+}
+
+async function deleteConfirmedConnection(formData: FormData, inPlace: boolean) {
   const connectionId = asString(formData.get("connection_id"));
   const routeId = connectionId;
   await requireDashboardAccess(dangerZoneHref(routeId));
@@ -536,10 +540,14 @@ export async function deleteConnectionAction(formData: FormData) {
 
   // The erase choice and the typed name are checked here too, against the name
   // the server resolves for this connection, never one the browser supplies.
-  const summaries = await listConnectorSummaries({ connectionRouteId: connectionId, sourcesVisibility: true }).catch(
-    (err: unknown) => redirect(dangerZoneHref(routeId, undefined, errorMessage(err)))
-  );
+  const summaries = await listConnectorSummaries({ connectionRouteId: connectionId, sourcesVisibility: true, signal: AbortSignal.timeout(5_000) }).catch(() => null);
+  if (!summaries) {
+    const message = "Access could not be removed. Try again.";
+    if (inPlace) return message;
+    redirect(dangerZoneHref(routeId, undefined, message));
+  }
   const summary = connectionForRemoval(summaries.data, connectionId);
+  if (!summary && inPlace) return "That access was already removed.";
   const name = summary
     ? connectionDisplayName(summary.display_name, summary.connector_display_name, summary.connector_id)
     : null;

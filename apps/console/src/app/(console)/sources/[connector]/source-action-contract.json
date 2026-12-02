@@ -46,11 +46,11 @@
     ]
   },
   "actions": {
-    "actions.ts": "312016a48a2185b74149f1de186014b63017727a5d204ee0494714f28f1233bc",
+    "actions.ts": "c824c4712948d57e57836b6f7017bce78bf6700678e6dda7cb9a0a5f95a3e4d6",
     "confirmation-actions.ts": "840eeec53abe8f88f4c0097159f8b4fa11e5862c714c16d237aedff1119a10c6",
     "config-actions.ts": "de9b5f92f072f8509b92aa3538b0a41412a6b4064953e143391c564375c5c1ef",
     "install-connector-action.ts": "4cbb6c81a6cd20719fe303e9abc760bb5ce27960c2ecd699d097adc8e7626316",
     "../actions.ts": "a225dc2bf0a782b98269cd1a3802417bc33c5d9b5fd59c0ecf8f217b827b7af7",
-    "../add/connector-install-actions.ts": "13fc6522ba5bbe6ec04a65b2ba6eca23374deca3ae8c10e1c7b8a1cd18bfd96a"
+    "../add/connector-install-actions.ts": "3c766057d73eb75afc69d47c5158f468b42ef26b2dff5f3998ea2f05ffe51a5f"
   }
 }

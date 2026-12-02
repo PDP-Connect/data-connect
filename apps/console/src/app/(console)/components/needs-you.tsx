@@ -61,10 +61,11 @@ export function NeedsYou({ entries, label, id, children }: {
               }
               const expanded = open === entry.id;
               const toggle = () => setOpen(expanded ? null : entry.id);
+              const actionLabel = expanded ? "Hide" : entry.kind === "collector" ? "Check your devices" : "Review";
               return (
                 <li data-need-kind={entry.kind} key={entry.id}>
                   <Row
-                    action={<Button aria-expanded={expanded} aria-label={`${expanded ? "Hide" : "Review"} ${entry.name}`} onClick={toggle} tone={needActionTone(index === firstAction)} type="button">{expanded ? "Hide" : "Review"}</Button>}
+                    action={<Button aria-expanded={expanded} aria-label={`${actionLabel} ${entry.name}`} onClick={toggle} tone={needActionTone(index === firstAction)} type="button">{actionLabel}</Button>}
                     expanded={expanded}
                     name={entry.name}
                     onClick={toggle}

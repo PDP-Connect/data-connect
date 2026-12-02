@@ -53,8 +53,8 @@ export default async function AppsPage({
       const sharesAppName = apps.some((app) => app.name === name);
       return {
         id: client.client_id,
-        title: sharesAppName ? "Script or tool" : name,
-        second: `${sharesAppName ? `${name} · ` : ""}Can read everything · ${madeDate(client.created_at)}`,
+        title: sharesAppName ? `${name} (script or tool)` : name,
+        second: `${sharesAppName ? "Separate access · " : ""}Can read everything · ${madeDate(client.created_at)}`,
         href: "/deployment/tokens",
       };
     }),
