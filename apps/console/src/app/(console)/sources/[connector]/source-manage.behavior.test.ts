@@ -7,6 +7,7 @@ import * as React from "react";
 import { act, createElement } from "react";
 
 const calls: string[] = [];
+let removalResult: string | undefined;
 const dom = new JSDOM("<!doctype html><body></body>", {
 	url: "http://localhost",
 });
@@ -30,6 +31,7 @@ mock.module("next/navigation", {
 mock.module(new URL("./actions.ts", import.meta.url).href, {
 	namedExports: {
 		deleteConnectionAction: async () => {},
+		removeConnectionInPlaceAction: async () => removalResult,
 		revokeConnectionAction: async () => {},
 		resetAndSyncConnectionAction: async (id: string) => {
 			calls.push(id);
@@ -96,6 +98,19 @@ test("disconnect asks and posts the same fields", async () => {
 		await click(container, "Cancel");
 		assert.equal(container.querySelector("form"), null);
 	});
+});
+test("a missing connection leaves the refusal on the open form", async () => {
+  const previousFormData = globalThis.FormData;
+  Object.assign(globalThis, { FormData: dom.window.FormData });
+  removalResult = "That access was already removed.";
+  try {
+    await mounted(async (container) => {
+      await click(container, "Remove this data source");
+      await act(async () => container.querySelector("form")!.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true })));
+      assert.equal(container.querySelector('[role="alert"]')?.textContent, removalResult);
+      assert.ok(container.querySelector('[role="alertdialog"]'));
+    });
+  } finally { removalResult = undefined; Object.assign(globalThis, { FormData: previousFormData }); }
 });
 test("delete confirms by name, then posts the original id and active run", async () => {
 	await mounted(async (container) => {

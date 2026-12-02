@@ -16,6 +16,7 @@ import { buttonClass } from "./button.tsx";
 export function FilePicker({
 	accept,
 	buttonLabel = "Choose a file",
+	disabled,
 	id,
 	multiple,
 	name,
@@ -23,6 +24,7 @@ export function FilePicker({
 }: {
 	accept?: string | undefined;
 	buttonLabel?: string;
+	disabled?: boolean;
 	id: string;
 	multiple?: boolean;
 	name: string;
@@ -34,6 +36,7 @@ export function FilePicker({
 			<input
 				accept={accept}
 				className="peer sr-only"
+				disabled={disabled}
 				id={id}
 				multiple={multiple}
 				name={name}

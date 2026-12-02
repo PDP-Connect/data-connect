@@ -63,8 +63,9 @@ const PARENT_FIELD_RE = /parent_package_id: string \| null/;
 
 test("package detail page wires its revoke form to the server action with a confirm_revoke field", async () => {
   const src = await readFile(PAGE_FILE, "utf8");
+  const confirmation = await readFile(new URL("../../remove-access-confirmation.tsx", import.meta.url), "utf8");
   assert.match(src, FORM_ACTION_RE);
-  assert.match(src, CONFIRM_FIELD_RE);
+  assert.match(confirmation, CONFIRM_FIELD_RE);
 });
 
 test("package detail presents app facts and confirms the effect in plain words", async () => {

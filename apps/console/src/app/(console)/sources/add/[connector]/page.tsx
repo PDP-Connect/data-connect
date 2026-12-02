@@ -25,11 +25,15 @@ export const dynamic = "force-dynamic";
  */
 export default async function ConnectServicePage({ params }: { params: Promise<{ connector: string }> }) {
   const { connector: rawKey } = await params;
-  const connectorKey = decodeURIComponent(rawKey);
+  let connectorKey: string;
   let read: Awaited<ReturnType<typeof readAddSourceCatalog>>;
   try {
+    connectorKey = decodeURIComponent(rawKey);
     read = await readAddSourceCatalog({ checkKeyStorage: true, connectorKey, withAccounts: false });
   } catch (err) {
+    if (err instanceof URIError) {
+      return <RecordroomShellWithPalette><CannotBeAddedHere block={addSourceBlockCopy("this data source", "unsupported")} name="this data source" /></RecordroomShellWithPalette>;
+    }
     if (err instanceof ReferenceServerUnreachableError || isDeterministicSourcesReadError(err)) {
       return (
         <RecordroomShellWithPalette>
