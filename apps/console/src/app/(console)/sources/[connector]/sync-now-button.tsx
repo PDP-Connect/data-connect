@@ -14,7 +14,6 @@ import { markSyncStartToast, readSyncStartToast, syncStartToastDismissDelayMs } 
 import { ConnectorInstallPrompt } from "./connector-install-prompt.tsx";
 import { ACTION_ERROR_COPY } from "./source-detail-copy.ts";
 
-const RUNNING_POLL_MS = 3000;
 const TOAST_TTL_MS = 15_000;
 
 function syncToastToneClass(tone: "info" | "error" | "warning"): string {
@@ -95,16 +94,6 @@ export function SyncNowButton({
   } else if (isPending) {
     buttonLabel = "Starting…";
   }
-
-  // Poll while running so the detail page auto-updates when the run
-  // terminates — matches the index row's behavior.
-  useEffect(() => {
-    if (!running) {
-      return;
-    }
-    const id = setInterval(() => router.refresh(), RUNNING_POLL_MS);
-    return () => clearInterval(id);
-  }, [running, router]);
 
   useEffect(() => {
     if (!toast) {

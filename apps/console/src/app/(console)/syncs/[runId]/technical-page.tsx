@@ -59,6 +59,7 @@ import {
   describeProgressStatLabel,
   resolveRunConnectionId,
 } from "./run-detail-labels.ts";
+import { LiveRunStatus } from "../../components/live-run-status.tsx";
 import { RunDetailPoller } from "./run-detail-poller.tsx";
 import {
   isRunActive,
@@ -123,6 +124,8 @@ export default async function RunDetailPage({
     [envelope, runStatus] = sample ? technicalPractice(runId) : await Promise.all([getRunTimeline(runId, { cursor }), getRunStatus(runId)]);
   } catch (err) {
     if (err instanceof ReferenceServerUnreachableError) {
+      const path = `/syncs/${encodeURIComponent(runId)}/technical`;
+      const retryHref = receiptsCursor ? runReceiptsHref(runId, cursor, receiptsCursor) : cursor ? runTimelineHref(runId, cursor) : path;
       return (
         <RecordroomShellWithPalette>
           <section className="rounded-lg border border-destructive/30 p-6">
@@ -131,9 +134,9 @@ export default async function RunDetailPage({
               Check server settings if it still does not work.
             </p>
             <div className="mt-5 flex flex-wrap gap-4 text-sm">
-              <Link className={buttonClass({ tone: "outlined" })} href={`/syncs/${encodeURIComponent(runId)}`}>
+              <a className={buttonClass({ tone: "outlined" })} href={retryHref}>
                 Try again
-              </Link>
+              </a>
               <Link className="text-primary underline-offset-2 hover:underline" href="/deployment">
                 Server settings
               </Link>
@@ -244,12 +247,10 @@ export default async function RunDetailPage({
   const exploreHref = exploreHrefFromEnvelope(dashboardRoutes, envelope);
   const pivotLinks = getRunPivotLinks(events);
 
-  return (
-    <RecordroomShellWithPalette>
-      <RunDetailPoller enabled={active} />
+  const page = (
       <TechnicalPage mark={connectorId ? <ConnectorMark connectorId={connectorId} icon={connectorManifest?.icon} name={connectorName} /> : undefined} title="Technical details for this sync" trail={navTrail("/syncs", ...(sourceHref ? [{ href: sourceHref, label: connectorName }] : []), { href: `/syncs/${encodeURIComponent(runId)}`, label: `${connectorName} sync` }, { label: "Technical details" })} intro={
           <>
-            {stateSentence} Started {startedAt ? formatRelative(new Date(startedAt), Date.now()) : "at an unknown time"}.
+            <LiveRunStatus active={active}>{stateSentence}</LiveRunStatus> Started {startedAt ? formatRelative(new Date(startedAt), Date.now()) : "at an unknown time"}.
           </>
         }>
       <CurrentAssistanceSection
@@ -312,6 +313,11 @@ export default async function RunDetailPage({
         </div>
       </div>
       </TechnicalPage>
+  );
+
+  return (
+    <RecordroomShellWithPalette>
+      <RunDetailPoller enabled={active && !sample} readAt={Date.now()}>{page}</RunDetailPoller>
     </RecordroomShellWithPalette>
   );
 }

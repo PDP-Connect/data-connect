@@ -54,6 +54,8 @@ export interface ExplorerFeedEntry {
    * event/creation time.
    */
   displayIsSemantic: boolean;
+  /** The displayed event time when it is more precise than the timeline’s sort key. */
+  eventAt?: string | undefined;
   emittedAt: string;
   /**
    * Coarse presentation kind (message / money / event / titled / generic),

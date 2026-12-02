@@ -26,7 +26,15 @@ export const sourceRowScenes = [
   ),
   sourceRow("row-9-setup-in-progress", "Venmo: setup started, sign-in not saved", [{ as: "a", draft: "venmo" }], "Setup unfinished", "Venmo"),
   sourceRow("row-10-paused", "Steam: paused", [ok, { on: "a", owner: "pause" }], "Paused"),
-  sourceRow("row-11-syncing", "Steam: a sync is running now", [ok, { run: "a", script: { messages: [steamProfile, hold] }, via: "owner" }], "Syncing now", "Steam"),
+  sourceRow(
+    "row-11-syncing",
+    "Steam: a retry is running after a failed sync",
+    [ok,
+      { run: "a", script: { messages: [failedDone("upstream_unavailable", "Steam answered 503")] }, via: "owner" },
+      { run: "a", script: { messages: [steamProfile, hold] }, via: "owner" }],
+    "Syncing now",
+    "Syncing now"
+  ),
   sourceRow(
     "row-13-count-mismatch",
     "Steam: the program reported more records than it sent",

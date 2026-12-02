@@ -48,6 +48,7 @@ import type { RecordsWindowMeta, SearchRecallMeta, SearchResultPage, StreamMetad
 import {
   lookupSearchTimestampMetadata,
   pickSearchDisplayTimestamp,
+  recordEventTime,
   type SearchTimestampMetadata,
   searchTimestampMetadataKey,
 } from "../lib/search-record-timestamps.ts";
@@ -798,6 +799,7 @@ function timelineRecordToEntry(
   const serverSemanticTime =
     typeof rec.semantic_time === "string" && rec.semantic_time.length > 0 ? rec.semantic_time : null;
   const displayValue = serverSemanticTime ?? localDisplay.value;
+  const eventAt = recordEventTime(displayValue, data, droles);
   // Resolve connection identity from the known summaries (best-effort).
   // F3 fix: prefer matching by connector_instance_id (connection INSTANCE) so a
   // record whose connector_id (type) is "amazon" resolves to the specific Amazon
@@ -824,6 +826,7 @@ function timelineRecordToEntry(
     connectorId: rec.connector_id,
     displayAt: displayValue,
     displayIsSemantic: serverSemanticTime !== null || localDisplay.isSemantic,
+    eventAt: eventAt === displayValue ? undefined : eventAt,
     emittedAt: rec.emitted_at,
     // No `summary`: a body-backed timeline row renders from declared-role `preview`
     // slots (rowPrimary/rowSecondary), never the old field-name-guessing summarize().
@@ -1334,7 +1337,8 @@ function toTimeRangeEntry({
   summary: RefConnectorIdentitySummary;
   untilMs: number | null;
 }): ExplorerFeedEntry | null {
-  const ms = parseRecordTimestamp(data[consentTimeField]);
+  const sourceTime = data[consentTimeField];
+  const ms = parseRecordTimestamp(sourceTime);
   if (ms === null || !isWithinWindow(ms, sinceMs, untilMs)) {
     return null;
   }
@@ -1352,6 +1356,7 @@ function toTimeRangeEntry({
     // field resolved to a valid timestamp on this record (the `ms === null`
     // guard above).
     displayIsSemantic: true,
+    eventAt: typeof sourceTime === "string" ? recordEventTime(sourceTime.trim(), data, declaredFieldRoles) : undefined,
     emittedAt,
     // No `summary`: this body-backed row renders from declared-role `preview` slots.
     kind,
@@ -3161,6 +3166,10 @@ export async function assembleExplorerData(
           const data = recordData(record.data);
           const kind = classifyRecordKind(entry.stream, data, declaredFieldTypes.get(key), manifestFieldNames.get(key), declaredFieldRoles.get(key)).kind;
           entry.preview = buildRecordPreview(kind, data, declaredFieldTypes.get(key), declaredFieldRoles.get(key)) ?? undefined;
+          const display = pickSearchDisplayTimestamp({ data, emittedAt: entry.emittedAt, metadata: timestampMetadata.get(key) });
+          if (display.isSemantic) {
+            entry.eventAt = recordEventTime(display.value, data, declaredFieldRoles.get(key));
+          }
         } catch {
           // A missing body leaves the honest kind and matched excerpt available.
         }

@@ -36,6 +36,9 @@ type Entry = readonly (SceneId | WorldId)[] | { readonly none: string }
 const notYet = (how: string) => ({ none: `Not yet: ${how}` })
 
 export const coverage = {
+  Explore: {
+    "written and zoned record dates in list and detail": ["explore-calendar-days"],
+  } satisfies Record<string, Entry>,
   FirstSyncOutcome: {
     empty: ["first-sync-empty", "first-sync-empty-file"],
     failed: ["first-sync-failed", "first-sync-failed-after-records", "first-sync-stopped"],
