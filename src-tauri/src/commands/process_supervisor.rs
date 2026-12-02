@@ -3,9 +3,15 @@
 //! A small, policy-driven supervisor for local sidecar processes.
 //!
 //! The `process_group` option is implemented with POSIX process groups on Unix.
-//! Windows has no POSIX process-group equivalent in `std::process`; until a
-//! Job Object implementation is added, graceful group signalling is not
-//! available there and the option stops only the leader after escalation.
+//! Windows has no POSIX process-group equivalent in `std::process`; graceful
+//! group signalling is not available there and the option stops only the
+//! leader after escalation. (Each Windows sidecar is in a kill-on-close Job
+//! Object, but only to clean up after the app dies, not for graceful stops.)
+//!
+//! A sidecar must not outlive the app. Every sidecar gets a stdin pipe the
+//! supervisor never writes to (`PARENT_LIFELINE_ENV`): the kernel closes it
+//! when the app dies, on every OS, and the sidecar exits on EOF. Linux
+//! (`PR_SET_PDEATHSIG`) and Windows (Job Object) add a kernel-level kill.
 
 use serde::Serialize;
 #[cfg(unix)]
@@ -16,7 +22,7 @@ use std::fmt;
 use std::io::{self, BufRead, BufReader};
 use std::net::TcpListener;
 use std::path::PathBuf;
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(unix)]
 use std::sync::OnceLock;
@@ -24,6 +30,9 @@ use std::sync::{mpsc, Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
+
+#[cfg(windows)]
+mod windows_job;
 
 const SUPERVISOR_EVENT: &str = "process-supervisor";
 pub(crate) const READINESS_POLL_INTERVAL: Duration = Duration::from_millis(50);
@@ -83,6 +92,13 @@ fn set_case_insensitive_environment_value(
     }
     environment.insert(key, value);
 }
+
+/// The group grace used by both Desktop Quit and Unix shutdown.
+pub(crate) const DESKTOP_PROCESS_GROUP_GRACE: Duration = Duration::from_secs(5);
+#[cfg(unix)]
+const PARENT_SHUTDOWN_BUDGET: Duration = Duration::from_secs(8);
+#[cfg(unix)]
+static PARENT_SHUTTING_DOWN: AtomicBool = AtomicBool::new(false);
 
 #[cfg(unix)]
 type ProcessGroupRegistry = Arc<Mutex<BTreeSet<libc::pid_t>>>;
@@ -258,9 +274,14 @@ impl From<io::Error> for SupervisorError {
 
 struct SupervisorState {
     stopping: AtomicBool,
-    child: Mutex<Option<Child>>,
+    child: Arc<Mutex<Option<Child>>>,
     #[cfg(unix)]
-    process_group_id: Mutex<Option<libc::pid_t>>,
+    process_group_id: Arc<Mutex<Option<libc::pid_t>>>,
+    #[cfg(unix)]
+    retirement_started: AtomicBool,
+    #[cfg(all(test, unix))]
+    fail_retirement_spawn: AtomicBool,
+    cleanup_error: Mutex<Option<String>>,
     finished: Mutex<bool>,
     finished_signal: Condvar,
     stop_deadline: Mutex<Option<Instant>>,
@@ -271,9 +292,14 @@ impl SupervisorState {
     fn new() -> Self {
         Self {
             stopping: AtomicBool::new(false),
-            child: Mutex::new(None),
+            child: Arc::new(Mutex::new(None)),
             #[cfg(unix)]
-            process_group_id: Mutex::new(None),
+            process_group_id: Arc::new(Mutex::new(None)),
+            #[cfg(unix)]
+            retirement_started: AtomicBool::new(false),
+            #[cfg(all(test, unix))]
+            fail_retirement_spawn: AtomicBool::new(false),
+            cleanup_error: Mutex::new(None),
             finished: Mutex::new(false),
             finished_signal: Condvar::new(),
             stop_deadline: Mutex::new(None),
@@ -300,13 +326,40 @@ fn install_parent_signal_handlers() -> Result<(), SupervisorError> {
         thread::Builder::new()
             .name("sidecar-signal-handler".to_string())
             .spawn(move || {
-                if let Some(signal) = signals.forever().next() {
-                    if let Ok(process_groups) = signal_registry.lock() {
-                        for process_group in process_groups.iter().copied() {
-                            signal_process_group_direct(process_group as u32, libc::SIGKILL);
-                        }
-                    }
+                let first_signal = signals.forever().next();
+                if let Some(signal) = first_signal {
+                    // We are on the iterator's thread, not in a signal callback.
+                    PARENT_SHUTTING_DOWN.store(true, Ordering::Release);
+                    let started = Instant::now();
+                    let mut term_sent = false;
+                    drive_parent_shutdown(
+                        signal == libc::SIGHUP,
+                        || started.elapsed(),
+                        || signals.pending().next().is_some(),
+                        thread::sleep,
+                        |force| {
+                            // A group ID must remain registered while signalled.
+                            let groups = match signal_registry.try_lock() {
+                                Ok(groups) => groups,
+                                Err(std::sync::TryLockError::Poisoned(error)) => error.into_inner(),
+                                Err(std::sync::TryLockError::WouldBlock) => return false,
+                            };
+                            if groups.is_empty() {
+                                return true;
+                            }
+                            if force || !term_sent {
+                                let child_signal = if force { libc::SIGKILL } else { libc::SIGTERM };
+                                for group in groups.iter().copied() {
+                                    signal_process_group_direct(group as u32, child_signal);
+                                }
+                                term_sent = true;
+                            }
+                            force
+                        },
+                    );
                     let _ = signal_hook::low_level::emulate_default_handler(signal);
+                    // A competing handler must not keep the parent alive.
+                    unsafe { libc::_exit(128 + signal) }
                 }
             })
             .map_err(|error| format!("failed to start shutdown signal handler: {error}"))?;
@@ -319,6 +372,89 @@ fn install_parent_signal_handlers() -> Result<(), SupervisorError> {
 }
 
 #[cfg(unix)]
+fn drive_parent_shutdown(
+    mut force: bool,
+    mut elapsed: impl FnMut() -> Duration,
+    mut repeated_signal: impl FnMut() -> bool,
+    mut sleep: impl FnMut(Duration),
+    mut step: impl FnMut(bool) -> bool,
+) {
+    const POLL: Duration = Duration::from_millis(20);
+    loop {
+        let now = elapsed();
+        force |= repeated_signal() || now >= DESKTOP_PROCESS_GROUP_GRACE;
+        if step(force) || now >= PARENT_SHUTDOWN_BUDGET {
+            break;
+        }
+        let deadline = if force {
+            PARENT_SHUTDOWN_BUDGET
+        } else {
+            DESKTOP_PROCESS_GROUP_GRACE
+        };
+        sleep(POLL.min(deadline.saturating_sub(now)));
+    }
+}
+
+#[cfg(all(test, unix))]
+mod parent_shutdown_tests {
+    use super::*;
+    use std::cell::Cell;
+
+    fn simulate(
+        drain_at: Option<Duration>,
+        repeat_at: Option<Duration>,
+        locked: bool,
+    ) -> (Duration, Vec<(Duration, bool)>) {
+        let now = Cell::new(Duration::ZERO);
+        let mut actions = Vec::new();
+        drive_parent_shutdown(
+            false,
+            || now.get(),
+            || repeat_at.is_some_and(|at| now.get() >= at),
+            |delta| now.set(now.get() + delta),
+            |force| {
+                if locked {
+                    return false;
+                }
+                if drain_at.is_some_and(|at| now.get() >= at) {
+                    return true;
+                }
+                if actions.is_empty() || force {
+                    actions.push((now.get(), force));
+                }
+                force
+            },
+        );
+        (now.get(), actions)
+    }
+
+    #[test]
+    fn parent_signal_gives_a_draining_group_term_only() {
+        let drained = Duration::from_millis(40);
+        assert_eq!(
+            simulate(Some(drained), None, false),
+            (drained, vec![(Duration::ZERO, false)])
+        );
+    }
+
+    #[test]
+    fn parent_signal_escalates_after_grace_or_a_second_signal() {
+        let repeat = Duration::from_millis(40);
+        for (second, expected) in [(None, DESKTOP_PROCESS_GROUP_GRACE), (Some(repeat), repeat)] {
+            assert_eq!(
+                simulate(None, second, false),
+                (expected, vec![(Duration::ZERO, false), (expected, true)])
+            );
+        }
+    }
+
+    #[test]
+    fn parent_signal_stops_waiting_if_the_registry_stays_busy() {
+        assert_eq!(simulate(None, None, true), (PARENT_SHUTDOWN_BUDGET, vec![]));
+    }
+}
+
+#[cfg(unix)]
 fn register_process_group(process_group: u32) -> Result<(), SupervisorError> {
     let registry = PROCESS_GROUP_REGISTRY
         .get()
@@ -326,36 +462,23 @@ fn register_process_group(process_group: u32) -> Result<(), SupervisorError> {
         .ok_or_else(|| {
             SupervisorError::Message("parent signal handlers are not installed".to_string())
         })?;
-    registry
+    let mut groups = registry
         .lock()
-        .map_err(|_| SupervisorError::Message("process-group registry was poisoned".to_string()))?
-        .insert(process_group as libc::pid_t);
+        .map_err(|_| SupervisorError::Message("process-group registry was poisoned".to_string()))?;
+    if PARENT_SHUTTING_DOWN.load(Ordering::Acquire) {
+        return Err(SupervisorError::Message("parent is shutting down".to_string()));
+    }
+    groups.insert(process_group as libc::pid_t);
     Ok(())
 }
 
 #[cfg(unix)]
 fn unregister_process_group(process_group: libc::pid_t) {
     if let Some(Ok(registry)) = PROCESS_GROUP_REGISTRY.get() {
-        if let Ok(mut process_groups) = registry.lock() {
-            process_groups.remove(&process_group);
-        }
-    }
-}
-
-#[cfg(unix)]
-fn take_process_group_id(state: &SupervisorState) -> Option<libc::pid_t> {
-    state.process_group_id.lock().ok()?.take()
-}
-
-#[cfg(unix)]
-struct ProcessGroupRegistration(Option<libc::pid_t>);
-
-#[cfg(unix)]
-impl Drop for ProcessGroupRegistration {
-    fn drop(&mut self) {
-        if let Some(slot) = self.0.take() {
-            unregister_process_group(slot);
-        }
+        // Serialize removal with the shutdown handler before releasing the
+        // leader's PID. Poisoning must not silently skip unregistering.
+        registry.lock().unwrap_or_else(|error| error.into_inner())
+            .remove(&process_group);
     }
 }
 
@@ -454,14 +577,7 @@ impl Supervisor {
         // fail loudly rather than silently reallocate elsewhere (see
         // allocate_loopback_port's doc comment). preferred_port only applies
         // when nothing is pinned.
-        let port = if self.spec.requested_port.is_some() {
-            allocate_loopback_port(adjacent, self.spec.requested_port)?
-        } else {
-            match preferred_port {
-                Some(port) if loopback_port_range_is_free(port, adjacent) => port,
-                _ => allocate_loopback_port(adjacent, None)?,
-            }
-        };
+        let port = pick_loopback_port(adjacent, self.spec.requested_port, preferred_port)?;
         let state = Arc::new(SupervisorState::new());
         let (ready_sender, ready_receiver) = mpsc::channel();
         let thread_state = Arc::clone(&state);
@@ -565,6 +681,12 @@ impl SupervisorHandle {
                 ));
             }
         }
+        if let Some(error) = self.state.cleanup_error.lock()
+            .map_err(|_| SupervisorError::Message("supervisor state was poisoned".to_string()))?
+            .as_ref()
+        {
+            return Err(SupervisorError::Message(error.clone()));
+        }
         Ok(())
     }
 }
@@ -586,22 +708,31 @@ fn run_supervisor(
     let mut restart_count = 0;
     let mut readiness_reported = false;
 
-    // Every `return` below is a terminal exit of this supervisor, and each
-    // one is preceded by `state.finish()`. Announcing the reap from a guard
-    // means a new exit path cannot silently forget to do it and leave a
-    // lease pointing at a dead pid.
+    // A dead leader can still own live descendants. Revoke the durable
+    // lease only after cleanup has confirmed the entire process tree exited.
     struct ReapGuard<'a> {
         observer: &'a Arc<dyn ProcessObserver>,
         label: &'a str,
+        state: &'a SupervisorState,
     }
     impl Drop for ReapGuard<'_> {
         fn drop(&mut self) {
-            self.observer.reaped(self.label);
+            let child_reaped = self.state.child.lock()
+                .map(|child| child.is_none()).unwrap_or(false);
+            #[cfg(unix)]
+            let group_reaped = self.state.process_group_id.lock()
+                .map(|group| group.is_none()).unwrap_or(false);
+            #[cfg(not(unix))]
+            let group_reaped = true;
+            if child_reaped && group_reaped {
+                self.observer.reaped(self.label);
+            }
         }
     }
     let _reap_guard = ReapGuard {
         observer: &observer,
         label: &spec.label,
+        state: &state,
     };
 
     loop {
@@ -674,6 +805,12 @@ fn run_supervisor(
                 return;
             }
             ReadinessOutcome::Exited(status) => {
+                if let Err(error) = stop_current_child(&spec, &state) {
+                    let _ = ready_sender.send(Err(format!("failed to clean up {}: {error}", spec.label)));
+                    log::error!("[{}] failed to clean up exited process tree: {error}", spec.label);
+                    state.finish();
+                    return;
+                }
                 let (stdout_tail, stderr_tail) = spawned.output.drain();
                 log_exit_before_readiness(&spec.label, status.as_ref(), &stdout_tail, &stderr_tail);
                 emit(
@@ -695,10 +832,12 @@ fn run_supervisor(
                         },
                     ),
                     Ok(None) => {}
-                    Err(error) => log::error!(
-                        "[{}] failed to stop after readiness timeout: {error}",
-                        spec.label
-                    ),
+                    Err(error) => {
+                        log::error!("[{}] failed to stop after readiness timeout: {error}", spec.label);
+                        let _ = ready_sender.send(Err(format!("failed to clean up {}: {error}", spec.label)));
+                        state.finish();
+                        return;
+                    }
                 }
             }
             ReadinessOutcome::StopRequested => {
@@ -758,8 +897,12 @@ fn monitor_ready_process(
             return false;
         }
 
-        match take_exited_child(state) {
+        match poll_child_exit(state) {
             Ok(Some(status)) => {
+                if let Err(error) = stop_current_child(spec, state) {
+                    log::error!("[{}] failed to clean up exited process tree: {error}", spec.label);
+                    return false;
+                }
                 emit(
                     spec,
                     sink,
@@ -834,7 +977,21 @@ struct SpawnedProcess {
     output: CapturedOutput,
     #[cfg(unix)]
     process_group_id: Option<libc::pid_t>,
+    /// Write end of the child's stdin pipe. Never written to; held open for as
+    /// long as this value lives, so the child sees EOF only when the app
+    /// closes it or dies. See `PARENT_LIFELINE_ENV`.
+    #[allow(dead_code)] // held for its Drop, not read
+    lifeline: Option<ChildStdin>,
+    /// Windows: the kernel kills the child's process tree when this closes.
+    #[cfg(windows)]
+    #[allow(dead_code)] // held for its Drop, not read
+    job: Option<windows_job::KillOnCloseJob>,
 }
+
+/// Set on every sidecar to arm its parent lifeline: the sidecar exits when its
+/// stdin reaches EOF. `scripts/parent-lifeline.mjs` reads it.
+const PARENT_LIFELINE_ENV: &str = "PDPP_PARENT_LIFELINE";
+const PARENT_LIFELINE_STDIN: &str = "stdin";
 
 const OUTPUT_TAIL_LINES: usize = 40;
 const OUTPUT_LINE_MAX_BYTES: usize = 8 * 1024;
@@ -1198,7 +1355,10 @@ fn spawn_process(spec: &ProcessSpec, port: u16) -> Result<SpawnedProcess, Superv
     let mut command = Command::new(&spec.program);
     command
         .args(&spec.args)
-        .stdin(Stdio::null())
+        // A pipe the supervisor never writes to: the lifeline. The kernel
+        // closes our end when the app dies however it dies, which is the one
+        // parent-death signal that exists on every OS.
+        .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     if let Some(cwd) = &spec.cwd {
@@ -1221,6 +1381,9 @@ fn spawn_process(spec: &ProcessSpec, port: u16) -> Result<SpawnedProcess, Superv
     for (key, value) in &environment {
         command.env(key, render_port(value, port));
     }
+    // After the loop, so it is set whether or not the environment is cleared
+    // and cannot be overridden by the spec.
+    command.env(PARENT_LIFELINE_ENV, PARENT_LIFELINE_STDIN);
 
     #[cfg(unix)]
     if spec.process_group {
@@ -1256,7 +1419,15 @@ fn spawn_process(spec: &ProcessSpec, port: u16) -> Result<SpawnedProcess, Superv
     // uses. macOS/Windows still get the userspace SIGTERM/SIGINT/SIGHUP
     // handler (install_parent_signal_handlers) and the process-group
     // SIGTERM/SIGKILL escalation on normal shutdown; they just lack this
-    // specific kernel-level SIGKILL/OOM/segfault backstop.
+    // specific kernel-level SIGKILL/OOM/segfault backstop. They rely on the
+    // stdin lifeline above instead (PARENT_LIFELINE_ENV), which the sidecar
+    // acts on while it is running.
+    //
+    // PDEATHSIG covers only this direct child: the kernel clears it across
+    // fork(), so a grandchild is not covered. A program that forks the real
+    // server (a launcher script) must exec it instead, as the staged
+    // `launch.mjs` files do on Linux (`process.execve`); otherwise the
+    // grandchild outlives a SIGKILLed app and keeps its port.
     #[cfg(target_os = "linux")]
     unsafe {
         use std::os::unix::process::CommandExt;
@@ -1290,11 +1461,28 @@ fn spawn_process(spec: &ProcessSpec, port: u16) -> Result<SpawnedProcess, Superv
     }
 
     let mut child = command.spawn()?;
+    let lifeline = child.stdin.take();
+    // Kernel backstop on Windows: the sidecar and everything it starts die
+    // when the app's last handle to the job closes. A failure here leaves the
+    // stdin lifeline as the only cover, so log it and keep going.
+    #[cfg(windows)]
+    let job = match windows_job::KillOnCloseJob::adopt(&child) {
+        Ok(job) => Some(job),
+        Err(error) => {
+            log::warn!(
+                "[{}] could not place the sidecar in a kill-on-close job: {error}",
+                spec.label
+            );
+            None
+        }
+    };
     #[cfg(unix)]
     let process_group_id = if spec.process_group {
         match register_process_group(child.id()) {
             Ok(()) => Some(child.id() as libc::pid_t),
             Err(error) => {
+                // This unregistered group still has its original unreaped leader.
+                signal_process_group_direct(child.id(), libc::SIGKILL);
                 let _ = child.kill();
                 let _ = child.wait();
                 return Err(error);
@@ -1306,11 +1494,12 @@ fn spawn_process(spec: &ProcessSpec, port: u16) -> Result<SpawnedProcess, Superv
     let stdout = match child.stdout.take() {
         Some(stdout) => stdout,
         None => {
-            let _ = child.kill();
-            let _ = child.wait();
             #[cfg(unix)]
-            if let Some(process_group) = process_group_id {
-                unregister_process_group(process_group);
+            cleanup_failed_spawn(spec, child, process_group_id);
+            #[cfg(not(unix))]
+            {
+                let _ = child.kill();
+                let _ = child.wait();
             }
             return Err(SupervisorError::Message(
                 "failed to pipe supervisor stdout".to_string(),
@@ -1320,11 +1509,12 @@ fn spawn_process(spec: &ProcessSpec, port: u16) -> Result<SpawnedProcess, Superv
     let stderr = match child.stderr.take() {
         Some(stderr) => stderr,
         None => {
-            let _ = child.kill();
-            let _ = child.wait();
             #[cfg(unix)]
-            if let Some(process_group) = process_group_id {
-                unregister_process_group(process_group);
+            cleanup_failed_spawn(spec, child, process_group_id);
+            #[cfg(not(unix))]
+            {
+                let _ = child.kill();
+                let _ = child.wait();
             }
             return Err(SupervisorError::Message(
                 "failed to pipe supervisor stderr".to_string(),
@@ -1390,7 +1580,20 @@ fn spawn_process(spec: &ProcessSpec, port: u16) -> Result<SpawnedProcess, Superv
         output,
         #[cfg(unix)]
         process_group_id,
+        lifeline,
+        #[cfg(windows)]
+        job,
     })
+}
+
+#[cfg(unix)]
+fn cleanup_failed_spawn(spec: &ProcessSpec, child: Child, group: Option<libc::pid_t>) {
+    let state = SupervisorState::new();
+    *state.child.lock().unwrap() = Some(child);
+    *state.process_group_id.lock().unwrap() = group;
+    if let Err(error) = stop_current_child(spec, &state) {
+        log::error!("failed to clean up incomplete spawn: {error}");
+    }
 }
 
 fn render_port(value: &OsStr, port: u16) -> OsString {
@@ -1521,30 +1724,58 @@ fn wait_for_readiness(
     }
 }
 
-fn child_exit_status(state: &SupervisorState) -> Option<ExitStatus> {
-    let mut child = state.child.lock().ok()?;
-    child.as_mut()?.try_wait().ok().flatten()
+// Registered Unix leaders are identity anchors, including after exit.
+// WNOWAIT preserves their PID until every group signal source is detached.
+fn inspect_child_exit(child: &mut Child, anchored: bool) -> io::Result<Option<ExitStatus>> {
+    #[cfg(unix)]
+    if anchored {
+        return peek_leader_exit(child.id());
+    }
+    let _ = anchored;
+    child.try_wait()
 }
 
-fn take_exited_child(state: &SupervisorState) -> io::Result<Option<ExitStatus>> {
-    let mut child_slot = state
-        .child
-        .lock()
-        .map_err(|_| io::Error::other("supervisor child state was poisoned"))?;
-    let Some(child) = child_slot.as_mut() else {
-        return Ok(None);
-    };
-    match child.try_wait()? {
-        Some(status) => {
-            let _ = child_slot.take();
-            #[cfg(unix)]
-            if let Ok(mut process_group_id) = state.process_group_id.lock() {
-                if let Some(process_group) = process_group_id.take() {
-                    unregister_process_group(process_group);
-                }
-            }
-            Ok(Some(status))
+#[cfg(unix)]
+fn peek_leader_exit(pid: u32) -> io::Result<Option<ExitStatus>> {
+    use std::os::unix::process::ExitStatusExt;
+    loop {
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        let result = unsafe {
+            libc::waitid(libc::P_PID, pid as libc::id_t, &mut info,
+                libc::WEXITED | libc::WNOHANG | libc::WNOWAIT)
+        };
+        if result != 0 {
+            let error = io::Error::last_os_error();
+            if error.kind() == io::ErrorKind::Interrupted { continue; }
+            return Err(error);
         }
+        if unsafe { info.si_pid() } == 0 { return Ok(None); }
+        let status = unsafe { info.si_status() };
+        let raw = match info.si_code {
+            libc::CLD_EXITED => (status & 0xff) << 8,
+            libc::CLD_KILLED => status & 0x7f,
+            libc::CLD_DUMPED => (status & 0x7f) | 0x80,
+            _ => return Err(io::Error::other("unexpected waitid exit status")),
+        };
+        return Ok(Some(ExitStatus::from_raw(raw)));
+    }
+}
+
+fn child_exit_status(state: &SupervisorState) -> Option<ExitStatus> {
+    poll_child_exit(state).ok().flatten()
+}
+
+fn poll_child_exit(state: &SupervisorState) -> io::Result<Option<ExitStatus>> {
+    let mut child_slot = state.child.lock()
+        .map_err(|_| io::Error::other("supervisor child state was poisoned"))?;
+    #[cfg(unix)]
+    let anchored = state.process_group_id.lock()
+        .map_err(|_| io::Error::other("supervisor process-group state was poisoned"))?
+        .is_some();
+    #[cfg(not(unix))]
+    let anchored = false;
+    match child_slot.as_mut() {
+        Some(child) => inspect_child_exit(child, anchored),
         None => Ok(None),
     }
 }
@@ -1553,15 +1784,128 @@ fn stop_current_child(
     spec: &ProcessSpec,
     state: &SupervisorState,
 ) -> io::Result<Option<ExitStatus>> {
+    let result = stop_current_child_inner(spec, state);
+    if let Err(error) = &result {
+        *state.cleanup_error.lock().unwrap_or_else(|error| error.into_inner()) =
+            Some(format!("process tree cleanup failed: {error}"));
+        #[cfg(unix)]
+        start_process_group_retirement(state);
+    }
+    result
+}
+
+#[cfg(unix)]
+fn start_process_group_retirement(state: &SupervisorState) {
+    if state.process_group_id.lock().unwrap_or_else(|error| error.into_inner()).is_none()
+        || state.retirement_started.swap(true, Ordering::AcqRel)
+    {
+        return;
+    }
+    // A failed generation never restarts. This latch therefore bounds work
+    // to one retirement worker per retained group, including repeated stops.
+    let child = Arc::clone(&state.child);
+    let group = Arc::clone(&state.process_group_id);
+    if let Err(error) = spawn_retirement_worker(state, move || retire_process_group(&child, &group))
+    {
+        // Never retire inline: startup waits on a readiness channel without
+        // a timeout. Keep registration and the unreaped leader even if the
+        // state is dropped (Child's Drop does not reap). The sticky cleanup
+        // error still reaches callers; resource exhaustion costs an anchor,
+        // never a signal to a recycled process-group identity.
+        log::error!("failed to spawn group retirement worker: {error}; retaining anchor");
+    }
+}
+
+#[cfg(unix)]
+fn spawn_retirement_worker(
+    state: &SupervisorState,
+    worker: impl FnOnce() + Send + 'static,
+) -> io::Result<thread::JoinHandle<()>> {
+    #[cfg(test)]
+    if state.fail_retirement_spawn.load(Ordering::Acquire) {
+        return Err(io::Error::other("injected retirement spawn failure"));
+    }
+    let _ = state;
+    thread::Builder::new().name("sidecar-group-retirement".into()).spawn(worker)
+}
+
+#[cfg(unix)]
+fn retire_process_group(
+    child: &Mutex<Option<Child>>,
+    group: &Mutex<Option<libc::pid_t>>,
+) {
+    const RETIREMENT_POLL_INTERVAL: Duration = Duration::from_millis(10);
+    loop {
+        {
+            // Lock order: child, group, registry. No path reaps the leader
+            // while its PGID remains reachable by the shutdown handler.
+            let mut child = child.lock().unwrap_or_else(|error| error.into_inner());
+            let mut group = group.lock().unwrap_or_else(|error| error.into_inner());
+            let Some(pgid) = *group else { return };
+            let Some(leader) = child.as_mut() else { return };
+            let exited = matches!(peek_leader_exit(leader.id()), Ok(Some(_)));
+            if let Some(Ok(registry)) = PROCESS_GROUP_REGISTRY.get() {
+                let mut registry = registry.lock().unwrap_or_else(|error| error.into_inner());
+                if exited && matches!(process_group_has_other_members(pgid as u32), Ok(false)) {
+                    // A member hidden from the procfs scan may still exist.
+                    signal_process_group_direct(pgid as u32, libc::SIGKILL);
+                    registry.remove(&pgid);
+                    group.take();
+                    // WNOWAIT already observed exit; this cannot wait for a
+                    // live leader. Keep the child on an unexpected reap error.
+                    match leader.wait() {
+                        Ok(_) => { child.take(); }
+                        Err(error) => log::error!("failed to reap retired leader: {error}"),
+                    }
+                    return;
+                }
+                signal_process_group_direct(pgid as u32, libc::SIGKILL);
+            }
+        }
+        thread::sleep(RETIREMENT_POLL_INTERVAL);
+    }
+}
+
+fn stop_current_child_inner(
+    spec: &ProcessSpec,
+    state: &SupervisorState,
+) -> io::Result<Option<ExitStatus>> {
     let mut child_slot = state
         .child
         .lock()
         .map_err(|_| io::Error::other("supervisor child state was poisoned"))?;
-    let Some(mut child) = child_slot.take() else {
+    let Some(child) = child_slot.as_mut() else {
         return Ok(None);
     };
+    // Borrow, rather than take, so errors/timeouts retain both ownership
+    // records. A replacement generation must never overwrite this tree.
+    let status = stop_process_tree(spec, state, child)?;
     #[cfg(unix)]
-    let _process_group_registration = ProcessGroupRegistration(take_process_group_id(state));
+    {
+        let mut group = state.process_group_id.lock()
+            .map_err(|_| io::Error::other("supervisor process-group state was poisoned"))?;
+        if let Some(process_group) = *group {
+            // The scan cannot see a member hidden by hidepid or by a
+            // nondumpable process, yet we may still be able to signal it.
+            // The unreaped leader still reserves this PGID, so a final
+            // SIGKILL reaches only our own group.
+            signal_process_group_direct(process_group as u32, libc::SIGKILL);
+            unregister_process_group(process_group);
+            group.take();
+            // stop_process_tree only observes exit on Unix group leaders.
+            // Release the PID only after the registry lock removed its PGID.
+            child.wait()?;
+        }
+    }
+    child_slot.take();
+    Ok(status)
+}
+
+fn stop_process_tree(
+    spec: &ProcessSpec,
+    state: &SupervisorState,
+    child: &mut Child,
+) -> io::Result<Option<ExitStatus>> {
     let pid = child.id();
     let deadline = state
         .stop_deadline
@@ -1592,9 +1936,9 @@ fn stop_current_child(
     }
 
     let graceful_deadline = deadline.min(Instant::now() + spec.stop.grace);
-    if wait_for_process_tree_exit(&mut child, pid, spec.process_group, graceful_deadline)? {
+    if wait_for_process_tree_exit(child, pid, spec.process_group, graceful_deadline)? {
         log::info!("[{}] process tree exited after graceful stop", spec.label);
-        return child.try_wait();
+        return inspect_child_exit(child, spec.process_group);
     }
 
     log::warn!(
@@ -1615,9 +1959,9 @@ fn stop_current_child(
     }
 
     let escalate_deadline = deadline.min(Instant::now() + spec.stop.escalate);
-    if wait_for_process_tree_exit(&mut child, pid, spec.process_group, escalate_deadline)? {
+    if wait_for_process_tree_exit(child, pid, spec.process_group, escalate_deadline)? {
         log::info!("[{}] process tree exited after force-kill", spec.label);
-        return child.try_wait();
+        return inspect_child_exit(child, spec.process_group);
     }
 
     log::error!(
@@ -1625,7 +1969,7 @@ fn stop_current_child(
         spec.label,
         spec.stop.total
     );
-    if child.try_wait()?.is_none() {
+    if inspect_child_exit(child, spec.process_group)?.is_none() {
         log::warn!(
             "[{}] retrying direct leader kill without waiting",
             spec.label
@@ -1636,7 +1980,10 @@ fn stop_current_child(
     if spec.process_group {
         signal_process_group(pid, libc::SIGKILL);
     }
-    child.try_wait()
+    Err(io::Error::new(
+        io::ErrorKind::TimedOut,
+        "process tree exit was not confirmed; retaining ownership",
+    ))
 }
 
 fn wait_for_process_tree_exit(
@@ -1646,11 +1993,11 @@ fn wait_for_process_tree_exit(
     deadline: Instant,
 ) -> io::Result<bool> {
     loop {
-        let leader_exited = child.try_wait()?.is_some();
+        let leader_exited = inspect_child_exit(child, has_process_group)?.is_some();
         let group_exited = {
             #[cfg(unix)]
             {
-                !has_process_group || !process_group_exists(process_group)
+                !has_process_group || !process_group_has_other_members(process_group)?
             }
             #[cfg(not(unix))]
             {
@@ -1671,12 +2018,14 @@ fn wait_for_process_tree_exit(
 
 #[cfg(unix)]
 fn signal_process_group(pid: u32, signal: libc::c_int) {
-    // Reuse the existing PS group-signal behavior while the leader is alive.
-    super::server::kill_process_group(pid, signal);
-    // If the leader has already exited, getpgid(pid) can fail even while a
-    // descendant remains in the group. The direct group id is stable because
-    // this module creates the group with CommandExt::process_group(0).
-    signal_process_group_direct(pid, signal);
+    // Only signal registered identities, under the same lock as retirement
+    // and shutdown. The unreaped leader reserves PID == PGID throughout.
+    if let Some(Ok(registry)) = PROCESS_GROUP_REGISTRY.get() {
+        let registry = registry.lock().unwrap_or_else(|error| error.into_inner());
+        if registry.contains(&(pid as libc::pid_t)) {
+            signal_process_group_direct(pid, signal);
+        }
+    }
 }
 
 #[cfg(unix)]
@@ -1686,13 +2035,166 @@ fn signal_process_group_direct(pid: u32, signal: libc::c_int) {
     }
 }
 
-#[cfg(unix)]
+// Do not use kill(-pgid, 0) for cleanup: the zombie anchor itself exists.
+// Enumeration errors fail closed, retaining ownership and the anchor.
+// Test seam: process groups whose members the procfs scan must not see,
+// standing in for hidepid or nondumpable members.
+#[cfg(all(test, target_os = "linux"))]
+static SCAN_HIDDEN_GROUPS: Mutex<BTreeSet<u32>> = Mutex::new(BTreeSet::new());
+
+#[cfg(target_os = "linux")]
+fn process_group_has_other_members(process_group: u32) -> io::Result<bool> {
+    #[cfg(test)]
+    if SCAN_HIDDEN_GROUPS.lock().unwrap_or_else(|error| error.into_inner()).contains(&process_group) {
+        return Ok(false);
+    }
+    for entry in std::fs::read_dir("/proc")? {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) if proc_stat_error_skips_entry(&error) => continue,
+            Err(error) => return Err(error),
+        };
+        let Some(pid) = entry.file_name().to_str().and_then(|name| name.parse::<u32>().ok()) else {
+            continue;
+        };
+        if pid == process_group { continue; }
+        let stat = match std::fs::read(entry.path().join("stat")) {
+            Ok(stat) if stat.is_empty() => continue,
+            Ok(stat) => stat,
+            Err(error) if proc_stat_error_skips_entry(&error) => continue,
+            Err(error) => return Err(error),
+        };
+        if proc_stat_pgrp_is_member(parse_proc_stat_pgrp(&stat)?, process_group) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+#[cfg(target_os = "linux")]
+fn parse_proc_stat_pgrp(stat: &[u8]) -> io::Result<i32> {
+    // comm may contain spaces, parentheses, or non-UTF8 bytes.
+    let end = stat.iter().rposition(|byte| *byte == b')')
+        .ok_or_else(|| io::Error::other("malformed proc stat"))?;
+    stat[end + 1..].split(|byte| byte.is_ascii_whitespace())
+        .filter(|field| !field.is_empty()).nth(2)
+        .and_then(|field| std::str::from_utf8(field).ok())
+        .and_then(|field| field.parse::<i32>().ok())
+        .ok_or_else(|| io::Error::other("missing proc stat pgrp"))
+}
+
+#[cfg(target_os = "linux")]
+fn proc_stat_pgrp_is_member(pgrp: i32, process_group: u32) -> bool {
+    // The kernel can emit -1 when the task is exiting.
+    pgrp > 0 && pgrp as u32 == process_group
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod proc_stat_pgrp_tests {
+    use super::{parse_proc_stat_pgrp, proc_stat_pgrp_is_member};
+
+    #[test]
+    fn parses_signed_pgrps_and_matches_only_positive_owned_groups() {
+        let cases: &[(&[u8], i32, bool)] = &[
+            (b"4242 (node) X 0 -1\n", -1, false),
+            (b"4242 (node) S 1 77\n", 77, true),
+            (b"4242 (node) S 1 78\n", 78, false),
+            (b"4242 (node) Z 1 77\n", 77, true),
+            (b"4242 (a)b)) S 1 77\n", 77, true),
+            (b"4242 (\xff) S 1 77\n", 77, true),
+            (b"4242 (node) S 1 0\n", 0, false),
+        ];
+        for &(stat, expected_pgrp, expected_member) in cases {
+            let pgrp = parse_proc_stat_pgrp(stat).unwrap();
+            assert_eq!(pgrp, expected_pgrp);
+            assert_eq!(proc_stat_pgrp_is_member(pgrp, 77), expected_member);
+        }
+        let mut full = b"4242 (node) X 0 -1".to_vec();
+        full.extend_from_slice(&b" 0".repeat(47));
+        full.push(b'\n');
+        let pgrp = parse_proc_stat_pgrp(&full).unwrap();
+        assert_eq!(pgrp, -1);
+        assert!(!proc_stat_pgrp_is_member(pgrp, 77));
+    }
+
+    #[test]
+    fn malformed_records_remain_errors() {
+        let cases: &[&[u8]] = &[
+            b"4242 (node) S 1\n",
+            b"4242 (node) S 1 invalid\n",
+            b"4242 (node S 1 77\n",
+        ];
+        for &stat in cases {
+            assert!(parse_proc_stat_pgrp(stat).is_err());
+        }
+    }
+}
+
+// A vanished process is not a member. An entry we may not read (hidepid,
+// a nondumpable or setuid member) is skipped: while it lives it still
+// occupies the PGID, so skipping it cannot let a later signal reach a
+// reused id. Cleanup sends a final SIGKILL to the anchored group before
+// it unregisters, so a hidden member that we can signal is still killed.
+#[cfg(target_os = "linux")]
+fn proc_stat_error_skips_entry(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied
+    ) || error.raw_os_error() == Some(libc::ESRCH)
+}
+
+#[cfg(target_os = "macos")]
+fn process_group_has_other_members(process_group: u32) -> io::Result<bool> {
+    // sys/proc_info.h; libc exposes proc_listpids but not this selector.
+    const PROC_PGRP_ONLY: u32 = 2;
+    // Two slots suffice: at most one PID can be the excluded anchor.
+    // XNU enumerates both allproc and zombproc and returns bytes copied.
+    let mut pids = [0 as libc::pid_t; 2];
+    let bytes = unsafe {
+        libc::proc_listpids(PROC_PGRP_ONLY, process_group,
+            pids.as_mut_ptr().cast(), std::mem::size_of_val(&pids) as libc::c_int)
+    };
+    if bytes <= 0 {
+        return Err(io::Error::other("could not enumerate anchored process group"));
+    }
+    let count = bytes as usize / std::mem::size_of::<libc::pid_t>();
+    if count > pids.len() || bytes as usize % std::mem::size_of::<libc::pid_t>() != 0 {
+        return Err(io::Error::other("invalid process group enumeration"));
+    }
+    Ok(pids[..count].iter().any(|pid| *pid > 0 && *pid as u32 != process_group))
+}
+
+#[cfg(all(unix, not(any(target_os = "linux", target_os = "macos"))))]
+fn process_group_has_other_members(_process_group: u32) -> io::Result<bool> {
+    Err(io::Error::other("process group enumeration unsupported on this Unix"))
+}
+
+#[cfg(all(test, unix))]
 fn process_group_exists(process_group: u32) -> bool {
     let result = unsafe { libc::kill(-(process_group as libc::pid_t), 0) };
     if result == 0 {
         return true;
     }
     io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
+}
+
+/// The port `start_on_port` binds for a spec: an owner pin always wins and
+/// fails loudly when taken; otherwise the preferred port when free; otherwise
+/// a fresh one. A caller that must tell another process where this one will
+/// listen before it starts calls this first, then passes the result back as
+/// `preferred_port`.
+pub(crate) fn pick_loopback_port(
+    adjacent: bool,
+    requested_port: Option<u16>,
+    preferred_port: Option<u16>,
+) -> io::Result<u16> {
+    if requested_port.is_some() {
+        return allocate_loopback_port(adjacent, requested_port);
+    }
+    match preferred_port {
+        Some(port) if loopback_port_range_is_free(port, adjacent) => Ok(port),
+        _ => allocate_loopback_port(adjacent, None),
+    }
 }
 
 pub(crate) fn loopback_port_range_is_free(port: u16, adjacent: bool) -> bool {
@@ -1919,6 +2421,101 @@ mod tests {
         assert!(message.contains("exit_code=Some(23)"), "{message}");
         assert!(message.contains("fast stdout tail"), "{message}");
         assert!(message.contains("fast stderr tail"), "{message}");
+    }
+
+    /// Waits for `child` to exit, killing it after `timeout` so a failing test
+    /// does not leak a process.
+    fn exited_within(child: &mut Child, timeout: Duration) -> Option<ExitStatus> {
+        let deadline = Instant::now() + timeout;
+        loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                return Some(status);
+            }
+            if Instant::now() > deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// The parent lifeline: the child gets a stdin pipe the supervisor holds
+    /// open, plus the flag that arms the child. Dropping the pipe is what the
+    /// kernel does to it when the app dies.
+    #[test]
+    fn closing_the_lifeline_ends_a_child_that_watches_its_stdin() {
+        let script = node_script(
+            r#"process.stdout.write('lifeline=' + process.env.PDPP_PARENT_LIFELINE + '\n');
+process.stdin.on('end', () => process.exit(0));
+process.stdin.resume();"#,
+        );
+        let mut spec = base_spec(
+            script.path(),
+            Readiness::StdoutMarker {
+                marker: "lifeline=".to_string(),
+                deadline: Duration::from_secs(3),
+            },
+        );
+        spec.process_group = false;
+        // The spec cannot turn the lifeline off.
+        spec.env.vars.insert(
+            OsString::from(PARENT_LIFELINE_ENV),
+            OsString::from("disabled"),
+        );
+        let mut spawned = spawn_process(&spec, 0).unwrap();
+
+        let first_line = spawned
+            .stdout_lines
+            .recv_timeout(Duration::from_secs(10))
+            .expect("child output");
+        assert_eq!(first_line, "lifeline=stdin");
+
+        thread::sleep(Duration::from_millis(500));
+        assert!(
+            spawned.child.try_wait().unwrap().is_none(),
+            "child must stay up while the supervisor holds the lifeline"
+        );
+
+        drop(spawned.lifeline.take());
+        let status = exited_within(&mut spawned.child, Duration::from_secs(10))
+            .expect("child must exit once the lifeline closes");
+        assert!(status.success(), "{status:?}");
+    }
+
+    /// Windows kernel backstop: the job kills a child that ignores stdin.
+    #[cfg(windows)]
+    #[test]
+    fn closing_the_job_kills_a_child_that_ignores_its_stdin() {
+        let script = node_script(
+            r#"process.stdout.write('up\n'); setInterval(() => {}, 1000);"#,
+        );
+        let mut spec = base_spec(
+            script.path(),
+            Readiness::StdoutMarker {
+                marker: "up".to_string(),
+                deadline: Duration::from_secs(3),
+            },
+        );
+        spec.process_group = false;
+        let mut spawned = spawn_process(&spec, 0).unwrap();
+        spawned
+            .stdout_lines
+            .recv_timeout(Duration::from_secs(10))
+            .expect("child output");
+        assert!(spawned.job.is_some(), "child was not placed in a job");
+
+        thread::sleep(Duration::from_millis(300));
+        assert!(
+            spawned.child.try_wait().unwrap().is_none(),
+            "child must stay up while the supervisor holds the job"
+        );
+
+        drop(spawned.job.take());
+        assert!(
+            exited_within(&mut spawned.child, Duration::from_secs(10)).is_some(),
+            "child must be killed when the job handle closes"
+        );
     }
 
     #[test]
@@ -2668,6 +3265,115 @@ server.listen(Number(process.env.PORT), '127.0.0.1');
         assert!(result.is_err());
     }
 
+
+    #[cfg(unix)]
+    fn assert_exited_leader_tree_is_gone_before_restart(ready_first: bool) {
+        let directory = tempdir().unwrap();
+        let identity = directory.path().join("old-group");
+        let exit_gate = directory.path().join("exit-leader");
+        let result = directory.path().join("replacement");
+
+        // Also clean up the old group if an assertion detects the regression.
+        struct GroupCleanup(PathBuf);
+        impl Drop for GroupCleanup {
+            fn drop(&mut self) {
+                if let Ok(text) = fs::read_to_string(&self.0) {
+                    if let Ok(group) = text.trim().parse::<u32>() {
+                        signal_process_group_direct(group, libc::SIGKILL);
+                    }
+                }
+            }
+        }
+        let _cleanup = GroupCleanup(identity.clone());
+        let script = node_script(&format!(
+            r#"const fs = require('node:fs');
+const {{ spawn }} = require('node:child_process');
+const identity = {:?};
+const exitGate = {:?};
+const result = {:?};
+const readyFirst = {};
+if (!fs.existsSync(identity)) {{
+  // Arm the descendant before exiting. The ready-crash case ignores TERM
+  // so that recovery must also exercise the KILL escalation.
+  const child = spawn(process.execPath, ['-e', readyFirst
+    ? "process.on('SIGTERM', () => {{}}); console.log('ARMED'); setInterval(() => {{}}, 1000);"
+    : "console.log('ARMED'); setInterval(() => {{}}, 1000);"],
+    {{ stdio: ['ignore', 'pipe', 'ignore'] }});
+  child.stdout.once('data', () => {{
+    fs.writeFileSync(identity, String(process.pid));
+    if (readyFirst) {{
+      console.log('READY');
+      setInterval(() => {{ if (fs.existsSync(exitGate)) process.exit(17); }}, 10);
+    }} else {{
+      process.exit(17);
+    }}
+  }});
+}} else {{
+  let oldGroup = 'alive';
+  try {{ process.kill(-Number(fs.readFileSync(identity, 'utf8')), 0); }}
+  catch (error) {{ if (error.code === 'ESRCH') oldGroup = 'gone'; }}
+  fs.writeFileSync(result, oldGroup);
+  console.log('READY');
+  setInterval(() => {{}}, 1000);
+}}
+"#,
+            identity.to_string_lossy(),
+            exit_gate.to_string_lossy(),
+            result.to_string_lossy(),
+            ready_first,
+        ));
+        let sink = Arc::new(RecordingSink::default());
+        let mut spec = base_spec(
+            script.path(),
+            Readiness::StdoutMarker {
+                marker: "READY".to_string(),
+                deadline: Duration::from_secs(15),
+            },
+        );
+        spec.restart = RestartPolicy::Bounded {
+            max: 1,
+            backoff: Duration::ZERO,
+        };
+        // Allow the system's orphan reaper to remove killed descendants.
+        spec.stop.escalate = Duration::from_secs(10);
+        spec.stop.total = Duration::from_secs(12);
+        let handle = Supervisor::new(spec, ArcSink(Arc::clone(&sink)))
+            .start()
+            .expect("the clean replacement should reach readiness");
+        if ready_first {
+            fs::write(&exit_gate, "exit").unwrap();
+        }
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while !result.exists() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(20));
+        }
+        handle.stop().unwrap();
+
+        assert_eq!(
+            fs::read_to_string(&result).expect("a replacement must have started"),
+            "gone",
+            "the old descendant group must be empty before replacement code runs",
+        );
+        assert_eq!(
+            states(&sink).iter()
+                .filter(|event| matches!(event, LifecycleState::Starting))
+                .count(),
+            2,
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ready_leader_exit_kills_descendants_before_restart() {
+        assert_exited_leader_tree_is_gone_before_restart(true);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn pre_readiness_leader_exit_kills_descendants_before_restart() {
+        assert_exited_leader_tree_is_gone_before_restart(false);
+    }
+
     #[test]
     fn bounded_restart_recovers_after_one_real_child_crash() {
         let marker = NamedTempFile::new().unwrap();
@@ -2863,7 +3569,7 @@ setInterval(() => {}, 1000);
         let object = environment.as_object().unwrap();
         for key in object.keys() {
             assert!(
-                ["ALLOWED", "PORT", "REPORT_PATH"].contains(&key.as_str())
+                ["ALLOWED", "PORT", "REPORT_PATH", PARENT_LIFELINE_ENV].contains(&key.as_str())
                     || is_windows_runtime_environment_key(OsStr::new(key)),
                 "unexpected child environment variable: {key}"
             );
@@ -3036,6 +3742,227 @@ setInterval(() => {{}}, 1000);
         );
         assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
         assert_eq!(io::Error::last_os_error().raw_os_error(), Some(libc::ESRCH));
+    }
+
+
+    // Own the surviving group member here so a zombie reliably holds the
+    // group until the test explicitly reaps it, independently of PID 1.
+    #[cfg(unix)]
+    fn failed_group_fixture() -> (ProcessSpec, Arc<SupervisorState>, Child, libc::pid_t) {
+        use std::os::unix::process::CommandExt;
+        install_parent_signal_handlers().unwrap();
+        let mut leader = Command::new("/bin/sh")
+            .args(["-c", "read line"])
+            .stdin(Stdio::piped())
+            .process_group(0)
+            .spawn().unwrap();
+        let pgid = leader.id() as libc::pid_t;
+        let member = Command::new("/bin/sh")
+            .args(["-c", "exec sleep 60"])
+            .process_group(pgid)
+            .spawn().unwrap();
+        register_process_group(pgid as u32).unwrap();
+        drop(leader.stdin.take());
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !leader_is_waitable(pgid) && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(leader_is_waitable(pgid));
+        let state = Arc::new(SupervisorState::new());
+        *state.child.lock().unwrap() = Some(leader);
+        *state.process_group_id.lock().unwrap() = Some(pgid);
+        let mut spec = base_spec(Path::new("unused"), Readiness::StdoutMarker {
+            marker: "READY".into(), deadline: Duration::from_secs(1),
+        });
+        spec.stop = StopPolicy {
+            grace: Duration::ZERO, escalate: Duration::ZERO, total: Duration::ZERO,
+        };
+        (spec, state, member, pgid)
+    }
+
+    #[cfg(unix)]
+    fn group_is_registered(pgid: libc::pid_t) -> bool {
+        PROCESS_GROUP_REGISTRY.get().unwrap().as_ref().unwrap()
+            .lock().unwrap().contains(&pgid)
+    }
+
+    #[cfg(unix)]
+    fn leader_is_waitable(pid: libc::pid_t) -> bool {
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        unsafe {
+            libc::waitid(libc::P_PID, pid as libc::id_t, &mut info,
+                libc::WEXITED | libc::WNOHANG | libc::WNOWAIT) == 0
+                && info.si_pid() == pid
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn stop_kills_a_term_ignoring_member_hidden_from_the_group_scan() {
+        let leader_pid = NamedTempFile::new().unwrap();
+        let member_pid = NamedTempFile::new().unwrap();
+        let script = node_script(&format!(
+            r#"const fs = require('node:fs');
+const {{ spawn }} = require('node:child_process');
+const child = spawn(process.execPath, ['-e', "process.on('SIGTERM', () => {{}}); process.stdout.write('armed'); setInterval(() => {{}}, 1000);"], {{ stdio: ['ignore', 'pipe', 'ignore'] }});
+child.stdout.once('data', () => {{
+  fs.writeFileSync({:?}, String(child.pid));
+  fs.writeFileSync({:?}, String(process.pid));
+  console.log('GROUP-READY');
+}});
+setInterval(() => {{}}, 1000);
+"#,
+            member_pid.path().to_string_lossy(),
+            leader_pid.path().to_string_lossy()
+        ));
+        let spec = base_spec(
+            script.path(),
+            Readiness::StdoutMarker {
+                marker: "GROUP-READY".to_string(),
+                deadline: Duration::from_secs(15),
+            },
+        );
+        let handle = Supervisor::new(spec, ArcSink(Arc::new(RecordingSink::default())))
+            .start()
+            .unwrap();
+        let pgid = fs::read_to_string(leader_pid.path()).unwrap().parse::<u32>().unwrap();
+        let member = fs::read_to_string(member_pid.path()).unwrap().parse::<libc::pid_t>().unwrap();
+        SCAN_HIDDEN_GROUPS.lock().unwrap().insert(pgid);
+        let stopped = handle.stop();
+        SCAN_HIDDEN_GROUPS.lock().unwrap().remove(&pgid);
+        stopped.unwrap();
+        // The member ignores SIGTERM and the scan cannot see it, so only the
+        // final SIGKILL before unregistering can end it. It may linger as a
+        // zombie until its new parent reaps it, so poll.
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let mut errno = None;
+        while Instant::now() < deadline {
+            if unsafe { libc::kill(member, 0) } == -1 {
+                errno = io::Error::last_os_error().raw_os_error();
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        if errno.is_none() {
+            unsafe { libc::kill(member, libc::SIGKILL) };
+        }
+        assert_eq!(errno, Some(libc::ESRCH), "hidden SIGTERM-ignoring member survived stop");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn unreadable_or_vanished_proc_entries_do_not_fail_group_cleanup() {
+        assert!(proc_stat_error_skips_entry(&io::Error::from(io::ErrorKind::NotFound)));
+        assert!(proc_stat_error_skips_entry(&io::Error::from(io::ErrorKind::PermissionDenied)));
+        assert!(proc_stat_error_skips_entry(&io::Error::from_raw_os_error(libc::ESRCH)));
+        assert!(proc_stat_error_skips_entry(&io::Error::from_raw_os_error(libc::EACCES)));
+        assert!(!proc_stat_error_skips_entry(&io::Error::from_raw_os_error(libc::EIO)));
+        assert!(!proc_stat_error_skips_entry(&io::Error::from_raw_os_error(libc::EMFILE)));
+        // No process can be in a group above pid_max; a full scan of this
+        // host's procfs, including entries of other users, must succeed.
+        assert!(!process_group_has_other_members(0x7fff_fff0).unwrap());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn failed_cleanup_keeps_zombie_anchor_until_registry_removal() {
+        let (spec, state, mut member, pgid) = failed_group_fixture();
+        let cleanup = stop_current_child(&spec, &state);
+        let registry = PROCESS_GROUP_REGISTRY.get().unwrap().as_ref().unwrap();
+        let registered = registry.lock().unwrap();
+        let anchored_before = leader_is_waitable(pgid);
+        let retained = registered.contains(&pgid);
+        let _ = member.kill();
+        member.wait().unwrap();
+        // Holding the registry lock prevents removal. Reaping must wait too.
+        thread::sleep(Duration::from_millis(60));
+        let anchored_until_removal = leader_is_waitable(pgid);
+        drop(registered);
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while (group_is_registered(pgid) || leader_is_waitable(pgid))
+            && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(5));
+        }
+        let retired = !group_is_registered(pgid) && !leader_is_waitable(pgid);
+        unregister_process_group(pgid);
+        assert!(cleanup.is_err());
+        assert!(retained);
+        assert!(anchored_before, "registered leader was already reaped");
+        assert!(anchored_until_removal, "leader reaped before registry removal");
+        assert!(retired, "leader not reaped after registry removal");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn retirement_spawn_failure_returns_without_reaping_anchor() {
+        let (spec, state, mut member, pgid) = failed_group_fixture();
+        state.fail_retirement_spawn.store(true, Ordering::Release);
+        let worker_state = Arc::clone(&state);
+        let (tx, rx) = mpsc::channel();
+        let caller = thread::spawn(move || {
+            let result = stop_current_child(&spec, &worker_state);
+            tx.send(result.is_err()).unwrap();
+        });
+        let returned = rx.recv_timeout(Duration::from_millis(200));
+        let anchored = leader_is_waitable(pgid);
+        let retained = group_is_registered(pgid);
+        let _ = member.kill();
+        member.wait().unwrap();
+        caller.join().unwrap();
+        // Explicit test teardown: unregister before reaping our leader.
+        unregister_process_group(pgid);
+        if let Some(mut leader) = state.child.lock().unwrap().take() {
+            leader.wait().unwrap();
+        }
+        assert_eq!(returned.ok(), Some(true), "spawn failure blocked cleanup");
+        assert!(anchored, "spawn failure reaped registered leader");
+        assert!(retained, "spawn failure discarded registration");
+        assert!(state.cleanup_error.lock().unwrap().is_some());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn failed_cleanup_registration_retires_without_another_supervisor_call() {
+        let (spec, state, mut member, pgid) = failed_group_fixture();
+        let cleanup = stop_current_child(&spec, &state);
+        let held = process_group_exists(pgid as u32) && group_is_registered(pgid);
+        // Reap even on a regression so this test never leaves a live process.
+        let _ = member.kill();
+        member.wait().unwrap();
+        assert!(cleanup.is_err());
+        assert!(held, "the surviving group must stay registered");
+        // The leader itself remains a zombie until retirement unregisters.
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while group_is_registered(pgid) && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(5));
+        }
+        let retired = !group_is_registered(pgid);
+        unregister_process_group(pgid); // failure-path test hygiene
+        assert!(retired, "empty failed group remained in the shutdown registry");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn stop_reports_post_crash_cleanup_failure_after_finished() {
+        let (spec, state, mut member, pgid) = failed_group_fixture();
+        let sink: Arc<dyn EventSink> = Arc::new(RecordingSink::default());
+        let mut restart_count = 0;
+        assert!(!monitor_ready_process(&spec, &state, &sink, &mut restart_count));
+        state.finish();
+        let handle = SupervisorHandle {
+            state, port: 0, stop_budget: Duration::from_secs(1),
+        };
+        let result = handle.stop();
+        let _ = member.kill();
+        member.wait().unwrap();
+        // Don't unregister early on the fixed implementation: let its worker
+        // observe ESRCH before this test returns.
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while group_is_registered(pgid) && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(5));
+        }
+        unregister_process_group(pgid);
+        assert!(result.is_err(), "post-crash cleanup failure was reported as success");
     }
 
     #[derive(Clone)]

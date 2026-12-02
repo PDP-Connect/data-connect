@@ -29,12 +29,13 @@ import {
 } from "../server/stores/browser-surface-replacement-ledger-store.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { makeTemporaryDbPath } from "./helpers/temp-dir.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const NOW = "2026-08-11T12:00:00.000Z";
 const OLD_GENERATION_HASH = "a".repeat(64);
 const NEW_GENERATION_HASH = "b".repeat(64);
 const SURFACE_ID = "readiness-generation-atomicity-surface";
-const POSTGRES_URL = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 const INJECTED_FAILURE = /injected: browser generation hash persistence failed/;
 const MISSING_UOW = /browser-surface readiness replacement requires a persistence unit of work/;
 const OWNER_RUN_IDS = ["run-readiness-owner-a", "run-readiness-owner-b"] as const;

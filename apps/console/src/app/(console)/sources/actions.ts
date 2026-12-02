@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { revalidatePath } from "next/cache";
+import { CONNECTOR_NOT_INSTALLED_CODE, runNowRejectionFromError } from "../lib/connector-implementation.ts";
 import { runConnectionNow, runConnectorNow } from "../lib/operator-runs.ts";
 import { ReferenceServerUnreachableError } from "../lib/owner-token.ts";
 
@@ -26,10 +27,17 @@ export type RunStartFailurePhase = "before_server" | "after_server";
 export type RunNowResult =
   | { ok: true; run_id: string; trace_id: string }
   | { ok: false; reason: "already_running"; run_id?: string; message: string }
+  /**
+   * The reference needs a working catalog install to run this connector.
+   * `connector_id` is the bare key the owner
+   * install route accepts, so the UI can offer to reinstall it in place.
+   */
+  | { ok: false; reason: "connector_not_installed" | "connector_install_invalid"; connector_id: string; message: string }
   | { ok: false; reason: "error"; phase: RunStartFailurePhase; reached_server: boolean; message: string };
 
-interface RunConnectorNowOptions {
+export interface RunConnectorNowOptions {
   force?: boolean;
+  retryOlderItems?: boolean;
 }
 
 const ALREADY_ACTIVE_RE = /already.*active/i;
@@ -51,7 +59,11 @@ export async function runConnectorNowAction(
   try {
     const runOptions = { force: options.force === true };
     const body = (await (connectionId
-      ? runConnectionNow(connectionId, { ...runOptions, runAdmission: "setup" })
+      ? runConnectionNow(connectionId, {
+          ...runOptions,
+          ...(options.retryOlderItems === true ? { retryOlderItems: true } : {}),
+          runAdmission: "setup",
+        })
       : runConnectorNow(connectorId, runOptions))) as {
       run_id?: string;
       trace_id?: string;
@@ -77,7 +89,29 @@ export async function runConnectorNowAction(
         reason: "error",
       };
     }
+    // Typed refusal: no implementation can run this connector. Branch on the
+    // envelope code, never the message, and hand back plain copy plus the key
+    // the install action needs.
+    const rejection = runNowRejectionFromError(err);
+    if (rejection.code === CONNECTOR_NOT_INSTALLED_CODE) {
+      return {
+        connector_id: rejection.connectorId ?? connectorId,
+        message: "This connector isn't installed on this server yet, so it can't sync.",
+        ok: false,
+        reason: "connector_not_installed",
+      };
+    }
     const message = err instanceof Error ? err.message : String(err);
+    // A developer-local source can produce the same code. Reinstalling a
+    // catalog release only repairs the managed install.
+    if (rejection.code === "connector_install_invalid" && message.startsWith("Active connector install is invalid for ")) {
+      return {
+        connector_id: rejection.connectorId ?? connectorId,
+        message: "DataConnect couldn't verify the installed files.",
+        ok: false,
+        reason: "connector_install_invalid",
+      };
+    }
     // The controller's 409 surfaces as a thrown Error with message like
     // "Connector already has an active run: run_123…".
     if (ALREADY_ACTIVE_RE.test(message) || RUN_ALREADY_ACTIVE_RE.test(message)) {

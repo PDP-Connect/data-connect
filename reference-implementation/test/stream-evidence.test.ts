@@ -39,6 +39,7 @@ import {
 } from "../server/ref-control.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
 import { admitOwnerRunConnection } from "../server/stores/connector-instance-store.ts";
+import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 
 const NOT_STATE_STREAM_DECLARED_PATTERN = /which the manifest does not declare with a\s+static state_stream parent/;
 const OUTCOMES_SUM_MISMATCH_PATTERN = /outcomes.*do not sum to considered/i;
@@ -163,41 +164,44 @@ function fakeAdmitRunConnection(
  * stream used only for the manifest-shape rejection test.
  */
 function streamEvidenceManifest(connectorId: string) {
-  return {
-    capabilities: { human_interaction: [] },
-    connector_id: connectorId,
-    display_name: connectorId,
-    manifest_uri: `https://sources.example/${connectorId}`,
-    protocol_version: "0.1.0",
-    streams: [
-      {
-        name: "messages",
-        primary_key: ["id"],
-        schema: { properties: { id: { type: "string" } }, required: ["id"], type: "object" },
-        selection: { fields: true, resources: true },
-        semantics: "mutable_state",
-      },
-      {
-        coverage_strategy: "checkpoint_window",
-        name: "message_bodies",
-        primary_key: ["id"],
-        schema: { properties: { id: { type: "string" } }, required: ["id"], type: "object" },
-        selection: { fields: true, resources: true },
-        semantics: "append_only",
-        state_stream: "messages",
-      },
-      {
-        coverage_strategy: "parent_detail_accounting",
-        name: "message_attachments",
-        parent_streams: ["messages"],
-        primary_key: ["id"],
-        schema: { properties: { id: { type: "string" } }, required: ["id"], type: "object" },
-        selection: { fields: true, resources: true },
-        semantics: "mutable_state",
-      },
-    ],
-    version: "0.1.0",
-  };
+  return withFixtureSourceDeclaration(
+    {
+      capabilities: { human_interaction: [] },
+      connector_id: connectorId,
+      display_name: connectorId,
+      manifest_uri: `https://sources.example/${connectorId}`,
+      protocol_version: "0.1.0",
+      streams: [
+        {
+          name: "messages",
+          primary_key: ["id"],
+          schema: { properties: { id: { type: "string" } }, required: ["id"], type: "object" },
+          selection: { fields: true, resources: true },
+          semantics: "mutable_state",
+        },
+        {
+          coverage_strategy: "checkpoint_window",
+          name: "message_bodies",
+          primary_key: ["id"],
+          schema: { properties: { id: { type: "string" } }, required: ["id"], type: "object" },
+          selection: { fields: true, resources: true },
+          semantics: "append_only",
+          state_stream: "messages",
+        },
+        {
+          coverage_strategy: "parent_detail_accounting",
+          name: "message_attachments",
+          parent_streams: ["messages"],
+          primary_key: ["id"],
+          schema: { properties: { id: { type: "string" } }, required: ["id"], type: "object" },
+          selection: { fields: true, resources: true },
+          semantics: "mutable_state",
+        },
+      ],
+      version: "0.1.0",
+    },
+    { sourceId: `https://sources.example/${connectorId}` }
+  );
 }
 
 /**
@@ -906,9 +910,13 @@ test("DETAIL_COVERAGE naming a state_stream-declared stream is still rejected af
   }
 });
 
-// ── No checkpoint-commit-eligibility interaction ──
+// ── Unaccounted outcomes withhold the parent checkpoint ──
 
-test("STREAM_EVIDENCE acceptance never gates the parent's (or any) checkpoint commit", async () => {
+// Positive, non-gating control (Section 5.7: STREAM_EVIDENCE never gates a
+// checkpoint, including its `unaccounted` count). The shortfall is diagnostic:
+// the parent cursor commits, and the fact keeps the unaccounted count visible.
+// The mutation this would catch is a runtime that lets the evidence withhold.
+test("STREAM_EVIDENCE with outcomes.unaccounted > 0 does not gate the parent checkpoint, and the shortfall stays visible", async () => {
   const { server, asUrl, rsUrl, ownerToken } = await setupServer();
   try {
     const manifest = twoStreamManifest("stream-evidence-no-commit-gating");
@@ -919,9 +927,8 @@ test("STREAM_EVIDENCE acceptance never gates the parent's (or any) checkpoint co
       `
   process.stdout.write(JSON.stringify({ type: 'RECORD', stream: 'messages', key: 'm-1', data: { id: 'm-1' }, emitted_at: new Date().toISOString() }) + '\\n');
   process.stdout.write(JSON.stringify({ type: 'STATE', stream: 'messages', cursor: { cursor: 'messages-1' } }) + '\\n');
-  // Deliberately shortfall (partial coverage for the child) -- this MUST NOT
-  // withhold the messages checkpoint, which the manifest declares as
-  // message_bodies's parent.
+  // Two keys unaccounted: no DETAIL_GAP replays them, so the messages
+  // checkpoint (message_bodies's declared parent) must not commit.
   process.stdout.write(JSON.stringify({ type: 'STREAM_EVIDENCE', reference_only: true, stream: 'message_bodies', considered: 3, outcomes: { emitted: 0, unchanged: 1, gapped: 0, unaccounted: 2 } }) + '\\n');
   process.stdout.write(JSON.stringify({ type: 'DONE', status: 'succeeded', records_emitted: 1 }) + '\\n');
   rl.close();
@@ -948,8 +955,72 @@ test("STREAM_EVIDENCE acceptance never gates the parent's (or any) checkpoint co
       assert.equal(
         checkpointSummary?.commit_status,
         "committed",
-        "messages must commit regardless of message_bodies's STREAM_EVIDENCE shortfall"
+        "messages commits: STREAM_EVIDENCE is diagnostic and never gates a checkpoint"
       );
+      assert.equal(checkpointSummary?.state_streams_committed, 1);
+      const stateResp = await fetch(`${rsUrl}/v1/state/${encodeURIComponent(manifest.connector_id)}`, {
+        headers: { Authorization: `Bearer ${ownerToken}` },
+      });
+      const stateBody = (await stateResp.json()) as { state?: Record<string, unknown> };
+      assert.deepEqual(
+        stateBody.state?.messages,
+        { cursor: "messages-1" },
+        "the durable parent cursor moved although two keys are unaccounted"
+      );
+      const fact = factFor(result.run_id as string, "message_bodies") as unknown as RuntimeCollectionFact;
+      assert.equal(fact.considered, 3, "the connector's considered count is kept");
+      assert.equal(fact.covered, 1, "the unaccounted keys stay visible as uncovered in the fact");
+      // The cursor moved, so nothing replays these keys. The loss is recorded as a
+      // stream-level known gap: it names no keys because STREAM_EVIDENCE carries counts only.
+      const unaccountedGap = (result.known_gaps ?? []).find((gap) => gap.reason === "stream_evidence_unaccounted");
+      assert.ok(unaccountedGap, `expected a stream_evidence_unaccounted known gap, got ${JSON.stringify(result.known_gaps)}`);
+      assert.equal(unaccountedGap.stream, "message_bodies");
+      assert.equal((unaccountedGap.recovery_hint as { action?: unknown } | undefined)?.action, "unknown");
+    } finally {
+      rmSync(tmpDir, { force: true, recursive: true });
+    }
+  } finally {
+    await closeServer(server);
+  }
+});
+
+test("STREAM_EVIDENCE whose shortfall is fully gapped with durable DETAIL_GAPs still commits the parent checkpoint", async () => {
+  const { server, asUrl, rsUrl, ownerToken } = await setupServer();
+  try {
+    const manifest = twoStreamManifest("stream-evidence-gapped-commits");
+    await registerManifest(asUrl, manifest);
+    const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-stream-evidence-gapped-commits-"));
+    const connectorPath = writeConnectorStub(
+      tmpDir,
+      `
+  process.stdout.write(JSON.stringify({ type: 'RECORD', stream: 'messages', key: 'm-1', data: { id: 'm-1' }, emitted_at: new Date().toISOString() }) + '\\n');
+  process.stdout.write(JSON.stringify({ type: 'RECORD', stream: 'message_bodies', key: 'm-1', data: { id: 'm-1' }, emitted_at: new Date().toISOString() }) + '\\n');
+  process.stdout.write(JSON.stringify({ type: 'DETAIL_GAP', status: "pending", stream: 'message_bodies', parent_stream: 'messages', record_key: 'm-2', reason: 'temporary_unavailable', retryable: true }) + '\\n');
+  process.stdout.write(JSON.stringify({ type: 'STATE', stream: 'messages', cursor: { cursor: 'messages-1' } }) + '\\n');
+  process.stdout.write(JSON.stringify({ type: 'STREAM_EVIDENCE', reference_only: true, stream: 'message_bodies', considered: 2, outcomes: { emitted: 1, unchanged: 0, gapped: 1, unaccounted: 0 } }) + '\\n');
+  process.stdout.write(JSON.stringify({ type: 'DONE', status: 'succeeded', records_emitted: 2 }) + '\\n');
+  rl.close();
+  process.exit(0);
+`
+    );
+    try {
+      const result = (await runConnector({
+        admitRunConnection: fakeAdmitRunConnection(),
+        collectionMode: "incremental",
+        connectorId: manifest.connector_id,
+        connectorPath,
+        manifest: manifest as unknown as RuntimeManifest,
+        onInteraction: async () => ({}),
+        ownerToken,
+        persistState: true,
+        rsUrl,
+        state: null,
+      })) as RuntimeRunConnectorResult;
+      assert.equal(result.status, "succeeded");
+      const checkpointSummary = result.checkpoint_summary as
+        | { commit_status?: string; state_streams_committed?: number }
+        | undefined;
+      assert.equal(checkpointSummary?.commit_status, "committed", "a durable DETAIL_GAP is a replayable work item");
       assert.equal(checkpointSummary?.state_streams_committed, 1);
     } finally {
       rmSync(tmpDir, { force: true, recursive: true });
@@ -1017,7 +1088,7 @@ test("mutation control: a durable DETAIL_GAP alongside a STREAM_EVIDENCE shortfa
   process.stdout.write(JSON.stringify({ type: 'RECORD', stream: 'messages', key: 'm-1', data: { id: 'm-1' }, emitted_at: new Date().toISOString() }) + '\\n');
   process.stdout.write(JSON.stringify({ type: 'RECORD', stream: 'message_bodies', key: 'm-1', data: { id: 'm-1' }, emitted_at: new Date().toISOString() }) + '\\n');
   process.stdout.write(JSON.stringify({ type: 'STATE', stream: 'messages', cursor: { cursor: 'messages-1' } }) + '\\n');
-  process.stdout.write(JSON.stringify({ type: 'DETAIL_GAP', stream: 'message_bodies', parent_stream: 'messages', record_key: 'm-2', reason: 'temporary_unavailable', retryable: true }) + '\\n');
+  process.stdout.write(JSON.stringify({ type: 'DETAIL_GAP', status: "pending", stream: 'message_bodies', parent_stream: 'messages', record_key: 'm-2', reason: 'temporary_unavailable', retryable: true }) + '\\n');
   process.stdout.write(JSON.stringify({ type: 'STREAM_EVIDENCE', reference_only: true, stream: 'message_bodies', considered: 2, outcomes: { emitted: 1, unchanged: 0, gapped: 1, unaccounted: 0 } }) + '\\n');
   process.stdout.write(JSON.stringify({ type: 'DONE', status: 'succeeded', records_emitted: 2 }) + '\\n');
   rl.close();

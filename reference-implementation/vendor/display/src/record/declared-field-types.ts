@@ -5,4 +5,4 @@
  * A read-only map of field wire keys to their declared presentation types.
  * This is presentation metadata only.
  */
-export type DeclaredFieldTypes = Readonly<Record<string, string>>;
+export type DeclaredFieldTypes = Readonly<Record<string, string | { type: string; currency?: string | undefined; currencyField?: string | undefined }>>;

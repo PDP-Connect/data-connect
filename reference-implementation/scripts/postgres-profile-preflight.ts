@@ -6,7 +6,7 @@ import { dedicatedPostgresTestUrl } from "../test/helpers/dedicated-postgres-tes
 
 export interface PostgresProfilePreflightOptions {
   assertDatabase?: (url: string) => Promise<void>;
-  isDedicatedUrl?: (url: string | undefined) => string | null;
+  isDedicatedUrl?: (url: string | undefined, variable?: string) => string | null;
   primaryUrl: string | undefined;
   profile: "memory-default" | "postgres";
   restoreUrl: string | undefined;
@@ -43,7 +43,7 @@ export async function assertPostgresProfilePreflight({
   if (!restoreUrl) {
     throw new Error("postgres profile requires PDPP_TEST_POSTGRES_RESTORE_URL");
   }
-  const restore = isDedicatedUrl(restoreUrl);
+  const restore = isDedicatedUrl(restoreUrl, "PDPP_TEST_POSTGRES_RESTORE_URL");
   if (!restore) {
     throw new Error(
       "PDPP_TEST_POSTGRES_RESTORE_URL must be a query- and fragment-free dedicated loopback PostgreSQL test URL"

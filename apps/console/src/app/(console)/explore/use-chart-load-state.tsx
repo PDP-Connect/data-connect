@@ -1,0 +1,42 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import { useEffect, useRef, useState } from "react";
+import type { BucketSeries } from "@pdpp/operator-ui/explore/over-time-chart";
+import { Button } from "../components/button.tsx";
+
+const CHART_SLOW_DEADLINE_MS = 8_000;
+type Result = { ok: true; series: BucketSeries | null } | { ok: false };
+type Band = { key: string; status: "slow" | "error" } | { key: string; status: "loaded"; series: BucketSeries | null };
+
+export function useChartLoadState<Request>(key: string | null, request: Request | null, load: (request: Request) => Promise<Result>) {
+  const requestRef = useRef(request);
+  requestRef.current = request;
+  const [band, setBand] = useState<Band | null>(null);
+  const [retryToken, setRetryToken] = useState({});
+  useEffect(() => {
+    if (key === null || requestRef.current === null) {
+      setBand(null);
+      return;
+    }
+    let cancelled = false;
+    setBand(null);
+    const timer = setTimeout(() => setBand({ key, status: "slow" }), CHART_SLOW_DEADLINE_MS);
+    load(requestRef.current).then((result) => {
+      if (!cancelled) setBand(result.ok ? { key, status: "loaded", series: result.series } : { key, status: "error" });
+    }).catch(() => {
+      if (!cancelled) setBand({ key, status: "error" });
+    }).finally(() => clearTimeout(timer));
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [key, retryToken, load]);
+  const retry = () => { setBand(null); setRetryToken({}); };
+  if (key === null) return { status: "idle" as const, retry };
+  if (!band || band.key !== key) return { status: "pending" as const, retry };
+  return { ...band, retry };
+}
+
+export function ChartLoadNotice({ status, retry }: { status: "idle" | "pending" | "slow" | "error" | "loaded"; retry: () => void }) {
+  if (status === "slow") return <p role="status">The chart is taking longer than expected.</p>;
+  if (status === "error") return <div role="alert"><p>The chart could not be loaded.</p><Button type="button" tone="outlined" onClick={retry}>Try again</Button></div>;
+  return null;
+}

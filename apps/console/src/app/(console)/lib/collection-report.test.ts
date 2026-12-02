@@ -88,6 +88,21 @@ test("a duplicate stream name keeps the first entry", () => {
   assert.equal(byStream.get("items")?.collected, 5);
 });
 
+test("collectionReportHasOpenGaps treats a connector-reported stream as reported, not open", () => {
+  const reported = entry({
+    coverage_condition: "unknown",
+    coverage_reported_collected: true,
+    forward_disposition: "complete",
+    stream: "items",
+  });
+  assert.equal(collectionReportHasOpenGaps([reported]), false);
+  assert.equal(collectionReportHasOpenGaps([{ ...reported, pending_detail_gaps: 1 }]), true);
+  assert.equal(collectionReportHasOpenGaps([{ ...reported, coverage_reported_collected: false }]), true);
+  const facts = formatStreamCollectionFacts(reported);
+  assert.equal(facts.coverage.label, "Coverage · reported collected");
+  assert.equal(facts.coverage.tone, "neutral");
+});
+
 test("collectionReportHasOpenGaps distinguishes clean completion from unresolved coverage", () => {
   assert.equal(
     collectionReportHasOpenGaps([
@@ -444,4 +459,19 @@ test("active pending work (checking) stays distinct from accepted absence", () =
     const accepted = formatStreamCollectionFacts(entry({ coverage_condition: axis, forward_disposition: "complete" }));
     assert.notEqual(checking.disposition?.title, accepted.coverage.title);
   }
+});
+
+test("a connector that is not installed replaces the next-run disposition with the install blocker", () => {
+  const refresh = entry({ coverage_condition: "complete", forward_disposition: "owner_refresh_due" });
+  const blocked = formatStreamCollectionFacts(refresh, { connectorNotInstalled: true });
+  assert.equal(blocked.disposition?.value, "connector_not_installed");
+  assert.equal(blocked.disposition?.label, "blocked, connector not installed");
+  // The page's install notice is the owner action; the stream line must not
+  // add a "(needs you)" cue that points at a refresh no run can perform.
+  assert.equal(blocked.disposition?.ownerActionNeeded, false);
+  assert.equal(blocked.tone, "warning");
+
+  const unchanged = formatStreamCollectionFacts(refresh, { connectorNotInstalled: false });
+  assert.equal(unchanged.disposition?.value, "owner_refresh_due");
+  assert.equal(formatStreamCollectionFacts(refresh).disposition?.value, "owner_refresh_due");
 });

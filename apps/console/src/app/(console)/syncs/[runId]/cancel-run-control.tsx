@@ -3,11 +3,11 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { IcButton } from "@pdpp/brand-react";
 import { Callout } from "@pdpp/operator-ui/components/primitives";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { type CancelRunActionResult, cancelRunAction } from "./actions.ts";
+import { Button } from "../../components/button.tsx";
 
 /**
  * Active-run-only **Cancel run** control for the run detail page.
@@ -54,7 +54,7 @@ export function CancelRunControl({ runId }: { runId: string }) {
   return (
     <Callout
       className="mb-6"
-      description="Cancelling stops only the current run. Already-collected records, this connection's schedule, grants, and configuration are preserved. This is not the same as revoking the connection (which stops future collection) or deleting it (which erases the data already collected)."
+      description="Stopping this sync keeps the records saved so far, the source’s schedule and settings, and app access. Scheduled syncs will still happen."
       surface="neutral"
       title="Cancel run"
     >
@@ -67,27 +67,25 @@ export function CancelRunControl({ runId }: { runId: string }) {
         <div className="flex flex-wrap items-center gap-2">
           <p className="pdpp-caption text-foreground">Cancel this run? This stops only the current run.</p>
           <div className="flex flex-wrap gap-2">
-            <IcButton disabled={isPending} onClick={handleConfirm} size="sm" type="button" variant="destructive">
+            <Button tone="danger" disabled={isPending} onClick={handleConfirm} type="button">
               {isPending ? "Cancelling…" : "Yes, cancel run"}
-            </IcButton>
-            <IcButton disabled={isPending} onClick={() => setConfirming(false)} size="sm" type="button" variant="ghost">
+            </Button>
+            <Button tone="outlined" disabled={isPending} onClick={() => setConfirming(false)} type="button">
               Keep running
-            </IcButton>
+            </Button>
           </div>
         </div>
       ) : (
-        <IcButton
+        <Button tone="outlined"
           disabled={isPending}
           onClick={() => {
             setResult(null);
             setConfirming(true);
           }}
-          size="sm"
           type="button"
-          variant="ghost"
         >
           Cancel run
-        </IcButton>
+        </Button>
       )}
     </Callout>
   );

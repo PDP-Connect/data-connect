@@ -28,9 +28,12 @@
  * browser-surface-lease sweep).
  */
 
+import { pruneExpiredSearchSnapshots } from "./search-snapshot-maintenance.ts";
 import { retireExpiredBrowserEnrollmentShellsForMaintenance } from "./ref-control.ts";
+import { runRecordDerivedRepairRound } from "./record-derived-repair.ts";
 import { runSearchIndexDirtyReconcileRound } from "./search-index-reconcile.ts";
 import { getDefaultConnectorAttentionStore } from "./stores/connector-attention-store.ts";
+import { createConsentChallengeStore } from "./stores/consent-challenge-store.ts";
 import {
   createDeviceSilenceStage,
   type DeviceSilenceRoundResult,
@@ -55,6 +58,8 @@ export const CONNECTOR_MAINTENANCE_SWEEP_INTERVAL_MS = 60_000;
 
 export interface ConnectorMaintenanceSweepOptions {
   readonly attentionExpireLimit?: number;
+  /** Most abandoned sign-ins one tick marks expired. */
+  readonly consentChallengeExpiryLimit?: number;
   /**
    * Injectable for tests; defaults to the real silence detector. One more
    * independently best-effort branch, in the shape `runHistoryBackfillStage`
@@ -87,7 +92,16 @@ export interface ConnectorMaintenanceSweepOptions {
    */
   readonly onDeviceSilenceOpened?: (result: DeviceSilenceRoundResult) => void | Promise<void>;
   readonly onPhaseError?: (
-    phase: "attention" | "device_silence" | "evidence" | "run_history_backfill" | "search_index_dirty" | "shells",
+    phase:
+      | "attention"
+      | "consent_challenges"
+      | "device_silence"
+      | "evidence"
+      | "record_derived_repair"
+      | "run_history_backfill"
+      | "search_snapshots"
+      | "search_index_dirty"
+      | "shells",
     err: unknown
   ) => void;
   /** Emits non-secret evidence after the TTL phase actually revoked shells. */
@@ -111,6 +125,7 @@ export interface ConnectorMaintenanceSweepOptions {
    * engine, no new table.
    */
   readonly runHistoryBackfillStage?: ResumableRunHistoryBackfillStage;
+  readonly recordDerivedRepairMaxDurationMs?: number;
   readonly searchIndexDirtyReconcileMaxDurationMs?: number;
   readonly searchIndexDirtyReconcilePageSize?: number;
 }
@@ -464,6 +479,9 @@ export async function runConnectorMaintenanceSweep(options: ConnectorMaintenance
   const { onPhaseError, nowIso = () => new Date().toISOString() } = options;
 
   await Promise.all([
+    pruneExpiredSearchSnapshots(nowIso()).catch((err) => {
+      onPhaseError?.("search_snapshots", err);
+    }),
     retireExpiredBrowserEnrollmentShellsForMaintenance(nowIso(), null)
       .then((connectionIds) => {
         if (connectionIds.length > 0) {
@@ -476,6 +494,13 @@ export async function runConnectorMaintenanceSweep(options: ConnectorMaintenance
     Promise.resolve(getDefaultConnectorAttentionStore().expireAllDueAttention({ now: nowIso() })).catch((err) => {
       onPhaseError?.("attention", err);
     }),
+    // A sign-in the owner abandoned is never read or decided again, so only
+    // this sweep ever marks it expired.
+    createConsentChallengeStore()
+      .expireDue(Date.parse(nowIso()), options.consentChallengeExpiryLimit ?? 100)
+      .catch((err) => {
+        onPhaseError?.("consent_challenges", err);
+      }),
     (options.deviceSilenceStage ?? getDefaultDeviceSilenceStage())
       .run({ nowIso: nowIso() })
       .then(async (result) => {
@@ -513,6 +538,11 @@ export async function runConnectorMaintenanceSweep(options: ConnectorMaintenance
       pageSize: options.searchIndexDirtyReconcilePageSize ?? 25,
     }).catch((err) => {
       onPhaseError?.("search_index_dirty", err);
+    }),
+    // Resumes record-column repairs a manifest publication queued (for
+    // example after the server stopped mid-repair), one bounded slice a tick.
+    runRecordDerivedRepairRound({ maxDurationMs: options.recordDerivedRepairMaxDurationMs ?? 2000 }).catch((err) => {
+      onPhaseError?.("record_derived_repair", err);
     }),
   ]);
 }

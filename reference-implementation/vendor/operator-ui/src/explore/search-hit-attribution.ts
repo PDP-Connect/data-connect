@@ -1,6 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { stripConnectorPackageSuffix } from "@pdpp/display";
+
 /**
  * Pure attribution of a public `search_result` hit to a concrete
  * connection summary.
@@ -127,7 +129,7 @@ export function attributeSearchHit(
     null;
 
   return {
-    connectionDisplayName: displayName,
+    connectionDisplayName: displayName ? stripConnectorPackageSuffix(displayName) : null,
     connectionId: resolved?.connection_id ?? hitConnectionId ?? null,
   };
 }

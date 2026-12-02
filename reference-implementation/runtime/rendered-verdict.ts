@@ -95,6 +95,12 @@ export type VerdictLabel =
   | "Archived"
   | "Can't collect"
   | "Checking"
+  // A local connector reported every store collected and nothing in the run's
+  // delivery contradicts it, but the runtime holds no evidence about the source
+  // itself. Neutral: it is not "Healthy" (nothing independent verified it) and
+  // it is not trouble (nothing disagrees with it). Derived from the
+  // `coverage_reported_collected` reason, never from a tone.
+  | "Collected, not independently checked"
   | "Healthy"
   | "Import complete"
   | "Missing data"
@@ -384,19 +390,6 @@ export interface RenderedVerdict {
  * plus the durable retryability/attention signals the disposition oracle needs. This is
  * a synthesizer INPUT; the wire-forwarding of these rows from ref-control is Dispatch C.
  */
-/** Private synthesizer input derived from pending gap rows; never serialized. */
-export interface StreamGapFailureEvidence {
-  readonly affected_streams: readonly string[];
-  readonly consecutive_same_error_count: number;
-  readonly error_class: string | null;
-  readonly key_count: number;
-  readonly key_count_is_floor: boolean;
-  readonly latest_at: string | null;
-  readonly latest_run_id: string | null;
-  readonly message: string | null;
-  readonly reason: string;
-}
-
 export interface StreamRollup {
   /** Whether structured owner attention is open for this stream's gap. */
   readonly attention_open: boolean;
@@ -417,8 +410,13 @@ export interface StreamRollup {
    * `retry_by_runtime`.
    */
   readonly recovery_action?: string | null;
-  /** Owner-safe explanation derived from persisted pending gaps; input only. */
-  readonly gap_failure?: StreamGapFailureEvidence | null;
+  /**
+   * Whether this stream's `unknown` coverage is the connector's own positive
+   * report, cross-checked against delivery accounting but not against the
+   * source. Read only to say whose claim it is; it never raises the stream's
+   * coverage above `unknown`. Optional; absent reads `false`.
+   */
+  readonly reported_collected?: boolean;
   readonly stream_id: string;
   /**
    * Whether this stream's ENTIRE terminal shortfall carries durable per-item
@@ -821,6 +819,9 @@ function labelForPill(
   if (tone === "green" && snapshot.axes.outbox === "active") {
     return "Syncing";
   }
+  if (tone === "grey" && coverageIsReportedOnly(snapshot)) {
+    return "Collected, not independently checked";
+  }
   // A one-time import that reached green did so BECAUSE freshness is
   // not_applicable, not because it proved current. "Healthy" implies an
   // ongoing collection loop this source will never run again; "Import
@@ -909,6 +910,37 @@ export function freshnessNotApplicable(snapshot: ConnectionHealthSnapshot): bool
       condition.type === "Fresh" &&
       condition.status === "not_applicable" &&
       condition.reason === CONNECTION_CONDITION_REASONS.FRESHNESS_NOT_APPLICABLE_COMPLETE
+  );
+}
+
+/**
+ * Whether the connection's coverage is the connector's own report and nothing
+ * more: the connector reported every store collected, nothing in the run's
+ * delivery contradicts it, and the runtime holds no evidence about the source
+ * itself. Read from the `SourceCoverageComplete` condition's reason, the one
+ * place that decision is made.
+ */
+export function coverageIsReportedOnly(snapshot: ConnectionHealthSnapshot): boolean {
+  return snapshot.conditions.some(
+    (condition) =>
+      condition.type === "SourceCoverageComplete" &&
+      condition.reason === CONNECTION_CONDITION_REASONS.COVERAGE_REPORTED_COLLECTED
+  );
+}
+
+/**
+ * Whether the headline `unknown` is only the neutral reported-collected state:
+ * the one `unknown` the runtime names and does not treat as missing evidence.
+ * Every consumer that asks "is there unknown evidence here?" must use this
+ * instead of reading `state` or `unknown_reasons` itself, so the fleet verdict,
+ * the console summary and the pill cannot disagree about it.
+ */
+export function unknownIsOnlyReportedCollected(snapshot: ConnectionHealthSnapshot): boolean {
+  return (
+    snapshot.state === "unknown" &&
+    snapshot.unknown_reasons.length > 0 &&
+    snapshot.unknown_reasons.every((reason) => reason === CONNECTION_CONDITION_REASONS.COVERAGE_REPORTED_COLLECTED) &&
+    coverageIsReportedOnly(snapshot)
   );
 }
 
@@ -1215,6 +1247,7 @@ function streamDisposition(
     gapRetryable: stream.gap_retryable,
     refresh,
     schedule,
+    reportedCollected: stream.reported_collected === true,
     unfillableAccounted: stream.unfillable_accounted === true,
   });
 }
@@ -1304,7 +1337,7 @@ const TERMINAL_COVERAGE_CTA = "Missing data needs review";
  * `source-actionability.ts` sets the row's `what` from
  * `verdict.forward_statement` and its `actionLabel` from this `cta`. The hard
  * branch used to return the forward statement's own sentence verbatim, so
- * `HEB - gezalsatx@yahoo.com` rendered "Some data from this source can't be
+ * `HEB - jane.doe@example.com` rendered "Some data from this source can't be
  * collected." above "Some data from this source can't be collected" — one
  * fact, printed twice, in the slot reserved for what happens next.
  *
@@ -1964,7 +1997,7 @@ function buildRequiredActions(
     actions.push({
       affects: [],
       audience: "owner",
-      cta: "Refresh now",
+      cta: "Sync now",
       kind: "refresh_now",
       satisfied_when: { kind: "confirming_run_succeeded" },
       surface: { kind: "runtime_retry" },
@@ -2361,28 +2394,10 @@ function terminalForwardStatement(
  * same honest distinction `buildForwardStatement`'s `default` branch already
  * draws for the connection-level statement.
  *
- * A local-device connection whose collector build predates the
- * `coverage_diagnostics` evidence the server now requires (`SourceCoverageComplete`
- * condition, reason `coverage_unknown_stale_collector` —
- * `sourceCoverageCondition`, `connection-health.ts`) is a DIFFERENT claim from
- * "not measured yet": the generic copy implies the next scheduled run will
- * resolve it, but a stale collector binary will re-run and land in the exact
- * same unmeasured state forever. `design-notes/source-state-truth-2026-08-18.md`
- * named this exact gap — the specific, owner-actionable message the condition
- * already carries ("Update the local collector") was computed and then
- * discarded behind this generic sentence.
  */
 function unmeasuredCoverageForwardStatement(snapshot: ConnectionHealthSnapshot): string {
   if (freshnessNotApplicable(snapshot)) {
     return "Coverage can't be measured — this one-time import ended before it finished a full pass, and it will not run again.";
-  }
-  const staleCollector = snapshot.conditions.find(
-    (item) =>
-      item.type === "SourceCoverageComplete" &&
-      item.reason === CONNECTION_CONDITION_REASONS.COVERAGE_UNKNOWN_STALE_COLLECTOR
-  );
-  if (staleCollector) {
-    return "This local collector build predates coverage evidence the server now requires. Update the collector.";
   }
   return "Coverage has not been measured yet.";
 }
@@ -2415,12 +2430,12 @@ function buildForwardStatement(
   if (primary && primary.audience === "owner") {
     switch (primary.kind) {
       case "reauth":
-        return "Reconnect this account and collection resumes.";
+        return "Reconnect this account to sync again.";
       case "add_info":
         if (primary.remediation?.kind === "local_collector_recovery") {
           return primary.remediation.summary;
         }
-        return "Complete the requested action and collection resumes.";
+        return "Finish this step to sync again.";
       case "refresh_now":
         return "Run a refresh to bring this up to date.";
       case "retry_gap":
@@ -2507,6 +2522,11 @@ function noActionOwedForwardStatement(snapshot: ConnectionHealthSnapshot, stream
   // would deny the loss the pill just named.
   if (streams.some((stream) => isOptionalTerminalLoss(stream))) {
     return "Collecting normally, apart from optional data this source can no longer provide.";
+  }
+  // The runtime holds no evidence about the source itself, so it cannot say the
+  // source is covered. It can say what the connector reported.
+  if (coverageIsReportedOnly(snapshot)) {
+    return "The connector reports it collected everything. PDP Connect has not independently checked that.";
   }
   return "Current and collecting normally.";
 }
@@ -2643,12 +2663,10 @@ function buildStreamRows(
       considered: stream.considered,
       coverage: stream.coverage,
       disposition,
-      statement: streamStatement(
-        disposition,
-        snapshot.badges.syncing,
-        freshnessNotApplicable(snapshot),
-        stream.gap_failure
-      ),
+      statement:
+        stream.reported_collected === true && disposition === "complete"
+          ? "The connector reports it collected this."
+          : streamStatement(disposition, snapshot.badges.syncing, freshnessNotApplicable(snapshot)),
       stream_id: stream.stream_id,
     };
   });
@@ -2677,8 +2695,7 @@ function actionRefFor(
 function streamStatement(
   disposition: ForwardDisposition,
   activeRunSyncing = false,
-  oneTimeImportFinished = false,
-  gapFailure: StreamGapFailureEvidence | null | undefined = null
+  oneTimeImportFinished = false
 ): string {
   switch (disposition) {
     case "complete":
@@ -2691,7 +2708,7 @@ function streamStatement(
         ? "Can't be measured — this one-time import ended before a full pass finished."
         : "Coverage has not been measured yet.";
     case "resumable":
-      return gapFailure ? gapFailureStatement(gapFailure) : "The next run is expected to fill the rest.";
+      return "The next run is expected to fill the rest.";
     case "owner_refresh_due":
       // An advancing run already answers the same nudge this stream would
       // otherwise ask the owner to trigger (mirrors labelForPill's amber
@@ -2708,24 +2725,6 @@ function streamStatement(
       return _never;
     }
   }
-}
-
-const GAP_FAILURE_ACTIONS: ReadonlyMap<string, string> = new Map([
-  ["download_button_click_failed", "start the activity file download"],
-  ["qfx_download_failed", "download the activity file"],
-  ["qfx_parse_failed", "read the activity file"],
-]);
-
-const GAP_FAILURE_REASONS: ReadonlyMap<string, string> = new Map([
-  ["rate_limited", "rate limited"],
-  ["temporary_unavailable", "temporarily unavailable"],
-]);
-
-function gapFailureStatement(gap: StreamGapFailureEvidence): string {
-  const action = GAP_FAILURE_ACTIONS.get(gap.error_class?.toLowerCase() ?? "") ?? "retrieve the missing data";
-  const reason = GAP_FAILURE_REASONS.get(gap.reason) ?? "a problem occurred";
-  const details = [reason, gap.message].filter((detail): detail is string => detail !== null);
-  return `The connector could not ${action} (${details.join("; ")}); the next run will retry.`;
 }
 
 // ─── Detail + suppressed routing ────────────────────────────────────────────
@@ -2958,7 +2957,7 @@ function copyClaim(text: string): string {
  * or as inert status text (maintainer). A `cta` that merely repeats the
  * sentence next to it spends that slot saying nothing.
  *
- * THE LIVE DEFECT (2026-08-25). `HEB - gezalsatx@yahoo.com` rendered:
+ * THE LIVE DEFECT (2026-08-25). `HEB - jane.doe@example.com` rendered:
  *
  *     pill:              "Can't collect"
  *     forward_statement: "Some data from this source can't be collected."

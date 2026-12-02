@@ -98,9 +98,8 @@ describe("hasOwningTestEvidence", () => {
     // mutant made a validator reject a valid input, so a ZodError was thrown
     // inside the subject expression of a genuine `expect(...).toEqual(...)` and
     // the retained text is the Zod issue array. `killedBy` names the test that
-    // failed -- `src/apps/submission-registry.test.ts` "parses a live
-    // submission" -- so this is a kill, and the earlier vocabulary match called
-    // it inconclusive.
+    // failed in the legacy app submission parser. This was a kill that
+    // the earlier vocabulary match treated as inconclusive.
     const zodIssues =
       '[{"code":"custom","path":["externalUrl"],"message":"externalUrl must use https://."}]'
     expect(hasOwningTestEvidence(zodIssues, ["38"])).toBe(true)

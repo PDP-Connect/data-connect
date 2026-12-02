@@ -52,15 +52,15 @@ const CONFIRM_WORD_RE = /confirm/i;
 const ENTIRE_CHANGE_RE = /entire change needs your confirmation/;
 const NOT_CLASSIFIED_YET_RE = /has not been classified yet/;
 const NOT_CLASSIFIED_SETTING_RE = /has not classified this setting yet/;
-const WHAT_SOURCE_COLLECTS_RE = /what this source collects/;
+const WHICH_RECORDS_SOURCE_SYNCS_RE = /which records this data source syncs/;
 const MIN_BOUND_RE = /1 or more/;
 const MAX_BOUND_RE = /365 or less/;
 const NOT_ALLOWED_CHOICE_RE = /not one of the allowed choices/;
 const SAY_WHY_RE = /Say why/;
-const NOT_AVAILABLE_YET_RE = /not available for this connector yet/;
+const NOT_AVAILABLE_YET_RE = /not available for this data source yet/;
 const HAS_NO_OPTIONS_RE = /has no options/i;
 const INVALID_SCHEMA_RE = /invalid/;
-const PROPOSED_BY_DAISY_RE = /Proposed by daisy/;
+const PROPOSED_BY_CLIENT_RE = /Proposed by helper/;
 const YOU_WORD_RE = /you/i;
 const CHANGED_WHILE_EDITING_RE = /changed while you were editing/;
 const STALE_JARGON_RE = /stale|epoch|rebase/i;
@@ -276,7 +276,8 @@ test("an empty change set never classifies as transport", () => {
 
 test("a transport option carries no per-field confirmation warning", () => {
   assert.equal(confirmationReason(SKIP_FILES), null);
-  assert.match(confirmationReason(LOOKBACK) ?? "", WHAT_SOURCE_COLLECTS_RE);
+  // DIRECTION.md §One data source: use “data source” in visible settings copy.
+  assert.match(confirmationReason(LOOKBACK) ?? "", WHICH_RECORDS_SOURCE_SYNCS_RE);
 });
 
 // ─── Defaults are not owner choices ─────────────────────────────────────────
@@ -285,7 +286,8 @@ test("with no active revision every value reads as a connector default", () => {
   const rows = buildCurrentSettings(schema(), null);
   for (const row of rows) {
     assert.equal(row.provenance, "connector_default");
-    assert.equal(row.provenanceLabel, "Connector default");
+    // DIRECTION.md §One data source: labels use plain product language.
+    assert.equal(row.provenanceLabel, "Data source default");
   }
 });
 
@@ -334,7 +336,7 @@ test("a change renders current and proposed as owner-readable words", () => {
   const [change] = diffDraft(model, null, draft);
   assert.equal(change?.currentLabel, "On");
   assert.equal(change?.proposedLabel, "Off");
-  assert.equal(change?.label, "Skip files");
+  assert.equal(change?.label, "Leave out files");
 });
 
 test("an empty selection says so rather than rendering an empty list", () => {
@@ -370,6 +372,7 @@ test("an undeclared schema says settings are not available yet, never that there
   const availability = resolveAvailability(config({ options_schema: null, options_schema_status: "not_declared" }));
   assert.equal(availability.kind, "not_declared");
   const message = "message" in availability ? availability.message : "";
+  // DIRECTION.md §One data source: keep settings copy in plain product language.
   assert.match(message, NOT_AVAILABLE_YET_RE);
   assert.doesNotMatch(message, HAS_NO_OPTIONS_RE);
 });
@@ -412,7 +415,8 @@ test("status and origin read as owner language, never as raw enum values", () =>
   assert.equal(statusLabel("superseded", false), "Replaced by a newer revision");
   assert.equal(statusLabel("quarantined", false), "Blocked; not used by syncs");
   assert.equal(originLabel("owner", "owner"), "Changed by you");
-  assert.equal(originLabel("default", "system"), "Connector default");
+  // DIRECTION.md §One data source: labels use plain product language.
+  assert.equal(originLabel("default", "system"), "Data source default");
   assert.equal(originLabel("migration", "script"), "Carried over during upgrade");
 });
 
@@ -420,9 +424,9 @@ test("status and origin read as owner language, never as raw enum values", () =>
 const LANE_HANDLE_LEAK_RE = /pdpp-slack-archived-run|NOT owner-authored/;
 
 test("an agent proposal names the app and never reads as owner confirmation", () => {
-  assert.equal(originLabel("agent", "client:daisy"), "Proposed by daisy");
+  assert.equal(originLabel("agent", "client:helper"), "Proposed by helper");
   assert.equal(originLabel("agent", "agent"), "Proposed by an automated process");
-  assert.doesNotMatch(originLabel("agent", "client:daisy"), YOU_WORD_RE);
+  assert.doesNotMatch(originLabel("agent", "client:helper"), YOU_WORD_RE);
 });
 
 test("an internal orchestration handle NEVER renders as a pseudo-identity", () => {
@@ -447,7 +451,7 @@ test("an internal orchestration handle NEVER renders as a pseudo-identity", () =
   }
 
   // A REGISTERED app still earns its name — this is not a blanket anonymiser.
-  assert.equal(originLabel("agent", "client:daisy"), "Proposed by daisy");
+  assert.equal(originLabel("agent", "client:helper"), "Proposed by helper");
 });
 
 test("history answers what changed, why, and by whom before any machine field", () => {
@@ -461,7 +465,7 @@ test("history answers what changed, why, and by whom before any machine field", 
   );
   assert.equal(entries[0]?.revision.revision, 8, "newest first");
   assert.equal(entries[0]?.statusLabel, "Current");
-  assert.equal(entries[0]?.summary, "Changed Lookback (days)");
+  assert.equal(entries[0]?.summary, "Changed Days of history to copy");
   assert.equal(entries[0]?.reason, "Include the launch period");
   assert.equal(entries[0]?.isCurrent, true);
   assert.equal(entries[1]?.statusLabel, "Replaced by a newer revision");
@@ -469,12 +473,12 @@ test("history answers what changed, why, and by whom before any machine field", 
 
 test("a pending agent proposal is flagged as needing an owner decision", () => {
   const [entry] = buildHistory(
-    [revision({ origin: "agent", revision: 9, set_by: "client:daisy", status: "proposed" })],
+    [revision({ origin: "agent", revision: 9, set_by: "client:helper", status: "proposed" })],
     schema(),
     8
   );
   assert.equal(entry?.needsOwnerDecision, true);
-  assert.match(entry?.attribution ?? "", PROPOSED_BY_DAISY_RE);
+  assert.match(entry?.attribution ?? "", PROPOSED_BY_CLIENT_RE);
 });
 
 test("history summarises multiple changed settings in plain words", () => {
@@ -483,16 +487,16 @@ test("history summarises multiple changed settings in plain words", () => {
     schema(),
     1
   );
-  assert.equal(entry?.summary, "Changed Channel types, Lookback (days), and Skip files");
+  assert.equal(entry?.summary, "Changed Types of channels to copy, Days of history to copy, and Leave out files");
 });
 
 // ─── Labels ─────────────────────────────────────────────────────────────────
 
 test("a raw option key becomes readable, keeping its unit", () => {
-  assert.equal(optionLabel("LOOKBACK_DAYS"), "Lookback (days)");
+  assert.equal(optionLabel("LOOKBACK_DAYS"), "Days of history to copy");
   assert.equal(optionLabel("GMCLI_TIMEOUT_MS"), "Gmcli timeout (ms)");
-  assert.equal(optionLabel("CHANNEL_ALLOWLIST"), "Channel allowlist");
-  assert.equal(optionLabel("MEMBER_ONLY"), "Member only");
+  assert.equal(optionLabel("CHANNEL_ALLOWLIST"), "Channels to copy");
+  assert.equal(optionLabel("MEMBER_ONLY"), "Only channels you joined");
 });
 
 // ─── Stale write (409) ──────────────────────────────────────────────────────
