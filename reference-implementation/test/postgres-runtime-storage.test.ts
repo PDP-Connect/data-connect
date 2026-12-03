@@ -2502,6 +2502,7 @@ if (POSTGRES_URL) {
           },
           async (databaseUrl) => {
             await initPostgresStorage({ backend: "postgres", databaseUrl });
+            await createPeopleStore().adoptInstallOwner("owner_local");
             await postgresQuery(
               `INSERT INTO spine_events (event_id, event_type, occurred_at, recorded_at, scenario_id, trace_id, actor_type, actor_id,
                  object_type, object_id, status, data_json, version)
@@ -2522,7 +2523,7 @@ if (POSTGRES_URL) {
               // biome-ignore lint/performance/noAwaitInLoops: each page needs the previous page's cursor.
               const result: Awaited<ReturnType<typeof listSpineCorrelations>> = await listSpineCorrelations(
                 "trace",
-                cursor ? { cursor, limit: 1 } : { limit: 1 }
+                cursor ? { cursor, limit: 1, subjectId: "owner_local" } : { limit: 1, subjectId: "owner_local" }
               );
               paged.push(...result.summaries.map((summary) => String(summary.id ?? summary.trace_id)));
               if (!(result.hasMore && result.nextCursor)) {
@@ -2533,7 +2534,7 @@ if (POSTGRES_URL) {
             assert.deepEqual(paged, oracle, `${name}: limit 1 pages follow the database's order, each id once`);
             for (const limit of [1, 3, 5]) {
               // biome-ignore lint/performance/noAwaitInLoops: three first pages.
-              const first = await listSpineCorrelations("trace", { limit });
+              const first = await listSpineCorrelations("trace", { limit, subjectId: "owner_local" });
               assert.deepEqual(
                 first.summaries.map((summary) => String(summary.id ?? summary.trace_id)),
                 oracle.slice(0, limit),
@@ -2562,6 +2563,7 @@ if (POSTGRES_URL) {
         },
         async (databaseUrl) => {
           await initPostgresStorage({ backend: "postgres", databaseUrl });
+          await createPeopleStore().adoptInstallOwner("owner_local");
           await postgresQuery(
             `INSERT INTO spine_events (event_id, event_type, occurred_at, recorded_at, scenario_id, trace_id, actor_type, actor_id,
                object_type, object_id, status, data_json, version)
@@ -2582,7 +2584,7 @@ if (POSTGRES_URL) {
           };
           let rows: Awaited<ReturnType<typeof listRecentCorrelationAggregates>>;
           try {
-            rows = await listRecentCorrelationAggregates("trace_id", 10, 2);
+            rows = await listRecentCorrelationAggregates("trace_id", 10, "owner_local", 2);
           } finally {
             (pool as unknown as { query: unknown }).query = original;
           }
