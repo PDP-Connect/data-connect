@@ -5,13 +5,9 @@
  * The one map from a stored value (a status, a mode, a kind of actor) to the
  * capitalised label a person reads. The technical pages show the label, with
  * the stored value beside it as a labelled code. A value with no entry has no
- * label: `enumLabel` returns `null`. `enumReading` turns that into what a page
- * shows: the label, or for a value with no label the one shared sentence
- * (`UNKNOWN_VALUE_SENTENCE`) with the value beside it as a labelled code, never
- * an invented meaning.
+ * label: `enumLabel` returns `null` and the page shows the code alone, never an
+ * invented sentence.
  */
-export const UNKNOWN_VALUE_SENTENCE = "DataConnect doesn't have a name for this value yet.";
-
 const ENUM_LABELS: Readonly<Record<string, string>> = Object.freeze({
   // Status of a run, a trace or an event
   succeeded: "Succeeded",
@@ -63,7 +59,14 @@ export function enumLabel(value: unknown): string | null {
   return key && Object.hasOwn(ENUM_LABELS, key) ? ENUM_LABELS[key]! : null;
 }
 
-/** What a page shows for a stored value: the label, or the shared unknown sentence plus the value as a code. */
+/** Shown beside a labelled code when a value has no name here yet. The only place this sentence is written (`unknown-value-sentence.test.ts` enforces it). */
+export const UNKNOWN_VALUE_SENTENCE = "DataConnect doesn't have a name for this value yet.";
+
+/**
+ * What a page shows for a stored value: the label alone, or for a value with no
+ * label the shared sentence with the value as `code`. The page prints `code`
+ * beside the text as "Code: x" in the code font. No value at all reads "Not recorded".
+ */
 export function enumReading(value: unknown): { code: string | null; text: string } {
   const label = enumLabel(value);
   if (label !== null) {
