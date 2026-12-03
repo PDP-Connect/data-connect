@@ -34,7 +34,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after, before } from "node:test";
 import { getRunRecordOutcomes } from "../lib/spine.ts";
-import { runConnector } from "../runtime/index.ts";
+import { runConnector } from "./helpers/run-bundled-connector.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { createPeopleStore } from "../server/stores/people-store.ts";
 

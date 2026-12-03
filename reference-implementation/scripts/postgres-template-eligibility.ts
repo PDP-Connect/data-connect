@@ -32,6 +32,8 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/collection-profile-owner-journey.test.ts",
   "test/accepted-provider-native-consent.test.ts",
   "test/acknowledged-loss-store-postgres.test.ts",
+  // Uses PostgreSQL as a fixture for commit-before-spawn of the authority record, not for schema bootstrap.
+  "test/effective-authority-postgres.test.ts",
   "test/active-run-summary-zero-spine.test.ts",
   "test/agent-cli.test.ts",
   "test/agent-connect-absent-only-expiry.test.ts",
@@ -42,6 +44,8 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   // The OAuth picker and consent flows use PostgreSQL as an ordinary fixture, not as the subject under test.
   "test/hosted-mcp-oauth.test.ts",
   "test/ref-app-history.test.ts",
+  // Run-list pagination over seeded spine events; Postgres is a fixture, not the schema-bootstrap subject.
+  "test/ref-spine-correlations-status-pagination.test.ts",
   "test/sync-history.test.ts",
   "test/web-push-key-config-postgres.test.ts",
   "test/approval-review-seam.test.ts",
@@ -179,6 +183,9 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   // Reads approval rows and registered clients from seeded storage, not schema bootstrap.
   "test/ref-approvals-list-client-identity.test.ts",
   "test/records-delete-postgres-routing.test.ts",
+  // Fan-in read conformance over seeded records on a scratch database; does not observe schema bootstrap.
+  "test/records-fanin-core-conformance.test.ts",
+  "test/records-fanin-core-http.test.ts",
   // Child processes ingest into a scratch database and are killed; does not observe schema bootstrap.
   "test/records-ingest-kill-durability.test.ts",
   // List pagination over seeded records on a scratch database; does not observe schema bootstrap.
@@ -223,10 +230,14 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/scheduler-store-reset-state-admission.test.ts",
   "test/scheduler-store-semantic-surface.test.ts",
   // Reads dirty scopes it seeds itself, not schema bootstrap.
+  // Reads queue rows after version-only publications over seeded metadata, not schema bootstrap.
+  "test/manifest-derived-repair-plan.postgres.test.ts",
   "test/search-index-blocked-connectors.test.ts",
   // Reads progress and dirty rows it seeds itself, not schema bootstrap.
   "test/search-index-health-readout.test.ts",
+  "test/search-index-dirty-parked-list.postgres.test.ts",
   "test/search-index-lexical-resume.postgres.test.ts",
+  "test/search-lexical-catch-up-cost.postgres.test.ts",
   "test/search-index-reconcile-scope-isolation.postgres.test.ts",
   "test/search-index-repair-correctness.postgres.test.ts",
   // Lexical cleanup debt over seeded rows; does not observe schema bootstrap.
@@ -257,6 +268,8 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
  * inventory test for the fail-closed check.
  */
 export const POSTGRES_TEMPLATE_COLD_REQUIRED_FILES: readonly string[] = [
+  // Verifies dirty-mark behavior on a cold scratch database for both backend call paths.
+  "test/search-index-dirty-mark-behavior.postgres.test.ts",
   "test/absent-only-grant-expiry-postgres.test.ts",
   "test/backup-table-inventory-postgres.test.ts",
   "test/browser-surface-lease-store.test.ts",
@@ -288,6 +301,7 @@ export const POSTGRES_TEMPLATE_COLD_REQUIRED_FILES: readonly string[] = [
   "test/postgres-bootstrap-deadlock-retry.test.ts",
   "test/postgres-derived-index-maintenance.test.ts",
   "test/postgres-hnsw-postlisten.test.ts",
+  "test/postgres-run-history-index-maintenance.test.ts",
   "test/postgres-orphan-blob-reclaim.test.ts",
   "test/postgres-record-index-bootstrap.test.ts",
   "test/postgres-record-index-idempotency-oracle.test.ts",
@@ -312,9 +326,12 @@ export const POSTGRES_TEMPLATE_COLD_REQUIRED_FILES: readonly string[] = [
   "test/run-history-device-run-provenance-migration-deadlines.test.ts",
   "test/run-history-duplicate-run-id-identity.test.ts",
   "test/run-history-interrupted-migration-reconciliation.test.ts",
+  "test/run-history-terminal-count-keeps-running-count.test.ts",
   "test/run-history-writer-authority.test.ts",
   // Re-runs the schema bootstrap over a seeded legacy table.
   "test/search-index-null-parked.test.ts",
+  // Drops the two schedule-generation columns, then re-runs the bootstrap upgrade and its one-time stamp.
+  "test/scheduler-generation-postgres-upgrade.test.ts",
   "test/semantic-index-skip-unchanged-postgres.test.ts",
   // Exercises additive semantic input-identity migration and real publication.
   "test/semantic-startup-backfill-catches-crash-abandoned-record.test.ts",

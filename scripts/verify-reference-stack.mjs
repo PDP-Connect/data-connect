@@ -21,6 +21,7 @@ const PROJECT_ROOT = (() => {
 export function parseArgs(argv) {
   let root
   let profile
+  let nodeBinary = process.execPath
   let refresh = false
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index]
@@ -30,6 +31,9 @@ export function parseArgs(argv) {
     } else if (argument === "--profile") {
       profile = argv[++index]
       if (!profile) throw new Error("--profile requires a Tauri profile")
+    } else if (argument === "--node-binary") {
+      nodeBinary = argv[++index]
+      if (!nodeBinary) throw new Error("--node-binary requires a Node binary")
     } else if (argument === "--refresh-manifest") refresh = true
     else throw new Error(`unknown argument: ${argument}`)
   }
@@ -57,6 +61,7 @@ export function parseArgs(argv) {
         /^.*\/src-tauri\/target\/([^/]+)\/reference-stack\/ri$/,
         "$1"
       ),
+    nodeBinary: resolve(nodeBinary),
     root: resolvedRoot,
     refresh,
   }
@@ -154,11 +159,12 @@ if (
   resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 ) {
   try {
-    const { root, refresh } = parseArgs(process.argv.slice(2))
+    const { nodeBinary, root, refresh } = parseArgs(process.argv.slice(2))
     const manifest = refresh
       ? refreshStackManifest(root)
       : verifyStackManifest(root)
-    if (Array.isArray(manifest.files)) verifyReferenceStackRoot(root)
+    if (Array.isArray(manifest.files))
+      verifyReferenceStackRoot(root, nodeBinary)
     const launcher = readFileSync(resolve(root, "launch.mjs"), "utf8")
     if (Array.isArray(manifest.files)) {
       if (

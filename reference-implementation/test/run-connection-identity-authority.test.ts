@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import Database from "./helpers/sqlite-driver.ts";
 import { emitSpineEvent, listSpineCorrelations, listSpineEventsPage } from "../lib/spine.ts";
-import { runConnector } from "../runtime/index.ts";
+import { runConnector } from "./helpers/run-bundled-connector.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { createPeopleStore } from "../server/stores/people-store.ts";
 import { makeTemporaryDbPath } from "./helpers/temp-dir.ts";

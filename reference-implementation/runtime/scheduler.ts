@@ -29,10 +29,12 @@ import {
 } from "./run-automation-policy.ts";
 import { createRunLogger, NOOP_RUN_BASE_LOGGER } from "./run-logger.ts";
 import { createDispatchGovernor } from "./scheduler/dispatch-governor.ts";
-import { createPreRunGate } from "./scheduler/pre-run-gate.ts";
+import { admitAutomaticStart, bindDispatchEscalation, type DispatchTicket } from "./scheduler/admission.ts";
+import { createEscalationLedger } from "./scheduler/escalation-ledger.ts";
+import { createPreRunGate, type EndingGateDecision } from "./scheduler/pre-run-gate.ts";
 import { createRunExecutor } from "./scheduler/run-executor.ts";
 import { resolveNonNegativeMsOrInfinity } from "./scheduler-config.ts";
-import { isTerminalGrantFailure, type TerminalReason } from "./scheduler-retry-classifier.ts";
+import type { TerminalReason } from "./scheduler-retry-classifier.ts";
 
 // ─── Shared domain types ────────────────────────────────────────────────────
 //
@@ -43,6 +45,7 @@ import { isTerminalGrantFailure, type TerminalReason } from "./scheduler-retry-c
 // type surface (e.g. `controller.ts` imports `RunRecord` from here).
 
 import type {
+  AdmitSchedulerLaunch,
   ConnectorError,
   ConnectorSchedule,
   HasLegacySchedulerEventMarkerHandler,
@@ -50,7 +53,6 @@ import type {
   RunSource,
   SchedulerManifest,
   SchedulerOptions,
-  TerminalGrantFailureReason,
 } from "./scheduler-domain-types.ts";
 
 export type {
@@ -60,7 +62,6 @@ export type {
   GetNonPressureRecoverableCountHandler,
   GetSourcePressureGapsHandler,
   GetStateHandler,
-  GrantAccessMode,
   HasLegacySchedulerEventMarkerHandler,
   HasUnresolvedAttentionHandler,
   HumanRequiredStateEscalationHandler,
@@ -81,7 +82,6 @@ export type {
   SchedulerReadinessChecker,
   SchedulerReadinessResult,
   SetStateHandler,
-  TerminalGrantFailureReason,
   UnresolvedAttentionEvidence,
 } from "./scheduler-domain-types.ts";
 
@@ -99,8 +99,23 @@ export interface Scheduler {
   getHistory: () => RunRecord[];
   getStats: () => SchedulerStats;
   start: () => void;
-  stop: () => void;
+  /**
+   * Replaces this scheduler with another over the same schedules: stops
+   * dispatching at once and leaves what it admitted alone. Work it queued for an
+   * browser surface still belongs to schedules that carry on.
+   */
+  retire: () => void;
+  /**
+   * Stops dispatching at once and gives each schedule a fresh generation, so
+   * work admitted before the stop can no longer start. Resolves when that is
+   * durable, and never rejects: a failed write comes back as
+   * `{ invalidated: false }` for the caller to surface. Until a later `start()`
+   * lands the write, the store refuses those schedules (see `invalidationPending`).
+   */
+  stop: () => Promise<StopResult>;
 }
+
+export type StopResult = { readonly invalidated: true } | { readonly invalidated: false; readonly error: string };
 
 // biome-ignore lint/performance/noBarrelFile: intentional facade — scheduler.ts is the single public entry point and re-exports the retry classifier's public surface so consumers keep one import path.
 export * from "./scheduler-retry-classifier.ts";
@@ -170,7 +185,7 @@ function resolveDispatchLivenessCeilingMs(value: number | undefined, envValue: s
   );
 }
 
-/** Sentinel distinguishing "the deadline elapsed" from any real `GateOutcome`. */
+/** Sentinel distinguishing "the deadline elapsed" from any real `GateDecision`. */
 const DISPATCH_LIVENESS_TIMEOUT = Symbol("dispatch-liveness-timeout");
 
 /**
@@ -230,8 +245,6 @@ interface SchedulerRuntime {
   // cleared on a successful run for the connector so a future
   // degradation can re-promote (and re-announce) blocked status.
   readonly announcedBlockedClass: Map<string, string>;
-  readonly disabledGrantFailures: Map<string, TerminalGrantFailureReason>;
-  readonly exhaustedGrants: Set<string>;
   readonly history: RunRecord[];
   readonly lastRunTime: Map<string, number>;
   // Tracks the durable attention key (from `hasUnresolvedAttention`) for
@@ -247,7 +260,6 @@ interface SchedulerRuntime {
   // emitter; an absent identity (pressure recovered) clears the entry so the
   // next observed cooldown emits a fresh skip.
   readonly notifiedCooldownIdentity: Map<string, string>;
-  readonly notifiedDisabledGrantFailures: Set<string>;
   // Tracks connectors for which we have already emitted one needs-human skip
   // record this cycle. Cleared when the owner clears the needs-human flag via
   // clearNeedsHuman / runNow so the next automatic tick emits a fresh skip.
@@ -262,13 +274,10 @@ function buildRuntime(): SchedulerRuntime {
     activeRuns: new Set(),
     announcedBackoffClass: new Map(),
     announcedBlockedClass: new Map(),
-    disabledGrantFailures: new Map(),
-    exhaustedGrants: new Set(),
     history: [],
     lastRunTime: new Map(),
     notifiedAttentionSkips: new Map(),
     notifiedCooldownIdentity: new Map(),
-    notifiedDisabledGrantFailures: new Set(),
     notifiedNeedsHumanSkips: new Set(),
     notifiedNotReadySkips: new Map(),
     running: false,
@@ -365,6 +374,18 @@ import { defaultReadinessChecker } from "./scheduler-readiness.ts";
 // ─── createScheduler ────────────────────────────────────────────────────────
 
 /**
+ * `createScheduler` for the server: `admitLaunch` is required, so a server
+ * cannot build a scheduler whose direct launches skip the install check.
+ * `SchedulerOptions` keeps it optional for tests that run scripts from temp
+ * directories; without it the runtime refuses the launch.
+ */
+export function createProductionScheduler(
+  opts: SchedulerOptions & { readonly admitLaunch: AdmitSchedulerLaunch }
+): Scheduler {
+  return createScheduler(opts);
+}
+
+/**
  * Create a scheduler that manages periodic connector runs.
  */
 export function createScheduler(opts: SchedulerOptions): Scheduler {
@@ -404,7 +425,9 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     registerRunCancellation,
     resolveStaticSecretRunEnv = null,
     runManagedConnectorViaController = null,
+    admitLaunch = null,
     blobUploadCredentialHooks = null,
+    refreshOwnerToken = null,
   } = opts;
 
   const schedulerMaxRunWallClockMs = resolveMaxRunWallClockMs(
@@ -418,6 +441,12 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
 
   const runtime = buildRuntime();
   let hydrationStarted = false;
+  // `stop()` gives each of this scheduler's schedules a fresh durable
+  // generation; `start()` waits for that write before it ticks. An automatic
+  // dispatch holds the generation it was admitted under (its ticket), so one that
+  // was already past a gate when the scheduler was stopped, or that is still
+  // queued for a browser surface, can no longer start.
+  let stopInvalidation: Promise<StopResult> = Promise.resolve({ invalidated: true });
 
   function logRunHistoryPersistFailure(record: RunRecord, message: string): void {
     createRunLogger(baseLogger, {
@@ -483,30 +512,64 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     );
   }
 
-  function handleGrantFailureDisable(reason: string | null | undefined, connectorInstanceId: string): void {
-    if (!isTerminalGrantFailure(reason)) {
-      return;
+  const readSchedule = schedulerStore?.getSchedule
+    ? (connectorInstanceId: string) => schedulerStore.getSchedule?.(connectorInstanceId) ?? null
+    : undefined;
+
+  // A dispatch is valid while the scheduler runs and the schedule still has the
+  // generation it was admitted under. A scheduler without a schedule table has no
+  // durable generation to compare, so only the running flag applies.
+  const dispatchStillValid = async (ticket: DispatchTicket): Promise<boolean> =>
+    runtime.running && (!readSchedule || ((await admitAutomaticStart(readSchedule, ticket)) && runtime.running));
+
+  // An automatic dispatch with no ticket was never admitted.
+  const isTicketValid = (ticket: DispatchTicket | undefined): Promise<boolean> =>
+    ticket ? dispatchStillValid(ticket) : Promise.resolve(false);
+
+  // Mints the ticket an automatic dispatch carries, or null when the schedule is
+  // not enabled (or unreadable) at this tick.
+  async function admitDispatch(schedule: ConnectorSchedule): Promise<DispatchTicket | null> {
+    const connectorInstanceId = runtimeKey(schedule);
+    if (!readSchedule) {
+      return runtime.running ? { connectorInstanceId, generation: "" } : null;
     }
-    runtime.disabledGrantFailures.set(connectorInstanceId, reason);
-    runtime.notifiedDisabledGrantFailures.delete(connectorInstanceId);
+    try {
+      const row = await readSchedule(connectorInstanceId);
+      return row?.enabled === true && runtime.running ? { connectorInstanceId, generation: row.generation } : null;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      console.error(`[scheduler] failed to read schedule ${connectorInstanceId}; skipping tick: ${message}`);
+      return null;
+    }
   }
 
+  // Escalations come from the governor and the pre-run gate while they apply an
+  // automatic dispatch's decision, each with the ticket that dispatch
+  // was admitted under. The handler's own `shouldDeliver` re-check (called
+  // right before its push) covers a stop or disable during its own awaits.
+  const raiseDispatchEscalation = bindDispatchEscalation(onHumanRequiredStateEscalation, dispatchStillValid);
+
+  const escalationLedger = createEscalationLedger();
+
   const preRunGate = createPreRunGate({
+    escalationLedger,
     hasUnresolvedAttention,
     isNeedsHuman,
-    onHumanRequiredStateEscalation,
+    onHumanRequiredStateEscalation: raiseDispatchEscalation,
     readinessChecker,
     recordAndNotify,
     runtime,
   });
 
   const runExecutor = createRunExecutor({
+    refreshOwnerToken,
+    dispatchLivenessCeilingMs: schedulerDispatchLivenessCeilingMs,
+    admitLaunch,
     admitRunConnection,
     blobUploadCredentialHooks,
     ...(approvedEnvironmentBindings ? { approvedEnvironmentBindings } : {}),
     ...(approvedProxyConnectorIds ? { approvedProxyConnectorIds } : {}),
     getState,
-    handleGrantFailureDisable,
     isManagedConnector,
     logger: baseLogger,
     markNeedsHuman,
@@ -524,14 +587,77 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     runtime,
     schedulerStore,
     setState,
+    dispatchStillValid,
   });
+
+  // Settles a gate decision that ends the dispatch. A skip is a side effect of
+  // the dispatch, so it is committed (recorded, announce-once state marked,
+  // escalation raised) only while the dispatch is still valid: scheduler running
+  // AND schedule still enabled with the admitted generation. A dropped skip leaves
+  // no trace, and the next valid tick decides it afresh. A manual run is the
+  // owner's own request and is never gated.
+  async function settleGateDecision(
+    decision: EndingGateDecision,
+    ticket: DispatchTicket | undefined,
+    isManual: boolean
+  ): Promise<RunRecord | null> {
+    if (decision.kind === "silent" && !decision.commit) {
+      return null;
+    }
+    if (!isManual && !(await isTicketValid(ticket))) {
+      return null;
+    }
+    if (decision.kind === "silent") {
+      decision.commit?.();
+      return null;
+    }
+    return decision.commit();
+  }
+
+  // The gate's injected callbacks (readinessChecker, getState) have no built-in
+  // timeout and nothing can cancel them, so on timeout we just stop awaiting:
+  // `executeRun`'s `finally` still clears `activeRuns` normally. The abandoned
+  // gate can still resolve later, but it only ever returns a decision (see
+  // `GateDecision`): it records nothing, marks no skip as announced and raises
+  // no escalation itself. Nobody awaits or commits that late decision, so a late
+  // resolution cannot trigger a second emission or launch.
+  async function runBoundedPreflight(
+    schedule: ConnectorSchedule,
+    key: string,
+    automationPolicy: ReturnType<typeof projectRunAutomationPolicy>,
+    ticket: DispatchTicket | undefined
+  ): Promise<"proceed" | RunRecord | null> {
+    const preflight = await raceDispatchLivenessDeadline(
+      preRunGate.runAutomaticPreflight(schedule, key, automationPolicy, ticket),
+      schedulerDispatchLivenessCeilingMs
+    );
+    if (preflight !== DISPATCH_LIVENESS_TIMEOUT) {
+      if (preflight.kind !== "proceed") {
+        return settleGateDecision(preflight, ticket, false);
+      }
+      // Resets of announce-once state are applied only for a dispatch that is
+      // still valid and whose evaluation was not abandoned.
+      if (preflight.commit) {
+        if (!(await isTicketValid(ticket))) {
+          return null;
+        }
+        preflight.commit();
+      }
+      return "proceed";
+    }
+    // Recording the wedge is a side effect of the dispatch: skip it when the
+    // schedule was disabled while the gate was stuck.
+    return (await isTicketValid(ticket))
+      ? recordAndNotify(dispatchWedgedRecord(schedule.connectorId, schedule.connectorInstanceId))
+      : null;
+  }
 
   async function executeRun(
     schedule: ConnectorSchedule,
     isManual = false,
-    options: { recoveryOnly?: boolean } = {}
+    options: { recoveryOnly?: boolean; ticket?: DispatchTicket } = {}
   ): Promise<RunRecord | null> {
-    const { connectorId, connectorInstanceId, manifest, grantAccessMode = "continuous" } = schedule;
+    const { connectorInstanceId, manifest } = schedule;
     if (!connectorInstanceId) {
       throw new Error("scheduler requires an admitted connectorInstanceId before creating a run");
     }
@@ -550,32 +676,34 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
 
     try {
       if (!isManual) {
-        // The gate's injected callbacks (readinessChecker, getState) have
-        // no built-in timeout and nothing can cancel them, so on timeout we
-        // just stop awaiting: `finally` below still clears `activeRuns`
-        // normally, and the abandoned promise is never awaited again by
-        // anyone, so a late resolution cannot trigger a second emission or
-        // launch.
-        const preflight = await raceDispatchLivenessDeadline(
-          preRunGate.runAutomaticPreflight(schedule, key, automationPolicy),
-          schedulerDispatchLivenessCeilingMs
-        );
-        if (preflight === DISPATCH_LIVENESS_TIMEOUT) {
-          return recordAndNotify(dispatchWedgedRecord(connectorId, connectorInstanceId));
-        }
+        const preflight = await runBoundedPreflight(schedule, key, automationPolicy, options.ticket);
         if (preflight !== "proceed") {
           return preflight;
         }
       }
-      const grantDecision = preRunGate.gateGrantState(connectorId, connectorInstanceId, grantAccessMode);
-      if (grantDecision !== "proceed") {
-        return grantDecision;
-      }
       // Not deadlined: `launchRun` owns its own much longer connector-attempt
       // watchdog (`maxRunWallClockMs`, hours-scale) once actually launched.
-      return await runExecutor.launchRun(schedule, isManual, automationPolicy, { recoveryOnly });
+      return await runExecutor.launchRun(schedule, isManual, automationPolicy, {
+        recoveryOnly,
+        ...(options.ticket ? { ticket: options.ticket } : {}),
+      });
     } finally {
       runtime.activeRuns.delete(key);
+    }
+  }
+
+  // Waits for the last stop's invalidation and retries any that failed; a
+  // scheduler whose schedules still hold generations that stopped work could use
+  // does not arm.
+  async function armAfterStop(): Promise<boolean> {
+    await stopInvalidation;
+    try {
+      await schedulerStore?.reconcileScheduleInvalidations?.();
+      return true;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      console.error(`[scheduler] not starting: a stop's invalidation is still not durable: ${message}`);
+      return false;
     }
   }
 
@@ -584,13 +712,16 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
       return;
     }
     runtime.running = true;
-    Promise.resolve()
-      .then(hydratePersistence)
-      .then(() => {
-        if (!runtime.running) {
+    armAfterStop()
+      .then(async (armed) => {
+        if (!armed) {
+          runtime.running = false;
           return;
         }
-        startScheduledLoops();
+        await hydratePersistence();
+        if (runtime.running) {
+          startScheduledLoops();
+        }
       })
       .catch((err: unknown) => {
         const message = err instanceof Error ? err.message : String(err);
@@ -601,6 +732,50 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
       });
   }
 
+  // Applies the governor's tick and emits its lifecycle events and skip record,
+  // and reports whether the tick ends here (the dispatch was dropped or a skip
+  // was emitted). These outputs are side effects of the dispatch, so they need
+  // the dispatch to be still valid, and committing the tick is
+  // what marks its announce-once state and raises its escalation: a dropped tick
+  // marks and raises nothing. A tick with nothing to emit needs no durable read.
+  async function emitGovernorOutputs(
+    ticket: DispatchTicket,
+    dispatch: Awaited<ReturnType<typeof dispatchGovernor.evaluateBackoffDispatch>>
+  ): Promise<boolean> {
+    const hasOutputs = dispatch.eventsToEmit.length > 0 || dispatch.skipToEmit !== null;
+    if (hasOutputs && !(await dispatchStillValid(ticket))) {
+      return true;
+    }
+    const emission = dispatch.commit();
+    // Emit transition markers (back_off.started, gave_up) before
+    // the audit skip so the dashboard sees the lifecycle event
+    // ordering: "streak detected → cooling_off pill renders →
+    // (maybe) blocked pill renders → audit skip explains why we
+    // went quiet". Each entry is one-shot per streak so the
+    // history doesn't drown in duplicates on every tick.
+    //
+    // `recordAndNotify` runs the `onRunComplete` observer synchronously, and an
+    // observer may stop the scheduler. Each record is therefore emitted only while
+    // the scheduler still runs, and the records left over are released: their
+    // announce-once state is unmarked so a later valid tick announces them.
+    const pending = [...emission.eventsToEmit, ...(emission.skipToEmit ? [emission.skipToEmit] : [])];
+    for (const [index, record] of pending.entries()) {
+      if (!runtime.running) {
+        emission.release(pending.slice(index));
+        return true;
+      }
+      // One-shot back-off announcement. We record + persist + notify
+      // exactly like other skip records so the UI/audit can see why
+      // the connector went quiet. We do NOT executeRun in this case
+      // because by definition the back-off window has not elapsed.
+      recordAndNotify(record);
+    }
+    if (emission.skipToEmit) {
+      return true;
+    }
+    return false;
+  }
+
   const dispatchGovernor = createDispatchGovernor({
     getForwardEvidenceDebt,
     getLastSuccessfulRunAt,
@@ -608,7 +783,8 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     getSourcePressureGaps,
     hasLegacySchedulerEventMarker: async (...args: Parameters<HasLegacySchedulerEventMarkerHandler>) =>
       (await schedulerStore?.hasLegacySchedulerEventMarker?.(...args)) ?? false,
-    onHumanRequiredStateEscalation,
+    escalationLedger,
+    onHumanRequiredStateEscalation: raiseDispatchEscalation,
     runtime,
   });
 
@@ -638,34 +814,29 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
       if (runtime.activeRuns.has(runtimeKey(schedule))) {
         return;
       }
+      const ticket = await admitDispatch(schedule);
+      if (!ticket) {
+        return;
+      }
       let dispatch: Awaited<ReturnType<typeof dispatchGovernor.evaluateBackoffDispatch>>;
       try {
-        dispatch = await dispatchGovernor.evaluateBackoffDispatch(schedule, Date.now());
+        dispatch = await dispatchGovernor.evaluateBackoffDispatch(schedule, Date.now(), ticket);
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : String(err);
         console.error(`[scheduler] failed to evaluate back-off for ${schedule.connectorId}: ${message}`);
         return;
       }
-      const { eligible, recoveryOnly, skipToEmit, eventsToEmit } = dispatch;
-      // Emit transition markers (back_off.started, gave_up) before
-      // the audit skip so the dashboard sees the lifecycle event
-      // ordering: "streak detected → cooling_off pill renders →
-      // (maybe) blocked pill renders → audit skip explains why we
-      // went quiet". Each entry is one-shot per streak so the
-      // history doesn't drown in duplicates on every tick.
-      for (const event of eventsToEmit) {
-        recordAndNotify(event);
+      // The governor's source-pressure probe is async: the scheduler may have
+      // been stopped or replaced while it was pending. Drop the tick silently.
+      if (!(await dispatchStillValid(ticket))) {
+        return;
       }
-      if (skipToEmit) {
-        // One-shot back-off announcement. We record + persist + notify
-        // exactly like other skip records so the UI/audit can see why
-        // the connector went quiet. We do NOT executeRun in this case
-        // because by definition the back-off window has not elapsed.
-        recordAndNotify(skipToEmit);
+      const { eligible, recoveryOnly } = dispatch;
+      if (await emitGovernorOutputs(ticket, dispatch)) {
         return;
       }
       if (eligible) {
-        executeRun(schedule, false, { recoveryOnly }).catch(() => {
+        executeRun(schedule, false, { recoveryOnly, ticket }).catch(() => {
           // Errors are already surfaced into the run record via onRunComplete;
           // swallow here so the scheduler loop doesn't bubble an unhandled
           // rejection out of the interval callback.
@@ -705,15 +876,46 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     }
   }
 
-  function stop(): void {
+  // Stops dispatching; false when it was not running.
+  function haltDispatching(): boolean {
     if (!runtime.running) {
-      return;
+      return false;
     }
     runtime.running = false;
     for (const timer of runtime.timers) {
       clearInterval(timer);
     }
     runtime.timers.length = 0;
+    return true;
+  }
+
+  async function invalidateAdmittedWork(): Promise<StopResult> {
+    const bump = schedulerStore?.bumpScheduleGenerations?.bind(schedulerStore);
+    if (!bump) {
+      return { invalidated: true };
+    }
+    try {
+      await bump(connectors.map(runtimeKey));
+      return { invalidated: true };
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      console.error(`[scheduler] failed to invalidate admitted work on stop: ${message}`);
+      return { error: message, invalidated: false };
+    }
+  }
+
+  function retire(): void {
+    haltDispatching();
+  }
+
+  function stop(): Promise<StopResult> {
+    // Work admitted before this stop (a dispatch past its gates, a run queued for an
+    // browser surface) must not start after a later start, so the schedules take a
+    // fresh generation. `start()` waits for this write.
+    if (haltDispatching()) {
+      stopInvalidation = invalidateAdmittedWork();
+    }
+    return stopInvalidation;
   }
 
   function getHistory(): RunRecord[] {
@@ -736,7 +938,7 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     return stats;
   }
 
-  return { getHistory, getStats, start, stop };
+  return { getHistory, getStats, retire, start, stop };
 }
 
 // ─── Observations for the post-experiment memo ──────────────────────────────
@@ -752,11 +954,12 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
 //      Two independently-built PDPP servers would not need to agree on
 //      scheduling, retry, or coordination — those are deployment choices.
 //
-// 3. What about single_use grant handling?
-//    → The scheduler correctly sets persistState=false for single_use
-//      grants. This is a Collection Profile invariant (state not persisted
-//      for single_use runs) enforced in the orchestrator. The wire protocol
-//      doesn't change — the runtime just doesn't call setState.
+// 3. What about grants?
+//    → The scheduler does not track grants: a scheduled run uses the owner's
+//      token, so nothing here sets a grant mode or disables a schedule for an
+//      ended grant. Run-level grant support (`grantId`, grant-scoped state,
+//      Collection Profile) lives in the runtime, not in this scheduler. A
+//      refusal that names a grant is an ordinary final failure.
 //
 // 4. What would make orchestration need spec treatment?
 //    → If multiple PDPP servers needed to coordinate collection across a
@@ -767,6 +970,4 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
 // 5. What is still NOT in this experiment that a production orchestrator needs?
 //    → Credential management, richer observability (metrics and structured
 //      logging), and connector update management. The experiment now handles
-//      basic deterministic grant lifecycle failures (single_use exhaustion,
-//      grant_revoked, grant_expired, grant_invalid, grant_consumed), plus
 //      per-connector run locking and predictable start/stop semantics.

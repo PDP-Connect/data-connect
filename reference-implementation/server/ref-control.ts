@@ -220,7 +220,11 @@ import { getDefaultConnectorAttentionStore } from "./stores/connector-attention-
 import { getDefaultConnectorCoverageHorizonStore } from "./stores/connector-coverage-horizon-store.ts";
 import { type ReadAuthority, readAuthorityCacheKey } from "./read-authority.ts";
 import { getDefaultProviderInvalidationProofStore } from "./stores/provider-invalidation-proof-store.ts";
-import { getDefaultConnectorDetailGapStore, TERMINAL_REQUEUE_REASON_ALLOWLIST } from "./stores/connector-detail-gap-store.ts";
+import {
+  getDefaultConnectorDetailGapStore,
+  type LatestPendingGapReason,
+  TERMINAL_REQUEUE_REASON_ALLOWLIST,
+} from "./stores/connector-detail-gap-store.ts";
 import {
   type CredentialStateChange,
   createPostgresConnectorInstanceCredentialStore,
@@ -714,6 +718,13 @@ interface TerminalGapStreamEvidence {
 interface DetailGapProjection {
   readonly gaps: readonly PendingDetailGapSummary[];
   /**
+   * Per stream, the reason on its latest pending retryable gap, read straight
+   * from the store (not from `gaps`, which is the recovery list: it omits a gap
+   * that is cooling down and is in fair-serving order). Empty when unmeasured,
+   * so nothing is shown rather than a guess.
+   */
+  readonly latestGapReasons: readonly LatestPendingGapReason[];
+  /**
    * The `limit` applied to the pending-gap read. When `gaps.length` reaches it
    * the listing is a bounded page, so any count derived from it (the
    * source-pressure backlog `pending`) is a floor, not an exact total.
@@ -756,6 +767,10 @@ export interface ConnectorDetailGapStoreLike {
     connectorInstanceIds: readonly string[],
     options: { status: string; reasons?: readonly string[] | null }
   ) => Promise<Map<string, number>> | Map<string, number>;
+  latestPendingGapReasonsByStream?: (
+    connectorId: string,
+    options?: { connectorInstanceId?: string | null }
+  ) => Promise<readonly LatestPendingGapReason[]> | readonly LatestPendingGapReason[];
   listPendingGaps: (input: {
     connectorId: string;
     connectorInstanceId?: string;
@@ -2033,6 +2048,7 @@ async function getConnectorDetailGapProjection(
     }
     return {
       gaps,
+      latestGapReasons: await getLatestPendingGapReasons(store, connectorId, connectorInstanceId),
       readLimit: DETAIL_GAP_PROJECTION_LIMIT,
       recovered: await getRecoveredSourcePressureGapCount(store, connectorId, connectorInstanceId),
       terminal: await getTerminalGapCount(store, connectorId, connectorInstanceId),
@@ -2043,6 +2059,7 @@ async function getConnectorDetailGapProjection(
   } catch {
     return {
       gaps: [],
+      latestGapReasons: [],
       readLimit: DETAIL_GAP_PROJECTION_LIMIT,
       recovered: null,
       terminal: null,
@@ -2050,6 +2067,28 @@ async function getConnectorDetailGapProjection(
       terminalGapEvidence: null,
       unreliable: true,
     };
+  }
+}
+
+/**
+ * The reason on each stream's latest pending retryable gap, or `[]` when the
+ * store cannot say (no method, or the read failed): the owner then sees no
+ * reason rather than one that may belong to an older gap.
+ */
+async function getLatestPendingGapReasons(
+  store: ConnectorDetailGapStoreLike,
+  connectorId: string,
+  connectorInstanceId?: string
+): Promise<readonly LatestPendingGapReason[]> {
+  if (typeof store.latestPendingGapReasonsByStream !== "function") {
+    return [];
+  }
+  try {
+    return await Promise.resolve(
+      store.latestPendingGapReasonsByStream(connectorId, { connectorInstanceId: connectorInstanceId ?? null })
+    );
+  } catch {
+    return [];
   }
 }
 
@@ -4958,6 +4997,8 @@ async function loadPageProductEvidence(connectorInstanceIds: readonly string[]):
             id,
             {
               gaps: pending.get(id) ?? [],
+              // The page batch has no latest-gap read, so list rows show no gap reason.
+              latestGapReasons: [],
               readLimit: DETAIL_GAP_PROJECTION_LIMIT,
               recovered: recovered.get(id) ?? 0,
               terminal: terminal.get(id) ?? 0,
@@ -6568,6 +6609,7 @@ function buildRenderedVerdictForSummary(input: {
   readonly connectionHealth: ConnectionHealthSnapshot;
   readonly freshness: Freshness;
   readonly hasRecoveredDetailGaps: boolean;
+  readonly latestGapReasons: readonly LatestPendingGapReason[];
   readonly localDeviceBacked: boolean;
   /**
    * Durable last-successful-ingest evidence for a local-device connection
@@ -6645,6 +6687,7 @@ function buildRenderedVerdictForSummary(input: {
     acknowledgedLoss: input.acknowledgedLoss,
     attention: structuredAttention,
     manifestStreams: input.manifestStreams,
+    latestGapReasons: input.latestGapReasons,
     progress: progressEvidence,
     refresh,
     report: input.collectionReport,
@@ -7086,6 +7129,7 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
     connectionHealth,
     freshness,
     hasRecoveredDetailGaps: recoveredCount !== null && recoveredCount > 0,
+    latestGapReasons: detailGaps.latestGapReasons,
     localDeviceBacked,
     localDeviceLastIngestAt: localDeviceProgress?.last_ingest_at ?? null,
     manifestStreams: (manifest.streams ?? []) as VerdictManifestStreamLike[],
@@ -7957,6 +8001,7 @@ async function projectConnectorSummaryForInstance(
       ? Promise.resolve(
           pageProductEvidence.detailGapsByInstanceId?.get(connectorInstanceId) ?? {
             gaps: [],
+            latestGapReasons: [],
             readLimit: DETAIL_GAP_PROJECTION_LIMIT,
             recovered: null,
             terminal: null,

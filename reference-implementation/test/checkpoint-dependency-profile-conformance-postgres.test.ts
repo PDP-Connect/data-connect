@@ -32,7 +32,7 @@
 
 import { randomUUID } from "node:crypto";
 import test from "node:test";
-import { runConnector } from "../runtime/index.ts";
+import { runConnector } from "./helpers/run-bundled-connector.ts";
 import { startServer as startServerUntyped } from "../server/index.ts";
 import { closePostgresStorage } from "../server/postgres-storage.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";

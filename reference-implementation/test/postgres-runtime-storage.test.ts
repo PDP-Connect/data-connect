@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { emitSpineEvent, listSpineCorrelations, listSpineEventsPage, searchSpine } from "../lib/spine.ts";
+import { spineOwnerPredicate } from "../lib/spine-owner.ts";
 import {
   approveGrant,
   approveOwnerDeviceAuthorization,
@@ -2331,6 +2332,145 @@ if (POSTGRES_URL) {
       await postgresQuery("DELETE FROM records WHERE connector_id = $1", [connectorId]);
       await postgresQuery("DELETE FROM version_counter WHERE connector_id = $1", [connectorId]);
       await postgresQuery("DELETE FROM connectors WHERE connector_id = $1", [connectorId]);
+      await closePostgresStorage();
+      closeDb();
+    }
+  });
+  test("the newest-correlations scan returns what the full aggregate returns, for ordinary, skewed and tied heads", async () => {
+    const scenario = `scn_recent_scan_${Date.now()}_${Math.floor(Math.random() * 1e6)}`;
+    initDb(":memory:");
+    await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL });
+    await createPeopleStore().adoptInstallOwner("owner_local");
+    const { listRecentCorrelationAggregates } = await import("../lib/postgres-spine.ts");
+
+    // Events far in the future are the newest in a shared test database, so the head is the one built here.
+    const at = (ms: string) => `to_char(timestamp '2999-01-01 00:00:00' + (${ms}) * interval '1 millisecond', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
+    async function seed(prefix: string, traces: number, events: number, startMs: number, sameTime = false) {
+      await postgresQuery(
+        `INSERT INTO spine_events (event_id, event_type, occurred_at, recorded_at, scenario_id, trace_id, actor_type, actor_id,
+           object_type, object_id, status, run_id, grant_id, subject_id, data_json, version)
+         SELECT $1 || '_' || t || '_' || e, 'run.progress_reported', ${at(sameTime ? "$4::int" : "$4::int + t * 100000 + e")},
+           ${at(sameTime ? "$4::int" : "$4::int + t * 100000 + e")}, $5, $1 || '_' || t, 'runtime', 'rt', 'run', 'o', 'in_progress',
+           $1 || '_' || t, $1 || '_' || t, 'owner_local', '{}'::jsonb, 'reference.spine.v1'
+         FROM generate_series(1, $2::int) t CROSS JOIN generate_series(1, $3::int) e`,
+        [prefix, traces, events, startMs, scenario]
+      );
+    }
+    // The aggregate the list always answered with: every id, newest first, ties by id.
+    async function oracle(column: "trace_id" | "run_id" | "grant_id") {
+      const result = await postgresQuery<{ id: string; first_at: string; last_at: string; event_count: number }>(
+        `SELECT ${column} AS id, MIN(occurred_at) AS first_at, MAX(occurred_at) AS last_at, COUNT(*)::int AS event_count
+         FROM spine_events WHERE ${column} IS NOT NULL AND ${spineOwnerPredicate("$1")} GROUP BY ${column} ORDER BY last_at DESC, id ASC LIMIT 7`,
+        ["owner_local"]
+      );
+      return result.rows;
+    }
+    const shape = (rows: { id: string; first_at: string; last_at: string; event_count: number }[]) =>
+      rows.map((row) => ({ event_count: row.event_count, first_at: row.first_at, id: row.id, last_at: row.last_at }));
+
+    const pool = (await import("../server/postgres-storage.ts")).getPostgresPool();
+    const scanStatements = async (run: () => Promise<unknown>) => {
+      let count = 0;
+      const original = pool.query.bind(pool);
+      (pool as unknown as { query: unknown }).query = (...args: unknown[]) => {
+        if (typeof args[0] === "string" && args[0].startsWith("WITH batch AS")) count += 1;
+        return (original as (...a: unknown[]) => unknown)(...args);
+      };
+      try {
+        await run();
+      } finally {
+        (pool as unknown as { query: unknown }).query = original;
+      }
+      return count;
+    };
+
+    try {
+      // Ordinary head: 20 traces, a few events each, all distinct times.
+      await seed("ord", 20, 3, 0);
+      for (const column of ["trace_id", "run_id", "grant_id"] as const) {
+        for (const base of [2, 10, 1000]) {
+          assert.deepEqual(shape(await listRecentCorrelationAggregates(column, 6, "owner_local", base)), shape(await oracle(column)), `ordinary ${column} base ${base}`);
+        }
+      }
+      assert.equal(await scanStatements(() => listRecentCorrelationAggregates("trace_id", 6, "owner_local")), 1, "an ordinary head needs one statement");
+
+      // Skewed head: the newest 6,000 events belong to 4 traces, so 1,000 rows cannot name 7 traces.
+      await seed("skew", 4, 1500, 5_000_000);
+      for (const base of [2, 10, 1000]) {
+        assert.deepEqual(shape(await listRecentCorrelationAggregates("trace_id", 6, "owner_local", base)), shape(await oracle("trace_id")), `skewed base ${base}`);
+      }
+      const statements = await scanStatements(() => listRecentCorrelationAggregates("trace_id", 6, "owner_local"));
+      assert.ok(statements <= 2, `a skewed head is found in at most two statements, not one per 1,000 rows (got ${statements})`);
+      const skewed = await listRecentCorrelationAggregates("trace_id", 6, "owner_local");
+      assert.equal(skewed.length, 7);
+      assert.equal(skewed[0]?.event_count, 1500, "event totals count every event of the trace, not only the scanned ones");
+
+      // Tied head: ten traces whose newest event shares one time, so the boundary falls inside the tie.
+      await seed("tie", 10, 1, 9_000_000, true);
+      for (const base of [2, 3, 7, 8, 9, 10, 1000]) {
+        assert.deepEqual(shape(await listRecentCorrelationAggregates("trace_id", 6, "owner_local", base)), shape(await oracle("trace_id")), `tied base ${base}`);
+      }
+    } finally {
+      await postgresQuery("DELETE FROM spine_events WHERE scenario_id = $1", [scenario]);
+      await closePostgresStorage();
+      closeDb();
+    }
+  });
+  test("the trace list pages through ids tied at the boundary in the database's order, mixed case and non-ASCII included", async () => {
+    const scenario = `scn_tie_order_${Date.now()}_${Math.floor(Math.random() * 1e6)}`;
+    initDb(":memory:");
+    await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL });
+    await createPeopleStore().adoptInstallOwner("owner_local");
+    // Ids that JavaScript's localeCompare and a database collation order differently (under C: "Z" < "_" < "a" < "é"; under
+    // a locale: "_" < "a" < "Z" < "é"), all with one newest time far in the future so they tie at the head.
+    const ids = ["Zeta", "alpha", "Bravo", "élan", "zulu", "Ärger", "_under", "Alpha", "ZETA"];
+    try {
+      await postgresQuery(
+        `INSERT INTO spine_events (event_id, event_type, occurred_at, recorded_at, scenario_id, trace_id, actor_type, actor_id,
+           object_type, object_id, status, subject_id, data_json, version)
+         SELECT $2 || '_' || id || '_' || e, 'run.progress_reported', '2999-06-01T00:00:00.000Z', '2999-06-01T00:00:00.000Z', $2, id,
+           'runtime', 'rt', 'run', 'o', 'in_progress', 'owner_local', '{}'::jsonb, 'reference.spine.v1'
+         FROM unnest($1::text[]) id CROSS JOIN generate_series(1, 2) e`,
+        [ids, scenario]
+      );
+      // The order every page after the first uses: newest first, ties by id under the database's collation.
+      const oracle = (
+        await postgresQuery<{ id: string }>(
+          `SELECT trace_id AS id FROM spine_events WHERE trace_id IS NOT NULL AND ${spineOwnerPredicate("$1")}
+           GROUP BY trace_id ORDER BY MAX(occurred_at) DESC, trace_id ASC LIMIT ${ids.length}`,
+          ["owner_local"]
+        )
+      ).rows.map((row) => row.id);
+      assert.deepEqual([...oracle].sort(), [...ids].sort(), "the tied ids are the newest ones");
+
+      const paged: string[] = [];
+      let cursor: string | null = null;
+      for (let page = 0; page < ids.length + 2; page += 1) {
+        const result: Awaited<ReturnType<typeof listSpineCorrelations>> = await listSpineCorrelations(
+          "trace",
+          cursor ? { cursor, limit: 1, subjectId: "owner_local" } : { limit: 1, subjectId: "owner_local" }
+        );
+        for (const summary of result.summaries) {
+          paged.push(String(summary.id ?? summary.trace_id));
+        }
+        if (!(result.hasMore && result.nextCursor)) {
+          break;
+        }
+        cursor = result.nextCursor;
+      }
+      assert.deepEqual(paged.slice(0, ids.length), oracle, "limit 1 pages return every tied id, in the database's order");
+
+      // The first page alone, at several limits, is the head of that same order.
+      for (const limit of [1, 2, 3, 5]) {
+        const first = await listSpineCorrelations("trace", { limit, subjectId: "owner_local" });
+        assert.deepEqual(
+          first.summaries.map((summary) => String(summary.id ?? summary.trace_id)),
+          oracle.slice(0, limit),
+          `first page, limit ${limit}`
+        );
+      }
+    } finally {
+      await postgresQuery("DELETE FROM spine_events WHERE scenario_id = $1", [scenario]);
       await closePostgresStorage();
       closeDb();
     }

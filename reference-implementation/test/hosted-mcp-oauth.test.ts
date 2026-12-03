@@ -810,6 +810,18 @@ async function postMcpWithHostHeader({
   });
 }
 
+/**
+ * The per-file database is shared by every PostgreSQL case in this file. The test-database guard refuses a database that
+ * still holds records when the next case starts, so a case empties the owner tables before it lets go of the pool.
+ */
+async function releasePostgresTestDatabase() {
+  try {
+    await postgresQuery("TRUNCATE connectors, connector_instances, grants, records, connector_state CASCADE");
+  } finally {
+    await closePostgresStorage();
+  }
+}
+
 function startOpenTestServer(postgresUrl?: string): Promise<CloseableTestServer> {
   return startServer({
     asPort: 0,
@@ -2715,7 +2727,7 @@ async function testApprovedPurchases(t: TestContext, postgresUrl?: string) {
   } finally {
     await closeServer(server);
     if (postgresUrl) {
-      await closePostgresStorage();
+      await releasePostgresTestDatabase();
     }
   }
 }
@@ -4801,7 +4813,7 @@ async function testDurationChoices(t: TestContext, postgresUrl?: string) {
   } finally {
     await closeServer(server);
     if (postgresUrl) {
-      await closePostgresStorage();
+      await releasePostgresTestDatabase();
     }
   }
 }

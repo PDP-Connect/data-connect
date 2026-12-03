@@ -34,6 +34,7 @@ test("same failed-sync evidence gives every current surface the history cause an
     ["ECONNREFUSED","DataConnect could not reach everything it needed to sync Northwind.",null],
     ["launch_failed","DataConnect could not start this sync.",null],
     ["controller_restarted","DataConnect restarted before the sync finished.",null],
+    ["queued_before_upgrade","DataConnect was updated while this sync was waiting, so it did not run.","Try again"],
     ["run_timed_out","DataConnect stopped the sync because it took too long.",null],
     ["connector_exit_without_done","The sync stopped before it reported a result.",null],
     ["stream_collection_failed","DataConnect could not copy some records from Northwind.","Try again"],
@@ -231,4 +232,16 @@ test("a collapsed day says its day once", () => {
   const label = dayLabel(day, 0);
   assert.equal(text.split(label).length - 1, 1, text);
   assert.match(html, /<h2[^>]*><a [^>]*>/);
+});
+
+test("a day with a cut-off sync words its count as at least, never exact", () => {
+  const fixture=syncPractice("mixed",0);if(fixture.history.mode!=="days") { throw Error("mode"); }
+  const base={...fixture.history.data[0]!,failed:0,stopped:0,interrupted:0,last_outcome:"finished" as const,cause:null};
+  assert.match(syncDaySentence({...base,records:312},"Northwind"),/copied 312 records/);
+  const cut=syncDaySentence({...base,interrupted:1,records:312},"Northwind");
+  assert.match(cut,/copied at least 312 records · 1 did not finish/);
+  assert.doesNotMatch(cut,/copied 312 records/);
+  assert.match(syncDaySentence({...base,interrupted:1,records:1},"Northwind"),/copied at least 1 record(?:$| ·)/);
+  // No count reported before the cut is not "nothing to copy".
+  assert.doesNotMatch(syncDaySentence({...base,interrupted:1,records:0},"Northwind"),/Nothing to copy|copied/);
 });

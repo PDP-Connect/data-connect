@@ -43,6 +43,7 @@ import { getDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
 import { makeDefaultAccountConnectorInstanceId } from "../server/stores/connector-instance-store.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
+import { bundledLaunchAdmission } from "./helpers/bundled-launch-admission.ts";
 
 interface DeviceAuthorization {
   device_code: string;
@@ -359,7 +360,6 @@ function freshRuntime(): RunExecutorRuntimeState {
   return {
     announcedBackoffClass: new Map<string, string>(),
     announcedBlockedClass: new Map<string, string>(),
-    exhaustedGrants: new Set<string>(),
     history: [],
     running: true,
   };
@@ -386,15 +386,13 @@ function makeHarness(
   overrides?: Pick<RunExecutorDeps, "schedulerStore" | "runConnectorImpl">
 ): ReturnType<typeof createRunExecutor>["launchRun"] {
   const deps: RunExecutorDeps = {
+    admitLaunch: bundledLaunchAdmission,
     admitRunConnection: async ({ connectorId, connectorInstanceId, ownerSubjectId }) => ({
       connectorId,
       connectorInstanceId: connectorInstanceId ?? CONNECTOR_INSTANCE_ID,
       ownerSubjectId: ownerSubjectId ?? OWNER_SUBJECT_ID,
     }),
     getState: async () => null,
-    handleGrantFailureDisable: () => {
-      // Grant-disable side effects are out of scope for this oracle.
-    },
     isManagedConnector: () => false,
     markNeedsHuman: () => {
       // Needs-human escalation is out of scope for this oracle.

@@ -10,15 +10,18 @@ import {
   writeFileSync,
   existsSync,
   lstatSync,
+  unlinkSync,
   readFileSync,
   renameSync,
   symlinkSync,
 } from "node:fs"
 import { join } from "node:path"
+import { inspect } from "node:util"
 import { afterEach, test } from "node:test"
 import {
   createFileLocalConnectorSourceStore,
   inspectActiveLocalConnectorSource,
+  LocalSourceError,
   readConfinedFile,
 } from "../server/connector-install/local-source.ts"
 
@@ -233,4 +236,112 @@ test("a confined read refuses a parent directory swapped for a link outside the 
     () => readConfinedFile(checked, 1024),
     /Manifest changed while it was being read/
   )
+})
+
+for (const [name, contents, failed] of [
+  ["a file that is not JSON", "{not json", /connector-local-sources\.json.*not valid JSON/],
+  ["a file whose top level is not an object", JSON.stringify([]), /connector-local-sources\.json.*must hold a JSON object/],
+  ["a file whose sources are not an object", JSON.stringify({ sources: [], selectedByConnectorKey: {} }), /connector-local-sources\.json.*"sources" must be an object/],
+  ["a file whose selections are not an object", JSON.stringify({ sources: {}, selectedByConnectorKey: null }), /connector-local-sources\.json.*"selectedByConnectorKey" must be an object/],
+] as const) {
+  test(`${name} is refused by name and the store stays closed`, async () => {
+    const dataDir = mkdtempSync(join(process.cwd(), "tmp-local-source-state-"))
+    temporaryRoots.push(dataDir)
+    const statePath = join(dataDir, "connector-local-sources.json")
+    writeFileSync(statePath, contents)
+    const store = createFileLocalConnectorSourceStore(dataDir)
+    await assert.rejects(() => store.list(), failed)
+    await assert.rejects(() => store.add(fixture({ key: "after-bad-state" })), failed)
+    assert.equal(readFileSync(statePath, "utf8"), contents)
+  })
+}
+
+test("a state file that is not JSON is refused without quoting its contents or keeping the parse error", async () => {
+  const sentinel = "SENTINEL-FILE-9c1d"
+  const dataDir = mkdtempSync(join(process.cwd(), "tmp-local-source-state-"))
+  temporaryRoots.push(dataDir)
+  const statePath = join(dataDir, "connector-local-sources.json")
+  // One line of text a person might have in a hand-edited file, then a syntax error that quotes what follows it.
+  const contents = `{"sources": {"${sentinel}": 1}, ${sentinel} }`
+  writeFileSync(statePath, contents)
+  const store = createFileLocalConnectorSourceStore(dataDir)
+  let refusal: unknown
+  try {
+    await store.list()
+  } catch (error) {
+    refusal = error
+  }
+  assert.ok(refusal instanceof Error)
+  assert.match(refusal.message, /connector-local-sources\.json.*not valid JSON/)
+  assert.equal(refusal.cause, undefined)
+  const shown = [String(refusal), refusal.message, refusal.stack ?? "", inspect(refusal, { depth: null, showHidden: true })].join("\n")
+  assert.ok(!shown.includes(sentinel), "file contents appear in what the error shows")
+  assert.equal(readFileSync(statePath, "utf8"), contents)
+})
+
+test("an invalid-status reason for a missing or raced file names a stage and a code, never the configured path", async () => {
+  const dataDir = mkdtempSync(join(process.cwd(), "tmp-local-source-state-"))
+  temporaryRoots.push(dataDir)
+  const sourcePath = fixture()
+  const store = createFileLocalConnectorSourceStore(dataDir)
+  const source = await store.add(sourcePath)
+  await store.select(source.connectorKey, source.sourceId)
+  const shownAbout = (reason: string) => reason
+  const assertNoPath = (reason: string) => {
+    for (const piece of [sourcePath, "tmp-local-source-test", process.cwd()]) {
+      assert.ok(!shownAbout(reason).includes(piece), `the reason shows ${piece}: ${reason}`)
+    }
+  }
+
+  // The entrypoint is gone between load and inspection.
+  unlinkSync(join(sourcePath, "dist", "collection-profile.mjs"))
+  const missing = await inspectActiveLocalConnectorSource(store, source.connectorId)
+  assert.equal(missing.status, "invalid")
+  assert.ok(missing.status === "invalid")
+  assertNoPath(missing.reason)
+  assert.match(missing.reason, /Collection Profile entrypoint could not be read \(ENOENT\)/)
+
+  // The whole source root is gone.
+  rmSync(sourcePath, { force: true, recursive: true })
+  const noRoot = await inspectActiveLocalConnectorSource(store, source.connectorId)
+  assert.ok(noRoot.status === "invalid")
+  assertNoPath(noRoot.reason)
+  assert.match(noRoot.reason, /Local connector source path could not be read \(ENOENT\)/)
+})
+
+test("a file removed after its confinement check is refused with a stage and code and no cause", () => {
+  const root = fixture()
+  const path = join(root, "profile", "collection-profile.json")
+  const checked = { label: "Manifest", path, stat: lstatSync(path) }
+  unlinkSync(path)
+  let refusal: unknown
+  try {
+    readConfinedFile(checked, 1024)
+  } catch (error) {
+    refusal = error
+  }
+  assert.ok(refusal instanceof LocalSourceError)
+  assert.equal(refusal.message, "Manifest could not be read (ENOENT).")
+  assert.equal(refusal.cause, undefined)
+  const shown = [String(refusal), refusal.stack ?? "", inspect(refusal, { depth: null, showHidden: true })].join("\n")
+  assert.ok(!shown.includes(root), "the configured path appears in what the error shows")
+})
+
+test("an error that is not one of this module's own is shown only as a generic failure", async () => {
+  const dataDir = mkdtempSync(join(process.cwd(), "tmp-local-source-state-"))
+  temporaryRoots.push(dataDir)
+  const sourcePath = fixture()
+  const store = createFileLocalConnectorSourceStore(dataDir)
+  const source = await store.add(sourcePath)
+  await store.select(source.connectorKey, source.sourceId)
+  const record = await store.getSelectedForConnector(source.connectorKey)
+  assert.ok(record)
+  // A record whose root is not a string makes realpathSync throw a TypeError that quotes its argument.
+  const hostile = { ...record, root: { toString: () => "SENTINEL-HOSTILE-ROOT" } as unknown as string }
+  const result = await inspectActiveLocalConnectorSource(
+    { ...store, getSelectedForConnector: async () => hostile } as typeof store,
+    source.connectorId
+  )
+  assert.ok(result.status === "invalid")
+  assert.ok(!result.reason.includes("SENTINEL-HOSTILE-ROOT"))
 })

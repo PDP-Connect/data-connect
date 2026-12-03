@@ -34,7 +34,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { mock, type TestContext } from "node:test";
 import { __resetControllerInteractionStateForTests, createController } from "../runtime/controller.ts";
-import { runConnector } from "../runtime/index.ts";
+import { runConnector } from "./helpers/run-bundled-connector.ts";
 import { projectRunAutomationPolicy } from "../runtime/run-automation-policy.ts";
 import {
   createRunExecutor,
@@ -51,6 +51,7 @@ import {
 } from "../server/stores/connector-instance-store.ts";
 import type { ActiveRunRecord, SchedulerStore } from "../server/stores/scheduler-store.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
+import { bundledLaunchAdmission } from "./helpers/bundled-launch-admission.ts";
 
 interface ClosableServer {
   abortStartupBackfill: (reason: string) => void;
@@ -308,7 +309,6 @@ function freshSchedulerRuntime(): RunExecutorRuntimeState {
   return {
     announcedBackoffClass: new Map<string, string>(),
     announcedBlockedClass: new Map<string, string>(),
-    exhaustedGrants: new Set<string>(),
     history: [],
     running: true,
   };
@@ -338,15 +338,13 @@ function makeSchedulerHarness(
   connectorInstanceId: string
 ): ReturnType<typeof createRunExecutor>["launchRun"] {
   const deps: RunExecutorDeps = {
+    admitLaunch: bundledLaunchAdmission,
     admitRunConnection: async ({ connectorId, ownerSubjectId }) => ({
       connectorId,
       connectorInstanceId,
       ownerSubjectId: ownerSubjectId ?? SCHEDULER_OWNER_SUBJECT_ID,
     }),
     getState: async () => null,
-    handleGrantFailureDisable: () => {
-      // Grant-disable side effects are out of scope for this test.
-    },
     isManagedConnector: () => false,
     markNeedsHuman: () => {
       // Needs-human escalation is out of scope for this test.

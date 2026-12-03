@@ -59,12 +59,14 @@ if (opts.benchmark && (opts.profile || basename(opts.model) !== "LFM3-1.7B-QAD-Q
 }
 
 const here = fileURLToPath(new URL(".", import.meta.url));
-const work = mkdtempSync(join(homedir(), ".tmp", "ask-engine-e2e-"));
-mkdirSync(work, { recursive: true });
+const scratch = join(homedir(), ".tmp");
+mkdirSync(scratch, { recursive: true });
+const work = mkdtempSync(join(scratch, "ask-engine-e2e-"));
 const cleanup: (() => void | Promise<void>)[] = [
 	() => rmSync(work, { force: true, recursive: true }),
 ];
 
+try {
 const dist = join(work, "dist");
 
 // 1. The browser bundle, with its workers, built the way the app's bundler builds them.
@@ -278,7 +280,6 @@ const context = await chromium.launchPersistentContext(profile, {
 	headless: !opts.headed,
 });
 cleanup.push(() => context.close());
-try {
 	const page = await context.newPage();
 	page.on("pageerror", (error) => console.error("[page error]", error));
 	page.on("console", (m) => {

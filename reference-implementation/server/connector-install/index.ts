@@ -1376,25 +1376,6 @@ export function createConnectorInstallService(options: {
             store,
             signal
           );
-        } else if (!replaceOrphan) {
-          // A crash can leave the published directory between rename and the
-          // active-record commit. Do not delete a valid retained root only
-          // because its active record is missing.
-          try {
-            readVerifiedRecord(root, entry);
-            throw new Error("Connector digest root already exists without a matching active record.");
-          } catch (error) {
-            if (
-              error instanceof Error &&
-              error.message === "Connector digest root already exists without a matching active record."
-            ) {
-              throw error;
-            }
-          }
-          removePublishedRootSafely(root, dataDir, connectorId, entry.digest);
-          if (existsSync(root)) {
-            throw new Error("Connector digest root already exists without a matching active record.");
-          }
         }
       }
       assertNoSymlinkComponents(dataDir);
@@ -1501,7 +1482,7 @@ export function createConnectorInstallService(options: {
               });
             }
             signal.throwIfAborted();
-            const record = await installEntryCore(connectorId, entry, existing, signal, onlyIfMissing);
+            const record = await installEntryCore(connectorId, entry, existing, signal, existing === null);
             clearConnectorLifecycleUninstalled(dataDir, connectorId);
             return { record, changed: true };
           },
