@@ -489,3 +489,16 @@ test("a schedule the back-off has blocked promises no retry, so the page offers 
   assert.equal(answer.words, `${SAVE_FAULT} Copied at least 3 records.`);
   assert.equal(answer.action?.label, "Sync again to copy the rest.");
 });
+
+test("the runtime's two catch-all failure reasons have words as typed reasons, and a connector's text cannot claim them", () => {
+  const relay = resolveSyncCause({ reason: "interaction_handler_invalid_response" }, "Northwind");
+  assert.equal(relay.known, true);
+  assert.match(relay.sentence, /fault in DataConnect, not in Northwind/);
+  const generic = resolveSyncCause({ reason: "runtime_error" }, "Northwind");
+  assert.equal(generic.known, true);
+  assert.match(generic.sentence, /doesn’t know why/);
+  for (const code of ["interaction_handler_invalid_response", "runtime_error"]) {
+    const spoof = resolveSyncCause({ error: `upstream said ${code}`, connector_error: { code, message: code } }, "Northwind");
+    assert.equal(spoof.known, false, `${code} in a connector's text is not DataConnect's`);
+  }
+});
