@@ -2,12 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
 import test from "node:test";
 import { Pool } from "pg";
 
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 
 function adminUrl(connectionString) {
   const url = new URL(connectionString);
@@ -26,7 +28,7 @@ async function assertDatabaseDropped(targetDatabaseName) {
 }
 
 function databaseName(suffix) {
-  return `pdpp_temp_helper_${suffix}_${process.pid}_${Date.now()}`;
+  return `pdpp_test_temp_helper_${suffix}_${randomBytes(4).toString("hex")}_0`;
 }
 
 if (POSTGRES_URL) {
@@ -116,6 +118,28 @@ if (POSTGRES_URL) {
         error.errors[1] === cleanupError
     );
 
+    await assertDatabaseDropped(temporaryDatabase);
+  });
+
+  test("temporary Postgres database helper refuses database options together with a template", async () => {
+    // A clone keeps the template's collation, so options given with a template would be dropped without a word.
+    const temporaryDatabase = databaseName("optsplustemplate");
+    let called = false;
+    await assert.rejects(
+      withTemporaryPostgresDatabase(
+        {
+          connectionString: POSTGRES_URL,
+          databaseName: temporaryDatabase,
+          databaseOptions: "TEMPLATE template0 LC_COLLATE 'C' LC_CTYPE 'C'",
+          templateName: "some_template",
+        },
+        () => {
+          called = true;
+        }
+      ),
+      /databaseOptions cannot be combined with a template/
+    );
+    assert.equal(called, false);
     await assertDatabaseDropped(temporaryDatabase);
   });
 } else {

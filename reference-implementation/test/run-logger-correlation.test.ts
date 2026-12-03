@@ -35,6 +35,7 @@ import {
 } from "../runtime/scheduler/run-executor.ts";
 import type { ConnectorSchedule, RunRecord } from "../runtime/scheduler-domain-types.ts";
 import { closeDb, initDb } from "../server/db.ts";
+import { bundledLaunchAdmission } from "./helpers/bundled-launch-admission.ts";
 
 const HISTORY_PERSIST_FAILURE_MESSAGE_RE = /failed to persist run history/;
 const REDACTED_TOKEN_RE = /\[REDACTED\]/;
@@ -88,7 +89,6 @@ function freshRuntime(): RunExecutorRuntimeState {
   return {
     announcedBackoffClass: new Map<string, string>(),
     announcedBlockedClass: new Map<string, string>(),
-    exhaustedGrants: new Set<string>(),
     history: [],
     running: true,
   };
@@ -127,15 +127,13 @@ test(
     const { calls, logger } = createCapturingLogger();
 
     const deps: RunExecutorDeps = {
+      admitLaunch: bundledLaunchAdmission,
       admitRunConnection: async ({ connectorId, connectorInstanceId, ownerSubjectId }) => ({
         connectorId,
         connectorInstanceId: connectorInstanceId ?? CONNECTOR_INSTANCE_ID,
         ownerSubjectId: ownerSubjectId ?? "owner_test",
       }),
       getState: async () => null,
-      handleGrantFailureDisable: () => {
-        // Out of scope for this oracle.
-      },
       isManagedConnector: () => false,
       logger,
       markNeedsHuman: () => {
@@ -214,7 +212,7 @@ test("a PII-shaped message threaded through the run logger is redacted, not carr
   // (design-notes/failure-diagnosability-2026-08-18.md): a long opaque
   // alphanumeric run that could be a secret, a session token, or — the
   // load-bearing case stderr-redact.ts's own tests pin — a personal name.
-  const piiShapedToken = "tim_nunamaker_gmail_com_account_identifier";
+  const piiShapedToken = "jane_doe_gmail_com_account_identifier";
   runLogger.error(`ingest failed for account ${piiShapedToken}`);
 
   assert.equal(calls.length, 1);

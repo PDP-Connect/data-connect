@@ -1,0 +1,136 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+/** Real server states for the assistant handoff and the redesigned Home. */
+import { defineScene, done, missingBackgroundReachability, record } from "../scene-types.ts"
+import { steam, steamRun } from "./kit.ts"
+
+// This is a reverse proxy address forwarded by the browser, not a running tunnel.
+const publicOrigin = "https://data.scene.example"
+const assistantPath = "/connect?app=chatgpt"
+const assistantPage = (expect: string) => [{ path: assistantPath, expect }]
+
+export const redesignScenes = [
+  defineScene({
+    id: "assistant-address-unreachable",
+    title: "Connect ChatGPT: the address works only on this computer",
+    steps: [],
+    pages: [{
+      path: "/connect?app=chatgpt",
+      expect: "Get an address ChatGPT can reach",
+      expectedConsole: [{ match: "status of 409.*\\[/api/reachability/", requireText: "background service isn't running", why: "The practice world has no desktop background service; its real reachability routes answer 409 and the page explains it." }],
+    }],
+  }),
+  defineScene({
+    id: "assistant-address-unchecked",
+    title: "Connect ChatGPT: the server address diagnostics could not be read",
+    steps: [],
+    pages: [{
+      path: assistantPath,
+      expect: "Connect ChatGPT",
+      failRead: "^/_ref/deployment$",
+      expectedConsole: [{ match: "status of 409.*\\[/api/reachability/", requireText: "background service isn't running", why: "The desktop practice host has no background service." }],
+    }],
+  }),
+  defineScene({
+    id: "assistant-waiting",
+    advertisedOrigin: publicOrigin,
+    title: "Connect ChatGPT: a public address forwarded, waiting for the assistant",
+    publicOrigin,
+    steps: [],
+    pages: assistantPage("Waiting for ChatGPT to ask"),
+  }),
+  defineScene({
+    id: "assistant-forwarded-address",
+    title: "Connect ChatGPT: the owner opens localhost but the server advertises a public address",
+    advertisedOrigin: publicOrigin,
+    steps: [],
+    pages: [
+      { path: assistantPath, expect: `${publicOrigin}/mcp` },
+      { path: "/connect/technical", expect: `${publicOrigin}/mcp` },
+    ],
+  }),
+  defineScene({
+    id: "assistant-request-pending",
+    title: "Connect ChatGPT: a real request waits for review",
+    publicOrigin,
+    steps: [steam("a", steamRun(2)), { request: { as: "r", client: "ChatGPT", source: "steam", streams: ["owned_games"] } }],
+    pages: assistantPage("See what it wants to read"),
+  }),
+  ...([
+    ["approved", "approved", "ChatGPT can read your data now"],
+    ["refused", "denied", "You did not allow ChatGPT"],
+    ["expired", "expired", "That request ran out"],
+  ] as const).map(([name, status, expect]) => defineScene({
+    id: `assistant-outcome-${name}`,
+    title: `Connect: a ${name} request`,
+    publicOrigin,
+    // Approval goes through the real approve route, so it creates the grant the outcome page lists.
+    // Refused and expired only set the status: no grant exists for them.
+    steps: [steam("a", steamRun(2)), { request: { as: "r", client: "ChatGPT", source: "steam", streams: ["owned_games"] } },
+      ...(status === "approved" ? [] : [{ store: "outcome", why: "Show the outcome of the scene's only request after its decision", sql: [`UPDATE pending_consents SET status = '${status}'`] }])],
+    pages: [{ path: "/connect?app=chatgpt&request={approval:r}", expect, ...(status === "approved" ? { approveRequest: { as: "r" } } : {}) }],
+  })),
+  defineScene({
+    id: "app-request-on-apps",
+    title: "Apps names a waiting app and its return address",
+    steps: [steam("a", steamRun(2)), { request: { as: "r", client: "Practice Notebook", source: "steam", streams: ["owned_games"] } }],
+    pages: [{ path: "/grants", expect: "Practice Notebook" }],
+  }),
+  defineScene({
+    id: "app-request-expired-review",
+    title: "An expired request explains what to do from its review link",
+    steps: [steam("a", steamRun(2)), { request: { as: "r", client: "Practice Notebook", source: "steam", streams: ["owned_games"] } }, { clock: "+1h" }],
+    pages: [{ path: "/grants/approvals/{approval:r}", expect: "Ask Practice Notebook to try again." }],
+  }),
+  defineScene({
+    id: "app-request-refused-on-apps",
+    title: "Apps confirms a request was refused",
+    steps: [steam("a", steamRun(2)), { request: { as: "r", client: "Practice Notebook", source: "steam", streams: ["owned_games"] } }],
+    pages: [{ path: "/grants/approvals/{approval:r}", press: "Don't allow", expect: "You didn't allow Practice Notebook." }],
+  }),
+  defineScene({
+    id: "assistant-existing-grant",
+    title: "An earlier app grant is listed separately",
+    publicOrigin,
+    steps: [steam("a", steamRun(2)), { grant: { as: "g", client: "ChatGPT", source: "steam", streams: ["owned_games"] } }],
+    pages: assistantPage("Apps listed as ChatGPT"),
+  }),
+  defineScene({
+    id: "assistant-connected-questions",
+    title: "An app can read and has a question to copy",
+    steps: [steam("a", steamRun(8)), { request: { as: "r", client: "Field Journal Assistant", source: "steam", streams: ["owned_games"] } }],
+    pages: [{ path: assistantPath, expect: "Field Journal Assistant can read your data now", expectedConsole: [missingBackgroundReachability], approveRequest: { as: "r" } }],
+  }),
+  defineScene({
+    id: "assistant-first-read",
+    title: "The Connect page shows the first records an app read",
+    steps: [steam("a", steamRun(8)), { request: { as: "r", client: "Field Journal Assistant", source: "steam", streams: ["owned_games"] } }],
+    pages: [{ path: assistantPath, expect: "Field Journal Assistant just read your data", expectedConsole: [missingBackgroundReachability], approveRequest: { as: "r", readStream: "owned_games" } }],
+  }),
+  defineScene({
+    id: "app-latest-records",
+    title: "The app page shows recent records above its daily reading activity",
+    steps: [steam("a", steamRun(8)), { grant: { as: "g", client: "Field Journal Assistant", source: "steam", streams: ["owned_games"], readStream: "owned_games" } }],
+    pages: [{ path: "/grants/{grant:g}", expect: "Latest records it read" }],
+  }),
+  defineScene({
+    id: "home-today-three-sources",
+    title: "Today: records from Steam, GitHub and Chase, including balance amounts",
+    steps: [
+      steam("a", steamRun(2)),
+      { as: "g", connect: "github", first: "auto" },
+      { as: "z", connect: "chase", first: { messages: [
+        record("balances", "scene-checking|2026-11-28T12:00:00Z", { id: "scene-checking|2026-11-28T12:00:00Z", account_id: "scene-checking", as_of: "2026-11-28T12:00:00Z", ledger_balance_cents: 4250, available_balance_cents: 4250 }),
+        done(1),
+      ] } },
+    ],
+    pages: [{ path: "/", expect: "Today" }],
+  }),
+  defineScene({
+    id: "home-setup-skipped",
+    title: "Home: setup skip is remembered on a fresh page load",
+    steps: [{ skipSetup: true }],
+    pages: [{ path: "/", expect: "Today" }],
+  }),
+] as const

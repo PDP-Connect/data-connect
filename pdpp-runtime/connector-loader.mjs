@@ -8,15 +8,20 @@ const runtimeRoot = process.env.DATACONNECT_PDPP_RUNTIME_ROOT
 if (!runtimeRoot) throw new Error("DATACONNECT_PDPP_RUNTIME_ROOT is required")
 
 const resolveFromRuntime = createRequire(`${runtimeRoot}/package.json`)
-const patchrightPackageUrl = pathToFileURL(
-  resolveFromRuntime.resolve("patchright/package.json")
-)
-const patchrightPackage = JSON.parse(
-  readFileSync(fileURLToPath(patchrightPackageUrl), "utf8")
-)
-const patchrightEsmEntry = patchrightPackage.exports?.["."]?.import
-if (typeof patchrightEsmEntry !== "string") {
-  throw new Error("Packaged patchright must declare an ESM import entry")
+let patchrightImportUrl
+function resolvePatchrightImport() {
+  if (patchrightImportUrl !== undefined) return patchrightImportUrl
+
+  const packageUrl = pathToFileURL(
+    resolveFromRuntime.resolve("patchright/package.json")
+  )
+  const pkg = JSON.parse(readFileSync(fileURLToPath(packageUrl), "utf8"))
+  const entry = pkg.exports?.["."]?.import
+  if (typeof entry !== "string") {
+    throw new Error("Packaged patchright must declare an ESM import entry")
+  }
+  patchrightImportUrl = new URL(entry, packageUrl).href
+  return patchrightImportUrl
 }
 
 function resolveExternal(specifier) {
@@ -28,7 +33,7 @@ function resolveExternal(specifier) {
     // dynamic ESM import into a CommonJS namespace with chromium only under
     // default. The authoritative ChatGPT runtime destructures chromium, so
     // preserve patchright's declared import condition exactly.
-    return new URL(patchrightEsmEntry, patchrightPackageUrl).href
+    return resolvePatchrightImport()
   }
 }
 

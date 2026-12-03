@@ -27,7 +27,6 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import Database from "./helpers/sqlite-driver.ts";
 import { registerConnector } from "../server/auth.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import {
@@ -35,34 +34,45 @@ import {
   getPostgresPool,
   initPostgresStorage,
   postgresQuery,
+  postgresQueryWithoutJit,
+  runPostgresRunHistoryIndexMaintenance,
 } from "../server/postgres-storage.ts";
 import { makeDefaultAccountConnectorInstanceId } from "../server/stores/connector-instance-store.ts";
 import {
   createPostgresSchedulerStore,
   createSqliteSchedulerStore,
+  newestRunHistoryPerConnectionSql,
   type SchedulerStore,
 } from "../server/stores/scheduler-store.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
+import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
+import Database from "./helpers/sqlite-driver.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const SEMANTIC_CONNECTOR = "https://test.pdpp.dev/connectors/semantic-surface";
-const POSTGRES_URL = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+const SOURCE_ID = "https://test.pdpp.dev/connectors/semantic-surface";
+const SEMANTIC_CONNECTOR = "semantic-surface";
+const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 
-const SEMANTIC_MANIFEST = {
-  connector_id: SEMANTIC_CONNECTOR,
-  display_name: "Semantic Surface Connector",
-  protocol_version: "0.1.0",
-  runtime_requirements: { bindings: { network: { required: true } } },
-  streams: [
-    {
-      name: "stream_x",
-      primary_key: ["id"],
-      schema: { properties: { id: { type: "string" } }, required: ["id"], type: "object" },
-      selection: { fields: true, resources: true },
-      semantics: "mutable_state",
-    },
-  ],
-  version: "1.0.0",
-};
+const SEMANTIC_MANIFEST = withFixtureSourceDeclaration(
+  {
+    connector_id: SEMANTIC_CONNECTOR,
+    display_name: "Semantic Surface Connector",
+    manifest_uri: SOURCE_ID,
+    protocol_version: "0.1.0",
+    runtime_requirements: { bindings: { network: { required: true } } },
+    streams: [
+      {
+        name: "stream_x",
+        primary_key: ["id"],
+        schema: { properties: { id: { type: "string" } }, required: ["id"], type: "object" },
+        selection: { fields: true, resources: true },
+        semantics: "mutable_state",
+      },
+    ],
+    version: "1.0.0",
+  },
+  { sourceId: SOURCE_ID }
+);
 
 async function withFreshStore(fn: (store: SchedulerStore) => Promise<void> | void): Promise<void> {
   initDb();
@@ -701,7 +711,7 @@ test("SQLite scheduler page batches issue one statement per page axis and two sa
 });
 
 test("PostgreSQL scheduler page batches match SQLite semantics and use one typed-array query per non-empty axis", {
-  skip: !POSTGRES_URL,
+  skip: POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL unset",
 }, async () => {
   assert.ok(POSTGRES_URL, "Postgres URL is configured when this test runs");
   const fixtures = [
@@ -807,6 +817,158 @@ test("PostgreSQL scheduler page batches match SQLite semantics and use one typed
     await postgresQuery("DELETE FROM run_history WHERE connector_instance_id = ANY($1::text[])", [ids]);
     await postgresQuery("DELETE FROM scheduler_last_run_times WHERE connector_instance_id = ANY($1::text[])", [ids]);
     await postgresQuery("DELETE FROM connector_schedules WHERE connector_instance_id = ANY($1::text[])", [ids]);
+    await closePostgresStorage();
+  }
+});
+
+test("scheduled failure streak ignores manual runs and resets on scheduled success", async () => {
+  await withFreshStore(async (store) => {
+    const insert = getDb().prepare("INSERT INTO run_history (connector_instance_id, connector_id, run_id, source_json, status, started_at, completed_at, scheduler_managed) VALUES (?, ?, ?, '{}', ?, ?, ?, ?)");
+    const add = (id: string, n: number, status: string, scheduled = 1) => {
+      const at = `2026-11-24T12:00:0${n}.000Z`;
+      insert.run(id, SEMANTIC_CONNECTOR, `${id}-${n}`, status, at, at, scheduled);
+    };
+    add("reset", 1, "failed"); add("reset", 2, "failed"); add("reset", 3, "succeeded"); add("reset", 4, "failed");
+    add("three", 1, "failed"); add("three", 2, "failed"); add("three", 3, "failed");
+    add("manual", 1, "failed"); add("manual", 2, "failed", 0); add("manual", 3, "succeeded", 0); add("manual", 4, "failed");
+    const rows = await (store as SchedulerStore & { listScheduledFailureStreaks(ids: string[]): Promise<Array<{ connectionId: string; failures: number }>> }).listScheduledFailureStreaks(["reset", "three", "manual"]);
+    assert.deepEqual(Object.fromEntries(rows.map(row => [row.connectionId, row.failures])), { reset: 1, three: 3, manual: 2 });
+  });
+});
+
+test("PostgreSQL scheduled failure streak ignores manual runs and resets on success", { skip: POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL unset" }, async () => {
+  assert.ok(POSTGRES_URL);
+  const ids = ["cin_streak_reset", "cin_streak_three", "cin_streak_manual"];
+  await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL });
+  try {
+    await postgresQuery("DELETE FROM run_history WHERE connector_instance_id = ANY($1::text[])", [ids]);
+    const add = async (id: string, n: number, status: string, scheduled = true) => {
+      const at = `2026-11-24T12:00:0${n}.000Z`;
+      await postgresQuery("INSERT INTO run_history (connector_instance_id, connector_id, run_id, source_json, status, started_at, completed_at, scheduler_managed) VALUES ($1, $2, $3, '{}', $4, $5, $5, $6)", [id, SEMANTIC_CONNECTOR, `${id}-${n}`, status, at, scheduled]);
+    };
+    await add(ids[0]!, 1, "failed"); await add(ids[0]!, 2, "failed"); await add(ids[0]!, 3, "succeeded"); await add(ids[0]!, 4, "failed");
+    await add(ids[1]!, 1, "failed"); await add(ids[1]!, 2, "failed"); await add(ids[1]!, 3, "failed");
+    await add(ids[2]!, 1, "failed"); await add(ids[2]!, 2, "failed", false); await add(ids[2]!, 3, "succeeded", false); await add(ids[2]!, 4, "failed");
+    const read = createPostgresSchedulerStore().listScheduledFailureStreaks;
+    assert.ok(read);
+    const rows = await read(ids);
+    assert.deepEqual(Object.fromEntries(rows.map(row => [row.connectionId, row.failures])), { cin_streak_reset: 1, cin_streak_three: 3, cin_streak_manual: 2 });
+  } finally {
+    await postgresQuery("DELETE FROM run_history WHERE connector_instance_id = ANY($1::text[])", [ids]);
+    await closePostgresStorage();
+  }
+});
+
+// The three "newest run" reads and the failure streak used to rank every row of every listed connection, so they
+// slowed as history grew. These reference queries are those reads as they were; the index-probe versions must give
+// the same answer for every mix of status, provenance, ties and undated rows.
+const REFERENCE_NEWEST = (filter: string) => `SELECT connector_instance_id, run_id FROM (
+  SELECT history.connector_instance_id, history.run_id, ROW_NUMBER() OVER (
+    PARTITION BY history.connector_instance_id ORDER BY COALESCE(history.completed_at, history.started_at) DESC, history.id DESC) AS row_rank
+  FROM unnest($1::text[]) AS input(connector_instance_id)
+  JOIN run_history AS history USING (connector_instance_id)
+  WHERE ${filter}) ranked WHERE row_rank = 1`;
+const REFERENCE_STREAKS = `WITH ranked AS (
+  SELECT connector_instance_id, status, SUM(CASE WHEN status = 'succeeded' THEN 1 ELSE 0 END) OVER (PARTITION BY connector_instance_id ORDER BY completed_at DESC, id DESC ROWS UNBOUNDED PRECEDING) AS successes
+  FROM run_history WHERE connector_instance_id = ANY($1::text[]) AND scheduler_managed AND status <> 'running'
+) SELECT connector_instance_id, COUNT(*) AS failures FROM ranked WHERE successes = 0 AND status = 'failed' GROUP BY connector_instance_id`;
+
+function seededRandom(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state / 2 ** 32;
+  };
+}
+
+test("PostgreSQL newest-run reads and failure streaks keep their answers while reading by index", {
+  skip: POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL unset",
+}, async () => {
+  assert.ok(POSTGRES_URL, "Postgres URL is configured when this test runs");
+  await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL });
+  const ids = Array.from({ length: 8 }, (_, index) => `cin_newest_eq_${index}`);
+  const cleanup = () => postgresQuery("DELETE FROM run_history WHERE connector_instance_id = ANY($1::text[])", [ids]);
+  try {
+    const store = createPostgresSchedulerStore();
+    const statuses = ["succeeded", "failed", "running", "cancelled", "skipped"];
+    // Seeds 1-12 run before the indexes exist (an upgraded database during its first minutes); seeds 13-24 run
+    // after the background build, so both the slow and the indexed read are compared with the reference.
+    for (let seed = 1; seed <= 24; seed += 1) {
+      if (seed === 1) {
+        await postgresQuery("DROP INDEX IF EXISTS idx_pg_run_history_instance_latest");
+        await postgresQuery("DROP INDEX IF EXISTS idx_pg_run_history_instance_completed");
+      }
+      if (seed === 13) {
+        await runPostgresRunHistoryIndexMaintenance();
+      }
+      // biome-ignore lint/performance/noAwaitInLoops: each seed rebuilds the same fixed instances.
+      await cleanup();
+      const random = seededRandom(seed);
+      for (const id of ids) {
+        // A few connections get no rows, a few only failures, so "none" and "no success yet" are covered.
+        const count = id.endsWith("0") ? 0 : Math.floor(random() * 30);
+        for (let row = 0; row < count; row += 1) {
+          const status = id.endsWith("1") ? "failed" : statuses[Math.floor(random() * statuses.length)];
+          const minute = Math.floor(random() * 12);
+          const at = `2026-11-24T12:${String(minute).padStart(2, "0")}:00.000Z`;
+          const undated = status === "running" || random() < 0.15;
+          // biome-ignore lint/performance/noAwaitInLoops: ordered inserts give ties a stable id order.
+          await postgresQuery(
+            "INSERT INTO run_history (connector_instance_id, connector_id, run_id, source_json, status, started_at, completed_at, scheduler_managed) VALUES ($1, 'connector-eq', $2, '{}'::jsonb, $3, $4, $5, $6)",
+            [id, `${id}-${row}`, status, at, undated ? null : at, random() < 0.7]
+          );
+        }
+      }
+      const idsOf = async (sql: string, params: unknown[]) =>
+        Object.fromEntries((await postgresQuery(sql, params)).rows.map((r) => [r.connector_instance_id, String(r.run_id)]));
+      for (const [status, filter] of [[null, "($2::text IS NULL OR history.status = $2)"], ["succeeded", "($2::text IS NULL OR history.status = $2)"], ["failed", "($2::text IS NULL OR history.status = $2)"]] as const) {
+        const expected = await idsOf(REFERENCE_NEWEST(filter), [ids, status]);
+        const actual = Object.fromEntries((await store.listLatestRunHistoryForProductByConnectionIds!(ids, status)).map((r) => [r.connectorInstanceId, r.runId]));
+        assert.deepEqual(actual, expected, `seed ${seed}: newest ${status ?? "any"} run per connection`);
+      }
+      assert.deepEqual(
+        Object.fromEntries((await store.listLatestSettledRunHistoryForProductByConnectionIds!(ids)).map((r) => [r.connectorInstanceId, r.runId])),
+        await idsOf(REFERENCE_NEWEST("history.status <> 'running'"), [ids]),
+        `seed ${seed}: newest settled run per connection`
+      );
+      const expectedStreaks = Object.fromEntries((await postgresQuery(REFERENCE_STREAKS, [ids])).rows.map((r) => [r.connector_instance_id, Number(r.failures)]));
+      const actualStreaks = Object.fromEntries((await store.listScheduledFailureStreaks!(ids)).map((r) => [r.connectionId, r.failures]));
+      assert.deepEqual(actualStreaks, expectedStreaks, `seed ${seed}: scheduled failure streaks`);
+    }
+
+    // With sequential scans off, the planner can only read history through the new indexes.
+    const client = await getPostgresPool().connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SET LOCAL enable_seqscan = off");
+      const plan = (await client.query(`EXPLAIN ${newestRunHistoryPerConnectionSql("AND status <> 'running'")}`, [ids])).rows
+        .map((row) => String(row["QUERY PLAN"]))
+        .join("\n");
+      assert.match(plan, /idx_pg_run_history_instance_latest/, "the newest-run read probes its index per connection");
+      assert.doesNotMatch(plan, /Seq Scan on run_history/);
+    } finally {
+      await client.query("ROLLBACK");
+      client.release();
+    }
+  } finally {
+    await cleanup();
+    await closePostgresStorage();
+  }
+});
+
+test("PostgreSQL statement without JIT turns JIT off for that statement only", {
+  skip: POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL unset",
+}, async () => {
+  assert.ok(POSTGRES_URL, "Postgres URL is configured when this test runs");
+  await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL });
+  try {
+    const during = await postgresQueryWithoutJit("SELECT current_setting('jit') AS jit");
+    assert.equal(during.rows[0]?.jit, "off");
+    const before = (await postgresQuery("SELECT current_setting('jit') AS jit")).rows[0]?.jit;
+    // The pooled connection is back at the server's own setting, not left off for the next caller.
+    const server = (await getPostgresPool().query("SHOW jit")).rows[0]?.jit;
+    assert.equal(before, server);
+  } finally {
     await closePostgresStorage();
   }
 });

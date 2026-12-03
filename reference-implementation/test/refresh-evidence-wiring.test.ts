@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readPolyfillManifests } from "@pdpp/polyfill-connectors/manifests";
+import { readShippedManifests } from "./helpers/shipped-manifests.ts";
 import type { ConnectionRefreshEvidence } from "../runtime/connection-health.ts";
 import { isAssistedRefresh, isManualRefreshOnly } from "../runtime/connection-health.ts";
 import { synthesizeRenderedVerdict } from "../runtime/rendered-verdict.ts";
@@ -39,7 +39,7 @@ interface RefreshPolicyManifest {
 }
 
 function readRefreshPolicy(connector: string): RefreshPolicyManifest {
-  const entry = readPolyfillManifests().find((candidate) => candidate.file === `${connector}.json`);
+  const entry = readShippedManifests().find((candidate) => candidate.file === `${connector}.json`);
   if (!entry) {
     throw new Error(`no polyfill manifest found for ${connector}.json`);
   }
@@ -211,7 +211,7 @@ test("6.3: a stale session-persistent connection with no schedule is still autom
   }
 });
 
-test("6.3: the synthesized verdict for a stale manual account is Needs refresh/advisory with Refresh now", () => {
+test("6.3: the synthesized verdict for a stale manual account is Needs refresh/advisory with Sync now", () => {
   for (const connector of MANUAL_BACKGROUND_UNSAFE_CONNECTORS) {
     const run = succeededRun();
     const policy = readRefreshPolicy(connector);
@@ -250,8 +250,8 @@ test("6.3: the synthesized verdict for a stale manual account is Needs refresh/a
     assert.equal(verdict.pill.label, "Needs refresh");
     assert.equal(verdict.channel, "advisory");
     assert.ok(
-      verdict.required_actions.some((a) => a.kind === "refresh_now" && a.audience === "owner"),
-      `${connector} offers an owner Refresh now action`
+      verdict.required_actions.some((a) => a.kind === "refresh_now" && a.audience === "owner" && a.cta === "Sync now"),
+      `${connector} offers an owner Sync now action`
     );
     assert.ok(verdict.annotations.some((a) => a.kind === "freshness"));
   }

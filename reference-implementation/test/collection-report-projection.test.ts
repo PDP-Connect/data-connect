@@ -2,13 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import {
   buildCollectionReport,
   type CollectionReportEntry,
   type ConnectorDetailGapStoreLike,
-  getUnfillableAccountedByStreamForInstanceIds,
+  getTerminalGapEvidenceForInstanceIds,
   projectCollectionReport,
   type RuntimeCollectionFact,
   rollupCollectionReportCoverageOverride,
@@ -295,37 +296,31 @@ test("a required stream reading unknown drags the connection coverage axis off c
   assert.notEqual(override, "partial");
 });
 
-test("unreliable projection withholds required complete coverage but preserves optional policy outcomes", () => {
-  const entries = buildCollectionReport({
-    attentionOpen: false,
-    collectionFacts: null,
-    freshness: "fresh",
-    localCoverage: {
-      axis: "complete",
-      evidenceAsOf: "2026-07-23T00:00:00.000Z",
-      reliable: true,
-      rows: [
-        { status: "collected", stream: "required" },
-        { status: "inventory_only", stream: "inventory" },
-        { status: "deferred", stream: "deferred" },
-      ],
-      unaccountedStores: [],
-    },
-    manifestStreams: [
-      { coverage_strategy: "checkpoint_window", name: "required" },
-      { coverage_strategy: "snapshot_import_receipt", name: "inventory", required: false },
-      { coverage_strategy: "snapshot_import_receipt", name: "deferred", required: false },
-    ],
-    refresh: null,
-    requiredCoverageEvidenceAuthoritative: false,
-  });
-  const required = entryFor(entries, "required");
-  assert.equal(required.considered, "unknown");
-  assert.equal(required.covered, "unknown");
-  assert.equal(required.checkpoint, "unknown");
-  assert.equal(required.coverage_condition, "unknown");
-  assert.equal(entryFor(entries, "inventory").coverage_condition, "inventory_only");
-  assert.equal(entryFor(entries, "deferred").coverage_condition, "deferred");
+test("the pinned claude-code profile: a collector that never reports its required usage stream leaves coverage unknown", () => {
+  // The pinned profile requires `usage`. A connector emits a stream only when
+  // it is requested, so a collector that does not list `usage` among its
+  // default streams reports every other stream complete and still cannot reach
+  // `complete`. The collector's definition lists `usage`; this keeps the server
+  // side of that contract visible.
+  const profile = JSON.parse(
+    readFileSync(new URL("../server/local-collector-profiles/claude-code.json", import.meta.url), "utf8")
+  ) as { streams: ManifestStreamFixture[] };
+  const requiredNames = profile.streams.filter((stream) => stream.required !== false).map((stream) => stream.name);
+  assert.ok(requiredNames.includes("usage"));
+  const reportFor = (reported: string[]) =>
+    buildCollectionReport({
+      attentionOpen: false,
+      collectionFacts: {
+        streams: reported.map((stream) => fact({ considered: 1, covered: 1, stream })),
+      },
+      freshness: "fresh",
+      manifestStreams: profile.streams,
+      refresh: null,
+    });
+  const withoutUsage = reportFor(requiredNames.filter((name) => name !== "usage"));
+  assert.equal(rollupCollectionReportCoverageOverride("complete", withoutUsage, profile.streams), "unknown");
+  const withUsage = reportFor(requiredNames);
+  assert.notEqual(rollupCollectionReportCoverageOverride("complete", withUsage, profile.streams), "unknown");
 });
 
 test("declared coverage strategy without committed boundary does not fabricate completeness", () => {
@@ -952,10 +947,10 @@ test("stale evidence scope withdraws coverage_unfillable_accounted along with th
   const entries = buildCollectionReport({
     attentionOpen: false,
     collectionFacts: {
+      collection_scope: "unscoped",
       streams: [fact({ checkpoint: "not_staged", collected: 100, considered: null, stream: "attachments" })],
     },
     declaredCollectionScope: "narrowed_v2",
-    evidenceCollectionScope: "unscoped",
     freshness: "fresh",
     manifestStreams: [{ name: "attachments" }],
     refresh: null,
@@ -2333,7 +2328,7 @@ test("proof-predicate parity: a stored `disabled` checkpoint proves durable cove
   assert.equal(entry.evidence_as_of, "2026-07-10T00:00:00.000Z");
 });
 
-// ─── getUnfillableAccountedByStreamForInstanceIds (batch list-page reader) ────
+// ─── getTerminalGapEvidenceForInstanceIds (batch list-page reader) ────
 //
 // The list page's per-stream unfillable verdict comes from a batched
 // terminal-gap ROW read. These pin the reader's refusals directly, against a
@@ -2360,7 +2355,7 @@ const PROVEN_GAP = { last_error: { message: "attachment exceeds max size: 292091
 const UNPROVEN_GAP = { last_error: null };
 
 test("batch unfillable read proves a stream whose terminal gaps all carry size-vs-cap evidence", async () => {
-  const verdicts = await getUnfillableAccountedByStreamForInstanceIds(
+  const verdicts = await getTerminalGapEvidenceForInstanceIds(
     batchGapStore({
       gapsByConnectorInstanceId: new Map([
         [
@@ -2375,11 +2370,11 @@ test("batch unfillable read proves a stream whose terminal gaps all carry size-v
     }),
     ["cin_a"]
   );
-  assert.equal(verdicts?.get("cin_a")?.get("attachments"), true);
+  assert.equal(verdicts?.get("cin_a")?.get("attachments")?.unfillableAccounted, true);
 });
 
 test("batch unfillable read refuses a stream holding even one unproven terminal gap", async () => {
-  const verdicts = await getUnfillableAccountedByStreamForInstanceIds(
+  const verdicts = await getTerminalGapEvidenceForInstanceIds(
     batchGapStore({
       gapsByConnectorInstanceId: new Map([
         [
@@ -2396,15 +2391,15 @@ test("batch unfillable read refuses a stream holding even one unproven terminal 
     ["cin_a"]
   );
   assert.equal(
-    verdicts?.get("cin_a")?.get("attachments"),
+    verdicts?.get("cin_a")?.get("attachments")?.unfillableAccounted,
     false,
     "partial proof is not proof — one unproven gap sinks the stream"
   );
-  assert.equal(verdicts?.get("cin_a")?.get("labels"), true, "a sibling stream is judged on its own gaps");
+  assert.equal(verdicts?.get("cin_a")?.get("labels")?.unfillableAccounted, true, "a sibling stream is judged on its own gaps");
 });
 
 test("batch unfillable read leaves a truncated instance unmeasured even when every returned row is proven", async () => {
-  const verdicts = await getUnfillableAccountedByStreamForInstanceIds(
+  const verdicts = await getTerminalGapEvidenceForInstanceIds(
     batchGapStore({
       // The store withholds a truncated instance's rows; assert the reader
       // refuses even if a future store regression hands them over anyway.
@@ -2421,17 +2416,17 @@ test("batch unfillable read leaves a truncated instance unmeasured even when eve
     undefined,
     "a truncated read is unmeasured, never a `true` fabricated from the rows that happened to fit"
   );
-  assert.equal(verdicts?.get("cin_complete")?.get("attachments"), true, "the complete sibling is still decided");
+  assert.equal(verdicts?.get("cin_complete")?.get("attachments")?.unfillableAccounted, true, "the complete sibling is still decided");
 });
 
 test("batch unfillable read is null (unmeasured) when the store does not implement it or the read throws", async () => {
   assert.equal(
-    await getUnfillableAccountedByStreamForInstanceIds({ listPendingGaps: () => [] }, ["cin_a"]),
+    await getTerminalGapEvidenceForInstanceIds({ listPendingGaps: () => [] }, ["cin_a"]),
     null,
     "a store without the batch read yields unmeasured, never a verdict derived from counts"
   );
   assert.equal(
-    await getUnfillableAccountedByStreamForInstanceIds(
+    await getTerminalGapEvidenceForInstanceIds(
       batchGapStore(() => {
         throw new Error("detail gap store unavailable");
       }),
@@ -2562,4 +2557,41 @@ test("B9: excluding runner gaps does NOT suppress real stream gaps on the same c
   const messages = entryFor(entries, "messages");
   assert.equal(messages.pending_detail_gaps, 1, "the real gap is counted, and the runner condition is not counted into it");
   assert.equal(messages.coverage_condition, "retryable_gap");
+});
+
+
+test("collection reports distinguish a queued retry, exhausted retries and permanent loss", async () => {
+  const connection = "cin_test";
+  const terminalGapEvidence = await getTerminalGapEvidenceForInstanceIds(
+    batchGapStore({
+      gapsByConnectorInstanceId: new Map([[connection, [
+        { stream: "parked", status: "terminal", reason: "quarantined", retryable: true, attempt_count: 8 },
+        { stream: "exhausted", status: "terminal", reason: "retry_exhausted", retryable: true },
+        { stream: "gone", status: "terminal", reason: "not_found", retryable: false },
+      ]]]),
+      truncatedConnectorInstanceIds: new Set(),
+    }),
+    [connection]
+  );
+  const entries = projectCollectionReport({
+    connectionHealth: makeHealth({ attention: "none", freshness: "fresh" }),
+    lastRun: null,
+    manifestStreams: [],
+    pendingDetailGaps: [
+      { stream: "queued", status: "pending", reason: "temporary_unavailable", retryable: true, attempt_count: 2 },
+      { stream: "legacy", status: "pending" },
+      { stream: "permanent", status: "pending", retryable: false },
+    ],
+    refreshPolicy: SCHEDULABLE_REFRESH,
+    schedule: { enabled: true },
+    terminalDetailGapsByStream: new Map([["parked", 1], ["exhausted", 1], ["gone", 1]]),
+    terminalGapEvidence: terminalGapEvidence?.get(connection) ?? null,
+  });
+
+  assert.equal(entryFor(entries, "queued").detail_gap_retry, "pending");
+  assert.equal(entryFor(entries, "parked").detail_gap_retry, "exhausted");
+  assert.equal(entryFor(entries, "exhausted").detail_gap_retry, "exhausted");
+  assert.equal(entryFor(entries, "gone").detail_gap_retry, undefined);
+  assert.equal(entryFor(entries, "legacy").detail_gap_retry, "pending");
+  assert.equal(entryFor(entries, "permanent").detail_gap_retry, undefined);
 });

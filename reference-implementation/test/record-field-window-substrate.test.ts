@@ -21,6 +21,8 @@ import { registerConnector } from "../server/auth.ts";
 import { closeDb, initDb } from "../server/db.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { getRecordFieldWindow as getRecordFieldWindowUntyped, ingestRecord } from "../server/records.ts";
+import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 interface QueryError extends Error {
   code?: string;
@@ -72,7 +74,7 @@ type GetRecordFieldWindowFn = (
 // not a suppression of a real error.
 const getRecordFieldWindow = getRecordFieldWindowUntyped as GetRecordFieldWindowFn;
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 
 const CONNECTOR_ID = "field_window_demo";
 const STREAM = "emails";
@@ -80,35 +82,38 @@ const STREAM = "emails";
 // A body long enough to exceed a single default window and prove paging.
 const LONG_BODY = "The quick brown fox jumps over the lazy dog. ".repeat(300).trim();
 
-const MANIFEST = {
-  connector_id: CONNECTOR_ID,
-  display_name: "Record field-window substrate",
-  manifest_uri: `https://sources.example/${CONNECTOR_ID}`,
-  protocol_version: "0.1.0",
-  streams: [
-    {
-      consent_time_field: "created_at",
-      cursor_field: "created_at",
-      name: STREAM,
-      primary_key: ["id"],
-      schema: {
-        properties: {
-          attachment: { type: "object" },
-          body: { type: "string" },
-          created_at: { format: "date-time", type: "string" },
-          id: { type: "string" },
-          read_count: { type: "integer" },
-          subject: { type: "string" },
+const MANIFEST = withFixtureSourceDeclaration(
+  {
+    connector_id: CONNECTOR_ID,
+    display_name: "Record field-window substrate",
+    manifest_uri: `https://sources.example/${CONNECTOR_ID}`,
+    protocol_version: "0.1.0",
+    streams: [
+      {
+        consent_time_field: "created_at",
+        cursor_field: "created_at",
+        name: STREAM,
+        primary_key: ["id"],
+        schema: {
+          properties: {
+            attachment: { type: "object" },
+            body: { type: "string" },
+            created_at: { format: "date-time", type: "string" },
+            id: { type: "string" },
+            read_count: { type: "integer" },
+            subject: { type: "string" },
+          },
+          required: ["id"],
+          type: "object",
         },
-        required: ["id"],
-        type: "object",
+        selection: { fields: true, resources: true },
+        semantics: "mutable_state",
       },
-      selection: { fields: true, resources: true },
-      semantics: "mutable_state",
-    },
-  ],
-  version: "1.0.0",
-};
+    ],
+    version: "1.0.0",
+  },
+  { sourceId: `https://sources.example/${CONNECTOR_ID}` }
+);
 
 const MUTATED_TIME_FIELD_MANIFEST = {
   ...MANIFEST,
@@ -283,6 +288,20 @@ async function runSubstrateConformance(label: string): Promise<void> {
     () => getRecordFieldWindow(CONNECTOR_ID, STREAM, "e1", "nonexistent_field", allFieldsGrant, MANIFEST, {}),
     "field_not_found",
     `${label}: unknown field`
+  );
+  // The error names the stream's readable fields, so the caller can pick one.
+  await assert.rejects(
+    () => getRecordFieldWindow(CONNECTOR_ID, STREAM, "e1", "nonexistent_field", allFieldsGrant, MANIFEST, {}),
+    (err: unknown) => {
+      assert.ok(isQueryError(err));
+      assert.ok(
+        err.message.startsWith(
+          "field 'nonexistent_field' is not present on this record. This stream's readable fields: attachment, body, created_at, id, read_count, subject. "
+        ),
+        `${label}: unknown field lists the readable fields: ${err.message}`
+      );
+      return true;
+    }
   );
 
   // 8. Non-string field: read_count is an integer -> field_not_text.

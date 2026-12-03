@@ -23,7 +23,7 @@
 import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { LIVE_TOPICS, type LiveTopic } from "pdpp-reference-implementation/live-topics"
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useState, useSyncExternalStore } from "react"
-import { mintLiveChannelAction } from "../lib/live-channel-actions.ts"
+import { clearUnreachableMarker } from "./server-unreachable-state.ts"
 import {
   changedTopics,
   isSilent,
@@ -157,10 +157,10 @@ function runChannel({ invalidate, mint, onState }: ChannelOptions): () => void {
 
 export function LiveProvider({
   children,
-  mint = mintLiveChannelAction,
+  mintAction,
 }: {
   children: ReactNode
-  mint?: () => Promise<{ eventsPath: string }>
+  mintAction: () => Promise<{ eventsPath: string }>
 }) {
   const [queryClient] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: 1, staleTime: 0 } } }))
   const [state, setState] = useState<LiveState>("connecting")
@@ -177,10 +177,14 @@ export function LiveProvider({
     setState("connecting")
     return runChannel({
       invalidate: topic => void queryClient.invalidateQueries({ queryKey: [topic] }),
-      mint,
+      mint: mintAction,
       onState: setState,
     })
-  }, [active, mint, queryClient])
+  }, [active, mintAction, queryClient])
+
+  useEffect(() => {
+    if (state === "live") clearUnreachableMarker()
+  }, [state])
 
   // Machine-readable state for tests and agents: `<html data-live-state>`.
   useEffect(() => {
@@ -195,10 +199,10 @@ export function LiveProvider({
 }
 
 /** Read a live topic. Mounting it keeps the channel open while the tab is visible. */
-export function useLiveQuery<T>(topic: LiveTopic, queryFn: () => Promise<T>) {
+export function useLiveQuery<T>(topic: LiveTopic, queryFn: () => Promise<T>, scope: readonly string[] = []) {
   const retain = useContext(LiveContext)?.retain
   useEffect(() => retain?.(), [retain])
-  return useQuery({ queryFn, queryKey: [topic] })
+  return useQuery({ queryFn, queryKey: [topic, ...scope] })
 }
 
 /**
@@ -252,7 +256,7 @@ function LiveStatusNotice({ state }: { state: LiveState }) {
   if (!message) return null
   return (
     <p
-      className="pdpp-caption mb-6 rounded-md border border-amber-500/30 bg-amber-500/8 px-4 py-2.5 text-amber-700 dark:text-amber-400"
+      className="pdpp-caption mb-6 rounded-md border border-warning/30 bg-warning-tint px-4 py-2.5 text-warning"
       data-live-state={state}
       data-testid="live-status-strip"
       role="status"

@@ -333,3 +333,54 @@ test("panel: every recovery step exposes exactly one primary sentence, evidence 
     assert.doesNotMatch(model.primarySentence, RETRY_CTA_RE);
   }
 });
+
+// Shape the reference projection emits for a permanent-only (`retryable: false`)
+// backlog: every recovery-derived field excludes the loss (the server-side
+// real-projection case is in ref-connectors-connection-projection.test.ts).
+test("a permanent-only backlog shape offers no recoverable work and no recovery step", () => {
+  const permanentOnly = backlog({ max_attempt_count: 0, next_attempt_at: null, pending: 0, pending_other: 0 });
+  assert.equal(hasRecoverableWork(permanentOnly), false);
+  assert.equal(
+    deriveRecoveryStep(
+      null,
+      health({
+        axes: { attention: "none", coverage: "terminal_gap", freshness: "fresh", outbox: "idle" },
+        state: "degraded",
+      })
+    ),
+    "none"
+  );
+});
+
+test("failed backlog reads remain unavailable and never fabricate zero or caught-up evidence", () => {
+  const panel = buildRecoveryPanelViewModel(
+    verdict(),
+    health({ detail_gap_backlog: null, unknown_reasons: ["detail_gap_backlog_read_failed"] }),
+  );
+  assert.deepEqual(panel.progress, { pending: null, pendingOther: null, recovered: null, terminal: null });
+  assert.equal(panel.primarySentence, "Couldn't check for waiting work. Reload to try again.");
+  assert.doesNotMatch(JSON.stringify(panel), /caught up|0 items/i);
+});
+
+test("bounded backlog reads show at least seven and never an exact total", () => {
+  const panel = buildRecoveryPanelViewModel(
+    verdict(),
+    health({ detail_gap_backlog: backlog({ pending: 7, pending_is_floor: true }) }),
+  );
+  assert.deepEqual(panel.progress.pending, { isFloor: true, value: 7 });
+  assert.ok(panel.evidence.includes("at least 7 items still queued"));
+});
+
+test("a drained pressure queue does not claim caught up with terminal, other or incomplete evidence", () => {
+  for (const detail of [
+    backlog({ terminal: 4 }),
+    backlog({ pending_other: 3 }),
+    backlog({ pending_is_floor: true }),
+    backlog({ terminal: null }),
+    backlog({ terminal: 0 }),
+  ]) {
+    const panel = buildRecoveryPanelViewModel(verdict(), health({ detail_gap_backlog: detail }));
+    assert.doesNotMatch(`${panel.primarySentence} ${panel.evidence.join(" ")}`, /caught up/i);
+    if (detail.terminal === 4) assert.ok(panel.evidence.includes("4 no longer retrievable at the source"));
+  }
+});

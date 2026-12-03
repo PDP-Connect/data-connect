@@ -65,6 +65,7 @@ import { introspectionHeaders } from "./helpers/introspection.ts";
 import { TEST_INTROSPECTION_SERVER_OPTS } from "./helpers/introspection-test-credentials.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { makeTemporaryDir } from "./helpers/temp-dir.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 // ─── helpers ──────────────────────────────────────────────────────────────────
 
@@ -1246,7 +1247,7 @@ test("agent-connect: registration rechecks durable pending consent after approva
 });
 
 test("agent-connect: live Postgres approved handoff survives AS restart before polling", async (t) => {
-  const baseUrl = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+  const baseUrl = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
   if (!baseUrl) {
     t.skip("PDPP_TEST_POSTGRES_URL must target the dedicated local Postgres test listener");
     return;
@@ -1299,7 +1300,7 @@ test("agent-connect: live Postgres approved handoff survives AS restart before p
 });
 
 test("agent-connect: live Postgres response-loss retry survives unrelated registration", async (t) => {
-  const baseUrl = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+  const baseUrl = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
   if (!baseUrl) {
     t.skip("PDPP_TEST_POSTGRES_URL must target the dedicated local Postgres test listener");
     return;
@@ -1343,7 +1344,7 @@ test("agent-connect: live Postgres response-loss retry survives unrelated regist
 });
 
 test("agent-connect: live Postgres crash-completed expiry and prune revoke committed tokens", async (t) => {
-  const baseUrl = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+  const baseUrl = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
   if (!baseUrl) {
     t.skip("PDPP_TEST_POSTGRES_URL must target the dedicated local Postgres test listener");
     return;
@@ -1429,7 +1430,7 @@ test("agent-connect: live Postgres crash-completed expiry and prune revoke commi
 });
 
 test("agent-connect: live Postgres cleanup miss racing approval commit revokes committed token", async (t) => {
-  const baseUrl = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+  const baseUrl = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
   if (!baseUrl) {
     t.skip("PDPP_TEST_POSTGRES_URL must target the dedicated local Postgres test listener");
     return;
@@ -1478,7 +1479,7 @@ test("agent-connect: live Postgres cleanup miss racing approval commit revokes c
 });
 
 test("agent-connect: live Postgres expiry CAS interleavings revoke committed tokens", async (t) => {
-  const baseUrl = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+  const baseUrl = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
   if (!baseUrl) {
     t.skip("PDPP_TEST_POSTGRES_URL must target the dedicated local Postgres test listener");
     return;
@@ -1556,7 +1557,7 @@ test("agent-connect: live Postgres expiry CAS interleavings revoke committed tok
 });
 
 test("agent-connect: live Postgres tombstone GC and staggered same-request delivery", async (t) => {
-  const baseUrl = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+  const baseUrl = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
   if (!baseUrl) {
     t.skip("PDPP_TEST_POSTGRES_URL must target the dedicated local Postgres test listener");
     return;
@@ -1948,7 +1949,7 @@ test("agent-connect: expired consent projects to bounded expired_token polling",
 });
 
 test("agent-connect: live Postgres denial projects and recovers after completion failure", async (t) => {
-  const baseUrl = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+  const baseUrl = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
   if (!baseUrl) {
     t.skip("PDPP_TEST_POSTGRES_URL must target the dedicated local Postgres test listener");
     return;
@@ -2099,7 +2100,7 @@ test("agent-connect: approved attempt fails closed when the grant is revoked bef
 });
 
 test("agent-connect: live Postgres approved expiry and revocation fail closed before delivery", async (t) => {
-  const baseUrl = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+  const baseUrl = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
   if (!baseUrl) {
     t.skip("PDPP_TEST_POSTGRES_URL must target the dedicated local Postgres test listener");
     return;
@@ -2187,8 +2188,8 @@ test("agent-connect: approved scoped token cannot access ungranted stream", asyn
       headers: { Authorization: `Bearer ${completedPoll.body.access_token}` },
     });
     const body = await streamResp.json();
-    assert.equal(streamResp.status, 401, JSON.stringify(body));
-    assert.equal(errorCode(body), "context.stream_not_allowed");
+    assert.equal(streamResp.status, 403, JSON.stringify(body));
+    assert.equal(errorCode(body), "grant_stream_not_allowed");
   } finally {
     await closeServer(server);
   }

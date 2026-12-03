@@ -22,6 +22,7 @@ import {
   rebuildRetainedSize,
   reconcileDirtyRetainedSize,
 } from "../server/retained-size-read-model.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 async function withTempDb<T>(fn: () => T | Promise<T>): Promise<T> {
   const dir = mkdtempSync(join(tmpdir(), "pdpp-retained-size-"));
@@ -541,7 +542,7 @@ test("ref.dataset.summary.streams: connector_id query forwards as connectorId fi
     },
     {
       computed_at: "2026-05-19T12:00:00.000Z",
-      connector_id: "claude_code",
+      connector_id: "claude-code",
       consent_time_field: null,
       dirty_record_time_bounds: false,
       earliest_ingested_at: null,
@@ -1036,11 +1037,11 @@ async function cleanupRetainedSizePostgres(connectorId = PG_CONNECTOR_ID) {
 }
 
 test("Postgres retained-size top rows preserve rejection byte and count measures after reconcile", {
-  skip: !process.env.PDPP_TEST_POSTGRES_URL,
+  skip: !configuredPostgresTestUrl,
 }, async () => {
   const payloadBytes = 17_000;
   const databaseUrl = mustExist(
-    process.env.PDPP_TEST_POSTGRES_URL,
+    configuredPostgresTestUrl,
     "Postgres test URL must be configured when test runs"
   );
   const connectorId = `pg_retained_size_rejection_${process.pid}_${Date.now()}`;
@@ -1126,7 +1127,7 @@ async function readAllRetainedSizeGrains(ids: RetainedSizeFixtureIds = {}) {
 }
 
 test("Postgres retained-size reads shape identically to SQLite for global/connection/stream/record-family/top grains", {
-  skip: !process.env.PDPP_TEST_POSTGRES_URL,
+  skip: !configuredPostgresTestUrl,
 }, async () => {
   const connectorId = `pg_retained_size_parity_${process.pid}_${Date.now()}`;
   const instanceId = `cin_${connectorId}_a`;
@@ -1155,7 +1156,7 @@ test("Postgres retained-size reads shape identically to SQLite for global/connec
   // 2. Switch to Postgres, seed the identical fixture, read through the same
   //    production functions, and assert byte-identical shaped output.
   const databaseUrl = mustExist(
-    process.env.PDPP_TEST_POSTGRES_URL,
+    configuredPostgresTestUrl,
     "Postgres test URL must be configured when test runs"
   );
   await initPostgresStorage({ backend: "postgres", databaseUrl });

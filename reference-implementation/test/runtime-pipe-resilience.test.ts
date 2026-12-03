@@ -7,11 +7,19 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
-import { test } from "node:test";
+import { after, before, test } from "node:test";
 import type { RuntimeRunConnectorResult } from "../runtime/index.ts";
-import { createJsonlLineDispatcher, runConnector } from "../runtime/index.ts";
+import { createJsonlLineDispatcher } from "../runtime/index.ts";
+import { runConnector } from "./helpers/run-bundled-connector.ts";
 import { isClosedPipeWriteError } from "../runtime/pipe-errors.ts";
 import { type DeriveTerminalReasonInput, deriveTerminalReason } from "../runtime/terminal-reason.ts";
+import { closeDb, initDb } from "../server/db.ts";
+import { makeTemporaryDbPath } from "./helpers/temp-dir.ts";
+
+// Placement writes the run's effective-authority record before spawn, so these
+// spawn fixtures need a database.
+before(() => initDb(makeTemporaryDbPath("pipe-resilience-db-")));
+after(() => closeDb());
 
 /**
  * `deriveTerminalReason`'s `doneMessage` type only declares the `status`
@@ -307,6 +315,7 @@ test("runConnector: connector that exits before reading START does not crash the
     outcome = await runConnector({
       admitRunConnection: fakeAdmitRunConnection(),
       collectionMode: "full_refresh",
+      connectorConfigStore: { getActiveRevision: () => Promise.resolve(null) },
       connectorId: manifest.connector_id,
       connectorPath: stubPath,
       // No server harness; supply an empty detail-gap store so the
@@ -325,6 +334,7 @@ test("runConnector: connector that exits before reading START does not crash the
           return null;
         },
       },
+      installedConnectorKeys: [],
       manifest,
       onInteraction: () => ({ status: "cancelled", type: "INTERACTION_RESPONSE" }),
       // biome-ignore lint/suspicious/noEmptyBlockStatements: skipped test callback is intentionally empty
@@ -494,6 +504,7 @@ main().catch(err => {
     outcome = await runConnector({
       admitRunConnection: fakeAdmitRunConnection(),
       collectionMode: "full_refresh",
+      connectorConfigStore: { getActiveRevision: () => Promise.resolve(null) },
       connectorId: manifest.connector_id,
       connectorPath: stubPath,
       detailGapStore: {
@@ -510,6 +521,7 @@ main().catch(err => {
           return null;
         },
       },
+      installedConnectorKeys: [],
       manifest,
       onInteraction: () => ({ status: "cancelled", type: "INTERACTION_RESPONSE" }),
       // biome-ignore lint/suspicious/noEmptyBlockStatements: skipped test callback is intentionally empty
@@ -603,6 +615,7 @@ reader.once("line", () => {
     outcome = await runConnector({
       admitRunConnection: fakeAdmitRunConnection(),
       collectionMode: "full_refresh",
+      connectorConfigStore: { getActiveRevision: () => Promise.resolve(null) },
       connectorId: manifest.connector_id,
       connectorPath,
       detailGapStore: {
@@ -619,6 +632,7 @@ reader.once("line", () => {
           return null;
         },
       },
+      installedConnectorKeys: [],
       manifest,
       onInteraction: () => ({ status: "cancelled", type: "INTERACTION_RESPONSE" }),
       // biome-ignore lint/suspicious/noEmptyBlockStatements: this regression asserts only the returned protocol outcome

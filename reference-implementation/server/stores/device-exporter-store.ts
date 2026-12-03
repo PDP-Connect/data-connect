@@ -20,6 +20,11 @@ import {
   postgresQuery,
   withPostgresTransaction,
 } from "../postgres-storage.ts";
+import {
+  type CollectionRevisionEventInput,
+  requirePostgresCollectionRevisionInTransaction,
+  requireSqliteCollectionRevisionInTransaction,
+} from "./collection-revision-store.ts";
 
 /** A raw database row (column-keyed) crossing the untyped storage boundary. */
 // biome-ignore lint/suspicious/noExplicitAny: raw db.js/postgres rows are untyped at this boundary.
@@ -53,6 +58,18 @@ function advisoryEnrollmentBindingKey(
     .digest();
   return bytes.readBigInt64BE(0).toString();
 }
+
+// A used credential fences an in-flight request before it can persist any data.
+const UNUSED_DEVICE = `d.last_heartbeat_at IS NULL
+  AND NOT EXISTS (
+    SELECT 1 FROM device_ingest_credentials c WHERE c.device_id = d.device_id AND c.last_used_at IS NOT NULL
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM device_source_instances s WHERE s.device_id = d.device_id AND s.last_heartbeat_at IS NOT NULL
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM device_ingest_batch_outcomes b WHERE b.device_id = d.device_id
+  )`;
 
 export class DeviceBatchConflictError extends Error {
   code: string;
@@ -214,6 +231,7 @@ function mapSourceInstanceHeartbeatRow(row: Row | null | undefined) {
     connectorId: row.connector_id,
     connectorInstanceId: row.connector_instance_id ?? null,
     deviceId: row.device_id,
+    deviceName: row.device_display_name ?? null,
     deviceRevokedAt: row.device_revoked_at ?? null,
     deviceStatus: row.device_status,
     lastError: parseJson(row.last_error_json, null),
@@ -296,7 +314,7 @@ export async function listSourceInstanceHeartbeatsByConnectionIds(connectorInsta
                          dsi.status AS source_status, dsi.last_error_json, dsi.last_heartbeat_at,
                          dsi.last_heartbeat_status, dsi.records_pending, dsi.outbox_diagnostics_json,
                          dsi.manifest_generation, dsi.updated_at, dio.last_ingest_at,
-                         de.status AS device_status, de.revoked_at AS device_revoked_at
+                         de.display_name AS device_display_name, de.status AS device_status, de.revoked_at AS device_revoked_at
                     FROM device_source_instances dsi
                     JOIN device_exporters de ON de.device_id = dsi.device_id`;
   // dio is scoped to dsi.device_id (via the requested connector_instance_id
@@ -524,6 +542,20 @@ function retryableReservationError(message = "device ingest reservation cannot b
   return err;
 }
 
+// A durable batch record is an observed collection event: it takes the next
+// collection revision in the record's own transaction, so no committed record
+// can sit behind a coverage proof it postdates.
+function batchRecordRevision(): CollectionRevisionEventInput {
+  return { at: new Date().toISOString(), event: "batch_record" };
+}
+
+// The accepted transition is the batch's replay decision. It takes its
+// revision in the same transaction.
+function batchAcceptedRevision(record: Row): CollectionRevisionEventInput {
+  return { at: record.acceptedAt ?? new Date().toISOString(), event: "batch_accepted" };
+}
+
+/** Advance the durable prefix and take the record's collection revision. Call on the record's open transaction. */
 export function advanceSqliteDeviceIngestPrefix(record: Row, inputIndex: number): void {
   const result = exec(referenceQueries.deviceExportersAdvanceProcessingPrefix, [
     ...reservationIdentityBinds(record),
@@ -534,6 +566,7 @@ export function advanceSqliteDeviceIngestPrefix(record: Row, inputIndex: number)
     (err as Error & { code?: string }).code = "device_ingest_retryable";
     throw err;
   }
+  requireSqliteCollectionRevisionInTransaction(getDb(), record.connectorInstanceId, batchRecordRevision());
 }
 
 interface PostgresTransactionClient {
@@ -559,6 +592,9 @@ export async function advancePostgresDeviceIngestPrefix(
     (err as Error & { code?: string }).code = "device_ingest_retryable";
     throw err;
   }
+  // The record transaction already holds the connection row lock (its
+  // admission check reads it FOR UPDATE), so this takes no new lock.
+  await requirePostgresCollectionRevisionInTransaction(client, record.connectorInstanceId, batchRecordRevision());
 }
 
 export function createSqliteDeviceExporterStore() {
@@ -584,6 +620,11 @@ export function createSqliteDeviceExporterStore() {
         if (result.changes !== 1) {
           throw retryableReservationError();
         }
+        requireSqliteCollectionRevisionInTransaction(
+          getDb(),
+          record.connectorInstanceId,
+          batchAcceptedRevision(record)
+        );
         return mapOutcome(sqliteOutcomeRow(record.deviceId, record.batchId));
       });
     },
@@ -732,7 +773,7 @@ export function createSqliteDeviceExporterStore() {
     },
 
     markCredentialUsed(credentialId: string, usedAt: string) {
-      exec(referenceQueries.deviceExportersMarkCredentialUsed, [usedAt, credentialId]);
+      return exec(referenceQueries.deviceExportersMarkCredentialUsed, [usedAt, credentialId]).changes > 0;
     },
 
     markDeviceHeartbeat(deviceId: string, record: Row) {
@@ -891,17 +932,23 @@ export function createSqliteDeviceExporterStore() {
       return { adopted: false, deviceId: params.candidateDeviceId, sourceInstanceId: params.candidateSourceInstanceId };
     },
 
-    revokeDevice(deviceId: string, revokedAt: string) {
-      exec(referenceQueries.deviceExportersRevokeDevice, [revokedAt, revokedAt, deviceId]);
-      exec(referenceQueries.deviceExportersRevokeCredentialsForDevice, [revokedAt, deviceId]);
-      // Cascade revoke to the local-collector source instances bound to this
-      // device and, where safe, to the connector_instances those source
-      // instances reference. Source instances are revoked first so the
-      // connector_instance update can use NOT EXISTS to spare any
-      // connector_instance still referenced by another device's non-revoked
-      // source instance (stable-binding re-enrollment lane).
-      exec(referenceQueries.deviceExportersRevokeSourceInstancesForDevice, [revokedAt, revokedAt, deviceId]);
-      exec(referenceQueries.deviceExportersRevokeConnectorInstancesForDevice, [revokedAt, revokedAt, deviceId]);
+    revokeDevice(deviceId: string, revokedAt: string, onlyUnused = false) {
+      return writeTransaction(() => {
+        if (onlyUnused && !getDb().prepare(
+          `SELECT 1 FROM device_exporters d WHERE d.device_id = ? AND d.status = 'active' AND ${UNUSED_DEVICE}`
+        ).get(deviceId)) return false;
+        exec(referenceQueries.deviceExportersRevokeDevice, [revokedAt, revokedAt, deviceId]);
+        exec(referenceQueries.deviceExportersRevokeCredentialsForDevice, [revokedAt, deviceId]);
+        // Cascade revoke to the local-collector source instances bound to this
+        // device and, where safe, to the connector_instances those source
+        // instances reference. Source instances are revoked first so the
+        // connector_instance update can use NOT EXISTS to spare any
+        // connector_instance still referenced by another device's non-revoked
+        // source instance (stable-binding re-enrollment lane).
+        exec(referenceQueries.deviceExportersRevokeSourceInstancesForDevice, [revokedAt, revokedAt, deviceId]);
+        exec(referenceQueries.deviceExportersRevokeConnectorInstancesForDevice, [revokedAt, revokedAt, deviceId]);
+        return true;
+      });
     },
 
     revokeEnrollmentCode(enrollmentCodeId: string, revokedAt: string) {
@@ -949,6 +996,14 @@ export function createPostgresDeviceExporterStore() {
   return {
     completeProcessingBatch(record: Row) {
       return withPostgresTransaction(async (client: PostgresTransactionClient) => {
+        // The acceptance takes its collection revision first. That locks the
+        // connection row before the reservation row, the order every device
+        // record transaction already uses.
+        await requirePostgresCollectionRevisionInTransaction(
+          client,
+          record.connectorInstanceId,
+          batchAcceptedRevision(record)
+        );
         const reservation = await client.query(
           `SELECT manifest_fingerprint, semantic_capability_identity
              FROM device_ingest_batch_outcomes
@@ -1271,6 +1326,7 @@ export function createPostgresDeviceExporterStore() {
                 dsi.manifest_generation,
                 dsi.updated_at,
                 dio.last_ingest_at,
+                de.display_name AS device_display_name,
                 de.status AS device_status,
                 de.revoked_at AS device_revoked_at
            FROM device_source_instances dsi
@@ -1305,10 +1361,22 @@ export function createPostgresDeviceExporterStore() {
     },
 
     async markCredentialUsed(credentialId: string, usedAt: string) {
-      await postgresQuery("UPDATE device_ingest_credentials SET last_used_at = $1 WHERE credential_id = $2", [
-        usedAt,
-        credentialId,
-      ]);
+      return await withPostgresTransaction(async (client) => {
+        // Share the device row lock with conditional revoke. The first
+        // authenticated request either leaves durable evidence or is declined.
+        const active = await client.query(
+          `SELECT d.device_id FROM device_exporters d
+            JOIN device_ingest_credentials c ON c.device_id = d.device_id
+            WHERE c.credential_id = $1 AND d.status = 'active' FOR SHARE OF d`,
+          [credentialId]
+        );
+        if (!active.rowCount) return false;
+        const marked = await client.query(
+          "UPDATE device_ingest_credentials SET last_used_at = $1 WHERE credential_id = $2 AND status = 'active'",
+          [usedAt, credentialId]
+        );
+        return marked.rowCount === 1;
+      });
     },
 
     async markDeviceHeartbeat(deviceId: string, record: Row) {
@@ -1565,45 +1633,61 @@ export function createPostgresDeviceExporterStore() {
       });
     },
 
-    async revokeDevice(deviceId: string, revokedAt: string) {
-      await postgresQuery(
-        `UPDATE device_exporters SET status = 'revoked', revoked_at = $1, updated_at = $1 WHERE device_id = $2`,
-        [revokedAt, deviceId]
-      );
-      await postgresQuery(
-        `UPDATE device_ingest_credentials SET status = 'revoked', revoked_at = $1 WHERE device_id = $2 AND status <> 'revoked'`,
-        [revokedAt, deviceId]
-      );
-      // Cascade revoke to the local-collector source instances bound to this
-      // device and, where safe, to the connector_instances those source
-      // instances reference. Source instances are revoked first so the
-      // connector_instance update can use NOT EXISTS to spare any
-      // connector_instance still referenced by another device's non-revoked
-      // source instance (stable-binding re-enrollment lane).
-      await postgresQuery(
-        `UPDATE device_source_instances
-            SET status = 'revoked', revoked_at = $1, updated_at = $1
-          WHERE device_id = $2 AND status <> 'revoked'`,
-        [revokedAt, deviceId]
-      );
-      await postgresQuery(
-        `UPDATE connector_instances ci
-            SET status = 'revoked', revoked_at = $1, updated_at = $1
-          WHERE ci.status <> 'revoked'
-            AND ci.connector_instance_id IN (
-              SELECT connector_instance_id
-              FROM device_source_instances
-              WHERE device_id = $2
-                AND connector_instance_id IS NOT NULL
-            )
-            AND NOT EXISTS (
-              SELECT 1
-              FROM device_source_instances active
-              WHERE active.connector_instance_id = ci.connector_instance_id
-                AND active.status <> 'revoked'
-            )`,
-        [revokedAt, deviceId]
-      );
+    async revokeDevice(deviceId: string, revokedAt: string, onlyUnused = false) {
+      return await withPostgresTransaction(async (client) => {
+        if (onlyUnused) {
+          const active = await client.query(
+            "SELECT device_id FROM device_exporters WHERE device_id = $1 AND status = 'active' FOR UPDATE",
+            [deviceId]
+          );
+          if (!active.rowCount) return false;
+          // A fresh snapshot after acquiring the lock sees the first request's evidence.
+          const unused = await client.query(
+            `SELECT 1 FROM device_exporters d WHERE d.device_id = $1 AND ${UNUSED_DEVICE}`,
+            [deviceId]
+          );
+          if (!unused.rowCount) return false;
+        }
+        await client.query(
+          `UPDATE device_exporters SET status = 'revoked', revoked_at = $1, updated_at = $1 WHERE device_id = $2`,
+          [revokedAt, deviceId]
+        );
+        await client.query(
+          `UPDATE device_ingest_credentials SET status = 'revoked', revoked_at = $1 WHERE device_id = $2 AND status <> 'revoked'`,
+          [revokedAt, deviceId]
+        );
+        // Cascade revoke to the local-collector source instances bound to this
+        // device and, where safe, to the connector_instances those source
+        // instances reference. Source instances are revoked first so the
+        // connector_instance update can use NOT EXISTS to spare any
+        // connector_instance still referenced by another device's non-revoked
+        // source instance (stable-binding re-enrollment lane).
+        await client.query(
+          `UPDATE device_source_instances
+              SET status = 'revoked', revoked_at = $1, updated_at = $1
+            WHERE device_id = $2 AND status <> 'revoked'`,
+          [revokedAt, deviceId]
+        );
+        await client.query(
+          `UPDATE connector_instances ci
+              SET status = 'revoked', revoked_at = $1, updated_at = $1
+            WHERE ci.status <> 'revoked'
+              AND ci.connector_instance_id IN (
+                SELECT connector_instance_id
+                FROM device_source_instances
+                WHERE device_id = $2
+                  AND connector_instance_id IS NOT NULL
+              )
+              AND NOT EXISTS (
+                SELECT 1
+                FROM device_source_instances active
+                WHERE active.connector_instance_id = ci.connector_instance_id
+                  AND active.status <> 'revoked'
+              )`,
+          [revokedAt, deviceId]
+        );
+        return true;
+      });
     },
 
     async revokeEnrollmentCode(enrollmentCodeId: string, revokedAt: string) {

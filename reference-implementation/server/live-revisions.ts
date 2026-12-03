@@ -14,14 +14,15 @@
  *     and `remote-access.json` directly).
  */
 
-import { createHash } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import { readFile } from "node:fs/promises"
-import { LIVE_TOPICS, type LiveTopic } from "./live-topics.ts"
+import type { LiveTopic } from "./live-topics.ts"
 
 export type LiveListener = (topic: LiveTopic, revision: string) => void
 
 export interface LiveRevisions {
-  register: (topic: LiveTopic, revision: () => Promise<string>) => void
+  /** Omit the reader for a topic whose revision advances only on bump. */
+  register: (topic: LiveTopic, revision?: () => Promise<string>) => void
   bump: (topic: LiveTopic) => void
   snapshot: () => Promise<Record<string, string>>
   subscribe: (listener: LiveListener) => () => void
@@ -50,14 +51,30 @@ export async function fileRevision(path: string): Promise<string> {
 }
 
 export function createLiveRevisions({ tickMs = 1000 }: LiveRevisionsOptions = {}): LiveRevisions {
-  const sources = new Map<LiveTopic, () => Promise<string>>()
+  const sources = new Map<LiveTopic, string | (() => Promise<string>)>()
   const lastSeen = new Map<LiveTopic, string>()
   const listeners = new Set<LiveListener>()
   let timer: ReturnType<typeof setInterval> | null = null
-  let ticking = false
+  let subscriberEpoch = 0
+  let tickingEpoch: number | null = null
+  const latestRead = new Map<LiveTopic, symbol>()
+  const pendingBumps = new Set<LiveTopic>()
+
+  function beginRead(topic: LiveTopic): symbol {
+    const ticket = Symbol()
+    latestRead.set(topic, ticket)
+    return ticket
+  }
+
+  function canCommit(topic: LiveTopic, epoch: number, ticket: symbol): boolean {
+    return listeners.size > 0 && epoch === subscriberEpoch && latestRead.get(topic) === ticket
+  }
 
   async function read(topic: LiveTopic): Promise<string | null> {
     const source = sources.get(topic)
+    if (typeof source === "string") {
+      return source
+    }
     if (!source) return null
     try {
       return await source()
@@ -77,18 +94,25 @@ export function createLiveRevisions({ tickMs = 1000 }: LiveRevisionsOptions = {}
   }
 
   async function tick(): Promise<void> {
-    if (ticking) return
-    ticking = true
+    const epoch = subscriberEpoch
+    if (tickingEpoch === epoch || listeners.size === 0) return
+    tickingEpoch = epoch
     try {
       for (const topic of sources.keys()) {
+        if (epoch !== subscriberEpoch) return
+        const ticket = beginRead(topic)
         const revision = await read(topic)
-        if (revision !== null && revision !== lastSeen.get(topic)) {
-          lastSeen.set(topic, revision)
-          emit(topic, revision)
+        if (!canCommit(topic, epoch, ticket)) continue
+        // A newer poll may supersede the read, but it still owes the writer's refetch.
+        const forced = pendingBumps.delete(topic)
+        const next = forced ? revision ?? ABSENT_REVISION : revision
+        if (next !== null && (forced || next !== lastSeen.get(topic))) {
+          lastSeen.set(topic, next)
+          emit(topic, next)
         }
       }
     } finally {
-      ticking = false
+      if (tickingEpoch === epoch) tickingEpoch = null
     }
   }
 
@@ -97,11 +121,16 @@ export function createLiveRevisions({ tickMs = 1000 }: LiveRevisionsOptions = {}
   // a write that happened just before a new tab connected.
   async function snapshot(): Promise<Record<string, string>> {
     const revisions: Record<string, string> = {}
+    const epoch = subscriberEpoch
     for (const topic of sources.keys()) {
+      // A snapshot is observational: it must never supersede a pending bump.
+      const ticket = latestRead.get(topic)
       const revision = await read(topic)
       if (revision === null) continue
       revisions[topic] = revision
-      if (!lastSeen.has(topic)) lastSeen.set(topic, revision)
+      if (epoch === subscriberEpoch && latestRead.get(topic) === ticket && !lastSeen.has(topic)) {
+        lastSeen.set(topic, revision)
+      }
     }
     return revisions
   }
@@ -110,14 +139,23 @@ export function createLiveRevisions({ tickMs = 1000 }: LiveRevisionsOptions = {}
     // An explicit bump always emits, even if the content hash is unchanged:
     // the writer knows it wrote, and a refetch is cheap.
     bump(topic) {
+      if (typeof sources.get(topic) === "string") {
+        sources.set(topic, randomUUID())
+      }
+      if (listeners.size === 0) return
+      const epoch = subscriberEpoch
+      const ticket = beginRead(topic)
+      pendingBumps.add(topic)
       void read(topic).then(revision => {
+        if (!canCommit(topic, epoch, ticket)) return
+        pendingBumps.delete(topic)
         const next = revision ?? ABSENT_REVISION
         lastSeen.set(topic, next)
         emit(topic, next)
       })
     },
     register(topic, revision) {
-      sources.set(topic, revision)
+      sources.set(topic, revision ?? ABSENT_REVISION)
     },
     snapshot,
     subscribe(listener) {
@@ -131,6 +169,9 @@ export function createLiveRevisions({ tickMs = 1000 }: LiveRevisionsOptions = {}
         if (listeners.size === 0 && timer) {
           clearInterval(timer)
           timer = null
+          subscriberEpoch += 1
+          latestRead.clear()
+          pendingBumps.clear()
           lastSeen.clear()
         }
       }
@@ -145,13 +186,8 @@ export interface DefaultLiveTopicPaths {
 }
 
 export function registerDefaultLiveTopics(live: LiveRevisions, paths: DefaultLiveTopicPaths): void {
-  const byTopic: Record<LiveTopic, string> = {
-    "desktop.app-config": paths.appConfigPath,
-    "desktop.autostart": paths.autostartPath,
-    "remote-access": paths.remoteAccessPath,
-  }
-  for (const topic of LIVE_TOPICS) {
-    const path = byTopic[topic]
-    live.register(topic, () => fileRevision(path))
-  }
+  live.register("app-reads")
+  live.register("desktop.app-config", () => fileRevision(paths.appConfigPath))
+  live.register("desktop.autostart", () => fileRevision(paths.autostartPath))
+  live.register("remote-access", () => fileRevision(paths.remoteAccessPath))
 }

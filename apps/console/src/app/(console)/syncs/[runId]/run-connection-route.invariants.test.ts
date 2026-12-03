@@ -2,57 +2,60 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Source-regex guard: a run must lead back to the source it belongs to.
- *
- * Reported by the owner during live UAT, 2026-08-07: "btw annoying i cant get
- * to the connection/source from its run. not with breadcrumbs or anything
- * else."
- *
- * The page already resolved the connector id from the runtime actor, but
- * rendered it as inert text and breadcrumbed only `Syncs / Sync`. A run was a
- * terminal node: having found the run that collected your data, there was no
- * route to the source that produced it.
+ * Source wiring guard. Connection ids identify source routes; connector ids
+ * only label integrations. Behavioral resolver coverage lives alongside the
+ * pure helper in run-detail-labels.test.ts.
  */
-
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
-const PAGE_FILE = `${HERE}page.tsx`;
+const PAGE_FILE = `${HERE}technical-page.tsx`;
 
-// The connector name in the description is a Link, not a bare <span>.
-const CONNECTOR_IS_LINK_RE =
-  /connector\{" "\}\s*<Link[^>]*href=\{`\/sources\/\$\{encodeURIComponent\(connectorId\)\}`\}/;
-// The breadcrumb trail carries the source between Syncs and this run.
-const BREADCRUMB_INCLUDES_SOURCE_RE =
-  /breadcrumbs=\{[\s\S]*connectorId[\s\S]*href: `\/sources\/\$\{encodeURIComponent\(connectorId\)\}`, label: connectorId/;
-
-test("run detail links its connector back to the source page", async () => {
+test("all run source links share the encoded resolved connection route", async () => {
   const src = await readFile(PAGE_FILE, "utf8");
-  assert.match(src, CONNECTOR_IS_LINK_RE, "the connector id must navigate, not render as inert text");
+  assert.ok(src.includes("const connectionId = resolveRunConnectionId(runStatus, events);"));
+  assert.ok(src.includes('const sourceHref = connectionId ? `/sources/${encodeURIComponent(connectionId)}` : null;'));
+  // DIRECTION.md, “What must stay true” #4: keep the source path but show one source breadcrumb.
+  assert.equal((src.match(/href: sourceHref/g) ?? []).length, 1);
+  assert.ok(src.includes("{ href: sourceHref, label: connectorName }"));
+  assert.equal((src.match(/\x2fsources\x2f\$\{/g) ?? []).length, 1);
+  assert.ok(!src.includes("encodeURIComponent(connectorId)"));
 });
 
-test("run detail breadcrumbs include the source when the connector is known", async () => {
+test("the header no longer duplicates the source breadcrumb in its description", async () => {
   const src = await readFile(PAGE_FILE, "utf8");
-  assert.match(src, BREADCRUMB_INCLUDES_SOURCE_RE, "breadcrumbs must offer a route back to the source");
+  const headerStart = src.indexOf("<TechnicalPage");
+  const headerEnd = src.indexOf("<CurrentAssistanceSection", headerStart);
+  const header = src.slice(headerStart, headerEnd);
+  // GRAMMAR.md 2: the page kind's head takes the trail and the intro.
+  assert.match(header, /trail=\{navTrail\("\/syncs"/);
+  assert.match(header, /intro=\{/);
+  assert.doesNotMatch(header, /href=\{sourceHref\}|connectorLabel/);
 });
 
-test("run detail still renders a breadcrumb trail when the connector is unknown", async () => {
-  // Not every run resolves a connector (the runtime actor may be absent). That
-  // case must degrade to the old two-item trail rather than emitting a link to
-  // `/sources/undefined`.
+test("breadcrumbs include a source only when its connection route is known", async () => {
   const src = await readFile(PAGE_FILE, "utf8");
-  assert.match(src, /: \[\{ href: dashboardRoutes\.section\.runs, label: "Syncs" \}, \{ label: "Sync" \}\]/);
+  // DIRECTION.md, “What must stay true” #4: the source breadcrumb remains conditional and singular.
+  assert.match(src, /trail=\{navTrail\("\/syncs"[\s\S]*?\.\.\.\(sourceHref \? \[\{ href: sourceHref, label: connectorName \}\] : \[\]\)/);
+  assert.match(src, /navTrail\("\/syncs"/);
+  assert.match(src, /label: `\$\{connectorName\} sync`/);
 });
 
-test("auth failure diagnosis hides the connector code and links to reconnect", async () => {
+// Collection Profile 0.2.0, Section 5.11: the run page MUST NOT present a
+// recovery hint as an instruction without runtime evidence, and MUST NOT hide
+// the connector's own error text.
+test("run detail gives no reconnect instruction inferred from the connector's error", async () => {
   const src = await readFile(PAGE_FILE, "utf8");
-  assert.match(src, /recovery_hint\?\.action === "refresh_credentials"/);
-  assert.match(src, /Reconnect this source to sync again/);
-  assert.match(
-    src,
-    /if \(runStatus\.failure\.recovery_hint\?\.action === "refresh_credentials"\) \{\s*return runStatus\.failure\.message \? \[\["message", runStatus\.failure\.message\]\]/
-  );
+  assert.doesNotMatch(src, /refresh_credentials/);
+  assert.doesNotMatch(src, /Reconnect this source/);
+});
+
+test("run detail always shows the connector's error text in the failure summary", async () => {
+  const src = await readFile(PAGE_FILE, "utf8");
+  assert.match(src, /\["connector", runStatus\.failure\.connector_error_message\]/);
+  assert.match(src, /failure\.data\.connector_error_message/);
+  assert.match(src, /\["connector", connectorMessage\]/);
 });

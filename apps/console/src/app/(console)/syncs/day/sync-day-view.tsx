@@ -1,0 +1,60 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+import { navTrail } from "../../components/navigation-trail.ts";
+import { buttonClass } from "../../components/button.tsx";
+import { ConnectorMark } from "../../components/connector-mark.tsx";
+import { ThingPage } from "../../components/page-kinds.tsx";
+import { Row, RowGroup } from "../../components/row.tsx";
+import { StateMark } from "../../components/state-mark.tsx";
+import Link from "next/link";
+import { AppendHistory, type HistoryPageChunk } from "../../history/append-history.tsx";
+import { SyncHistoryDays } from "../daily-syncs-view.tsx";
+import { historyKindName, historySourceDetailHref, type HistorySource } from "../../history/source-names.ts";
+import type { SyncDay, SyncEntry } from "../../lib/ref-client.ts";
+import { clockLabel, sentenceDayLabel, historyHref } from "../../history/day-cut.ts";
+import { resolveSyncCause } from "../../lib/sync-cause.ts";
+import { runCountPhrase } from "../[runId]/one-sync-model.ts";
+function syncEntryResult(row:SyncEntry): string {
+  return row.outcome === "finished" || row.records > 0 ? ` · ${runCountPhrase(row.outcome,row.records)}` : "";
+}
+function syncMissingSentence(row:SyncEntry,sources:HistorySource[]): string {
+  return row.missing?.some(gap=>gap.stream) ? `Didn’t come: ${row.missing.filter(gap=>gap.stream).map(gap=>historyKindName(sources,row.connection_id,gap.stream)).join(", ")}.` : "Some records didn’t come.";
+}
+export function SyncDayRows({name,day,offset,rows,demo,fixture,sources=[]}:{name:string;day:string;offset:number;rows:SyncEntry[];demo?:string;fixture?:string;sources?:HistorySource[]}) {
+  const labels = { finished: "Finished", failed: "Failed", stopped: "Stopped", interrupted: "Interrupted", could_not_start: "Could not start", syncing: "Syncing now" };
+  // The source's current line is about the source, not the row: say it once, on its newest row.
+  const nowShown=new Set<string>();
+  return <>{rows.map(row => {
+    const source=sources.find(candidate=>candidate.id===row.connection_id);
+    const now=source?.currentState && !nowShown.has(`${row.connection_id}:${source.currentState}`) ? source.currentState : null;
+    if(now) { nowShown.add(`${row.connection_id}:${now}`); }
+    const cause=row.outcome === "failed" ? resolveSyncCause(row.evidence ?? {reason:row.cause},source?.serviceName ?? name).sentence : null;
+    const more=[
+      row.outcome === "could_not_start" ? "DataConnect could not start this sync." : null,
+      now,
+      row.missing?.length ? syncMissingSentence(row,sources) : null,
+      row.trigger === "manual" ? "You started it" : null,
+    ].filter((line): line is string => Boolean(line));
+    return <Row
+      href={row.id ? historyHref(`/syncs/${encodeURIComponent(row.id)}`,{}, { day, connection_id: row.connection_id, ...(demo ? { demo: "history-sync",fixture } : {}) }) : undefined}
+      key={row.history_id}
+      label="sync"
+      name={`${labels[row.outcome]}${syncEntryResult(row)}`}
+      second={cause ? <StateMark tone="attention">{cause}</StateMark> : undefined}
+      time={clockLabel(row.at,offset)}
+    >
+      {more.length || source?.currentAnswer?.action ? <div className="rr-g-stack">
+        {more.map(line=><p className="rr-g-second" key={line}>{line}</p>)}
+        {source?.currentAnswer?.action ? <div><Link className={buttonClass({ tone: "filled" })} href={`/sources/${encodeURIComponent(row.connection_id)}`}>{source.currentAnswer.action.label}</Link></div> : null}
+      </div> : null}
+    </Row>;
+  })}</>;
+}
+
+export function SyncDayView({name,day,offset,rows,demo,fixture,nextCursor,loadMore,sourceRows,sources=[]}: {name:string;day:string;offset:number;rows:SyncEntry[];demo?:string;fixture?:string;moreHref?:string;nextCursor?:string|null;loadMore?:(cursor:string)=>Promise<HistoryPageChunk>;sourceRows?:SyncDay[];sources?:HistorySource[]}) {
+  const sourceHref = historySourceDetailHref(sources.find((source) => source.id === rows[0]?.connection_id));
+  return <ThingPage mark={rows[0] ? <ConnectorMark connectorId={rows[0].connector_id} name={name} /> : undefined} title={`${name}, ${sentenceDayLabel(day,offset)}`} trail={navTrail("/syncs", {href:sourceHref ?? "/sources",label:name})}>
+    {sourceRows ? <SyncHistoryDays rows={sourceRows} sources={sources} offset={offset} demo={fixture} expand /> : <RowGroup><AppendHistory key={`${day}:${name}:${rows[0]?.connection_id ?? ""}`} initial={{content:<SyncDayRows name={name} day={day} offset={offset} rows={rows} demo={demo} fixture={fixture} sources={sources} />,next:nextCursor ?? null}} load={loadMore} label="Show more" /></RowGroup>}
+    {sourceHref ? <RowGroup><Row href={sourceHref} name={`See ${name}`} /></RowGroup> : null}
+  </ThingPage>;
+}

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { inspect } from "node:util";
 import test from "node:test";
 
 import {
@@ -14,6 +15,7 @@ import { parseNekoBrowserSurfaceRuntimeConfig } from "../runtime/browser-surface
 import {
 	createHostBrowserSurfaceAllocator,
 	type HostBrowserSurfaceAllocator,
+	HostBrowserSurfaceAllocatorError,
 } from "../runtime/host-browser-surface-allocator.ts";
 import { createBrowserProfilePurger } from "../server/browser-profile-purge.ts";
 import { canonicalConnectorKey } from "../server/connector-key.ts";
@@ -80,6 +82,147 @@ function hostAllocator(fetchImpl: typeof fetch): HostBrowserSurfaceAllocator {
 		token: "shared-secret",
 	});
 }
+
+test("an endpoint with another scheme is refused by naming the scheme, never the address or its credentials", () => {
+	let refusal: unknown;
+	try {
+		createHostBrowserSurfaceAllocator({
+			endpoint: "ftp://operator:hunter2@files.internal.example:2121/agent",
+			headless: false,
+			token: "shared-secret",
+		});
+	} catch (error) {
+		refusal = error;
+	}
+	assert.ok(refusal instanceof HostBrowserSurfaceAllocatorError);
+	assert.equal(refusal.code, "host_browser_surface_invalid_config");
+	assert.match(refusal.message, /http\(s\) URL/);
+	assert.match(refusal.message, /ftp/);
+	const visible = `${refusal.message} ${String(refusal.cause)} ${JSON.stringify(refusal.cause)}`;
+	assert.doesNotMatch(visible, /operator|hunter2|files\.internal|2121/);
+});
+
+const SENTINEL_USERINFO = "SENTINEL-USERINFO-7f3a";
+const SENTINEL_HOST = "sentinel-host-7f3a.internal.example";
+const SENTINEL_CAUSE = "SENTINEL-CAUSE-7f3a";
+
+/** Everything a log line, a serializer or a debugger could show about an error and its causes. */
+function everythingShownAbout(error: unknown): string {
+	const parts: string[] = [String(error), inspect(error, { depth: null, showHidden: true })];
+	for (let current: unknown = error, depth = 0; current && depth < 10; depth++) {
+		if (current instanceof Error) {
+			parts.push(current.message, current.stack ?? "", JSON.stringify(current, Object.getOwnPropertyNames(current)));
+			current = (current as { cause?: unknown }).cause;
+		} else {
+			parts.push(String(current));
+			break;
+		}
+	}
+	return parts.join("\n");
+}
+
+function sentinelEndpointAllocator(fetchImpl: typeof fetch): HostBrowserSurfaceAllocator {
+	return createHostBrowserSurfaceAllocator({
+		endpoint: `http://operator:${SENTINEL_USERINFO}@${SENTINEL_HOST}:9916/agent`,
+		fetchImpl,
+		headless: false,
+		now: () => new Date("2026-09-16T16:00:00.000Z"),
+		requestTimeoutMs: 50,
+		token: "shared-secret",
+	});
+}
+
+const sentinelRequest: EnsureBrowserSurfaceRequest = {
+	connectorId: "chase",
+	profileKey: "chase:cin_chase",
+	surfaceSubjectId: "cin_chase",
+	surfaceId: "surface_1",
+};
+
+for (const [label, fetchImpl, code] of [
+	[
+		"an unreachable host",
+		(async () => {
+			throw new TypeError(`fetch failed for ${SENTINEL_HOST}`, {
+				cause: Object.assign(new Error(`connect ECONNREFUSED ${SENTINEL_HOST} ${SENTINEL_CAUSE}`), { code: "ECONNREFUSED" }),
+			});
+		}) as typeof fetch,
+		"host_browser_surface_unreachable",
+	],
+	[
+		"a stalled host",
+		((_url: unknown, init?: RequestInit) =>
+			new Promise((_resolve, reject) => {
+				init?.signal?.addEventListener("abort", () =>
+					reject(new Error(`aborted ${SENTINEL_HOST} ${SENTINEL_CAUSE}`)),
+				);
+			})) as typeof fetch,
+		"host_browser_surface_timeout",
+	],
+	[
+		"an answer that is not JSON",
+		(async () =>
+			({
+				json: async () => {
+					throw new SyntaxError(`Unexpected token ${SENTINEL_CAUSE} in JSON at ${SENTINEL_HOST}`);
+				},
+				ok: true,
+				status: 200,
+			}) as unknown as Response) as typeof fetch,
+		"host_browser_surface_malformed_response",
+	],
+	[
+		"an HTTP error without a body",
+		(async () =>
+			({
+				json: async () => {
+					throw new SyntaxError(SENTINEL_CAUSE);
+				},
+				ok: false,
+				status: 500,
+			}) as unknown as Response) as typeof fetch,
+		"host_browser_surface_http_error",
+	],
+] as const) {
+	test(`a failed host request (${label}) shows no address, credentials or raw cause`, async () => {
+		const allocator = sentinelEndpointAllocator(fetchImpl);
+		allocator.bindRunToSurface({ runId: "run-sentinel", surfaceId: "surface_1" });
+		let refusal: unknown;
+		try {
+			await allocator.ensureSurface(sentinelRequest);
+		} catch (error) {
+			refusal = error;
+		}
+		const recorded = allocator.lastStartFailure("run-sentinel");
+		assert.equal(recorded?.code, code);
+		if (code === "host_browser_surface_timeout") {
+			// No answer is reported as a surface that is still starting; the failure is recorded, not thrown.
+			assert.equal(refusal, undefined);
+		} else {
+			assert.ok(refusal instanceof HostBrowserSurfaceAllocatorError, "the request failed with the allocator's own error");
+			assert.equal(refusal.code, code);
+			assert.equal((refusal as { cause?: unknown }).cause, undefined, "no raw cause is kept");
+			assert.match(refusal.message, /host browser surface (POST|DELETE)/);
+		}
+		const shown = `${everythingShownAbout(refusal)}\n${JSON.stringify(recorded)}`;
+		for (const sentinel of [SENTINEL_USERINFO, SENTINEL_HOST, SENTINEL_CAUSE]) {
+			assert.ok(!shown.includes(sentinel), `${sentinel} appears in what the failure shows`);
+		}
+	});
+}
+
+test("an endpoint that is not a URL is refused without echoing what was given", () => {
+	let refusal: unknown;
+	try {
+		createHostBrowserSurfaceAllocator({ endpoint: "//operator:hunter2@files.internal.example", headless: false, token: "shared-secret" });
+	} catch (error) {
+		refusal = error;
+	}
+	assert.ok(refusal instanceof HostBrowserSurfaceAllocatorError);
+	assert.match(refusal.message, /http\(s\) URL/);
+	const cause = refusal.cause as { input?: unknown } | undefined;
+	assert.doesNotMatch(`${refusal.message} ${String(cause)} ${String(cause?.input)}`, /hunter2/);
+});
 
 test("host mode refuses to boot without its bearer token", () => {
 	assert.throws(
@@ -158,6 +301,535 @@ test("host lease POST returns the host CDP URL and release DELETE targets host s
 	);
 });
 
+async function leasedHostAllocator(deleteStatus: number) {
+	const calls: MockRequest[] = [];
+	const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+		calls.push({
+			...(init?.method === undefined ? {} : { method: init.method }),
+			url: String(input),
+		});
+		if (init?.method === "POST") {
+			return {
+				json: async () => ({
+					cdp_url: "http://127.0.0.1:9222/host-cdp",
+					surface_id: "host-surface-9",
+				}),
+				ok: true,
+				status: 200,
+			} as Response;
+		}
+		return {
+			json: async () => ({}),
+			ok: deleteStatus >= 200 && deleteStatus < 300,
+			status: deleteStatus,
+		} as Response;
+	}) as typeof fetch;
+	const allocator = hostAllocator(fetchImpl);
+	allocator.bindRunToSurface({ runId: "run-9", surfaceId: "surface_9" });
+	await allocator.ensureSurface({
+		connectorId: "chase",
+		profileKey: "chase:cin_chase",
+		surfaceSubjectId: "cin_chase",
+		surfaceId: "surface_9",
+	});
+	return { allocator, calls };
+}
+
+test("lease DELETE answered 404 counts as released, so idle cleanup does not retry it forever", async () => {
+	const { allocator, calls } = await leasedHostAllocator(404);
+
+	const stopped = await allocator.stopSurface({ reason: "idle_ttl", surfaceId: "surface_9" });
+
+	assert.equal(stopped?.health, "stopping");
+	assert.equal(calls.filter((call) => call.method === "DELETE").length, 1);
+	// The lease is forgotten: a second stop has nothing to release.
+	assert.equal(await allocator.stopSurface({ reason: "idle_ttl", surfaceId: "surface_9" }), null);
+	assert.equal(calls.filter((call) => call.method === "DELETE").length, 1);
+});
+
+test("lease DELETE answered 500 still fails and keeps the lease for a later retry", async () => {
+	const { allocator, calls } = await leasedHostAllocator(500);
+
+	await assert.rejects(
+		allocator.stopSurface({ reason: "idle_ttl", surfaceId: "surface_9" }),
+		/HTTP 500/,
+	);
+	await assert.rejects(
+		allocator.stopSurface({ reason: "idle_ttl", surfaceId: "surface_9" }),
+		/HTTP 500/,
+	);
+	assert.equal(calls.filter((call) => call.method === "DELETE").length, 2);
+});
+
+/**
+ * A host that keeps the lease protocol's contract: one start per run_id, which
+ * a repeated POST joins, and a released run whose late start is torn down and
+ * refused. Its start completes only when the test calls finishStart.
+ */
+function createSlowStartHost(): {
+	readonly calls: MockRequest[];
+	readonly fetchImpl: typeof fetch;
+	readonly finishStart: () => Promise<void>;
+	readonly heldRunIds: ReadonlySet<string>;
+	readonly startedRunIds: readonly string[];
+} {
+	const calls: MockRequest[] = [];
+	const heldRunIds = new Set<string>();
+	const releasedRunIds = new Set<string>();
+	const startedRunIds: string[] = [];
+	const starts = new Map<string, Promise<void>>();
+	let finish: () => void = () => undefined;
+	const startFinished = new Promise<void>((resolve) => {
+		finish = resolve;
+	});
+	const refused = {
+		json: async () => ({
+			error: "surface_start_failed",
+			message: "Run id has already been released",
+		}),
+		ok: false,
+		status: 500,
+	} as Response;
+	const fetchImpl = (async (
+		input: string | URL | Request,
+		init?: RequestInit,
+	) => {
+		const url = String(input);
+		calls.push({
+			...(init?.body === undefined ? {} : { body: String(init.body) }),
+			...(init?.method === undefined ? {} : { method: init.method }),
+			url,
+		});
+		if (init?.method === "DELETE") {
+			const runId = decodeURIComponent(
+				url.split("/browser-surface/runs/")[1] ?? "",
+			);
+			releasedRunIds.add(runId);
+			heldRunIds.delete(runId);
+			return { json: async () => ({}), ok: true, status: 204 } as Response;
+		}
+		const { run_id: runId } = JSON.parse(String(init?.body)) as {
+			run_id: string;
+		};
+		if (releasedRunIds.has(runId)) {
+			return refused;
+		}
+		let start = starts.get(runId);
+		if (!start) {
+			startedRunIds.push(runId);
+			start = startFinished.then(() => {
+				if (!releasedRunIds.has(runId)) {
+					heldRunIds.add(runId);
+				}
+			});
+			starts.set(runId, start);
+		}
+		const joined = start;
+		await new Promise<void>((resolve, reject) => {
+			init?.signal?.addEventListener("abort", () =>
+				reject(new Error("aborted")),
+			);
+			joined.then(resolve, reject);
+		});
+		if (releasedRunIds.has(runId)) {
+			return refused;
+		}
+		return {
+			json: async () => ({
+				cdp_url: "http://127.0.0.1:9222/host-cdp",
+				surface_id: `host-surface-${runId}`,
+			}),
+			ok: true,
+			status: 200,
+		} as Response;
+	}) as typeof fetch;
+	return {
+		calls,
+		fetchImpl,
+		finishStart: async () => {
+			finish();
+			await Promise.all(starts.values());
+		},
+		heldRunIds,
+		startedRunIds,
+	};
+}
+
+function slowStartAllocator(
+	fetchImpl: typeof fetch,
+): HostBrowserSurfaceAllocator {
+	return createHostBrowserSurfaceAllocator({
+		endpoint: "http://127.0.0.1:9916/agent",
+		fetchImpl,
+		headless: false,
+		now: () => new Date("2026-09-16T16:00:00.000Z"),
+		requestTimeoutMs: 1,
+		token: "shared-secret",
+	});
+}
+
+test("an unanswered lease POST leaves the surface starting, and asking again adopts the host's one start", async () => {
+	const host = createSlowStartHost();
+	const allocator = slowStartAllocator(host.fetchImpl);
+	const manager = dynamicManager();
+	const acquired = manager.acquire({
+		connectorId: "chase",
+		profileKey: "chase:cin_chase",
+		surfaceSubjectId: "cin_chase",
+		runId: "run-slow",
+	});
+	allocator.bindRunToSurface({ runId: "run-slow", surfaceId: "surface_1" });
+
+	// Two POSTs time out while the host is still starting the browser.
+	for (const _attempt of [1, 2]) {
+		const waiting = await manager.ensureStartingSurfaceReady({
+			allocator,
+			leaseId: acquired.lease.lease_id,
+		});
+		assert.equal(waiting.lease.status, "starting_surface");
+		assert.equal(waiting.surface?.health, "starting");
+	}
+	await host.finishStart();
+	const ready = await manager.ensureStartingSurfaceReady({
+		allocator,
+		leaseId: acquired.lease.lease_id,
+	});
+
+	assert.equal(ready.lease.status, "leased");
+	assert.equal(ready.surface?.cdp_url, "http://127.0.0.1:9222/host-cdp");
+	assert.deepEqual(host.startedRunIds, ["run-slow"]);
+	assert.equal(allocator.lastStartFailure("run-slow"), undefined);
+	const postedRunIds = host.calls.map(
+		(call) => (JSON.parse(call.body ?? "{}") as { run_id?: string }).run_id,
+	);
+	assert.deepEqual(postedRunIds, ["run-slow", "run-slow", "run-slow"]);
+});
+
+const CHASE_SURFACE_REQUEST: EnsureBrowserSurfaceRequest = {
+	connectorId: "chase",
+	profileKey: "chase:cin_chase",
+	surfaceSubjectId: "cin_chase",
+	surfaceId: "surface_1",
+};
+
+test("a lease answer whose body stalls after its headers counts as an unanswered start", async () => {
+	const mock = createMockHostEndpoint({
+		json: () => new Promise<unknown>(() => undefined),
+		ok: true,
+		status: 200,
+	});
+	const allocator = slowStartAllocator(mock.fetchImpl);
+	allocator.bindRunToSurface({ runId: "run-stalled", surfaceId: "surface_1" });
+
+	const surface = await allocator.ensureSurface(CHASE_SURFACE_REQUEST);
+
+	assert.equal(surface.health, "starting");
+	assert.equal(
+		allocator.lastStartFailure("run-stalled")?.code,
+		"host_browser_surface_timeout",
+	);
+});
+
+test("overlapping ensures of one surface share one host request, so a ready lease is never downgraded", async () => {
+	let answer: () => void = () => undefined;
+	const answered = new Promise<void>((resolve) => {
+		answer = resolve;
+	});
+	const calls: string[] = [];
+	const fetchImpl = (async (input: string | URL | Request) => {
+		calls.push(String(input));
+		await answered;
+		return {
+			json: async () => ({
+				cdp_url: "http://127.0.0.1:9222/host-cdp",
+				surface_id: "host-surface-shared",
+			}),
+			ok: true,
+			status: 200,
+		} as Response;
+	}) as typeof fetch;
+	const allocator = hostAllocator(fetchImpl);
+	allocator.bindRunToSurface({ runId: "run-shared", surfaceId: "surface_1" });
+
+	const first = allocator.ensureSurface(CHASE_SURFACE_REQUEST);
+	const second = allocator.ensureSurface(CHASE_SURFACE_REQUEST);
+	answer();
+	const [a, b] = await Promise.all([first, second]);
+
+	assert.equal(calls.length, 1);
+	assert.equal(a.health, "ready");
+	assert.deepEqual(b, a);
+	// The binding is consumed once; a later ensure reuses the ready lease.
+	assert.deepEqual(await allocator.ensureSurface(CHASE_SURFACE_REQUEST), a);
+	assert.equal(calls.length, 1);
+	assert.equal((await allocator.getSurfaceStatus("surface_1"))?.health, "ready");
+});
+
+/** A host whose lease answers wait until the test answers each run by id. */
+function createGatedHost(): {
+	readonly answer: (runId: string) => void;
+	readonly postedRunIds: string[];
+	readonly fetchImpl: typeof fetch;
+} {
+	const gates = new Map<string, () => void>();
+	const postedRunIds: string[] = [];
+	const fetchImpl = (async (_input: string | URL | Request, init?: RequestInit) => {
+		const runId = (JSON.parse(String(init?.body ?? "{}")) as { run_id: string }).run_id;
+		postedRunIds.push(runId);
+		await new Promise<void>((resolve) => {
+			gates.set(runId, resolve);
+		});
+		return {
+			json: async () => ({
+				cdp_url: `http://127.0.0.1:9222/${runId}`,
+				surface_id: `host-surface-${runId}`,
+			}),
+			ok: true,
+			status: 200,
+		} as Response;
+	}) as typeof fetch;
+	const answer = (runId: string) => {
+		const open = gates.get(runId);
+		assert.ok(open, `no start is waiting for ${runId}`);
+		open();
+	};
+	return { answer, fetchImpl, postedRunIds };
+}
+
+/** Let queued promise callbacks run, so a fake fetch reaches its gate. */
+const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+/** A host whose DELETE waits until the test completes it; starts answer at once. */
+function createDeleteGatedHost() {
+	let started!: () => void;
+	let complete!: () => void;
+	const deleteStarted = new Promise<void>((resolve) => {
+		started = resolve;
+	});
+	const deleteCompleted = new Promise<void>((resolve) => {
+		complete = resolve;
+	});
+	const fetchImpl = (async (_input: string | URL | Request, init?: RequestInit) => {
+		if (init?.method === "DELETE") {
+			started();
+			await deleteCompleted;
+			return new Response(null, { status: 204 });
+		}
+		const { run_id } = JSON.parse(String(init?.body));
+		return Response.json({ cdp_url: `http://127.0.0.1:9222/${run_id}`, surface_id: `host-${run_id}` });
+	}) as typeof fetch;
+	return { deleteStarted, complete, fetchImpl };
+}
+
+test("a late run release does not erase the next run's pending binding", async () => {
+	const host = createDeleteGatedHost();
+	const allocator = hostAllocator(host.fetchImpl);
+	allocator.bindRunToSurface({ runId: "run-old", surfaceId: "surface_1" });
+	const release = allocator.releaseRun("run-old");
+	await host.deleteStarted;
+	allocator.bindRunToSurface({ runId: "run-next", surfaceId: "surface_1" });
+	host.complete();
+	await release;
+	assert.equal((await allocator.ensureSurface(CHASE_SURFACE_REQUEST)).cdp_url, "http://127.0.0.1:9222/run-next");
+	assert.equal((await allocator.getSurfaceStatus("surface_1"))?.cdp_url, "http://127.0.0.1:9222/run-next");
+});
+
+test("a late surface stop does not erase the next run's ready lease", async () => {
+	const host = createDeleteGatedHost();
+	const allocator = hostAllocator(host.fetchImpl);
+	allocator.bindRunToSurface({ runId: "run-old", surfaceId: "surface_1" });
+	await allocator.ensureSurface(CHASE_SURFACE_REQUEST);
+	const stopping = allocator.stopSurface({ reason: "surface_failed", surfaceId: "surface_1" });
+	await host.deleteStarted;
+	allocator.bindRunToSurface({ runId: "run-next", surfaceId: "surface_1" });
+	const next = await allocator.ensureSurface(CHASE_SURFACE_REQUEST);
+	host.complete();
+	await stopping;
+	assert.equal(next.cdp_url, "http://127.0.0.1:9222/run-next");
+	assert.equal((await allocator.getSurfaceStatus("surface_1"))?.cdp_url, next.cdp_url);
+});
+
+test("a surface rebound to the next run starts for that run, and the older run's late answer is not recorded", async () => {
+	const host = createGatedHost();
+	const allocator = hostAllocator(host.fetchImpl);
+	allocator.bindRunToSurface({ runId: "run-old", surfaceId: "surface_1" });
+	const older = allocator.ensureSurface(CHASE_SURFACE_REQUEST);
+	await settle();
+	allocator.bindRunToSurface({ runId: "run-next", surfaceId: "surface_1" });
+	const next = allocator.ensureSurface(CHASE_SURFACE_REQUEST);
+	await settle();
+
+	assert.deepEqual(host.postedRunIds, ["run-old", "run-next"]);
+	host.answer("run-next");
+	assert.equal((await next).cdp_url, "http://127.0.0.1:9222/run-next");
+	host.answer("run-old");
+	await older;
+	assert.equal(
+		(await allocator.getSurfaceStatus("surface_1"))?.cdp_url,
+		"http://127.0.0.1:9222/run-next",
+	);
+});
+
+test("an older run's answer that lands after the next run is bound leaves that binding in place", async () => {
+	const host = createGatedHost();
+	const allocator = hostAllocator(host.fetchImpl);
+	allocator.bindRunToSurface({ runId: "run-old", surfaceId: "surface_1" });
+	const older = allocator.ensureSurface(CHASE_SURFACE_REQUEST);
+	await settle();
+	allocator.bindRunToSurface({ runId: "run-next", surfaceId: "surface_1" });
+	host.answer("run-old");
+	await older;
+
+	assert.equal(await allocator.getSurfaceStatus("surface_1"), null);
+	const next = allocator.ensureSurface(CHASE_SURFACE_REQUEST);
+	await settle();
+	host.answer("run-next");
+	assert.equal((await next).cdp_url, "http://127.0.0.1:9222/run-next");
+	assert.deepEqual(host.postedRunIds, ["run-old", "run-next"]);
+});
+
+/**
+ * A host whose every request waits until the test answers it by method and
+ * run id, oldest first. A request that is never answered fails when the
+ * allocator aborts it, as a real fetch does.
+ */
+function createRequestGatedHost() {
+	const waiting: { key: string; open: () => void }[] = [];
+	const fetchImpl = (async (
+		input: string | URL | Request,
+		init?: RequestInit,
+	) => {
+		const method = init?.method ?? "GET";
+		const runId =
+			method === "POST"
+				? (JSON.parse(String(init?.body)) as { run_id: string }).run_id
+				: decodeURIComponent(
+						String(input).split("/browser-surface/runs/")[1] ?? "",
+					);
+		await new Promise<void>((resolve, reject) => {
+			const entry = { key: `${method} ${runId}`, open: resolve };
+			waiting.push(entry);
+			init?.signal?.addEventListener("abort", () => {
+				const index = waiting.indexOf(entry);
+				if (index >= 0) waiting.splice(index, 1);
+				reject(init.signal?.reason);
+			});
+		});
+		return method === "POST"
+			? Response.json({
+					cdp_url: `http://127.0.0.1:9222/${runId}`,
+					surface_id: `host-${runId}`,
+				})
+			: new Response(null, { status: 204 });
+	}) as typeof fetch;
+	const answer = async (key: string) => {
+		const index = waiting.findIndex((entry) => entry.key === key);
+		assert.ok(index >= 0, `no request is waiting for ${key}`);
+		waiting.splice(index, 1)[0]?.open();
+		await settle();
+	};
+	return { answer, fetchImpl };
+}
+
+test("a start answered while its run is being released is not kept after the release", async () => {
+	const host = createRequestGatedHost();
+	const allocator = hostAllocator(host.fetchImpl);
+	allocator.bindRunToSurface({ runId: "run-a", surfaceId: "surface_1" });
+	const started = allocator.ensureSurface(CHASE_SURFACE_REQUEST);
+	await settle();
+	const release = allocator.releaseRun("run-a");
+	await settle();
+
+	await host.answer("POST run-a");
+	assert.equal((await started).health, "ready");
+	await host.answer("DELETE run-a");
+	await release;
+
+	assert.equal(await allocator.getSurfaceStatus("surface_1"), null);
+	assert.deepEqual(await allocator.listSurfaces(), []);
+});
+
+test("a start answered while its unanswered surface is being stopped is not kept after the stop", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const host = createRequestGatedHost();
+	const allocator = createHostBrowserSurfaceAllocator({
+		endpoint: "http://127.0.0.1:9916/agent",
+		fetchImpl: host.fetchImpl,
+		headless: false,
+		now: () => new Date("2026-09-16T16:00:00.000Z"),
+		requestTimeoutMs: 1_000,
+		token: "shared-secret",
+	});
+	allocator.bindRunToSurface({ runId: "run-a", surfaceId: "surface_1" });
+	const unanswered = allocator.ensureSurface(CHASE_SURFACE_REQUEST);
+	await settle();
+	t.mock.timers.tick(1_000);
+	assert.equal((await unanswered).health, "starting");
+	const retried = allocator.ensureSurface(CHASE_SURFACE_REQUEST);
+	await settle();
+	const stopping = allocator.stopSurface({
+		reason: "surface_failed",
+		surfaceId: "surface_1",
+	});
+	await settle();
+
+	await host.answer("POST run-a");
+	assert.equal((await retried).health, "ready");
+	await host.answer("DELETE run-a");
+	await stopping;
+
+	assert.equal(await allocator.getSurfaceStatus("surface_1"), null);
+	assert.deepEqual(await allocator.listSurfaces(), []);
+});
+
+test("stopping an unanswered start releases its run, so the host drops the browser when the start completes", async () => {
+	const host = createSlowStartHost();
+	const allocator = slowStartAllocator(host.fetchImpl);
+	const manager = dynamicManager();
+	const acquired = manager.acquire({
+		connectorId: "chase",
+		profileKey: "chase:cin_chase",
+		surfaceSubjectId: "cin_chase",
+		runId: "run-abandoned",
+	});
+	allocator.bindRunToSurface({
+		runId: "run-abandoned",
+		surfaceId: "surface_1",
+	});
+	const waiting = await manager.ensureStartingSurfaceReady({
+		allocator,
+		leaseId: acquired.lease.lease_id,
+	});
+	assert.equal(waiting.surface?.health, "starting");
+
+	const stopped = await allocator.stopSurface({
+		reason: "surface_failed",
+		surfaceId: "surface_1",
+	});
+	await host.finishStart();
+
+	assert.equal(stopped?.health, "stopping");
+	assert.equal(
+		host.calls.at(-1)?.url,
+		"http://127.0.0.1:9916/agent/browser-surface/runs/run-abandoned",
+	);
+	assert.equal(host.heldRunIds.size, 0);
+	assert.equal(await allocator.getSurfaceStatus("surface_1"), null);
+	assert.deepEqual(await allocator.listSurfaces(), []);
+	// A late retry of the released run is refused, never leased.
+	allocator.bindRunToSurface({
+		runId: "run-abandoned",
+		surfaceId: "surface_1",
+	});
+	const retried = await manager.ensureStartingSurfaceReady({
+		allocator,
+		leaseId: acquired.lease.lease_id,
+	});
+	assert.equal(retried.lease.status, "surface_failed");
+	assert.equal(host.heldRunIds.size, 0);
+	assert.deepEqual(host.startedRunIds, ["run-abandoned"]);
+});
+
 test("release after a lost acquire response targets the stable run id", async () => {
 	const calls: MockRequest[] = [];
 	const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
@@ -219,12 +891,11 @@ test("host endpoint failure terminalizes admission before a connector can start"
 	assert.equal(mock.calls.length, 1);
 });
 
-test("host endpoint 500 with a structured sandbox-unavailable body surfaces the host reason on the allocator error and lastStartFailure", async () => {
+test("host endpoint 500 with a structured sandbox-unavailable body surfaces the recognised code and our own wording", async () => {
 	const mock = createMockHostEndpoint({
 		json: async () => ({
 			error: "browser_sandbox_unavailable",
-			message:
-				"This Linux distribution blocks the bundled browser's sandbox. Install Google Chrome or Chromium from a .deb package.",
+			message: `host said ${SENTINEL_CAUSE} at ${SENTINEL_HOST}`,
 		}),
 		ok: false,
 		status: 500,
@@ -232,35 +903,75 @@ test("host endpoint 500 with a structured sandbox-unavailable body surfaces the 
 	const allocator = hostAllocator(mock.fetchImpl);
 	allocator.bindRunToSurface({ runId: "run-sandbox", surfaceId: "surface_1" });
 
-	const request: EnsureBrowserSurfaceRequest = {
-		connectorId: "chase",
-		profileKey: "chase:cin_chase",
-		surfaceSubjectId: "cin_chase",
-		surfaceId: "surface_1",
-	};
-
 	let caught: unknown;
 	try {
-		await allocator.ensureSurface(request);
+		await allocator.ensureSurface(sentinelRequest);
 	} catch (error) {
 		caught = error;
 	}
-	assert.ok(caught instanceof Error);
-	const err = caught as Error & { hostError?: string; hostMessage?: string };
-	assert.equal(err.hostError, "browser_sandbox_unavailable");
-	assert.match(
-		err.hostMessage ?? "",
-		/This Linux distribution blocks the bundled browser's sandbox/,
-	);
-	assert.match(err.message, /browser_sandbox_unavailable/);
-	assert.match(err.message, /This Linux distribution blocks/);
+	assert.ok(caught instanceof HostBrowserSurfaceAllocatorError);
+	assert.equal(caught.hostError, "browser_sandbox_unavailable");
+	assert.match(caught.message, /browser_sandbox_unavailable/);
+	assert.match(caught.message, /This Linux distribution blocks the bundled browser's sandbox/);
+	assert.ok(!everythingShownAbout(caught).includes(SENTINEL_CAUSE), "the host's text is not copied");
 
 	const failure = allocator.lastStartFailure("run-sandbox");
 	assert.equal(failure?.code, "browser_sandbox_unavailable");
-	assert.match(
-		failure?.message ?? "",
-		/This Linux distribution blocks the bundled browser's sandbox/,
-	);
+	assert.match(failure?.message ?? "", /This Linux distribution blocks the bundled browser's sandbox/);
+	assert.ok(!JSON.stringify(failure).includes(SENTINEL_CAUSE));
+});
+
+test("a non-OK host answer with an unrecognised code or free text shows none of the host's text", async () => {
+	for (const body of [
+		{ error: `custom_${SENTINEL_CAUSE}`, message: `at ${SENTINEL_HOST} ${SENTINEL_USERINFO}` },
+		{ error: "browser_profile_in_use_but_not_really", message: SENTINEL_CAUSE },
+		{ message: `${SENTINEL_CAUSE} ${SENTINEL_HOST}` },
+		{ error: ["browser_profile_in_use"], message: SENTINEL_CAUSE },
+	]) {
+		const mock = createMockHostEndpoint({ json: async () => body, ok: false, status: 502 });
+		const allocator = hostAllocator(mock.fetchImpl);
+		allocator.bindRunToSurface({ runId: "run-free-text", surfaceId: "surface_1" });
+		let caught: unknown;
+		try {
+			// biome-ignore lint/performance/noAwaitInLoops: each body is checked on its own allocator.
+			await allocator.ensureSurface(sentinelRequest);
+		} catch (error) {
+			caught = error;
+		}
+		assert.ok(caught instanceof HostBrowserSurfaceAllocatorError);
+		assert.equal(caught.code, "host_browser_surface_http_error");
+		assert.equal(caught.hostError, undefined);
+		assert.equal(caught.knownMessage, undefined);
+		assert.match(caught.message, /returned HTTP 502$/);
+		const failure = allocator.lastStartFailure("run-free-text");
+		assert.equal(failure?.code, "host_browser_surface_http_error");
+		const shown = `${everythingShownAbout(caught)}\n${JSON.stringify(failure)}`;
+		for (const sentinel of [SENTINEL_CAUSE, SENTINEL_HOST, SENTINEL_USERINFO]) {
+			assert.ok(!shown.includes(sentinel), `${sentinel} appears in what the failure shows`);
+		}
+	}
+});
+
+test("a transport error code that is not a known one is not repeated", async () => {
+	const fetchImpl = (async () => {
+		throw Object.assign(new TypeError("fetch failed"), { code: "SENTINEL_CODE_X" });
+	}) as typeof fetch;
+	const allocator = sentinelEndpointAllocator(fetchImpl);
+	allocator.bindRunToSurface({ runId: "run-code", surfaceId: "surface_1" });
+	let caught: unknown;
+	try {
+		await allocator.ensureSurface(sentinelRequest);
+	} catch (error) {
+		caught = error;
+	}
+	assert.ok(caught instanceof HostBrowserSurfaceAllocatorError);
+	assert.ok(!everythingShownAbout(caught).includes("SENTINEL_CODE_X"));
+	// A known one still is.
+	const known = sentinelEndpointAllocator((async () => {
+		throw Object.assign(new TypeError("fetch failed"), { code: "ECONNREFUSED" });
+	}) as typeof fetch);
+	known.bindRunToSurface({ runId: "run-code-2", surfaceId: "surface_1" });
+	await assert.rejects(known.ensureSurface(sentinelRequest), /\(ECONNREFUSED\)/);
 });
 
 test("browser_profile_in_use reaches lastStartFailure after ensureStartingSurfaceReady swallows the host error", async () => {

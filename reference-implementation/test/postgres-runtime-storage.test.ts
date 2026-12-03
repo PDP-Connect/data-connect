@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import test from "node:test";
 
 import { emitSpineEvent, listSpineCorrelations, listSpineEventsPage, searchSpine } from "../lib/spine.ts";
@@ -39,6 +40,7 @@ import {
 import {
   __acquirePostgresBootstrapLockForTest,
   closePostgresStorage,
+  getPostgresPool,
   getStorageBackendKind,
   initPostgresStorage,
   postgresQuery,
@@ -78,6 +80,9 @@ import {
 } from "../server/stores/connector-instance-store.ts";
 import { createConnectorStateStore } from "../server/stores/connector-state-store.ts";
 import { createSchedulerStore } from "../server/stores/scheduler-store.ts";
+import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
+import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 type ManifestLike = Record<string, unknown>;
 
@@ -287,7 +292,8 @@ test("Postgres bootstrap lock contention waits for release without a crash-loop 
   const delays: number[] = [];
   const logs: string[] = [];
   const client = {
-    query: async () => ({ rows: [{ locked: outcomes.shift() ?? false }] }),
+    query: async (sql: string) =>
+      sql.includes("pg_try_advisory_lock") ? { rows: [{ locked: outcomes.shift() ?? false }] } : { rows: [] },
   };
 
   await __acquirePostgresBootstrapLockForTest(client as never, {
@@ -305,6 +311,45 @@ test("Postgres bootstrap lock contention waits for release without a crash-loop 
   assert.equal(outcomes.length, 0);
   assert.ok(logs.some((line) => line.includes("bootstrap lock waiting")));
   assert.ok(logs.some((line) => line.includes("bootstrap lock acquired")));
+});
+
+test("Postgres bootstrap lock loser cancels derived-index maintenance on every failed poll", async () => {
+  const outcomes = [false, false, true];
+  let now = 0;
+  const logs: string[] = [];
+  const cancelQueries: string[] = [];
+  const client = {
+    query: async (sql: string) => {
+      if (sql.includes("pg_try_advisory_lock")) {
+        return { rows: [{ locked: outcomes.shift() ?? false }] };
+      }
+      cancelQueries.push(sql);
+      // A cancel that lands between two maintenance statements has no effect,
+      // so the same holder is signalled again on the next poll.
+      return { rows: [{ cancelled: true, pid: 4242 }] };
+    },
+  };
+
+  await __acquirePostgresBootstrapLockForTest(client as never, {
+    budget: { databaseSizeBytes: 128 * 1024 * 1024, timeoutMs: 10_000 },
+    log: (line) => logs.push(line),
+    now: () => now,
+    sleep: (delayMs) => {
+      now += delayMs;
+      return Promise.resolve();
+    },
+  });
+
+  assert.equal(cancelQueries.length, 2, "one cancel attempt per failed poll");
+  for (const sql of cancelQueries) {
+    assert.match(sql, /mode = 'ShareLock'/, "only shared holders, which are maintenance runs, are cancelled");
+    assert.match(sql, /current_database\(\)/, "only holders in this database are cancelled");
+  }
+  assert.equal(
+    logs.filter((line) => line.includes("cancelled derived-index maintenance in backend pid 4242")).length,
+    1,
+    "each cancelled backend is logged once"
+  );
 });
 
 test("Postgres bootstrap lock loser has one bounded outer deadline", async () => {
@@ -346,7 +391,7 @@ test("polyfill manifest reconciliation defaults on for Postgres deployments", ()
   );
 });
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 
 if (POSTGRES_URL) {
   test("postgres runtime storage initializes through startServer config", async () => {
@@ -550,12 +595,15 @@ if (POSTGRES_URL) {
 
   test("postgres lexical backfill rebuilds partial historical indexes", async () => {
     const suffix = `${Date.now()}_${Math.floor(Math.random() * 1e6)}`;
-    const connectorId = `https://test.pdpp.dev/connectors/pg_lexical_backfill_${suffix}`;
+    const connectorId = `pg_lexical_backfill_${suffix}`;
+    const sourceId = `https://test.pdpp.dev/connectors/${connectorId}`;
     const connectorInstanceId = `cin_pg_lexical_backfill_${suffix}`;
     const stream = "messages";
-    const manifest = {
+    const manifest = withFixtureSourceDeclaration({
       connector_id: connectorId,
+      connector_key: connectorId,
       display_name: "Postgres Lexical Backfill Test",
+      manifest_uri: sourceId,
       protocol_version: "0.1.0",
       streams: [
         {
@@ -584,9 +632,9 @@ if (POSTGRES_URL) {
         },
       ],
       version: "1.0.0",
-    };
+    }, { sourceId });
     const grant = {
-      source: { id: connectorId, kind: "connector" },
+      source: { id: sourceId, kind: "connector" },
       streams: [
         {
           fields: ["id", "text"],
@@ -697,7 +745,7 @@ if (POSTGRES_URL) {
     } finally {
       await postgresQuery("DELETE FROM lexical_search_index WHERE connector_id = $1", [connectorId]);
       await postgresQuery("DELETE FROM lexical_search_meta WHERE connector_id = $1", [connectorId]);
-      await postgresQuery("DELETE FROM lexical_search_snapshots WHERE query = $1", ["Redactable"]);
+      await postgresQuery("DELETE FROM lexical_search_snapshots", []);
       await postgresQuery("DELETE FROM records WHERE connector_id = $1", [connectorId]);
       await postgresQuery("DELETE FROM connector_instances WHERE connector_id = $1", [connectorId]);
       await closePostgresStorage();
@@ -830,14 +878,27 @@ if (POSTGRES_URL) {
         ["b"]
       );
 
+      // Supersede `a` so its version-1 row is no longer the current anchor, then
+      // drop it the way pruning would.
+      await ingestRecord(connectorId, {
+        data: {
+          created_at: "2026-04-01T00:00:00.000Z",
+          "event-time": "2026-04-01T00:00:00.000Z",
+          id: "a",
+          mutable_time: "2026-04-02T12:00:00.000Z",
+          title: "Alpha relaunch",
+        },
+        key: "a",
+        stream,
+      });
       await postgresQuery("DELETE FROM record_changes WHERE connector_id = $1 AND stream = $2 AND version = 1", [
         connectorId,
         stream,
       ]);
-      await assert.rejects(
-        () => queryRecords(connectorId, stream, fullGrant, { changes_since: "beginning" }, manifest),
-        { code: "cursor_expired" }
-      );
+      // `beginning` holds no consumer state, so history pruned below it must not
+      // fail the recovery request; it returns the live records.
+      const afterPrune = await queryRecords(connectorId, stream, fullGrant, { changes_since: "beginning" }, manifest);
+      assert.deepEqual(afterPrune.data.map((row) => row.id).sort(), ["a", "b"]);
     } finally {
       await postgresQuery("DELETE FROM record_changes WHERE connector_id = $1", [connectorId]);
       await postgresQuery("DELETE FROM records WHERE connector_id = $1", [connectorId]);
@@ -1607,6 +1668,9 @@ if (POSTGRES_URL) {
       );
       assert.equal(semanticNextPage.envelope.data.length, 1);
       assert.notEqual(semanticNextPage.envelope.data[0]?.record_key, semanticPage.envelope.data[0]?.record_key);
+      const semanticStored = await postgresQuery<{ query_digest: string }>("SELECT query_digest FROM semantic_search_snapshots");
+      assert.ok(semanticStored.rows.length > 0);
+      assert.ok(semanticStored.rows.every((row) => !row.query_digest.includes("postgres runtime storage")));
       const semanticSnapshot = await postgresQuery("SELECT COUNT(*)::int AS count FROM semantic_search_snapshots");
       assert.ok(Number(semanticSnapshot.rows[0]?.count ?? 0) > 0);
 
@@ -1660,8 +1724,8 @@ if (POSTGRES_URL) {
         "DELETE FROM spine_events WHERE trace_id = ANY($1::text[]) OR client_id = ANY($2::text[]) OR subject_id = $3 OR actor_id = ANY($2::text[]) OR actor_id = $3",
         [[traceId, recordTraceId, runTraceId], cleanupClientIds, ownerSubjectId]
       );
-      await postgresQuery("DELETE FROM lexical_search_snapshots WHERE query = 'postgres'");
-      await postgresQuery("DELETE FROM semantic_search_snapshots WHERE query = 'postgres runtime storage'");
+      await postgresQuery("DELETE FROM lexical_search_snapshots");
+      await postgresQuery("DELETE FROM semantic_search_snapshots");
       await postgresQuery("DELETE FROM controller_active_runs WHERE connector_id = $1", [connectorId]);
       await postgresQuery("DELETE FROM connector_schedules WHERE connector_id = $1", [connectorId]);
       await postgresQuery("DELETE FROM grant_connector_state WHERE connector_id = $1", [connectorId]);
@@ -1837,16 +1901,19 @@ if (POSTGRES_URL) {
   //       #"Counts").
   test("postgres records list honors canonical sort and graded count", async () => {
     const suffix = `${Date.now()}_${Math.floor(Math.random() * 1e6)}`;
-    const connectorId = `https://test.pdpp.dev/connectors/pg_canonical_${suffix}`;
+    const connectorId = `pg_canonical_${suffix}`;
+    const sourceId = `https://test.pdpp.dev/connectors/${connectorId}`;
     const connectorInstanceId = makeDefaultAccountConnectorInstanceId("owner_local", connectorId);
     const stream = "events";
     const grant = {
       streams: [{ fields: ["id", "title", "created_at"], name: stream }],
     };
-    const manifest = {
+    const manifest = withFixtureSourceDeclaration({
       capabilities: { human_interaction: [] },
       connector_id: connectorId,
+      connector_key: connectorId,
       display_name: "Postgres Canonical Contract Test",
+      manifest_uri: sourceId,
       protocol_version: "0.1.0",
       streams: [
         {
@@ -1868,7 +1935,7 @@ if (POSTGRES_URL) {
         },
       ],
       version: "1.0.0",
-    };
+    }, { sourceId });
 
     initDb(":memory:");
     await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL });
@@ -2257,6 +2324,265 @@ if (POSTGRES_URL) {
       await postgresQuery("DELETE FROM version_counter WHERE connector_id = $1", [connectorId]);
       await postgresQuery("DELETE FROM connectors WHERE connector_id = $1", [connectorId]);
       await closePostgresStorage();
+      closeDb();
+    }
+  });
+  test("the newest-correlations scan returns what the full aggregate returns, for ordinary, skewed and tied heads", async () => {
+    const scenario = `scn_recent_scan_${Date.now()}_${Math.floor(Math.random() * 1e6)}`;
+    initDb(":memory:");
+    await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL });
+    const { listRecentCorrelationAggregates } = await import("../lib/postgres-spine.ts");
+
+    // Events far in the future are the newest in a shared test database, so the head is the one built here.
+    const at = (ms: string) => `to_char(timestamp '2999-01-01 00:00:00' + (${ms}) * interval '1 millisecond', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
+    async function seed(prefix: string, traces: number, events: number, startMs: number, sameTime = false) {
+      await postgresQuery(
+        `INSERT INTO spine_events (event_id, event_type, occurred_at, recorded_at, scenario_id, trace_id, actor_type, actor_id,
+           object_type, object_id, status, run_id, grant_id, data_json, version)
+         SELECT $1 || '_' || t || '_' || e, 'run.progress_reported', ${at(sameTime ? "$4::int" : "$4::int + t * 100000 + e")},
+           ${at(sameTime ? "$4::int" : "$4::int + t * 100000 + e")}, $5, $1 || '_' || t, 'runtime', 'rt', 'run', 'o', 'in_progress',
+           $1 || '_' || t, $1 || '_' || t, '{}'::jsonb, 'reference.spine.v1'
+         FROM generate_series(1, $2::int) t CROSS JOIN generate_series(1, $3::int) e`,
+        [prefix, traces, events, startMs, scenario]
+      );
+    }
+    // The aggregate the list always answered with: every id, newest first, ties by id.
+    async function oracle(column: "trace_id" | "run_id" | "grant_id") {
+      const result = await postgresQuery<{ id: string; first_at: string; last_at: string; event_count: number }>(
+        `SELECT ${column} AS id, MIN(occurred_at) AS first_at, MAX(occurred_at) AS last_at, COUNT(*)::int AS event_count
+         FROM spine_events WHERE ${column} IS NOT NULL GROUP BY ${column} ORDER BY last_at DESC, id ASC LIMIT 7`
+      );
+      return result.rows;
+    }
+    const shape = (rows: { id: string; first_at: string; last_at: string; event_count: number }[]) =>
+      rows.map((row) => ({ event_count: row.event_count, first_at: row.first_at, id: row.id, last_at: row.last_at }));
+
+    const pool = (await import("../server/postgres-storage.ts")).getPostgresPool();
+    const scanStatements = async (run: () => Promise<unknown>) => {
+      let count = 0;
+      const original = pool.query.bind(pool);
+      (pool as unknown as { query: unknown }).query = (...args: unknown[]) => {
+        if (typeof args[0] === "string" && args[0].startsWith("WITH batch AS")) count += 1;
+        return (original as (...a: unknown[]) => unknown)(...args);
+      };
+      try {
+        await run();
+      } finally {
+        (pool as unknown as { query: unknown }).query = original;
+      }
+      return count;
+    };
+
+    try {
+      // Ordinary head: 20 traces, a few events each, all distinct times.
+      await seed("ord", 20, 3, 0);
+      for (const column of ["trace_id", "run_id", "grant_id"] as const) {
+        for (const base of [2, 10, 1000]) {
+          assert.deepEqual(shape(await listRecentCorrelationAggregates(column, 6, base)), shape(await oracle(column)), `ordinary ${column} base ${base}`);
+        }
+      }
+      assert.equal(await scanStatements(() => listRecentCorrelationAggregates("trace_id", 6)), 1, "an ordinary head needs one statement");
+
+      // Skewed head: the newest 6,000 events belong to 4 traces, so 1,000 rows cannot name 7 traces.
+      await seed("skew", 4, 1500, 5_000_000);
+      for (const base of [2, 10, 1000]) {
+        assert.deepEqual(shape(await listRecentCorrelationAggregates("trace_id", 6, base)), shape(await oracle("trace_id")), `skewed base ${base}`);
+      }
+      const statements = await scanStatements(() => listRecentCorrelationAggregates("trace_id", 6));
+      assert.ok(statements <= 2, `a skewed head is found in at most two statements, not one per 1,000 rows (got ${statements})`);
+      const skewed = await listRecentCorrelationAggregates("trace_id", 6);
+      assert.equal(skewed.length, 7);
+      assert.equal(skewed[0]?.event_count, 1500, "event totals count every event of the trace, not only the scanned ones");
+
+      // Tied head: ten traces whose newest event shares one time, so the boundary falls inside the tie.
+      await seed("tie", 10, 1, 9_000_000, true);
+      for (const base of [2, 3, 7, 8, 9, 10, 1000]) {
+        assert.deepEqual(shape(await listRecentCorrelationAggregates("trace_id", 6, base)), shape(await oracle("trace_id")), `tied base ${base}`);
+      }
+    } finally {
+      await postgresQuery("DELETE FROM spine_events WHERE scenario_id = $1", [scenario]);
+      await closePostgresStorage();
+      closeDb();
+    }
+  });
+  test("the trace list pages through ids tied at the boundary in the database's order, mixed case and non-ASCII included", async () => {
+    const scenario = `scn_tie_order_${Date.now()}_${Math.floor(Math.random() * 1e6)}`;
+    initDb(":memory:");
+    await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL });
+    // Ids that JavaScript's localeCompare and a database collation order differently (under C: "Z" < "_" < "a" < "é"; under
+    // a locale: "_" < "a" < "Z" < "é"), all with one newest time far in the future so they tie at the head.
+    const ids = ["Zeta", "alpha", "Bravo", "élan", "zulu", "Ärger", "_under", "Alpha", "ZETA"];
+    try {
+      await postgresQuery(
+        `INSERT INTO spine_events (event_id, event_type, occurred_at, recorded_at, scenario_id, trace_id, actor_type, actor_id,
+           object_type, object_id, status, data_json, version)
+         SELECT $2 || '_' || id || '_' || e, 'run.progress_reported', '2999-06-01T00:00:00.000Z', '2999-06-01T00:00:00.000Z', $2, id,
+           'runtime', 'rt', 'run', 'o', 'in_progress', '{}'::jsonb, 'reference.spine.v1'
+         FROM unnest($1::text[]) id CROSS JOIN generate_series(1, 2) e`,
+        [ids, scenario]
+      );
+      // The order every page after the first uses: newest first, ties by id under the database's collation.
+      const oracle = (
+        await postgresQuery<{ id: string }>(
+          `SELECT trace_id AS id FROM spine_events WHERE trace_id IS NOT NULL
+           GROUP BY trace_id ORDER BY MAX(occurred_at) DESC, trace_id ASC LIMIT ${ids.length}`
+        )
+      ).rows.map((row) => row.id);
+      assert.deepEqual([...oracle].sort(), [...ids].sort(), "the tied ids are the newest ones");
+
+      const paged: string[] = [];
+      let cursor: string | null = null;
+      for (let page = 0; page < ids.length + 2; page += 1) {
+        const result: Awaited<ReturnType<typeof listSpineCorrelations>> = await listSpineCorrelations(
+          "trace",
+          cursor ? { cursor, limit: 1 } : { limit: 1 }
+        );
+        for (const summary of result.summaries) {
+          paged.push(String(summary.id ?? summary.trace_id));
+        }
+        if (!(result.hasMore && result.nextCursor)) {
+          break;
+        }
+        cursor = result.nextCursor;
+      }
+      assert.deepEqual(paged.slice(0, ids.length), oracle, "limit 1 pages return every tied id, in the database's order");
+
+      // The first page alone, at several limits, is the head of that same order.
+      for (const limit of [1, 2, 3, 5]) {
+        const first = await listSpineCorrelations("trace", { limit });
+        assert.deepEqual(
+          first.summaries.map((summary) => String(summary.id ?? summary.trace_id)),
+          oracle.slice(0, limit),
+          `first page, limit ${limit}`
+        );
+      }
+    } finally {
+      await postgresQuery("DELETE FROM spine_events WHERE scenario_id = $1", [scenario]);
+      await closePostgresStorage();
+      closeDb();
+    }
+  });
+
+  test("the trace list orders tied ids as the database does, under collations that disagree with each other", async () => {
+    // The test above can pass when the cluster's own collation happens to agree with JavaScript's. Here the same ids are
+    // paged in databases created with two collations that order them differently (byte order, and an ICU locale), and in
+    // each the pages must follow that database's own SQL order.
+    const ids = ["Zeta", "alpha", "Bravo", "élan", "zulu", "Ärger", "_under", "Alpha", "ZETA"];
+    const collations = [
+      ["byte order", "TEMPLATE template0 ENCODING 'UTF8' LOCALE_PROVIDER libc LC_COLLATE 'C' LC_CTYPE 'C'"],
+      ["an ICU locale", "TEMPLATE template0 ENCODING 'UTF8' LOCALE_PROVIDER icu ICU_LOCALE 'en-US' LC_COLLATE 'C' LC_CTYPE 'C'"],
+    ] as const;
+    const orders: Record<string, string[]> = {};
+    for (const [name, databaseOptions] of collations) {
+      initDb(":memory:");
+      try {
+        // biome-ignore lint/performance/noAwaitInLoops: one database at a time.
+        await withTemporaryPostgresDatabase(
+          {
+            closeConnections: closePostgresStorage,
+            connectionString: POSTGRES_URL as string,
+            databaseName: `dc_trace_collation_${name === "byte order" ? "c" : "icu"}_${randomUUID().replaceAll("-", "")}`,
+            databaseOptions,
+          },
+          async (databaseUrl) => {
+            await initPostgresStorage({ backend: "postgres", databaseUrl });
+            await postgresQuery(
+              `INSERT INTO spine_events (event_id, event_type, occurred_at, recorded_at, scenario_id, trace_id, actor_type, actor_id,
+                 object_type, object_id, status, data_json, version)
+               SELECT 'tie_' || id || '_' || e, 'run.progress_reported', '2999-06-01T00:00:00.000Z', '2999-06-01T00:00:00.000Z', 's', id,
+                 'runtime', 'rt', 'run', 'o', 'in_progress', '{}'::jsonb, 'reference.spine.v1'
+               FROM unnest($1::text[]) id CROSS JOIN generate_series(1, 2) e`,
+              [ids]
+            );
+            const oracle = (
+              await postgresQuery<{ id: string }>(
+                "SELECT trace_id AS id FROM spine_events GROUP BY trace_id ORDER BY MAX(occurred_at) DESC, trace_id ASC"
+              )
+            ).rows.map((row) => row.id);
+            orders[name] = oracle;
+            const paged: string[] = [];
+            let cursor: string | null = null;
+            for (let page = 0; page < ids.length + 2; page += 1) {
+              // biome-ignore lint/performance/noAwaitInLoops: each page needs the previous page's cursor.
+              const result: Awaited<ReturnType<typeof listSpineCorrelations>> = await listSpineCorrelations(
+                "trace",
+                cursor ? { cursor, limit: 1 } : { limit: 1 }
+              );
+              paged.push(...result.summaries.map((summary) => String(summary.id ?? summary.trace_id)));
+              if (!(result.hasMore && result.nextCursor)) {
+                break;
+              }
+              cursor = result.nextCursor;
+            }
+            assert.deepEqual(paged, oracle, `${name}: limit 1 pages follow the database's order, each id once`);
+            for (const limit of [1, 3, 5]) {
+              // biome-ignore lint/performance/noAwaitInLoops: three first pages.
+              const first = await listSpineCorrelations("trace", { limit });
+              assert.deepEqual(
+                first.summaries.map((summary) => String(summary.id ?? summary.trace_id)),
+                oracle.slice(0, limit),
+                `${name}: first page, limit ${limit}`
+              );
+            }
+          }
+        );
+      } finally {
+        closeDb();
+      }
+    }
+    assert.notDeepEqual(orders["byte order"], orders["an ICU locale"], "the two collations order these ids differently, so the check can tell them apart");
+  });
+
+  test("a sparse head with fewer ids than the limit is answered by the full scan, which returns every id", async () => {
+    // Three traces and 300 events: with a first tier of 2 rows the tiers (2, 20, 200 rows) never reach a (limit + 1)th id,
+    // so only the last tier, which reads every row, can decide. It must run and return all three, with full totals.
+    initDb(":memory:");
+    try {
+      await withTemporaryPostgresDatabase(
+        {
+          closeConnections: closePostgresStorage,
+          connectionString: POSTGRES_URL as string,
+          databaseName: `dc_trace_sparse_${randomUUID().replaceAll("-", "")}`,
+        },
+        async (databaseUrl) => {
+          await initPostgresStorage({ backend: "postgres", databaseUrl });
+          await postgresQuery(
+            `INSERT INTO spine_events (event_id, event_type, occurred_at, recorded_at, scenario_id, trace_id, actor_type, actor_id,
+               object_type, object_id, status, data_json, version)
+             SELECT 'sparse_' || t || '_' || e, 'run.progress_reported',
+               to_char(timestamp '2026-06-01 00:00:00' + (t * 1000 + e) * interval '1 second', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+               '2026-06-01T00:00:00.000Z', 's', 'sparse_' || t, 'runtime', 'rt', 'run', 'o', 'in_progress', '{}'::jsonb, 'reference.spine.v1'
+             FROM generate_series(1, 3) t CROSS JOIN generate_series(1, 100) e`
+          );
+          const { listRecentCorrelationAggregates } = await import("../lib/postgres-spine.ts");
+          const pool = getPostgresPool();
+          const widths: unknown[] = [];
+          const original = pool.query.bind(pool);
+          (pool as unknown as { query: unknown }).query = (...args: unknown[]) => {
+            if (typeof args[0] === "string" && args[0].startsWith("WITH batch AS")) {
+              widths.push((args[1] as unknown[])[0]);
+            }
+            return (original as (...a: unknown[]) => unknown)(...args);
+          };
+          let rows: Awaited<ReturnType<typeof listRecentCorrelationAggregates>>;
+          try {
+            rows = await listRecentCorrelationAggregates("trace_id", 10, 2);
+          } finally {
+            (pool as unknown as { query: unknown }).query = original;
+          }
+          assert.deepEqual(widths, [2, 20, 200, null], "every tier ran, the last reading every row");
+          assert.deepEqual(
+            rows.map((row) => [row.id, row.event_count]),
+            [
+              ["sparse_3", 100],
+              ["sparse_2", 100],
+              ["sparse_1", 100],
+            ],
+            "all three traces, newest first, each with every one of its events"
+          );
+        }
+      );
+    } finally {
       closeDb();
     }
   });

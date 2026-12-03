@@ -70,6 +70,7 @@ import {
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { makeTemporaryDbPath } from "./helpers/temp-dir.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const CONNECTOR_ID = "https://registry.pdpp.dev/connectors/phantom-run-test";
 const MANIFEST = {
@@ -1305,13 +1306,7 @@ test("runWatchdogSettlements drains after an owner cancels a run", async (t) => 
 // spine terminal-event oracle needs to be real Postgres to exercise the
 // backend-specific branch.
 
-const RAW_POSTGRES_URL_PHANTOM_RUN = process.env.PDPP_TEST_POSTGRES_URL;
-const POSTGRES_URL_PHANTOM_RUN = dedicatedPostgresTestUrl(RAW_POSTGRES_URL_PHANTOM_RUN);
-if (RAW_POSTGRES_URL_PHANTOM_RUN && !POSTGRES_URL_PHANTOM_RUN) {
-  throw new Error(
-    "PDPP_TEST_POSTGRES_URL must target the dedicated loopback PostgreSQL test listener on 127.0.0.1:55447"
-  );
-}
+const POSTGRES_URL_PHANTOM_RUN = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 
 let phantomRunPostgresDbCounter = 0;
 function phantomRunPostgresDatabaseName(): string {

@@ -8,7 +8,7 @@
  * `package/manifests/*.json` bundle entries. An upgraded database holds them
  * the way c82718d4's registerConnector stored them: the row id is the
  * manifest's `connector_key`, and the JSON went through
- * `normalizeConnectorManifestForStorage`. Only the OCI fetch is replaced in
+ * the pre-retention declaration projection (`legacyStoredManifest`). Only the OCI fetch is replaced in
  * the scenarios; the install service, owner routes, registration, state,
  * ingest and read paths are the production ones.
  */
@@ -19,7 +19,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { normalizeConnectorManifestForStorage, registerConnector } from "../../server/auth.ts";
+import { registerConnector } from "../../server/auth.ts";
 import {
   type ConnectorCatalogEntry,
   createConnectorInstallService,
@@ -28,10 +28,12 @@ import {
 import { getDb } from "../../server/db.ts";
 import { startServer } from "../../server/index.ts";
 import { postgresQuery } from "../../server/postgres-storage.ts";
+import { snapshotContentAddressedSourceDeclarationFromLegacyConnectorManifest } from "../../server/source-declaration-legacy-collection.ts";
 import {
   createPostgresConnectorInstanceStore,
   createSqliteConnectorInstanceStore,
 } from "../../server/stores/connector-instance-store.ts";
+import { closeTestServer } from "./close-test-server.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const NOW = "2026-05-18T12:00:00.000Z";
@@ -51,9 +53,28 @@ export function legacyManifest(key: string): Record<string, unknown> {
   return JSON.parse(readFileSync(join(HERE, "..", "fixtures", "legacy-upgrade", `${key}.json`), "utf8"));
 }
 
-/** The manifest JSON c82718d4 left in `connectors.manifest`. */
+/** Publisher the pre-retention projection stamped on every legacy declaration (server/auth.ts). */
+const LEGACY_PROJECTION_PUBLISHER_ID = "https://pdpp.dev/reference-implementation";
+
+/**
+ * The manifest JSON c82718d4 left in `connectors.manifest`: the O-era manifest plus the
+ * declaration base projected from its provenance (`source.id = manifest_uri`). Built here
+ * rather than through the current normalizer, whose fresh-path rule refuses keys with no
+ * reviewed mapping, because an upgraded row was written by the earlier projection.
+ */
 export function legacyStoredManifest(key: string): Record<string, unknown> {
-  return normalizeConnectorManifestForStorage(legacyManifest(key)).storedManifest;
+  const manifest = legacyManifest(key);
+  // The O-era projection stored connector_id/connector_key as the canonical key and kept the URL as manifest_uri.
+  const stored: Record<string, unknown> = { ...manifest, connector_id: key, connector_key: key };
+  const provenance = typeof manifest.manifest_uri === "string" ? manifest.manifest_uri : String(manifest.connector_id);
+  return {
+    ...stored,
+    source_declaration: snapshotContentAddressedSourceDeclarationFromLegacyConnectorManifest(stored, {
+      connectorImplementationId: provenance,
+      publisherId: LEGACY_PROJECTION_PUBLISHER_ID,
+      sourceId: provenance,
+    }),
+  };
 }
 
 type InstanceStore = ReturnType<typeof createSqliteConnectorInstanceStore> | ReturnType<typeof createPostgresConnectorInstanceStore>;
@@ -112,16 +133,6 @@ export const postgresBackend: LegacyBackend = {
   },
 };
 
-export async function closeServer(server: TestServer): Promise<void> {
-  server.schedulerManager?.stop?.();
-  server.asServer.closeAllConnections();
-  server.rsServer.closeAllConnections();
-  await Promise.allSettled([
-    new Promise<void>((resolve) => server.asServer.close(() => resolve())),
-    new Promise<void>((resolve) => server.rsServer.close(() => resolve())),
-  ]);
-}
-
 // biome-ignore lint/suspicious/noExplicitAny: response bodies are asserted field by field in the tests.
 export async function fetchJson(url: string, init: RequestInit = {}): Promise<{ body: any; status: number }> {
   const response = await fetch(url, init);
@@ -174,13 +185,13 @@ export async function withLegacyServer(
     serverOptions?: Record<string, unknown> | undefined;
     service?: InstallService | undefined;
   },
-  body: (urls: LegacyUrls) => Promise<void>
+  body: (urls: LegacyUrls, server: TestServer) => Promise<void>
 ): Promise<void> {
   const server = (await startServer({
     asPort: 0,
     ...(options.service ? { connectorInstallService: options.service } : {}),
-    ...(options.serverOptions ?? {}),
     dbPath: ":memory:",
+    ...(options.serverOptions ?? {}),
     quiet: true,
     reconcilePolyfillManifests: false,
     rsPort: 0,
@@ -190,9 +201,9 @@ export async function withLegacyServer(
   })) as TestServer;
   try {
     const asUrl = `http://localhost:${server.asPort}`;
-    await body({ asUrl, ownerToken: await issueOwnerToken(asUrl), rsUrl: `http://localhost:${server.rsPort}` });
+    await body({ asUrl, ownerToken: await issueOwnerToken(asUrl), rsUrl: `http://localhost:${server.rsPort}` }, server);
   } finally {
-    await closeServer(server);
+    await closeTestServer(server);
   }
 }
 
@@ -336,6 +347,97 @@ export function fakeCatalogFor(profile: Row): {
       writeFileSync(join(root, "provenance.json"), "{}\n");
     },
   };
+}
+
+export async function assertBootReconcilesMissingInstall(
+  backend: LegacyBackend,
+  dataDir: string,
+  databaseUrl?: string
+): Promise<void> {
+  const serverOptions = backend.name === "sqlite" ? { dbPath: join(dataDir, "upgrade.db") } : {};
+  mkdirSync(dataDir, { recursive: true });
+  let downloads = 0;
+  let offline = true;
+  let releaseDownload: (() => void) | undefined;
+  let markDownloadStarted: (signal: AbortSignal) => void = () => assert.fail("download observer was not initialized");
+  const downloadStarted = new Promise<AbortSignal>((resolve) => {
+    markDownloadStarted = resolve;
+  });
+  const catalog = fakeCatalogFor(catalogGithubProfile());
+  const store = createFileConnectorInstallStore(dataDir);
+  const service = createConnectorInstallService({
+    catalogLoader: async () => [catalog.entry],
+    dataDir,
+    installArtifact: async (root, _entry, signal) => {
+      downloads += 1;
+      if (offline) {
+        await new Promise<void>((resolve) => {
+          releaseDownload = resolve;
+          signal.addEventListener("abort", () => resolve(), { once: true });
+          markDownloadStarted(signal);
+        });
+        throw new TypeError("fetch failed");
+      }
+      catalog.installArtifact(root);
+    },
+    installTimeoutMs: 5000,
+    registerManifest: (manifest) => registerConnector(manifest),
+    store,
+  });
+  const ownerSubjectId = "owner_local";
+  await withLegacyServer({ backend, databaseUrl, serverOptions, service }, async () => {
+    await backend.insertConnector("github", JSON.stringify(legacyStoredManifest("github")));
+    const instances = backend.instanceStore();
+    await instances.upsert({
+      connectorId: "github",
+      connectorInstanceId: "cin_github_reconcile",
+      createdAt: NOW,
+      displayName: "Previous GitHub connection",
+      ownerSubjectId,
+      sourceBinding: { account_hint: "legacy" },
+      sourceBindingKey: "legacy",
+      sourceKind: "account",
+      updatedAt: NOW,
+    });
+    await instances.updateStatus("cin_github_reconcile", { status: "paused", updatedAt: NOW });
+  });
+  await withLegacyServer({ backend, databaseUrl, serverOptions, service }, async ({ asUrl }, server) => {
+    const signal = await downloadStarted;
+    try {
+      assert.equal(signal.aborted, false, "startup returned while the install was still pending");
+      assert.ok(server.schedulerManager, "the scheduler is available while the install is pending");
+      assert.ok(server.controller.inspectConnectorImplementations);
+      const states = await server.controller.inspectConnectorImplementations([{ connectorId: "github" }]);
+      assert.equal(states.get("github"), "restoring");
+      const list = await fetchJson(`${asUrl}/_ref/connectors?limit=50`);
+      assert.equal(list.status, 200);
+      const row = list.body.data.find((item: Row) => item.connector_instance_id === "cin_github_reconcile");
+      assert.deepEqual(row?.connector_implementation, { connector_id: "github", state: "restoring" });
+      assert.equal(await store.getActive("github"), null);
+      assert.equal(downloads, 1, "try the verified install once during an offline boot");
+    } finally {
+      releaseDownload?.();
+      await server.startupConnectorInstallReconciliationDone;
+    }
+    const list = await fetchJson(`${asUrl}/_ref/connectors?limit=50`);
+    assert.equal(list.status, 200);
+    const row = list.body.data.find((item: Row) => item.connector_instance_id === "cin_github_reconcile");
+    assert.deepEqual(row?.connector_implementation, { connector_id: "github", state: "not_installed" });
+  });
+  // Simulate a stop after publishing the artifact but before writing the active record.
+  catalog.installArtifact(join(dataDir, "connectors", "github", catalog.entry.digest));
+  offline = false;
+  await withLegacyServer({ backend, databaseUrl, serverOptions, service }, async (_urls, server) => {
+    await server.startupConnectorInstallReconciliationDone;
+    assert.equal((await store.getActive("github"))?.digest, catalog.entry.digest);
+    assert.equal((await backend.instanceStore().get("cin_github_reconcile"))?.status, "paused");
+    assert.equal(downloads, 2, "retry on the next start");
+  });
+  await withLegacyServer({ backend, databaseUrl, serverOptions, service }, async (_urls, server) => {
+    await server.startupConnectorInstallReconciliationDone;
+    assert.equal((await store.getActive("github"))?.digest, catalog.entry.digest);
+    assert.equal(downloads, 2, "keep an existing install on subsequent starts");
+  });
 }
 
 /** The checked-in 0.5.1 github profile: the same 7 streams as the c82718d4 0.5.0 manifest. */

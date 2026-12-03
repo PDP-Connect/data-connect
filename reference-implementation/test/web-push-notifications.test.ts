@@ -38,6 +38,7 @@ import {
   shouldFanoutAssistanceProgress,
   WEB_PUSH_SEND_TIMEOUT_MS,
 } from "../server/web-push-notifications.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 // `web-push` (the npm package) has no bundled types and no `@types/web-push`
 // is installed. Declared here, test-file-local, covering only the members
@@ -1226,10 +1227,10 @@ test("SQLite WebPushSubscriptionStore persists owner-scoped subscription state",
 });
 
 test("Postgres WebPushSubscriptionStore conforms when PDPP_TEST_POSTGRES_URL is set", {
-  skip: !process.env.PDPP_TEST_POSTGRES_URL,
+  skip: !configuredPostgresTestUrl,
 }, async () => {
   const endpointPattern = "https://push.example.invalid/sub/postgres-%";
-  const databaseUrl = process.env.PDPP_TEST_POSTGRES_URL;
+  const databaseUrl = configuredPostgresTestUrl;
   assert.ok(databaseUrl, "Postgres conformance test requires PDPP_TEST_POSTGRES_URL");
   await initPostgresStorage({ backend: "postgres", databaseUrl });
   try {
@@ -1644,6 +1645,7 @@ test("POST /_ref/web-push/test returns 503 when VAPID is unconfigured", async ()
         privateKey: null,
         publicKey: null,
         subject: "mailto:test@example.invalid",
+        unavailableCause: "not_configured",
         unavailableReason: "VAPID public/private keys are not configured",
       },
       webPushSubscriptionStore: createMemoryWebPushSubscriptionStore(),
@@ -1709,7 +1711,7 @@ test("manual browser verification (manual_action) classifies as external, not se
     runId: "run_verify",
   });
   assert.equal(payload.interaction_sensitivity, "external");
-  assert.equal(payload.body, "A connector needs you to take an action.");
+  assert.equal(payload.body, "Open DataConnect to continue this sync.");
   const serialized = JSON.stringify(payload);
   for (const forbidden of ["provider.example", "verify"]) {
     // "verify" appears in the run id segment; check the body only.
@@ -1734,7 +1736,7 @@ test("re-consent kind defaults to secret and produces no connector copy", () => 
     runId: "run_reconsent",
   });
   assert.equal(payload.interaction_sensitivity, "secret");
-  assert.equal(payload.body, "A connector needs owner input.");
+  assert.equal(payload.body, "Open DataConnect to continue this sync.");
   assert.equal(JSON.stringify(payload).includes("ABCDE"), false);
 });
 
