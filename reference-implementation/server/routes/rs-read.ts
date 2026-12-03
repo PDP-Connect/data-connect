@@ -398,7 +398,7 @@ export interface MountRsReadContext {
   ensureRequestId: (res: unknown) => string;
   finalizeCanonicalEnvelope: (payload: unknown, req: unknown) => unknown;
   getConnectorFreshnessEvidence: (args: {
-    grant?: GrantLike | null;
+    connectionIds?: readonly string[] | null;
     storageBinding: StorageBindingLike;
     manifest: ManifestLike;
   }) => Promise<unknown>;
@@ -1293,7 +1293,8 @@ export function mountRsSchema(app: AppLike, ctx: MountRsReadContext): void {
 interface StreamsListPlan {
   dependencies: Record<string, unknown>;
   operationInput: Record<string, unknown>;
-  streamListFreshnessEvidence: unknown;
+  /** Run evidence for one stream, judged by the connections that stream's records come from. */
+  streamFreshnessEvidence: (streamName: string) => Promise<unknown>;
 }
 
 function hasExplicitOwnerConnectorScope(query: Readonly<Record<string, unknown>>): boolean {
@@ -1445,7 +1446,7 @@ async function buildStreamsListOwnerPlan(
         actor: { kind: "owner", subject_id: tokenInfo.subject_id || null },
         connection_id: resolveRequestConnectionId(req.query),
       },
-      streamListFreshnessEvidence: null,
+      streamFreshnessEvidence: async () => null,
     };
   }
 
@@ -1467,7 +1468,7 @@ async function buildStreamsListOwnerPlan(
       actor: { kind: "owner", subject_id: tokenInfo.subject_id || null },
       connection_id: resolveRequestConnectionId(req.query),
     },
-    streamListFreshnessEvidence,
+    streamFreshnessEvidence: async () => streamListFreshnessEvidence,
   };
 }
 
@@ -1480,11 +1481,10 @@ async function buildStreamsListClientPlan(
   // biome-ignore lint/style/useDestructuring: Explicit property or positional access documents this compatibility boundary.
   const grant = tokenInfo.grant;
   const grantResolved = await ctx.resolveGrantManifest(tokenInfo, ctx.opts);
-  const streamListFreshnessEvidence = await ctx.getConnectorFreshnessEvidence({
-    grant: grant ?? null,
-    manifest: grantResolved.manifest,
-    storageBinding: grantResolved.storageBinding,
-  });
+  // Connections each stream's records were resolved from, after the grant's
+  // closed instance_ids and any request-time connection_id. Freshness uses the
+  // same set, so a stream never shows another connection's run.
+  const connectionIdsByStream = new Map<string, string[]>();
   const streamCountLimit = Array.isArray(grant?.streams) ? grant.streams.length : null;
   queryContext.sourceDescriptor = grantResolved.source;
   queryContext.queryData.stream_count_limit = streamCountLimit;
@@ -1520,7 +1520,13 @@ async function buildStreamsListClientPlan(
                 // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
                 streamName: streamGrant?.name || null,
               })
-            ),
+            ).then((resolvedBindings) => {
+              connectionIdsByStream.set(
+                streamGrant?.name || "",
+                resolvedBindings.map((binding) => binding.connectorInstanceId)
+              );
+              return resolvedBindings;
+            }),
         });
       },
     },
@@ -1534,7 +1540,12 @@ async function buildStreamsListClientPlan(
       },
       connection_id: resolveRequestConnectionId(req.query),
     },
-    streamListFreshnessEvidence,
+    streamFreshnessEvidence: (streamName) =>
+      ctx.getConnectorFreshnessEvidence({
+        connectionIds: connectionIdsByStream.get(streamName) ?? [],
+        manifest: grantResolved.manifest,
+        storageBinding: grantResolved.storageBinding,
+      }),
   };
 }
 
@@ -1586,7 +1597,7 @@ export function mountRsStreamsList(app: AppLike, ctx: MountRsReadContext): void 
           tokenInfo.pdpp_token_kind === "owner"
             ? await buildStreamsListOwnerPlan(ctx, req, queryContext, tokenInfo)
             : await buildStreamsListClientPlan(ctx, req, queryContext, tokenInfo);
-        const { operationInput, dependencies, streamListFreshnessEvidence } = plan;
+        const { operationInput, dependencies, streamFreshnessEvidence } = plan;
 
         const result = await executeStreamsList(
           operationInput as unknown as StreamsListInput,
@@ -1611,13 +1622,15 @@ export function mountRsStreamsList(app: AppLike, ctx: MountRsReadContext): void 
         });
 
         const streamsListBody: Record<string, unknown> = {
-          data: result.streams.map((summary) => ({
-            ...summary,
-            freshness: ctx.buildConnectorAwareFreshness(
-              streamListFreshnessEvidence,
-              ((summary as unknown as Record<string, unknown>).last_updated as string | null) || null
-            ),
-          })),
+          data: await Promise.all(
+            result.streams.map(async (summary) => ({
+              ...summary,
+              freshness: ctx.buildConnectorAwareFreshness(
+                await streamFreshnessEvidence((summary as unknown as Record<string, unknown>).name as string),
+                ((summary as unknown as Record<string, unknown>).last_updated as string | null) || null
+              ),
+            }))
+          ),
           has_more: false,
           object: "list",
         };

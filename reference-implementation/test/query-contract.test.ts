@@ -1192,6 +1192,82 @@ test("schema discovery and stream list derive current freshness from connector r
   );
 });
 
+test("a grant shows each stream the last sync of that stream's own connection", async () => {
+  await withHarness(
+    async ({ asUrl, rsUrl, spotifyManifest }) => {
+      const connectorId = spotifyManifest.connector_id;
+      const ownerSubject = "freshness_scope_owner";
+      const connectionA = "cin_freshness_scope_a";
+      const connectionB = "cin_freshness_scope_b";
+      for (const [connectorInstanceId, displayName] of [
+        [connectionA, "Spotify A"],
+        [connectionB, "Spotify B"],
+      ] as const) {
+        await materializeConnection({ connectorId, connectorInstanceId, displayName, ownerSubjectId: ownerSubject });
+      }
+      const bAt = new Date(Date.now() - 120_000).toISOString();
+      const aAt = new Date(Date.now() - 60_000).toISOString();
+      await emitSyntheticRun({
+        connectorId,
+        connectorInstanceId: connectionB,
+        occurredAt: bAt,
+        runId: "run_scope_b",
+        status: "succeeded",
+      });
+      await emitSyntheticRun({
+        connectorId,
+        connectorInstanceId: connectionA,
+        occurredAt: aAt,
+        runId: "run_scope_a",
+        status: "succeeded",
+      });
+      const grantFor = (streams: JsonObject[]) =>
+        approveGrant(asUrl, ownerSubject, {
+          access_mode: "continuous",
+          client_id: "longview",
+          purpose_code: "https://pdpp.dev/purpose/analytics",
+          purpose_description: "per-stream freshness scope test",
+          source: { id: spotifyManifest.source.id, kind: "connector" },
+          streams,
+        });
+      const attempted = (rows: JsonObject[], name: string) =>
+        rows.find((row) => row.name === name)?.freshness?.last_attempted_at;
+
+      // Different connections per stream: top_artists only on B, saved_tracks only on A.
+      const split = await grantFor([
+        { fields: ["id", "name"], instance_ids: [connectionB], name: "top_artists" },
+        { fields: ["id"], instance_ids: [connectionA], name: "saved_tracks" },
+      ]);
+      assert.ok(split.token, JSON.stringify(split));
+      const list = await fetchJson(`${rsUrl}/v1/streams`, { headers: { Authorization: `Bearer ${split.token}` } });
+      assert.equal(list.status, 200);
+      assert.equal(attempted(list.body.data, "top_artists"), bAt);
+      assert.equal(attempted(list.body.data, "saved_tracks"), aAt);
+      const discovery = await fetchJson(`${rsUrl}/v1/connectors`, {
+        headers: { Authorization: `Bearer ${split.token}` },
+      });
+      assert.equal(discovery.status, 200);
+      assert.equal(attempted(discovery.body.data[0].streams, "top_artists"), bAt);
+      assert.equal(attempted(discovery.body.data[0].streams, "saved_tracks"), aAt);
+      const detail = await fetchJson(`${rsUrl}/v1/streams/top_artists`, {
+        headers: { Authorization: `Bearer ${split.token}` },
+      });
+      assert.equal(detail.status, 200);
+      assert.equal(detail.body.freshness.last_attempted_at, bAt);
+
+      // Request-time connection_id narrows a stream granted on both connections.
+      const both = await grantFor([{ fields: ["id", "name"], instance_ids: [connectionA, connectionB], name: "top_artists" }]);
+      assert.ok(both.token, JSON.stringify(both));
+      const narrowed = await fetchJson(`${rsUrl}/v1/streams?connection_id=${connectionB}`, {
+        headers: { Authorization: `Bearer ${both.token}` },
+      });
+      assert.equal(narrowed.status, 200);
+      assert.equal(attempted(narrowed.body.data, "top_artists"), bAt);
+    },
+    { mutateManifest: addTestRefreshPolicy }
+  );
+});
+
 test("stream metadata marks stale freshness when the latest connector attempt failed", async () => {
   await withHarness(
     async ({ asUrl, rsUrl, spotifyManifest }) => {

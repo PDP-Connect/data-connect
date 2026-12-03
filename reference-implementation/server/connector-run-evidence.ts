@@ -55,6 +55,8 @@ export async function getLatestRunSummaryAmongConnections(
   status: string | null,
   connectorInstanceIds: readonly string[]
 ): Promise<{ last_at: string; status: string } | null> {
+  // One query per connection: the spine filter takes a single instance id, and a
+  // grant names few connections, so a multi-id filter is not worth a new code path.
   const summaries = await Promise.all(
     connectorInstanceIds.map((id) => getLatestConnectorRunSummary(connectorId, status, id))
   );

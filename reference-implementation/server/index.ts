@@ -244,6 +244,7 @@ import {
   buildConnectorSchemaItem,
   buildStreamMetadataEntry,
   getConnectorFreshnessEvidence,
+  getStreamFreshnessEvidenceByStream,
   listSubjectVisibleStreamSummaries,
 } from "./connector-schema-builder.ts";
 import {
@@ -4376,11 +4377,6 @@ async function getVisibleStreamFreshness({
     tokenInfo?.pdpp_token_kind === "owner"
       ? null
       : ((tokenInfo?.grant as Record<string, unknown> | null | undefined) ?? null);
-  const freshnessEvidence = await getConnectorFreshnessEvidence({
-    grant,
-    manifest,
-    storageBinding,
-  });
   const grantStreams = Array.isArray(grant?.streams) ? (grant.streams as Record<string, unknown>[]) : [];
   if (grant && !grantStreams.some((entry) => entry.name === stream)) {
     throw Object.assign(new Error(`Stream '${stream}' not in grant`), {
@@ -4400,7 +4396,13 @@ async function getVisibleStreamFreshness({
     storageBinding,
   });
   const summary = summaries.find((entry) => entry.name === stream);
-  return buildConnectorAwareFreshness(freshnessEvidence, (summary?.last_updated as string | null | undefined) || null);
+  const freshnessFor = await getStreamFreshnessEvidenceByStream({
+    grant: grant ? { ...grant, streams: grantStreams.filter((entry) => entry.name === stream) } : null,
+    manifest,
+    ownerSubjectId: ownerSubjectIdForBindings(tokenInfo),
+    storageBinding,
+  });
+  return buildConnectorAwareFreshness(freshnessFor(stream), (summary?.last_updated as string | null | undefined) || null);
 }
 
 // ─── AS App ─────────────────────────────────────────────────────────────────
