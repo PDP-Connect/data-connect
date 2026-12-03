@@ -647,6 +647,64 @@ peopleTest("console-hybrid-search-bearer-belongs-to-caller", async () => {
 	assert.equal(subject, B().subject, "hybrid search used another person's bearer");
 });
 
+// Each downstream stub records the effect the shared admin bearer authorizes.
+// A future admin check must refuse B before that effect (or the secret) reaches B.
+async function assertInstallAdminOnly(path: string, invoke: () => Promise<unknown>): Promise<void> {
+	assert.equal(A().admin, true, "control: A is an admin");
+	assert.equal(B().admin, false, "control: B is not an admin");
+	const own = await asB().as("/_ref/connections");
+	assert.equal(own.status, 200, "control: B has a working signed-in session");
+	consoleHarness.ownerToken.clearOwnerToken();
+	await consoleHarness.asRequest("A", () => consoleHarness.ownerToken.getOwnerToken());
+	const originalFetch = globalThis.fetch;
+	let bearer: string | undefined;
+	let changed = false;
+	globalThis.fetch = async (input, init) => {
+		const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+		if (url.origin === world.rsUrl && url.pathname === path) {
+			bearer = new Headers(init?.headers).get("authorization")?.replace(/^Bearer /, "");
+			changed = true;
+			return Response.json({ data: { password: "fixture-secret", enabled: true, startMinimized: true }, revision: "next" });
+		}
+		return originalFetch(input, init);
+	};
+	let result: unknown;
+	let error: unknown;
+	try { result = await consoleHarness.asRequest("B", invoke); } catch (caught) { error = caught; }
+	finally { globalThis.fetch = originalFetch; consoleHarness.ownerToken.clearOwnerToken(); }
+	if (changed) {
+		assert.ok(bearer, "control: the request carried a bearer");
+		const token = await introspect(bearer);
+		assert.equal(token.active, true, "control: the outbound bearer is active");
+		assert.equal(token.subject_id, A().subject, "control: the warmed bearer belongs to A");
+	}
+	assert.equal(changed, false, "non-admin reached the install-wide operation");
+	assert.notEqual(result, "fixture-secret", "non-admin saw the installer credential");
+	const status = error && typeof error === "object" && "status" in error ? Number(error.status) : result && typeof result === "object" && "status" in result ? Number(result.status) : null;
+	assert.ok(status !== null && [401, 403, 404].includes(status), "non-admin must be refused with an authorization status");
+}
+
+peopleTest("console-credential-reveal-requires-admin", async () => {
+	const client = await import(new URL("owner-credential-client.ts", consoleLibUrl).href) as { revealOwnerCredential: () => Promise<string> };
+	await assertInstallAdminOnly("/v1/owner/credential/reveal", () => client.revealOwnerCredential());
+});
+peopleTest("console-connector-install-requires-admin", async () => {
+	const client = await import(new URL("connector-install-client.ts", consoleLibUrl).href) as { uninstallConnector: (key: string) => Promise<void> };
+	await assertInstallAdminOnly("/v1/owner/connector-install/uninstall", () => client.uninstallConnector("fixture"));
+});
+peopleTest("console-reachability-requires-admin", async () => {
+	const client = await import(new URL("../settings/reachability-forward.ts", consoleLibUrl).href) as { forwardReachability: (path: string, body: Record<string, unknown>) => Promise<unknown> };
+	await assertInstallAdminOnly("/v1/owner/reachability/enable", () => client.forwardReachability("/enable", { enabled: true }));
+});
+peopleTest("console-app-config-requires-admin", async () => {
+	const client = await import(new URL("app-config-client.ts", consoleLibUrl).href) as { patchAppConfig: (patch: { field: "startMinimized"; value: boolean }, revision: string) => Promise<unknown> };
+	await assertInstallAdminOnly("/v1/owner/app-config", () => client.patchAppConfig({ field: "startMinimized", value: true }, "current"));
+});
+peopleTest("console-autostart-requires-admin", async () => {
+	const client = await import(new URL("autostart-client.ts", consoleLibUrl).href) as { setAutostart: (enabled: boolean) => Promise<unknown> };
+	await assertInstallAdminOnly("/v1/owner/autostart", () => client.setAutostart(true));
+});
+
 // P2. Consent resolves the configured install owner, not the person signed in.
 // Review and approval are separate handlers, so each is asserted on its own:
 // fixing the review alone must not turn this green.

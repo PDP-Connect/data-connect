@@ -201,6 +201,41 @@
 			"slice": "S2 lane 2",
 			"status": "known_red"
 		},
+		"console-credential-reveal-requires-admin": {
+			"failsWith": "non-admin reached the install-wide operation",
+			"file": "people-risks.test.ts",
+			"reason": "The cached admin bearer lets a non-admin reveal the installer credential.",
+			"slice": "S3",
+			"status": "known_red"
+		},
+		"console-connector-install-requires-admin": {
+			"failsWith": "non-admin reached the install-wide operation",
+			"file": "people-risks.test.ts",
+			"reason": "The cached admin bearer lets a non-admin change installed connectors.",
+			"slice": "S3",
+			"status": "known_red"
+		},
+		"console-reachability-requires-admin": {
+			"failsWith": "non-admin reached the install-wide operation",
+			"file": "people-risks.test.ts",
+			"reason": "The cached admin bearer lets a non-admin change remote access.",
+			"slice": "S3",
+			"status": "known_red"
+		},
+		"console-app-config-requires-admin": {
+			"failsWith": "non-admin reached the install-wide operation",
+			"file": "people-risks.test.ts",
+			"reason": "The cached admin bearer lets a non-admin change app settings.",
+			"slice": "S3",
+			"status": "known_red"
+		},
+		"console-autostart-requires-admin": {
+			"failsWith": "non-admin reached the install-wide operation",
+			"file": "people-risks.test.ts",
+			"reason": "The cached admin bearer lets a non-admin change autostart.",
+			"slice": "S3",
+			"status": "known_red"
+		},
 		"webhook-transport-removal-window": {
 			"failsWith": "multiple workers sent the same delivery",
 			"file": "people-access-fence.test.ts",
