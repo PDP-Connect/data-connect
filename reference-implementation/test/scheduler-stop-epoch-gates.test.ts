@@ -7,7 +7,7 @@
 // `scheduler-stop-epoch.test.ts` and `scheduler-stop-epoch-attempts.test.ts`
 // cover launching attempts. These tests cover everything the dispatch writes
 // BEFORE a launch: the pre-run gate's skip records (unresolved attention,
-// automation policy, readiness, needs-human, exhausted or disabled grant), the
+// automation policy, readiness, needs-human), the
 // governor's back-off and gave_up announcements, and the escalations those raise.
 // All of them are side effects of the dispatch, so none may happen once the
 // scheduler is stopped or the schedule is disabled, and a decision that is
@@ -38,7 +38,6 @@ import type {
   SchedulerReadinessResult,
   UnresolvedAttentionEvidence,
 } from "../runtime/scheduler-domain-types.ts";
-import { closeDb, initDb } from "../server/db.ts";
 import type { SchedulerRunHistoryRecord } from "../server/stores/scheduler-store.ts";
 import {
   buildConnectorSchedule,
@@ -53,7 +52,6 @@ import {
   type ScheduleRow,
   type SchedulerOptions,
   type ScheduleSpec,
-  writeConnector,
 } from "./helpers/scheduler-stop-harness.ts";
 
 type EscalationInfo = Parameters<HumanRequiredStateEscalationHandler>[0];
@@ -194,99 +192,6 @@ for (const gateCase of GATE_CASES) {
   }
 }
 
-// ── grant-state gate ───────────────────────────────────────────────────────
-
-// One interval of the schedule below; the clock is moved by exactly this much.
-const INTERVAL_MS = 60_000;
-
-for (const how of ["stop", "disable"] as const) {
-  test(`an exhausted single_use grant: ${how === "stop" ? "stop()" : "a disable"} before its skip is committed records nothing, and the next valid tick records it`, HANG_GUARD, async (t) => {
-    initDb(":memory:");
-    // One clock for the whole test: a second tick is due one interval after the
-    // run that consumed the grant, and the interval timer and the dispatch
-    // cadence both follow this clock.
-    mock.timers.enable({ apis: ["Date", "setInterval"], now: Date.now() });
-    t.after(() => mock.timers.reset());
-    const connector = writeConnector(t, "succeed");
-    const grantConsumed = deferred<void>();
-    const readEntered = deferred<void>();
-    const readGate = deferred<void>();
-    const skipRecorded = deferred<void>();
-    let row: ScheduleRow = { enabled: true };
-    let parkNextRead = false;
-    const { completed, scheduler } = directScheduler(
-      connector.connectorPath,
-      buildStore(undefined, {
-        getSchedule: async () => {
-          if (parkNextRead) {
-            parkNextRead = false;
-            readEntered.resolve();
-            await readGate.promise;
-          }
-          return row;
-        },
-      }),
-      {
-        onRunComplete: (record) => {
-          if (record.status === "succeeded") {
-            grantConsumed.resolve();
-          }
-          if (record.status === "skipped") {
-            skipRecorded.resolve();
-          }
-        },
-      },
-      { grantAccessMode: "single_use", intervalMs: INTERVAL_MS }
-    );
-    t.after(() => scheduler.stop());
-    t.after(() => closeDb());
-
-    scheduler.start();
-    await grantConsumed.promise;
-    await drain();
-    assert.equal(connector.starts(), 1);
-
-    // The second tick finds the grant exhausted and must validate its skip: it
-    // parks on the schedule read, and nothing is recorded meanwhile.
-    parkNextRead = true;
-    mock.timers.tick(INTERVAL_MS);
-    await Promise.race([readEntered.promise, skipRecorded.promise]);
-    assert.deepEqual(
-      completed.map((record) => record.status),
-      ["succeeded"],
-      "an exhausted-grant skip waits for the dispatch to be validated"
-    );
-    if (how === "stop") {
-      scheduler.stop();
-    } else {
-      row = { enabled: false };
-    }
-    readGate.resolve();
-    await drain();
-
-    assert.deepEqual(
-      completed.map((record) => record.status),
-      ["succeeded"],
-      "an exhausted-grant skip is a side effect of the dispatch and needs it to be valid"
-    );
-
-    row = { enabled: true };
-    if (how === "stop") {
-      scheduler.start();
-    } else {
-      mock.timers.tick(INTERVAL_MS);
-    }
-    await eventOrQuiet(skipRecorded.promise);
-
-    assert.deepEqual(
-      completed.map((record) => record.status),
-      ["succeeded", "skipped"]
-    );
-    assert.equal(completed[1]?.error, "single_use grant already consumed");
-    assert.equal(connector.starts(), 1, "the exhausted grant never launches the connector again");
-  });
-}
-
 // ── pre-run gates and governor: a decision holds its effects ───────────────
 
 function gateHarness(
@@ -297,10 +202,7 @@ function gateHarness(
   } = {}
 ) {
   const runtime: PreRunGateRuntimeState = {
-    disabledGrantFailures: new Map(),
-    exhaustedGrants: new Set(),
     notifiedAttentionSkips: new Map(),
-    notifiedDisabledGrantFailures: new Set(),
     notifiedNeedsHumanSkips: new Set(),
     notifiedNotReadySkips: new Map(),
   };
@@ -342,7 +244,7 @@ const KEY = INSTANCE_ID;
 // Each gate's skip decision holds its record, announce-once mark and escalation
 // until it is committed. `decide` takes the decision; `marks` counts the
 // announce-once marks it leaves; `silentAfter` is whether deciding again, after
-// the commit, is silent (the exhausted-grant gate announces every time).
+// the commit, is silent.
 interface HoldingCase {
   readonly decide: (h: ReturnType<typeof gateHarness>) => Promise<GateDecision> | GateDecision;
   readonly escalates?: boolean;
@@ -385,20 +287,6 @@ const HOLDING_CASES: readonly HoldingCase[] = [
     inputs: { needsHuman: true },
     marks: (h) => h.runtime.notifiedNeedsHumanSkips.size,
     name: "needs-human",
-    silentAfter: true,
-  },
-  {
-    decide: (h) => h.gate.gateGrantState(CONNECTOR_ID, INSTANCE_ID, "single_use"),
-    marks: () => 0,
-    name: "exhausted single_use grant",
-    setup: (h) => h.runtime.exhaustedGrants.add(INSTANCE_ID),
-    silentAfter: false,
-  },
-  {
-    decide: (h) => h.gate.gateGrantState(CONNECTOR_ID, INSTANCE_ID, "continuous"),
-    marks: (h) => h.runtime.notifiedDisabledGrantFailures.size,
-    name: "disabled grant",
-    setup: (h) => h.runtime.disabledGrantFailures.set(INSTANCE_ID, "grant_revoked"),
     silentAfter: true,
   },
 ];
@@ -842,10 +730,7 @@ test("a governor batch cut short by an observer's stop() emits no more, and the 
 
 test("a gate evaluation abandoned before it resolved cannot reset the announce-once state a newer evaluation committed", async () => {
   const runtime: PreRunGateRuntimeState = {
-    disabledGrantFailures: new Map(),
-    exhaustedGrants: new Set(),
     notifiedAttentionSkips: new Map(),
-    notifiedDisabledGrantFailures: new Set(),
     notifiedNeedsHumanSkips: new Set(),
     notifiedNotReadySkips: new Map(),
   };
