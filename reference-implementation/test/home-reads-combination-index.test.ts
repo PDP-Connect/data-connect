@@ -12,6 +12,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import type { Client } from "pg";
 
 import { type AppHistoryInput, readAppReadingProjection } from "../lib/app-history.ts";
 import type { AppAccessEventRow } from "../lib/app-access.ts";
@@ -47,6 +48,14 @@ const ALL_TIME: AppHistoryInput = { first: "0001-01-01", last: "9999-12-30", off
 const SPINE_INDEXES = SPINE_HOME_READ_INDEXES.map((index) => index.name);
 const SKIP_SCAN = /WITH RECURSIVE combos/;
 const UNIQUE_BUILD_FAILURE = /could not create unique index|duplicate key/;
+
+function deferredSignal(): { promise: Promise<void>; resolve: () => void } {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
 
 // Three owners' worth of shapes in one install: `owner` (the person read for), `other` (another person with a grant on
 // the same app), and events with no grant, app or person at all.
@@ -366,6 +375,9 @@ if (configuredPostgresTestUrl) {
       async (databaseUrl) => {
         await initPostgresStorage({ backend: "postgres", databaseUrl });
         await postgresQuery(SEED);
+        // Learn the expected definitions on this database before deliberately breaking its schema.
+        await runPostgresRunHistoryIndexMaintenance();
+        await postgresQuery(`DROP INDEX ${SPINE_INDEXES.join(", ")}`);
         // The two run-history indexes come first in the build order; both read this column, so both fail to build.
         await postgresQuery("ALTER TABLE run_history RENAME COLUMN connector_instance_id TO connector_instance_id_moved");
         const lines: string[] = [];
@@ -553,6 +565,99 @@ if (configuredPostgresTestUrl) {
           assert.equal(probes, 1, "the read joined the probe the build started");
         } finally {
           __setReadPathIndexProbeHookForTest(null);
+        }
+      }
+    );
+  });
+
+  test("a probe from a closed storage session cannot publish after storage reopens", async () => {
+    await withTemporaryPostgresDatabase(
+      {
+        closeConnections: closePostgresStorage,
+        connectionString: configuredPostgresTestUrl as string,
+        databaseName: `dc_home_idx_${randomUUID().replaceAll("-", "")}`,
+      },
+      async (databaseUrl) => {
+        await initPostgresStorage({ backend: "postgres", databaseUrl });
+        __forgetReadPathIndexDefinitionsForTest();
+        const started = deferredSignal();
+        const resume = deferredSignal();
+        const ended = deferredSignal();
+        let probeStarted = false;
+        __setReadPathIndexProbeHookForTest(async (client) => {
+          (client as Client).once("end", ended.resolve);
+          probeStarted = true;
+          started.resolve();
+          await resume.promise;
+        });
+        try {
+          assert.equal(await isPostgresReadIndexValid(SERVED_COMBINATION_INDEX_NAME), false);
+          await started.promise;
+          await closePostgresStorage();
+          await initPostgresStorage({ backend: "postgres", databaseUrl });
+          assert.equal(__readPathIndexProbeStateForTest().inFlight, false, "the new storage session does not join the old probe");
+          resume.resolve();
+          await ended.promise;
+          await new Promise((resolve) => setImmediate(resolve));
+          assert.equal(__readPathIndexProbeStateForTest().known, false, "the old probe did not publish definitions");
+        } finally {
+          __setReadPathIndexProbeHookForTest(null);
+          resume.resolve();
+          if (probeStarted) {
+            await ended.promise;
+          }
+        }
+      }
+    );
+  });
+
+  test("a completed probe drops its database connection if graceful close stalls", async (context) => {
+    await withTemporaryPostgresDatabase(
+      {
+        closeConnections: closePostgresStorage,
+        connectionString: configuredPostgresTestUrl as string,
+        databaseName: `dc_home_idx_${randomUUID().replaceAll("-", "")}`,
+      },
+      async (databaseUrl) => {
+        await initPostgresStorage({ backend: "postgres", databaseUrl });
+        __forgetReadPathIndexDefinitionsForTest();
+        const closing = deferredSignal();
+        let probeClient: Client | undefined;
+        __setReadPathIndexProbeHookForTest((probe) => {
+          const client = probe as Client;
+          probeClient = client;
+          context.mock.method(client, "end", () => {
+            closing.resolve();
+            return new Promise<void>(() => undefined);
+          });
+          return Promise.resolve();
+        });
+        try {
+          assert.equal(await isPostgresReadIndexValid(SERVED_COMBINATION_INDEX_NAME), false);
+          await closing.promise;
+          const until = Date.now() + 5000;
+          while (__readPathIndexProbeStateForTest().inFlight && Date.now() < until) {
+            // biome-ignore lint/performance/noAwaitInLoops: wait for the probe's close deadline.
+            await new Promise((resolve) => setTimeout(resolve, 20));
+          }
+          assert.equal(__readPathIndexProbeStateForTest().inFlight, false);
+          const { applicationName } = __readPathIndexProbeStateForTest();
+          const sessions = async () =>
+            (
+              await postgresQuery<{ n: number }>(
+                "SELECT count(*)::int AS n FROM pg_stat_activity WHERE application_name = $1 AND datname = current_database()",
+                [applicationName]
+              )
+            ).rows[0]?.n;
+          // biome-ignore lint/performance/noAwaitInLoops: give the server time to see the closed socket.
+          while ((await sessions()) !== 0 && Date.now() < until) {
+            await new Promise((resolve) => setTimeout(resolve, 20));
+          }
+          assert.equal(await sessions(), 0, "the probe's connection is gone even though end never resolved");
+        } finally {
+          __setReadPathIndexProbeHookForTest(null);
+          context.mock.restoreAll();
+          await probeClient?.end();
         }
       }
     );

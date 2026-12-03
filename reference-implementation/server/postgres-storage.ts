@@ -52,7 +52,7 @@ import {
 } from "./postgres-test-database-guard.ts";
 import { RECORD_REJECTION_GENERATION, recordRejectionReplayKey } from "./record-rejection-replay-key.ts";
 import { PRE_UPGRADE_SCHEDULE_GENERATION, QUEUED_LEASE_STATUSES_SQL } from "./schedule-generation.ts";
-import { bumpStorageGeneration } from "./storage-generation.ts";
+import { bumpStorageGeneration, currentStorageGeneration, isCurrentStorageGeneration } from "./storage-generation.ts";
 
 const VALID_BACKENDS = new Set(["sqlite", "postgres"]);
 const LEGACY_SYNC_STATE_OWNER_SUBJECT_ID = "owner_local";
@@ -1793,6 +1793,7 @@ export async function closePostgresStorage() {
   // database a later initPostgresStorage() attaches.
   semanticGlobalHnswVerifiedUsable = false;
   readPathIndexValidity.clear();
+  resetReadPathIndexProbe();
   lexicalPgSearchAvailability = "unavailable";
   // Storage-lifecycle fence: any deferred index-maintenance work scheduled
   // against the pool this just closed must never run against whatever pool
@@ -5235,7 +5236,7 @@ export function __setReadPathIndexProbeHookForTest(hook: typeof readPathIndexPro
   readPathIndexProbeHook = hook;
 }
 
-/** The definitions once a probe has finished (the definitions are fixed for a process). */
+/** The definitions once a probe has finished for the current PostgreSQL storage session. */
 let knownReadPathIndexDefinitions: Map<string, string> | null = null;
 let readPathIndexProbeInFlight: Promise<Map<string, string>> | null = null;
 let readPathIndexProbeFailedAt = 0;
@@ -5248,11 +5249,14 @@ const READ_PATH_INDEX_PROBE_CONNECT_TIMEOUT_MS = 5000;
 let readPathIndexProbeDeadlineMs = 15_000;
 const READ_PATH_INDEX_PROBE_APPLICATION_NAME = "pdpp_read_index_probe";
 
-/** Forget the known definitions (tests that need a probe to run again). */
-export function __forgetReadPathIndexDefinitionsForTest(): void {
+function resetReadPathIndexProbe(): void {
   knownReadPathIndexDefinitions = null;
   readPathIndexProbeInFlight = null;
   readPathIndexProbeFailedAt = 0;
+}
+/** Forget the known definitions (tests that need a probe to run again). */
+export function __forgetReadPathIndexDefinitionsForTest(): void {
+  resetReadPathIndexProbe();
 }
 /** Test seam: shorten the client-side deadline. */
 export function __setReadPathIndexProbeDeadlineMsForTest(ms: number | null): void {
@@ -5309,7 +5313,10 @@ async function runReadPathIndexProbe(databaseUrl: string): Promise<Map<string, s
       clearTimeout(timer);
     }
     if (!timedOut) {
-      await withDeadline(client.end(), RUN_HISTORY_INDEX_CANCEL_DEADLINE_MS);
+      const closed = await withDeadline(client.end(), RUN_HISTORY_INDEX_CANCEL_DEADLINE_MS);
+      if (!closed) {
+        tearDownClient(client);
+      }
     }
   }
 }
@@ -5336,11 +5343,16 @@ function readPathIndexDefinitions(force: boolean): Promise<Map<string, string>> 
   const flight: Promise<Map<string, string>> = runReadPathIndexProbe(databaseUrl)
     .then(
       (definitions) => {
-        knownReadPathIndexDefinitions = definitions;
+        // A close detaches this flight. Its result belongs only to the database it opened.
+        if (readPathIndexProbeInFlight === flight) {
+          knownReadPathIndexDefinitions = definitions;
+        }
         return definitions;
       },
       (error) => {
-        readPathIndexProbeFailedAt = Date.now();
+        if (readPathIndexProbeInFlight === flight) {
+          readPathIndexProbeFailedAt = Date.now();
+        }
         throw error;
       }
     )
@@ -5378,6 +5390,7 @@ export async function isPostgresReadIndexValid(name: string): Promise<boolean> {
     startReadPathIndexProbeInBackground();
     return false;
   }
+  const generation = currentStorageGeneration();
   let valid = false;
   try {
     const index = READ_PATH_INDEXES.find((candidate) => candidate.name === name);
@@ -5392,6 +5405,9 @@ export async function isPostgresReadIndexValid(name: string): Promise<boolean> {
     }
   } catch {
     valid = false;
+  }
+  if (!isCurrentStorageGeneration(generation)) {
+    return false;
   }
   readPathIndexValidity.set(name, { valid, checkedAt: Date.now() });
   return valid;
@@ -5537,15 +5553,15 @@ export function __setRunHistoryIndexCancelHookForTest(hook: typeof runHistoryInd
   runHistoryIndexCancelHook = hook;
 }
 
-function withDeadline(work: Promise<unknown>, ms: number): Promise<void> {
+function withDeadline(work: Promise<unknown>, ms: number): Promise<boolean> {
   let timer: NodeJS.Timeout | undefined;
   return Promise.race([
     work.then(
-      () => undefined,
-      () => undefined
+      () => true,
+      () => false
     ),
-    new Promise<void>((resolve) => {
-      timer = setTimeout(resolve, ms);
+    new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => resolve(false), ms);
       timer.unref();
     }),
   ]).finally(() => clearTimeout(timer));
