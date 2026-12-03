@@ -6,8 +6,8 @@ import { createHash } from "node:crypto";
 import test from "node:test";
 import { inspect } from "node:util";
 import {
-  type CaptureBlobArtifactInput,
   BlobCaptureError,
+  type CaptureBlobArtifactInput,
   captureBlobArtifact,
   isBlobUploadPayload,
 } from "./local-device-blob-capture.ts";
@@ -89,7 +89,9 @@ test("same digest with contradictory size or MIME cannot mutate the existing row
     await assert.rejects(
       captureBlobArtifact(contradictory),
       (error: unknown) =>
-        error instanceof BlobCaptureError && error.stage === "enqueue" && error.errorCode === "LOCAL_OUTBOX_ID_COLLISION"
+        error instanceof BlobCaptureError &&
+        error.stage === "enqueue" &&
+        error.errorCode === "LOCAL_OUTBOX_ID_COLLISION"
     );
     assert.deepEqual(outbox.list(), original);
   }
@@ -154,7 +156,7 @@ const SENTINEL_PATH = "/home/SENTINEL-PATH-5e2b/blobs";
 /** Everything a log line, a serializer or a debugger could show about an error and its causes. */
 function everythingShownAbout(error: unknown): string {
   const parts: string[] = [String(error), inspect(error, { depth: null, showHidden: true })];
-  for (let current: unknown = error, depth = 0; current && depth < 10; depth++) {
+  for (let current: unknown = error, depth = 0; current && depth < 10; depth += 1) {
     if (current instanceof Error) {
       parts.push(current.message, current.stack ?? "", JSON.stringify(current, Object.getOwnPropertyNames(current)));
       current = (current as { cause?: unknown }).cause;
@@ -239,6 +241,7 @@ test("a dependency code that is not a plain identifier is reported as unknown", 
   t.after(() => outbox.close());
   for (const code of [`SENTINEL code with spaces ${SENTINEL_RECORD_KEY}`, 42, undefined]) {
     const spool = { put: () => Promise.reject(dependencyError(code)) } as unknown as CaptureSpool;
+    // biome-ignore lint/performance/noAwaitInLoops: each case inspects its own failure in turn.
     const failure = await captureFailure({ ...fixture(outbox), recordKey: SENTINEL_RECORD_KEY, spool });
     assert.equal(failure.errorCode, "unknown");
     assertNoSentinels(failure);

@@ -136,6 +136,7 @@ export async function captureBlobArtifact(input: CaptureBlobArtifactInput): Prom
   try {
     entry = await input.spool.put(input.content);
   } catch (error) {
+    // biome-ignore lint/style/useErrorCause: the dependency's error can quote record keys, paths and content; it is deliberately not kept.
     throw new BlobCaptureError({
       connectorId: input.connectorId,
       correlationId: correlationIdFor(input),
@@ -173,6 +174,7 @@ export async function captureBlobArtifact(input: CaptureBlobArtifactInput): Prom
     });
   } catch (error) {
     // The body is already spooled under its digest; naming it lets an operator find the orphan.
+    // biome-ignore lint/style/useErrorCause: the dependency's error can quote record keys, paths and content; it is deliberately not kept.
     throw new BlobCaptureError({
       connectorId: input.connectorId,
       correlationId: correlationIdFor(input),
