@@ -37,12 +37,14 @@ export const APP_ACCESS_EVENTS_SQL = `SELECT g.grant_id, e.connector_instance_id
 export async function postgresListAppAccess(
   subjectId: string,
   now = new Date().toISOString(),
-  query = postgresQuery
+  suppliedQuery?: typeof postgresQuery
 ): Promise<AppAccess[]> {
   const since = new Date(Date.parse(now) - 7 * 86_400_000).toISOString();
   // The event counts and the reading projection aggregate every served event; JIT only adds compile time to them
-  // (see readAppReadingProjection). A caller-supplied `query` is used as given.
-  const queryEvents = query === postgresQuery ? postgresQueryWithoutJit<AppAccessEventRow> : query<AppAccessEventRow>;
+  // (see readAppReadingProjection). A caller-supplied `query` is used as given, even when it is `postgresQuery`
+  // itself: the default is chosen by the argument being absent, not by what it equals.
+  const query = suppliedQuery ?? postgresQuery;
+  const queryEvents = suppliedQuery ? suppliedQuery<AppAccessEventRow> : postgresQueryWithoutJit<AppAccessEventRow>;
   const [grants, events, members, instances, connections, reading] = await Promise.all([
     query<AppAccessGrantRow>(
       `SELECT g.grant_id, g.client_id, g.status, g.issued_at, g.expires_at,
@@ -71,7 +73,7 @@ export async function postgresListAppAccess(
       subjectId,
       { first: "0001-01-01", last: "9999-12-30", offset: 0 },
       "postgres",
-      query === postgresQuery ? undefined : async (sql, values) => query(sql, values)
+      suppliedQuery ? async (sql, values) => suppliedQuery(sql, values) : undefined
     ),
   ]);
   return projectAppAccess(
