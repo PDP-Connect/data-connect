@@ -219,7 +219,9 @@ export function collectionProfileDeclarationError(
   protocolCapabilities: unknown,
   coverageStoresDeclared = false
 ): string | null {
-  return collectionProfileDeclarationProblem(protocolVersion, protocolCapabilities, coverageStoresDeclared)?.message ?? null;
+  return (
+    collectionProfileDeclarationProblem(protocolVersion, protocolCapabilities, coverageStoresDeclared)?.message ?? null
+  );
 }
 
 /**
@@ -240,7 +242,10 @@ export function capabilityListProblem(declared: unknown): CollectionProfileProbl
     return null;
   }
   const names = Array.isArray(declared) && declared.every((entry) => typeof entry === "string");
-  return { kind: names ? "unsupported" : "faulty", message: "protocol_capabilities must be an array of known capability names" };
+  return {
+    kind: names ? "unsupported" : "faulty",
+    message: "protocol_capabilities must be an array of known capability names",
+  };
 }
 
 /** {@link collectionProfileDeclarationError} with the side the problem is on. */
@@ -250,7 +255,10 @@ export function collectionProfileDeclarationProblem(
   coverageStoresDeclared = false
 ): CollectionProfileProblem | null {
   if (!(COLLECTION_PROFILE_VERSIONS as readonly unknown[]).includes(protocolVersion)) {
-    return { kind: "unsupported", message: `protocol_version must be one of ${COLLECTION_PROFILE_VERSIONS.join(", ")}, received ${String(protocolVersion)}` };
+    return {
+      kind: "unsupported",
+      message: `protocol_version must be one of ${COLLECTION_PROFILE_VERSIONS.join(", ")}, received ${String(protocolVersion)}`,
+    };
   }
   const declared = protocolCapabilities === undefined ? [] : protocolCapabilities;
   const listProblem = capabilityListProblem(declared);
@@ -260,7 +268,10 @@ export function collectionProfileDeclarationProblem(
   const known = declared as readonly ConnectorProtocolCapability[];
   const profile020Only = known.filter((capability) => PROFILE_0_2_0_CAPABILITIES.includes(capability));
   if (protocolVersion === "0.1.0" && profile020Only.length > 0) {
-    return { kind: "faulty", message: `protocol_capabilities ${profile020Only.join(", ")} require protocol_version 0.2.0` };
+    return {
+      kind: "faulty",
+      message: `protocol_capabilities ${profile020Only.join(", ")} require protocol_version 0.2.0`,
+    };
   }
   if (coverageStoresDeclared && !known.includes(RUN_COVERAGE_V1_CAPABILITY)) {
     return { kind: "faulty", message: "coverage_stores requires protocol_capabilities RUN_COVERAGE_V1" };

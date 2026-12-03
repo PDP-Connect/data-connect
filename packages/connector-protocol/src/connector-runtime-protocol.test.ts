@@ -405,5 +405,8 @@ test("a declaration problem says which side it is on: a version or capability th
   assert.equal(collectionProfileDeclarationProblem("0.1.0", [], true)?.kind, "faulty");
   assert.equal(capabilityListProblem(["STREAM_EVIDENCE"]), null);
   // The message text is the one collectionProfileDeclarationError returns.
-  assert.equal(collectionProfileDeclarationProblem("0.1.0", ["OBSERVATION"])?.message, collectionProfileDeclarationError("0.1.0", ["OBSERVATION"]));
+  assert.equal(
+    collectionProfileDeclarationProblem("0.1.0", ["OBSERVATION"])?.message,
+    collectionProfileDeclarationError("0.1.0", ["OBSERVATION"])
+  );
 });
