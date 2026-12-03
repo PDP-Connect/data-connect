@@ -873,9 +873,12 @@ export function ConnectorPageView({
   const statusOptions = { now: renderedAt, offset, scheduleConfirmed: model.scheduleError === null, signInRepairAvailable, streams: manifest.streams as StreamManifestEntry[], credentialKind: manifestCredentialKind(manifest) };
   const sourceStatus = sourceStatusWords(answerSource, statusOptions);
   const stateSentence = sourceStateSentence(answerSource, { ...statusOptions, name: serviceName });
+  // The open set-aside rows per stream, read with the source's collection report (one read for
+  // the page), so the line stays while an item is missing and goes when its row recovers.
   const setAsideLine = setAsideItemsSentence(
-    setAsideGaps(model.latestKnownGaps as readonly { reason?: string; stream?: string | null }[] | null | undefined)
-      .map((gap) => (gap.stream ? statusOptions.streams.find((entry) => entry.name === gap.stream)?.display?.label ?? null : null))
+    (source.collection_report ?? []).flatMap((entry) =>
+      Array.from({ length: entry.set_aside_items ?? 0 }, () => statusOptions.streams.find((stream) => stream.name === entry.stream)?.display?.label ?? null)
+    )
   );
   const pageStatusAction = sourceStatus.action;
   const hasDeviceLocalRemediation = !archived && sourceStatus.action?.label === DEVICE_STEPS_LABEL;
@@ -1104,7 +1107,8 @@ export function SourceTechnicalDetails({ model, now, dangerError, dangerMessage 
   const installPromptShown = connectorNotInstalled && !isRevokedConnection(overview) && !model.setupFailed;
   const autoPausedBanner = deriveAutoPausedBanner(schedule);
   // A set-aside item is not a failure: its JSON never sits under "What went wrong".
-  // With other gaps present, that fold holds only those; the set-aside entries stay on the run's technical page.
+  // With other gaps present, that fold holds only those; the set-aside entries stay on the run's
+  // technical page. The plain sentence is not tied to this fold: it follows the open rows.
   const setAside = setAsideGaps(latestKnownGaps as readonly { reason?: string }[] | null | undefined);
   const otherKnownGaps = (latestKnownGaps ?? []).filter((gap) => !setAside.includes(gap as { reason?: string }));
   return <>

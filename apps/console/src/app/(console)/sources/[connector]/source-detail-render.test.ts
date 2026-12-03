@@ -696,14 +696,26 @@ test("kept older kinds are disclosed only in the source's technical details", as
   assert.doesNotMatch(main, /previous_messages|older records of kinds/);
 });
 
+function reportEntry(stream: string, extra: Record<string, unknown> = {}) {
+  return { collected: 5, considered: 5, coverage_condition: "terminal_gap", forward_disposition: "none", pending_detail_gaps: 0, skipped: null, stream, ...extra };
+}
+
+async function sourcePage(model: ReturnType<typeof buildRecoveryDemoModel>) {
+  const { ConnectorPageView } = await import("./source-page.tsx");
+  return new JSDOM(renderToStaticMarkup(createElement(ConnectorPageView, { model, now: NOW.toISOString(), updateDemo: null })));
+}
+
+const SET_ASIDE_SENTENCE = /1 item could not be copied after several tries, so DataConnect set it aside\. The rest keeps syncing\./;
+
 test("a set-aside item is one plain sentence on the source page, not raw JSON under What went wrong", async () => {
-  const { ConnectorPageView, SourceTechnicalDetails } = await import("./source-page.tsx");
+  const { SourceTechnicalDetails } = await import("./source-page.tsx");
   const setAside = { kind: "detail_gap", message: "Repeated no-progress on this item.", reason: "quarantined", recovery_hint: { action: "not_retriable", retryable: false }, stream: "messages" };
   const other = { kind: "skip_result", reason: "rate_limited", stream: "photos" };
   const model = buildRecoveryDemoModel(16, true);
+  model.source.collection_report = [reportEntry("messages", { set_aside_items: 1 })] as never;
   model.latestKnownGaps = [setAside];
-  const main = new JSDOM(renderToStaticMarkup(createElement(ConnectorPageView, { model, now: NOW.toISOString(), updateDemo: null }))).window.document;
-  assert.match(visibleOutsideDetails({ window: { document: main } } as unknown as JSDOM), /1 item could not be copied after several tries, so DataConnect set it aside\. The rest keeps syncing\./);
+  const main = (await sourcePage(model)).window.document;
+  assert.match(visibleOutsideDetails({ window: { document: main } } as unknown as JSDOM), SET_ASIDE_SENTENCE);
   assert.doesNotMatch(main.body.textContent ?? "", /quarantined|not_retriable/);
   const alone = new JSDOM(renderToStaticMarkup(createElement(SourceTechnicalDetails, { model, now: NOW.toISOString() }))).window.document;
   const aloneFold = alone.querySelector('[data-testid="raw-source-errors"]');
@@ -715,4 +727,32 @@ test("a set-aside item is one plain sentence on the source page, not raw JSON un
   assert.match(wrong, /What went wrong/);
   assert.match(wrong, /rate_limited/);
   assert.doesNotMatch(wrong, /quarantined/);
+});
+
+test("a source with set-aside items and older items a retry can copy says both", async () => {
+  const model = agreementPractice("retry-partial");
+  assert.ok(model);
+  model.source.last_run = { ...model.source.last_run!, status: "succeeded", failure_reason: null, terminal_reason: null };
+  model.source.collection_report = [
+    reportEntry("messages", { detail_gap_retry: "exhausted" }),
+    reportEntry("photos", { set_aside_items: 2 }),
+  ] as never;
+  const text = visibleOutsideDetails(await sourcePage(model as never));
+  assert.match(text, /Some older .* could not be copied\./);
+  assert.match(text, /2 items could not be copied after several tries, so DataConnect set them aside\. The rest keeps syncing\./);
+});
+
+test("the set-aside line follows the open rows, not the latest run", async () => {
+  const model = buildRecoveryDemoModel(16, true);
+  const setAside = { kind: "detail_gap", reason: "quarantined", stream: "messages" };
+  // Run 1 set the item aside.
+  model.source.collection_report = [reportEntry("messages", { set_aside_items: 1 })] as never;
+  model.latestKnownGaps = [setAside];
+  assert.match(visibleOutsideDetails(await sourcePage(model)), SET_ASIDE_SENTENCE);
+  // Run 2 is clean and reports no gap, but the row is still open.
+  model.latestKnownGaps = [];
+  assert.match(visibleOutsideDetails(await sourcePage(model)), SET_ASIDE_SENTENCE);
+  // Run 3 recovers it: the row is no longer open.
+  model.source.collection_report = [reportEntry("messages", { coverage_condition: "complete" })] as never;
+  assert.doesNotMatch(visibleOutsideDetails(await sourcePage(model)), /set it aside/);
 });

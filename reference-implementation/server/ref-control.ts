@@ -712,6 +712,8 @@ export interface PendingDetailGapSummary {
 interface TerminalGapStreamEvidence {
   readonly unfillableAccounted: boolean;
   readonly retryExhausted: boolean;
+  /** Open (terminal, not recovered, not removed) items DataConnect set aside on this stream. */
+  readonly setAside: number;
 }
 
 interface DetailGapProjection {
@@ -2253,16 +2255,26 @@ function terminalGapEvidenceFromRows(rows: readonly PendingDetailGapSummary[]): 
   for (const [stream, group] of byStream) {
     result.set(stream, {
       unfillableAccounted: isStreamFullyUnfillableAccounted(group),
+      // Three states of an item that did not copy. This is the one place they
+      // are told apart:
+      //   - retryable: still queued, or its tries ran out (`retry_exhausted`,
+      //     `run_cap_deferred`, `temporary_unavailable`). Another try can
+      //     work, so the owner is offered one (`retryExhausted`).
+      //   - set aside (`reason = quarantined`): it made no progress over
+      //     repeated tries. Another try cannot help it, so it is never
+      //     offered a retry and the owner's "retry older items" leaves it.
+      //     An operator requeue after a connector fix still takes it. It is
+      //     read as set aside here, not written into `retryable`.
+      //   - lost for good (`retryable = false`): a proven permanent loss.
+      //     Nothing retries it, and no connector claim marks it recovered.
+      // Rows written before this rule hold NULL `retryable` and need no
+      // migration: the reason alone decides.
       retryExhausted: group.some(row =>
         row.status === "terminal" && typeof row.reason === "string" &&
         TERMINAL_REQUEUE_REASON_ALLOWLIST.has(row.reason) && row.retryable !== false &&
-        // A quarantined item made no progress over repeated tries; another try
-        // cannot help it, so it never counts as "retries ran out, try again".
-        // Read here, not written into `retryable`: `retryable = false` means
-        // permanent source loss and would also stop an operator requeue after a
-        // connector fix.
         row.reason !== QUARANTINED_GAP_REASON
       ),
+      setAside: group.filter(row => row.status === "terminal" && row.reason === QUARANTINED_GAP_REASON).length,
     });
   }
   return result;
@@ -3688,6 +3700,8 @@ export interface CollectionReportEntry {
   readonly freshness_strategy: FreshnessEvidenceStrategy | null;
   /** Current retry state from the durable gap store. Absent when no such state was observed. */
   readonly detail_gap_retry?: "pending" | "exhausted";
+  /** Open items DataConnect set aside on this stream (terminal `quarantined` rows). Absent when none or unmeasured. */
+  readonly set_aside_items?: number;
   /** Count of pending recoverable detail gaps for this stream (locators stay in the detail-gap backlog). */
   readonly pending_detail_gaps: number;
   readonly pending_detail_gaps_is_floor: boolean;
@@ -4392,10 +4406,13 @@ export function projectCollectionReport(input: {
       : input.unfillableAccountedByStream ?? null,
   });
   return report.map(entry => {
-    if (entry.coverage_condition === "terminal_gap" && input.terminalGapEvidence?.get(entry.stream)?.retryExhausted) {
-      return { ...entry, detail_gap_retry: "exhausted" };
-    }
-    return entry;
+    const evidence = input.terminalGapEvidence?.get(entry.stream);
+    const setAside = evidence?.setAside ?? 0;
+    const withRetry =
+      entry.coverage_condition === "terminal_gap" && evidence?.retryExhausted
+        ? { ...entry, detail_gap_retry: "exhausted" as const }
+        : entry;
+    return setAside > 0 ? { ...withRetry, set_aside_items: setAside } : withRetry;
   });
 }
 
