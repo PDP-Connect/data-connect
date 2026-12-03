@@ -176,6 +176,7 @@ export async function runApiProfile(
 			{
 				backend,
 				databaseUrl,
+				installAdminSession: true,
 				serverOptions: {
 					connectionScopedRunEnvResolver: () => ({
 						...credentials,
@@ -199,7 +200,9 @@ export async function runApiProfile(
 				service,
 			},
 			async (urls) => {
+				const admin = urls.installAdminHeaders!;
 				const owner = {
+					...admin,
 					Authorization: `Bearer ${urls.ownerToken}`,
 					"Content-Type": "application/json",
 				};
@@ -214,7 +217,7 @@ export async function runApiProfile(
 					`${urls.rsUrl}/v1/owner/connector-install/local-sources/add`,
 					{
 						body: JSON.stringify({ source_path: root }),
-						headers: owner,
+						headers: { ...admin, "Content-Type": "application/json" },
 						method: "POST",
 					},
 				);
@@ -231,7 +234,7 @@ export async function runApiProfile(
 							connector_key: key,
 							source_id: added.body.data.source_id,
 						}),
-						headers: owner,
+						headers: { ...admin, "Content-Type": "application/json" },
 						method: "POST",
 					},
 				);
@@ -239,7 +242,10 @@ export async function runApiProfile(
 
 				const started = await fetchJson(
 					`${urls.asUrl}/_ref/connections/${INSTANCE(key)}/run`,
-					{ method: "POST" },
+					{
+						headers: { ...admin },
+						method: "POST",
+					},
 				);
 				assert.equal(started.status, 202, JSON.stringify(started.body));
 				const runId = started.body.run_id as string;
@@ -249,6 +255,7 @@ export async function runApiProfile(
 					timeline = (
 						await fetchJson(
 							`${urls.asUrl}/_ref/runs/${encodeURIComponent(runId)}/timeline`,
+							{ headers: { ...admin } },
 						)
 					).body as Row;
 					if (timeline.terminal_status) {

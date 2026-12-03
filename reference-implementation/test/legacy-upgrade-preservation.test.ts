@@ -87,7 +87,7 @@ test("a developer-local source preserves the underscore legacy id apple_contacts
     store: installStore,
   });
   try {
-    await withLegacyServer({ backend: sqliteBackend, service }, async (urls) => {
+    await withLegacyServer({ backend: sqliteBackend, installAdminSession: true, service }, async (urls) => {
       await seedLegacyRegistration(
         sqliteBackend,
         urls,
@@ -102,7 +102,7 @@ test("a developer-local source preserves the underscore legacy id apple_contacts
       assert.equal(before.state.length, 1);
       assert.equal(before.grants.length, 1);
 
-      const owner = { Authorization: `Bearer ${urls.ownerToken}`, "Content-Type": "application/json" };
+      const owner = { ...urls.installAdminHeaders!, "Content-Type": "application/json" };
       const added = await fetchJson(`${urls.rsUrl}/v1/owner/connector-install/local-sources/add`, {
         body: JSON.stringify({ source_path: sourceRoot }),
         headers: owner,
@@ -178,7 +178,7 @@ test("install then activation keeps a paused instance paused", async () => {
   const catalog = fakeCatalogFor(catalogGithubProfile());
   const service = installServiceFor(join(dir, "data"), catalog);
   try {
-    await withLegacyServer({ backend: sqliteBackend, service }, async (urls) => {
+    await withLegacyServer({ backend: sqliteBackend, installAdminSession: true, service }, async (urls) => {
       await seedLegacyRegistration(
         sqliteBackend,
         urls,
@@ -188,7 +188,7 @@ test("install then activation keeps a paused instance paused", async () => {
       );
       const installed = await fetchJson(`${urls.rsUrl}/v1/owner/connector-install/install`, {
         body: JSON.stringify({ connector_id: "github", digest: catalog.entry.digest }),
-        headers: { Authorization: `Bearer ${urls.ownerToken}`, "Content-Type": "application/json" },
+        headers: { ...urls.installAdminHeaders!, "Content-Type": "application/json" },
         method: "POST",
       });
       assert.equal(installed.status, 201, JSON.stringify(installed.body));

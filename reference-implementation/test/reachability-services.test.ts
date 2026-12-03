@@ -90,7 +90,7 @@ async function harness(dir: string, setups = new ReachabilitySetups(dir), passwo
     passwordSet,
     requireToken: pass,
     requireOwner: pass,
-    requireCsrf: pass,
+    requireAdmin: pass,
     usage: () => {
       throw new Error("unused");
     },
@@ -454,7 +454,7 @@ test("approving a route logs the review id and consent digest it received, and n
     setups: {} as never,
     requireToken: pass,
     requireOwner: pass,
-    requireCsrf: pass,
+    requireAdmin: pass,
     usage: () => {
       throw new Error("unused");
     },

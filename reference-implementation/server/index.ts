@@ -427,7 +427,11 @@ import { mountOwnerAutostart } from "./routes/owner-autostart.ts";
 import { mountOwnerLiveAs, mountOwnerLiveRs } from "./routes/owner-live.ts";
 import { mountOwnerRecoveryKey } from "./routes/owner-recovery-key.ts";
 import { createServerRecoveryKitExporter, mountOwnerRecoveryKit, recoveryKitAdminRefusal } from "./routes/owner-recovery-kit.ts";
-import { hasLocalOwnerCredentialRevealProof, mountOwnerCredentialReveal } from "./routes/owner-credential-reveal.ts";
+import {
+  hasLocalOwnerCredentialRevealProof,
+  mountOwnerCredentialReveal,
+  ownerCredentialRevealPeopleAllowed,
+} from "./routes/owner-credential-reveal.ts";
 import {
   mountRefApprovals,
   mountRefCimdClientDocuments,
@@ -864,6 +868,8 @@ interface ServerOpts {
   agentConnectTtlMs?: number;
   agentDiscoveryOrigin?: string | null;
   connectorInstallService?: ReturnType<typeof createConnectorInstallService>;
+  appConfigStore?: ReturnType<typeof createAppConfigStore>;
+  autostartStore?: ReturnType<typeof createAutostartStore>;
   asIssuer?: string | null;
   asPort?: number;
   asPublicUrl?: string | null;
@@ -8187,6 +8193,47 @@ function buildRsApp(opts: ServerOpts = {}) {
   // OCI artifact mutation is intentionally separate from connector-instance
   // setup. The service records executable artifact identity under PDPP_DATA_DIR
   // and registers only a verified installed manifest.
+  // One guard, two purposes. Both need the caller's own cookie session plus its
+  // CSRF pair (the console forwards the token in a header for these internal
+  // requests). `server_page` then also needs the person to be an admin;
+  // `person_data` accepts any signed-in, active person.
+  const requireSignedInSession = (purpose: "person_data" | "server_page", noCredentialMessage: string) =>
+    (req: ReqLike, res: ResLike, next: () => void) => {
+      const auth = opts.recoveryOwnerAuth;
+      if (!auth) return pdppError(res, 401, "no_credential", noCredentialMessage);
+      const check = readAuthorityMiddleware<ReadAuthorityRequest & { readAuthority?: ReadAuthority }, ResLike>(
+        {
+          people: createPeopleStore(),
+          // With owner sign-in off nobody has a session; the install's only active person is the
+          // caller, exactly as for reads (`openInstanceSession`). Two or more people refuse.
+          readSession: (request) =>
+            auth.enabled
+              ? auth.readOwnerSession(request as unknown as Parameters<typeof auth.readOwnerSession>[0])
+              : openInstanceSession(createPeopleStore(), () => undefined),
+        },
+        { purpose, refuse: (response, refusal) => pdppError(response, refusal.status, refusal.code, refusal.message) },
+      );
+      const originalBody = req.body;
+      if (req.headers?.["x-pdpp-csrf"]) {
+        req.body = { ...(req.body && typeof req.body === "object" ? req.body : {}), _csrf: req.headers["x-pdpp-csrf"] };
+      }
+      auth.requireCookieMutationCsrf(
+        req as unknown as Parameters<typeof auth.requireCookieMutationCsrf>[0],
+        res as unknown as Parameters<typeof auth.requireCookieMutationCsrf>[1],
+        () => { req.body = originalBody; void Promise.resolve(check(req as ReadAuthorityRequest, res, next)).catch((err) => handleError(res, err as ApiError)); },
+      );
+    };
+  const requireInstallAdmin = requireSignedInSession("server_page", "Sign in as an admin.");
+  // Install and update take only verified catalog artifacts (server/connector-install/index.ts
+  // install: digest must be in the verified catalog; update: the catalog's latest), so any
+  // signed-in person may use them. Uninstall and local sources stay with requireInstallAdmin.
+  const requireInstallPerson = requireSignedInSession("person_data", "Sign in.");
+  // `person_data` carries no admin flag, so an install asks the people store about the person who signed in.
+  const callerIsInstallAdmin = async (req: unknown): Promise<boolean> => {
+    const subject = (req as { readAuthority?: ReadAuthority }).readAuthority?.reader.subjectId;
+    return subject ? (await createPeopleStore().findBySubject(subject))?.isAdmin === true : false;
+  };
+
   mountOwnerConnectorInstall(app, {
     handleError,
     // Installing or removing an implementation flips the summaries'
@@ -8194,6 +8241,9 @@ function buildRsApp(opts: ServerOpts = {}) {
     onImplementationChanged: invalidateConnectorSummariesCache,
     pdppError,
     readinessResolver: ownerConnectorReadinessResolver,
+    requireAdmin: requireInstallAdmin,
+    requirePerson: requireInstallPerson,
+    callerIsAdmin: callerIsInstallAdmin,
     requireOwner,
     requireToken,
     service: ownerConnectorInstallService,
@@ -8216,7 +8266,7 @@ function buildRsApp(opts: ServerOpts = {}) {
     operations: opts.reachabilityOperations ?? new ReachabilityOperations(path.join(process.env.PDPP_DATA_DIR || path.join(process.cwd(), "data"), "reachability-operations"), !!opts.reachability?.service),
     setups: new ReachabilitySetups(path.join(process.env.PDPP_DATA_DIR || path.join(process.cwd(), "data"), "reachability-setups")),
     usage: opts.reachability?.usage ?? (() => { throw Object.assign(new Error("unsupported"), { code: "unsupported" }); }),
-    requireToken, requireOwner, requireCsrf: requireReachabilityMutationCsrf,
+    requireToken, requireOwner, requireAdmin: requireInstallAdmin,
   } as unknown as Parameters<typeof mountOwnerReachability>[1]);
   mountOwnerRemoteAccess(app, {
     service: opts.reachability?.service ?? null,
@@ -8230,10 +8280,11 @@ function buildRsApp(opts: ServerOpts = {}) {
   // it is persisted directly, no Rust-side watcher involved.
   mountOwnerAppConfig(app, {
     handleError,
+    requireAdmin: requireInstallAdmin,
     pdppError,
     requireOwner,
     requireToken,
-    store: createAppConfigStore(() => resolveOwnerLive(opts).bump("desktop.app-config")),
+    store: opts.appConfigStore ?? createAppConfigStore(() => resolveOwnerLive(opts).bump("desktop.app-config")),
   } as unknown as Parameters<typeof mountOwnerAppConfig>[1]);
 
   // Owner-authenticated HTTP routes for launch-at-login. Unlike app-config,
@@ -8242,10 +8293,11 @@ function buildRsApp(opts: ServerOpts = {}) {
   // spawn_autostart_watcher polls and answers. See routes/owner-autostart.ts.
   mountOwnerAutostart(app, {
     handleError,
+    requireAdmin: requireInstallAdmin,
     pdppError,
     requireOwner,
     requireToken,
-    store: createAutostartStore(process.env.PDPP_DATA_DIR || path.join(process.cwd(), "data"), () =>
+    store: opts.autostartStore ?? createAutostartStore(process.env.PDPP_DATA_DIR || path.join(process.cwd(), "data"), () =>
       resolveOwnerLive(opts).bump("desktop.autostart")
     ),
   } as unknown as Parameters<typeof mountOwnerAutostart>[1]);
@@ -8313,10 +8365,9 @@ function buildRsApp(opts: ServerOpts = {}) {
     isEligibleForReveal: async (req: { headers?: Record<string, string | string[] | undefined> }) =>
       ownerCredentialRevealEnabled &&
       hasLocalOwnerCredentialRevealProof(req, ownerCredentialRevealProof) &&
-      (await createPeopleStore().count()) <= 1,
+      ownerCredentialRevealPeopleAllowed(await createPeopleStore().count()),
     readOwnerPassword,
-    requireOwner,
-    requireToken,
+    requireAdmin: requireInstallAdmin,
   } as unknown as Parameters<typeof mountOwnerCredentialReveal>[1]);
 
   // GET /v1/owner/control is the bearer-authed owner-agent control entrypoint:
@@ -9302,6 +9353,8 @@ export async function startServer(opts: ServerOpts = {}) {
   const rsApp = buildRsApp({
     recoveryOwnerAuth: recoveryAuthBridge.current,
     connectorInstallService,
+    appConfigStore: opts.appConfigStore,
+    autostartStore: opts.autostartStore,
     agentDiscoveryOrigin: referenceTopology.browserOrigin,
     asIssuer: configuredAsIssuer || asPublicUrl,
     asPort,

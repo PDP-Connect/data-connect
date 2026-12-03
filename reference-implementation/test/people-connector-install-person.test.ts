@@ -1,0 +1,276 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * Who may change which connectors on an install with two people.
+ *
+ * Any signed-in person may install or update a connector from the signed
+ * catalog: the catalog is one signed, pinned list, so the trust comes from the
+ * publisher and the signature check, and adding or refreshing an option
+ * touches nobody's data. Uninstall (it breaks other people's connections) and
+ * local sources (they run unreviewed code from a folder on the server) stay
+ * with an admin. A caller with no session is refused everywhere.
+ *
+ * The service is a recorder: this file tests who is let through to it. What the
+ * real service accepts (only verified catalog artifacts) is tested in
+ * connector-install.test.ts.
+ */
+
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, test } from "node:test";
+
+import {
+	type ConnectorInstallOptions,
+	type ConnectorInstallRecord,
+	type ConnectorInstallService,
+	createConnectorInstallService,
+	createFileConnectorInstallStore,
+} from "../server/connector-install/index.ts";
+import type { LocalConnectorSourceRecord } from "../server/connector-install/local-source.ts";
+import { type PeopleWorld, type PersonId, startPeopleWorld } from "./helpers/people/world.ts";
+
+/** An older signed version the catalog still lists, and the current approved one. */
+const OLD_DIGEST = `sha256:${"a".repeat(64)}`;
+const CURRENT_DIGEST = `sha256:${"d".repeat(64)}`;
+const DIGEST = CURRENT_DIGEST;
+const CONNECTOR = "people-install-fixture";
+
+const calls: string[] = [];
+
+const installed = {
+	activatedAt: "2026-01-01T00:00:00.000Z",
+	bindings: {},
+	configDigest: DIGEST,
+	connectorId: CONNECTOR,
+	digest: DIGEST,
+	entrypointPath: "dist/collection-profile.mjs",
+	entrypointSha256: DIGEST,
+	manifest: { connector_id: CONNECTOR },
+	manifestPath: "profile/collection-profile.json",
+	manifestSha256: DIGEST,
+	provenancePath: "provenance.json",
+	provenanceSha256: DIGEST,
+	registry: "ghcr.io",
+	repository: `pdp-connect/connector/${CONNECTOR}`,
+	tier: null,
+	version: "1.0.0",
+} as unknown as ConnectorInstallRecord;
+
+const localSource = {
+	connectorId: CONNECTOR,
+	connectorKey: CONNECTOR,
+	displayName: CONNECTOR,
+	entrypointPath: "dist/collection-profile.mjs",
+	manifestPath: "profile/collection-profile.json",
+	root: "/srv/fixture",
+	selected: false,
+	sourceId: "source-fixture",
+	trust: "developer-local-unsigned",
+	updatedAt: "2026-01-01T00:00:00.000Z",
+	version: "1.0.0",
+} as unknown as LocalConnectorSourceRecord;
+
+let dataDir = "";
+let real: ConnectorInstallService;
+const installOptions: Array<ConnectorInstallOptions | undefined> = [];
+const updateOptions: Array<ConnectorInstallOptions | undefined> = [];
+
+function writeFixture(root: string, version: string): void {
+	mkdirSync(join(root, "profile"), { recursive: true });
+	mkdirSync(join(root, "dist"), { recursive: true });
+	writeFileSync(join(root, "profile", "collection-profile.json"), JSON.stringify({ connector_id: CONNECTOR, version }));
+	writeFileSync(join(root, "dist", "collection-profile.mjs"), "export {};\n");
+	writeFileSync(join(root, "provenance.json"), "{}\n");
+}
+
+/** Install and its answer are the real service's (two catalog versions, a fake artifact); the rest records. */
+const recorder: ConnectorInstallService = {
+	addLocalSource: async () => { calls.push("local-add"); return localSource; },
+	catalog: async () => [],
+	inspectSelected: async () => { throw new Error("unused"); },
+	install: async (connectorId, digest, options) => {
+		calls.push("install");
+		installOptions.push(options);
+		return real.install(connectorId, digest, options);
+	},
+	listLocalSources: async () => { calls.push("local-list"); return []; },
+	reloadLocalSource: async () => { calls.push("local-reload"); return localSource; },
+	removeLocalSource: async () => { calls.push("local-remove"); },
+	selectLocalSource: async () => { calls.push("local-select"); },
+	status: async () => [],
+	uninstall: async () => { calls.push("uninstall"); },
+	update: (_connectorId, options) => { calls.push("update"); updateOptions.push(options); return Promise.resolve(installed); },
+};
+
+let world: PeopleWorld;
+
+before(async () => {
+	dataDir = mkdtempSync(join(tmpdir(), "people-install-person-"));
+	const entry = {
+		bindings: {},
+		config_digest: `sha256:${"c".repeat(64)}`,
+		connector_id: CONNECTOR,
+		connector_key: CONNECTOR,
+		tier: "supported" as const,
+	};
+	real = createConnectorInstallService({
+		catalogLoader: async () => [
+			{ ...entry, digest: OLD_DIGEST, version: "1.0.0" },
+			{ ...entry, digest: CURRENT_DIGEST, latest: true, version: "2.0.0" },
+		],
+		dataDir,
+		installArtifact: (root, target) => writeFixture(root, target.version ?? "0.0.0"),
+		registerManifest: () => Promise.resolve(),
+		store: createFileConnectorInstallStore(dataDir),
+	});
+	world = await startPeopleWorld({ connectorInstallService: recorder });
+});
+after(async () => {
+	await world.close();
+	rmSync(dataDir, { force: true, recursive: true });
+});
+
+const BODIES: Record<string, Record<string, unknown>> = {
+	install: { connector_id: CONNECTOR, digest: CURRENT_DIGEST },
+	update: { connector_id: CONNECTOR },
+	uninstall: { connector_key: CONNECTOR },
+	"local-sources/add": { source_path: "/srv/fixture" },
+	"local-sources/reload": { source_id: "source-fixture" },
+	"local-sources/remove": { source_id: "source-fixture" },
+	"local-sources/select": { connector_key: CONNECTOR, source_id: "source-fixture" },
+};
+
+/** The console's call: the person's own session and CSRF pair, as the console forwards them. */
+async function sessionHeaders(person: PersonId, csrf = true): Promise<Record<string, string>> {
+	const cookie = world.people[person].sessionCookie;
+	const page = await fetch(`${world.asUrl}/owner/login`, { headers: { Cookie: cookie } });
+	const csrfCookie = page.headers.getSetCookie().find((value) => value.startsWith("pdpp_owner_csrf="))?.split(";")[0];
+	assert.ok(csrfCookie, "control: the sign-in page supplies a CSRF pair");
+	return {
+		Cookie: `${cookie}; ${csrfCookie}`,
+		...(csrf ? { "x-pdpp-csrf": csrfCookie.slice("pdpp_owner_csrf=".length) } : {}),
+	};
+}
+
+async function post(person: PersonId | null, route: string, csrf = true, body: Record<string, unknown> = BODIES[route] ?? {}) {
+	const headers: Record<string, string> = { "content-type": "application/json", ...(person ? await sessionHeaders(person, csrf) : {}) };
+	const response = await fetch(`${world.rsUrl}/v1/owner/connector-install/${route}`, {
+		body: JSON.stringify(body), headers, method: "POST",
+	});
+	return { status: response.status, text: await response.text() };
+}
+
+const PERSON_ROUTES = ["install", "update"];
+const ADMIN_ROUTES = ["uninstall", "local-sources/add", "local-sources/reload", "local-sources/remove", "local-sources/select"];
+
+test("a non-admin person can install and update a connector from the catalog", async () => {
+	assert.ok(!world.people.B.admin, "control: B is not an admin");
+	for (const route of PERSON_ROUTES) {
+		calls.length = 0;
+		const response = await post("B", route);
+		assert.ok(response.status === 200 || response.status === 201, `B ${route} answered ${response.status}: ${response.text}`);
+		assert.deepEqual(calls, [route], `B ${route} reached the service`);
+	}
+});
+
+test("a non-admin person cannot roll the shared connector back to an older catalog version; an admin can", async () => {
+	const active = async () => (await real.status()).find((record) => record.connectorId === CONNECTOR)?.digest;
+	assert.equal((await post("B", "install")).status, 201, "control: B installs the current version");
+	assert.equal(await active(), CURRENT_DIGEST);
+	calls.length = 0;
+	installOptions.length = 0;
+	const refused = await post("B", "install", true, { connector_id: CONNECTOR, digest: OLD_DIGEST });
+	assert.equal(refused.status, 403, `B's rollback answered ${refused.status}: ${refused.text}`);
+	assert.match(refused.text, /connector_version_not_current/);
+	assert.equal(await active(), CURRENT_DIGEST, "the active version stayed on the current one");
+	assert.deepEqual(installOptions, [{ currentVersionOnly: true }], "the route told the service this caller is not an admin");
+
+	installOptions.length = 0;
+	const allowed = await post("A", "install", true, { connector_id: CONNECTOR, digest: OLD_DIGEST });
+	assert.equal(allowed.status, 201, `A's rollback answered ${allowed.status}: ${allowed.text}`);
+	assert.equal(await active(), OLD_DIGEST, "an admin may choose the older version");
+	assert.deepEqual(installOptions, [undefined], "an admin's install carries no restriction");
+});
+
+test("updates carry the caller's version restriction", async () => {
+	updateOptions.length = 0;
+	assert.equal((await post("B", "update")).status, 200);
+	assert.equal((await post("A", "update")).status, 200);
+	assert.deepEqual(updateOptions, [{ currentVersionOnly: true }, undefined]);
+});
+
+test("a non-admin person cannot uninstall a connector or touch local sources", async () => {
+	for (const route of ADMIN_ROUTES) {
+		calls.length = 0;
+		const response = await post("B", route);
+		assert.equal(response.status, 403, `B ${route} answered ${response.status}: ${response.text}`);
+		assert.deepEqual(calls, [], `B ${route} reached the service`);
+	}
+});
+
+test("an admin can do all of them", async () => {
+	for (const route of [...PERSON_ROUTES, ...ADMIN_ROUTES]) {
+		calls.length = 0;
+		const response = await post("A", route);
+		assert.ok(response.status === 200 || response.status === 201, `A ${route} answered ${response.status}: ${response.text}`);
+		assert.equal(calls.length, 1, `A ${route} reached the service`);
+	}
+});
+
+test("a caller with no session is refused everywhere", async () => {
+	for (const route of [...PERSON_ROUTES, ...ADMIN_ROUTES]) {
+		calls.length = 0;
+		const response = await post(null, route);
+		assert.ok([401, 403].includes(response.status), `unsigned ${route} answered ${response.status}: ${response.text}`);
+		assert.deepEqual(calls, [], `unsigned ${route} reached the service`);
+	}
+});
+
+test("a person's owner token without a session is refused everywhere", async () => {
+	for (const route of [...PERSON_ROUTES, ...ADMIN_ROUTES]) {
+		calls.length = 0;
+		const response = await fetch(`${world.rsUrl}/v1/owner/connector-install/${route}`, {
+			body: JSON.stringify(BODIES[route]),
+			headers: { Authorization: `Bearer ${world.people.B.ownerToken}`, "content-type": "application/json" },
+			method: "POST",
+		});
+		assert.ok([401, 403].includes(response.status), `B's token alone on ${route} answered ${response.status}`);
+		assert.deepEqual(calls, [], `B's token alone on ${route} reached the service`);
+	}
+});
+
+test("a person's session without its CSRF header is refused, even for install and update", async () => {
+	for (const route of PERSON_ROUTES) {
+		calls.length = 0;
+		const response = await post("B", route, false);
+		assert.equal(response.status, 403, `B ${route} without CSRF answered ${response.status}: ${response.text}`);
+		assert.deepEqual(calls, [], `B ${route} without CSRF reached the service`);
+	}
+});
+
+/** The listing names server folders and artifact paths, so it is for an admin's own session (with its CSRF pair, as the console sends it). */
+async function listLocalSources(headers: Record<string, string>) {
+	const response = await fetch(`${world.rsUrl}/v1/owner/connector-install/local-sources`, { headers });
+	return { status: response.status, text: await response.text() };
+}
+
+test("the local sources listing is for an admin's session only", async () => {
+	const person = world.people.B;
+	const admin = world.people.A;
+	calls.length = 0;
+	const byToken = await listLocalSources({ Authorization: `Bearer ${person.ownerToken}` });
+	assert.ok([401, 403].includes(byToken.status), `B's owner token answered ${byToken.status}: ${byToken.text}`);
+	const bySession = await listLocalSources(await sessionHeaders("B"));
+	assert.equal(bySession.status, 403, `B's session answered ${bySession.status}: ${bySession.text}`);
+	const unsigned = await listLocalSources({});
+	assert.ok([401, 403].includes(unsigned.status), `unsigned answered ${unsigned.status}`);
+	const adminToken = await listLocalSources({ Authorization: `Bearer ${admin.ownerToken}` });
+	assert.ok([401, 403].includes(adminToken.status), `an admin's owner token alone answered ${adminToken.status}`);
+	assert.deepEqual(calls, [], "none of those reached the service");
+	const adminSession = await listLocalSources(await sessionHeaders("A"));
+	assert.equal(adminSession.status, 200, `A's session answered ${adminSession.status}: ${adminSession.text}`);
+	assert.deepEqual(calls, ["local-list"]);
+});

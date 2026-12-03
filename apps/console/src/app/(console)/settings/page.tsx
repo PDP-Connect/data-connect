@@ -14,7 +14,7 @@ import { RecoveryKeySetting } from "./recovery-key-setting.tsx"
 import { RemoteAccessSetting } from "./remote-access-setting.tsx"
 import { OwnerSessionsSetting } from "./owner-sessions-setting.tsx"
 import { loadOwnerSessionInventory } from "./owner-sessions-data.ts"
-import { loadOwnerPasswordSet, loadOwnerPasswordSource } from "./owner-password-data.ts"
+import { loadOwnerPasswordSet, loadOwnerPasswordState } from "./owner-password-data.ts"
 import { OwnerPasswordSetting } from "./owner-password-setting.tsx"
 
 export const metadata: Metadata = {
@@ -26,13 +26,14 @@ export default async function SettingsPage() {
   // Desktop and vault-recovery settings write command files only the managed
   // desktop host answers; on a server they would do nothing.
   const managedDesktopHost = process.env.PDPP_MANAGED_DESKTOP_HOST === "1"
-  const [hasLocalRevealProof, ownerSessions, ownerPasswordSource, ownerPasswordSet] =
+  const [hasLocalRevealProof, ownerSessions, ownerPasswordState, ownerPasswordSet] =
     await Promise.all([
       hasValidLocalOwnerCredentialRevealProofCookie(),
       loadOwnerSessionInventory(),
-      loadOwnerPasswordSource(),
+      loadOwnerPasswordState(),
       loadOwnerPasswordSet(),
     ])
+  const ownerPasswordSource = ownerPasswordState.source
 
   return (
     <RecordroomShellWithPalette>
@@ -66,6 +67,7 @@ export default async function SettingsPage() {
           >
             <OwnerPasswordSetting
               canReveal={ownerPasswordSource === "desktop" && hasLocalRevealProof}
+              credentialRevealPeopleAllowed={ownerPasswordState.credentialRevealPeopleAllowed}
               managedDesktop={managedDesktopHost}
               passwordSet={ownerPasswordSet}
               source={ownerPasswordSource}

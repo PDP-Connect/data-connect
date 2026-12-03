@@ -23,9 +23,12 @@ import { revealOwnerCredentialAction } from "./owner-credential-actions.ts"
  */
 export function OwnerCredentialSetting({
   reveal: suppliedReveal,
+  revealPeopleAllowed,
 }: {
   reveal?: typeof revealOwnerCredentialAction
-} = {}) {
+  /** The server's `credential_reveal_people_allowed`: false once the install has several people. */
+  revealPeopleAllowed: boolean
+}) {
   const reveal = suppliedReveal ?? revealOwnerCredentialAction
   const [password, setPassword] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -60,6 +63,14 @@ export function OwnerCredentialSetting({
       .writeText(password)
       .then(() => setCopyState("copied"))
       .catch(() => setCopyState("failed"))
+  }
+
+  if (!revealPeopleAllowed) {
+    return (
+      <p className="text-sm text-muted-foreground">
+        Each person signs in with their own password.
+      </p>
+    )
   }
 
   return (

@@ -121,7 +121,7 @@ const manifest = JSON.parse(
  * entry, or turning one into something else, changes these counts and fails
  * `the reviewed red budget holds` until a reviewer changes the numbers here.
  */
-const RED_BUDGET = { conflict: 0, known_red: 212, needs_decision: 0 };
+const RED_BUDGET = { conflict: 0, known_red: 209, needs_decision: 0 };
 
 /**
  * Entries that hold today. A route moves between these and the red budget only
@@ -131,9 +131,8 @@ const SETTLED_BUDGET = {
 	claimed_not_tested: 49,
 
 	green_guard: 28,
-	not_applicable: 107,
-	refused: 128,
-
+	not_applicable: 109,
+	refused: 129,
 };
 
 /**

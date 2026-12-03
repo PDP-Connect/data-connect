@@ -52,7 +52,11 @@ function loadPage(): Promise<Page> {
       },
     })
     mock.module(new URL("./owner-password-data.ts", import.meta.url).href, {
-      namedExports: { loadOwnerPasswordSource: async () => "app", loadOwnerPasswordSet: async () => true },
+      namedExports: {
+        loadOwnerPasswordSet: async () => true,
+        loadOwnerPasswordState: async () => ({ credentialRevealPeopleAllowed: true, isAdmin: true, source: "app" }),
+        loadOwnerPasswordSource: async () => "app",
+      },
     })
     return await import("./page.tsx")
   })()
@@ -82,7 +86,6 @@ test("an unmanaged server host renders Remote access and Attach a desktop app bu
   assert.doesNotMatch(html, /Vault recovery code/)
   assert.doesNotMatch(html, /Control how DataConnect starts on this computer/)
 })
-
 test("a managed desktop host renders the Desktop and Vault recovery sections alongside Remote access", async () => {
   const html = await render(true)
   assert.match(html, /data-widget="remote-access"/)

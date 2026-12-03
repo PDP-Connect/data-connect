@@ -223,14 +223,14 @@ test("the routes inspect and fix through the owner guards, and answer with data 
     setups: {} as never,
     requireToken: guard("token"),
     requireOwner: guard("owner"),
-    requireCsrf: guard("csrf"),
+    requireAdmin: guard("csrf"),
     usage: () => ({}) as never,
     statePaths: { inspect: () => inspectStatePaths(home, data, uid), fix: () => fixStatePaths(home, data, uid) },
   } as never);
   assert.deepEqual(registered.get("GET /v1/owner/reachability/state-paths"),
     [guardFunctions.get("token"), guardFunctions.get("owner")]);
   assert.deepEqual(registered.get("POST /v1/owner/reachability/state-paths/fix"),
-    [guardFunctions.get("token"), guardFunctions.get("owner"), guardFunctions.get("csrf")]);
+    [guardFunctions.get("csrf")]);
   assert.ok(guardFunctions.get("token"));
   const call = async (key: string) => {
     let payload: any;

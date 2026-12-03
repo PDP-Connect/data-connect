@@ -122,7 +122,7 @@ async function fixture(
     service,
     requireToken: pass,
     requireOwner: pass,
-    requireCsrf: pass,
+    requireAdmin: pass,
     operations: {} as never,
     setups: {} as never,
     usage: () => ({ kind: "session", lifetimeMs: 1000 }),
@@ -136,8 +136,7 @@ async function fixture(
     const handlers = routes.get(`${method} /v1/owner/reachability${path}`)
     assert.ok(handlers, `missing ${path}`)
     assert.equal(handlers[0], pass)
-    assert.equal(handlers[1], pass)
-    if (method === "POST") assert.equal(handlers[2], pass)
+    if (method !== "POST") assert.equal(handlers[1], pass)
     let status = 200
     let payload: any
     const response = {

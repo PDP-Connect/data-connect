@@ -4,16 +4,15 @@
 /**
  * Server-only client for the owner credential-reveal route
  * (`/v1/owner/credential/reveal`, reference-implementation/server/routes/
- * owner-credential-reveal.ts). Same owner-bearer pattern as
- * `recovery-key-client.ts`: mint the owner token from the dashboard's
- * session cookie, then call the resource server directly.
+ * owner-credential-reveal.ts). Forwards the signed-in session and CSRF proof.
  */
 
 import { timingSafeEqual } from "node:crypto"
 import { cookies } from "next/headers"
 import { describeErrorText } from "./describe-error.ts"
 import {
-  getOwnerToken,
+  getAsInternalUrl,
+  getOwnerSessionCookieHeader,
   getRsInternalUrl,
   ReferenceServerUnreachableError,
   ResourceServerHttpError,
@@ -56,12 +55,17 @@ export async function hasValidLocalOwnerCredentialRevealProofCookie(): Promise<b
 
 export async function revealOwnerCredential(): Promise<string> {
   await verifyDashboardSession()
-  const token = await getOwnerToken()
+  const session = await getOwnerSessionCookieHeader()
+  let csrf = (await cookies()).get("pdpp_owner_csrf")?.value
+  if (session && !csrf) {
+    const page = await fetch(`${getAsInternalUrl()}/owner/login`, { cache: "no-store", headers: { Cookie: session } })
+    csrf = page.headers.getSetCookie().find((value) => value.startsWith("pdpp_owner_csrf="))?.split(";", 1)[0]?.slice("pdpp_owner_csrf=".length)
+  }
   let response: Response
   try {
     response = await fetch(`${getRsInternalUrl()}/v1/owner/credential/reveal`, {
       cache: "no-store",
-      headers: { Authorization: `Bearer ${token}`, ...(await localRevealHeaders()) },
+      headers: { ...(session && csrf ? { Cookie: `${session}; pdpp_owner_csrf=${csrf}`, "x-pdpp-csrf": csrf } : {}), ...(await localRevealHeaders()) },
     })
   } catch (err) {
     // biome-ignore lint/style/useErrorCause: matches recovery-key-client.ts precedent.

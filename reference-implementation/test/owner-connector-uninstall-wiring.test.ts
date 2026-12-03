@@ -18,47 +18,20 @@ import { startServer } from "../server/index.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 import { closeTestServer } from "./helpers/close-test-server.ts";
 
-function asRecord(value: unknown): Record<string, unknown> {
-  assert.ok(value !== null && typeof value === "object" && !Array.isArray(value), "expected a JSON object");
-  return value as Record<string, unknown>;
-}
-
 async function fetchJson(url: string, init: RequestInit = {}): Promise<{ body: unknown; status: number }> {
   const response = await fetch(url, init);
   const text = await response.text();
   return { body: text ? JSON.parse(text) : null, status: response.status };
 }
 
-async function issueOwnerToken(asUrl: string): Promise<string> {
-  const form = { "Content-Type": "application/x-www-form-urlencoded" };
-  const device = asRecord(
-    (
-      await fetchJson(`${asUrl}/oauth/device_authorization`, {
-        body: new URLSearchParams({ client_id: "cli_longview" }).toString(),
-        headers: form,
-        method: "POST",
-      })
-    ).body
-  );
-  await fetch(`${asUrl}/device/approve`, {
-    body: new URLSearchParams({ subject_id: "owner_local", user_code: String(device.user_code) }).toString(),
-    headers: form,
-    method: "POST",
-  });
-  const token = asRecord(
-    (
-      await fetchJson(`${asUrl}/oauth/token`, {
-        body: new URLSearchParams({
-          client_id: "cli_longview",
-          device_code: String(device.device_code),
-          grant_type: "urn:ietf:params:oauth:grant-type:device_code",
-        }).toString(),
-        headers: form,
-        method: "POST",
-      })
-    ).body
-  );
-  return String(token.access_token);
+async function ownerHeaders(asUrl: string): Promise<Record<string, string>> {
+  const login = await fetch(`${asUrl}/owner/login`, { method: "POST", redirect: "manual", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password: "test-password" }) });
+  const session = login.headers.getSetCookie().find((value) => value.startsWith("pdpp_owner_session="))?.split(";")[0];
+  assert.ok(session);
+  const page = await fetch(`${asUrl}/owner/login`, { headers: { Cookie: session } });
+  const csrf = page.headers.getSetCookie().find((value) => value.startsWith("pdpp_owner_csrf="))?.split(";")[0];
+  assert.ok(csrf);
+  return { Cookie: `${session}; ${csrf}`, "x-pdpp-csrf": csrf.slice("pdpp_owner_csrf=".length), "Content-Type": "application/json" };
 }
 
 test("a server started without an injected install service can reach uninstall", async () => {
@@ -70,16 +43,16 @@ test("a server started without an injected install service can reach uninstall",
       asPort: 0,
       autoEnrollEligibleSchedules: false,
       dbPath: ":memory:",
-      ownerAuthPassword: "",
+      ownerAuthPassword: "test-password",
       preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
       quiet: true,
       rsPort: 0,
     });
     try {
-      const token = await issueOwnerToken(`http://localhost:${server.asPort}`);
+      const headers = await ownerHeaders(`http://localhost:${server.asPort}`);
       const response = await fetchJson(`http://localhost:${server.rsPort}/v1/owner/connector-install/uninstall`, {
         body: JSON.stringify({ connector_key: "gmail" }),
-        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        headers,
         method: "POST",
       });
       const text = JSON.stringify(response.body);

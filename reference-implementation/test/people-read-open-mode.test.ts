@@ -210,6 +210,32 @@ test("owner sign-in on: enrollment without a session is refused", async () => {
 	}
 });
 
+test("owner auth off: the only person can use the admin-only install routes; two people cannot", async () => {
+	// PostgreSQL keeps one database for the whole file: retire a second person left active
+	// by an earlier test, or sign-in would be on from the start.
+	if (postgresUrl) await sqlAll("UPDATE people SET removed_at = ? WHERE subject_id = ? AND removed_at IS NULL RETURNING subject_id", [1, SECOND]);
+	const server = await open();
+	try {
+		const base = `http://localhost:${server.rsPort}/v1/owner/connector-install`;
+		const listing = () => fetch(`${base}/local-sources`, { headers: { Accept: "application/json" }, redirect: "manual" });
+		const uninstall = () => fetch(`${base}/uninstall`, { body: JSON.stringify({ connector_key: "not-installed" }), headers: { Accept: "application/json", "Content-Type": "application/json" }, method: "POST", redirect: "manual" });
+		assert.equal((await listing()).status, 200, "the only person reads the admin-only listing without signing in");
+		const alone = await uninstall();
+		assert.notEqual(alone.status, 401, "the only person is let through to an admin-only write without signing in");
+		assert.notEqual(alone.status, 403, "the only person is let through to an admin-only write without signing in");
+		if (!(await createPeopleStore().findBySubject(SECOND))) {
+			await createPeopleStore().createPerson({ isAdmin: false, name: "Second", signInName: "second", subjectId: SECOND, verifier: await createOwnerPasswordVerifier("people-open-second-password") });
+		} else {
+			await sqlAll("UPDATE people SET removed_at = NULL WHERE subject_id = ? RETURNING subject_id", [SECOND]);
+		}
+		assert.equal((await listing()).status, 401, "two people and no sign-in: nobody can be chosen for the listing");
+		assert.equal((await uninstall()).status, 401, "two people and no sign-in: nobody can be chosen for the write");
+	} finally {
+		await closeTestServer(server);
+		await sqlAll("UPDATE people SET removed_at = ? WHERE subject_id = ? AND removed_at IS NULL RETURNING subject_id", [1, SECOND]);
+	}
+});
+
 test("a posture that forbids an open owner surface refuses before the read authority is asked", async () => {
 	const before = process.env.PDPP_OWNER_AUTH_REQUIRED;
 	process.env.PDPP_OWNER_AUTH_REQUIRED = "1";

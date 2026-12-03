@@ -13,9 +13,14 @@ let failingRoutes: Record<string, number> = {};
 let routeDelays: Record<string, number> = {};
 
 mock.module("server-only", { namedExports: {} });
+mock.module("next/headers", {
+  namedExports: { cookies: async () => ({ get: (name: string) => (name === "pdpp_owner_csrf" ? { value: "csrf-token" } : undefined) }) },
+});
 mock.module("./verify-session.ts", { namedExports: { verifyDashboardSession: async () => undefined } });
 mock.module("./owner-token.ts", {
   namedExports: {
+    getAsInternalUrl: () => "http://reference.invalid",
+    getOwnerSessionCookieHeader: async () => "pdpp_owner_session=test",
     getOwnerToken: async () => "token",
     getRsInternalUrl: () => "http://reference.invalid",
     ReferenceServerUnreachableError: class extends Error {},
@@ -30,8 +35,11 @@ mock.module("./owner-token.ts", {
     },
   },
 });
-globalThis.fetch = (async (url: string | URL | Request) => {
+/** Headers each route suffix was last asked with. */
+const seenHeaders: Record<string, Headers> = {};
+globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
   const path = String(url);
+  seenHeaders[path.split("/").pop() ?? path] = new Headers(init?.headers);
   const delay = Object.entries(routeDelays).find(([suffix]) => path.endsWith(suffix));
   if (delay) {
     await new Promise((resolve) => setTimeout(resolve, delay[1]));
@@ -179,3 +187,17 @@ for (const order of ["status first", "catalog first"]) {
     }
   });
 }
+
+test("the developer local sources listing is read with the caller's own session and CSRF pair, not the owner token", async () => {
+  const { getConnectorInstallSnapshot } = await client;
+  catalogPayload = connectorInstallCatalogFixture;
+  statusPayload = connectorInstallStatusFixture;
+  failingRoutes = {};
+  await getConnectorInstallSnapshot();
+  const listing = seenHeaders["local-sources"];
+  assert.ok(listing, "the listing was requested");
+  assert.match(listing.get("cookie") ?? "", /pdpp_owner_session=test/);
+  assert.equal(listing.get("x-pdpp-csrf"), "csrf-token", "the server wants the CSRF pair on this read too");
+  assert.equal(listing.get("authorization"), null);
+  assert.equal(seenHeaders.status?.get("authorization"), "Bearer token", "other reads keep the owner token");
+});

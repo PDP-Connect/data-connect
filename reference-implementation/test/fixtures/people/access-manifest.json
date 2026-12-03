@@ -1622,9 +1622,9 @@
 		"RS GET /v1/owner/connector-install/local-sources": {
 			"class": "admin",
 			"evidence": "read",
-			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
-			"result": "known_red",
-			"slice": "S3",
+			"note": "Names server folders and artifact paths, so it needs an admin's own session (requireInstallAdmin in server/index.ts; the caller sends the CSRF pair, as for a write): a person's session answers 403 and an owner token alone is refused (test/people-connector-install-person.test.ts, 'the local sources listing is for an admin's session only').",
+			"result": "refused",
+			"status": 403,
 			"readAuthority": "pending:S3"
 		},
 		"RS GET /v1/owner/connector-install/readiness": {
@@ -1981,11 +1981,10 @@
 			"readAuthority": "pending:S2"
 		},
 		"RS POST /v1/owner/connector-install/install": {
-			"class": "admin",
+			"class": "person",
 			"evidence": "read",
-			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
-			"result": "known_red",
-			"slice": "S3",
+			"reason": "Any signed-in person may use it: it installs a connector from the signed catalog only (server/connector-install/index.ts), and a person who is not an admin only the catalog's current version (an admin may pick an older one), adds or refreshes an option for the whole install, and touches no person's data. Guarded by the caller's own session and CSRF pair (requireInstallPerson, server/index.ts); an unsigned caller is refused (test/people-connector-install-person.test.ts).",
+			"result": "not_applicable",
 			"readAuthority": "pending:S3"
 		},
 		"RS POST /v1/owner/connector-install/local-sources/add": {
@@ -2029,11 +2028,10 @@
 			"readAuthority": "pending:S3"
 		},
 		"RS POST /v1/owner/connector-install/update": {
-			"class": "admin",
+			"class": "person",
 			"evidence": "read",
-			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
-			"result": "known_red",
-			"slice": "S3",
+			"reason": "Any signed-in person may use it: it updates a connector from the signed catalog only (server/connector-install/index.ts), adds or refreshes an option for the whole install, and touches no person's data. Guarded by the caller's own session and CSRF pair (requireInstallPerson, server/index.ts); an unsigned caller is refused (test/people-connector-install-person.test.ts).",
+			"result": "not_applicable",
 			"readAuthority": "pending:S3"
 		},
 		"RS POST /v1/owner/connectors/:connectorId/pause": {

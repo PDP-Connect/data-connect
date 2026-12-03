@@ -202,39 +202,22 @@
 			"status": "known_red"
 		},
 		"console-credential-reveal-requires-admin": {
-			"failsWith": "non-admin reached the install-wide operation",
 			"file": "people-risks.test.ts",
-			"reason": "The cached admin bearer lets a non-admin reveal the installer credential.",
+			"reason": "The console forwards the caller's session and several-person installs do not reveal the credential.",
 			"slice": "S3",
-			"status": "known_red"
+			"status": "green_guard"
 		},
 		"console-connector-install-requires-admin": {
-			"failsWith": "non-admin reached the install-wide operation",
-			"file": "people-risks.test.ts",
-			"reason": "The cached admin bearer lets a non-admin change installed connectors.",
-			"slice": "S3",
-			"status": "known_red"
+			"file": "people-risks.test.ts", "reason": "Only an admin session can uninstall a connector.", "slice": "S3", "status": "green_guard"
 		},
 		"console-reachability-requires-admin": {
-			"failsWith": "non-admin reached the install-wide operation",
-			"file": "people-risks.test.ts",
-			"reason": "The cached admin bearer lets a non-admin change remote access.",
-			"slice": "S3",
-			"status": "known_red"
+			"file": "people-risks.test.ts", "reason": "Only an admin session can stop remote access.", "slice": "S3", "status": "green_guard"
 		},
 		"console-app-config-requires-admin": {
-			"failsWith": "non-admin reached the install-wide operation",
-			"file": "people-risks.test.ts",
-			"reason": "The cached admin bearer lets a non-admin change app settings.",
-			"slice": "S3",
-			"status": "known_red"
+			"file": "people-risks.test.ts", "reason": "Only an admin session can change app settings.", "slice": "S3", "status": "green_guard"
 		},
 		"console-autostart-requires-admin": {
-			"failsWith": "non-admin reached the install-wide operation",
-			"file": "people-risks.test.ts",
-			"reason": "The cached admin bearer lets a non-admin change autostart.",
-			"slice": "S3",
-			"status": "known_red"
+			"file": "people-risks.test.ts", "reason": "Only an admin session can request autostart changes.", "slice": "S3", "status": "green_guard"
 		},
 		"webhook-transport-removal-window": {
 			"failsWith": "multiple workers sent the same delivery",

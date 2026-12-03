@@ -4,12 +4,14 @@
 /**
  * Server-only client for the owner autostart route family
  * (`/v1/owner/autostart`, reference-implementation/server/routes/
- * owner-autostart.ts). Same owner-bearer pattern as
- * `connector-install-client.ts`.
+ * owner-autostart.ts). Changes use the caller’s session and CSRF proof.
  */
 
+import { cookies } from "next/headers"
 import { describeErrorText } from "./describe-error.ts"
 import {
+  getAsInternalUrl,
+  getOwnerSessionCookieHeader,
   getOwnerToken,
   getRsInternalUrl,
   ReferenceServerUnreachableError,
@@ -26,14 +28,22 @@ export interface AutostartState {
 
 async function autostartFetch(path: string, init: RequestInit = {}): Promise<unknown> {
   await verifyDashboardSession()
-  const token = await getOwnerToken()
+  const mutation = init.method === "POST"
+  const token = mutation ? null : await getOwnerToken()
+  const session = mutation ? await getOwnerSessionCookieHeader() : null
+  let csrf = mutation ? (await cookies()).get("pdpp_owner_csrf")?.value : undefined
+  if (session && !csrf) {
+    const page = await fetch(`${getAsInternalUrl()}/owner/login`, { cache: "no-store", headers: { Cookie: session } })
+    csrf = page.headers.getSetCookie().find((value) => value.startsWith("pdpp_owner_csrf="))?.split(";", 1)[0]?.slice("pdpp_owner_csrf=".length)
+  }
   let response: Response
   try {
     response = await fetch(`${getRsInternalUrl()}${path}`, {
       cache: "no-store",
       ...init,
       headers: {
-        Authorization: `Bearer ${token}`,
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(session && csrf ? { Cookie: `${session}; pdpp_owner_csrf=${csrf}`, "x-pdpp-csrf": csrf } : {}),
         ...(init.body === undefined ? {} : { "content-type": "application/json" }),
         ...init.headers,
       },

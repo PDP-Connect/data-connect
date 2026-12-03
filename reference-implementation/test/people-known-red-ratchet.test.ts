@@ -115,11 +115,6 @@ test("the shipped manifest is well formed", () => {
  * the red set.
  */
 const KNOWN_RED_BASELINE = [
-	"console-credential-reveal-requires-admin",
-	"console-connector-install-requires-admin",
-	"console-reachability-requires-admin",
-	"console-app-config-requires-admin",
-	"console-autostart-requires-admin",
 	"webhook-transport-removal-window",
 	"open-install-live-token-stops-when-a-second-person-joins",
 	"hosted-open-mode-refuses-ambiguous-people",
@@ -145,6 +140,11 @@ const KNOWN_RED_BASELINE = [
 	"P7-token-reveal-flow-is-private-to-the-person-who-started-it",
 ];
 const GREEN_GUARD_BASELINE = [
+	"console-app-config-requires-admin",
+	"console-autostart-requires-admin",
+	"console-connector-install-requires-admin",
+	"console-credential-reveal-requires-admin",
+	"console-reachability-requires-admin",
 	"P12-resource-server-webhooks-belong-to-the-person-who-made-them",
 	"P2-consent-approval-is-by-the-person-signed-in",
 	"P4-activity-and-audit-reads-show-only-the-signed-in-persons",

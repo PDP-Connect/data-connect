@@ -53,7 +53,7 @@ async function approve(expiresAt: string, digest = DIGEST) {
     setups: {} as never,
     requireToken: pass,
     requireOwner: pass,
-    requireCsrf: pass,
+    requireAdmin: pass,
     usage: () => ({}) as never,
   } as never);
   const sent: { status: number; payload: any } = { status: 200, payload: null };
