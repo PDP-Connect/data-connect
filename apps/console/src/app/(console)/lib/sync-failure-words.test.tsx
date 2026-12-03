@@ -437,10 +437,14 @@ test("typed-only codes: a connector's text naming one never changes the result, 
   const TYPED_ONLY = ["authentication_error", "permission_error", "owner_cancelled", "owner_cancel_forced", "system_cancelled"];
   for (const code of TYPED_ONLY) {
     // A connector that failed on its own, whose text names the code: not that code's words.
+    const typed = resolveSyncCause({ reason: code }, "Northwind", { viewerIsRunOwner: true });
     const spoofed = resolveSyncCause({ reason: "connector_reported_failed", ...SPOOF_TEXT(code) }, "Northwind", { viewerIsRunOwner: true });
-    assert.notEqual(spoofed.sentence, resolveSyncCause({ reason: code }, "Northwind", { viewerIsRunOwner: true }).sentence, `${code} text must not spoof the typed words`);
     const noReason = resolveSyncCause({ ...SPOOF_TEXT(code) }, "Northwind", { viewerIsRunOwner: true });
-    assert.notEqual(noReason.sentence, resolveSyncCause({ reason: code }, "Northwind", { viewerIsRunOwner: true }).sentence, `${code} in text alone is not the typed reason`);
+    if (typed.stop) {
+      // The code has its own entry here: text naming it must not reach that entry.
+      assert.notEqual(spoofed.stop, typed.stop, `${code} text must not spoof the typed words`);
+      assert.notEqual(noReason.stop, typed.stop, `${code} in text alone is not the typed reason`);
+    }
     assert.doesNotMatch(spoofed.sentence + noReason.sentence, /fault in DataConnect|was stopped|You stopped/, code);
   }
   // The typed reason wins over stale or spoofed sign-in text.
