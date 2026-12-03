@@ -53,6 +53,8 @@ const EXPLICIT_SOURCE = "https://sources.example/explicit/identity-boundary";
 const OTHER_SOURCE = "https://sources.example/other/identity-boundary";
 
 const INVALID_REQUEST = "invalid_request";
+// The retained identity in these scenarios is a declared, current one, so the refusal is not an older setup.
+const SOURCE_IDENTITY_COLLISION = "connector_source_identity_collision";
 const ALREADY_BOUND = /already bound to source/;
 const CANONICAL_KEY_MESSAGE = /connector_id must match connector_key/;
 const INVALID_SOURCE_DECLARATION = /Invalid SourceDeclaration/;
@@ -417,7 +419,7 @@ scenario("an explicit different source identity cannot replace the retained one"
       ),
     (error: unknown) => {
       const err = error as { code?: unknown; message?: unknown };
-      assert.equal(err.code, INVALID_REQUEST);
+      assert.equal(err.code, SOURCE_IDENTITY_COLLISION);
       assert.match(String(err.message), ALREADY_BOUND);
       return true;
     }
@@ -763,7 +765,7 @@ scenario(
       park.release(OTHER_SOURCE);
       await assert.rejects(writerB, (error: unknown) => {
         const err = error as { code?: unknown; message?: unknown };
-        assert.equal(err.code, INVALID_REQUEST);
+        assert.equal(err.code, SOURCE_IDENTITY_COLLISION);
         assert.match(String(err.message), ALREADY_BOUND);
         return true;
       });
@@ -799,7 +801,7 @@ scenario(
       park.release(EXPLICIT_SOURCE);
       await assert.rejects(registration, (error: unknown) => {
         const err = error as { code?: unknown; message?: unknown };
-        assert.equal(err.code, INVALID_REQUEST);
+        assert.equal(err.code, SOURCE_IDENTITY_COLLISION);
         assert.match(String(err.message), ALREADY_BOUND);
         return true;
       });
@@ -1076,7 +1078,7 @@ scenario("an installer publish cannot rebind a retained source to an explicit di
       ),
     (error: unknown) => {
       const err = error as { code?: unknown; message?: unknown };
-      assert.equal(err.code, INVALID_REQUEST);
+      assert.equal(err.code, SOURCE_IDENTITY_COLLISION);
       assert.match(String(err.message), ALREADY_BOUND);
       return true;
     }
