@@ -515,15 +515,24 @@ if (configuredPostgresTestUrl) {
         __forgetReadPathIndexDefinitionsForTest();
         forgetPostgresReadIndexValidity();
         let probes = 0;
+        let openGate: () => void = () => undefined;
+        const newGate = () => new Promise<void>((resolve) => {
+          openGate = resolve;
+        });
+        let gate = newGate();
         __setReadPathIndexProbeHookForTest(async () => {
           probes += 1;
-          await new Promise((resolve) => setTimeout(resolve, 500));
+          await gate;
         });
         try {
           // The read starts the probe and gets the older statements; the build starts while it is in flight.
           assert.equal(await isPostgresReadIndexValid(SERVED_COMBINATION_INDEX_NAME), false);
           assert.equal(__readPathIndexProbeStateForTest().inFlight, true, "the read started a probe");
-          await runPostgresRunHistoryIndexMaintenance();
+          const joined = runPostgresRunHistoryIndexMaintenance();
+          // The build reaches the probe (and joins it) before the probe is allowed to finish.
+          await new Promise((resolve) => setImmediate(resolve));
+          openGate();
+          await joined;
           assert.equal(probes, 1, "the build joined the probe the read started");
           assert.equal(__readPathIndexProbeStateForTest().known, true);
           assert.equal(await isPostgresReadIndexValid(SERVED_COMBINATION_INDEX_NAME), true);
@@ -532,9 +541,14 @@ if (configuredPostgresTestUrl) {
           __forgetReadPathIndexDefinitionsForTest();
           forgetPostgresReadIndexValidity();
           probes = 0;
+          gate = newGate();
           const build = runPostgresRunHistoryIndexMaintenance();
-          await new Promise((resolve) => setTimeout(resolve, 100));
+          while (probes === 0) {
+            // biome-ignore lint/performance/noAwaitInLoops: poll until the build's probe has started.
+            await new Promise((resolve) => setTimeout(resolve, 20));
+          }
           assert.equal(await isPostgresReadIndexValid(SERVED_COMBINATION_INDEX_NAME), false);
+          openGate();
           await build;
           assert.equal(probes, 1, "the read joined the probe the build started");
         } finally {
@@ -584,7 +598,7 @@ if (configuredPostgresTestUrl) {
           const gone = Date.now() + 12_000;
           // biome-ignore lint/performance/noAwaitInLoops: poll until the server has dropped the probe's session.
           while ((await sessions()) > 0 && Date.now() < gone) {
-            await new Promise((resolve) => setTimeout(resolve, 200));
+            await new Promise((resolve) => setTimeout(resolve, 50));
           }
           assert.equal(await sessions(), 0, "the probe's connection is gone");
         } finally {
