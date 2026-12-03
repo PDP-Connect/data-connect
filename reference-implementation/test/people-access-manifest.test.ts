@@ -132,7 +132,7 @@ const CONSOLE_SESSION_ISOLATION_TESTS = [
 ];
 const PEOPLE_TEST_START = ["people", "Test"].join("");
 
-const RED_BUDGET = { conflict: 0, known_red: 26, needs_decision: 0 };
+const RED_BUDGET = { conflict: 0, known_red: 25, needs_decision: 0 };
 
 /**
  * Entries that hold today. A route moves between these and the red budget only
@@ -141,7 +141,7 @@ const RED_BUDGET = { conflict: 0, known_red: 26, needs_decision: 0 };
 const SETTLED_BUDGET = {
 	claimed_not_tested: 14,
 
-	green_guard: 243,
+	green_guard: 244,
 	not_applicable: 123,
 	refused: 180,
 };

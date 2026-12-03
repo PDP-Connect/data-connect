@@ -1325,11 +1325,15 @@
 		},
 		"AS POST /_ref/web-push/subscriptions": {
 			"class": "person",
-			"evidence": "read",
-			"note": "A subscription is upserted by endpoint and the upsert rewrites owner_subject_id (web-push-notifications.ts:641): B can take over A's subscription.",
-			"result": "known_red",
-			"slice": "S2",
-			"readAuthority": "pending:S2"
+			"evidence": "isolation",
+			"reason": "Two signed-in people can each register the same endpoint. Re-registering updates the same person’s subscription id and label, with the other person’s registration intact.",
+			"result": "green_guard",
+			"status": 201,
+			"readAuthority": "pending:S2",
+			"test": {
+				"file": "test/people-web-push-subscriptions.test.ts",
+				"name": "browser registrations with the same endpoint belong to each signed-in person"
+			}
 		},
 		"AS POST /_ref/web-push/test": {
 			"class": "person",
