@@ -510,7 +510,8 @@ async function holdHandoffLockInAnotherProcess(lockPath: string): Promise<ChildP
       "--input-type=module",
       "-e",
       `import { acquireMigrationLock } from ${JSON.stringify(durableState)};
-acquireMigrationLock(${JSON.stringify(lockPath)});
+// Keep the lock referenced for the life of the process: a dropped DatabaseSync can be collected, which closes it and frees the lock.
+globalThis.__heldMigrationLock = acquireMigrationLock(${JSON.stringify(lockPath)});
 process.stdout.write("held\\n");
 setInterval(() => {}, 1000);`,
     ],
