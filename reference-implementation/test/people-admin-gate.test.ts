@@ -16,8 +16,13 @@
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { after, before, test } from "node:test";
 
+import { createConnectorInstallService, createFileConnectorInstallStore } from "../server/connector-install/index.ts";
+import { installedConnectorManifestRegistration } from "../server/connector-install/manifest-registration.ts";
 import { startPeopleWorld, type PeopleWorld } from "./helpers/people/world.ts";
 
 type Gate = "bearer" | "session";
@@ -39,9 +44,33 @@ const MEMBER_READABLE = [
 	"/v1/owner/live/revisions",
 ];
 
+const PUBLIC_CONNECTOR = "people-public-catalog-fixture";
 let world: PeopleWorld;
-before(async () => { world = await startPeopleWorld(); });
-after(async () => { await world.close(); });
+let catalogDir: string | undefined;
+before(async () => {
+	catalogDir = await mkdtemp(join(tmpdir(), "people-admin-catalog-"));
+	world = await startPeopleWorld({
+		connectorInstallService: createConnectorInstallService({
+			...installedConnectorManifestRegistration,
+			dataDir: catalogDir,
+			store: createFileConnectorInstallStore(catalogDir),
+			catalogLoader: async () => [{
+				connector_id: PUBLIC_CONNECTOR,
+				connector_key: PUBLIC_CONNECTOR,
+				digest: `sha256:${"a".repeat(64)}`,
+				latest: true,
+				version: "1.0.0",
+			}],
+		}),
+	});
+});
+after(async () => {
+	try {
+		await world?.close();
+	} finally {
+		if (catalogDir) await rm(catalogDir, { recursive: true, force: true });
+	}
+});
 
 async function csrfCookieOf(sessionCookie: string): Promise<string> {
 	const page = await fetch(`${world.asUrl}/owner/login`, { headers: { Cookie: sessionCookie } });
@@ -153,7 +182,11 @@ test("all four member-readable install replies have public shape and no person's
 			});
 			const body = await response.text();
 			assert.equal(response.status, 200, `${path}: ${who} can read this install-wide status`);
-			assert.equal((JSON.parse(body) as { object?: string }).object, routeObjects[path], `${path}: ${who} receives the public wire object`);
+			const payload = JSON.parse(body) as { data?: { connector_id?: string }[]; object?: string };
+			assert.equal(payload.object, routeObjects[path], `${path}: ${who} receives the public wire object`);
+			if (path === "/v1/owner/connector-install/catalog") {
+				assert.deepEqual(payload.data?.map((entry) => entry.connector_id), [PUBLIC_CONNECTOR]);
+			}
 			for (const id of privateIds) {
 				assert.ok(!body.includes(id), `${path}: ${who}'s response includes a person's private id ${id}`);
 			}
