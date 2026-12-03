@@ -1227,6 +1227,87 @@ test("restart completes a handoff after failure between retirement and canonical
   });
 });
 
+// A migration that finished and whose rows were delivered and acknowledged in the
+// canonical queue must not run again when that queue goes missing: the legacy
+// file still shows the same rows as pending, and delivering them again sends
+// every record twice. A missing canonical queue alone is not proof that no
+// migration happened.
+test("a canonical queue that goes missing after a completed migration is not rebuilt from the legacy queue", () => {
+  withTempRoot("pdpp-durable-state-published-lost-", (root) => {
+    const stateRoot = join(root, "user-state");
+    const installRoot = join(root, "npx-temp-package");
+    const legacyPath = packageLegacyPath(installRoot, "collector-runner-queue.sqlite");
+    const canonicalPath = canonicalCollectorQueuePath({
+      connectorId: "claude-code",
+      sourceInstanceId: SOURCE_A,
+      stateRoot,
+    });
+    seedOutbox(legacyPath, SOURCE_A, "delivered-once");
+    const resolve = () =>
+      resolveCollectorQueuePath({
+        connectorId: "claude-code",
+        moduleUrl: modulePath(installRoot),
+        sourceInstanceId: SOURCE_A,
+        stateRoot,
+      });
+
+    assert.equal(resolve(), canonicalPath);
+    // The row is delivered and acknowledged in the canonical queue only.
+    const canonical = new DatabaseSync(canonicalPath);
+    canonical.exec("UPDATE local_device_outbox SET status = 'succeeded', acknowledged_at = CURRENT_TIMESTAMP");
+    canonical.close();
+    for (const suffix of ["", "-wal", "-shm"]) {
+      rmSync(`${canonicalPath}${suffix}`, { force: true });
+    }
+
+    assert.throws(
+      resolve,
+      (error: unknown) =>
+        error instanceof CollectorStateResolutionError &&
+        error.code === "legacy_state_migration_failed" &&
+        error.message.includes(canonicalPath) &&
+        error.message.includes(legacyPath) &&
+        error.message.includes("--queue")
+    );
+    assert.equal(existsSync(canonicalPath), false, "no queue was rebuilt from the legacy rows");
+    assert.equal(sourceSummary(legacyPath, SOURCE_A), 1, "the legacy queue is left as it was");
+  });
+});
+
+// A fence an earlier version wrote names no snapshot, so a missing canonical
+// queue cannot be told from a lost one. It stops the same way, and the legacy
+// rows stay where they are.
+test("a retirement row that names no snapshot and a missing canonical queue stops the migration", () => {
+  withTempRoot("pdpp-durable-state-unnamed-fence-", (root) => {
+    const stateRoot = join(root, "user-state");
+    const installRoot = join(root, "npx-temp-package");
+    const legacyPath = packageLegacyPath(installRoot, "collector-runner-queue.sqlite");
+    seedOutbox(legacyPath, SOURCE_A, "pending-row");
+    const legacy = new DatabaseSync(legacyPath);
+    legacy.exec(`
+      CREATE TABLE pdpp_legacy_retirements (
+        source_instance_id TEXT PRIMARY KEY,
+        canonical_path TEXT NOT NULL,
+        retired_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+      INSERT INTO pdpp_legacy_retirements (source_instance_id, canonical_path) VALUES ('${SOURCE_A}', '/gone');
+    `);
+    legacy.close();
+
+    assert.throws(
+      () =>
+        resolveCollectorQueuePath({
+          connectorId: "claude-code",
+          moduleUrl: modulePath(installRoot),
+          sourceInstanceId: SOURCE_A,
+          stateRoot,
+        }),
+      (error: unknown) => error instanceof CollectorStateResolutionError && error.message.includes("--queue")
+    );
+    assert.equal(sourceSummary(legacyPath, SOURCE_A), 1);
+  });
+});
+
 function captureStderr<T>(callback: () => T): { result: T; stderr: string } {
   const original = process.stderr.write;
   let stderr = "";

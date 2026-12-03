@@ -596,9 +596,11 @@ function migrateLegacyStore(
   const lockPath = `${canonicalPath}.handoff.lock`;
   let lock: MigrationLock | undefined;
   let source: DatabaseSync | undefined;
+  let fenced = false;
   try {
     ensureSameFilesystem(legacyPath, canonicalPath);
     lock = acquireMigrationLock(lockPath);
+    settlePriorAttempt(legacyPath, canonicalPath, sourceInstanceId);
     source = new DatabaseSync(legacyPath, { readOnly: true });
     source.exec("PRAGMA busy_timeout = 5000");
     const escapedPath = temporaryPath.replaceAll("'", "''");
@@ -615,6 +617,7 @@ function migrateLegacyStore(
       liftRetirementFence(legacyPath, sourceInstanceId);
       return abandonMigrationForExistingCanonical(legacyPath, canonicalPath, sourceInstanceId, temporaryPath, lock);
     }
+    fenced = true;
 
     const snapshotFd = openSync(temporaryPath, "r");
     try {
@@ -633,7 +636,11 @@ function migrateLegacyStore(
     return canonicalPath;
   } catch (error) {
     source?.close();
-    rmSync(temporaryPath, { force: true });
+    // Once the fence names the snapshot, the snapshot is the record that the
+    // install has not happened: keep it, as a crash would, for the restart.
+    if (!fenced) {
+      rmSync(temporaryPath, { force: true });
+    }
     if (lock) {
       releaseMigrationLock(lock);
     }
@@ -787,7 +794,7 @@ function reconcileLegacyWrites(
          WHERE source_instance_id = '${sourceInstanceId.replaceAll("'", "''")}'
       `);
     }
-    installRetirementFence(source, sourceInstanceId, canonicalPath);
+    installRetirementFence(source, sourceInstanceId, canonicalPath, temporaryPath);
     source.exec("COMMIT");
     source.exec("DETACH DATABASE migrated");
     return "reconciled";
@@ -1080,15 +1087,28 @@ function ensureSameFilesystem(legacyPath: string, canonicalPath: string): void {
   }
 }
 
-function installRetirementFence(source: DatabaseSync, sourceInstanceId: string, canonicalPath: string): void {
+function installRetirementFence(
+  source: DatabaseSync,
+  sourceInstanceId: string,
+  canonicalPath: string,
+  snapshotPath: string
+): void {
   const sourceLiteral = sqlStringLiteral(sourceInstanceId);
   const canonicalLiteral = sqlStringLiteral(canonicalPath);
+  const snapshotLiteral = sqlStringLiteral(snapshotPath);
   source.exec(`
     CREATE TABLE IF NOT EXISTS pdpp_legacy_retirements (
       source_instance_id TEXT PRIMARY KEY,
       canonical_path TEXT NOT NULL,
-      retired_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      retired_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      snapshot_path TEXT
     );
+  `);
+  if (!retirementHasSnapshotColumn(source)) {
+    // A fence written before the snapshot was recorded.
+    source.exec("ALTER TABLE pdpp_legacy_retirements ADD COLUMN snapshot_path TEXT");
+  }
+  source.exec(`
     CREATE TRIGGER IF NOT EXISTS pdpp_retire_outbox_insert
       BEFORE INSERT ON local_device_outbox
       WHEN EXISTS (SELECT 1 FROM pdpp_legacy_retirements WHERE source_instance_id = NEW.source_instance_id)
@@ -1101,10 +1121,77 @@ function installRetirementFence(source: DatabaseSync, sourceInstanceId: string, 
       BEFORE DELETE ON local_device_outbox
       WHEN EXISTS (SELECT 1 FROM pdpp_legacy_retirements WHERE source_instance_id = OLD.source_instance_id)
       BEGIN SELECT RAISE(ABORT, 'legacy collector state retired; use canonical path'); END;
-    INSERT INTO pdpp_legacy_retirements (source_instance_id, canonical_path)
-      VALUES (${sourceLiteral}, ${canonicalLiteral})
-      ON CONFLICT(source_instance_id) DO UPDATE SET canonical_path = excluded.canonical_path;
+    INSERT INTO pdpp_legacy_retirements (source_instance_id, canonical_path, snapshot_path)
+      VALUES (${sourceLiteral}, ${canonicalLiteral}, ${snapshotLiteral})
+      ON CONFLICT(source_instance_id) DO UPDATE SET
+        canonical_path = excluded.canonical_path, snapshot_path = excluded.snapshot_path;
   `);
+}
+
+function retirementHasSnapshotColumn(db: DatabaseSync): boolean {
+  return Boolean(
+    db.prepare("SELECT 1 AS present FROM pragma_table_info('pdpp_legacy_retirements') WHERE name = 'snapshot_path'").get()
+  );
+}
+
+/**
+ * Decide what an earlier attempt left behind, from the legacy file's retirement
+ * row, never from whether the canonical file exists. The row is written in the
+ * transaction that fences the legacy writer and names the snapshot that will
+ * become the canonical file. Publishing is the rename that consumes that
+ * snapshot, so the snapshot still existing is the record that nothing was
+ * published, and there is no step between publishing and recording it.
+ *
+ * - No row: nothing was attempted. Migrate.
+ * - Row, and the named snapshot still exists: the attempt stopped before it
+ *   published, and the legacy file still holds every row. Drop the snapshot and
+ *   migrate again.
+ * - Row, no snapshot and no canonical file: the snapshot was published and the
+ *   canonical file was lost afterwards. The legacy rows may already have been
+ *   delivered and acknowledged there, so migrating again would deliver them
+ *   twice. A row that names no snapshot (written before snapshots were named)
+ *   or one whose snapshot was removed by someone else cannot be told apart, so
+ *   they stop the same way. Stop and say what to do.
+ */
+function settlePriorAttempt(legacyPath: string, canonicalPath: string, sourceInstanceId: string): void {
+  if (existsSync(canonicalPath)) {
+    return;
+  }
+  const recorded = readRetirement(legacyPath, sourceInstanceId);
+  if (!recorded) {
+    return;
+  }
+  if (recorded.snapshotPath && existsSync(recorded.snapshotPath)) {
+    rmSync(recorded.snapshotPath, { force: true });
+    return;
+  }
+  throw new CollectorStateResolutionError(
+    "legacy_state_migration_failed",
+    `the local collector queue ${canonicalPath} for source '${sourceInstanceId}' is missing, but the legacy queue ${legacyPath} was already migrated into it. Rows the legacy queue still shows as pending may have been delivered from the canonical queue, so it was not migrated again. Restore ${canonicalPath} from a backup, or run with --queue ${legacyPath} to deliver the legacy queue's pending rows (they may be delivered a second time)`
+  );
+}
+
+function readRetirement(legacyPath: string, sourceInstanceId: string): { snapshotPath: string | null } | null {
+  const db = new DatabaseSync(legacyPath, { readOnly: true });
+  try {
+    db.exec("PRAGMA busy_timeout = 5000");
+    const table = db
+      .prepare("SELECT 1 AS present FROM sqlite_master WHERE type = 'table' AND name = 'pdpp_legacy_retirements'")
+      .get();
+    if (!table) {
+      return null;
+    }
+    const snapshotColumn = retirementHasSnapshotColumn(db) ? "snapshot_path" : "NULL AS snapshot_path";
+    const row = db
+      .prepare(`SELECT ${snapshotColumn} FROM pdpp_legacy_retirements WHERE source_instance_id = ?`)
+      .get(sourceInstanceId);
+    if (!row) {
+      return null;
+    }
+    return { snapshotPath: typeof row.snapshot_path === "string" ? row.snapshot_path : null };
+  } finally {
+    db.close();
+  }
 }
 
 function sqlStringLiteral(value: string): string {
