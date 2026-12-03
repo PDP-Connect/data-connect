@@ -35,7 +35,9 @@ export async function approvalOrderProblems(page: Page, expected: NonNullable<Sc
     const before = (first: Element, second: Element) =>
       Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING)
       && first.getBoundingClientRect().bottom <= second.getBoundingClientRect().top + 1
-    const pinned = (element: Element) => ["fixed", "sticky"].includes(getComputedStyle(element).position)
+    // Pinned by position, or by the page grammar's decision bar: a row under the page's own scroller.
+    const pinned = (element: Element) =>
+      ["fixed", "sticky"].includes(getComputedStyle(element).position) || element.matches(".rr-g-page__submit[data-sticky]")
     const pinnedAncestor = (element: Element) => {
       for (let parent: Element | null = element; parent; parent = parent.parentElement) {
         if (pinned(parent)) return parent
@@ -64,7 +66,7 @@ export async function approvalOrderProblems(page: Page, expected: NonNullable<Sc
     }
 
     if (!before(duration, keep)) problems.push("Put the keep sentence after the duration")
-    if (expected.mode === "picker") {
+    if (expected.mode === "picker" || expected.mode === "pinned-review") {
       if (!before(keep, sources[0])) problems.push("Put the duration and keep sentence above the first source")
       if (!pinnedAncestor(allow) || !pinnedAncestor(deny)) problems.push("Keep both picker decision buttons pinned")
       for (const fact of [duration, keep]) {

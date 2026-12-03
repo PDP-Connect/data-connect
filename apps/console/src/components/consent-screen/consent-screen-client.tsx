@@ -1085,7 +1085,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
       {review?.technicalHref ? null : <DataConnectMark host={dataConnectHost} />}
       <TaskPage
         mark={<ClientMark client={model.client} />}
-        stickySubmit={!reviewing}
+        stickySubmit
         submit={decision}
         technical={review?.technicalHref}
         technicalFold={review ? review.technical : <pre>{JSON.stringify(model, null, 2)}</pre>}
@@ -1097,8 +1097,8 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
           purpose={purposeLine(model)}
         />
         <fieldset disabled={busy} className={styles.controls}>
-        {!reviewing && model.sources.length ? duration : null}
-        {!reviewing ? afterYouAllow : null}
+        {model.sources.length ? duration : null}
+        {afterYouAllow}
         <RowGroup
           label={model.sources.length ? approvalLabels.read : undefined}
           note={model.sources.length ? (reviewing ? approvalReviewNote : approvalPickerNote) : undefined}
@@ -1184,9 +1184,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
             )}
           </section>
         </RowGroup>
-        {reviewing && model.sources.length ? duration : null}
         </fieldset>
-        {reviewing ? afterYouAllow : null}
         {policyLinks.length > 0 ? (
           <div className={`rr-g-links ${styles.endNotes}`}>
             {policyLinks.map((link) => (

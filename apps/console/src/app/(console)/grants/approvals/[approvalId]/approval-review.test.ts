@@ -319,9 +319,10 @@ test("review mode shows the choices as made: no ticks, no select-all, no filter 
   const html = visibleMarkup(render(consent()));
   assert.doesNotMatch(html, /type="checkbox"|Select all|Find a data source/);
   assert.match(html, /What it can read/);
-  assert.ok(html.indexOf("What it can read") < html.indexOf("For how long"));
+  // The terms come before the sources, so the pinned Allow never comes before them.
   assert.ok(html.indexOf("For how long") < html.indexOf("After you allow"));
-  assert.ok(html.indexOf("After you allow") < html.indexOf("Allow</button>"));
+  assert.ok(html.indexOf("After you allow") < html.indexOf("What it can read"));
+  assert.ok(html.indexOf("What it can read") < html.indexOf("Allow</button>"));
 });
 
 test("a review of more than 12 data sources gets a filter box and still no ticks", () => {

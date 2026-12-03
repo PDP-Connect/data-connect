@@ -1452,6 +1452,35 @@ function renderReview(state, edit = (reviewModel) => reviewModel) {
   );
 }
 
+test("a review pins the same decision bar as the picker, with the duration in its one-line summary", () => {
+  const view = renderReview("review");
+  const bar = view.container.querySelector(".rr-g-page__submit[data-sticky]");
+  assert.ok(bar, "the bar is pinned");
+  assert.ok(within(bar).getByRole("button", { name: /^Allow/ }));
+  assert.ok(within(bar).getByRole("button", { name: "Don't allow" }));
+  const picker = render(
+    createElement(ConsentScreen, {
+      acceptAction: async () => ({ ok: true, redirectUrl: "" }),
+      model: buildConsentDemoModel("some"),
+      rejectAction: async () => ({ ok: true, redirectUrl: "" }),
+    })
+  );
+  const pickerBar = picker.container.querySelector(".rr-g-page__submit[data-sticky]");
+  assert.ok(pickerBar);
+  // Both bars say how long, in the words of the "For how long" sentence.
+  assert.match(bar.textContent ?? "", /1 data source · .+/);
+  assert.match(pickerBar.textContent ?? "", /· /);
+});
+
+test("a review puts the terms above the sources, so a pinned Allow never comes before them", () => {
+  const view = renderReview("review");
+  const headings = [...view.container.querySelectorAll("h2")].map((heading) => heading.textContent);
+  assert.ok(headings.indexOf(approvalLabels.duration) !== -1);
+  assert.ok(headings.indexOf(approvalLabels.duration) < headings.indexOf(approvalLabels.read));
+  assert.ok(headings.indexOf(approvalLabels.after) !== -1);
+  assert.ok(headings.indexOf(approvalLabels.after) < headings.indexOf(approvalLabels.read));
+});
+
 test("an unverified app's grey line says when it registered, not 'not verified' beside the warning", () => {
   const view = renderReview("review-unverified");
   const grey = [...view.container.querySelectorAll("p.rr-g-second")].map((node) => node.textContent);

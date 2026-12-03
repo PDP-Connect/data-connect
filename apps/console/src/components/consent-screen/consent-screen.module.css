@@ -622,6 +622,10 @@
 .page :global(.rr-g-page) { gap: var(--scale-8); }
 .page :global(.rr-g-page__body) { margin-top: 0; }
 .page[data-review] { padding: 0; }
+/* A review inside the console shell: the shell's scroller holds the page, so the page takes the height the
+   shell leaves (not the whole window, which would push the pinned decision bar below the fold). */
+:global(.rr-content):has(> .page[data-review]) { display: flex; flex-direction: column; overflow: hidden; padding-bottom: 0; }
+.page[data-review]:has(:global(.rr-g-page__submit[data-sticky])) { flex: 1; height: auto; min-height: 0; }
 .sourceRow { padding-block: var(--scale-4); }
 .sourceRow[open] { padding-bottom: 0; }
 .fieldList { gap: 0; }
@@ -709,3 +713,6 @@
 .sourceRow[data-review-row] > .sourceHead:not(:has(.expandButton)) .sourceLabel { min-height: 0; }
 .sourceRow[data-review-row] > .streamList { margin-top: var(--scale-16); padding-bottom: var(--scale-4); gap: 0; }
 .sourceRow[data-review-row] .streamRow { min-height: 0; }
+/* In the console shell the page is inset by the shell's own margin; the decision bar aligns with the text above it. */
+.page[data-review] :global(.rr-g-page__submit[data-sticky]) { padding-inline: 0; max-width: var(--page-width-task); }
+.page[data-review] .decision { margin-inline: 0; }

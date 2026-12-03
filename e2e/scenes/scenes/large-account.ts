@@ -261,7 +261,7 @@ export const largeAccount = defineScene({
     { path: "/audit", name: "activity", expect: "Notebook Assistant read" },
     { path: "/grants/{grant:app-0}", name: "app-many-sources", expect: "Notebook Assistant" },
     { path: "/explore", name: "explore", expect: "Explore" },
-    { path: "/grants/approvals/{approval:pics}", name: "approval-pending-unchangeable", expect: "Scene Assistant" },
+    { path: "/grants/approvals/{approval:pics}", name: "approval-pending-unchangeable", expect: "Scene Assistant", approvalOrder: { mode: "pinned-review", sources: 2 } },
     { path: "/chat", name: "chat", expect: "Chat", ask: ["What did I search for about Proxmox?", "Thanks. Anything else?"] },
   ],
 })
