@@ -1007,6 +1007,30 @@ function parseArgs() {
   return out
 }
 
+/**
+ * On Windows the first `tar` on PATH can be GNU tar (Git for Windows puts it ahead of the system bsdtar). GNU tar
+ * reads `C:\...` as `host:path`, a remote archive, so the installer's `tar -tzf C:\...\artifact.tgz` fails with
+ * "Cannot connect to C". `--force-local` turns that off, and GNU tar reads it from TAR_OPTIONS, which the installer's
+ * child processes inherit. bsdtar does not accept the option, so it is added only when `tar --version` says GNU.
+ */
+export function forceLocalArchivePathsForGnuTar({
+  platform = process.platform,
+  env = process.env,
+  tarVersion = () => execFileSync("tar", ["--version"], { encoding: "utf8" }),
+} = {}) {
+  if (platform !== "win32") return false
+  let version
+  try {
+    version = tarVersion()
+  } catch {
+    return false
+  }
+  if (!/GNU tar/.test(version)) return false
+  if ((env.TAR_OPTIONS ?? "").split(/\s+/).includes("--force-local")) return false
+  env.TAR_OPTIONS = `${env.TAR_OPTIONS ?? ""} --force-local`.trim()
+  return true
+}
+
 async function main() {
   const { checkMode, checkForInstall, fromLocal, indexUrl, installLocked } =
     parseArgs()
@@ -1014,6 +1038,7 @@ async function main() {
     console.log("[resolve-connectors] SKIP_CONNECTOR_FETCH set — skipping")
     return
   }
+  forceLocalArchivePathsForGnuTar()
 
   recoverInterruptedInstall(CONNECTORS_DIR)
   const dependencies = readJson(DEPENDENCIES_PATH)
