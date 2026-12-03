@@ -359,6 +359,7 @@ export interface MountRsReadContext {
     ownerSubjectId?: string | null | undefined;
   }) => Promise<unknown>;
   buildConnectorSchemaItem: (args: {
+    connectionId?: string | null | undefined;
     source: SourceDescriptorLike | null;
     storageBinding: StorageBindingLike;
     manifest: ManifestLike;
@@ -1004,7 +1005,8 @@ interface SchemaGetPlan {
 function buildOwnerSchemaGetPlan(
   ctx: MountRsReadContext,
   tokenInfo: TokenInfo,
-  queryContext: QueryContext
+  queryContext: QueryContext,
+  connectionId: string | null
 ): SchemaGetPlan {
   const operationInput = {
     actor: { kind: "owner", subject_id: tokenInfo.subject_id || null },
@@ -1020,6 +1022,7 @@ function buildOwnerSchemaGetPlan(
         getSourceDescriptor: () => source,
         listConnectorItems: async () => [
           await ctx.buildConnectorSchemaItem({
+            connectionId,
             manifest: nativeManifest,
             ownerSubjectId,
             source,
@@ -1042,6 +1045,7 @@ function buildOwnerSchemaGetPlan(
           connectorIds.map(async (connectorId) => {
             const manifest = await ctx.resolveRegisteredConnectorManifest(connectorId);
             return ctx.buildConnectorSchemaItem({
+            connectionId,
               manifest,
               ownerSubjectId,
               source: ctx.buildSourceDescriptor({ id: connectorId, kind: "connector" }),
@@ -1061,7 +1065,8 @@ function buildOwnerSchemaGetPlan(
 async function buildClientSchemaGetPlan(
   ctx: MountRsReadContext,
   tokenInfo: TokenInfo,
-  queryContext: QueryContext
+  queryContext: QueryContext,
+  connectionId: string | null
 ): Promise<SchemaGetPlan> {
   const operationInput = {
     actor: {
@@ -1081,6 +1086,7 @@ async function buildClientSchemaGetPlan(
       getSourceDescriptor: () => source,
       listConnectorItems: async () => [
         await ctx.buildConnectorSchemaItem({
+          connectionId,
           grant: tokenInfo.grant,
           manifest: grantResolved.manifest,
           ownerSubjectId,
@@ -1096,11 +1102,12 @@ async function buildClientSchemaGetPlan(
 function buildSchemaGetPlan(
   ctx: MountRsReadContext,
   tokenInfo: TokenInfo,
-  queryContext: QueryContext
+  queryContext: QueryContext,
+  connectionId: string | null
 ): Promise<SchemaGetPlan> {
   return tokenInfo.pdpp_token_kind === "owner"
-    ? Promise.resolve(buildOwnerSchemaGetPlan(ctx, tokenInfo, queryContext))
-    : buildClientSchemaGetPlan(ctx, tokenInfo, queryContext);
+    ? Promise.resolve(buildOwnerSchemaGetPlan(ctx, tokenInfo, queryContext, connectionId))
+    : buildClientSchemaGetPlan(ctx, tokenInfo, queryContext, connectionId);
 }
 
 // Derive the connector/stream counts that match the body actually served. When
@@ -1229,7 +1236,7 @@ export function mountRsSchema(app: AppLike, ctx: MountRsReadContext): void {
       // Mutates `queryContext.sourceDescriptor` to the resolved source (mirrors
       // the inline behavior the route previously had and the `resolveReadScope`
       // convention used by the records routes).
-      const { operationInput, dependencies } = await buildSchemaGetPlan(ctx, tokenInfo, queryContext);
+      const { operationInput, dependencies } = await buildSchemaGetPlan(ctx, tokenInfo, queryContext, connectionScope);
 
       const result = await executeSchemaGet(
         operationInput as unknown as SchemaGetInput,
@@ -1366,7 +1373,8 @@ async function listOwnerStreamsForConnector(
 async function listExplicitPolyfillOwnerStreams(
   ctx: MountRsReadContext,
   req: RouteRequest,
-  ownerResolved: ResolvedManifest
+  ownerResolved: ResolvedManifest,
+  connectionIdsByStream: Map<string, string[]>
 ): Promise<Record<string, unknown>[]> {
   const requestParams = (req.query as Record<string, unknown>) || {};
   const ownerSubjectId = ctx.getOwnerTokenSubjectId(req);
@@ -1392,6 +1400,10 @@ async function listExplicitPolyfillOwnerStreams(
         // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
         streamName: streamGrant?.name || null,
       });
+      connectionIdsByStream.set(
+        streamGrant?.name || "",
+        streamBindings.map((binding) => binding.connectorInstanceId)
+      );
       return streamBindings;
     },
   });
@@ -1455,20 +1467,35 @@ async function buildStreamsListOwnerPlan(
   // remain attributable in query.received/query.rejected.
   queryContext.sourceDescriptor = ctx.buildSourceDescriptor(ownerScope.source);
   const ownerResolved = await ctx.resolveOwnerManifest(req, ctx.opts);
-  const streamListFreshnessEvidence = await ctx.getConnectorFreshnessEvidence({
-    manifest: ownerResolved.manifest,
-    storageBinding: ownerResolved.storageBinding,
-  });
+  // A request-time connection_id narrows the records, and the storage binding
+  // may carry no instance id (native sources skip the polyfill rebinding), so
+  // freshness uses the per-stream connections the records resolved to. Without
+  // a connection_id the owner list is owner-wide.
+  const connectionIdsByStream = new Map<string, string[]>();
+  const narrowed = resolveRequestConnectionId(req.query) !== null;
+  const sharedEvidence = narrowed
+    ? null
+    : await ctx.getConnectorFreshnessEvidence({
+        manifest: ownerResolved.manifest,
+        storageBinding: ownerResolved.storageBinding,
+      });
   return {
     dependencies: {
       getSourceDescriptor: () => queryContext.sourceDescriptor,
-      listSummaries: () => listExplicitPolyfillOwnerStreams(ctx, req, ownerResolved),
+      listSummaries: () => listExplicitPolyfillOwnerStreams(ctx, req, ownerResolved, connectionIdsByStream),
     },
     operationInput: {
       actor: { kind: "owner", subject_id: tokenInfo.subject_id || null },
       connection_id: resolveRequestConnectionId(req.query),
     },
-    streamFreshnessEvidence: async () => streamListFreshnessEvidence,
+    streamFreshnessEvidence: (streamName) =>
+      narrowed
+        ? ctx.getConnectorFreshnessEvidence({
+            connectionIds: connectionIdsByStream.get(streamName) ?? [],
+            manifest: ownerResolved.manifest,
+            storageBinding: ownerResolved.storageBinding,
+          })
+        : Promise.resolve(sharedEvidence),
   };
 }
 

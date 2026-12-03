@@ -107,16 +107,22 @@ export async function getStreamFreshnessEvidenceByStream({
   manifest,
   grant,
   ownerSubjectId,
-  requestParams = {},
+  connectionId = null,
 }: {
   storageBinding: StorageBinding;
   manifest: Record<string, unknown>;
   grant: Record<string, unknown> | null;
   ownerSubjectId: string | null;
-  requestParams?: Record<string, unknown>;
+  /** The request's connection selector, applied before freshness is computed. */
+  connectionId?: string | null;
 }): Promise<(streamName: string) => ConnectorFreshnessEvidence | null> {
+  const requestParams = connectionId ? { connection_id: connectionId } : {};
   if (!grant) {
-    const shared = await getConnectorFreshnessEvidence({ manifest, storageBinding });
+    const shared = await getConnectorFreshnessEvidence({
+      connectionIds: connectionId ? [connectionId] : null,
+      manifest,
+      storageBinding,
+    });
     return () => shared;
   }
   const grantStreams = Array.isArray(grant.streams) ? (grant.streams as Record<string, unknown>[]) : [];
@@ -370,12 +376,14 @@ export async function buildConnectorSchemaItem({
   manifest,
   grant = null as Record<string, unknown> | null,
   ownerSubjectId = null as string | null,
+  connectionId = null as string | null,
 }: {
   source: { kind?: string; id?: string } | null | undefined;
   storageBinding: StorageBinding;
   manifest: Record<string, unknown>;
   grant?: Record<string, unknown> | null;
   ownerSubjectId?: string | null;
+  connectionId?: string | null;
 }) {
   const connectorId = (storageBinding.connector_id as string | null | undefined) ?? null;
   const rawStreamSummaries = await listSubjectVisibleStreamSummaries({
@@ -403,6 +411,7 @@ export async function buildConnectorSchemaItem({
   const manifestStreamNames = new Set(manifestStreamsArr.map((stream) => stream.name as string));
   const grantedMoney = await readGrantedMoneyFields(grant);
   const freshnessFor = await getStreamFreshnessEvidenceByStream({
+    connectionId,
     grant,
     manifest,
     ownerSubjectId,
