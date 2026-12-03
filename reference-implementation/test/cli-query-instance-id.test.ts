@@ -101,3 +101,13 @@ for (const [subcommand, args] of [
       assert.equal(calls.length, 0, "nothing is sent, so no 400 comes back");
     }));
 }
+
+test("query get keeps a handle that contains equals signs, in either flag form", () =>
+  withFetch(async (calls) => {
+    await runQuery(["get", "messages", "m1", ...BASE, "--instance-id=a=b=="]);
+    await runQuery(["get", "messages", "m1", ...BASE, "--instance-id", "c=d=="]);
+    assert.deepEqual(
+      calls.map((url) => url.searchParams.get("instance_id")),
+      ["a=b==", "c=d=="]
+    );
+  }));

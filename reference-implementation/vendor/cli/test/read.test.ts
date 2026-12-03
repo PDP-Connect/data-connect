@@ -815,3 +815,12 @@ for (const [command, args] of [
     });
   });
 }
+
+test("read fetch keeps a handle that contains equals signs, in either flag form", async () => {
+  for (const flags of [["--instance-id=a=b=="], ["--instance-id", "a=b=="]]) {
+    await runReadWith(["read", "fetch", PROVIDER, "messages", "m1", ...flags], (code, _captured, urls) => {
+      assert.equal(code, 0);
+      assert.equal(urls[0].searchParams.get("instance_id"), "a=b==");
+    });
+  }
+});
