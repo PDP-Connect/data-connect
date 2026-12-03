@@ -104,7 +104,6 @@ async function withPostgres(name: string, body: (databaseUrl: string) => Promise
       closeConnections: closePostgresStorage,
       connectionString: POSTGRES_URL,
       databaseName: `pdpp_test_install_${name}_${Date.now().toString(36)}_${Math.random().toString(16).slice(2, 10)}`,
-      templateName: null,
     },
     async (databaseUrl) => {
       initDb(":memory:");
