@@ -4,7 +4,6 @@
 
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { runCli as runPublicCli } from "../vendor/cli/src/index.ts";
 import { createPdppCliCommand, PDPP_CLI_BIN_NAME, PDPP_CLI_PACKAGE_NAME } from "../vendor/cli/src/package-info.ts";
 import { runAgent } from "./commands/agent.ts";
 import { runAuth } from "./commands/auth.ts";
@@ -14,7 +13,6 @@ import { runOwner } from "./commands/owner.ts";
 import { runProvider } from "./commands/provider.ts";
 import { runQuery } from "./commands/query.ts";
 import { runRun } from "./commands/run.ts";
-import { runSeed } from "./commands/seed.ts";
 import { runTrace } from "./commands/trace.ts";
 import { PdppCliError, PdppUsageError } from "./lib/errors.ts";
 
@@ -79,7 +77,7 @@ const COMMANDS = {
   provider: runProvider,
   query: runQuery,
   run: runRun,
-  seed: runSeed,
+  seed: async (args: string[]) => (await import("./commands/seed.ts")).runSeed(args),
   trace: runTrace,
 };
 
@@ -121,6 +119,7 @@ async function main(): Promise<void> {
   // namespace) to @pdpp/cli. This is the single canonical entry point for
   // public commands; the wrapper does not re-implement any of them.
   if (PUBLIC_DELEGATED_COMMANDS.has(group)) {
+    const { runCli: runPublicCli } = await import("../vendor/cli/src/index.ts");
     const exitCode = await runPublicCli(argv, { stderr: process.stderr, stdout: process.stdout });
     process.exitCode = exitCode;
     return;
