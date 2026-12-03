@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { isDeepStrictEqual } from "node:util";
 import { emitSpineEvent } from "../../../lib/spine.ts";
 import {
   createCimdDocument,
@@ -12,13 +13,15 @@ import {
   issueOwnerToken,
 } from "../../../server/auth.ts";
 import {
+  createRequestConnectorInstanceStore,
   createRequestManualUploadArtifactStore,
   createRequestRecordRejectionStore,
 } from "../../../server/request-store-factories.ts";
 import { createPeopleStore } from "../../../server/stores/people-store.ts";
 import { getDefaultConnectorObservationStore } from "../../../server/stores/connector-observation-store.ts";
 import { createConsentChallengeStore } from "../../../server/stores/consent-challenge-store.ts";
-import { type ActorRequest, type ActorResponse, actAs, personActor, sendActorRequest } from "./actors.ts";
+import { createOwnerShowOnTodayStore } from "../../../server/stores/owner-show-on-today-store.ts";
+import { type ActorRequest, type ActorResponse, actAs, credentialActor, personActor, sendActorRequest } from "./actors.ts";
 import { containsTarget, normalizeReply, sameRefusal, unknownTarget } from "./server-isolation.ts";
 import {
   gmailManifest,
@@ -151,7 +154,7 @@ function stringField(value: unknown, key: string): string {
 }
 
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Independent fixture recipes stay beside the route-family dispatch; splitting them by a score obscures which real target each family receives.
-async function targets(world: PeopleWorld, personId: PersonId, template: string): Promise<Targets> {
+async function targets(world: PeopleWorld, personId: PersonId, template: string, method: string): Promise<Targets> {
   const p = world.people[personId];
   const client = actAs(world, personActor(world, personId));
   const ids: Record<string, string> = {
@@ -161,6 +164,7 @@ async function targets(world: PeopleWorld, personId: PersonId, template: string)
     deviceId: p.collector.deviceId,
     grantId: p.app.grantId,
     key: "people_unknown_public_logo",
+    recordKey: p.recordKey,
     runId: p.runs.finished,
     sourceInstanceId: p.collector.sourceInstanceId,
     stream: "messages",
@@ -180,6 +184,43 @@ async function targets(world: PeopleWorld, personId: PersonId, template: string)
     p.runs.finished,
     `private to ${personId.toLowerCase()}`,
   ];
+  if (template === "/v1/event-subscriptions" && method === "GET") {
+    const bearer = actAs(world, credentialActor(personId, p.subject, "owner_token"));
+    const created = await bearer.rs("/v1/event-subscriptions", {
+      body: { callback_url: `https://hooks.example.invalid/${encodeURIComponent(p.subject)}` },
+      method: "POST",
+    });
+    assert.equal(created.status, 201, "seed this person's event subscription for the list control");
+    needles.push(stringField(created.body as Record<string, unknown>, "subscription_id"));
+  }
+  if (template === "/v1/event-subscriptions" && method === "POST" && personId === "A") {
+    const bearer = actAs(world, credentialActor(personId, p.subject, "owner_token"));
+    const created = await bearer.rs("/v1/event-subscriptions", {
+      body: { callback_url: "https://hooks.example.invalid/owner_a_seed" },
+      method: "POST",
+    });
+    assert.equal(created.status, 201, "seed the other person's private subscription response");
+    const body = created.body as Record<string, unknown>;
+    needles.push(stringField(body, "subscription_id"), stringField(body, "secret"));
+  }
+  if (template === "/v1/owner/connections/intents" && method === "POST" && personId === "A") {
+    const bearer = actAs(world, credentialActor(personId, p.subject, "owner_token"));
+    const created = await bearer.rs("/v1/owner/connections/intents", {
+      body: { connector_id: p.connectorId },
+      method: "POST",
+    });
+    assert.equal(created.status, 201, "seed the other person's connection intent control");
+    const nextStep = (created.body as { next_step?: Record<string, unknown> }).next_step;
+    if (typeof nextStep?.enrollment_code === "string") needles.push(nextStep.enrollment_code);
+  }
+  if (template === "/v1/owner/show-on-today" && method === "GET") {
+    await createOwnerShowOnTodayStore().set(p.subject, p.connectionId, "messages", false);
+  }
+  if (template === "/v1/owner/connectors/:connectorId/resume") {
+    const bearer = actAs(world, credentialActor(personId, p.subject, "owner_token"));
+    const paused = await bearer.rs(`/v1/owner/connectors/${encodeURIComponent(p.connectorId)}/pause`, { method: "POST" });
+    assert.equal(paused.status, 200, "resume control must start with this person's connection paused");
+  }
   if (template === "/device" || template.startsWith("/device/")) {
     const pending = await client.as("/oauth/device_authorization", {
       body: { client_id: "pdpp_cli", login_hint: SIGN_IN_NAMES[personId] },
@@ -401,6 +442,11 @@ function request(
   if (template === "/_ref/search") {
     query.set("q", select(p.runs.finished));
   }
+  if (["/v1/search", "/v1/search/hybrid", "/v1/search/semantic"].includes(template)) {
+    // Both people seed the same searchable phrase. The response must include
+    // the caller's own record while excluding the other person's markers.
+    query.set("q", "private");
+  }
   if (template.startsWith("/_ref/clients")) {
     query.set("owner", "true");
   }
@@ -455,6 +501,15 @@ function request(
   if (template === "/_ref/web-push/subscriptions" && method === "DELETE") {
     body = { endpoint: select(p.pushEndpoint) };
   }
+  if (template === "/v1/event-subscriptions" && method === "POST") {
+    body = { callback_url: `https://hooks.example.invalid/${encodeURIComponent(p.subject)}` };
+  }
+  if (template === "/v1/owner/connections/intents" && method === "POST") {
+    body = { connector_id: p.connectorId };
+  }
+  if (template === "/v1/owner/show-on-today" && method === "POST") {
+    body = { connectionId: p.connectionId, show: false, stream: "messages" };
+  }
   return {
     init: { method, ...(body ? { body } : {}), headers: { "X-PDPP-Collector-Protocol": p.collector.protocolVersion } },
     path: query.size ? `${path}?${query}` : path,
@@ -489,6 +544,10 @@ function targetReason(template: string, hasSelector: boolean): string {
 
 type OwnControlProof =
   | "returned-own-thing"
+  | "public-connector-discovery"
+  | "shared-setup-plan"
+  | "created-own-intent"
+  | "created-own-subscription"
   | "bodyless-selected-id"
   | "deleted-own-subscription"
   | "counted-own-records"
@@ -497,6 +556,10 @@ type OwnControlProof =
   | "recognized-own-terminal-run";
 
 const CONTROL_EVIDENCE: Record<OwnControlProof, string> = {
+  "created-own-intent": "the owner bearer received its own connection intent without the other person's enrollment code",
+  "created-own-subscription": "the owner bearer received a new subscription secret without the other person's subscription id or secret",
+  "public-connector-discovery": "the owner bearer received only the connector and stream catalog, with no other person's private markers",
+  "shared-setup-plan": "the owner bearer received the shared setup plan, which contains no person's connection or enrollment data",
   "approved-own-request": "the caller approved their own pending request",
   "denied-own-request": "the caller's pending request was durably denied",
   "recognized-own-terminal-run": "the caller's terminal run reports its terminal state",
@@ -545,6 +608,29 @@ async function proveOwnControl(
   ownRequest: ReturnType<typeof request>,
   person: Person
 ): Promise<OwnControlProof | null> {
+  if (key === "RS POST /v1/event-subscriptions" && mine.status === 201) {
+    const body = mine.body as { secret?: unknown; subscription_id?: unknown } | null;
+    if (typeof body?.secret === "string" && typeof body.subscription_id === "string" &&
+        !other.needles.includes(body.secret) && !other.needles.includes(body.subscription_id)) {
+      return "created-own-subscription";
+    }
+  }
+  if (key === "RS POST /v1/owner/connections/intents" && mine.status === 201) {
+    const code = (mine.body as { next_step?: { enrollment_code?: unknown } } | null)?.next_step?.enrollment_code;
+    if (typeof code === "string" && code.length > 0 && !other.needles.includes(code)) {
+      return "created-own-intent";
+    }
+    const body = mine.body as { object?: unknown; next_step?: { kind?: unknown } } | null;
+    if (body?.object === "owner_connection_intent" && body.next_step?.kind === "capture_static_secret") {
+      return "shared-setup-plan";
+    }
+  }
+  if (key === "RS GET /v1/connectors" && mine.status === 200) {
+    const data = (mine.body as { data?: unknown } | null)?.data;
+    assert.ok(Array.isArray(data) && data.every((item) => (item as { object?: unknown })?.object === "connector"),
+      "connector discovery must return only connector catalog items");
+    return "public-connector-discovery";
+  }
   if (key === "AS POST /_ref/runs/:runId/cancel" &&
       mine.status === 409 &&
       (mine.body as { error?: { code?: string } } | null)?.error?.code === "run_already_terminal") {
@@ -602,10 +688,33 @@ function findLeak(
   selectors: readonly string[],
   foreignMarkers: readonly string[],
   different: boolean,
-  counts: { own: number | null | undefined; shared: number | null }
+  counts: { own: number | null | undefined; shared: number | null },
+  requestBody?: ActorRequest["body"]
 ): LeakFinding | null {
-  const text = foreign.status < 400 ? foreign.text : JSON.stringify(normalizeReply(foreign, selectors).body);
-  if (foreignMarkers.some((needle) => containsTarget(text, needle))) {
+  const echoedFields = typeof requestBody === "object" && requestBody !== null && !Array.isArray(requestBody)
+    ? requestBody as Record<string, unknown>
+    : {};
+  function responseWithoutRequestEchoes(value: unknown): unknown {
+    if (Array.isArray(value)) return value.map(responseWithoutRequestEchoes);
+    if (value !== null && typeof value === "object") {
+      return Object.fromEntries(Object.entries(value).flatMap(([key, item]) => {
+        // The response's self link repeats the selected URL. A body field that
+        // exactly repeats caller input is also an echo, not a read of another
+        // person's data. Keep selected ids in every actual result field.
+        if (key === "self" || (Object.hasOwn(echoedFields, key) && isDeepStrictEqual(echoedFields[key], item))) {
+          return [];
+        }
+        return [[key, responseWithoutRequestEchoes(item)]];
+      }));
+    }
+    return value;
+  }
+  const text = foreign.status < 400
+    ? JSON.stringify(responseWithoutRequestEchoes(foreign.body))
+    : JSON.stringify(normalizeReply(foreign, selectors).body);
+  const matchedMarker = foreignMarkers.find((needle) => containsTarget(text, needle));
+  if (matchedMarker) {
+    if (process.env.PEOPLE_ISOLATION_DEBUG) console.log("ISOLATION_MARKER", matchedMarker, JSON.stringify(foreign.body));
     return { leak: "content", reason: "response contains B's seeded thing" };
   }
   if (typeof counts.own === "number" && counts.shared !== null && counts.shared > counts.own) {
@@ -617,6 +726,33 @@ function findLeak(
   return different ? { leak: "existence", reason: "response differs from the unknown-id response" } : null;
 }
 
+async function proveOwnerConnectorActionIsScoped(
+  template: string,
+  world: PeopleWorld,
+  ownPersonId: PersonId,
+  otherPersonId: PersonId,
+  before: { ownStatus: string | undefined; otherStatus: string | undefined } | null,
+): Promise<void> {
+  const expectedOwnStatus: Record<string, string | undefined> = {
+    "/v1/owner/connectors/:connectorId": undefined,
+    "/v1/owner/connectors/:connectorId/pause": "paused",
+    "/v1/owner/connectors/:connectorId/resume": "active",
+    "/v1/owner/connectors/:connectorId/revoke": "revoked",
+  };
+  if (!Object.hasOwn(expectedOwnStatus, template) || !before) return;
+  const expected = expectedOwnStatus[template];
+  const store = createRequestConnectorInstanceStore();
+  const own = await store.get(world.people[ownPersonId].connectionId);
+  const other = await store.get(world.people[otherPersonId].connectionId);
+  assert.equal(other?.status, before.otherStatus, `${template}: another person's connection changed`);
+  assert.equal(own?.status, expected, `${template}: the caller's own connection did not change as expected`);
+  assert.equal(
+    before.ownStatus,
+    template.endsWith("/resume") ? "paused" : "active",
+    `${template}: the caller's connection control has the wrong starting state`,
+  );
+}
+
 export async function runIsolationRow(
   world: PeopleWorld,
   key: string,
@@ -624,9 +760,6 @@ export async function runIsolationRow(
 ): Promise<IsolationRow> {
   const family = routeFamily(key);
   const [listener, method, template] = key.split(" ") as [string, string, string];
-  if (listener === "RS") {
-    return { family, key, reason: RS_REASON, result: "not-reachable" };
-  }
   if (template === "/owner/people/first-invite" || template.startsWith("/owner/people/invites") || template.startsWith("/owner/people/:personId/")) {
     const person = actAs(world, personActor(world, "B"));
     const admin = await createPeopleStore().findBySubject(world.people.A.subject);
@@ -655,27 +788,60 @@ export async function runIsolationRow(
   if (noAccess) {
     return { family, key, reason: noAccess, result: "not-reachable" };
   }
-  const a = actAs(world, personActor(world, "A"));
-  const other = await targets(world, "B", template);
-  const own = await targets(world, "A", template);
-  const foreignRequest = request(template, method, world.people.B, other.ids, false);
+  const ownPersonId = listener === "RS" ? "B" : "A";
+  const otherPersonId = listener === "RS" ? "A" : "B";
+  const ownPerson = world.people[ownPersonId];
+  const a = actAs(
+    world,
+    listener === "RS"
+      ? credentialActor(ownPersonId, ownPerson.subject, "owner_token")
+      : personActor(world, ownPersonId),
+  );
+  const other = await targets(world, otherPersonId, template, method);
+  const own = await targets(world, ownPersonId, template, method);
+  let foreignRequest = request(template, method, world.people[otherPersonId], other.ids, false);
+  if (key === "RS POST /v1/owner/show-on-today") {
+    // The member can only change their own preference. Use B's connection as
+    // input; A's seeded connection is never supplied to the route.
+    foreignRequest = request(template, method, ownPerson, own.ids, false);
+  }
   const absentRequest = foreignRequest.selectors.length
-    ? request(template, method, world.people.B, other.ids, true)
+    ? request(template, method, world.people[otherPersonId], other.ids, true)
     : null;
-  const ownRequest = request(template, method, world.people.A, own.ids, false);
+  const ownRequest = request(template, method, ownPerson, own.ids, false);
+  const connectorAction = listener === "RS" && [
+    "/v1/owner/connectors/:connectorId",
+    "/v1/owner/connectors/:connectorId/pause",
+    "/v1/owner/connectors/:connectorId/resume",
+    "/v1/owner/connectors/:connectorId/revoke",
+  ].includes(template);
+  const connectorStore = connectorAction ? createRequestConnectorInstanceStore() : null;
+  const connectorBefore = connectorStore ? {
+    ownStatus: (await connectorStore.get(ownPerson.connectionId))?.status,
+    otherStatus: (await connectorStore.get(world.people[otherPersonId].connectionId))?.status,
+  } : null;
   // Same caller in all three requests. Mutations cannot destroy a later row:
   // the runner supplies a fresh world for each row.
   async function send(selected: ReturnType<typeof request>) {
-    if (SESSION_ENDING.test(template)) {
+    if (listener !== "RS" && SESSION_ENDING.test(template)) {
       const cookie = await signInAs(world.asUrl, SIGN_IN_NAMES.A, OWNER_PASSWORD);
       return a.as(selected.path, { ...selected.init, headers: { ...selected.init.headers, Cookie: cookie } });
     }
-    return a.as(selected.path, selected.init);
+    return (listener === "RS" ? a.rs : a.as)(selected.path, selected.init);
   }
   // Repeating the same operation can mint a new token or change state.
   // For requests without a selector, scan one response for B's seeded data.
   const absent = absentRequest ? await send(absentRequest) : null;
   const foreign = await send(foreignRequest);
+  if (key === "RS POST /v1/owner/show-on-today") {
+    const preferences = createOwnerShowOnTodayStore();
+    const ownerPreferences = await preferences.listHidden(world.people.A.subject);
+    const callerPreferences = await preferences.listHidden(world.people.B.subject);
+    assert.deepEqual(ownerPreferences, [], "B's write must not change A's preference");
+    assert.ok(callerPreferences.some(({ connectionId }) => connectionId === world.people.B.connectionId),
+      "B's preference must be written under B's owner subject");
+  }
+  await proveOwnerConnectorActionIsScoped(template, world, ownPersonId, otherPersonId, connectorBefore);
   const mine = absentRequest ? await send(ownRequest) : foreign;
   const statuses = [mine.status, foreign.status, ...(absent ? [absent.status] : [])];
   const different =
@@ -689,7 +855,8 @@ export async function runIsolationRow(
     foreignRequest.selectors,
     other.needles.filter((needle) => !own.needles.includes(needle)),
     different,
-    { own: ownRecordCount, shared: recordCount }
+    { own: ownRecordCount, shared: recordCount },
+    foreignRequest.init.body
   );
   if (!finding && foreign.status === 401 && mine.status === 401 && CREDENTIAL_REFUSAL.test(foreign.text)) {
     return {
@@ -707,7 +874,7 @@ export async function runIsolationRow(
     }
     return { family, key, leak: finding.leak, reason: `${finding.reason}; ${target}`, result: "red", statuses };
   }
-  const controlProof = await proveOwnControl(key, mine, absent, own, other, ownRequest, world.people.A);
+  const controlProof = await proveOwnControl(key, mine, absent, own, other, ownRequest, ownPerson);
   if (controlProof) {
     return { family, key, reason: `${CONTROL_EVIDENCE[controlProof]}; ${target}`, result: "green", statuses };
   }

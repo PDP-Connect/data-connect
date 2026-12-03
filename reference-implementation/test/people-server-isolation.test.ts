@@ -45,6 +45,12 @@ const manifest = JSON.parse(
 const serverKeys = Object.keys(manifest.entries)
   .filter((key) => key.startsWith("AS ") || key.startsWith("RS "))
   .sort();
+const ownerBearerPersonRoutes = new Set(
+  Object.entries(manifest.entries)
+    .filter(([key, entry]) => key.startsWith("RS ") && (entry as { class?: string; result?: string }).class === "person" &&
+      (entry as { class?: string; result?: string }).result === "claimed_not_tested")
+    .map(([key]) => key),
+);
 interface ExpectedFinding {
   key: string;
   kind: "content" | "existence";
@@ -344,13 +350,13 @@ test("every server manifest entry has a person-isolation outcome and red can onl
   assert.ok(Object.values(allowedUnproven).every((reason) => reason.trim()), "every unproven control needs a reason");
   const findings = [...expectedRows, ...expectedGreenRows];
   assert.ok(findings.every(({ evidence, kind }) => evidence.trim() && (kind === "content" || kind === "existence")));
-  assert.equal(findings.length, 48, "keep every reviewed finding for this backend");
+  assert.equal(findings.length, 65, "keep every reviewed finding for this backend");
   assert.equal(new Set(findings.map(({ key }) => key)).size, findings.length, "no duplicate findings");
   const rows: IsolationRow[] = [];
   for (const key of serverKeys) {
     // biome-ignore lint/performance/noAwaitInLoops: The backend and storage modules are process-wide; independent worlds must run sequentially.
     await t.test(key, async (routeTest) => {
-      if (key.startsWith("RS ")) {
+      if (key.startsWith("RS ") && !ownerBearerPersonRoutes.has(key)) {
         const reason = key === "RS POST /v1/owner/recovery-kit/export" || key === "RS POST /v1/owner/recovery-key/export"
           ? "recovery export accepts an active admin session with CSRF proof or an admin bearer; covered by the focused recovery test"
           : publicRsRoutes[key] ?? RS_REASON;
@@ -366,6 +372,9 @@ test("every server manifest entry has a person-isolation outcome and red can onl
               routeTest.mock.timers.enable({ apis: ["Date"], now: Date.now() });
             }
             const row = await runIsolationRow(world, key, ownRecordCount);
+            if (ownerBearerPersonRoutes.has(key)) {
+              assert.equal(row.result, "green", `${key}: a person's owner bearer sees only that person's data`);
+            }
             const exception = row.result === "unproven" && allowedUnproven[key];
             rows.push(exception ? { ...row, reason: `${row.reason}; ${exception}` } : row);
           },

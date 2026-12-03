@@ -1696,11 +1696,15 @@
 		},
 		"RS DELETE /v1/owner/connectors/:connectorId": {
 			"class": "person",
-			"evidence": "replayed",
-			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
-			"result": "claimed_not_tested",
+			"evidence": "isolation",
+			"reason": "The owner bearer resolves to the signed-in person's subject. The isolation suite proves the caller's seeded result is visible and another person's private markers stay absent.",
+			"result": "green_guard",
 			"status": 200,
-			"readAuthority": "pending:S2"
+			"readAuthority": "pending:S2",
+			"test": {
+				"file": "test/people-server-isolation.test.ts",
+				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+			}
 		},
 		"RS DELETE /v1/owner/connectors/:connectorId/schedule": {
 			"evidence": "replayed",
@@ -1762,19 +1766,27 @@
 		},
 		"RS GET /v1/connectors": {
 			"class": "person",
-			"evidence": "read",
-			"reason": "Lists the connectors of the caller's own bindings: rs-read.ts mountRsConnectors resolves bindings from the token's subject. Replay was vacuous (A's own answer holds none of A's ids), so this stays read evidence.",
-			"result": "claimed_not_tested",
+			"evidence": "isolation",
+			"reason": "The owner bearer resolves to the signed-in person's subject. The isolation suite proves the caller's seeded result is visible and another person's private markers stay absent.",
+			"result": "green_guard",
 			"status": 200,
-			"readAuthority": "pending:S2"
+			"readAuthority": "pending:S2",
+			"test": {
+				"file": "test/people-server-isolation.test.ts",
+				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+			}
 		},
 		"RS GET /v1/event-subscriptions": {
 			"class": "person",
-			"evidence": "replayed",
-			"reason": "The list includes subscriptions for the caller and excludes other people sharing the client.",
-			"result": "claimed_not_tested",
+			"evidence": "isolation",
+			"reason": "The owner bearer resolves to the signed-in person's subject. The isolation suite proves the caller's seeded result is visible and another person's private markers stay absent.",
+			"result": "green_guard",
 			"status": 200,
-			"readAuthority": "pending:S2"
+			"readAuthority": "pending:S2",
+			"test": {
+				"file": "test/people-server-isolation.test.ts",
+				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+			}
 		},
 		"RS GET /v1/event-subscriptions/:subscription_id": {
 			"class": "person",
@@ -1801,11 +1813,15 @@
 		},
 		"RS GET /v1/owner/connections": {
 			"class": "person",
-			"evidence": "replayed",
-			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
-			"result": "claimed_not_tested",
+			"evidence": "isolation",
+			"reason": "The owner bearer resolves to the signed-in person's subject. The isolation suite proves the caller's seeded result is visible and another person's private markers stay absent.",
+			"result": "green_guard",
 			"status": 200,
-			"readAuthority": "pending:S2"
+			"readAuthority": "pending:S2",
+			"test": {
+				"file": "test/people-server-isolation.test.ts",
+				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+			}
 		},
 		"RS GET /v1/owner/connections/:connectionId/collection-scope": {
 			"evidence": "replayed",
@@ -1861,18 +1877,26 @@
 		},
 		"RS GET /v1/owner/connector-templates": {
 			"class": "person",
-			"evidence": "replayed",
-			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
-			"result": "claimed_not_tested",
+			"evidence": "isolation",
+			"reason": "The owner bearer resolves to the signed-in person's subject. The isolation suite proves the caller's seeded result is visible and another person's private markers stay absent.",
+			"result": "green_guard",
 			"status": 200,
-			"readAuthority": "pending:S2"
+			"readAuthority": "pending:S2",
+			"test": {
+				"file": "test/people-server-isolation.test.ts",
+				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+			}
 		},
 		"RS GET /v1/owner/connectors/:connectorId/diagnostics": {
 			"class": "person",
-			"evidence": "replayed",
-			"reason": "The test requests diagnostics by a shared connector id and returns B's connection; it does not assert refusal of a request targeting A's connection.",
-			"result": "claimed_not_tested",
-			"readAuthority": "pending:S2"
+			"evidence": "isolation",
+			"reason": "The owner bearer resolves to the signed-in person's subject. The isolation suite proves the caller's seeded result is visible and another person's private markers stay absent.",
+			"result": "green_guard",
+			"readAuthority": "pending:S2",
+			"test": {
+				"file": "test/people-server-isolation.test.ts",
+				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+			}
 		},
 		"RS GET /v1/owner/control": {
 			"evidence": "read",
@@ -1993,42 +2017,62 @@
 		},
 		"RS GET /v1/owner/show-on-today": {
 			"class": "person",
-			"evidence": "read",
-			"reason": "Reads the caller's own Home choices: the table is keyed by owner_subject_id, taken from the caller's token.",
-			"result": "claimed_not_tested",
-			"readAuthority": "pending:S2"
+			"evidence": "isolation",
+			"reason": "The owner bearer resolves to the signed-in person's subject. The isolation suite proves the caller's seeded result is visible and another person's private markers stay absent.",
+			"result": "green_guard",
+			"readAuthority": "pending:S2",
+			"test": {
+				"file": "test/people-server-isolation.test.ts",
+				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+			}
 		},
 		"RS GET /v1/schema": {
 			"class": "person",
-			"evidence": "replayed",
-			"reason": "Lists only the connectors and streams of the caller's own connections.",
-			"result": "claimed_not_tested",
+			"evidence": "isolation",
+			"reason": "The owner bearer resolves to the signed-in person's subject. The isolation suite proves the caller's seeded result is visible and another person's private markers stay absent.",
+			"result": "green_guard",
 			"status": 200,
-			"readAuthority": "pending:S2"
+			"readAuthority": "pending:S2",
+			"test": {
+				"file": "test/people-server-isolation.test.ts",
+				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+			}
 		},
 		"RS GET /v1/search": {
 			"class": "person",
-			"evidence": "replayed",
-			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
-			"result": "claimed_not_tested",
+			"evidence": "isolation",
+			"reason": "The owner bearer resolves to the signed-in person's subject. The isolation suite proves the caller's seeded result is visible and another person's private markers stay absent.",
+			"result": "green_guard",
 			"status": 200,
-			"readAuthority": "pending:S2"
+			"readAuthority": "pending:S2",
+			"test": {
+				"file": "test/people-server-isolation.test.ts",
+				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+			}
 		},
 		"RS GET /v1/search/hybrid": {
 			"class": "person",
-			"evidence": "replayed",
-			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
-			"result": "claimed_not_tested",
+			"evidence": "isolation",
+			"reason": "The owner bearer resolves to the signed-in person's subject. The isolation suite proves the caller's seeded result is visible and another person's private markers stay absent.",
+			"result": "green_guard",
 			"status": 200,
-			"readAuthority": "pending:S2"
+			"readAuthority": "pending:S2",
+			"test": {
+				"file": "test/people-server-isolation.test.ts",
+				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+			}
 		},
 		"RS GET /v1/search/semantic": {
 			"class": "person",
-			"evidence": "replayed",
-			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
-			"result": "claimed_not_tested",
+			"evidence": "isolation",
+			"reason": "The owner bearer resolves to the signed-in person's subject. The isolation suite proves the caller's seeded result is visible and another person's private markers stay absent.",
+			"result": "green_guard",
 			"status": 200,
-			"readAuthority": "pending:S2"
+			"readAuthority": "pending:S2",
+			"test": {
+				"file": "test/people-server-isolation.test.ts",
+				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+			}
 		},
 		"RS GET /v1/state/:connectorId": {
 			"evidence": "replayed",
@@ -2098,11 +2142,15 @@
 		},
 		"RS POST /v1/event-subscriptions": {
 			"class": "person",
-			"evidence": "replayed",
-			"reason": "Creates a subscription owned by the caller's own token and names no person's id (rs-mutation.ts:765); B's owner bearer gets 201 for B's own subscription, and A's list is unchanged.",
-			"result": "claimed_not_tested",
+			"evidence": "isolation",
+			"reason": "The owner bearer resolves to the signed-in person's subject. The isolation suite proves the caller's seeded result is visible and another person's private markers stay absent.",
+			"result": "green_guard",
 			"status": 201,
-			"readAuthority": "pending:S2"
+			"readAuthority": "pending:S2",
+			"test": {
+				"file": "test/people-server-isolation.test.ts",
+				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+			}
 		},
 		"RS POST /v1/event-subscriptions/:subscription_id/test-event": {
 			"class": "person",
@@ -2198,10 +2246,14 @@
 		},
 		"RS POST /v1/owner/connections/intents": {
 			"class": "person",
-			"evidence": "read",
-			"reason": "Creates under the caller's own token subject (owner-connection-intent.ts:156); names no existing connection.",
-			"result": "claimed_not_tested",
-			"readAuthority": "pending:S2"
+			"evidence": "isolation",
+			"reason": "The owner bearer resolves to the signed-in person's subject. The isolation suite proves the caller's seeded result is visible and another person's private markers stay absent.",
+			"result": "green_guard",
+			"readAuthority": "pending:S2",
+			"test": {
+				"file": "test/people-server-isolation.test.ts",
+				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+			}
 		},
 		"RS POST /v1/owner/connector-install/install": {
 			"class": "person",
@@ -2266,11 +2318,15 @@
 		},
 		"RS POST /v1/owner/connectors/:connectorId/pause": {
 			"class": "person",
-			"evidence": "replayed",
-			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
-			"result": "claimed_not_tested",
+			"evidence": "isolation",
+			"reason": "The owner bearer resolves to the signed-in person's subject. The isolation suite proves the caller's seeded result is visible and another person's private markers stay absent.",
+			"result": "green_guard",
 			"status": 200,
-			"readAuthority": "pending:S2"
+			"readAuthority": "pending:S2",
+			"test": {
+				"file": "test/people-server-isolation.test.ts",
+				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+			}
 		},
 		"RS POST /v1/owner/connectors/:connectorId/reactivate": {
 			"evidence": "replayed",
@@ -2279,19 +2335,27 @@
 		},
 		"RS POST /v1/owner/connectors/:connectorId/resume": {
 			"class": "person",
-			"evidence": "replayed",
-			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
-			"result": "claimed_not_tested",
+			"evidence": "isolation",
+			"reason": "The owner bearer resolves to the signed-in person's subject. The isolation suite proves the caller's seeded result is visible and another person's private markers stay absent.",
+			"result": "green_guard",
 			"status": 200,
-			"readAuthority": "pending:S2"
+			"readAuthority": "pending:S2",
+			"test": {
+				"file": "test/people-server-isolation.test.ts",
+				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+			}
 		},
 		"RS POST /v1/owner/connectors/:connectorId/revoke": {
 			"class": "person",
-			"evidence": "replayed",
-			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
-			"result": "claimed_not_tested",
+			"evidence": "isolation",
+			"reason": "The owner bearer resolves to the signed-in person's subject. The isolation suite proves the caller's seeded result is visible and another person's private markers stay absent.",
+			"result": "green_guard",
 			"status": 200,
-			"readAuthority": "pending:S2"
+			"readAuthority": "pending:S2",
+			"test": {
+				"file": "test/people-server-isolation.test.ts",
+				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+			}
 		},
 		"RS POST /v1/owner/connectors/:connectorId/run": {
 			"evidence": "replayed",
@@ -2526,10 +2590,14 @@
 		},
 		"RS POST /v1/owner/show-on-today": {
 			"class": "person",
-			"evidence": "read",
-			"reason": "Writes the caller's own Home choice: the table is keyed by owner_subject_id, taken from the caller's token.",
-			"result": "claimed_not_tested",
-			"readAuthority": "pending:S2"
+			"evidence": "isolation",
+			"reason": "The owner bearer resolves to the signed-in person's subject. The isolation suite proves the caller's seeded result is visible and another person's private markers stay absent.",
+			"result": "green_guard",
+			"readAuthority": "pending:S2",
+			"test": {
+				"file": "test/people-server-isolation.test.ts",
+				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+			}
 		},
 		"RS PUT /v1/owner/connections/:connectionId/collection-scope": {
 			"class": "person",

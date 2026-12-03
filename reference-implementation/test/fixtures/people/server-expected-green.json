@@ -234,6 +234,91 @@
       "key": "AS POST /device/deny",
       "kind": "existence",
       "evidence": "The seeded pending request for B's device can be denied. The unknown code is rejected."
+    },
+    {
+      "key": "RS DELETE /v1/owner/connectors/:connectorId",
+      "kind": "content",
+      "evidence": "The caller's owner bearer returns their seeded data and omits the other person's private markers."
+    },
+    {
+      "key": "RS GET /v1/connectors",
+      "kind": "content",
+      "evidence": "The caller's owner bearer returns their seeded data and omits the other person's private markers."
+    },
+    {
+      "key": "RS GET /v1/event-subscriptions",
+      "kind": "content",
+      "evidence": "The caller's owner bearer returns their seeded data and omits the other person's private markers."
+    },
+    {
+      "key": "RS GET /v1/owner/connections",
+      "kind": "content",
+      "evidence": "The caller's owner bearer returns their seeded data and omits the other person's private markers."
+    },
+    {
+      "key": "RS GET /v1/owner/connector-templates",
+      "kind": "content",
+      "evidence": "The caller's owner bearer returns their seeded data and omits the other person's private markers."
+    },
+    {
+      "key": "RS GET /v1/owner/connectors/:connectorId/diagnostics",
+      "kind": "content",
+      "evidence": "The caller's owner bearer returns their seeded data and omits the other person's private markers."
+    },
+    {
+      "key": "RS GET /v1/owner/show-on-today",
+      "kind": "content",
+      "evidence": "The caller's owner bearer returns their seeded data and omits the other person's private markers."
+    },
+    {
+      "key": "RS GET /v1/schema",
+      "kind": "content",
+      "evidence": "The caller's owner bearer returns their seeded data and omits the other person's private markers."
+    },
+    {
+      "key": "RS GET /v1/search",
+      "kind": "content",
+      "evidence": "The caller's owner bearer returns their seeded data and omits the other person's private markers."
+    },
+    {
+      "key": "RS GET /v1/search/hybrid",
+      "kind": "content",
+      "evidence": "The caller's owner bearer returns their seeded data and omits the other person's private markers."
+    },
+    {
+      "key": "RS GET /v1/search/semantic",
+      "kind": "content",
+      "evidence": "The caller's owner bearer returns their seeded data and omits the other person's private markers."
+    },
+    {
+      "key": "RS POST /v1/event-subscriptions",
+      "kind": "content",
+      "evidence": "The caller's owner bearer returns their seeded data and omits the other person's private markers."
+    },
+    {
+      "key": "RS POST /v1/owner/connections/intents",
+      "kind": "content",
+      "evidence": "The caller's owner bearer returns their seeded data and omits the other person's private markers."
+    },
+    {
+      "key": "RS POST /v1/owner/connectors/:connectorId/pause",
+      "kind": "content",
+      "evidence": "The caller's owner bearer returns their seeded data and omits the other person's private markers."
+    },
+    {
+      "key": "RS POST /v1/owner/connectors/:connectorId/resume",
+      "kind": "content",
+      "evidence": "The caller's owner bearer returns their seeded data and omits the other person's private markers."
+    },
+    {
+      "key": "RS POST /v1/owner/connectors/:connectorId/revoke",
+      "kind": "content",
+      "evidence": "The caller's owner bearer returns their seeded data and omits the other person's private markers."
+    },
+    {
+      "key": "RS POST /v1/owner/show-on-today",
+      "kind": "content",
+      "evidence": "The caller's owner bearer returns their seeded data and omits the other person's private markers."
     }
   ],
   "sqlite": [
