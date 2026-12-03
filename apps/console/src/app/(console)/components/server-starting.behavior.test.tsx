@@ -10,21 +10,40 @@ import { renderToStaticMarkup } from "react-dom/server";
 Object.assign(globalThis, { React });
 mock.module("server-only", { exports: {} });
 mock.module(new URL("./server-unreachable-view.tsx", import.meta.url).href, { exports: { ServerUnreachableView: () => React.createElement("p", null, "DataConnect can’t reach its server") } });
+mock.module(new URL("./live-poller.tsx", import.meta.url).href, { exports: { LivePoller: ({ enabled, intervalMs }: { enabled: boolean; intervalMs?: number }) => React.createElement("i", { "data-poller": String(enabled), "data-interval": intervalMs }) } });
 mock.module(new URL("../lib/verify-session.ts", import.meta.url).href, { exports: { verifyDashboardSession: async () => { await verification(); } } });
 mock.module(new URL("./recordroom-shell-with-palette.tsx", import.meta.url).href, { exports: { RecordroomShellWithPalette: ({ children }: { children: React.ReactNode }) => React.createElement("main", null, children) } });
 let verification: () => Promise<void> = async () => undefined;
 const modules = Promise.all([import("./server-unreachable.tsx"), import("../lib/owner-token.ts"), import("../explore/page.tsx")]);
 const STARTING = /Starting up/;
 const WARMING = /The data service is warming up\./;
-const RELOAD = /href=""[^>]*>Reload</;
+const RELOAD = /<button[^>]*>Reload</;
 const UNREACHABLE = /can’t reach its server/;
+const POLLER = /data-poller="true"/;
 
-function withEnv(env: Record<string, string | undefined>, run: () => void) {
+interface Attempt { id: string; ageSeconds: number }
+interface Files { readyAttempt?: string; start?: Attempt; startConfigured?: boolean }
+
+/** Start and ready files as a supervisor leaves them; returns the environment that names them. */
+function environment({ readyAttempt, start, startConfigured = true }: Files): Record<string, string | undefined> {
+  const directory = mkdtempSync(path.join(tmpdir(), "pdpp-starting-"));
+  const startFile = path.join(directory, "start");
+  const readyFile = path.join(directory, "ready");
+  if (start) {
+    writeFileSync(startFile, JSON.stringify({ attempt: start.id, started_at: new Date(Date.now() - start.ageSeconds * 1000).toISOString() }));
+  }
+  if (readyAttempt) {
+    writeFileSync(readyFile, JSON.stringify({ attempt: readyAttempt }));
+  }
+  return { PDPP_REFERENCE_READY_FILE: readyFile, PDPP_REFERENCE_START_FILE: startConfigured ? startFile : undefined, PDPP_REFERENCE_STARTUP_DEADLINE_SECONDS: undefined };
+}
+
+function withEnv<T>(env: Record<string, string | undefined>, run: () => T): T {
   const previous = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));
   for (const [key, value] of Object.entries(env)) {
     if (value === undefined) { delete process.env[key]; } else { process.env[key] = value; }
   }
-  try { run(); }
+  try { return run(); }
   finally {
     for (const [key, value] of Object.entries(previous)) {
       if (value === undefined) { delete process.env[key]; } else { process.env[key] = value; }
@@ -32,36 +51,40 @@ function withEnv(env: Record<string, string | undefined>, run: () => void) {
   }
 }
 
-async function markup(readyFile: string | undefined, deadline?: string) {
+async function markup(files: Files) {
   const [{ ServerUnreachable }] = await modules;
-  let html = "";
-  withEnv({ PDPP_REFERENCE_READY_FILE: readyFile, PDPP_REFERENCE_STARTUP_DEADLINE_SECONDS: deadline }, () => {
-    html = renderToStaticMarkup(React.createElement(ServerUnreachable));
-  });
-  return html;
+  return withEnv(environment(files), () => renderToStaticMarkup(React.createElement(ServerUnreachable)));
 }
 
-const missingReadyFile = () => path.join(mkdtempSync(path.join(tmpdir(), "pdpp-starting-")), "ready");
-
-test("the outage notice says the server is starting while start-up is in progress", async () => {
-  const html = await markup(missingReadyFile());
+test("the outage notice says the server is starting for a recorded start attempt still inside the deadline", async () => {
+  const html = await markup({ start: { id: "b", ageSeconds: 5 } });
   assert.match(html, STARTING);
   assert.match(html, WARMING);
   assert.match(html, RELOAD);
   assert.doesNotMatch(html, UNREACHABLE);
 });
 
-test("a missing ready file past the start-up deadline shows the unreachable notice, not starting", async () => {
-  const html = await markup(missingReadyFile(), "0");
+test("the starting view refreshes itself, so it changes without a click", async () => {
+  const html = await markup({ start: { id: "b", ageSeconds: 5 } });
+  assert.match(html, POLLER);
+  assert.match(html, /data-interval="2000"/);
+});
+
+test("a console restart with the server down and no fresh start attempt shows unreachable", async () => {
+  // The server went down ten minutes ago; only the console restarted just now.
+  const html = await markup({ start: { id: "a", ageSeconds: 600 } });
   assert.match(html, UNREACHABLE);
   assert.doesNotMatch(html, STARTING);
 });
 
-test("a ready file, or none configured, shows the unreachable notice", async () => {
-  const readyFile = missingReadyFile();
-  writeFileSync(readyFile, "");
-  assert.match(await markup(readyFile), UNREACHABLE);
-  assert.match(await markup(undefined), UNREACHABLE);
+test("a ready file from an older attempt does not count as this attempt being ready", async () => {
+  assert.match(await markup({ readyAttempt: "a", start: { id: "b", ageSeconds: 5 } }), STARTING);
+  assert.match(await markup({ readyAttempt: "b", start: { id: "b", ageSeconds: 5 } }), UNREACHABLE);
+});
+
+test("with no recorded start attempt the notice is unreachable, whatever the console's age", async () => {
+  assert.match(await markup({}), UNREACHABLE);
+  assert.match(await markup({ start: { id: "b", ageSeconds: 5 }, startConfigured: false }), UNREACHABLE);
 });
 
 async function explore() {
@@ -69,16 +92,13 @@ async function explore() {
   return Page({ searchParams: Promise.resolve({}) });
 }
 
-test("Explore shows the outage notice when the session check cannot reach the server", async () => {
+test("Explore shows the starting notice, then the unreachable notice once the deadline passes", async () => {
   const [, { ReferenceServerUnreachableError }] = await modules;
   verification = async () => { throw new ReferenceServerUnreachableError("Cannot reach authorization server", undefined); };
-  let html = "";
-  const readyFile = missingReadyFile();
   const element = await explore();
-  withEnv({ PDPP_REFERENCE_READY_FILE: readyFile, PDPP_REFERENCE_STARTUP_DEADLINE_SECONDS: undefined }, () => { html = renderToStaticMarkup(element); });
-  assert.match(html, STARTING);
-  withEnv({ PDPP_REFERENCE_READY_FILE: readyFile, PDPP_REFERENCE_STARTUP_DEADLINE_SECONDS: "0" }, () => { html = renderToStaticMarkup(element); });
-  assert.match(html, UNREACHABLE);
+  const env = environment({ start: { id: "b", ageSeconds: 5 } });
+  assert.match(withEnv(env, () => renderToStaticMarkup(element)), STARTING);
+  assert.match(withEnv({ ...env, PDPP_REFERENCE_STARTUP_DEADLINE_SECONDS: "1" }, () => renderToStaticMarkup(element)), UNREACHABLE);
 });
 
 test("a signed-out request is still redirected to sign-in, not shown the outage notice", async () => {
