@@ -1431,10 +1431,18 @@ export interface RefConnectionHealthSnapshot {
   unknown_reasons: readonly string[];
 }
 
+/** Why the server cannot send notifications (reference-implementation/server/web-push-notifications.ts). */
+export type WebPushServerUnavailableCause =
+  | "incomplete_override"
+  | "no_encryption_key"
+  | "not_configured"
+  | "stored_keys_unreadable";
+
 export interface WebPushConfig {
   enabled: boolean;
   object: "web_push_config";
   public_key: string | null;
+  unavailable_cause?: WebPushServerUnavailableCause | null;
   unavailable_reason: string | null;
 }
 
