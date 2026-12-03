@@ -38,6 +38,7 @@ import {
   validateStreamEvidenceCounts,
 } from "@pdpp/connector-protocol";
 import { buildAgentVersion } from "./collector-build-info.ts";
+import { connectorImplementationIdentity } from "./connector-implementation-identity.ts";
 import { type BlobUploadPayload, isBlobUploadPayload, isOptionalBlobJsonPointer } from "./local-device-blob-capture.ts";
 import { type LocalDeviceBlobSpool, LocalDeviceBlobSpoolMissingError } from "./local-device-blob-spool.ts";
 import {
@@ -987,18 +988,29 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
     // Cursors a budget-stopped scan left on this device. They are the scan's own
     // position, never published: the connector starts from them, and the server
     // learns of them only from the run that finishes. They apply only to the
-    // state, scope and connector they were saved against.
-    const scanResumeBasis = hashCanonicalJson({
+    // state, scope and connector implementation they were saved against, and are
+    // neither saved nor read when that implementation cannot be identified.
+    const implementationIdentity = connectorImplementationIdentity({
       args: config.connector.args,
-      artifact_digest: config.connector.artifactDigest ?? null,
-      command: config.connector.command,
-      connector_id: config.connector.connector_id,
-      scope: collectorScopeFingerprint(declaredScope),
-      state: priorState,
-      streams: config.connector.streams,
+      artifactDigest: config.connector.artifactDigest,
+      executionRoot: config.executionRoot,
     });
+    const scanResumeBasis =
+      implementationIdentity === null
+        ? null
+        : hashCanonicalJson({
+            args: config.connector.args,
+            command: config.connector.command,
+            connector_id: config.connector.connector_id,
+            implementation: implementationIdentity,
+            scope: collectorScopeFingerprint(declaredScope),
+            state: priorState,
+            streams: config.connector.streams,
+          });
     const resumeCursors =
-      outbox.readScanResume({ basis: scanResumeBasis, sourceInstanceId: config.sourceInstanceId }) ?? {};
+      scanResumeBasis === null
+        ? {}
+        : (outbox.readScanResume({ basis: scanResumeBasis, sourceInstanceId: config.sourceInstanceId }) ?? {});
     const streamResult = await streamConnectorIntoOutbox({
       ...(config.abortSignal ? { abortSignal: config.abortSignal } : {}),
       batchSize: config.batchSize ?? 100,
@@ -1006,6 +1018,7 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
       outbox,
       policy,
       priorState: { ...priorState, ...resumeCursors },
+      scanResumable: scanResumeBasis !== null,
     });
     const { done } = streamResult;
     // A finished scan publishes the cursors of its earlier attempts together
@@ -1036,7 +1049,7 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
       afterRecordsSummary.leased === 0 &&
       afterRecordsSummary.deadLetter === 0;
     const durableDebt = afterRecordsSummary.ready + afterRecordsSummary.leased + afterRecordsSummary.deadLetter;
-    if (durableAdmission && Object.keys(streamResult.partialCursors).length > 0) {
+    if (scanResumeBasis !== null && durableAdmission && Object.keys(streamResult.partialCursors).length > 0) {
       // Saved only once every record before these cursors is delivered, as a
       // published checkpoint would be.
       outbox.saveScanResume({
@@ -1402,6 +1415,8 @@ interface StreamConnectorIntoOutboxInput {
   outbox: LocalDeviceOutbox;
   policy: CollectorOutboxPolicy;
   priorState: Readonly<Record<string, unknown>>;
+  /** Whether a budget stop can save the scan's position for the next run. */
+  scanResumable: boolean;
 }
 
 interface StreamConnectorIntoOutboxResult {
@@ -2030,7 +2045,11 @@ function maybeRecordScanBudgetGap(input: {
   ensureCollectorGapRow({
     clock: () => new Date(),
     connectorId: input.input.config.connector.connector_id,
-    details: `enqueued ${input.enqueuedBatches} batches >= run batch limit ${input.input.policy.maxEnqueuedBatchesPerRun}`,
+    details: `enqueued ${input.enqueuedBatches} batches >= run batch limit ${input.input.policy.maxEnqueuedBatchesPerRun}; ${
+      input.input.scanResumable
+        ? "the next sync resumes from the saved position"
+        : "the connector version cannot be identified, so the next sync starts the scan over"
+    }`,
     outbox: input.input.outbox,
     reason: "policy_budget",
     retryable: true,

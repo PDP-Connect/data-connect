@@ -4563,12 +4563,20 @@ async function writeFileWalkingConnector(files: number): Promise<string> {
   });
 }
 
-function fileWalkRun(input: { baseUrl: string; fixture: string; queuePath: string; runId: string; args?: string[] }) {
+function fileWalkRun(input: {
+  args?: string[];
+  artifactDigest?: string;
+  baseUrl: string;
+  fixture: string;
+  queuePath: string;
+  runId: string;
+}) {
   return runCollectorConnector({
     baseUrl: input.baseUrl,
     batchSize: 2,
     connector: {
       args: input.args ?? [input.fixture],
+      ...(input.artifactDigest ? { artifactDigest: input.artifactDigest } : {}),
       command: "node",
       connector_id: "fixture-file-walk",
       protocol_capabilities: [],
@@ -4653,6 +4661,90 @@ test("a saved scan position is dropped when the connector the next sync runs is 
     // mean something else, so it starts over rather than from the old position.
     await fileWalkRun({ args: [fixture, "--updated"], baseUrl: harness.url, fixture, queuePath, runId: "walk-b" });
     assert.deepEqual(ingestedKeys(harness).slice(4), ["f0-0", "f0-1", "f1-0", "f1-1"]);
+  } finally {
+    await harness.close();
+  }
+});
+
+/** Rewrite a connector script in place, as an update to a local connector does. */
+async function updateFixtureInPlace(fixture: string): Promise<void> {
+  await writeFile(fixture, `${await readFile(fixture, "utf8")}// updated\n`);
+}
+
+test("a connector script changed in place between syncs starts the scan over instead of resuming", async () => {
+  const harness = await startCollectorHarness({ priorState: {} });
+  try {
+    const queuePath = await tempQueuePath();
+    const fixture = await writeFileWalkingConnector(5);
+
+    await fileWalkRun({ baseUrl: harness.url, fixture, queuePath, runId: "walk-a" });
+    assert.deepEqual(ingestedKeys(harness), ["f0-0", "f0-1", "f1-0", "f1-1"]);
+
+    // Same command line, no artifact digest, same state: only the file changed.
+    await updateFixtureInPlace(fixture);
+    const second = await fileWalkRun({ baseUrl: harness.url, fixture, queuePath, runId: "walk-b" });
+    assert.equal(second.flushedState, null);
+    assert.deepEqual(
+      ingestedKeys(harness).slice(4),
+      ["f0-0", "f0-1", "f1-0", "f1-1"],
+      "the updated script scans from the start; the old position is not applied to it"
+    );
+  } finally {
+    await harness.close();
+  }
+});
+
+test("an unchanged connector script with no artifact digest resumes, and a matching digest resumes across an in-place change", async () => {
+  const harness = await startCollectorHarness({ priorState: {} });
+  try {
+    const queuePath = await tempQueuePath();
+    const fixture = await writeFileWalkingConnector(5);
+    await fileWalkRun({ baseUrl: harness.url, fixture, queuePath, runId: "walk-a" });
+    await fileWalkRun({ baseUrl: harness.url, fixture, queuePath, runId: "walk-b" });
+    assert.deepEqual(ingestedKeys(harness).slice(4), ["f2-0", "f2-1", "f3-0", "f3-1"], "same file: resumed");
+
+    const digestQueue = await tempQueuePath();
+    const digestFixture = await writeFileWalkingConnector(5);
+    const artifactDigest = `sha256:${"a".repeat(64)}`;
+    const before = ingestedKeys(harness).length;
+    await fileWalkRun({ artifactDigest, baseUrl: harness.url, fixture: digestFixture, queuePath: digestQueue, runId: "d-a" });
+    await updateFixtureInPlace(digestFixture);
+    await fileWalkRun({ artifactDigest, baseUrl: harness.url, fixture: digestFixture, queuePath: digestQueue, runId: "d-b" });
+    assert.deepEqual(
+      ingestedKeys(harness).slice(before + 4),
+      ["f2-0", "f2-1", "f3-0", "f3-1"],
+      "the release identity is the digest, so the same digest resumes"
+    );
+  } finally {
+    await harness.close();
+  }
+});
+
+test("a connector with no file to identify never resumes, and the run says why", async () => {
+  const harness = await startCollectorHarness({ priorState: {} });
+  try {
+    const queuePath = await tempQueuePath();
+    const fixture = await writeFileWalkingConnector(5);
+    // The code is on the command line: nothing on disk can say which version ran.
+    const args = ["-e", await readFile(fixture, "utf8")];
+
+    const first = await fileWalkRun({ args, baseUrl: harness.url, fixture, queuePath, runId: "walk-a" });
+    assert.equal(first.scanBudgetExceeded, true);
+    await fileWalkRun({ args, baseUrl: harness.url, fixture, queuePath, runId: "walk-b" });
+    assert.deepEqual(
+      ingestedKeys(harness).slice(4),
+      ["f0-0", "f0-1", "f1-0", "f1-1"],
+      "an unidentified connector starts the scan over"
+    );
+
+    const gaps = new LocalDeviceOutbox({ path: queuePath }).listByKind({
+      kind: "gap",
+      sourceInstanceId: "src-file-walk",
+    });
+    assert.ok(
+      gaps.some((gap) => JSON.stringify(gap.payload).includes("starts the scan over")),
+      "the budget gap says the next sync starts over"
+    );
   } finally {
     await harness.close();
   }
