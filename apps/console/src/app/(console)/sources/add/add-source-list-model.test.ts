@@ -483,11 +483,14 @@ test("missing secure storage blocks a browser service that requires saved sign-i
   assert.ok(model.blocked[0]?.block?.message.includes("store sign-in details"));
 });
 
-test("saved sources remain visible under search and development filters", () => {
+test("saved development sources remain visible when they match search", () => {
   const model = build({ whoop: ["cin_w"] }, [{ ...whoop, publicTier: "development" }, amazon]);
   const result = searchAddSourceList(model, "amazon");
   assert.equal(result.kind, "rows");
-  if (result.kind === "rows") assert.deepEqual(result.rows.map(row => row.displayName), ["Amazon", "WHOOP"]);
+  if (result.kind === "rows") assert.deepEqual(result.rows.map(row => row.displayName), ["Amazon"]);
+  const saved = searchAddSourceList(model, "whoop");
+  assert.equal(saved.kind, "rows");
+  if (saved.kind === "rows") assert.deepEqual(saved.rows.map(row => row.displayName), ["WHOOP"]);
 });
 
 test("catalog package suffixes are hidden on Add", () => {
