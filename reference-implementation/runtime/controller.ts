@@ -1253,6 +1253,8 @@ const LAUNCH_FAILED_RUN_REASON = "launch_failed";
 const OWNER_CANCELLED_RUN_REASON = "owner_cancelled";
 /** The `AbortSignal` reason of a cancel DataConnect itself requested; `runConnector` records it as `system_cancelled`. */
 const SYSTEM_CANCELLED_SIGNAL_REASON = "system_cancelled";
+/** The owner's own Stop. Named, so a future abort without a reason is never read as the owner's action by accident. */
+const OWNER_CANCELLED_SIGNAL_REASON = "owner_cancelled";
 
 // Bound the failure message persisted on a launch-failure terminal event.
 // Launch-path errors are runtime/setup messages (binding validation, spawn
@@ -5319,7 +5321,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
     // run.cancelled event lands when the child exits.
     // A cancel DataConnect requests itself says so in the signal's reason, so the run
     // is recorded as `system_cancelled`, never as the owner's Stop.
-    cancellation.abort.abort(options.by === "system" ? SYSTEM_CANCELLED_SIGNAL_REASON : undefined);
+    cancellation.abort.abort(options.by === "system" ? SYSTEM_CANCELLED_SIGNAL_REASON : OWNER_CANCELLED_SIGNAL_REASON);
     return { run_id: runId, status: "cancel_requested" };
   }
 
