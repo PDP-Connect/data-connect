@@ -29,6 +29,7 @@ import {
 	readOverdueRecounts,
 } from "../server/connector-recount-overdue.ts";
 import { reconcileConnectorSummaryEvidence } from "../server/connector-summary-evidence-engine.ts";
+import { runBoundedSummaryEvidenceSweep } from "../server/connector-summary-read-model.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import {
 	invalidateConnectorSummariesCache,
@@ -318,4 +319,37 @@ test("the maintenance sweep runs the overdue check each tick and reports its fai
 			runEvidenceSweep: async () => ({}),
 		});
 		assert.deepEqual(phaseErrors, ["recount_overdue"]);
+	}));
+
+test("an update that changes no field the derived repairs read still ends its recount: the evidence sweep clears it, not the repairs", () =>
+	withTempDb(async () => {
+		await seedCountedConnection(3);
+		// A version bump with identical streams: the install queues no column repair or index backfill for it
+		// (those queues are separate), but the publication still marks the counts for a recount.
+		await registerConnector(
+			{ ...manifest("1.0.0"), version: "1.0.1" },
+			{ backfillRetrievalIndexes: false, queueDerivedRepair: true },
+		);
+		const during = await summary();
+		assert.equal(
+			typeof during.recount_pending_since,
+			"string",
+			"the counts are marked",
+		);
+		assert.equal(during.total_records, 3, "the last count stays");
+
+		// Only the maintenance sweep's evidence round runs: no record-column repair round, no index reconcile.
+		addRecords(3, 1);
+		await runBoundedSummaryEvidenceSweep({
+			maxDurationMs: 60_000,
+			pageSize: 25,
+		});
+
+		const after = await summary();
+		assert.equal(
+			after.recount_pending_since,
+			null,
+			"the sweep's recount ends it, so the line cannot wait for the fault",
+		);
+		assert.equal(after.total_records, 4);
 	}));
