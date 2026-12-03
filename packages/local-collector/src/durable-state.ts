@@ -70,6 +70,8 @@ export interface CollectorStatePathInput {
   afterMigrationInstall?: (() => void) | undefined;
   /** Test hook that simulates a failure right after the retirement fence's transaction commits, inside the reconcile. */
   afterFenceCommit?: (() => void) | undefined;
+  /** Test seam: the calls that flush the published queue file and its directory. */
+  syncIo?: SyncIo | undefined;
   /** Test hook that simulates a crash after the legacy retirement fence commits. */
   afterRetirementFence?: (() => void) | undefined;
   /** Test hook that simulates another process acting on the queue right after this run linked the canonical name. */
@@ -487,7 +489,8 @@ export function resolveCollectorQueuePath(input: CollectorStatePathInput = {}): 
     input.afterMigrationInstall,
     input.afterRetirementFence,
     input.beforeSnapshotPublish,
-    input.afterFenceCommit
+    input.afterFenceCommit,
+    input.syncIo
   );
 }
 
@@ -632,7 +635,8 @@ function migrateLegacyStore(
   afterInstall?: (() => void) | undefined,
   afterRetirementFence?: (() => void) | undefined,
   beforeSnapshotPublish?: (() => void) | undefined,
-  afterFenceCommit?: (() => void) | undefined
+  afterFenceCommit?: (() => void) | undefined,
+  syncIo?: SyncIo | undefined
 ): string {
   mkdirSync(dirname(canonicalPath), { mode: 0o700, recursive: true });
   const temporaryPath = `${canonicalPath}.migration-${process.pid}-${randomUUID()}.tmp`;
@@ -660,8 +664,9 @@ function migrateLegacyStore(
       "canonical_exists"
     ) {
       // An earlier crashed attempt may have left this source fenced.
+      // No fence of this attempt exists to name the temporary snapshot, so it is safe to drop either way.
       liftFenceOrWarn(legacyPath, sourceInstanceId);
-      return abandonMigrationForExistingCanonical(legacyPath, canonicalPath, sourceInstanceId, temporaryPath, lock);
+      return abandonMigrationForExistingCanonical(legacyPath, canonicalPath, sourceInstanceId, temporaryPath, lock, true);
     }
     fenced = true;
     // The retirement row now names this attempt's snapshot, so the previous
@@ -673,8 +678,23 @@ function migrateLegacyStore(
     syncFileDurably(temporaryPath);
 
     afterRetirementFence?.();
-    if (installSnapshot(temporaryPath, canonicalPath, sourceInstanceId, legacyPath, beforeSnapshotPublish) === "canonical_exists") {
-      return abandonMigrationForExistingCanonical(legacyPath, canonicalPath, sourceInstanceId, temporaryPath, lock);
+    const installed = installSnapshot(
+      temporaryPath,
+      canonicalPath,
+      sourceInstanceId,
+      legacyPath,
+      beforeSnapshotPublish,
+      syncIo
+    );
+    if (installed !== "installed") {
+      return abandonMigrationForExistingCanonical(
+        legacyPath,
+        canonicalPath,
+        sourceInstanceId,
+        temporaryPath,
+        lock,
+        installed === "canonical_exists"
+      );
     }
     afterInstall?.();
     releaseMigrationLock(lock);
@@ -717,11 +737,17 @@ function abandonMigrationForExistingCanonical(
   canonicalPath: string,
   sourceInstanceId: string,
   temporaryPath: string,
-  lock: MigrationLock
+  lock: MigrationLock,
+  fenceLifted: boolean
 ): string {
-  rmSync(temporaryPath, { force: true });
+  // The snapshot is what a retirement row on the legacy file names. While that row may still be there, the snapshot
+  // is the record that nothing was published: dropping it would leave the next start a row naming nothing, which it
+  // reads as "published, then lost" and refuses for good. Drop it only once the row is confirmed gone.
+  if (fenceLifted) {
+    rmSync(temporaryPath, { force: true });
+  }
   // The same check as for a canonical file found before the migration started: an empty one is no authority while
-  // the legacy file still holds this source's rows.
+  // the legacy file still holds this source's rows, so the canonical queue is not called in use.
   if (!containsSourceRows(canonicalPath, sourceInstanceId)) {
     throw ambiguousLegacyState(canonicalPath, [legacyPath], sourceInstanceId);
   }
@@ -1177,14 +1203,14 @@ function installSnapshot(
   canonicalPath: string,
   sourceInstanceId: string,
   legacyPath: string,
-  beforeSnapshotPublish?: (() => void) | undefined
-): "canonical_exists" | "installed" {
+  beforeSnapshotPublish?: (() => void) | undefined,
+  syncIo?: SyncIo
+): "canonical_exists" | "canonical_exists_fence_held" | "installed" {
   if (existsSync(canonicalPath)) {
     // The canonical file appeared after this migration's fence committed.
     // Lift the fence so the legacy writer is not stranded behind a snapshot
     // that is being discarded.
-    liftFenceOrWarn(legacyPath, sourceInstanceId);
-    return "canonical_exists";
+    return liftFenceOrWarn(legacyPath, sourceInstanceId) ? "canonical_exists" : "canonical_exists_fence_held";
   }
   beforeSnapshotPublish?.();
   // Publish without replacing: a rename would silently overwrite a canonical file that another process created
@@ -1195,15 +1221,16 @@ function installSnapshot(
     if (!isAlreadyExistsError(error)) {
       throw error;
     }
-    liftFenceOrWarn(legacyPath, sourceInstanceId);
-    return "canonical_exists";
+    return liftFenceOrWarn(legacyPath, sourceInstanceId) ? "canonical_exists" : "canonical_exists_fence_held";
   }
+  // Make the new name durable before the old one goes: a power loss between the two must not persist the unlink alone.
+  syncDirectoryDurably(dirname(canonicalPath), syncIo);
   unlinkSync(temporaryPath);
   if (process.platform !== "win32") {
     chmodSync(canonicalPath, 0o600);
   }
-  syncFileDurably(canonicalPath);
-  syncDirectoryDurably(dirname(canonicalPath));
+  syncFileDurably(canonicalPath, syncIo);
+  syncDirectoryDurably(dirname(canonicalPath), syncIo);
   return "installed";
 }
 
@@ -1211,14 +1238,16 @@ function installSnapshot(
  * An authoritative canonical queue exists, so a fence that cannot be lifted must not stop the run: the canonical queue
  * works, and only the legacy file stays refused. Say so, and say where the fence is.
  */
-function liftFenceOrWarn(legacyPath: string, sourceInstanceId: string): void {
+function liftFenceOrWarn(legacyPath: string, sourceInstanceId: string): boolean {
   try {
     liftRetirementFence(legacyPath, sourceInstanceId);
+    return true;
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     process.stderr.write(
       `warning: could not lift the retirement fence on ${legacyPath} for source '${sourceInstanceId}' (${reason}). The canonical queue is in use; the legacy queue stays refused until the fence is lifted.\n`
     );
+    return false;
   }
 }
 
