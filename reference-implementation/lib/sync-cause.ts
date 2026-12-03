@@ -43,6 +43,8 @@ export interface WordedStop {
   button: boolean;
   /** The sync did not fail: it was stopped or cut off. Never drawn as a problem. */
   failure: boolean;
+  /** A newer version of the source's connector may fix it, so the page offers the update when one is really available. */
+  updateMayFix?: true;
 }
 
 /** KEPT: what was copied before the sync stopped. */
@@ -65,6 +67,9 @@ export function offersSyncAgain(stop: WordedStop, retryByItself: boolean): boole
   return stop.button && !(stop.retry && retryByItself);
 }
 
+/** The words for a stopped sync when its cause is not recorded in a form the table knows. */
+export const STOPPED_SYNC = "This sync was stopped.";
+
 const STOPS = {
   busy: { head: (_name, retryByItself) => `This sync ${retryByItself ? "paused" : "stopped"} because DataConnect was busy saving other data.`, list: (retryByItself) => `${retryByItself ? "Paused" : "Stopped"}: DataConnect was busy.`, label: (retryByItself) => retryByItself ? "Paused" : "Stopped", kept: true, retry: true, button: true, failure: true },
   closed: { head: () => "DataConnect closed while this sync was running.", list: () => "Interrupted: DataConnect closed.", label: () => "Interrupted", kept: true, retry: true, button: true, failure: false },
@@ -72,8 +77,14 @@ const STOPS = {
   startFault: { head: (name) => `This sync could not start because of a fault in DataConnect, not in ${name}.`, list: () => "Did not start: a fault in DataConnect.", label: () => "Did not start", kept: false, retry: true, button: true, failure: true },
   /** The connector's own status carries the cause, which only the technical details show. */
   unknown: { head: (name) => unknownSyncStop(name), list: () => unknownSyncStop(""), kept: false, retry: true, button: true, failure: true },
-  /** No record says who pressed Stop, so the words name no one. */
-  stopped: { head: () => "This sync was stopped.", list: () => "Stopped.", kept: true, retry: false, button: true, failure: false },
+  /** The person pressed Stop, and the viewer is the run's owner: only the run's owner can stop it. */
+  stoppedByYou: { head: () => "You stopped this sync.", list: () => "Stopped by you.", kept: true, retry: false, button: true, failure: false },
+  /** Anyone else reading the history, or a stop no person asked for. */
+  stopped: { head: () => STOPPED_SYNC, list: () => "Stopped.", kept: true, retry: false, button: true, failure: false },
+  /** The connector names a version or capability this DataConnect does not have. No retry helps; an update may. */
+  needsNewerVersion: { head: (name) => `${name} can't sync with this version of DataConnect.`, list: () => "Can't sync here.", kept: false, retry: false, button: false, failure: true, updateMayFix: true },
+  /** The connector's own declaration is faulty. No retry helps; an update of the connector may. */
+  faultyConnector: { head: (name) => `${name}'s connector has a fault that stops it syncing.`, list: () => "Can't sync here.", kept: false, retry: false, button: false, failure: true, updateMayFix: true },
 } satisfies Record<string, WordedStop>;
 
 /** Failure codes with their own entry. The two the connector reports itself are matched last: its own error may name a cause the table words better. */
@@ -87,9 +98,19 @@ const STOP_CODES: Record<string, WordedStop> = {
   store_unreadable: STOPS.startFault,
   connector_reported_failed: STOPS.unknown,
   connector_reported_cancelled: STOPS.unknown,
-  owner_cancelled: STOPS.stopped,
-  owner_cancel_forced: STOPS.stopped,
+  // The two stop codes are worded per viewer in `resolveSyncCause`.
+  owner_cancelled: STOPS.stoppedByYou,
+  owner_cancel_forced: STOPS.stoppedByYou,
+  // The default for a refusal with no typed side, as on a run recorded before the side was written.
+  protocol_capability_unsupported: STOPS.needsNewerVersion,
+  connector_declaration_faulty: STOPS.faultyConnector,
 };
+
+/** Who is reading. Only the run's owner can stop a run, so a Stop is "yours" when the viewer is that owner. */
+export interface SyncCauseViewer {
+  /** False for anyone else reading the history, for example an admin reading a member's. On a one-person install, true. */
+  viewerIsRunOwner?: boolean;
+}
 
 function stopCause(stop: WordedStop, name: string): SyncCause {
   return { stop, sentence: stopSentence(stop, name, { copied: null, retryByItself: false }), action: null, known: true, needsPerson: false };
@@ -105,7 +126,7 @@ export function unknownSyncStop(_name: string): string {
 }
 
 /** Stored evidence only. Raw text selects an authored sentence; it is never displayed. */
-export function resolveSyncCause(evidence: SyncCauseEvidence, name: string): SyncCause {
+export function resolveSyncCause(evidence: SyncCauseEvidence, name: string, { viewerIsRunOwner = true }: SyncCauseViewer = {}): SyncCause {
   const values: string[] = [evidence.reason ?? "", evidence.error ?? ""];
   function visit(value: unknown, depth: number) {
     if (depth > 4 || !value) return;
@@ -125,7 +146,7 @@ export function resolveSyncCause(evidence: SyncCauseEvidence, name: string): Syn
   if (/\b(?:rate_limited|upstream_pressure)\b/.test(text)) return { sentence: `${name} asked DataConnect to slow down.`, action: null, known: true, needsPerson: false, slowDown: true };
   if (/\bstatic_secret_credential_unavailable\b/.test(text)) return { sentence: `DataConnect could not find the saved sign-in details for ${name}.`, action: "Sign in again", known: true, needsPerson: true };
   if (/\b(?:surface_start_failed|headed_browser_unavailable)\b|browsertype\.launch/.test(text)) return { sentence: "DataConnect could not start its browser.", action: null, known: true, needsPerson: false };
-  for (const [code, stop] of Object.entries(STOP_CODES)) if (!CONNECTOR_REPORTED_CODES.includes(code) && new RegExp(`\\b${code}\\b`).test(text)) return stopCause(stop, name);
+  for (const [code, stop] of Object.entries(STOP_CODES)) if (!CONNECTOR_REPORTED_CODES.includes(code) && new RegExp(`\\b${code}\\b`).test(text)) return stopCause(stop === STOPS.stoppedByYou && !viewerIsRunOwner ? STOPS.stopped : stop, name);
   if (/\bingest_http_error\b/.test(text)) return { sentence: "DataConnect could not save the copies because its storage refused them.", action: null, known: true, needsPerson: false };
   if (/\bconnector_protocol_violation\b/.test(text)) return { sentence: `DataConnect could not use the copy from ${name}.`, action: null, known: true, needsPerson: false };
   if (/\b(?:econnrefused|econnreset|enotfound|eai_again|etimedout)\b/.test(text)) return { sentence: `DataConnect could not reach everything it needed to sync ${name}.`, action: null, known: true, needsPerson: false };

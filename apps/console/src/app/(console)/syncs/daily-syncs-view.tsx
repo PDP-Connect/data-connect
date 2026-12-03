@@ -23,12 +23,12 @@ export function syncCause(cause: string | null, name: string): string | null {
   const result = resolveSyncCause({reason:cause},name);
   return result.known ? result.sentence : null;
 }
-export function syncDaySentence(row: CurrentSyncDay, name: string, missingNames: string[] = [], retryArmed = false): string {
+export function syncDaySentence(row: CurrentSyncDay, name: string, missingNames: string[] = [], retryArmed = false, viewerIsRunOwner = true): string {
   const currentPart = row.currentState ? ` · ${row.currentState}` : "";
   const knownMissing=[...new Set(missingNames.filter(candidate=>candidate!=="records"))];
   const missing = row.missing?.length ? ` · ${knownMissing.length ? knownMissing.join(", ") : "Some records"} didn't come` : "";
   if (!row.ran) { return `Not checked · could not start ${row.could_not_start.toLocaleString("en-US")} time${row.could_not_start===1?"":"s"}${currentPart}`; }
-  const resolved = row.last_outcome === "failed" || row.last_outcome === "stopped" || row.last_outcome === "interrupted" ? resolveSyncCause(row.evidence ?? {reason:row.cause},name) : null;
+  const resolved = row.last_outcome === "failed" || row.last_outcome === "stopped" || row.last_outcome === "interrupted" ? resolveSyncCause(row.evidence ?? {reason:row.cause},name,{viewerIsRunOwner}) : null;
   if (resolved?.stop) {
     // The current line would repeat the stop's own words, so only another kind of current state is added.
     const repeatsStop = row.currentState !== undefined && [true, false].some(byItself => row.currentState!.replace(/^Now: /,"").startsWith(resolved.stop!.head(name, byItself)));
@@ -81,7 +81,7 @@ export function SyncHistoryDays({rows,sources,offset,demo,onlyProblems=false,exp
       {collapsed ? <p className="rr-g-second">{fine.length.toLocaleString("en-US")} data source{fine.length===1?"":"s"} checked, no problems</p> : null}
       {shown.map(row=>{
         const source=sources.find(candidate=>candidate.id===row.connection_id);
-        const sentence=syncDaySentence(row,source?.serviceName ?? name(row),row.missing?.map(item=>historyKindName(sources,row.connection_id,item.stream)),source?.retryArmed===true);
+        const sentence=syncDaySentence(row,source?.serviceName ?? name(row),row.missing?.map(item=>historyKindName(sources,row.connection_id,item.stream)),source?.retryArmed===true,source?.viewerIsRunOwner ?? true);
         const action=currentActionShown(row) && source?.currentAnswer?.action ? <Link className={buttonClass({ tone: "outlined" })} href={`/sources/${encodeURIComponent(row.connection_id)}`}>{historyActionLabel(source?.currentAnswer?.action?.label ?? "")}</Link> : null;
         return <Row
           href={historyHref("/syncs/day",{}, {connection_id:row.connection_id,day,...(demo?{demo:"history-day",fixture:demo}:{})})}

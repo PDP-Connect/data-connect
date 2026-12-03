@@ -13,7 +13,7 @@ import { ConnectorMark } from "../../components/connector-mark.tsx";
 import { clockLabel, sentenceDayLabel, startedAgo, personDay } from "../../history/day-cut.ts";
 import { StopCopying } from "../../connect/status/[connectionId]/stop-copying.tsx";
 import { isOwnerRecordKind } from "../../lib/source-record-label.ts";
-import { resolveSyncCause } from "../../lib/sync-cause.ts";
+import { resolveSyncCause, STOPPED_SYNC } from "../../lib/sync-cause.ts";
 import { RunInteractionForm } from "./interaction-form.tsx";
 import { CUT_OFF_BY_CLOSE } from "../../lib/source-status-words.ts";
 import { currentStateAddsToFailure, durationWords, recordKindName, runCountPhrase, runCountSentence, type OneSyncModel } from "./one-sync-model.ts";
@@ -24,16 +24,16 @@ export function OneSyncView({ model, offset, practice = false }: { model: OneSyn
   const sourceHref = practice && m.connection
     ? `/sources/${encodeURIComponent(m.connection)}`
     : historySourceDetailHref(m.currentSource);
+  const cause = resolveSyncCause(m.evidence ?? {reason:m.cause},m.currentSource?.serviceName ?? m.name,{viewerIsRunOwner:m.currentSource?.viewerIsRunOwner ?? true});
   const waiting = answer?.row === 8 ? answer.sentence.text.split(/(?<=\.)\s/)[0] ?? null : null;
   const sentence = m.outcome === "finished" ? `Finished.${took ? ` It took ${took}.` : ""}`
     : m.outcome === "syncing" ? `Syncing now.${m.started ? ` Started ${startedAgo(m.started)}.` : ""}`
     : m.outcome === "needs_you" ? (waiting ?? "Needs you to finish signing in.")
     : m.outcome === "could_not_start" ? "DataConnect could not start this sync."
-    : m.outcome === "stopped" ? "You stopped this. What was copied before you stopped is kept."
+    : m.outcome === "stopped" ? (cause.stop?.head(m.name, false) ?? STOPPED_SYNC)
     : m.outcome === "interrupted" ? CUT_OFF_BY_CLOSE
     : m.total && m.total > 0 ? `Copied ${m.total.toLocaleString("en-US")} record${m.total === 1 ? "" : "s"} before the sync failed.`
     : `Failed${took ? ` after ${took}` : ""}.`;
-  const cause = resolveSyncCause(m.evidence ?? {reason:m.cause},m.currentSource?.serviceName ?? m.name);
   const tone = m.outcome === "failed" || m.outcome === "needs_you" ? "attention" : m.outcome === "syncing" ? "accent" : "none";
   return <ThingPage
     mark={<ConnectorMark connectorId={m.connector} name={m.name} />}

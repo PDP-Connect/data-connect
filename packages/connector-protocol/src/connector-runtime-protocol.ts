@@ -219,19 +219,51 @@ export function collectionProfileDeclarationError(
   protocolCapabilities: unknown,
   coverageStoresDeclared = false
 ): string | null {
+  return collectionProfileDeclarationProblem(protocolVersion, protocolCapabilities, coverageStoresDeclared)?.message ?? null;
+}
+
+/**
+ * Which side a declaration problem is on. `unsupported`: the connector names a version or capability this runtime
+ * does not have, so a newer runtime may take it. `faulty`: the declaration contradicts itself or is malformed, so
+ * no runtime version fixes it, only a fixed connector.
+ */
+export type CollectionProfileProblemKind = "unsupported" | "faulty";
+
+export interface CollectionProfileProblem {
+  kind: CollectionProfileProblemKind;
+  message: string;
+}
+
+/** A capability list that is not an array of known names: unknown names are `unsupported`, any other shape is `faulty`. */
+export function capabilityListProblem(declared: unknown): CollectionProfileProblem | null {
+  if (isConnectorProtocolCapabilityArray(declared)) {
+    return null;
+  }
+  const names = Array.isArray(declared) && declared.every((entry) => typeof entry === "string");
+  return { kind: names ? "unsupported" : "faulty", message: "protocol_capabilities must be an array of known capability names" };
+}
+
+/** {@link collectionProfileDeclarationError} with the side the problem is on. */
+export function collectionProfileDeclarationProblem(
+  protocolVersion: unknown,
+  protocolCapabilities: unknown,
+  coverageStoresDeclared = false
+): CollectionProfileProblem | null {
   if (!(COLLECTION_PROFILE_VERSIONS as readonly unknown[]).includes(protocolVersion)) {
-    return `protocol_version must be one of ${COLLECTION_PROFILE_VERSIONS.join(", ")}, received ${String(protocolVersion)}`;
+    return { kind: "unsupported", message: `protocol_version must be one of ${COLLECTION_PROFILE_VERSIONS.join(", ")}, received ${String(protocolVersion)}` };
   }
   const declared = protocolCapabilities === undefined ? [] : protocolCapabilities;
-  if (!isConnectorProtocolCapabilityArray(declared)) {
-    return "protocol_capabilities must be an array of known capability names";
+  const listProblem = capabilityListProblem(declared);
+  if (listProblem !== null) {
+    return listProblem;
   }
-  const profile020Only = declared.filter((capability) => PROFILE_0_2_0_CAPABILITIES.includes(capability));
+  const known = declared as readonly ConnectorProtocolCapability[];
+  const profile020Only = known.filter((capability) => PROFILE_0_2_0_CAPABILITIES.includes(capability));
   if (protocolVersion === "0.1.0" && profile020Only.length > 0) {
-    return `protocol_capabilities ${profile020Only.join(", ")} require protocol_version 0.2.0`;
+    return { kind: "faulty", message: `protocol_capabilities ${profile020Only.join(", ")} require protocol_version 0.2.0` };
   }
-  if (coverageStoresDeclared && !declared.includes(RUN_COVERAGE_V1_CAPABILITY)) {
-    return "coverage_stores requires protocol_capabilities RUN_COVERAGE_V1";
+  if (coverageStoresDeclared && !known.includes(RUN_COVERAGE_V1_CAPABILITY)) {
+    return { kind: "faulty", message: "coverage_stores requires protocol_capabilities RUN_COVERAGE_V1" };
   }
   return null;
 }

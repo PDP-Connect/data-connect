@@ -122,6 +122,7 @@ import { ConnectionDeviceRecoverySteps, ConnectionDiagnostics, ConnectionRecover
 import { ConnectorInstallPrompt } from "./connector-install-prompt.tsx";
 import { AddAnotherAccount } from "./add-another-account.tsx";
 import { RenameConnection } from "./rename-connection.tsx";
+import { updateMayFixLastSync } from "../../lib/source-update-offer.ts";
 import { SourceStateSentenceText } from "./source-state-sentence.tsx";
 import { StreamCollectionFactsLine } from "./stream-collection-facts.tsx";
 import { savedSecretNoun, savedSecretUpdateLabel } from "../../lib/saved-secret-words.ts";
@@ -924,7 +925,7 @@ export function ConnectorPageView({
       <div className="min-w-0 max-w-full" id="source-device-steps" />
 
       <Suspense fallback={null}>
-        <SourceUpdateSlot demoModel={updateDemo} displayName={serviceName} updates={updates} version={null} />
+        <SourceUpdateSlot demoModel={updateDemo} displayName={serviceName} mayFix={updateMayFixLastSync(answerSource)} updates={updates} version={null} />
       </Suspense>
       {!neverConnected ? <RowGroup action={browseRecords} label="What is here">
         <SourceRecords model={model} />

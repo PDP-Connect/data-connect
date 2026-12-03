@@ -12,6 +12,7 @@ import type { HistorySource } from "../history/source-names.ts";
 import { buildSourcesDemoSummaries } from "../sources/sources-demo-data.ts";
 import type { RefConnectorSummary, SyncDay, SyncEntry } from "./ref-client.ts";
 import { sourceAnswer, sourceStatusWords } from "./source-status-words.ts";
+import { updateMayFixLastSync } from "./source-update-offer.ts";
 import { resolveSyncCause } from "./sync-cause.ts";
 
 (globalThis as typeof globalThis & { React: typeof React }).React = React;
@@ -48,7 +49,7 @@ function endedSource({ code, status, trigger, accepted, armed = true, connectorE
     schedule: { ...base.schedule!, enabled: armed },
   } as RefConnectorSummary;
 }
-const page = (input: Ended) => sourceAnswer(endedSource(input), NOW);
+const page = (input: Ended, options: { viewerIsRunOwner?: boolean } = {}) => sourceAnswer(endedSource(input), { ...NOW, ...options });
 
 // The words the design lead ruled on 2026-12-03 (sync-failure-words-1203.md), verbatim.
 const CLOSED = "DataConnect closed while this sync was running.";
@@ -56,6 +57,9 @@ const SAVE_FAULT = "This sync stopped because of a fault in DataConnect, not in 
 const START_FAULT = "This sync could not start because of a fault in DataConnect, not in Northwind.";
 const DOESNT_KNOW_WHY = "The last sync stopped and DataConnect doesn’t know why. Your records are kept.";
 const WAS_STOPPED = "This sync was stopped.";
+const YOU_STOPPED = "You stopped this sync.";
+const VERSION = "Northwind can't sync with this version of DataConnect.";
+const FAULTY = "Northwind's connector has a fault that stops it syncing.";
 
 interface Entry {
   codes: string[];
@@ -124,24 +128,37 @@ test("the connector's own error text stays out of the sentence for a failure it 
   assert.match(signIn.words, /sign-in/);
 });
 
-test("Stop: the page says the sync was stopped, names no one, keeps the records and offers Sync again", () => {
+test("Stop: the run's owner reads 'You stopped this sync.' with what was kept, and Sync again, never Try again", () => {
   for (const code of ["owner_cancelled", "owner_cancel_forced"]) {
     const some = page({ code, status: "cancelled", trigger: "manual", accepted: 1200 });
-    assert.equal(some.words, `${WAS_STOPPED} Copied at least 1,200 records.`, code);
+    assert.equal(some.words, `${YOU_STOPPED} Copied at least 1,200 records.`, code);
     assert.equal(some.action?.label, "Sync again to copy the rest.", code);
     assert.equal(some.action?.kind, "sync_now", code);
     const none = page({ code, status: "cancelled", trigger: "manual", accepted: 0 });
-    assert.equal(none.words, WAS_STOPPED, code);
+    assert.equal(none.words, YOU_STOPPED, code);
     assert.equal(none.action?.label, "Sync again", code);
     // A scheduled sync the person stopped is not retried by this sentence either: no RETRY, the button stays.
     const scheduled = page({ code, status: "cancelled", trigger: "scheduled", accepted: 0 });
-    assert.equal(scheduled.words, WAS_STOPPED, code);
+    assert.equal(scheduled.words, YOU_STOPPED, code);
     assert.equal(scheduled.action?.label, "Sync again", code);
     for (const answer of [some, none, scheduled]) {
-      assert.doesNotMatch(answer.words, /you stopped|try again|owner_cancel/i, code);
+      assert.doesNotMatch(answer.words, /try again|owner_cancel/i, code);
       assert.notEqual(answer.action?.label, "Try again", code);
     }
   }
+});
+
+test("Stop: anyone but the run's owner reads 'This sync was stopped.', with the same kept words and button", () => {
+  for (const code of ["owner_cancelled", "owner_cancel_forced"]) {
+    const other = page({ code, status: "cancelled", trigger: "manual", accepted: 1200 }, { viewerIsRunOwner: false });
+    assert.equal(other.words, `${WAS_STOPPED} Copied at least 1,200 records.`, code);
+    assert.equal(other.action?.label, "Sync again to copy the rest.", code);
+    assert.doesNotMatch(other.words, /you stopped/i, code);
+    assert.equal(page({ code, status: "cancelled", trigger: "manual", accepted: 0 }, { viewerIsRunOwner: false }).words, WAS_STOPPED, code);
+  }
+  const cause = (viewerIsRunOwner: boolean) => resolveSyncCause({ reason: "owner_cancelled" }, "Northwind", { viewerIsRunOwner }).sentence;
+  assert.equal(cause(true), YOU_STOPPED);
+  assert.equal(cause(false), WAS_STOPPED);
 });
 
 test("a sync the person stopped is not a failure on a source that is otherwise fine", () => {
@@ -152,7 +169,7 @@ test("a sync the person stopped is not a failure on a source that is otherwise f
     owner_state: { ...base.owner_state!, resolver: "healthy" as const },
   } as RefConnectorSummary;
   const answer = sourceStatusWords(healthy, NOW);
-  assert.match(answer.words, /^This sync was stopped\./);
+  assert.match(answer.words, /^You stopped this sync\./);
   assert.equal(answer.action?.label.startsWith("Sync again"), true);
 });
 
@@ -174,6 +191,26 @@ const historySource = (retryArmed: boolean): HistorySource => ({ connector: "gma
 const listHtml = (row: SyncEntry, retryArmed = true) =>
   renderToStaticMarkup(createElement(HistoryRuns, { offset: 0, rows: [row], sources: [historySource(retryArmed)] }));
 
+const dayRow = (code: string): SyncDay => ({
+  cause: code,
+  connection_id: "cin_words",
+  connector_id: "gmail",
+  could_not_start: 0,
+  day: "2026-06-12",
+  evidence: { connector_error: null, error: null, reason: code },
+  failed: 1,
+  finished: 0,
+  interrupted: 0,
+  last_at: "2026-06-12T08:01:00Z",
+  last_outcome: "failed",
+  last_trigger: "scheduled",
+  manual: 0,
+  ran: 1,
+  records: 0,
+  stopped: 0,
+});
+const listFor = (row: SyncEntry, source: HistorySource) =>
+  renderToStaticMarkup(createElement(HistoryRuns, { offset: 0, rows: [row], sources: [source] }));
 const LIST_LINES: Array<[string, SyncEntry["outcome"], string]> = [
   ["controller_terminated_before_run_finished", "interrupted", "Interrupted: DataConnect closed."],
   ["ingest_envelope_contract_violation", "failed", "Stopped: a fault in DataConnect."],
@@ -181,8 +218,8 @@ const LIST_LINES: Array<[string, SyncEntry["outcome"], string]> = [
   ["scheduler_dispatch_wedged", "failed", "Did not start: a fault in DataConnect."],
   ["store_unreadable", "failed", "Did not start: a fault in DataConnect."],
   ["connector_reported_failed", "failed", DOESNT_KNOW_WHY],
-  ["owner_cancelled", "stopped", "Stopped."],
-  ["owner_cancel_forced", "stopped", "Stopped."],
+  ["owner_cancelled", "stopped", "Stopped by you."],
+  ["owner_cancel_forced", "stopped", "Stopped by you."],
 ];
 
 test("the recent-syncs list gives each worded code its one line, never the code", () => {
@@ -191,7 +228,7 @@ test("the recent-syncs list gives each worded code its one line, never the code"
       const html = listHtml(entry(code, outcome, trigger));
       assert.ok(html.includes(line), `${code}: ${line}`);
       assert.doesNotMatch(html, new RegExp(code), `${code} must not show`);
-      assert.doesNotMatch(html, /Try again|You stopped|Stopped by you/, code);
+      assert.doesNotMatch(html, /Try again|You stopped/, code);
     }
   }
 });
@@ -218,7 +255,8 @@ test("the day line and the day's sync rows say the same things", () => {
   assert.equal(syncDaySentence(day("controller_terminated_before_run_finished", "interrupted"), "Northwind"), "Interrupted: DataConnect closed.");
   assert.equal(syncDaySentence(day("ingest_response_invalid", "failed"), "Northwind"), "Stopped: a fault in DataConnect.");
   assert.equal(syncDaySentence(day("store_unreadable", "failed"), "Northwind"), "Did not start: a fault in DataConnect.");
-  assert.equal(syncDaySentence(day("owner_cancelled", "stopped"), "Northwind"), "Stopped.");
+  assert.equal(syncDaySentence(day("owner_cancelled", "stopped"), "Northwind"), "Stopped by you.");
+  assert.equal(syncDaySentence(day("owner_cancelled", "stopped"), "Northwind", [], false, false), "Stopped.");
   const rows = (code: string, outcome: SyncEntry["outcome"]) =>
     renderToStaticMarkup(
       createElement(SyncDayRows, { day: "2026-06-12", name: "Northwind", offset: 0, rows: [entry(code, outcome, "scheduled")], sources: [historySource(true)] })
@@ -228,8 +266,13 @@ test("the day line and the day's sync rows say the same things", () => {
   assert.ok(fault.includes(`${SAVE_FAULT} ${ON_ITS_OWN}`));
   assert.doesNotMatch(fault, /ingest_response_invalid/);
   const stopped = rows("owner_cancelled", "stopped");
-  assert.ok(stopped.includes(WAS_STOPPED));
+  assert.ok(stopped.includes(YOU_STOPPED));
   assert.doesNotMatch(stopped, /try again/i);
+  const other = renderToStaticMarkup(
+    createElement(SyncDayRows, { day: "2026-06-12", name: "Northwind", offset: 0, rows: [entry("owner_cancelled", "stopped", "manual")], sources: [{ ...historySource(true), viewerIsRunOwner: false }] })
+  );
+  assert.ok(other.includes(WAS_STOPPED));
+  assert.doesNotMatch(other, /you stopped/i);
 });
 
 test("each entry is reachable from the stored code alone", () => {
@@ -249,4 +292,61 @@ test("each entry is reachable from the stored code alone", () => {
     assert.ok(cause.stop, code);
     assert.equal(cause.needsPerson, false, code);
   }
+});
+
+test("the list says 'Stopped.' for anyone but the run's owner", () => {
+  const html = listFor(entry("owner_cancelled", "stopped", "manual"), { ...historySource(true), viewerIsRunOwner: false });
+  assert.match(html, />Stopped\.</);
+  assert.doesNotMatch(html, /Stopped by you/);
+});
+
+// Code 11. The server writes a typed side: a version or capability DataConnect lacks, or a faulty declaration.
+const FAULTY_CODE = "connector_declaration_faulty";
+const VERSION_CODE = "protocol_capability_unsupported";
+
+test("a connector that needs a newer DataConnect says so, with no retry sentence and no button", () => {
+  for (const [trigger, armed] of [["scheduled", true], ["manual", false], ["scheduled", false]] as const) {
+    const answer = page({ code: VERSION_CODE, status: "failed", trigger, accepted: 40, armed });
+    assert.equal(answer.words, VERSION);
+    assert.equal(answer.action, null);
+    assert.equal(answer.problem, true);
+    assert.doesNotMatch(answer.words, /try again|copied|protocol|capab/i);
+  }
+});
+
+test("a connector with a faulty declaration says the connector has a fault, with no retry sentence and no button", () => {
+  for (const [trigger, armed] of [["scheduled", true], ["manual", false]] as const) {
+    const answer = page({ code: FAULTY_CODE, status: "failed", trigger, accepted: 40, armed });
+    assert.equal(answer.words, FAULTY);
+    assert.equal(answer.action, null);
+    assert.doesNotMatch(answer.words, /try again|copied|declaration|manifest/i);
+  }
+});
+
+test("the side comes from the typed reason, never from the message text; an unknown or missing side reads as the version sentence", () => {
+  // The refusal's message names rules such as coverage_stores. It does not choose the words.
+  const faultyText = { error: "Connector manifest coverage_stores requires protocol_capabilities RUN_COVERAGE_V1", reason: VERSION_CODE };
+  assert.equal(resolveSyncCause(faultyText, "Northwind").sentence, VERSION);
+  assert.equal(resolveSyncCause({ error: "Connector manifest protocol_version must be one of 0.1.0, 0.2.0", reason: FAULTY_CODE }, "Northwind").sentence, FAULTY);
+  // A run recorded before the side was written carries only the version code.
+  assert.equal(resolveSyncCause({ reason: VERSION_CODE }, "Northwind").sentence, VERSION);
+  const missing = page({ code: VERSION_CODE, status: "failed", trigger: "manual" });
+  assert.equal(missing.words, VERSION);
+});
+
+test("both sides give the same list line, and the connector's message never reaches it", () => {
+  for (const code of [VERSION_CODE, FAULTY_CODE]) {
+    const row = { ...entry(code, "failed", "scheduled"), evidence: { connector_error: null, error: "Connector manifest secret-rule-5521", reason: code } };
+    const html = listFor(row, historySource(true));
+    assert.ok(html.includes("Can&#x27;t sync here.") || html.includes("Can't sync here."), code);
+    assert.doesNotMatch(html, /secret-rule-5521|Try again|try again/, code);
+    assert.equal(syncDaySentence(dayRow(code), "Northwind"), "Can't sync here.", code);
+  }
+});
+
+test("a connector refusal offers an update only through the shared update read", () => {
+  assert.equal(updateMayFixLastSync(endedSource({ code: VERSION_CODE, status: "failed" })), true);
+  assert.equal(updateMayFixLastSync(endedSource({ code: FAULTY_CODE, status: "failed" })), true);
+  for (const code of ["ingest_response_invalid", "owner_cancelled", "scheduler_dispatch_wedged"])
+    assert.equal(updateMayFixLastSync(endedSource({ code, status: code === "owner_cancelled" ? "cancelled" : "failed" })), false, code);
 });

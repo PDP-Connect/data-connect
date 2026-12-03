@@ -175,9 +175,6 @@ const AWAITING_WORDS = {
   grant_invalid: "SYNC-WORDS-A",
   grant_revoked: "SYNC-WORDS-A",
   permission_error: "SYNC-WORDS-C",
-  // Held for the design lead: the code also means the connector's own manifest is wrong, not only "needs a newer
-  // DataConnect" (see sync-failure-codes-1203.md). No row yet.
-  protocol_capability_unsupported: "awaiting-design-lead",
 } as const satisfies Record<string, string>;
 
 const RUNTIME_DIR = join(import.meta.dirname, "../../../../../../reference-implementation/runtime");
@@ -230,8 +227,6 @@ test("only the traced codes may wait for words, each on its own row", () => {
     "grant_invalid",
     "grant_revoked",
     "permission_error",
-    "protocol_capability_unsupported",
   ]);
-  for (const [code, row] of Object.entries(AWAITING_WORDS))
-    assert.match(row, code === "protocol_capability_unsupported" ? /^awaiting-design-lead$/ : /^SYNC-WORDS-[ABC]$/, code);
+  for (const [code, row] of Object.entries(AWAITING_WORDS)) assert.match(row, /^SYNC-WORDS-[ABC]$/, code);
 });

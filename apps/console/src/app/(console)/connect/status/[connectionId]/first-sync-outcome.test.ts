@@ -295,7 +295,7 @@ test("a rejected saved key says key and what to check; a rejected password says 
 test("a confirmed stop shows only records storage accepted, and remains distinct from an unrelated cancellation", async () => {
   for (const failureReason of ["owner_cancelled", "owner_cancel_forced"]) {
     const outcome = firstSyncOutcome(failed, "Amazon", { ...withOrders, failureReason });
-    assert.equal(outcome.title, "You stopped syncing Amazon.");
+    assert.equal(outcome.title, "You stopped this sync.");
     assert.equal(outcome.secondary?.label, "Open records");
     // biome-ignore lint/performance/noAwaitInLoops: Check each stop reason against the same rendered contract.
     assert.match(visibleText(await markup(outcome)), /1,204 records/);
@@ -501,11 +501,11 @@ test("arrived-so-far counts need a complete timeline and a storage count on ever
 
 test("a stop says what was copied before it, from the stored count only", () => {
   const stop = (facts: Partial<FirstSyncFacts>) => firstSyncOutcome(failed, "Amazon", { ...withOrders, failureReason: "owner_cancelled", ...facts });
-  assert.equal(stop({}).note, "1,204 records were copied before you stopped.");
-  assert.equal(stop({ kinds: [{ count: 1, kind: "orders" }] }).note, "1 record was copied before you stopped.");
+  assert.equal(stop({}).note, "Copied at least 1,204 records.");
+  assert.equal(stop({ kinds: [{ count: 1, kind: "orders" }] }).note, "Copied at least 1 record.");
   const none = stop({ kinds: null, signedIn: true });
-  assert.equal(none.title, "You stopped syncing Amazon.");
-  assert.equal(none.note, "No records were confirmed before you stopped.");
+  assert.equal(none.title, "You stopped this sync.");
+  assert.equal(none.note, "No records were confirmed before the sync stopped.");
 });
 
 test("a cut-off timeline cannot show that nothing was copied", () => {

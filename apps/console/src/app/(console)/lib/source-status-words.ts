@@ -76,6 +76,8 @@ export interface SourceStatusOptions {
    * links to the page, which then decides.
    */
   offset?: number;
+  /** Whoever is reading is not the owner of the runs (an admin reading a member's source). Absent means they are. Decides "You stopped this sync." versus "This sync was stopped." */
+  viewerIsRunOwner?: boolean;
   pendingDetails?: boolean;
   signInRepairAvailable?: boolean;
   /** The manifest's credential kind: a saved username and password is signed in with again; any other saved secret is a key. */
@@ -433,12 +435,12 @@ function wordedStopAnswer(source: RefConnectorSummary, run: RefConnectorRunSumma
 }
 
 /** A run the person stopped, or that DataConnect closing cut off: neither is a failure, and each has its own words. */
-function endedRunAnswer(source: RefConnectorSummary, name: string): MatchedStatus | null {
+function endedRunAnswer(source: RefConnectorSummary, name: string, options: SourceStatusOptions): MatchedStatus | null {
   const run = source.last_run;
   if (!run || (run.status !== "cancelled" && run.status !== "abandoned")) {
     return null;
   }
-  const { stop } = resolveSyncCause({ reason: run.failure_reason ?? run.terminal_reason, connector_error: run.connector_error }, name);
+  const { stop } = resolveSyncCause({ reason: run.failure_reason ?? run.terminal_reason, connector_error: run.connector_error }, name, { viewerIsRunOwner: options.viewerIsRunOwner ?? true });
   return stop ? wordedStopAnswer(source, run, stop, name) : null;
 }
 
@@ -454,7 +456,7 @@ function failedRunAnswer(source: RefConnectorSummary, options: SourceStatusOptio
     return null;
   }
   const cause = failed
-    ? resolveSyncCause({ reason: run.failure_reason ?? run.terminal_reason, connector_error: run.connector_error }, name)
+    ? resolveSyncCause({ reason: run.failure_reason ?? run.terminal_reason, connector_error: run.connector_error }, name, { viewerIsRunOwner: options.viewerIsRunOwner ?? true })
     : resolveSyncCause({ connector_error: gaps }, name);
   if (failed && cause.stop) {
     return wordedStopAnswer(source, run, cause.stop, name);
@@ -589,7 +591,7 @@ function matchSourceStatus(source: RefConnectorSummary, options: SourceStatusOpt
         : null;
     return { row: 10, words: withWhen(AUTOMATIC_SYNC_OFF), tone: "faint", action: ownerPausedAction , sentence: { text: source.source_kind === "local_device" ? `Paused on ${source.local_device_progress?.device_name ?? "the computer that holds this data"}. Resume it there.` : source.status === "paused" ? `Paused. Your records${options.signInRepairAvailable ? ` and ${keptSecretWord(options.credentialKind)}` : ""} are kept.${when ? ` Last synced ${when}.` : ""}` : `${AUTOMATIC_SYNC_OFF}.${when ? ` Last synced ${when}.` : ""}`, slot: null }, problem: false };
   }
-  const ended = endedRunAnswer(source, name);
+  const ended = endedRunAnswer(source, name, options);
   if (ended) {
     return ended;
   }
@@ -762,8 +764,7 @@ export const firstSyncWords = {
   signInStep: "Step 1 of 2: sign in",
   copying: (name: string | null) => name ? `Syncing ${name}.` : "Syncing.",
   queued: (name: string | null) => name ? `Getting ready to sync ${name}.` : "Getting ready to sync.",
-  copiedBeforeStop: (count: number) => `${recordCountLabel(count)} ${count === 1 ? "was" : "were"} copied before you stopped.`,
-  noneConfirmedBeforeStop: "No records were confirmed before you stopped.",
+  noneConfirmedBeforeStop: "No records were confirmed before the sync stopped.",
   leave: "You can leave this page. DataConnect will keep syncing.",
   runningFor: (duration: string) => `Running for ${duration}.`,
   soFar: "So far",
@@ -778,7 +779,6 @@ export const firstSyncWords = {
   unavailableNote: "Your data source may still have synced.",
   browserFailed: (name: string | null) => name ? `Couldn’t open the sign-in page for ${name}.` : "Couldn’t open the sign-in page.",
   copyFailed: (name: string | null) => name ? `Couldn’t sync ${name}.` : "Couldn’t sync.",
-  stopped: (name: string | null) => name ? `You stopped syncing ${name}.` : "You stopped the sync.",
   paused: (name: string | null) => name ? `${name} is paused.` : "Syncing is paused.",
   disconnected: (name: string | null) => name ? `${name} was disconnected.` : "This data source was disconnected.",
   serviceUnavailable: (name: string | null) => name ? `${name} didn’t respond.` : "The service didn’t respond.",

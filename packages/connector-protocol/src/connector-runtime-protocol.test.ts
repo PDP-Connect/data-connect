@@ -7,7 +7,9 @@ import {
   COLLECTION_PROFILE_VERSIONS,
   CONNECTOR_PROTOCOL_CAPABILITIES,
   CONNECTOR_PROTOCOL_VERSION,
+  capabilityListProblem,
   collectionProfileDeclarationError,
+  collectionProfileDeclarationProblem,
   DETAIL_COVERAGE_KEY_SETS_CAPABILITY,
   HOST_BLOB_CAPABILITY,
   isConnectorProtocolCapabilityArray,
@@ -390,4 +392,18 @@ test("collectionProfileDeclarationError gates base versions and coverage declara
   assert.match(String(collectionProfileDeclarationError("0.2.0", ["FORGED"])), /protocol_capabilities/);
   assert.match(String(collectionProfileDeclarationError("0.2.0", null)), /protocol_capabilities/);
   assert.match(String(collectionProfileDeclarationError("0.2.0", "OBSERVATION")), /protocol_capabilities/);
+});
+
+test("a declaration problem says which side it is on: a version or capability the runtime lacks, or a faulty declaration", () => {
+  assert.equal(collectionProfileDeclarationProblem("0.1.0", undefined), null);
+  assert.equal(collectionProfileDeclarationProblem("0.3.0", undefined)?.kind, "unsupported");
+  assert.equal(collectionProfileDeclarationProblem(null, undefined)?.kind, "unsupported");
+  assert.equal(collectionProfileDeclarationProblem("0.2.0", ["NOT_A_CAPABILITY"])?.kind, "unsupported");
+  assert.equal(collectionProfileDeclarationProblem("0.2.0", "OBSERVATION")?.kind, "faulty");
+  assert.equal(collectionProfileDeclarationProblem("0.2.0", ["OBSERVATION", 7])?.kind, "faulty");
+  assert.equal(collectionProfileDeclarationProblem("0.1.0", ["OBSERVATION"])?.kind, "faulty");
+  assert.equal(collectionProfileDeclarationProblem("0.1.0", [], true)?.kind, "faulty");
+  assert.equal(capabilityListProblem(["STREAM_EVIDENCE"]), null);
+  // The message text is the one collectionProfileDeclarationError returns.
+  assert.equal(collectionProfileDeclarationProblem("0.1.0", ["OBSERVATION"])?.message, collectionProfileDeclarationError("0.1.0", ["OBSERVATION"]));
 });
