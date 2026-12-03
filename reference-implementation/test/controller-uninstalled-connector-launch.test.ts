@@ -29,6 +29,7 @@ import { closeDb, initDb } from "../server/db.ts";
 import { dataDir } from "./helpers/use-temp-data-dir.ts";
 
 const NOT_INSTALLED = /Connector is not installed/;
+const NO_RUNNABLE_IMPLEMENTATION = /No runnable connector implementation/;
 const SEED_CONNECTOR = /connectors\/seed\/index\.ts$/;
 const DIGEST = `sha256:${"a".repeat(64)}`;
 const MANIFEST = {
@@ -273,4 +274,39 @@ test("a connector that was never installed and is a bundled fixture still resolv
   });
 
   assert.match(admission.connectorPath, SEED_CONNECTOR);
+});
+
+test("a never-installed manifest that only resembles a bundled fixture is refused", async (t) => {
+  freshDb(t);
+  const controller = createController({
+    admitRunConnection: ({ connectorId, connectorInstanceId, ownerSubjectId }) =>
+      Promise.resolve({
+        connectorId,
+        connectorInstanceId: connectorInstanceId ?? "cin_reddit_lookalike",
+        ownerSubjectId: ownerSubjectId ?? "owner_local",
+      }),
+    logger: { error: () => undefined, warn: () => undefined },
+  });
+  // Same id, version and stream names as the Reddit fixture; the stream schemas differ.
+  const lookalike = {
+    ...REDDIT_FIXTURE_MANIFEST,
+    streams: REDDIT_FIXTURE_MANIFEST.streams.map((stream: Record<string, unknown>) => ({
+      ...stream,
+      schema: { properties: { other: { type: "string" } }, type: "object" },
+    })),
+  };
+
+  await assert.rejects(
+    controller.admitLaunch("reddit", { connectorInstanceId: "cin_reddit_lookalike", manifest: lookalike }),
+    NO_RUNNABLE_IMPLEMENTATION
+  );
+  await assert.rejects(
+    controller.runNow("reddit", {
+      connectorInstanceId: "cin_reddit_lookalike",
+      manifest: lookalike,
+      ownerToken: "owner-token",
+      runId: "run_reddit_lookalike",
+    }),
+    NO_RUNNABLE_IMPLEMENTATION
+  );
 });

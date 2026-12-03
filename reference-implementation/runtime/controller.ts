@@ -36,9 +36,11 @@ import { getOne, referenceQueries } from "../lib/db.ts";
 import { createTraceContext, emitSpineEvent, getRunTerminalStatus, type SpineTraceContext } from "../lib/spine.ts";
 import {
   approveOwnerDeviceAuthorization,
+  connectorDeclarationDigest,
   getConnectorManifest,
   initiateOwnerDeviceAuthorization,
   introspect,
+  normalizeConnectorManifestForStorage,
   OWNER_TOKEN_TTL_MS,
 } from "../server/auth.ts";
 import { currentConnectorInstallId } from "../server/connector-id-rename-migration.ts";
@@ -1206,11 +1208,8 @@ const activeRunInteractions = new Map<string, ActiveRunInteraction>();
 // new automatic attempts so high-friction connectors don't spam OTP/login
 // requests in the background. Manual "run now" bypasses this flag.
 const needsHumanAttention = new Set<string>();
-interface ManifestFingerprint {
-  readonly streams: string;
-  readonly version: string;
-}
-let referenceFixtureFingerprints: Map<string, ManifestFingerprint> | null = null;
+// Content digest of each shipped reference fixture manifest, by connector lookup key.
+let referenceFixtureDigests: Map<string, string> | null = null;
 const MAX_RECOVERY_CONTINUATION_ENVELOPES = 12;
 const RECOVERY_CONTINUATION_PENDING_READ_LIMIT = 100;
 // Minimum gap between two self-launched recovery continuations for the same
@@ -1225,6 +1224,7 @@ const RECOVERY_CONTINUATION_MIN_INTERVAL_MS = 60_000;
 // run handle always resolves to a terminal spine event even when the
 // connector child never started. See surface-run-handle-resolvability.
 const LAUNCH_FAILED_RUN_REASON = "launch_failed";
+const OWNER_CANCELLED_RUN_REASON = "owner_cancelled";
 
 // Bound the failure message persisted on a launch-failure terminal event.
 // Launch-path errors are runtime/setup messages (binding validation, spawn
@@ -1327,30 +1327,21 @@ function nowIso(): string {
 
 // ─── Connector-path discovery (cached per-process) ──────────────────────────
 
-// A manifest fingerprint is a cheap, stable summary used to tell the
-// reference fixture manifest apart from an optional catalog manifest when
-// they share the same `connector_id`. We compare version plus the sorted
-// list of declared stream names — that is enough to distinguish the two
-// github.json files today without pulling in a full JSON equality check.
-function fingerprintManifest(manifest: ConnectorManifest | null | undefined): ManifestFingerprint | null {
+// The content digest of a manifest in its stored form (the form registration
+// writes), or null when it cannot be stored. A registered manifest and the
+// shipped fixture file it came from have the same digest; a manifest that
+// differs anywhere (source, schema, auth, streams) does not.
+function manifestContentDigest(manifest: ConnectorManifest | null | undefined): string | null {
   if (!manifest || typeof manifest !== "object") {
     return null;
   }
-  const version =
-    typeof (manifest as { version?: unknown }).version === "string" ? (manifest as { version: string }).version : "";
-  const rawStreams = (manifest as { streams?: unknown }).streams;
-  const streamNames: string[] = [];
-  if (Array.isArray(rawStreams)) {
-    for (const stream of rawStreams) {
-      const name = (stream as { name?: unknown } | null)?.name;
-      if (typeof name === "string" && name.trim()) {
-        streamNames.push(name.trim());
-      }
-    }
+  try {
+    return connectorDeclarationDigest(
+      normalizeConnectorManifestForStorage(manifest as Record<string, unknown>).storedManifest
+    );
+  } catch {
+    return null;
   }
-  // biome-ignore lint/suspicious/useArraySortCompare: Input ordering is intentionally the runtime’s established default string order.
-  streamNames.sort();
-  return { streams: streamNames.join(","), version };
 }
 
 function addConnectorLookupKey(keys: string[], key: unknown): void {
@@ -1431,10 +1422,10 @@ function readManifestRefreshPolicy(manifest: ConnectorManifest | null | undefine
   return policy && typeof policy === "object" && !Array.isArray(policy) ? (policy as RefreshPolicy) : null;
 }
 
-// Index one reference-fixture manifest file into the fingerprint map. No-op for
+// Index one reference-fixture manifest file into the digest map. No-op for
 // non-JSON files, malformed manifests, and manifests missing a usable
-// connector_id or fingerprint.
-function indexReferenceFixtureFile(file: string, entries: Map<string, ManifestFingerprint>): void {
+// connector_id or digest.
+function indexReferenceFixtureFile(file: string, entries: Map<string, string>): void {
   if (!file.endsWith(".json")) {
     return;
   }
@@ -1447,24 +1438,24 @@ function indexReferenceFixtureFile(file: string, entries: Map<string, ManifestFi
     if (typeof connectorId !== "string" || !connectorId.trim()) {
       return;
     }
-    const fp = fingerprintManifest(manifest);
-    if (fp) {
-      setManifestLookupAliases(entries, connectorId.trim(), manifest, fp);
+    const digest = manifestContentDigest(manifest);
+    if (digest) {
+      setManifestLookupAliases(entries, connectorId.trim(), manifest, digest);
     }
   } catch {
     // Ignore malformed local fixture manifests during runtime path discovery.
   }
 }
 
-function loadReferenceFixtureFingerprints(): Map<string, ManifestFingerprint> {
-  if (referenceFixtureFingerprints) {
-    return referenceFixtureFingerprints;
+function loadReferenceFixtureDigests(): Map<string, string> {
+  if (referenceFixtureDigests) {
+    return referenceFixtureDigests;
   }
-  const entries = new Map<string, ManifestFingerprint>();
+  const entries = new Map<string, string>();
   for (const file of readdirSync(REFERENCE_MANIFESTS_DIR)) {
     indexReferenceFixtureFile(file, entries);
   }
-  referenceFixtureFingerprints = entries;
+  referenceFixtureDigests = entries;
   return entries;
 }
 
@@ -1478,23 +1469,20 @@ function loadReferenceFixtureFingerprints(): Map<string, ManifestFingerprint> {
 // reference fixture manifests in reference-implementation/fixtures/seed-manifests/.
 // Those fixtures can share a `connector_id` with a catalog manifest (for
 // example, GitHub). Running the seed for a catalog manifest writes the
-// fixture's synthetic records into the owner's data, so the seed is returned
-// only when the active manifest's fingerprint (version + sorted stream names)
-// matches the reference fixture's. A catalog manifest with no active install,
+// fixture's synthetic records into the owner's data, and a catalog manifest can
+// share a fixture's id, version and stream names while differing in source,
+// schema or auth. So the seed is returned only when the whole manifest, in its
+// stored form, is one of the shipped fixtures: it is the fixture, not
+// something that resembles it. A catalog manifest with no active install,
 // a missing manifest, and an unknown id all resolve to null, and the
 // controller refuses the run.
 export function resolveDefaultConnectorPath(connectorId: string, manifest?: ConnectorManifest): string | null {
-  const referenceFingerprint = getFirstByConnectorLookupKey(
-    loadReferenceFixtureFingerprints(),
+  const referenceDigest = getFirstByConnectorLookupKey(
+    loadReferenceFixtureDigests(),
     connectorLookupKeys(connectorId, manifest ?? null)
   );
-  const activeFingerprint = fingerprintManifest(manifest ?? null);
-  return referenceFingerprint &&
-    activeFingerprint &&
-    referenceFingerprint.version === activeFingerprint.version &&
-    referenceFingerprint.streams === activeFingerprint.streams
-    ? SEED_CONNECTOR_PATH
-    : null;
+  const activeDigest = manifestContentDigest(manifest ?? null);
+  return referenceDigest !== null && referenceDigest === activeDigest ? SEED_CONNECTOR_PATH : null;
 }
 
 // OCI installs are the only source of catalog connector code, and they fail
@@ -1538,7 +1526,7 @@ export async function resolveActiveInstallFirstConnectorPath(
 // disk during setup; without a reset hook the first test's cached maps
 // would mask later ones.
 export function __resetControllerPathResolverCachesForTests(): void {
-  referenceFixtureFingerprints = null;
+  referenceFixtureDigests = null;
 }
 
 // ─── Schedule helpers ───────────────────────────────────────────────────────
@@ -4341,27 +4329,37 @@ export function createController(opts: ControllerOptions = {}): Controller {
     signal?: AbortSignal
   ): <T>(launch: () => T) => Promise<T> {
     const lifecycleId = canonicalConnectorKey(connectorId) ?? connectorId;
-    return (launch) =>
-      withConnectorLifecycleLockAfterRelease(
-        connectorLifecycleDataDir(),
-        lifecycleId,
-        async () => {
-          const current = await resolveRunImplementation(connectorId, options);
-          if (current.connectorPath !== admitted.connectorPath || !isDeepStrictEqual(current.manifest, admitted.manifest)) {
-            throw new ControllerError(
-              `Connector implementation changed before launch for ${connectorId}`,
-              "connector_install_invalid"
-            );
-          }
-          // Last read before the synchronous spawn: a cancel that landed during
-          // the wait or the re-read above must not start the child.
-          if (signal?.aborted) {
-            throw new ControllerError(`Run cancelled before launch for ${connectorId}`, "run_cancelled_before_launch");
-          }
-          return launch();
-        },
-        signal ? { signal } : {}
-      );
+    const cancelledBeforeLaunch = () =>
+      new ControllerError(`Run cancelled before launch for ${connectorId}`, "run_cancelled_before_launch");
+    return async (launch) => {
+      try {
+        return await withConnectorLifecycleLockAfterRelease(
+          connectorLifecycleDataDir(),
+          lifecycleId,
+          async () => {
+            const current = await resolveRunImplementation(connectorId, options);
+            if (current.connectorPath !== admitted.connectorPath || !isDeepStrictEqual(current.manifest, admitted.manifest)) {
+              throw new ControllerError(
+                `Connector implementation changed before launch for ${connectorId}`,
+                "connector_install_invalid"
+              );
+            }
+            // Last read before the synchronous spawn: a cancel that landed during
+            // the wait or the re-read above must not start the child.
+            if (signal?.aborted) {
+              throw cancelledBeforeLaunch();
+            }
+            return launch();
+          },
+          signal ? { signal } : {}
+        );
+      } catch (err) {
+        // Cancelled while waiting for the lock: the lock reports the abort
+        // reason. Same outcome as a cancel seen under the lock.
+        if (signal?.aborted && err === signal.reason) throw cancelledBeforeLaunch();
+        throw err;
+      }
+    };
   }
 
   /**
@@ -4900,6 +4898,30 @@ export function createController(opts: ControllerOptions = {}): Controller {
         // AFTER the runtime already recorded its own terminal event.
         try {
           if (!(await runAlreadyTerminal(runId, connectorInstanceId))) {
+            // A run cancelled before its child started is the owner's stop,
+            // not a failure to launch; the runtime records `run.cancelled`
+            // with the same reason only for a child that did start.
+            const cancelledBeforeStart = err instanceof ControllerError && err.code === "run_cancelled_before_launch";
+            if (cancelledBeforeStart) {
+              await emitSpineEvent({
+                actor_id: connectorId,
+                actor_type: "owner",
+                data: {
+                  source: buildRunSource(connectorId),
+                  ...buildRunConnectionIdentity(connectorInstanceId),
+                  reason: OWNER_CANCELLED_RUN_REASON,
+                  records_emitted: 0,
+                },
+                event_type: "run.cancelled",
+                object_id: runId,
+                object_type: "run",
+                run_id: runId,
+                scenario_id: traceContext.scenario_id,
+                status: "cancelled",
+                trace_id: traceContext.trace_id,
+              });
+              return;
+            }
             const configReason = err instanceof RunConfigBlockedError ? err.reason : null;
             const configFailure = describeRunConfigFailure(configReason);
             const reason = configReason ?? LAUNCH_FAILED_RUN_REASON;

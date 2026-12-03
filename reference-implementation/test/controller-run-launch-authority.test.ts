@@ -24,7 +24,8 @@ import { __resetControllerInteractionStateForTests, createController } from "../
 import { type RuntimeRunConnectorOptions, runConnector } from "../runtime/index.ts";
 import { getRunTerminalEvent } from "../lib/spine.ts";
 import { withConnectorLifecycleLock } from "../server/connector-lifecycle-lock.ts";
-import { closeDb, initDb } from "../server/db.ts";
+import { closeDb, getDb, initDb } from "../server/db.ts";
+import { type ConnectorRunSummary, projectConnectorSummaryConnectionHealth } from "../server/ref-control.ts";
 
 const CHANGED_BEFORE_LAUNCH = /changed before launch/;
 const LAUNCH_AUTHORITY_REQUIRED = /withLaunchAuthority is required/;
@@ -182,6 +183,62 @@ function cancelRun(controller: ReturnType<typeof createController>, runId: strin
   return controller.cancelRun(runId, owner);
 }
 
+
+/**
+ * What Sync history shows for a run that was stopped before it started: a
+ * stopped run, not a failed one, and one that does not make the connection
+ * look unhealthy (the same treatment as a stop after the connector started).
+ */
+async function assertShownAsStopped(runId: string) {
+  const terminal = await getRunTerminalEvent(runId);
+  assert.equal(terminal?.status, "cancelled");
+  assert.equal(terminal?.data?.reason, "owner_cancelled");
+  const row = getDb()
+    .prepare("SELECT status, terminal_reason, failure_reason, records_emitted FROM run_history WHERE run_id = ?")
+    .get(runId) as
+    | { failure_reason: string | null; records_emitted: number | null; status: string; terminal_reason: string | null }
+    | undefined;
+  assert.deepEqual(
+    row && { ...row },
+    { failure_reason: null, records_emitted: 0, status: "cancelled", terminal_reason: "owner_cancelled" },
+    "Sync history lists the run as cancelled by the owner, with no failure"
+  );
+  const now = "2026-05-19T12:00:00.000Z";
+  const provedAt = "2026-05-19T11:55:00.000Z";
+  const proof: ConnectorRunSummary = {
+    collection_facts: null,
+    event_count: 3,
+    failure_reason: null,
+    finished_at: provedAt,
+    first_at: "2026-05-19T11:54:00.000Z",
+    known_gaps: [],
+    last_at: provedAt,
+    recovery_only: false,
+    run_id: "run_earlier_success",
+    started_at: "2026-05-19T11:54:00.000Z",
+    status: "succeeded",
+    terminal_reason: null,
+  };
+  const health = projectConnectorSummaryConnectionHealth({
+    freshness: { captured_at: provedAt, last_attempted_at: provedAt, status: "current" },
+    lastRun: {
+      ...proof,
+      failure_reason: row?.failure_reason ?? null,
+      finished_at: now,
+      last_at: now,
+      run_id: runId,
+      status: "cancelled",
+      terminal_reason: row?.terminal_reason ?? null,
+    },
+    lastSuccessfulRun: proof,
+    nowIso: now,
+    outbox: { axis: "idle" },
+    refreshPolicy: { maximum_staleness_seconds: 3600 },
+    schedule: { enabled: true },
+  });
+  assert.equal(health.state, "healthy", "a stop before the start is not shown as a broken connection");
+}
+
 test("a run cancelled while an update holds the lock does not start when the lock is released", async (t) => {
   freshDb(t);
   const installed = installedVersion();
@@ -204,6 +261,7 @@ test("a run cancelled while an update holds the lock does not start when the loc
   await controller.drainActiveRuns(1000);
 
   assert.deepEqual(launched, [], "the cancelled run starts no child after the lock is released");
+  await assertShownAsStopped("run_cancel_while_locked");
 });
 
 test("a run cancelled while the installed version is re-read does not start", async (t) => {
@@ -221,6 +279,7 @@ test("a run cancelled while the installed version is re-read does not start", as
   await controller.drainActiveRuns(1000);
 
   assert.deepEqual(launched, [], "the cancel that landed under the lock is honored before the spawn");
+  await assertShownAsStopped("run_cancel_during_reread");
 });
 
 const CHILD = `
