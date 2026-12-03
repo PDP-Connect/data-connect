@@ -73,9 +73,11 @@ export const routeScenes = [
       { expect: "Scene Assistant", name: "consent", path: "/consent?request_uri={request:r}" },
       { expect: "What it can read", name: "server-review", path: "/consent?request_uri={request:reviewed}", approvalOrder: { mode: "review", sources: 1 } },
       { expect: "Scene Assistant wants to read Steam", name: "approval", path: "/grants/approvals/{approval:reviewed}", approvalOrder: { mode: "pinned-review", sources: 1 } },
+      { expect: "This request could not be updated", name: "approval-submit-failure", path: "/grants/approvals/{approval:reviewed}?approval_error=1", approvalOrder: { mode: "pinned-review", sources: 1 } },
       { expect: "Exact reviewed artifact", name: "approval-technical", path: "/grants/approvals/{approval:reviewed}?technical=1" },
       { expect: "Scene Assistant wants to read Steam", name: "console-confirmation", path: "/grants/approvals/{approval:reviewed}?confirm=1" },
       { expect: "For how long", name: "console-picker", path: "/oauth/authorize?{picker:p}", approvalOrder: { mode: "picker", sources: 1 } },
+      { expect: "This request could not be completed", name: "console-picker-submit-failure", path: "/oauth/authorize?{picker:p}", actions: [{ role: "checkbox", name: "Steam" }], press: "Allow", failSubmit: true, approvalOrder: { mode: "picker", sources: 1 } },
       { expect: "For how long", name: "server-picker", path: "/oauth/authorize/mcp-package?{picker:p}", pickerForm: true, approvalOrder: { mode: "picker", sources: 1 } },
     ],
     steps: [

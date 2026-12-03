@@ -621,6 +621,13 @@
    shell leaves (not the whole window, which would push the pinned decision bar below the fold). */
 :global(.rr-content):has(> .page[data-review] :global(.rr-g-page__submit[data-sticky])) { display: flex; flex-direction: column; overflow: hidden; padding-bottom: 0; }
 .page[data-review]:has(:global(.rr-g-page__submit[data-sticky])) { flex: 1; height: auto; min-height: 0; }
+/* Keep the short-width decision bar compact in both states. Its measured height must not change when pinning toggles. */
+@media (max-width: 240px) {
+  .page :global(.rr-g-page__submit[data-bar]) { padding-block: 0; }
+  .decision { gap: 0; }
+  .decision > p { font-size: var(--text-small); line-height: var(--scale-16); }
+  .decision :global(.rr-g-buttons) { flex-direction: column; gap: var(--scale-2); }
+}
 .sourceRow { padding-block: var(--scale-4); }
 .sourceRow[open] { padding-bottom: 0; }
 .fieldList { gap: 0; }

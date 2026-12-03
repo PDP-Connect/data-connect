@@ -337,6 +337,11 @@ async function capture(
             if (scenePage.press) {
               if (asProxy && scenePage.failReadBeforePress)
                 asProxy.failRead = new RegExp(scenePage.failReadBeforePress)
+              if (scenePage.failSubmit) {
+                await page.route("**/*", route => route.request().headers()["next-action"]
+                  ? route.abort("failed")
+                  : route.continue())
+              }
               await page.getByRole("button", { exact: true, name: scenePage.press }).click()
             }
             await waitForSceneText(page, scenePage.expect)

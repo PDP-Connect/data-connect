@@ -166,6 +166,8 @@ export interface ScenePage {
   readonly holdFirstAction?: boolean
   /** Press this button before the shot. Each size and theme starts with a fresh world. */
   readonly press?: string
+  /** Fail a Next server action made by the press, to photograph the page's submit error. */
+  readonly failSubmit?: boolean
   /** Approve while the Connect page is open, then optionally read as the app. */
   readonly approveRequest?: { readonly as: string; readonly readStream?: string }
   readonly name?: string

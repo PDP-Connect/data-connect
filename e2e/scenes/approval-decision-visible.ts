@@ -38,6 +38,12 @@ export async function decisionVisibleProblems(page: Page): Promise<string[]> {
       const width = Math.round(("width" in view ? view.width : original.width) / zoom)
       const height = Math.round(("height" in view ? view.height : original.height) / zoom)
       await page.setViewportSize({ width, height })
+      let settled: ReturnType<typeof sizeOfBar> = "Allow is not in a decision bar"
+      for (let attempt = 0; attempt < 8; attempt++) {
+        await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+        settled = await page.evaluate(sizeOfBar)
+        if (typeof settled === "string" || settled.state === (approvalBarPinned(settled.height, settled.window) ? "pinned" : "flow")) break
+      }
       for (const step of STEPS) {
         const found = await page.evaluate(measure, {
           allow: approvalLabels.allow,
@@ -48,7 +54,7 @@ export async function decisionVisibleProblems(page: Page): Promise<string[]> {
         for (const problem of found) problems.push(`${view.name} (${width}x${height}), ${step}: ${problem}`)
       }
       // The rule is the shared one, from the words package: pinned only while the bar takes at most a third of the window.
-      const seen = await page.evaluate(sizeOfBar)
+      const seen = settled
       if (typeof seen === "string") problems.push(`${view.name} (${width}x${height}): ${seen}`)
       else {
         const wanted = approvalBarPinned(seen.height, seen.window) ? "pinned" : "flow"

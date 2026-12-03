@@ -149,6 +149,10 @@ async function close(page: Page) {
   await page.context().close();
 }
 
+async function settleViewport(page: Page) {
+  await page.waitForTimeout(32);
+}
+
 interface Facts {
   /** Terms sentences that something pinned covers, or that sit outside the screen, after being scrolled to. */
   covered: string[];
@@ -288,10 +292,12 @@ test("the bar follows the window: it is pinned, then ends the page when the wind
     const summary = (await barFacts(page)).summary;
     assert.equal((await barFacts(page)).state, "pinned");
     await page.setViewportSize({ height: 300, width: 390 });
+    await settleViewport(page);
     const short = await barFacts(page);
     assert.equal(short.state, "flow");
     assert.equal(short.summary, summary, "the same summary in either place");
     await page.setViewportSize({ height: 844, width: 390 });
+    await settleViewport(page);
     assert.equal((await barFacts(page)).state, "pinned");
   } finally {
     await close(page);
