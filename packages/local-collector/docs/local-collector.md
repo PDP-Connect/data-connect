@@ -9,7 +9,7 @@ read directly.
 
 For filesystem-class local collectors, the device or host supervisor owns when a
 collector process runs. Use `launchd`, `systemd`, cron, or another local
-supervisor to decide cadence, retries, and host-level resource limits. The
+supervisor to decide how often it runs, when it tries again, and host-level resource limits. The
 reference server does not start arbitrary local processes or own a scheduler for
 these collectors.
 
@@ -295,16 +295,16 @@ npx -y @pdpp/local-collector logout --connector claude-code --local-only
 
 ## Recover A Stalled Collector
 
-When the dashboard says a local collector needs attention, run the recovery
-command on the host that owns that collector. Use the `source_instance_id`
-shown in the dashboard's focused recovery panel; do not substitute the
-owner-facing `connector_instance_id` / `connection_id`.
+When the dashboard says DataConnect on a computer needs attention, run the
+recovery command on the computer that holds that data. Use the `source_instance_id`
+shown in the dashboard's recovery panel; do not substitute the
+`connector_instance_id` / `connection_id`.
 
 ```bash
-# Dry run: resolves the enrolled local profile and reports what would happen.
+# Preview: finds the saved profile for this source and shows what would happen. Changes nothing.
 npx -y @pdpp/local-collector recover --source-instance-id <source_instance_id>
 
-# Apply: requeues failed uploads if present, then runs the collector once.
+# Apply: marks failed uploads to be sent again, if there are any, then runs the collector once.
 npx -y @pdpp/local-collector recover --source-instance-id <source_instance_id> --apply
 ```
 
