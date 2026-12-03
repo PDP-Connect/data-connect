@@ -27,7 +27,7 @@ interface Params {
   reproduce?: string
 }
 
-type FlowState = NonNullable<ReturnType<typeof takeOwnerBootstrapFlow>>
+type FlowState = NonNullable<Awaited<ReturnType<typeof takeOwnerBootstrapFlow>>>
 type FlowExamples = NonNullable<
   Awaited<ReturnType<typeof buildOwnerBootstrapExamples>>
 >
@@ -344,7 +344,7 @@ export default async function DeploymentTokensPage({
   searchParams: Promise<Params>
 }) {
   const params = await searchParams
-  const storedFlow = params.flow ? takeOwnerBootstrapFlow(params.flow) : null
+  const storedFlow = params.flow ? await takeOwnerBootstrapFlow(params.flow) : null
   const flow = storedFlow ? {
     ...storedFlow,
     userCode: "<user-code>",

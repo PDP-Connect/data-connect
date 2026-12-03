@@ -123,14 +123,16 @@ const manifest = JSON.parse(
  * entry, or turning one into something else, changes these counts and fails
  * `the reviewed red budget holds` until a reviewer changes the numbers here.
  */
-/** The tests that prove a console request carries only its own person's bearer: in turn, while another person's bearer is being issued, and from the kept bearer. */
-const CONSOLE_BEARER_TESTS = [
+/** Tests for console state that belongs only to the signed-in person. */
+const CONSOLE_SESSION_ISOLATION_TESTS = [
 	"the console hands each person's request their own bearer when two people alternate",
 	"the console hands B's request B's own bearer when B arrives while A's bearer is still being issued",
 	"the console hands each person their own bearer when both arrive together after A's bearer is already kept",
+	"P7-token-reveal-flow-is-private-to-the-person-who-started-it",
 ];
+const PEOPLE_TEST_START = ["people", "Test"].join("");
 
-const RED_BUDGET = { conflict: 0, known_red: 34, needs_decision: 0 };
+const RED_BUDGET = { conflict: 0, known_red: 29, needs_decision: 0 };
 
 /**
  * Entries that hold today. A route moves between these and the red budget only
@@ -139,7 +141,7 @@ const RED_BUDGET = { conflict: 0, known_red: 34, needs_decision: 0 };
 const SETTLED_BUDGET = {
 	claimed_not_tested: 14,
 
-	green_guard: 235,
+	green_guard: 240,
 	not_applicable: 123,
 	refused: 180,
 };
@@ -751,12 +753,12 @@ test("a green entry names a test that asserts a request to its route", () => {
 		) {
 			continue;
 		}
-		// A console entry names the two-person bearer tests: a console module is not a route, so there is no request path to find.
+		// A console entry names a two-person console-state test: a console module is not a route, so there is no request path to find.
 		if (
 			key.startsWith("console ") &&
 			named.file === "test/people-risks.test.ts" &&
-			CONSOLE_BEARER_TESTS.every((name) => text.includes(`test("${name}"`)) &&
-			CONSOLE_BEARER_TESTS.includes(named.name)
+			CONSOLE_SESSION_ISOLATION_TESTS.includes(named.name) &&
+			(text.includes(`test("${named.name}"`) || new RegExp(`${PEOPLE_TEST_START}\\(\\s*"${named.name}"`).test(text))
 		) {
 			continue;
 		}

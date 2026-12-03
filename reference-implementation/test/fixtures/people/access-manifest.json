@@ -2812,28 +2812,32 @@
 			}
 		},
 		"console action (console)/deployment/tokens/actions.ts#issueOwnerTokenAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Token-reveal flow store is a process-wide map with no owner check (P7 test); also reads through the shared owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "A token-reveal flow is stored under the signed-in person's session key, and every read checks that same owner key before returning its bearer.",
+			"result": "green_guard",
+			"test": {"file": "test/people-risks.test.ts", "name": "P7-token-reveal-flow-is-private-to-the-person-who-started-it"}
 		},
 		"console action (console)/deployment/tokens/actions.ts#renameOwnerTokenAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Token-reveal flow store is a process-wide map with no owner check (P7 test); also reads through the shared owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "A token-reveal flow is stored under the signed-in person's session key, and every read checks that same owner key before returning its bearer.",
+			"result": "green_guard",
+			"test": {"file": "test/people-risks.test.ts", "name": "P7-token-reveal-flow-is-private-to-the-person-who-started-it"}
 		},
 		"console action (console)/deployment/tokens/actions.ts#revokeOwnerClientTokenAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Token-reveal flow store is a process-wide map with no owner check (P7 test); also reads through the shared owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "A token-reveal flow is stored under the signed-in person's session key, and every read checks that same owner key before returning its bearer.",
+			"result": "green_guard",
+			"test": {"file": "test/people-risks.test.ts", "name": "P7-token-reveal-flow-is-private-to-the-person-who-started-it"}
 		},
 		"console action (console)/deployment/tokens/actions.ts#revokeOwnerTokenAction": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Token-reveal flow store is a process-wide map with no owner check (P7 test); also reads through the shared owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "A token-reveal flow is stored under the signed-in person's session key, and every read checks that same owner key before returning its bearer.",
+			"result": "green_guard",
+			"test": {"file": "test/people-risks.test.ts", "name": "P7-token-reveal-flow-is-private-to-the-person-who-started-it"}
 		},
 		"console action (console)/device-exporters/actions.ts#createEnrollmentCodeAction": {
 			"class": "person",
@@ -3871,10 +3875,11 @@
 			}
 		},
 		"console page /deployment/tokens": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Token-reveal flow store is a process-wide map with no owner check (P7 test); also reads through the shared owner bearer (P1 test).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "A token-reveal flow is stored under the signed-in person's session key, and every read checks that same owner key before returning its bearer.",
+			"result": "green_guard",
+			"test": {"file": "test/people-risks.test.ts", "name": "P7-token-reveal-flow-is-private-to-the-person-who-started-it"}
 		},
 		"console page /deployment/tokens/technical": {
 			"class": "person",

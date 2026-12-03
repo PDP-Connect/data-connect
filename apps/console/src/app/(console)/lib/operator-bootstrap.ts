@@ -8,11 +8,15 @@
  * ephemeral dashboard state in memory so the UI can step through the flow
  * without inventing a second token minting surface.
  */
+import { createHash } from "node:crypto";
+
 import { describeError } from "./describe-error.ts";
 import { DEFAULT_DCR_INITIAL_ACCESS_TOKEN } from "./operator-grant-request.ts";
 import {
   getAsInternalUrl,
+  getOwnerSessionCookieHeader,
   getReferencePublicOrigin,
+  readDashboardOwnerSession,
   ReferenceServerUnreachableError,
   withOwnerSessionCookie,
 } from "./owner-token.ts";
@@ -44,7 +48,7 @@ export interface OwnerBootstrapFlow {
   verificationUriComplete: string | null;
 }
 
-type OwnerBootstrapStore = Map<string, OwnerBootstrapFlow>;
+type OwnerBootstrapStore = Map<string, Map<string, { ownerKey: string; flow: OwnerBootstrapFlow }>>;
 
 /** A flow older than this is dropped the next time the store is touched. */
 export const OWNER_BOOTSTRAP_FLOW_TTL_MS = 15 * 60 * 1000;
@@ -58,13 +62,29 @@ function getFlowStore(): OwnerBootstrapStore {
   }
   const store = state.__pdppOwnerBootstrapFlows;
   const oldestKept = Date.now() - OWNER_BOOTSTRAP_FLOW_TTL_MS;
-  for (const [flowId, flow] of store) {
-    // An unparseable start time is treated as expired, never as kept forever.
-    if (!(Date.parse(flow.startedAt) >= oldestKept)) {
-      store.delete(flowId);
+  for (const [ownerKey, flows] of store) {
+    for (const [flowId, entry] of flows) {
+      // An unparseable start time is treated as expired, never as kept forever.
+      if (!(Date.parse(entry.flow.startedAt) >= oldestKept)) {
+        flows.delete(flowId);
+      }
+    }
+    if (flows.size === 0) {
+      store.delete(ownerKey);
     }
   }
   return store;
+}
+
+async function getOwnerKey(): Promise<string> {
+  const sessionCookie = await getOwnerSessionCookieHeader();
+  if (!sessionCookie) {
+    if (!(await readDashboardOwnerSession())) {
+      throw new Error("An owner session is required to access this token flow");
+    }
+    return "open-single-owner-install";
+  }
+  return createHash("sha256").update(sessionCookie).digest("hex");
 }
 
 function readBody(res: Response): Promise<unknown> {
@@ -75,16 +95,22 @@ function readBody(res: Response): Promise<unknown> {
   return res.text();
 }
 
-function requireFlow(flowId: string): OwnerBootstrapFlow {
-  const flow = getFlowStore().get(flowId);
-  if (!flow) {
+function requireFlow(ownerKey: string, flowId: string): OwnerBootstrapFlow {
+  const entry = getFlowStore().get(ownerKey)?.get(flowId);
+  if (!entry || entry.ownerKey !== ownerKey) {
     throw new Error(`Unknown dashboard owner-token flow: ${flowId}`);
   }
-  return flow;
+  return entry.flow;
 }
 
-function saveFlow(flow: OwnerBootstrapFlow): OwnerBootstrapFlow {
-  getFlowStore().set(flow.flowId, flow);
+function saveFlow(ownerKey: string, flow: OwnerBootstrapFlow): OwnerBootstrapFlow {
+  const store = getFlowStore();
+  let flows = store.get(ownerKey);
+  if (!flows) {
+    flows = new Map();
+    store.set(ownerKey, flows);
+  }
+  flows.set(flow.flowId, { ownerKey, flow });
   return flow;
 }
 
@@ -106,8 +132,10 @@ async function fetchAs(path: string, init: RequestInit): Promise<Response> {
   }
 }
 
-export function getOwnerBootstrapFlow(flowId: string): OwnerBootstrapFlow | null {
-  return getFlowStore().get(flowId) ?? null;
+export async function getOwnerBootstrapFlow(flowId: string): Promise<OwnerBootstrapFlow | null> {
+  const ownerKey = await getOwnerKey();
+  const entry = getFlowStore().get(ownerKey)?.get(flowId);
+  return entry?.ownerKey === ownerKey ? entry.flow : null;
 }
 
 /**
@@ -116,20 +144,24 @@ export function getOwnerBootstrapFlow(flowId: string): OwnerBootstrapFlow | null
  * returned copy still holds the token; later reads of the same flow do not.
  * A flow with no token yet is returned unchanged.
  */
-export function takeOwnerBootstrapFlow(flowId: string): OwnerBootstrapFlow | null {
-  const flow = getOwnerBootstrapFlow(flowId);
+export async function takeOwnerBootstrapFlow(flowId: string): Promise<OwnerBootstrapFlow | null> {
+  const ownerKey = await getOwnerKey();
+  const entry = getFlowStore().get(ownerKey)?.get(flowId);
+  const flow = entry?.ownerKey === ownerKey ? entry.flow : null;
   if (flow?.token) {
-    saveFlow({ ...flow, token: null, tokenResponse: null });
+    saveFlow(ownerKey, { ...flow, token: null, tokenResponse: null });
   }
   return flow;
 }
 
-export function setOwnerBootstrapFlowError(flowId: string, message: string): OwnerBootstrapFlow | null {
-  const flow = getOwnerBootstrapFlow(flowId);
+export async function setOwnerBootstrapFlowError(flowId: string, message: string): Promise<OwnerBootstrapFlow | null> {
+  const ownerKey = await getOwnerKey();
+  const entry = getFlowStore().get(ownerKey)?.get(flowId);
+  const flow = entry?.ownerKey === ownerKey ? entry.flow : null;
   if (!flow) {
     return null;
   }
-  return saveFlow({
+  return saveFlow(ownerKey, {
     ...flow,
     lastError: message,
   });
@@ -155,6 +187,7 @@ export async function startOwnerBootstrapFlow(
   _legacyClientId: string = DASHBOARD_BOOTSTRAP_CLIENT_ID,
   name: string | null = null
 ): Promise<OwnerBootstrapFlow> {
+  const ownerKey = await getOwnerKey();
   const label = name?.trim();
   if (!label) {
     throw new Error("Token name is required");
@@ -232,11 +265,12 @@ export async function startOwnerBootstrapFlow(
     verificationUriComplete: payload.verification_uri_complete ?? null,
   };
 
-  return saveFlow(flow);
+  return saveFlow(ownerKey, flow);
 }
 
 export async function approveOwnerBootstrapFlow(flowId: string, subjectId: string): Promise<OwnerBootstrapFlow> {
-  const flow = requireFlow(flowId);
+  const ownerKey = await getOwnerKey();
+  const flow = requireFlow(ownerKey, flowId);
   // JSON content-type uses the documented CSRF exemption (server/owner-auth.ts
   // isJsonRequest). Form-encoded bodies require a hosted-form CSRF token that
   // the dashboard never has — and never should fetch, since this is a
@@ -252,7 +286,7 @@ export async function approveOwnerBootstrapFlow(flowId: string, subjectId: strin
   if (!response.ok) {
     throw new Error(describeError(body, `device approval failed (${response.status})`));
   }
-  return saveFlow({
+  return saveFlow(ownerKey, {
     ...flow,
     approvalUpdatedAt: new Date().toISOString(),
     lastError: null,
@@ -262,7 +296,8 @@ export async function approveOwnerBootstrapFlow(flowId: string, subjectId: strin
 }
 
 export async function denyOwnerBootstrapFlow(flowId: string, subjectId: string): Promise<OwnerBootstrapFlow> {
-  const flow = requireFlow(flowId);
+  const ownerKey = await getOwnerKey();
+  const flow = requireFlow(ownerKey, flowId);
   // See approveOwnerBootstrapFlow: JSON content-type uses the documented CSRF
   // exemption for server-to-server BFF callers.
   const response = await fetchAs("/device/deny", {
@@ -274,7 +309,7 @@ export async function denyOwnerBootstrapFlow(flowId: string, subjectId: string):
   if (!response.ok) {
     throw new Error(describeError(body, `device denial failed (${response.status})`));
   }
-  return saveFlow({
+  return saveFlow(ownerKey, {
     ...flow,
     approvalUpdatedAt: new Date().toISOString(),
     introspectedAt: null,
@@ -288,7 +323,8 @@ export async function denyOwnerBootstrapFlow(flowId: string, subjectId: string):
 }
 
 export async function exchangeOwnerBootstrapToken(flowId: string): Promise<OwnerBootstrapFlow> {
-  const flow = requireFlow(flowId);
+  const ownerKey = await getOwnerKey();
+  const flow = requireFlow(ownerKey, flowId);
   const response = await fetchAs("/oauth/token", {
     body: JSON.stringify({
       client_id: flow.clientId,
@@ -308,7 +344,7 @@ export async function exchangeOwnerBootstrapToken(flowId: string): Promise<Owner
   if (typeof payload.access_token !== "string" || !payload.access_token) {
     throw new Error("token exchange succeeded without an access_token");
   }
-  return saveFlow({
+  return saveFlow(ownerKey, {
     ...flow,
     lastError: null,
     status: "token_issued",
@@ -319,7 +355,8 @@ export async function exchangeOwnerBootstrapToken(flowId: string): Promise<Owner
 }
 
 export async function introspectOwnerBootstrapToken(flowId: string): Promise<OwnerBootstrapFlow> {
-  const flow = requireFlow(flowId);
+  const ownerKey = await getOwnerKey();
+  const flow = requireFlow(ownerKey, flowId);
   if (!flow.token) {
     throw new Error("No token available yet for introspection");
   }
@@ -332,7 +369,7 @@ export async function introspectOwnerBootstrapToken(flowId: string): Promise<Own
   if (!(response.ok && body) || typeof body !== "object") {
     throw new Error(describeError(body, `introspection failed (${response.status})`));
   }
-  return saveFlow({
+  return saveFlow(ownerKey, {
     ...flow,
     introspectedAt: new Date().toISOString(),
     introspection: body as Record<string, unknown>,
