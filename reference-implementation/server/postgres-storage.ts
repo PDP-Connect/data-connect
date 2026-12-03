@@ -984,6 +984,38 @@ export function postgresQuery<Row extends QueryResultRow = QueryResultRow>(sql: 
   return getPostgresPool().query<Row>(sql, params);
 }
 
+/**
+ * Runs one statement with JIT compilation off, scoped to this statement.
+ *
+ * For a bounded index-probe read the planner can still put a very large cost on a nested loop over a big table
+ * (it cannot know the probe returns one row), which is above `jit_above_cost` and so compiles the plan: about a
+ * quarter of a second spent to run a statement that takes a millisecond. `SET LOCAL` needs a transaction, and a
+ * bare `SET` would leak onto the next caller of the pooled connection, so this opens a short transaction around
+ * the one statement, as `postgresQueryBounded` does.
+ */
+export async function postgresQueryWithoutJit<Row extends QueryResultRow = QueryResultRow>(
+  sql: string,
+  params: unknown[] = []
+): Promise<{ rowCount: number | null; rows: Row[] }> {
+  const client = await getPostgresPool().connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("SET LOCAL jit = off");
+    const result = await client.query<Row>(sql, params);
+    await client.query("COMMIT");
+    return { rowCount: result.rowCount, rows: result.rows };
+  } catch (err) {
+    try {
+      await client.query("ROLLBACK");
+    } catch {
+      // Rollback failure must not hide the original statement error.
+    }
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
 async function migratePostgresRecordRejectionBytePayload(client: PoolClient): Promise<void> {
   await client.query("BEGIN");
   try {
@@ -3272,6 +3304,16 @@ async function bootstrapPostgresSchemaOnce({
 
       CREATE INDEX IF NOT EXISTS idx_pg_run_history_connector_completed
         ON run_history(connector_id, completed_at, id);
+
+      -- One probe per connection reads its newest run (scheduler-store.ts
+      -- newestRunHistoryPerConnectionSql) and its newest success
+      -- (listScheduledFailureStreaks). Without a connection-leading index
+      -- those reads ranked every row of every listed connection, so the
+      -- Sources and Home lists slowed as run history grew.
+      CREATE INDEX IF NOT EXISTS idx_pg_run_history_instance_latest
+        ON run_history(connector_instance_id, (COALESCE(completed_at, started_at)) DESC, id DESC);
+      CREATE INDEX IF NOT EXISTS idx_pg_run_history_instance_completed
+        ON run_history(connector_instance_id, completed_at DESC, id DESC);
 
       -- run_id alone is NOT globally unique: two different connections
       -- can independently mint the same run_id (Date.now()-based
