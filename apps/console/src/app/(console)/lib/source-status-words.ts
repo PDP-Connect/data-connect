@@ -419,7 +419,8 @@ function retryingStatus(source: RefConnectorSummary, options: SourceStatusOption
 /** A schedule that will run the source again by itself: on, automatic, and not waiting on the person. */
 export function scheduleArmed(source: RefConnectorSummary): boolean {
   const { schedule } = source;
-  return schedule?.enabled === true && schedule.effective_mode === "automatic" && !schedule.human_attention_needed && !schedule.ineligibility_reason;
+  // A schedule the back-off has blocked no longer dispatches automatic runs, so nothing will try again on its own.
+  return schedule?.enabled === true && schedule.effective_mode === "automatic" && !schedule.human_attention_needed && !schedule.ineligibility_reason && schedule.scheduler_backoff?.recommended_health_state !== "blocked";
 }
 
 /**

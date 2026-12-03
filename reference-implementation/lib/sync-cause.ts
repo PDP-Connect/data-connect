@@ -74,6 +74,8 @@ const STOPS = {
   busy: { head: (_name, retryByItself) => `This sync ${retryByItself ? "paused" : "stopped"} because DataConnect was busy saving other data.`, list: (retryByItself) => `${retryByItself ? "Paused" : "Stopped"}: DataConnect was busy.`, label: (retryByItself) => retryByItself ? "Paused" : "Stopped", kept: true, retry: true, button: true, failure: true },
   closed: { head: () => "DataConnect closed while this sync was running.", list: () => "Interrupted: DataConnect closed.", label: () => "Interrupted", kept: true, retry: true, button: true, failure: false },
   saveFault: { head: (name) => `This sync stopped because of a fault in DataConnect, not in ${name}.`, list: () => "Stopped: a fault in DataConnect.", label: () => "Stopped", kept: true, retry: true, button: true, failure: true },
+  /** The same fault with nothing promised: the scheduler does not retry it by itself. */
+  faultNoRetry: { head: (name) => `This sync stopped because of a fault in DataConnect, not in ${name}.`, list: () => "Stopped: a fault in DataConnect.", label: () => "Stopped", kept: true, retry: false, button: true, failure: true },
   startFault: { head: (name) => `This sync could not start because of a fault in DataConnect, not in ${name}.`, list: () => "Did not start: a fault in DataConnect.", label: () => "Did not start", kept: false, retry: true, button: true, failure: true },
   /** The connector's own status carries the cause, which only the technical details show. */
   unknown: { head: (name) => unknownSyncStop(name), list: () => unknownSyncStop(""), kept: false, retry: true, button: true, failure: true },
@@ -94,6 +96,10 @@ const STOP_CODES: Record<string, WordedStop> = {
   controller_terminated_before_run_finished: STOPS.closed,
   ingest_envelope_contract_violation: STOPS.saveFault,
   ingest_response_invalid: STOPS.saveFault,
+  // DataConnect's own access was refused, or a check inside DataConnect disagreed. The scheduler does not retry either by
+  // itself, so the sentence promises nothing; "Sync again" stays.
+  authentication_error: STOPS.faultNoRetry,
+  permission_error: STOPS.faultNoRetry,
   scheduler_dispatch_wedged: STOPS.startFault,
   store_unreadable: STOPS.startFault,
   connector_reported_failed: STOPS.unknown,

@@ -350,3 +350,37 @@ test("a connector refusal offers an update only through the shared update read",
   for (const code of ["ingest_response_invalid", "owner_cancelled", "scheduler_dispatch_wedged"])
     assert.equal(updateMayFixLastSync(endedSource({ code, status: code === "owner_cancelled" ? "cancelled" : "failed" })), false, code);
 });
+
+// Codes 1 and 10: DataConnect's own access was refused, or a check inside DataConnect disagreed. The scheduler does not
+// retry either by itself, so the sentence promises nothing and "Sync again" stays.
+test("a refused or disagreeing check inside DataConnect says it is a fault in DataConnect, promises no retry, and offers Sync again", () => {
+  for (const code of ["authentication_error", "permission_error"]) {
+    for (const [trigger, armed] of [["scheduled", true], ["manual", true], ["scheduled", false]] as const) {
+      const some = page({ code, status: "failed", trigger, accepted: 1200, armed });
+      assert.equal(some.words, `${SAVE_FAULT} Copied at least 1,200 records.`, code);
+      assert.equal(some.action?.label, "Sync again to copy the rest.", code);
+      assert.equal(some.action?.kind, "sync_now", code);
+      const none = page({ code, status: "failed", trigger, accepted: 0, armed });
+      assert.equal(none.words, SAVE_FAULT, code);
+      assert.equal(none.action?.label, "Sync again", code);
+      assert.doesNotMatch(some.words + none.words, /try again|on its own|authentication|permission/i, code);
+    }
+    const html = listHtml(entry(code, "failed", "scheduled"));
+    assert.ok(html.includes("Stopped: a fault in DataConnect."), code);
+    assert.doesNotMatch(html, new RegExp(code), code);
+  }
+});
+
+test("a schedule the back-off has blocked promises no retry, so the page offers Sync again", () => {
+  const source = endedSource({ code: "ingest_response_invalid", status: "failed", trigger: "scheduled", accepted: 3 });
+  const blocked = {
+    ...source,
+    schedule: {
+      ...source.schedule!,
+      scheduler_backoff: { backoff_applied: true, consecutive_failures: 5, effective_interval_ms: 86_400_000, next_run_at: "2026-06-14T08:00:00Z", reason_class: "terminal:ingest_response_invalid", recommended_health_state: "blocked" as const },
+    },
+  } as RefConnectorSummary;
+  const answer = sourceAnswer(blocked, NOW);
+  assert.equal(answer.words, `${SAVE_FAULT} Copied at least 3 records.`);
+  assert.equal(answer.action?.label, "Sync again to copy the rest.");
+});

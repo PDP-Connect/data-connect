@@ -167,14 +167,13 @@ const NOT_A_RUN_FAILURE = {
   quarantined: "per-item event, never ends a sync",
 } as const satisfies Record<string, string>;
 
-// Waiting for words. Each carries the row that will word it, so the list cannot quietly become permanent.
+// Waiting for deletion: no run can reach these four (SCHED-GRANT-MEMORY removes the path), so they get no words.
+const PENDING_DELETION = "pending deletion (SCHED-GRANT-MEMORY)";
 const AWAITING_WORDS = {
-  authentication_error: "SYNC-WORDS-B",
-  grant_consumed: "SYNC-WORDS-A",
-  grant_expired: "SYNC-WORDS-A",
-  grant_invalid: "SYNC-WORDS-A",
-  grant_revoked: "SYNC-WORDS-A",
-  permission_error: "SYNC-WORDS-C",
+  grant_consumed: PENDING_DELETION,
+  grant_expired: PENDING_DELETION,
+  grant_invalid: PENDING_DELETION,
+  grant_revoked: PENDING_DELETION,
 } as const satisfies Record<string, string>;
 
 const RUNTIME_DIR = join(import.meta.dirname, "../../../../../../reference-implementation/runtime");
@@ -219,14 +218,7 @@ test("every failure code the runtime writes has words in the sync-cause table, o
   for (const code of Object.keys(NOT_A_RUN_FAILURE)) assert.ok(wordless(code), `${code} is not a sync failure and must not render as one`);
 });
 
-test("only the traced codes may wait for words, each on its own row", () => {
-  assert.deepEqual(Object.keys(AWAITING_WORDS).sort(), [
-    "authentication_error",
-    "grant_consumed",
-    "grant_expired",
-    "grant_invalid",
-    "grant_revoked",
-    "permission_error",
-  ]);
-  for (const [code, row] of Object.entries(AWAITING_WORDS)) assert.match(row, /^SYNC-WORDS-[ABC]$/, code);
+test("only the four grant codes may wait, and only for their deletion", () => {
+  assert.deepEqual(Object.keys(AWAITING_WORDS).sort(), ["grant_consumed", "grant_expired", "grant_invalid", "grant_revoked"]);
+  for (const [code, row] of Object.entries(AWAITING_WORDS)) assert.equal(row, PENDING_DELETION, code);
 });
