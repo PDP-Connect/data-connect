@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createHash } from "node:crypto";
-import { currentTestTimingContext } from "../../scripts/test-timing-context.ts";
+import { currentTestTimingContext, writeTestTimingLine } from "../../scripts/test-timing-context.ts";
 // biome-ignore lint/correctness/noUnresolvedImports: localized test assertion preserves its explicit contract.
 import pg from "pg";
 import { deriveDedicatedPostgresDbNameForFile } from "../../scripts/dedicated-postgres-db-name.ts";
@@ -118,12 +118,12 @@ export async function withTemporaryPostgresDatabase(
   callback: (databaseUrl: string) => Promise<unknown>
 ): Promise<unknown> {
   const testTiming = currentTestTimingContext();
-  const timingStartedAt = Date.now();
-  const coldReason = databaseOptions
+  const timingStartedAt = testTiming ? Date.now() : undefined;
+  const coldReason = testTiming && (databaseOptions
     ? "database-options"
     : !templateName
       ? currentTestFileIsPostgresTemplateEligible() ? "template-disabled" : "file-not-template-eligible"
-      : undefined;
+      : undefined);
   if (databaseOptions && templateName) {
     // A clone takes the template's collation and encoding, so the options would be dropped without a word.
     throw new Error("withTemporaryPostgresDatabase: databaseOptions cannot be combined with a template; pass templateName: null or omit it");
@@ -202,14 +202,14 @@ export async function withTemporaryPostgresDatabase(
       }
     }
 
-    const dropStartedAt = Date.now();
+    const dropStartedAt = testTiming ? Date.now() : undefined;
     try {
       await admin.query(`DROP DATABASE IF EXISTS ${database} WITH (FORCE)`);
     } catch (error) {
       cleanupErrors.push(error);
     } finally {
       if (testTiming) {
-        process.stdout.write(`PDPP_TEST_DB_DROP ${JSON.stringify({ database: databaseName, file: testTiming.file, ms: Date.now() - dropStartedAt, runId: testTiming.runId })}\n`);
+        writeTestTimingLine(`PDPP_TEST_DB_DROP ${JSON.stringify({ database: databaseName, file: testTiming.file, ms: Date.now() - (dropStartedAt as number), runId: testTiming.runId })}\n`);
       }
     }
   }
@@ -221,7 +221,7 @@ export async function withTemporaryPostgresDatabase(
   }
 
   if (testTiming) {
-    process.stdout.write(`PDPP_TEST_TEMP_DB ${JSON.stringify({ database: databaseName, file: testTiming.file, ms: Date.now() - timingStartedAt, path: templateName ? "template-clone" : "cold-bootstrap", runId: testTiming.runId, ...(coldReason ? { reason: coldReason } : {}) })}\n`);
+    writeTestTimingLine(`PDPP_TEST_TEMP_DB ${JSON.stringify({ database: databaseName, file: testTiming.file, ms: Date.now() - (timingStartedAt as number), path: templateName ? "template-clone" : "cold-bootstrap", runId: testTiming.runId, ...(coldReason ? { reason: coldReason } : {}) })}\n`);
   }
 
   if (operationError && cleanupErrors.length > 0) {

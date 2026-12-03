@@ -17,7 +17,7 @@ import { existsSync, readFileSync, renameSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { isMainModule } from "../scripts/is-main-module.js";
-import { currentTestTimingContext } from "../scripts/test-timing-context.ts";
+import { currentTestTimingContext, writeTestTimingLine } from "../scripts/test-timing-context.ts";
 // biome-ignore lint/correctness/noUnresolvedImports: Biome cannot resolve this installed package export; Node and TypeScript resolve it.
 import type { BrowserSurfaceAllocator, BrowserSurfaceLeaseManager } from "@opendatalabs/remote-surface/leases";
 import { handleStreamableHttpRequest } from "@pdpp/mcp-server/server";
@@ -9819,7 +9819,7 @@ export async function startServer(
         }
       })();
   if (testTiming && testBootStartedAt !== undefined) {
-    process.stdout.write(`PDPP_TEST_SERVER_BOOT ${JSON.stringify({ file: testTiming.file, ms: Date.now() - testBootStartedAt, runId: testTiming.runId })}\n`);
+    writeTestTimingLine(`PDPP_TEST_SERVER_BOOT ${JSON.stringify({ file: testTiming.file, ms: Date.now() - testBootStartedAt, runId: testTiming.runId })}\n`);
   }
   return {
     abortStartupBackfill: (reason: unknown) => startupBackfillAbortController.abort(reason),

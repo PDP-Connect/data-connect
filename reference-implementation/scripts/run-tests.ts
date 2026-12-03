@@ -50,6 +50,7 @@ import type { ProcessEnvLike } from "./test-env.ts";
 import { buildScrubbedTestEnv } from "./test-env.ts";
 import { requireExplicitTestProfile, storageProfileEnvironment } from "./test-profile-env.ts";
 import { assertWorkspaceRuntimeDependencies } from "./workspace-runtime-dependency-preflight.ts";
+import { writeTestTimingLine } from "./test-timing-context.ts";
 
 /** The `run-authority` JSON file shape accepted via `--accounting-authority`. */
 interface AccountingAuthority {
@@ -359,7 +360,7 @@ async function allocateTestDb(
           event.runId = testTimingRunId;
           if (coldReason) event.reason = coldReason;
         }
-        process.stdout.write(`PDPP_TEST_DB_PROVISION ${JSON.stringify(event)}\n`);
+        writeTestTimingLine(`PDPP_TEST_DB_PROVISION ${JSON.stringify(event)}\n`);
       }
     },
     destroy: async () => {
@@ -371,7 +372,7 @@ async function allocateTestDb(
       } finally {
         await client.end().catch(() => undefined);
         if (reportRunnerTimings) {
-          process.stdout.write(`PDPP_TEST_DB_DROP ${JSON.stringify({ database: dbName, file: label ? `${filePath}.${label}` : filePath, ms: Date.now() - (dropStartedAt as number), runId: testTimingRunId })}\n`);
+          writeTestTimingLine(`PDPP_TEST_DB_DROP ${JSON.stringify({ database: dbName, file: label ? `${filePath}.${label}` : filePath, ms: Date.now() - (dropStartedAt as number), runId: testTimingRunId })}\n`);
         }
       }
     },
@@ -481,7 +482,7 @@ async function runNodeTest(filePath: string, extraArgs: string[]): Promise<NodeT
         startedAt,
       }).then(async (outcome) => {
         if (reportRunnerTimings) {
-          process.stdout.write(`PDPP_TEST_CHILD_TIMING ${JSON.stringify({ file: filePath, firstTestEventMs: firstTestEventMs ?? null, totalMs: Date.now() - (childStartedAt as number), runId: testTimingRunId })}\n`);
+          writeTestTimingLine(`PDPP_TEST_CHILD_TIMING ${JSON.stringify({ file: filePath, firstTestEventMs: firstTestEventMs ?? null, totalMs: Date.now() - (childStartedAt as number), runId: testTimingRunId })}\n`);
         }
         // The file's slot is released only when nothing it started is alive,
         // including after a runner signal, where only the SIGTERM went out.
@@ -551,7 +552,7 @@ const fileConcurrency = resolveFileConcurrency({
 });
 const fileWorkersEvent: Record<string, unknown> = { availableCpus, workers: fileConcurrency, selectedFiles: testFiles.length };
 if (reportRunnerTimings) fileWorkersEvent.runId = testTimingRunId;
-process.stdout.write(`PDPP_TEST_FILE_WORKERS ${JSON.stringify(fileWorkersEvent)}\n`);
+writeTestTimingLine(`PDPP_TEST_FILE_WORKERS ${JSON.stringify(fileWorkersEvent)}\n`);
 
 const queue = [...testFiles];
 const results: NodeTestResult[] = [];
@@ -614,7 +615,7 @@ try {
         // Read by scripts/update-shard-timings.ts to keep the shard split balanced.
         const fileTimingEvent: Record<string, unknown> = { file: result.filePath, ms: result.durationMs };
         if (reportRunnerTimings) fileTimingEvent.runId = testTimingRunId;
-        process.stdout.write(`PDPP_TEST_FILE_TIMING ${JSON.stringify(fileTimingEvent)}\n`);
+        writeTestTimingLine(`PDPP_TEST_FILE_TIMING ${JSON.stringify(fileTimingEvent)}\n`);
       },
       queue,
       runFile: (file) => runNodeTest(file, effectiveArgs),

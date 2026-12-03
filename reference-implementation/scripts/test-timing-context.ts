@@ -29,3 +29,12 @@ export function currentTestTimingContext(): TestTimingContext | undefined {
     process.argv[1]
   );
 }
+
+/** Timing logs are diagnostic only; a broken stdout must not change test behavior. */
+export function writeTestTimingLine(line: string): void {
+  try {
+    process.stdout.write(line);
+  } catch {
+    // Best-effort observability must not fail a test or server startup.
+  }
+}
