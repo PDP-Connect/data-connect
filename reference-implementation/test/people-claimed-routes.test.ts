@@ -33,9 +33,14 @@ test("a member leaving removes only that member: the admin and another member st
 		verifier: await createOwnerPasswordVerifier(B_PASSWORD),
 	});
 	const leaverCookie = await signInAs(world.asUrl, "leaver", B_PASSWORD);
-	const signedIn = async (cookie: string) => (await fetch(`${world.asUrl}/owner/session`, { headers: { Accept: "application/json", Cookie: cookie } })).status;
+	const signedIn = async (cookie: string) => {
+		const reply = await fetch(`${world.asUrl}/owner/session`, { headers: { Accept: "application/json", Cookie: cookie } });
+		await reply.arrayBuffer();
+		return reply.status;
+	};
 	assert.equal(await signedIn(leaverCookie), 204, "control: the member is signed in");
 	const left = await fetch(`${world.asUrl}/owner/people/leave`, { method: "POST", body: "{}", headers: { ...json, Cookie: leaverCookie }, redirect: "manual" });
+	await left.arrayBuffer();
 	assert.equal(left.status, 204, "control: the member's own leave is accepted");
 	assert.equal(await signedIn(leaverCookie), 401, "the member who left is signed out");
 	assert.equal(await signedIn(A.sessionCookie), 204, "the admin stays signed in");
@@ -47,6 +52,7 @@ test("a member leaving removes only that member: the admin and another member st
 	assert.equal((await people.findBySubject(B.subject))?.removedAt ?? null, null, "the other member is not removed");
 	// The only admin cannot leave, whatever the member did.
 	const refused = await fetch(`${world.asUrl}/owner/people/leave`, { method: "POST", body: "{}", headers: { ...json, Cookie: A.sessionCookie }, redirect: "manual" });
+	await refused.arrayBuffer();
 	assert.equal(refused.status, 409, "the only admin is refused");
 	assert.equal(await signedIn(A.sessionCookie), 204, "and is still signed in");
 });
