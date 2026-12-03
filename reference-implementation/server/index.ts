@@ -634,12 +634,8 @@ import {
   semanticIndexBackfillForManifest,
   supportsDeviceSemanticAttemptDeadline,
 } from "./search-semantic.ts";
-import {
-  backfillPairwiseBindingsAfterListen,
-  createPairwiseBindingProducer,
-  type PairwiseBindingProducer,
-} from "./pairwise-as-bindings.ts";
-import { initializePairwiseAsContextAfterListen, PairwiseAsIdentityContextSlot } from "./pairwise-as-context.ts";
+import { createPairwiseBindingProducer, type PairwiseBindingProducer } from "./pairwise-as-bindings.ts";
+import { PairwiseAsIdentityContextSlot, startPairwiseAfterListen } from "./pairwise-as-context.ts";
 import { readPairwiseDeploymentIssuer } from "./pairwise-identity.ts";
 import { requireSourceDeclaration } from "./source-declaration.ts";
 import type { AcceptedSourceDeclarationRevisionStore } from "./source-declaration-trust/revision-store.ts";
@@ -9412,17 +9408,16 @@ export async function startServer(
   const asPort = (asServer.address() as import("net").AddressInfo).port;
   // The pairwise issuer namespaces every per-app handle, so it must not drift between boots. An explicitly
   // configured issuer wins; an unconfigured deployment (an ephemeral localhost port) keeps the one it first recorded.
-  const pairwiseIssuer =
-    configuredAsIssuer || (await readPairwiseDeploymentIssuer()) || configuredAsPublicUrl || `http://localhost:${asPort}`;
-  await initializePairwiseAsContextAfterListen(
-    pairwiseIdentity,
-    pairwiseIssuer,
-    () => new Promise<void>((resolve) => asServer.close(() => resolve()))
-  );
-  await backfillPairwiseBindingsAfterListen(
-    pairwiseBindingProducer,
-    () => new Promise<void>((resolve) => asServer.close(() => resolve()))
-  );
+  await startPairwiseAfterListen({
+    backfill: () => pairwiseBindingProducer.backfill(),
+    closeListener: () => new Promise<void>((resolve) => asServer.close(() => resolve())),
+    context: pairwiseIdentity,
+    resolveIssuer: async () =>
+      configuredAsIssuer ||
+      (await readPairwiseDeploymentIssuer()) ||
+      configuredAsPublicUrl ||
+      `http://localhost:${asPort}`,
+  });
   const bindUrlHost = bindHost.includes(":") && !bindHost.startsWith("[") ? `[${bindHost}]` : bindHost;
   const selfCallUrlHost = selfCallUrlHostForBindHost(bindHost);
   asPublicUrl ||= defaultAsPublicUrl(bindHost, asPort);

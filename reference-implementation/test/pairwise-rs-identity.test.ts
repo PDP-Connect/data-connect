@@ -7,6 +7,7 @@ import {
 	pairwiseClientReadMap,
 	pairwiseOwnerReadMap,
 	parsePairwiseReadSelector,
+	projectPairwiseDetailRecord,
 	safePairwiseDetailError,
 } from "../server/pairwise-rs-identity.ts";
 
@@ -116,4 +117,76 @@ test("a handle for an instance the current grant lacks is refused", () => {
 		handle: "public-b",
 		internalId: "cin_b",
 	});
+});
+
+// The protocol-owned parts of a detail answer (the instance id, links, meta and the relationship list wrappers) are
+// rebuilt from the public handle; the application's own data passes through untouched, even where it happens to
+// contain text that looks like a stored id.
+test("a record with nested relationships carries no stored id in any protocol-owned part", () => {
+	const readMap = pairwiseOwnerReadMap({ pdpp_instance_bindings: ownerBindings });
+	const child = (key: string) => ({
+		connection_id: "cin_a",
+		connector_instance_id: "cin_a",
+		data: { note: "see cin_a in the text", id: key },
+		id: key,
+		links: { self: `/v1/streams/comments/records/${key}?connection_id=cin_a`, parent: "/v1/x?connector_instance_id=cin_a&k=1" },
+		meta: { connection_id: "cin_a", count: { kind: "none" }, nested: { connector_instance_id: "cin_a" }, warnings: [] },
+		object: "record",
+	});
+	const record = {
+		connection_id: "cin_a",
+		connector_instance_id: "cin_a",
+		data: { title: "kept cin_a verbatim" },
+		expanded: {
+			author: child("author-1"),
+			comments: {
+				connection_id: "cin_a",
+				data: [child("c-1"), child("c-2")],
+				has_more: false,
+				links: { next: "/v1/streams/comments/records?connection_id=cin_a&cursor=x", self: "/v1/y?connection_id=cin_a" },
+				meta: { connector_instance_id: "cin_a", count: { kind: "none" } },
+				next_cursor: "cursor-for-cin_a",
+				object: "list",
+			},
+		},
+		id: "p-1",
+		links: { related: "/v1/streams/p/records/p-1?connection_id=cin_a" },
+		meta: { connection_id: "cin_a", warnings: [] },
+		object: "record",
+	};
+	const projected = projectPairwiseDetailRecord(record, readMap) as Record<string, unknown>;
+
+	const protocolOwned = (value: unknown): unknown[] => {
+		const out: unknown[] = [];
+		const walkRecord = (node: unknown) => {
+			if (!node || typeof node !== "object" || Array.isArray(node)) return;
+			const rec = node as Record<string, unknown>;
+			out.push(rec.instance_id, rec.connection_id, rec.connector_instance_id, rec.links, rec.meta);
+			for (const wrapper of Object.values((rec.expanded as Record<string, unknown>) ?? {})) {
+				const list = wrapper as Record<string, unknown> | null;
+				if (list && Array.isArray(list.data)) {
+					out.push(Object.fromEntries(Object.entries(list).filter(([key]) => key !== "data")));
+					list.data.forEach(walkRecord);
+				} else {
+					walkRecord(list);
+				}
+			}
+		};
+		walkRecord(value);
+		return out;
+	};
+	assert.doesNotMatch(JSON.stringify(protocolOwned(projected)), /cin_a/, "no stored id in a protocol-owned part");
+	assert.equal(projected.instance_id, "public-a");
+
+	const data = (projected.data as Record<string, unknown>).title;
+	assert.equal(data, "kept cin_a verbatim", "the application's own data is untouched");
+	const comments = (projected.expanded as Record<string, { data: Record<string, unknown>[] }>).comments;
+	assert.equal((comments?.data[0]?.data as Record<string, unknown>).note, "see cin_a in the text");
+	assert.deepEqual(comments?.data.map((c) => c.id), ["c-1", "c-2"]);
+	assert.deepEqual(
+		Object.keys(comments ?? {}).sort(),
+		["data", "has_more", "object"],
+		"the list wrapper is rebuilt from the protocol's own fields"
+	);
+	assert.match(String(((comments?.data[0]?.links as Record<string, string>) ?? {}).self), /instance_id=public-a/);
 });

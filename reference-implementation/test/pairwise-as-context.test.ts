@@ -9,7 +9,7 @@ import { closeDb, getDb, initDb } from "../server/db.ts";
 import {
 	bootstrapPairwiseAsIdentityContext,
 	buildPairwiseInstanceBindings,
-	initializePairwiseAsContextAfterListen,
+	startPairwiseAfterListen,
 	type PairwiseAsIdentityContext,
 	type PairwiseAsGrantProjection,
 	PairwiseAsIdentityContextSlot,
@@ -414,31 +414,84 @@ test("AS context slot rejects identity use before initialization and registers c
 	}
 });
 
-test("AS listener closes when pairwise identity bootstrap fails after listen", async () => {
+async function listening() {
 	const server = createServer();
 	await new Promise<void>((resolve, reject) => {
 		server.once("error", reject);
 		server.listen(0, "127.0.0.1", resolve);
 	});
 	assert.equal(server.listening, true);
-	const bootstrapError = new Error("PairwiseIdentityDeploymentError fixture");
-	const context = {
-		initializeFromStorage: async () => {
-			throw bootstrapError;
+	const close = () =>
+		new Promise<void>((resolve, reject) => {
+			server.close((error) => (error ? reject(error) : resolve()));
+		});
+	return { close, server };
+}
+
+const readyContext = { initializeFromStorage: async () => undefined };
+
+// Everything the AS does after it binds and before startup completes (read the recorded issuer, initialise the
+// identity context, backfill the bindings) is one block: a failure in any step closes the listener.
+for (const [label, steps, failure] of [
+	[
+		"the issuer read is rejected",
+		{
+			backfill: async () => undefined,
+			context: readyContext,
+			resolveIssuer: async () => {
+				throw new Error("storage unavailable for the issuer read");
+			},
 		},
-	} as unknown as Parameters<typeof initializePairwiseAsContextAfterListen>[0];
-	await assert.rejects(
-		initializePairwiseAsContextAfterListen(
-			context,
-			ISSUER,
-			() =>
-				new Promise<void>((resolve, reject) => {
-					server.close((error) => (error ? reject(error) : resolve()));
-				}),
-		),
-		(error) => error === bootstrapError,
-	);
-	assert.equal(server.listening, false);
+		/storage unavailable for the issuer read/,
+	],
+	[
+		"pairwise identity bootstrap fails",
+		{
+			backfill: async () => undefined,
+			context: {
+				initializeFromStorage: async () => {
+					throw new Error("PairwiseIdentityDeploymentError fixture");
+				},
+			},
+			resolveIssuer: async () => ISSUER,
+		},
+		/PairwiseIdentityDeploymentError fixture/,
+	],
+	[
+		"the backfill cannot list the instances",
+		{
+			backfill: async () => {
+				throw new Error("the instance store is down");
+			},
+			context: readyContext,
+			resolveIssuer: async () => ISSUER,
+		},
+		/the instance store is down/,
+	],
+] as const) {
+	test(`AS listener closes when ${label} after listen`, async () => {
+		const { close, server } = await listening();
+		await assert.rejects(startPairwiseAfterListen({ ...steps, closeListener: close }), failure);
+		assert.equal(server.listening, false);
+	});
+}
+
+test("a pairwise start-up that completes returns the issuer and leaves the listener open", async () => {
+	const { close, server } = await listening();
+	try {
+		const calls: string[] = [];
+		const issuer = await startPairwiseAfterListen({
+			backfill: async () => void calls.push("backfill"),
+			closeListener: close,
+			context: { initializeFromStorage: async (value: string) => void calls.push(`init:${value}`) },
+			resolveIssuer: async () => ISSUER,
+		});
+		assert.equal(issuer, ISSUER);
+		assert.deepEqual(calls, [`init:${ISSUER}`, "backfill"], "in order: initialise, then backfill");
+		assert.equal(server.listening, true);
+	} finally {
+		await close();
+	}
 });
 
 test("bindings reuse a sector handle across clients and separate other sectors", async () => {

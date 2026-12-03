@@ -72,22 +72,6 @@ export interface PairwiseBindingProducerOptions {
   onBackfillError?: (instance: PairwiseBindingInstance, error: unknown) => void;
 }
 
-/**
- * Run the boot backfill after the AS is listening. If it cannot even list the instances, the half-started AS must not
- * stay bound while startup fails, so the listener is closed and the error goes on.
- */
-export async function backfillPairwiseBindingsAfterListen(
-  producer: Pick<PairwiseBindingProducer, "backfill">,
-  closeListener: () => Promise<void>
-): Promise<void> {
-  try {
-    await producer.backfill();
-  } catch (error) {
-    await closeListener().catch(() => undefined);
-    throw error;
-  }
-}
-
 export function createPairwiseBindingProducer(
   sources: PairwiseBindingSources,
   options: PairwiseBindingProducerOptions = {}

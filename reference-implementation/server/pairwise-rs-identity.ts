@@ -423,6 +423,10 @@ export function projectPairwiseDetailRecord(
 		);
 	const projected: Record<string, unknown> = { ...record, instance_id: handle };
 	for (const key of INTERNAL_SELECTOR_KEYS) delete projected[key];
+	// The record's own protocol-owned parts are rebuilt from the public handle; `data` and every other field the
+	// application owns pass through as they are.
+	if (Object.hasOwn(record, "links")) projected.links = publicProtocolLinks(record.links, handle);
+	if (Object.hasOwn(record, "meta")) projected.meta = withoutStoredSelectors(record.meta);
 	if (
 		record.expanded &&
 		typeof record.expanded === "object" &&
@@ -438,13 +442,16 @@ export function projectPairwiseDetailRecord(
 						Array.isArray((expanded as Record<string, unknown>).data)
 					) {
 						const list = expanded as Record<string, unknown>;
+						// The relationship list wrapper is protocol-owned: it is rebuilt from the protocol's own
+						// fields, so nothing else a producer put on it (links, meta, a cursor) can carry a stored id.
 						return [
 							name,
 							{
-								...list,
 								data: (list.data as unknown[]).map((child) =>
 									projectPairwiseDetailRecord(child, readMap, internalId),
 								),
+								has_more: list.has_more === true,
+								object: "list",
 							},
 						];
 					}
@@ -457,6 +464,38 @@ export function projectPairwiseDetailRecord(
 		);
 	}
 	return projected;
+}
+
+/** A protocol link set rebuilt from the public handle: only string links survive, with the stored selectors replaced. */
+function publicProtocolLinks(links: unknown, handle: string): Record<string, string> | undefined {
+	if (!links || typeof links !== "object" || Array.isArray(links)) return undefined;
+	const rebuilt: Record<string, string> = {};
+	for (const [name, link] of Object.entries(links as Record<string, unknown>)) {
+		if (typeof link !== "string") continue;
+		try {
+			const url = new URL(link, "http://link.invalid");
+			for (const key of INTERNAL_SELECTOR_KEYS) url.searchParams.delete(key);
+			url.searchParams.delete("instance_id");
+			url.searchParams.set("instance_id", handle);
+			rebuilt[name] = link.startsWith("/") ? `${url.pathname}${url.search}` : url.toString();
+		} catch {
+			// a link that cannot be parsed cannot be proved free of a stored id: it is dropped
+		}
+	}
+	return rebuilt;
+}
+
+/** Protocol-owned metadata with the stored selector keys removed at every depth. */
+function withoutStoredSelectors(value: unknown): unknown {
+	if (Array.isArray(value)) return value.map(withoutStoredSelectors);
+	if (value && typeof value === "object") {
+		return Object.fromEntries(
+			Object.entries(value as Record<string, unknown>)
+				.filter(([key]) => !(INTERNAL_SELECTOR_KEYS as readonly string[]).includes(key))
+				.map(([key, item]) => [key, withoutStoredSelectors(item)]),
+		);
+	}
+	return value;
 }
 
 export function clientGrantForPairwiseDetail(

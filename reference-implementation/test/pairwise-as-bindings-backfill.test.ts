@@ -4,7 +4,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  backfillPairwiseBindingsAfterListen,
   createPairwiseBindingProducer,
   type PairwiseBindingInstance,
   type PairwiseBindingSources,
@@ -51,31 +50,6 @@ test("one instance whose authority cannot be recorded does not stop the backfill
   await producer.backfill();
   assert.deepEqual(seen, ["connector-a", "connector-b", "connector-c"], "every instance is tried, the one after the failure too");
   assert.deepEqual(failures, ["cin_b: this connector's manifest could not be read"]);
-});
-
-test("a backfill that cannot list the instances at all closes the listener and rethrows", async () => {
-  const { sources: s } = sources({
-    listOwnerSubjects: async () => {
-      throw new Error("the store is down");
-    },
-  });
-  let closed = 0;
-  await assert.rejects(
-    backfillPairwiseBindingsAfterListen(createPairwiseBindingProducer(s), async () => {
-      closed += 1;
-    }),
-    /the store is down/
-  );
-  assert.equal(closed, 1);
-});
-
-test("a backfill that completes leaves the listener open", async () => {
-  const { sources: s } = sources({});
-  let closed = 0;
-  await backfillPairwiseBindingsAfterListen(createPairwiseBindingProducer(s), async () => {
-    closed += 1;
-  });
-  assert.equal(closed, 0);
 });
 
 test("before the identity context is ready, an introspection gets no bindings and no handle is invented", async () => {
