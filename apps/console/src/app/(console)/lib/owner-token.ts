@@ -341,7 +341,9 @@ export async function getOwnerToken(force = false): Promise<string> {
   }
   const minting: Promise<string> = mintOwnerToken()
     .then((t) => {
-      rememberToken(key, t);
+      if (inFlightMints.get(key) === minting) {
+        rememberToken(key, t);
+      }
       return t;
     })
     .finally(() => {
@@ -355,6 +357,7 @@ export async function getOwnerToken(force = false): Promise<string> {
 
 export function clearOwnerToken(): void {
   cachedTokens.clear();
+  inFlightMints.clear();
 }
 
 async function forgetCurrentSessionToken(): Promise<void> {

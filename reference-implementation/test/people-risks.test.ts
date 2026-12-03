@@ -707,10 +707,27 @@ test("the console drops a person's bearer when that session signs out, and a new
 	consoleHarness.ownerToken.clearOwnerToken();
 	const originalFetch = globalThis.fetch;
 	const mints: string[] = [];
+	let holdNextMint = false;
+	let mintReached!: () => void;
+	let releaseMint!: () => void;
+	const mintStarted = new Promise<void>((resolve) => { mintReached = resolve; });
+	const heldMint = new Promise<void>((resolve) => { releaseMint = resolve; });
 	globalThis.fetch = async (input, init) => {
 		const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
-		if (url.pathname === "/oauth/owner_bearer") mints.push(new Headers(init?.headers).get("cookie") ?? "");
-		return originalFetch(input, init);
+		let holdThisMint = false;
+		if (url.pathname === "/oauth/owner_bearer") {
+			mints.push(new Headers(init?.headers).get("cookie") ?? "");
+			if (holdNextMint) {
+				holdNextMint = false;
+				holdThisMint = true;
+			}
+		}
+		const response = await originalFetch(input, init);
+		if (holdThisMint) {
+			mintReached();
+			await heldMint;
+		}
+		return response;
 	};
 	try {
 		const first = await signInAs(world.asUrl, "ada", OWNER_PASSWORD);
@@ -720,20 +737,29 @@ test("the console drops a person's bearer when that session signs out, and a new
 		assert.equal(await held(first), true, "control: the session holds its bearer once it has asked");
 		assert.deepEqual(mints, [first], "control: the first session issued one bearer, under its own cookie");
 
+		holdNextMint = true;
+		const pendingMint = consoleHarness.asSession(first, () => consoleHarness.ownerToken.getOwnerToken(true));
+		await mintStarted;
 		const logout = await fetch(`${world.asUrl}/owner/logout`, { method: "POST", body: "{}", headers: { Accept: "application/json", "Content-Type": "application/json", Cookie: first } });
 		await logout.arrayBuffer();
 		assert.equal(logout.status, 204, "control: the first session signs out");
+		consoleHarness.ownerToken.clearOwnerToken();
+		releaseMint();
+		await pendingMint;
+		assert.deepEqual(mints, [first, first], "the held mint belonged to the signed-out session");
+		assert.equal(await held(first), false, "a mint finishing after sign-out does not repopulate the cache");
 		// The signed-out session is presented again (a tab that kept the old cookie): refused, and nothing is kept for it.
 		await assert.rejects(consoleHarness.asSession(first, () => consoleHarness.ownerToken.getOwnerToken()), "the signed-out session is not handed a bearer");
-		assert.equal(await held(first), false, "the signed-out session's bearer is no longer held");
+		assert.equal(await held(first), false, "the signed-out session's bearer stays cleared");
 
 		const second = await signInAs(world.asUrl, "ada", OWNER_PASSWORD);
 		assert.notEqual(second, first, "control: signing in again is a new session");
 		const bearer = await consoleHarness.asSession(second, () => consoleHarness.ownerToken.getOwnerToken());
-		assert.deepEqual(mints, [first, second], "the new session issued its own bearer; it did not reuse the signed-out session's");
+		assert.deepEqual(mints, [first, first, second], "the new session issued its own bearer; it did not reuse the signed-out session's");
 		const read = await fetch(`${world.rsUrl}/v1/owner/connections`, { headers: { Accept: "application/json", Authorization: `Bearer ${bearer}` } });
 		assert.ok((await read.text()).includes(A().connectionId), "control: the new session's bearer reads A's connections");
 	} finally {
+		releaseMint();
 		globalThis.fetch = originalFetch;
 		consoleHarness.ownerToken.clearOwnerToken();
 	}
