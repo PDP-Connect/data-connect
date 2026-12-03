@@ -18,6 +18,7 @@ import { grantFieldNames } from "./readable-fields.ts";
 import {
   getLatestConnectorRunSummary,
   getLatestRunSummaryAcrossConnections,
+  getLatestRunSummaryAmongConnections,
   getManifestRefreshPolicy,
   getMaximumStalenessSeconds,
 } from "./connector-run-evidence.ts";
@@ -60,20 +61,35 @@ function buildFreshness(lastUpdated: string | null = null) {
   return deriveReferenceFreshness({ recordLastUpdatedAt: lastUpdated });
 }
 
+function grantedInstanceIdsOf(grant: Record<string, unknown>): string[] {
+  const streams = Array.isArray(grant.streams) ? (grant.streams as Record<string, unknown>[]) : [];
+  const ids = streams.flatMap((stream) => (Array.isArray(stream.instance_ids) ? (stream.instance_ids as string[]) : []));
+  return [...new Set(ids)];
+}
+
 export async function getConnectorFreshnessEvidence({
   storageBinding,
   manifest,
+  grant = null,
 }: {
   storageBinding: StorageBinding;
   manifest: Record<string, unknown> | null | undefined;
+  /** Present on grant-scoped surfaces: run evidence is limited to the connections the grant can see. */
+  grant?: Record<string, unknown> | null;
 }) {
   const connectorId = storageBinding.connector_id ?? null;
   const refreshPolicy = getManifestRefreshPolicy(manifest);
   const connectorInstanceId = storageBinding.connector_instance_id ?? null;
-  const latest = (status: string | null) =>
-    connectorInstanceId
-      ? getLatestConnectorRunSummary(connectorId, status, connectorInstanceId)
+  const grantedInstanceIds = grant ? grantedInstanceIdsOf(grant) : null;
+  const latest = (status: string | null) => {
+    if (connectorInstanceId) {
+      return getLatestConnectorRunSummary(connectorId, status, connectorInstanceId);
+    }
+    // Only owner-wide surfaces (no grant) may see every connection's runs.
+    return grantedInstanceIds
+      ? getLatestRunSummaryAmongConnections(connectorId, status, grantedInstanceIds)
       : getLatestRunSummaryAcrossConnections(connectorId, status);
+  };
   const [lastRun, lastSuccessfulRun] = await Promise.all([latest(null), latest("succeeded")]);
   return {
     lastRun,
@@ -323,6 +339,7 @@ export async function buildConnectorSchemaItem({
   const manifestStreamNames = new Set(manifestStreamsArr.map((stream) => stream.name as string));
   const grantedMoney = await readGrantedMoneyFields(grant);
   const freshnessEvidence = await getConnectorFreshnessEvidence({
+    grant,
     manifest,
     storageBinding,
   });
@@ -400,6 +417,7 @@ export async function buildConnectorDiscoveryItem({
         .filter(Boolean) as Record<string, unknown>[])
     : manifestStreamsArr;
   const freshnessEvidence = await getConnectorFreshnessEvidence({
+    grant,
     manifest,
     storageBinding,
   });

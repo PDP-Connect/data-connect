@@ -398,6 +398,7 @@ export interface MountRsReadContext {
   ensureRequestId: (res: unknown) => string;
   finalizeCanonicalEnvelope: (payload: unknown, req: unknown) => unknown;
   getConnectorFreshnessEvidence: (args: {
+    grant?: GrantLike | null;
     storageBinding: StorageBindingLike;
     manifest: ManifestLike;
   }) => Promise<unknown>;
@@ -1480,6 +1481,7 @@ async function buildStreamsListClientPlan(
   const grant = tokenInfo.grant;
   const grantResolved = await ctx.resolveGrantManifest(tokenInfo, ctx.opts);
   const streamListFreshnessEvidence = await ctx.getConnectorFreshnessEvidence({
+    grant: grant ?? null,
     manifest: grantResolved.manifest,
     storageBinding: grantResolved.storageBinding,
   });

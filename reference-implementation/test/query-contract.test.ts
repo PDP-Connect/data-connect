@@ -243,11 +243,14 @@ function addTestRefreshPolicy(manifest: JsonObject, overrides: JsonObject = {}):
 
 async function emitSyntheticRun({
   connectorId: rawConnectorId,
+  connectorInstanceId,
   runId,
   status,
   occurredAt,
 }: {
   connectorId: string;
+  /** The connection the run belongs to. Defaults to a synthetic one no record is stored under. */
+  connectorInstanceId?: string;
   runId: string;
   status: string;
   occurredAt: string;
@@ -276,7 +279,7 @@ async function emitSyntheticRun({
     actor_id: connectorId,
     actor_type: "runtime",
     data: {
-      connector_instance_id: `cin_synthetic_${connectorId}`,
+      connector_instance_id: connectorInstanceId ?? `cin_synthetic_${connectorId}`,
       scope: { streams: [{ name: "top_artists" }] },
       scope_streams: ["top_artists"],
       source: { id: connectorId, kind: "connector" },
@@ -1148,8 +1151,12 @@ test("schema discovery and stream list derive current freshness from connector r
       const ownerToken = await issueOwnerToken(asUrl);
       const connectorId = spotifyManifest.connector_id;
       const runAt = new Date(Date.now() - 60_000).toISOString();
+      // Freshness is scoped to the connection holding the records, so the run
+      // must belong to that same connection.
+      await materializeSpotifyConnection(connectorId);
       await emitSyntheticRun({
         connectorId,
+        connectorInstanceId: "cin_query_contract_spotify",
         occurredAt: runAt,
         runId: "run_freshness_schema_success",
         status: "succeeded",

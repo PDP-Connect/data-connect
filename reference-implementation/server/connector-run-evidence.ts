@@ -49,6 +49,24 @@ export async function getLatestConnectorRunSummary(
   return latestRunSummary({ connectorId, connectorInstanceId, status });
 }
 
+/** Latest run among the given connections only; none when the list is empty. */
+export async function getLatestRunSummaryAmongConnections(
+  connectorId: string | null | undefined,
+  status: string | null,
+  connectorInstanceIds: readonly string[]
+): Promise<{ last_at: string; status: string } | null> {
+  const summaries = await Promise.all(
+    connectorInstanceIds.map((id) => getLatestConnectorRunSummary(connectorId, status, id))
+  );
+  let latest: { last_at: string; status: string } | null = null;
+  for (const summary of summaries) {
+    if (summary && (!latest || Date.parse(summary.last_at) > Date.parse(latest.last_at))) {
+      latest = summary;
+    }
+  }
+  return latest;
+}
+
 /** Latest run of any connection of a connector, for callers that have no connection in scope. */
 export async function getLatestRunSummaryAcrossConnections(
   connectorId: string | null | undefined,

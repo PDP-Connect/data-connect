@@ -4372,14 +4372,15 @@ async function getVisibleStreamFreshness({
   stream: string;
   manifest: Record<string, unknown>;
 }) {
-  const freshnessEvidence = await getConnectorFreshnessEvidence({
-    manifest,
-    storageBinding,
-  });
   const grant =
     tokenInfo?.pdpp_token_kind === "owner"
       ? null
       : ((tokenInfo?.grant as Record<string, unknown> | null | undefined) ?? null);
+  const freshnessEvidence = await getConnectorFreshnessEvidence({
+    grant,
+    manifest,
+    storageBinding,
+  });
   const grantStreams = Array.isArray(grant?.streams) ? (grant.streams as Record<string, unknown>[]) : [];
   if (grant && !grantStreams.some((entry) => entry.name === stream)) {
     throw Object.assign(new Error(`Stream '${stream}' not in grant`), {

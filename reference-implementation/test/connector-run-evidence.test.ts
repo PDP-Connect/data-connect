@@ -23,6 +23,7 @@ import {
   getManifestRefreshPolicy,
   getMaximumStalenessSeconds,
 } from "../server/connector-run-evidence.ts";
+import { getConnectorFreshnessEvidence } from "../server/connector-schema-builder.ts";
 import { closeDb, initDb } from "../server/db.ts";
 
 const getLatestConnectorRunSummaryForTest = getLatestConnectorRunSummary as unknown as (
@@ -130,5 +131,43 @@ test("getLatestConnectorRunSummary shows a connection its own run, not a sibling
     assert.equal(await getLatestConnectorRunSummary("amazon", null, null), null);
     const any = await getLatestRunSummaryAcrossConnections("amazon");
     assert.equal(any?.last_at, "2026-08-03T00:00:00.000Z");
+  });
+});
+
+test("a grant that sees only connection B never inherits connection A's newer run", async () => {
+  await withSpine(async () => {
+    const run = (id: string, instance: string, at: string, status: string) =>
+      emitSpineEvent({
+        data: { connector_instance_id: instance },
+        event_type: status === "succeeded" ? "run.completed" : "run.failed",
+        object_id: id,
+        object_type: "run",
+        occurred_at: at,
+        run_id: id,
+        source_id: "amazon",
+        source_kind: "connector",
+        status,
+      });
+    await run("run_a_new", "cin_amazon_a", "2026-08-03T00:00:00.000Z", "succeeded");
+    await run("run_b_old", "cin_amazon_b", "2026-08-01T00:00:00.000Z", "failed");
+
+    // Binding has a connector id but no instance id.
+    const storageBinding = { connector_id: "amazon" };
+    const grantForB = { streams: [{ name: "orders", instance_ids: ["cin_amazon_b"] }] };
+
+    const scoped = await getConnectorFreshnessEvidence({ grant: grantForB, manifest: null, storageBinding });
+    assert.deepEqual(scoped.lastRun, { last_at: "2026-08-01T00:00:00.000Z", status: "failed" });
+    assert.equal(scoped.lastSuccessfulRun, null);
+
+    const noInstances = await getConnectorFreshnessEvidence({
+      grant: { streams: [{ name: "orders", instance_ids: [] }] },
+      manifest: null,
+      storageBinding,
+    });
+    assert.equal(noInstances.lastRun, null);
+
+    // Owner-wide surfaces (no grant) still see the newest run of any connection.
+    const owner = await getConnectorFreshnessEvidence({ manifest: null, storageBinding });
+    assert.equal(owner.lastRun?.last_at, "2026-08-03T00:00:00.000Z");
   });
 });
