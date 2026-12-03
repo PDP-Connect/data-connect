@@ -19,7 +19,7 @@ export const unknownFailureScenes = [
   defineScene({
     id: "unknown-first-scheduled",
     title: "Steam: one unknown scheduled failure, the next check is set; not in Needs you",
-    steps: [steam("a", steamRun(2)), scheduledFailure, { skipSetup: true }],
+    steps: [steam("a", steamRun(2)), scheduledFailure],
     pages: [
       { expect: "Today", name: "home", path: "/" },
       { expect: "DataConnect will try again at the next check.", name: "sources", path: "/sources" },
@@ -28,7 +28,7 @@ export const unknownFailureScenes = [
   defineScene({
     id: "unknown-third-scheduled",
     title: "Steam: three unknown scheduled failures after a sync; counted in Needs you",
-    steps: [steam("a", steamRun(2)), scheduledFailure, scheduledFailure, scheduledFailure, { skipSetup: true }],
+    steps: [steam("a", steamRun(2)), scheduledFailure, scheduledFailure, scheduledFailure],
     pages: [
       { expect: "Today", name: "home", path: "/" },
       { expect: "has not synced since", name: "sources", path: "/sources" },
