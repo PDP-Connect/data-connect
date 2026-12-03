@@ -50,7 +50,6 @@ import { managedConnectorCommand } from "./managed/managed-definitions.ts";
 // biome-ignore lint/performance/noBarrelFile: Preserves established ordered async behavior, boundary contract, or dynamic test-harness type where a mechanical rewrite would change semantics.
 export {
   assertPlacementOrThrow,
-  attestVerifiedRelease,
   type BuildLocalDeviceOutboxIdInput,
   buildCollectorStartMessage,
   buildLocalDeviceOutboxId,

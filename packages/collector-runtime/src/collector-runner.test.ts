@@ -4583,7 +4583,13 @@ function fileWalkRun(input: {
       args: input.args ?? [input.fixture],
       ...(input.artifactDigest ? { artifactDigest: input.artifactDigest } : {}),
       ...(input.verifiedDigest
-        ? { verifiedRelease: attestVerifiedRelease({ digest: input.verifiedDigest, entrypoint: input.fixture }) }
+        ? {
+            verifiedRelease: attestVerifiedRelease({
+              command: "node",
+              digest: input.verifiedDigest,
+              entrypoint: input.fixture,
+            }),
+          }
         : {}),
       command: "node",
       connector_id: "fixture-file-walk",

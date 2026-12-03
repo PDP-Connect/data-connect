@@ -998,7 +998,7 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
     // state, scope and command it was saved against. Any other connector (a local
     // script, or a spec that merely carries a digest string) neither saves nor
     // reads one, and starts over.
-    const release = resumableRelease(config.connector.verifiedRelease, config.connector.args);
+    const release = resumableRelease(config.connector.verifiedRelease, config.connector);
     const scanResumeBasis = release
       ? hashCanonicalJson({
           args: config.connector.args,

@@ -62,6 +62,7 @@ import {
   releaseMigrationLock,
   resolveCollectorQueuePath,
 } from "../src/durable-state.ts";
+import { attestVerifiedRelease } from "../../collector-runtime/src/verified-release.ts";
 import { ALLOW_CUSTOM_COMMAND_ENV, CollectorCustomCommandRefusedError, CollectorUsageError } from "../src/errors.ts";
 import { COLLECTION_PROFILE_PINS } from "../src/generated/collection-profile-pins.generated.ts";
 import { LOCAL_COLLECTOR_DEFINITIONS } from "../src/generated/collector-definitions.generated.ts";
@@ -72,8 +73,8 @@ import {
   ensureCollectionProfileInstalled,
   installedCollectionProfile,
 } from "../src/managed/collection-profiles.ts";
+import { managedConnectorCommand } from "../src/managed/managed-definitions.ts";
 import {
-  attestVerifiedRelease,
   type BundledConnectorEntry,
   type BundledConnectorRegistry,
   bundledConnectorIds,
@@ -3713,14 +3714,20 @@ export async function prepareConnectorSpec(
   if (pin) {
     const release = await install({ pin, installRoot: COLLECTION_PROFILE_ROOT, durableRoot: collectorStateDirectory() });
     const profile = JSON.parse(readFileSync(join(release.directory, COLLECTION_PROFILE_MANIFEST), "utf8")) as unknown;
+    const bound = bindOptionalRunCoverageToRelease(spec, pin, profile);
     // The one place a verified release is attested: `install` returned only after
-    // the artifact was verified against `release.digest`, and the spec launches
-    // exactly `release.entrypoint`. Every run that may resume a stopped scan
-    // comes through here.
-    return {
-      ...bindOptionalRunCoverageToRelease(spec, pin, profile),
-      verifiedRelease: attestVerifiedRelease({ digest: release.digest, entrypoint: release.entrypoint }),
-    };
+    // the artifact was verified against `release.digest`. It is attested only for
+    // the exact bundled launch, the managed command with the verified file as its
+    // only argument; `--args` or any other override runs code nobody verified.
+    // Every run that may resume a stopped scan comes through here.
+    const command = managedConnectorCommand(release.entrypoint);
+    if (bound.command === command && bound.args.length === 1 && bound.args[0] === release.entrypoint) {
+      return {
+        ...bound,
+        verifiedRelease: attestVerifiedRelease({ command, digest: release.digest, entrypoint: release.entrypoint }),
+      };
+    }
+    return bound;
   }
   return spec;
 }
