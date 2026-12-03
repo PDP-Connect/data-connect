@@ -8,6 +8,7 @@ import * as React from "react";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { syncDaySentence } from "../syncs/daily-syncs-view.tsx";
+import { SyncDayRows } from "../syncs/day/sync-day-view.tsx";
 import { HistoryRuns } from "../syncs/history-runs.tsx";
 import type { HistorySource } from "../history/source-names.ts";
 import { buildSourcesDemoSummaries } from "../sources/sources-demo-data.ts";
@@ -139,6 +140,34 @@ test("the recent-syncs list says Paused for a retry that is armed and Stopped ot
   const busy = resolveSyncCause({ reason: BUSY }, "Northwind").stop!;
   assert.equal(busy.list(true), "Paused: DataConnect was busy.");
   assert.equal(busy.list(false), "Stopped: DataConnect was busy.");
+});
+
+test("an old failed row stays Stopped when a newer sync succeeded and a schedule is armed today", () => {
+  const row = (id: string, outcome: "failed" | "finished"): SyncEntry => ({
+    at: "2026-06-12T08:00:00Z",
+    started_at: "2026-06-12T08:00:00Z",
+    completed_at: "2026-06-12T08:01:00Z",
+    connection_id: "cin_busy",
+    connector_id: "gmail",
+    cause: outcome === "failed" ? BUSY : null,
+    evidence: outcome === "failed" ? { connector_error: null, error: null, reason: BUSY } : undefined,
+    history_id: id,
+    id,
+    outcome,
+    records: 12,
+    trigger: "scheduled",
+  });
+  // The source's newest run is the successful one; the schedule is armed now.
+  const source: HistorySource = { connector: "gmail", id: "cin_busy", lastRunId: "run_new", name: "Northwind", retryArmed: true };
+  const rows = [row("run_new", "finished"), row("run_old", "failed")];
+  const list = renderToStaticMarkup(createElement(HistoryRuns, { offset: 0, rows, sources: [source] }));
+  assert.match(list, /Stopped: DataConnect was busy\./);
+  assert.doesNotMatch(list, /Paused/);
+  const day = renderToStaticMarkup(
+    createElement(SyncDayRows, { day: "2026-06-12", name: "Northwind", offset: 0, rows, sources: [source] })
+  );
+  assert.match(day, /This sync stopped because DataConnect was busy/);
+  assert.doesNotMatch(day, /try again on its own|paused/i);
 });
 
 test("a day row says Paused or Stopped from the newest sync's trigger", () => {
