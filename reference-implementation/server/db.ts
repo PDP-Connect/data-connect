@@ -4837,6 +4837,11 @@ CREATE UNIQUE INDEX IF NOT EXISTS uniq_connector_detail_gaps_identity
   ON connector_detail_gaps(connector_instance_id, ifnull(grant_id, ''), stream, ifnull(parent_stream, ''), CASE WHEN nullif(record_key, '') IS NOT NULL THEN 'key:' || record_key ELSE 'loc:' || ifnull(detail_locator_json, '') END);
 CREATE INDEX IF NOT EXISTS idx_connector_detail_gaps_pending
   ON connector_detail_gaps(connector_instance_id, grant_id, status, stream, next_attempt_after);
+-- Newest pending retryable gap per stream (latestPendingGapReasonsByStream):
+-- the order is the winner order, so each stream's read stops at its first row.
+CREATE INDEX IF NOT EXISTS idx_connector_detail_gaps_latest_pending
+  ON connector_detail_gaps(connector_id, connector_instance_id, stream, julianday(COALESCE(last_attempt_at, updated_at)) DESC, gap_id DESC)
+  WHERE status = 'pending' AND (retryable IS NULL OR retryable <> 0);
 `);
 }
 
