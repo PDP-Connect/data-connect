@@ -2602,14 +2602,18 @@ function writeProfileInstaller(version: string) {
   };
 }
 
-test("a repair that never settles is stopped at its bound, and the next connector's repair starts after it", async () => {
+// A repair at the bound is told to stop, but one already inside a database statement cannot be cancelled from here
+// and may hold locks until the statement ends. The next connector's repair waits for the real end, not the timer.
+test("a repair stopped at its bound is waited for: the next connector's repair starts only after it has finished", async () => {
   const dataDir = mkdtempSync(join(tmpdir(), "pdpp-connector-install-"));
   const ids = ["github", "notion"];
   const catalog = ids.map((id) => ({ ...entry, connector_id: id, connector_key: id }));
   const signals = new Map<string, AbortSignal>();
   const startedAt = new Map<string, number>();
   const aborted = new Map<string, boolean>();
+  const finished = new Map<string, boolean>();
   const reported: { connectorId: string; error: unknown }[] = [];
+  const insideStatement = deferred();
   const BOUND_MS = 150;
   try {
     const service = fixtureService(dataDir, {
@@ -2617,27 +2621,36 @@ test("a repair that never settles is stopped at its bound, and the next connecto
       derivedRepairTimeoutMs: BOUND_MS,
       installArtifact: writeProfileInstaller("1.0.0"),
       onDerivedRepairError: (connectorId, error) => reported.push({ connectorId, error }),
-      repairManifestDerivedState: (manifest, signal) => {
+      repairManifestDerivedState: async (manifest, signal) => {
         const id = String(manifest.connector_id);
         startedAt.set(id, Date.now());
         if (signal) signals.set(id, signal);
-        // The first connector's storage call hangs: this promise never settles.
-        // The second records whether the first was already stopped when it began.
         aborted.set(id, signals.get("github")?.aborted === true);
-        return id === "github" ? new Promise<void>(() => undefined) : Promise.resolve();
+        finished.set(`${id}-before-next`, finished.get("github") === true);
+        if (id === "github") {
+          // Already inside a database statement: it ignores the abort until the statement returns.
+          await insideStatement.promise;
+          finished.set("github", true);
+          signal?.throwIfAborted();
+        }
+        return id;
       },
     });
     for (const id of ids) {
       await service.install(id, digest);
     }
+    await waitFor(() => signals.get("github")?.aborted === true);
+    await delay(40);
+    assert.equal(startedAt.has("notion"), false, "the next repair does not start while the stopped one is still running");
+    insideStatement.resolve();
     await waitFor(() => startedAt.has("notion"));
-    const waited = (startedAt.get("notion") ?? 0) - (startedAt.get("github") ?? 0);
-    assert.ok(waited >= BOUND_MS - 20, `the next repair starts only after the bound (waited ${String(waited)} ms)`);
-    assert.equal(aborted.get("notion"), true, "the hung repair was stopped (its signal aborted) before the next one started");
+    assert.equal(finished.get("notion-before-next"), true, "it starts after the stopped repair has finished");
+    assert.equal(aborted.get("notion"), true, "the stopped repair had been told to stop");
     await waitFor(() => reported.length === 1);
     assert.equal(reported[0]?.connectorId, "github");
-    assert.equal((reported[0]?.error as { code?: string }).code, "connector_derived_repair_timeout");
+    assert.equal((reported[0]?.error as { code?: string } | undefined)?.code, "connector_derived_repair_timeout");
   } finally {
+    insideStatement.resolve();
     rmSync(dataDir, { force: true, recursive: true });
   }
 });

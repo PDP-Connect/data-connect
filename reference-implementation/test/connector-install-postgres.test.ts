@@ -903,6 +903,59 @@ test(
 );
 
 test(
+  "PostgreSQL: a repair page stuck on a locked row ends at its statement bound and does not hold the repair for ever",
+  { skip: POSTGRES_SKIP },
+  async () => {
+    await withPostgres("repairstuck", async () => {
+      const instance = "cin_gmail_stuck";
+      await seedGmail({ instances: [instance], recordsPerStream: 3, registered: installedGmail });
+      await withPostgresTransaction((client) =>
+        markRecordDerivedRepairPendingPostgres(
+          client,
+          { connectorId: CONNECTOR_ID, connectorInstanceId: instance, stream: "messages" },
+          new Date().toISOString()
+        )
+      );
+      const lockHeld = deferred();
+      const release = deferred();
+      // Another session holds a row the page must update, as a long write would.
+      const holder = withPostgresTransaction(async (client) => {
+        await client.query(
+          "SELECT 1 FROM records WHERE connector_instance_id = $1 AND stream = 'messages' FOR UPDATE",
+          [instance]
+        );
+        lockHeld.resolve();
+        await release.promise;
+      });
+      const previous = process.env.PDPP_POSTGRES_BULK_STATEMENT_TIMEOUT_MS;
+      process.env.PDPP_POSTGRES_BULK_STATEMENT_TIMEOUT_MS = "300";
+      try {
+        await lockHeld.promise;
+        const startedAt = Date.now();
+        const result = await within(
+          runRecordDerivedRepairRound({ connectorId: CONNECTOR_ID }),
+          20_000,
+          "column repair round over a locked row"
+        );
+        assert.equal(result.failed, 1, "the stuck page is a failure the sweep retries, not a hang");
+        assert.ok(Date.now() - startedAt < 10_000, "it ended at the statement bound");
+        const row = await postgresQuery<{ attempts: number; last_error: string | null }>(
+          "SELECT attempts, last_error FROM record_derived_repair_pending WHERE connector_instance_id = $1",
+          [instance]
+        );
+        assert.equal(Number(row.rows[0]?.attempts), 1);
+        assert.ok(row.rows[0]?.last_error, "the stop is visible on the durable row");
+      } finally {
+        if (previous === undefined) delete process.env.PDPP_POSTGRES_BULK_STATEMENT_TIMEOUT_MS;
+        else process.env.PDPP_POSTGRES_BULK_STATEMENT_TIMEOUT_MS = previous;
+        release.resolve();
+        await holder.catch(() => undefined);
+      }
+    });
+  }
+);
+
+test(
   "PostgreSQL: a deadline while an install waits for the lifecycle lock releases the install fence",
   { skip: POSTGRES_SKIP },
   async () => {

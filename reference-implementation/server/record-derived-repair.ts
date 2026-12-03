@@ -19,7 +19,12 @@
 import { withConnectorInstanceWrite } from "./connector-instance-write-coordinator.ts";
 import { getDb } from "./db.ts";
 import { postgresRepairRecordDerivedColumnsPage, recordDerivedColumnsStream } from "./postgres-records.ts";
-import { type BulkChunkBudget, isPostgresStorageBackend, postgresQuery } from "./postgres-storage.ts";
+import {
+  type BulkChunkBudget,
+  isPostgresStorageBackend,
+  postgresBulkStatementTimeoutMs,
+  postgresQuery,
+} from "./postgres-storage.ts";
 import { backfillSqliteRecordSemanticTimesForManifest } from "./records.ts";
 
 import type { RecordDerivedRepairScope } from "./stores/record-derived-repair-store.ts";
@@ -282,8 +287,14 @@ async function repairSqliteConnector(repairs: readonly PendingRepair[], signal?:
 
 const repairsInFlight = new Set<string>();
 
-/** How long a stopped round waits for the repair it stopped to reach its next signal check. */
-const DEFAULT_STOP_GRACE_MS = 10_000;
+/**
+ * How long a stopped round waits for the repair it stopped to reach its next signal check: a page already in a
+ * database statement ends at the statement timeout (or the lock timeout while it waits for a lock), so wait that
+ * long and a little more before giving up on it.
+ */
+function defaultStopGraceMs(): number {
+  return postgresBulkStatementTimeoutMs() + 5000;
+}
 
 function noop(): void {
   // Settling is all that matters here.
@@ -306,7 +317,7 @@ export async function runRecordDerivedRepairRound(
      * abort reason and a backoff). Its in-flight key is released when the repair it left running settles, so the maintenance sweep retries it and a second repair never starts beside it.
      */
     readonly signal?: AbortSignal;
-    /** After the signal aborts, how long to wait for the repair to stop before giving up on it (default 10 s). */
+    /** After the signal aborts, how long to wait for the repair to stop before giving up on it (default: the bulk statement timeout plus 5 s). */
     readonly stopGraceMs?: number;
   } = {}
 ): Promise<RecordDerivedRepairRoundResult> {
@@ -384,7 +395,7 @@ export async function runRecordDerivedRepairRound(
         await Promise.race([
           repairing.then(noop, noop),
           new Promise((settle) => {
-            graceTimer = setTimeout(settle, options.stopGraceMs ?? DEFAULT_STOP_GRACE_MS);
+            graceTimer = setTimeout(settle, options.stopGraceMs ?? defaultStopGraceMs());
           }),
         ]);
         clearTimeout(graceTimer);

@@ -1766,7 +1766,7 @@ export class ConnectorInstallTimeoutError extends Error {
   }
 }
 
-/** Default bound for one connector's post-install repair. It resumes from its durable rows when cut off. */
+/** Default bound for one connector's post-install repair: after it the repair is told to stop. It resumes from its durable rows. */
 const DERIVED_REPAIR_TIMEOUT_MS = 15 * 60_000;
 
 export class ConnectorDerivedRepairTimeoutError extends Error {
@@ -1780,9 +1780,12 @@ export class ConnectorDerivedRepairTimeoutError extends Error {
 }
 
 /**
- * Run one repair with a wall-clock bound. At the bound the signal aborts and the call rejects, whether or not the
- * repair ever settles, so the next connector's repair can start. Aborting first is what stops the repair writing:
- * it checks the signal before each write (and inside each chunk's transaction), so waking up late changes nothing.
+ * Run one repair under a wall-clock bound and return when it has really finished. At the bound the signal aborts;
+ * the repair is stopped by checking it (before each page, and inside each page's transaction before the cursor
+ * moves), and a page already in a database statement is bounded by that statement's own timeout. The caller's
+ * chain (one repair at a time) waits for this function, so the next connector's repair never starts beside a
+ * repair that may still hold locks. A repair stopped at the bound is reported as the bound, whatever it threw
+ * while stopping.
  */
 async function runBoundedRepair(
   connectorId: string,
@@ -1792,10 +1795,9 @@ async function runBoundedRepair(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(new ConnectorDerivedRepairTimeoutError(connectorId, timeoutMs)), timeoutMs);
   try {
-    await new Promise<void>((resolve, reject) => {
-      controller.signal.addEventListener("abort", () => reject(controller.signal.reason), { once: true });
-      run(controller.signal).then(() => resolve(), reject);
-    });
+    await run(controller.signal);
+  } catch (error) {
+    throw controller.signal.aborted ? controller.signal.reason : error;
   } finally {
     clearTimeout(timer);
   }
