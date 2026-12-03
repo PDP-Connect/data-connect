@@ -20,6 +20,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 interface ScopedTokenInfo {
   active?: boolean;
   exp?: number | null;
+  cache_expires_at?: number | null;
   inactive_reason?: string | null;
   [key: string]: unknown;
 }
@@ -41,15 +42,18 @@ export async function introspectOncePerScope<T extends ScopedTokenInfo>(
     return introspect(token);
   }
   let pending = scope.get(token) as Promise<T> | undefined;
-  if (!pending) {
+  // A token revoked during one assistant request keeps working until that
+  // request ends; the next request re-checks.
+  if (!pending || isStale(await pending, nowMs())) {
     pending = introspect(token);
     scope.set(token, pending);
   }
   // Each caller mutates its own copy (`active`, `inactive_reason`).
-  const info = structuredClone(await pending);
-  if (info.active && typeof info.exp === "number" && info.exp <= nowMs() / 1000) {
-    info.active = false;
-    info.inactive_reason = "grant_expired";
-  }
-  return info;
+  return structuredClone(await pending);
+}
+
+// `exp` and `cache_expires_at` are seconds, as `createRemoteIntrospector` reads them.
+function isStale(info: ScopedTokenInfo, nowMs: number): boolean {
+  const nowSeconds = nowMs / 1000;
+  return [info.exp, info.cache_expires_at].some((limit) => typeof limit === "number" && limit <= nowSeconds);
 }

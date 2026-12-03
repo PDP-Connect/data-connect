@@ -5,13 +5,13 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { introspectOncePerScope, runInIntrospectionScope } from "../server/request-introspection-scope.ts";
 
-type Info = { active: boolean; exp?: number; inactive_reason?: string };
+type Info = { active: boolean; cache_expires_at?: number; exp?: number; inactive_reason?: string };
 
-function countingIntrospector(exp?: number) {
+function countingIntrospector() {
   const calls: string[] = [];
   const introspect = (token: string): Promise<Info> => {
     calls.push(token);
-    return Promise.resolve({ active: true, ...(exp === undefined ? {} : { exp }) });
+    return Promise.resolve({ active: true });
   };
   return { calls, introspect };
 }
@@ -51,15 +51,26 @@ test("each caller gets its own copy of the result", async () => {
   });
 });
 
-test("a remembered result that has since expired is refused", async () => {
-  const { calls, introspect } = countingIntrospector(1000);
-  let nowMs = 999_000;
-  await runInIntrospectionScope(async () => {
-    assert.equal((await introspectOncePerScope("a", introspect, () => nowMs)).active, true);
-    nowMs = 1_000_000;
-    const expired = await introspectOncePerScope("a", introspect, () => nowMs);
-    assert.equal(expired.active, false);
-    assert.equal(expired.inactive_reason, "grant_expired");
-  });
-  assert.deepEqual(calls, ["a"]);
+test("a remembered result past its exp or cache_expires_at is introspected again", async () => {
+  for (const field of ["exp", "cache_expires_at"] as const) {
+    const calls: string[] = [];
+    const introspect = (token: string): Promise<Info> => {
+      calls.push(token);
+      return Promise.resolve(
+        calls.length === 1
+          ? { [field]: 1000, active: true }
+          : { active: false, inactive_reason: "token_expired" }
+      );
+    };
+    let nowMs = 999_000;
+    await runInIntrospectionScope(async () => {
+      assert.equal((await introspectOncePerScope("a", introspect, () => nowMs)).active, true);
+      nowMs = 1_000_000;
+      const second = await introspectOncePerScope("a", introspect, () => nowMs);
+      assert.deepEqual(second, { active: false, inactive_reason: "token_expired" });
+      // The fresh answer replaced the stale entry, so a third check reuses it.
+      await introspectOncePerScope("a", introspect, () => nowMs);
+    });
+    assert.deepEqual(calls, ["a", "a"], field);
+  }
 });

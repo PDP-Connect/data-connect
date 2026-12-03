@@ -382,10 +382,12 @@ export function mountRsHostedMcp(app: AppLike, ctx: MountRsHostedMcpContext): vo
     await sendWebResponse(res, response, { iconLink: productIconLinkHeader(resource) });
   }
 
-  // Resolves true when `middleware` called `next`, false when it answered the request itself.
+  // Resolves true when `middleware` called `next`, false when it answered the request itself,
+  // and rejects when it called `next(error)` (as the transport's chain runner does).
   function proceeds(middleware: Middleware, req: RouteRequest, res: RouteResponse): Promise<boolean> {
     return new Promise<boolean>((resolve, reject) => {
-      Promise.resolve(middleware(req, res, () => resolve(true))).then(() => resolve(false), reject);
+      const next = (error?: Error) => (error ? reject(error) : resolve(true));
+      Promise.resolve(middleware(req, res, next as () => void)).then(() => resolve(false), reject);
     });
   }
 
