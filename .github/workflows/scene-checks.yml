@@ -156,6 +156,11 @@ jobs:
           NEXT_TELEMETRY_DISABLED: "1"
         run: npm --prefix e2e run -s scenes -- doctor --build --human
 
+      # The ledger's source grounding (e2e/scenes/ledger/ground.ts) shells out to ripgrep, which
+      # the runner image does not carry.
+      - name: Install ripgrep
+        run: sudo apt-get install --yes --no-install-recommends ripgrep
+
       # The scenes' own tests: each check fires on a page made to break it, the outside-service
       # stand-ins, the port claims. The live ones need the build above and skip without it.
       - name: Test the scene tooling
