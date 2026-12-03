@@ -268,7 +268,7 @@ test("raw evidence is allowed in the technical view and flagged in the decision 
       await page.setContent(`<main><section class="rr-g-page" data-page-kind="${kind}"><h1>Request</h1><p>owner_local</p></section></main>`)
       await page.evaluate("globalThis.__name = globalThis.__name || ((f) => f)")
       const facts = await page.evaluate(pageChecks, true)
-      const findings = ownerChecks(facts, "owner_local", "/grants/approvals/request?technical=1")
+      const findings = ownerChecks(facts, "owner_local", "/apps/approvals/request?technical=1")
       assert.equal(findings.some(finding => finding.rule === "raw-code"), kind === "task")
     }
   } finally {

@@ -256,9 +256,9 @@ export const largeAccount = defineScene({
   pages: [
     { path: "/", name: "home", expect: "Shelves are ready for pickup" },
     { path: "/sources", name: "sources", expect: "GitHub can't sync in this version of DataConnect yet." },
-    { path: "/grants", name: "apps", expect: "Notebook Assistant" },
-    { path: "/audit", name: "activity", expect: "Notebook Assistant read" },
-    { path: "/grants/{grant:app-0}", name: "app-many-sources", expect: "Notebook Assistant" },
+    { path: "/apps", name: "apps", expect: "Notebook Assistant" },
+    { path: "/activity", name: "activity", expect: "Notebook Assistant read" },
+    { path: "/apps/{grant:app-0}", name: "app-many-sources", expect: "Notebook Assistant" },
     { path: "/explore", name: "explore", expect: "Explore" },
   ],
 })

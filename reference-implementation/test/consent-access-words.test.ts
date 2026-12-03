@@ -18,12 +18,12 @@ test("the console review, console picker and server pages use the shared approva
   const shared = await import("@pdpp/display");
   const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
   // The two programs that draw an approval: the server's own page and the console's ConsentScreen.
-  // The console review (/grants/approvals/<id>) draws a single request through ConsentScreen.
+  // The console review (/apps/approvals/<id>) draws a single request through ConsentScreen.
   const renderers = [
     "../server/routes/as-consent-ui-helpers.ts",
     "../../apps/console/src/components/consent-screen/consent-screen-client.tsx",
   ];
-  const review = "../../apps/console/src/app/(console)/grants/approvals/[approvalId]/approval-review.tsx";
+  const review = "../../apps/console/src/app/(console)/apps/approvals/[approvalId]/approval-review.tsx";
   assert.match(read(review), /<ConsentScreen\b/, "the console review draws the shared consent screen");
   const sharedImports = [
     "approvalLabels",
@@ -66,7 +66,7 @@ test("the console review, console picker and server pages use the shared approva
     }
   }
   // The purpose sentence and the account line are worded in one place for both programs.
-  const reviewModel = read("../../apps/console/src/app/(console)/grants/approvals/[approvalId]/review-consent-model.ts");
+  const reviewModel = read("../../apps/console/src/app/(console)/apps/approvals/[approvalId]/review-consent-model.ts");
   for (const [renderer, source, names] of [
     [renderers[0]!, read(renderers[0]!), ["approvalPurpose", "connectionAccountLabels"]],
     [renderers[1]!, read(renderers[1]!), ["approvalPurpose"]],

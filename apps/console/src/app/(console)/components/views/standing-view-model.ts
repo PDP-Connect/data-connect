@@ -4,11 +4,11 @@ import { sourceRecordCount } from "../../lib/source-record-count.ts";
 // SPDX-License-Identifier: Apache-2.0
 
 import { formatRelative, humanizeFieldLabel } from "@pdpp/display";
-import { appConnectionIds, appNamesByClientId, appSourceName, groupGrantAccessByApp, pendingApprovalAppName, UNKNOWN_APP_NAME } from "../../grants/app-access.ts";
-import { appAccessEndingSoon, appAccessLines, appReadableSourceCount, pendingClientLine } from "../../grants/app-access-words.ts";
-import { appReadsPhrase } from "../../grants/app-rows.tsx";
-import { formatAppLastRead, type AppAccess as ProjectedApp } from "../../grants/app-access.ts";
-import { DAMAGED_REQUEST_LINE } from "../../grants/damaged-request-words.ts";
+import { appConnectionIds, appNamesByClientId, appSourceName, groupGrantAccessByApp, pendingApprovalAppName, UNKNOWN_APP_NAME } from "../../apps/app-access.ts";
+import { appAccessEndingSoon, appAccessLines, appReadableSourceCount, pendingClientLine } from "../../apps/app-access-words.ts";
+import { appReadsPhrase } from "../../apps/app-rows.tsx";
+import { formatAppLastRead, type AppAccess as ProjectedApp } from "../../apps/app-access.ts";
+import { DAMAGED_REQUEST_LINE } from "../../apps/damaged-request-words.ts";
 import type {
   AppAccess,
   DatasetSummary,

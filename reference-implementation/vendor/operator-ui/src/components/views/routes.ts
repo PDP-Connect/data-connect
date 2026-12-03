@@ -14,19 +14,19 @@
  *
  * Clean owner-route topology (`redesign-owner-console-product-experience`
  * §10.B): the live console serves owner sections as clean top-level nouns:
- * root `/`, `/sources`, `/syncs`, `/audit`, `/explore`, `/grants`,
+ * root `/`, `/sources`, `/syncs`, `/activity`, `/explore`, `/apps`,
  * `/connect`, `/notifications`, `/schedules`, and clean deployment/admin nouns.
  * The removed legacy console prefix is intentionally not preserved as
  * redirects. The `/sandbox` mirror is deliberately unchanged: it keeps its
  * `/sandbox` base and its legacy
- * `records`/`runs`/`traces` folder segments, so `makeRoutes` takes an optional
- * segment override that defaults to the legacy names.
+ * `grants`/`records`/`runs`/`traces` folder segments, so `makeRoutes` takes an
+ * optional segment override that defaults to the legacy names.
  */
 
 export interface Routes {
   readonly basePath: string;
   connector: (id: string) => string;
-  /** `/grants/<id>` or `/sandbox/grants/<id>`. */
+  /** `/apps/<id>` or `/sandbox/grants/<id>`. */
   grant: (id: string) => string;
   /** Encoded peek query for the list `?peek=<id>` shortcut. */
   peek: (base: string, id: string, extra?: Record<string, string | undefined>) => string;
@@ -60,20 +60,21 @@ export interface Routes {
 }
 
 /**
- * The three owner-route segments whose clean console route differs from the
+ * The four owner-route segments whose clean console route differs from the
  * legacy physical folder / sandbox mirror segment. `Sources` serves at
  * `sources` in the console but keeps `records` in the sandbox, etc.
  */
 export interface RouteSegments {
+  grants: string;
   records: string;
   runs: string;
   traces: string;
 }
 
-const LEGACY_SEGMENTS: RouteSegments = { records: "records", runs: "runs", traces: "traces" };
+const LEGACY_SEGMENTS: RouteSegments = { grants: "grants", records: "records", runs: "runs", traces: "traces" };
 
 /** Clean owner-route segment names for the live console. */
-export const CONSOLE_SEGMENTS: RouteSegments = { records: "sources", runs: "syncs", traces: "audit" };
+export const CONSOLE_SEGMENTS: RouteSegments = { grants: "apps", records: "sources", runs: "syncs", traces: "activity" };
 
 /** The live console owner routes are clean top-level nouns off root. */
 export const CONSOLE_BASE_PATH = "";
@@ -87,7 +88,7 @@ function makeRoutes(basePath: string, opts: { overview?: string; segments?: Rout
   return {
     basePath,
     connector: (id) => `${basePath}/${seg.records}/${enc(id)}`,
-    grant: (id) => `${basePath}/grants/${enc(id)}`,
+    grant: (id) => `${basePath}/${seg.grants}/${enc(id)}`,
     peek: (base, id, extra) => {
       const params = new URLSearchParams();
       if (extra) {
@@ -110,7 +111,7 @@ function makeRoutes(basePath: string, opts: { overview?: string; segments?: Rout
       deviceExporters: `${basePath}/device-exporters`,
       eventSubscriptions: `${basePath}/event-subscriptions`,
       explore: `${basePath}/explore`,
-      grants: `${basePath}/grants`,
+      grants: `${basePath}/${seg.grants}`,
       notifications: `${basePath}/notifications`,
       overview,
       records: `${basePath}/${seg.records}`,
@@ -127,13 +128,13 @@ function makeRoutes(basePath: string, opts: { overview?: string; segments?: Rout
 
 /**
  * Live console owner routes: clean top-level nouns off root, with
- * Sources/Syncs/Audit segments. The overview is `/`.
+ * Apps/Sources/Syncs/Activity segments. The overview is `/`.
  */
 export const dashboardRoutes: Routes = makeRoutes(CONSOLE_BASE_PATH, { segments: CONSOLE_SEGMENTS });
 
 /**
  * Sandbox routes resolve to `/sandbox/*` and keep the legacy
- * `records`/`runs`/`traces` folder segments. The overview is `/sandbox` itself:
+ * `grants`/`records`/`runs`/`traces` folder segments. The overview is `/sandbox` itself:
  * the sandbox entrypoint is the mock-owner dashboard, not a separate launcher.
  */
 export const sandboxRoutes: Routes = makeRoutes("/sandbox");

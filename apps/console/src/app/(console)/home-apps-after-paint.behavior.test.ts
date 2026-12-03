@@ -30,7 +30,7 @@ const refClient = {
   listOwnerIssuedClients: async () => list(),
 };
 mock.module(new URL("./lib/ref-client.ts", import.meta.url).href, { exports: refClient });
-mock.module(new URL("./grants/load-apps.ts", import.meta.url).href, { exports: {
+mock.module(new URL("./apps/load-apps.ts", import.meta.url).href, { exports: {
   loadApps: async (_demo: unknown, reads: { appAccess?: Promise<unknown>; approvals?: Promise<unknown> }) => {
     // Mirrors the real loadApps: it reads for itself only what the caller did not hand it.
     await (reads.appAccess ?? refClient.listAppAccess()); await (reads.approvals ?? liveSource.listPendingApprovals());
@@ -48,7 +48,7 @@ mock.module("@pdpp/operator-ui/explore/explore-data-assembler", { exports: { pre
 mock.module(new URL("./components/recordroom-shell-with-palette.tsx", import.meta.url).href, { exports: { RecordroomShellWithPalette: ({ children }: { children: React.ReactNode }) => React.createElement("div", null, children) } });
 
 const demoInputs = import("./components/views/standing-demo-data.ts");
-const HREFS = { addSource: "/sources/add", approval: (id: string) => `/a/${id}`, connect: "/connect", deployment: "/d", deploymentTokens: "/d/t", grant: (id: string) => `/grants/${id}`, grants: "/grants", source: (id: string) => `/sources/${id}`, sources: "/sources" };
+const HREFS = { addSource: "/sources/add", approval: (id: string) => `/a/${id}`, connect: "/connect", deployment: "/d", deploymentTokens: "/d/t", grant: (id: string) => `/apps/${id}`, grants: "/apps", source: (id: string) => `/sources/${id}`, sources: "/sources" };
 const page = import("./page.tsx");
 
 async function reset() {

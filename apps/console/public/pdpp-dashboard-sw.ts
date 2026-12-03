@@ -62,9 +62,9 @@ const PDPP_RUNS_URL = "/syncs";
 const PDPP_ALLOWED_URL_PREFIXES = [
   "/sources",
   "/syncs",
-  "/audit",
+  "/activity",
   "/explore",
-  "/grants",
+  "/apps",
   "/connect",
   "/notifications",
   "/schedules",

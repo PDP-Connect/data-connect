@@ -3710,7 +3710,7 @@ export async function renderHostedMcpSourceSelection(
       // the only granularity the product delivers: `POST
       // /grants/:grantId/revoke` exists and is proxied, but no UI calls it —
       // the only revoke control that ships is the all-or-nothing package
-      // cascade at `/grants/packages/:packageId`. The page previously
+      // cascade at `/apps/packages/:packageId`. The page previously
       // promised "you can revoke any source you approve here later", which is
       // the promise that makes "yes" feel safe and which the owner cannot
       // actually act on. Saying less, truthfully, beats a reversibility

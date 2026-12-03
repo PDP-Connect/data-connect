@@ -42,7 +42,7 @@ mock.module("../../lib/ref-client.ts", {
     }] }),
   },
 });
-mock.module("../../grants/load-source-names.ts", {
+mock.module("../../apps/load-source-names.ts", {
   namedExports: { loadSourceNames: async () => new Map() },
 });
 

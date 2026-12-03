@@ -220,7 +220,7 @@ async function renderPackageApproveHtml(
           // is not deliverable. `POST /grants/:grantId/revoke` exists and the
           // console proxies it, but no UI calls it — the only revoke control
           // that ships is the all-or-nothing package cascade at
-          // `/grants/packages/:packageId`. Reversibility is what makes "yes"
+          // `/apps/packages/:packageId`. Reversibility is what makes "yes"
           // feel safe, so promising a granularity the owner cannot reach is
           // worse than saying less.
           body: "Access is ready; you can close this page and go back to the app, or stop this app reading your data later in DataConnect.",

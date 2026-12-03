@@ -371,7 +371,7 @@ export const pageScenes = [
   defineScene({
     id: "apps-none",
     journey: "apps",
-    pages: [{ expect: "Apps", path: "/grants" }],
+    pages: [{ expect: "Apps", path: "/apps" }],
     step: 1,
     steps: [],
     title: "Apps that can read: none",
@@ -379,7 +379,7 @@ export const pageScenes = [
   defineScene({
     id: "apps-one-app",
     journey: "apps",
-    pages: [{ expect: "Scene Assistant", path: "/grants" }],
+    pages: [{ expect: "Scene Assistant", path: "/apps" }],
     step: 3,
     steps: [steam("a", steamRun(2)), { grant: { as: "g", client: "Scene Assistant", source: "steam", streams: ["owned_games", "profile"] } }],
     title: "Apps that can read: one app with access to Steam, granted through the real consent flow",
@@ -387,7 +387,7 @@ export const pageScenes = [
   defineScene({
     id: "apps-access-revoked",
     journey: "apps",
-    pages: [{ expect: "Scene Assistant", path: "/grants" }],
+    pages: [{ expect: "Scene Assistant", path: "/apps" }],
     step: 4,
     steps: [steam("a", steamRun(2)), { grant: { as: "g", client: "Scene Assistant", source: "steam", streams: ["owned_games"] } }, { revokeGrant: "g" }],
     title: "Apps that can read: the owner revoked an app's access",

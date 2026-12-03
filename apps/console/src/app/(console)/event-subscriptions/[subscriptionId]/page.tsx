@@ -11,7 +11,7 @@ import {
   listGrants,
   listOwnerIssuedClients,
 } from "../../lib/ref-client.ts"
-import { appNamesByClientId } from "../../grants/app-access.ts"
+import { appNamesByClientId } from "../../apps/app-access.ts"
 import { WebhookDetail } from "../webhook-view.tsx"
 export const dynamic = "force-dynamic"
 export default async function WebhookPage({

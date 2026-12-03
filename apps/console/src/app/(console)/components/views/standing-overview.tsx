@@ -14,7 +14,7 @@ import { NeedActionLink, NeedListRow, NeedsYou, type NeedEntry } from "../needs-
 import { Row, RowGroup } from "../row.tsx";
 import { sourceRecordCountLabel } from "../../lib/source-record-count.ts";
 import { ListPage } from "../page-kinds.tsx";
-import { appHomeReadingLine } from "../../grants/app-access-words.ts";
+import { appHomeReadingLine } from "../../apps/app-access-words.ts";
 import { SourceStatusText } from "../source-status-text.tsx";
 import { homeFullAccessLine } from "./home-copy.ts";
 import type { HistorySource } from "../../history/source-names.ts";

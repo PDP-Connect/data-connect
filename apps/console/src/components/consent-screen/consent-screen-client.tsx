@@ -639,7 +639,7 @@ export function ConsentUnavailable({
         intro={expiredReview ? <span className="wrap-anywhere">Ask {expiredReview.appName} to try again.</span> : kind === "expired" ? "Go back to the app and connect again." : undefined}
         submit={
           expiredReview ? <BackToApps /> : kind === "answered" ? (
-            <a className={buttonClass({ tone: "outlined" })} href="/grants">See your apps</a>
+            <a className={buttonClass({ tone: "outlined" })} href="/apps">See your apps</a>
           ) : kind === "error" ? (
             <Button tone="outlined" onClick={retry} type="button">
               Try again
@@ -1224,7 +1224,7 @@ function GrantExpiryControls({ choice, setChoice, expiry, setExpiry, options }: 
 }
 
 function BackToApps() {
-  return <a className={buttonClass({ tone: "outlined" })} href="/grants">Apps</a>;
+  return <a className={buttonClass({ tone: "outlined" })} href="/apps">Apps</a>;
 }
 
 export function ConsentFinished({ appName, allowed, reopened }: {

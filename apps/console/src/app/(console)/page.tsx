@@ -10,8 +10,8 @@ import { presentTimelineRecords } from "@pdpp/operator-ui/explore/explore-data-a
 import { loadHomeSourcePages } from "./lib/home-source-pages.ts";
 import { kindSentencesFor } from "./lib/kind-sentence.ts";
 import { historySourcesOf } from "./history/source-names.ts";
-import { loadApps } from "./grants/load-apps.ts";
-import type { AppAccess as ProjectedApp } from "./grants/app-access.ts";
+import { loadApps } from "./apps/load-apps.ts";
+import type { AppAccess as ProjectedApp } from "./apps/app-access.ts";
 import { DayCut } from "./history/day-cut-client.tsx";
 import { DAY_COOKIE, TIME_ZONE_COOKIE, personOffsetAt, reportedPersonClock } from "./history/day-cut.ts";
 // Copyright The PDP-Connect Contributors
@@ -52,7 +52,7 @@ export const dynamic = "force-dynamic";
 
 const HREFS: HomeHrefs = {
   addSource: "/sources/add",
-  approval: (id) => `/grants/approvals/${encodeURIComponent(id)}`,
+  approval: (id) => `/apps/approvals/${encodeURIComponent(id)}`,
   connect: "/connect",
   deployment: dashboardRoutes.section.deployment,
   deploymentTokens: dashboardRoutes.section.deploymentTokens,

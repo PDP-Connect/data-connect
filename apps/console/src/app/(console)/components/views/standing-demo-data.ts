@@ -1,4 +1,4 @@
-import { buildAppPractice } from "../../grants/app-practice.ts";
+import { buildAppPractice } from "../../apps/app-practice.ts";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
