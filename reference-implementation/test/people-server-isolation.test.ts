@@ -344,7 +344,7 @@ test("every server manifest entry has a person-isolation outcome and red can onl
   assert.ok(Object.values(allowedUnproven).every((reason) => reason.trim()), "every unproven control needs a reason");
   const findings = [...expectedRows, ...expectedGreenRows];
   assert.ok(findings.every(({ evidence, kind }) => evidence.trim() && (kind === "content" || kind === "existence")));
-  assert.equal(findings.length, 56, "keep every reviewed finding for this backend");
+  assert.equal(findings.length, 61, "keep every reviewed finding for this backend");
   assert.equal(new Set(findings.map(({ key }) => key)).size, findings.length, "no duplicate findings");
   const rows: IsolationRow[] = [];
   for (const key of serverKeys) {

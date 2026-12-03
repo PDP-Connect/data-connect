@@ -125,24 +125,36 @@
 		},
 		"AS GET /_ref/app-history": {
 			"class": "person",
-			"evidence": "read",
-			"reason": "Reads the caller's own history: the route keys on getOwnerSubjectId (test/ref-app-history.test.ts, 'recent app reads use the signed-in subject').",
-			"result": "claimed_not_tested",
-			"readAuthority": "pending:S2"
+			"evidence": "isolation",
+			"reason": "The isolation fixture seeds A and B with distinct app history and grants. A sees its own seeded data, while B’s data and unknown selectors remain absent.",
+			"result": "green_guard",
+			"readAuthority": "pending:S2",
+			"test": {
+				"file": "test/people-server-isolation.test.ts",
+				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+			}
 		},
 		"AS GET /_ref/app-history/last-read": {
 			"class": "person",
-			"evidence": "read",
-			"reason": "Reads the caller's own history: the route keys on getOwnerSubjectId (test/ref-app-history.test.ts, 'recent app reads use the signed-in subject').",
-			"result": "claimed_not_tested",
-			"readAuthority": "pending:S2"
+			"evidence": "isolation",
+			"reason": "The isolation fixture seeds A and B with distinct app history and grants. A sees its own seeded data, while B’s data and unknown selectors remain absent.",
+			"result": "green_guard",
+			"readAuthority": "pending:S2",
+			"test": {
+				"file": "test/people-server-isolation.test.ts",
+				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+			}
 		},
 		"AS GET /_ref/app-history/records": {
 			"class": "person",
-			"evidence": "read",
-			"reason": "Reads the caller's own history: the route keys on getOwnerSubjectId (test/ref-app-history.test.ts, 'recent app reads use the signed-in subject').",
-			"result": "claimed_not_tested",
-			"readAuthority": "pending:S2"
+			"evidence": "isolation",
+			"reason": "The isolation fixture seeds A and B with distinct app history and grants. A sees its own seeded data, while B’s data and unknown selectors remain absent.",
+			"result": "green_guard",
+			"readAuthority": "pending:S2",
+			"test": {
+				"file": "test/people-server-isolation.test.ts",
+				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+			}
 		},
 		"AS GET /_ref/approvals": {
 			"class": "person",
@@ -873,10 +885,14 @@
 		},
 		"AS POST /_ref/app-access/remove": {
 			"class": "person",
-			"evidence": "read",
-			"reason": "Removes an app's access under the caller's own subject (getOwnerSubjectId), so it never reaches another person's grants.",
-			"result": "claimed_not_tested",
-			"readAuthority": "pending:S2"
+			"evidence": "isolation",
+			"reason": "The isolation fixture seeds A and B with distinct app history and grants. A sees its own seeded data, while B’s data and unknown selectors remain absent.",
+			"result": "green_guard",
+			"readAuthority": "pending:S2",
+			"test": {
+				"file": "test/people-server-isolation.test.ts",
+				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+			}
 		},
 		"AS POST /_ref/cimd-client-documents": {
 			"class": "person",
@@ -1459,10 +1475,14 @@
 		},
 		"AS POST /oauth/owner_bearer": {
 			"class": "person",
-			"evidence": "read",
-			"reason": "Mints a bearer for the signed-in person only: the subject comes from ownDataOwner(req) behind requireReadAuthority (as-device-ui.ts).",
-			"result": "claimed_not_tested",
-			"readAuthority": "function"
+			"evidence": "isolation",
+			"reason": "The isolation fixture seeds A and B with distinct app history and grants. A sees its own seeded data, while B’s data and unknown selectors remain absent.",
+			"result": "green_guard",
+			"readAuthority": "function",
+			"test": {
+				"file": "test/people-server-isolation.test.ts",
+				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+			}
 		},
 		"AS POST /oauth/par": {
 			"evidence": "read",

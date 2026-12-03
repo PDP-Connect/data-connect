@@ -155,6 +155,7 @@ async function targets(world: PeopleWorld, personId: PersonId, template: string)
   const p = world.people[personId];
   const client = actAs(world, personActor(world, personId));
   const ids: Record<string, string> = {
+    appClientId: p.app.clientId,
     connectionId: p.connectionId,
     connectorId: p.connectorId,
     connectorInstanceId: p.connectionId,
@@ -180,6 +181,28 @@ async function targets(world: PeopleWorld, personId: PersonId, template: string)
     p.runs.finished,
     `private to ${personId.toLowerCase()}`,
   ];
+  if (template.startsWith("/_ref/app-history")) {
+    const historyFixtureKey = template.replace(/[^A-Za-z0-9]/g, "_");
+    await emitSpineEvent({
+      actor_type: "client",
+      client_id: p.app.clientId,
+      data: {
+        query_shape: "search",
+        record_count: 1,
+        records_sample: [{ connection_id: p.connectionId, record_id: `history-record-${personId}`, stream: "messages" }],
+        requested_connection_id: p.connectionId,
+      },
+      event_id: `people-isolation-app-history-${historyFixtureKey}-${personId}`,
+      event_type: "disclosure.served",
+      grant_id: p.app.grantId,
+      occurred_at: "2026-12-03T00:00:00.000Z",
+      source_id: p.connectionId,
+      source_kind: "connector",
+      subject_id: p.subject,
+      stream_id: "messages",
+      trace_id: `people-isolation-app-history-trace-${historyFixtureKey}-${personId}`,
+    });
+  }
   if (template === "/device" || template.startsWith("/device/")) {
     const pending = await client.as("/oauth/device_authorization", {
       body: { client_id: "pdpp_cli", login_hint: SIGN_IN_NAMES[personId] },
@@ -407,6 +430,13 @@ function request(
   if (template === "/_ref/dataset/size") {
     query.set("grain", "connection");
   }
+  if (template === "/_ref/app-history" || template === "/_ref/app-history/last-read") {
+    query.set("first", "2020-01-01");
+    query.set("last", "2099-01-01");
+  }
+  if (template === "/_ref/app-history/records") {
+    query.set("grant_ids", select(ids.grantId));
+  }
   if (template === "/_ref/connectors") {
     query.set("limit", "10");
   }
@@ -432,6 +462,20 @@ function request(
   }
   if (template.includes("/state") && method === "PUT") {
     body = { state: { cursor: "isolation" } };
+  }
+  if (template === "/_ref/app-access/remove") {
+    body = {
+      client_ids: [ids.appClientId],
+      source: {
+        kind: "connector",
+        id: p.connectorId,
+        connector_id: p.connectorId,
+        connection_id: select(p.connectionId),
+      },
+    };
+  }
+  if (template === "/oauth/owner_bearer") {
+    body = { client_id: "dataconnect-console" };
   }
   // This backend registers a synthetic target without launching a browser.
   if (template === "/_ref/dev/playground/session") {
