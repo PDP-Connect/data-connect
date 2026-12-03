@@ -2402,6 +2402,63 @@ if (POSTGRES_URL) {
       closeDb();
     }
   });
+  test("the trace list pages through ids tied at the boundary in the database's order, mixed case and non-ASCII included", async () => {
+    const scenario = `scn_tie_order_${Date.now()}_${Math.floor(Math.random() * 1e6)}`;
+    initDb(":memory:");
+    await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL });
+    // Ids that JavaScript's localeCompare and a database collation order differently (under C: "Z" < "_" < "a" < "é"; under
+    // a locale: "_" < "a" < "Z" < "é"), all with one newest time far in the future so they tie at the head.
+    const ids = ["Zeta", "alpha", "Bravo", "élan", "zulu", "Ärger", "_under", "Alpha", "ZETA"];
+    try {
+      await postgresQuery(
+        `INSERT INTO spine_events (event_id, event_type, occurred_at, recorded_at, scenario_id, trace_id, actor_type, actor_id,
+           object_type, object_id, status, data_json, version)
+         SELECT $2 || '_' || id || '_' || e, 'run.progress_reported', '2999-06-01T00:00:00.000Z', '2999-06-01T00:00:00.000Z', $2, id,
+           'runtime', 'rt', 'run', 'o', 'in_progress', '{}'::jsonb, 'reference.spine.v1'
+         FROM unnest($1::text[]) id CROSS JOIN generate_series(1, 2) e`,
+        [ids, scenario]
+      );
+      // The order every page after the first uses: newest first, ties by id under the database's collation.
+      const oracle = (
+        await postgresQuery<{ id: string }>(
+          `SELECT trace_id AS id FROM spine_events WHERE trace_id IS NOT NULL
+           GROUP BY trace_id ORDER BY MAX(occurred_at) DESC, trace_id ASC LIMIT ${ids.length}`
+        )
+      ).rows.map((row) => row.id);
+      assert.deepEqual([...oracle].sort(), [...ids].sort(), "the tied ids are the newest ones");
+
+      const paged: string[] = [];
+      let cursor: string | null = null;
+      for (let page = 0; page < ids.length + 2; page += 1) {
+        const result: Awaited<ReturnType<typeof listSpineCorrelations>> = await listSpineCorrelations(
+          "trace",
+          cursor ? { cursor, limit: 1 } : { limit: 1 }
+        );
+        for (const summary of result.summaries) {
+          paged.push(String(summary.id ?? summary.trace_id));
+        }
+        if (!(result.hasMore && result.nextCursor)) {
+          break;
+        }
+        cursor = result.nextCursor;
+      }
+      assert.deepEqual(paged.slice(0, ids.length), oracle, "limit 1 pages return every tied id, in the database's order");
+
+      // The first page alone, at several limits, is the head of that same order.
+      for (const limit of [1, 2, 3, 5]) {
+        const first = await listSpineCorrelations("trace", { limit });
+        assert.deepEqual(
+          first.summaries.map((summary) => String(summary.id ?? summary.trace_id)),
+          oracle.slice(0, limit),
+          `first page, limit ${limit}`
+        );
+      }
+    } finally {
+      await postgresQuery("DELETE FROM spine_events WHERE scenario_id = $1", [scenario]);
+      await closePostgresStorage();
+      closeDb();
+    }
+  });
 } else {
   test("postgres runtime storage behavior (skipped: PDPP_TEST_POSTGRES_URL unset)", {
     skip: true,

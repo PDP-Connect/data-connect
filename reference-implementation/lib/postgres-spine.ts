@@ -1124,14 +1124,6 @@ function hasOnlyFirstPageRecentFilters(filters: SpineCorrelationFilters): boolea
   );
 }
 
-function compareSummaryRows(a: SummaryAggregate, b: SummaryAggregate): number {
-  const lastAt = String(b.last_at || "").localeCompare(String(a.last_at || ""));
-  if (lastAt !== 0) {
-    return lastAt;
-  }
-  return String(a.id || "").localeCompare(String(b.id || ""));
-}
-
 interface RecentCorrelationScanRow {
   readonly id: string;
   readonly last_at: string;
@@ -1152,16 +1144,13 @@ function recentCorrelationScanWidths(
 }
 
 /**
- * The newest `limit + 1` correlation ids, found by widening one index-ordered scan of the newest rows instead of
- * paging it. Returns each id with its newest event time, including every id tied with the (limit + 1)th, so the
- * caller orders ties itself.
+ * Candidates for the newest `limit + 1` correlation ids, found by widening one index-ordered scan of the newest rows
+ * instead of paging it: every id whose newest event is at or after the (limit + 1)th newest time, so every id tied
+ * with the (limit + 1)th is included. It does not order them; the caller's SQL does (see
+ * listRecentCorrelationAggregates).
  */
-async function scanRecentCorrelationRows(
-  column: CorrelationColumn,
-  limit: number,
-  base?: number
-): Promise<Map<string, string>> {
-  let found = new Map<string, string>();
+async function scanRecentCorrelationRows(column: CorrelationColumn, limit: number, base?: number): Promise<string[]> {
+  let found: string[] = [];
   for (const width of recentCorrelationScanWidths(limit, base)) {
     const result = await postgresQuery<RecentCorrelationScanRow>(
       `WITH batch AS (
@@ -1184,9 +1173,9 @@ async function scanRecentCorrelationRows(
     );
     const first = result.rows[0];
     if (!first) {
-      return new Map();
+      return [];
     }
-    found = new Map(result.rows.map((row) => [row.id, row.last_at]));
+    found = result.rows.map((row) => row.id);
     // Every row was read, or fewer rows exist than the width: nothing older can change the answer.
     if (width === null || first.scanned < width) {
       return found;
@@ -1200,34 +1189,38 @@ async function scanRecentCorrelationRows(
   return found;
 }
 
-/** `base` is the first tier's width; tests pass a small one to reach every tier. */
+/**
+ * The newest `limit + 1` ids with their totals, in the order every other page of this list uses: `last_at DESC, id ASC`
+ * under the database's own collation, the same as the keyset cursor's `id > cursor`. The order and the cut are made by
+ * the aggregate statement, never re-sorted here: JavaScript's `localeCompare` and PostgreSQL's collation disagree on
+ * mixed-case and non-ASCII ids, and a tie sliced in one order and continued in the other loses an id between pages.
+ *
+ * Consistency: the scan tiers and this aggregate are separate statements, so an event written between them can move
+ * an id into or out of the page, and the totals are those at the aggregate's moment. The list never mixes pages from
+ * one moment with another's: each page is read afresh, as before this scan existed (the old paging used up to one
+ * statement per 1,000 rows, a wider window).
+ *
+ * `base` is the first tier's width; tests pass a small one to reach every tier.
+ */
 export async function listRecentCorrelationAggregates(
   column: CorrelationColumn,
   limit: number,
   base?: number
 ): Promise<CorrelationAggregateRow[]> {
-  const seen = await scanRecentCorrelationRows(column, limit, base);
-
-  // The original aggregate uses PostgreSQL collation for id ties.
-  const orderedIds = [...seen.entries()]
-    .map(([id, last_at]) => ({ id, last_at }))
-    .sort(compareSummaryRows)
-    .slice(0, limit + 1)
-    .map((row) => row.id);
-  if (orderedIds.length === 0) {
+  const candidates = await scanRecentCorrelationRows(column, limit, base);
+  if (candidates.length === 0) {
     return [];
   }
-  const placeholders = orderedIds.map((_, i) => `$${i + 1}`).join(", ");
   const aggregate = await postgresQuery<CorrelationAggregateRow>(
     `SELECT ${column} AS id, MIN(occurred_at) AS first_at, MAX(occurred_at) AS last_at, COUNT(*)::int AS event_count
      FROM spine_events
-     WHERE ${column} IN (${placeholders})
-     GROUP BY ${column}`,
-    orderedIds
+     WHERE ${column} = ANY($1::text[])
+     GROUP BY ${column}
+     ORDER BY last_at DESC, id ASC
+     LIMIT $2`,
+    [candidates, limit + 1]
   );
-  const byId = new Map(aggregate.rows.map((row) => [row.id, row]));
-  const rows = orderedIds.map((id) => byId.get(id)).filter(isPresent);
-  return rows.sort(compareSummaryRows);
+  return aggregate.rows;
 }
 
 const SPINE_INSERT_EVENT_SQL = `INSERT INTO spine_events (
