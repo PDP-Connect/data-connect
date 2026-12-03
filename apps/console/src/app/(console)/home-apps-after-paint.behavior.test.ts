@@ -7,7 +7,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { JSDOM } from "jsdom";
 Object.assign(globalThis, { React });
 mock.module("server-only", { exports: {} });
-mock.module("next/headers", { exports: { cookies: async () => ({ get: (name: string) => name === "dc-setup-skipped" ? { value: "1" } : undefined }) } });
+// Most tests run as a person who skipped setup. The setup tests below run as one who never did, which is what an owner who just opened Home is.
+let setupSkipped = true;
+mock.module("next/headers", { exports: { cookies: async () => ({ get: (name: string) => name === "dc-setup-skipped" && setupSkipped ? { value: "1" } : undefined }) } });
 
 // Each test sets what the server answers and which apps read stays open until `release()`.
 let sources: unknown[] = [];
@@ -16,6 +18,7 @@ let appsFail = false;
 let appAccessReads = 0;
 let approvalReads = 0;
 let appNames: string[] = [];
+let sourceReadFails = false;
 const list = () => ({ data: [], has_more: false });
 const liveSource = {
   getDatasetSummary: async () => null,
@@ -38,7 +41,7 @@ mock.module(new URL("./grants/load-apps.ts", import.meta.url).href, { exports: {
   },
 } });
 mock.module(new URL("./components/connector-summary-page.tsx", import.meta.url).href, { exports: {
-  loadConnectorSummaryPage: async () => ({ kind: "ok", items: sources, hasMore: false }),
+  loadConnectorSummaryPage: async () => sourceReadFails ? { kind: "error", message: "Could not load this page." } : { kind: "ok", items: sources, hasMore: false },
 } });
 mock.module(new URL("./sources/add/add-source-catalog-read.ts", import.meta.url).href, { exports: { readAddSourceCatalog: async () => ({ catalog: [], catalogTransientlyUnavailable: false, existingConnectionIds: {}, lifecycleFor: () => null }) } });
 mock.module(new URL("./history/day-cut-client.tsx", import.meta.url).href, { exports: { DayCut: () => null } });
@@ -55,7 +58,7 @@ async function reset() {
   const { buildDemoInputs } = await demoInputs;
   sources = buildDemoInputs("calm", HREFS).sourcePage.sources;
   appsFail = false; appAccessReads = 0; approvalReads = 0; appNames = [];
-  appsGate = Promise.resolve();
+  appsGate = Promise.resolve(); setupSkipped = true; sourceReadFails = false;
 }
 function gateApps() {
   let release!: () => void;
@@ -196,4 +199,77 @@ test("a failed apps read offers no primary button", async () => {
   await reset(); appsFail = true;
   const html = await appsHtml(await Page({ searchParams: Promise.resolve({}) }));
   assert.equal((html.match(FILLED_LINK) ?? []).length, 0);
+});
+
+// Home is the "Set up DataConnect" page only for a person with no data source: with one it is Today, apps or none.
+async function homeBody(options: { apps: number; fail?: boolean }) {
+  const { default: Page } = await page;
+  await reset(); setupSkipped = false;
+  appNames = Array.from({ length: options.apps }, (_, index) => `Assistant ${index}`);
+  appsFail = options.fail === true;
+  const result: any = await Page({ searchParams: Promise.resolve({}) });
+  return { result, body: standing(result) };
+}
+async function homeSetupType() { return (await import("./components/views/home-setup.tsx")).HomeSetup; }
+async function standingOverviewType() { return (await import("./components/views/standing-overview.tsx")).StandingOverview; }
+
+test("a person with data sources and 44 apps sees Today, never Set up DataConnect", async () => {
+  const { body } = await homeBody({ apps: 44 });
+  assert.notEqual(body.type, await homeSetupType(), "Home showed the setup block to a person whose assistants already read their data");
+  assert.equal(body.type, await standingOverviewType());
+});
+
+test("a person with data sources and no apps sees Today; the connect button waits in the Apps section until the read arrives", async () => {
+  const { result, body } = await homeBody({ apps: 0 });
+  assert.notEqual(body.type, await homeSetupType());
+  const html = await appsHtml(result);
+  assert.match(html, /No app can read your data yet\./);
+  assert.match(html, /href="\/connect"[^>]*>Connect your assistant</);
+});
+
+test("while the apps read is pending, a person with data sources sees Today and only the Apps section's reserved space", async () => {
+  const { default: Page } = await page;
+  await reset(); setupSkipped = false; appNames = ["Atlas"];
+  const release = gateApps();
+  const result = await Page({ searchParams: Promise.resolve({}) });
+  try {
+    const body = standing(result);
+    assert.notEqual(body.type, await homeSetupType());
+    const pending = renderToStaticMarkup(body.props.appsSlot.props.fallback);
+    assert.match(pending, /Checking app access…/);
+    assert.doesNotMatch(pending, /No app can read your data yet|Connect your assistant/);
+  } finally { release(); }
+});
+
+test("a failed apps read, for a person with data sources, is Today with the couldn't-read line", async () => {
+  const { result, body } = await homeBody({ apps: 0, fail: true });
+  assert.notEqual(body.type, await homeSetupType());
+  assert.match(await appsHtml(result), /Couldn’t check app access\./);
+});
+
+test("with no data source the setup page still shows, with the apps read first", async () => {
+  const { default: Page } = await page;
+  await reset(); setupSkipped = false; sources = [];
+  const result: any = await Page({ searchParams: Promise.resolve({}) });
+  assert.equal(standing(result).type, await homeSetupType());
+});
+
+test("a failed data source read shows Today and the source error without waiting for the slow apps read", async () => {
+  const { default: Page } = await page;
+  await reset(); setupSkipped = false; sourceReadFails = true; appNames = ["Atlas"];
+  const release = gateApps();
+  let settled = false;
+  const pending = Page({ searchParams: Promise.resolve({}) }).then((value) => { settled = true; return value; });
+  await new Promise((resolve) => setImmediate(resolve));
+  try {
+    assert.equal(settled, true, "the source error waited for the apps reads");
+    const body = standing(await pending);
+    assert.equal(body.type, await standingOverviewType());
+    assert.ok(body.props.appsSlot, "the Apps section streams after the first paint");
+    assert.equal(body.props.data.dataSourceError, true);
+    // The part of Today that is ready: its heading and the source error, with the streamed parts left out.
+    const html = renderToStaticMarkup(React.createElement(body.type, { ...body.props, appsSlot: undefined, recordsSlot: undefined }));
+    assert.match(html, /Today/);
+    assert.match(html, /Couldn’t load data sources\./);
+  } finally { release(); }
 });
