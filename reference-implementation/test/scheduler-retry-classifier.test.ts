@@ -87,7 +87,7 @@ test("shouldRetryRunFailure is false for every non-retryable failure_reason", ()
 
 test("shouldRetryRunFailure is false for every non-retryable terminal_reason", () => {
   for (const reason of NON_RETRYABLE_TERMINAL_REASONS) {
-    assert.equal(shouldRetryRunFailure({ terminal_reason: reason }), false, reason);
+    assert.equal(shouldRetryRunFailure({ terminal_reason: reason as never }), false, reason);
   }
 });
 
@@ -109,7 +109,7 @@ test("shouldRetryRunFailure honors an explicit runtime retryability verdict", ()
   assert.equal(
     shouldRetryRunFailure({
       runtime_retryable: true,
-      terminal_reason: "authentication_error",
+      terminal_reason: "permission_error",
     }),
     false
   );

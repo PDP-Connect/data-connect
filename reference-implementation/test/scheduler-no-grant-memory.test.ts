@@ -7,7 +7,7 @@
 // separate runtime feature and stay.
 //
 // This file proves the removed path cannot come back unnoticed: the types no longer admit it, and a run that somehow
-// ends with a grant-like reason is recorded as a plain failure, never skipped or disabled.
+// ends with a grant-like reason is recorded as a plain, final failure: never skipped, never retried, no schedule disabled.
 
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -40,12 +40,12 @@ test("the scheduler's types no longer admit grant reasons or a per-schedule gran
   assert.equal(schedule.connectorId, "c");
 });
 
-test("a grant-like reason is not special to the retry classifier", () => {
+test("a refused grant is final to the retry classifier: never retried, in either reason field", () => {
   for (const reason of GRANT_REASONS) {
-    const grantLike = shouldRetryRunFailure({ terminal_reason: reason } as never);
-    const unknown = shouldRetryRunFailure({ terminal_reason: "some_unlisted_reason" } as never);
-    assert.equal(grantLike, unknown, `${reason} must be treated like any other unlisted reason`);
+    assert.equal(shouldRetryRunFailure({ terminal_reason: reason } as never), false, `${reason} as terminal_reason`);
+    assert.equal(shouldRetryRunFailure({ failure_reason: reason }), false, `${reason} as failure_reason`);
   }
+  assert.equal(shouldRetryRunFailure({ failure_reason: "some_unlisted_reason" }), true);
 });
 
 function writeDummyConnector(dir: string): string {
@@ -105,6 +105,52 @@ test("a run that ends with a grant-like reason is recorded as a plain failure, n
     assert.ok(record);
     assert.equal(record.status, "failed");
     assert.notEqual(record.status, "skipped");
+  } finally {
+    rmSync(dir, { force: true, recursive: true });
+  }
+});
+
+test("the managed route does not retry a grant-like reason with no status, even with retries on", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "sched-no-grant-retry-"));
+  try {
+    const records: RunRecord[] = [];
+    let calls = 0;
+    const scheduler = createScheduler({
+      connectors: [
+        {
+          connectorId: "chatgpt",
+          connectorInstanceId: "chatgpt",
+          connectorPath: writeDummyConnector(dir),
+          intervalMs: 60_000,
+          manifest: { capabilities: { refresh_policy: { background_safe: true } }, streams: [{ name: "items" }] },
+          maxRetries: 2,
+          ownerSubjectId: "owner",
+          ownerToken: "owner-token",
+        },
+      ],
+      onInteraction: async () => ({ accepted: true, status: "cancelled" }),
+      onRunComplete: (finished) => records.push(finished),
+      rsUrl: "http://localhost.invalid",
+      runManagedConnectorViaController: () => {
+        calls += 1;
+        return {
+          connector_error: null,
+          known_gaps: [],
+          run_id: `run-grant-retry-${calls}`,
+          status: "failed",
+          terminal_reason: "grant_revoked",
+          trace_id: "trace-grant-retry",
+        } as never;
+      },
+    });
+    try {
+      scheduler.start();
+      await waitFor(() => records.length >= 1, 5000);
+    } finally {
+      scheduler.stop();
+    }
+    assert.equal(calls, 1, "a refused grant is final: one attempt, no retry");
+    assert.equal(records[0]?.status, "failed");
   } finally {
     rmSync(dir, { force: true, recursive: true });
   }

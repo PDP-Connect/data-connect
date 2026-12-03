@@ -174,6 +174,35 @@ for (const reason of ["store_unreadable", "invalid_active_config", "missing_inst
   );
 }
 
+// A refused grant is final. The scheduler no longer tracks grants, but a result that carries one of these reasons, with
+// no connector error and no HTTP status, must still not be retried until `maxRetries` is spent.
+for (const reason of ["grant_consumed", "grant_expired", "grant_invalid", "grant_revoked"]) {
+  test(
+    `direct scheduler does not retry a run that ends with ${reason} and no status`,
+    withTmpDir(async (tmpDir) => {
+      let attempts = 0;
+      const harness = makeHarness(freshRuntime(), async () => {
+        attempts += 1;
+        return {
+          connector_error: null,
+          known_gaps: [],
+          run_id: `run-${reason}-${attempts}`,
+          status: "failed",
+          terminal_reason: reason,
+          trace_id: "trace-grant-refusal",
+        } as never;
+      });
+      const record = await harness.launchRun(
+        { ...schedule(join(tmpDir, "never-spawned.mjs")), maxRetries: 2 },
+        false,
+        SCHEDULED_POLICY
+      );
+      assert.equal(attempts, 1);
+      assert.equal(record.status, "failed");
+    })
+  );
+}
+
 test(
   "a runtime-authored run failure populates RunRecord.failureReason instead of leaving it null",
   withTmpDir(async (tmpDir) => {

@@ -101,7 +101,7 @@ export interface Scheduler {
   start: () => void;
   /**
    * Replaces this scheduler with another over the same schedules: stops
-   * dispatching at once and leaves what it admitted alone. Work it queued for a
+   * dispatching at once and leaves what it admitted alone. Work it queued for an
    * browser surface still belongs to schedules that carry on.
    */
   retire: () => void;
@@ -427,6 +427,7 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     runManagedConnectorViaController = null,
     admitLaunch = null,
     blobUploadCredentialHooks = null,
+    refreshOwnerToken = null,
   } = opts;
 
   const schedulerMaxRunWallClockMs = resolveMaxRunWallClockMs(
@@ -561,6 +562,8 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
   });
 
   const runExecutor = createRunExecutor({
+    refreshOwnerToken,
+    dispatchLivenessCeilingMs: schedulerDispatchLivenessCeilingMs,
     admitLaunch,
     admitRunConnection,
     blobUploadCredentialHooks,
@@ -906,7 +909,7 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
   }
 
   function stop(): Promise<StopResult> {
-    // Work admitted before this stop (a dispatch past its gates, a run queued for a
+    // Work admitted before this stop (a dispatch past its gates, a run queued for an
     // browser surface) must not start after a later start, so the schedules take a
     // fresh generation. `start()` waits for this write.
     if (haltDispatching()) {
@@ -951,11 +954,12 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
 //      Two independently-built PDPP servers would not need to agree on
 //      scheduling, retry, or coordination — those are deployment choices.
 //
-// 3. What about single_use grant handling?
-//    → The scheduler correctly sets persistState=false for single_use
-//      grants. This is a Collection Profile invariant (state not persisted
-//      for single_use runs) enforced in the orchestrator. The wire protocol
-//      doesn't change — the runtime just doesn't call setState.
+// 3. What about grants?
+//    → The scheduler does not track grants: a scheduled run uses the owner's
+//      token, so nothing here sets a grant mode or disables a schedule for an
+//      ended grant. Run-level grant support (`grantId`, grant-scoped state,
+//      Collection Profile) lives in the runtime, not in this scheduler. A
+//      refusal that names a grant is an ordinary final failure.
 //
 // 4. What would make orchestration need spec treatment?
 //    → If multiple PDPP servers needed to coordinate collection across a
