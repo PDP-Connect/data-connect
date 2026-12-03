@@ -16,6 +16,7 @@ for (const name of Object.getOwnPropertyNames(dom.window)) {
 for (const [name, value] of Object.entries(globals)) Object.defineProperty(globalThis, name, { configurable: true, value, writable: true });
 
 const doc = dom.window.document;
+const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 60)); });
 const UPLOADING = (name: string) => `${name} is uploading. Quitting stops it, and you will need to import it again.`;
 
 async function mountQuit(props: { names: readonly string[] | null | "rejects"; uploads?: readonly string[] }) {
@@ -71,8 +72,10 @@ test("the quit question is a dialog over the page: focus on Keep running, Escape
     await act(async () => trigger.focus());
     await view.click("Quit DataConnect");
     assert.ok(view.dialog(), "dialog open");
+    await settle();
     assert.equal(doc.activeElement?.textContent, "Keep running");
     await act(async () => { doc.activeElement?.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+    await settle();
     assert.equal(view.dialog(), null, "Escape closes it");
     assert.equal(view.calls.quit, 0, "Escape keeps running");
     assert.equal(doc.activeElement?.textContent, "Quit DataConnect", "focus returns to the Quit button");
@@ -84,6 +87,7 @@ test("Keep running closes the dialog and returns focus to the Quit button", asyn
   try {
     await view.click("Quit DataConnect");
     await view.click("Keep running");
+    await settle();
     assert.equal(view.dialog(), null);
     assert.equal(doc.activeElement?.textContent, "Quit DataConnect");
   } finally { await view.cleanup(); }
