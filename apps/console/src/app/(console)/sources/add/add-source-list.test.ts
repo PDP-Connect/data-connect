@@ -29,6 +29,12 @@ test("a matching active search still offers Clear search", () => {
   assert.match(html, />Clear search</);
 });
 
+test("a search with no matches hides connected services and shows the empty message", () => {
+  const html = renderToStaticMarkup(React.createElement(AddSourceList, { model, query: "quuxzibble" }));
+  assert.match(html, /No services match/);
+  assert.doesNotMatch(html, /data-testid="add-source-row-/);
+});
+
 test("service rows show method and existing account count with an explicit add action", () => {
   const html = renderToStaticMarkup(React.createElement(AddSourceList, { model, query: "" }));
   assert.match(html, />Sign in</);
