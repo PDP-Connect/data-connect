@@ -35,7 +35,7 @@ import { join } from "node:path";
 import type { TestContext } from "node:test";
 import test from "node:test";
 import type { RuntimeRunConnectorResult } from "../runtime/index.ts";
-import { runConnector } from "../runtime/index.ts";
+import { runConnector } from "./helpers/run-bundled-connector.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../server/owner-auth.ts";
 import { makeDefaultAccountConnectorInstanceId } from "../server/stores/connector-instance-store.ts";

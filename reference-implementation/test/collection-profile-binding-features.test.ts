@@ -26,7 +26,8 @@ import {
   startBindingsFor,
 } from "../runtime/binding-declarations.ts";
 import manifestSchema from "../runtime/connector-manifest.schema.json" with { type: "json" };
-import { type RuntimeRunConnectorOptions, runConnector } from "../runtime/index.ts";
+import type { RuntimeRunConnectorOptions } from "../runtime/index.ts";
+import { runConnector } from "./helpers/run-bundled-connector.ts";
 import { inspectActiveConnector } from "../server/connector-install/index.ts";
 import { closeDb, initDb } from "../server/db.ts";
 import { fakeAdmitRunConnection } from "./helpers/fake-admit-run-connection.ts";

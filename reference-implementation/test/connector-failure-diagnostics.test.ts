@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import type { RuntimeRunConnectorOptions, RuntimeRunConnectorResult } from "../runtime/index.ts";
-import { runConnector } from "../runtime/index.ts";
+import { runConnector } from "./helpers/run-bundled-connector.ts";
 import { redactStderrTail } from "../runtime/stderr-redact.ts";
 import { createStderrTailBuffer, STDERR_TAIL_DEFAULT_CAP_BYTES } from "../runtime/stderr-tail.ts";
 import { closeDb, initDb } from "../server/db.ts";
