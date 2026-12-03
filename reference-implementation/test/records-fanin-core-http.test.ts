@@ -29,6 +29,7 @@ import { createRequestConnectorInstanceStore } from "../server/request-store-fac
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 import { closeTestServer, type TestServer } from "./helpers/close-test-server.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: HTTP response bodies are asserted field by field.
 type Json = Record<string, any>;
@@ -46,7 +47,7 @@ interface HttpResult {
   status: number;
 }
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 const CLIENT_ID = "concert_recommendation_app";
 const OWNER_ID = "owner_local";
 const CONNECTOR_KEY = "fanin_core_http";
