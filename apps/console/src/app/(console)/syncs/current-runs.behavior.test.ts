@@ -66,3 +66,19 @@ test("navigation control flow is not swallowed", async () => {
   reset([redirect]);
   await assert.rejects(currentRunsOrUnread(sources), (error) => error === redirect);
 });
+
+test("a cursor that repeats or cycles leaves the list unread instead of reading forever", async () => {
+  const { currentRunsOrUnread } = await modules;
+  const warn = mock.method(console, "warn", () => undefined);
+  const live = { data: [], has_more: true };
+  reset([{ ...live, next_cursor: "c1" }, { ...live, next_cursor: "c1" }, { ...live, next_cursor: "c1" }]);
+  assert.equal(await currentRunsOrUnread(sources), null);
+  assert.equal(calls, 2, "a repeated cursor stops after the page that repeats it");
+  reset([{ ...live, next_cursor: "c1" }, { ...live, next_cursor: "c2" }, { ...live, next_cursor: "c1" }, { ...live, next_cursor: "c2" }]);
+  assert.equal(await currentRunsOrUnread(sources), null);
+  assert.equal(calls, 3, "a cycle stops at the first cursor seen before");
+  reset(Array.from({ length: 30 }, (_, index) => ({ ...live, next_cursor: `c${index}` })));
+  assert.equal(await currentRunsOrUnread(sources), null);
+  assert.equal(calls, 20, "the walk has a page budget");
+  warn.mock.restore();
+});

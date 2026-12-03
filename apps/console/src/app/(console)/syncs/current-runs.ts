@@ -8,17 +8,23 @@ function isLiveRun(run: RunSummary): boolean {
   return !["cancelled", "completed", "deferred", "failed", "rejected", "succeeded"].includes(run.status);
 }
 
+/** More running syncs than this many pages is not a real state; stop and report the list unread. */
+const MAX_RUNNING_PAGES = 20;
+
 export async function currentRuns(sources: HistorySource[]) {
   const runs: RunSummary[] = [];
+  const seen = new Set<string>();
   let cursor: string | undefined;
   do {
+    if (seen.size >= MAX_RUNNING_PAGES) throw new Error("Running syncs could not be read completely");
     // biome-ignore lint/performance/noAwaitInLoops: Each cursor depends on the preceding page.
     const page = await listRuns({ status: "in_progress", limit: 100, ...(cursor ? { cursor } : {}) });
     runs.push(...page.data);
-    if (page.has_more && !page.next_cursor) {
+    cursor = page.has_more ? page.next_cursor ?? undefined : undefined;
+    if (page.has_more && (cursor === undefined || seen.has(cursor))) {
       throw new Error("Running syncs could not be read completely");
     }
-    cursor = page.has_more ? page.next_cursor ?? undefined : undefined;
+    if (cursor !== undefined) seen.add(cursor);
   } while (cursor);
   return runs.filter(isLiveRun).map(run => ({
     id: run.run_id,
