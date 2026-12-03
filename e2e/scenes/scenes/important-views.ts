@@ -97,12 +97,12 @@ export const importantViewScenes = [
   }),
   defineScene({
     id: "home-setup-needs-attention",
-    title: "Home shows a waiting security code above the setup steps",
+    title: "Home shows a waiting security code under Today, with one source and no app yet",
     steps: [
       steam("a", steamRun(2)),
       venmo("b", { answers: { req_security_check: "leave" }, messages: [venmoSecurityCheck, done(0)] }),
     ],
-    pages: [{ path: "/", expect: "Venmo is waiting for a security code" }],
+    pages: [{ absent: ["Set up DataConnect"], expect: "Venmo is waiting for a security code", heading: "Today", path: "/" }],
   }),
   defineScene({
     id: "page-could-not-load",

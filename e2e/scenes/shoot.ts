@@ -23,7 +23,8 @@ import { claimDirectory } from "./claims.ts"
 import { writeGallery } from "./gallery.ts"
 import { publicOriginHeaders, simulatePublicPostOrigin } from "./public-origin.ts"
 import { observeRows } from "./observe.ts"
-import type { Scene } from "./scene-types.ts"
+import { forbiddenSeenScript, watchForbiddenText } from "./first-paint.ts"
+import type { Scene, ScenePage } from "./scene-types.ts"
 import { seededBy } from "./scene-types.ts"
 import { releaseHolds, type Seeded, seedScene, signIn } from "./seed.ts"
 import { releasePorts, SceneError, type Stack, startStack } from "./stack.ts"
@@ -82,7 +83,7 @@ export interface ShotRecord {
   aria: string
   consoleErrors: string[]
   checks: Finding[]
-  expect: { text: string; found: boolean }
+  expect: { text: string; found: boolean; /** What the page's declared words got wrong, in plain terms. */ problems?: string[] }
   /**
    * What the console decided from the server's answers: its own status function run on them
    * (observe.ts). Not a fact; the facts of the world are in `facts`.
@@ -116,6 +117,31 @@ export async function capturePageFailure(page: Page, loading: boolean): Promise<
   if (loading) return null
 
   return (await page.locator(LOADING_REGION).count()) && !(await page.locator(PAGE_TITLE).count()) ? "loading_only" : null
+}
+
+/** What a page's declared words got wrong: a heading that is not there, text it lacks, text it must not have. */
+async function expectationProblems(page: Page, text: string, scenePage: ScenePage): Promise<string[]> {
+  const problems: string[] = []
+  if (scenePage.heading && await page.getByRole("heading", { exact: true, name: scenePage.heading }).count() === 0)
+    problems.push(`Expected the heading "${scenePage.heading}"`)
+  for (const sentence of scenePage.also ?? []) {
+    if (typeof sentence === "string") {
+      if (!text.includes(sentence)) problems.push(`Expected text "${sentence}"`)
+      continue
+    }
+    const section = page.getByRole("heading", { exact: true, name: sentence.in }).first().locator("xpath=ancestor::section[1]")
+    const inside = await section.innerText({ timeout: 2_000 }).catch(() => "")
+    if (!inside.includes(sentence.text)) problems.push(`Expected text "${sentence.text}" under the heading "${sentence.in}"`)
+  }
+  for (const sentence of scenePage.absent ?? [])
+    if (text.includes(sentence)) problems.push(`"${sentence}" must not be shown`)
+  if (scenePage.absent?.length) {
+    const seen = await page.evaluate(forbiddenSeenScript).catch(() => null)
+    if (seen === null) problems.push("Could not check for forbidden text while the page loaded")
+    else for (const sentence of seen)
+      if (!text.includes(sentence)) problems.push(`"${sentence}" must not be shown, and was shown while the page loaded`)
+  }
+  return problems
 }
 
 async function waitForSceneText(page: Page, expected: string) {
@@ -252,7 +278,8 @@ async function capture(
           path = `/oauth/authorize/mcp-package?consent_challenge=${encodeURIComponent(challenge)}`
         }
         const asProxy = stack.proxies[0]
-        if (asProxy) asProxy.failRead = scenePage.failRead ? new RegExp(scenePage.failRead) : undefined
+        const initialReadFault = scenePage.failRead ? new RegExp(scenePage.failRead) : undefined
+        if (asProxy) asProxy.failRead = initialReadFault
         const pageName = scenePage.name ?? (path.split("/").filter(Boolean).slice(0, 2).join("-").replace(/[^\w-]/g, "") || "home")
         const prolongedLoading = scenePage.captureFault === "loading-after-eight-seconds"
         const serverUnavailable = scenePage.captureFault === "server-unavailable"
@@ -260,6 +287,8 @@ async function capture(
         for (const proxy of backendProxies) proxy.unavailable = serverUnavailable
         for (const loading of options.loading && !scenePage.captureFault ? [true, false] : [prolongedLoading]) {
           const page = await context.newPage()
+          // Sample forbidden text during rendering as well as checking the settled page.
+          if (scenePage.absent?.length) await page.addInitScript(watchForbiddenText, scenePage.absent)
           const errors: string[] = []
           page.on("console", message => {
             if (message.type() === "error") errors.push(`${message.text().slice(0, 300)}${message.location().url ? ` [${message.location().url.replace(/^https?:\/\/[^/]+/, "")}]` : ""}`)
@@ -351,6 +380,7 @@ async function capture(
           const aria = await page.locator("body").ariaSnapshot().catch(() => "")
           await writeFile(join(shotsDir, `${base}.txt`), text)
           await writeFile(join(shotsDir, `${base}.aria.yml`), aria)
+          const problems = loading && !prolongedLoading ? [] : await expectationProblems(page, text, scenePage)
           const checks = loading && !prolongedLoading ? [] : ownerChecks(facts, text, path)
           const unexpected = unexpectedConsoleErrors(errors, scenePage.expectedConsole, text)
           if (unexpected.length && !loading)
@@ -360,7 +390,7 @@ async function capture(
             checks,
             codeRev: options.codeRev,
             consoleErrors: errors,
-            expect: { found: (loading && !prolongedLoading) || text.includes(scenePage.expect), text: scenePage.expect },
+            expect: { found: (loading && !prolongedLoading) || (text.includes(scenePage.expect) && problems.length === 0), text: scenePage.expect, ...(problems.length ? { problems } : {}) },
             journey: scene.journey ?? null,
             loading,
             ms: Date.now() - started,
@@ -464,6 +494,8 @@ async function capture(
         if (pair.length === 2 && options.loading && !scenePage.captureFault && pair[0].loading && !pair[1].loading) {
           const loadingFacts = (pair[0] as ShotRecord & { outline?: PageFacts }).outline
           const loadedFacts = await (async () => {
+            // The fresh navigation compares the same state as the loading shot.
+            if (asProxy) asProxy.failRead = initialReadFault
             const page = await context.newPage()
             await page.goto(`${stack.baseUrl}${path}`, { waitUntil: "networkidle" }).catch(() => null)
             const result = await checksOf(page, sizeName === "phone")
@@ -532,14 +564,18 @@ async function shootInto(options: ShootOptions): Promise<{ records: ShotRecord[]
               const captured = await capture(browser, owner, stack, current, seeded, shotOptions, shotsDir)
               const shot = captured.records
               failures.push(...captured.failures)
-              for (const record of shot) Object.assign(record, { consoleDecided: { SourceStatusRow: observedRows }, dials, facts: factsFile })
+              // A collector enrolls while its page is open, so its connection is new since the first read.
+              const rowsAfter = current.pages.some(page => page.enrollCollector)
+                ? await observeRows(owner.request, stack.asUrl, seeded.connections, seeded.sceneNow(), stack.codeRoot)
+                : observedRows
+              for (const record of shot) Object.assign(record, { consoleDecided: { SourceStatusRow: rowsAfter }, dials, facts: factsFile })
               records.push(...shot)
               const declared = options.states[current.id]?.SourceStatusRow
-              if (declared && !declared.includes(String(observedRows.a)))
+              if (declared && !declared.includes(String(rowsAfter.a)))
                 failures.push({
                   code: "state_mismatch",
                   hint: "Fix the scene or its coverage entry in e2e/scenes/coverage.ts",
-                  message: `Declared SourceStatusRow ${declared.join("/")} but connection "a" is in row ${observedRows.a}`,
+                  message: `Declared SourceStatusRow ${declared.join("/")} but connection "a" is in row ${rowsAfter.a}`,
                   scene: current.id,
                 })
               const missing = shot.filter(record => !record.expect.found)
@@ -548,7 +584,9 @@ async function shootInto(options: ShootOptions): Promise<{ records: ShotRecord[]
                 failures.push({
                   code: "expect_missing",
                   hint: `Open it: npm --prefix e2e run scenes -- serve ${current.id}`,
-                  message: `Expected text "${missing[0].expect.text}" not on ${missing[0].url}`,
+                  message: missing[0].expect.problems?.[0]
+                    ? `${missing[0].expect.problems[0]} on ${missing[0].url}`
+                    : `Expected text "${missing[0].expect.text}" not on ${missing[0].url}`,
                   scene: current.id,
                 })
               await releaseHolds(stack)
