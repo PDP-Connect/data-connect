@@ -128,6 +128,7 @@ import { readPolyfillManifests } from "../server/polyfill-connectors-runtime.ts"
 
 // biome-ignore lint/correctness/noUnresolvedImports: Biome cannot resolve this installed package export; Node and TypeScript resolve it.
 import pg from "pg";
+import { admitOwnerOperationDatabase } from "../server/postgres-test-database-guard.ts";
 
 const { Pool } = pg;
 
@@ -1230,6 +1231,8 @@ async function runCli(): Promise<void> {
     process.exit(2);
   }
   const { apply, connectorInstanceId, databaseUrl, explicitConnectorId, limitKeys, mode, stream } = validated;
+
+  await admitOwnerOperationDatabase("compact-record-history", databaseUrl);
 
   const pool = new Pool({ connectionString: databaseUrl });
   let exitCode = 0;

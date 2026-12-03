@@ -16,6 +16,7 @@
 
 // biome-ignore lint/correctness/noUnresolvedImports: localized test assertion preserves its explicit contract.
 import pg from "pg";
+import { assertTestDatabaseMarker } from "../../server/postgres-test-database-guard.ts";
 
 const { Client } = pg;
 
@@ -462,6 +463,7 @@ export function createPostgresConsentDeviceAuthDriver({ connectionString }: { co
       );
     },
     async setup() {
+      await assertTestDatabaseMarker(connectionString);
       client = new Client({ connectionString });
       await client.connect();
       await exec(`CREATE SCHEMA ${q(schema)}`);

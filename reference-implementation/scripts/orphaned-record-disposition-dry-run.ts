@@ -37,6 +37,7 @@ import {
   postgresQuery,
   resolveStorageBackend,
 } from "../server/postgres-storage.ts";
+import { declareOwnerOperation } from "../server/postgres-test-database-guard.ts";
 
 interface OrphanDispositionRow {
   connector_id: string | null;
@@ -158,6 +159,7 @@ async function main(): Promise<void> {
   }
 
   // Opens existing tables only — never runs DDL, migrations, or bootstrap.
+  declareOwnerOperation("orphaned-record-disposition-dry-run");
   await initExistingPostgresRepairStorage(config);
 
   const orphans = (await postgresQuery<OrphanDispositionRow>(ORPHAN_DISPOSITION_SQL, [])).rows;

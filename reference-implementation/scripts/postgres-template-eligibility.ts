@@ -157,6 +157,8 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/postgres-semantic-existing-keys-bounded.test.ts",
   "test/postgres-stream-summary-grant-visibility.test.ts",
   "test/postgres-test-database-guard.test.ts",
+  // Reads source files only; it opens no database.
+  "test/postgres-connection-paths-static.test.ts",
   "test/postgres-transaction-connector-instance-lock.test.ts",
   "test/provider-app-config-store-postgres.test.ts",
   "test/provider-invalidation-proof-store-postgres.test.ts",
@@ -291,6 +293,8 @@ export const POSTGRES_TEMPLATE_COLD_REQUIRED_FILES: readonly string[] = [
   "test/postgres-derived-index-maintenance.test.ts",
   "test/postgres-hnsw-postlisten.test.ts",
   "test/postgres-run-history-index-maintenance.test.ts",
+  // Boots the real server entry point and the storage bootstrap on an unmarked, empty database.
+  "test/postgres-process-role-guard.test.ts",
   "test/postgres-orphan-blob-reclaim.test.ts",
   "test/postgres-record-index-bootstrap.test.ts",
   "test/postgres-record-index-idempotency-oracle.test.ts",

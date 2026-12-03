@@ -27,6 +27,7 @@ import {
   type ReplacementReceiptSelectionOverrideBatchInput,
   type ReplacementReceiptSelectionOverrideBatchVerification,
 } from "../../server/stores/browser-surface-replacement-ledger-store.ts";
+import { declareOwnerOperation } from "../../server/postgres-test-database-guard.ts";
 
 export interface ReviewedReplacementEpisodeArtifact {
   readonly correction: Omit<ReplacementReceiptSelectionOverrideBatchInput, "reviewed_artifact_sha256">;
@@ -111,6 +112,7 @@ async function main(): Promise<void> {
   }
   const raw = await readFile(resolve(args.artifact || ""), "utf8");
   const input = artifactInput(raw);
+  declareOwnerOperation("apply-browser-surface-replacement-correction");
   await initExistingPostgresRepairStorage({ backend: "postgres", databaseUrl });
   try {
     const store = createPostgresBrowserSurfaceReplacementReceiptStore();

@@ -71,6 +71,7 @@ import {
   parseMode,
   planCompaction,
 } from "./compact-record-history.ts";
+import { admitOwnerOperationDatabase } from "../server/postgres-test-database-guard.ts";
 
 const { Pool } = pg;
 
@@ -362,6 +363,8 @@ async function runCli(): Promise<void> {
     );
     process.exit(2);
   }
+
+  await admitOwnerOperationDatabase("compact-record-history-dry-run-all", databaseUrl);
 
   const pool = new Pool({ connectionString: databaseUrl });
   let exitCode = 0;
