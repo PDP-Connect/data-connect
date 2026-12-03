@@ -389,7 +389,10 @@ peopleTest("review-13-semantic-query-cache-separates-people", async () => {
 		assert.equal((await a.rs(path)).status, 200, "control: A can repeat the search");
 		assert.equal(embeddings, 1, "control: repeated searches for A reuse A's embedding");
 		assert.equal((await b.rs(path)).status, 200, "control: B can search");
-		assert.equal(embeddings, 2, "B reused A's cached query embedding");
+		assert.equal(embeddings, 2, "B gets a separate cached query embedding");
+		assert.equal((await b.rs(path)).status, 200, "control: B can repeat the search");
+		assert.equal((await a.rs(path)).status, 200, "control: A can still search after B");
+		assert.equal(embeddings, 2, "both people reuse their own cached query embedding");
 	} finally {
 		configureSemanticBackend(previous);
 	}
@@ -1931,6 +1934,18 @@ test("the activity trail, which prints the actor, names another person's app or 
 		}
 	}
 	assert.deepEqual(leaks, []);
+});
+
+test("A's live session token cannot open a stream for B", async () => {
+	const minted = await actAs(world, personActor(world, "A")).as("/_ref/owner-live/sessions", { method: "POST" });
+	assert.equal(minted.status, 201);
+	const path = (minted.body as { events_path: string }).events_path;
+	const response = await fetch(`${world.asUrl}${path}`, {
+		headers: { Accept: "text/event-stream", Cookie: B().sessionCookie },
+		signal: AbortSignal.timeout(5000),
+	});
+	await response.body?.cancel();
+	assert.notEqual(response.status, 200, "B cannot attach A's live token");
 });
 
 registerCompletenessCheck("people-risks.test.ts");

@@ -120,16 +120,15 @@ const KNOWN_RED_BASELINE = [
 	"hosted-open-mode-uses-the-only-active-person",
 
 	"sign-out-removes-this-browsers-push-registration",
-	"review-10-live-token-belongs-to-its-active-maker",
 	"review-12-saved-explore-views-do-not-survive-sign-out",
 	"review-8-uninstall-does-not-disclose-foreign-run",
 	"review-8-uninstall-does-not-disclose-source-count",
-	"review-13-semantic-query-cache-separates-people",
 	"review-9-unbound-source-webhook-does-not-choose-configured-owner",
 	"P6-silent-collector-alert-goes-to-its-owner",
 	"P7-token-reveal-flow-is-private-to-the-person-who-started-it",
 ];
 const GREEN_GUARD_BASELINE = [
+	"review-13-semantic-query-cache-separates-people",
 	"review-8-deployment-requires-admin",
 	"review-8-provider-app-settings-require-admin",
 	"hosted-open-mode-refuses-ambiguous-people",
@@ -140,6 +139,7 @@ const GREEN_GUARD_BASELINE = [
 	"console-credential-reveal-requires-admin",
 	"console-reachability-requires-admin",
 	"P12-resource-server-webhooks-belong-to-the-person-who-made-them",
+	"review-10-live-token-belongs-to-its-active-maker",
 	"P2-consent-approval-is-by-the-person-signed-in",
 	"P4-activity-and-audit-reads-show-only-the-signed-in-persons",
 	"P8-webhook-list-shows-only-the-signed-in-persons-subscriptions",

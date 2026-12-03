@@ -13,7 +13,7 @@
  */
 
 import assert from "node:assert/strict";
-import { after, before, mock } from "node:test";
+import { after, before, mock, test } from "node:test";
 
 import { getDefaultConnectorAttentionStore } from "../server/stores/connector-attention-store.ts";
 import { getDefaultDeviceExporterStore } from "../server/stores/device-exporter-store.ts";
@@ -31,6 +31,7 @@ import { type PeopleWorld, startPeopleWorld } from "./helpers/people/world.ts";
 const SWEEP_GUARD_MS = 5000;
 
 let world: PeopleWorld;
+let recordingStore: WebPushSubscriptionStore;
 /** Whose push subscriptions the server read, in order. Each read is one alert attempt. */
 const subscriptionReads: string[] = [];
 let firstRead: () => void = () => undefined;
@@ -41,7 +42,7 @@ const firstReadSeen = new Promise<void>((resolve) => {
 before(async () => {
 	mock.timers.enable({ apis: ["setInterval"] });
 	const real = createWebPushSubscriptionStore();
-	const recording: WebPushSubscriptionStore = {
+	recordingStore = {
 		...real,
 		listActiveRaw: (subject: unknown) => {
 			subscriptionReads.push(String(subject));
@@ -49,7 +50,7 @@ before(async () => {
 			return real.listActiveRaw(subject);
 		},
 	};
-	world = await startPeopleWorld({ webPushSubscriptionStore: recording });
+	world = await startPeopleWorld({ webPushSubscriptionStore: recordingStore });
 });
 
 after(async () => {
@@ -106,6 +107,28 @@ peopleTest("P6-silent-collector-alert-goes-to-its-owner", async () => {
 		subscriptionReads.includes(b.subject),
 		"B's silent collector's alert was not addressed to B's own push subscription",
 	);
+});
+
+test("test push reads only the signed-in person's subscriptions", async () => {
+	subscriptionReads.length = 0;
+	const originalListActiveRaw = recordingStore.listActiveRaw;
+	recordingStore.listActiveRaw = (ownerSubjectId) => {
+		subscriptionReads.push(String(ownerSubjectId));
+		return [];
+	};
+	try {
+		for (const person of [world.people.A, world.people.B]) {
+			const response = await fetch(`${world.asUrl}/_ref/web-push/test`, {
+				headers: { Accept: "application/json", Cookie: person.sessionCookie },
+				method: "POST",
+			});
+			assert.equal(response.status, 200);
+			await response.arrayBuffer();
+		}
+		assert.deepEqual(subscriptionReads, [world.people.A.subject, world.people.B.subject]);
+	} finally {
+		recordingStore.listActiveRaw = originalListActiveRaw;
+	}
 });
 
 registerCompletenessCheck("people-risk-push.test.ts");
