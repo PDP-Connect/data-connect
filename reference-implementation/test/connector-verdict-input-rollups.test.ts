@@ -310,3 +310,52 @@ test("a gap reason with no vetted copy adds no gap_reason field", () => {
   assert.ok(row, "the stream row exists");
   assert.equal("gap_reason" in row, false);
 });
+
+test("a source in a bad state whose gap records no reason adds no gap_reason (the state is never read as a reason)", () => {
+  const verdict = synthesizeConnectorVerdict({
+    // Every state hint points at a rate limit; the gap itself records none.
+    snapshot: {
+      ...snap({ attention: "open", coverage: "partial" }),
+      forward_disposition: "resumable",
+      next_attempt_at: "2026-09-30T12:00:00.000Z",
+      reason_code: "rate_limited",
+      state: "degraded",
+    },
+    report: [entry({ collected: 0, considered: 1, coverage_condition: "partial", pending_detail_gaps: 1, stream: "messages", skipped: { reason: "rate_limited" } } as never)],
+    manifestStreams: [{ name: "messages" }],
+    pendingGaps: [{ last_attempt_at: "2026-09-29T12:00:00.000Z", stream: "messages" }],
+    refresh: null,
+    progress: null,
+  });
+  const row = verdict.streams.find((stream) => stream.stream_id === "messages");
+  assert.ok(row, "the stream row exists");
+  assert.equal("gap_reason" in row, false);
+});
+
+test("a newer gap with no recorded reason is not replaced by an older gap's reason", () => {
+  const verdict = resumableVerdict([
+    { last_attempt_at: "2026-09-29T12:00:00.000Z", reason: "rate_limited", stream: "messages" },
+    { last_attempt_at: "2026-09-30T12:00:00.000Z", stream: "messages" },
+  ]);
+  const row = verdict.streams.find((stream) => stream.stream_id === "messages");
+  assert.ok(row, "the stream row exists");
+  assert.equal("gap_reason" in row, false);
+});
+
+test("a reason DataConnect does not retry by itself is not shown as the gap's reason", () => {
+  for (const reason of ["auth_failure", "gone", "permanent_forbidden", "quarantined", "user_disabled", "source_unrepresentable"]) {
+    const verdict = resumableVerdict([{ last_attempt_at: "2026-09-29T12:00:00.000Z", reason, stream: "messages" }]);
+    const row = verdict.streams.find((stream) => stream.stream_id === "messages");
+    assert.ok(row, "the stream row exists");
+    assert.equal("gap_reason" in row, false, reason);
+  }
+});
+
+test("every reason DataConnect retries by itself has vetted copy and reaches gap_reason", () => {
+  for (const reason of ["rate_limited", "upstream_pressure", "run_cap_deferred", "retry_exhausted", "temporary_unavailable"]) {
+    const verdict = resumableVerdict([{ last_attempt_at: "2026-09-29T12:00:00.000Z", reason, stream: "messages" }]);
+    const row = verdict.streams.find((stream) => stream.stream_id === "messages");
+    assert.equal(row?.gap_reason, displayMessageFor(reason), reason);
+    assert.ok(row?.gap_reason, `${reason} has vetted copy`);
+  }
+});

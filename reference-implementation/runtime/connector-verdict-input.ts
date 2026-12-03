@@ -31,6 +31,7 @@ import {
   isExplicitOwnerScheduledManual,
   isManualRefreshOnly,
 } from "./connection-health.ts";
+import { classifyRecoveryReason, type RecoveryClass } from "./recovery-decision.ts";
 import {
   type ProgressEvidence,
   type ProgressMode,
@@ -86,21 +87,45 @@ function instantMs(gap: PendingGapReasonLike): number {
   return typeof at === "string" ? Date.parse(at) : Number.NaN;
 }
 
-/** Reason of each stream's latest pending retryable gap, ordered by instant (never by string). */
+/**
+ * The recovery classes DataConnect retries by itself. Only a reason in one of
+ * these is shown to the owner as the gap's reason: the others (sign-in, defect,
+ * permanent loss, informational, unrecognized) are not "the next run will retry"
+ * and are worded elsewhere or not at all.
+ */
+const RETRIED_BY_RUNTIME_CLASSES: ReadonlySet<RecoveryClass> = new Set<RecoveryClass>([
+  "provider_pressure",
+  "run_cap_deferred",
+  "retry_exhausted",
+  "temporary_unavailable",
+]);
+
+/**
+ * Per stream, the reason RECORDED on its latest pending retryable gap, ordered
+ * by instant (never by string). Nothing is inferred: a latest gap with no
+ * recorded reason, or one outside {@link RETRIED_BY_RUNTIME_CLASSES}, yields no
+ * entry, and an older gap's reason never stands in for it.
+ */
 function latestGapReasonByStream(gaps: readonly PendingGapReasonLike[]): ReadonlyMap<string, string> {
-  const latest = new Map<string, { at: number; reason: string }>();
+  const latest = new Map<string, { at: number; reason: string | null }>();
   for (const gap of gaps) {
-    if (typeof gap.stream !== "string" || typeof gap.reason !== "string" || gap.retryable === false) {
+    if (typeof gap.stream !== "string" || gap.retryable === false) {
       continue;
     }
     const at = instantMs(gap);
     const prior = latest.get(gap.stream);
     // An unreadable instant (NaN) loses to any readable one and never replaces a prior gap.
     if (!prior || (Number.isFinite(at) && (!Number.isFinite(prior.at) || at >= prior.at))) {
-      latest.set(gap.stream, { at, reason: gap.reason });
+      latest.set(gap.stream, { at, reason: typeof gap.reason === "string" ? gap.reason : null });
     }
   }
-  return new Map([...latest].map(([stream, { reason }]) => [stream, reason]));
+  const shown = new Map<string, string>();
+  for (const [stream, { reason }] of latest) {
+    if (reason !== null && RETRIED_BY_RUNTIME_CLASSES.has(classifyRecoveryReason(reason))) {
+      shown.set(stream, reason);
+    }
+  }
+  return shown;
 }
 
 /**

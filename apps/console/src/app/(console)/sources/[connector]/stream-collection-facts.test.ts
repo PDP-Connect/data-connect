@@ -10,7 +10,8 @@ import { StreamCollectionFactsLine } from "./stream-collection-facts.tsx";
 
 const REASON = "We couldn't finish this item yet, so we'll try it again on the next run";
 
-const PENDING_GAPS_LINE_RE = /data-testid="stream-pending-gaps"[^>]*>([^<]*)</;
+const GAP_REASON_RE = /data-testid="stream-gap-reason"[^>]*>([^<]*)</;
+const PENDING_GAPS_COUNT_RE = /data-testid="stream-pending-gaps"[^>]*>([^<]*)</;
 
 function pendingGapsFacts() {
   const facts = [...buildRecoveryDemoModel().collectionFactsByStream.values()].find((entry) => entry.pendingDetailGaps > 0);
@@ -18,18 +19,19 @@ function pendingGapsFacts() {
   return facts;
 }
 
-function pendingGapsText(html: string): string {
-  const [, text = ""] = html.replace(/&#x27;/g, "'").match(PENDING_GAPS_LINE_RE) ?? [];
-  return text;
+function textOf(html: string, pattern: RegExp): string | null {
+  return html.replace(/&#x27;/g, "'").match(pattern)?.[1] ?? null;
 }
 
-test("a stream with a gap reason shows it with its pending-gap count", () => {
+test("a recorded gap reason shows as its own sentence after the pending-gap count", () => {
   const html = renderToStaticMarkup(createElement(StreamCollectionFactsLine, { facts: pendingGapsFacts(), gapReason: REASON }));
-  assert.ok(pendingGapsText(html).includes(REASON), `reason missing from: ${pendingGapsText(html)}`);
+  assert.equal(textOf(html, GAP_REASON_RE), `${REASON}.`);
+  const count = textOf(html, PENDING_GAPS_COUNT_RE);
+  assert.ok(count && count.length > 0 && !count.includes(REASON), "the count line is not glued to the reason");
 });
 
-test("a stream without a gap reason shows only its pending-gap count", () => {
+test("a stream with no recorded gap reason adds nothing after the pending-gap count", () => {
   const html = renderToStaticMarkup(createElement(StreamCollectionFactsLine, { facts: pendingGapsFacts() }));
-  assert.ok(pendingGapsText(html).length > 0, "the pending-gap count shows");
-  assert.equal(pendingGapsText(html).includes(REASON), false);
+  assert.equal(textOf(html, GAP_REASON_RE), null);
+  assert.ok((textOf(html, PENDING_GAPS_COUNT_RE) ?? "").length > 0, "the pending-gap count shows");
 });

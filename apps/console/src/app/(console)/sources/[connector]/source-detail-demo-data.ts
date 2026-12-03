@@ -640,6 +640,24 @@ function applyStatusRow(model: ConnectorPageModel, row: SourceStatusRow, include
     ...source,
     collection_report: visibleReport,
     connection_health: health,
+    // Practice data for a pending gap whose recorded reason is a rate limit (the server's vetted copy).
+    rendered_verdict: includePendingDetails && source.rendered_verdict
+      ? {
+          ...source.rendered_verdict,
+          streams: [
+            {
+              action_ref: null,
+              collected: 24,
+              considered: 27,
+              coverage: "retryable_gap",
+              disposition: "resumable",
+              gap_reason: "The service is limiting how fast we can read from it right now — we'll back off and try later",
+              statement: "The next run is expected to fill the rest.",
+              stream_id: "messages",
+            },
+          ],
+        }
+      : source.rendered_verdict,
   };
 
   return {
