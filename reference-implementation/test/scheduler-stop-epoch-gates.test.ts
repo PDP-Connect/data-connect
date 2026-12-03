@@ -23,7 +23,7 @@ import test, { mock } from "node:test";
 import { BLOCKED_PROMOTION_THRESHOLD } from "../runtime/connection-health-policy.ts";
 import { projectRunAutomationPolicy } from "../runtime/run-automation-policy.ts";
 import { createDispatchGovernor, type DispatchGovernorRuntimeState } from "../runtime/scheduler/dispatch-governor.ts";
-import { bindDispatchEscalation } from "../runtime/scheduler/dispatch-guard.ts";
+import { bindDispatchEscalation, type DispatchTicket } from "../runtime/scheduler/admission.ts";
 import {
   createPreRunGate,
   type EndingGateDecision,
@@ -59,6 +59,7 @@ import {
 type EscalationInfo = Parameters<HumanRequiredStateEscalationHandler>[0];
 
 const UNUSED_CONNECTOR = "/nonexistent/connector.mjs";
+const TICKET: DispatchTicket = { connectorInstanceId: INSTANCE_ID, generation: "0" };
 
 // ── pre-run gates: no skip record after a stop or a disable ────────────────
 
@@ -304,12 +305,12 @@ function gateHarness(
     notifiedNotReadySkips: new Map(),
   };
   const records: RunRecord[] = [];
-  const escalations: Array<{ info: Parameters<DispatchEscalationHandler>[0]; signal: AbortSignal | undefined }> = [];
+  const escalations: Array<{ info: Parameters<DispatchEscalationHandler>[0]; ticket: DispatchTicket | undefined }> = [];
   const gate = createPreRunGate({
     hasUnresolvedAttention: async () => inputs.attention ?? null,
     isNeedsHuman: () => inputs.needsHuman === true,
-    onHumanRequiredStateEscalation: (info, signal) => {
-      escalations.push({ info, signal });
+    onHumanRequiredStateEscalation: (info, ticket) => {
+      escalations.push({ info, ticket });
     },
     readinessChecker: async () => inputs.readiness ?? { ready: true },
     recordAndNotify: (record) => {
@@ -386,19 +387,18 @@ test("a gate decision holds its record, announce-once mark and escalation until 
 
   await t.test("needs-human", () => {
     const h = gateHarness({ needsHuman: true });
-    const signal = new AbortController().signal;
-    const skip = expectSkip(h.gate.gateNeedsHuman(CONNECTOR_ID, INSTANCE_ID, KEY, signal));
+    const skip = expectSkip(h.gate.gateNeedsHuman(CONNECTOR_ID, INSTANCE_ID, KEY, TICKET));
     assert.deepEqual(h.records, []);
     assert.equal(h.escalations.length, 0);
     assert.equal(h.runtime.notifiedNeedsHumanSkips.size, 0);
-    expectSkip(h.gate.gateNeedsHuman(CONNECTOR_ID, INSTANCE_ID, KEY, signal));
+    expectSkip(h.gate.gateNeedsHuman(CONNECTOR_ID, INSTANCE_ID, KEY, TICKET));
 
     const record = skip.commit();
     assert.deepEqual(h.records, [record]);
     assert.equal(h.escalations.length, 1);
     assert.equal(h.escalations[0]?.info.reason, "needs_attention");
     assert.equal(h.runtime.notifiedNeedsHumanSkips.has(KEY), true);
-    expectEnding(h.gate.gateNeedsHuman(CONNECTOR_ID, INSTANCE_ID, KEY, signal), "silent");
+    expectEnding(h.gate.gateNeedsHuman(CONNECTOR_ID, INSTANCE_ID, KEY, TICKET), "silent");
   });
 
   await t.test("exhausted single_use grant", () => {
@@ -426,20 +426,19 @@ test("a gate decision holds its record, announce-once mark and escalation until 
   });
 });
 
-test("the needs-human escalation carries the signal the preflight was given, and invents none", async () => {
+test("the needs-human escalation carries the ticket the preflight was given, and invents none", async () => {
   const schedule = buildConnectorSchedule(UNUSED_CONNECTOR);
   const policy = projectRunAutomationPolicy({ refreshPolicy: null, triggerKind: "scheduled" });
 
-  const withSignal = gateHarness({ needsHuman: true });
-  const signal = new AbortController().signal;
-  expectSkip(await withSignal.gate.runAutomaticPreflight(schedule, KEY, policy, signal)).commit();
-  assert.equal(withSignal.escalations.length, 1);
-  assert.equal(withSignal.escalations[0]?.signal, signal, "bound to the dispatch's own signal");
+  const withTicket = gateHarness({ needsHuman: true });
+  expectSkip(await withTicket.gate.runAutomaticPreflight(schedule, KEY, policy, TICKET)).commit();
+  assert.equal(withTicket.escalations.length, 1);
+  assert.equal(withTicket.escalations[0]?.ticket, TICKET, "bound to the dispatch's own ticket");
 
-  const withoutSignal = gateHarness({ needsHuman: true });
-  expectSkip(await withoutSignal.gate.runAutomaticPreflight(schedule, KEY, policy)).commit();
-  assert.equal(withoutSignal.escalations.length, 1);
-  assert.equal(withoutSignal.escalations[0]?.signal, undefined, "no signal is substituted for a missing one");
+  const withoutTicket = gateHarness({ needsHuman: true });
+  expectSkip(await withoutTicket.gate.runAutomaticPreflight(schedule, KEY, policy)).commit();
+  assert.equal(withoutTicket.escalations.length, 1);
+  assert.equal(withoutTicket.escalations[0]?.ticket, undefined, "no ticket is substituted for a missing one");
 });
 
 // ── governor: announcements and the gave_up escalation ─────────────────────
@@ -495,14 +494,14 @@ function governorHarness(history: RunRecord[]) {
     lastRunTime: new Map(),
     notifiedCooldownIdentity: new Map(),
   };
-  const escalations: Array<{ info: Parameters<DispatchEscalationHandler>[0]; signal: AbortSignal | undefined }> = [];
+  const escalations: Array<{ info: Parameters<DispatchEscalationHandler>[0]; ticket: DispatchTicket | undefined }> = [];
   const governor = createDispatchGovernor({
     getForwardEvidenceDebt: async () => false,
     getLastSuccessfulRunAt: async () => null,
     getNonPressureRecoverableCount: async () => 0,
     getSourcePressureGaps: async () => [],
-    onHumanRequiredStateEscalation: (info, signal) => {
-      escalations.push({ info, signal });
+    onHumanRequiredStateEscalation: (info, ticket) => {
+      escalations.push({ info, ticket });
     },
     runtime,
   });
@@ -519,9 +518,8 @@ const BLOCKED_KINDS = ["schedule.back_off.started", "schedule.gave_up", "schedul
 test("a governor tick marks its announce-once cells and raises its escalation only when committed", async () => {
   const h = governorHarness(failures(BLOCKED_PROMOTION_THRESHOLD));
   const schedule = buildConnectorSchedule(UNUSED_CONNECTOR);
-  const signal = new AbortController().signal;
 
-  const tick = await h.governor.evaluateBackoffDispatch(schedule, Date.now(), signal);
+  const tick = await h.governor.evaluateBackoffDispatch(schedule, Date.now(), TICKET);
   assert.deepEqual(
     errorKinds([...tick.eventsToEmit, ...(tick.skipToEmit ? [tick.skipToEmit] : [])]),
     BLOCKED_KINDS,
@@ -539,19 +537,19 @@ test("a governor tick marks its announce-once cells and raises its escalation on
   assert.equal(h.escalations.length, 1);
   assert.equal(h.escalations[0]?.info.reason, "blocked");
   assert.equal(h.escalations[0]?.info.connectorInstanceId, INSTANCE_ID);
-  assert.equal(h.escalations[0]?.signal, signal, "bound to the dispatch's own signal");
+  assert.equal(h.escalations[0]?.ticket, TICKET, "bound to the dispatch's own ticket");
 
-  const next = await h.governor.evaluateBackoffDispatch(schedule, Date.now(), signal);
+  const next = await h.governor.evaluateBackoffDispatch(schedule, Date.now(), TICKET);
   assert.deepEqual(next.eventsToEmit, [], "an announced streak is not announced again");
   assert.equal(next.skipToEmit, null);
 });
 
-test("a governor tick evaluated without a signal passes none on", async () => {
+test("a governor tick evaluated without a ticket passes none on", async () => {
   const h = governorHarness(failures(BLOCKED_PROMOTION_THRESHOLD));
   const tick = await h.governor.evaluateBackoffDispatch(buildConnectorSchedule(UNUSED_CONNECTOR), Date.now());
   tick.commit();
   assert.equal(h.escalations.length, 1);
-  assert.equal(h.escalations[0]?.signal, undefined, "no signal is substituted for a missing one");
+  assert.equal(h.escalations[0]?.ticket, undefined, "no ticket is substituted for a missing one");
 });
 
 test("two overlapping governor ticks announce a streak once: the cells are checked and marked at commit", async () => {
@@ -641,45 +639,34 @@ for (const scenario of [
 
 const BLOCKED_INFO = { connectorId: CONNECTOR_ID, connectorInstanceId: INSTANCE_ID, reason: "blocked" } as const;
 
-test("an escalation is bound to the signal it is raised with, and dropped when there is none or it aborted", async () => {
+test("an escalation is bound to the ticket it is raised with, and dropped when there is none", async () => {
   const delivered: EscalationInfo[] = [];
-  const checks: Array<{ connectorInstanceId: string; signal: AbortSignal | undefined }> = [];
+  const checked: DispatchTicket[] = [];
+  let valid = true;
   const raise = bindDispatchEscalation(
     (info) => {
       delivered.push(info);
     },
-    (signal, connectorInstanceId) => {
-      checks.push({ connectorInstanceId, signal });
-      return Promise.resolve(signal?.aborted !== true);
+    (ticket) => {
+      checked.push(ticket);
+      return Promise.resolve(valid);
     }
   );
 
   raise(BLOCKED_INFO, undefined);
-  assert.equal(delivered.length, 0, "no signal, nothing to bind to: dropped");
+  assert.equal(delivered.length, 0, "no ticket, nothing to bind to: dropped");
 
-  const stale = new AbortController();
-  stale.abort();
-  raise(BLOCKED_INFO, stale.signal);
-  assert.equal(delivered.length, 0, "an aborted epoch's escalation is stale: dropped");
-
-  const live = new AbortController();
-  raise(BLOCKED_INFO, live.signal);
+  raise(BLOCKED_INFO, TICKET);
   assert.equal(delivered.length, 1);
   const [info] = delivered;
   assert.equal(info?.reason, "blocked");
   assert.ok(info?.shouldDeliver, "an automatic dispatch's escalation carries a delivery guard");
 
-  // The guard revalidates for THIS dispatch: its own signal, its own instance.
+  // The guard revalidates for THIS dispatch: its own ticket.
   assert.equal(await info.shouldDeliver(), true);
-  live.abort();
-  assert.equal(await info.shouldDeliver(), false, "the guard follows the bound signal, not the scheduler's current one");
-  assert.deepEqual(
-    checks.map((check) => [check.signal === live.signal, check.connectorInstanceId]),
-    [
-      [true, INSTANCE_ID],
-      [true, INSTANCE_ID],
-    ]
-  );
+  valid = false;
+  assert.equal(await info.shouldDeliver(), false);
+  assert.deepEqual(checked, [TICKET, TICKET]);
 });
 
 // ── an abandoned gate cannot act ───────────────────────────────────────────

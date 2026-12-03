@@ -876,6 +876,7 @@ async function ensurePostgresBrowserSurfaceLeaseColumnsAndIndexes(client: PoolCl
   if (column.rowCount === 0) {
     await client.query("ALTER TABLE browser_surface_leases ADD COLUMN surface_subject_id TEXT");
   }
+  await client.query("ALTER TABLE browser_surface_leases ADD COLUMN IF NOT EXISTS schedule_generation TEXT");
   const index = await client.query<IndexDefinitionRow>(`
     SELECT indexdef FROM pg_indexes
     WHERE schemaname = current_schema() AND tablename = 'browser_surface_leases'
@@ -2996,8 +2997,10 @@ async function bootstrapPostgresSchemaOnce({
         jitter_seconds INTEGER NOT NULL DEFAULT 0,
         enabled BOOLEAN NOT NULL DEFAULT TRUE,
         created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL
+        updated_at TEXT NOT NULL,
+        generation TEXT NOT NULL DEFAULT ''
       );
+      ALTER TABLE connector_schedules ADD COLUMN IF NOT EXISTS generation TEXT NOT NULL DEFAULT '';
 
       -- The deployment's durable controller identity; see the matching
       -- comment in server/db.ts for why it is a table and not an env var.
@@ -3108,7 +3111,8 @@ async function bootstrapPostgresSchemaOnce({
           'launch_precondition_failed',
           'lease_wait_timeout',
           'retained_capacity_reserved'
-        ))
+        )),
+        schedule_generation TEXT
       );
 
       CREATE UNIQUE INDEX IF NOT EXISTS idx_pg_browser_surface_leases_one_non_terminal_run

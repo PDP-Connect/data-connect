@@ -79,7 +79,12 @@ export interface StoreOverrides {
 export function buildStore(getRow?: () => ScheduleRow, overrides: StoreOverrides = {}) {
   const anchor = Date.now() - 10 * 60_000;
   const read = overrides.getSchedule ?? getRow;
+  // The schedule's generation, as the real store keeps it: a stop gives it a fresh value.
+  let generation = 0;
   return {
+    bumpScheduleGenerations: () => {
+      generation += 1;
+    },
     appendRunHistory: () => {
       // no-op
     },
@@ -94,6 +99,7 @@ export function buildStore(getRow?: () => ScheduleRow, overrides: StoreOverrides
                   connector_instance_id: INSTANCE_ID,
                   created_at: new Date(anchor).toISOString(),
                   enabled: row.enabled,
+                  generation: String(generation),
                   interval_seconds: 60,
                   jitter_seconds: 0,
                   updated_at: new Date(anchor).toISOString(),

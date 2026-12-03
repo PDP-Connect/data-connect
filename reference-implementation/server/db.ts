@@ -1427,7 +1427,8 @@ CREATE TABLE IF NOT EXISTS connector_schedules (
   jitter_seconds    INTEGER NOT NULL DEFAULT 0,
   enabled           INTEGER NOT NULL DEFAULT 1,
   created_at        TEXT NOT NULL,
-  updated_at        TEXT NOT NULL
+  updated_at        TEXT NOT NULL,
+  generation        TEXT NOT NULL DEFAULT ''
 );
 
 -- The deployment's durable controller identity.
@@ -1533,6 +1534,7 @@ CREATE TABLE IF NOT EXISTS browser_surface_leases (
   expires_at      TEXT NOT NULL,
   fencing_token   INTEGER NOT NULL,
   wait_reason     TEXT,
+  schedule_generation TEXT,
   CHECK (status IN (
     'waiting_for_browser_surface',
     'starting_surface',
@@ -6830,6 +6832,8 @@ function buildSqliteSchemaInTransaction(raw: SqliteDatabase, opts: InitDbOptions
   addColumnIfMissing(raw, "connector_state", "manifest_generation", "INTEGER NOT NULL DEFAULT 0");
   addColumnIfMissing(raw, "grant_connector_state", "manifest_generation", "INTEGER NOT NULL DEFAULT 0");
   migrateDeviceIngestBatchOutcomes(raw);
+  addColumnIfMissing(raw, "connector_schedules", "generation", "TEXT NOT NULL DEFAULT ''");
+  addColumnIfMissing(raw, "browser_surface_leases", "schedule_generation", "TEXT");
   addColumnIfMissing(raw, "browser_surfaces", "surface_mode", "TEXT");
   addColumnIfMissing(raw, "browser_surfaces", "surface_subject_id", "TEXT");
   addColumnIfMissing(raw, "browser_surfaces", "surface_source", "TEXT");

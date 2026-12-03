@@ -79,8 +79,8 @@ interface Controller {
   runNow: (
     connectorId: string,
     options: {
-      beforeStart: () => Promise<boolean>;
       connectorInstanceId: string;
+      scheduleGeneration?: string;
       ownerSubjectId: string;
       ownerToken: string;
       priorityClass: "background";
@@ -545,7 +545,7 @@ export function createRunManagedConnectorViaController(
       return null;
     }
     const handle = await controller.runNow(connectorId, {
-      beforeStart: opts.beforeStart,
+      ...(opts.scheduleGeneration === undefined ? {} : { scheduleGeneration: opts.scheduleGeneration }),
       connectorInstanceId: opts.connectorInstanceId,
       ownerSubjectId: opts.ownerSubjectId,
       ownerToken: opts.ownerToken,
@@ -687,9 +687,11 @@ export function createReferenceSchedulerManager({
     if (stopped) {
       return;
     }
-    scheduler?.stop();
+    const stopping = scheduler?.stop();
     scheduler = null;
     const connectors = await buildConnectors();
+    // Work the old scheduler admitted must be invalid before the new one ticks.
+    await stopping;
     if (stopped || connectors.length === 0) {
       return;
     }
@@ -991,7 +993,7 @@ export function createReferenceSchedulerManager({
 
   function stop() {
     stopped = true;
-    scheduler?.stop();
+    void scheduler?.stop();
     scheduler = null;
   }
 

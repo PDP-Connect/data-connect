@@ -18,6 +18,7 @@
  */
 
 import { getRunConfigRepairAttention } from "../../server/connector-run-config.ts";
+import type { DispatchTicket } from "./admission.ts";
 import { createEscalationLedger, type EscalationLedger } from "./escalation-ledger.ts";
 import { type AutomationRefreshPolicy, projectRunAutomationPolicy } from "../run-automation-policy.ts";
 import type {
@@ -256,7 +257,7 @@ export interface PreRunGate {
     connectorId: string,
     connectorInstanceId: string,
     key: string,
-    signal?: AbortSignal
+    ticket?: DispatchTicket
   ) => GateDecision;
   maybeSkipSingleUseExhausted: (
     connectorId: string,
@@ -268,15 +269,15 @@ export interface PreRunGate {
     connectorInstanceId: string
   ) => Promise<UnresolvedAttentionEvidence | null>;
   /**
-   * `signal` is the epoch signal of the automatic dispatch running the cascade.
-   * The escalation a committed needs-human skip raises is bound to it. Without
-   * one the scheduler drops the escalation: nothing identifies the dispatch.
+   * `ticket` is the admission ticket of the automatic dispatch running the
+   * cascade. The escalation a committed needs-human skip raises is bound to it.
+   * Without one the scheduler drops the escalation: nothing identifies the dispatch.
    */
   runAutomaticPreflight: (
     schedule: ConnectorSchedule,
     key: string,
     automationPolicy: ReturnType<typeof projectRunAutomationPolicy>,
-    signal?: AbortSignal
+    ticket?: DispatchTicket
   ) => Promise<GateDecision>;
 }
 
@@ -406,7 +407,7 @@ export function createPreRunGate(deps: PreRunGateDeps): PreRunGate {
     connectorId: string,
     connectorInstanceId: string,
     key: string,
-    signal?: AbortSignal
+    ticket?: DispatchTicket
   ): GateDecision {
     const info = { connectorId, connectorInstanceId, reason: "needs_attention" } as const;
     if (!isNeedsHuman(connectorId, connectorInstanceId)) {
@@ -420,12 +421,12 @@ export function createPreRunGate(deps: PreRunGateDeps): PreRunGate {
     if (runtime.notifiedNeedsHumanSkips.has(key)) {
       // The skip was recorded already. If its push was dropped, raise it again.
       return ledger.isUndelivered(info.reason, connectorInstanceId)
-        ? { commit: () => ledger.raise(onHumanRequiredStateEscalation, info, signal), kind: "silent" }
+        ? { commit: () => ledger.raise(onHumanRequiredStateEscalation, info, ticket), kind: "silent" }
         : SILENT;
     }
     return skipWith(() => {
       runtime.notifiedNeedsHumanSkips.add(key);
-      ledger.raise(onHumanRequiredStateEscalation, info, signal);
+      ledger.raise(onHumanRequiredStateEscalation, info, ticket);
       return recordAndNotify(buildNeedsHumanSkip(connectorId, connectorInstanceId));
     });
   }
@@ -434,7 +435,7 @@ export function createPreRunGate(deps: PreRunGateDeps): PreRunGate {
     schedule: ConnectorSchedule,
     key: string,
     automationPolicy: ReturnType<typeof projectRunAutomationPolicy>,
-    signal?: AbortSignal
+    ticket?: DispatchTicket
   ): Promise<GateDecision> {
     const { connectorId, connectorInstanceId = connectorId } = schedule;
 
@@ -478,7 +479,7 @@ export function createPreRunGate(deps: PreRunGateDeps): PreRunGate {
       stage(await gateAttention(connectorId, connectorInstanceId, key)) ??
       stage(gateAutomationPolicy(connectorId, connectorInstanceId, key, automationPolicy)) ??
       stage(await decideNotReady(schedule)) ??
-      stage(gateNeedsHuman(connectorId, connectorInstanceId, key, signal));
+      stage(gateNeedsHuman(connectorId, connectorInstanceId, key, ticket));
     return ended ?? settle(PROCEED);
   }
 

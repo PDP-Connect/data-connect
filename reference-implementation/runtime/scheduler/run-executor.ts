@@ -40,7 +40,7 @@ import {
   type RunTriggerKind,
 } from "../run-automation-policy.ts";
 import { createRunLogger, NOOP_RUN_BASE_LOGGER, type RunBaseLogger } from "../run-logger.ts";
-import { automaticDispatchStillValid } from "./dispatch-guard.ts";
+import type { DispatchTicket } from "./admission.ts";
 import type {
   ConnectorSchedule,
   GetStateHandler,
@@ -93,6 +93,11 @@ export interface RunExecutorDeps {
   /** Optional launch seam for bounded executor tests; production uses the runtime. */
   runConnectorImpl?: typeof invokeRunConnector;
   getState: GetStateHandler;
+  /**
+   * Admission of an automatic dispatch (see `admitAutomaticStart`). Absent: every
+   * ticket is valid, which suits a caller with no schedule table.
+   */
+  dispatchStillValid?: (ticket: DispatchTicket) => Promise<boolean>;
   handleGrantFailureDisable: (reason: string | null | undefined, connectorInstanceId: string) => void;
   isManagedConnector: IsManagedConnectorHandler;
   /**
@@ -109,13 +114,6 @@ export interface RunExecutorDeps {
   persistLastRunTime: (connectorId: string, connectorInstanceId: string, lastRunTimeMs: number) => void;
   recordAndNotify: (record: RunRecord) => RunRecord;
   recordAndNotifyAwaited?: (record: RunRecord) => Promise<RunRecord>;
-  /**
-   * Reads the schedule's CURRENT `enabled` flag from the durable store (not the
-   * copy captured when the scheduler was built). Final admission of an
-   * automatic launch refuses when this is false (disabled or deleted) or when
-   * the read fails. Absent when the store has no schedule table.
-   */
-  readScheduleEnabled?: (connectorInstanceId: string) => Promise<boolean>;
   referenceBaseUrl: string | null;
   registerRunCancellation: RegisterRunCancellationHandler | null | undefined;
   resolveStaticSecretRunEnv: ResolveStaticSecretRunEnv | null;
@@ -140,9 +138,9 @@ export interface RunExecutorDeps {
 
 export interface RunExecutor {
   /**
-   * Without a `dispatchSignal` a launch always yields a run record. With one, an
-   * automatic launch whose signal aborts (scheduler stopped or replaced) or
-   * whose schedule is no longer enabled resolves `null`: dropped, no run.
+   * Without a `ticket` a launch always yields a run record. With one, an
+   * automatic launch whose scheduler stopped or whose schedule was disabled or
+   * stopped since the ticket was minted resolves `null`: dropped, no run.
    */
   launchRun: {
     (
@@ -155,7 +153,7 @@ export interface RunExecutor {
       schedule: ConnectorSchedule,
       isManual: boolean,
       automationPolicy: ReturnType<typeof projectRunAutomationPolicy>,
-      options: { dispatchSignal: AbortSignal; recoveryOnly?: boolean }
+      options: { recoveryOnly?: boolean; ticket: DispatchTicket }
     ): Promise<RunRecord | null>;
   };
 }
@@ -832,6 +830,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     blobUploadCredentialHooks,
     getState,
     runConnectorImpl = invokeRunConnector,
+    dispatchStillValid,
     handleGrantFailureDisable,
     isManagedConnector,
     logger: baseLogger = NOOP_RUN_BASE_LOGGER,
@@ -840,7 +839,6 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     onInteraction,
     onRunComplete,
     persistLastRunTime,
-    readScheduleEnabled,
     recordAndNotify,
     recordAndNotifyAwaited,
     referenceBaseUrl,
@@ -1360,7 +1358,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
   async function runWithRetries(
     schedule: ConnectorSchedule,
     call: RunConnectorCall,
-    admission: { dispatchSignal: AbortSignal | undefined; stillAdmitted: () => Promise<boolean> }
+    admission: { stillAdmitted: () => Promise<boolean>; ticket: DispatchTicket | undefined }
   ): Promise<RunRecord | null> {
     const { maxRetries = 2 } = schedule;
     let attempt = 0;
@@ -1395,7 +1393,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
       await sleep(backoffDelayMs(attempt));
     }
 
-    if (attempt === 0 && admission.dispatchSignal) {
+    if (attempt === 0 && admission.ticket) {
       return null;
     }
     return finalizeExhaustedFailure(schedule, lastError, attempt);
@@ -1477,10 +1475,10 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     ownerToken: string,
     ownerSubjectId: string,
     options: {
-      dispatchSignal?: AbortSignal;
       maxRetries?: number;
       recoveryOnly?: boolean;
       stillAdmitted: () => Promise<boolean>;
+      ticket?: DispatchTicket;
     }
   ): Promise<RunRecord | typeof MANAGED_DISPATCH_DROPPED | null> {
     const maxRetries =
@@ -1498,7 +1496,6 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
       try {
         // biome-ignore lint/performance/noAwaitInLoops: Work is intentionally sequential to preserve ordering and state transitions.
         runNowResult = await via(connectorId, {
-          beforeStart: options.stillAdmitted,
           connectorInstanceId,
           onStarted: () => {
             runStarted = true;
@@ -1509,6 +1506,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
           recoveryOnly: options.recoveryOnly === true,
           referenceBaseUrl,
           rsUrl,
+          ...(options.ticket ? { scheduleGeneration: options.ticket.generation } : {}),
           triggerKind: "scheduled",
         });
       } catch (err) {
@@ -1577,15 +1575,12 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
           terminal_reason: runNowResult.terminal_reason || null,
         })
       ) {
-        // A stopped or replaced scheduler, or a schedule disabled meanwhile,
-        // must not start another run: record the attempt that already ran
-        // instead of retrying. The guard runs after the sleep, with no await
-        // between it and the next `via` call.
-        if (!options.dispatchSignal?.aborted) {
-          await sleep(backoffDelayMs(attempt));
-          if (await options.stillAdmitted()) {
-            continue;
-          }
+        // A stopped scheduler, or a schedule disabled or stopped meanwhile, must
+        // not start another run: record the attempt that already ran instead of
+        // retrying. The controller admits the retry again at its own start.
+        await sleep(backoffDelayMs(attempt));
+        if (await options.stillAdmitted()) {
+          continue;
         }
       }
 
@@ -1725,7 +1720,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     schedule: ConnectorSchedule,
     isManual: boolean,
     automationPolicy: ReturnType<typeof projectRunAutomationPolicy>,
-    options: { dispatchSignal?: AbortSignal; recoveryOnly?: boolean } = {}
+    options: { recoveryOnly?: boolean; ticket?: DispatchTicket } = {}
   ): Promise<RunRecord | null> {
     const { connectorId, connectorInstanceId = connectorId, ownerSubjectId } = schedule;
     if (typeof ownerSubjectId !== "string" || ownerSubjectId.trim().length === 0) {
@@ -1736,41 +1731,36 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
       );
       // A configuration fault, but still a record written by the dispatch: an
       // automatic one writes it only while it is valid.
-      return scheduledLaunchAdmitted(schedule, isManual, options.dispatchSignal).then((admitted) =>
+      return scheduledLaunchAdmitted(isManual, options.ticket).then((admitted) =>
         admitted ? recordAndNotify(failure) : null
       );
     }
     return launchRunWithValidatedOwner(schedule, isManual, automationPolicy, options);
   }
 
-  // Final admission of an AUTOMATIC launch, run immediately before the run is
-  // created or the controller is called. The dispatch is refused when the
-  // scheduler was stopped/replaced while it was awaiting, or when the
-  // schedule's CURRENT durable `enabled` flag is false (disabled or deleted) or
-  // unreadable. Manual runs are never gated: the owner asked for them now.
-  function scheduledLaunchAdmitted(
-    schedule: ConnectorSchedule,
-    isManual: boolean,
-    signal: AbortSignal | undefined
-  ): Promise<boolean> {
+  // Admission of an AUTOMATIC launch, run immediately before the run is created
+  // or the controller is called: the ticket must still be valid (scheduler
+  // running, schedule enabled under the same generation). Manual runs are never
+  // gated: the owner asked for them now.
+  function scheduledLaunchAdmitted(isManual: boolean, ticket: DispatchTicket | undefined): Promise<boolean> {
     if (isManual) {
       return Promise.resolve(true);
     }
-    return automaticDispatchStillValid(signal, readScheduleEnabled, schedule.connectorInstanceId ?? schedule.connectorId);
+    return ticket ? (dispatchStillValid?.(ticket) ?? Promise.resolve(true)) : Promise.resolve(false);
   }
 
   async function launchRunWithValidatedOwner(
     schedule: ConnectorSchedule,
     isManual: boolean,
     automationPolicy: ReturnType<typeof projectRunAutomationPolicy>,
-    options: { dispatchSignal?: AbortSignal; recoveryOnly?: boolean } = {}
+    options: { recoveryOnly?: boolean; ticket?: DispatchTicket } = {}
   ): Promise<RunRecord | null> {
     const recoveryOnly = options.recoveryOnly === true;
-    const dispatchSignal = options.dispatchSignal;
+    const { ticket } = options;
     // Each await below is a gap in which the scheduler may be stopped or
     // replaced; an invalidated automatic dispatch is dropped with no run, no
     // record and no retry.
-    const stillAdmitted = (): Promise<boolean> => scheduledLaunchAdmitted(schedule, isManual, dispatchSignal);
+    const stillAdmitted = (): Promise<boolean> => scheduledLaunchAdmitted(isManual, ticket);
     const {
       connectorId,
       connectorInstanceId = connectorId,
@@ -1866,8 +1856,8 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     if (runManagedConnectorViaController && !isManual) {
       // Null return means connector is not managed — fall through to runWithRetries.
       const managedRunOptions: Parameters<typeof routeScheduledManagedRun>[5] = { recoveryOnly, stillAdmitted };
-      if (dispatchSignal) {
-        managedRunOptions.dispatchSignal = dispatchSignal;
+      if (ticket) {
+        managedRunOptions.ticket = ticket;
       }
       if (schedule.maxRetries !== undefined) {
         managedRunOptions.maxRetries = schedule.maxRetries;
@@ -1914,7 +1904,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
       state,
       staticSecretEnv,
       triggerKind: automationPolicy.trigger_kind,
-    }, { dispatchSignal, stillAdmitted });
+    }, { stillAdmitted, ticket });
   }
 
   return { launchRun: launchRun as RunExecutor["launchRun"] };

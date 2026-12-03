@@ -290,9 +290,9 @@ for (const held of ["credentials", "active-run row"] as const) {
     test(`real controller: ${how === "stop" ? "stop()" : "a disable"} while runNow awaits the ${held} leaves no launch and no trace`, HANG_GUARD, async (t) => {
       const outcome = await runRealControllerScenario(t, how, held);
       assert.deepEqual(outcome, {
-        // Withdrawn before the row was written, the run never appears as active;
-        // withdrawn while it was being written, the row is cleared again.
-        activeRunWrites: held === "credentials" ? 0 : 1,
+        // The one admission comes just before the launch, so the active-run row was
+        // written and is cleared again when admission refuses.
+        activeRunWrites: 1,
         activeRuns: 0,
         history: 0,
         launches: 0,

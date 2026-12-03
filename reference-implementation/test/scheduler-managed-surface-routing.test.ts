@@ -157,7 +157,6 @@ test("managed controller adapter forwards the per-run owner subject", async () =
   }
 
   const result = await runner("chatgpt", {
-    beforeStart: () => Promise.resolve(true),
     connectorInstanceId: "cin_owner_b",
     ownerSubjectId: "owner_b",
     ownerToken: "owner-token-b",

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { DispatchEscalationHandler } from "../scheduler-domain-types.ts";
+import type { DispatchTicket } from "./admission.ts";
 
 /**
  * Delivery state of the §10-F escalations a scheduler raises.
@@ -26,7 +27,7 @@ export interface EscalationLedger {
   raise: (
     handler: DispatchEscalationHandler,
     info: Parameters<DispatchEscalationHandler>[0],
-    signal: AbortSignal | undefined
+    ticket: DispatchTicket | undefined
   ) => void;
 }
 
@@ -43,7 +44,7 @@ export function createEscalationLedger(): EscalationLedger {
       const key = keyOf(reason, connectorInstanceId);
       return undelivered.has(key) && !inFlight.has(key);
     },
-    raise(handler, info, signal) {
+    raise(handler, info, ticket) {
       const key = keyOf(info.reason, info.connectorInstanceId);
       if (inFlight.has(key)) {
         return;
@@ -52,7 +53,7 @@ export function createEscalationLedger(): EscalationLedger {
       undelivered.delete(key);
       let pending: Promise<void | "dropped">;
       try {
-        pending = Promise.resolve(handler(info, signal));
+        pending = Promise.resolve(handler(info, ticket));
       } catch (err) {
         pending = Promise.reject(err);
       }

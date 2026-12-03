@@ -177,6 +177,7 @@ function createSchedulerStore(): SchedulerStore {
         connector_instance_id: key,
         created_at: record.created_at,
         enabled: record.enabled,
+        generation: "",
         interval_seconds: record.interval_seconds,
         jitter_seconds: record.jitter_seconds,
         updated_at: record.updated_at,
@@ -527,7 +528,6 @@ test("managed controller recovery preserves two per-run owners across a stale cl
     assert.ok(managedRunner);
 
     const runA = await managedRunner(CONNECTOR_ID, {
-      beforeStart: () => Promise.resolve(true),
       connectorInstanceId: "cin_managed_owner_a",
       ownerSubjectId: OWNER_A,
       ownerToken: `token-${OWNER_A}`,
@@ -535,7 +535,6 @@ test("managed controller recovery preserves two per-run owners across a stale cl
       triggerKind: "scheduled",
     });
     const runB = await managedRunner(CONNECTOR_ID, {
-      beforeStart: () => Promise.resolve(true),
       connectorInstanceId: "cin_managed_owner_b",
       ownerSubjectId: OWNER_B,
       ownerToken: `token-${OWNER_B}`,

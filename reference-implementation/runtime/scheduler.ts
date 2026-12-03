@@ -29,7 +29,7 @@ import {
 } from "./run-automation-policy.ts";
 import { createRunLogger, NOOP_RUN_BASE_LOGGER } from "./run-logger.ts";
 import { createDispatchGovernor } from "./scheduler/dispatch-governor.ts";
-import { automaticDispatchStillValid, bindDispatchEscalation } from "./scheduler/dispatch-guard.ts";
+import { admitAutomaticStart, bindDispatchEscalation, type DispatchTicket } from "./scheduler/admission.ts";
 import { createEscalationLedger } from "./scheduler/escalation-ledger.ts";
 import { createPreRunGate, type EndingGateDecision } from "./scheduler/pre-run-gate.ts";
 import { createRunExecutor } from "./scheduler/run-executor.ts";
@@ -101,7 +101,11 @@ export interface Scheduler {
   getHistory: () => RunRecord[];
   getStats: () => SchedulerStats;
   start: () => void;
-  stop: () => void;
+  /**
+   * Stops dispatching at once. The promise resolves when the schedules' fresh
+   * generations are durable, i.e. when work admitted before the stop can no longer start.
+   */
+  stop: () => Promise<void>;
 }
 
 // biome-ignore lint/performance/noBarrelFile: intentional facade — scheduler.ts is the single public entry point and re-exports the retry classifier's public surface so consumers keep one import path.
@@ -420,12 +424,12 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
 
   const runtime = buildRuntime();
   let hydrationStarted = false;
-  // Stop epoch: `stop()` aborts it and `start()` installs a fresh one. Every
-  // automatic dispatch captures the signal current at its tick, so a dispatch
-  // that was already past a gate (source-pressure probe, preflight, state,
-  // credentials) when the scheduler was stopped or replaced is dropped instead
-  // of launching a run against a schedule the owner may since have disabled.
-  let dispatchEpoch = new AbortController();
+  // `stop()` gives each of this scheduler's schedules a fresh durable
+  // generation; `start()` waits for that write before it ticks. An automatic
+  // dispatch holds the generation it was admitted under (its ticket), so one that
+  // was already past a gate when the scheduler was stopped, or that is still
+  // queued for a browser surface, can no longer start.
+  let stopInvalidation: Promise<void> = Promise.resolve();
 
   function logRunHistoryPersistFailure(record: RunRecord, message: string): void {
     createRunLogger(baseLogger, {
@@ -499,17 +503,40 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     runtime.notifiedDisabledGrantFailures.delete(connectorInstanceId);
   }
 
-  const readScheduleEnabled = schedulerStore?.getSchedule
-    ? async (connectorInstanceId: string) =>
-        (await schedulerStore.getSchedule?.(connectorInstanceId))?.enabled === true
+  const readSchedule = schedulerStore?.getSchedule
+    ? (connectorInstanceId: string) => schedulerStore.getSchedule?.(connectorInstanceId) ?? null
     : undefined;
 
-  const dispatchStillValid = (signal: AbortSignal | undefined, connectorInstanceId: string): Promise<boolean> =>
-    automaticDispatchStillValid(signal, readScheduleEnabled, connectorInstanceId);
+  // A dispatch is valid while the scheduler runs and the schedule still has the
+  // generation it was admitted under. A scheduler without a schedule table has no
+  // durable generation to compare, so only the running flag applies.
+  const dispatchStillValid = async (ticket: DispatchTicket): Promise<boolean> =>
+    runtime.running && (!readSchedule || ((await admitAutomaticStart(readSchedule, ticket)) && runtime.running));
+
+  // An automatic dispatch with no ticket was never admitted.
+  const isTicketValid = (ticket: DispatchTicket | undefined): Promise<boolean> =>
+    ticket ? dispatchStillValid(ticket) : Promise.resolve(false);
+
+  // Mints the ticket an automatic dispatch carries, or null when the schedule is
+  // not enabled (or unreadable) at this tick.
+  async function admitDispatch(schedule: ConnectorSchedule): Promise<DispatchTicket | null> {
+    const connectorInstanceId = runtimeKey(schedule);
+    if (!readSchedule) {
+      return runtime.running ? { connectorInstanceId, generation: "" } : null;
+    }
+    try {
+      const row = await readSchedule(connectorInstanceId);
+      return row?.enabled === true && runtime.running ? { connectorInstanceId, generation: row.generation } : null;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      console.error(`[scheduler] failed to read schedule ${connectorInstanceId}; skipping tick: ${message}`);
+      return null;
+    }
+  }
 
   // Escalations come from the governor and the pre-run gate while they apply an
-  // automatic dispatch's decision, each with the epoch signal that dispatch
-  // captured at its tick. The handler's own `shouldDeliver` re-check (called
+  // automatic dispatch's decision, each with the ticket that dispatch
+  // was admitted under. The handler's own `shouldDeliver` re-check (called
   // right before its push) covers a stop or disable during its own awaits.
   const raiseDispatchEscalation = bindDispatchEscalation(onHumanRequiredStateEscalation, dispatchStillValid);
 
@@ -549,25 +576,24 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     runtime,
     schedulerStore,
     setState,
-    ...(readScheduleEnabled ? { readScheduleEnabled } : {}),
+    dispatchStillValid,
   });
 
   // Settles a gate decision that ends the dispatch. A skip is a side effect of
   // the dispatch, so it is committed (recorded, announce-once state marked,
-  // escalation raised) only while the dispatch is still valid: scheduler epoch
-  // not aborted AND schedule still enabled in the store. A dropped skip leaves
+  // escalation raised) only while the dispatch is still valid: scheduler running
+  // AND schedule still enabled with the admitted generation. A dropped skip leaves
   // no trace, and the next valid tick decides it afresh. A manual run is the
   // owner's own request and is never gated.
   async function settleGateDecision(
     decision: EndingGateDecision,
-    key: string,
-    dispatchSignal: AbortSignal | undefined,
+    ticket: DispatchTicket | undefined,
     isManual: boolean
   ): Promise<RunRecord | null> {
     if (decision.kind === "silent" && !decision.commit) {
       return null;
     }
-    if (!isManual && !(await dispatchStillValid(dispatchSignal, key))) {
+    if (!isManual && !(await isTicketValid(ticket))) {
       return null;
     }
     if (decision.kind === "silent") {
@@ -588,23 +614,20 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     schedule: ConnectorSchedule,
     key: string,
     automationPolicy: ReturnType<typeof projectRunAutomationPolicy>,
-    dispatchSignal: AbortSignal | undefined
+    ticket: DispatchTicket | undefined
   ): Promise<"proceed" | RunRecord | null> {
     const preflight = await raceDispatchLivenessDeadline(
-      preRunGate.runAutomaticPreflight(schedule, key, automationPolicy, dispatchSignal),
+      preRunGate.runAutomaticPreflight(schedule, key, automationPolicy, ticket),
       schedulerDispatchLivenessCeilingMs
     );
-    if (dispatchSignal?.aborted) {
-      return null;
-    }
     if (preflight !== DISPATCH_LIVENESS_TIMEOUT) {
       if (preflight.kind !== "proceed") {
-        return settleGateDecision(preflight, key, dispatchSignal, false);
+        return settleGateDecision(preflight, ticket, false);
       }
       // Resets of announce-once state are applied only for a dispatch that is
       // still valid and whose evaluation was not abandoned.
       if (preflight.commit) {
-        if (!(await dispatchStillValid(dispatchSignal, key))) {
+        if (!(await isTicketValid(ticket))) {
           return null;
         }
         preflight.commit();
@@ -613,7 +636,7 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     }
     // Recording the wedge is a side effect of the dispatch: skip it when the
     // schedule was disabled while the gate was stuck.
-    return (await dispatchStillValid(dispatchSignal, key))
+    return (await isTicketValid(ticket))
       ? recordAndNotify(dispatchWedgedRecord(schedule.connectorId, schedule.connectorInstanceId))
       : null;
   }
@@ -621,7 +644,7 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
   async function executeRun(
     schedule: ConnectorSchedule,
     isManual = false,
-    options: { dispatchSignal?: AbortSignal; recoveryOnly?: boolean } = {}
+    options: { recoveryOnly?: boolean; ticket?: DispatchTicket } = {}
   ): Promise<RunRecord | null> {
     const { connectorId, connectorInstanceId, manifest, grantAccessMode = "continuous" } = schedule;
     if (!connectorInstanceId) {
@@ -642,20 +665,20 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
 
     try {
       if (!isManual) {
-        const preflight = await runBoundedPreflight(schedule, key, automationPolicy, options.dispatchSignal);
+        const preflight = await runBoundedPreflight(schedule, key, automationPolicy, options.ticket);
         if (preflight !== "proceed") {
           return preflight;
         }
       }
       const grantDecision = preRunGate.gateGrantState(connectorId, connectorInstanceId, grantAccessMode);
       if (grantDecision.kind !== "proceed") {
-        return await settleGateDecision(grantDecision, key, options.dispatchSignal, isManual);
+        return await settleGateDecision(grantDecision, options.ticket, isManual);
       }
       // Not deadlined: `launchRun` owns its own much longer connector-attempt
       // watchdog (`maxRunWallClockMs`, hours-scale) once actually launched.
       return await runExecutor.launchRun(schedule, isManual, automationPolicy, {
         recoveryOnly,
-        ...(options.dispatchSignal ? { dispatchSignal: options.dispatchSignal } : {}),
+        ...(options.ticket ? { ticket: options.ticket } : {}),
       });
     } finally {
       runtime.activeRuns.delete(key);
@@ -667,8 +690,8 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
       return;
     }
     runtime.running = true;
-    dispatchEpoch = new AbortController();
     Promise.resolve()
+      .then(() => stopInvalidation)
       .then(hydratePersistence)
       .then(() => {
         if (!runtime.running) {
@@ -688,16 +711,15 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
   // Applies the governor's tick and emits its lifecycle events and skip record,
   // and reports whether the tick ends here (the dispatch was dropped or a skip
   // was emitted). These outputs are side effects of the dispatch, so they need
-  // the schedule to be still enabled in the store, and committing the tick is
+  // the dispatch to be still valid, and committing the tick is
   // what marks its announce-once state and raises its escalation: a dropped tick
   // marks and raises nothing. A tick with nothing to emit needs no durable read.
   async function emitGovernorOutputs(
-    signal: AbortSignal,
-    schedule: ConnectorSchedule,
+    ticket: DispatchTicket,
     dispatch: Awaited<ReturnType<typeof dispatchGovernor.evaluateBackoffDispatch>>
   ): Promise<boolean> {
     const hasOutputs = dispatch.eventsToEmit.length > 0 || dispatch.skipToEmit !== null;
-    if (hasOutputs && !(await dispatchStillValid(signal, runtimeKey(schedule)))) {
+    if (hasOutputs && !(await dispatchStillValid(ticket))) {
       return true;
     }
     const emission = dispatch.commit();
@@ -710,11 +732,11 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     //
     // `recordAndNotify` runs the `onRunComplete` observer synchronously, and an
     // observer may stop the scheduler. Each record is therefore emitted only while
-    // the epoch is still live, and the records left over are released: their
+    // the scheduler still runs, and the records left over are released: their
     // announce-once state is unmarked so a later valid tick announces them.
     const pending = [...emission.eventsToEmit, ...(emission.skipToEmit ? [emission.skipToEmit] : [])];
     for (const [index, record] of pending.entries()) {
-      if (signal.aborted) {
+      if (!runtime.running) {
         emission.release(pending.slice(index));
         return true;
       }
@@ -768,10 +790,13 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
       if (runtime.activeRuns.has(runtimeKey(schedule))) {
         return;
       }
-      const dispatchSignal = dispatchEpoch.signal;
+      const ticket = await admitDispatch(schedule);
+      if (!ticket) {
+        return;
+      }
       let dispatch: Awaited<ReturnType<typeof dispatchGovernor.evaluateBackoffDispatch>>;
       try {
-        dispatch = await dispatchGovernor.evaluateBackoffDispatch(schedule, Date.now(), dispatchSignal);
+        dispatch = await dispatchGovernor.evaluateBackoffDispatch(schedule, Date.now(), ticket);
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : String(err);
         console.error(`[scheduler] failed to evaluate back-off for ${schedule.connectorId}: ${message}`);
@@ -779,15 +804,15 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
       }
       // The governor's source-pressure probe is async: the scheduler may have
       // been stopped or replaced while it was pending. Drop the tick silently.
-      if (dispatchSignal.aborted) {
+      if (!(await dispatchStillValid(ticket))) {
         return;
       }
       const { eligible, recoveryOnly } = dispatch;
-      if (await emitGovernorOutputs(dispatchSignal, schedule, dispatch)) {
+      if (await emitGovernorOutputs(ticket, dispatch)) {
         return;
       }
       if (eligible) {
-        executeRun(schedule, false, { dispatchSignal, recoveryOnly }).catch(() => {
+        executeRun(schedule, false, { recoveryOnly, ticket }).catch(() => {
           // Errors are already surfaced into the run record via onRunComplete;
           // swallow here so the scheduler loop doesn't bubble an unhandled
           // rejection out of the interval callback.
@@ -827,16 +852,27 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     }
   }
 
-  function stop(): void {
+  function stop(): Promise<void> {
     if (!runtime.running) {
-      return;
+      return stopInvalidation;
     }
     runtime.running = false;
-    dispatchEpoch.abort();
     for (const timer of runtime.timers) {
       clearInterval(timer);
     }
     runtime.timers.length = 0;
+    // Work admitted before this stop (a dispatch past its gates, a run queued for a
+    // browser surface) must not start after a later start, so the schedules take a
+    // fresh generation. `start()` waits for this write.
+    if (schedulerStore?.bumpScheduleGenerations) {
+      stopInvalidation = Promise.resolve(schedulerStore.bumpScheduleGenerations(connectors.map(runtimeKey))).catch(
+        (err: unknown) => {
+          const message = err instanceof Error ? err.message : String(err);
+          console.error(`[scheduler] failed to invalidate admitted work on stop: ${message}`);
+        }
+      );
+    }
+    return stopInvalidation;
   }
 
   function getHistory(): RunRecord[] {

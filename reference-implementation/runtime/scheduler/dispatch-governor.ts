@@ -50,6 +50,7 @@ import {
   type SourcePressureCooldownDecision,
 } from "../scheduler-source-pressure-cooldown.ts";
 import { createEscalationLedger, type EscalationLedger } from "./escalation-ledger.ts";
+import type { DispatchTicket } from "./admission.ts";
 import { resolveSchedulerMarkers } from "./recovery-instance-scope.ts";
 
 // ─── Dep types ───────────────────────────────────────────────────────────────
@@ -526,14 +527,14 @@ export interface EvaluateBackoffDispatchResult {
 
 export interface DispatchGovernor {
   /**
-   * `signal` is the epoch signal of the automatic dispatch being evaluated; the
-   * escalation `commit()` raises is bound to it. Without one the scheduler drops
-   * the escalation: nothing identifies the dispatch that raised it.
+   * `ticket` is the admission ticket of the automatic dispatch being evaluated;
+   * the escalation `commit()` raises is bound to it. Without one the scheduler
+   * drops the escalation: nothing identifies the dispatch that raised it.
    */
   evaluateBackoffDispatch: (
     schedule: ConnectorSchedule,
     now: number,
-    signal?: AbortSignal
+    ticket?: DispatchTicket
   ) => Promise<EvaluateBackoffDispatchResult>;
   resolveCooldownSkip: (
     schedule: ConnectorSchedule,
@@ -851,7 +852,7 @@ export function createDispatchGovernor(deps: DispatchGovernorDeps): DispatchGove
   // plan's cells, raises its §10-F escalation and returns the records. The
   // escalation is fire-and-forget with its errors swallowed, matching the
   // scheduler's stance on observer failures (never block dispatch).
-  function commitTick(tick: TickInputs, signal: AbortSignal | undefined): GovernorEmission {
+  function commitTick(tick: TickInputs, ticket: DispatchTicket | undefined): GovernorEmission {
     const plan = planTick(tick);
     const { key } = tick;
     const before = {
@@ -870,7 +871,7 @@ export function createDispatchGovernor(deps: DispatchGovernorDeps): DispatchGove
       ledger.raise(
         onHumanRequiredStateEscalation,
         { connectorId, connectorInstanceId: tick.schedule.connectorInstanceId ?? connectorId, reason: "blocked" },
-        signal
+        ticket
       );
     } else if (!plan.blockedNow) {
       ledger.clear("blocked", key);
@@ -924,7 +925,7 @@ export function createDispatchGovernor(deps: DispatchGovernorDeps): DispatchGove
   async function evaluateBackoffDispatch(
     schedule: ConnectorSchedule,
     now: number,
-    signal?: AbortSignal
+    ticket?: DispatchTicket
   ): Promise<EvaluateBackoffDispatchResult> {
     // biome-ignore lint/style/useDestructuring: Explicit property or positional access documents this compatibility boundary.
     const connectorId = schedule.connectorId;
@@ -1077,7 +1078,7 @@ export function createDispatchGovernor(deps: DispatchGovernorDeps): DispatchGove
     };
     const preview = planTick(tick);
     return {
-      commit: () => commitTick(tick, signal),
+      commit: () => commitTick(tick, ticket),
       decision,
       eligible: preview.eligible,
       eventsToEmit: preview.eventsToEmit,
