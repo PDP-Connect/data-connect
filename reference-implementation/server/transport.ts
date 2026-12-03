@@ -62,6 +62,7 @@ import {
   isRequestValidationEnforced,
   isResponseCanary,
 } from "./contract-validation.ts";
+import { retainClientFilterEntries } from "./client-request-filters.ts";
 import { recordReceivedHead } from "./continuation-budget.ts";
 import { HOSTED_INGEST_MAX_REQUEST_BYTES } from "./hosted-ingest-limits.ts";
 import { READS_THROUGH_READ_AUTHORITY } from "./read-authority.ts";
@@ -382,7 +383,7 @@ function buildFastify({ loggerInstance }: { loggerInstance: FastifyBaseLogger })
       // (filter[field][gte]=..., expand[]=..., expand_limit[rel]=...) per
       // Core §8. Depth bounded to 8 + arrayLimit 64 to close the DoS surface
       // that Express 5's default `simple` parser was tightening.
-      querystringParser: parseReferenceQuery,
+      querystringParser: (str) => retainClientFilterEntries(parseReferenceQuery(str), str),
     },
   });
 
@@ -1126,7 +1127,7 @@ export function createApp({ logger, __requestValidationAllowlistForTest }: Creat
     }
     await fastify.register(fastifyFormbody, {
       bodyLimit: 100 * 1024 * 1024,
-      parser: (str) => qs.parse(str, { arrayLimit: 64, depth: 8 }),
+      parser: (str) => retainClientFilterEntries(qs.parse(str, { arrayLimit: 64, depth: 8 }), str),
     });
     formbodyRegistered = true;
   }

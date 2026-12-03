@@ -56,6 +56,7 @@ interface TransformerReply {
   error?: string;
   generation: unknown;
   jobId: unknown;
+  started?: boolean;
   telemetry: TransformerTelemetry;
   vector?: number[];
 }
@@ -182,6 +183,15 @@ function pump(): void {
     }
     active += 1;
     highWater = Math.max(highWater, active);
+    // Tell the parent this job left the queue, so its run deadline starts now.
+    send({
+      attempt: job.attempt,
+      backendIdentity: job.backendIdentity,
+      generation: job.generation,
+      jobId: job.jobId,
+      started: true,
+      telemetry: telemetry(),
+    });
     runJob(job).catch(() => undefined);
   }
 }
