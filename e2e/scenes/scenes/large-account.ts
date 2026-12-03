@@ -156,12 +156,7 @@ export const largeAccountConnections: readonly SceneStep[] = [
   },
 ]
 
-export const largeAccount = defineScene({
-  id: "large-account",
-  timezoneId: "America/Chicago",
-  title: "Large account: 34 data sources, mixed sync failures and 44 apps",
-  catalogueWithdrawn: ["github"],
-  steps: [
+const largeAccountSteps: readonly SceneStep[] = [
     ...largeAccountConnections,
     ...appSteps,
     ...moreAccess,
@@ -252,8 +247,14 @@ export const largeAccount = defineScene({
       "UPDATE tokens SET revoked = 1 WHERE grant_id IS NOT NULL AND rowid <> (SELECT MIN(rowid) FROM tokens WHERE grant_id IS NOT NULL)",
     ] },
     { run: "games", via: "owner", script: { messages: [hold] } },
-    { request: { as: "pics", review: true, client: "Scene Assistant", source: "steam", streams: ["owned_games"], accounts: ["games", "reading-room"] } },
-  ],
+  ]
+
+export const largeAccount = defineScene({
+  id: "large-account",
+  timezoneId: "America/Chicago",
+  title: "Large account: 34 data sources, mixed sync failures and 44 apps",
+  catalogueWithdrawn: ["github"],
+  steps: largeAccountSteps,
   pages: [
     { path: "/", name: "home", expect: "Shelves are ready for pickup" },
     { path: "/sources", name: "sources", expect: "GitHub can't sync in this version of DataConnect yet." },
@@ -261,6 +262,24 @@ export const largeAccount = defineScene({
     { path: "/audit", name: "activity", expect: "Notebook Assistant read" },
     { path: "/grants/{grant:app-0}", name: "app-many-sources", expect: "Notebook Assistant" },
     { path: "/explore", name: "explore", expect: "Explore" },
+  ],
+})
+
+/**
+ * The same account with one app's request waiting. A pending request changes what Home says ("Needs you"),
+ * so it lives here and `large-account`'s Home stays the shared baseline. The chat page rides along: it
+ * answers from the scripted model and reads nothing from the account.
+ */
+export const largeAccountRequest = defineScene({
+  id: "large-account-request",
+  timezoneId: "America/Chicago",
+  title: "Large account with an app's request waiting, and the chat page",
+  catalogueWithdrawn: ["github"],
+  steps: [
+    ...largeAccountSteps,
+    { request: { as: "pics", review: true, client: "Scene Assistant", source: "steam", streams: ["owned_games"], accounts: ["games", "reading-room"] } },
+  ],
+  pages: [
     { path: "/grants/approvals/{approval:pics}", name: "approval-pending-unchangeable", expect: "Scene Assistant", approvalOrder: { mode: "pinned-review", sources: 2 } },
     { path: "/chat", name: "chat", expect: "Chat", ask: ["What did I search for about Proxmox?", "Thanks. Anything else?"] },
   ],
