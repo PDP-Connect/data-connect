@@ -86,9 +86,13 @@ returns HTTP 409 with `connector_add_not_offered`.
 `{ "connector_id": "github" }` and activates the signed catalog row marked
 `latest`.
 If the connector's held source identity refuses the new release, the route
-answers HTTP 409 with `connector_source_identity_refused`. The registration
-rolls back, the previous install stays active, and a retry returns the same
-refusal.
+answers HTTP 409. The code is `connector_source_identity_refused` when the
+release names a different source than the one the connector retains, and
+`connector_source_identity_collision` when a verified move to the new source
+cannot be made safely (another current connector holds the same identity, or a
+handle or webhook record already exists under the new one). Either way the
+registration rolls back, the previous install stays active, and a retry
+returns the same refusal.
 
 Install, update and uninstall run one at a time per data directory, guarded by
 an OS file lock on `<data dir>/.connector-install.lock.db` (an exclusive SQLite

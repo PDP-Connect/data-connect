@@ -24,7 +24,7 @@ import {
   createFileConnectorInstallStore,
 } from "../server/connector-install/index.ts";
 import { completeConnectorActivation, getConnectorActivation, listRunnableConnectorActivations } from "../server/connector-install/activation-authority.ts";
-import { SOURCE_IDENTITY_REFUSED } from "../server/connector-install/source-identity-refusal.ts";
+import { SOURCE_IDENTITY_COLLISION, SOURCE_IDENTITY_REFUSED } from "../server/connector-install/source-identity-refusal.ts";
 import { installedConnectorManifestRegistration } from "../server/connector-install/manifest-registration.ts";
 import { validateConnectorManifest } from "../server/connector-manifest-validation.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
@@ -49,8 +49,9 @@ const UNRELATED_SOURCE = "https://registry.pdpp.dev/connectors/github";
 const LEGACY_PUBLISHER = "https://pdpp.dev/reference-implementation";
 const CONFIG_DIGEST = `sha256:${"e".repeat(64)}`;
 const ALREADY_BOUND = { code: SOURCE_IDENTITY_REFUSED, message: /already bound to source/ };
-const SHARED = { code: SOURCE_IDENTITY_REFUSED, message: /also retains/ };
-const HANDLE_TAKEN = { code: SOURCE_IDENTITY_REFUSED, message: /pairwise handle is already issued/ };
+const SHARED = { code: SOURCE_IDENTITY_COLLISION, message: /also retains/ };
+const HANDLE_TAKEN = { code: SOURCE_IDENTITY_COLLISION, message: /pairwise handle is already issued/ };
+const WEBHOOK_TAKEN = { code: SOURCE_IDENTITY_COLLISION, message: /webhook event or run receipt already exists/ };
 const PROFILE_KEY_MISMATCH = /Connector profile identity does not match the catalog target/;
 
 test("connector manifests no longer advertise the retired legacy source identity field", () => {
@@ -776,6 +777,24 @@ const SCENARIOS: Array<{ name: string; run: (backend: Backend) => Promise<void> 
         const declared = versionWith("1.0.0", DECLARED_SOURCE);
         const { service } = serviceFor(dataDir, [declared]);
         await assert.rejects(() => service.install(KEY, declared.entry.digest), HANDLE_TAKEN);
+        assert.deepEqual(await retained(), { id: LEGACY_SOURCE, publisher: LEGACY_PUBLISHER });
+        assert.deepEqual(await readReferences(backend), UNMOVED);
+      }),
+  },
+  {
+    name: "a webhook event already recorded under the declared id with other content stops the move",
+    run: (backend) =>
+      withDataDir(async (dataDir) => {
+        await seedHistoricalProjection(backend);
+        await execute(
+          backend,
+          "INSERT INTO source_webhook_events(source_id, event_id, body_hash, received_at) VALUES($1, 'event-move', 'other-hash', '2026-01-02T00:00:00.000Z')",
+          "INSERT INTO source_webhook_events(source_id, event_id, body_hash, received_at) VALUES(?, 'event-move', 'other-hash', '2026-01-02T00:00:00.000Z')",
+          [DECLARED_SOURCE]
+        );
+        const declared = versionWith("1.0.0", DECLARED_SOURCE);
+        const { service } = serviceFor(dataDir, [declared]);
+        await assert.rejects(() => service.install(KEY, declared.entry.digest), WEBHOOK_TAKEN);
         assert.deepEqual(await retained(), { id: LEGACY_SOURCE, publisher: LEGACY_PUBLISHER });
         assert.deepEqual(await readReferences(backend), UNMOVED);
       }),

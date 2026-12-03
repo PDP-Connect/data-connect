@@ -44,8 +44,13 @@ import { refErrorCode } from "./static-secret-refusal.ts";
 
 export class ConnectorDownloadError extends ResourceServerHttpError {}
 export class ConnectorAddReleaseChangedError extends ResourceServerHttpError {}
-/** The server refused the update because the source already holds another identity. A retry gets the same answer. */
+/** The server refused the update because the source retains an identity from its older setup. A retry gets the same answer. */
 export class ConnectorUpdateSourceIdentityError extends ResourceServerHttpError {}
+/**
+ * The server refused the update with 409 for any other reason: a known collision, or a code this
+ * console does not know. It is the catch-all because its words are true in every case.
+ */
+export class ConnectorUpdateSourceCollisionError extends ResourceServerHttpError {}
 const ADD_INSTALL_PATH = "/v1/owner/connector-install/install-for-add";
 const UPDATE_PATH = "/v1/owner/connector-install/update";
 
@@ -81,8 +86,10 @@ async function connectorInstallFetch(path: string, init: RequestInit = {}): Prom
         throw new ConnectorAddReleaseChangedError(path, response.status, message);
       }
     }
-    if (path === UPDATE_PATH && response.status === 409 && refErrorCode(body) === SOURCE_IDENTITY_REFUSED) {
-      throw new ConnectorUpdateSourceIdentityError(path, response.status, message);
+    if (path === UPDATE_PATH && response.status === 409) {
+      throw refErrorCode(body) === SOURCE_IDENTITY_REFUSED
+        ? new ConnectorUpdateSourceIdentityError(path, response.status, message)
+        : new ConnectorUpdateSourceCollisionError(path, response.status, message);
     }
     throw new ResourceServerHttpError(path, response.status, message);
   }

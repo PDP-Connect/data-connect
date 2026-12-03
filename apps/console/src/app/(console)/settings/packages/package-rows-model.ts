@@ -123,5 +123,10 @@ export const updateFailureDetails = {
     retry: false,
     checks: true,
   },
+  source_collision: {
+    note: "This update can't safely replace its current setup. Nothing changed: your data and syncs are as they were.",
+    retry: false,
+    checks: true,
+  },
   unknown: { note: "DataConnect couldn't determine what went wrong.", retry: true, checks: true },
 } satisfies Record<ConnectorUpdateFailure, { note: string; retry: boolean; checks: boolean }>;
