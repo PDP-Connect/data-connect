@@ -115,7 +115,7 @@ test("shouldRetryRunFailure honors an explicit runtime retryability verdict", ()
   assert.equal(
     shouldRetryRunFailure({
       runtime_retryable: true,
-      terminal_reason: "authentication_error",
+      terminal_reason: "permission_error",
     }),
     false
   );
