@@ -35,6 +35,7 @@ import {
   initPostgresStorage,
   postgresQuery,
   postgresQueryWithoutJit,
+  runPostgresRunHistoryIndexMaintenance,
 } from "../server/postgres-storage.ts";
 import { makeDefaultAccountConnectorInstanceId } from "../server/stores/connector-instance-store.ts";
 import {
@@ -890,7 +891,16 @@ test("PostgreSQL newest-run reads and failure streaks keep their answers while r
   try {
     const store = createPostgresSchedulerStore();
     const statuses = ["succeeded", "failed", "running", "cancelled", "skipped"];
-    for (let seed = 1; seed <= 12; seed += 1) {
+    // Seeds 1-12 run before the indexes exist (an upgraded database during its first minutes); seeds 13-24 run
+    // after the background build, so both the slow and the indexed read are compared with the reference.
+    for (let seed = 1; seed <= 24; seed += 1) {
+      if (seed === 1) {
+        await postgresQuery("DROP INDEX IF EXISTS idx_pg_run_history_instance_latest");
+        await postgresQuery("DROP INDEX IF EXISTS idx_pg_run_history_instance_completed");
+      }
+      if (seed === 13) {
+        await runPostgresRunHistoryIndexMaintenance();
+      }
       // biome-ignore lint/performance/noAwaitInLoops: each seed rebuilds the same fixed instances.
       await cleanup();
       const random = seededRandom(seed);

@@ -385,7 +385,23 @@ function semanticHotHnswPredicate(connectorInstanceId: string): string {
     `AND ${SEMANTIC_HNSW_DIMENSION_PREDICATE})`
   );
 }
-const POSTGRES_SEMANTIC_HNSW_BUILD_LOCK = [482_571, 152];
+const POSTGRES_SEMANTIC_HNSW_BUILD_LOCK = [482_571, 152];const POSTGRES_RUN_HISTORY_INDEX_BUILD_LOCK = [482_571, 154];
+/**
+ * Read-path indexes on run_history (scheduler-store.ts newestRunHistoryPerConnectionSql
+ * probes the first once per source; listScheduledFailureStreaks probes the second).
+ * Built after start-up with CREATE INDEX CONCURRENTLY, never in schema setup.
+ */
+export const RUN_HISTORY_INSTANCE_INDEXES = [
+  {
+    name: "idx_pg_run_history_instance_latest",
+    columns: "connector_instance_id, (COALESCE(completed_at, started_at)) DESC, id DESC",
+  },
+  {
+    name: "idx_pg_run_history_instance_completed",
+    columns: "connector_instance_id, completed_at DESC, id DESC",
+  },
+] as const;
+
 const POSTGRES_SEMANTIC_HNSW_BUILD_TIMEOUT_ENV = "PDPP_PG_SEMANTIC_HNSW_BUILD_TIMEOUT_MS";
 const POSTGRES_SEMANTIC_HNSW_BUILD_DEFAULT_TIMEOUT_MS = 10 * 60 * 1000;
 const POSTGRES_SEMANTIC_HNSW_BUILD_HARD_MAX_TIMEOUT_MS = 30 * 60 * 1000;
@@ -3305,15 +3321,12 @@ async function bootstrapPostgresSchemaOnce({
       CREATE INDEX IF NOT EXISTS idx_pg_run_history_connector_completed
         ON run_history(connector_id, completed_at, id);
 
-      -- One probe per connection reads its newest run (scheduler-store.ts
-      -- newestRunHistoryPerConnectionSql) and its newest success
-      -- (listScheduledFailureStreaks). Without a connection-leading index
-      -- those reads ranked every row of every listed connection, so the
-      -- Sources and Home lists slowed as run history grew.
-      CREATE INDEX IF NOT EXISTS idx_pg_run_history_instance_latest
-        ON run_history(connector_instance_id, (COALESCE(completed_at, started_at)) DESC, id DESC);
-      CREATE INDEX IF NOT EXISTS idx_pg_run_history_instance_completed
-        ON run_history(connector_instance_id, completed_at DESC, id DESC);
+      -- The connection-leading run_history indexes read by
+      -- newestRunHistoryPerConnectionSql and listScheduledFailureStreaks are
+      -- NOT built here: a plain CREATE INDEX blocks run_history writes for the
+      -- whole build on a large table. runPostgresRunHistoryIndexMaintenance
+      -- builds them CONCURRENTLY after the listeners bind. Until they are
+      -- valid the same statements return the same rows, only slower.
 
       -- run_id alone is NOT globally unique: two different connections
       -- can independently mint the same run_id (Date.now()-based
@@ -5063,6 +5076,131 @@ export async function isPostgresSemanticGlobalHnswUsable(): Promise<boolean> {
     // possibly-truncating candidate window.
     return false;
   }
+}
+
+async function runHistoryIndexState(client: PoolClient, name: string): Promise<"absent" | "valid" | "invalid"> {
+  const result = await client.query<{ indisvalid: boolean }>(
+    "SELECT indisvalid FROM pg_index WHERE indexrelid = to_regclass($1)",
+    [name]
+  );
+  const row = result.rows[0];
+  if (!row) {
+    return "absent";
+  }
+  return row.indisvalid ? "valid" : "invalid";
+}
+
+/**
+ * Build one run_history index without blocking writers. An interrupted
+ * CONCURRENTLY build leaves an INVALID index that IF NOT EXISTS would treat as
+ * present, so an invalid one is dropped and the build is tried once more.
+ */
+async function ensureRunHistoryIndex(
+  client: PoolClient,
+  index: (typeof RUN_HISTORY_INSTANCE_INDEXES)[number],
+  log: StorageLog
+): Promise<void> {
+  let lastError: unknown = null;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const state = await runHistoryIndexState(client, index.name);
+    if (state === "valid") {
+      return;
+    }
+    if (state === "invalid") {
+      log(`[PDPP] run_history index maintenance: dropping invalid index ${index.name}`);
+      await client.query(`DROP INDEX CONCURRENTLY IF EXISTS ${sqlIdentifier(index.name)}`);
+    }
+    try {
+      const startedAt = Date.now();
+      await client.query(
+        `CREATE INDEX CONCURRENTLY IF NOT EXISTS ${sqlIdentifier(index.name)} ON run_history(${index.columns})`
+      );
+      log(`[PDPP] run_history index maintenance: built ${index.name} in ${Date.now() - startedAt}ms`);
+    } catch (error) {
+      if ((error as { code?: string }).code === "57014") {
+        // Cancelled by a schema bootstrap: step aside instead of retrying.
+        throw error;
+      }
+      lastError = error;
+    }
+  }
+  if ((await runHistoryIndexState(client, index.name)) === "valid") {
+    return;
+  }
+  throw lastError ?? new Error(`run_history index ${index.name} is not valid after rebuild`);
+}
+
+/**
+ * Create the run_history read indexes in the background. Holds the bootstrap
+ * key in shared mode, as derived-index maintenance does, so a schema bootstrap
+ * cancels this run instead of waiting behind its locks. Failure is logged and
+ * retried on the next start.
+ */
+export async function runPostgresRunHistoryIndexMaintenance({
+  log = NOOP_STORAGE_LOG,
+}: PostgresSemanticHnswMaintenanceOptions = {}): Promise<void> {
+  if (!isPostgresStorageBackend()) {
+    return;
+  }
+  const client = await getPostgresLockPool().connect();
+  let lockHeld = false;
+  let bootstrapExclusionHeld = false;
+  let timeoutReset = false;
+  try {
+    const lock = await client.query("SELECT pg_try_advisory_lock($1, $2) AS locked", POSTGRES_RUN_HISTORY_INDEX_BUILD_LOCK);
+    lockHeld = lock.rows[0]?.locked === true;
+    if (!lockHeld) {
+      log("[PDPP] run_history index maintenance: builder already owned by another process");
+      return;
+    }
+    const bootstrapExclusion = await client.query(
+      "SELECT pg_try_advisory_lock_shared($1, $2) AS locked",
+      POSTGRES_BOOTSTRAP_SERIALIZATION_LOCK
+    );
+    bootstrapExclusionHeld = bootstrapExclusion.rows[0]?.locked === true;
+    if (!bootstrapExclusionHeld) {
+      log("[PDPP] run_history index maintenance: schema bootstrap in progress; will retry on next start");
+      return;
+    }
+    await client.query("SET statement_timeout = 0");
+    timeoutReset = true;
+    for (const index of RUN_HISTORY_INSTANCE_INDEXES) {
+      // biome-ignore lint/performance/noAwaitInLoops: indexes build one at a time to bound I/O.
+      await ensureRunHistoryIndex(client, index, log);
+    }
+  } catch (error) {
+    log(`[PDPP] run_history index maintenance failed (retryable): ${postgresMaintenanceErrorMessage(error)}`);
+  } finally {
+    if (timeoutReset) {
+      await client.query("RESET statement_timeout").catch(() => undefined);
+    }
+    if (bootstrapExclusionHeld) {
+      await client
+        .query("SELECT pg_advisory_unlock_shared($1, $2)", POSTGRES_BOOTSTRAP_SERIALIZATION_LOCK)
+        .catch(() => undefined);
+    }
+    if (lockHeld) {
+      await client
+        .query("SELECT pg_advisory_unlock($1, $2)", POSTGRES_RUN_HISTORY_INDEX_BUILD_LOCK)
+        .catch(() => undefined);
+    }
+    client.release();
+  }
+}
+
+/** Schedule the run_history index build outside the readiness await chain. */
+export function schedulePostgresRunHistoryIndexMaintenance({
+  log = NOOP_STORAGE_LOG,
+  run = runPostgresRunHistoryIndexMaintenance,
+}: PostgresSemanticHnswMaintenanceOptions & {
+  run?: (options: PostgresSemanticHnswMaintenanceOptions) => Promise<void>;
+} = {}): Promise<void> {
+  log("[PDPP] run_history index maintenance: builder scheduled after AS/RS listen");
+  return new Promise((resolve) => setImmediate(resolve))
+    .then(() => run({ log }))
+    .catch((error) => {
+      log(`[PDPP] run_history index maintenance: scheduler failed after listeners (retryable): ${error}`);
+    });
 }
 
 /** Schedule the optional builder without adding it to the readiness await chain. */
