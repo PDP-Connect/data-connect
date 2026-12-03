@@ -443,7 +443,7 @@ function endedRunAnswer(source: RefConnectorSummary, name: string, options: Sour
   if (!run || (run.status !== "cancelled" && run.status !== "abandoned")) {
     return null;
   }
-  const { stop } = resolveSyncCause({ reason: run.failure_reason ?? run.terminal_reason, connector_error: run.connector_error }, name, { viewerIsRunOwner: options.viewerIsRunOwner ?? true });
+  const { stop } = resolveSyncCause({ reason: run.failure_reason ?? run.terminal_reason, connector_error: run.connector_error }, name, { viewerIsRunOwner: options.viewerIsRunOwner ?? false });
   return stop ? wordedStopAnswer(source, run, stop, name, options.now) : null;
 }
 
@@ -459,7 +459,7 @@ function failedRunAnswer(source: RefConnectorSummary, options: SourceStatusOptio
     return null;
   }
   const cause = failed
-    ? resolveSyncCause({ reason: run.failure_reason ?? run.terminal_reason, connector_error: run.connector_error }, name, { viewerIsRunOwner: options.viewerIsRunOwner ?? true })
+    ? resolveSyncCause({ reason: run.failure_reason ?? run.terminal_reason, connector_error: run.connector_error }, name, { viewerIsRunOwner: options.viewerIsRunOwner ?? false })
     : resolveSyncCause({ connector_error: gaps }, name);
   if (failed && cause.stop) {
     return wordedStopAnswer(source, run, cause.stop, name, options.now);

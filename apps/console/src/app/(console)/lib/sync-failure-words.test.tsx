@@ -13,7 +13,7 @@ import { buildSourcesDemoSummaries } from "../sources/sources-demo-data.ts";
 import type { RefConnectorSummary, SyncDay, SyncEntry } from "./ref-client.ts";
 import { sourceAnswer, sourceStatusWords } from "./source-status-words.ts";
 import { updateMayFixLastSync } from "./source-update-offer.ts";
-import { resolveSyncCause } from "./sync-cause.ts";
+import { resolveSyncCause, startedByHandWords } from "./sync-cause.ts";
 
 (globalThis as typeof globalThis & { React: typeof React }).React = React;
 
@@ -49,7 +49,8 @@ function endedSource({ code, status, trigger, accepted, armed = true, connectorE
     schedule: { ...base.schedule!, enabled: armed },
   } as RefConnectorSummary;
 }
-const page = (input: Ended, options: { viewerIsRunOwner?: boolean } = {}) => sourceAnswer(endedSource(input), { ...NOW, ...options });
+// Pages read as the run's owner unless a test says otherwise; the default with no viewer context is neutral (own test below).
+const page = (input: Ended, options: { viewerIsRunOwner?: boolean } = {}) => sourceAnswer(endedSource(input), { ...NOW, viewerIsRunOwner: true, ...options });
 
 // The words the design lead ruled on 2026-12-03 (sync-failure-words-1203.md), verbatim.
 const CLOSED = "DataConnect closed while this sync was running.";
@@ -185,7 +186,7 @@ test("a sync the person stopped is not a failure on a source that is otherwise f
     last_run: { ...base.last_run!, status: "cancelled", terminal_reason: "owner_cancelled", failure_reason: null },
     owner_state: { ...base.owner_state!, resolver: "healthy" as const },
   } as RefConnectorSummary;
-  const answer = sourceStatusWords(healthy, NOW);
+  const answer = sourceStatusWords(healthy, { ...NOW, viewerIsRunOwner: true });
   assert.match(answer.words, /^You stopped this sync\./);
   assert.equal(answer.action?.label.startsWith("Sync again"), true);
 });
@@ -205,7 +206,7 @@ const entry = (code: string, outcome: SyncEntry["outcome"], trigger: string): Sy
   trigger,
 });
 const NEWEST_RUN = "run-newest";
-const historySource = (retryArmed: boolean): HistorySource => ({ connector: "gmail", id: "cin_words", lastRunId: NEWEST_RUN, name: "Northwind", retryArmed });
+const historySource = (retryArmed: boolean): HistorySource => ({ connector: "gmail", id: "cin_words", lastRunId: NEWEST_RUN, name: "Northwind", retryArmed, viewerIsRunOwner: true });
 const listHtml = (row: SyncEntry, retryArmed = true) =>
   renderToStaticMarkup(createElement(HistoryRuns, { offset: 0, rows: [row], sources: [historySource(retryArmed)] }));
 
@@ -273,7 +274,8 @@ test("the day line and the day's sync rows say the same things", () => {
   assert.equal(syncDaySentence(day("controller_terminated_before_run_finished", "interrupted"), "Northwind"), "Interrupted: DataConnect closed.");
   assert.equal(syncDaySentence(day("ingest_response_invalid", "failed"), "Northwind"), "Stopped: a fault in DataConnect.");
   assert.equal(syncDaySentence(day("store_unreadable", "failed"), "Northwind"), "Did not start: a fault in DataConnect.");
-  assert.equal(syncDaySentence(day("owner_cancelled", "stopped"), "Northwind"), "Stopped by you.");
+  assert.equal(syncDaySentence(day("owner_cancelled", "stopped"), "Northwind", [], false, true), "Stopped by you.");
+  assert.equal(syncDaySentence(day("owner_cancelled", "stopped"), "Northwind"), "Stopped.", "no viewer context reads neutral");
   assert.equal(syncDaySentence(day("owner_cancelled", "stopped"), "Northwind", [], false, false), "Stopped.");
   const rows = (code: string, outcome: SyncEntry["outcome"]) =>
     renderToStaticMarkup(
@@ -392,22 +394,72 @@ test("a connector refusal offers an update only through the shared update read",
 
 // Codes 1 and 10: DataConnect's own access was refused, or a check inside DataConnect disagreed. The scheduler does not
 // retry either by itself, so the sentence promises nothing and "Sync again" stays.
-test("a refused or disagreeing check inside DataConnect says it is a fault in DataConnect, promises no retry, and offers Sync again", () => {
+test("a refused access promises a retry only for a scheduled sync with a schedule armed; a disagreeing check promises none", () => {
+  for (const [trigger, armed, retries] of [["scheduled", true, true], ["manual", true, false], ["scheduled", false, false]] as const) {
+    const some = page({ code: "authentication_error", status: "failed", trigger, accepted: 1200, armed });
+    const none = page({ code: "authentication_error", status: "failed", trigger, accepted: 0, armed });
+    assert.equal(some.words, `${SAVE_FAULT} Copied at least 1,200 records.${retries ? ` ${ON_ITS_OWN}` : ""}`, `${trigger} armed=${armed}`);
+    assert.equal(none.words, `${SAVE_FAULT}${retries ? ` ${ON_ITS_OWN}` : ""}`, `${trigger} armed=${armed}`);
+    assert.equal(some.action?.label, retries ? undefined : "Sync again to copy the rest.", `${trigger} armed=${armed}`);
+    assert.doesNotMatch(some.words + none.words, /authentication/i);
+  }
+  for (const [trigger, armed] of [["scheduled", true], ["manual", true], ["scheduled", false]] as const) {
+    const some = page({ code: "permission_error", status: "failed", trigger, accepted: 1200, armed });
+    const none = page({ code: "permission_error", status: "failed", trigger, accepted: 0, armed });
+    assert.equal(some.words, `${SAVE_FAULT} Copied at least 1,200 records.`);
+    assert.equal(some.action?.label, "Sync again to copy the rest.");
+    assert.equal(none.words, SAVE_FAULT);
+    assert.equal(none.action?.label, "Sync again");
+    assert.doesNotMatch(some.words + none.words, /try again|on its own|permission/i);
+  }
   for (const code of ["authentication_error", "permission_error"]) {
-    for (const [trigger, armed] of [["scheduled", true], ["manual", true], ["scheduled", false]] as const) {
-      const some = page({ code, status: "failed", trigger, accepted: 1200, armed });
-      assert.equal(some.words, `${SAVE_FAULT} Copied at least 1,200 records.`, code);
-      assert.equal(some.action?.label, "Sync again to copy the rest.", code);
-      assert.equal(some.action?.kind, "sync_now", code);
-      const none = page({ code, status: "failed", trigger, accepted: 0, armed });
-      assert.equal(none.words, SAVE_FAULT, code);
-      assert.equal(none.action?.label, "Sync again", code);
-      assert.doesNotMatch(some.words + none.words, /try again|on its own|authentication|permission/i, code);
-    }
     const html = listHtml(entry(code, "failed", "scheduled"));
     assert.ok(html.includes("Stopped: a fault in DataConnect."), code);
     assert.doesNotMatch(html, new RegExp(code), code);
   }
+});
+
+test("with no viewer context the words are neutral: nobody is told they stopped or started a sync", () => {
+  const neutral = sourceAnswer(endedSource({ code: "owner_cancelled", status: "cancelled", trigger: "manual", accepted: 5 }), NOW);
+  assert.equal(neutral.words, `${WAS_STOPPED} Copied at least 5 records.`);
+  const html = renderToStaticMarkup(createElement(HistoryRuns, { offset: 0, rows: [entry("owner_cancelled", "stopped", "manual")], sources: [{ connector: "gmail", id: "cin_words", lastRunId: NEWEST_RUN, name: "Northwind", retryArmed: false }] }));
+  assert.doesNotMatch(html, /by you|you stopped|you started/i);
+  assert.equal(startedByHandWords(undefined), "Started by hand");
+  assert.equal(startedByHandWords(false), "Started by hand");
+  assert.equal(startedByHandWords(true), "You started it");
+  assert.equal(resolveSyncCause({ reason: "owner_cancelled" }, "Northwind").sentence, WAS_STOPPED);
+});
+
+// A recognized typed reason decides alone. The text a connector wrote can name any code or sign-in state; it must neither
+// win over the typed reason nor become one.
+const SPOOF_TEXT = (code: string) => ({ error: `upstream said ${code} session_expired invalid password`, connector_error: { code, message: `${code}: session_expired`, cause: { code } } });
+test("typed-only codes: a connector's text naming one never changes the result, and the typed reason wins over sign-in text", () => {
+  const TYPED_ONLY = ["authentication_error", "permission_error", "owner_cancelled", "owner_cancel_forced", "system_cancelled"];
+  for (const code of TYPED_ONLY) {
+    // A connector that failed on its own, whose text names the code: not that code's words.
+    const spoofed = resolveSyncCause({ reason: "connector_reported_failed", ...SPOOF_TEXT(code) }, "Northwind", { viewerIsRunOwner: true });
+    assert.notEqual(spoofed.sentence, resolveSyncCause({ reason: code }, "Northwind", { viewerIsRunOwner: true }).sentence, `${code} text must not spoof the typed words`);
+    const noReason = resolveSyncCause({ ...SPOOF_TEXT(code) }, "Northwind", { viewerIsRunOwner: true });
+    assert.notEqual(noReason.sentence, resolveSyncCause({ reason: code }, "Northwind", { viewerIsRunOwner: true }).sentence, `${code} in text alone is not the typed reason`);
+    assert.doesNotMatch(spoofed.sentence + noReason.sentence, /fault in DataConnect|was stopped|You stopped/, code);
+  }
+  // The typed reason wins over stale or spoofed sign-in text.
+  for (const code of ["owner_cancelled", "owner_cancel_forced"]) {
+    const stopped = resolveSyncCause({ reason: code, error: "session_expired: sign-in no longer active", connector_error: { message: "invalid password" } }, "Northwind", { viewerIsRunOwner: true });
+    assert.equal(stopped.sentence, YOU_STOPPED, code);
+    assert.equal(stopped.action, null, `${code} must not say Sign in again`);
+  }
+  const refusal = resolveSyncCause({ reason: "authentication_error", error: "session_expired", connector_error: { code: "permission_error", message: "invalid password" } }, "Northwind");
+  assert.match(refusal.sentence, /fault in DataConnect, not in Northwind/);
+  assert.notEqual(refusal.action, "Sign in again");
+});
+
+test("a cancelled run with a stale sign-in message says it was cancelled, not Sign in again", () => {
+  const cancelled = endedSource({ code: "owner_cancelled", status: "cancelled", trigger: "manual", accepted: 0 });
+  const withStale = { ...cancelled, last_run: { ...cancelled.last_run!, connector_error: { code: "session_expired", message: "session_expired: sign in again" } } } as RefConnectorSummary;
+  const answer = sourceAnswer(withStale, { ...NOW, viewerIsRunOwner: true });
+  assert.equal(answer.words, YOU_STOPPED);
+  assert.notEqual(answer.action?.label, "Sign in again");
 });
 
 test("a schedule the back-off has blocked promises no retry, so the page offers Sync again", () => {

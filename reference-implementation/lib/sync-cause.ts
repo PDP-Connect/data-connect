@@ -92,18 +92,19 @@ const STOPS = {
 /** Failure codes with their own entry. The two the connector reports itself are matched last: its own error may name a cause the table words better. */
 const CONNECTOR_REPORTED_CODES = ["connector_reported_failed", "connector_reported_cancelled"];
 /**
- * Codes a source's own message can also contain ("authentication_error" in an upstream API's reply). They are DataConnect's
- * only when the runtime recorded them as the typed reason, never when they appear in the connector's text.
+ * Codes a source's own message can also contain ("authentication_error" in an upstream API's reply, a stale "session_expired"
+ * beside a Stop). They are DataConnect's only when the runtime recorded them as the typed `evidence.reason`, and then they
+ * win over any text; they are never matched in a connector's message, code or cause text.
  */
-const TYPED_ONLY_CODES = ["authentication_error", "permission_error"];
+const TYPED_ONLY_CODES = ["authentication_error", "permission_error", "owner_cancelled", "owner_cancel_forced", "system_cancelled"];
 const STOP_CODES: Record<string, WordedStop> = {
   ingest_endpoint_saturated: STOPS.busy,
   controller_terminated_before_run_finished: STOPS.closed,
   ingest_envelope_contract_violation: STOPS.saveFault,
   ingest_response_invalid: STOPS.saveFault,
-  // DataConnect's own access was refused, or a check inside DataConnect disagreed. The scheduler does not retry either by
-  // itself, so the sentence promises nothing; "Sync again" stays.
-  authentication_error: STOPS.faultNoRetry,
+  // DataConnect's own access was refused: the scheduler renews it and tries again by itself (#1053), so the sentence promises
+  // a retry only when a schedule is armed. A check inside DataConnect that disagreed is never retried, so it promises nothing.
+  authentication_error: STOPS.saveFault,
   permission_error: STOPS.faultNoRetry,
   scheduler_dispatch_wedged: STOPS.startFault,
   store_unreadable: STOPS.startFault,
@@ -117,18 +118,22 @@ const STOP_CODES: Record<string, WordedStop> = {
   connector_declaration_faulty: STOPS.faultyConnector,
 };
 
-/** Who is reading. Only the run's owner can stop a run, so a Stop is "yours" when the viewer is that owner. */
+/** Who is reading. Only the run's owner can stop a run, so a Stop is "yours" only when the viewer is known to be that owner. */
 export interface SyncCauseViewer {
-  /** False for anyone else reading the history, for example an admin reading a member's. On a one-person install, true. */
+  /** True only when the caller knows the viewer owns the run. Absent means neutral words, as for an admin reading a member's history. */
   viewerIsRunOwner?: boolean;
+}
+
+/** "You started it" is for the run's owner; anyone else, and any caller that does not know, reads the neutral line. */
+export function startedByHandWords(viewerIsRunOwner: boolean | undefined): string {
+  return viewerIsRunOwner === true ? "You started it" : "Started by hand";
 }
 
 function stopCause(stop: WordedStop, name: string): SyncCause {
   return { stop, sentence: stopSentence(stop, name, { copied: null, retryByItself: false }), action: null, known: true, needsPerson: false };
 }
 
-/** A sync the person pressed. Every other trigger, and an unknown one, is the schedule's. */
-/** Only a run the schedule started (or its own retry) comes back by itself. A run with no recorded trigger promises nothing. */
+/** Only a run the schedule started (or its own retry) comes back by itself. A manual run, any other trigger and a run with no recorded trigger promise nothing. */
 export function startedBySchedule(trigger: string | null | undefined): boolean {
   return trigger === "scheduled" || trigger === "retry";
 }
@@ -155,7 +160,7 @@ export function unknownSyncStop(_name: string): string {
 }
 
 /** Stored evidence only. Raw text selects an authored sentence; it is never displayed. */
-export function resolveSyncCause(evidence: SyncCauseEvidence, name: string, { viewerIsRunOwner = true }: SyncCauseViewer = {}): SyncCause {
+export function resolveSyncCause(evidence: SyncCauseEvidence, name: string, { viewerIsRunOwner = false }: SyncCauseViewer = {}): SyncCause {
   const values: string[] = [evidence.reason ?? "", evidence.error ?? ""];
   function visit(value: unknown, depth: number) {
     if (depth > 4 || !value) return;
@@ -165,6 +170,10 @@ export function resolveSyncCause(evidence: SyncCauseEvidence, name: string, { vi
   }
   visit(evidence.connector_error,0);
   const text = values.join("\n").toLowerCase();
+  // A recognized typed reason decides alone, before any free text: the runtime's own record outranks what a connector said.
+  const typedReason = (evidence.reason ?? "").trim().toLowerCase();
+  const typedStop = Object.hasOwn(STOP_CODES, typedReason) && !CONNECTOR_REPORTED_CODES.includes(typedReason) ? STOP_CODES[typedReason] : undefined;
+  if (typedStop) return stopCause(typedStop === STOPS.stoppedByYou && !viewerIsRunOwner ? STOPS.stopped : typedStop, name);
   if (/(?:^|[^a-z])(?:[a-z]+_)*session_(?:expired|inactive|required|failed)(?:$|[^a-z])|(?:session|sign-in) (?:is |was )?(?:no longer|not) active/.test(text)) return { sentence: `${name} asked for a new sign-in.`, action: "Sign in again", known: true, needsPerson: true };
   if (REJECTED_SIGN_IN.test(text)) {
     return { sentence: `${name} didn't accept the sign-in.`, action: "Sign in again", known: true, needsPerson: true, credentialRejected: true };
@@ -175,8 +184,7 @@ export function resolveSyncCause(evidence: SyncCauseEvidence, name: string, { vi
   if (/\b(?:rate_limited|upstream_pressure)\b/.test(text)) return { sentence: `${name} asked DataConnect to slow down.`, action: null, known: true, needsPerson: false, slowDown: true };
   if (/\bstatic_secret_credential_unavailable\b/.test(text)) return { sentence: `DataConnect could not find the saved sign-in details for ${name}.`, action: "Sign in again", known: true, needsPerson: true };
   if (/\b(?:surface_start_failed|headed_browser_unavailable)\b|browsertype\.launch/.test(text)) return { sentence: "DataConnect could not start its browser.", action: null, known: true, needsPerson: false };
-  const typedReason = (evidence.reason ?? "").toLowerCase();
-  for (const [code, stop] of Object.entries(STOP_CODES)) if (!CONNECTOR_REPORTED_CODES.includes(code) && new RegExp(`\\b${code}\\b`).test(TYPED_ONLY_CODES.includes(code) ? typedReason : text)) return stopCause(stop === STOPS.stoppedByYou && !viewerIsRunOwner ? STOPS.stopped : stop, name);
+  for (const [code, stop] of Object.entries(STOP_CODES)) if (!CONNECTOR_REPORTED_CODES.includes(code) && !TYPED_ONLY_CODES.includes(code) && new RegExp(`\\b${code}\\b`).test(text)) return stopCause(stop === STOPS.stoppedByYou && !viewerIsRunOwner ? STOPS.stopped : stop, name);
   if (/\bingest_http_error\b/.test(text)) return { sentence: "DataConnect could not save the copies because its storage refused them.", action: null, known: true, needsPerson: false };
   if (/\bconnector_protocol_violation\b/.test(text)) return { sentence: `DataConnect could not use the copy from ${name}.`, action: null, known: true, needsPerson: false };
   if (/\b(?:econnrefused|econnreset|enotfound|eai_again|etimedout)\b/.test(text)) return { sentence: `DataConnect could not reach everything it needed to sync ${name}.`, action: null, known: true, needsPerson: false };

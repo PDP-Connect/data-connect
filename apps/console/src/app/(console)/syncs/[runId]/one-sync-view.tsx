@@ -13,7 +13,7 @@ import { ConnectorMark } from "../../components/connector-mark.tsx";
 import { clockLabel, sentenceDayLabel, startedAgo, personDay } from "../../history/day-cut.ts";
 import { StopCopying } from "../../connect/status/[connectionId]/stop-copying.tsx";
 import { isOwnerRecordKind } from "../../lib/source-record-label.ts";
-import { resolveSyncCause, STOPPED_SYNC } from "../../lib/sync-cause.ts";
+import { resolveSyncCause, startedByHandWords, STOPPED_SYNC } from "../../lib/sync-cause.ts";
 import { RunInteractionForm } from "./interaction-form.tsx";
 import { CUT_OFF_BY_CLOSE } from "../../lib/source-status-words.ts";
 import { currentStateAddsToFailure, durationWords, recordKindName, runCountPhrase, runCountSentence, type OneSyncModel } from "./one-sync-model.ts";
@@ -24,7 +24,7 @@ export function OneSyncView({ model, offset, practice = false }: { model: OneSyn
   const sourceHref = practice && m.connection
     ? `/sources/${encodeURIComponent(m.connection)}`
     : historySourceDetailHref(m.currentSource);
-  const cause = resolveSyncCause(m.evidence ?? {reason:m.cause},m.currentSource?.serviceName ?? m.name,{viewerIsRunOwner:m.currentSource?.viewerIsRunOwner ?? true});
+  const cause = resolveSyncCause(m.evidence ?? {reason:m.cause},m.currentSource?.serviceName ?? m.name,{viewerIsRunOwner:m.currentSource?.viewerIsRunOwner ?? false});
   const waiting = answer?.row === 8 ? answer.sentence.text.split(/(?<=\.)\s/)[0] ?? null : null;
   const sentence = m.outcome === "finished" ? `Finished.${took ? ` It took ${took}.` : ""}`
     : m.outcome === "syncing" ? `Syncing now.${m.started ? ` Started ${startedAgo(m.started)}.` : ""}`
@@ -45,7 +45,7 @@ export function OneSyncView({ model, offset, practice = false }: { model: OneSyn
       {m.outcome === "syncing" ? <div><StopCopying name={m.name} runId={m.id} preview={practice} /></div> : null}
       {m.outcome === "needs_you" ? <div><Link className={buttonClass({ size: "large", tone: "filled" })} href={`/syncs/${encodeURIComponent(m.id)}/stream`}>{m.currentSource?.currentAnswer?.action?.label ?? "Continue"}</Link></div> : null}
       {m.assistance?.kind === "credentials" && m.assistance.responseContract === "response_required" && m.assistance.ownerAction === "provide_value" ? <RunInteractionForm fields={m.assistance.fields} interactionId={m.assistance.id} kind={m.assistance.kind} message={m.assistance.message} runId={m.id} serviceName={m.name} heading={false} preview={practice} /> : null}
-      {m.trigger ? <p className="rr-g-second">{m.trigger === "manual" ? "You started it." : m.trigger === "scheduled" ? "Automatic" : m.trigger === "retry" ? "A second try after a failure." : ""}</p> : null}
+      {m.trigger ? <p className="rr-g-second">{m.trigger === "manual" ? `${startedByHandWords(m.currentSource?.viewerIsRunOwner)}.` : m.trigger === "scheduled" ? "Automatic" : m.trigger === "retry" ? "A second try after a failure." : ""}</p> : null}
     </div>}
     technical={`/syncs/${encodeURIComponent(m.id)}/technical${practice ? "?demo=technical" : ""}`}
     title={`${m.name}${m.at ? `, ${sentenceDayLabel(personDay(m.at,offset),offset)} at ${clockLabel(m.at,offset)}` : ""}`}

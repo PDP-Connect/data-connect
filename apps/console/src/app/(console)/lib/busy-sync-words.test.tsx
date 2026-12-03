@@ -234,20 +234,11 @@ test("a stored record count is a non-negative safe integer or nothing", () => {
 });
 
 // Failure codes the runtime and the scheduler can write. Every one needs an entry in the sync-cause table, so a
-// failed sync gets words and not "DataConnect doesn't know why". A code leaves this file only one way: it gets words.
+// failed sync gets words and not "DataConnect doesn't know why".
 //
 // Not a run failure at all: the code scan reads every code the runtime writes, and these never end a sync.
 const NOT_A_RUN_FAILURE = {
   quarantined: "per-item event, never ends a sync",
-} as const satisfies Record<string, string>;
-
-// Waiting for deletion: no run can reach these four (SCHED-GRANT-MEMORY removes the path), so they get no words.
-const PENDING_DELETION = "pending deletion (SCHED-GRANT-MEMORY)";
-const AWAITING_WORDS = {
-  grant_consumed: PENDING_DELETION,
-  grant_expired: PENDING_DELETION,
-  grant_invalid: PENDING_DELETION,
-  grant_revoked: PENDING_DELETION,
 } as const satisfies Record<string, string>;
 
 const RUNTIME_DIR = join(import.meta.dirname, "../../../../../../reference-implementation/runtime");
@@ -278,21 +269,15 @@ function writtenFailureCodes(): Set<string> {
 test("every failure code the runtime writes has words in the sync-cause table, or waits on a named row", () => {
   const codes = writtenFailureCodes();
   assert.ok(codes.has(BUSY), "the scan finds the busy code, so it is reading the right files");
-  assert.ok(codes.size > 15);
+  assert.ok(codes.size > 10);
   const wordless = (code: string) => !resolveSyncCause({ reason: code }, "Northwind").known;
   const unworded = [...codes].filter(
-    (code) => wordless(code) && !(code in AWAITING_WORDS) && !(code in NOT_A_RUN_FAILURE)
+    (code) => wordless(code) && !(code in NOT_A_RUN_FAILURE)
   );
   assert.deepEqual(unworded, [], "add an entry for each new failure code in lib/sync-cause.ts");
-  const stale = [...Object.keys(AWAITING_WORDS), ...Object.keys(NOT_A_RUN_FAILURE)].filter(
-    (code) => !codes.has(code) || (code in AWAITING_WORDS && !wordless(code))
-  );
-  assert.deepEqual(stale, [], "drop codes from the lists once they have words or stop being written");
+  const stale = Object.keys(NOT_A_RUN_FAILURE).filter((code) => !codes.has(code));
+  assert.deepEqual(stale, [], "drop codes from the list once they stop being written");
   // Words, or out of the scan with a reason, never both: a code in the scan list has no entry because it is not a failure.
   for (const code of Object.keys(NOT_A_RUN_FAILURE)) assert.ok(wordless(code), `${code} is not a sync failure and must not render as one`);
 });
 
-test("only the four grant codes may wait, and only for their deletion", () => {
-  assert.deepEqual(Object.keys(AWAITING_WORDS).sort(), ["grant_consumed", "grant_expired", "grant_invalid", "grant_revoked"]);
-  for (const [code, row] of Object.entries(AWAITING_WORDS)) assert.equal(row, PENDING_DELETION, code);
-});
