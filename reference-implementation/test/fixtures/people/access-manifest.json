@@ -707,10 +707,14 @@
 			"readAuthority": "pending:S2"
 		},
 		"AS GET /oauth/authorize/mcp-package": {
-			"evidence": "read",
-			"note": "Reads req.ownerAuth with a default-owner fallback (as-authorize.ts). Read, not probed.",
-			"result": "known_red",
-			"slice": "S2",
+			"class": "person",
+			"evidence": "isolation",
+			"reason": "The route binds the request to the person signed in (the session, or the only active person when sign-in is off) and reads the consent challenge for that person only; another person's challenge answers 404.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the mcp-package routes bind a consent challenge to the person who started it"
+			},
 			"readAuthority": "pending:S2"
 		},
 		"AS GET /oauth/client-metadata/:id": {
@@ -1372,24 +1376,36 @@
 			"readAuthority": "pending:S2"
 		},
 		"AS POST /oauth/authorize/mcp-package": {
-			"evidence": "read",
-			"note": "Reads req.ownerAuth with a default-owner fallback (as-authorize.ts). Read, not probed.",
-			"result": "known_red",
-			"slice": "S2",
+			"class": "person",
+			"evidence": "isolation",
+			"reason": "The route binds the request to the person signed in (the session, or the only active person when sign-in is off) and reads the consent challenge for that person only; another person's challenge answers 404.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the mcp-package routes bind a consent challenge to the person who started it"
+			},
 			"readAuthority": "pending:S2"
 		},
 		"AS POST /oauth/authorize/mcp-package/cancel": {
-			"evidence": "read",
-			"note": "Reads req.ownerAuth with a default-owner fallback (as-authorize.ts). Read, not probed.",
-			"result": "known_red",
-			"slice": "S2",
+			"class": "person",
+			"evidence": "isolation",
+			"reason": "The route binds the request to the person signed in (the session, or the only active person when sign-in is off) and reads the consent challenge for that person only; another person's challenge answers 404.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the mcp-package routes bind a consent challenge to the person who started it"
+			},
 			"readAuthority": "pending:S2"
 		},
 		"AS POST /oauth/authorize/mcp-package/confirm": {
-			"evidence": "read",
-			"note": "Reads req.ownerAuth with a default-owner fallback (as-authorize.ts). Read, not probed.",
-			"result": "known_red",
-			"slice": "S2",
+			"class": "person",
+			"evidence": "isolation",
+			"reason": "The route binds the request to the person signed in (the session, or the only active person when sign-in is off) and reads the consent challenge for that person only; another person's challenge answers 404.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the mcp-package routes bind a consent challenge to the person who started it"
+			},
 			"readAuthority": "pending:S2"
 		},
 		"AS POST /oauth/device_authorization": {

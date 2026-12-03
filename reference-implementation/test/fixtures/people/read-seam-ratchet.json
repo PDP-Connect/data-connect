@@ -78,12 +78,6 @@
 			"fn getConnectorSummaryForRoute#4 | ownerSubjectId = options . ownerSubjectId ?? REFERENCE_OWNER_SUBJECT_ID": 1,
 			"fn getConnectorDetail | ownerSubjectId = options . ownerSubjectId ?? REFERENCE_OWNER_SUBJECT_ID": 1
 		},
-		"server/routes/as-authorize.ts": {
-			"fn ownerSubjectIdFromRequest | return req . ownerAuth ?. subjectId || \"owner_local\"": 1,
-			"fn renderHostedMcpPickerValidationPage | ownerSubjectId = req ?. ownerAuth ?. subjectId || \"owner_local\"": 1,
-			"fn handleHostedMcpPackageApproval | ownerSubjectId = req ?. ownerAuth ?. subjectId || \"owner_local\"": 1,
-			"fn mountAsAuthorize > app.get(\"/oauth/authorize\") > fn <arg 2 of app.get> | ownerSubjectId = req ?. ownerAuth ?. subjectId || \"owner_local\"": 1
-		},
 		"server/routes/owner-connection-collection-scope.ts": {
 			"<top level> | getOwnerTokenSubjectId": 1,
 			"fn buildGetHandler > fn <anonymous> | ownerSubjectId = ctx . getOwnerTokenSubjectId ( req )": 1,

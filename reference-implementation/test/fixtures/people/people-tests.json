@@ -77,11 +77,10 @@
 			"status": "green_guard"
 		},
 		"P3-authorize-picker-offers-only-the-signed-in-persons-connections": {
-			"failsWith": "B's picker or approval crossed people",
 			"file": "people-risks.test.ts",
-			"reason": "Hosted approval can use another person\u2019s challenge or records after the signed-in person changes.",
+			"reason": "The picker and the approval routes (including the four mcp-package routes) bind a request to the person signed in, never a default owner; another person's challenge is refused.",
 			"slice": "S2",
-			"status": "known_red"
+			"status": "green_guard"
 		},
 		"P4-activity-and-audit-reads-show-only-the-signed-in-persons": {
 			"file": "people-risks.test.ts",
@@ -188,11 +187,10 @@
 			"status": "known_red"
 		},
 		"hosted-open-mode-refuses-ambiguous-people": {
-			"failsWith": "hosted picker admitted ambiguous open mode",
 			"file": "people-read-open-mode.test.ts",
-			"reason": "The hosted picker falls back to owner_local when sign-in is off and multiple people are active.",
+			"reason": "The hosted picker resolves the person from the read authority, so with sign-in off and several active people it refuses instead of falling back to a default owner.",
 			"slice": "S2",
-			"status": "known_red"
+			"status": "green_guard"
 		},
 		"open-install-live-token-stops-when-a-second-person-joins": {
 			"failsWith": "open-install live token or stream survived a second person",
@@ -208,16 +206,28 @@
 			"status": "green_guard"
 		},
 		"console-connector-install-requires-admin": {
-			"file": "people-risks.test.ts", "reason": "Only an admin session can uninstall a connector.", "slice": "S3", "status": "green_guard"
+			"file": "people-risks.test.ts",
+			"reason": "Only an admin session can uninstall a connector.",
+			"slice": "S3",
+			"status": "green_guard"
 		},
 		"console-reachability-requires-admin": {
-			"file": "people-risks.test.ts", "reason": "Only an admin session can stop remote access.", "slice": "S3", "status": "green_guard"
+			"file": "people-risks.test.ts",
+			"reason": "Only an admin session can stop remote access.",
+			"slice": "S3",
+			"status": "green_guard"
 		},
 		"console-app-config-requires-admin": {
-			"file": "people-risks.test.ts", "reason": "Only an admin session can change app settings.", "slice": "S3", "status": "green_guard"
+			"file": "people-risks.test.ts",
+			"reason": "Only an admin session can change app settings.",
+			"slice": "S3",
+			"status": "green_guard"
 		},
 		"console-autostart-requires-admin": {
-			"file": "people-risks.test.ts", "reason": "Only an admin session can request autostart changes.", "slice": "S3", "status": "green_guard"
+			"file": "people-risks.test.ts",
+			"reason": "Only an admin session can request autostart changes.",
+			"slice": "S3",
+			"status": "green_guard"
 		},
 		"webhook-transport-removal-window": {
 			"failsWith": "multiple workers sent the same delivery",

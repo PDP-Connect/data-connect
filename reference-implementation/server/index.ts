@@ -5257,6 +5257,11 @@ export function buildAsApp(opts: ServerOpts = {}) {
     requireOwnerSession: ownerAuth.requireOwnerSession as unknown as Parameters<
       typeof mountAsAuthorize
     >[1]["requireOwnerSession"],
+    resolveOwnerSubjectId: async (req) => {
+      const person = await readAuthorityDeps.readSession(req as unknown as ReadAuthorityRequest);
+      if (!person) throw Object.assign(new Error("Sign in to continue."), { code: "authentication_error" });
+      return person.sub;
+    },
     ...(revokeGrantPackage
       ? {
           revokeGrantPackage: revokeGrantPackage as unknown as NonNullable<
