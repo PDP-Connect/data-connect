@@ -455,7 +455,9 @@ import { ReachabilitySetups } from "./reachability/setups.ts";
 import { mountOwnerReachability } from "./routes/owner-reachability.ts";
 import { mountOwnerAppConfig } from "./routes/owner-app-config.ts";
 import { createOwnerShowOnTodayStore } from "./stores/owner-show-on-today-store.ts";
+import { mountOwnerRemovedConnectionRecords } from "./routes/owner-removed-connection-records.ts";
 import { mountOwnerShowOnToday } from "./routes/owner-show-on-today.ts";
+import { createRemovedConnectionRecordsService } from "./removed-connection-records.ts";
 import { mountOwnerAutostart } from "./routes/owner-autostart.ts";
 import { mountOwnerLiveAs, mountOwnerLiveRs } from "./routes/owner-live.ts";
 import { mountOwnerRecoveryKey } from "./routes/owner-recovery-key.ts";
@@ -8320,6 +8322,32 @@ function buildRsApp(opts: ServerOpts = {}) {
     requireOwner,
     requireToken,
     store: createOwnerShowOnTodayStore(),
+  });
+
+  // Records that outlived a removed connection: the Data sources prompt (look at them,
+  // keep, delete) and the storage-figure count. Deletion reuses the connection-delete
+  // record purge, so a removed connection's records leave the way a live one's do.
+  mountOwnerRemovedConnectionRecords(app, {
+    handleError,
+    ownerSubjectId: getOwnerTokenSubjectId,
+    pdppError,
+    requireOwner,
+    requireToken,
+    service: createRemovedConnectionRecordsService({
+      connectorDisplayName: async (connectorId: string) => {
+        const manifest = (await getConnectorManifest(connectorId)) as { display_name?: unknown } | null;
+        return typeof manifest?.display_name === "string" && manifest.display_name ? manifest.display_name : null;
+      },
+      purge: {
+        deleteRecordRowsPostgres: (client, id) =>
+          deleteConnectionRecordRowsPostgres(client as Parameters<typeof deleteConnectionRecordRowsPostgres>[0], id),
+        deleteRecordRowsSqlite: (id: string) => deleteConnectionRecordRowsSqlite(id),
+        enumerateStreams: (storageTarget) =>
+          enumerateConnectionStreams(storageTarget as Parameters<typeof enumerateConnectionStreams>[0]),
+        teardownProjection: (args) =>
+          teardownConnectionSearchProjection(args as Parameters<typeof teardownConnectionSearchProjection>[0]),
+      },
+    }),
   });
 
   // Owner-authenticated HTTP routes for launch-at-login. Unlike app-config,

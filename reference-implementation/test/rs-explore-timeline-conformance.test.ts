@@ -37,6 +37,7 @@ import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../ser
 import { ingestRecord } from "../server/records.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { withSeededConnectionsLive } from "./helpers/live-connections-for-seeded-records.ts";
 
 const POSTGRES_URL = configuredPostgresTestUrl;
 
@@ -339,7 +340,7 @@ async function cleanupPostgres() {
 test("rs.explore.timeline: SQLite dual-backend conformance", async () => {
   initDb(":memory:");
   try {
-    const deps = buildSqliteExploreTimelineDeps();
+    const deps = withSeededConnectionsLive(buildSqliteExploreTimelineDeps());
     await assertConformance(deps, "sqlite");
   } finally {
     closeDb();
@@ -349,7 +350,7 @@ test("rs.explore.timeline: SQLite dual-backend conformance", async () => {
 test("rs.explore.timeline: SQLite scoped timeline conformance", async () => {
   initDb(":memory:");
   try {
-    const deps = buildSqliteExploreTimelineDeps();
+    const deps = withSeededConnectionsLive(buildSqliteExploreTimelineDeps());
     await assertScopedConformance(deps, "sqlite");
   } finally {
     closeDb();
@@ -388,7 +389,7 @@ test("rs.explore.timeline: future-dated records go to a separate Upcoming projec
     }
     // Pin "now" to 2026-06-21 (between the past and future records).
     const NOW = "2026-06-21T00:00:00.000Z";
-    const deps = { ...buildSqliteExploreTimelineDeps(), now: () => NOW };
+    const deps = { ...withSeededConnectionsLive(buildSqliteExploreTimelineDeps()), now: () => NOW };
 
     const page = await executeExploreTimeline({ limit: 50 }, deps);
 
@@ -444,7 +445,7 @@ test("rs.explore.timeline: the past/future boundary is PINNED in the cursor acro
       calls += 1;
       return result;
     };
-    const deps = { ...buildSqliteExploreTimelineDeps(), now: clock };
+    const deps = { ...withSeededConnectionsLive(buildSqliteExploreTimelineDeps()), now: clock };
 
     // biome-ignore lint/suspicious/noEvolvingTypes: Accumulator evolves through deliberately heterogeneous fixture data.
     const collected = [];
@@ -485,7 +486,7 @@ test("rs.explore.timeline: each record carries semantic_time and the feed is ord
         { data: { id: `m_${day}` }, emitted_at: ts(day), key: `m_${day}`, stream: part.stream }
       );
     }
-    const deps = { ...buildSqliteExploreTimelineDeps(), now: () => "2026-06-21T00:00:00.000Z" };
+    const deps = { ...withSeededConnectionsLive(buildSqliteExploreTimelineDeps()), now: () => "2026-06-21T00:00:00.000Z" };
     const page = await executeExploreTimeline({ limit: 50 }, deps);
 
     assert.equal(page.data.length, 4);
@@ -526,7 +527,7 @@ test("rs.explore.timeline: each record carries semantic_time and the feed is ord
 test("rs.explore.timeline: next_cursor is a short opaque handle, not an O(partitions) blob (HTTP 431 regression)", async () => {
   initDb(":memory:");
   try {
-    const deps = buildSqliteExploreTimelineDeps();
+    const deps = withSeededConnectionsLive(buildSqliteExploreTimelineDeps());
 
     // Seed MANY partitions so the underlying blob would be large. One record
     // per (connection, stream) across 120 partitions = 120 entries the blob
@@ -607,7 +608,7 @@ if (POSTGRES_URL) {
     await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL });
     try {
       await cleanupPostgres();
-      const deps = buildPostgresExploreTimelineDeps();
+      const deps = withSeededConnectionsLive(buildPostgresExploreTimelineDeps());
       await assertConformance(deps, "postgres");
     } finally {
       await cleanupPostgres();
@@ -621,7 +622,7 @@ if (POSTGRES_URL) {
     await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL });
     try {
       await cleanupPostgres();
-      const deps = buildPostgresExploreTimelineDeps();
+      const deps = withSeededConnectionsLive(buildPostgresExploreTimelineDeps());
       await assertScopedConformance(deps, "postgres");
     } finally {
       await cleanupPostgres();
@@ -771,7 +772,7 @@ async function cleanupSemanticPostgres() {
 test("rs.explore.timeline: SQLite orders by SEMANTIC time, not ingest time (bug 2)", async () => {
   initDb(":memory:");
   try {
-    const deps = buildSqliteExploreTimelineDeps();
+    const deps = withSeededConnectionsLive(buildSqliteExploreTimelineDeps());
     await assertSemanticOrder(deps, "sqlite");
   } finally {
     closeDb();
@@ -784,7 +785,7 @@ if (POSTGRES_URL) {
     await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL });
     try {
       await cleanupSemanticPostgres();
-      const deps = buildPostgresExploreTimelineDeps();
+      const deps = withSeededConnectionsLive(buildPostgresExploreTimelineDeps());
       await assertSemanticOrder(deps, "postgres");
     } finally {
       await cleanupSemanticPostgres();

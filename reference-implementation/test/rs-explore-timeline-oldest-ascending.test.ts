@@ -31,6 +31,7 @@ import { executeExploreTimeline } from "../operations/rs-explore-timeline/index.
 import { closeDb, initDb } from "../server/db.ts";
 import { buildSqliteExploreTimelineDeps } from "../server/explore-timeline-substrate.ts";
 import { ingestRecord } from "../server/records.ts";
+import { withSeededConnectionsLive } from "./helpers/live-connections-for-seeded-records.ts";
 
 function ts(day: number) {
   return `2026-01-${String(day).padStart(2, "0")}T12:00:00.000Z`;
@@ -87,7 +88,7 @@ test("T17 oldest pages ASCENDING from the earliest record, reaches the end (not 
     const suffix = `${Date.now()}_${Math.floor(Math.random() * 1e6)}`;
     await seedTwoPartitions(suffix);
     // Pin now AFTER all records so nothing is future (all 12 are past).
-    const deps = { ...buildSqliteExploreTimelineDeps(), now: () => "2026-02-01T00:00:00.000Z" };
+    const deps = { ...withSeededConnectionsLive(buildSqliteExploreTimelineDeps()), now: () => "2026-02-01T00:00:00.000Z" };
 
     const asc = await pageAll(deps, "asc", 3);
 
@@ -120,7 +121,7 @@ test("T11 membership is INVARIANT under direction (same record set, reversed seq
   try {
     const suffix = `${Date.now()}_${Math.floor(Math.random() * 1e6)}`;
     await seedTwoPartitions(suffix);
-    const deps = { ...buildSqliteExploreTimelineDeps(), now: () => "2026-02-01T00:00:00.000Z" };
+    const deps = { ...withSeededConnectionsLive(buildSqliteExploreTimelineDeps()), now: () => "2026-02-01T00:00:00.000Z" };
 
     const desc = await pageAll(deps, "desc", 3);
     const asc = await pageAll(deps, "asc", 3);
@@ -177,7 +178,7 @@ test("oldest asc keeps reachability when one partition exhausts on page 1", asyn
       );
     }
 
-    const deps = { ...buildSqliteExploreTimelineDeps(), now: () => "2026-02-01T00:00:00.000Z" };
+    const deps = { ...withSeededConnectionsLive(buildSqliteExploreTimelineDeps()), now: () => "2026-02-01T00:00:00.000Z" };
     const page1 = await executeExploreTimeline({ cursor: null, direction: "asc", limit: 3 }, deps);
 
     assert.equal(page1.has_more, true, "page 1 must keep paging after the small partition exhausts");
@@ -239,7 +240,7 @@ test("§2 the future partition never leaks into the main feed under direction=as
       );
     }
     const NOW = "2026-06-21T00:00:00.000Z";
-    const deps = { ...buildSqliteExploreTimelineDeps(), now: () => NOW };
+    const deps = { ...withSeededConnectionsLive(buildSqliteExploreTimelineDeps()), now: () => NOW };
 
     const asc = await pageAll(deps, "asc", 50);
     // Oldest-first pages the PAST partition floor→ceiling; the 3 future records stay
@@ -265,7 +266,7 @@ test("cursor pins direction: an oldest-first traversal keeps paging ascending ac
   try {
     const suffix = `${Date.now()}_${Math.floor(Math.random() * 1e6)}`;
     await seedTwoPartitions(suffix);
-    const deps = { ...buildSqliteExploreTimelineDeps(), now: () => "2026-02-01T00:00:00.000Z" };
+    const deps = { ...withSeededConnectionsLive(buildSqliteExploreTimelineDeps()), now: () => "2026-02-01T00:00:00.000Z" };
 
     // Page 1 oldest-first.
     const page1 = await executeExploreTimeline({ direction: "asc", limit: 4 }, deps);

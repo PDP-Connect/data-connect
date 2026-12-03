@@ -49,6 +49,10 @@ interface DeploymentDiagnosticsViewProps {
   // labeled comparison. Optional: when omitted the comparison line is hidden
   // rather than guessed. Never combined with the physical size.
   retainedBytes?: number | null;
+  // One sentence saying the storage figures include records of connections that
+  // no longer exist ("Includes 8,833 records from 20 connections that no longer
+  // exist."). The host passes null when there are none, and the line is not drawn.
+  removedRecordsNote?: string | null;
   // Connector-summary rows (`GET /_ref/connectors`) used only for the
   // per-source storage table. Optional: when omitted — or when the list read
   // fails — the table is hidden rather than rendered empty, exactly as the
@@ -127,6 +131,7 @@ export function DeploymentDiagnosticsView({
   projectionActionNotice,
   rebuildDatasetSummaryAction,
   report,
+  removedRecordsNote,
   retainedBytes,
   sources,
   sourcesTruncated,
@@ -161,6 +166,7 @@ export function DeploymentDiagnosticsView({
           projectionActionError={projectionActionError}
           projectionActionNotice={projectionActionNotice}
           rebuildDatasetSummaryAction={rebuildDatasetSummaryAction}
+          removedRecordsNote={removedRecordsNote}
           retainedBytes={retainedBytes}
         />
         <SourceStorageSection sources={sources} truncated={sourcesTruncated} />
@@ -515,6 +521,7 @@ function DatabaseSection({
   projectionActionError,
   projectionActionNotice,
   rebuildDatasetSummaryAction,
+  removedRecordsNote,
   retainedBytes,
 }: {
   database: DeploymentDiagnostics["database"];
@@ -531,6 +538,7 @@ function DatabaseSection({
   // Forwarded verbatim into DatasetSummaryProjectionStatus's `rebuildAction`,
   // which is already declared `| undefined`.
   rebuildDatasetSummaryAction?: (() => Promise<void>) | undefined;
+  removedRecordsNote?: string | null | undefined;
   // Forwarded verbatim into buildStorageFootprintModel, whose own parameter
   // is already declared `| undefined`.
   retainedBytes?: number | null | undefined;
@@ -548,6 +556,11 @@ function DatabaseSection({
         <Field label="On disk (physical)" value={footprint.physicalLabel} />
         <Field label="Retained payload (logical)" value={footprint.retainedLabel ?? footprint.retainedPlaceholder} />
       </dl>
+      {removedRecordsNote ? (
+        <p className="mt-2 text-sm" data-testid="storage-removed-records">
+          {removedRecordsNote}
+        </p>
+      ) : null}
 
       {footprint.measured ? (
         <DatabaseRelations relations={footprint.relations} />

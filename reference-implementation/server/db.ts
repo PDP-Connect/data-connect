@@ -1165,6 +1165,16 @@ CREATE TABLE IF NOT EXISTS owner_show_on_today_preferences (
   PRIMARY KEY (owner_subject_id, connection_id, stream)
 );
 
+-- A person's "Keep" choice for records that outlived a removed connection. One row per
+-- (person, removed connection): the Data sources prompt stops for those connections and
+-- the records stay stored. No foreign key: the connection row no longer exists.
+CREATE TABLE IF NOT EXISTS owner_kept_removed_connection_records (
+  owner_subject_id      TEXT NOT NULL,
+  connector_instance_id TEXT NOT NULL,
+  decided_at            TEXT NOT NULL,
+  PRIMARY KEY (owner_subject_id, connector_instance_id)
+);
+
 -- The single app-managed owner password is stored as a salted scrypt verifier.
 -- The verifier JSON contains no plaintext password; singleton=1 keeps this
 -- table intentionally limited to one owner credential.

@@ -286,6 +286,8 @@ export interface CountNewSinceSnapshotInput {
   readonly connectionIds?: readonly string[];
   /** Ingest sequence anchor (MAX(id) at snapshot time). Count rows with id > snapshotSeq. */
   readonly snapshotSeq: number;
+  /** Count records of removed connections instead of live ones. */
+  readonly removedConnections?: boolean;
   /** Optional stream-name scope for filtered owner timelines. */
   readonly streams?: readonly string[];
 }
@@ -319,6 +321,13 @@ export interface ExploreTimelineInput {
   readonly excludeConnectionIds?: readonly string[] | null;
   /** Optional EXCLUDE scope — stream names to omit ("is not" facet / `-stream:`). */
   readonly excludeStreams?: readonly string[] | null;
+  /**
+   * Read the records of connections that no longer exist INSTEAD of live
+   * connections. Omitted/false = live connections only. The console sets it
+   * for the "records from a connection you removed" view and re-passes it on
+   * every page, like the include scope.
+   */
+  readonly removedConnections?: boolean | null;
   /** Page size. Defaults to 50 if omitted or invalid. */
   readonly limit?: number | null;
   /**
@@ -443,6 +452,8 @@ export interface ExploreTimelineDependencies {
     readonly excludeConnectionIds?: readonly string[];
     /** Stream names to EXCLUDE (NOT IN); applied alongside the include scope. */
     readonly excludeStreams?: readonly string[];
+    /** List partitions of removed connections instead of live ones. */
+    readonly removedConnections?: boolean;
   }) => Promise<readonly ExploreTimelinePartition[]>;
   loadCursorBlob?: (handle: string) => Promise<string | null>;
 
@@ -915,6 +926,7 @@ export async function executeExploreTimeline(
   // and cursor — counts stay exact, never client-side shrunk.
   const excludeConnectionIds = normalizeScope(input.excludeConnectionIds ?? null);
   const excludeStreams = normalizeScope(input.excludeStreams ?? null);
+  const removedConnections = input.removedConnections === true;
   // Rewind only applies when a cursor is present (it pins page 1 to that cursor's
   // snapshot). With no cursor it is a no-op (first page already starts fresh).
   const rewindToFirstPage = Boolean(input.rewindToFirstPage) && Boolean(input.cursor);
@@ -1018,6 +1030,7 @@ export async function executeExploreTimeline(
     connectionIds,
     excludeConnectionIds,
     excludeStreams,
+    ...(removedConnections ? { removedConnections } : {}),
     streams,
   });
 
@@ -1184,7 +1197,12 @@ export async function executeExploreTimeline(
 
   // ── Phase 5: Count new records above the snapshot anchor ────────────────
 
-  const newSinceSnapshot = await deps.countNewSinceSnapshot({ connectionIds, snapshotSeq, streams });
+  const newSinceSnapshot = await deps.countNewSinceSnapshot({
+    connectionIds,
+    ...(removedConnections ? { removedConnections } : {}),
+    snapshotSeq,
+    streams,
+  });
 
   // The separate FUTURE projection (Upcoming), probed PER-PARTITION (index-backed;
   // a global query Seq-Scans) over the same scoped partition list, snapshot-bound,

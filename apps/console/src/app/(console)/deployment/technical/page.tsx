@@ -28,6 +28,8 @@ import {
   type RefRetainedSizeTopRow,
 } from "../../lib/ref-client.ts"
 import { rebuildDatasetSummaryAction } from "../actions.ts"
+import { listRemovedConnectionRecords } from "../../lib/removed-connection-records.ts"
+import { storageRemovedLine } from "../../lib/removed-connection-records-model.ts"
 import { WebPushSettings } from "../../components/web-push-settings.tsx"
 import {
   getWebPushConfig,
@@ -135,6 +137,15 @@ export default async function DeploymentPage({
   const topBlobs: readonly RefRetainedSizeTopRow[] =
     topBlobsResult.status === "fulfilled" ? topBlobsResult.value.rows : []
 
+  // Records of removed connections are inside the storage totals because they take the space. Say so;
+  // a failed read leaves the line off (the totals are unchanged either way).
+  let removedRecordsNote: string | null = null
+  try {
+    removedRecordsNote = storageRemovedLine(await listRemovedConnectionRecords())
+  } catch (error) { unstable_rethrow(error);
+    removedRecordsNote = null
+  }
+
   if (unreachable || !report) {
     return (
       <RecordroomShellWithPalette>
@@ -178,6 +189,7 @@ export default async function DeploymentPage({
                 : null
             }
             rebuildDatasetSummaryAction={rebuildDatasetSummaryAction}
+            removedRecordsNote={removedRecordsNote}
             report={report}
             retainedBytes={retainedBytes}
             sources={sources}

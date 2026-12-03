@@ -181,6 +181,10 @@ function readQueryStringList(query: Readonly<Record<string, unknown>>, ...names:
   return out;
 }
 
+function readQueryFlag(query: Readonly<Record<string, unknown>>, name: string): boolean {
+  return query[name] === "1" || query[name] === "true";
+}
+
 function parseQueryPosInt(query: Readonly<Record<string, unknown>>, name: string): number | null {
   if (query[name] === null) {
     return null;
@@ -638,6 +642,7 @@ export function mountRefExploreRecordBuckets(app: AppLike, ctx: MountRefAdminCon
             excludeConnectionIds,
             excludeStreams,
             granularity: typeof req.query.granularity === "string" ? req.query.granularity : null,
+            removedConnections: readQueryFlag(req.query, "removed"),
             since: typeof req.query.since === "string" ? req.query.since : null,
             streams,
             timeZone: typeof req.query.time_zone === "string" ? req.query.time_zone : null,
@@ -733,6 +738,7 @@ export function mountRefExploreRecords(app: AppLike, ctx: MountRefAdminContext):
             excludeConnectionIds,
             excludeStreams,
             limit,
+            removedConnections: readQueryFlag(req.query, "removed"),
             rewindToFirstPage,
             streams,
             upcomingLimit,

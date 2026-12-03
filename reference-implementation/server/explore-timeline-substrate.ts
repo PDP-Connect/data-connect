@@ -159,6 +159,22 @@ function ownerTimelineKindPredicate(declaredKinds: string): string {
   )`;
 }
 
+// A record belongs to a live connection exactly when a `connector_instances` row
+// exists for its `connector_instance_id`. `records` has no foreign key to that
+// table, so removing a connection can leave its records behind; those rows have
+// no owning connection. Explore lists live connections only. The owner reaches
+// the leftovers through the "removed" scope (`removedConnections`), where they
+// are labelled as records from a connection that was removed.
+const CONNECTION_EXISTS = `EXISTS (
+  SELECT 1 FROM connector_instances AS owner_connection
+  WHERE owner_connection.connector_instance_id = records.connector_instance_id
+)`;
+const CONNECTION_REMOVED = `NOT ${CONNECTION_EXISTS}`;
+
+function connectionLivenessPredicate(scope: { readonly removedConnections?: boolean } | undefined): string {
+  return scope?.removedConnections ? CONNECTION_REMOVED : CONNECTION_EXISTS;
+}
+
 const SQLITE_OWNER_TIMELINE_KIND = ownerTimelineKindPredicate(
   "SELECT 1 FROM json_each(registered.manifest, '$.streams') AS kind WHERE json_extract(kind.value, '$.name') = records.stream"
 );
@@ -199,6 +215,11 @@ interface ExploreTimelineScope {
   readonly excludeConnectionIds?: readonly string[];
   /** Stream names to EXCLUDE (NOT IN), applied alongside the include scope. */
   readonly excludeStreams?: readonly string[];
+  /**
+   * Read records of connections that no longer exist (no `connector_instances`
+   * row) INSTEAD of live connections. Default false: live connections only.
+   */
+  readonly removedConnections?: boolean;
   readonly streams?: readonly string[];
 }
 
@@ -288,7 +309,7 @@ function sqliteListPartitions(scope?: ExploreTimelineScope): readonly ExploreTim
       FROM records
       WHERE ${whereParts.join(" AND ")}
     ) AS records
-    WHERE ${SQLITE_OWNER_TIMELINE_KIND}
+    WHERE ${SQLITE_OWNER_TIMELINE_KIND} AND ${connectionLivenessPredicate(scope)}
   `;
   const results: ExploreTimelinePartition[] = [];
   for (const row of iterateDynamicSqlAcknowledged<{ connectorId: string; connectorType: string; stream: string }>(
@@ -454,7 +475,7 @@ function sqliteCountNewSinceSnapshot(input: CountNewSinceSnapshotInput): number 
   // REVIEWED-DYNAMIC: aggregate query, value is parameterized.
   // Uses id > snapshotSeq (ingest sequence) not emitted_at, so backfilled records
   // with old emitted_at are correctly counted as "new since snapshot".
-  const whereParts = ["deleted = 0", "id > ?", SQLITE_OWNER_TIMELINE_KIND];
+  const whereParts = ["deleted = 0", "id > ?", SQLITE_OWNER_TIMELINE_KIND, connectionLivenessPredicate(input)];
   const binds: (string | number)[] = [input.snapshotSeq];
   appendSqliteScope(whereParts, binds, input);
   const sql = `SELECT COUNT(*) AS cnt FROM records WHERE ${whereParts.join(" AND ")}`;
@@ -830,7 +851,7 @@ async function postgresListPartitions(scope?: ExploreTimelineScope): Promise<rea
      )
      SELECT connector_instance_id AS "connectorId", connector_id AS "connectorType", stream
      FROM t AS records
-     WHERE connector_instance_id IS NOT NULL AND ${POSTGRES_OWNER_TIMELINE_KIND}`,
+     WHERE connector_instance_id IS NOT NULL AND ${POSTGRES_OWNER_TIMELINE_KIND} AND ${connectionLivenessPredicate(scope)}`,
     params
   );
   return result.rows.map((r: { connectorId: string; connectorType: string; stream: string }) => ({
@@ -957,7 +978,7 @@ async function postgresFetchPartitionPage(input: PartitionPageInput): Promise<Pa
 async function postgresCountNewSinceSnapshot(input: CountNewSinceSnapshotInput): Promise<number> {
   // Uses id > snapshotSeq (ingest sequence) not emitted_at, so backfilled records
   // with old emitted_at are correctly counted as "new since snapshot".
-  const whereParts = ["deleted = FALSE", "id > $1", POSTGRES_OWNER_TIMELINE_KIND];
+  const whereParts = ["deleted = FALSE", "id > $1", POSTGRES_OWNER_TIMELINE_KIND, connectionLivenessPredicate(input)];
   const params: (string | number | readonly string[])[] = [input.snapshotSeq];
   appendPostgresScope(whereParts, params, input);
   const result = await postgresQuery(
@@ -1187,7 +1208,13 @@ function sqliteFetchExploreBucketRows(input: ExploreRecordBucketQueryInput): rea
   const visibility = scopedPairs
     ? "(connector_instance_id, stream) NOT IN (SELECT connector_instance_id, stream FROM hidden_pairs)"
     : SQLITE_OWNER_TIMELINE_KIND;
-  const whereParts = ["deleted = 0", `${semExpr} IS NOT NULL`, `${semExpr} <= ?`, visibility];
+  const whereParts = [
+    "deleted = 0",
+    `${semExpr} IS NOT NULL`,
+    `${semExpr} <= ?`,
+    visibility,
+    connectionLivenessPredicate(input),
+  ];
   const binds: (string | number)[] = scopedPairs ? [JSON.stringify(input.streams), JSON.stringify(input.connectionIds), input.until] : [input.until];
   if (input.since) {
     whereParts.push(`${semExpr} >= ?`);
@@ -1295,7 +1322,7 @@ async function postgresFetchExploreBucketRows(
     ),`;
     visibility = "(connector_instance_id, stream) NOT IN (SELECT connector_instance_id, stream FROM hidden_pairs)";
   }
-  const whereParts = ["deleted = FALSE", `${semText} IS NOT NULL`, visibility];
+  const whereParts = ["deleted = FALSE", `${semText} IS NOT NULL`, visibility, connectionLivenessPredicate(input)];
   params.push(input.until);
   whereParts.push(`${semText} <= $${params.length}`);
   if (input.since) {

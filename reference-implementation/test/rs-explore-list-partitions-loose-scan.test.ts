@@ -35,6 +35,7 @@ import {
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { ingestRecord } from "../server/records.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { withSeededConnectionsLive } from "./helpers/live-connections-for-seeded-records.ts";
 
 const POSTGRES_URL = configuredPostgresTestUrl;
 const SUFFIX = `${Date.now()}_${Math.floor(Math.random() * 1e6)}`;
@@ -152,7 +153,7 @@ test("listPartitions (sqlite): filter matrix, deleted handling, and deterministi
       stream: "mixed",
     });
 
-    const deps = buildSqliteExploreTimelineDeps();
+    const deps = withSeededConnectionsLive(buildSqliteExploreTimelineDeps());
 
     const expectedUnscoped: ExploreTimelinePartition[] = [
       { connectorId: cinA, connectorType: "ctype_a", stream: "accounts" },
@@ -252,17 +253,22 @@ test("listPartitions (sqlite): special string values round-trip exactly", async 
       stream: "stream_文字",
     });
 
-    const deps = buildSqliteExploreTimelineDeps();
+    const deps = withSeededConnectionsLive(buildSqliteExploreTimelineDeps());
     const result = await deps.listPartitions();
 
     assertSameOrderedSet(
       result,
       [
-        { connectorId: cinEmpty, connectorType: "", stream: "" },
         { connectorId: cinQuote, connectorType: "ctype_special", stream: "stream with spaces" },
         { connectorId: cinUnicode, connectorType: "ctype_special", stream: "stream_文字" },
       ],
       "sqlite special values"
+    );
+    // The empty identifier has no connection row, so it belongs to the removed scope and round-trips there.
+    assertSameOrderedSet(
+      await deps.listPartitions({ removedConnections: true }),
+      [{ connectorId: cinEmpty, connectorType: "", stream: "" }],
+      "sqlite special values (removed scope)"
     );
   } finally {
     closeDb();
@@ -317,7 +323,7 @@ if (POSTGRES_URL) {
         stream: "mixed",
       });
 
-      const deps = buildPostgresExploreTimelineDeps();
+      const deps = withSeededConnectionsLive(buildPostgresExploreTimelineDeps());
 
       const expectedUnscoped: ExploreTimelinePartition[] = [
         { connectorId: cinA, connectorType: "ctype_a", stream: "accounts" },
@@ -421,7 +427,7 @@ if (POSTGRES_URL) {
         stream: "stream_文字",
       });
 
-      const deps = buildPostgresExploreTimelineDeps();
+      const deps = withSeededConnectionsLive(buildPostgresExploreTimelineDeps());
       const result = await deps.listPartitions({ connectionIds: [cinQuote, cinUnicode] });
 
       assertSameOrderedSet(
@@ -469,7 +475,7 @@ if (POSTGRES_URL) {
         recordKey: "ghost_k",
         stream: "ghost",
       });
-      sqliteResult = await buildSqliteExploreTimelineDeps().listPartitions();
+      sqliteResult = await withSeededConnectionsLive(buildSqliteExploreTimelineDeps()).listPartitions();
     } finally {
       closeDb();
     }
@@ -493,7 +499,7 @@ if (POSTGRES_URL) {
         recordKey: "ghost_k",
         stream: "ghost",
       });
-      postgresResult = await buildPostgresExploreTimelineDeps().listPartitions({ connectionIds: [cinA, cinB, cinC] });
+      postgresResult = await withSeededConnectionsLive(buildPostgresExploreTimelineDeps()).listPartitions({ connectionIds: [cinA, cinB, cinC] });
     } finally {
       await postgresQuery("DELETE FROM records WHERE connector_instance_id = ANY($1::text[])", [[cinA, cinB, cinC]]);
       await closePostgresStorage();

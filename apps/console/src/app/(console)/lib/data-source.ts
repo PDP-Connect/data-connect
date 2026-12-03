@@ -187,6 +187,12 @@ export interface DashboardDataSource {
     excludeConnectionIds?: readonly string[];
     excludeStreams?: readonly string[];
     /**
+     * Read the records of connections that no longer exist INSTEAD of live
+     * connections (the "records from a connection you removed" view). Omitted =
+     * live connections only. Re-pass on every page.
+     */
+    removedConnections?: boolean;
+    /**
      * Page the Upcoming (future) projection to exhaustion. When set, the request
      * pages ONLY the future set (the cursor carries the pinned snapshot + scope +
      * per-partition positions), so `cursor`/`rewind`/scope are not sent.

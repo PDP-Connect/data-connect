@@ -59,6 +59,8 @@ import { runConnectorNowAction } from "./actions.ts";
 import { UPDATES_READ_DEADLINE_MS, withinDeadline } from "./connector-updates-read.ts";
 import { readAddSourceCatalog } from "./add/add-source-catalog-read.ts";
 import { RecordsPagePoller } from "./records-page-poller.tsx";
+import { RemovedRecords } from "./removed-records.tsx";
+import { readRemovedConnectionRecords } from "../lib/removed-connection-records.ts";
 import { actionEmphasis } from "../lib/action-emphasis.ts";
 import { SourcesView } from "./sources-view.tsx";
 import {
@@ -145,11 +147,14 @@ export default async function RecordsIndexPage({
   let manifests: Awaited<ReturnType<typeof listConnectorManifests>>;
   let connectorIcons: Awaited<ReturnType<typeof buildConnectorIconMap>>;
   let page: Awaited<ReturnType<typeof fetchSourcesPage>>;
+  let removedRecords: Awaited<ReturnType<typeof readRemovedConnectionRecords>>;
   try {
-    const [pageResult, connectorManifests] = await Promise.all([
+    const [pageResult, connectorManifests, removed] = await Promise.all([
       fetchSourcesPage(pageState),
       listConnectorManifests(),
+      readRemovedConnectionRecords(),
     ]);
+    removedRecords = removed;
     page = pageResult;
     manifests = connectorManifests;
     connectorIcons = await buildConnectorIconMap(manifests, []);
@@ -190,6 +195,7 @@ export default async function RecordsIndexPage({
   return (
     <RecordroomShellWithPalette host={host}>
       <SourcesPage error={params.error} message={params.message} purgeRetryId={params.purge_retry} quietAdd={actionEmphasis(instances.some((instance) => instance.statusWords.needsYou)).optional === "quiet"}>
+        {removedRecords.state === "ready" ? <RemovedRecords services={removedRecords.records.services} /> : null}
         <RecordsPagePoller readAt={Date.now()} running={runningCount > 0}>
           <SourcesView
             instances={instances}

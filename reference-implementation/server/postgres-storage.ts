@@ -2758,6 +2758,13 @@ async function bootstrapPostgresSchemaOnce({
         PRIMARY KEY (owner_subject_id, connection_id, stream)
       );
 
+      CREATE TABLE IF NOT EXISTS owner_kept_removed_connection_records (
+        owner_subject_id TEXT NOT NULL,
+        connector_instance_id TEXT NOT NULL,
+        decided_at TEXT NOT NULL,
+        PRIMARY KEY (owner_subject_id, connector_instance_id)
+      );
+
       CREATE TABLE IF NOT EXISTS owner_password_verifier (
         singleton SMALLINT PRIMARY KEY CHECK (singleton = 1),
         verifier_json TEXT NOT NULL,

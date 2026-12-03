@@ -1833,6 +1833,12 @@ export async function listExploreTimeline(
     excludeConnectionIds?: readonly string[];
     excludeStreams?: readonly string[];
     /**
+     * Read the records of connections that no longer exist INSTEAD of live
+     * connections (the "records from a connection you removed" view). Omitted =
+     * live connections only. Re-pass on every page.
+     */
+    removedConnections?: boolean;
+    /**
      * Page the Upcoming (future) projection to exhaustion. When set, the request
      * pages ONLY the future set (the cursor carries the pinned snapshot + scope +
      * per-partition positions), so `cursor`/`rewind`/scope are not sent.
@@ -1865,6 +1871,7 @@ export async function listExploreTimeline(
     // Only the oldest-first re-page sends a direction; newest-first is the default.
     direction: opts.direction === "asc" ? "asc" : undefined,
     limit: opts.limit,
+    removed: opts.removedConnections ? 1 : undefined,
     rewind: opts.rewindToFirstPage ? 1 : undefined,
     stream: stream || undefined,
     upcoming_limit: opts.upcomingLimit,

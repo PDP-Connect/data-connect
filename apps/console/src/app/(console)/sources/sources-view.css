@@ -499,3 +499,33 @@
 .rr-s-row__label { display: block; }
 
 .rr-s-banner { margin: 0 0 var(--pad-block); }
+
+/* Records that stayed stored after a connection was removed: one line per service, its three actions under it. */
+.rr-s-removed {
+  display: grid;
+  gap: var(--scale-12);
+  max-width: 1040px;
+}
+
+.rr-s-removed__service {
+  display: grid;
+  gap: var(--scale-10);
+  padding: var(--scale-12) var(--scale-16);
+  border: var(--scale-1) solid var(--border);
+  border-radius: var(--radius-control);
+}
+
+.rr-s-removed__line {
+  margin: 0;
+}
+
+.rr-s-removed__service[data-kept="true"] .rr-s-removed__line {
+  color: var(--foreground-faint);
+}
+
+.rr-s-removed__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--scale-8);
+}

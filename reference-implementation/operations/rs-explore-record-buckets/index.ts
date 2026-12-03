@@ -19,6 +19,8 @@ export interface ExploreRecordBucketsInput {
   readonly excludeStreams?: readonly string[] | null;
   readonly granularity?: ExploreRecordBucketGranularity | "auto" | string | null;
   readonly now?: string | null;
+  /** Count records of removed connections instead of live ones. */
+  readonly removedConnections?: boolean | null;
   readonly since?: string | null;
   readonly streams?: readonly string[] | null;
   readonly timeZone?: string | null;
@@ -30,6 +32,7 @@ export interface ExploreRecordBucketQueryInput {
   readonly excludeConnectionIds?: readonly string[];
   readonly excludeStreams?: readonly string[];
   readonly granularity: ExploreRecordBucketGranularity | "auto";
+  readonly removedConnections?: boolean;
   readonly since?: string;
   readonly streams?: readonly string[];
   readonly timeZone: "UTC";
@@ -234,6 +237,7 @@ export async function executeExploreRecordBuckets(
     ...(streams ? { streams } : {}),
     ...(excludeConnectionIds ? { excludeConnectionIds } : {}),
     ...(excludeStreams ? { excludeStreams } : {}),
+    ...(input.removedConnections === true ? { removedConnections: true } : {}),
     ...(since ? { since } : {}),
     granularity: normalizeGranularity(input.granularity),
     timeZone: "UTC",

@@ -317,6 +317,10 @@ export const BACKUP_TABLE_INVENTORY: Record<string, BackupTableInventoryEntry> =
     classification: "backup_required",
     reason: "Owner-device authorization state must survive restore.",
   },
+  owner_kept_removed_connection_records: {
+    classification: "backup_required",
+    reason: "A person's Keep choice for records of removed connections is user-set state that must survive restore.",
+  },
   owner_password_verifier: {
     classification: "backup_required",
     reason: "Owner password verifier state is the durable local owner credential authority.",

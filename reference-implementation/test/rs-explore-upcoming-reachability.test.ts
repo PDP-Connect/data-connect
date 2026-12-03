@@ -49,6 +49,7 @@ import {
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { ingestRecord } from "../server/records.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { withSeededConnectionsLive } from "./helpers/live-connections-for-seeded-records.ts";
 
 const POSTGRES_URL = configuredPostgresTestUrl;
 
@@ -331,7 +332,7 @@ async function assertPostSnapshotFutureExcluded(deps: ExploreTimelineDependencie
 test("Upcoming reachability (sqlite): every future record reachable, ties + stable total", async () => {
   initDb(":memory:");
   try {
-    await assertUpcomingReachable(withPinnedNow(buildSqliteExploreTimelineDeps()), "sqlite");
+    await assertUpcomingReachable(withPinnedNow(withSeededConnectionsLive(buildSqliteExploreTimelineDeps())), "sqlite");
   } finally {
     closeDb();
   }
@@ -340,7 +341,7 @@ test("Upcoming reachability (sqlite): every future record reachable, ties + stab
 test("Upcoming post-snapshot exclusion (sqlite): backfilled future excluded from pinned walk", async () => {
   initDb(":memory:");
   try {
-    await assertPostSnapshotFutureExcluded(withPinnedNow(buildSqliteExploreTimelineDeps()), "sqlite");
+    await assertPostSnapshotFutureExcluded(withPinnedNow(withSeededConnectionsLive(buildSqliteExploreTimelineDeps())), "sqlite");
   } finally {
     closeDb();
   }
@@ -355,7 +356,7 @@ test("Upcoming post-snapshot exclusion (sqlite): backfilled future excluded from
 test("Upcoming head limit (sqlite): a small feed limit + large upcomingLimit reveals the whole bounded set at once", async () => {
   initDb(":memory:");
   try {
-    const deps = withPinnedNow(buildSqliteExploreTimelineDeps());
+    const deps = withPinnedNow(withSeededConnectionsLive(buildSqliteExploreTimelineDeps()));
     const plan = buildSeedPlan();
     await seedPlan(plan);
     const futureCount = plan.future.length; // 26 in the fixture
@@ -387,7 +388,7 @@ test("Upcoming head limit (sqlite): a small feed limit + large upcomingLimit rev
 test("Upcoming bounded URL (sqlite): the next cursor is a short opaque handle, not an O(partitions) blob", async () => {
   initDb(":memory:");
   try {
-    const deps = withPinnedNow(buildSqliteExploreTimelineDeps());
+    const deps = withPinnedNow(withSeededConnectionsLive(buildSqliteExploreTimelineDeps()));
     // Seed MANY partitions, each with several future records, so a raw composite
     // blob would be large. record_key uniqueness is per-partition.
     const MANY = 40;
@@ -502,7 +503,7 @@ async function assertExcludeScope(deps: ExploreTimelineDependencies, label: stri
 test("Exclude scope (sqlite): excluded connection/stream vanish from feed + Upcoming + the exact total", async () => {
   initDb(":memory:");
   try {
-    await assertExcludeScope(withPinnedNow(buildSqliteExploreTimelineDeps()), "sqlite");
+    await assertExcludeScope(withPinnedNow(withSeededConnectionsLive(buildSqliteExploreTimelineDeps())), "sqlite");
   } finally {
     closeDb();
   }
@@ -531,7 +532,7 @@ if (POSTGRES_URL) {
     await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL });
     try {
       await cleanupPostgresUpcoming();
-      await assertUpcomingReachable(withPinnedNow(buildPostgresExploreTimelineDeps()), "postgres");
+      await assertUpcomingReachable(withPinnedNow(withSeededConnectionsLive(buildPostgresExploreTimelineDeps())), "postgres");
     } finally {
       await cleanupPostgresUpcoming();
       await closePostgresStorage();
@@ -544,7 +545,7 @@ if (POSTGRES_URL) {
     await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL });
     try {
       await cleanupPostgresUpcoming();
-      await assertPostSnapshotFutureExcluded(withPinnedNow(buildPostgresExploreTimelineDeps()), "postgres");
+      await assertPostSnapshotFutureExcluded(withPinnedNow(withSeededConnectionsLive(buildPostgresExploreTimelineDeps())), "postgres");
     } finally {
       await cleanupPostgresUpcoming();
       await closePostgresStorage();
@@ -557,7 +558,7 @@ if (POSTGRES_URL) {
     await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL });
     try {
       await cleanupPostgresUpcoming();
-      await assertExcludeScope(withPinnedNow(buildPostgresExploreTimelineDeps()), "postgres");
+      await assertExcludeScope(withPinnedNow(withSeededConnectionsLive(buildPostgresExploreTimelineDeps())), "postgres");
     } finally {
       await cleanupPostgresUpcoming();
       await closePostgresStorage();
