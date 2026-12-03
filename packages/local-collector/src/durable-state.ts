@@ -768,11 +768,11 @@ function requireWinnerHoldsLegacyWork(
     `${missing.supersessions} supersession(s)`,
   ].join(", ");
   const state = fenceNamesSnapshot
-    ? `The legacy queue stays retired and its snapshot was kept at ${temporaryPath}, so the next start can migrate again once ${canonicalPath} is gone.`
+    ? `The legacy queue stays retired and its snapshot was kept at ${temporaryPath}, so the next start can migrate again once ${canonicalPath} is no longer at that path.`
     : "The legacy queue was left as it was.";
   throw new CollectorStateResolutionError(
     "legacy_state_ambiguous",
-    `a canonical local collector queue appeared at ${canonicalPath} while migrating the legacy queue ${legacyPath} for source '${sourceInstanceId}', and it does not hold all of the legacy queue's work: it lacks or differs on ${lacks}. Nothing was merged or deleted. ${state} To keep the work in ${canonicalPath}, run with --queue ${shellQuote(canonicalPath)} until it has been delivered, then remove it and start again.`
+    `a canonical local collector queue appeared at ${canonicalPath} while migrating the legacy queue ${legacyPath} for source '${sourceInstanceId}', and it does not hold all of the legacy queue's work: it lacks or differs on ${lacks}. No file was merged or changed. ${state} Keep both files. Delivering the uploads in ${canonicalPath} does not show that its receipts, supersessions or other state are redundant, so reconcile that state with the legacy queue by hand, or keep a backup copy of ${canonicalPath}, before the next start.`
   );
 }
 

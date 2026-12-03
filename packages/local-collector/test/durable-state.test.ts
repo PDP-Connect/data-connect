@@ -2212,6 +2212,14 @@ test("a failed fence lift with an empty canonical winner keeps the snapshot, so 
   });
 });
 
+/**
+ * The guidance for a winner that lacks legacy work keeps both files and asks for reconciliation or a backup. It never
+ * names deleting or removing a file: delivered uploads do not show that a queue's receipts or other state are redundant.
+ */
+function guidanceKeepsBothFiles(message: string): boolean {
+  return /Keep both files\./.test(message) && /backup/.test(message) && !/\b(delet|remov)/i.test(message);
+}
+
 function resolveWithWinner(
   base: { connectorId: string; moduleUrl: string; sourceInstanceId: string; stateRoot: string },
   hook: "beforeMigrationReconcile" | "beforeSnapshotPublish",
@@ -2244,7 +2252,8 @@ for (const hook of ["beforeMigrationReconcile", "beforeSnapshotPublish"] as cons
           error instanceof CollectorStateResolutionError &&
           error.code === "legacy_state_ambiguous" &&
           error.message.includes("1 pending row(s)") &&
-          error.message.includes(canonicalPath)
+          error.message.includes(canonicalPath) &&
+          guidanceKeepsBothFiles(error.message)
       );
 
       assert.deepEqual(ids(canonicalPath), ["canonical-own-row", "legacy-a"], "the winner is not touched");
@@ -2293,7 +2302,8 @@ for (const table of ["receipt", "supersession"] as const) {
           error instanceof CollectorStateResolutionError &&
           error.code === "legacy_state_ambiguous" &&
           error.message.includes(table === "receipt" ? "1 receipt(s)" : "1 supersession(s)") &&
-          error.message.includes("0 pending row(s)")
+          error.message.includes("0 pending row(s)") &&
+          guidanceKeepsBothFiles(error.message)
       );
       assertLegacyFenced(legacyPath);
       assert.equal(migrationSnapshots(canonicalPath).length, 1, "the snapshot the fence names is kept");
@@ -2343,7 +2353,8 @@ test("the proof does not accept a winner that has no table for a legacy receipt"
           db.exec("DROP TABLE local_device_terminal_coverage_receipts");
           db.close();
         }),
-      (error: unknown) => error instanceof CollectorStateResolutionError && error.message.includes("1 receipt(s)")
+      (error: unknown) =>
+        error instanceof CollectorStateResolutionError && error.message.includes("1 receipt(s)") && guidanceKeepsBothFiles(error.message)
     );
   });
 });
