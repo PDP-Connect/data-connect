@@ -18,6 +18,7 @@ let appsFail = false;
 let appAccessReads = 0;
 let approvalReads = 0;
 let appNames: string[] = [];
+let sourceReadFails = false;
 const list = () => ({ data: [], has_more: false });
 const liveSource = {
   getDatasetSummary: async () => null,
@@ -40,7 +41,7 @@ mock.module(new URL("./grants/load-apps.ts", import.meta.url).href, { exports: {
   },
 } });
 mock.module(new URL("./components/connector-summary-page.tsx", import.meta.url).href, { exports: {
-  loadConnectorSummaryPage: async () => ({ kind: "ok", items: sources, hasMore: false }),
+  loadConnectorSummaryPage: async () => sourceReadFails ? { kind: "error", message: "Could not load this page." } : { kind: "ok", items: sources, hasMore: false },
 } });
 mock.module(new URL("./sources/add/add-source-catalog-read.ts", import.meta.url).href, { exports: { readAddSourceCatalog: async () => ({ catalog: [], catalogTransientlyUnavailable: false, existingConnectionIds: {}, lifecycleFor: () => null }) } });
 mock.module(new URL("./history/day-cut-client.tsx", import.meta.url).href, { exports: { DayCut: () => null } });
@@ -57,7 +58,7 @@ async function reset() {
   const { buildDemoInputs } = await demoInputs;
   sources = buildDemoInputs("calm", HREFS).sourcePage.sources;
   appsFail = false; appAccessReads = 0; approvalReads = 0; appNames = [];
-  appsGate = Promise.resolve(); setupSkipped = true;
+  appsGate = Promise.resolve(); setupSkipped = true; sourceReadFails = false;
 }
 function gateApps() {
   let release!: () => void;
@@ -251,4 +252,24 @@ test("with no data source the setup page still shows, with the apps read first",
   await reset(); setupSkipped = false; sources = [];
   const result: any = await Page({ searchParams: Promise.resolve({}) });
   assert.equal(standing(result).type, await homeSetupType());
+});
+
+test("a failed data source read shows Today and the source error without waiting for the slow apps read", async () => {
+  const { default: Page } = await page;
+  await reset(); setupSkipped = false; sourceReadFails = true; appNames = ["Atlas"];
+  const release = gateApps();
+  let settled = false;
+  const pending = Page({ searchParams: Promise.resolve({}) }).then((value) => { settled = true; return value; });
+  await new Promise((resolve) => setImmediate(resolve));
+  try {
+    assert.equal(settled, true, "the source error waited for the apps reads");
+    const body = standing(await pending);
+    assert.equal(body.type, await standingOverviewType());
+    assert.ok(body.props.appsSlot, "the Apps section streams after the first paint");
+    assert.equal(body.props.data.dataSourceError, true);
+    // The part of Today that is ready: its heading and the source error, with the streamed parts left out.
+    const html = renderToStaticMarkup(React.createElement(body.type, { ...body.props, appsSlot: undefined, recordsSlot: undefined }));
+    assert.match(html, /Today/);
+    assert.match(html, /Couldn’t load data sources\./);
+  } finally { release(); }
 });
