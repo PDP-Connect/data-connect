@@ -1607,7 +1607,7 @@ function runDrainNote(result: CollectorRunResult, summary: LocalDeviceOutboxSumm
     );
   }
   if (drained) {
-    return "All saved uploads were sent. None are waiting, trying again, started or failed.";
+    return "No saved work is waiting to be sent or needs recovery.";
   }
   const parts: string[] = [];
   const claimableReady = Math.max(0, summary.ready - summary.retrying);
@@ -2101,11 +2101,14 @@ export function buildLocalOutboxDoctor(
     // biome-ignore lint/suspicious/noUnnecessaryConditions: Preserves established ordered async behavior, boundary contract, or dynamic test-harness type where a mechanical rewrite would change semantics.
     const topClass = errorSummary?.top_classes?.[0];
     const causeHint = topClass ? ` Most common cause: ${topClass.error_class} (${topClass.count} row(s)).` : "";
+    const failedItems = status.outbox.counts.dead_letter;
+    const recoveryNeeded = failedItems === 1 ? "1 saved item needs recovery." : `${failedItems} saved items need recovery.`;
     remediation.push(
-      `${status.outbox.counts.dead_letter} failed upload(s) need recovery.${causeHint} ` +
+      `${recoveryNeeded}${causeHint} ` +
         "Preview with `pdpp-local-collector recover --source-instance-id <id>`, then apply with " +
-        "`pdpp-local-collector recover --source-instance-id <id> --apply`. The apply step backs up the DB, " +
-        "prepares failed uploads for retry when present, and drains queued work until clear or bounded."
+        "`pdpp-local-collector recover --source-instance-id <id> --apply`. Applying recovery backs up the saved state " +
+        "and prepares uploads that can be sent again. It runs until the saved work is clear, progress stops, " +
+        "or it reaches the recovery limit."
     );
   }
   if (checks.expired_leases === "warn") {

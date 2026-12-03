@@ -304,9 +304,12 @@ shown in the dashboard's recovery panel; do not substitute the
 # Preview: finds the saved profile for this source and shows what would happen. Changes nothing.
 npx -y @pdpp/local-collector recover --source-instance-id <source_instance_id>
 
-# Apply: marks failed uploads to be sent again, if there are any, then runs the collector once.
+# Apply: prepares uploads that can be sent again and starts recovery.
 npx -y @pdpp/local-collector recover --source-instance-id <source_instance_id> --apply
 ```
+
+Recovery can run the collector several times. It stops when the saved work is
+clear, a run makes no progress, or it reaches the recovery limit.
 
 `recover` looks for a local collector profile matching that source instance
 under `${PDPP_LOCAL_COLLECTOR_PROFILE_DIR}` or
