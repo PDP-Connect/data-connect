@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, test } from "vitest";
 
-import { checkDockerfile } from "./check-dockerfile-copy-paths.ts";
+import { checkDockerfile, checkLocalFileDependencies } from "./check-dockerfile-copy-paths.ts";
 
 const cleanupDirs: string[] = [];
 
@@ -49,4 +49,41 @@ test("ignores dynamic, wildcard, and build-context COPY sources", () => {
 
 test("missing Dockerfiles are skipped so optional paths do not fail the checker", () => {
   assert.deepEqual(checkDockerfile("missing.Dockerfile", makeRepo()), []);
+});
+
+test("reports a root file: dependency the first install needs but no earlier COPY provides", () => {
+  const repoRoot = makeRepo();
+  writeFileSync(
+    path.join(repoRoot, "package.json"),
+    JSON.stringify({
+      dependencies: { runtime: "file:vendor/runtime-1.tgz" },
+      devDependencies: { tool: "file:vendor/tool-abc.tgz" },
+    })
+  );
+  writeFileSync(
+    path.join(repoRoot, "Dockerfile"),
+    [
+      "FROM scratch",
+      "COPY package.json ./",
+      "COPY vendor/runtime-*.tgz vendor/",
+      "RUN npm install --ignore-scripts",
+    ].join("\n")
+  );
+  writeFileSync(
+    path.join(repoRoot, "prod.Dockerfile"),
+    ["FROM scratch", "COPY vendor/runtime-*.tgz vendor/", "RUN npm install --omit=dev"].join("\n")
+  );
+
+  assert.deepEqual(checkLocalFileDependencies("Dockerfile", repoRoot), [
+    { dockerfile: "Dockerfile", line: 4, path: "vendor/tool-abc.tgz" },
+  ]);
+  // A production install skips dev-only file: dependencies.
+  assert.deepEqual(checkLocalFileDependencies("prod.Dockerfile", repoRoot), []);
+});
+
+test("this repo's Dockerfiles COPY every path and root file: dependency they install", () => {
+  for (const dockerfile of ["Dockerfile", "deploy/railway/reference.Dockerfile", "deploy/docker/Dockerfile"]) {
+    assert.deepEqual(checkDockerfile(dockerfile), [], dockerfile);
+    assert.deepEqual(checkLocalFileDependencies(dockerfile), [], dockerfile);
+  }
 });
