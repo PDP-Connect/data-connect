@@ -44,7 +44,10 @@ function backoffMs(attempts: number): number {
   return Math.min(MAX_BACKOFF_MS, 30_000 * 2 ** Math.min(attempts, 16));
 }
 
-type RepairHook = (point: "after-page" | "after-snapshot", scope: RecordDerivedRepairScope) => Promise<void> | void;
+type RepairHook = (
+  point: "after-page" | "after-snapshot" | "before-page",
+  scope: RecordDerivedRepairScope
+) => Promise<void> | void;
 let repairHookForTest: RepairHook | null = null;
 
 export function __setRecordDerivedRepairHookForTest(hook: RepairHook | null): void {
@@ -218,8 +221,12 @@ async function repairPostgresStream(repair: PendingRepair, deadline: number, sig
       return "incomplete";
     }
     signal?.throwIfAborted();
-    const page = await withConnectorInstanceWrite(repair.connectorInstanceId, () =>
-      postgresRepairRecordDerivedColumnsPage({
+    const page = await withConnectorInstanceWrite(repair.connectorInstanceId, async () => {
+      // The signal may have aborted while this repair waited for its turn: the install's bound has passed and
+      // the next install has started. A page begun now would take locks and write after that bound.
+      signal?.throwIfAborted();
+      await repairHookForTest?.("before-page", repair);
+      return await postgresRepairRecordDerivedColumnsPage({
         afterRecordKey,
         budget,
         connectorId: repair.connectorId,
@@ -241,8 +248,8 @@ async function repairPostgresStream(repair: PendingRepair, deadline: number, sig
             throw new RepairRecontendedError();
           }
         },
-      })
-    );
+      });
+    });
     await repairHookForTest?.("after-page", repair);
     if (page.done) {
       return (await completeRepair(repair)) ? "completed" : "recontended";
