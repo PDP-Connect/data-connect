@@ -749,7 +749,7 @@
 		"AS GET /owner/password": {
 			"class": "person",
 			"evidence": "isolation",
-			"reason": "Each person reads only their own password answer; B's response contains no sign-in name or owner label from A.",
+			"reason": "Each person reads only their own password answer; B's response contains no sign-in name or owner label from A (people-own-sign-in.test.ts).",
 			"result": "green_guard",
 			"readAuthority": "pending:S2",
 			"status": 200,
@@ -1514,7 +1514,7 @@
 		"AS POST /owner/logout": {
 			"class": "person",
 			"evidence": "isolation",
-			"reason": "B ends B's session while A's session and second device remain signed in.",
+			"reason": "B ends B's session while A's session and second device remain signed in (people-own-sign-in.test.ts).",
 			"result": "green_guard",
 			"readAuthority": "pending:S2",
 			"test": {
@@ -1525,7 +1525,7 @@
 		"AS POST /owner/password/change": {
 			"class": "person",
 			"evidence": "isolation",
-			"reason": "B cannot use A's password to change B's password; B's own change leaves A's password and sessions working.",
+			"reason": "B cannot use A's password to change B's password; B's own change leaves A's password and sessions working (people-own-sign-in.test.ts).",
 			"result": "green_guard",
 			"readAuthority": "pending:S2",
 			"test": {
@@ -1602,7 +1602,7 @@
 		"AS POST /owner/sessions/revoke-all": {
 			"class": "person",
 			"evidence": "isolation",
-			"reason": "B revokes B's sessions while both of A's sessions remain active.",
+			"reason": "B revokes B's sessions while both of A's sessions remain active (people-own-sign-in.test.ts).",
 			"result": "green_guard",
 			"readAuthority": "pending:S2",
 			"test": {
@@ -1613,7 +1613,7 @@
 		"AS POST /owner/sessions/revoke-others": {
 			"class": "person",
 			"evidence": "isolation",
-			"reason": "B revokes B's other device while A's sessions remain active.",
+			"reason": "B revokes B's other device while A's sessions remain active (people-own-sign-in.test.ts).",
 			"result": "green_guard",
 			"readAuthority": "pending:S2",
 			"test": {
