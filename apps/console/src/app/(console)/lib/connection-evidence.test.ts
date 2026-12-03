@@ -72,7 +72,7 @@ test("formatForwardDisposition renders unmeasured coverage as resting missing ev
   assert.equal(out?.label, "not measured");
   assert.equal(out?.tone, "neutral");
   assert.equal(out?.ownerActionNeeded, false);
-  assert.match(out?.title, /not an active checking state/i);
+  assert.match(out?.title, /cannot tell yet/i);
 });
 
 function snapshot(overrides: Partial<RefConnectionHealthSnapshot> = {}): RefConnectionHealthSnapshot {
@@ -127,7 +127,7 @@ test("coverage axis covers the full reference-server vocabulary", () => {
 
 const TERMINAL_GAP_JARGON_RE = /terminal gap/i;
 const RECORDS_SAFE_RE = /stay valid|not current data loss/i;
-const RECOVERY_POINTER_RE = /run|stream|recovery/i;
+const RECOVERY_POINTER_RE = /latest sync|types of data/i;
 const RETRYABLE_REASSURANCE_RE = /later run|no owner action|stay valid/i;
 
 test("terminal_gap copy reassures records are safe and points at a recovery step (report 3)", () => {
@@ -150,7 +150,7 @@ test("retryable_gap copy reassures no owner action is needed yet (report 3)", ()
 });
 
 const FORWARD_LOOKING_COLLECTION_COPY = /will collect|coming soon|not yet|owed later|\byet\b/i;
-const SETTLED_ACCEPTED_ABSENCE_COPY = /settled|accepted|declares|out of scope/i;
+const SETTLED_ACCEPTED_ABSENCE_COPY = /by design|not part of what it copies|does not affect health|nothing is missing|is expected/i;
 const CONNECTOR_OR_STREAM_NAME_COPY = /\bgmail\b|\bchatgpt\b|\bslack\b|\bchase\b|\bamazon\b|\busaa\b/i;
 
 test("accepted-absence coverage copy reads as settled, not queued (connector-neutral)", () => {
@@ -251,7 +251,7 @@ test("axis chips: a novel outbox value still degrades to neutral 'unknown' for a
   // degrades through formatOutboxAxis to the neutral unknown fallback chip; the
   // "evidence unavailable" sharpening only applies to a literal `unknown` axis.
   assert.equal(out.length, 3);
-  assert.equal(out[2]?.label, "Outbox · not measured");
+  assert.equal(out[2]?.label, "Saved uploads · not measured");
   assert.equal(out[2]?.tone, "neutral");
 });
 
@@ -283,7 +283,7 @@ test("formatSourceOutboxState distinguishes granular local collector states", ()
     outbox_state: "dead_letter",
   });
   assert.equal(failedUploadOutbox.tone, "danger");
-  assert.equal(failedUploadOutbox.label, "Outbox · failed uploads");
+  assert.equal(failedUploadOutbox.label, "Saved uploads · failed");
   assert.equal(failedUploadOutbox.value, "failed uploads");
   assert.doesNotMatch(failedUploadOutbox.title, /dead-letter/i);
   assert.equal(
@@ -296,7 +296,7 @@ test("formatSourceOutboxState distinguishes granular local collector states", ()
   );
   assert.equal(
     formatSourceOutboxState({ outbox_diagnostics: { pending: 1 }, outbox_state: "pending" }).label,
-    "Outbox · pending"
+    "Saved uploads · waiting"
   );
   assert.equal(
     formatSourceOutboxState({ outbox_diagnostics: { backlog_open: 1 }, outbox_state: "backlog" }).tone,
@@ -321,7 +321,7 @@ test("summarizeAxisChips omits attention when none and always includes coverage/
   const labels = out.map((c) => c.label);
   assert.ok(labels.some((l) => l.startsWith("Coverage")));
   assert.ok(labels.some((l) => l.startsWith("Freshness")));
-  assert.ok(labels.some((l) => l.startsWith("Outbox")));
+  assert.ok(labels.some((l) => l.startsWith("Saved uploads")));
 });
 
 test("summarizeAxisChips surfaces attention when open", () => {
@@ -337,7 +337,7 @@ test("summarizeAxisChips returns empty when axes are missing (no false success)"
   assert.deepEqual(summarizeAxisChips(undefined), []);
 });
 
-const OUTBOX_NOT_DATA_LOSS_RE = /not a current data-loss signal/i;
+const OUTBOX_NOT_DATA_LOSS_RE = /does not mean data was lost/i;
 
 // ─── outbox applicability gate (report 1) ─────────────────────────────────
 //
@@ -370,7 +370,7 @@ test("summarizeAxisChips omits the outbox chip for a non-local connection with u
   );
   assert.equal(out.length, 2);
   assert.equal(
-    out.some((c) => c.dimension === "Outbox"),
+    out.some((c) => c.dimension === "Saved uploads"),
     false
   );
 });
@@ -381,9 +381,9 @@ test("summarizeAxisChips keeps the outbox chip for a local-backed connection wit
     { isLocalDeviceBacked: true }
   );
   assert.equal(out.length, 3);
-  const outbox = out.find((c) => c.dimension === "Outbox");
+  const outbox = out.find((c) => c.dimension === "Saved uploads");
   assert.ok(outbox);
-  assert.equal(outbox?.label, "Outbox · evidence unavailable");
+  assert.equal(outbox?.label, "Saved uploads · evidence unavailable");
   // Still neutral — an unreadable outbox is not a current data-loss signal.
   assert.equal(outbox?.tone, "neutral");
   assert.match(outbox?.title ?? "", OUTBOX_NOT_DATA_LOSS_RE);
@@ -396,7 +396,7 @@ test("summarizeAxisChips shows a stalled outbox even for a non-local connection 
     snapshot({ axes: { attention: "none", coverage: "complete", freshness: "fresh", outbox: "stalled" } }).axes,
     { isLocalDeviceBacked: false }
   );
-  const outbox = out.find((c) => c.dimension === "Outbox");
+  const outbox = out.find((c) => c.dimension === "Saved uploads");
   assert.ok(outbox);
   assert.equal(outbox?.tone, "danger");
 });
@@ -406,7 +406,7 @@ test("summarizeAxisChips shows a colour-coded active outbox for a local-backed c
     snapshot({ axes: { attention: "none", coverage: "complete", freshness: "fresh", outbox: "active" } }).axes,
     { isLocalDeviceBacked: true }
   );
-  const outbox = out.find((c) => c.dimension === "Outbox");
+  const outbox = out.find((c) => c.dimension === "Saved uploads");
   assert.equal(outbox?.value, "active");
   assert.equal(outbox?.tone, "success");
 });
@@ -418,7 +418,7 @@ test("summarizeAxisChips defaults to omitting an unknown outbox when no local-ba
     snapshot({ axes: { attention: "none", coverage: "complete", freshness: "fresh", outbox: "unknown" } }).axes
   );
   assert.equal(
-    out.some((c) => c.dimension === "Outbox"),
+    out.some((c) => c.dimension === "Saved uploads"),
     false
   );
 });
@@ -568,7 +568,7 @@ test("summarizeOutboxStallRemediation: surfaces a count-backed scale from outbox
       source_count: 1,
     }
   );
-  assert.equal(remediation?.scale, "12 pending · 1 stale lease · 2 failed uploads");
+  assert.equal(remediation?.scale, "12 waiting · 1 upload started and not finished · 2 failed uploads");
 });
 
 test("summarizeOutboxStallRemediation: scale omits zero categories so it never reads as alarming noise", () => {
@@ -799,7 +799,7 @@ test("formatForwardDisposition does not say coverage is established when it is o
   const reported = formatForwardDisposition("complete", { coverageReportedCollected: true });
   assert.equal(reported?.tone, "neutral");
   assert.doesNotMatch(reported?.title ?? "", /Coverage is established/);
-  assert.match(reported?.title ?? "", /connector reports/i);
+  assert.match(reported?.title ?? "", /connector says it copied everything/i);
   assert.match(formatForwardDisposition("complete")?.title ?? "", /Coverage is established/);
 });
 
@@ -1287,8 +1287,8 @@ test("formatSourceHeartbeat never presents a stale status verbatim", () => {
 
   assert.equal(chip.value, "stale", "beyond the lease the presented health is stale");
   assert.doesNotMatch(chip.label, /starting/, "the dead process's last 'starting' must not be the label");
-  assert.match(chip.title, /Last reported "starting"/, "but it is retained as dated evidence");
-  assert.match(chip.title, /30-minute lease/, "and the declared lease is named");
+  assert.match(chip.title, /last said “Starting”/, "but it is retained as dated evidence");
+  assert.match(chip.title, /more than 30 minutes ago/, "and the declared lease is named");
 });
 
 test("formatSourceHeartbeat passes a within-lease status through", () => {
@@ -1299,7 +1299,7 @@ test("formatSourceHeartbeat passes a within-lease status through", () => {
   });
 
   assert.equal(chip.value, "starting", "a fresh 'starting' really is starting");
-  assert.equal(chip.label, "Heartbeat · starting");
+  assert.equal(chip.label, "Check-in · Starting");
 });
 
 test("formatSourceHeartbeat reports unknown when the server derived no health", () => {
@@ -1336,7 +1336,7 @@ test("coverage chip reads 'complete as of <time>' when the reference names the r
   });
   assert.equal(coverage?.label, "Coverage · complete as of 2026-10-22 10:00:00Z");
   assert.equal(coverage?.value, "complete as of 2026-10-22 10:00:00Z");
-  assert.match(coverage?.title ?? "", /run run-a/);
+  assert.match(coverage?.title ?? "", /sync run-a/);
   assert.match(coverage?.title ?? "", /sha256:a{12}/);
   assert.match(coverage?.title ?? "", /revision 7/);
 });
