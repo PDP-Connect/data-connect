@@ -27,6 +27,10 @@ export interface NodeTestResult {
   /** True when the child did not exit on its own: watchdog kill or signal. */
   killed?: boolean;
   output: string;
+  failureReason?:
+    | { kind: "hard-timeout"; afterMs: number }
+    | { kind: "idle-timeout" }
+    | { kind: "terminated"; termination: NodeJS.Signals };
 }
 
 /** A killed child's private file is at most this many bytes: a header line, then its newest raw output. */
@@ -101,9 +105,18 @@ export async function fileResultFromClose(input: FileCloseInput): Promise<NodeTe
     );
     fields.push(`raw output tail: ${path ?? "not saved"}`);
   }
+  const failureReason =
+    input.timeoutReason === "hard"
+      ? { kind: "hard-timeout" as const, afterMs: input.hardDeadlineMs }
+      : input.timeoutReason === "idle"
+        ? { kind: "idle-timeout" as const }
+        : input.signal
+          ? { kind: "terminated" as const, termination: input.signal }
+          : undefined;
   return {
     durationMs: input.durationMs,
     exitCode: input.code || 1,
+    ...(failureReason ? { failureReason } : {}),
     filePath: input.filePath,
     killed: true,
     output: `\n==> ${input.filePath}\n${fields.join("\n")}\n`,
