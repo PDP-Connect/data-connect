@@ -3742,9 +3742,9 @@ async function persistManifestAndAdvanceGenerations(
       );
       await client.query(
         `UPDATE connector_summary_evidence
-            SET dirty = 1, state = 'stale'
+            SET dirty = 1, state = 'stale', recount_marked_at = $2
           WHERE connector_id = $1`,
-        [connectorId]
+        [connectorId, markedAt]
       );
       return true;
     });
@@ -3816,8 +3816,8 @@ async function persistManifestAndAdvanceGenerations(
       [connectorId]
     );
     execDynamicSqlAcknowledged(
-      "UPDATE connector_summary_evidence SET dirty = 1, state = 'stale' WHERE connector_id = ?",
-      [connectorId]
+      "UPDATE connector_summary_evidence SET dirty = 1, state = 'stale', recount_marked_at = ? WHERE connector_id = ?",
+      [markedAt, connectorId]
     );
     return true;
   });

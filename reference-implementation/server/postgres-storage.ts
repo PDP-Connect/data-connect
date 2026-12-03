@@ -3966,6 +3966,9 @@ async function bootstrapPostgresSchemaOnce({
         ADD COLUMN IF NOT EXISTS run_lifecycle_event_seq BIGINT;
       ALTER TABLE connector_summary_evidence
         ADD COLUMN IF NOT EXISTS list_summary_projection_reason_code TEXT;
+      -- When a manifest publication marked this row for a recount (see the SQLite column comment in server/db.ts).
+      ALTER TABLE connector_summary_evidence
+        ADD COLUMN IF NOT EXISTS recount_marked_at TEXT;
       -- Drop the unreachable list-summary projection cache (2026-08-28): its
       -- payload read was gated on list_summary_projection_state = 'current',
       -- which no write ever produced. Bounded, idempotent DDL — it does not

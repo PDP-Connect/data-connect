@@ -11,7 +11,7 @@ import { RecordRow } from "../../components/record-row.tsx";
 import { readPersonOffset } from "../../history/server-day.ts";
 import { buttonClass } from "../../components/button.tsx";
 import { emptyKindsLine, kindPlacement, sourceKindLine } from "../../lib/source-kind-line.ts";
-import { sourceRecordCount } from "../../lib/source-record-count.ts";
+import { recountNote, sourceRecordCount } from "../../lib/source-record-count.ts";
 import { sourceRecordLabel } from "../../lib/source-record-label.ts";
 import { SourceApps, SourceAppsList } from "./source-apps.tsx";
 import { groupGrantAccessByApp } from "../../grants/app-access.ts";
@@ -879,6 +879,7 @@ export function ConnectorPageView({
   const hasBrowseableRecords = (recordTotal.count ?? 0) > 0 || Boolean(model.newestRecords?.length);
   const browseRecords = hasBrowseableRecords ? <Link className="text-primary hover:underline" href="/explore">Browse records</Link> : undefined;
   const visibleTotal = recordTotal.count === null ? undefined : `${recordTotal.count.toLocaleString()} record${recordTotal.count === 1 ? "" : "s"}`;
+  const recountLine = neverConnected ? undefined : recountNote(source);
 
   const recoveryAction = pageStatusAction !== null || scheduleSyncAvailable || hasDeviceLocalRemediation;
   const runningRunId = running ? overview.lastRun?.run_id ?? null : null;
@@ -911,6 +912,7 @@ export function ConnectorPageView({
         state={
           <>
             {listKindForDisplayName(displayName, serviceName) ? <p>{serviceName}</p> : null}
+            {recountLine ? <p data-testid="recount-note">{recountLine}</p> : null}
             <SourceStateSentenceText connectionId={connectionId} sentence={stateSentence} status={sourceStatus} />
             {headerActions || (running && runningRunId) ? <div className="rr-g-buttons rr-source-recovery" data-testid="source-actions">{recoveryAction ? headerActions : null}{running && runningRunId ? <StopCopying name={serviceName} preview={Boolean(practiceState)} runId={runningRunId} /> : null}</div> : null}
           </>

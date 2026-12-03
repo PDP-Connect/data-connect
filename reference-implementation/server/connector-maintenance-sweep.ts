@@ -97,6 +97,7 @@ export interface ConnectorMaintenanceSweepOptions {
       | "consent_challenges"
       | "device_silence"
       | "evidence"
+      | "recount_overdue"
       | "record_derived_repair"
       | "run_history_backfill"
       | "search_snapshots"
@@ -109,6 +110,11 @@ export interface ConnectorMaintenanceSweepOptions {
     readonly cause: "ttl_expired";
     readonly connectionIds: readonly string[];
   }) => void;
+  /**
+   * Logs record counts whose recount after an update stayed pending too long. Injectable for tests; the server
+   * wires one that logs. Absent, the sweep checks nothing.
+   */
+  readonly recountOverdue?: { readonly run: (nowMs: number) => Promise<void> };
   readonly runEvidenceSweep: (args: {
     readonly afterId?: string | null;
     readonly firstTranche?: "walk" | "acceleration";
@@ -533,6 +539,9 @@ export async function runConnectorMaintenanceSweep(options: ConnectorMaintenance
       .catch((err) => {
         onPhaseError?.("run_history_backfill", err);
       }),
+    Promise.resolve(options.recountOverdue?.run(Date.parse(nowIso()))).catch((err) => {
+      onPhaseError?.("recount_overdue", err);
+    }),
     runSearchIndexDirtyReconcileRound({
       maxDurationMs: options.searchIndexDirtyReconcileMaxDurationMs ?? 2000,
       pageSize: options.searchIndexDirtyReconcilePageSize ?? 25,

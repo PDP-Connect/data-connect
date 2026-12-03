@@ -208,6 +208,7 @@ import {
   CONNECTOR_MAINTENANCE_SWEEP_INTERVAL_MS,
   createResumableConnectorMaintenanceSweep,
 } from "./connector-maintenance-sweep.ts";
+import { createRecountOverdueReporter } from "./connector-recount-overdue.ts";
 import { notifyDeviceSilenceOpened } from "./device-silence-notifier.ts";
 import {
   getConnectorSummaryEvidence,
@@ -9024,7 +9025,16 @@ export async function startServer(
   // an orphaned running timer (identical reasoning to the browser-surface
   // lease sweep's own comment on this).
   const runHistoryBackfillStage = createResumableRunHistoryBackfillStage();
+  const recountOverdue = createRecountOverdueReporter({
+    report: ({ connectorId, connectorInstanceId, markedAt }) => {
+      logger.error?.(
+        { connectorId, connectorInstanceId, markedAt },
+        "connector-maintenance sweep: a record recount marked after a connector update is still pending"
+      );
+    },
+  });
   const connectorMaintenanceSweep = createResumableConnectorMaintenanceSweep({
+    recountOverdue,
     evidenceSweepMaxDurationMs: CONNECTOR_MAINTENANCE_EVIDENCE_SWEEP_MAX_DURATION_MS,
     evidenceSweepPageSize: CONNECTOR_MAINTENANCE_EVIDENCE_SWEEP_PAGE_SIZE,
     // Fires only for silence records that crossed into open on this tick,

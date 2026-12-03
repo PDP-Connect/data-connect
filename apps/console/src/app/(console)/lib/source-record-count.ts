@@ -23,6 +23,21 @@ export function sourceRecordCount(source: Pick<RefConnectorSummary, "total_recor
   return { count, conflicting, state: count === null ? source.total_records_state : count === 0 ? "known_zero" as const : "known" as const };
 }
 
+export const RECOUNT_AFTER_UPDATE_LINE = "Counting records again after the update.";
+
+/**
+ * The one line the source page shows under a count while the server recounts after an update. The server keeps
+ * the last count and marks the recount (`recount_pending_since`); this line follows that mark and nothing else, so
+ * it goes away when the new count arrives. It needs a count to sit under: a source with no count, or whose count
+ * read failed, shows no line and keeps its "count unavailable". Only the source page asks for it. Lists, Home and
+ * the assistant's answers show the number alone.
+ */
+export function recountNote(
+  source: Parameters<typeof sourceRecordCount>[0] & Pick<RefConnectorSummary, "recount_pending_since">
+): string | undefined {
+  return source.recount_pending_since && sourceRecordCount(source).count !== null ? RECOUNT_AFTER_UPDATE_LINE : undefined;
+}
+
 /** A row's count always carries its unit; absent evidence leaves the figure empty. */
 export function sourceRecordCountLabel(source: Parameters<typeof sourceRecordCount>[0]): string | undefined {
   const { count } = sourceRecordCount(source);

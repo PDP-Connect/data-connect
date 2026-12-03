@@ -1141,6 +1141,11 @@ export interface ConnectorSummary {
   readonly terminal_setup_disposition: SetupTerminalDisposition | null;
   readonly total_records: number;
   /**
+   * Set while the counts are being recounted after a manifest update: the time the recount was marked. The last
+   * counts stay in `total_records` and `stream_records` meanwhile. Null when no recount is pending.
+   */
+  readonly recount_pending_since?: string | null;
+  /**
    * Orthogonal state for `total_records`, the same `count_state` contract
    * `StreamRecordSummary` already applies per-stream (Sol P1.3): when the
    * observation barrier's evidence row is `record_snapshot.state !==
@@ -7318,6 +7323,7 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
     record_snapshot: evidence
       ? evidence.record_snapshot
       : { as_of: null, reason_code: "summary_evidence_unavailable", state: "unobserved" },
+    recount_pending_since: evidence?.recount_pending_since ?? null,
     refresh_policy: refreshPolicy,
     rendered_verdict: renderedVerdict,
     retained_bytes: retainedBytes,
@@ -8504,6 +8510,8 @@ export interface ConnectorSummaryEvidenceRow {
     readonly reason_code: string | null;
   };
   readonly manifest_generation?: number;
+  /** When a manifest publication marked the counts for a recount that has not finished; null when none is pending. */
+  readonly recount_pending_since?: string | null;
   /**
    * Raw stored record-source checkpoint (`version_counter` as of the repair).
    * Typed `unknown` for the same reason as `stream_latest_facts`: consumers go

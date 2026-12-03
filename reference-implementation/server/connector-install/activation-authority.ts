@@ -166,9 +166,10 @@ export async function publishConnectorActivation(record: ConnectorInstallRecord)
           "UPDATE connector_instances SET manifest_generation = manifest_generation + 1 WHERE connector_id = $1",
           [id]
         );
-        await client.query("UPDATE connector_summary_evidence SET dirty = 1, state = 'stale' WHERE connector_id = $1", [
-          id,
-        ]);
+        await client.query(
+          "UPDATE connector_summary_evidence SET dirty = 1, state = 'stale', recount_marked_at = $2 WHERE connector_id = $1",
+          [id, new Date().toISOString()]
+        );
       }
       await client.query(
         `INSERT INTO connector_activations(connector_id,state,record_json,canonical_manifest_json,manifest_revision,activation_id,attempt_id,repair_reason,updated_at)
