@@ -124,9 +124,9 @@ const KNOWN_RED_BASELINE = [
 	"review-8-uninstall-does-not-disclose-foreign-run",
 	"review-8-uninstall-does-not-disclose-source-count",
 	"review-9-unbound-source-webhook-does-not-choose-configured-owner",
-	"P6-silent-collector-alert-goes-to-its-owner",
 ];
 const GREEN_GUARD_BASELINE = [
+	"P6-silent-collector-alert-goes-to-its-owner",
 	"review-13-semantic-query-cache-separates-people",
 	"review-8-deployment-requires-admin",
 	"review-8-provider-app-settings-require-admin",

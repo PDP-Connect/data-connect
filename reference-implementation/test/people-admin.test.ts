@@ -109,3 +109,48 @@ test("a person cannot promote themself and simultaneous demotions leave one acti
   assert.equal((await request(path, winner.sessionCookie)).status, 200);
   assert.equal((await request(path, loser.sessionCookie)).status, 404);
 });
+
+test("hosted People actions submit the CSRF field the server validates", async () => {
+  const { A, B } = world.people;
+  const target = await people.findBySubject(B.subject);
+  assert.ok(target);
+  const page = await request(path, A.sessionCookie, undefined, "text/html");
+  assert.equal(page.status, 200);
+  const html = await page.text();
+  const form = html.match(
+    new RegExp(`<form method="POST" action="${path}/${target.personId}/access">([\\s\\S]*?)<button[^>]*>Pause access</button>`),
+  );
+  assert.ok(form, "the active person's Pause form is present");
+  const csrf = form[1]?.match(/name="_csrf" value="([^"]+)"/u)?.[1];
+  assert.ok(csrf, "the form uses the server's CSRF field name");
+  assert.doesNotMatch(html, /name="csrf_token"/u);
+  const csrfCookie = page.headers.getSetCookie()
+    .find((value) => value.startsWith("pdpp_owner_csrf="))
+    ?.split(";", 1)[0];
+  assert.ok(csrfCookie, "the page issues the matching CSRF cookie");
+  try {
+    const response = await fetch(
+      new URL(`${path}/${target.personId}/access`, world.asUrl),
+      {
+        body: new URLSearchParams({ _csrf: csrf, action: "pause" }),
+        headers: {
+          Accept: "text/html",
+          Cookie: `${A.sessionCookie}; ${csrfCookie}`,
+          "Content-Type": "application/x-www-form-urlencoded",
+        },
+        method: "POST",
+        redirect: "manual",
+      },
+    );
+    assert.equal(response.status, 303);
+    assert.equal(response.headers.get("Location"), path);
+    assert.ok((await people.findBySubject(B.subject))?.pausedAt);
+  } finally {
+    const restored = await request(
+      `${path}/${target.personId}/access`,
+      A.sessionCookie,
+      { action: "restore" },
+    );
+    assert.equal(restored.status, 204);
+  }
+});

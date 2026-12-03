@@ -47,7 +47,6 @@
 			"fn startServer | installOwnerSubjectId = earlyOwnerAuthConfig . subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID": 1,
 			"fn startServer | subjectId : earlyOwnerAuthConfig . subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID @ await applyRecoveryOwnerSessionReset ( { dataDir : runtimeDataDir ,": 1,
 			"fn startServer | ownerAuthSubjectId = resolvedOwnerAuthConfig . subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID": 1,
-			"fn startServer > fn onDeviceSilenceOpened | ownerSubjectId : OWNER_AUTH_DEFAULT_SUBJECT_ID @ await notifyDeviceSilenceOpened ( result , { config :": 1,
 			"fn createReferenceSchedulerManager | { connectionScopedRunEnvResolver = buildConnectionScopedRunEnvResolver ( DB_PATH ) , controller , connectorEnvironmentPolicy , logger , runtimeContext , schedulerStore = getDefaultSchedulerStore (  ) , connectorPathResolver = resolveActiveInstallFirstConnectorPath , ownerSubjectId = OWNER_AUTH_DEFAULT_SUBJECT_ID , webPushConfig = resolveWebPushConfig (  ) , webPushSubscriptionStore = createWebPushSubscriptionStore (  ) } : { connectionScopedRunEnvResolver ? : ServerOpts [ \"connectionScopedRunEnvResolver\" ] ; controller : Controller ; connectorEnvironmentPolicy ? : ConnectorEnvironmentPolicy ; logger : LoggerLike ; runtimeContext : { rsUrl : string | null ; referenceBaseUrl : string | null ; selfCallRsUrl : string | null ; selfCallReferenceBaseUrl : string | null ; } ; schedulerStore ? : SchedulerStore ; connectorPathResolver ? : ( connectorId : string , manifest ? : ConnectorManifest , opts ? : Record < string , unknown > ) => string | null | Promise < string | null > ; ownerSubjectId ? : string ; webPushConfig ? : WebPushConfig ; webPushSubscriptionStore ? : WebPushSubscriptionStore ; } @ export function createReferenceSchedulerManager ( { connectionScopedRunEnvResolver = buildConnectionScopedRunEnvResolver": 1
 		},
 		"server/manifest-resolution.ts": {
@@ -243,7 +242,6 @@
 			"<top level> | import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from \"./owner-auth.ts\"": 1,
 			"<top level> | getOwnerSubjectId": 1,
 			"fn resolveLexicalConnectorInstanceId | return makeDefaultAccountConnectorInstanceId ( OWNER_AUTH_DEFAULT_SUBJECT_ID , connectorId )": 1,
-			"fn resolveLexicalBackfillConnectorInstanceIds | ownerSubjectId : OWNER_AUTH_DEFAULT_SUBJECT_ID @ bindings = await listActiveOwnerBindingsForConnectors ( { connectorIds :": 1,
 			"fn deriveLexicalSearchInvocationContext | { isOwner , tokenInfo , getOwnerSubjectId } : { isOwner : boolean ; tokenInfo : SearchTokenInfo ; getOwnerSubjectId : (  ) => string | null ; } @ function deriveLexicalSearchInvocationContext ( { isOwner , tokenInfo ,": 2,
 			"fn deriveLexicalSearchInvocationContext | ownerSubjectId = typeof getOwnerSubjectId === \"function\" ? getOwnerSubjectId (  ) : OWNER_AUTH_DEFAULT_SUBJECT_ID": 3,
 			"fn createLexicalSearchNativeDependencies > fn resolveClientBindings | ownerSubjectIdForGrant = tokenInfo . grant ?. subject ?. id || tokenInfo . subject_id || OWNER_AUTH_DEFAULT_SUBJECT_ID": 1,
@@ -270,10 +268,6 @@
 		"server/stores/connector-detail-gap-store.ts": {
 			"<top level> | import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from \"../owner-auth.ts\"": 1,
 			"fn defaultConnectorInstanceId | return makeDefaultAccountConnectorInstanceId ( OWNER_AUTH_DEFAULT_SUBJECT_ID , connectorId )": 1
-		},
-		"server/stores/device-silence-stage.ts": {
-			"<top level> | import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from \"../owner-auth.ts\"": 1,
-			"fn buildSilenceAttention | connectionId = connectorInstanceId ?? makeDefaultAccountConnectorInstanceId ( OWNER_AUTH_DEFAULT_SUBJECT_ID , instance . connectorId )": 1
 		},
 		"server/stores/run-history-backfill-stage.ts": {
 			"<top level> | import { getConnectorInstanceStore , isPublicReferenceConnector , listRegisteredConnectorRows , REFERENCE_OWNER_SUBJECT_ID , resolveSummaryManifest } from \"../ref-control.ts\"": 1,

@@ -20,6 +20,7 @@ import {
 	renderHostedDocument,
 	renderPageIntro,
 } from "./hosted-ui.ts";
+import { renderCsrfHiddenField } from "./owner-csrf.ts";
 import type { OwnerLoginRateLimiter } from "./owner-login-rate-limit.ts";
 import {
 	isBlockedOwnerPassword,
@@ -35,21 +36,21 @@ import {
 } from "./owner-recovery-code.ts";
 import type { OwnerSessionPayload } from "./owner-session.ts";
 import { runFirstInviteCheck } from "./people-upgrade.ts";
-import { listPeopleRetainedBytes } from "./retained-size-read-model.ts";
 import { type ReadAuthority, readAuthorityMiddleware } from "./read-authority.ts";
+import { listPeopleRetainedBytes } from "./retained-size-read-model.ts";
 import {
 	cancelPeopleInvite,
 	changePersonAccess,
 	createPeopleInvite,
 	listPeopleInvites,
-	type PeopleStore,
 	PERSON_REMOVAL_RETENTION_SECONDS,
+	type PeopleStore,
 	type PersonAccessAction,
 	type PersonRecord,
 	previewPeopleInvite,
 	redeemPeopleInvite,
-	setPersonAdmin,
 	SIGN_IN_NAME_PATTERN,
+	setPersonAdmin,
 } from "./stores/people-store.ts";
 
 interface Req {
@@ -180,7 +181,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			"Forgot your password?",
 			"Enter your recovery code and choose a new password. Signing in again will be needed on every device.",
 			`<form class="hosted-ui-surface" method="POST" action="/owner/recover">
-  <input type="hidden" name="csrf_token" value="${escapeHtml(csrf)}" />
+  ${renderCsrfHiddenField(csrf)}
   ${problem ? `<div class="hosted-ui-error" role="alert">${escapeHtml(problem)}</div>` : ""}
   ${askName ? '<div class="hosted-ui-field"><label for="r-name">Sign-in name</label><input id="r-name" name="signInName" autocapitalize="none" autocomplete="username" required /></div>' : ""}
   <div class="hosted-ui-field"><label for="r-code">Recovery code</label><input id="r-code" name="recoveryCode" autocomplete="off" required /></div>
@@ -382,7 +383,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			return;
 		}
 		const actor = people.find((person) => person.subjectId === adminSubject(req));
-		const csrf = escapeHtml(deps.ensureCsrfToken(req, res));
+		const csrf = deps.ensureCsrfToken(req, res);
 		const numbers = new Intl.NumberFormat("en");
 		const now = Math.floor(Date.now() / 1000);
 		const rows = entries.map((person) => {
@@ -392,12 +393,12 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			const inactive = person.removedAt !== null || person.pausedAt !== null;
 			const roleForm = self || inactive ? "" :
 				`<form method="POST" action="/owner/people/${encodeURIComponent(person.id)}/role">
-					<input type="hidden" name="csrf_token" value="${csrf}" />
+					${renderCsrfHiddenField(csrf)}
 					<button type="submit" name="role" value="${role}" class="hosted-ui-button">${action}</button>
 				</form>`;
 			const accessForm = (action: PersonAccessAction, label: string) =>
 				`<form method="POST" action="/owner/people/${encodeURIComponent(person.id)}/access">
-					<input type="hidden" name="csrf_token" value="${csrf}" />
+					${renderCsrfHiddenField(csrf)}
 					<button type="submit" name="action" value="${action}" class="hosted-ui-button">${label}</button>
 				</form>`;
 			const canRestore = inactive &&
@@ -425,7 +426,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			`<section class="hosted-ui-surface">
 				<h2>${escapeHtml(invite.name)} · Invited</h2>
 				<form method="POST" action="/owner/people/invites/${encodeURIComponent(invite.id)}/cancel">
-					<input type="hidden" name="csrf_token" value="${csrf}" />
+					${renderCsrfHiddenField(csrf)}
 					<button type="submit" class="hosted-ui-button">Cancel invite</button>
 				</form>
 			</section>`,
