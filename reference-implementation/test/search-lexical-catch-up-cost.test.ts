@@ -66,6 +66,11 @@ defineLexicalCatchUpCostTests({
       .prepare("UPDATE lexical_search_meta SET indexed_through_version = ? WHERE connector_instance_id = ?")
       .run(position, INSTANCE_ID);
   },
+  tieVersions: async (afterVersion, version) => {
+    getDb()
+      .prepare("UPDATE records SET version = ? WHERE connector_instance_id = ? AND stream = 'items' AND version > ?")
+      .run(version, INSTANCE_ID, afterVersion);
+  },
   withStorage: async (body) => {
     initDb(":memory:");
     configureSemanticBackend(null);

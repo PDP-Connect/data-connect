@@ -919,20 +919,50 @@ async function rebuildLexicalFetchRecordsPage(
   {
     resolvedConnectorInstanceId,
     stream,
-    afterVersion,
+    after,
+    maxVersion,
     limit,
-  }: { resolvedConnectorInstanceId: string; stream: string; afterVersion: number; limit: number }
+  }: {
+    after: LexicalScanPosition;
+    limit: number;
+    maxVersion: number;
+    resolvedConnectorInstanceId: string;
+    stream: string;
+  }
 ): Promise<readonly LexicalRecordRow[]> {
   return usePostgres
     ? ((await postgresLexicalRecordsPageAfterVersion({
-        afterVersion,
+        afterRecordKey: after.recordKey,
+        afterVersion: after.version,
         connectorInstanceId: resolvedConnectorInstanceId,
         limit,
+        maxVersion,
         stream,
       })) as unknown as readonly LexicalRecordRow[])
-    : (getMany(referenceQueries.searchRecordsPageAfterVersion, [resolvedConnectorInstanceId, stream, afterVersion], {
-        limit,
-      }).rows as unknown as readonly LexicalRecordRow[]);
+    : (getMany(
+        referenceQueries.searchRecordsPageAfterVersion,
+        [
+          resolvedConnectorInstanceId,
+          stream,
+          after.version,
+          after.recordKey,
+          after.version,
+          after.recordKey,
+          maxVersion,
+        ],
+        { limit }
+      ).rows as unknown as readonly LexicalRecordRow[]);
+}
+
+/**
+ * Where a scan of one stream stands, in `(version, record_key)` order. A
+ * version is not unique in the schema, so a page can end inside a group of
+ * rows that share one; `recordKey` is null when the scan stands before
+ * everything at `version + 1`.
+ */
+interface LexicalScanPosition {
+  recordKey: string | null;
+  version: number;
 }
 
 async function lexicalRecordsMaxVersion(connectorInstanceId: string, stream: string): Promise<number> {
@@ -1312,6 +1342,7 @@ function indexLexicalChangesForStream({
   stream,
   declaredFields,
   fromVersion,
+  throughMaxVersion,
   fullPassFingerprint,
   resetEpoch,
   recordsToScan = null,
@@ -1325,6 +1356,8 @@ function indexLexicalChangesForStream({
   stream: string;
   declaredFields: readonly string[];
   fromVersion: number;
+  /** The newest version this pass reads; later writes belong to the next pass (their dirty mark keeps the scope queued). */
+  throughMaxVersion: number;
   fullPassFingerprint: string | null;
   resetEpoch: string;
   recordsToScan?: number | null;
@@ -1346,7 +1379,7 @@ function indexLexicalChangesForStream({
   const PAGE = usePostgres
     ? CONTENT_CHECK_PAGE
     : Math.max(1, Math.min(CONTENT_CHECK_PAGE, Math.floor(800 / Math.max(fields.length, 1))));
-  async function rebuildPage(afterVersion: number, scanned: number, indexed: number): Promise<LexicalPassResult> {
+  async function rebuildPage(after: LexicalScanPosition, scanned: number, indexed: number): Promise<LexicalPassResult> {
     // Cancellation hook: signaled when the CLI is shutting down so the
     // backfill releases the WAL writer before `closeDb()` runs. Checked
     // between page transactions only — interrupting mid-transaction would
@@ -1364,23 +1397,30 @@ function indexLexicalChangesForStream({
     // maintainRecordIndexesWithinPermit: "expensive/unlocked compute first
     // ... THEN one short transaction."
     const rows = await rebuildLexicalFetchRecordsPage(usePostgres, {
-      afterVersion,
+      after,
       limit: PAGE,
+      maxVersion: throughMaxVersion,
       resolvedConnectorInstanceId,
       stream,
     });
     if (rows.length === 0) {
-      return { indexedRows: indexed, throughVersion: afterVersion };
+      return { indexedRows: indexed, throughVersion: after.version };
     }
     await maybeLexicalBackfillPhaseForTest("after-page-fetch", {
       connectorInstanceId: resolvedConnectorInstanceId,
       stream,
     });
     const { entries, indexEntries, scannedRecords } = parseLexicalIndexRecordsPage(rows, fields);
-    const nextVersion = Number(rows.at(-1)?.version);
+    const lastRow = rows.at(-1);
+    const nextVersion = Number(lastRow?.version);
     const nextScanned = scanned + scannedRecords;
+    // A full page can end inside a group of rows sharing one version, so the
+    // saved position stops one below it and a restart reads the whole group
+    // again (indexing a row twice changes nothing). A short page is the end of
+    // what this pass reads, so its version is complete.
+    const completeThrough = rows.length < PAGE ? nextVersion : nextVersion - 1;
     // A full pass saves no position until it publishes.
-    const savedThrough = fullPassFingerprint === null ? nextVersion : null;
+    const savedThrough = fullPassFingerprint === null ? completeThrough : null;
     let nextIndexed = indexed;
     // Validate the declaration and current record versions in the same
     // bounded transaction as this page's inserts and related pruning.
@@ -1437,9 +1477,9 @@ function indexLexicalChangesForStream({
     if (rows.length < PAGE) {
       return { indexedRows: nextIndexed, throughVersion: nextVersion };
     }
-    return rebuildPage(nextVersion, nextScanned, nextIndexed);
+    return rebuildPage({ recordKey: String(lastRow?.record_key), version: nextVersion }, nextScanned, nextIndexed);
   }
-  return rebuildPage(fromVersion, 0, 0);
+  return rebuildPage({ recordKey: null, version: fromVersion }, 0, 0);
 }
 
 /**
@@ -1893,6 +1933,7 @@ async function backfillLexicalStream({
     declaredFields,
     fromVersion: fullPass ? 0 : (savedPosition ?? 0),
     fullPassFingerprint: fullPass ? newFingerprint : null,
+    throughMaxVersion: newestVersion,
     generation,
     mStream,
     progressJob,

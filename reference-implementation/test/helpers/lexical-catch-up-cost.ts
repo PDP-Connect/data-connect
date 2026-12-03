@@ -157,12 +157,14 @@ export interface LexicalCatchUpBackend {
   savedPosition(): Promise<number | null>;
   /** Forget the saved position, as on a stream indexed before positions existed (`null`) or after a reset (a number). */
   setSavedPosition(position: number | null): Promise<void>;
+  /** Give every record of the fixture stream that is newer than `afterVersion` the same `version`, as imported or legacy data can. */
+  tieVersions(afterVersion: number, version: number): Promise<void>;
   /** Fresh storage with the fixture connector registered; tears down after `body`. */
   withStorage(body: () => Promise<void>): Promise<void>;
 }
 
 export function defineLexicalCatchUpCostTests(backend: LexicalCatchUpBackend): void {
-  const { hitsFor, indexedFieldCounts, indexedRows, indexedText, markFullCheck, removeRecordsWithoutTombstone, renameIndexedKey, savedPosition, setSavedPosition, withStorage } = backend;
+  const { hitsFor, indexedFieldCounts, indexedRows, indexedText, markFullCheck, removeRecordsWithoutTombstone, renameIndexedKey, savedPosition, setSavedPosition, tieVersions, withStorage } = backend;
 
   test("a full check repairs old drift even when new records arrive", { concurrency: false, timeout: 120_000 }, async () => {
     await withStorage(async () => {
@@ -328,6 +330,77 @@ export function defineLexicalCatchUpCostTests(backend: LexicalCatchUpBackend): v
       assert.equal(rebuilt.pages, 1);
     });
   });
+  // `records.version` is not unique in the schema: imported or legacy rows can share one. A page cut inside such a
+  // group must not leave the rest of the group behind, in the pass or in the position a restart resumes from.
+  test("rows that share one version across more than one page are all indexed by a full pass", {
+    concurrency: false,
+    timeout: 120_000,
+  }, async () => {
+    const total = PAGE * 2 + 100;
+    await withStorage(async () => {
+      await ingest(0, total);
+      await tieVersions(0, 7);
+      assert.equal((await reconcileCounting()).outcome, "converged");
+      assert.equal(await indexedRows(), total, "every row of the tied group is indexed, not only the first page");
+    });
+  });
+
+  test("a catch-up interrupted inside a group of rows sharing one version resumes before the unread rows", {
+    concurrency: false,
+    timeout: 120_000,
+  }, async () => {
+    const added = PAGE * 2 + 100;
+    await withStorage(async () => {
+      await ingest(0, 10);
+      assert.equal((await reconcileCounting()).outcome, "converged");
+      const positionBefore = await savedPosition();
+      await ingest(10, 10 + added);
+      await tieVersions(positionBefore ?? 0, 5000);
+      const scope = await dirtyScope();
+      const interrupted = await reconcileCounting((pagesFetched, phase) => {
+        if (phase === "after-page-upsert" && pagesFetched === 1) {
+          throw new Error("simulated interruption");
+        }
+      }, scope);
+      assert.equal(interrupted.outcome, "failed");
+      const saved = await savedPosition();
+      assert.ok((saved ?? 0) < 5000, `the position must not pass a group that is only partly read, saved ${saved}`);
+      const rerun = await reconcileCounting(undefined, scope);
+      assert.equal(rerun.outcome, "converged");
+      assert.equal(await indexedRows(), 10 + added, "the rerun reads the rest of the group");
+      assert.equal(await savedPosition(), 5000);
+    });
+  });
+
+  // New records that arrive faster than pages are read must not keep one pass from finishing: a pass reads
+  // through the newest version it saw when it began, and the dirty mark the later writes left starts the next one.
+  test("a pass stops at the newest version it saw when it began while a writer keeps adding records", {
+    concurrency: false,
+    timeout: 240_000,
+  }, async () => {
+    const existing = PAGE * 2 + 100;
+    await withStorage(async () => {
+      await ingest(0, existing);
+      let next = existing;
+      let writes = 0;
+      const { pages } = await lexicalPass({
+        onPhase: async (phase) => {
+          // A writer that adds a full page at every page boundary; it stops after a few so a pass that
+          // chases the newest version still ends and fails the page count below.
+          if (phase === "after-page-upsert" && writes < 4) {
+            writes += 1;
+            await ingest(next, next + PAGE);
+            next += PAGE;
+          }
+        },
+      });
+      assert.equal(pages, 3, `the pass reads the ${existing} records that existed when it began, read ${pages} pages`);
+      assert.equal(await indexedRows(), existing);
+      await lexicalPass();
+      assert.equal(await indexedRows(), next, "the next pass reads what arrived meanwhile");
+    });
+  });
+
   // A full pass saves its fingerprint and position together, when it finishes. An
   // aborted one leaves the old pair, so the next pass sees the same mismatch and
   // starts over (it never returns early on a half-saved pair).

@@ -652,22 +652,35 @@ export async function postgresLexicalRecordsMaxVersion({
   return Number(result.rows[0]?.max_version ?? 0);
 }
 
-/** One page of records changed after `afterVersion` (tombstones included), in change order. */
+/**
+ * One page of records changed after `afterVersion` (tombstones included), in
+ * change order, no newer than `maxVersion`. A version is not unique in the
+ * schema, so the order and the resume point are `(version, record_key)`:
+ * `afterRecordKey` is null to start after the version alone.
+ */
 export async function postgresLexicalRecordsPageAfterVersion({
   connectorInstanceId,
   stream,
   afterVersion,
+  afterRecordKey,
+  maxVersion,
   limit,
-}: Required<Pick<ConnectorStreamScope, "connectorInstanceId" | "stream">> & { afterVersion: number; limit: number }) {
+}: Required<Pick<ConnectorStreamScope, "connectorInstanceId" | "stream">> & {
+  afterRecordKey: string | null;
+  afterVersion: number;
+  limit: number;
+  maxVersion: number;
+}) {
   const result = await postgresQuery(
     `SELECT id, record_key, record_json::text AS record_json, version, deleted
      FROM records
      WHERE connector_instance_id = $1
        AND stream = $2
-       AND version > $3
-     ORDER BY version ASC
-     LIMIT $4`,
-    [connectorInstanceId, stream, afterVersion, limit]
+       AND (version > $3 OR ($4::text IS NOT NULL AND version = $3 AND record_key > $4::text))
+       AND version <= $5
+     ORDER BY version ASC, record_key ASC
+     LIMIT $6`,
+    [connectorInstanceId, stream, afterVersion, afterRecordKey, maxVersion, limit]
   );
   return result.rows;
 }

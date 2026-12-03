@@ -18,8 +18,9 @@ import {
   rearmSearchIndexDirtyScope,
 } from "../server/stores/search-index-dirty-store.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 
 if (POSTGRES_URL) {
   test("the dirty-scope list skips operator-parked scopes and lists them again once re-armed", async () => {

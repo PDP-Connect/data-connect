@@ -15,6 +15,7 @@ import { closeDb, initDb } from "../server/db.ts";
 import { bootstrapPostgresSchema, closePostgresStorage, getPostgresPool, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../server/owner-auth.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 import { __setLexicalBackfillPhaseHookForTest } from "../server/search.ts";
 import { configureSemanticBackend } from "../server/search-semantic.ts";
 import { markSearchIndexDirtyPostgres } from "../server/stores/search-index-dirty-store.ts";
@@ -29,7 +30,7 @@ import {
   reconcileCounting,
 } from "./helpers/lexical-catch-up-cost.ts";
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 let databaseCount = 0;
 
 async function withStorage(body: () => Promise<void>): Promise<void> {
@@ -139,6 +140,13 @@ if (POSTGRES_URL) {
       await postgresQuery("UPDATE lexical_search_meta SET indexed_through_version = $2 WHERE connector_instance_id = $1", [
         INSTANCE_ID,
         position,
+      ]);
+    },
+    tieVersions: async (afterVersion, version) => {
+      await postgresQuery("UPDATE records SET version = $3 WHERE connector_instance_id = $1 AND stream = 'items' AND version > $2", [
+        INSTANCE_ID,
+        afterVersion,
+        version,
       ]);
     },
     withStorage,
