@@ -49,6 +49,8 @@ type Entry = {
 	readAuthority?: "function" | "pending:S2" | "pending:S3";
 	/** A wildcard proxy's upstream: listener and path prefix whose routes have their own entries. */
 	upstream?: string;
+	/** An admin route on the resource server: `bearer` (owner bearer) or `session` (own sign-in). people-admin-gate.test.ts replays it. */
+	adminGate?: "bearer" | "session";
 } & (
 	| {
 			kind?: string;
@@ -121,7 +123,7 @@ const manifest = JSON.parse(
  * entry, or turning one into something else, changes these counts and fails
  * `the reviewed red budget holds` until a reviewer changes the numbers here.
  */
-const RED_BUDGET = { conflict: 0, known_red: 242, needs_decision: 0 };
+const RED_BUDGET = { conflict: 0, known_red: 192, needs_decision: 0 };
 
 /**
  * Entries that hold today. A route moves between these and the red budget only
@@ -131,8 +133,8 @@ const SETTLED_BUDGET = {
 	claimed_not_tested: 55,
 
 	green_guard: 36,
-	not_applicable: 119,
-	refused: 134,
+	not_applicable: 123,
+	refused: 180,
 };
 
 /**
@@ -141,7 +143,7 @@ const SETTLED_BUDGET = {
  * this number; a new route cannot start as pending without a reviewer raising it.
  */
 
-const READ_AUTHORITY_BUDGET = { function: 101, "pending:S2": 86, "pending:S3": 58 };
+const READ_AUTHORITY_BUDGET = { function: 152, "pending:S2": 85, "pending:S3": 4 };
 
 
 let world: PeopleWorld;
@@ -576,6 +578,57 @@ test("a server route that reads a person's data goes through the read authority 
 		"AS POST /owner/people/invites/:inviteId/cancel",
 		"AS PUT /_ref/connections/:connectorInstanceId/schedule",
 		"AS PUT /_ref/connectors/:connectorId/schedule",
+		"RS GET /v1/owner/app-config",
+		"RS GET /v1/owner/autostart",
+		"RS GET /v1/owner/connector-install/local-sources",
+		"RS GET /v1/owner/credential/reveal",
+		"RS GET /v1/owner/reachability/catalog",
+		"RS GET /v1/owner/reachability/drafts/:id",
+		"RS GET /v1/owner/reachability/events",
+		"RS GET /v1/owner/reachability/host-capabilities",
+		"RS GET /v1/owner/reachability/host-settings",
+		"RS GET /v1/owner/reachability/operations/:id",
+		"RS GET /v1/owner/reachability/setup-operations/:id",
+		"RS GET /v1/owner/reachability/state",
+		"RS GET /v1/owner/reachability/state-paths",
+		"RS GET /v1/owner/remote-access/config",
+		"RS GET /v1/owner/remote-access/inspect",
+		"RS GET /v1/owner/remote-access/inspect/:providerId",
+		"RS POST /v1/owner/app-config",
+		"RS POST /v1/owner/autostart",
+		"RS POST /v1/owner/connector-install/install",
+		"RS POST /v1/owner/connector-install/install-for-add",
+		"RS POST /v1/owner/connector-install/local-sources/add",
+		"RS POST /v1/owner/connector-install/local-sources/reload",
+		"RS POST /v1/owner/connector-install/local-sources/remove",
+		"RS POST /v1/owner/connector-install/local-sources/select",
+		"RS POST /v1/owner/connector-install/uninstall",
+		"RS POST /v1/owner/connector-install/update",
+		"RS POST /v1/owner/reachability/drafts",
+		"RS POST /v1/owner/reachability/drafts/:id/actions/:actionId",
+		"RS POST /v1/owner/reachability/drafts/:id/clear/:actionId",
+		"RS POST /v1/owner/reachability/drafts/:id/commit",
+		"RS POST /v1/owner/reachability/drafts/:id/discard",
+		"RS POST /v1/owner/reachability/drafts/:id/discard-if-stale",
+		"RS POST /v1/owner/reachability/drafts/:id/review",
+		"RS POST /v1/owner/reachability/host-settings",
+		"RS POST /v1/owner/reachability/operations",
+		"RS POST /v1/owner/reachability/operations/:id/reconcile",
+		"RS POST /v1/owner/reachability/providers/:providerId/earlier-drafts/:draftId/discard",
+		"RS POST /v1/owner/reachability/recovery/check",
+		"RS POST /v1/owner/reachability/routes/:id/approve",
+		"RS POST /v1/owner/reachability/routes/:id/check",
+		"RS POST /v1/owner/reachability/routes/:id/review",
+		"RS POST /v1/owner/reachability/routes/:id/stop",
+		"RS POST /v1/owner/reachability/setup-operations/:id",
+		"RS POST /v1/owner/reachability/setup-operations/:id/cancel",
+		"RS POST /v1/owner/reachability/setup-operations/:id/handoff",
+		"RS POST /v1/owner/reachability/setups",
+		"RS POST /v1/owner/reachability/setups/adopt",
+		"RS POST /v1/owner/reachability/setups/adopt-draft",
+		"RS POST /v1/owner/reachability/state-paths/fix",
+		"RS POST /v1/owner/remote-access/config",
+		"RS POST /v1/owner/remote-access/console-port",
 		],
 		"the routes on the read authority function changed: a reviewer must update this list, and each new one needs its own two-person response test",
 	);

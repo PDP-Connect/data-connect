@@ -84,6 +84,7 @@ async function withMountedRoutes(fn: (routes: FakeApp["routes"], homeDir: string
       },
       requireAdmin: (...args: unknown[]) => (args[2] as () => void)(),
       requireOwner: (...args: unknown[]) => (args[2] as () => void)(),
+      requireAdminBearer: (...args: unknown[]) => (args[2] as () => void)(),
       requireToken: (...args: unknown[]) => (args[2] as () => void)(),
       store: createAppConfigStore(),
     });

@@ -95,6 +95,7 @@ function mountWithStore(store: AutostartStore): FakeApp["routes"] {
     },
     requireAdmin: (...args: unknown[]) => (args[2] as () => void)(),
     requireOwner: (...args: unknown[]) => (args[2] as () => void)(),
+    requireAdminBearer: (...args: unknown[]) => (args[2] as () => void)(),
     requireToken: (...args: unknown[]) => (args[2] as () => void)(),
     store,
   });

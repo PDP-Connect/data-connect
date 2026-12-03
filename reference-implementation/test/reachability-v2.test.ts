@@ -262,7 +262,7 @@ test("state and event projections bind provider identity to the exact journaled 
       operations,
       service: { state: () => ({ routes, reasons: {}, starting: false, lifecycle: null }), presentation: (route: Route) => routePresentation(route, null, Date.now()) } as unknown as Context["service"],
       setups: { list: async () => [] } as unknown as Context["setups"],
-      requireToken: noop, requireOwner: noop, requireAdmin: noop,
+      requireToken: noop, requireOwner: noop, requireAdmin: noop, requireAdminBearer: noop,
       usage: () => ({ kind: "session", lifetimeMs: 3_600_000 }),
     });
     const read = operations.read.bind(operations);
@@ -332,7 +332,7 @@ test("state marks a route as owner-stopped only when a settled stop names its ex
     } as unknown as Context["operations"],
     service: { state: () => ({ routes: [stopped, died, otherKind], reasons: {}, starting: false, lifecycle: null }), presentation: (route: Route) => routePresentation(route, null, Date.now()) } as unknown as Context["service"],
     setups: { list: async () => [] } as unknown as Context["setups"],
-    requireToken: noop, requireOwner: noop, requireAdmin: noop,
+    requireToken: noop, requireOwner: noop, requireAdmin: noop, requireAdminBearer: noop,
     usage: () => ({ kind: "session", lifetimeMs: 3_600_000 }),
   });
   let response: any;

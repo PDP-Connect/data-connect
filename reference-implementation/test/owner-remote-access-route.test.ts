@@ -12,7 +12,7 @@ test('legacy facade refuses mutation and never reads or returns the credential s
     get: (path: string, ...handlers: unknown[]) => routes.set(`GET ${path}`, handlers),
     post: (path: string, ...handlers: unknown[]) => routes.set(`POST ${path}`, handlers),
   };
-  mountOwnerRemoteAccess(app, { service: null, requireToken: token, requireOwner: owner, requireCsrf: csrf });
+  mountOwnerRemoteAccess(app, { service: null, requireToken: token, requireOwner: owner, requireAdminBearer: owner, requireCsrf: csrf });
   for (const [key, handlers] of routes) {
     assert.equal(handlers[0], token); assert.equal(handlers[1], owner);
     if (key.startsWith('POST')) assert.equal(handlers[2], csrf);
@@ -32,7 +32,7 @@ test('legacy facade represents confirmed Off only, never an unknown provider', (
     post: () => {},
   };
   const service = { state: () => ({ starting: false, lifecycle: { confinement: { known: true, value: true } }, routes: active ? [{ cleanup: { state: 'none' } }] : [] }) } as unknown as ReachabilityService;
-  mountOwnerRemoteAccess(app, { service, requireToken: () => {}, requireOwner: () => {}, requireCsrf: () => {} });
+  mountOwnerRemoteAccess(app, { service, requireToken: () => {}, requireOwner: () => {}, requireAdminBearer: () => {}, requireCsrf: () => {} });
   const captured = { status: 200, value: undefined as unknown };
   const response = { status: (status: number) => { captured.status = status; return response; }, json: (value: unknown) => { captured.value = value; } };
   handler({}, response);
