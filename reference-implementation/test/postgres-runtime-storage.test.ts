@@ -2324,6 +2324,84 @@ if (POSTGRES_URL) {
       closeDb();
     }
   });
+  test("the newest-correlations scan returns what the full aggregate returns, for ordinary, skewed and tied heads", async () => {
+    const scenario = `scn_recent_scan_${Date.now()}_${Math.floor(Math.random() * 1e6)}`;
+    initDb(":memory:");
+    await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL });
+    const { listRecentCorrelationAggregates } = await import("../lib/postgres-spine.ts");
+
+    // Events far in the future are the newest in a shared test database, so the head is the one built here.
+    const at = (ms: string) => `to_char(timestamp '2999-01-01 00:00:00' + (${ms}) * interval '1 millisecond', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
+    async function seed(prefix: string, traces: number, events: number, startMs: number, sameTime = false) {
+      await postgresQuery(
+        `INSERT INTO spine_events (event_id, event_type, occurred_at, recorded_at, scenario_id, trace_id, actor_type, actor_id,
+           object_type, object_id, status, run_id, grant_id, data_json, version)
+         SELECT $1 || '_' || t || '_' || e, 'run.progress_reported', ${at(sameTime ? "$4::int" : "$4::int + t * 100000 + e")},
+           ${at(sameTime ? "$4::int" : "$4::int + t * 100000 + e")}, $5, $1 || '_' || t, 'runtime', 'rt', 'run', 'o', 'in_progress',
+           $1 || '_' || t, $1 || '_' || t, '{}'::jsonb, 'reference.spine.v1'
+         FROM generate_series(1, $2::int) t CROSS JOIN generate_series(1, $3::int) e`,
+        [prefix, traces, events, startMs, scenario]
+      );
+    }
+    // The aggregate the list always answered with: every id, newest first, ties by id.
+    async function oracle(column: "trace_id" | "run_id" | "grant_id") {
+      const result = await postgresQuery<{ id: string; first_at: string; last_at: string; event_count: number }>(
+        `SELECT ${column} AS id, MIN(occurred_at) AS first_at, MAX(occurred_at) AS last_at, COUNT(*)::int AS event_count
+         FROM spine_events WHERE ${column} IS NOT NULL GROUP BY ${column} ORDER BY last_at DESC, id ASC LIMIT 7`
+      );
+      return result.rows;
+    }
+    const shape = (rows: { id: string; first_at: string; last_at: string; event_count: number }[]) =>
+      rows.map((row) => ({ event_count: row.event_count, first_at: row.first_at, id: row.id, last_at: row.last_at }));
+
+    const pool = (await import("../server/postgres-storage.ts")).getPostgresPool();
+    const scanStatements = async (run: () => Promise<unknown>) => {
+      let count = 0;
+      const original = pool.query.bind(pool);
+      (pool as unknown as { query: unknown }).query = (...args: unknown[]) => {
+        if (typeof args[0] === "string" && args[0].startsWith("WITH batch AS")) count += 1;
+        return (original as (...a: unknown[]) => unknown)(...args);
+      };
+      try {
+        await run();
+      } finally {
+        (pool as unknown as { query: unknown }).query = original;
+      }
+      return count;
+    };
+
+    try {
+      // Ordinary head: 20 traces, a few events each, all distinct times.
+      await seed("ord", 20, 3, 0);
+      for (const column of ["trace_id", "run_id", "grant_id"] as const) {
+        for (const base of [2, 10, 1000]) {
+          assert.deepEqual(shape(await listRecentCorrelationAggregates(column, 6, base)), shape(await oracle(column)), `ordinary ${column} base ${base}`);
+        }
+      }
+      assert.equal(await scanStatements(() => listRecentCorrelationAggregates("trace_id", 6)), 1, "an ordinary head needs one statement");
+
+      // Skewed head: the newest 6,000 events belong to 4 traces, so 1,000 rows cannot name 7 traces.
+      await seed("skew", 4, 1500, 5_000_000);
+      for (const base of [2, 10, 1000]) {
+        assert.deepEqual(shape(await listRecentCorrelationAggregates("trace_id", 6, base)), shape(await oracle("trace_id")), `skewed base ${base}`);
+      }
+      const statements = await scanStatements(() => listRecentCorrelationAggregates("trace_id", 6));
+      assert.ok(statements <= 2, `a skewed head is found in at most two statements, not one per 1,000 rows (got ${statements})`);
+      const skewed = await listRecentCorrelationAggregates("trace_id", 6);
+      assert.equal(skewed.length, 7);
+      assert.equal(skewed[0]?.event_count, 1500, "event totals count every event of the trace, not only the scanned ones");
+
+      // Tied head: ten traces whose newest event shares one time, so the boundary falls inside the tie.
+      await seed("tie", 10, 1, 9_000_000, true);
+      for (const base of [2, 3, 7, 8, 9, 10, 1000]) {
+        assert.deepEqual(shape(await listRecentCorrelationAggregates("trace_id", 6, base)), shape(await oracle("trace_id")), `tied base ${base}`);
+      }
+    } finally {
+      await postgresQuery("DELETE FROM spine_events WHERE scenario_id = $1", [scenario]);
+      await closePostgresStorage();
+      closeDb();
+    }
+  });
 } else {
   test("postgres runtime storage behavior (skipped: PDPP_TEST_POSTGRES_URL unset)", {
     skip: true,
