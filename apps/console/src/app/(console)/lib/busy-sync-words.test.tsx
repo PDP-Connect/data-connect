@@ -7,6 +7,7 @@ import test from "node:test";
 import * as React from "react";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { RUNTIME_FAILURE_REASONS } from "../../../../../../reference-implementation/runtime/classify-runtime-failure.ts";
 import { syncDaySentence } from "../syncs/daily-syncs-view.tsx";
 import { SyncDayRows } from "../syncs/day/sync-day-view.tsx";
 import { HistoryRuns } from "../syncs/history-runs.tsx";
@@ -260,6 +261,8 @@ function writtenFailureCodes(): Set<string> {
       codes.add(match[1]!);
     for (const match of text.matchAll(/_FAILURE_REASON\s*=\s*"([a-z][a-z0-9_]+)"/g)) codes.add(match[1]!);
   }
+  // Codes the runtime's classifier can return, from the list it exports, not from patterns that can miss a form of write.
+  for (const code of RUNTIME_FAILURE_REASONS) codes.add(code);
   const types = readFileSync(join(RUNTIME_DIR, "scheduler-domain-types.ts"), "utf8");
   for (const union of types.matchAll(/type Terminal\w+Reason =([^;]+);/g))
     for (const member of union[1]!.matchAll(/"([a-z_]+)"/g)) codes.add(member[1]!);

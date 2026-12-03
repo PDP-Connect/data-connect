@@ -98,7 +98,7 @@ const CONNECTOR_REPORTED_CODES = ["connector_reported_failed", "connector_report
  * beside a Stop). They are DataConnect's only when the runtime recorded them as the typed `evidence.reason`, and then they
  * win over any text; they are never matched in a connector's message, code or cause text.
  */
-const TYPED_ONLY_CODES = ["authentication_error", "permission_error", "owner_cancelled", "owner_cancel_forced", "system_cancelled"];
+const TYPED_ONLY_CODES = ["authentication_error", "permission_error", "owner_cancelled", "owner_cancel_forced", "system_cancelled", "interaction_handler_invalid_response", "runtime_error"];
 const STOP_CODES: Record<string, WordedStop> = {
   ingest_endpoint_saturated: STOPS.busy,
   controller_terminated_before_run_finished: STOPS.closed,
@@ -108,6 +108,10 @@ const STOP_CODES: Record<string, WordedStop> = {
   // a retry only when a schedule is armed. A check inside DataConnect that disagreed is never retried, so it promises nothing.
   authentication_error: STOPS.saveFault,
   permission_error: STOPS.faultNoRetry,
+  // The part of DataConnect that relays a sign-in answer to the connector got an answer it could not read: DataConnect's own fault.
+  interaction_handler_invalid_response: STOPS.faultNoRetry,
+  // A runtime error with no more specific cause recorded: no plain sentence is honest, so it says it does not know why.
+  runtime_error: STOPS.unknown,
   scheduler_dispatch_wedged: STOPS.startFault,
   store_unreadable: STOPS.startFault,
   connector_reported_failed: STOPS.unknown,
