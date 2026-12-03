@@ -121,6 +121,7 @@ import { createLiveRevisions, type LiveRevisions, registerDefaultLiveTopics } fr
 import { createInstanceIdentityProvider } from "./instance-identity.ts";
 import { createRecoveryKeyStore } from "./recovery-key-store.ts";
 import {
+  createEscalationDelivery,
   probeNonPressureRecoverableCount,
   probeSourcePressureGaps,
   projectManagedRuntimeFailure,
@@ -130,7 +131,7 @@ import { NekoSurfaceAllocatorClient } from "../runtime/neko-surface-allocator.ts
 import { isClosedPipeWriteError } from "../runtime/pipe-errors.ts";
 import { hasForwardEvidenceDebt } from "../runtime/recovery-decision.ts";
 import { projectRunAutomationPolicy } from "../runtime/run-automation-policy.ts";
-import { createScheduler } from "../runtime/scheduler.ts";
+import { createProductionScheduler } from "../runtime/scheduler.ts";
 import { isVendoredUndiciParserAssertion } from "../runtime/undici-parser-errors.ts";
 import {
   buildPendingConsentRequestUri,
@@ -244,6 +245,7 @@ import {
   buildConnectorSchemaItem,
   buildStreamMetadataEntry,
   getConnectorFreshnessEvidence,
+  getStreamFreshnessEvidenceByStream,
   listSubjectVisibleStreamSummaries,
 } from "./connector-schema-builder.ts";
 import {
@@ -324,6 +326,7 @@ import {
   isPostgresStorageBackend,
   postgresQuery,
   resolveStorageBackend,
+  schedulePostgresRunHistoryIndexMaintenance,
   schedulePostgresSemanticHnswMaintenance,
 } from "./postgres-storage.ts";
 import { createGenericProviderAuthDispatch } from "./provider-auth/generic-dispatch.ts";
@@ -714,7 +717,7 @@ import {
   createResumableRunHistoryBackfillStage,
   runStartupRunHistoryBackfillToCompletion,
 } from "./stores/run-history-backfill-stage.ts";
-import { getDefaultSchedulerStore, type SchedulerStore } from "./stores/scheduler-store.ts";
+import { getDefaultSchedulerStore, invalidateAdmittedWorkAtBoot, type SchedulerStore } from "./stores/scheduler-store.ts";
 import {
   connectorHasRetainedSemanticState,
   countDirtySearchIndexScopes,
@@ -737,7 +740,6 @@ import { createStreamingSessionStore } from "./streaming/sessions.ts";
 import { buildLogger, createApp } from "./transport.ts";
 import {
   createWebPushSubscriptionStore,
-  fanoutEscalationWebPush,
   fanoutPendingInteractionWebPush,
   fanoutTestWebPush,
   resolveWebPushConfig,
@@ -1002,6 +1004,7 @@ interface ServerOpts {
   testOnlyAlreadyAdmittedPostgresChildAttachment?: string;
   postgresBootstrapLockTimeoutMs?: number;
   postgresSemanticHnswMaintenanceImpl?: typeof schedulePostgresSemanticHnswMaintenance;
+  postgresRunHistoryIndexMaintenanceImpl?: typeof schedulePostgresRunHistoryIndexMaintenance;
   preRegisteredPublicClients?: unknown;
   presentationScreenStateStore?: PresentationScreenStateStore | null;
   presentationTerminalBarrier?: {
@@ -4372,10 +4375,6 @@ async function getVisibleStreamFreshness({
   stream: string;
   manifest: Record<string, unknown>;
 }) {
-  const freshnessEvidence = await getConnectorFreshnessEvidence({
-    manifest,
-    storageBinding,
-  });
   const grant =
     tokenInfo?.pdpp_token_kind === "owner"
       ? null
@@ -4399,7 +4398,13 @@ async function getVisibleStreamFreshness({
     storageBinding,
   });
   const summary = summaries.find((entry) => entry.name === stream);
-  return buildConnectorAwareFreshness(freshnessEvidence, (summary?.last_updated as string | null | undefined) || null);
+  const freshnessFor = await getStreamFreshnessEvidenceByStream({
+    grant: grant ? { ...grant, streams: grantStreams.filter((entry) => entry.name === stream) } : null,
+    manifest,
+    ownerSubjectId: ownerSubjectIdForBindings(tokenInfo),
+    storageBinding,
+  });
+  return buildConnectorAwareFreshness(freshnessFor(stream), (summary?.last_updated as string | null | undefined) || null);
 }
 
 // ─── AS App ─────────────────────────────────────────────────────────────────
@@ -8980,6 +8985,9 @@ export async function startServer(
       registerNonce: (args) => runTargetRegistry.registerNonce(args),
     },
   });
+  // Runs queued by a previous process must not start in this one: no generation a
+  // dead process admitted work under may match once this process promotes or dispatches.
+  await invalidateAdmittedWorkAtBoot(getDefaultSchedulerStore());
   await controller.reconcileBrowserSurfaceLeasesAfterBoot();
   await reconcileUnrestoredPresentationScreens({
     browserSurfaceAllocator: (browserSurfaceControllerOptions as Record<string, unknown>)
@@ -9442,6 +9450,15 @@ export async function startServer(
         })
       : Promise.resolve();
 
+  // The run_history read indexes are built CONCURRENTLY after listen, never
+  // in schema setup, so a large existing history never blocks writes or start-up.
+  const postgresRunHistoryIndexMaintenanceDone =
+    storageBackend.backend === "postgres"
+      ? (opts.postgresRunHistoryIndexMaintenanceImpl ?? schedulePostgresRunHistoryIndexMaintenance)({
+          log: (message) => logger.info(message),
+        })
+      : Promise.resolve();
+
   // Manifest reconciliation is optional maintenance, not a listener gate.
   // Start it only after both protocol listeners bind. Retrieval backfill waits
   // for this step so a manifest correction cannot race an index rebuild using
@@ -9840,6 +9857,7 @@ export async function startServer(
     controller,
     logger,
     manifestReconciliationDone,
+    postgresRunHistoryIndexMaintenanceDone,
     postgresSemanticHnswMaintenanceDone,
     rsPort,
     rsServer,
@@ -10172,7 +10190,7 @@ function logScheduleRefreshSkip(
   );
 }
 
-function createReferenceSchedulerManager({
+export function createReferenceSchedulerManager({
   connectionScopedRunEnvResolver = buildConnectionScopedRunEnvResolver(DB_PATH),
   controller,
   connectorEnvironmentPolicy,
@@ -10317,7 +10335,9 @@ function createReferenceSchedulerManager({
     if (stopped) {
       return;
     }
-    scheduler?.stop();
+    // The new scheduler takes over the same schedules, so what the old one queued
+    // for a browser surface stays valid; only an explicit stop() invalidates it.
+    scheduler?.retire();
     scheduler = null;
     const connectors = await buildConnectors();
     if (stopped || connectors.length === 0) {
@@ -10338,6 +10358,7 @@ function createReferenceSchedulerManager({
             return null;
           }
           const handle = await controller.runNow(connectorId, {
+            ...(opts.scheduleGeneration === undefined ? {} : { scheduleGeneration: opts.scheduleGeneration }),
             connectorInstanceId: opts.connectorInstanceId,
             ownerSubjectId: opts.ownerSubjectId,
             ownerToken: opts.ownerToken,
@@ -10347,6 +10368,7 @@ function createReferenceSchedulerManager({
             triggerKind: opts.triggerKind,
           } as import("../runtime/controller.ts").RunNowOptions);
           const surfaceUnavailableStatuses = new Set([
+            "not_started",
             "run_browser_surface_queued",
             "browser_surface_probe_failed",
             "browser_surface_lost",
@@ -10355,6 +10377,8 @@ function createReferenceSchedulerManager({
           if (handle.status && surfaceUnavailableStatuses.has(handle.status)) {
             return handle as unknown as Awaited<ReturnType<RunManagedFn>>;
           }
+          // From here the run exists: whatever ends it is the outcome of an attempt.
+          opts.onStarted?.();
           const terminalStatus = await controller.awaitRun(handle.run_id);
           const terminalEvent = await getRunTerminalEvent(handle.run_id);
           const terminalData =
@@ -10401,8 +10425,12 @@ function createReferenceSchedulerManager({
           } as unknown as Awaited<ReturnType<RunManagedFn>>;
         }) as RunManagedFn)
       : null;
-    scheduler = createScheduler({
+    scheduler = createProductionScheduler({
       ...(controller?.blobUploadCredentialHooks ? { blobUploadCredentialHooks: controller.blobUploadCredentialHooks } : {}),
+      // Every direct (non-managed) scheduled launch starts the implementation
+      // installed at that moment, under the connector lifecycle lock.
+      admitLaunch: ({ connectorId, connectorInstanceId = connectorId }) =>
+        controller.admitLaunch(connectorId, { connectorInstanceId }),
       connectors,
       ...(connectorEnvironmentPolicy?.approvedBindings.length
         ? {
@@ -10470,9 +10498,9 @@ function createReferenceSchedulerManager({
       // the back-off gate clear a stale failure streak when a genuine success
       // has occurred since, so automation resumes. Returns null on no success or
       // probe error (never fabricates a success that would suppress back-off).
-      getLastSuccessfulRunAt: async (connectorId) => {
+      getLastSuccessfulRunAt: async (connectorId, connectorInstanceId) => {
         try {
-          const summary = await getLatestConnectorRunSummary(connectorId, "succeeded");
+          const summary = await getLatestConnectorRunSummary(connectorId, "succeeded", connectorInstanceId);
           const at = summary?.last_at ? Date.parse(summary.last_at) : Number.NaN;
           return Number.isFinite(at) ? at : null;
         } catch (err) {
@@ -10617,48 +10645,16 @@ function createReferenceSchedulerManager({
       // §10-F: push escalation on transition into human-required state.
       // Fires ONCE per streak/flag (dedup lives in the scheduler runtime maps
       // announcedBlockedClass + notifiedNeedsHumanSkips). Errors are swallowed
-      // so a push delivery failure never crashes the scheduler loop.
-      // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: This protocol transition owns ordered state invariants that must remain local.
-      onHumanRequiredStateEscalation: async ({ connectorId, connectorInstanceId, reason }) => {
-        let connectorDisplayName = connectorId;
-        let connectionUrl = "/deployment";
-        // biome-ignore lint/suspicious/noEvolvingTypes: This runtime-untyped boundary requires staged type narrowing.
-        let renderedVerdict = null;
-        const routeId = connectorInstanceId || connectorId;
-        try {
-          const summary = await getConnectorSummaryForRoute(routeId, controller);
-          if (summary) {
-            connectorDisplayName = summary.connector_display_name?.trim() || connectorId;
-            connectionUrl = `/sources/${encodeURIComponent(summary.connection_id || routeId)}`;
-            renderedVerdict = summary.rendered_verdict;
-          }
-        } catch (err) {
-          const message = err instanceof Error ? err.message : String(err);
-          logger?.warn?.(
-            `[scheduler] verdict projection failed for escalation ${connectorId}/${routeId}; suppressing push: ${message}`
-          );
-        }
-        try {
-          await fanoutEscalationWebPush({
-            config: webPushConfig,
-            connectionUrl,
-            connectorDisplayName,
-            ownerSubjectId,
-            reason,
-            store: webPushSubscriptionStore,
-            ...(renderedVerdict === null
-              ? {}
-              : {
-                  renderedVerdict:
-                    renderedVerdict as unknown as import("../server/web-push-notifications.ts").EscalationRenderedVerdict,
-                }),
-            log: logger,
-          });
-        } catch (err) {
-          const message = err instanceof Error ? err.message : String(err);
-          logger?.warn?.(`[scheduler] §10-F escalation push failed for ${connectorId} (${reason}): ${message}`);
-        }
-      },
+      // so a push delivery failure never crashes the scheduler loop. The shared
+      // consumer re-checks `shouldDeliver` after its verdict projection, so an
+      // escalation from a stopped scheduler or a disabled schedule sends no push.
+      onHumanRequiredStateEscalation: createEscalationDelivery({
+        controller,
+        logger,
+        ownerSubjectId,
+        webPushConfig,
+        webPushSubscriptionStore,
+      }),
       // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: This protocol transition owns ordered state invariants that must remain local.
       onInteraction: async (...args: unknown[]) => {
         const interaction = args[0] as Record<string, unknown>;
@@ -10784,8 +10780,14 @@ function createReferenceSchedulerManager({
 
   function stop() {
     stopped = true;
-    scheduler?.stop();
+    const stopping = scheduler?.stop();
     scheduler = null;
+    void stopping?.then((result) => {
+      if (!result.invalidated) {
+        // Not durable: the store refuses these schedules until a later start lands it.
+        logger.error({ err: result.error }, "scheduler stop did not invalidate the work it had admitted");
+      }
+    });
   }
 
   return { cancelRun, refresh, start: refresh, stop };

@@ -39,7 +39,7 @@ const homeHrefs = {
 for (const { sources, apps, primaryHref, primaryLabel } of [
   { sources: false, apps: false, primaryHref: "/sources/add", primaryLabel: "Add a data source" },
   { sources: false, apps: true, primaryHref: "/sources/add", primaryLabel: "Add a data source" },
-  { sources: true, apps: false, primaryHref: "/connect", primaryLabel: "Connect an app" },
+  { sources: true, apps: false, primaryHref: "/connect", primaryLabel: "Connect your assistant" },
   { sources: true, apps: true, primaryHref: null, primaryLabel: null },
 ]) {
   test(`Today message order with sources=${sources} and apps=${apps}`, async () => {
@@ -67,15 +67,17 @@ for (const { sources, apps, primaryHref, primaryLabel } of [
 
     assert.deepEqual(filled.map((link) => [link.getAttribute("href"), link.textContent]), primaryHref ? [[primaryHref, primaryLabel]] : []);
     if (primaryHref) {
-      assert.ok(header.querySelector(`a[href="${primaryHref}"].pdpp-btn`));
+      // The head leads with Add a data source; with sources and no apps the Apps section's own call is the primary button.
+      const inHeader = !sources;
+      assert.equal(Boolean(header.querySelector(`a[href="${primaryHref}"].pdpp-btn`)), inHeader);
+      assert.equal(Boolean(document.querySelector(`section a[href="${primaryHref}"].pdpp-btn`)), !inHeader);
     }
 
     const text = document.body.textContent ?? "";
     const headings = [...document.querySelectorAll("h2")].map((heading) => heading.textContent);
     // Every Today section shows, with one line when it is empty.
-    // (With sources and no apps, the head's Connect an app button is that section's one action.)
     assert.ok(headings.includes("Data sources"));
-    assert.equal(headings.includes("Apps that can read your data"), apps || !sources);
+    assert.ok(headings.includes("Apps that can read your data"));
     if (!apps) {
       assert.ok(!text.includes("0 apps can read your data"));
     }

@@ -6,7 +6,7 @@ import { applyAppReading } from "./app-reading.ts";
 import { historyRange, personOffset, personOffsetAt } from "../history/day-cut.ts";
 import { readReportedPersonClock } from "../history/server-day.ts";
 import { canonicalConnectorKey } from "pdpp-reference-implementation/connection-setup-plan";
-import { findApprovalOutcome, listAppAccess, listAppLastReads, listPendingApprovals } from "../lib/ref-client.ts";
+import { type AppAccess, findApprovalOutcome, listAppAccess, listAppLastReads, listPendingApprovals, type ListResponse, type PendingApproval } from "../lib/ref-client.ts";
 import { isOwnerRecordKind, sourceRecordLabel } from "../lib/source-record-label.ts";
 import { appSourceNamer, appSourceNames, groupGrantAccessByApp, pendingApprovalAppName } from "./app-access.ts";
 import { loadGrantConnectorManifests } from "./load-grant-connector-manifests.ts";
@@ -28,7 +28,13 @@ export async function loadRefusedApp(approvalId: string | undefined) {
   }
 }
 
-export async function loadApps(demo?: string) {
+/** A caller that already started these two reads passes them in, so one load makes each read once. */
+export interface LoadAppsReads {
+  appAccess?: Promise<ListResponse<AppAccess>>;
+  approvals?: Promise<ListResponse<PendingApproval>>;
+}
+
+export async function loadApps(demo?: string, reads: LoadAppsReads = {}) {
   if (process.env.NODE_ENV !== "production" && demo) {
     const { buildAppPractice } = await import("./app-practice.ts");
     return { ...buildAppPractice(demo), clock: null, connectorDetailsUnavailable: false };
@@ -36,8 +42,8 @@ export async function loadApps(demo?: string) {
   const clock = await readReportedPersonClock();
   const offset = clock ? personOffsetAt(Date.now(), clock) : personOffset(undefined);
   const [list, approvals, sourceNames, manifestRead, lastReads] = await Promise.all([
-    listAppAccess(),
-    listPendingApprovals(),
+    reads.appAccess ?? listAppAccess(),
+    reads.approvals ?? listPendingApprovals(),
     loadSourceNames(),
     loadGrantConnectorManifests(),
     listAppLastReads(historyRange(offset)),

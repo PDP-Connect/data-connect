@@ -177,6 +177,7 @@ function createSchedulerStore(): SchedulerStore {
         connector_instance_id: key,
         created_at: record.created_at,
         enabled: record.enabled,
+        generation: "",
         interval_seconds: record.interval_seconds,
         jitter_seconds: record.jitter_seconds,
         updated_at: record.updated_at,
