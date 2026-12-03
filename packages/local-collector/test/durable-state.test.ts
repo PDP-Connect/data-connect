@@ -1687,6 +1687,158 @@ test("migration carries the retirement of a rejected terminal commit made after 
   });
 });
 
+const FENCE_IDENTITY = {
+  collection_boundary: "scope-1",
+  connector_id: "claude-code",
+  connector_instance_id: "cin-1",
+  device_id: "device-1",
+};
+
+/**
+ * A legacy queue for `sourceId` holding an acknowledged terminal commit (so a receipt row), a rejected terminal
+ * commit, and an acknowledged replacement that a retire would link to it. The retire has not been called.
+ */
+function seedTerminalState(path: string, sourceId: string): void {
+  const outbox = new LocalDeviceOutbox({ path });
+  try {
+    const claimOne = (id: string) => {
+      const claimed = outbox
+        .claimReady({ holder: "worker", leaseMs: 60_000, limit: 10, sourceInstanceId: sourceId })
+        .find((row) => row.id === id);
+      assert.ok(claimed);
+      return claimed;
+    };
+    const terminal = (id: string, runId: string) =>
+      outbox.enqueue({
+        id,
+        kind: "terminal_run_commit",
+        payload: {
+          ...FENCE_IDENTITY,
+          commit_id: id,
+          run_id: runId,
+          source_instance_id: sourceId,
+          state_delta: {},
+          terminal_facts: [{ scoped: true, stores: [{ status: "collected", store: "messages" }], stream: "messages" }],
+          version: 2,
+        },
+        sourceInstanceId: sourceId,
+      });
+    terminal(`${sourceId}-rejected`, "run-old");
+    const rejected = claimOne(`${sourceId}-rejected`);
+    outbox.deadLetter({ error: "local device request failed: 400 invalid_request", holder: "worker", id: rejected.id, leaseEpoch: rejected.lease_epoch });
+    terminal(`${sourceId}-replacement`, "run-new");
+    const replacement = claimOne(`${sourceId}-replacement`);
+    outbox.acknowledge({
+      holder: "worker",
+      id: replacement.id,
+      leaseEpoch: replacement.lease_epoch,
+      terminalAck: { collectionRevision: 3, runId: "run-new", runSequence: 1, storageEpoch: 1 },
+    });
+  } finally {
+    outbox.close();
+  }
+}
+
+function retireIn(path: string, sourceId: string): number {
+  const outbox = new LocalDeviceOutbox({ path });
+  try {
+    return outbox.retireDeadLetteredTerminalCommits({
+      collectionBoundary: FENCE_IDENTITY.collection_boundary,
+      connectorId: FENCE_IDENTITY.connector_id,
+      connectorInstanceId: FENCE_IDENTITY.connector_instance_id,
+      replacementId: `${sourceId}-replacement`,
+      sourceInstanceId: sourceId,
+    });
+  } finally {
+    outbox.close();
+  }
+}
+
+function writeReceipt(path: string, sourceId: string, sql: "insert" | "update" | "delete"): void {
+  const db = new DatabaseSync(path);
+  try {
+    db.exec("PRAGMA busy_timeout = 5000");
+    if (sql === "insert") {
+      db.prepare(
+        "INSERT OR REPLACE INTO local_device_terminal_coverage_receipts (source_instance_id, collection_boundary, terminal_facts_json, acknowledged_at) VALUES (?, 'scope-x', '[]', '2026-01-01T00:00:00.000Z')"
+      ).run(sourceId);
+    } else if (sql === "update") {
+      db.prepare("UPDATE local_device_terminal_coverage_receipts SET collection_boundary = 'scope-y' WHERE source_instance_id = ?").run(sourceId);
+    } else {
+      db.prepare("DELETE FROM local_device_terminal_coverage_receipts WHERE source_instance_id = ?").run(sourceId);
+    }
+  } finally {
+    db.close();
+  }
+}
+
+test("once the retirement fence commits, the legacy file refuses every table the reconcile carries, for that source only", () => {
+  withTempRoot("pdpp-durable-state-fence-tables-", (root) => {
+    const stateRoot = join(root, "user-state");
+    const installRoot = join(root, "npx-temp-package");
+    const legacyPath = packageLegacyPath(installRoot, "collector-runner-queue.sqlite");
+    const canonicalPath = canonicalCollectorQueuePath({
+      connectorId: "claude-code",
+      sourceInstanceId: SOURCE_A,
+      stateRoot,
+    });
+    seedTerminalState(legacyPath, SOURCE_A);
+    // Another source in the same file is not part of this handoff and stays writable.
+    seedTerminalState(legacyPath, SOURCE_B);
+    const base = {
+      connectorId: "claude-code",
+      moduleUrl: modulePath(installRoot),
+      sourceInstanceId: SOURCE_A,
+      stateRoot,
+    };
+    assert.throws(() =>
+      resolveCollectorQueuePath({
+        ...base,
+        afterRetirementFence: () => {
+          throw new Error("simulated crash after durable retirement");
+        },
+      })
+    );
+
+    assert.throws(() => retireIn(legacyPath, SOURCE_A), /retired/, "a legacy retire is refused");
+    for (const sql of ["insert", "update", "delete"] as const) {
+      assert.throws(() => writeReceipt(legacyPath, SOURCE_A, sql), /retired/, `a legacy receipt ${sql} is refused`);
+    }
+    assert.equal(retireIn(legacyPath, SOURCE_B), 1, "another source's retire is not refused");
+    writeReceipt(legacyPath, SOURCE_B, "update");
+
+    // A canonical queue appears: the fence is lifted and the legacy file takes writes again.
+    captureStderr(() =>
+      resolveCollectorQueuePath({
+        ...base,
+        beforeMigrationReconcile: () => seedOutbox(canonicalPath, SOURCE_A, "canonical-from-other-process"),
+      })
+    );
+    assert.equal(retireIn(legacyPath, SOURCE_A), 1, "the retire works once the fence is lifted");
+    writeReceipt(legacyPath, SOURCE_A, "update");
+  });
+});
+
+test("the fence is installed on a legacy file that has none of the terminal tables", () => {
+  withTempRoot("pdpp-durable-state-fence-old-schema-", (root) => {
+    const stateRoot = join(root, "user-state");
+    const installRoot = join(root, "npx-temp-package");
+    const legacyPath = packageLegacyPath(installRoot, "collector-runner-queue.sqlite");
+    seedOutbox(legacyPath, SOURCE_A, "legacy-pending");
+    const db = new DatabaseSync(legacyPath);
+    db.exec("DROP TABLE local_device_terminal_coverage_receipts; DROP TABLE local_device_terminal_commit_supersessions;");
+    db.close();
+    const canonicalPath = resolveCollectorQueuePath({
+      connectorId: "claude-code",
+      moduleUrl: modulePath(installRoot),
+      sourceInstanceId: SOURCE_A,
+      stateRoot,
+    });
+    assert.equal(sourceSummary(canonicalPath, SOURCE_A), 1);
+    assert.throws(() => seedOutbox(legacyPath, SOURCE_A, "legacy-after"), /retired/);
+  });
+});
+
 test("a fence left by a crashed attempt is lifted when a canonical queue appears before reconcile", () => {
   withTempRoot("pdpp-durable-state-stale-fence-", (root) => {
     const stateRoot = join(root, "user-state");

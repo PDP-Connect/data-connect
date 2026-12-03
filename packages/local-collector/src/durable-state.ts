@@ -775,6 +775,12 @@ function reconcileLegacyWrites(
       DROP TRIGGER IF EXISTS migrated.pdpp_retire_outbox_insert;
       DROP TRIGGER IF EXISTS migrated.pdpp_retire_outbox_update;
       DROP TRIGGER IF EXISTS migrated.pdpp_retire_outbox_delete;
+      DROP TRIGGER IF EXISTS migrated.pdpp_retire_receipt_insert;
+      DROP TRIGGER IF EXISTS migrated.pdpp_retire_receipt_update;
+      DROP TRIGGER IF EXISTS migrated.pdpp_retire_receipt_delete;
+      DROP TRIGGER IF EXISTS migrated.pdpp_retire_supersession_insert;
+      DROP TRIGGER IF EXISTS migrated.pdpp_retire_supersession_update;
+      DROP TRIGGER IF EXISTS migrated.pdpp_retire_supersession_delete;
       DROP TABLE IF EXISTS migrated.pdpp_legacy_retirements;
     `);
     // The snapshot was taken before this write lock. A row the legacy worker
@@ -1154,6 +1160,12 @@ function liftRetirementFence(legacyPath: string, sourceInstanceId: string): void
           DROP TRIGGER IF EXISTS pdpp_retire_outbox_insert;
           DROP TRIGGER IF EXISTS pdpp_retire_outbox_update;
           DROP TRIGGER IF EXISTS pdpp_retire_outbox_delete;
+          DROP TRIGGER IF EXISTS pdpp_retire_receipt_insert;
+          DROP TRIGGER IF EXISTS pdpp_retire_receipt_update;
+          DROP TRIGGER IF EXISTS pdpp_retire_receipt_delete;
+          DROP TRIGGER IF EXISTS pdpp_retire_supersession_insert;
+          DROP TRIGGER IF EXISTS pdpp_retire_supersession_update;
+          DROP TRIGGER IF EXISTS pdpp_retire_supersession_delete;
         `);
       }
       db.exec("COMMIT");
@@ -1213,6 +1225,46 @@ function installRetirementFence(
       ON CONFLICT(source_instance_id) DO UPDATE SET
         canonical_path = excluded.canonical_path, snapshot_path = excluded.snapshot_path;
   `);
+  fenceCarriedTables(source);
+}
+
+const FENCE_REFUSAL = "legacy collector state retired; use canonical path";
+
+/**
+ * Every table the reconcile carries to the canonical queue also refuses writes once the fence commits, or the carry
+ * and the fence would disagree about which file is authoritative. A table the legacy file lacks has nothing to fence.
+ *
+ * - Receipts are keyed by source.
+ * - Supersessions carry no source column: the source is that of the outbox row they retire. A retire of a commit this
+ *   file no longer holds names no source and is not refused; it has nothing to carry either.
+ */
+function fenceCarriedTables(source: DatabaseSync): void {
+  const hasTable = (name: string): boolean =>
+    Boolean(source.prepare("SELECT 1 AS present FROM sqlite_master WHERE type = 'table' AND name = ?").get(name));
+  const retiredSource = (column: string): string =>
+    `SELECT 1 FROM pdpp_legacy_retirements WHERE source_instance_id = ${column}`;
+  const retiredCommit = (column: string): string =>
+    `SELECT 1 FROM local_device_outbox AS o JOIN pdpp_legacy_retirements AS r ON r.source_instance_id = o.source_instance_id WHERE o.id = ${column}`;
+  const trigger = (name: string, event: string, table: string, condition: string): string => `
+    CREATE TRIGGER IF NOT EXISTS ${name} BEFORE ${event} ON ${table}
+      WHEN EXISTS (${condition})
+      BEGIN SELECT RAISE(ABORT, '${FENCE_REFUSAL}'); END;`;
+  if (hasTable("local_device_terminal_coverage_receipts")) {
+    const table = "local_device_terminal_coverage_receipts";
+    source.exec(`
+      ${trigger("pdpp_retire_receipt_insert", "INSERT", table, retiredSource("NEW.source_instance_id"))}
+      ${trigger("pdpp_retire_receipt_update", "UPDATE", table, `${retiredSource("OLD.source_instance_id")} UNION ALL ${retiredSource("NEW.source_instance_id")}`)}
+      ${trigger("pdpp_retire_receipt_delete", "DELETE", table, retiredSource("OLD.source_instance_id"))}
+    `);
+  }
+  if (hasTable("local_device_terminal_commit_supersessions")) {
+    const table = "local_device_terminal_commit_supersessions";
+    source.exec(`
+      ${trigger("pdpp_retire_supersession_insert", "INSERT", table, retiredCommit("NEW.retired_terminal_commit_id"))}
+      ${trigger("pdpp_retire_supersession_update", "UPDATE", table, `${retiredCommit("OLD.retired_terminal_commit_id")} UNION ALL ${retiredCommit("NEW.retired_terminal_commit_id")}`)}
+      ${trigger("pdpp_retire_supersession_delete", "DELETE", table, retiredCommit("OLD.retired_terminal_commit_id"))}
+    `);
+  }
 }
 
 function retirementHasSnapshotColumn(db: DatabaseSync): boolean {
