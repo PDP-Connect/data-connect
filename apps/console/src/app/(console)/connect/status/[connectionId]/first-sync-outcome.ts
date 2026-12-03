@@ -12,7 +12,7 @@ import type { ConnectionSetupStatus, RefSchedule, RunHandleStatus, RunRecordOutc
 import { classifyKnownGaps, type KnownGap } from "../../../lib/run-gaps.ts";
 import { type ScheduleFacts, scheduleState } from "../../../lib/schedule-words.ts";
 import { sourceRecordLabel } from "../../../lib/source-record-label.ts";
-import { firstSyncWords as words } from "../../../lib/source-status-words.ts";
+import { CUT_OFF_REASON, cutOffWords, firstSyncWords as words } from "../../../lib/source-status-words.ts";
 import { RETRY_AFTER_FAILURE_LABEL, resolveSyncCause } from "../../../lib/sync-cause.ts";
 import { resultHref, setupHref, sourceDetailHref, sourceRecordsHref } from "./connect-status-links.ts";
 
@@ -323,6 +323,8 @@ function failurePresentation(
   } else {
     note = cause.known ? describeCause(status, cause) : words.unknownStop;
   }
+  // DataConnect closing mid-copy is a recorded cause, so the "doesn't know why" sentence does not apply.
+  const cutOffByClose = !cause.known && reason === CUT_OFF_REASON && note === words.unknownStop;
   // "Nothing was copied" is true only when no batch reached storage; otherwise the outcome stays unproven.
   let title = words.copyFailed(name);
   if (copiedRecords) {
@@ -336,6 +338,9 @@ function failurePresentation(
     primary = { href: setupHref(status, { repair: true }), label: repair };
   } else if (!cause.slowDown) {
     primary = retryAction(status, view);
+  }
+  if (cutOffByClose) {
+    note = cutOffWords(primary !== view, status.setup_kind === "manual_upload");
   }
   return { title, primary, note: deferred ? words.browserBusy : note };
 }
