@@ -24,6 +24,7 @@ import {
   issueOwnerToken,
   runCli,
   runCliExpectFailure,
+  runCliExpectFailureSpawned,
   seedNorthstar,
   seedSpotify,
   type ApprovedGrant,
@@ -577,7 +578,7 @@ describe("PDPP CLI smoke", () => {
 
   test("grant timeline keeps malformed polyfill client stream-list artifacts inspectable", async () => {
     await withMalformedPolyfillClientGrant(async ({ asUrl, rsUrl, approved, missingConnectorId }) => {
-      const result = await runCliExpectFailure(["query", "streams", "--rs-url", rsUrl], {
+      const result = await runCliExpectFailureSpawned(["query", "streams", "--rs-url", rsUrl], {
         PDPP_CLIENT_TOKEN: approved.token,
       });
 
@@ -653,7 +654,7 @@ describe("PDPP CLI smoke", () => {
 
   test("grant timeline keeps malformed polyfill client record-list artifacts inspectable", async () => {
     await withMalformedPolyfillClientGrant(async ({ asUrl, rsUrl, approved, missingConnectorId }) => {
-      const result = await runCliExpectFailure(
+      const result = await runCliExpectFailureSpawned(
         ["query", "records", "top_artists", "--rs-url", rsUrl, "--format", "json"],
         { PDPP_CLIENT_TOKEN: approved.token }
       );
@@ -691,7 +692,7 @@ describe("PDPP CLI smoke", () => {
 
   test("grant timeline keeps malformed polyfill client record-detail artifacts inspectable", async () => {
     await withMalformedPolyfillClientGrant(async ({ asUrl, rsUrl, approved, visibleRecord, missingConnectorId }) => {
-      const result = await runCliExpectFailure(
+      const result = await runCliExpectFailureSpawned(
         ["query", "get", "top_artists", String(visibleRecord.id), "--rs-url", rsUrl],
         { PDPP_CLIENT_TOKEN: approved.token }
       );

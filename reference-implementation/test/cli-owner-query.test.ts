@@ -10,7 +10,7 @@ import {
   fetchJson,
   issueOwnerToken,
   runCli,
-  runCliExpectFailure,
+  runCliExpectFailureSpawned,
   seedNorthstar,
   seedSpotify,
   type RsRecordsPage,
@@ -70,7 +70,7 @@ describe("PDPP CLI smoke", () => {
       await withHarness(async ({ asUrl, rsUrl }) => {
         const ownerToken = await issueOwnerToken(asUrl, "cli_owner");
 
-        const result = await runCliExpectFailure(
+        const result = await runCliExpectFailureSpawned(
           ["owner", "streams", "--connector-id", "missing_spotify_connector", "--rs-url", rsUrl, "--format", "json"],
           { PDPP_OWNER_TOKEN: ownerToken }
         );
@@ -99,7 +99,7 @@ describe("PDPP CLI smoke", () => {
           SPOTIFY_CONNECTOR_KEY
         );
 
-      const result = await runCliExpectFailure(
+      const result = await runCliExpectFailureSpawned(
         ["owner", "streams", "--connector-id", spotifyManifest.connector_id, "--rs-url", rsUrl, "--format", "json"],
         { PDPP_OWNER_TOKEN: ownerToken }
       );
@@ -168,7 +168,7 @@ describe("PDPP CLI smoke", () => {
           SPOTIFY_CONNECTOR_KEY
         );
 
-      const result = await runCliExpectFailure(
+      const result = await runCliExpectFailureSpawned(
         [
           "owner",
           "get",
@@ -251,7 +251,7 @@ describe("PDPP CLI smoke", () => {
           SPOTIFY_CONNECTOR_KEY
         );
 
-      const result = await runCliExpectFailure(
+      const result = await runCliExpectFailureSpawned(
         ["owner", "export", "top_artists", "--connector-id", spotifyManifest.connector_id, "--rs-url", rsUrl],
         { PDPP_OWNER_TOKEN: ownerToken }
       );
@@ -355,7 +355,7 @@ describe("PDPP CLI smoke", () => {
       const ownerToken = await issueOwnerToken(asUrl, "cli_owner");
       await seedNorthstar(nativeManifest);
 
-      const result = await runCliExpectFailure(
+      const result = await runCliExpectFailureSpawned(
         ["owner", "query", "not_a_stream", "--rs-url", rsUrl, "--format", "json"],
         { PDPP_OWNER_TOKEN: ownerToken }
       );
@@ -372,7 +372,7 @@ describe("PDPP CLI smoke", () => {
       const ownerToken = await issueOwnerToken(asUrl, "cli_owner");
       await seedNorthstar(nativeManifest);
 
-      const result = await runCliExpectFailure(
+      const result = await runCliExpectFailureSpawned(
         ["owner", "query", "not_a_stream", "--rs-url", rsUrl, "--format", "json"],
         { PDPP_OWNER_TOKEN: ownerToken }
       );
@@ -437,7 +437,7 @@ describe("PDPP CLI smoke", () => {
       const ownerToken = await issueOwnerToken(asUrl, "cli_owner");
       await seedSpotify(rsUrl, spotifyManifest, ownerToken);
 
-      const result = await runCliExpectFailure(["owner", "export", "top_artists", "--rs-url", rsUrl], {
+      const result = await runCliExpectFailureSpawned(["owner", "export", "top_artists", "--rs-url", rsUrl], {
         PDPP_OWNER_TOKEN: ownerToken,
       });
 

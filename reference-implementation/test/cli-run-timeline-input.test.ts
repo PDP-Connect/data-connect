@@ -15,6 +15,7 @@ import {
   issueOwnerToken,
   requireRunId,
   runCli,
+  runCliSpawned,
   seedSpotify,
   type RuntimeConnectorManifest,
   type RuntimeRunConnectorError,
@@ -36,7 +37,7 @@ describe("PDPP CLI smoke", () => {
 
       assert.ok(result.run_id, "seed run should expose run_id");
 
-      const timeline = await runCli(["run", "timeline", requireRunId(result), "--rs-url", rsUrl, "--format", "json"]);
+      const timeline = await runCliSpawned(["run", "timeline", requireRunId(result), "--rs-url", rsUrl, "--format", "json"]);
       assert.ok(timeline.json, "expected CLI --format json output to parse");
 
       assert.equal(timeline.json.object, "run_timeline");

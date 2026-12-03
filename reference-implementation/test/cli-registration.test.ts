@@ -11,7 +11,8 @@ import {
   TEST_DCR_INITIAL_ACCESS_TOKEN,
   asRecord,
   runCli,
-  runCliExpectFailure,
+  runCliSpawned,
+  runCliExpectFailureSpawned,
   withHarness,
 } from "./cli.fixture.ts";
 
@@ -149,7 +150,7 @@ describe("PDPP CLI smoke", () => {
           )
         );
 
-        const result = await runCliExpectFailure([
+        const result = await runCliExpectFailureSpawned([
           "provider",
           "register",
           requestPath,
@@ -201,7 +202,7 @@ describe("PDPP CLI smoke", () => {
             )
           );
 
-          const result = await runCliExpectFailure([
+          const result = await runCliExpectFailureSpawned([
             "provider",
             "register",
             requestPath,
@@ -258,7 +259,7 @@ describe("PDPP CLI smoke", () => {
         )
       );
 
-      const result = await runCliExpectFailure([
+      const result = await runCliExpectFailureSpawned([
         "provider",
         "register",
         requestPath,
@@ -294,7 +295,7 @@ describe("PDPP CLI smoke", () => {
           )
         );
 
-        const result = await runCliExpectFailure([
+        const result = await runCliExpectFailureSpawned([
           "provider",
           "register",
           requestPath,
@@ -332,7 +333,7 @@ describe("PDPP CLI smoke", () => {
             )
           );
 
-          const unsupportedGrantTypesResult = await runCliExpectFailure([
+          const unsupportedGrantTypesResult = await runCliExpectFailureSpawned([
             "provider",
             "register",
             unsupportedGrantTypesPath,
@@ -361,7 +362,7 @@ describe("PDPP CLI smoke", () => {
             )
           );
 
-          const unsupportedResponseTypesResult = await runCliExpectFailure([
+          const unsupportedResponseTypesResult = await runCliExpectFailureSpawned([
             "provider",
             "register",
             unsupportedResponseTypesPath,
@@ -400,7 +401,7 @@ describe("PDPP CLI smoke", () => {
         )
       );
 
-      const result = await runCliExpectFailure([
+      const result = await runCliExpectFailureSpawned([
         "provider",
         "register",
         requestPath,
@@ -435,7 +436,7 @@ describe("PDPP CLI smoke", () => {
           )
         );
 
-        const invalidRedirectUrisResult = await runCliExpectFailure([
+        const invalidRedirectUrisResult = await runCliExpectFailureSpawned([
           "provider",
           "register",
           invalidRedirectUrisPath,
@@ -464,7 +465,7 @@ describe("PDPP CLI smoke", () => {
           )
         );
 
-        const invalidClientUriResult = await runCliExpectFailure([
+        const invalidClientUriResult = await runCliExpectFailureSpawned([
           "provider",
           "register",
           invalidClientUriPath,
@@ -486,7 +487,7 @@ describe("PDPP CLI smoke", () => {
 
   test("inspect manifest handles native provider manifests and normalizes primary_key display", async () => {
     const manifestPath = join(REFERENCE_IMPL_DIR, "fixtures/seed-manifests/northstar-hr.json");
-    const result = await runCli(["inspect", "manifest", manifestPath, "--format", "json"]);
+    const result = await runCliSpawned(["inspect", "manifest", manifestPath, "--format", "json"]);
     assert.ok(result.json, "expected CLI --format json output to parse");
 
     assert.ok(Array.isArray(result.json));
@@ -530,7 +531,7 @@ describe("PDPP CLI smoke", () => {
       )
     );
 
-    const result = await runCliExpectFailure(["inspect", "manifest", manifestPath, "--format", "json"]);
+    const result = await runCliExpectFailureSpawned(["inspect", "manifest", manifestPath, "--format", "json"]);
 
     assert.notEqual(result.code, 0);
     assert.match(result.stderr, TOP_LEVEL_REGEX_29);
@@ -568,7 +569,7 @@ describe("PDPP CLI smoke", () => {
       )
     );
 
-    const result = await runCliExpectFailure(["inspect", "manifest", manifestPath, "--format", "json"]);
+    const result = await runCliExpectFailureSpawned(["inspect", "manifest", manifestPath, "--format", "json"]);
 
     assert.notEqual(result.code, 0);
     assert.match(result.stderr, TOP_LEVEL_REGEX_30);
@@ -646,7 +647,7 @@ describe("PDPP CLI smoke", () => {
       )
     );
 
-    const result = await runCliExpectFailure(["inspect", "request", requestPath, "--format", "json"]);
+    const result = await runCliExpectFailureSpawned(["inspect", "request", requestPath, "--format", "json"]);
 
     assert.notEqual(result.code, 0);
     assert.match(result.stderr, TOP_LEVEL_REGEX_136);
@@ -682,7 +683,7 @@ describe("PDPP CLI smoke", () => {
       )
     );
 
-    const result = await runCliExpectFailure(["inspect", "request", requestPath, "--format", "json"]);
+    const result = await runCliExpectFailureSpawned(["inspect", "request", requestPath, "--format", "json"]);
 
     assert.notEqual(result.code, 0);
     assert.match(result.stderr, TOP_LEVEL_REGEX_31);
@@ -717,7 +718,7 @@ describe("PDPP CLI smoke", () => {
       )
     );
 
-    const result = await runCliExpectFailure(["inspect", "request", requestPath, "--format", "json"]);
+    const result = await runCliExpectFailureSpawned(["inspect", "request", requestPath, "--format", "json"]);
 
     assert.notEqual(result.code, 0);
     assert.match(result.stderr, TOP_LEVEL_REGEX_32);
@@ -788,7 +789,7 @@ describe("PDPP CLI smoke", () => {
       )
     );
 
-    const result = await runCliExpectFailure(["inspect", "grant", grantPath, "--format", "json"]);
+    const result = await runCliExpectFailureSpawned(["inspect", "grant", grantPath, "--format", "json"]);
 
     assert.notEqual(result.code, 0);
     assert.match(result.stderr, TOP_LEVEL_REGEX_33);
@@ -822,7 +823,7 @@ describe("PDPP CLI smoke", () => {
       )
     );
 
-    const result = await runCliExpectFailure(["inspect", "grant", grantPath, "--format", "json"]);
+    const result = await runCliExpectFailureSpawned(["inspect", "grant", grantPath, "--format", "json"]);
 
     assert.notEqual(result.code, 0);
     assert.match(result.stderr, TOP_LEVEL_REGEX_34);
@@ -857,7 +858,7 @@ describe("PDPP CLI smoke", () => {
         )
       );
 
-      const result = await runCliExpectFailure(["inspect", "grant", grantPath, "--format", "json"]);
+      const result = await runCliExpectFailureSpawned(["inspect", "grant", grantPath, "--format", "json"]);
 
       assert.notEqual(result.code, 0);
       assert.match(result.stderr, TOP_LEVEL_REGEX_35);

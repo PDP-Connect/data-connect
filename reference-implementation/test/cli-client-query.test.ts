@@ -22,7 +22,8 @@ import {
   issueNorthstarClientGrant,
   issueOwnerToken,
   runCli,
-  runCliExpectFailure,
+  runCliSpawned,
+  runCliExpectFailureSpawned,
   seedNorthstar,
   seedSpotify,
   type ApprovedGrant,
@@ -110,7 +111,7 @@ describe("PDPP CLI smoke", () => {
       const traceId = timeline.json.trace_id;
       assert.ok(typeof traceId === "string", "expected a string trace_id");
 
-      const result = await runCli(["trace", "show", traceId, "--rs-url", rsUrl, "--format", "json"]);
+      const result = await runCliSpawned(["trace", "show", traceId, "--rs-url", rsUrl, "--format", "json"]);
       assert.ok(result.json, "expected CLI --format json output to parse");
 
       assert.equal(result.json.object, "trace");
@@ -358,7 +359,7 @@ describe("PDPP CLI smoke", () => {
       const ownerToken = await issueOwnerToken(asUrl, "cli_owner");
       await seedSpotify(rsUrl, spotifyManifest, ownerToken);
 
-      const result = await runCli(
+      const result = await runCliSpawned(
         ["owner", "streams", "--connector-id", spotifyManifest.connector_id, "--rs-url", rsUrl, "--format", "json"],
         { PDPP_OWNER_TOKEN: ownerToken }
       );
@@ -388,7 +389,7 @@ describe("PDPP CLI smoke", () => {
         streams: [{ name: "top_artists", view: "basic" }],
       });
 
-      const result = await runCli(["query", "streams", "--rs-url", rsUrl, "--format", "json"], {
+      const result = await runCliSpawned(["query", "streams", "--rs-url", rsUrl, "--format", "json"], {
         PDPP_CLIENT_TOKEN: approved.token,
       });
       assert.ok(result.json, "expected CLI --format json output to parse");
@@ -457,13 +458,13 @@ describe("PDPP CLI smoke", () => {
           TOP_LEVEL_REGEX_STREAM_SAVED_TRACKS_NOT_IN_GRANT,
         ],
       ] as const) {
-        const denied = await runCliExpectFailure(args, { PDPP_CLIENT_TOKEN: approved.token });
+        const denied = await runCliExpectFailureSpawned(args, { PDPP_CLIENT_TOKEN: approved.token });
         assert.equal(denied.code, 4, `${args.join(" ")}: ${denied.stderr}${denied.stdout}`);
         assert.match(denied.stderr, expectedMessage);
       }
 
       // A presented but rejected token is a 401, which the CLI reports as exit 3.
-      const rejected = await runCliExpectFailure(
+      const rejected = await runCliExpectFailureSpawned(
         ["query", "records", "top_artists", "--rs-url", rsUrl, "--format", "json"],
         { PDPP_CLIENT_TOKEN: "not-a-real-token" }
       );
@@ -622,7 +623,7 @@ describe("PDPP CLI smoke", () => {
         streams: [{ name: "top_artists", view: "basic" }],
       });
 
-      const result = await runCliExpectFailure(
+      const result = await runCliExpectFailureSpawned(
         ["query", "records", "top_artists", "--rs-url", rsUrl, "--view", "basic", "--fields", "id"],
         { PDPP_CLIENT_TOKEN: approved.token }
       );
@@ -684,7 +685,7 @@ describe("PDPP CLI smoke", () => {
           ...TEST_INTROSPECTION_SERVER_OPTS,
         });
 
-        const result = await runCliExpectFailure(["query", "streams", "--rs-url", rsUrl], {
+        const result = await runCliExpectFailureSpawned(["query", "streams", "--rs-url", rsUrl], {
           PDPP_CLIENT_TOKEN: approved.token,
         });
 
@@ -722,7 +723,7 @@ describe("PDPP CLI smoke", () => {
           method: "POST",
         });
 
-        const result = await runCliExpectFailure(["query", "streams", "--rs-url", rsUrl], {
+        const result = await runCliExpectFailureSpawned(["query", "streams", "--rs-url", rsUrl], {
           PDPP_CLIENT_TOKEN: approved.token,
         });
 
@@ -757,7 +758,7 @@ describe("PDPP CLI smoke", () => {
       `)
           .run(new Date(Date.now() - 60_000).toISOString(), approved.token);
 
-        const result = await runCliExpectFailure(["query", "streams", "--rs-url", rsUrl], {
+        const result = await runCliExpectFailureSpawned(["query", "streams", "--rs-url", rsUrl], {
           PDPP_CLIENT_TOKEN: approved.token,
         });
 
@@ -848,7 +849,7 @@ describe("PDPP CLI smoke", () => {
 
         server = await scenario.prepare({ approved, asUrl, dbPath, nativeManifest, server });
 
-        const queryFailure = await runCliExpectFailure(["query", "streams", "--rs-url", rsUrl], {
+        const queryFailure = await runCliExpectFailureSpawned(["query", "streams", "--rs-url", rsUrl], {
           PDPP_CLIENT_TOKEN: approved.token,
         });
 
@@ -977,7 +978,7 @@ describe("PDPP CLI smoke", () => {
           server = await scenario.prepare({ approved, asUrl, dbPath, nativeManifest, server });
 
           const recordId = "ps_2026_04_15";
-          const queryFailure = await runCliExpectFailure(
+          const queryFailure = await runCliExpectFailureSpawned(
             ["query", "get", "pay_statements", recordId, "--rs-url", rsUrl],
             { PDPP_CLIENT_TOKEN: approved.token }
           );
@@ -1102,7 +1103,7 @@ describe("PDPP CLI smoke", () => {
         });
 
         const changesSince = Buffer.from(JSON.stringify({ kind: "changes_since", version: 0 })).toString("base64");
-        const queryFailure = await runCliExpectFailure(
+        const queryFailure = await runCliExpectFailureSpawned(
           ["query", "records", "pay_statements", "--rs-url", rsUrl, "--limit", "1", "--changes-since", changesSince],
           { PDPP_CLIENT_TOKEN: approved.token }
         );
@@ -1182,7 +1183,7 @@ describe("PDPP CLI smoke", () => {
         await seedNorthstar(nativeManifest);
         const approved = await issueNorthstarClientGrant(asUrl, nativeManifest);
 
-        const queryFailure = await runCliExpectFailure(
+        const queryFailure = await runCliExpectFailureSpawned(
           ["query", "records", "pay_statements", "--rs-url", rsUrl, "--view", "summary", "--fields", "id"],
           { PDPP_CLIENT_TOKEN: approved.token }
         );
