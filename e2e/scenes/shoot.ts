@@ -545,14 +545,18 @@ async function shootInto(options: ShootOptions): Promise<{ records: ShotRecord[]
               const captured = await capture(browser, owner, stack, current, seeded, shotOptions, shotsDir)
               const shot = captured.records
               failures.push(...captured.failures)
-              for (const record of shot) Object.assign(record, { consoleDecided: { SourceStatusRow: observedRows }, dials, facts: factsFile })
+              // A collector enrolls while its page is open, so its connection is new since the first read.
+              const rowsAfter = current.pages.some(page => page.enrollCollector)
+                ? await observeRows(owner.request, stack.asUrl, seeded.connections, seeded.sceneNow(), stack.codeRoot)
+                : observedRows
+              for (const record of shot) Object.assign(record, { consoleDecided: { SourceStatusRow: rowsAfter }, dials, facts: factsFile })
               records.push(...shot)
               const declared = options.states[current.id]?.SourceStatusRow
-              if (declared && !declared.includes(String(observedRows.a)))
+              if (declared && !declared.includes(String(rowsAfter.a)))
                 failures.push({
                   code: "state_mismatch",
                   hint: "Fix the scene or its coverage entry in e2e/scenes/coverage.ts",
-                  message: `Declared SourceStatusRow ${declared.join("/")} but connection "a" is in row ${observedRows.a}`,
+                  message: `Declared SourceStatusRow ${declared.join("/")} but connection "a" is in row ${rowsAfter.a}`,
                   scene: current.id,
                 })
               const missing = shot.filter(record => !record.expect.found)

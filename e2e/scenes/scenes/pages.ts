@@ -155,8 +155,8 @@ export const pageScenes = [
     id: "add-picker-catalog-down",
     journey: "add-source",
     pages: [
-      { expect: "Couldn't reach the DataConnect service list", name: "failed-list", path: "/sources/add" },
-      { expect: "Couldn't reach the DataConnect service list", name: "failed-search", path: "/sources/add?source_q=unlisted-service" },
+      { expect: "DataConnect needs the internet to add a data source.", name: "failed-list", path: "/sources/add" },
+      { expect: "DataConnect needs the internet to add a data source.", name: "failed-search", path: "/sources/add?source_q=unlisted-service" },
     ],
     steps: [],
     title: "Add a data source: the service list could not be checked",
@@ -236,7 +236,7 @@ export const pageScenes = [
       { expect: "Import a file", name: "picker", path: "/sources/add?source_q=Strava" },
       { expect: "Installing", holdFirstAction: true, name: "installing", path: "/sources/add/strava" },
       {
-        actions: [{ name: "Strava", role: "link" }],
+        actions: [{ name: "Strava Import a file", role: "link" }],
         expect: "DataConnect does not sign in to Strava.",
         name: "form",
         path: "/sources/add?source_q=Strava",
