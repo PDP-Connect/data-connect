@@ -89,6 +89,15 @@ if (POSTGRES_URL) {
           )
         ).rows[0]?.n
       ),
+    indexDump: async () =>
+      (
+        await postgresQuery<{ field: string; record_key: string; value: string }>(
+          "SELECT record_key, field, value FROM lexical_search_index WHERE connector_instance_id = $1",
+          [INSTANCE_ID]
+        )
+      ).rows
+        .map((row) => `${row.record_key}|${row.field}|${row.value}`)
+        .sort(),
     indexedFieldCounts: async () =>
       Object.fromEntries(
         (

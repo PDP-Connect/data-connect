@@ -24,14 +24,12 @@ import { type AutomationRefreshPolicy, projectRunAutomationPolicy } from "../run
 import type {
   ConnectorSchedule,
   DispatchEscalationHandler,
-  GrantAccessMode,
   HasUnresolvedAttentionHandler,
   IsNeedsHumanHandler,
   RunRecord,
   RunSource,
   SchedulerManifest,
   SchedulerReadinessChecker,
-  TerminalGrantFailureReason,
   UnresolvedAttentionEvidence,
 } from "../scheduler-domain-types.ts";
 
@@ -42,10 +40,7 @@ import type {
  * Passed by reference so mutations take effect in the shared runtime.
  */
 export interface PreRunGateRuntimeState {
-  readonly disabledGrantFailures: Map<string, TerminalGrantFailureReason>;
-  readonly exhaustedGrants: Set<string>;
   readonly notifiedAttentionSkips: Map<string, string>;
-  readonly notifiedDisabledGrantFailures: Set<string>;
   readonly notifiedNeedsHumanSkips: Set<string>;
   readonly notifiedNotReadySkips: Map<string, string>;
 }
@@ -126,43 +121,6 @@ function nowIso(): string {
   return new Date().toISOString();
 }
 
-function buildSingleUseExhaustedSkip(connectorId: string, connectorInstanceId?: string): RunRecord {
-  return {
-    attempt: 0,
-    checkpointSummary: null,
-    completedAt: nowIso(),
-    connectorId,
-    connectorInstanceId: connectorInstanceId ?? null,
-    error: "single_use grant already consumed",
-    knownGaps: [],
-    recordsEmitted: 0,
-    source: buildScheduledRunSource(connectorId),
-    startedAt: nowIso(),
-    status: "skipped",
-  };
-}
-
-function buildDisabledGrantSkip(
-  connectorId: string,
-  terminalReason: TerminalGrantFailureReason,
-  connectorInstanceId?: string
-): RunRecord {
-  return {
-    attempt: 0,
-    checkpointSummary: null,
-    completedAt: nowIso(),
-    connectorId,
-    connectorInstanceId: connectorInstanceId ?? null,
-    error: `${terminalReason} grant no longer usable`,
-    knownGaps: [],
-    recordsEmitted: 0,
-    source: buildScheduledRunSource(connectorId),
-    startedAt: nowIso(),
-    status: "skipped",
-    terminalReason,
-  };
-}
-
 function buildUnresolvedAttentionSkip(
   connectorId: string,
   evidence: UnresolvedAttentionEvidence,
@@ -239,7 +197,6 @@ function buildAutomationPolicySkip(
 // ─── Factory ─────────────────────────────────────────────────────────────────
 
 export interface PreRunGate {
-  decideDisabledGrant: (connectorId: string, connectorInstanceId: string) => GateDecision;
   decideNotReady: (schedule: ConnectorSchedule) => Promise<GateDecision>;
   gateAttention: (connectorId: string, connectorInstanceId: string, key: string) => Promise<GateDecision>;
   gateAutomationPolicy: (
@@ -248,21 +205,11 @@ export interface PreRunGate {
     key: string,
     policy: ReturnType<typeof projectRunAutomationPolicy>
   ) => GateDecision;
-  gateGrantState: (
-    connectorId: string,
-    connectorInstanceId: string,
-    grantAccessMode: NonNullable<ConnectorSchedule["grantAccessMode"]>
-  ) => GateDecision;
   gateNeedsHuman: (
     connectorId: string,
     connectorInstanceId: string,
     key: string,
     ticket?: DispatchTicket
-  ) => GateDecision;
-  maybeSkipSingleUseExhausted: (
-    connectorId: string,
-    connectorInstanceId: string,
-    grantAccessMode: GrantAccessMode
   ) => GateDecision;
   probeUnresolvedAttention: (
     connectorId: string,
@@ -306,17 +253,6 @@ export function createPreRunGate(deps: PreRunGateDeps): PreRunGate {
     }
   }
 
-  function maybeSkipSingleUseExhausted(
-    connectorId: string,
-    connectorInstanceId: string,
-    grantAccessMode: GrantAccessMode
-  ): GateDecision {
-    if (grantAccessMode !== "single_use" || !runtime.exhaustedGrants.has(connectorInstanceId)) {
-      return PROCEED;
-    }
-    return skipWith(() => recordAndNotify(buildSingleUseExhaustedSkip(connectorId, connectorInstanceId)));
-  }
-
   async function decideNotReady(schedule: ConnectorSchedule): Promise<GateDecision> {
     const readiness = await readinessChecker(schedule);
     const key = runtimeKey(schedule);
@@ -342,23 +278,6 @@ export function createPreRunGate(deps: PreRunGateDeps): PreRunGate {
     return skipWith(() => {
       runtime.notifiedNotReadySkips.set(key, reason);
       return recordAndNotify(buildNotReadySkip(schedule.connectorId, reason, schedule.connectorInstanceId));
-    });
-  }
-
-  function decideDisabledGrant(connectorId: string, connectorInstanceId: string): GateDecision {
-    if (!runtime.disabledGrantFailures.has(connectorInstanceId)) {
-      return PROCEED;
-    }
-    if (runtime.notifiedDisabledGrantFailures.has(connectorInstanceId)) {
-      return SILENT;
-    }
-    const terminalReason = runtime.disabledGrantFailures.get(connectorInstanceId);
-    if (!terminalReason) {
-      return PROCEED;
-    }
-    return skipWith(() => {
-      runtime.notifiedDisabledGrantFailures.add(connectorInstanceId);
-      return recordAndNotify(buildDisabledGrantSkip(connectorId, terminalReason, connectorInstanceId));
     });
   }
 
@@ -483,26 +402,11 @@ export function createPreRunGate(deps: PreRunGateDeps): PreRunGate {
     return ended ?? settle(PROCEED);
   }
 
-  function gateGrantState(
-    connectorId: string,
-    connectorInstanceId: string,
-    grantAccessMode: NonNullable<ConnectorSchedule["grantAccessMode"]>
-  ): GateDecision {
-    const singleUseDecision = maybeSkipSingleUseExhausted(connectorId, connectorInstanceId, grantAccessMode);
-    if (singleUseDecision.kind !== "proceed") {
-      return singleUseDecision;
-    }
-    return decideDisabledGrant(connectorId, connectorInstanceId);
-  }
-
   return {
-    decideDisabledGrant,
     decideNotReady,
     gateAttention,
     gateAutomationPolicy,
-    gateGrantState,
     gateNeedsHuman,
-    maybeSkipSingleUseExhausted,
     probeUnresolvedAttention,
     runAutomaticPreflight,
   };

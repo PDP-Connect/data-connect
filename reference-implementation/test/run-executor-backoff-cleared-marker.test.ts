@@ -96,7 +96,6 @@ function freshRuntime(): RunExecutorRuntimeState {
   return {
     announcedBackoffClass: new Map<string, string>(),
     announcedBlockedClass: new Map<string, string>(),
-    exhaustedGrants: new Set<string>(),
     history: [],
     running: true,
   };
@@ -134,9 +133,6 @@ function makeHarness(runtime: RunExecutorRuntimeState, options: HarnessOptions =
       ownerSubjectId: ownerSubjectId ?? "owner_test",
     }),
     getState: async () => null,
-    handleGrantFailureDisable: () => {
-      // Grant-disable side effects are out of scope for the marker oracle.
-    },
     isManagedConnector: () => options.managedResult !== undefined,
     markNeedsHuman: () => {
       // Needs-human escalation is out of scope for the marker oracle.
