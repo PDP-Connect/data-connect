@@ -10523,6 +10523,8 @@ export function createReferenceSchedulerManager({
       // installed at that moment, under the connector lifecycle lock.
       admitLaunch: ({ connectorId, connectorInstanceId = connectorId }) =>
         controller.admitLaunch(connectorId, { connectorInstanceId }),
+      // A refused run token is replaced before the retry; see `SchedulerOptions.refreshOwnerToken`.
+      refreshOwnerToken: (subjectId) => controller.issueRuntimeOwnerToken(subjectId),
       connectors,
       ...(connectorEnvironmentPolicy?.approvedBindings.length
         ? {
