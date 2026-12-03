@@ -56,40 +56,50 @@ export function resumableRelease(
 }
 
 /**
- * Environment variables that make the interpreter or the dynamic loader run code
- * the command line does not name. The run of a verified release is the verified
- * file and nothing else, so none of these reach it: `NODE_OPTIONS` can carry
- * `--import` or `--require` of a mutable file, and a preloaded library runs
- * before the interpreter starts.
+ * Environment variables a verified run does not receive: those that make the interpreter or the dynamic loader
+ * run code, or change which file a module specifier resolves to, when the command line names neither. The run of a
+ * verified release is the verified file and nothing else: `NODE_OPTIONS` can carry `--import` or `--require` of a
+ * mutable file, and a preloaded library runs before the interpreter starts.
  *
- * Node's command-line reference (`node(1)`, "Environment variables") names
- * `NODE_OPTIONS`, `NODE_PATH` (extra module search path), `NODE_PRESERVE_SYMLINKS`
- * (changes which file a specifier resolves to), `NODE_COMPILE_CACHE` (compiled
- * code read back from a directory) and `OPENSSL_CONF` / `OPENSSL_MODULES` (an
- * OpenSSL configuration can load provider modules). The loader variables come
- * from `ld.so(8)` and `dyld(1)`.
+ * Whole families go, not a list of names, because a list drifts as Node and the loaders add variables: every
+ * `NODE_*`, `LD_*` and `DYLD_*` variable, plus `OPENSSL_CONF` and `OPENSSL_MODULES` (an OpenSSL configuration can
+ * load provider modules) and `GCONV_PATH` (the C library loads conversion modules from it). The exceptions are
+ * the `NODE_*` variables Node's own reference (`node(1)`, "Environment variables") describes as neither loading
+ * code nor changing resolution: trust anchors and TLS verification, warning and colour output.
  *
- * Stripped, not refused: refusing would let the same code run, only without a
- * saved position, so a source larger than one sync's budget would never finish
- * for anyone who has `NODE_OPTIONS=--max-old-space-size=...` in their shell.
+ * An allowlist (a small audited set the run may see) was considered and not adopted. What a bundled connector
+ * reads lives in its signed artifact, which this repository does not contain, and it is open-ended by design:
+ * each collection profile names its own override variables (`CODEX_HOME`, `CLAUDE_CODE_HOME`,
+ * `CODEX_SESSIONS_DIR`, ...), the connectors also read paths such as `IMESSAGE_DB_PATH` or `GOOGLE_TAKEOUT_DIR`,
+ * and the operating system supplies others (`HOME`, `USERPROFILE`, `APPDATA`, `SystemRoot`, `XDG_*`, `TMPDIR`,
+ * locale, proxy). An allowlist that misses one breaks collection for some people without a sign, and nothing
+ * here can show it complete. The families above are finite and documented, and they are the ones that load code.
+ *
+ * Stripped, not refused: refusing would let the same code run, only without a saved position, so a source larger
+ * than one sync's budget would never finish for anyone who has `NODE_OPTIONS=--max-old-space-size=...` in their
+ * shell.
  */
-const CODE_LOADING_ENV_NAMES: ReadonlySet<string> = new Set([
-  "DYLD_FALLBACK_LIBRARY_PATH",
-  "DYLD_FRAMEWORK_PATH",
-  "DYLD_INSERT_LIBRARIES",
-  "DYLD_LIBRARY_PATH",
-  "LD_AUDIT",
-  "LD_LIBRARY_PATH",
-  "LD_PRELOAD",
-  "NODE_COMPILE_CACHE",
-  "NODE_OPTIONS",
-  "NODE_PATH",
-  "NODE_PRESERVE_SYMLINKS",
-  "OPENSSL_CONF",
-  "OPENSSL_MODULES",
+const CODE_LOADING_ENV_PREFIXES: readonly string[] = ["NODE_", "LD_", "DYLD_"];
+const CODE_LOADING_ENV_NAMES: ReadonlySet<string> = new Set(["GCONV_PATH", "OPENSSL_CONF", "OPENSSL_MODULES"]);
+const HARMLESS_NODE_ENV_NAMES: ReadonlySet<string> = new Set([
+  "NODE_DISABLE_COLORS",
+  "NODE_EXTRA_CA_CERTS",
+  "NODE_NO_WARNINGS",
+  "NODE_PENDING_DEPRECATION",
+  "NODE_TLS_REJECT_UNAUTHORIZED",
+  "NODE_USE_SYSTEM_CA",
 ]);
 
-/** `env` without the variables that load code the command line does not name. Names compare in upper case: Windows environments are case-insensitive. */
+function loadsCode(name: string): boolean {
+  // Windows environments are case-insensitive, so names compare in upper case.
+  const upper = name.toUpperCase();
+  if (HARMLESS_NODE_ENV_NAMES.has(upper)) {
+    return false;
+  }
+  return CODE_LOADING_ENV_NAMES.has(upper) || CODE_LOADING_ENV_PREFIXES.some((prefix) => upper.startsWith(prefix));
+}
+
+/** `env` without the variables that load code the command line does not name. */
 export function withoutCodeLoadingEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  return Object.fromEntries(Object.entries(env).filter(([name]) => !CODE_LOADING_ENV_NAMES.has(name.toUpperCase())));
+  return Object.fromEntries(Object.entries(env).filter(([name]) => !loadsCode(name)));
 }

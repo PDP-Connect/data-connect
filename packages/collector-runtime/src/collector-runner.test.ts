@@ -4702,6 +4702,7 @@ test("a scan larger than the per-run budget resumes from its last cursor and pub
 const CODE_LOADING_ENV = {
   DYLD_INSERT_LIBRARIES: "/tmp/inject.dylib",
   LD_PRELOAD: "/tmp/inject.so",
+  NODE_FUTURE_FLAG: "x",
   NODE_OPTIONS: "--max-old-space-size=256",
   NODE_PATH: "/tmp/mutable-modules",
   OPENSSL_CONF: "/tmp/openssl.cnf",
