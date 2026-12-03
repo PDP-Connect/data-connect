@@ -2000,10 +2000,10 @@ export async function listConnectorSummaries(
 /**
  * `refFetch` returns data only for a request the console admitted as the instance owner. A row that already says whether
  * the reader owns its run (`viewer_is_run_owner`, true or false) keeps what the server said: an explicit false is never
- * overwritten. A row that says nothing gets the single-person fallback: the owner session owns the run, which is right only
+ * overwritten. A row that says nothing (field absent) gets the single-person fallback: the owner session owns the run, which is right only
  * while one person starts and stops runs on the instance. The server does not yet send a per-run answer; deriving it from
  * the signed-in viewer and the run's recorded actor belongs with the People work, before more than one person can contribute
- * runs. The words layer reads the mark, and a row without it reads the neutral words.
+ * runs. A value that is present but not a boolean is unknown and counts as not the viewer's run. The history views read this mark from the connection summary, not from each run; per-run attribution is the People work. The words layer reads the mark, and a row without it reads the neutral words.
  */
 function withViewerOwnership<T extends { data?: readonly object[] }>(page: T): T {
   if (!Array.isArray(page.data)) {
@@ -2014,7 +2014,9 @@ function withViewerOwnership<T extends { data?: readonly object[] }>(page: T): T
     ...page,
     data: page.data.map((row) => {
       const said = (row as { viewer_is_run_owner?: unknown }).viewer_is_run_owner;
-      return { ...row, viewer_is_run_owner: typeof said === "boolean" ? said : viewerOwnsRun(viewer) };
+      // Absent: the single-person fallback. Present but not a boolean: the server said something this client cannot read,
+      // which is unknown, and unknown is not the viewer's run.
+      return { ...row, viewer_is_run_owner: typeof said === "boolean" ? said : said === undefined || said === null ? viewerOwnsRun(viewer) : false };
     }),
   };
 }

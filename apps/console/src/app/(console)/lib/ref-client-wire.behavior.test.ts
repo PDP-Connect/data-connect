@@ -95,6 +95,7 @@ test("listConnectorSummaries keeps a server's explicit viewer_is_run_owner, and 
     { id: "says-true", viewer_is_run_owner: true },
     { id: "says-nothing" },
     { id: "says-junk", viewer_is_run_owner: "no" },
+    { id: "says-null", viewer_is_run_owner: null },
   ];
   t.mock.method(globalThis, "fetch", async () => Response.json({ data: rows }));
 
@@ -107,7 +108,8 @@ test("listConnectorSummaries keeps a server's explicit viewer_is_run_owner, and 
     assert.equal(byId.get("says-true"), true);
     // Single-person fallback: the owner session owns a run the server did not attribute.
     assert.equal(byId.get("says-nothing"), true);
-    assert.equal(byId.get("says-junk"), true, "only a boolean counts as the server's answer");
+    assert.equal(byId.get("says-null"), true, "null is absent, not an invalid value");
+    assert.equal(byId.get("says-junk"), false, "a value that is not a boolean is unknown, which is not the viewer's run");
   }
 });
 
