@@ -3,10 +3,11 @@
 
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import test from "node:test";
+import test, { mock } from "node:test";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { approvalEnd } from "@pdpp/display";
 import { buildAppPractice } from "../app-practice.ts";
 
 const require = createRequire(import.meta.url);
@@ -165,4 +166,28 @@ test("an app that can read many data sources lists them all on its page", async 
   }));
   const html = await renderApp({ app: { ...base, sourceAccess: many } });
   assert.equal(html.match(/data-row="source"/g)?.length, 31);
+});
+
+test("the app's page says when access ends in the words of the Allow bar: fixed end, no end, under two days", async () => {
+  const app = buildAppPractice("several").apps.find((item) => item.state === "reading");
+  assert.ok(app);
+  const now = Date.parse("2026-12-03T12:00:00Z");
+  mock.timers.enable({ apis: ["Date"], now });
+  try {
+    const ends = { fixed: now + 90 * 24 * 60 * 60 * 1000, none: null, soon: Date.parse("2026-12-04T14:05:00Z") } as const;
+    for (const [name, end] of Object.entries(ends)) {
+      const ending = { ...app, sourceAccess: app.sourceAccess.map((row) => ({ ...row, expires_at: end === null ? null : new Date(end).toISOString(), in_force: true })) };
+      const html = await renderApp({ app: ending, recent: { offset: 0, now, rows: [], sources: [], timeZone: "UTC" } });
+      const phrase = approvalEnd(end, { now, timeZone: "UTC" });
+      assert.ok(html.includes(`Can read your data ${phrase}.`), `${name}: "Can read your data ${phrase}."`);
+    }
+    assert.equal(approvalEnd(ends.fixed, { now, timeZone: "UTC" }), "until 3 Mar 2027");
+    assert.equal(approvalEnd(ends.soon, { now, timeZone: "UTC" }), "until 4 Dec, 14:05");
+    // The person's own time: the same instant is a different day for a person ahead of UTC.
+    const ahead = { ...app, sourceAccess: app.sourceAccess.map((row) => ({ ...row, expires_at: "2027-03-03T20:00:00Z", in_force: true })) };
+    const html = await renderApp({ app: ahead, recent: { offset: 780, now, rows: [], sources: [], timeZone: "Pacific/Auckland" } });
+    assert.ok(html.includes("Can read your data until 4 Mar 2027."));
+  } finally {
+    mock.timers.reset();
+  }
 });

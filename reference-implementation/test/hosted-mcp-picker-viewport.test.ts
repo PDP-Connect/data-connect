@@ -19,7 +19,14 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import test, { after, before } from "node:test";
-import { approvalDurationChoiceLabels, approvalDurationChoiceSummary, approvalPickerNeedsSource, approvalSummaryWords } from "@pdpp/display";
+import {
+  approvalDurationChoiceLabels,
+  approvalDurationChoiceLength,
+  approvalEnd,
+  approvalEndSentence,
+  approvalPickerNeedsSource,
+  approvalSummaryWords,
+} from "@pdpp/display";
 
 import { canonicalConnectorKey } from "../server/connector-key.ts";
 import { encodeHostedMcpSelection, encodeHostedMcpStreamSelection, hostedMcpSourceKey } from "../server/hosted-mcp-selection.ts";
@@ -113,6 +120,7 @@ let browser: Browser;
 let html = "";
 before(async () => {
   const page = await renderHostedMcpSourceSelection("owner_local", QUERY, "csrf-token", "DataConnect", caps, ui, {
+    client: { client_display: { name: "Scene Assistant" }, client_id: "client_demo", registration_mode: "pre_registered_public" },
     registeredRedirectUris: [QUERY.redirect_uri],
   });
   // The server serves the stylesheet from a path; the test puts the same sheet in the page.
@@ -121,10 +129,23 @@ before(async () => {
 });
 after(() => browser.close());
 
-async function open(size: (typeof SIZES)[number]): Promise<Page> {
-  const page = await browser.newPage({ viewport: { height: size.height, width: size.width } });
-  await page.setContent(html);
+/** The moment the page believes it is, and the person's time zone, so a date in the bar can be checked. */
+const NOW = Date.parse("2026-12-03T12:00:00Z");
+
+async function open(size: (typeof SIZES)[number], options: { now?: number; timeZone?: string; unreadableZone?: boolean } = {}): Promise<Page> {
+  const context = await browser.newContext({
+    timezoneId: options.timeZone ?? "UTC",
+    viewport: { height: size.height, width: size.width },
+  });
+  const page = await context.newPage();
+  await page.clock.setFixedTime(options.now ?? NOW);
+  await page.route("https://picker.test/**", (route) => route.fulfill({ body: html, contentType: "text/html" }));
+  await page.goto("https://picker.test/oauth/authorize/mcp-package");
   return page;
+}
+
+async function close(page: Page) {
+  await page.context().close();
 }
 
 interface Facts {
@@ -159,7 +180,7 @@ for (const size of SIZES) {
       assert.deepEqual(facts.covered, [], "scrolled to, these terms sentences are covered or off screen");
       assert.deepEqual(facts.hiddenAtTop, [], "the first screen hides these terms sentences");
     } finally {
-      await page.close();
+      await close(page);
     }
   });
 
@@ -176,32 +197,90 @@ for (const size of SIZES) {
         assert.equal(facts.pinnedOverflow, false, "something inside the pinned bar overflows it");
       }
     } finally {
-      await page.close();
+      await close(page);
     }
   });
 }
 
-test("the bar's summary says how many data sources and how long, in the words of the length list", async () => {
-  const page = await open(SIZES[0]);
-  try {
-    const summary = page.locator("[data-approval-summary]");
-    assert.equal((await summary.textContent())?.trim(), approvalPickerNeedsSource);
-    const sources = page.locator("[data-hosted-mcp-source-checkbox]");
-    await sources.nth(0).check();
-    for (const [choice, words] of Object.entries(approvalDurationChoiceSummary)) {
-      await page.locator(`input[name="grant_duration"][value="${choice}"]`).check();
+const CLOCKS = [
+  { name: "UTC", now: NOW, timeZone: "UTC" },
+  { name: "a person ahead of UTC, late in the UTC day", now: Date.parse("2026-12-03T23:30:00Z"), timeZone: "Pacific/Auckland" },
+  { name: "a person behind UTC, early in the UTC day", now: Date.parse("2026-12-03T01:00:00Z"), timeZone: "America/Chicago" },
+];
+const TTL_MS = { "24h": 24 * 60 * 60 * 1000, "90d": 90 * 24 * 60 * 60 * 1000, "1y": 365 * 24 * 60 * 60 * 1000, never: null } as const;
+
+for (const clock of CLOCKS) {
+  test(`the bar and the sentence under the lengths say when access ends, in the person's time (${clock.name})`, async () => {
+    const page = await open(SIZES[0], clock);
+    try {
+      const summary = page.locator("[data-approval-summary]");
+      const sentence = page.locator("[data-hosted-approval-duration]");
+      assert.equal((await summary.textContent())?.trim(), approvalPickerNeedsSource);
+      const sources = page.locator("[data-hosted-mcp-source-checkbox]");
+      await sources.nth(0).check();
+      for (const [choice, ttl] of Object.entries(TTL_MS)) {
+        await page.locator(`input[name="grant_duration"][value="${choice}"]`).check();
+        const end = ttl === null ? null : clock.now + ttl;
+        const person = { now: clock.now, timeZone: clock.timeZone };
+        assert.equal(
+          (await summary.textContent())?.trim(),
+          `1 ${approvalSummaryWords.source.one}${approvalSummaryWords.separator}${approvalEnd(end, person)}`,
+          `bar, choice ${choice}`
+        );
+        assert.equal((await sentence.textContent())?.trim(), approvalEndSentence(end, person), `sentence, choice ${choice}`);
+        assert.equal(await sentence.isVisible(), true);
+      }
+      await sources.nth(1).check();
       assert.equal(
         (await summary.textContent())?.trim(),
-        `1 ${approvalSummaryWords.source.one}${approvalSummaryWords.separator}${words}`,
-        `choice ${choice}`
+        `2 ${approvalSummaryWords.source.other}${approvalSummaryWords.separator}until you remove it`
       );
+      await sources.nth(0).uncheck();
+      await sources.nth(1).uncheck();
+      assert.equal((await summary.textContent())?.trim(), approvalPickerNeedsSource);
+    } finally {
+      await close(page);
     }
-    await sources.nth(1).check();
-    assert.equal((await summary.textContent())?.trim(), `2 ${approvalSummaryWords.source.other}${approvalSummaryWords.separator}${approvalDurationChoiceSummary.never}`);
-    await sources.nth(0).uncheck();
-    await sources.nth(1).uncheck();
-    assert.equal((await summary.textContent())?.trim(), approvalPickerNeedsSource);
+  });
+}
+
+test("each case says what it should: a fixed end, no end, under two days, and the person's own day", async () => {
+  const page = await open(SIZES[0], { now: Date.parse("2026-12-03T23:30:00Z"), timeZone: "Pacific/Auckland" });
+  try {
+    await page.locator("[data-hosted-mcp-source-checkbox]").first().check();
+    const summary = page.locator("[data-approval-summary]");
+    const say = async (choice: string) => {
+      await page.locator(`input[name="grant_duration"][value="${choice}"]`).check();
+      return ((await summary.textContent()) ?? "").split(approvalSummaryWords.separator)[1];
+    };
+    // 12:30 on 4 Dec in Auckland: one day ahead of the UTC date, so the date and time are the person's.
+    assert.equal(await say("24h"), "until 5 Dec, 12:30");
+    assert.equal(await say("90d"), "until 4 Mar 2027");
+    assert.equal(await say("never"), "until you remove it");
   } finally {
-    await page.close();
+    await close(page);
+  }
+});
+
+test("with scripting off, Allow can still be pressed and the bar says the length of the chosen choice", async () => {
+  const context = await browser.newContext({ javaScriptEnabled: false, viewport: { height: 844, width: 390 } });
+  const page = await context.newPage();
+  try {
+    await page.setContent(html);
+    const allow = page.locator('button[name="decision"][value="allow"]');
+    assert.equal(await allow.isDisabled(), false, "Allow is pressable before any script runs");
+    const summary = page.locator("[data-approval-summary]");
+    for (const [choice, length] of Object.entries(approvalDurationChoiceLength)) {
+      await page.locator(`input[name="grant_duration"][value="${choice}"]`).check();
+      assert.match((await summary.innerText()).replace(/\s+/gu, " "), new RegExp(`Access lasts ${length}\\.$`, "u"), choice);
+    }
+  } finally {
+    await context.close();
+  }
+});
+
+test("the phrase the page's script uses is the shared function's source, with no build helper in it", () => {
+  for (const shared of [approvalEnd, approvalEndSentence]) {
+    assert.equal(shared.toString().includes("__name"), false);
   }
 });

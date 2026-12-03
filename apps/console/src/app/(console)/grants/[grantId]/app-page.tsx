@@ -10,6 +10,7 @@ import { ThingPage } from "../../components/page-kinds.tsx";
 import { Row, RowGroup } from "../../components/row.tsx";
 import { StateMark } from "../../components/state-mark.tsx";
 import { type AppAccess, appSourceName, deriveAppReadingView, formatAppLastRead } from "../app-access.ts";
+import { approvalEnd } from "@pdpp/display";
 import { personDate } from "../../history/day-cut.ts";
 import { RecentReading, recentReadingEmptyLine } from "./recent-reading.tsx";
 import { useAppRemoval } from "./use-app-removal.ts";
@@ -44,6 +45,11 @@ export function AppPage({
     demo === "app-remove-failed"
   );
   const { reading, visibleRows, showRemoveAll, justRemoved, lastSourceRemoved } = deriveAppReadingView(app, removal.removed);
+  // When access ends, in the same words as the Allow bar the person agreed from. Said once when every source the app
+  // can read ends at the same time (or none ends); the source rows say the rest.
+  const ends = new Set(visibleRows.filter((row) => row.in_force).map((row) => row.expires_at ?? null));
+  const [onlyEnd] = ends;
+  const until = reading && ends.size === 1 ? approvalEnd(onlyEnd ?? null, { offsetMinutes: offset, timeZone: recent?.timeZone }) : "";
   const question = (key: string, title: string, sentence: string, submit: () => void, label: string) =>
     removal.question === key ? (
       <div aria-label={title} className="rr-g-stack" role="alertdialog">
@@ -86,7 +92,7 @@ export function AppPage({
       </>
     ) : reading ? (
       <span>
-        Can read your data{app.since ? ` since ${date(app.since)}` : ""}.
+        Can read your data{until ? ` ${until}` : app.since ? ` since ${date(app.since)}` : ""}.
       </span>
     ) : (
       <span>

@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
-import { after, afterEach, test } from "node:test";
+import { after, afterEach, mock, test } from "node:test";
 import { JSDOM } from "jsdom";
-import { approvalCopies, approvalDurationWords, approvalHostedSingleUseDetail, approvalHeadline, approvalLabels, recordIdentifierDisclosure, unverifiedAppWarning } from "@pdpp/display";
+import { approvalCopies, approvalDurationWords, approvalEnd, approvalEndSentence, approvalHostedSingleUseDetail, approvalHeadline, approvalLabels, recordIdentifierDisclosure, unverifiedAppWarning } from "@pdpp/display";
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", {
   url: "http://localhost/consent?challenge=example",
@@ -1551,4 +1551,53 @@ test("a purpose shows only when the app declared it, worded as the app's claim",
     rejectAction: async () => ({ ok: true, redirectUrl: "" }),
   }));
   assert.doesNotMatch(shown(assigned), /Used for:|says this is for|context for your AI assistant/);
+});
+
+// ─── When access ends: one phrase, in the person's own time ──────────────────
+test("the bar and the sentence under the lengths say the shared end phrase, in the person's time zone", () => {
+  const day = 24 * 60 * 60 * 1000;
+  const savedZone = process.env.TZ;
+  try {
+    for (const [timeZone, nowIso] of [["UTC", "2026-12-03T12:00:00Z"], ["Pacific/Auckland", "2026-12-03T23:30:00Z"], ["America/Chicago", "2026-12-03T01:00:00Z"]]) {
+      process.env.TZ = timeZone;
+      const now = Date.parse(nowIso);
+      mock.timers.enable({ apis: ["Date"], now });
+      for (const [button, end] of [["24 hours", now + day], ["90 days", now + 90 * day], ["1 year", now + 365 * day], ["Until I remove it", null]]) {
+        const view = pickerRegressionView(buildConsentDemoModel("one"));
+        fireEvent.click(view.getByRole("button", { name: "Select all" }));
+        fireEvent.click(view.getByRole("button", { name: button }));
+        const expected = approvalEndSentence(end, { now, timeZone });
+        assert.ok(view.getByText(expected), `${timeZone} ${button}: sentence ${expected}`);
+        const bar = view.container.querySelector(".rr-g-page__submit[data-sticky]");
+        assert.ok(bar?.textContent?.includes(`· ${approvalEnd(end, { now, timeZone })}`), `${timeZone} ${button}: bar says ${approvalEnd(end, { now, timeZone })}, has ${bar?.textContent}`);
+        cleanup();
+      }
+      mock.timers.reset();
+    }
+    // The cases the rule names, in words.
+    process.env.TZ = "UTC";
+    const now = Date.parse("2026-12-03T12:00:00Z");
+    assert.equal(approvalEnd(now + 90 * day, { now, timeZone: "UTC" }), "until 3 Mar 2027");
+    assert.equal(approvalEnd(null, { now, timeZone: "UTC" }), "until you remove it");
+    assert.equal(approvalEnd(Date.parse("2026-12-04T14:05:00Z"), { now, timeZone: "UTC" }), "until 4 Dec, 14:05");
+  } finally {
+    mock.timers.reset();
+    if (savedZone === undefined) delete process.env.TZ;
+    else process.env.TZ = savedZone;
+  }
+});
+
+test("a review says its end date in the person's time zone once the browser knows it", () => {
+  const savedZone = process.env.TZ;
+  try {
+    process.env.TZ = "Pacific/Auckland";
+    mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-03T12:00:00Z") });
+    const view = renderReview("review", (reviewModel) => reviewModel);
+    const sentence = [...view.container.querySelectorAll("section p")].map((node) => node.textContent).find((text) => /^Until /.test(text ?? ""));
+    assert.ok(sentence, "a review states when access ends");
+  } finally {
+    mock.timers.reset();
+    if (savedZone === undefined) delete process.env.TZ;
+    else process.env.TZ = savedZone;
+  }
 });

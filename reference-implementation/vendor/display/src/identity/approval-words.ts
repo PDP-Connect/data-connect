@@ -244,26 +244,60 @@ export const approvalSummaryWords = {
   source: { one: "data source", other: "data sources" },
 } as const;
 
-/** The end of a summary line: an approvalDuration sentence ("Until 27 Feb 2027.") as "until 27 Feb 2027". */
-function approvalSummaryEnd(duration: string): string {
-  if (duration === approvalHostedSingleUseDetail) return `up to ${approvalHostedSingleUseLabel}`;
-  return duration.replace(/\.$/u, "").replace(/^./u, letter => letter.toLowerCase());
+/** The person's clock for {@link approvalEnd}. Without a zone or offset the runtime's own zone is used. */
+export interface ApprovalClock {
+  now?: number;
+  /** An IANA zone name ("America/Chicago"). */
+  timeZone?: string;
+  /** Minutes east of UTC, for a person whose zone name is not known. */
+  offsetMinutes?: number;
 }
 
 /**
- * What the Allow bar says for each length on the "For how long" list ("2 data sources · for 90 days").
- * The server-drawn page asks for a length, not a date, so it says the length.
+ * When access ends, as one phrase, for every page that says it (the Allow bar, the sentence under the lengths,
+ * the app's page): "until 3 Mar 2027"; "until you remove it" for no end; "until 4 Dec, 14:05" under two days
+ * away. The date is the person's own: pass their zone. `end` is an instant (ISO string or milliseconds), or null
+ * for no end; anything unreadable gives "".
+ *
+ * Self-contained on purpose (no outside names, no inner functions): the server-drawn page, which has no bundler,
+ * puts this function's source into its script.
  */
-export const approvalDurationChoiceSummary: Record<keyof typeof approvalDurationChoiceLabels, string> = {
-  "24h": approvalSummaryEnd(approvalHostedSingleUseDetail),
+export function approvalEnd(end: string | number | null | undefined, clock: ApprovalClock = {}): string {
+  if (end === null) return "until you remove it";
+  const endMs = typeof end === "number" ? end : Date.parse(end ?? "");
+  if (!Number.isFinite(endMs)) return "";
+  const now = clock.now ?? Date.now();
+  const offset = clock.timeZone === undefined && typeof clock.offsetMinutes === "number" ? clock.offsetMinutes : null;
+  const soon = endMs - now < 2 * 24 * 60 * 60 * 1000;
+  const shown = new Intl.DateTimeFormat("en-GB", {
+    day: "numeric",
+    month: "short",
+    ...(soon ? { hour: "2-digit", hourCycle: "h23", minute: "2-digit" } : { year: "numeric" }),
+    ...(offset === null ? (clock.timeZone === undefined ? {} : { timeZone: clock.timeZone }) : { timeZone: "UTC" }),
+  } as Intl.DateTimeFormatOptions).format(new Date(offset === null ? endMs : endMs + offset * 60_000));
+  return `until ${shown}`;
+}
+
+/** {@link approvalEnd} as a sentence: "Until 3 Mar 2027." */
+export function approvalEndSentence(end: string | number | null | undefined, clock: ApprovalClock = {}): string {
+  const phrase = approvalEnd(end, clock);
+  return phrase ? `${phrase.replace(/^./u, letter => letter.toUpperCase())}.` : "";
+}
+
+/**
+ * What the Allow bar says for each length on the "For how long" list when the person's zone is not known and a
+ * date could be a day off: the length ("2 data sources · for 90 days").
+ */
+export const approvalDurationChoiceLength: Record<keyof typeof approvalDurationChoiceLabels, string> = {
+  "24h": `up to ${approvalHostedSingleUseLabel}`,
   "90d": `for ${approvalDurationChoiceLabels["90d"]}`,
   "1y": `for ${approvalDurationChoiceLabels["1y"]}`,
-  never: approvalSummaryEnd(approvalDurationWords.ongoing),
+  never: "until you remove it",
 };
 
 /**
  * The Allow bar's one summary line: "2 data sources · until 27 Feb 2027".
- * `duration` is an approvalDuration sentence ("Until 27 Feb 2027.").
+ * `duration` is an approvalDuration or approvalEndSentence sentence ("Until 27 Feb 2027.").
  */
 export function approvalSummaryLine(count: number, duration: string): string {
   const sources = `${count} ${count === 1 ? approvalSummaryWords.source.one : approvalSummaryWords.source.other}`;
@@ -271,7 +305,7 @@ export function approvalSummaryLine(count: number, duration: string): string {
   if (duration === approvalDurationWords.pending || duration === approvalDurationWords.unknown) {
     return sources;
   }
-  return `${sources}${approvalSummaryWords.separator}${approvalSummaryEnd(duration)}`;
+  return `${sources}${approvalSummaryWords.separator}${duration.replace(/\.$/u, "").replace(/^./u, letter => letter.toLowerCase())}`;
 }
 
 export function approvalCopies(app: string): string {

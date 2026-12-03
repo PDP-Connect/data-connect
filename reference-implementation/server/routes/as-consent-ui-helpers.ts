@@ -22,7 +22,10 @@ import {
   approvalBreadth,
   approvalConfirmation,
   approvalCopies,
-  approvalDurationChoiceSummary,
+  approvalDurationChoiceLength,
+  approvalEnd,
+  approvalEndSentence,
+  HOSTED_SINGLE_USE_TTL_MS,
   humanizeFieldLabel,
   approvalDuration,
   approvalDurationWords,
@@ -48,6 +51,7 @@ import {
   HOSTED_MCP_DEFAULT_GRANT_EXPIRY_ID,
   HOSTED_MCP_GRANT_DURATION_CHOICES,
   HOSTED_MCP_GRANT_EXPIRY_OPTIONS,
+  findGrantExpiryOption,
 } from "../hosted-mcp-grant-expiry.ts";
 import {
   type OperatorTrustConfig,
@@ -3656,9 +3660,15 @@ export async function renderHostedMcpSourceSelection(
   //
   // The visible refusal stays plain while its existing posted value remains
   // `decision=cancel`; formaction keeps it on the same form without nesting.
+  // Allow can be pressed without the page's script (the form posts and the server shows the exact decision
+  // first), and then nothing can work out the person's own date. So, with scripting off only, the bar says the
+  // length of the chosen choice, which is true in any time zone.
+  const noScriptLength = `<noscript> Access lasts ${HOSTED_MCP_GRANT_DURATION_CHOICES.map(
+    (choice) => `<span data-length-for="${ui.escapeHtml(choice.id)}" hidden>${ui.escapeHtml(approvalDurationChoiceLength[choice.id])}</span>`
+  ).join("")}.</noscript>`;
   const submit = rows.length
     ? `<div class="hosted-ui-consent-pair hosted-ui-decision-actions">
-          <p data-approval-summary data-hosted-mcp-picker-selection-note>${approvalPickerNeedsSource}</p>
+          <p data-approval-summary data-hosted-mcp-picker-selection-note>${approvalPickerNeedsSource}${noScriptLength}</p>
           <button type="submit" class="hosted-ui-button" data-variant="primary" name="decision" value="allow">${approvalLabels.allow}</button>
           <button type="submit" class="hosted-ui-button" data-variant="ghost" name="decision" value="cancel" formaction="/oauth/authorize/mcp-package/cancel" formnovalidate>${approvalLabels.deny}</button>
         </div>`
@@ -3724,12 +3734,15 @@ export async function renderHostedMcpSourceSelection(
   // stands for in data attributes so the page script can hash the same terms the
   // server will resolve; the server reads only `grant_duration`.
   const durationOptions = HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => {
+    // How far from now the choice reaches, which the page turns into the person's own date.
+    const days = findGrantExpiryOption(choice.expiryId)?.days ?? null;
+    const ttl = choice.accessMode === "single_use" ? HOSTED_SINGLE_USE_TTL_MS : days === null ? null : days * 24 * 60 * 60 * 1000;
     const checked = choice.id === HOSTED_MCP_DEFAULT_GRANT_DURATION_ID ? " checked" : "";
     const detail = choice.id === "24h"
       ? `<span class="hosted-ui-access-mode-meta">${ui.escapeHtml(approvalHostedSingleUseDetail)}</span>`
       : "";
     return `<label class="hosted-ui-access-mode-option">
-            <input type="radio" name="grant_duration" value="${ui.escapeHtml(choice.id)}" data-access-mode="${ui.escapeHtml(choice.accessMode)}" data-grant-expiry="${ui.escapeHtml(choice.expiryId)}" data-summary="${ui.escapeHtml(approvalDurationChoiceSummary[choice.id])}"${checked} />
+            <input type="radio" name="grant_duration" value="${ui.escapeHtml(choice.id)}" data-access-mode="${ui.escapeHtml(choice.accessMode)}" data-grant-expiry="${ui.escapeHtml(choice.expiryId)}" data-length="${ui.escapeHtml(approvalDurationChoiceLength[choice.id])}"${ttl === null ? "" : ` data-ttl-ms="${ttl}"`}${checked} />
             <span class="hosted-ui-access-mode-body">
               <span class="hosted-ui-access-mode-label"><bdi>${ui.escapeHtml(choice.label)}</bdi></span>
               ${detail}
@@ -3744,7 +3757,7 @@ export async function renderHostedMcpSourceSelection(
       `
     : "";
   const duration = rows.length
-    ? `<section class="hosted-ui-picker-duration" aria-labelledby="picker-duration-heading"><h2 class="pdpp-title" id="picker-duration-heading">${approvalLabels.duration}</h2>${accessModeControl}</section>`
+    ? `<section class="hosted-ui-picker-duration" aria-labelledby="picker-duration-heading"><h2 class="pdpp-title" id="picker-duration-heading">${approvalLabels.duration}</h2>${accessModeControl}${rows.length ? "<p data-hosted-approval-duration hidden></p>" : ""}</section>`
     : "";
 
   const pickerBehaviorStyles = rows.length
@@ -3796,8 +3809,19 @@ export async function renderHostedMcpSourceSelection(
 .hosted-ui-picker-duration .hosted-ui-access-mode-option input {
   margin: 0;
 }
-.hosted-ui-picker-scroll .hosted-ui-approval-copies > p:first-child {
+${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-form]:has(input[name="grant_duration"][value="${choice.id}"]:checked) [data-length-for="${choice.id}"] { display: inline; }`).join("\n")}
+.hosted-ui-picker-scroll .hosted-ui-approval-copies > p:first-child,
+.hosted-ui-picker-scroll h2.pdpp-title {
   margin-top: 0;
+}
+.hosted-ui-picker-scroll {
+  gap: 16px;
+}
+.hosted-ui-picker-scroll .hosted-ui-consent-identity {
+  gap: 4px;
+}
+.hosted-ui-picker-duration [data-hosted-approval-duration] {
+  margin: 4px 0 0;
 }
 [data-hosted-mcp-review]:not(:has([data-hosted-mcp-review-scope] > *)) {
   display: none;
@@ -4018,6 +4042,10 @@ export async function renderHostedMcpSourceSelection(
   const reviewScope = form.querySelector("[data-hosted-mcp-review-scope]");
   const allow = form.querySelector('button[name="decision"][value="allow"]');
   const summary = form.querySelector("[data-hosted-mcp-picker-selection-note]");
+  const lengthSentence = form.querySelector("[data-hosted-approval-duration]");
+  // The one phrase for when access ends, shared with the console; see approvalEnd in @pdpp/display.
+  ${approvalEnd.toString()}
+  ${approvalEndSentence.toString()}
   const needsSource = ${JSON.stringify(approvalPickerNeedsSource)};
   const words = ${JSON.stringify(approvalSummaryWords)};
   const formatDate = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "UTC", year: "numeric" });
@@ -4118,13 +4146,21 @@ export async function renderHostedMcpSourceSelection(
     const total = decision.sources.reduce((sum, source) => sum + source.streams.length, 0);
     const hasSelection = total > 0;
     if (allow) allow.disabled = !hasSelection;
-    // The bar says how long beside the count, so Allow is never in reach without it.
+    // The bar says how long beside the count, so Allow is never in reach without it. The end is the person's own
+    // date: the browser formats it in the zone the person's device is in.
+    const chosen = form.querySelector('input[name="grant_duration"]:checked');
+    const now = Date.now();
+    const end = chosen ? (chosen.dataset.ttlMs ? now + Number(chosen.dataset.ttlMs) : null) : undefined;
+    const until = approvalEnd(end, { now }) || (chosen && chosen.dataset.length) || "";
     if (summary) {
-      const length = form.querySelector('input[name="grant_duration"]:checked')?.dataset.summary;
       const count = decision.sources.length;
-      summary.textContent = hasSelection && length
-        ? count + " " + (count === 1 ? words.source.one : words.source.other) + words.separator + length
+      summary.textContent = hasSelection && until
+        ? count + " " + (count === 1 ? words.source.one : words.source.other) + words.separator + until
         : needsSource;
+    }
+    if (lengthSentence) {
+      lengthSentence.textContent = approvalEndSentence(end, { now });
+      lengthSentence.hidden = !lengthSentence.textContent;
     }
     if (reviewScope) {
       reviewScope.replaceChildren();

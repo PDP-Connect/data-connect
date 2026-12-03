@@ -22,7 +22,7 @@
   const scroller = document.querySelector(".hosted-ui-picker-scroll");
   const scrollers = [scroller, document.scrollingElement].filter(Boolean);
   const terms = () => [
-    ...document.querySelectorAll(".hosted-ui-consent-after p, .hosted-ui-access-mode-meta, .hosted-ui-picker-duration .hosted-ui-access-mode-label"),
+    ...document.querySelectorAll(".hosted-ui-consent-after p, .hosted-ui-access-mode-meta, .hosted-ui-picker-duration .hosted-ui-access-mode-label, [data-hosted-approval-duration]"),
   ].filter(visible);
   const inView = (element) => {
     const box = element.getBoundingClientRect();
@@ -71,7 +71,9 @@
       const row = chosen?.closest("label") ?? null;
       const showsRow = Boolean(row && inView(row));
       const summary = bar.querySelector("[data-approval-summary]");
-      const inBar = Boolean(summary && visible(summary) && read(summary).toLowerCase().includes(words.toLowerCase().replace(/^until i /u, "until you ")));
+      const sentence = document.querySelector("[data-hosted-approval-duration]");
+      const phrase = sentence ? read(sentence).replace(/\.$/u, "").toLowerCase() : "";
+      const inBar = Boolean(summary && visible(summary) && phrase && read(summary).toLowerCase().includes(phrase));
       if (!(showsRow || inBar) && facts.noLength.length < 3) {
         facts.noLength.push(`scrolled ${top}px, "${words}": Allow is in reach and the length is not in view (bar says: "${summary ? read(summary) : ""}")`);
       }

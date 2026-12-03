@@ -39,7 +39,9 @@ import {
   connectionAccountLabels,
   approvalPurpose,
   approvalDuration,
+  approvalEndSentence,
   approvalHeadline,
+  HOSTED_SINGLE_USE_TTL_MS,
   approvalLabels,
   approvalPickerNeedsSource,
   approvalHostedSingleUseDetail,
@@ -696,7 +698,7 @@ type ConsentScreenProps = {
 );
 
 /**
- * What the app said the request is for, worded as its claim ("{App} says this is for: …"). Only a purpose the
+ * What the app said the request is for, worded as its claim (`approvalPurpose`). Only a purpose the
  * app declared shows: a request that declared none (the hosted picker assigns its own default) shows nothing.
  */
 function purposeLine(model: ConsentScreenModel): string | undefined {
@@ -735,7 +737,12 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
   // below have live React handlers. A toggle before that point changes only
   // the DOM `checked` flag, and hydration keeps it without an onChange.
   const [hydrated, setHydrated] = useState(false);
-  useEffect(() => setHydrated(true), []);
+  // The person's own clock, known only in the browser: the end date is theirs, so the server's render does not guess it.
+  const [clock, setClock] = useState<{ now: number; timeZone: string } | null>(null);
+  useEffect(() => {
+    setHydrated(true);
+    setClock({ now: Date.now(), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone });
+  }, []);
 
   const accountLabels = useMemo(() => displayedAccounts(inputModel.sources), [inputModel.sources]);
   const chosenSources = model.sources.flatMap(source => {
@@ -944,11 +951,16 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
   const policyLinks = clientPublishedLinks(model.client.policyLinks);
   const reviewing = review !== undefined;
   const failure = review?.failed ?? submitError;
+  // When access ends, in the person's own time: the same phrase the server-drawn page and the app's page say. A date the
+  // person picked is a calendar date, said as picked. Before the clock is known the sentence says the server's best.
+  const presetDays = model.grantExpiry.options.find(option => option.id === durationChoice)?.days ?? null;
+  const personEnd = !clock || durationChoice === "custom" ? undefined
+    : durationChoice === "once" ? clock.now + HOSTED_SINGLE_USE_TTL_MS
+      : noEndDate ? null : presetDays ? clock.now + presetDays * 86_400_000 : undefined;
   const durationSentence = review
-    ? approvalDuration(review.facts.accessMode, review.facts.expiresAt)
-    : accessMode === "single_use"
-      ? approvalHostedSingleUseDetail
-      : approvalDuration(accessMode, noEndDate ? null : expiry);
+    ? clock && review.facts.expiresAt ? approvalEndSentence(review.facts.expiresAt, clock) : approvalDuration(review.facts.accessMode, review.facts.expiresAt)
+    : personEnd !== undefined ? approvalEndSentence(personEnd, clock!)
+      : accessMode === "single_use" ? approvalHostedSingleUseDetail : approvalDuration(accessMode, noEndDate ? null : expiry);
   const searchFrom = reviewing ? 12 : 8;
   let summary = "";
   if (model.sources.length) {
@@ -1021,6 +1033,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
       {review ? null : <GrantExpiryControls choice={durationChoice} setChoice={setDurationChoice} expiry={expiry} setExpiry={setExpiry} options={model.grantExpiry.options} />}
       {invalidExpiry ? <p role="alert">Choose a date from {humanDate(grantExpiryDateBounds().min)} to {humanDate(grantExpiryDateBounds().max)}.</p> : null}
       <p>{durationSentence}</p>
+      {!review && accessMode === "single_use" ? <p className="rr-g-second">{approvalHostedSingleUseDetail}</p> : null}
     </section>
   );
   const afterYouAllow = model.sources.length ? (

@@ -758,8 +758,11 @@ test("picker never states a retention the client did not declare", async () => {
   // days" on this page must belong to the duration control.
   const retentionBlock = html.slice(html.indexOf("did not say how long"), html.indexOf("did not say how long") + 400);
   assert.equal(/90\s*days/i.test(retentionBlock), false, "no fabricated retention window in the retention block");
-  for (const match of html.matchAll(/90 days/g)) {
-    const context = html.slice(Math.max(0, (match.index ?? 0) - 1200), match.index);
+  // The no-script bar line and each choice's `data-length` say the choice's own length ("for 90 days"): that is
+  // the duration control's wording, not a retention claim.
+  const withoutLengthFallbacks = html.replace(/<noscript>[\s\S]*?<\/noscript>/g, "").replace(/data-length="[^"]*"/g, "");
+  for (const match of withoutLengthFallbacks.matchAll(/90 days/g)) {
+    const context = withoutLengthFallbacks.slice(Math.max(0, (match.index ?? 0) - 1200), match.index);
     assert.match(
       context,
       /data-hosted-mcp-grant-duration/,
@@ -1005,7 +1008,9 @@ test("picker asks how long as one list, with the same four words as the console"
   const sourceSelectionIndex = html.indexOf('aria-label="Data sources"');
   const reviewSummaryIndex = html.indexOf("data-hosted-mcp-review-scope></div>");
   assert.ok(durationIndex >= 0 && durationIndex < controlIndex, "the heading names the list");
-  assert.doesNotMatch(html, /data-hosted-approval-duration/);
+  // The sentence under the lengths ("Until 3 Mar 2027.") is the person's own date, so the page's script writes
+  // it; the markup holds an empty, hidden place for it, never a date of the server's.
+  assert.match(html, /<p data-hosted-approval-duration hidden><\/p>/);
   assert.ok(controlIndex < sourceSelectionIndex, "the duration control precedes the source choices");
   assert.ok(sourceSelectionIndex < reviewSummaryIndex, "the summary follows the source choices");
 });

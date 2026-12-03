@@ -303,7 +303,8 @@ test("only the confirmed native decision can issue, once, with scripts disabled"
     const url = `${asUrl}/oauth/authorize/mcp-package`;
     const { form } = p;
     const window = p.dom.window as MinimalWindow;
-    assert.equal(form.querySelector("[data-hosted-approval-duration]"), null, "only the radio states the duration");
+    const sentence = mustExist(form.querySelector("[data-hosted-approval-duration]"), "a place for the end date");
+    assert.equal(sentence.hidden && sentence.textContent === "", true, "without script the radio states the length; no server date");
     assert.equal(form.querySelector("[data-hosted-mcp-picker-error]")?.hidden, true);
     const formBody = (dom: MinimalWindow, element: MinimalElement) => new URLSearchParams(Array.from(new dom.FormData(element)));
     const post = (body: URLSearchParams, action = url) => fetch(action, { body, method: "POST", redirect: "manual" });
