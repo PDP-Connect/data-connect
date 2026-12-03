@@ -410,7 +410,7 @@ test("a filtered review keeps the account label it had in the picker", async () 
       source_binding: { id: SPOTIFY_ID, kind: "connector" },
     },
   };
-  const names = await resolvePendingSourceNames(pending, createConsentSourceNameLookup(caps, "owner_local"));
+  const names = await resolvePendingSourceNames(pending, createConsentSourceNameLookup(caps), "owner_local");
   const reviewed = renderPendingGrantConsentHtml(pending, "request-uri", null, "_csrf", "PDPP", ui, names);
   assert.match(reviewed.replace(/<[^>]+>/gu, " "), /Work · Account 2/);
   assert.doesNotMatch(reviewed.replace(/<[^>]+>/gu, " "), /cond5678/);
@@ -1250,7 +1250,7 @@ test("consent source names resolve from their single connection id and fall back
   const names = await resolvePendingSourceNames(pending, async (source) => {
     seen.push(source);
     return source.connectorId === SPOTIFY_ID && source.connectionId === "cin_spotify_1" ? "Spotify · Personal listening" : "GitHub";
-  });
+  }, "owner_local");
   assert.deepEqual(seen, [
     { consentSourceName: SPOTIFY_ID, connectorId: SPOTIFY_ID, connectionId: "cin_spotify_1", matchSourceDeclaration: true, sourceKind: null },
     { consentSourceName: GITHUB_ID, connectorId: GITHUB_ID, connectionId: null, matchSourceDeclaration: true, sourceKind: null },
@@ -1270,12 +1270,13 @@ test("consent source names resolve from their single connection id and fall back
   } as Parameters<typeof resolvePendingSourceNames>[0];
   assert.deepEqual(
     await resolvePendingSourceNames(reviewedPending, async ({ connectorId, connectionId }) =>
-      connectorId === SPOTIFY_ID && connectionId === "cin_spotify_1" ? "Spotify · Personal listening" : null
-    ),
+      connectorId === SPOTIFY_ID && connectionId === "cin_spotify_1" ? "Spotify · Personal listening" : null,
+    "owner_local"),
     ["Spotify · Personal listening"]
   );
 
-  const lookup = createConsentSourceNameLookup(makeCaps(), "owner_local");
+  const rawLookup = createConsentSourceNameLookup(makeCaps());
+  const lookup = (source: Parameters<typeof rawLookup>[0]) => rawLookup(source, "owner_local");
   assert.deepEqual(await lookup({ connectorId: SPOTIFY_ID, connectionId: "cin_spotify_1" }), { name: "Spotify · Personal listening", accountLabel: "Personal listening" });
   assert.equal(await lookup({ connectorId: SPOTIFY_ID, connectionId: "unknown" }), "Spotify");
   assert.equal(await lookup({ connectorId: "unknown-connector", connectionId: null }), null);

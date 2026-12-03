@@ -7122,8 +7122,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     // catalog fallback refreshes the signed registry over the network, which can
     // hold a page for about a minute; an unnamed source shows its declared name.
     resolveSourceName: createConsentSourceNameLookup(
-      { ...consentPickerCaps, getConnectorManifest } as unknown as ConsentPickerCapabilities,
-      ownerAuth.subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID
+      { ...consentPickerCaps, getConnectorManifest } as unknown as ConsentPickerCapabilities
     ),
     setReferenceTraceId,
   } as unknown as Parameters<typeof mountAsConsent>[1]);
