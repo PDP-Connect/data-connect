@@ -29,7 +29,7 @@ export const desktopWalkScenes = [
   defineScene({
     id: "desktop-collector-before-sync",
     title: "The collector checked in and sent only retired diagnostics",
-    steps: [{ skipSetup: true }],
+    steps: [],
     pages: [
       { actions: localSetup, enrollCollector: { as: "device", records: [retiredKind] }, expect: "Waiting for the first sync", path: collectorPage },
       { expect: "Not synced yet", path: "/" },
@@ -40,7 +40,7 @@ export const desktopWalkScenes = [
   defineScene({
     id: "desktop-collector-after-sync",
     title: "The collector has records and skips retired diagnostics",
-    steps: [{ picker: { as: "reader", client: "Practice reader" } }, { skipSetup: true }],
+    steps: [{ picker: { as: "reader", client: "Practice reader" } }],
     pages: [
       {
         actions: localSetup,
