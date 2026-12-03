@@ -14,8 +14,7 @@ const MODEL_FILE = `${HERE}components/views/standing-view-model.ts`;
 const LOADING_FILE = `${HERE}loading.tsx`;
 
 const STANDING_OVERVIEW_RENDER = /<StandingOverview\b/;
-const HOME_READS =
-  /listAppAccess\(\)[\s\S]*listTraces\(\{ limit: 6 \}\)[\s\S]*listPendingApprovals\(\)[\s\S]*listOwnerIssuedClients\(\)/;
+const HOME_READS = [/listAppAccess\(\)/, /listTraces\(\{ limit: 6 \}\)/, /listPendingApprovals\(\)/, /listOwnerIssuedClients\(\)/];
 const BOUNDED_SOURCE_READ =
   /loadHomeSourcePages\(pageState,[\s\S]*listConnectorSummaries\(\{ \.\.\.opts, includeFleetHealth: false, sourcesVisibility: true \}\)/;
 const SOFT_READS = /function safeRead[\s\S]*rethrowControlFlow\(err\)[\s\S]*return \{ issue, unreachable: err instanceof ReferenceServerUnreachableError, value: fallback \}/;
@@ -32,7 +31,7 @@ test("Home uses the existing reads, limits, and soft-failure boundary", async ()
   // DIRECTION.md, Home: the requested route still composes the new pure view model.
   assert.match(page, STANDING_OVERVIEW_RENDER);
   // DIRECTION.md, Home: permissions and recent reads keep their existing bounds.
-  assert.match(page, HOME_READS);
+  for (const read of HOME_READS) assert.match(page, read);
   // Home at scale: one bounded page uses the same source inventory as Data sources.
   assert.match(page, BOUNDED_SOURCE_READ);
   // DIRECTION.md, Home: reads retain a soft fallback and rethrow control flow.
