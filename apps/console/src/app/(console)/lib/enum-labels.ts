@@ -54,20 +54,24 @@ const ENUM_LABELS: Readonly<Record<string, string>> = Object.freeze({
   subject: "The person the data is about",
 });
 
-/** What a page says when it has no name for a stored value. The value itself follows, labelled "Code:". */
-export const UNKNOWN_VALUE_SENTENCE = "DataConnect doesn't have a name for this value yet.";
-
-/** A known value reads as its label. An unknown one reads as the neutral sentence and its labelled code. */
-export function describeValue(value: unknown): string {
-  const label = enumLabel(value);
-  if (label) {
-    return label;
-  }
-  const code = typeof value === "string" ? value.trim() : "";
-  return code ? `${UNKNOWN_VALUE_SENTENCE} Code: ${code}` : UNKNOWN_VALUE_SENTENCE;
-}
-
 export function enumLabel(value: unknown): string | null {
   const key = typeof value === "boolean" ? String(value) : typeof value === "string" ? value.trim() : "";
   return key && Object.hasOwn(ENUM_LABELS, key) ? ENUM_LABELS[key]! : null;
+}
+
+/** Shown beside a labelled code when a value has no name here yet. The only place this sentence is written (`unknown-value-sentence.test.ts` enforces it). */
+export const UNKNOWN_VALUE_SENTENCE = "DataConnect doesn't have a name for this value yet.";
+
+/**
+ * What a page shows for a stored value: the label alone, or for a value with no
+ * label the shared sentence with the value as `code`. The page prints `code`
+ * beside the text as "Code: x" in the code font. No value at all reads "Not recorded".
+ */
+export function enumReading(value: unknown): { code: string | null; text: string } {
+  const label = enumLabel(value);
+  if (label !== null) {
+    return { code: null, text: label };
+  }
+  const code = typeof value === "string" ? value.trim() : "";
+  return code ? { code, text: UNKNOWN_VALUE_SENTENCE } : { code: null, text: "Not recorded" };
 }

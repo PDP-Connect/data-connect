@@ -65,7 +65,9 @@ import { canRestartDesktop, type DesktopRestartOffer } from "./desktop-restart.t
 import { restartDataConnect } from "./failure-recovery.ts";
 import { passwordStatus, usePasswordWindow } from "./password-gate.ts";
 import { technicalCapabilityLabel, technicalPasswordState } from "./technical/technical-words.ts";
-import { describeValue, enumLabel, UNKNOWN_VALUE_SENTENCE } from "../lib/enum-labels.ts";
+import { enumLabel } from "../lib/enum-labels.ts";
+import { OperationCodes, RouteAddressDetails } from "./route-details.tsx";
+import { ValueReading } from "./value-reading.tsx";
 
 type Inventory = ReturnType<typeof projectInventory>;
 type Route = ReturnType<typeof projectRoute> & { stopRequested?: boolean };
@@ -1366,8 +1368,7 @@ export function RemoteAccessSetting({
           </div>
           {operation.failureCode || operation.recovery ? (
             <Diagnostics>
-              {operation.failureCode ? <p>Code: {operation.failureCode}</p> : null}
-              {operation.recovery ? <p>Recovery code: {operation.recovery.reason}</p> : null}
+              <OperationCodes failureCode={operation.failureCode} recoveryReason={operation.recovery?.reason} />
             </Diagnostics>
           ) : null}
         </section>
@@ -1410,22 +1411,15 @@ export function RemoteAccessSetting({
           const { shown: knownFacts, unknown: unknownFacts } = splitFacts(route.facts);
           const detailsBody = (
             <>
-              <p className="break-words">
-                Address you asked for:{" "}
-                {route.hostConfiguration.target.known
-                  ? route.hostConfiguration.target.value
-                  : `${UNKNOWN_VALUE_SENTENCE} Code: ${route.hostConfiguration.target.reason}`}
-              </p>
-              <p className="break-words">
-                Address in use (reported by {describeValue(route.binding.authority)}):{" "}
-                {route.binding.target.known ? route.binding.target.value : `${UNKNOWN_VALUE_SENTENCE} Code: ${route.binding.target.reason}`}
-              </p>
-              <p>
-                {state.lifecycle?.stopRequested && state.lifecycle.confinement.known && state.lifecycle.confinement.value
-                  ? "Stopped locally"
-                  : "Not confirmed as stopped on this computer"}{" "}
-                · Cleanup: {route.cleanup.state}
-              </p>
+              <RouteAddressDetails
+                asked={route.hostConfiguration.target}
+                authority={route.binding.authority}
+                inUse={route.binding.target}
+                stoppedLocally={Boolean(
+                  state.lifecycle?.stopRequested && state.lifecycle.confinement.known && state.lifecycle.confinement.value
+                )}
+              />
+              <p>Cleanup: {route.cleanup.state}</p>
               <p>
                 Lifecycle: {phase ?? "none"} · route{" "}
                 {route.routeState}
@@ -1598,18 +1592,18 @@ export function RemoteAccessSetting({
         {inventory?.providers.map((item) => (
           <div key={`${item.providerId}-${item.reach}`}>
             <p>
-              {item.label} · Service id: {item.providerId} · Reach: {describeValue(item.reach)} · Connection: {describeValue(item.transport)}
+              {item.label} · Service id: {item.providerId} · Reach: <ValueReading value={item.reach} /> · Connection: <ValueReading value={item.transport} />
             </p>
             {Object.entries(item.availability).map(([kind, available]) => (
               <p key={kind}>
-                {describeValue(kind)}: {describeValue(available.state)}
-                {available.reason ? ` — ${describeValue(available.reason)}` : ""}
+                <ValueReading value={kind} />: <ValueReading value={available.state} />
+                {available.reason ? ` — $<ValueReading value={available.reason} />` : ""}
               </p>
             ))}
             {item.prerequisites.map((prerequisite) => (
               <p key={prerequisite.id}>
-                {describeValue(prerequisite.id)}: {describeValue(prerequisite.state)} ·{" "}
-                {prerequisite.version.known ? prerequisite.version.value : describeValue(prerequisite.version.reason)} ·{" "}
+                <ValueReading value={prerequisite.id} />: <ValueReading value={prerequisite.state} /> ·{" "}
+                {prerequisite.version.known ? prerequisite.version.value : <ValueReading value={prerequisite.version.reason} />} ·{" "}
                 {prerequisite.observedAt ? formatLocalTime(prerequisite.observedAt) : "not checked"}
               </p>
             ))}
