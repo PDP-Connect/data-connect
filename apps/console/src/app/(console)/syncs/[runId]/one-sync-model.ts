@@ -4,6 +4,7 @@ import { humanizeFieldLabel } from "@pdpp/display";
 import type { SyncEntry } from "../../lib/ref-client.ts";
 import { historyKindName, type HistorySource } from "../../history/source-names.ts";
 import type { CurrentRunAssistance } from "../../lib/run-assistance.ts";
+import { CUT_OFF_BY_CLOSE } from "../../lib/source-status-words.ts";
 import { copiedRecords } from "../../lib/sync-cause.ts";
 export interface OneSyncModel {
   id: string; name: string; connector: string; connection: string | null;
@@ -38,10 +39,11 @@ export function oneSyncKindNames(sources: HistorySource[], connection: string | 
 
 const SAYS_SYNCING_OR_SYNCED = /^(?:Now: )?(?:Syncing|Synced)\b/;
 
-/** A failed run says its cause once; the source's current line is shown only when it says something else. */
+/** A run says what happened once, in its headline: a failure its cause, a cut-off run the cut-off sentence. The source's current line is shown only when it says something else. */
 export function currentStateAddsToFailure(outcome: OneSyncModel["outcome"], causeSentence: string, currentState: string): boolean {
   if ((outcome === "syncing" || outcome === "finished") && SAYS_SYNCING_OR_SYNCED.test(currentState)) return false;
-  return !(outcome === "failed" && currentState.includes(causeSentence));
+  const saidAbove = outcome === "failed" ? causeSentence : outcome === "interrupted" ? CUT_OFF_BY_CLOSE : null;
+  return !(saidAbove && currentState.includes(saidAbove));
 }
 
 /** What a run copied, as a clause. A cut-off run's count is only what was reported before the cut, so it is a floor. */
