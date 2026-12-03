@@ -10,8 +10,10 @@
 //
 // What this runtime can truthfully say, and therefore all this record says:
 //   - A required instance it cannot supply never reaches this module:
-//     `planBindingPlacement` refuses it, and so refuses every instance that
-//     declares a constraint or input, because this runtime enforces none.
+//     `planBindingPlacement` refuses it. That refusal is not the 3.3.9
+//     placement rule (refuse a channel whose coverage is not `enforced` unless
+//     an explicit policy authorizes it). This runtime still places connectors
+//     whose access nothing limits or watches; this record only states that.
 //   - A placed instance is a handle with no limit applied by this runtime. The
 //     runtime neither blocks nor observes what that handle reaches, so its
 //     coverage is `not_observable` (3.3.10), which is not a limit and is

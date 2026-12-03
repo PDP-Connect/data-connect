@@ -18,6 +18,7 @@ import { makeTemporaryDbPath, makeTemporaryDir } from "./helpers/temp-dir.ts";
 const CONNECTOR_ID = "https://registry.pdpp.dev/connectors/test-effective-authority";
 const CONNECTION_ID = "cin_test_effective_authority";
 const AUTHORITY_WRITE_REFUSED_RE = /authority write refused/;
+const AUTHORITY_NOT_PERSISTED_RE = /cannot persist the effective authority record/;
 const AUTHORITY_ROWS_SQL =
   "SELECT COUNT(*) AS n FROM spine_events WHERE run_id = ? AND event_type = 'run.effective_authority'";
 
@@ -74,7 +75,9 @@ setTimeout(() => process.exit(7), 250);
   };
 }
 
-test("a run's authority record is durable before the connector's first act and states only what was resolved", { timeout: 15_000 }, async () => {
+test("a run's authority record is durable before the connector's first act and states only what was resolved", {
+  timeout: 15_000,
+}, async () => {
   const dbPath = makeTemporaryDbPath("pdpp-effective-authority-db-");
   initDb(dbPath);
   try {
@@ -112,7 +115,9 @@ test("a run's authority record is durable before the connector's first act and s
   }
 });
 
-test("placement is refused, and the connector never runs, when the authority record cannot be written", { timeout: 15_000 }, async () => {
+test("placement is refused, and the connector never runs, when the authority record cannot be written", {
+  timeout: 15_000,
+}, async () => {
   const dbPath = makeTemporaryDbPath("pdpp-effective-authority-db-");
   initDb(dbPath);
   try {
@@ -127,4 +132,16 @@ test("placement is refused, and the connector never runs, when the authority rec
   } finally {
     closeDb();
   }
+});
+
+test("placement is refused, and the connector never runs, when the writer reports nothing persisted", {
+  timeout: 15_000,
+}, async () => {
+  const dbPath = makeTemporaryDbPath("pdpp-effective-authority-db-");
+  initDb(dbPath);
+  const { markerPath, options } = launchFixture(dbPath, "run_effective_authority_not_persisted");
+  // With no open database the spine writer returns null instead of throwing.
+  closeDb();
+  await assert.rejects(runConnector(options), AUTHORITY_NOT_PERSISTED_RE);
+  assert.equal(existsSync(markerPath), false, "the connector was not spawned");
 });
