@@ -104,17 +104,14 @@ const PIVOT_KIND_LABELS: Record<string, string> = {
   trace: "Activity trace",
 };
 
-/** A known kind gets its name. An unknown one gets a neutral sentence and its code, labelled. */
-function pivotKindLabel(kind: string) {
-  const label = PIVOT_KIND_LABELS[kind];
-  if (label) {
-    return label;
-  }
-  return (
-    <>
-      DataConnect doesn't have a name for this value yet. Code: <code className="font-mono">{kind}</code>
-    </>
-  );
+/**
+ * A known kind gets its name and no code. An unknown one gets the caller's
+ * neutral sentence (this package does not write it; the console owns it) and
+ * the kind as a code the view labels.
+ */
+export function pivotKindLabel(kind: string, unknownValueSentence: string): { code: string | null; text: string } {
+  const label = Object.hasOwn(PIVOT_KIND_LABELS, kind) ? PIVOT_KIND_LABELS[kind] : undefined;
+  return label ? { code: null, text: label } : { code: kind, text: unknownValueSentence };
 }
 
 function pivotsForSubject(envelope: TimelineEnvelope, subject: TimelineSubject): PivotKind[] {
@@ -139,6 +136,7 @@ export function TimelineDetailView({
   count,
   description,
   breadcrumbs,
+  unknownValueSentence,
   // Slot-named props (`…Content` suffix) so the Fast-Refresh/perf linter
   // recognises them as legitimate JSX-bearing slots rather than accidental
   // inline-JSX props.
@@ -155,6 +153,8 @@ export function TimelineDetailView({
   count?: string;
   description?: React.ReactNode;
   breadcrumbs: { label: string; href?: string }[];
+  /** What to say about a pivot kind this view has no name for; the console supplies the shared sentence. */
+  unknownValueSentence: string;
   beforeTimelineContent?: React.ReactNode;
   metaContent?: React.ReactNode;
 }) {
@@ -195,7 +195,14 @@ export function TimelineDetailView({
                       href={pivotHref(p.kind, pivotId)}
                       key={`${p.kind}:${pivotId}`}
                     >
-                      {pivotKindLabel(p.kind)} <code className="ml-1 font-sans tabular-nums">{pivotId}</code> →
+                      {pivotKindLabel(p.kind, unknownValueSentence).text}
+                      {Object.hasOwn(PIVOT_KIND_LABELS, p.kind) ? null : (
+                        <>
+                          {" "}
+                          Code: <code className="font-mono">{p.kind}</code>
+                        </>
+                      )}{" "}
+                      <code className="ml-1 font-sans tabular-nums">{pivotId}</code> →
                     </Link>
                   ))
                 )
