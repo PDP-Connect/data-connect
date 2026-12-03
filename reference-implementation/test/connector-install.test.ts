@@ -2699,6 +2699,50 @@ test("a repair that never acknowledges its stop is reported as an operator fault
   }
 });
 
+test("a reporter that throws while a repair is stuck does not crash the process or block installs", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-connector-install-"));
+  const uncaught: unknown[] = [];
+  const onUncaught = (error: unknown) => {
+    uncaught.push(error);
+  };
+  const reporterCalls: string[] = [];
+  const hung = deferred();
+  const loggedErrors: unknown[][] = [];
+  const realConsoleError = console.error;
+  console.error = (...args: unknown[]) => {
+    loggedErrors.push(args);
+  };
+  process.on("uncaughtException", onUncaught);
+  try {
+    const service = fixtureService(dataDir, {
+      derivedRepairSettleBoundMs: 40,
+      derivedRepairTimeoutMs: 40,
+      installArtifact: writeProfileInstaller("1.0.0"),
+      onDerivedRepairError: (connectorId) => {
+        reporterCalls.push(connectorId);
+        throw new Error("reporter is down");
+      },
+      repairManifestDerivedState: async () => {
+        // Ignores the abort signal altogether, so the stuck report fires from its timer.
+        await hung.promise;
+      },
+    });
+    await service.install("github", digest);
+    await waitFor(() => reporterCalls.length === 1);
+    await delay(60);
+    assert.deepEqual(uncaught, [], "a throwing reporter must not become an uncaught exception");
+    assert.ok(
+      loggedErrors.some((args) => String(args[0]).includes("Reporting the stuck derived-state repair of github failed")),
+      "the reporter failure is logged"
+    );
+  } finally {
+    hung.resolve();
+    process.off("uncaughtException", onUncaught);
+    console.error = realConsoleError;
+    rmSync(dataDir, { force: true, recursive: true });
+  }
+});
+
 test("sequential updates of the same connector keep their repair order", async () => {
   const dataDir = mkdtempSync(join(tmpdir(), "pdpp-connector-install-"));
   const first = `sha256:${"c".repeat(64)}`;

@@ -1826,7 +1826,12 @@ async function runBoundedRepair(
     // waits for it to settle (storage may be held), but nothing user-facing waits on the chain.
     settleTimer = setTimeout(() => {
       reportedStuck = true;
-      stuck.onStuck(new ConnectorDerivedRepairStuckError(connectorId, stuck.settleBoundMs));
+      // This runs in a timer, outside the promise chain: a reporter that throws would be an uncaught exception.
+      try {
+        stuck.onStuck(new ConnectorDerivedRepairStuckError(connectorId, stuck.settleBoundMs));
+      } catch (reporterError) {
+        console.error(`[connector-install] Reporting the stuck derived-state repair of ${connectorId} failed:`, reporterError);
+      }
     }, stuck.settleBoundMs);
   }, timeoutMs);
   try {
