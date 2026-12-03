@@ -269,7 +269,8 @@ async function repairSqliteConnector(repairs: readonly PendingRepair[], signal?:
   // rows make that pass durable, not resumable mid-stream.
   signal?.throwIfAborted();
   await backfillSqliteRecordSemanticTimesForManifest(
-    manifest as unknown as Parameters<typeof backfillSqliteRecordSemanticTimesForManifest>[0]
+    manifest as unknown as Parameters<typeof backfillSqliteRecordSemanticTimesForManifest>[0],
+    signal ? { signal } : {}
   );
   let recontended = false;
   for (const repair of repairs) {
@@ -280,6 +281,13 @@ async function repairSqliteConnector(repairs: readonly PendingRepair[], signal?:
 }
 
 const repairsInFlight = new Set<string>();
+
+/** How long a stopped round waits for the repair it stopped to reach its next signal check. */
+const DEFAULT_STOP_GRACE_MS = 10_000;
+
+function noop(): void {
+  // Settling is all that matters here.
+}
 
 /**
  * Work through pending column repairs, oldest first, until done or until
@@ -295,9 +303,11 @@ export async function runRecordDerivedRepairRound(
     /**
      * Stops the round. After it aborts no new group starts, a page in flight rolls back before it moves the
      * cursor, and a group that is hung is given up: it is recorded as a failure on its durable row (with the
-     * abort reason and a backoff) and its in-flight key is released, so the maintenance sweep retries it.
+     * abort reason and a backoff). Its in-flight key is released when the repair it left running settles, so the maintenance sweep retries it and a second repair never starts beside it.
      */
     readonly signal?: AbortSignal;
+    /** After the signal aborts, how long to wait for the repair to stop before giving up on it (default 10 s). */
+    readonly stopGraceMs?: number;
   } = {}
 ): Promise<RecordDerivedRepairRoundResult> {
   const deadline = Date.now() + (options.maxDurationMs ?? Number.POSITIVE_INFINITY);
@@ -338,6 +348,11 @@ export async function runRecordDerivedRepairRound(
     }
     for (const key of keys) repairsInFlight.add(key);
     attempted += group.length;
+    // The repair itself, once started. When the round stops it (the signal aborts) the repair is told to stop
+    // and may still be running for a moment; its key is released only when it has settled, not when the round
+    // gives up on it, or a second repair would start on the same data beside it.
+    let repairing: Promise<unknown> | null = null;
+    let repairSettled = false;
     try {
       // The snapshot may be stale by now: another round may have finished
       // the job, and a new publication may have queued a new one. Work only
@@ -348,15 +363,28 @@ export async function runRecordDerivedRepairRound(
         continue;
       }
       const fresh = current as PendingRepair[];
-      const outcome = await abortable(
-        isPostgresStorageBackend()
-          ? repairPostgresStream(fresh[0] as PendingRepair, deadline, options.signal)
-          : repairSqliteConnector(fresh, options.signal),
-        options.signal
+      repairing = isPostgresStorageBackend()
+        ? repairPostgresStream(fresh[0] as PendingRepair, deadline, options.signal)
+        : repairSqliteConnector(fresh, options.signal);
+      repairing.then(
+        () => {
+          repairSettled = true;
+        },
+        () => {
+          repairSettled = true;
+        }
       );
+      const outcome = await abortable(repairing, options.signal);
       if (outcome === "completed") completed += group.length;
       else incomplete = true;
     } catch (error) {
+      if (repairing && options.signal?.aborted) {
+        // Give the repair a moment to reach its next signal check, so the caller's next repair starts after it.
+        await Promise.race([
+          repairing.then(noop, noop),
+          new Promise((settle) => setTimeout(settle, options.stopGraceMs ?? DEFAULT_STOP_GRACE_MS)),
+        ]);
+      }
       if (error instanceof RepairRecontendedError) {
         incomplete = true;
       } else {
@@ -366,7 +394,15 @@ export async function runRecordDerivedRepairRound(
         }
       }
     } finally {
-      for (const key of keys) repairsInFlight.delete(key);
+      const release = () => {
+        for (const key of keys) repairsInFlight.delete(key);
+      };
+      if (repairing && !repairSettled) {
+        // Still running after the round gave up on it: hold the key until it settles.
+        repairing.then(release, release);
+      } else {
+        release();
+      }
     }
   }
   return { attempted, completed, failed, incomplete };
