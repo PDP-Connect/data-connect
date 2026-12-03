@@ -65,7 +65,7 @@ jobs:
             run=true
           else
             changes="$(git diff --name-only HEAD^1 HEAD)"
-            if grep -qE '^(\.github/(workflows/reference-implementation-postgres\.yml|actions/reference-dependencies/action\.yml)|reference-implementation/scripts/test-postgres-private\.sh|reference-implementation/scripts/test-sandboxed\.sh|scripts/test-sandbox/|scripts/ci/postgres-skip-gate)' <<<"$changes"; then
+            if grep -qE '^(\.github/(workflows/reference-implementation-postgres\.yml|actions/(reference-dependencies|pgvector-cache)/action\.yml)|reference-implementation/scripts/test-postgres-private\.sh|reference-implementation/scripts/test-sandboxed\.sh|scripts/test-sandbox/|scripts/ci/postgres-skip-gate)' <<<"$changes"; then
               run=true
             fi
           fi
@@ -103,48 +103,8 @@ jobs:
           node-version: "24.22.1"
           package-manager-cache: false
 
-      - name: Detect PostgreSQL major version
-        id: postgres
-        run: |
-          set -euo pipefail
-          major=$(ls /usr/lib/postgresql | sort -n | tail -1)
-          echo "major=${major}" >> "$GITHUB_OUTPUT"
-          echo "TEST_SANDBOX_PG=${major}" >> "$GITHUB_ENV"
-
-      - name: Restore pgvector package
-        id: pgvector
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/pgvector
-          key: pgvector-v1-ubuntu24.04-${{ runner.arch }}-pg${{ steps.postgres.outputs.major }}
-
       - name: Install PostgreSQL server tools and pgvector
-        env:
-          PGVECTOR_CACHE_HIT: ${{ steps.pgvector.outputs.cache-hit }}
-        run: |
-          set -euo pipefail
-          package="postgresql-${TEST_SANDBOX_PG}-pgvector"
-          if [[ "$PGVECTOR_CACHE_HIT" != true ]] || ! sudo dpkg -i "$RUNNER_TEMP/pgvector/"*.deb; then
-            # The semantic tests need pgvector >= 0.8 (hnsw.iterative_scan).
-            sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
-            sudo apt-get install -y -qq "$package"
-          fi
-          dpkg-query -W "postgresql-${TEST_SANDBOX_PG}" "$package"
-
-      - name: Download pgvector package for caching
-        if: github.event_name == 'push' && matrix.shard == 0 && steps.pgvector.outputs.cache-hit != 'true'
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/pgvector"
-          cd "$RUNNER_TEMP/pgvector"
-          apt-get download "postgresql-${TEST_SANDBOX_PG}-pgvector"
-
-      - name: Save pgvector package
-        if: github.event_name == 'push' && matrix.shard == 0 && steps.pgvector.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/pgvector
-          key: ${{ steps.pgvector.outputs.cache-primary-key }}
+        uses: ./.github/actions/pgvector-cache
 
       - name: Install reference dependencies
         uses: ./.github/actions/reference-dependencies

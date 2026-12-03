@@ -2,7 +2,10 @@ name: Install reference dependencies
 description: Restore npm downloads and installed dependencies for the reference test lanes.
 inputs:
   save:
-    description: Save on a cache miss when this job runs on a push.
+    description: Save on a cache miss during a push or warm workflow dispatch.
+    default: 'false'
+  warm-only:
+    description: Use a lookup-only probe and skip setup on an installed-tree hit.
     default: 'false'
 runs:
   using: composite
@@ -35,6 +38,7 @@ runs:
         path: ${{ steps.runtime.outputs.installed-paths }}
         # All callers use Ubuntu 24.04 for the native packages and Patchright.
         key: node-modules-v5-${{ runner.os }}-ubuntu24.04-node${{ steps.runtime.outputs.node-version }}-${{ hashFiles('package-lock.json', 'connectors/lock.json') }}
+        lookup-only: ${{ inputs.warm-only }}
 
     - name: Restore npm downloads
       id: npm
@@ -55,7 +59,7 @@ runs:
 
     # Rebuild workspace output and run the root postinstall for this checkout.
     - name: Run install lifecycle scripts on a restored tree
-      if: steps.installed.outputs.cache-hit == 'true'
+      if: inputs.warm-only != 'true' && steps.installed.outputs.cache-hit == 'true'
       shell: bash
       run: |
         npm run postinstall
@@ -66,19 +70,20 @@ runs:
         npm --prefix reference-implementation/vendor/cli run build
 
     - name: Install Patchright Chromium before saving
-      if: github.event_name == 'push' && inputs.save == 'true' && steps.installed.outputs.cache-hit != 'true'
+      id: prepare-save
+      if: inputs.save == 'true' && steps.installed.outputs.cache-hit != 'true' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/integration' && inputs.warm-only == 'true'))
       shell: bash
       run: npx --no-install patchright install chromium
 
     - name: Save installed node_modules
-      if: github.event_name == 'push' && inputs.save == 'true' && steps.installed.outputs.cache-hit != 'true'
+      if: steps.prepare-save.outcome == 'success'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.runtime.outputs.installed-paths }}
         key: ${{ steps.installed.outputs.cache-primary-key }}
 
     - name: Save npm downloads
-      if: github.event_name == 'push' && inputs.save == 'true' && steps.installed.outputs.cache-hit != 'true' && steps.npm.outputs.cache-hit != 'true'
+      if: steps.prepare-save.outcome == 'success' && steps.npm.outputs.cache-hit != 'true'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.runtime.outputs.npm-cache }}
