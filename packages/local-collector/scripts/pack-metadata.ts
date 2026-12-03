@@ -64,7 +64,9 @@ export async function npmPackMetadata({
   await Promise.all(preExisting.map((name) => rm(join(cwd, name), { force: true })));
 
   try {
-    await execute("npm", args, { cwd, maxBuffer: 1024 * 1024 });
+    // On Windows npm is `npm.cmd`, which Node refuses to spawn without a shell (and `npm` alone is not found).
+    // The arguments are fixed literals, so the shell sees nothing from outside.
+    await execute("npm", args, { cwd, maxBuffer: 1024 * 1024, shell: process.platform === "win32" });
   } catch (error) {
     throw withCommandOutput(error, "npm", args);
   }
@@ -84,13 +86,13 @@ export async function npmPackMetadata({
     `expected exactly one .tgz in ${cwd} after npm pack, found ${produced.length}: ${JSON.stringify(produced)}`
   );
   const filename = produced[0] as string;
-  const tarballPath = join(cwd, filename);
+  // Relative to `cwd`: GNU tar (the tar first on PATH under Git Bash on Windows) reads `C:\...` as a remote host.
 
   let tarListing: { stdout: string };
   try {
-    tarListing = await execute("tar", ["-tzf", tarballPath], { cwd, maxBuffer: 1024 * 1024 });
+    tarListing = await execute("tar", ["-tzf", filename], { cwd, maxBuffer: 1024 * 1024 });
   } catch (error) {
-    throw withCommandOutput(error, "tar", ["-tzf", tarballPath]);
+    throw withCommandOutput(error, "tar", ["-tzf", filename]);
   }
   // Real npm-packed tarballs always prefix every entry with `package/`;
   // strip it so `files[].path` is package-root-relative, matching the
