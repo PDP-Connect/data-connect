@@ -38,7 +38,7 @@ export const installedGmail = { ...shippedGmail, version: GMAIL_INSTALL_VERSION 
 export function gmailUpdateChangingDerivedInput(version: string): Record<string, unknown> {
   return {
     ...installedGmail,
-    streams: (installedGmail.streams as Record<string, unknown>[]).map((stream) =>
+    streams: ((installedGmail as Record<string, unknown>).streams as Record<string, unknown>[]).map((stream) =>
       stream.name === "threads" ? { ...stream, cursor_field: "first_message_date" } : stream
     ),
     version,
