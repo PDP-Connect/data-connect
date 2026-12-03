@@ -40,20 +40,36 @@ export interface HomeHrefs {
   sources: string;
 }
 
-export interface HomeReads {
+/** The reads only the Apps section needs; Home paints before they finish, so they travel on their own. */
+export interface HomeAppsReads {
   projectedApps?: ProjectedApp[];
   appRegistrations?: AppAccess[];
-  approvals: PendingApproval[];
-  approvalsFailed: boolean;
-  approvalsHaveMore: boolean;
-  grants: GrantSummary[];
   grantsFailed: boolean;
   grantsHaveMore: boolean;
-  /** Services this install's catalog offers, A to Z; the first-run logo row shows the first five. */
-  offeredSources?: { connectorKey: string; displayName: string }[];
   ownerClients: OwnerIssuedClient[];
   ownerClientsFailed: boolean;
   ownerClientsHaveMore: boolean;
+  traces: TraceSummary[];
+  tracesFailed: boolean;
+  tracesHaveMore: boolean;
+}
+
+/**
+ * Where the apps reads stand. "not-read" is not "read, and there are none": nothing may state anything about apps
+ * from it, and the compiler refuses to read apps facts without first checking the tag.
+ */
+export type AppsRead = { status: "not-read" } | { status: "read"; reads: HomeAppsReads };
+
+/** The apps reads have not finished (or not started). */
+export const APPS_NOT_READ: AppsRead = { status: "not-read" };
+
+export interface HomeReads {
+  apps: AppsRead;
+  approvals: PendingApproval[];
+  approvalsFailed: boolean;
+  approvalsHaveMore: boolean;
+  /** Services this install's catalog offers, A to Z; the first-run logo row shows the first five. */
+  offeredSources?: { connectorKey: string; displayName: string }[];
   sourcePage: {
     error?: string;
     hasMore: boolean;
@@ -63,41 +79,7 @@ export interface HomeReads {
   summary: DatasetSummary | null;
   summaryFailed: boolean;
   serverUnreachable?: boolean;
-  traces: TraceSummary[];
-  tracesFailed: boolean;
-  tracesHaveMore: boolean;
 }
-
-/** The reads only the Apps section needs; Home paints before they finish, so they travel on their own. */
-export type HomeAppsReads = Pick<
-  HomeReads,
-  | "appRegistrations"
-  | "grants"
-  | "grantsFailed"
-  | "grantsHaveMore"
-  | "ownerClients"
-  | "ownerClientsFailed"
-  | "ownerClientsHaveMore"
-  | "projectedApps"
-  | "traces"
-  | "tracesFailed"
-  | "tracesHaveMore"
->;
-
-/** Stand-in while the apps reads run. Nothing outside the Apps section may state anything from it; see `needsApps`. */
-export const APPS_NOT_READ: HomeAppsReads = {
-  appRegistrations: [],
-  grants: [],
-  grantsFailed: false,
-  grantsHaveMore: false,
-  ownerClients: [],
-  ownerClientsFailed: false,
-  ownerClientsHaveMore: false,
-  projectedApps: [],
-  traces: [],
-  tracesFailed: false,
-  tracesHaveMore: false,
-};
 
 export interface HomeSourceRow {
   href: string;
@@ -158,16 +140,18 @@ export function sourcesEmptyLine(input: { needingSources: readonly { name: strin
   return "The rest are not active.";
 }
 
+export type HomeAppsState = "not-read" | "failed" | "empty" | "some";
+
 export interface HomeData {
   addSourceHref: string;
   activeTokenCount: number;
   allAppsHref: string;
   allAppsLink: string | null;
   allTokensLink: boolean;
-  appError: boolean;
   apps: HomeAppRow[];
-  appsEmpty: boolean;
   appsHref: string;
+  /** What the apps reads say: not read yet, failed, read and empty, or read and something to show. */
+  appsState: HomeAppsState;
   dataSourceCount: string | null;
   dataSourceError: boolean;
   partialSourceCount: number | null;
@@ -366,8 +350,10 @@ function counted(value: number, one: string, many: string): string {
 export function buildHomeViewModel(input: HomeInputs): HomeData {
   const sourceReadFailed = input.sourcePage.kind === "error";
   const preparedSources = sourceReadFailed ? [] : prepareSources(input.sourcePage.sources, input.now, input.hrefs, input.offset ?? undefined);
-  const appGroups = input.projectedApps ?? groupGrantAccessByApp(input.appRegistrations ?? [], input.now.getTime());
-  const knownNames = appNamesByClientId([], input.ownerClientsFailed ? [] : input.ownerClients);
+  const reads = input.apps.status === "read" ? input.apps.reads : null;
+  const appGroups = reads === null ? [] : reads.projectedApps ?? groupGrantAccessByApp(reads.appRegistrations ?? [], input.now.getTime());
+  const ownerClients = reads === null || reads.ownerClientsFailed ? [] : reads.ownerClients;
+  const knownNames = appNamesByClientId([], ownerClients);
   for (const app of appGroups) {
     for (const id of app.clientIds) {
       knownNames.set(id, app.name);
@@ -405,7 +391,7 @@ export function buildHomeViewModel(input: HomeInputs): HomeData {
   const dataSources = sortedDataSources.slice(0, HOME_SOURCE_LIMIT);
   const syncingSources = activeSources.filter((source) => source.status.row === 11);
   const sourceReadComplete = input.sourcePage.kind === "ok" && !input.sourcePage.hasMore;
-  const apps = input.grantsFailed ? [] : appGroups
+  const apps = reads === null || reads.grantsFailed ? [] : appGroups
     .filter((app) => app.state === "reading").map((app) => {
       const access = appAccessLines(app);
       const endSoon = appAccessEndingSoon(app, input.clock, input.now.getTime());
@@ -413,24 +399,26 @@ export function buildHomeViewModel(input: HomeInputs): HomeData {
         href: input.hrefs.grant(app.hrefId),
         id: app.hrefId,
         name: app.name,
-        reads: input.projectedApps ? appReadsPhrase(app) : access.length === 1 ? access[0]! : appReadableSourceCount(appConnectionIds(app).size),
-        lastRead: input.projectedApps && app.lastRead ? formatAppLastRead(app.lastRead, input.now.getTime()) : relativeWhen(app.lastRead, input.now),
+        reads: reads?.projectedApps ? appReadsPhrase(app) : access.length === 1 ? access[0]! : appReadableSourceCount(appConnectionIds(app).size),
+        lastRead: reads?.projectedApps && app.lastRead ? formatAppLastRead(app.lastRead, input.now.getTime()) : relativeWhen(app.lastRead, input.now),
         ...(endSoon ? { endSoon } : {}),
       };
     });
-  const activeTokenCount = input.ownerClients.reduce((sum, client) => sum + Math.max(0, client.active_token_count), 0);
+  const activeTokenCount = (reads?.ownerClients ?? []).reduce((sum, client) => sum + Math.max(0, client.active_token_count), 0);
   // More owner-made clients than one page is not a failure: show what was read
   // and link to the full list instead of a count that may be short.
-  const tokenReadIncomplete = input.ownerClientsFailed || input.ownerClientsHaveMore;
-  const appError = input.grantsFailed || input.tracesFailed || input.ownerClientsFailed;
+  const tokenReadIncomplete = reads !== null && (reads.ownerClientsFailed || reads.ownerClientsHaveMore);
+  const appError = reads !== null && (reads.grantsFailed || reads.tracesFailed || reads.ownerClientsFailed);
   // More Activity rows do not make the app-access list incomplete.
   const appsEmpty =
+    reads !== null &&
     apps.length === 0 &&
     activeTokenCount === 0 &&
-    !input.grantsFailed &&
-    !input.grantsHaveMore &&
-    !input.tracesFailed &&
+    !reads.grantsFailed &&
+    !reads.grantsHaveMore &&
+    !reads.tracesFailed &&
     !tokenReadIncomplete;
+  const appsState: HomeAppsState = reads === null ? "not-read" : appError ? "failed" : appsEmpty ? "empty" : "some";
   const needsReadFailed = input.approvalsFailed;
   const needsReadIncomplete = needsReadFailed || input.approvalsHaveMore;
   const firstRun =
@@ -438,11 +426,12 @@ export function buildHomeViewModel(input: HomeInputs): HomeData {
     preparedSources.length === 0 &&
     needs.length === 0 &&
     !needsReadIncomplete &&
+    reads !== null &&
     apps.length === 0 &&
     activeTokenCount === 0 &&
     !appError &&
-    !input.grantsHaveMore &&
-    !input.tracesHaveMore;
+    !reads.grantsHaveMore &&
+    !reads.tracesHaveMore;
   // A confirmed empty source list gets the add action on Today unless something needs attention.
   const noSources =
     !firstRun && sourceReadComplete && preparedSources.length === 0 && needs.length === 0 && !needsReadIncomplete;
@@ -504,12 +493,11 @@ export function buildHomeViewModel(input: HomeInputs): HomeData {
   return {
     activeTokenCount: tokenReadIncomplete ? 0 : activeTokenCount,
     allAppsHref: input.hrefs.grants,
-    allAppsLink: !input.grantsFailed && (input.grantsHaveMore || apps.length > HOME_APP_LIMIT)
-      ? homeAllApps(input.grantsHaveMore ? null : apps.length) : null,
-    allTokensLink: !input.ownerClientsFailed && input.ownerClientsHaveMore,
-    appError,
+    allAppsLink: reads !== null && !reads.grantsFailed && (reads.grantsHaveMore || apps.length > HOME_APP_LIMIT)
+      ? homeAllApps(reads.grantsHaveMore ? null : apps.length) : null,
+    allTokensLink: reads !== null && !reads.ownerClientsFailed && reads.ownerClientsHaveMore,
     apps,
-    appsEmpty,
+    appsState,
     appsHref: input.hrefs.connect,
     dataSourceCount,
     dataSourceError: sourceReadFailed,
