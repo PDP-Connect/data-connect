@@ -20,9 +20,11 @@ import { DAY_COOKIE, TIME_ZONE_COOKIE, personOffsetAt, reportedPersonClock } fro
 import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { parseConnectorSummaryPageState } from "./components/connector-summary-pager.ts";
-import { StandingOverview } from "./components/views/standing-overview.tsx";
+import { AppsBlock, AppsPending, StandingOverview } from "./components/views/standing-overview.tsx";
 import {
   buildHomeViewModel,
+  APPS_NOT_READ,
+  type HomeAppsReads,
   type HomeHrefs,
   type HomeInputs,
   type HomeReads,
@@ -90,15 +92,43 @@ function listFallback<T>(): ListResponse<T> {
   return { data: [], has_more: false, object: "list" };
 }
 
-async function loadHomeInputs(params: Record<string, string | string[] | undefined>): Promise<HomeInputs> {
+/** Everything the Apps section shows. Home paints before these finish, so they are read on their own. */
+async function readHomeApps(
+  ds: typeof liveDashboardDataSource,
+  approvals: Promise<ListResponse<PendingApproval>>,
+): Promise<HomeAppsReads> {
+  // One read each: loadApps takes the access list and approvals this page already started.
+  const appAccess = listAppAccess();
+  const [grants, traces, ownerClients, projectedApps] = await Promise.all([
+    safeRead("grants", () => appAccess, listFallback<AppAccess>()),
+    safeRead("traces", () => ds.listTraces({ limit: 6 }), listFallback<TraceSummary>()),
+    safeRead("owner_clients", () => listOwnerIssuedClients(), listFallback<OwnerIssuedClient>()),
+    safeRead("apps", async () => (await loadApps(undefined, { appAccess, approvals })).apps, [] as ProjectedApp[]),
+  ]);
+  return {
+    appRegistrations: grants.value.data,
+    grants: [],
+    grantsFailed: grants.issue !== null || projectedApps.issue !== null,
+    grantsHaveMore: grants.value.has_more,
+    ownerClients: ownerClients.value.data,
+    ownerClientsFailed: ownerClients.issue !== null,
+    ownerClientsHaveMore: ownerClients.value.has_more,
+    projectedApps: projectedApps.value,
+    traces: traces.value.data,
+    tracesFailed: traces.issue !== null,
+    tracesHaveMore: traces.value.has_more,
+  };
+}
+
+async function loadHomeInputs(params: Record<string, string | string[] | undefined>): Promise<{ inputs: HomeInputs; apps: Promise<HomeAppsReads> }> {
   const ds = liveDashboardDataSource;
   const pageState = parseConnectorSummaryPageState(params);
-  const [summary, grants, traces, approvals, ownerClients, sourcePage, projectedApps] = await Promise.all([
+  const approvalsRead = ds.listPendingApprovals();
+  // Started with the reads below, awaited only where a statement needs it.
+  const apps = readHomeApps(ds, approvalsRead);
+  const [summary, approvals, sourcePage] = await Promise.all([
     safeRead<DatasetSummary | null>("dataset_summary", () => ds.getDatasetSummary(), null),
-    safeRead("grants", () => listAppAccess(), listFallback<AppAccess>()),
-    safeRead("traces", () => ds.listTraces({ limit: 6 }), listFallback<TraceSummary>()),
-    safeRead("approvals", () => ds.listPendingApprovals(), listFallback<PendingApproval>()),
-    safeRead("owner_clients", () => listOwnerIssuedClients(), listFallback<OwnerIssuedClient>()),
+    safeRead("approvals", () => approvalsRead, listFallback<PendingApproval>()),
     safeRead(
       "source_page",
       () =>
@@ -107,7 +137,6 @@ async function loadHomeInputs(params: Record<string, string | string[] | undefin
         ),
       { kind: "error" as const, message: "Could not load this page." },
     ),
-    safeRead("apps", async () => (await loadApps()).apps, [] as ProjectedApp[]),
   ]);
 
   const sourceResult = sourcePage.value;
@@ -127,31 +156,24 @@ async function loadHomeInputs(params: Record<string, string | string[] | undefin
         };
 
   const reads: HomeReads = {
+    ...APPS_NOT_READ,
     approvals: approvals.value.data,
     approvalsFailed: approvals.issue !== null,
     approvalsHaveMore: approvals.value.has_more,
-    grants: [],
-    appRegistrations: grants.value.data,
-    projectedApps: projectedApps.value,
-    grantsFailed: grants.issue !== null || projectedApps.issue !== null,
-    grantsHaveMore: grants.value.has_more,
-    ownerClients: ownerClients.value.data,
-    ownerClientsFailed: ownerClients.issue !== null,
-    ownerClientsHaveMore: ownerClients.value.has_more,
     sourcePage: sourceRead,
     summary: summary.value,
     summaryFailed: summary.issue !== null,
-    serverUnreachable: summary.unreachable === true && grants.unreachable === true && approvals.unreachable === true,
-    traces: traces.value.data,
-    tracesFailed: traces.issue !== null,
-    tracesHaveMore: traces.value.has_more,
+    serverUnreachable: summary.unreachable === true && approvals.unreachable === true && sourcePage.unreachable === true,
   };
 
   return {
-    ...reads,
-    hrefs: HREFS,
-    now: new Date(),
-    reloadHref: reloadHref(params),
+    apps,
+    inputs: {
+      ...reads,
+      hrefs: HREFS,
+      now: new Date(),
+      reloadHref: reloadHref(params),
+    },
   };
 }
 
@@ -171,6 +193,11 @@ async function HomeRecentRecords({ timeline, sources, hiddenKinds, now, timezone
   const kindSentences = recent.value.length === 0 ? undefined : (await safeRead("kind_names", async () =>
     kindSentencesFor(await liveDashboardDataSource.listConnectorManifests(), recent.value), new Map<string, string>())).value;
   return <NewRecords entries={recent.value} failed={recent.issue !== null} hiddenKinds={hiddenKinds} kindSentences={kindSentences} now={now} sources={historySourcesOf(sources)} timezoneOffset={timezoneOffset} timeZone={timeZone} />;
+}
+
+/** The Apps section, rendered once its reads finish. Home's first paint does not wait for it. */
+async function HomeApps({ apps, inputs, offset, clock }: { apps: Promise<HomeAppsReads>; inputs: HomeInputs; offset: number | null; clock: ReturnType<typeof reportedPersonClock> }) {
+  return <AppsBlock data={buildHomeViewModel({ ...inputs, ...(await apps), offset, clock })} />;
 }
 
 async function HomeOfferedSources() {
@@ -198,11 +225,11 @@ export default async function DashboardPage({
     if (demo) {
       const { buildDemoInputs, isDemoScenario } = await import("./components/views/standing-demo-data.ts");
       const scenario = isDemoScenario(demo) ? demo : "calm";
-      return { inputs: buildDemoInputs(scenario, HREFS), notice: `Seeded demo · ${scenario} state · fictional data` };
+      return { inputs: buildDemoInputs(scenario, HREFS), notice: `Seeded demo · ${scenario} state · fictional data`, apps: null };
     }
-    return { inputs: await loadHomeInputs(params), notice: undefined };
+    return { ...(await loadHomeInputs(params)), notice: undefined };
   })();
-  const [{ inputs, notice }, origin, cookieStore] = await Promise.all([
+  const [{ inputs: standingInputs, notice, apps: appsRead }, origin, cookieStore] = await Promise.all([
     contextRead,
     (async () => {
       try {
@@ -215,9 +242,16 @@ export default async function DashboardPage({
     cookies(),
   ]);
   const clock = reportedPersonClock(cookieStore.get(DAY_COOKIE)?.value, cookieStore.get(TIME_ZONE_COOKIE)?.value);
-  const offset = clock ? personOffsetAt(inputs.now.getTime(), clock) : null;
+  const offset = clock ? personOffsetAt(standingInputs.now.getTime(), clock) : null;
   const timezoneOffset = offset === null ? null : -offset;
-  const data = buildHomeViewModel({ ...inputs, offset, clock });
+  let inputs = standingInputs;
+  let data = buildHomeViewModel({ ...inputs, offset, clock });
+  // Apps arrive after the first paint unless what Home says about first run or setup depends on them.
+  const appsAfterPaint = appsRead !== null && !data.needsApps;
+  if (appsRead !== null && !appsAfterPaint) {
+    inputs = { ...inputs, ...(await appsRead) };
+    data = buildHomeViewModel({ ...inputs, offset, clock });
+  }
   const host = stripScheme(origin);
   const skipped = cookieStore.get("dc-setup-skipped")?.value === "1";
   const setup = !skipped && needsHomeSetup({
@@ -244,7 +278,7 @@ export default async function DashboardPage({
   return (
     <RecordroomShellWithPalette host={host}>
       <DayCut />
-      {setup ? <HomeSetup data={data} offeredSourcesSlot={demo ? undefined : <Suspense fallback={null}><HomeOfferedSources /></Suspense>} /> : <StandingOverview data={data} notice={notice} recordsSlot={recordsSlot} hiddenTodayKinds={today.hiddenTodayKinds} todayChoicesUnavailable={today.todayChoicesUnavailable} now={inputs.now.getTime()} timezoneOffset={timezoneOffset} />}
+      {setup ? <HomeSetup data={data} offeredSourcesSlot={demo ? undefined : <Suspense fallback={null}><HomeOfferedSources /></Suspense>} /> : <StandingOverview data={data} notice={notice} recordsSlot={recordsSlot} appsSlot={appsAfterPaint ? <Suspense fallback={<AppsPending appsHref={data.appsHref} />}><HomeApps apps={appsRead} inputs={inputs} offset={offset} clock={clock} /></Suspense> : undefined} hiddenTodayKinds={today.hiddenTodayKinds} todayChoicesUnavailable={today.todayChoicesUnavailable} now={inputs.now.getTime()} timezoneOffset={timezoneOffset} />}
     </RecordroomShellWithPalette>
   );
 }

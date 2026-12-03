@@ -68,6 +68,37 @@ export interface HomeReads {
   tracesHaveMore: boolean;
 }
 
+/** The reads only the Apps section needs; Home paints before they finish, so they travel on their own. */
+export type HomeAppsReads = Pick<
+  HomeReads,
+  | "appRegistrations"
+  | "grants"
+  | "grantsFailed"
+  | "grantsHaveMore"
+  | "ownerClients"
+  | "ownerClientsFailed"
+  | "ownerClientsHaveMore"
+  | "projectedApps"
+  | "traces"
+  | "tracesFailed"
+  | "tracesHaveMore"
+>;
+
+/** Stand-in while the apps reads run. Nothing outside the Apps section may state anything from it; see `needsApps`. */
+export const APPS_NOT_READ: HomeAppsReads = {
+  appRegistrations: [],
+  grants: [],
+  grantsFailed: false,
+  grantsHaveMore: false,
+  ownerClients: [],
+  ownerClientsFailed: false,
+  ownerClientsHaveMore: false,
+  projectedApps: [],
+  traces: [],
+  tracesFailed: false,
+  tracesHaveMore: false,
+};
+
 export interface HomeSourceRow {
   href: string;
   id: string;
@@ -150,6 +181,11 @@ export interface HomeData {
   needingSources: HomeSourceRow[];
   setupSourceCount: number;
   needsVisible: boolean;
+  /**
+   * True when what Home says about first run, setup or an empty install depends on the apps reads: no data source
+   * is shown. Otherwise those statements cannot depend on apps, and the Apps section may arrive after the first paint.
+   */
+  needsApps: boolean;
   noSources: boolean;
   /** "34 data sources · 22 synced today": the one line that replaces the sources list while something needs the person. Counts only what was read in full. */
   sourcesSummary: string | null;
@@ -488,6 +524,7 @@ export function buildHomeViewModel(input: HomeInputs): HomeData {
     needingSources,
     setupSourceCount: sortedDataSources.length + needingSources.length,
     needsVisible: needs.length > 0 || needsReadIncomplete,
+    needsApps: sourceReadFailed || preparedSources.length === 0,
     noSources,
     sourcesSummary: sourceReadComplete
       ? homeSourcesSummary(preparedSources.length, syncedTodayCount)

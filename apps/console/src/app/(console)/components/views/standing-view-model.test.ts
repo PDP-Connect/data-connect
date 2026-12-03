@@ -23,6 +23,7 @@ import { joinHuman } from "../../lib/join-human.ts";
 import { ADD_SOURCE_INTRO } from "./home-copy.ts";
 import { buildDemoInputs, type DemoScenario } from "./standing-demo-data.ts";
 import {
+  APPS_NOT_READ,
   buildHomeViewModel,
   grantReads,
   type HomeHrefs,
@@ -1486,6 +1487,11 @@ test("a source that needs you on a later page of the read is in Needs you, not l
   assert.equal(data.needsVisible, true);
   assert.equal(data.needs[0]?.name, "Late one");
   assert.notEqual(data.title, "Nothing needs you");
+  // The count comes from every source the fold read, not from the first page's length.
+  assert.equal(data.needingSources.length, 1);
+  assert.equal(data.needingSources[0]?.name, "Late one");
+  assert.match(data.sourcesSummary ?? "", /^2 data sources/);
+  assert.equal(data.dataSourceCount, "2");
   // A read cut short never says nothing needs the person.
   const cut = buildHomeViewModel(base({ sourcePage: { hasMore: true, kind: "ok", sources: [statusSource(20, "Fine one")] } }));
   assert.notEqual(cut.title, "Nothing needs you");
@@ -1519,4 +1525,22 @@ test("Home and Apps show active service access and omit removed connections", as
   const projectedApps = groupGrantAccessByApp([{ ...registration, sources: [removed] }], NOW.getTime(), [], inventory);
   assert.equal(projectedApps[0]?.status, "Removed");
   assert.equal(buildHomeViewModel({ ...inputs, projectedApps }).apps.length, 0);
+});
+
+test("Home waits for the apps reads only when no data source is shown", () => {
+  const some = buildHomeViewModel(base({ sourcePage: { hasMore: false, kind: "ok", sources: [statusSource(20, "Fine one")] } }));
+  assert.equal(some.needsApps, false);
+  assert.equal(some.firstRun, false);
+  assert.equal(some.noSources, false);
+  assert.equal(buildHomeViewModel(base({ sourcePage: { hasMore: false, kind: "ok", sources: [] } })).needsApps, true);
+  assert.equal(buildHomeViewModel(base({ sourcePage: { hasMore: false, kind: "error", sources: [] } })).needsApps, true);
+});
+
+test("the stand-in for unread apps changes nothing Home says about sources, needs or its title", () => {
+  const sources = [statusSource(20, "Fine one"), statusSource(4, "Late one")];
+  const withApps = buildHomeViewModel(base({ sourcePage: { hasMore: false, kind: "ok", sources }, grants: [grant("a", "Atlas")] }));
+  const standIn = buildHomeViewModel(base({ ...APPS_NOT_READ, sourcePage: { hasMore: false, kind: "ok", sources } }));
+  for (const key of ["title", "subtitle", "needs", "dataSources", "sourcesSummary", "firstRun", "noSources", "needsVisible", "recordCount"] as const) {
+    assert.deepEqual(standIn[key], withApps[key], key);
+  }
 });
