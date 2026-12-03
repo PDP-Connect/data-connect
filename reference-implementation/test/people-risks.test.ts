@@ -53,6 +53,7 @@ import { COLLECTOR_PROTOCOL_VERSION } from "../server/collector-protocol.ts";
 import { issueOwnerToken } from "../server/auth.ts";
 import { createOwnerPasswordVerifier } from "../server/owner-password-verifier.ts";
 import { createPeopleStore } from "../server/stores/people-store.ts";
+import { createConnectorInstanceConfigStore } from "../server/stores/connector-instance-config-store.ts";
 
 
 let world: PeopleWorld;
@@ -1695,6 +1696,93 @@ test("an enrollment code made by one member cannot be redeemed under another mem
 	assert.ok(aDevices.includes("laptop-enroll-guard"), "the computer attached to A");
 	const bAfter = await (await fetch(`${world.asUrl}/_ref/device-exporters`, { headers: { Accept: "application/json", Cookie: B().sessionCookie } })).text();
 	assert.ok(!bAfter.includes("laptop-enroll-guard"), "and not to B");
+});
+
+// Technical-pages gate. Each test reads the exact field the technical page prints,
+// as someone other than the person it belongs to.
+
+test("the web-push subscription list, which sets the push count, holds only the signed-in person's subscriptions", async () => {
+	const a = actAs(world, personActor(world, "A"));
+	const aEndpoint = "https://push.example.invalid/sub/gate-a-private-browser";
+	const bEndpoint = "https://push.example.invalid/sub/gate-b-private-browser";
+	const keys = { auth: "fixture-auth", p256dh: "fixture-key" };
+	assert.equal((await a.as("/_ref/web-push/subscriptions", { method: "POST", body: { subscription: { endpoint: aEndpoint, keys } } })).status, 201, "control: A registers a browser");
+	const aBefore = await a.as("/_ref/web-push/subscriptions");
+	assert.equal(aBefore.status, 200);
+	const aCount = (aBefore.body as { data: unknown[] }).data.length;
+	assert.ok(aCount > 0 && aBefore.text.includes(aEndpoint), "control: A has their own subscription");
+	const registered = await asB().as("/_ref/web-push/subscriptions", {
+		method: "POST", body: { subscription: { endpoint: bEndpoint, keys } },
+	});
+	assert.equal(registered.status, 201, "control: B registers a browser");
+	try {
+		const aAfter = await a.as("/_ref/web-push/subscriptions");
+		const bList = await asB().as("/_ref/web-push/subscriptions");
+		const bRows = (bList.body as { data: { endpoint?: string }[] }).data;
+		assert.equal((aAfter.body as { data: unknown[] }).data.length, aCount, "A's push count must not grow with B's browsers");
+		assert.ok(bList.text.includes(bEndpoint) && bRows.length >= 1, "control: B sees their own browser");
+		for (const [name, text] of [["A", aAfter.text], ["B", bList.text]] as const) {
+			const other = name === "A" ? [bEndpoint, B().subject] : [aEndpoint, A().subject];
+			assert.deepEqual(other.filter((needle) => text.includes(needle)), [], `${name}'s subscription list names the other person's browser or id`);
+		}
+	} finally {
+		await asB().as("/_ref/web-push/subscriptions", { method: "DELETE", body: { endpoint: bEndpoint } });
+		await a.as("/_ref/web-push/subscriptions", { method: "DELETE", body: { endpoint: aEndpoint } });
+	}
+});
+
+test("the setting history, which prints set_by and confirmed_by, is readable only by the person who owns the connection", async () => {
+	const { readers } = await memberComputerFixture();
+	const member = B();
+	const store = createConnectorInstanceConfigStore();
+	const proposed = await store.propose({
+		baseEpoch: 1, baseRevision: 0, connectorInstanceId: member.connectionId,
+		config: { gate_marker: "set-by-b" },
+		provenance: { isExplicit: true, origin: "owner", setAt: new Date().toISOString(), setBy: member.subject, sourceOfChange: "people gate test" },
+	});
+	await store.confirm({ authenticatedOwnerSubjectId: member.subject, confirmedAt: new Date().toISOString(), connectorInstanceId: member.connectionId, revision: proposed.revision });
+	const own = await actAs(world, credentialActor("B", member.subject, "owner_token")).rs(`/v1/owner/connections/${member.connectionId}/config/revisions`);
+	assert.equal(own.status, 200, `control: B reads their own setting history: ${own.text.slice(0, 200)}`);
+	assert.ok(own.text.includes(member.subject), "control: the history carries set_by and confirmed_by");
+	for (const reader of readers) {
+		for (const path of [`/v1/owner/connections/${member.connectionId}/config/revisions`, `/v1/owner/connections/${member.connectionId}/config`]) {
+			// biome-ignore lint/performance/noAwaitInLoops: two readers, two paths, in order.
+			const reply = await fetch(`${world.rsUrl}${path}`, { headers: { Accept: "application/json", Authorization: `Bearer ${reader.token}` } });
+			const text = await reply.text();
+			assert.ok(reply.status >= 400, `${reader.name} must be refused ${path} (got ${reply.status})`);
+			assert.deepEqual([member.subject, "set-by-b", "people gate test"].filter((needle) => text.includes(needle)), [], `${reader.name} sees B's set_by, confirmed_by or settings in ${path}`);
+		}
+	}
+});
+
+test("the activity trail, which prints the actor, names another person's app or account to no one but that person", async () => {
+	const { readers, computer } = await memberComputerFixture();
+	const member = B();
+	const runId = "run_gate_actor_b";
+	const traceId = "trace_gate_actor_b";
+	const bootEpoch = "00000000-0000-4000-8000-0000000000b2";
+	const actors = [{ type: "owner", id: member.subject }, { type: "device", id: computer.deviceId }];
+	for (const [index, actor] of actors.entries()) {
+		await emitSpineEvent({
+			actor_id: actor.id, actor_type: actor.type, trace_id: traceId,
+			data: { boot_epoch: bootEpoch, connection_id: member.connectionId, connector_instance_id: member.connectionId, seq: index + 1 },
+			event_id: `evt_${runId}_${index}`, event_type: index === 0 ? "run.started" : "run.completed", object_id: runId, object_type: "run", run_id: runId, status: index === 0 ? "started" : "succeeded",
+		});
+	}
+	const markers = actors.map((actor) => actor.id);
+	const paths = ["/_ref/traces", `/_ref/traces/${traceId}`, "/_ref/runs", `/_ref/runs/${runId}`, `/_ref/runs/${runId}/timeline`];
+	const own = await Promise.all(paths.map((path) => fetch(`${world.asUrl}${path}`, { headers: { Accept: "application/json", Cookie: member.sessionCookie } }).then(async (reply) => ({ path, status: reply.status, text: await reply.text() }))));
+	assert.ok(own.some((reply) => reply.status === 200 && markers.every((marker) => reply.text.includes(marker))), `control: B's own trail names the actors: ${JSON.stringify(own.map((reply) => [reply.path, reply.status]))}`);
+	const leaks: string[] = [];
+	for (const reader of readers) {
+		for (const path of paths) {
+			// biome-ignore lint/performance/noAwaitInLoops: see above.
+			const reply = await fetch(`${world.asUrl}${path}`, { headers: { Accept: "application/json", Cookie: reader.cookie } });
+			const text = await reply.text();
+			for (const marker of markers) if (text.includes(marker)) leaks.push(`${reader.name} read the actor ${marker} from ${path} (${reply.status})`);
+		}
+	}
+	assert.deepEqual(leaks, []);
 });
 
 registerCompletenessCheck("people-risks.test.ts");
