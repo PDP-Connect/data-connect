@@ -139,8 +139,38 @@ export type WebPushConfig =
       privateKey: string | null;
       publicKey: string | null;
       subject: string;
+      unavailableCause: WebPushUnavailableCause;
       unavailableReason: string;
     };
+
+/**
+ * Why the server cannot send Web Push, as a stable code the console maps to
+ * owner-facing copy. `unavailableReason` is the operator message for the same
+ * cause, taken from `WEB_PUSH_UNAVAILABLE_REASONS` so the two never disagree.
+ */
+export type WebPushUnavailableCause =
+  | "incomplete_override"
+  | "no_encryption_key"
+  | "not_configured"
+  | "stored_keys_unreadable";
+
+export const WEB_PUSH_UNAVAILABLE_REASONS: Readonly<Record<WebPushUnavailableCause, string>> = {
+  incomplete_override: "Only one of PDPP_WEB_PUSH_VAPID_PUBLIC_KEY and PDPP_WEB_PUSH_VAPID_PRIVATE_KEY is set",
+  no_encryption_key: "No credential encryption key is set, so the server cannot store its web push keys",
+  not_configured: "VAPID public/private keys are not configured",
+  stored_keys_unreadable: "The stored web push key pair could not be read",
+};
+
+export function unavailableWebPushConfig(cause: WebPushUnavailableCause, subject: string): WebPushConfig {
+  return {
+    enabled: false,
+    privateKey: null,
+    publicKey: null,
+    subject,
+    unavailableCause: cause,
+    unavailableReason: WEB_PUSH_UNAVAILABLE_REASONS[cause],
+  };
+}
 
 /** The `console`-shaped sink each fanout logs transport warnings through. */
 interface WebPushLog {
@@ -240,13 +270,7 @@ export function resolveWebPushConfig(env: NodeJS.ProcessEnv = process.env): WebP
       unavailableReason: null,
     };
   }
-  return {
-    enabled: false,
-    privateKey: privateKey || null,
-    publicKey: publicKey || null,
-    subject,
-    unavailableReason: "VAPID public/private keys are not configured",
-  };
+  return unavailableWebPushConfig(publicKey || privateKey ? "incomplete_override" : "not_configured", subject);
 }
 
 function redactEndpoint(endpoint: string | null | undefined): string | null {
