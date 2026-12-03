@@ -62,6 +62,7 @@ export function gateScan(outbox: LocalDeviceOutbox, key: ScanProgressKey, run: S
     return { action: "resume", cursors: row.cursors };
   }
   if (run.batchLimit > row.batchLimit) {
+    outbox.clearScanProgress(key);
     return { action: "fresh" };
   }
   return { action: "blocked" };
@@ -69,7 +70,11 @@ export function gateScan(outbox: LocalDeviceOutbox, key: ScanProgressKey, run: S
 
 export type ScanOutcome =
   /** The run stopped at its budget. `partialCursors` are the STATE it received, `{}` if none can be trusted. */
-  | { readonly kind: "budget"; readonly partialCursors: Readonly<Record<string, unknown>> }
+  | {
+      readonly kind: "budget";
+      readonly partialCursors: Readonly<Record<string, unknown>>;
+      readonly history?: readonly string[];
+    }
   /** The run finished its scan within budget. */
   | { readonly kind: "success" };
 
@@ -84,9 +89,13 @@ export function recordScanOutcome(
     outbox.clearScanProgress(key);
     return;
   }
-  outbox.saveScanProgress(key, {
-    basis: run.basis,
-    batchLimit: run.batchLimit,
-    cursors: run.resumable ? outcome.partialCursors : {},
-  });
+  outbox.saveScanProgress(
+    key,
+    {
+      basis: run.basis,
+      batchLimit: run.batchLimit,
+      cursors: run.resumable ? outcome.partialCursors : {},
+    },
+    outcome.history
+  );
 }

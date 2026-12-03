@@ -724,19 +724,53 @@ export class LocalDeviceOutbox {
 
   saveScanProgress(
     key: { scope: string; sourceInstanceId: string },
-    progress: { basis: string; batchLimit: number; cursors: Readonly<Record<string, unknown>> }
+    progress: { basis: string; batchLimit: number; cursors: Readonly<Record<string, unknown>> },
+    history: readonly string[] = []
   ): void {
-    this.#db
-      .prepare(
-        "INSERT OR REPLACE INTO local_device_scan_progress (source_instance_id, scope, basis, batch_limit, cursors_json) VALUES (?, ?, ?, ?, ?)"
-      )
-      .run(key.sourceInstanceId, key.scope, progress.basis, progress.batchLimit, JSON.stringify(progress.cursors));
+    this.#db.exec("BEGIN IMMEDIATE");
+    try {
+      this.#db
+        .prepare(
+          "INSERT OR REPLACE INTO local_device_scan_progress (source_instance_id, scope, basis, batch_limit, cursors_json) VALUES (?, ?, ?, ?, ?)"
+        )
+        .run(key.sourceInstanceId, key.scope, progress.basis, progress.batchLimit, JSON.stringify(progress.cursors));
+      this.#db
+        .prepare(
+          "INSERT OR REPLACE INTO local_device_scan_history (source_instance_id, scope, positions_json) VALUES (?, ?, ?)"
+        )
+        .run(key.sourceInstanceId, key.scope, JSON.stringify(history));
+      this.#db.exec("COMMIT");
+    } catch (error) {
+      this.#db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  readScanHistory(key: { scope: string; sourceInstanceId: string }): string[] {
+    const row = this.#db
+      .prepare("SELECT positions_json FROM local_device_scan_history WHERE source_instance_id = ? AND scope = ?")
+      .get(key.sourceInstanceId, key.scope);
+    if (!isRecord(row) || typeof row.positions_json !== "string") {
+      return [];
+    }
+    const value: unknown = JSON.parse(row.positions_json);
+    return Array.isArray(value) && value.every((item) => typeof item === "string") ? value : [];
   }
 
   clearScanProgress(key: { scope: string; sourceInstanceId: string }): void {
-    this.#db
-      .prepare("DELETE FROM local_device_scan_progress WHERE source_instance_id = ? AND scope = ?")
-      .run(key.sourceInstanceId, key.scope);
+    this.#db.exec("BEGIN IMMEDIATE");
+    try {
+      this.#db
+        .prepare("DELETE FROM local_device_scan_history WHERE source_instance_id = ? AND scope = ?")
+        .run(key.sourceInstanceId, key.scope);
+      this.#db
+        .prepare("DELETE FROM local_device_scan_progress WHERE source_instance_id = ? AND scope = ?")
+        .run(key.sourceInstanceId, key.scope);
+      this.#db.exec("COMMIT");
+    } catch (error) {
+      this.#db.exec("ROLLBACK");
+      throw error;
+    }
   }
 
   deleteSucceeded(id: string): boolean {
@@ -1672,6 +1706,12 @@ export class LocalDeviceOutbox {
    */
   #applyScanResumeTable(): void {
     this.#db.exec(`
+      CREATE TABLE IF NOT EXISTS local_device_scan_history (
+        source_instance_id TEXT NOT NULL,
+        scope TEXT NOT NULL,
+        positions_json TEXT NOT NULL,
+        PRIMARY KEY (source_instance_id, scope)
+      );
       CREATE TABLE IF NOT EXISTS local_device_scan_progress (
         source_instance_id TEXT NOT NULL,
         scope TEXT NOT NULL,

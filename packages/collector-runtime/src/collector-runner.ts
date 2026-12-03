@@ -27,7 +27,6 @@ import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
-import { isDeepStrictEqual } from "node:util";
 import type { EmittedMessage, RunCoverageVerdict, StartMessage, StreamScope } from "@pdpp/connector-protocol";
 import {
   COLLECTION_PROFILE_VERSIONS,
@@ -1086,14 +1085,19 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
       // (as a published checkpoint would be) and only when this run made progress; a stop
       // with none leaves `{}`, which blocks the same scan until the limit is raised.
       const partial = Object.keys(streamResult.partialCursors).length > 0 && durableAdmission;
-      const effective = { ...priorState, ...resumeCursors, ...streamResult.partialCursors };
-      const starting = { ...priorState, ...resumeCursors };
+      // Hash the same JSON form the outbox stores, including -0 normalization.
+      const position = (value: unknown) => hashCanonicalJson(JSON.parse(JSON.stringify(value)));
+      const starting = position({ ...priorState, ...resumeCursors });
+      const effective = position({ ...priorState, ...resumeCursors, ...streamResult.partialCursors });
+      const history = outbox.readScanHistory(scanKey);
+      if (!history.includes(starting)) {
+        history.push(starting);
+      }
+      const canResume = partial && !history.includes(effective) && history.length < 256;
       recordScanOutcome(outbox, scanKey, scanRun, {
+        history,
         kind: "budget",
-        partialCursors:
-          partial && !isDeepStrictEqual(effective, starting)
-            ? { ...resumeCursors, ...streamResult.partialCursors }
-            : {},
+        partialCursors: canResume ? { ...resumeCursors, ...streamResult.partialCursors } : {},
       });
     }
     const typedTerminalFacts = buildTypedTerminalCoverageFacts({
@@ -2105,7 +2109,7 @@ function maybeRecordScanBudgetGap(input: {
     connectorId: input.input.config.connector.connector_id,
     details: `enqueued ${input.enqueuedBatches} batches >= run batch limit ${input.input.policy.maxEnqueuedBatchesPerRun}; ${
       input.input.scanResumable
-        ? "the next sync resumes from the saved position"
+        ? "the next sync resumes only if a usable new position is saved; otherwise the scan is blocked until the run batch limit is raised because no usable new position was saved"
         : "this connector is not a verified release, so it cannot carry on from a saved position and the scan runs again only when the run batch limit is raised"
     }`,
     outbox: input.input.outbox,
