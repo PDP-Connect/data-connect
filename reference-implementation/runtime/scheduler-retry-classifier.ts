@@ -37,7 +37,6 @@ function isRetryableHttpStatus(status: unknown): boolean {
 }
 
 const NON_RETRYABLE_FAILURE_REASONS: ReadonlySet<string> = new Set([
-  "authentication_error",
   "connector_protocol_violation",
   "grant_consumed",
   "grant_expired",
@@ -48,7 +47,6 @@ const NON_RETRYABLE_FAILURE_REASONS: ReadonlySet<string> = new Set([
 ]);
 
 const NON_RETRYABLE_TERMINAL_REASONS: ReadonlySet<TerminalReason> = new Set<TerminalReason>([
-  "authentication_error",
   "connector_reported_cancelled",
   "connector_reported_failed",
   "grant_consumed",
@@ -116,11 +114,22 @@ function runRequiresOwnerAuthRepair(err: RunConnectorError | null | undefined): 
   return matchesOwnerAuthMessage(err.failure_reason);
 }
 
+// DataConnect's own server answered 401 to a request the run made, so the run's
+// access token was refused. Only the runtime writes this reason, from the HTTP
+// status (`runtimeFailureReasonFromResponse`); a connector's own sign-in failure
+// carries a connector error and never reaches here. A new token can fix it, so
+// the scheduler retries it, bounded like any other retry (`maxRetries`), and the
+// executor renews the token first (`refreshOwnerToken`). Without a renewed token
+// a retry would send the same refused one.
+function isRunTokenRefused(err: RunConnectorError | null | undefined): boolean {
+  return err?.failure_reason === "authentication_error" || err?.terminal_reason === "authentication_error";
+}
+
 function shouldRetryRunFailure(err: RunConnectorError | null | undefined): boolean {
   if (!err) {
     return false;
   }
-  if (!isRetryableHttpStatus(err.response_status)) {
+  if (!(isRetryableHttpStatus(err.response_status) || (err.response_status === 401 && isRunTokenRefused(err)))) {
     return false;
   }
   if (err.failure_reason && NON_RETRYABLE_FAILURE_REASONS.has(err.failure_reason)) {
@@ -162,6 +171,7 @@ function isTerminalGrantFailure(reason: string | null | undefined): reason is Te
 export type { RunConnectorError };
 export {
   isRetryableHttpStatus,
+  isRunTokenRefused,
   isTerminalGrantFailure,
   NON_RETRYABLE_FAILURE_REASONS,
   NON_RETRYABLE_TERMINAL_REASONS,
