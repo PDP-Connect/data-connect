@@ -181,7 +181,7 @@ function AppRow({ app }: { app: HomeData["apps"][number] }) {
   return <Row href={app.href} name={app.name} second={[appHomeReadingLine(app.reads, app.lastRead), app.endSoon].filter(Boolean).join(" · ")} />;
 }
 
-function AppsBlock({ data }: { data: HomeData }) {
+export function AppsBlock({ data }: { data: HomeData }) {
   return (
     <RowGroup label="Apps that can read your data" action={
       <span className="rr-g-buttons">
@@ -216,7 +216,18 @@ function AppsBlock({ data }: { data: HomeData }) {
   );
 }
 
-export function StandingOverview({ data, notice, records = [], recordsSlot, recordsFailed = false, hiddenTodayKinds = [], todayChoicesUnavailable = false, kindSentences, now = Date.now(), sources = [], timezoneOffset = null }: { data: HomeData; notice?: string; records?: ExplorerFeedEntry[]; recordsSlot?: ReactNode; recordsFailed?: boolean; hiddenTodayKinds?: readonly { connectionId: string; stream: string }[]; todayChoicesUnavailable?: boolean; kindSentences?: ReadonlyMap<string, string>; now?: number; sources?: HistorySource[]; timezoneOffset?: number | null }) {
+/** The Apps section's place while its reads run: same heading, final height, no statement about apps. */
+export function AppsPending({ appsHref }: { appsHref: string }) {
+  return (
+    <div aria-busy="true" className="rr-home-apps__pending">
+      <RowGroup label="Apps that can read your data" action={<span className="rr-g-buttons"><Link href={appsHref}>Connect an app</Link></span>}>
+        <p className={`${SECOND_LINE} py-3`}>Checking app access…</p>
+      </RowGroup>
+    </div>
+  );
+}
+
+export function StandingOverview({ data, notice, records = [], recordsSlot, appsSlot, recordsFailed = false, hiddenTodayKinds = [], todayChoicesUnavailable = false, kindSentences, now = Date.now(), sources = [], timezoneOffset = null }: { data: HomeData; notice?: string; records?: ExplorerFeedEntry[]; recordsSlot?: ReactNode; appsSlot?: ReactNode; recordsFailed?: boolean; hiddenTodayKinds?: readonly { connectionId: string; stream: string }[]; todayChoicesUnavailable?: boolean; kindSentences?: ReadonlyMap<string, string>; now?: number; sources?: HistorySource[]; timezoneOffset?: number | null }) {
   if (data.serverUnreachable) {
     return <ListPage title="Today">
       <ReadFailure href={data.reloadHref} message="Home couldn’t load because DataConnect couldn’t reach your server." />
@@ -225,7 +236,8 @@ export function StandingOverview({ data, notice, records = [], recordsSlot, reco
   // Today leads with the next setup action and what it does. Once setup is complete,
   // show what needs attention, recent records, data sources, then app access.
   const addSourceFirst = data.firstRun || data.noSources;
-  const connectAppFirst = data.appsEmpty && data.shownSourceCount > 0 && !data.needsVisible;
+  // Apps that arrive after the first paint cannot decide the page's first action, so only a page that has them can lead with it.
+  const connectAppFirst = !appsSlot && data.appsEmpty && data.shownSourceCount > 0 && !data.needsVisible;
   let nextStep: { href: string; label: string } | undefined;
   if (addSourceFirst) {
     nextStep = { href: data.addSourceHref, label: "Add a data source" };
@@ -252,7 +264,7 @@ export function StandingOverview({ data, notice, records = [], recordsSlot, reco
           {data.needsVisible ? <SourcesSummary data={data} /> : <DataSourcesBlock data={data} />}
         </div>
         <div className="min-w-0">
-          {connectAppFirst ? null : <AppsBlock data={data} />}
+          {appsSlot ?? (connectAppFirst ? null : <AppsBlock data={data} />)}
         </div>
       </div>
     </ListPage>
