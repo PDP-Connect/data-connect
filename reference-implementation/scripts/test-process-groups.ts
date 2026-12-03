@@ -19,7 +19,10 @@
  * and `trackPid` takes the start time the spawner captured, never one read
  * later. The ledger signals a target only while its start time still matches,
  * and signals nothing, and reports the target, when it cannot tell. The same
- * check runs again before each later signal, SIGKILL included.
+ * check runs again before each later signal, SIGKILL included. A start time
+ * counts as identity only if it is lifetime-bound (`isLifetimeBound`): Linux's
+ * /proc clock ticks are; the `ps` fallback has one-second precision and is not,
+ * so on such a platform a recorded process is reported and never signalled.
  *
  * Authority over a group is its leader's: while the leader child is unreaped
  * its group id cannot be reused, so the whole group is the ledger's to signal.
@@ -54,7 +57,12 @@ export function isSignalableId(id: unknown): id is number {
   return typeof id === "number" && Number.isInteger(id) && id > 1;
 }
 
-/** The process's start time as `ps` prints it, or null when it is gone or cannot be read. */
+/**
+ * The process's identity for one lifetime of its number, or null when it is gone or cannot be read.
+ * `proc:<ticks>` is /proc/<pid>/stat field 22: the start time in clock ticks since boot. Two reads that agree are the
+ * same process. `ps:<lstart>` is the fallback where /proc is missing; `ps` prints the start time to the second only,
+ * so two different processes can read alike, and it is never enough to signal on (see `isLifetimeBound`).
+ */
 export function processStartToken(pid: number): string | null {
   if (!isSignalableId(pid)) {
     return null;
@@ -76,6 +84,11 @@ export function processStartToken(pid: number): string | null {
   });
   const token = ps.status === 0 ? ps.stdout.trim() : "";
   return token === "" ? null : `ps:${token}`;
+}
+
+/** True when equal tokens prove the same process lifetime. The `ps:` fallback has one-second precision and does not. */
+export function isLifetimeBound(token: string): boolean {
+  return !token.startsWith("ps:");
 }
 
 /** True while any process of the group led by `pid` exists. */
@@ -125,16 +138,22 @@ export async function killGroup(
   await waitUntil(() => !send(-pid, 0), WAIT_LIMIT_MS);
 }
 
-/** The pids whose process group is `pgid`, from `ps` (the same flags work on Linux and macOS). */
-function groupMembers(pgid: number): number[] {
+/** The pids whose process group is `pgid`, from `ps` (the same flags work on Linux and macOS). Null when `ps` fails. */
+function groupMembers(pgid: number): number[] | null {
   const ps = spawnSync("ps", ["-A", "-o", "pid=,pgid="], { encoding: "utf8" });
-  if (ps.status !== 0) {
-    return [];
+  if (ps.error || ps.status !== 0) {
+    return null;
   }
   const members: number[] = [];
   for (const line of ps.stdout.split("\n")) {
+    if (line.trim() === "") {
+      continue;
+    }
     const [pid, group] = line.trim().split(/\s+/).map(Number);
-    if (group === pgid && Number.isInteger(pid)) {
+    if (!(Number.isInteger(pid) && Number.isInteger(group))) {
+      return null;
+    }
+    if (group === pgid) {
       members.push(pid as number);
     }
   }
@@ -162,8 +181,8 @@ export interface ProcessLedgerOptions {
   send?: Signaller;
   /** Replaces the start-time lookup, so a test can stand in the OS reusing a number. */
   startToken?: (pid: number) => string | null;
-  /** Replaces the process-group inventory, so a test can stand in members found after a leader exits. */
-  members?: (pgid: number) => number[];
+  /** Replaces the process-group inventory (null: unreadable), so a test can stand in members found after a leader exits. */
+  members?: (pgid: number) => number[] | null;
   /** How long a handled SIGINT or SIGTERM may leave the process running before the ledger re-raises it. */
   interruptGraceMs?: number;
 }
@@ -171,11 +190,17 @@ export interface ProcessLedgerOptions {
 interface GroupRecord {
   leader: number;
   leaderToken: string;
+  /** Set when the leader child's `exit` event fires: the child was reaped, so its number is no longer held. */
+  leaderExited: boolean;
 }
 
 const SIGNALS: NodeJS.Signals[] = ["SIGINT", "SIGTERM"];
 const INTERRUPT_GRACE_MS = 2000;
 const STRANGER_WAIT_MS = 1000;
+
+// Process-wide, not per ledger: a file may hold several ledgers, and one interrupt must be re-raised once.
+const ownSignalHandlers = new Set<(signal: NodeJS.Signals) => void>();
+let interruptHandled = false;
 
 export class ProcessLedger {
   /** Groups whose leader child has not exited: the only groups the ledger signals as a whole. */
@@ -184,11 +209,11 @@ export class ProcessLedger {
   readonly #pids = new Map<number, string>();
   /** Processes found in a group only after its leader exited, with their start times. Reported, never signalled. */
   readonly #discovered = new Map<number, string>();
-  /** Targets the ledger would not signal because it could not confirm they are the recorded process. */
+  /** Targets the ledger would not signal, or could not inspect, because it cannot confirm what they are. */
   readonly #unverified = new Set<number>();
   readonly #send: Signaller;
   readonly #token: (pid: number) => string | null;
-  readonly #members: (pgid: number) => number[];
+  readonly #members: (pgid: number) => number[] | null;
   readonly #interruptGraceMs: number;
   /** SIGKILL everything recorded that is still provably ours. Synchronous: it runs as the process ends. */
   readonly #killRecorded = () => {
@@ -206,14 +231,24 @@ export class ProcessLedger {
   readonly #onExit = () => this.#killRecorded();
   // The runner is detached, so a terminal SIGINT or a SIGTERM reaches only this process: it ends without `after`, and
   // not every harness turns the signal into an `exit` event. End the recorded processes, then let the signal finish
-  // its work. With no other listener, re-raise it: the default action ends the process. Another listener (the test
-  // runner's) may or may not end it, so the ledger does not rely on that: if the process is still running after a
-  // grace, it drops the other listeners and re-raises.
+  // its work, once per process. With no listener of anyone else's, re-raise it: the default action ends the process.
+  // Another listener (the test runner's) may or may not end it, so the ledger does not rely on that: if the process
+  // is still running after a grace, it drops the other listeners and re-raises.
   readonly #onSignal = (signal: NodeJS.Signals) => {
     this.#killRecorded();
     this.#detach();
-    if (process.listenerCount(signal) === 0) {
-      process.kill(process.pid, signal);
+    if (interruptHandled) {
+      return;
+    }
+    // Every ledger's listener runs inside this one emit; the flag lasts until it ends.
+    interruptHandled = true;
+    process.nextTick(() => {
+      interruptHandled = false;
+    });
+    const foreign = process.listeners(signal).filter((listener) => !ownSignalHandlers.has(listener as never));
+    if (foreign.length === 0) {
+      // After this emit, so that every ledger has detached: a signal raised while a listener is attached is swallowed.
+      process.nextTick(() => process.kill(process.pid, signal));
       return;
     }
     setTimeout(() => {
@@ -228,6 +263,7 @@ export class ProcessLedger {
     this.#members = options.members ?? groupMembers;
     this.#interruptGraceMs = options.interruptGraceMs ?? INTERRUPT_GRACE_MS;
     process.once("exit", this.#onExit);
+    ownSignalHandlers.add(this.#onSignal);
     for (const signal of SIGNALS) {
       process.on(signal, this.#onSignal);
     }
@@ -235,29 +271,43 @@ export class ProcessLedger {
 
   #detach(): void {
     process.removeListener("exit", this.#onExit);
+    ownSignalHandlers.delete(this.#onSignal);
     for (const signal of SIGNALS) {
       process.removeListener(signal, this.#onSignal);
     }
   }
 
   /**
-   * Record a child spawned with `detached: true`: it leads its own process group. The leader's start time is read
-   * here, from the child just handed over, and the whole group is the ledger's to signal while that child has not
-   * exited. A member that may outlive the leader must be recorded with `trackPid` before the leader exits.
+   * Record a child spawned with `detached: true`: it leads its own process group. The whole group is the ledger's to
+   * signal while that child has not exited: until the child is reaped its number cannot be reused. The leader's start
+   * time is read here too, and checked again before each signal where it is lifetime-bound. A member that may outlive
+   * the leader must be recorded with `trackPid` before the leader exits.
    */
-  trackGroup<T extends { pid?: number | undefined; once?: (event: "exit", listener: () => void) => unknown }>(
-    child: T
-  ): T {
+  trackGroup<
+    T extends {
+      pid?: number | undefined;
+      exitCode?: number | null;
+      signalCode?: string | null;
+      once?: (event: "exit", listener: () => void) => unknown;
+    },
+  >(child: T): T {
     const { pid } = child;
     if (!isSignalableId(pid)) {
       return child;
     }
-    const leaderToken = this.#token(pid);
-    if (leaderToken === null) {
-      // Already gone, or unreadable: there is nothing to confirm a later signal against.
+    if ((child.exitCode ?? null) !== null || (child.signalCode ?? null) !== null) {
+      // Reaped already: its number is free to be someone else's.
       return child;
     }
-    const record: GroupRecord = { leader: pid, leaderToken };
+    const leaderToken = this.#token(pid);
+    if (leaderToken === null) {
+      // Unreadable: nothing to confirm a later signal against. If it is alive, say so rather than ignore it.
+      if (this.#send(-pid, 0)) {
+        this.#unverified.add(pid);
+      }
+      return child;
+    }
+    const record: GroupRecord = { leader: pid, leaderExited: false, leaderToken };
     this.#groups.set(pid, record);
     child.once?.("exit", () => this.#leaderExited(record));
     return child;
@@ -265,17 +315,29 @@ export class ProcessLedger {
 
   /**
    * The leader was reaped, so the group is no longer provably the ledger's. Whatever else is in it now was not
-   * recorded as a member: note it so the assertion reports it, and never signal it.
+   * recorded as a member: note it so the assertion reports it, and never signal it. A group inventory or a member
+   * identity that cannot be read is not "nobody there": it is reported too.
    */
   #leaderExited(record: GroupRecord): void {
+    record.leaderExited = true;
     this.#groups.delete(record.leader);
     if (!this.#send(-record.leader, 0)) {
       return;
     }
-    for (const member of this.#members(record.leader)) {
-      const token = member === record.leader || this.#pids.has(member) ? null : this.#token(member);
+    const members = this.#members(record.leader);
+    if (members === null) {
+      this.#unverified.add(record.leader);
+      return;
+    }
+    for (const member of members) {
+      if (member === record.leader || this.#pids.has(member)) {
+        continue;
+      }
+      const token = this.#token(member);
       if (token !== null) {
         this.#discovered.set(member, token);
+      } else if (this.#send(member, 0)) {
+        this.#unverified.add(member);
       }
     }
   }
@@ -283,7 +345,8 @@ export class ProcessLedger {
   /**
    * Record a single process, such as a grandchild whose pid a fixture reported. `startToken` is its start time as
    * `processStartToken` read it while the spawner held the process; a number read from a file proves nothing alone.
-   * Returns whether it was recorded: false when the process is gone or the number now belongs to another process.
+   * Returns whether it was recorded: false when the process is gone or the number now belongs to another process. A
+   * token that is not lifetime-bound is recorded, but the process is only ever reported, never signalled.
    */
   trackPid(pid: number, startToken: string): boolean {
     if (!isSignalableId(pid) || this.#token(pid) !== startToken) {
@@ -295,8 +358,12 @@ export class ProcessLedger {
 
   /** "ours": present and proven the recorded group. "gone": no member left. "unknown": present, not provable. */
   #groupState(record: GroupRecord): "gone" | "ours" | "unknown" {
-    if (!this.#send(-record.leader, 0)) {
+    if (record.leaderExited || !this.#send(-record.leader, 0)) {
       return "gone";
+    }
+    if (!isLifetimeBound(record.leaderToken)) {
+      // The unreaped child holds the number; a one-second token adds nothing, and does not take it away.
+      return "ours";
     }
     return this.#token(record.leader) === record.leaderToken ? "ours" : "unknown";
   }
@@ -305,7 +372,7 @@ export class ProcessLedger {
     if (!this.#send(pid, 0)) {
       return "gone";
     }
-    return this.#token(pid) === token ? "ours" : "unknown";
+    return isLifetimeBound(token) && this.#token(pid) === token ? "ours" : "unknown";
   }
 
   /** True while the group is provably ours. A group present but not provable is set aside and reported. */
@@ -325,10 +392,19 @@ export class ProcessLedger {
     ];
   }
 
-  /** Processes found in a group after its leader exited that are still the same process, still alive, and unrecorded. */
+  /**
+   * Processes found in a group after its leader exited that are alive, unrecorded, and either still the same process
+   * or of an identity that cannot be read now. A number that now reads as a different process is not one of them.
+   */
   #strangers(): number[] {
     return [...this.#discovered]
-      .filter(([pid, token]) => !this.#pids.has(pid) && this.#send(pid, 0) && this.#token(pid) === token)
+      .filter(([pid, token]) => {
+        if (this.#pids.has(pid) || !this.#send(pid, 0)) {
+          return false;
+        }
+        const now = this.#token(pid);
+        return now === null || now === token;
+      })
       .map(([pid]) => pid);
   }
 
