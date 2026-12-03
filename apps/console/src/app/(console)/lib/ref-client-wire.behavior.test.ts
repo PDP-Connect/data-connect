@@ -65,8 +65,10 @@ test("listConnectorSummaries sends a bounded page request and returns its respon
       [["limit", "100"]],
     ]
   );
-  assert.deepEqual(result, responseBody);
-  assert.deepEqual(defaultPage, responseBody);
+  // Each row read by the owner's session is marked as read by the owner of its runs.
+  const owned = { ...responseBody, data: responseBody.data.map((row) => ({ ...row, viewer_is_run_owner: true })) };
+  assert.deepEqual(result, owned);
+  assert.deepEqual(defaultPage, owned);
 });
 
 test("listConnectorSummaries scopes a known route id without pagination parameters", async (t) => {
@@ -83,7 +85,7 @@ test("listConnectorSummaries scopes a known route id without pagination paramete
   const result = await client.listConnectorSummaries({ connectionRouteId: "route-id" });
 
   assert.equal(fetchMock.mock.callCount(), 1);
-  assert.deepEqual(result, responseBody);
+  assert.deepEqual(result, { data: [{ id: "connection-a", viewer_is_run_owner: true }] });
 });
 
 test("listConnectionsByConnector binds the full connector-scoped response", async (t) => {

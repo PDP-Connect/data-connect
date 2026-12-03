@@ -15,6 +15,7 @@ import { redirectToOwnerLogin } from "./login-redirect.ts";
 import { getAsInternalUrl, ReferenceServerUnreachableError, withOwnerSessionCookie } from "./owner-token.ts";
 import { isCredentialRefusal, refErrorCode } from "./static-secret-refusal.ts";
 import { verifyDashboardSession } from "./verify-session.ts";
+import { viewerOwnsRun } from "./viewer-owns-run.ts";
 import type { AppAccess, RemoveAppAccessInput, RemoveAppAccessResult } from "pdpp-reference-implementation/app-access";
 export type {
   AppAccess, AppAccessSource, AppAccessSourceIdentity, RemoveAppAccessInput, RemoveAppAccessResult,
@@ -690,6 +691,8 @@ export interface RefCoverageAsOf {
 }
 
 export interface RefConnectorSummary {
+  /** Set by `listConnectorSummaries` for the session that read this row: whether that reader is the owner of the runs it describes. Decides "You stopped this sync." versus the neutral words. */
+  viewer_is_run_owner?: boolean;
   /**
    * Owner/control-plane acquisition provenance for manual imports, device
    * syncs, backup imports, and future multi-path coverage. Never appears on
@@ -874,6 +877,8 @@ export interface RefConnectorSummary {
  * (`explore-data-assembler.ts`) accepts either interchangeably.
  */
 export interface RefConnectorIdentitySummary {
+  /** See {@link RefConnectorSummary.viewer_is_run_owner}. */
+  viewer_is_run_owner?: boolean;
   connection_id: string;
   connection_account_label?: string | undefined;
   connector_display_name: string;
@@ -1972,24 +1977,37 @@ export async function listConnectorSummaries(
   // the reference projects only that one connection (a 0-or-1 list) instead of
   // running the per-connection fan-out for every configured connection.
   if (options.connectionRouteId) {
-    return (await refFetch("/_ref/connectors", {
+    return withViewerOwnership((await refFetch("/_ref/connectors", {
       connection: options.connectionRouteId,
       profile: options.profile,
       sources_visibility: options.sourcesVisibility ? 1 : undefined,
-    }, { signal: options.signal })) as RefConnectorSummariesResponse;
+    }, { signal: options.signal })) as RefConnectorSummariesResponse);
   }
   // Unscoped callers always page — the reference's unbounded compat branch
   // (no `limit`/`cursor`) runs a full per-connection fan-out plus a
   // full-fleet-scoped evidence reconcile on every request; there is no
   // first-party reason to ever take that branch anymore.
-  return (await refFetch("/_ref/connectors", {
+  return withViewerOwnership((await refFetch("/_ref/connectors", {
     connector_id: options.connectorId,
     cursor: options.cursor,
     include_fleet_health: options.includeFleetHealth ? 1 : undefined,
     limit: options.limit ?? CONNECTOR_SUMMARY_DEFAULT_PAGE_LIMIT,
     profile: options.profile,
     sources_visibility: options.sourcesVisibility ? 1 : undefined,
-  })) as RefConnectorSummariesResponse;
+  })) as RefConnectorSummariesResponse);
+}
+
+/**
+ * `refFetch` returns data only for a request the console admitted as the instance owner, so every row it returns was
+ * read by the owner. Each row is marked with whether that reader owns the run it describes (`viewerOwnsRun`); the words
+ * layer reads the mark, and a row without it reads the neutral words.
+ */
+function withViewerOwnership<T extends { data?: readonly object[] }>(page: T): T {
+  if (!Array.isArray(page.data)) {
+    return page;
+  }
+  const viewer = { isInstanceOwner: true };
+  return { ...page, data: page.data.map((row) => ({ ...row, viewer_is_run_owner: viewerOwnsRun(viewer) })) };
 }
 
 /**
