@@ -237,6 +237,30 @@ function nowIso(): string {
   return new Date().toISOString();
 }
 
+// The gap instants are text columns that the "latest reason" index orders by,
+// so a caller-supplied `now` must be a real instant. Every internal writer uses
+// nowIso(); this guards the `now` option. An ISO 8601 value with Z or an offset
+// is stored as UTC `...Z`; anything else is refused before it reaches a row.
+const GAP_INSTANT_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
+function gapInstantOrNow(value: string | null | undefined): string {
+  if (!value) {
+    return nowIso();
+  }
+  const match = GAP_INSTANT_PATTERN.exec(value);
+  const parsed = match ? new Date(value) : null;
+  if (!(match && parsed) || Number.isNaN(parsed.getTime()) || !gapDateFieldsExist(value)) {
+    throw new TypeError("gap now must be an ISO 8601 instant with Z or a UTC offset");
+  }
+  return parsed.toISOString();
+}
+
+// `new Date` rolls an impossible day (2026-02-30) into the next month; refuse it.
+function gapDateFieldsExist(value: string): boolean {
+  const [year, month, day, hour, minute, second] = value.split(/[-T:.Z+]/).map(Number) as [number, number, number, number, number, number];
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return date.getUTCMonth() === month - 1 && date.getUTCDate() === day && hour < 24 && minute < 60 && second < 60;
+}
+
 function nonEmptyString(value: unknown): string | null {
   return typeof value === "string" && value.trim() ? value.trim() : null;
 }
@@ -439,7 +463,7 @@ function normalizeGapInput(input: UpsertGapInput): NormalizedGapInput {
   const parentStream = nonEmptyString(input.parentStream);
   const recordKey = input.recordKey === null || input.recordKey === undefined ? null : String(input.recordKey);
   const reason = nonEmptyString(input.reason) || null;
-  const now = input.now || nowIso();
+  const now = gapInstantOrNow(input.now);
   const gapId = deriveGapId(
     input,
     connectorInstanceId,
@@ -675,9 +699,9 @@ FROM pairs p, LATERAL (
   FROM connector_detail_gaps l
   WHERE l.connector_id = $1 AND l.connector_instance_id = p.inst AND l.stream = p.stream
     AND l.status = 'pending' AND (l.retryable IS NULL OR l.retryable <> 0)
-  ORDER BY pdpp_gap_instant(COALESCE(l.last_attempt_at, l.updated_at)) DESC, l.gap_id DESC
+  ORDER BY pdpp_gap_instant(COALESCE(l.last_attempt_at, l.updated_at)) DESC NULLS LAST, l.gap_id DESC
   LIMIT 1) latest
-ORDER BY p.stream, latest.at DESC, latest.gap_id DESC`;
+ORDER BY p.stream, latest.at DESC NULLS LAST, latest.gap_id DESC`;
 const POSTGRES_LATEST_PENDING_REASON_SQL = postgresLatestPendingReasonSql(POSTGRES_LATEST_PENDING_REASON_INSTANCES_ALL);
 const POSTGRES_LATEST_PENDING_REASON_SCOPED_SQL = postgresLatestPendingReasonSql(
   POSTGRES_LATEST_PENDING_REASON_INSTANCES_ONE
@@ -972,7 +996,7 @@ function normalizePendingGapScope(
 
 function normalizeGapStatusMutation(gapId: string, status: string, options: MarkGapStatusOptions): GapStatusMutation {
   assertValidGapStatus(status);
-  const now = options.now || nowIso();
+  const now = gapInstantOrNow(options.now);
   const attemptDelta = status === "in_progress" ? 1 : 0;
   const recoveredRunId = status === "recovered" ? nonEmptyString(options.runId) : null;
   const reason = nonEmptyString(options.reason);
@@ -1145,7 +1169,7 @@ function normalizeQuarantinedRequeueScope(
     connectorId: cid,
     connectorInstanceId: nonEmptyString(connectorInstanceId) || defaultConnectorInstanceId(cid),
     limit: normalizeGapMutationLimit(options.limit),
-    now: nonEmptyString(options.now) || nowIso(),
+    now: gapInstantOrNow(nonEmptyString(options.now)),
     reason,
     streams: normalizeStreamScope(options.streams),
   };

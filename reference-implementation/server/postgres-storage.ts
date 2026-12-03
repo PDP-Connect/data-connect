@@ -5416,19 +5416,29 @@ async function migratePostgresConnectorDetailGapInstanceColumns(client: PoolClie
     `);
     // Newest pending retryable gap per stream (latestPendingGapReasonsByStream).
     // The gap instants are text, and text-to-timestamptz is only STABLE, so an
-    // index needs this IMMUTABLE parse. A value with an explicit offset parses
-    // the same under any session setting; a value without one is read as UTC,
-    // as SQLite's julianday does.
+    // index needs this IMMUTABLE parse. It is total: only strict ISO 8601
+    // (YYYY-MM-DDTHH:MM:SS[.fff] with Z or +-HH:MM) parses, so no session
+    // setting changes the result; anything else, or an impossible date that
+    // passes the pattern, is NULL instead of an error, so a bad stored value
+    // can never stop start-up. NULL instants sort last (NULLS LAST in every
+    // use), as SQLite's julianday NULL does under DESC. The exception block
+    // costs a subtransaction per call, and makes the function parallel-unsafe.
     await client.query(`
       CREATE OR REPLACE FUNCTION pdpp_gap_instant(value TEXT) RETURNS TIMESTAMPTZ
-      LANGUAGE sql IMMUTABLE PARALLEL SAFE STRICT AS $$
-        SELECT CASE WHEN value ~ '[T ][0-9:.]+(Z|[+-][0-9]{2}(:?[0-9]{2})?)$' THEN value::timestamptz
-                    ELSE (value::timestamp AT TIME ZONE 'UTC') END
+      LANGUAGE plpgsql IMMUTABLE STRICT AS $$
+      BEGIN
+        IF value !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$' THEN
+          RETURN NULL;
+        END IF;
+        RETURN value::timestamptz;
+      EXCEPTION WHEN OTHERS THEN
+        RETURN NULL;
+      END
       $$
     `);
     await client.query(`
       CREATE INDEX IF NOT EXISTS idx_pg_connector_detail_gaps_latest_pending
-        ON connector_detail_gaps(connector_id, connector_instance_id, stream, (pdpp_gap_instant(COALESCE(last_attempt_at, updated_at))) DESC, gap_id DESC)
+        ON connector_detail_gaps(connector_id, connector_instance_id, stream, (pdpp_gap_instant(COALESCE(last_attempt_at, updated_at))) DESC NULLS LAST, gap_id DESC)
         WHERE status = 'pending' AND (retryable IS NULL OR retryable <> 0)
     `);
     await client.query("COMMIT");

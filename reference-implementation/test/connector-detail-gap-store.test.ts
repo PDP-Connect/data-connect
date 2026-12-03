@@ -3825,6 +3825,36 @@ test(
   })
 );
 
+test(
+  "a stored instant that is not a real ISO instant never wins and never errors (SQLite)",
+  withTempDb(async () => {
+    const store = createSqliteConnectorDetailGapStore();
+    const insert = getDb().prepare(
+      `INSERT INTO connector_detail_gaps (gap_id, connector_id, connector_instance_id, source_json, stream, record_key, reason, status, retryable, created_at, updated_at)
+       VALUES (?, 'bad_instant', 'cin_bad_instant', '{}', ?, ?, ?, 'pending', 1, '2026-09-29T12:00:00.000Z', ?)`
+    );
+    insert.run("gap_ok", "mixed", "ok", "rate_limited", "2020-01-01T00:00:00.000Z");
+    insert.run("gap_zz_bad", "mixed", "bad", "retry_exhausted", "2026-13-30T00:00:00.000Z");
+    insert.run("gap_a_bad", "only_bad", "a", "rate_limited", "not a time");
+    insert.run("gap_b_bad", "only_bad", "b", "temporary_unavailable", "2026-13-01T00:00:00Z");
+    const rows = await store.latestPendingGapReasonsByStream("bad_instant", { connectorInstanceId: "cin_bad_instant" });
+    assert.deepEqual(sortedReasonRows(rows), ["mixed=rate_limited", "only_bad=temporary_unavailable"]);
+  })
+);
+
+test(
+  "a caller-supplied gap `now` must be an ISO instant; offsets are stored as UTC (SQLite)",
+  withTempDb(async () => {
+    const store = createSqliteConnectorDetailGapStore();
+    const base = { connectorId: "now_guard", connectorInstanceId: "cin_now_guard", stream: "s" };
+    for (const bad of ["garbage", "2026-02-30T00:00:00Z", "2026-09-29", "2026-09-29 12:00:00", "09/10/2026T00:00:00Z"]) {
+      await assert.rejects(() => store.upsertPendingGap({ ...base, now: bad, recordKey: bad }), TypeError, bad);
+    }
+    const gap = await store.upsertPendingGap({ ...base, now: "2026-09-29T23:30:00-05:00", recordKey: "ok" });
+    assert.equal(gap?.updated_at, "2026-09-30T04:30:00.000Z");
+  })
+);
+
 const POSTGRES_URL = configuredPostgresTestUrl;
 
 if (POSTGRES_URL) {
@@ -3871,6 +3901,53 @@ if (POSTGRES_URL) {
           assert.deepEqual(sortedReasonRows(actual), sortedReasonRows(expected.rows), `round ${round}, scope ${scope}`);
         }
       }
+    } finally {
+      await postgresQuery("DELETE FROM connector_detail_gaps WHERE connector_id = $1", [connectorId]);
+      await closePostgresStorage();
+      closeDb();
+    }
+  });
+
+  test("Postgres start-up survives stored instants that are not real ISO instants, and they never win", async () => {
+    const suffix = `${Date.now()}_${Math.floor(Math.random() * 1e6)}`;
+    const connectorId = `latest_reason_bad_pg_${suffix}`;
+    const instance = `cin_bad_pg_${suffix}`;
+    initDb(":memory:");
+    await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL });
+    try {
+      const parsed = await postgresQuery<{ value: string; at: string | null }>(
+        `SELECT value, (pdpp_gap_instant(value) AT TIME ZONE 'UTC')::text AS at FROM unnest($1::text[]) AS value`,
+        [[
+          "2026-09-29T12:00:00.000Z", "2026-09-29T23:30:00-05:00", "2026-09-29T12:00:00Z",
+          "2026-02-30T00:00:00Z", "2026-13-01T00:00:00Z", "2026-09-29", "2026-09-29 12:00:00",
+          "2026-09-29T12:00:00", "09/10/2026T00:00:00Z", "2026-09-29T12:00:00+0200", "", "garbage",
+        ]]
+      );
+      const at = new Map(parsed.rows.map((row) => [row.value, row.at]));
+      assert.equal(at.get("2026-09-29T12:00:00.000Z"), "2026-09-29 12:00:00");
+      assert.equal(at.get("2026-09-29T12:00:00Z"), "2026-09-29 12:00:00");
+      assert.equal(at.get("2026-09-29T23:30:00-05:00"), "2026-09-30 04:30:00");
+      for (const bad of ["2026-02-30T00:00:00Z", "2026-13-01T00:00:00Z", "2026-09-29", "2026-09-29 12:00:00", "2026-09-29T12:00:00", "09/10/2026T00:00:00Z", "2026-09-29T12:00:00+0200", "", "garbage"]) {
+        assert.equal(at.get(bad), null, `${JSON.stringify(bad)} has no instant`);
+      }
+      const insert = (gapId: string, stream: string, reason: string, instant: string) =>
+        postgresQuery(
+          `INSERT INTO connector_detail_gaps (gap_id, connector_id, connector_instance_id, source_json, stream, record_key, reason, status, retryable, created_at, updated_at)
+           VALUES ($1, $2, $3, '{}'::jsonb, $4, $1, $5, 'pending', 1, '2026-09-29T12:00:00.000Z', $6)`,
+          [`${gapId}_${suffix}`, connectorId, instance, stream, reason, instant]
+        );
+      await insert("gap_ok", "mixed", "rate_limited", "2020-01-01T00:00:00.000Z");
+      await insert("gap_zz_bad", "mixed", "retry_exhausted", "2026-02-30T00:00:00.000Z");
+      await insert("gap_a_bad", "only_bad", "rate_limited", "garbage");
+      await insert("gap_b_bad", "only_bad", "temporary_unavailable", "2026-13-01T00:00:00Z");
+      // Start-up again with the bad rows stored and the index gone: the build must not throw.
+      await closePostgresStorage();
+      await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL });
+      await postgresQuery("DROP INDEX idx_pg_connector_detail_gaps_latest_pending");
+      await closePostgresStorage();
+      await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL });
+      const rows = await createPostgresConnectorDetailGapStore().latestPendingGapReasonsByStream(connectorId, { connectorInstanceId: instance });
+      assert.deepEqual(sortedReasonRows(rows), ["mixed=rate_limited", "only_bad=temporary_unavailable"]);
     } finally {
       await postgresQuery("DELETE FROM connector_detail_gaps WHERE connector_id = $1", [connectorId]);
       await closePostgresStorage();
