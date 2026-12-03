@@ -9,8 +9,13 @@ success="${2:?usage: postgres-skip-gate.sh LOG SUCCESS_FILE}"
 [[ -f "$log" ]] || { echo "postgres-skip-gate: missing log" >&2; exit 1; }
 
 # The 2026-11-29 scheduled run reported 30 passed cases explicitly named as
-# skipped when the PostgreSQL URL is unset. Leave room for suite changes.
-minimum_postgres=20
+# skipped when the PostgreSQL URL is unset. Leave room for suite changes. A sharded
+# run sees only its slice of those cases, and the cases cluster in a few files (one
+# slice can hold none), so the workflow sets the slice's floor to 0 through
+# PDPP_POSTGRES_MINIMUM, has each slice write its count to PDPP_POSTGRES_COUNT_FILE,
+# and holds the sum to the whole-lane floor of 20 in the job that joins the slices.
+minimum_postgres="${PDPP_POSTGRES_MINIMUM:-20}"
+[[ "$minimum_postgres" =~ ^[0-9]+$ ]] || { echo "postgres-skip-gate: PDPP_POSTGRES_MINIMUM must be a number" >&2; exit 1; }
 if ! events="$(grep -a 'PDPP_TEST_ACCOUNTING_EVENT ' "$log" | sed 's/^.*PDPP_TEST_ACCOUNTING_EVENT //' | jq -Rsc '
   [split("\n")[] | select(length > 0) | fromjson |
    if (type == "object" and (.type == "test:pass" or .type == "test:fail") and
@@ -24,6 +29,7 @@ fi
 total="$(jq '[.[] | select(.details.type == "test")] | length' <<<"$events")"
 skipped="$(jq '[.[] | select(.details.type == "test" and (.details.skip != null and .details.skip != false))] | length' <<<"$events")"
 postgres="$(jq '[.[] | select(.type == "test:pass" and .details.type == "test" and (.details.name | test("\\(skipped: (dedicated )?PDPP_TEST_POSTGRES_URL unset")) and (.details.skip == null or .details.skip == false) and (.details.todo == null or .details.todo == false))] | length' <<<"$events")"
+[[ -z "${PDPP_POSTGRES_COUNT_FILE:-}" ]] || printf '%s\n' "$postgres" >"$PDPP_POSTGRES_COUNT_FILE"
 echo "### PostgreSQL lane: ${total} tests, $((total - skipped)) ran, ${skipped} skipped; ${postgres} URL-dependent PostgreSQL cases passed"
 echo
 if [[ "$skipped" -gt 0 ]]; then

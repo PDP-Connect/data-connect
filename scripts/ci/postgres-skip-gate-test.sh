@@ -35,4 +35,14 @@ if bash "$gate" "$dir/missing" "$dir/success" >/dev/null 2>&1; then fail 'missin
 # even if its output claims completion.
 if bash -c 'set -euo pipefail; { cat "$3"; printf "%s\n" PDPP_TEST_ACCOUNTING_COMPLETE; false; } | tee "$1"; printf "%s\n" success > "$2"' _ "$dir/failed.log" "$dir/failed.success" "$dir/ok.log" >/dev/null; then fail 'failed pipeline'; fi
 if bash "$gate" "$dir/failed.log" "$dir/failed.success" >/dev/null 2>&1; then fail 'failed command'; fi
-echo 'postgres-skip-gate-test: 10 scenarios passed'
+# A sharded run lowers the floor for its slice (even to none) and reports its count.
+head -n 5 "$dir/ok.log" >"$dir/slice.log"
+PDPP_POSTGRES_MINIMUM=5 bash "$gate" "$dir/slice.log" "$dir/success" >/dev/null || fail 'slice at its floor'
+if PDPP_POSTGRES_MINIMUM=6 bash "$gate" "$dir/slice.log" "$dir/success" >/dev/null; then fail 'slice under its floor'; fi
+if PDPP_POSTGRES_MINIMUM=few bash "$gate" "$dir/slice.log" "$dir/success" >/dev/null 2>&1; then fail 'floor not a number'; fi
+ev 1 ',"skip":"requires the owner module"' >"$dir/none.log"
+PDPP_POSTGRES_MINIMUM=0 PDPP_POSTGRES_COUNT_FILE="$dir/count" bash "$gate" "$dir/none.log" "$dir/success" >/dev/null || fail 'slice with none'
+[[ "$(cat "$dir/count")" == 0 ]] || fail 'count of none'
+PDPP_POSTGRES_MINIMUM=0 PDPP_POSTGRES_COUNT_FILE="$dir/count" bash "$gate" "$dir/slice.log" "$dir/success" >/dev/null || fail 'slice count run'
+[[ "$(cat "$dir/count")" == 5 ]] || fail 'count of five'
+echo 'postgres-skip-gate-test: 16 scenarios passed'
