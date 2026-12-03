@@ -43,7 +43,8 @@ export function useConnectStatus(initial: ConnectModel, appId?: string, practice
         onStatusRefresh?.();
         const apps = connectionApps(status, initial.sourceNames);
         waited = waitedClientIds(waited, apps);
-        const approved = approvedFromWait(apps, waited);
+        const approved = approvedFromWait(apps, waited, [...priorGrantIds]);
+        waited = [...new Set([...waited, ...approved.flatMap(app => app.clientIds)])];
         const pendingClients = new Set(status.approvals.map(request => request.client_id));
         const approvedClients = approved[0]?.clientIds.filter(id => waited.includes(id) && !pendingClients.has(id)) ?? [];
         const approvedGrantIds = status.access

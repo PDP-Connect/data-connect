@@ -15,15 +15,17 @@ export const dynamic = "force-dynamic";
 
 interface PageParams {
   error?: string;
+  catalog_retry?: string;
   source_q?: string;
 }
 
 export default async function AddSourcePage({ searchParams }: { searchParams: Promise<PageParams> }) {
   const params = await searchParams;
+  const retryToken = typeof params.catalog_retry === "string" ? params.catalog_retry : undefined;
   let model: ReturnType<typeof buildAddSourceList>;
   let notFresh: Awaited<ReturnType<typeof readAddSourceCatalog>>["catalogNotFresh"];
   try {
-    const read = await readAddSourceCatalog({ boundedCatalog: true, checkKeyStorage: true });
+    const read = await readAddSourceCatalog({ boundedCatalog: true, checkKeyStorage: true, retryToken });
     notFresh = read.catalogNotFresh;
     model = buildAddSourceList(read);
   } catch (err) {
@@ -31,7 +33,7 @@ export default async function AddSourcePage({ searchParams }: { searchParams: Pr
       return (
         <RecordroomShellWithPalette>
           <AddSourceTask>
-            <AddSourceLoadFailed />
+            <AddSourceLoadFailed retryToken={retryToken} />
           </AddSourceTask>
         </RecordroomShellWithPalette>
       );
@@ -44,7 +46,7 @@ export default async function AddSourcePage({ searchParams }: { searchParams: Pr
     <RecordroomShellWithPalette>
       <AddSourceTask>
         {setupError ? <p role="alert"><StateMark tone="attention">{setupError}</StateMark></p> : null}
-        <AddSourceList model={model} notFresh={notFresh} query={sourceQuery} />
+        <AddSourceList model={model} notFresh={notFresh} query={sourceQuery} retryToken={retryToken} />
       </AddSourceTask>
     </RecordroomShellWithPalette>
   );
