@@ -1,0 +1,53 @@
+name: local-collector windows
+
+env:
+  # Same switch as the Linux lane (local-collector-pack-install-run.yml): skip onnxruntime-node's CUDA download during
+  # `npm ci`. scripts/ci-onnxruntime-install.test.ts guards this setting.
+  ONNXRUNTIME_NODE_INSTALL: "skip"
+
+on:
+  pull_request:
+    # PRs into the test-engineering integration branch are gated by a local
+    # oracle and review; full CI runs once on the batch PR into main.
+    branches-ignore: [testeng/integration]
+    paths:
+      - "packages/local-collector/**"
+      - "packages/collector-runtime/**"
+      - "packages/connector-protocol/**"
+      - "package-lock.json"
+      - ".github/workflows/local-collector-windows.yml"
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # The local collector runs on the owner's own computer, including Windows. Its durable-state file sync has a win32 branch
+  # (open the file r+ and fsync it; Windows cannot fsync a directory) that no Linux job executes, so this job runs the
+  # package's own tests on a real Windows runner. Not a required check yet.
+  local-collector-windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.22.1"
+          cache: npm
+
+      - name: Install workspace dependencies
+        run: npm ci
+
+      - name: Test @pdpp/local-collector on Windows
+        working-directory: packages/local-collector
+        run: npm test
