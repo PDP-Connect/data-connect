@@ -8,7 +8,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { registerConnector } from "../server/auth.ts";
+import { reconcileConnectorSummaryEvidence } from "../server/connector-summary-evidence-engine.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { backendStorageIdentity, configureSemanticBackend, makeStubBackend } from "../server/search-semantic.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 
 const CONNECTOR_ID = "derived-plan-probe";
@@ -162,4 +164,52 @@ test("the order of declared fields is not a change", async () => {
     ]);
     assert.deepEqual(queued(), { columns: [], search: [] });
   });
+});
+
+test("a connection whose saved state lags an earlier publication queues the full repair, as before the skip", async () => {
+  await withInstalled(async () => {
+    await reconcileConnectorSummaryEvidence(null);
+    // An earlier publication advanced the generation; nothing has absorbed it yet.
+    await publish("1.0.1", STREAMS);
+    assert.deepEqual(queued(), { columns: [], search: [] }, "a level connection skips");
+
+    await publish("1.0.2", STREAMS);
+    assert.deepEqual(
+      queued(),
+      { columns: ["messages", "notes", "plain"], search: ["messages", "notes"] },
+      "the lagging connection is not skipped: its earlier repair may have been lost"
+    );
+
+    // Once the sweep's recount brings the evidence level, the skip applies again.
+    clearQueues();
+    await reconcileConnectorSummaryEvidence(null);
+    await publish("1.0.3", STREAMS);
+    assert.deepEqual(queued(), { columns: [], search: [] });
+  });
+});
+
+test("a semantic index built by another model is queued even when no field changed; a matching one is not", async () => {
+  const backend = makeStubBackend();
+  configureSemanticBackend(backend);
+  try {
+    await withInstalled(async () => {
+      const meta = (modelId: string) =>
+        getDb()
+          .prepare(
+            `INSERT OR REPLACE INTO semantic_search_meta(connector_instance_id, connector_id, stream, fields_fingerprint, model_id, dimensions, distance_metric, updated_at)
+             VALUES(?, ?, 'messages', '["body"]', ?, ?, ?, ?)`
+          )
+          .run(INSTANCE_ID, CONNECTOR_ID, modelId, backend.dimensions(), backend.distanceMetric(), new Date().toISOString());
+
+      meta(backendStorageIdentity(backend));
+      await publish("1.0.1", STREAMS);
+      assert.deepEqual(queued(), { columns: [], search: [] }, "built by the configured backend: nothing to redo");
+
+      meta("model=some-older-model;dimensions=64;metric=cosine");
+      await publish("1.0.2", STREAMS);
+      assert.deepEqual(queued(), { columns: [], search: ["messages"] }, "only the stream built by another model, no record read");
+    });
+  } finally {
+    configureSemanticBackend(null);
+  }
 });

@@ -2622,6 +2622,34 @@ export function backendStorageIdentity(b: SemanticEmbeddingBackend): string {
   return parts.join(";");
 }
 
+/**
+ * Streams whose stored index identity (model, dimensions, metric, profile, dtype) differs from the configured
+ * backend. Reads only the identity columns of `semantic_search_meta` rows the caller already selected, never records.
+ * Empty when no backend is configured: with nothing to compare against, nothing is behind.
+ */
+export function semanticStreamsBehindBackend(
+  rows: readonly {
+    readonly stream: string;
+    readonly model_id: string;
+    readonly dimensions: number | string;
+    readonly distance_metric: string;
+  }[]
+): string[] {
+  if (!backend) return [];
+  const identity = backendStorageIdentity(backend);
+  const dimensions = backend.dimensions();
+  const metric = backend.distanceMetric();
+  return [
+    ...new Set(
+      rows
+        .filter(
+          (row) => row.model_id !== identity || Number(row.dimensions) !== dimensions || row.distance_metric !== metric
+        )
+        .map((row) => row.stream)
+    ),
+  ];
+}
+
 async function buildSemanticIndexEntries(
   rows: readonly SemanticDbRow[],
   declaredFields: readonly string[],

@@ -78,7 +78,9 @@ import {
 import { isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "./postgres-storage.ts";
 import { PRODUCT_ICON_SVG, productIconUrl } from "./product-icons.ts";
 import { CONSOLE_OWNER_CLIENT_ID, REUSED_OWNER_BEARER_CLIENT_IDS } from "./reference-local-defaults.ts";
+import { connectionEvidenceLagsPostgres, connectionEvidenceLagsSqlite } from "./evidence-generation-lag.ts";
 import { fingerprintSearchFields } from "./search-field-fingerprint.ts";
+import { semanticStreamsBehindBackend } from "./search-semantic.ts";
 import {
   lockOwnerPasswordVerifierRevision,
   ownerPasswordVerifierRevision,
@@ -3609,6 +3611,7 @@ function derivedInputsByStream(manifest: unknown): Map<string, DerivedInputs> {
     const fields = (value: unknown): string[] => (Array.isArray(value) ? value.filter((f): f is string => typeof f === "string") : []);
     const lexical = fields(entry.query?.search?.lexical_fields);
     const semantic = fields(entry.query?.search?.semantic_fields);
+    // A manifest cannot declare one stream name twice: the registry refuses it (source.declaration.duplicate_stream_name).
     byName.set(entry.name, {
       columns: JSON.stringify([entry.cursor_field ?? null, entry.consent_time_field ?? null, entry.primary_key ?? null]),
       search: JSON.stringify([fingerprintSearchFields(lexical), fingerprintSearchFields(semantic)]),
@@ -3630,27 +3633,42 @@ function derivedInputsByStream(manifest: unknown): Map<string, DerivedInputs> {
  *
  * A stream whose inputs are all unchanged queues nothing: its columns and
  * indexes were derived from those same inputs, so the repair would read every
- * record and write none. An earlier failed repair is not lost by this: its
- * queue rows were written in the manifest transaction and stay until done.
+ * record and write none. Two facts defeat that, per connection, because the
+ * manifest comparison cannot see them:
+ *   - `lagging`: the connection's summary evidence is behind its manifest
+ *     generation (see `evidence-generation-lag.ts`), so an earlier publication
+ *     was not absorbed and its repair may have been lost. Every stream queues,
+ *     as before this skip existed.
+ *   - `semanticBehind`: a stream's stored semantic index identity (model,
+ *     dimensions, metric, profile, dtype) differs from the configured backend.
+ *     It is read from the index meta rows, never from records.
+ * An earlier failed repair is not lost by the skip: its queue rows were written
+ * in the manifest transaction and stay until done.
  */
-function derivedRepairPlan(
+function derivedRepairPlanner(
   previousManifest: unknown,
   manifestJson: string
-): { readonly columnStreams: string[]; readonly searchStreams: string[] } {
+): (state: { readonly lagging: boolean; readonly semanticBehind: readonly string[] }) => {
+  readonly columnStreams: string[];
+  readonly searchStreams: string[];
+} {
   const before = derivedInputsByStream(previousManifest);
   const after = derivedInputsByStream(manifestJson);
-  const columnStreams = [...after].flatMap(([name, inputs]) =>
-    before.get(name)?.columns === inputs.columns ? [] : [name]
-  );
-  const searchStreams = [...new Set([...before.keys(), ...after.keys()])].flatMap((name) => {
-    const previous = before.get(name);
-    const next = after.get(name);
-    if (previous?.search === next?.search) {
-      return [];
-    }
-    return previous?.searchDeclared || next?.searchDeclared ? [name] : [];
-  });
-  return { columnStreams, searchStreams };
+  return ({ lagging, semanticBehind }) => {
+    const columnStreams = [...after].flatMap(([name, inputs]) =>
+      lagging || before.get(name)?.columns !== inputs.columns ? [name] : []
+    );
+    const searchStreams = [...new Set([...before.keys(), ...after.keys()])].flatMap((name) => {
+      const previous = before.get(name);
+      const next = after.get(name);
+      const changed =
+        lagging ||
+        previous?.search !== next?.search ||
+        (next?.searchDeclared === true && semanticBehind.includes(name));
+      return changed && (previous?.searchDeclared || next?.searchDeclared) ? [name] : [];
+    });
+    return { columnStreams, searchStreams };
+  };
 }
 
 /** Retain a previously explicit source identity when an update omits source.id. */
@@ -3743,12 +3761,25 @@ async function persistManifestAndAdvanceGenerations(
         [connectorId, persistedManifestJson]
       );
       if (options.queueDerivedRepair) {
-        const plan = derivedRepairPlan(previous, persistedManifestJson);
+        const planFor = derivedRepairPlanner(previous, persistedManifestJson);
         const instances = await client.query<{ connector_instance_id: string }>(
           "SELECT connector_instance_id FROM connector_instances WHERE connector_id = $1 ORDER BY connector_instance_id",
           [connectorId]
         );
         for (const { connector_instance_id: connectorInstanceId } of instances.rows) {
+          const meta = await client.query<{
+            stream: string;
+            model_id: string;
+            dimensions: number | string;
+            distance_metric: string;
+          }>(
+            "SELECT stream, model_id, dimensions, distance_metric FROM semantic_search_meta WHERE connector_instance_id = $1",
+            [connectorInstanceId]
+          );
+          const plan = planFor({
+            lagging: await connectionEvidenceLagsPostgres(client, connectorInstanceId),
+            semanticBehind: semanticStreamsBehindBackend(meta.rows),
+          });
           for (const stream of plan.searchStreams) {
             await markSearchIndexDirtyPostgres(client, { connectorId, connectorInstanceId, stream }, markedAt);
           }
@@ -3799,11 +3830,20 @@ async function persistManifestAndAdvanceGenerations(
       moveSourceIdentitySqlite(identityMove);
     }
     if (options.queueDerivedRepair) {
-      const plan = derivedRepairPlan(existing?.manifest ?? null, persistedManifestJson);
+      const planFor = derivedRepairPlanner(existing?.manifest ?? null, persistedManifestJson);
       const instances = db
         .prepare("SELECT connector_instance_id FROM connector_instances WHERE connector_id = ? ORDER BY connector_instance_id")
         .all<{ connector_instance_id: string }>(connectorId);
       for (const { connector_instance_id: connectorInstanceId } of instances) {
+        const meta = db
+          .prepare("SELECT stream, model_id, dimensions, distance_metric FROM semantic_search_meta WHERE connector_instance_id = ?")
+          .all<{ stream: string; model_id: string; dimensions: number | string; distance_metric: string }>(
+            connectorInstanceId
+          );
+        const plan = planFor({
+          lagging: connectionEvidenceLagsSqlite(db, connectorInstanceId),
+          semanticBehind: semanticStreamsBehindBackend(meta),
+        });
         for (const stream of plan.searchStreams) {
           markSearchIndexDirtySqlite({ connectorId, connectorInstanceId, stream }, markedAt);
         }
@@ -5789,7 +5829,7 @@ export async function registerConnector(
   manifest: Record<string, unknown>,
   options: {
     backfillRetrievalIndexes?: boolean;
-    /** Queue the record-column and search-index repair durably with the manifest (see derivedRepairPlan). */
+    /** Queue the record-column and search-index repair durably with the manifest (see derivedRepairPlanner). */
     queueDerivedRepair?: boolean;
     /**
      * Trusted internal publication (startup reconcile, installer): replace the
