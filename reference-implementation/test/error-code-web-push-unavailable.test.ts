@@ -17,6 +17,10 @@
  * `web_push_unavailable` by name. This test pins both guarded endpoints (503 +
  * code + reason) and a control proving an enabled config does NOT 503.
  *
+ * The disabled case starts the server the way an install without a credential
+ * encryption key does, so it also pins that `/_ref/web-push/config` names that
+ * cause instead of a generic "not configured".
+ *
  * Owner auth is left disabled so the owner session auto-passes and the ONLY
  * thing under test is the VAPID-availability guard.
  */
@@ -25,9 +29,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { startServer } from "../server/index.ts";
-import { createMemoryWebPushSubscriptionStore } from "../server/web-push-notifications.ts";
+import { createMemoryWebPushSubscriptionStore, WEB_PUSH_UNAVAILABLE_REASONS } from "../server/web-push-notifications.ts";
 
-const UNAVAILABLE_REASON = "VAPID public/private keys are not configured";
+const UNAVAILABLE_REASON = WEB_PUSH_UNAVAILABLE_REASONS.no_encryption_key;
+const KEY_ENV = ["PDPP_CREDENTIAL_ENCRYPTION_KEY", "PDPP_CREDENTIAL_ENCRYPTION_KEY_FILE", "PDPP_WEB_PUSH_VAPID_PUBLIC_KEY", "PDPP_WEB_PUSH_VAPID_PRIVATE_KEY"] as const;
 
 type StartedServer = Awaited<ReturnType<typeof startServer>>;
 type StoppableServer = StartedServer["asServer"] | StartedServer["rsServer"];
@@ -76,24 +81,34 @@ function sampleSubscription() {
   return { endpoint: "https://push.example.invalid/sub/one", keys: { auth: "a", p256dh: "p" } };
 }
 
-test("web push endpoints refuse with web_push_unavailable (503) when VAPID is not configured", async () => {
-  const server = await startServer({
-    asPort: 0,
-    dbPath: ":memory:",
-    quiet: true,
-    rsPort: 0,
-    webPushConfig: {
-      enabled: false,
-      privateKey: null,
-      publicKey: null,
-      subject: "mailto:operator@example.test",
-      unavailableReason: UNAVAILABLE_REASON,
-    },
-    webPushSubscriptionStore: createMemoryWebPushSubscriptionStore(),
-  });
+test("a server without a credential encryption key reports that cause and refuses web push with 503", async () => {
+  const saved = KEY_ENV.map((name) => [name, process.env[name]] as const);
+  for (const name of KEY_ENV) delete process.env[name];
+  let server: StartedServer;
+  try {
+    server = await startServer({
+      asPort: 0,
+      dbPath: ":memory:",
+      quiet: true,
+      rsPort: 0,
+      webPushSubscriptionStore: createMemoryWebPushSubscriptionStore(),
+    });
+  } finally {
+    for (const [name, value] of saved) if (value !== undefined) process.env[name] = value;
+  }
   const asUrl = `http://localhost:${server.asPort}`;
 
   try {
+    const config = await fetch(`${asUrl}/_ref/web-push/config`, { headers: { Accept: "application/json" }, redirect: "manual" });
+    assert.equal(config.status, 200);
+    assert.deepEqual(await config.json(), {
+      enabled: false,
+      object: "web_push_config",
+      public_key: null,
+      unavailable_cause: "no_encryption_key",
+      unavailable_reason: UNAVAILABLE_REASON,
+    });
+
     // POST /subscriptions
     const create = await fetch(`${asUrl}/_ref/web-push/subscriptions`, {
       body: JSON.stringify({ subscription: sampleSubscription() }),
