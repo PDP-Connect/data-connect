@@ -22,12 +22,16 @@ function syncMissingSentence(row:SyncEntry,sources:HistorySource[]): string {
 }
 export function SyncDayRows({name,day,offset,rows,demo,fixture,sources=[]}:{name:string;day:string;offset:number;rows:SyncEntry[];demo?:string;fixture?:string;sources?:HistorySource[]}) {
   const labels = { finished: "Finished", failed: "Failed", stopped: "Stopped", interrupted: "Interrupted", could_not_start: "Could not start", syncing: "Syncing now" };
+  // The source's current line is about the source, not the row: say it once, on its newest row.
+  const nowShown=new Set<string>();
   return <>{rows.map(row => {
     const source=sources.find(candidate=>candidate.id===row.connection_id);
+    const now=source?.currentState && !nowShown.has(`${row.connection_id}:${source.currentState}`) ? source.currentState : null;
+    if(now) { nowShown.add(`${row.connection_id}:${now}`); }
     const cause=row.outcome === "failed" ? resolveSyncCause(row.evidence ?? {reason:row.cause},source?.serviceName ?? name).sentence : null;
     const more=[
       row.outcome === "could_not_start" ? "DataConnect could not start this sync." : null,
-      source?.currentState ?? null,
+      now,
       row.missing?.length ? syncMissingSentence(row,sources) : null,
       row.trigger === "manual" ? "You started it" : null,
     ].filter((line): line is string => Boolean(line));

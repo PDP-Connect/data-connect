@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { type ChildProcess, type SpawnOptions, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { existsSync, unlinkSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import process from "node:process";
@@ -20,6 +21,7 @@ const DISPLAY_RE = /^:\d+$/u;
 const SCREEN_RE = /^\d+x\d+x(?:8|16|24|32)$/u;
 const REFERENCE_READY_POLL_MS = 100;
 const DEFAULT_REFERENCE_READY_FILE = "/tmp/pdpp-reference-ready";
+const DEFAULT_REFERENCE_START_FILE = "/tmp/pdpp-reference-start";
 
 function configuredDisplay(): string {
   const display = process.env.PDPP_XVFB_DISPLAY?.trim() || DEFAULT_XVFB_DISPLAY;
@@ -124,6 +126,23 @@ function referenceReadyFile(): string {
   return process.env.PDPP_REFERENCE_READY_FILE?.trim() || DEFAULT_REFERENCE_READY_FILE;
 }
 
+function referenceStartFile(): string {
+  return process.env.PDPP_REFERENCE_START_FILE?.trim() || DEFAULT_REFERENCE_START_FILE;
+}
+
+/**
+ * Record this start attempt for the console: an id and the time it began. The console
+ * shows "starting" only for a recorded attempt younger than its deadline whose ready
+ * file (written below with the same id) is missing. A ready file from an earlier
+ * attempt carries another id, so it does not count. Written after the old ready file
+ * is cleared, before any child starts.
+ */
+function recordReferenceStartAttempt(startFile: string): string {
+  const attempt = randomUUID();
+  writeFileSync(startFile, `${JSON.stringify({ attempt, started_at: new Date().toISOString() })}\n`, { mode: 0o600 });
+  return attempt;
+}
+
 function clearReferenceReadyFile(file: string): void {
   try {
     unlinkSync(file);
@@ -157,9 +176,9 @@ async function waitForTcpPort(child: ChildProcess, port: number): Promise<void> 
   }
 }
 
-async function publishReferenceReadiness(child: ChildProcess, readyFile: string): Promise<void> {
+async function publishReferenceReadiness(child: ChildProcess, readyFile: string, attempt: string): Promise<void> {
   await Promise.all([waitForTcpPort(child, 7662), waitForTcpPort(child, 7663)]);
-  writeFileSync(readyFile, "ready\n", { mode: 0o600 });
+  writeFileSync(readyFile, `${JSON.stringify({ attempt })}\n`, { mode: 0o600 });
   console.log("[core] reference services ready; dashboard requests can now be served");
 }
 
@@ -185,7 +204,9 @@ async function main(): Promise<void> {
   // do not create or log a fallback password here.
   const firstBoot = prepareFirstBoot();
   const readyFile = referenceReadyFile();
+  const startFile = referenceStartFile();
   clearReferenceReadyFile(readyFile);
+  const startAttempt = recordReferenceStartAttempt(startFile);
   const display = await startManagedDisplay();
   const childBaseEnv = { ...process.env };
   if (display) {
@@ -212,6 +233,7 @@ async function main(): Promise<void> {
     PDPP_AS_URL: "http://127.0.0.1:7662",
     PDPP_RS_URL: "http://127.0.0.1:7663",
     PDPP_REFERENCE_READY_FILE: readyFile,
+    PDPP_REFERENCE_START_FILE: startFile,
   };
 
   if (process.env.PDPP_CORE_RUNTIME_ORACLE === "1") {
@@ -235,7 +257,7 @@ async function main(): Promise<void> {
     cwd: "/console",
     env: consoleEnv,
   });
-  publishReferenceReadiness(reference, readyFile).catch((error: unknown) => {
+  publishReferenceReadiness(reference, readyFile, startAttempt).catch((error: unknown) => {
     if (shuttingDown) {
       return;
     }
