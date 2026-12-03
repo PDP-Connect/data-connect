@@ -326,10 +326,10 @@
 		"AS GET /_ref/deployment": {
 			"class": "admin",
 			"evidence": "read",
-			"note": "Server diagnostics (redacted env, runtime capabilities); nothing person-specific. Needs the admin check in S3.",
-			"result": "known_red",
-			"slice": "S3",
-			"readAuthority": "pending:S3"
+			"note": "Deployment measurements span everyone's data: the route admits only an admin's own session (read-authority purpose server_page); a member gets 403. Proven by review-8-* in people-risks.test.ts.",
+			"result": "refused",
+			"status": 403,
+			"readAuthority": "function"
 		},
 		"AS GET /_ref/device-exporters": {
 			"class": "person",
@@ -500,10 +500,10 @@
 		"AS GET /_ref/provider-app-config": {
 			"class": "admin",
 			"evidence": "read",
-			"note": "Sign-in apps for data sources: server-wide client settings; nothing person-specific. Needs the admin check in S3.",
-			"result": "known_red",
-			"slice": "S3",
-			"readAuthority": "pending:S3"
+			"note": "Shared provider sign-in settings: the route admits only an admin's own session (read-authority purpose server_page); a member gets 403. Proven by review-8-* in people-risks.test.ts.",
+			"result": "refused",
+			"status": 403,
+			"readAuthority": "function"
 		},
 		"AS GET /_ref/provider-auth/callback": {
 			"evidence": "read",
@@ -1188,10 +1188,10 @@
 		"AS POST /_ref/provider-app-config": {
 			"class": "admin",
 			"evidence": "read",
-			"note": "Sign-in apps for data sources: server-wide write; nothing person-specific. Needs the admin check in S3.",
-			"result": "known_red",
-			"slice": "S3",
-			"readAuthority": "pending:S3"
+			"note": "Shared provider sign-in settings (write): the route admits only an admin's own session (read-authority purpose server_page); a member gets 403. Proven by review-8-* in people-risks.test.ts.",
+			"result": "refused",
+			"status": 403,
+			"readAuthority": "function"
 		},
 		"AS POST /_ref/run-interaction-streams/:token/clipboard": {
 			"evidence": "read",

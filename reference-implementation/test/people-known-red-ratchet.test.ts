@@ -129,8 +129,6 @@ const KNOWN_RED_BASELINE = [
 	"review-12-saved-explore-views-do-not-survive-sign-out",
 	"review-8-uninstall-does-not-disclose-foreign-run",
 	"review-8-uninstall-does-not-disclose-source-count",
-	"review-8-deployment-requires-admin",
-	"review-8-provider-app-settings-require-admin",
 	"review-13-semantic-query-cache-separates-people",
 	"review-9-unbound-source-webhook-does-not-choose-configured-owner",
 	"P1-console-bearer-belongs-to-the-asking-person",
@@ -138,6 +136,8 @@ const KNOWN_RED_BASELINE = [
 	"P7-token-reveal-flow-is-private-to-the-person-who-started-it",
 ];
 const GREEN_GUARD_BASELINE = [
+	"review-8-deployment-requires-admin",
+	"review-8-provider-app-settings-require-admin",
 	"hosted-open-mode-refuses-ambiguous-people",
 	"P3-authorize-picker-offers-only-the-signed-in-persons-connections",
 	"console-app-config-requires-admin",

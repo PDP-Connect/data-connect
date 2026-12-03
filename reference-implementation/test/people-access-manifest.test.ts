@@ -121,7 +121,7 @@ const manifest = JSON.parse(
  * entry, or turning one into something else, changes these counts and fails
  * `the reviewed red budget holds` until a reviewer changes the numbers here.
  */
-const RED_BUDGET = { conflict: 0, known_red: 245, needs_decision: 0 };
+const RED_BUDGET = { conflict: 0, known_red: 242, needs_decision: 0 };
 
 /**
  * Entries that hold today. A route moves between these and the red budget only
@@ -132,7 +132,7 @@ const SETTLED_BUDGET = {
 
 	green_guard: 33,
 	not_applicable: 119,
-	refused: 131,
+	refused: 134,
 };
 
 /**
@@ -141,7 +141,7 @@ const SETTLED_BUDGET = {
  * this number; a new route cannot start as pending without a reviewer raising it.
  */
 
-const READ_AUTHORITY_BUDGET = { function: 98, "pending:S2": 86, "pending:S3": 61 };
+const READ_AUTHORITY_BUDGET = { function: 101, "pending:S2": 86, "pending:S3": 58 };
 
 
 let world: PeopleWorld;
@@ -498,12 +498,12 @@ test("a server route that reads a person's data goes through the read authority 
 		"AS GET /_ref/dataset/summary",
 		"AS GET /_ref/dataset/summary/streams",
 		"AS GET /_ref/dataset/top",
+		"AS GET /_ref/deployment",
 		"AS GET /_ref/event-subscriptions",
 		"AS GET /_ref/event-subscriptions/:subscription_id",
 		"AS GET /_ref/explore/records",
 		"AS GET /_ref/explore/records/buckets",
 		"AS GET /_ref/fleet-health",
-
 		"AS GET /_ref/grant-packages",
 		"AS GET /_ref/grant-packages/:id",
 		"AS GET /_ref/grant-packages/:id/cumulative",
@@ -512,6 +512,7 @@ test("a server route that reads a person's data goes through the read authority 
 		"AS GET /_ref/grants/:grantId/timeline",
 		"AS GET /_ref/inbox/:runId",
 		"AS GET /_ref/inbox/:runId.json",
+		"AS GET /_ref/provider-app-config",
 		"AS GET /_ref/records/timeline",
 		"AS GET /_ref/records/version-stats",
 		"AS GET /_ref/runs",
@@ -525,9 +526,7 @@ test("a server route that reads a person's data goes through the read authority 
 		"AS GET /consent",
 		"AS GET /device",
 		"AS GET /oauth/client-metadata/:id",
-
 		"AS GET /owner/people",
-
 		"AS GET /owner/people/first-invite",
 		"AS GET /owner/people/invites",
 		"AS PATCH /_ref/connections/:connectorInstanceId",
@@ -550,7 +549,6 @@ test("a server route that reads a person's data goes through the read authority 
 		"AS POST /_ref/connectors/:connectorId/run",
 		"AS POST /_ref/connectors/:connectorId/schedule/pause",
 		"AS POST /_ref/connectors/:connectorId/schedule/resume",
-
 		"AS POST /_ref/dataset/size/rebuild",
 		"AS POST /_ref/dataset/size/reconcile",
 		"AS POST /_ref/dataset/summary/rebuild",
@@ -560,6 +558,7 @@ test("a server route that reads a person's data goes through the read authority 
 		"AS POST /_ref/inbox/:runId/dismiss",
 		"AS POST /_ref/inbox/:runId/respond",
 		"AS POST /_ref/owner-live/sessions",
+		"AS POST /_ref/provider-app-config",
 		"AS POST /_ref/runs/:runId/cancel",
 		"AS POST /_ref/runs/:runId/interaction",
 		"AS POST /_ref/runs/:runId/run-interaction-stream",
@@ -572,7 +571,6 @@ test("a server route that reads a person's data goes through the read authority 
 		"AS POST /oauth/owner_bearer",
 		"AS POST /owner/people/:personId/access",
 		"AS POST /owner/people/:personId/role",
-
 		"AS POST /owner/people/first-invite",
 		"AS POST /owner/people/invites",
 		"AS POST /owner/people/invites/:inviteId/cancel",

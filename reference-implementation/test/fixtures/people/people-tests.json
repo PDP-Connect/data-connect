@@ -36,18 +36,16 @@
 			"status": "known_red"
 		},
 		"review-8-deployment-requires-admin": {
-			"failsWith": "non-admin can read deployment progress",
 			"file": "people-risks.test.ts",
-			"reason": "Deployment exposes shared search-index progress to a non-admin person's session.",
-			"slice": "S3",
-			"status": "known_red"
+			"reason": "Deployment measurements span everyone's data, so the route admits only an admin's own session; a member is refused.",
+			"status": "green_guard",
+			"slice": "S3"
 		},
 		"review-8-provider-app-settings-require-admin": {
-			"failsWith": "non-admin can access shared provider settings",
 			"file": "people-risks.test.ts",
-			"reason": "Provider app settings are shared across the install but the settings route accepts any person's session.",
-			"slice": "S3",
-			"status": "known_red"
+			"reason": "Provider app settings are shared by everyone on the install, so the routes admit only an admin's own session; a member can neither read nor change them.",
+			"status": "green_guard",
+			"slice": "S3"
 		},
 		"review-13-semantic-query-cache-separates-people": {
 			"failsWith": "B reused A's cached query embedding",

@@ -4836,6 +4836,15 @@ export function buildAsApp(opts: ServerOpts = {}) {
     },
   });
 
+  // Server-wide pages (deployment measurements, shared provider sign-in apps) belong to an admin's own session; any other
+  // signed-in person is refused, so no member reads measurements taken across everyone's data.
+  const requireServerAdmin = readAuthorityMiddleware<ReadAuthorityRequest & { readAuthority?: ReadAuthority }, ResLike>(readAuthorityDeps, {
+    purpose: "server_page",
+    refuse: (res, refusal) => {
+      pdppError(res, refusal.status, `read_authority.${refusal.code}`, refusal.message);
+    },
+  });
+
   async function canAccessRun(runId: string, subjectId: string): Promise<boolean> {
     const activeOwner = controller?.getActiveRunOwnerSubjectId?.(runId);
     if (activeOwner) {
@@ -5706,6 +5715,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     },
     pdppError,
     requireReadAuthority,
+    requireServerAdmin,
     requireOwnerSession: ownerAuth.requireOwnerSession,
     resolveBaseUrl: (req: unknown) =>
       resolvePublicUrl(req as Parameters<typeof resolvePublicUrl>[0], explicitAsBaseUrl),
@@ -6852,6 +6862,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     listProviderIdentityGroups,
     pdppError,
     requireOwnerSession: ownerAuth.requireOwnerSession,
+    requireServerAdmin,
     resolveProviderIdentityGroup,
   };
   mountRefProviderAppConfigGet(

@@ -1509,6 +1509,22 @@ test("sync history lists only the runs of the signed-in person's connections", a
 	assert.deepEqual((foreign.body as { data: unknown[] }).data, [], "B cannot list A's connection's syncs");
 });
 
+test("the device pages list only the signed-in person's devices and sources", async () => {
+	const own = async (who: ReturnType<typeof personActor>, path: string) => {
+		const reply = await actAs(world, who).as(path);
+		assert.equal(reply.status, 200, `control: ${path} answers: ${reply.text}`);
+		return reply.text;
+	};
+	for (const path of ["/_ref/device-exporters", "/_ref/device-exporters/diagnostics", "/_ref/device-exporters/source-instances"]) {
+		const aText = await own(personActor(world, "A"), path);
+		assert.ok(aText.includes(A().collector.deviceId), `control: A's ${path} names A's device`);
+		const bText = await own(personActor(world, "B"), path);
+		assert.ok(!bText.includes(A().collector.deviceId), `B's ${path} never names A's device`);
+		assert.ok(!bText.includes(A().collector.sourceInstanceId), `B's ${path} never names A's source`);
+		assert.ok(bText.includes(B().collector.deviceId), `control: B's ${path} names B's own device`);
+	}
+});
+
 registerCompletenessCheck("people-risks.test.ts");
 
 // Last in the file: it spends the admin's sign-in attempt budget.
