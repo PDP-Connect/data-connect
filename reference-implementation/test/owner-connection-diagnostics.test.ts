@@ -306,6 +306,7 @@ interface DiagnosticsResponseBody {
 interface DetailGapUpsertInput {
   connectorId: string;
   connectorInstanceId: string;
+  lastRunId?: string;
   nextAttemptAfter?: string;
   now?: string;
   reason: string;
