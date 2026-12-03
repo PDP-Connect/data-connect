@@ -6,7 +6,7 @@ import { spawn } from "node:child_process";
 import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import test from "node:test";
+import test, { after } from "node:test";
 import {
   countFileOutcomes,
   drainFileQueue,
@@ -15,13 +15,18 @@ import {
   type NodeTestResult,
   superviseFileChild,
 } from "./file-outcome.ts";
+import { ProcessLedger } from "./test-process-groups.ts";
+
+// Every group this file spawns, so a failed or interrupted test cannot leave a SIGTERM-proof process running.
+const spawned = new ProcessLedger();
+after(() => spawned.reapAndAssertNoneAlive());
 
 const HUNG_CHILD =
   "process.stdout.write('before-hang\\n'); process.stderr.write('stderr-before-hang\\n'); setInterval(() => {}, 1000);";
 
 function spawnNode(source: string) {
   // Detached, like the runner's children: the child leads its own process group.
-  return spawn(process.execPath, ["-e", source], { detached: true, stdio: ["ignore", "pipe", "pipe"] });
+  return spawned.trackGroup(spawn(process.execPath, ["-e", source], { detached: true, stdio: ["ignore", "pipe", "pipe"] }));
 }
 
 function result(filePath: string, exitCode: number, killed?: boolean): NodeTestResult {
@@ -242,6 +247,7 @@ test("a timeout kills the whole process group before the result resolves", async
   // The grandchild's pid is raw output, so it is read from the private file.
   const pid = Number(/GRANDCHILD_PID=(\d+)/.exec((await readRawTail(dir, outcome.output)).text)?.[1]);
   await rm(root, { force: true, recursive: true });
+  spawned.trackPid(pid);
   assert.ok(Number.isInteger(pid) && pid > 0, `the grandchild reported its pid\n${outcome.output}`);
   try {
     assert.throws(() => process.kill(pid, 0), { code: "ESRCH" }, "the grandchild must be gone when the result resolves");

@@ -20,10 +20,30 @@ import { spawn } from "node:child_process";
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import test from "node:test";
+import test, { after } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { RUN_MARKER_FILE } from "./killed-file-diagnostics.ts";
 import { RUN_AUTHORITY_SCHEMA } from "./test-accounting/inventory.ts";
+import { ProcessLedger } from "./test-process-groups.ts";
+
+// Every runner this file starts (each leads a process group) and every grandchild a fixture reports, so a failed,
+// timed-out or interrupted test cannot leave a SIGTERM-proof process running after the file ends.
+const spawned = new ProcessLedger();
+after(async () => {
+  // The runner starts each test file in a process group of its own, so killing the runner's group does not reach a
+  // file's grandchild. A fixture that was interrupted before its own cleanup still has its pid file here.
+  for (const name of await readdir(scriptsDir)) {
+    if (!name.startsWith(".ri-timeout-fixture-")) {
+      continue;
+    }
+    try {
+      spawned.trackPid(Number(await readFile(join(scriptsDir, name, "grandchild.pid"), "utf8")));
+    } catch {
+      // no grandchild was started, or its pid file is already gone
+    }
+  }
+  await spawned.reapAndAssertNoneAlive();
+});
 
 const scriptsDir = dirname(fileURLToPath(import.meta.url));
 const runTestsPath = join(scriptsDir, "run-tests.ts");
@@ -31,10 +51,13 @@ const RESULT_PREFIX = "PDPP_TEST_ACCOUNTING_RESULT ";
 
 function runRunner(args: string[], env: NodeJS.ProcessEnv) {
   return new Promise<{ code: number | null; stderr: string; stdout: string }>((resolve, reject) => {
-    const child = spawn(process.execPath, ["--import", "tsx", runTestsPath, ...args], {
-      env,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
+    const child = spawned.trackGroup(
+      spawn(process.execPath, ["--import", "tsx", runTestsPath, ...args], {
+        detached: true,
+        env,
+        stdio: ["ignore", "pipe", "pipe"],
+      })
+    );
     let stderr = "";
     let stdout = "";
     child.stdout.on("data", (chunk) => {
@@ -220,6 +243,7 @@ for (const mode of [[], ["--test-isolation=none"]]) {
         } finally {
           try {
             const pid = Number(await readFile(join(scratch, "grandchild.pid"), "utf8"));
+            spawned.trackPid(pid);
             process.kill(pid, "SIGKILL");
           } catch {
             // gone, as expected
