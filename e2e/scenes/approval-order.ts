@@ -5,11 +5,14 @@ import type { Page } from "playwright"
 import { approvalCopies, approvalLabels } from "../../reference-implementation/vendor/display/src/identity/approval-words.ts"
 import type { ScenePage } from "./scene-types.ts"
 
+/** The tallest the pinned decision region may be (summary line, both buttons and what sits under them), in px. */
+export const PINNED_REGION_MAX = 132
+
 export async function approvalOrderProblems(page: Page, expected: NonNullable<ScenePage["approvalOrder"]>) {
   const appMarker = "\0"
   const keepTemplate = approvalCopies(appMarker)
   const appPosition = keepTemplate.indexOf(appMarker)
-  return page.evaluate(({ expected, labels, keepPrefix, keepSuffix }) => {
+  return page.evaluate(({ expected, labels, keepPrefix, keepSuffix, pinnedMax }) => {
     const visible = (element: Element) => element.getClientRects().length > 0
     const read = (element: Element) => element.textContent?.trim() ?? ""
     const sources = [...document.querySelectorAll(
@@ -69,6 +72,14 @@ export async function approvalOrderProblems(page: Page, expected: NonNullable<Sc
     if (expected.mode === "picker" || expected.mode === "pinned-review") {
       if (!before(keep, sources[0])) problems.push("Put the duration and keep sentence above the first source")
       if (!pinnedAncestor(allow) || !pinnedAncestor(deny)) problems.push("Keep both picker decision buttons pinned")
+      // The whole pinned region: from the top of the bar (or the scroller's end) to the bottom of the window.
+      const bar = allow.closest(".rr-g-page__submit[data-sticky]")
+      if (bar) {
+        const scroller = document.querySelector(".rr-g-page__scroll")
+        const top = Math.min(bar.getBoundingClientRect().top, scroller ? scroller.getBoundingClientRect().bottom : Infinity)
+        const height = Math.round(innerHeight - top)
+        if (height > pinnedMax) problems.push(`Keep the pinned region to ${pinnedMax}px; it is ${height}px`)
+      }
       for (const fact of [duration, keep]) {
         const bounds = fact.getBoundingClientRect()
         if (bounds.top < 0 || bounds.bottom > innerHeight) problems.push(`Show "${read(fact)}" on the first screen`)
@@ -88,6 +99,7 @@ export async function approvalOrderProblems(page: Page, expected: NonNullable<Sc
     return problems
   }, {
     expected,
+    pinnedMax: PINNED_REGION_MAX,
     keepPrefix: keepTemplate.slice(0, appPosition),
     keepSuffix: keepTemplate.slice(appPosition + appMarker.length),
     labels: approvalLabels,

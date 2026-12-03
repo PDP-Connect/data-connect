@@ -550,13 +550,8 @@
 .page:has(:global(.rr-g-page__submit[data-sticky])) { height: 100dvh; padding-bottom: env(safe-area-inset-bottom); }
 .page:has(:global(.rr-g-page__submit[data-sticky])) :global(.rr-g-page) { flex: 1; gap: 0; }
 .page :global(.rr-g-page__scroll) { gap: var(--scale-8); }
-.page :global(.rr-g-page__submit[data-sticky]) { width: 100%; max-width: none; padding: var(--scale-12) var(--scale-16); }
-.page:has(:global(.rr-g-page__submit[data-sticky])) :global(.rr-g-page__foot) {
-  min-width: 0;
-  max-block-size: 35dvh;
-  overflow: auto;
-  margin-top: 0;
-}
+/* The pinned bar is the page's column: its text starts where the page's text starts, on both request types. */
+.page :global(.rr-g-page__submit[data-sticky]) { width: 100%; max-width: var(--page-width-task); padding: var(--scale-12) 0; }
 .page :global(.rr-g-page__head) { gap: var(--scale-8); }
 .page :global(.rr-g-page__title) { -webkit-line-clamp: none; }
 /* Keep approval type roles above the primitive sheet when Next loads it later. */
@@ -697,7 +692,7 @@
 .heldDataList { list-style: disc; padding-left: var(--scale-20); display: flex; flex-direction: column; gap: var(--gap-form); }
 .heldDataList[hidden] { display: none; }
 
-.page .decision { width: 100%; max-width: 688px; margin-inline: auto; }
+.page .decision { width: 100%; max-width: 688px; margin-inline: 0; }
 .page .chip { border-radius: var(--scale-24); }
 .page .chip[aria-pressed=true] { border-color: var(--primary); background: var(--accent); color: var(--primary); }
 .bulkLimits { display: flex; align-items: center; gap: var(--scale-4); min-height: var(--scale-44); font-size: var(--approval-meta-size); }

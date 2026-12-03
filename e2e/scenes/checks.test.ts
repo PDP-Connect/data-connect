@@ -60,6 +60,32 @@ test("approval order finds the keep sentence with the real app name in the middl
   }
 })
 
+test("approval order measures the whole pinned region against 132px", async () => {
+  const page = await browser.newPage({ viewport: { height: 600, width: 390 } })
+  const html = (below: number) => `
+    <style>body{margin:0}.rr-g-page{display:grid;grid-template-rows:minmax(0,1fr) auto;height:600px}.rr-g-page__scroll{overflow-y:auto}</style>
+    <div class="rr-g-page">
+      <div class="rr-g-page__scroll">
+        <div data-account-head>Steam</div>
+        <h2>For how long</h2>
+        <p>Removing access stops new reads. Notebook Assistant may keep what it has already read.</p>
+      </div>
+      <div class="rr-g-page__submit" data-sticky="" style="padding:12px 0"><p style="margin:0;height:20px">1 data source</p><button>Allow</button><button>Don't allow</button><a href="#" style="display:block;height:${below}px">Technical details</a></div>
+    </div>`
+  try {
+    await page.evaluate("globalThis.__name = globalThis.__name || ((f) => f)")
+    const expected = { mode: "pinned-review", sources: 1 } as const
+    await page.setContent(html(20))
+    await page.evaluate("globalThis.__name = globalThis.__name || ((f) => f)")
+    assert.ok(!(await approvalOrderProblems(page, expected)).some(problem => problem.includes("pinned region")))
+    await page.setContent(html(80))
+    await page.evaluate("globalThis.__name = globalThis.__name || ((f) => f)")
+    assert.ok((await approvalOrderProblems(page, expected)).some(problem => /pinned region to 132px; it is \d+px/.test(problem)))
+  } finally {
+    await page.close()
+  }
+})
+
 test("capture rejects an error screen even when the scene expects its shell text", async () => {
   const page = await browser.newPage()
   try {
