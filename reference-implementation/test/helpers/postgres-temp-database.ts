@@ -79,7 +79,8 @@ export async function withTemporaryPostgresDatabase(
     /**
      * Extra `CREATE DATABASE` options, for a database that needs a different collation or encoding than the
      * cluster's default (for example `TEMPLATE template0 LOCALE_PROVIDER icu ICU_LOCALE 'en-US' ...`). The database is
-     * then always created cold: a template database's collation cannot be changed by a clone.
+     * then always created cold (a template database's collation cannot be changed by a clone), and combining it with a
+     * `templateName` throws. The text is placed in the statement as written: pass literals, never values built from input.
      */
     databaseOptions?: string;
     /**
@@ -115,6 +116,10 @@ export async function withTemporaryPostgresDatabase(
   },
   callback: (databaseUrl: string) => Promise<unknown>
 ): Promise<unknown> {
+  if (databaseOptions && templateName) {
+    // A clone takes the template's collation and encoding, so the options would be dropped without a word.
+    throw new Error("withTemporaryPostgresDatabase: databaseOptions cannot be combined with a template; pass templateName: null or omit it");
+  }
   await assertTestDatabaseMarker(connectionString);
   // Older callers pass fixture labels. Keep their collision behavior while using
   // a bounded scratch name for labels outside the dedicated database grammar.

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import test from "node:test";
 
 import { emitSpineEvent, listSpineCorrelations, listSpineEventsPage, searchSpine } from "../lib/spine.ts";
@@ -2480,7 +2481,7 @@ if (POSTGRES_URL) {
           {
             closeConnections: closePostgresStorage,
             connectionString: POSTGRES_URL as string,
-            databaseName: `pdpp_test_trace_collation_${name === "byte order" ? "c" : "icu"}`,
+            databaseName: `dc_trace_collation_${name === "byte order" ? "c" : "icu"}_${randomUUID().replaceAll("-", "")}`,
             databaseOptions,
           },
           async (databaseUrl) => {
@@ -2541,7 +2542,7 @@ if (POSTGRES_URL) {
         {
           closeConnections: closePostgresStorage,
           connectionString: POSTGRES_URL as string,
-          databaseName: "pdpp_test_trace_sparse_head",
+          databaseName: `dc_trace_sparse_${randomUUID().replaceAll("-", "")}`,
         },
         async (databaseUrl) => {
           await initPostgresStorage({ backend: "postgres", databaseUrl });
