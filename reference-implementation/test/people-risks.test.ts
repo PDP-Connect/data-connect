@@ -1484,6 +1484,31 @@ test("the mcp-package routes bind a consent challenge to the person who started 
 	assert.equal(stillPending.status, 200, "B's attempts left A's challenge pending");
 });
 
+test("sync history lists only the runs of the signed-in person's connections", async () => {
+	for (const [who, run] of [[A(), "run_sync_history_a"], [B(), "run_sync_history_b"]] as const) {
+		await emitSpineEvent({
+			data: { boot_epoch: "00000000-0000-4000-8000-0000000000a1", connector_instance_id: who.connectionId, seq: 1 }, event_type: "run.started",
+			object_id: run, object_type: "run", run_id: run, status: "started",
+		});
+		await emitSpineEvent({
+			data: { connector_instance_id: who.connectionId, records_emitted: 1, seq: 2 }, event_type: "run.completed",
+			object_id: run, object_type: "run", run_id: run, status: "succeeded",
+		});
+	}
+	const day = (offsetDays: number) => new Date(Date.now() + offsetDays * 86_400_000).toISOString().slice(0, 10);
+	const query = `first=${day(-1)}&last=${day(1)}&offset=0`;
+	const connectionsSeenBy = async (actor: ReturnType<typeof personActor>) => {
+		const reply = await actAs(world, actor).as(`/_ref/sync-history?${query}`);
+		assert.equal(reply.status, 200, `control: ${reply.text}`);
+		return ((reply.body as { data: Array<{ connection_id: string }> }).data).map((row) => row.connection_id);
+	};
+	assert.deepEqual([...new Set(await connectionsSeenBy(personActor(world, "A")))], [A().connectionId], "A sees only A's connection");
+	assert.deepEqual([...new Set(await connectionsSeenBy(personActor(world, "B")))], [B().connectionId], "B sees only B's connection");
+	const foreign = await asB().as(`/_ref/sync-history?${query}&connection_id=${A().connectionId}&day=${day(0)}`);
+	assert.equal(foreign.status, 200);
+	assert.deepEqual((foreign.body as { data: unknown[] }).data, [], "B cannot list A's connection's syncs");
+});
+
 registerCompletenessCheck("people-risks.test.ts");
 
 // Last in the file: it spends the admin's sign-in attempt budget.

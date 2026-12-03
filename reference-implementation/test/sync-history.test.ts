@@ -11,6 +11,14 @@ import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 type Write = (sql: string, values: unknown[]) => Promise<unknown>;
 async function fixture(write: Write) {
+  await write(`INSERT INTO connectors(connector_id, manifest, created_at) VALUES ('mail', '{}', '2026-11-01T00:00:00.000Z')`, []);
+  // Two people: the install owner holds the mail connections, person_b holds one with a finished run on the same day.
+  for (const [id, owner] of [["mail_account", "owner_local"], ["other_account", "owner_local"], ["stranger_account", "person_b"]]) {
+    await write(`INSERT INTO connector_instances(connector_instance_id, owner_subject_id, connector_id, display_name, source_kind, source_binding_key, created_at, updated_at)
+      VALUES (?, ?, 'mail', 'Mail', 'account', ?, '2026-11-01T00:00:00.000Z', '2026-11-01T00:00:00.000Z')`, [id, owner, id]);
+  }
+  await write(`INSERT INTO run_history(run_id,connector_instance_id,connector_id,source_json,status,records_emitted,started_at,completed_at)
+    VALUES ('stranger_run','stranger_account','mail','{}','succeeded',99,'2026-11-25T01:30:00.000Z','2026-11-25T01:30:00.000Z')`,[]);
   await write(`INSERT INTO run_history(run_id,connector_instance_id,connector_id,source_json,status,started_at)
     VALUES ('now','other_account','mail','{}','running','2026-11-25T03:00:00.000Z')`,[]);
   for (const [id, status, time, trigger, records] of [
@@ -30,7 +38,7 @@ async function check(backend: "sqlite" | "postgres") {
   const write: Write = backend === "sqlite" ? async (sql, values) => getDb().prepare(sql).run(...values) : async (sql,values) => { let i=0; return postgresQuery(sql.replaceAll("?",()=>`$${++i}`), values); };
   await write("UPDATE run_history SET connector_error_json=? WHERE run_id='two'", [JSON.stringify({ code: "session_expired", message: "The authenticated session is no longer active." })]);
   await write("UPDATE run_history SET known_gaps_json=? WHERE run_id='one'", [JSON.stringify([{kind:"coverage",reason:"unavailable",stream:"messages",recovery_hint:{retryable:true}},{kind:"informational",reason:"empty",stream:"empty"}])]);
-  const input = { first: "2026-11-25", last: "2026-11-25", offset: 120 };
+  const input = { first: "2026-11-25", last: "2026-11-25", offset: 120, subject_id: "owner_local" };
   await assert.rejects(()=>readSyncHistory({...input,days:0},backend),RangeError);
   const east = await readSyncHistory(input, backend);
   assert.equal(east.mode, "days");
@@ -71,6 +79,14 @@ async function check(backend: "sqlite" | "postgres") {
   assert.deepEqual(next.data.map((row) => row.id), ["two", "one"]);
   assert.equal(next.has_more, false);
   assert.equal((await readSyncHistory({ ...input, connection_id: "absent" }, backend)).data.length, 0);
+  // Each person reads only the runs of connections they own.
+  const stranger = await readSyncHistory({ ...input, subject_id: "person_b" }, backend);
+  if (stranger.mode !== "days") throw new Error("wrong response");
+  assert.deepEqual(stranger.data.map((row) => [row.connection_id, row.records]), [["stranger_account", 99]]);
+  assert.equal((await readSyncHistory({ ...input, run_id: "stranger_run" }, backend)).data.length, 0, "a run id from another person's connection finds nothing");
+  assert.equal((await readSyncHistory({ ...input, subject_id: "person_b", run_id: "one" }, backend)).data.length, 0);
+  assert.equal((await readSyncHistory({ ...input, connection_id: "stranger_account", day: input.first }, backend)).data.length, 0, "another person's connection has no syncs for this person");
+  assert.equal((await readSyncHistory({ ...input, first: "1970-01-01", days: 1, subject_id: "nobody" }, backend)).data.length, 0);
   const problems = await readSyncHistory({ ...input, only_problems: true }, backend);
   assert.equal(problems.data.length, 1);
 }

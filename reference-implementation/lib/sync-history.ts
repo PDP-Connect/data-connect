@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import { decodeHistoryPageCursor, HistoryInputError, historyDates, historyBackend, historyBounds, historyDaySql, historyLimit, historyPage, historyRows, type HistoryQuery, type HistoryBackend, type HistoryInput, type HistoryList } from "./history-query.ts";
 export type SyncOutcome = "finished" | "failed" | "stopped" | "interrupted" | "could_not_start" | "syncing";
-export interface SyncHistoryInput extends HistoryInput { only_problems?: boolean; run_id?: string }
+/** `subject_id` is the person reading: history lists only runs of connections that person owns. */
+export interface SyncHistoryInput extends HistoryInput { only_problems?: boolean; run_id?: string; subject_id: string }
 export interface SyncEvidence { reason: string | null; error: string | null; connector_error: unknown }
 export interface SyncMissing { stream: string | null; retryable: boolean }
 export interface SyncDay {
@@ -40,6 +41,7 @@ export function syncMissing(value: unknown): SyncMissing[] {
   return [...missing.values()];
 }
 const time = "coalesce(completed_at, started_at)";
+const ownedConnection = "connector_instance_id IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?)";
 const ran = "status IN ('succeeded','failed','cancelled','abandoned')";
 const outcome = `CASE status WHEN 'succeeded' THEN 'finished' WHEN 'cancelled' THEN 'stopped' WHEN 'abandoned' THEN 'interrupted' WHEN 'skipped' THEN 'could_not_start' WHEN 'surface_failed' THEN 'could_not_start' WHEN 'running' THEN 'syncing' ELSE 'failed' END`;
 export async function readSyncHistory(input: SyncHistoryInput, backend: HistoryBackend = historyBackend(), query?: HistoryQuery): Promise<SyncHistory> {
@@ -47,13 +49,13 @@ export async function readSyncHistory(input: SyncHistoryInput, backend: HistoryB
   const cursor = input.cursor ? decodeHistoryPageCursor(input.cursor, /^\d{1,19}$/) : null;
   if (cursor && BigInt(cursor[1]) > BigInt("9223372036854775807")) throw new HistoryInputError("Invalid cursor");
   const page = !input.day && !input.run_id && input.days ? await historyDates(input, backend, query, "FROM run_history", time,
-    `status IN ('succeeded','failed','cancelled','abandoned','skipped','surface_failed')${input.connection_id ? " AND connector_instance_id = ?" : ""}`, input.connection_id ? [input.connection_id] : []) : null;
+    `${ownedConnection} AND status IN ('succeeded','failed','cancelled','abandoned','skipped','surface_failed')${input.connection_id ? " AND connector_instance_id = ?" : ""}`, [input.subject_id, ...(input.connection_id ? [input.connection_id] : [])]) : null;
   if (page?.empty) return {mode:"days",data:[],has_more:false,next_cursor:null,...page.dates};
   const [first, end] = historyBounds(page?.input ?? input);
-  const values: unknown[] = [first, end];
+  const values: unknown[] = [first, end, input.subject_id];
   const jsonText = (column: string) => `CAST(${column} AS TEXT)`;
   const gapsAggregate = backend === "postgres" ? "json_agg(known_gaps_json)" : "json_group_array(known_gaps_json)";
-  let where = `${time} >= ? AND ${time} < ?`;
+  let where = `${time} >= ? AND ${time} < ? AND ${ownedConnection}`;
   if (input.connection_id) { where += " AND connector_instance_id = ?"; values.push(input.connection_id); }
   if (input.day || input.run_id) {
     if (input.run_id) { where += " AND run_id = ?"; values.push(input.run_id); }

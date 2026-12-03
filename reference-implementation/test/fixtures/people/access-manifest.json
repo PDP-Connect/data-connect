@@ -615,11 +615,14 @@
 		},
 		"AS GET /_ref/sync-history": {
 			"class": "person",
-			"evidence": "read",
-			"note": "Sync history is filtered by nobody: mountRefSyncHistory takes no subject (cause 1 in the routes report).",
-			"result": "known_red",
-			"slice": "S2",
-			"readAuthority": "pending:S2"
+			"evidence": "isolation",
+			"reason": "The route resolves the signed-in person through the read authority function and lists only runs of connections that person owns.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "sync history lists only the runs of the signed-in person's connections"
+			},
+			"readAuthority": "function"
 		},
 		"AS GET /_ref/traces": {
 			"class": "person",
