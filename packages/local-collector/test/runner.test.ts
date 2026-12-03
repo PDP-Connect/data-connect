@@ -1280,16 +1280,21 @@ test("a second collector that finds the profile migration in progress stops with
 });
 
 // Released collectors kept this lock as a marker file; one that was killed leaves
-// it behind. The lock is now held by the process, so that file blocks nobody.
-test("a marker file left by a released collector that was killed does not block the profile migration", () => {
+// it behind. It is never removed from here: a collector that is still running, or
+// one that started after the killed one, may own the file now. The operator is told.
+test("a marker file left by a released collector that was killed refuses the profile migration and leaves the profile alone", () => {
   const profileDir = tempDirSync();
   writeProfile(profileDir, "claude_code", "token-old", "dsrc_old");
-  writeFileSync(join(profileDir, ".profile-migration.lock"), `${spawnSync(process.execPath, ["-e", ""]).pid}\n`);
+  const markerPath = join(profileDir, ".profile-migration.lock");
+  writeFileSync(markerPath, `${spawnSync(process.execPath, ["-e", ""]).pid}\n`);
 
-  migrateLegacyProfileFiles(profileDir);
+  assert.throws(
+    () => migrateLegacyProfileFiles(profileDir),
+    (error: unknown) => error instanceof Error && error.message.includes(markerPath) && error.message.includes("delete")
+  );
 
-  assert.equal(existsSync(join(profileDir, "claude-code.env")), true);
-  assert.equal(existsSync(join(profileDir, "claude_code.env")), false);
+  assert.equal(existsSync(join(profileDir, "claude_code.env")), true);
+  assert.equal(existsSync(markerPath), true);
 });
 
 test("a held profile migration lock stops the migration with the lock path", () => {
