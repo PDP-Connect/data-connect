@@ -11,11 +11,13 @@ import {
   mkdirSync,
   openSync,
   readdirSync,
+  readFileSync,
   readSync,
   renameSync,
   rmSync,
   statSync,
   unlinkSync,
+  writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative } from "node:path";
@@ -802,16 +804,38 @@ function reconcileLegacyWrites(
 }
 
 /**
- * The lock is taken on `<path>.os-lock`, not on `<path>`. Released collectors
- * made `<path>` a plain marker file, and one left by a collector that was killed
- * is not a SQLite database, so this lock could not be taken on it. A different
- * name makes that stuck marker irrelevant without any cleanup code.
+ * A migration lock has two parts, and both are needed while collectors that
+ * predate the kernel lock can still run against the same state root:
+ *
+ * - The kernel lock, an exclusive SQLite lock on `<path>.os-lock`. The operating
+ *   system drops it when its holder exits, however it exits, so a killed
+ *   collector cannot leave it behind. It excludes every collector that has this
+ *   code, and it is why a stale marker can be settled without a race.
+ * - The marker file `<path>`, created exclusively with the owner pid first.
+ *   Released collectors take only this and never take over a marker that exists.
+ *   Taking it as well makes old and new collectors exclude each other: whichever
+ *   holds it, the other stops with {@link MigrationLockHeldError}.
+ *
+ * Drop the marker, and with it `markerOwnerIsGone` and `KERNEL_LOCKED_MARKER_TAG`,
+ * when no collector that takes only the marker can still be run against a state
+ * root: when the oldest collector version the app and the published package
+ * still support is this change or later. There is no state-format version an
+ * old collector refuses, so that version floor is the only signal there is.
  */
 const OS_LOCK_SUFFIX = ".os-lock";
 
-/** A migration lock this process holds: an open SQLite connection that owns the lock file's exclusive lock. */
+/**
+ * Written last in a marker published by a collector that holds the kernel lock.
+ * Such a marker whose owner no longer holds the kernel lock is stale by
+ * construction, with no pid probe.
+ */
+const KERNEL_LOCKED_MARKER_TAG = "os-lock";
+
+/** A migration lock this process holds: the kernel lock's open connection and the marker it published. */
 export interface MigrationLock {
   readonly database: DatabaseSync;
+  readonly marker: string;
+  readonly markerContent: string;
   readonly path: string;
 }
 
@@ -835,14 +859,11 @@ export class MigrationLockHeldError extends CollectorStateResolutionError {
 }
 
 /**
- * Take the single-owner lock for a migration: an exclusive SQLite lock on the
- * lock file, held on an open connection until {@link releaseMigrationLock}.
- * The operating system drops the lock when the holding process exits, however
- * it exits, so a collector that is killed cannot leave a lock behind and there
- * is no marker for two contenders to remove or race over. A second holder gets
- * {@link MigrationLockHeldError}; it does not wait. The lock file stays on disk
- * between holders: it is the thing the lock is on, and removing it would let two
- * processes lock two different files.
+ * Take the single-owner lock for a migration: the kernel lock first, then the
+ * marker, held until {@link releaseMigrationLock}. A second holder gets
+ * {@link MigrationLockHeldError}; it does not wait. The kernel lock file stays on
+ * disk between holders: it is the thing the lock is on, and removing it would let
+ * two processes lock two different files. The marker is removed on release.
  */
 export function acquireMigrationLock(path: string): MigrationLock {
   const lockFile = `${path}${OS_LOCK_SUFFIX}`;
@@ -857,7 +878,78 @@ export function acquireMigrationLock(path: string): MigrationLock {
     }
     throw error;
   }
-  return { database, path: lockFile };
+  try {
+    return { database, marker: path, markerContent: publishMarker(path), path: lockFile };
+  } catch (error) {
+    database.close();
+    throw error;
+  }
+}
+
+/**
+ * Create the marker exclusively, with its content already in place: the content
+ * is written to a private file and linked to the marker name, so a collector
+ * killed here leaves either no marker or a complete one, never an empty one that
+ * nothing could tell from a live owner. A marker that exists is settled once:
+ * only the kernel lock holder may remove a stale one (nobody else can be
+ * settling it) and released collectors never remove one, so no contender can
+ * remove another's fresh marker.
+ */
+function publishMarker(path: string): string {
+  const content = `${process.pid} ${randomUUID()} ${KERNEL_LOCKED_MARKER_TAG}\n`;
+  const privatePath = `${path}.${process.pid}-${randomUUID()}.tmp`;
+  writeFileSync(privatePath, content, { flag: "wx", mode: 0o600 });
+  try {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        linkSync(privatePath, path);
+        return content;
+      } catch (error) {
+        if (!isAlreadyExistsError(error)) {
+          throw error;
+        }
+        if (!markerOwnerIsGone(path)) {
+          throw new MigrationLockHeldError(path, { cause: error });
+        }
+        rmSync(path, { force: true });
+      }
+    }
+    throw new MigrationLockHeldError(path);
+  } finally {
+    rmSync(privatePath, { force: true });
+  }
+}
+
+/**
+ * Whether the collector that wrote the marker has exited. A marker with the
+ * kernel-lock tag was written by a collector that held the kernel lock, which
+ * the caller now holds, so its owner has exited. Any other marker was written
+ * by a released collector: its owner is gone only when its pid no longer exists.
+ * An unreadable, empty or unparsable marker, or a pid that exists, counts as a
+ * live owner, because that collector may be between creating the marker and
+ * writing it.
+ */
+function markerOwnerIsGone(path: string): boolean {
+  let content: string;
+  try {
+    content = readFileSync(path, { encoding: "utf8" });
+  } catch (error) {
+    return isNotFoundError(error);
+  }
+  const [pidText, , tag] = content.trim().split(/\s+/);
+  if (tag === KERNEL_LOCKED_MARKER_TAG) {
+    return true;
+  }
+  const pid = Number(pidText);
+  if (!(Number.isInteger(pid) && pid > 0)) {
+    return false;
+  }
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch (error) {
+    return isNodeError(error) && error.code === "ESRCH";
+  }
 }
 
 /** SQLite reports a lock held elsewhere as SQLITE_BUSY (5), possibly with extended bits above the low byte. */
@@ -865,9 +957,20 @@ function isSqliteBusy(error: unknown): boolean {
   return typeof error === "object" && error !== null && "errcode" in error && Number(error.errcode) % 256 === 5;
 }
 
-/** Free the lock by closing the connection that holds it. */
+/** Remove the marker only when it still holds this process's own content, then free the kernel lock. */
 export function releaseMigrationLock(lock: MigrationLock): void {
-  if (lock.database.isOpen) {
+  if (!lock.database.isOpen) {
+    return;
+  }
+  try {
+    if (readFileSync(lock.marker, { encoding: "utf8" }) === lock.markerContent) {
+      rmSync(lock.marker, { force: true });
+    }
+  } catch (error) {
+    if (!isNotFoundError(error)) {
+      throw error;
+    }
+  } finally {
     lock.database.close();
   }
 }

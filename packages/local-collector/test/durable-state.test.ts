@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import {
   chmodSync,
   copyFileSync,
@@ -561,6 +561,7 @@ test("a collector killed while it holds the handoff lock does not block the next
     } finally {
       await killAndWait(owner);
     }
+    assert.equal(existsSync(lockPath), true, "the killed collector left its marker behind");
 
     assert.equal(
       resolveCollectorQueuePath({ connectorId: "claude-code", sourceInstanceId: SOURCE_A, stateRoot }),
@@ -570,20 +571,93 @@ test("a collector killed while it holds the handoff lock does not block the next
   });
 });
 
-// Released collectors kept the handoff lock as a plain marker file; one that was
-// killed leaves it behind, and it must not stop a collector that has this lock.
-test("a marker file left by a released collector that was killed does not block the handoff", () => {
-  withTempRoot("pdpp-durable-state-old-marker-", (root) => {
-    const { hyphenPath, stateRoot, underscorePath } = underscoreQueueFixture(root);
+/** The pid of a process that has exited, so nothing runs under it. */
+function deadPid(): number {
+  const pid = spawnSync(process.execPath, ["-e", ""]).pid;
+  assert.ok(pid);
+  return pid;
+}
+
+/** What a released collector did to take the lock: create the marker file exclusively, owner pid first. */
+function takeLockLikeReleasedCollector(markerPath: string, pid: number): string {
+  const content = `${pid} 5e0c5b1e-0000-4000-8000-000000000000\n`;
+  writeFileSync(markerPath, content, { flag: "wx", mode: 0o600 });
+  return content;
+}
+
+// Released collectors kept the handoff lock as a plain marker file and never
+// take over one that exists. While they can still run, a collector that has the
+// kernel lock must also respect their marker, or both enter the move and the
+// older one's rename replaces the queue the newer one installed.
+test("a collector that is running under a released collector's marker refuses the handoff and installs nothing", () => {
+  withTempRoot("pdpp-durable-state-old-marker-live-", (root) => {
+    const { hyphenPath, lockPath, stateRoot, underscorePath } = underscoreQueueFixture(root);
     seedOutbox(underscorePath, SOURCE_A, "legacy-row");
     mkdirSync(dirname(hyphenPath), { recursive: true });
-    writeFileSync(`${hyphenPath}.handoff.lock`, "4242 5e0c5b1e\n");
+    // This test process stands in for the running released collector.
+    const content = takeLockLikeReleasedCollector(lockPath, process.pid);
+
+    assertLockRefusal(
+      () => resolveCollectorQueuePath({ connectorId: "claude-code", sourceInstanceId: SOURCE_A, stateRoot }),
+      lockPath
+    );
+    assert.equal(existsSync(hyphenPath), false, "the new collector did not enter the move");
+    assert.equal(readFileSync(lockPath, "utf8"), content, "the released collector's marker is untouched");
+    assert.equal(sourceSummary(underscorePath, SOURCE_A), 1);
+  });
+});
+
+test("a released collector that starts while the kernel lock is held finds the marker and refuses, as it does for its own kind", () => {
+  withTempRoot("pdpp-durable-state-old-marker-reverse-", (root) => {
+    const lockPath = join(root, "queue.handoff.lock");
+    const held = acquireMigrationLock(lockPath);
+    try {
+      assert.throws(
+        () => takeLockLikeReleasedCollector(lockPath, process.pid),
+        (error: unknown) => (error as NodeJS.ErrnoException).code === "EEXIST"
+      );
+    } finally {
+      releaseMigrationLock(held);
+    }
+    assert.equal(existsSync(lockPath), false, "release removes the marker it published");
+    // The released collector can take it again afterwards.
+    takeLockLikeReleasedCollector(lockPath, process.pid);
+  });
+});
+
+test("a marker left by a released collector that was killed does not block the handoff", () => {
+  withTempRoot("pdpp-durable-state-old-marker-", (root) => {
+    const { hyphenPath, lockPath, stateRoot, underscorePath } = underscoreQueueFixture(root);
+    seedOutbox(underscorePath, SOURCE_A, "legacy-row");
+    mkdirSync(dirname(hyphenPath), { recursive: true });
+    takeLockLikeReleasedCollector(lockPath, deadPid());
 
     assert.equal(
       resolveCollectorQueuePath({ connectorId: "claude-code", sourceInstanceId: SOURCE_A, stateRoot }),
       hyphenPath
     );
     assert.equal(sourceSummary(hyphenPath, SOURCE_A), 1);
+    assert.equal(existsSync(lockPath), false, "the stale marker was replaced and then released");
+  });
+});
+
+test("a marker that records no owner is treated as live and refuses the handoff", () => {
+  withTempRoot("pdpp-durable-state-old-marker-unreadable-", (root) => {
+    const lockPath = join(root, "queue.handoff.lock");
+    writeFileSync(lockPath, "");
+    assert.throws(() => acquireMigrationLock(lockPath), MigrationLockHeldError);
+    assert.equal(readFileSync(lockPath, "utf8"), "", "the marker is left for its owner");
+  });
+});
+
+test("a refused marker does not leave the kernel lock held", () => {
+  withTempRoot("pdpp-durable-state-old-marker-no-leak-", (root) => {
+    const lockPath = join(root, "queue.handoff.lock");
+    takeLockLikeReleasedCollector(lockPath, process.pid);
+    assert.throws(() => acquireMigrationLock(lockPath), MigrationLockHeldError);
+    rmSync(lockPath);
+    releaseMigrationLock(acquireMigrationLock(lockPath));
+    assert.equal(existsSync(lockPath), false);
   });
 });
 
