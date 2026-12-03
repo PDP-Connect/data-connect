@@ -2,65 +2,107 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { Page } from "playwright"
-import { approvalLabels } from "../../reference-implementation/vendor/display/src/identity/approval-words.ts"
+import { approvalLabels, approvalSummaryLine } from "../../reference-implementation/vendor/display/src/identity/approval-words.ts"
 
 /**
- * Window sizes the pinned decision bar must survive. `zoom` is browser zoom: a window of 1/zoom the size
- * in CSS pixels, which is what a person at 200% zoom has. Not swept: zoom on an already short window
- * (195x210), where two 44px buttons and a summary leave no room for any page above them, in any design.
+ * Window sizes the decision bar must survive. `zoom` is browser zoom: a window of 1/zoom the size in CSS
+ * pixels, which is what a person at 200% zoom has. `inset` is a device's bottom inset (a home indicator).
+ * Zoom on an already short window (195x210) is not swept here: the bar's rule for windows too small to pin it
+ * (the one-third rule, which puts it in the page flow) belongs to the change that adds that rule.
  */
 const VIEWS = [
   { name: "as shot" },
   { name: "a short phone (390x420)", width: 390, height: 420 },
   { name: "a narrow phone (320x568)", width: 320, height: 568 },
   { name: "200% zoom", zoom: 2 },
+  { name: "a phone with a 34px bottom inset", inset: 34 },
 ] as const
 
 type Step = "top" | "bottom" | "focus"
 const STEPS: readonly Step[] = ["top", "bottom", "focus"]
 
+type Measured = { problems: string[]; bodyDuration: string; summary: string; allowEnabled: boolean }
+
 /**
- * The bar's own summary line and the Allow button must be whole and uncovered in the window at the same
- * moment: at the top and at the bottom of the longest review, in a short, a narrow and a zoomed window,
- * and with keyboard focus on Allow. The failure this exists to catch is a clipped or covered summary next
- * to an Allow button that can be pressed. It leaves the page as it found it.
+ * The decision bar's rules, checked in every window above, at the top and the bottom of the longest
+ * review, and with keyboard focus on Allow:
+ *  - a bar pinned to the window (a fixed or sticky box, or the grammar's decision bar) has its summary line
+ *    and both buttons whole, uncovered and in the window together, at every scroll end and on focus;
+ *  - a bar in the page flow ("flow": no pin) has each of them whole and uncovered once scrolled to, and its
+ *    summary sits beside Allow;
+ *  - the duration the bar shows is the one "For how long" says, and a duration is shown at all;
+ *  - no error alert sits inside the bar, and one in the page's state line is whole once scrolled to.
+ * The case it exists to catch is a summary that is cut off, covered or wrong next to an Allow button that
+ * can be pressed. It leaves the page as it found it.
  */
 export async function decisionVisibleProblems(page: Page): Promise<string[]> {
   const original = page.viewportSize()
   if (!original) return ["The page has no viewport to test"]
   const problems: string[] = []
+  const cdp = await page.context().newCDPSession(page)
+  const args = (step: Step) => ({ allow: approvalLabels.allow, deny: approvalLabels.deny, duration: approvalLabels.duration, step })
   try {
     for (const view of VIEWS) {
       const zoom = "zoom" in view ? view.zoom : 1
       const width = Math.round(("width" in view ? view.width : original.width) / zoom)
       const height = Math.round(("height" in view ? view.height : original.height) / zoom)
       await page.setViewportSize({ width, height })
+      const inset = "inset" in view ? view.inset : 0
+      await cdp.send("Emulation.setSafeAreaInsetsOverride" as never, { insets: { top: 0, left: 0, bottom: inset, right: 0 } } as never)
       for (const step of STEPS) {
-        const found = await page.evaluate(measure, { allow: approvalLabels.allow, deny: approvalLabels.deny, step })
-        for (const problem of found) problems.push(`${view.name} (${width}x${height}), ${step}: ${problem}`)
+        const found: Measured = await page.evaluate(measure, args(step))
+        const label = `${view.name} (${width}x${height}), ${step}`
+        for (const problem of found.problems) problems.push(`${label}: ${problem}`)
+        if (!found.allowEnabled) continue
+        const wanted = approvalSummaryLine(1, found.bodyDuration).slice("1 data source".length)
+        if (!found.bodyDuration) problems.push(`${label}: "${approvalLabels.duration}" has no duration sentence`)
+        else if (wanted && !found.summary.endsWith(wanted)) {
+          problems.push(found.summary.includes(" · ")
+            ? `${label}: The bar says "${found.summary}" but "${approvalLabels.duration}" says "${found.bodyDuration}"`
+            : `${label}: The bar shows no duration; "${approvalLabels.duration}" says "${found.bodyDuration}"`)
+        }
       }
     }
   } finally {
     await page.setViewportSize(original)
-    await page.evaluate(measure, { allow: approvalLabels.allow, deny: approvalLabels.deny, step: "top" })
+    await cdp.send("Emulation.setSafeAreaInsetsOverride" as never, { insets: { top: 0, left: 0, bottom: 0, right: 0 } } as never)
+    await cdp.detach()
+    await page.evaluate(measure, args("top"))
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
   }
   return problems
 }
 
-async function measure({ allow: allowLabel, deny: denyLabel, step }: { allow: string; deny: string; step: "top" | "bottom" | "focus" }) {
+async function measure({ allow: allowLabel, deny: denyLabel, duration: durationLabel, step }: { allow: string; deny: string; duration: string; step: "top" | "bottom" | "focus" }): Promise<Measured> {
   const read = (element: Element) => element.textContent?.trim() ?? ""
   const visible = (element: Element) => element.getClientRects().length > 0
   const frame = () => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+  const none = { bodyDuration: "", summary: "", allowEnabled: false }
+  // A resize is answered over a few frames (a resize handler, then an observer): wait until the bar's pin has held still.
+  const settle = async (watch: Element | null) => {
+    let held = 0
+    let last = ""
+    for (let tries = 0; tries < 60 && held < 3; tries++) {
+      await frame()
+      const now = `${watch?.hasAttribute("data-sticky")}:${Math.round(watch?.getBoundingClientRect().height ?? 0)}`
+      held = now === last ? held + 1 : 0
+      last = now
+    }
+  }
   const buttons = [...document.querySelectorAll("button")].filter(visible)
   const allow = buttons.find(element => read(element) === allowLabel) as HTMLButtonElement | undefined
   const deny = buttons.find(element => read(element) === denyLabel) as HTMLButtonElement | undefined
-  if (!allow || !deny) return ["Allow or Don't allow is not drawn"]
-  const pinned = (element: Element) =>
+  if (!allow || !deny) return { ...none, problems: ["Allow or Don't allow is not drawn"] }
+  const pinnedBox = (element: Element) =>
     ["fixed", "sticky"].includes(getComputedStyle(element).position) || element.matches(".rr-g-page__submit[data-sticky]")
-  let bar: Element | null = null
-  for (let parent: Element | null = allow; parent && !bar; parent = parent.parentElement) if (pinned(parent)) bar = parent
-  if (!bar) return ["Allow is not in a pinned bar"]
+  const pinOf = () => {
+    for (let parent: Element | null = allow; parent; parent = parent.parentElement) if (pinnedBox(parent)) return parent
+    return null
+  }
+  const bar = allow.closest(".rr-g-page__submit") ?? pinOf()
+  if (!bar) return { ...none, problems: ["Allow is not in a decision bar"] }
+  await settle(bar)
+  const pin = pinOf()
 
   // Move every scroller the review has: the window and each element that scrolls vertically.
   const scrollers = [...document.querySelectorAll("*")].filter(element => {
@@ -76,6 +118,8 @@ async function measure({ allow: allowLabel, deny: denyLabel, step }: { allow: st
   await frame()
 
   const problems: string[] = []
+  const isPinned = pin !== null
+
   const whole = (element: Element, name: string, truncatable = false) => {
     const box = element.getBoundingClientRect()
     if (box.width === 0 || box.height === 0) return problems.push(`${name} is not drawn`)
@@ -102,12 +146,45 @@ async function measure({ allow: allowLabel, deny: denyLabel, step }: { allow: st
     }
   }
 
-  const summary = [...bar.querySelectorAll("p")].find(visible)
-  if (allow.disabled) return problems
+  const summary = [...bar.querySelectorAll("p")].find(element => visible(element) && element.getAttribute("role") !== "alert")
+  const section = [...document.querySelectorAll("h2")].find(element => read(element) === durationLabel)?.parentElement
+  const bodyParagraphs = section ? [...section.querySelectorAll("p")].filter(element => visible(element) && element.getAttribute("role") !== "alert") : []
+  const bodyDuration = bodyParagraphs.length ? read(bodyParagraphs[bodyParagraphs.length - 1]!) : ""
+
+  // An error belongs to the page, never to the bar; one in the page's state line must be whole once scrolled to.
+  for (const alert of [...document.querySelectorAll('[role="alert"]')].filter(visible)) {
+    if (bar.contains(alert)) problems.push(`The error "${read(alert)}" is inside the decision bar`)
+    else if (step === "top" && alert.closest(".rr-g-page__state")) {
+      // The page moves focus to its error, which scrolls it into view; the error must then be whole and uncovered.
+      alert.scrollIntoView({ block: "center" })
+      await frame()
+      whole(alert, `The error "${read(alert)}"`)
+    }
+  }
+
+  const allowEnabled = !allow.disabled
+  if (!allowEnabled) return { problems, bodyDuration, summary: summary ? read(summary) : "", allowEnabled }
   if (!summary || !read(summary)) problems.push("Allow can be pressed but the bar has no summary line")
-  else whole(summary, `The summary "${read(summary)}"`, true)
-  whole(allow, "Allow")
-  whole(deny, "Don't allow")
+  if (isPinned) {
+    // Pinned: everything is in the window at once, wherever the page is scrolled.
+    if (summary && read(summary)) whole(summary, `The summary "${read(summary)}"`, true)
+    whole(allow, "Allow")
+    whole(deny, "Don't allow")
+  } else if (step === "bottom") {
+    // In the page flow: each part is reachable by scrolling.
+    for (const [element, name, truncatable] of [[summary, `The summary "${summary ? read(summary) : ""}"`, true], [allow, "Allow", false], [deny, "Don't allow", false]] as const) {
+      if (!element) continue
+      element.scrollIntoView({ block: "nearest" })
+      await frame()
+      whole(element, name, truncatable)
+    }
+  } else if (step === "focus") {
+    whole(allow, "Allow")
+  }
   if (step === "focus" && document.activeElement !== allow) problems.push("Allow did not take keyboard focus")
-  return problems
+  if (!isPinned && summary) {
+    const gap = allow.getBoundingClientRect().top - summary.getBoundingClientRect().bottom
+    if (gap > 24) problems.push(`The summary is ${Math.round(gap)}px above Allow; keep the term beside the button`)
+  }
+  return { problems, bodyDuration, summary: summary ? read(summary) : "", allowEnabled }
 }
