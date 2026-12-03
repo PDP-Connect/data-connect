@@ -245,6 +245,7 @@ import {
   buildConnectorSchemaItem,
   buildStreamMetadataEntry,
   getConnectorFreshnessEvidence,
+  getStreamFreshnessEvidenceByStream,
   listSubjectVisibleStreamSummaries,
 } from "./connector-schema-builder.ts";
 import {
@@ -4374,10 +4375,6 @@ async function getVisibleStreamFreshness({
   stream: string;
   manifest: Record<string, unknown>;
 }) {
-  const freshnessEvidence = await getConnectorFreshnessEvidence({
-    manifest,
-    storageBinding,
-  });
   const grant =
     tokenInfo?.pdpp_token_kind === "owner"
       ? null
@@ -4401,7 +4398,13 @@ async function getVisibleStreamFreshness({
     storageBinding,
   });
   const summary = summaries.find((entry) => entry.name === stream);
-  return buildConnectorAwareFreshness(freshnessEvidence, (summary?.last_updated as string | null | undefined) || null);
+  const freshnessFor = await getStreamFreshnessEvidenceByStream({
+    grant: grant ? { ...grant, streams: grantStreams.filter((entry) => entry.name === stream) } : null,
+    manifest,
+    ownerSubjectId: ownerSubjectIdForBindings(tokenInfo),
+    storageBinding,
+  });
+  return buildConnectorAwareFreshness(freshnessFor(stream), (summary?.last_updated as string | null | undefined) || null);
 }
 
 // ─── AS App ─────────────────────────────────────────────────────────────────
@@ -10491,9 +10494,9 @@ export function createReferenceSchedulerManager({
       // the back-off gate clear a stale failure streak when a genuine success
       // has occurred since, so automation resumes. Returns null on no success or
       // probe error (never fabricates a success that would suppress back-off).
-      getLastSuccessfulRunAt: async (connectorId) => {
+      getLastSuccessfulRunAt: async (connectorId, connectorInstanceId) => {
         try {
-          const summary = await getLatestConnectorRunSummary(connectorId, "succeeded");
+          const summary = await getLatestConnectorRunSummary(connectorId, "succeeded", connectorInstanceId);
           const at = summary?.last_at ? Date.parse(summary.last_at) : Number.NaN;
           return Number.isFinite(at) ? at : null;
         } catch (err) {
