@@ -24,6 +24,7 @@ import test from "node:test";
 
 import {
   isRetryableHttpStatus,
+  isRunTokenRefused,
   isTerminalGrantFailure,
   NON_RETRYABLE_FAILURE_REASONS,
   shouldRetryRunFailure,
@@ -78,11 +79,31 @@ test("shouldRetryRunFailure: a non-retryable HTTP status blocks retry", () => {
 });
 
 test("shouldRetryRunFailure: a non-retryable failure_reason blocks retry", () => {
-  for (const reason of ["authentication_error", "grant_revoked", "permission_error", "grant_invalid"]) {
+  for (const reason of ["grant_revoked", "permission_error", "grant_invalid"]) {
     assert.equal(shouldRetryRunFailure({ failure_reason: reason }), false, `${reason} must not retry`);
   }
   // A reason NOT in the set does not block.
   assert.equal(shouldRetryRunFailure({ failure_reason: "transient_network_blip" }), true);
+});
+
+test("shouldRetryRunFailure: a refused run token retries, with or without the 401 status", () => {
+  // The run's token was refused by DataConnect's own server; a new token can fix it.
+  assert.equal(shouldRetryRunFailure({ failure_reason: "authentication_error", response_status: 401 }), true);
+  assert.equal(shouldRetryRunFailure({ failure_reason: "authentication_error" }), true);
+  assert.equal(shouldRetryRunFailure({ terminal_reason: "authentication_error" }), true);
+  assert.equal(isRunTokenRefused({ terminal_reason: "authentication_error" }), true);
+  assert.equal(isRunTokenRefused({ failure_reason: "permission_error" }), false);
+});
+
+test("shouldRetryRunFailure: a 401 without the refused-token reason, or one the connector reported, does not retry", () => {
+  assert.equal(shouldRetryRunFailure({ response_status: 401 }), false);
+  assert.equal(shouldRetryRunFailure({ failure_reason: "invalid_token", response_status: 401 }), false);
+  assert.equal(
+    shouldRetryRunFailure({ connector_error: { retryable: true }, failure_reason: "authentication_error" }),
+    false,
+    "a connector's own error is a claim, never a retry authority"
+  );
+  assert.equal(shouldRetryRunFailure({ failure_reason: "authentication_error", response_status: 403 }), false);
 });
 
 test("shouldRetryRunFailure: a non-retryable terminal_reason blocks retry", () => {
@@ -115,7 +136,7 @@ test("isTerminalGrantFailure: true only for the grant-terminal reasons", () => {
   }
 });
 
-test("isTerminalGrantFailure: auth/permission are non-retryable but NOT grant failures", () => {
+test("isTerminalGrantFailure: auth/permission are NOT grant failures", () => {
   assert.equal(isTerminalGrantFailure("authentication_error"), false);
   assert.equal(isTerminalGrantFailure("permission_error"), false);
   assert.equal(isTerminalGrantFailure(null), false);
@@ -127,7 +148,8 @@ test("exported reason sets: grant reasons are a strict subset of the non-retryab
   for (const reason of TERMINAL_GRANT_FAILURE_REASONS) {
     assert.ok(NON_RETRYABLE_FAILURE_REASONS.has(reason), `${reason} should also be non-retryable`);
   }
-  // auth is non-retryable but not a grant reason (proves the sets are distinct).
-  assert.ok(NON_RETRYABLE_FAILURE_REASONS.has("authentication_error"));
-  assert.ok(!TERMINAL_GRANT_FAILURE_REASONS.has("authentication_error"));
+  // permission is non-retryable but not a grant reason (proves the sets are distinct); a refused run token retries.
+  assert.ok(NON_RETRYABLE_FAILURE_REASONS.has("permission_error"));
+  assert.ok(!TERMINAL_GRANT_FAILURE_REASONS.has("permission_error"));
+  assert.ok(!NON_RETRYABLE_FAILURE_REASONS.has("authentication_error"));
 });
