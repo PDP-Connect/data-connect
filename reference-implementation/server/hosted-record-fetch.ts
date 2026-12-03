@@ -3,6 +3,7 @@
 
 import { pairwiseClientReadMap, type PairwiseReadToken } from "./pairwise-rs-identity.ts";
 
+const BEARER = /^bearer +(\S.*)$/i;
 const RECORD_DETAIL = /^\/v1\/streams\/([^/]+)\/records\/[^/]+$/;
 
 type Introspection = PairwiseReadToken & { active: boolean; pdpp_token_kind?: unknown };
@@ -22,19 +23,25 @@ export function createHostedRecordFetch(
 ): typeof fetch {
   const origin = new URL(resource).origin;
   return async (input, init) => {
-    if (input instanceof Request || init?.method !== "GET") return fetchImpl(input, init);
-    const url = new URL(input);
+    // A fetch takes the method and headers from `init` when it has them, else from a `Request` input, else the
+    // defaults (GET, no headers). The method name is case-insensitive and so is the authorization scheme.
+    const request = input instanceof Request ? input : undefined;
+    const target = input instanceof Request ? input.url : input;
+    const method = (init?.method ?? request?.method ?? "GET").toUpperCase();
+    if (method !== "GET") return fetchImpl(input, init);
+    const url = new URL(target);
     const route = RECORD_DETAIL.exec(url.pathname);
     const [storedId, ...duplicates] = url.searchParams.getAll("connection_id");
-    const authorization = new Headers(init.headers).get("authorization");
+    const authorization = new Headers(init?.headers ?? request?.headers).get("authorization");
+    const token = authorization ? BEARER.exec(authorization)?.[1] : undefined;
     if (url.origin !== origin || !route?.[1] || !storedId || duplicates.length > 0 ||
-        url.searchParams.has("instance_id") || !authorization?.startsWith("Bearer ")) {
+        url.searchParams.has("instance_id") || !token) {
       return fetchImpl(input, init);
     }
 
     let handle: string | undefined;
     try {
-      const info = await introspect(authorization.slice(7));
+      const info = await introspect(token);
       const sourceId = info.grant?.source?.id;
       if (info.active && info.pdpp_token_kind === "client" && typeof sourceId === "string") {
         const stream = decodeURIComponent(route[1]);
@@ -46,7 +53,7 @@ export function createHostedRecordFetch(
     if (!handle) return fetchImpl(input, init);
     url.searchParams.delete("connection_id");
     url.searchParams.set("instance_id", handle);
-    return projectHostedRecord(await fetchImpl(url, init), url, handle, storedId);
+    return projectHostedRecord(await fetchImpl(request ? new Request(url, request) : url, init), url, handle, storedId);
   };
 }
 

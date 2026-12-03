@@ -634,7 +634,11 @@ import {
   semanticIndexBackfillForManifest,
   supportsDeviceSemanticAttemptDeadline,
 } from "./search-semantic.ts";
-import { createPairwiseBindingProducer, type PairwiseBindingProducer } from "./pairwise-as-bindings.ts";
+import {
+  backfillPairwiseBindingsAfterListen,
+  createPairwiseBindingProducer,
+  type PairwiseBindingProducer,
+} from "./pairwise-as-bindings.ts";
 import { initializePairwiseAsContextAfterListen, PairwiseAsIdentityContextSlot } from "./pairwise-as-context.ts";
 import { readPairwiseDeploymentIssuer } from "./pairwise-identity.ts";
 import { requireSourceDeclaration } from "./source-declaration.ts";
@@ -9310,6 +9314,13 @@ export async function startServer(
         : getDb().prepare(sql).all<{ owner_subject_id: string }>();
       return rows.map((row) => row.owner_subject_id);
     },
+  }, {
+    onBackfillError: ({ connectorId, connectorInstanceId }, err) => {
+      logger.error?.(
+        { connectorId, connectorInstanceId, err },
+        "pairwise bindings: could not record one instance's authority at boot; the others went on"
+      );
+    },
   });
   const asApp = buildAsApp({
     pairwiseBindingProducer,
@@ -9408,7 +9419,10 @@ export async function startServer(
     pairwiseIssuer,
     () => new Promise<void>((resolve) => asServer.close(() => resolve()))
   );
-  await pairwiseBindingProducer.backfill();
+  await backfillPairwiseBindingsAfterListen(
+    pairwiseBindingProducer,
+    () => new Promise<void>((resolve) => asServer.close(() => resolve()))
+  );
   const bindUrlHost = bindHost.includes(":") && !bindHost.startsWith("[") ? `[${bindHost}]` : bindHost;
   const selfCallUrlHost = selfCallUrlHostForBindHost(bindHost);
   asPublicUrl ||= defaultAsPublicUrl(bindHost, asPort);

@@ -19,7 +19,7 @@ const INIT = { headers: { authorization: "Bearer opaque" }, method: "GET" };
 function hostedFetch(answer: () => Response) {
   const seen: string[] = [];
   const fetchImpl = (async (input: string | URL | Request) => {
-    seen.push(String(input));
+    seen.push(input instanceof Request ? input.url : String(input));
     return answer();
   }) as typeof fetch;
   return { fetch: createHostedRecordFetch("http://rs.test", async () => token, fetchImpl), seen };
@@ -77,3 +77,46 @@ for (const [label, make] of [
     assert.equal(await response.text(), expected);
   });
 }
+
+// A legacy call need not spell the method or the scheme the way the first test does: fetch's default method is GET,
+// method names are case-insensitive, and so is the `Bearer` scheme.
+for (const [label, init] of [
+  ["no method (the default GET)", { headers: { authorization: "Bearer opaque" } }],
+  ["a lowercase method", { headers: { authorization: "Bearer opaque" }, method: "get" }],
+  ["a lowercase scheme", { headers: { authorization: "bearer opaque" }, method: "GET" }],
+  ["no method and a shouting scheme", { headers: { authorization: "BEARER opaque" } }],
+  ["a headers list", { headers: [["Authorization", "bearer opaque"]] as [string, string][] }],
+] as const) {
+  test(`a stored selector is translated for a call with ${label}`, async () => {
+    const { fetch: hosted, seen } = hostedFetch(() =>
+      Response.json({ connector_key: "source-a", id: "rec-1", instance_id: "public-a", links: { self: "x" }, object: "record" })
+    );
+    const response = await hosted(REQUEST, init);
+    assert.match(seen[0] ?? "", /instance_id=public-a/, "the stored id is turned into the handle");
+    assert.doesNotMatch(seen[0] ?? "", /connection_id/, "the stored id is not sent on");
+    assert.equal(((await response.json()) as Record<string, unknown>).connection_id, "cin_a");
+  });
+}
+
+test("a stored selector is translated for a Request input, whose method and headers are its own", async () => {
+  const { fetch: hosted, seen } = hostedFetch(() =>
+    Response.json({ connector_key: "source-a", id: "rec-1", instance_id: "public-a", links: { self: "x" }, object: "record" })
+  );
+  const response = await hosted(new Request(REQUEST, { headers: { authorization: "bearer opaque" } }));
+  assert.match(seen[0] ?? "", /instance_id=public-a/);
+  assert.doesNotMatch(seen[0] ?? "", /connection_id/);
+  assert.equal(((await response.json()) as Record<string, unknown>).connection_id, "cin_a");
+});
+
+test("a request that is not a read, or has no bearer token, is passed through untouched", async () => {
+  for (const init of [
+    { headers: { authorization: "Bearer opaque" }, method: "post" },
+    { headers: { authorization: "Basic opaque" } },
+    { headers: { authorization: "Bearerx opaque" } },
+    {},
+  ]) {
+    const { fetch: hosted, seen } = hostedFetch(() => Response.json({ ok: true }));
+    await hosted(REQUEST, init);
+    assert.equal(seen[0], REQUEST, `passed through as sent: ${JSON.stringify(init)}`);
+  }
+});

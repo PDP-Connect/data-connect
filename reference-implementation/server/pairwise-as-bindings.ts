@@ -63,7 +63,35 @@ export interface PairwiseBindingProducer {
   backfill(): Promise<void>;
 }
 
-export function createPairwiseBindingProducer(sources: PairwiseBindingSources): PairwiseBindingProducer {
+export interface PairwiseBindingProducerOptions {
+  /**
+   * Told when the boot backfill cannot record one instance's authority; the backfill goes on with the rest. The
+   * instance is not lost: a client introspection records its authority again when a grant names it, and until then
+   * the missing mapping is a missing binding (the RS answers 403 grant_invalid).
+   */
+  onBackfillError?: (instance: PairwiseBindingInstance, error: unknown) => void;
+}
+
+/**
+ * Run the boot backfill after the AS is listening. If it cannot even list the instances, the half-started AS must not
+ * stay bound while startup fails, so the listener is closed and the error goes on.
+ */
+export async function backfillPairwiseBindingsAfterListen(
+  producer: Pick<PairwiseBindingProducer, "backfill">,
+  closeListener: () => Promise<void>
+): Promise<void> {
+  try {
+    await producer.backfill();
+  } catch (error) {
+    await closeListener().catch(() => undefined);
+    throw error;
+  }
+}
+
+export function createPairwiseBindingProducer(
+  sources: PairwiseBindingSources,
+  options: PairwiseBindingProducerOptions = {}
+): PairwiseBindingProducer {
   const { context } = sources;
 
   /**
@@ -170,7 +198,11 @@ export function createPairwiseBindingProducer(sources: PairwiseBindingSources): 
     async backfill() {
       for (const ownerSubjectId of await sources.listOwnerSubjects()) {
         for (const instance of await sources.listOwnerInstances(ownerSubjectId)) {
-          await recordAuthority(instance);
+          try {
+            await recordAuthority(instance);
+          } catch (error) {
+            options.onBackfillError?.(instance, error);
+          }
         }
       }
     },
