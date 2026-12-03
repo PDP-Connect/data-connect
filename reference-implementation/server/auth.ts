@@ -6055,9 +6055,11 @@ export function retainedSourceIdentityChange(
   if (move) {
     return move;
   }
+  // Only a retained identity that is still the server's synthetic projection can be called an older
+  // setup. A current identity (declared, or moved by an earlier verified install) is a conflict.
   throw invalidConnectorManifest(
     `Connector ${connectorId} is already bound to source ${retained}; this registration names ${incoming ?? "no source"}. A source identity change needs an explicit identity-change path.`,
-    SOURCE_IDENTITY_REFUSED
+    isSyntheticConnectorProjection(manifestRecordOf(previousManifest)) ? SOURCE_IDENTITY_REFUSED : SOURCE_IDENTITY_COLLISION
   );
 }
 

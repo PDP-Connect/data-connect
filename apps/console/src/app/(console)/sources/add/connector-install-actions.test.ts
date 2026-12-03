@@ -65,9 +65,9 @@ test("an update refused over the source's identity returns its own reason, match
   const cases: { body: unknown; status: number; reason: string; message: string }[] = [
     { body: { error: { code: "connector_source_identity_refused", message: "wording that must not matter" } }, status: 409, reason: "source_identity", message: "wording that must not matter" },
     { body: { error: { code: "connector_source_identity_collision", message: "wording that must not matter" } }, status: 409, reason: "source_collision", message: "wording that must not matter" },
-    // An unknown code, or none, with this status gets the collision reason: its words are true in every case.
-    { body: { error: { code: "some_future_conflict", message: "future wording" } }, status: 409, reason: "source_collision", message: "future wording" },
-    { body: { error: { message: "no code at all" } }, status: 409, reason: "source_collision", message: "no code at all" },
+    // An unknown or missing code is not proof of either refusal, so it keeps the neutral reason.
+    { body: { error: { code: "some_future_conflict", message: "future wording" } }, status: 409, reason: "unknown", message: "future wording" },
+    { body: { error: { message: "no code at all" } }, status: 409, reason: "unknown", message: "no code at all" },
     // The same words under another status or code are not this refusal.
     { body: { error: { code: "invalid_request", message: "already bound to source" } }, status: 400, reason: "unknown", message: "already bound to source" },
   ];

@@ -48,7 +48,10 @@ const OTHER_SOURCE = "https://sources.example/other/identity-move";
 const UNRELATED_SOURCE = "https://registry.pdpp.dev/connectors/github";
 const LEGACY_PUBLISHER = "https://pdpp.dev/reference-implementation";
 const CONFIG_DIGEST = `sha256:${"e".repeat(64)}`;
-const ALREADY_BOUND = { code: SOURCE_IDENTITY_REFUSED, message: /already bound to source/ };
+// The retained identity is still the server's old synthetic projection and no verified move applied.
+const ALREADY_BOUND_LEGACY = { code: SOURCE_IDENTITY_REFUSED, message: /already bound to source/ };
+// The retained identity is a current one (declared, or moved by a verified install): not an older setup.
+const ALREADY_BOUND_CURRENT = { code: SOURCE_IDENTITY_COLLISION, message: /already bound to source/ };
 const SHARED = { code: SOURCE_IDENTITY_COLLISION, message: /also retains/ };
 const HANDLE_TAKEN = { code: SOURCE_IDENTITY_COLLISION, message: /pairwise handle is already issued/ };
 const WEBHOOK_TAKEN = { code: SOURCE_IDENTITY_COLLISION, message: /webhook event or run receipt already exists/ };
@@ -548,7 +551,7 @@ const SCENARIOS: Array<{ name: string; run: (backend: Backend) => Promise<void> 
       assert.equal((await retained()).id, OTHER_SOURCE);
       const declared = versionWith("1.0.0", DECLARED_SOURCE);
       const { service } = serviceFor(dataDir, [declared]);
-      await assert.rejects(() => service.install(KEY, declared.entry.digest), ALREADY_BOUND);
+      await assert.rejects(() => service.install(KEY, declared.entry.digest), ALREADY_BOUND_CURRENT);
       assert.equal((await retained()).id, OTHER_SOURCE);
     }),
   },
@@ -559,7 +562,7 @@ const SCENARIOS: Array<{ name: string; run: (backend: Backend) => Promise<void> 
       const previous = await getConnectorManifest(KEY);
       const keyOnlyUpdate = profileFor("1.1.0");
       delete keyOnlyUpdate.manifest_uri;
-      await assert.rejects(() => registerConnector({ ...keyOnlyUpdate, source: { id: OTHER_SOURCE } }), ALREADY_BOUND);
+      await assert.rejects(() => registerConnector({ ...keyOnlyUpdate, source: { id: OTHER_SOURCE } }), ALREADY_BOUND_CURRENT);
       assert.deepEqual(await getConnectorManifest(KEY), previous);
     },
   },
@@ -593,7 +596,7 @@ const SCENARIOS: Array<{ name: string; run: (backend: Backend) => Promise<void> 
       await assert.rejects(() => registerConnector({
         ...profileFor("1.2.0"),
         source: { id: OTHER_SOURCE },
-      }), ALREADY_BOUND);
+      }), ALREADY_BOUND_CURRENT);
       assert.equal((await retained()).id, DECLARED_SOURCE);
       assert.deepEqual(await getConnectorManifest(KEY), afterUpdate);
     },
@@ -687,9 +690,15 @@ const SCENARIOS: Array<{ name: string; run: (backend: Backend) => Promise<void> 
         // The moved identity is now a published declaration, so a later rebinding is refused.
         const rebinding = versionWith("1.1.0", OTHER_SOURCE);
         const later = serviceFor(dataDir, [declared, rebinding]);
-        await assert.rejects(() => later.service.install(KEY, rebinding.entry.digest), ALREADY_BOUND);
+        await assert.rejects(() => later.service.install(KEY, rebinding.entry.digest), ALREADY_BOUND_CURRENT);
         assert.equal((await retained()).id, DECLARED_SOURCE);
         assert.equal((await readReferences(backend)).grant, DECLARED_SOURCE);
+        // The same refusal through Update is not an older setup either: the identity was moved by the install above.
+        const latest = { ...rebinding, entry: { ...rebinding.entry, latest: true } };
+        const updating = serviceFor(dataDir, [declared, latest]);
+        await assert.rejects(() => updating.service.update(KEY), ALREADY_BOUND_CURRENT);
+        assert.equal((await updating.store.getActive(KEY))?.digest, declared.entry.digest);
+        assert.equal((await retained()).id, DECLARED_SOURCE);
       }),
   },
   {
@@ -719,7 +728,7 @@ const SCENARIOS: Array<{ name: string; run: (backend: Backend) => Promise<void> 
       const profile = profileFor("1.0.0");
       await assert.rejects(
         () => registerConnector({ ...profile, source_declaration: declarationFor(profile, DECLARED_SOURCE) }),
-        ALREADY_BOUND
+        ALREADY_BOUND_LEGACY
       );
       assert.deepEqual(await retained(), { id: LEGACY_SOURCE, publisher: LEGACY_PUBLISHER });
       assert.deepEqual(await readReferences(backend), UNMOVED);
@@ -744,7 +753,7 @@ const SCENARIOS: Array<{ name: string; run: (backend: Backend) => Promise<void> 
       }),
   },
   {
-    name: "a refused update returns the identity-refusal code and leaves the installed version active",
+    name: "a refused update over a current identity returns the collision code and leaves the installed version active",
     run: (backend) =>
       withDataDir(async (dataDir) => {
         await seedHistoricalProjection(backend);
@@ -754,7 +763,7 @@ const SCENARIOS: Array<{ name: string; run: (backend: Backend) => Promise<void> 
         await service.install(KEY, installed.entry.digest);
         assert.equal((await store.getActive(KEY))?.digest, installed.entry.digest);
         // The installed declaration came from a verified install, so it is no longer a synthetic projection.
-        await assert.rejects(() => service.update(KEY), { code: SOURCE_IDENTITY_REFUSED, message: /already bound to source/ });
+        await assert.rejects(() => service.update(KEY), ALREADY_BOUND_CURRENT);
         assert.equal((await store.getActive(KEY))?.digest, installed.entry.digest);
         assert.equal((await retained()).id, LEGACY_SOURCE);
         assert.deepEqual(await readReferences(backend), UNMOVED);
