@@ -281,6 +281,7 @@ export const POSTGRES_TEMPLATE_COLD_REQUIRED_FILES: readonly string[] = [
   "test/postgres-bootstrap-deadlock-retry.test.ts",
   "test/postgres-derived-index-maintenance.test.ts",
   "test/postgres-hnsw-postlisten.test.ts",
+  "test/postgres-run-history-index-maintenance.test.ts",
   "test/postgres-orphan-blob-reclaim.test.ts",
   "test/postgres-record-index-bootstrap.test.ts",
   "test/postgres-record-index-idempotency-oracle.test.ts",

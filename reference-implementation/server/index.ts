@@ -324,6 +324,7 @@ import {
   isPostgresStorageBackend,
   postgresQuery,
   resolveStorageBackend,
+  schedulePostgresRunHistoryIndexMaintenance,
   schedulePostgresSemanticHnswMaintenance,
 } from "./postgres-storage.ts";
 import { createGenericProviderAuthDispatch } from "./provider-auth/generic-dispatch.ts";
@@ -1002,6 +1003,7 @@ interface ServerOpts {
   testOnlyAlreadyAdmittedPostgresChildAttachment?: string;
   postgresBootstrapLockTimeoutMs?: number;
   postgresSemanticHnswMaintenanceImpl?: typeof schedulePostgresSemanticHnswMaintenance;
+  postgresRunHistoryIndexMaintenanceImpl?: typeof schedulePostgresRunHistoryIndexMaintenance;
   preRegisteredPublicClients?: unknown;
   presentationScreenStateStore?: PresentationScreenStateStore | null;
   presentationTerminalBarrier?: {
@@ -9442,6 +9444,15 @@ export async function startServer(
         })
       : Promise.resolve();
 
+  // The run_history read indexes are built CONCURRENTLY after listen, never
+  // in schema setup, so a large existing history never blocks writes or start-up.
+  const postgresRunHistoryIndexMaintenanceDone =
+    storageBackend.backend === "postgres"
+      ? (opts.postgresRunHistoryIndexMaintenanceImpl ?? schedulePostgresRunHistoryIndexMaintenance)({
+          log: (message) => logger.info(message),
+        })
+      : Promise.resolve();
+
   // Manifest reconciliation is optional maintenance, not a listener gate.
   // Start it only after both protocol listeners bind. Retrieval backfill waits
   // for this step so a manifest correction cannot race an index rebuild using
@@ -9840,6 +9851,7 @@ export async function startServer(
     controller,
     logger,
     manifestReconciliationDone,
+    postgresRunHistoryIndexMaintenanceDone,
     postgresSemanticHnswMaintenanceDone,
     rsPort,
     rsServer,
