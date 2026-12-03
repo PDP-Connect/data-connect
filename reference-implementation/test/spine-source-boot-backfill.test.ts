@@ -693,6 +693,92 @@ if (POSTGRES_URL) {
       assert.deepEqual(ids(await postgresListSpineCorrelations("run", { limit: 10, status: "in_progress" })), ["live", "live2"]);
     });
   });
+
+  test("status=in_progress pages ties, filters and lifecycle the way every other run list does", async () => {
+    await withTempDb(async (url) => {
+      await initPostgresStorage({ backend: "postgres", databaseUrl: url });
+      const pool = getPostgresPool();
+      const insertEvent = (eventId: string, runId: string, type: string, at: string, status: string, source: string) =>
+        pool.query(
+          `INSERT INTO spine_events
+            (event_id, event_type, occurred_at, recorded_at, scenario_id, trace_id, actor_type, actor_id,
+             object_type, object_id, status, run_id, source_kind, source_id, data_json, version)
+           VALUES ($1, $2, $3, $3, 'scn', 'trace', 'runtime', 'test', 'run', $4, $5, $4, 'connector', $6, '{}'::jsonb, '1')`,
+          [eventId, type, at, runId, status, source]
+        );
+      const lease = (instance: string, runId: string, source: string) =>
+        pool.query(
+          `INSERT INTO controller_active_runs (connector_instance_id, connector_id, run_id, trace_id, scenario_id, started_at)
+           VALUES ($1, $2, $3, 'trace', 'scn', '2026-06-01T00:00:00Z')`,
+          [instance, source, runId]
+        );
+      // Two runs whose last events share one instant, one newer run, and one on another source. The tied pair has many events
+      // each, so a join that repeated a run per event would show.
+      const tiedAt = "2026-06-02T00:00:00Z";
+      for (const run of ["tie-b", "tie-a"]) {
+        await insertEvent(`${run}-1`, run, "run.started", "2026-06-01T00:00:00Z", "started", "one");
+        await insertEvent(`${run}-2`, run, "run.progress", "2026-06-01T12:00:00Z", "in_progress", "one");
+        await insertEvent(`${run}-3`, run, "run.progress", tiedAt, "in_progress", "one");
+        await lease(`i-${run}`, run, "one");
+      }
+      await insertEvent("new-1", "new", "run.started", "2026-06-03T00:00:00Z", "started", "one");
+      await lease("i-new", "new", "one");
+      await insertEvent("other-1", "other", "run.started", "2026-05-01T00:00:00Z", "started", "two");
+      await lease("i-other", "other", "two");
+      // Finished and then seen again under a live lease: the terminal event decides, here and in the run's own summary.
+      await insertEvent("redo-1", "redo", "run.started", "2026-06-04T00:00:00Z", "started", "one");
+      await insertEvent("redo-2", "redo", "run.completed", "2026-06-04T00:01:00Z", "succeeded", "one");
+      await insertEvent("redo-3", "redo", "run.started", "2026-06-04T00:02:00Z", "started", "one");
+      await lease("i-redo", "redo", "one");
+
+      const ids = (page: { summaries: { id?: string | null }[] }) => page.summaries.map((summary) => summary.id);
+      const whole = await postgresListSpineCorrelations("run", { limit: 10, status: "in_progress" });
+      // Newest last event first, ties by id ascending, each run once.
+      assert.deepEqual(ids(whole), ["new", "tie-a", "tie-b", "other"]);
+      assert.deepEqual(
+        whole.summaries.map((summary) => summary.event_count),
+        [1, 3, 3, 1],
+        "each run is counted from all its events, once"
+      );
+
+      // The tie sits across a one-run page boundary: every run turns up exactly once, in the same order.
+      const walked: (string | null | undefined)[] = [];
+      let cursor: string | null = null;
+      for (let page = 0; page < 6; page += 1) {
+        const one: Awaited<ReturnType<typeof postgresListSpineCorrelations>> = await postgresListSpineCorrelations("run", {
+          ...(cursor ? { cursor } : {}),
+          limit: 1,
+          status: "in_progress",
+        });
+        walked.push(...ids(one));
+        if (!(one.hasMore && one.nextCursor)) {
+          break;
+        }
+        cursor = one.nextCursor;
+      }
+      assert.deepEqual(walked, ["new", "tie-a", "tie-b", "other"]);
+
+      // A source filter narrows the same list, with the same order and has_more.
+      const connector = await postgresListSpineCorrelations("run", { limit: 10, sourceKind: "connector", status: "in_progress" });
+      assert.deepEqual(connector, whole);
+      assert.deepEqual(ids(await postgresListSpineCorrelations("run", { limit: 10, sourceId: "two", status: "in_progress" })), ["other"]);
+      const oneSource = await postgresListSpineCorrelations("run", { limit: 2, sourceId: "one", sourceKind: "connector", status: "in_progress" });
+      assert.deepEqual(ids(oneSource), ["new", "tie-a"]);
+      assert.equal(oneSource.hasMore, true);
+
+      // One lease per run and per instance: the table refuses a second, so no run can be listed twice.
+      await assert.rejects(lease("i-tie-a-2", "tie-a", "one"), /unique|duplicate/i);
+      await assert.rejects(lease("i-new", "other", "two"), /unique|duplicate|primary/i);
+
+      // The finished run is not listed, and its own summary agrees.
+      assert.ok(!ids(whole).includes("redo"));
+      const redo = await postgresListSpineCorrelations("run", { limit: 10, q: "redo" });
+      assert.deepEqual(
+        redo.summaries.map((summary) => [summary.id, summary.status]),
+        [["redo", "succeeded"]]
+      );
+    });
+  });
 } else {
   // biome-ignore lint/suspicious/noEmptyBlockStatements: localized test assertion preserves its explicit contract.
   test("spine-source boot/backfill DB tests (skipped: PDPP_TEST_POSTGRES_URL unset)", { skip: true }, () => {});
