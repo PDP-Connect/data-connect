@@ -178,6 +178,21 @@ jobs:
           # is not.
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
+      # Reserve an empty path after the candidate checkout, whose clean step can
+      # remove untracked directories. The candidate can preoccupy the path, so
+      # mkdir must fail if it already exists.
+      - name: Reserve the trusted checkout path
+        run: mkdir .mutation-base
+
+      - name: Checkout the trusted cache action
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          path: .mutation-base
+          persist-credentials: false
+          sparse-checkout: /.github/actions/dependency-download-cache/
+          sparse-checkout-cone-mode: false
+
       - name: Setup Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -185,7 +200,8 @@ jobs:
           package-manager-cache: false
 
       - name: Restore npm downloads and connector release archives
-        uses: ./.github/actions/dependency-download-cache
+        # hashFiles in this action still resolves from the candidate workspace.
+        uses: ./.mutation-base/.github/actions/dependency-download-cache
 
       - name: Install dependencies
         run: npm ci
