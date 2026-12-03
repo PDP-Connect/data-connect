@@ -90,6 +90,7 @@ const PUBLISHED_POSTURE = Object.freeze({
   version: "0.1.0-beta.7",
 });
 
+import { acquireMigrationLock, releaseMigrationLock } from "../src/durable-state.ts";
 import { ALLOW_CUSTOM_COMMAND_ENV, CollectorCustomCommandRefusedError, CollectorUsageError } from "../src/errors.ts";
 import { COLLECTION_PROFILE_PINS } from "../src/generated/collection-profile-pins.generated.ts";
 
@@ -1268,37 +1269,46 @@ test("a second collector that finds the profile migration in progress stops with
   const profileDir = tempDirSync();
   const legacyPath = writeProfile(profileDir, "claude_code", "token-old", "dsrc_old");
   // This test process is a live owner of the migration lock.
-  writeFileSync(join(profileDir, ".profile-migration.lock"), `${process.pid}\n`);
-
-  assert.throws(() => migrateLegacyProfileFiles(profileDir), /already in progress.*is running/);
+  const held = acquireMigrationLock(join(profileDir, ".profile-migration.lock"));
+  try {
+    assert.throws(() => migrateLegacyProfileFiles(profileDir), /already in progress/);
+  } finally {
+    releaseMigrationLock(held);
+  }
   assert.equal(existsSync(legacyPath), true);
   assert.equal(existsSync(join(profileDir, "claude-code.env")), false);
 });
 
-test("a profile migration lock whose owner has exited is not taken over; the collector stops and the lock stays as it was", () => {
-  const profileDir = tempDirSync();
-  const legacyPath = writeProfile(profileDir, "claude_code", "token-old", "dsrc_old");
-  const lockPath = join(profileDir, ".profile-migration.lock");
-  const child = spawnSync(process.execPath, ["-e", ""]);
-  const staleLock = `${child.pid}\n`;
-  writeFileSync(lockPath, staleLock);
-
-  assert.throws(() => migrateLegacyProfileFiles(profileDir), (error: unknown) => String(error).includes(lockPath));
-  assert.equal(readFileSync(lockPath, "utf8"), staleLock);
-  assert.equal(existsSync(legacyPath), true);
-  assert.equal(existsSync(join(profileDir, "claude-code.env")), false);
-});
-
-test("a held profile migration lock stops the migration with the lock path and the remedy", () => {
+// Released collectors kept this lock as a marker file; one that was killed leaves
+// it behind. It is never removed from here: a collector that is still running, or
+// one that started after the killed one, may own the file now. The operator is told.
+test("a marker file left by a released collector that was killed refuses the profile migration and leaves the profile alone", () => {
   const profileDir = tempDirSync();
   writeProfile(profileDir, "claude_code", "token-old", "dsrc_old");
-  const lockPath = join(profileDir, ".profile-migration.lock");
-  writeFileSync(lockPath, `${spawnSync(process.execPath, ["-e", ""]).pid}\n`);
+  const markerPath = join(profileDir, ".profile-migration.lock");
+  writeFileSync(markerPath, `${spawnSync(process.execPath, ["-e", ""]).pid}\n`);
 
   assert.throws(
     () => migrateLegacyProfileFiles(profileDir),
-    (error: unknown) => String(error).includes(lockPath) && String(error).includes("delete this file")
+    (error: unknown) => error instanceof Error && error.message.includes(markerPath) && error.message.includes("delete")
   );
+
+  assert.equal(existsSync(join(profileDir, "claude_code.env")), true);
+  assert.equal(existsSync(markerPath), true);
+});
+
+test("a held profile migration lock stops the migration with the lock path", () => {
+  const profileDir = tempDirSync();
+  writeProfile(profileDir, "claude_code", "token-old", "dsrc_old");
+  const held = acquireMigrationLock(join(profileDir, ".profile-migration.lock"));
+  try {
+    assert.throws(
+      () => migrateLegacyProfileFiles(profileDir),
+      (error: unknown) => String(error).includes(held.path)
+    );
+  } finally {
+    releaseMigrationLock(held);
+  }
 });
 
 // A leftover lock may only block a migration that has something to do. Ordinary
@@ -1323,13 +1333,15 @@ test("a leftover profile migration lock does not block a source lookup with an u
 test("a source lookup still takes the migration lock for its own legacy file", () => {
   const profileDir = tempDirSync();
   writeProfile(profileDir, "claude_code", "token-old", "dsrc_old");
-  const lockPath = join(profileDir, ".profile-migration.lock");
-  writeFileSync(lockPath, `${spawnSync(process.execPath, ["-e", ""]).pid}\n`);
-
-  assert.throws(
-    () => findLocalCollectorProfiles({ profileDir, sourceInstanceId: "dsrc_old" }),
-    (error: unknown) => String(error).includes(lockPath)
-  );
+  const held = acquireMigrationLock(join(profileDir, ".profile-migration.lock"));
+  try {
+    assert.throws(
+      () => findLocalCollectorProfiles({ profileDir, sourceInstanceId: "dsrc_old" }),
+      (error: unknown) => String(error).includes(held.path)
+    );
+  } finally {
+    releaseMigrationLock(held);
+  }
 });
 
 test("a leftover profile migration lock does not block when every legacy file needs no rename", () => {

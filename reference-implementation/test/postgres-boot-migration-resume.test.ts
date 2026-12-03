@@ -955,11 +955,12 @@ if (POSTGRES_URL) {
       });
       await bootstrapPostgresSchema();
 
-      const migrationMark = await pool.query<{ dirty: number; revision: string }>(
-        `SELECT dirty, revision::text FROM search_index_dirty WHERE connector_instance_id = $1 AND stream = 'messages'`,
+      const migrationMark = await pool.query<{ dirty: number; needs_full_check: number; revision: string }>(
+        `SELECT dirty, needs_full_check, revision::text FROM search_index_dirty WHERE connector_instance_id = $1 AND stream = 'messages'`,
         ["cin_equiv"]
       );
       assert.equal(Number(migrationMark.rows[0]?.dirty), 1);
+      assert.equal(Number(migrationMark.rows[0]?.needs_full_check), 1);
       assert.equal(migrationMark.rows[0]?.revision, "1", "the migration's first mark must start the revision at 1");
 
       const client = await pool.connect();
