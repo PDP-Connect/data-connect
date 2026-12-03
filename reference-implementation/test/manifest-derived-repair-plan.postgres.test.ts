@@ -8,6 +8,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { registerConnector } from "../server/auth.ts";
+import { reconcileConnectorSummaryEvidence } from "../server/connector-summary-evidence-engine.ts";
 import { closeDb, initDb } from "../server/db.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { ingestRecord } from "../server/records.ts";
@@ -52,6 +53,8 @@ function manifestOf(version: string) {
     { sourceId: `https://registry.pdpp.dev/connectors/${CONNECTOR_ID}` }
   );
 }
+
+const levelEvidence = () => reconcileConnectorSummaryEvidence(null);
 
 const publish = (version: string) =>
   registerConnector(manifestOf(version), { queueDerivedRepair: true, skipDerivedRepair: true });
@@ -133,6 +136,8 @@ async function withInstalled(body: () => Promise<void>): Promise<void> {
             { deferIndexes: true }
           );
         }
+        // The sweep has given the connection its summary evidence row, level with the manifest generation.
+        await levelEvidence();
         await clearQueues();
         await body();
       } finally {
@@ -153,13 +158,33 @@ if (configuredPostgresTestUrl) {
 
       await clearQueues();
       await lexicalMeta("notes", fingerprintSearchFields(["subject"]));
+      await levelEvidence(); // the sweep has absorbed the earlier publication
       await publish("1.0.2");
       assert.deepEqual(await queued(), ["notes"], "notes has a stale fields fingerprint");
 
       await clearQueues();
       await lexicalMeta("notes", fingerprintSearchFields(["body"]));
+      await levelEvidence();
       await publish("1.0.3");
       assert.deepEqual(await queued(), [], "matching metadata: nothing to redo");
+    });
+  });
+
+  test("PostgreSQL: a connection with no summary evidence row is not skipped, and is again once the row is level", async () => {
+    await withInstalled(async () => {
+      await lexicalMeta("messages", fingerprintSearchFields(["body"]));
+      await lexicalMeta("notes", fingerprintSearchFields(["body"]));
+      const removed = await postgresQuery("DELETE FROM connector_summary_evidence WHERE connector_instance_id = $1", [
+        INSTANCE_ID,
+      ]);
+      assert.equal(removed.rowCount, 1, "the seeded connection had an evidence row, now removed");
+      await publish("1.0.1");
+      assert.deepEqual(await queued(), ["messages", "notes"], "a missing evidence row counts as lagging");
+
+      await clearQueues();
+      await levelEvidence();
+      await publish("1.0.2");
+      assert.deepEqual(await queued(), [], "level evidence and matching metadata: skipped");
     });
   });
 
@@ -174,11 +199,13 @@ if (configuredPostgresTestUrl) {
 
       await clearQueues();
       await semanticMeta("messages", fingerprintSearchFields(["subject"]), backend);
+      await levelEvidence();
       await publish("1.0.2");
       assert.deepEqual(await queued(), ["messages"], "model matches, fields fingerprint stale");
 
       await clearQueues();
       await semanticMeta("messages", fingerprintSearchFields(["body"]), backend);
+      await levelEvidence();
       await publish("1.0.3");
       assert.deepEqual(await queued(), [], "built by the configured backend for these fields");
     });

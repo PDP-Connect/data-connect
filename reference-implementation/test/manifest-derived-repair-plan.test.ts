@@ -81,6 +81,8 @@ function clearQueues() {
   getDb().prepare("DELETE FROM search_index_dirty WHERE connector_id = ?").run(CONNECTOR_ID);
 }
 
+const levelEvidence = () => reconcileConnectorSummaryEvidence(null);
+
 const STREAMS: StreamSpec[] = [
   { cursor: "at", lexical: ["subject", "body"], name: "messages", semantic: ["body"] },
   { cursor: "at", lexical: ["subject"], name: "notes" },
@@ -100,6 +102,8 @@ async function withInstalled<T>(body: () => Promise<T>): Promise<T> {
       )
       .run(INSTANCE_ID, CONNECTOR_ID, INSTANCE_ID, now, now);
     assert.deepEqual(queued(), { columns: [], search: [] }, "no instance existed at the first publication");
+    // The sweep has given the connection its summary evidence row, level with the manifest generation.
+    await reconcileConnectorSummaryEvidence(null);
     clearQueues();
     return await body();
   } finally {
@@ -190,6 +194,30 @@ test("a connection whose saved state lags an earlier publication queues the full
   });
 });
 
+test("a connection with no summary evidence row is not skipped: nothing proves an earlier publication was absorbed", async () => {
+  await withInstalled(async () => {
+    assert.equal(
+      getDb()
+        .prepare("DELETE FROM connector_summary_evidence WHERE connector_instance_id = ?")
+        .run(INSTANCE_ID).changes,
+      1,
+      "the seeded connection had an evidence row, now removed"
+    );
+    await publish("1.0.1", STREAMS);
+    assert.deepEqual(
+      queued(),
+      { columns: ["messages", "notes", "plain"], search: ["messages", "notes"] },
+      "a missing evidence row counts as lagging, so the publication repairs as it did before the skip"
+    );
+
+    // Once the sweep writes the row at the current generation, the skip applies again.
+    clearQueues();
+    await reconcileConnectorSummaryEvidence(null);
+    await publish("1.0.2", STREAMS);
+    assert.deepEqual(queued(), { columns: [], search: [] });
+  });
+});
+
 test("a semantic index built by another model is queued even when no field changed; a matching one is not", async () => {
   const backend = makeStubBackend();
   configureSemanticBackend(backend);
@@ -208,6 +236,7 @@ test("a semantic index built by another model is queued even when no field chang
       assert.deepEqual(queued(), { columns: [], search: [] }, "built by the configured backend: nothing to redo");
 
       meta("model=some-older-model;dimensions=64;metric=cosine");
+      await levelEvidence(); // the sweep has absorbed the first publication
       await publish("1.0.2", STREAMS);
       assert.deepEqual(queued(), { columns: [], search: ["messages"] }, "only the stream built by another model, no record read");
     });
@@ -293,6 +322,7 @@ test("matching lexical index metadata still skips, and a stream with no records 
     lexicalMeta("notes", fingerprintSearchFields(["subject"]));
     await publish("1.0.1", STREAMS);
     assert.deepEqual(queued(), { columns: [], search: [] });
+    await levelEvidence();
     await publish("1.0.2", [...STREAMS, { lexical: ["subject"], name: "empty" }]);
     assert.deepEqual(queued(), { columns: ["empty"], search: ["empty"] }, "only the new stream, as before; the others stay skipped");
   });
@@ -311,11 +341,13 @@ test("with a semantic backend, missing or stale semantic metadata is queued and 
 
       clearQueues();
       semanticMeta("messages", fingerprintSearchFields(["subject"]), backend);
+      await levelEvidence();
       await publish("1.0.2", STREAMS);
       assert.deepEqual(queued(), { columns: [], search: ["messages"] }, "the model matches but the fields fingerprint is stale");
 
       clearQueues();
       semanticMeta("messages", fingerprintSearchFields(["body"]), backend);
+      await levelEvidence();
       await publish("1.0.3", STREAMS);
       assert.deepEqual(queued(), { columns: [], search: [] }, "built by the configured backend for these fields: nothing to redo");
     });
