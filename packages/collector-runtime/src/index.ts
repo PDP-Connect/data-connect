@@ -70,6 +70,7 @@ export {
   runCollectorConnector,
   transformRecordsToCollectorEnvelopes,
 } from "./collector-runner.ts";
+export { attestVerifiedRelease, type VerifiedRelease } from "./verified-release.ts";
 export {
   type BlobUploadPayload,
   type CaptureBlobArtifactInput,

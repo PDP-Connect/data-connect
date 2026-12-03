@@ -314,6 +314,9 @@ test("prepareConnectorSpec installs the pinned profile before a pinned connector
     (spec.args[0] as string).endsWith(join("connectors", "codex", pin.digest.replace(":", "-"), "dist", "collection-profile.mjs")),
     String(spec.args[0])
   );
+  // The resolver attests the release it just verified, for the file the run launches.
+  assert.equal(spec.verifiedRelease?.digest, pin.digest);
+  assert.equal(spec.verifiedRelease?.entrypoint, spec.args[0]);
 });
 
 test("a 0.2.0 profile with RUN_COVERAGE_V1 and inventories requests store evidence", () => {
@@ -376,7 +379,7 @@ test("prepareConnectorSpec installs nothing for a custom --command", async () =>
   process.env[ALLOW_CUSTOM_COMMAND_ENV] = "1";
   try {
     let calls = 0;
-    await prepareConnectorSpec(
+    const custom = await prepareConnectorSpec(
       parseArgs([...RUN_ARGS, "--connector", "codex", "--command", process.execPath, "--args", "/tmp/fixture.mjs"]),
       async (options) => {
         calls += 1;
@@ -384,6 +387,7 @@ test("prepareConnectorSpec installs nothing for a custom --command", async () =>
       }
     );
     assert.equal(calls, 0);
+    assert.equal(custom.verifiedRelease, undefined, "a custom command is never a verified release");
   } finally {
     if (previous === undefined) {
       delete process.env[ALLOW_CUSTOM_COMMAND_ENV];

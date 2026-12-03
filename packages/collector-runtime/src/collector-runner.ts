@@ -68,6 +68,7 @@ import {
   type TerminalRunAck,
 } from "./local-device-outbox.ts";
 import { resolveConnectorCommand } from "./resolve-tsx-binary.ts";
+import { resumableRelease, type VerifiedRelease } from "./verified-release.ts";
 import {
   assertPlacementOrThrow,
   COLLECTOR_RUNTIME_CAPABILITIES,
@@ -655,6 +656,11 @@ interface CollectorConnectorSpecExtra {
   readonly sourceRootScopableStreams?: readonly string[];
   /** Streams the collector should request from the connector. */
   readonly streams: readonly string[];
+  /**
+   * The verified release this run launches, set only by the release resolver.
+   * It alone permits resuming a stopped scan; see {@link VerifiedRelease}.
+   */
+  readonly verifiedRelease?: VerifiedRelease;
   /** Optional explicit stream backfills requested from the connector. */
   readonly streamsToBackfill?: readonly string[];
   /**
@@ -987,15 +993,16 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
     // Cursors a budget-stopped scan left on this device. They are the scan's own
     // position, never published: the connector starts from them, and the server
     // learns of them only from the run that finishes. A position means what the
-    // connector version that emitted it says, so it is saved and read only under
-    // a release artifact digest, which names immutable code, and only with the
-    // state, scope and command it was saved against. A connector with no digest
-    // (a local script, which can change under the same command line, including
-    // in modules it imports) neither saves nor reads one, and starts over.
-    const scanResumeBasis = config.connector.artifactDigest
+    // connector version that emitted it says, so it is saved and read only for a
+    // release the resolver verified (see VerifiedRelease), and only with the
+    // state, scope and command it was saved against. Any other connector (a local
+    // script, or a spec that merely carries a digest string) neither saves nor
+    // reads one, and starts over.
+    const release = resumableRelease(config.connector.verifiedRelease, config.connector.args);
+    const scanResumeBasis = release
       ? hashCanonicalJson({
           args: config.connector.args,
-          artifact_digest: config.connector.artifactDigest,
+          artifact_digest: release.digest,
           command: config.connector.command,
           connector_id: config.connector.connector_id,
           scope: collectorScopeFingerprint(declaredScope),
@@ -2047,7 +2054,7 @@ function maybeRecordScanBudgetGap(input: {
     details: `enqueued ${input.enqueuedBatches} batches >= run batch limit ${input.input.policy.maxEnqueuedBatchesPerRun}; ${
       input.input.scanResumable
         ? "the next sync resumes from the saved position"
-        : "this connector has no release digest, so the next sync starts the scan over"
+        : "this connector is not a verified release, so the next sync starts the scan over"
     }`,
     outbox: input.input.outbox,
     reason: "policy_budget",

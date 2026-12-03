@@ -73,6 +73,7 @@ import {
   installedCollectionProfile,
 } from "../src/managed/collection-profiles.ts";
 import {
+  attestVerifiedRelease,
   type BundledConnectorEntry,
   type BundledConnectorRegistry,
   bundledConnectorIds,
@@ -3712,7 +3713,14 @@ export async function prepareConnectorSpec(
   if (pin) {
     const release = await install({ pin, installRoot: COLLECTION_PROFILE_ROOT, durableRoot: collectorStateDirectory() });
     const profile = JSON.parse(readFileSync(join(release.directory, COLLECTION_PROFILE_MANIFEST), "utf8")) as unknown;
-    return bindOptionalRunCoverageToRelease(spec, pin, profile);
+    // The one place a verified release is attested: `install` returned only after
+    // the artifact was verified against `release.digest`, and the spec launches
+    // exactly `release.entrypoint`. Every run that may resume a stopped scan
+    // comes through here.
+    return {
+      ...bindOptionalRunCoverageToRelease(spec, pin, profile),
+      verifiedRelease: attestVerifiedRelease({ digest: release.digest, entrypoint: release.entrypoint }),
+    };
   }
   return spec;
 }
