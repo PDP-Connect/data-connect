@@ -255,7 +255,7 @@ export const largeAccount = defineScene({
   ],
   pages: [
     // With 34 data sources and 44 apps, Home is Today with apps listed; a stand-in for facts not yet read must not show setup.
-    { path: "/", name: "home", heading: "Today", expect: "Shelves are ready for pickup", also: ["Notebook Assistant", "All 44 apps"], absent: ["Set up DataConnect"] },
+    { path: "/", name: "home", heading: "Today", expect: "Shelves are ready for pickup", also: [{ in: "Apps that can read your data", text: "Notebook Assistant" }, { in: "Apps that can read your data", text: "All 44 apps" }], absent: ["Set up DataConnect"] },
     { path: "/sources", name: "sources", heading: "Data sources", expect: "GitHub can't sync in this version of DataConnect yet.", also: ["Needs you · 10"] },
     { path: "/grants", name: "apps", heading: "Apps", expect: "Notebook Assistant", also: ["Can read your data · 44"] },
     { path: "/audit", name: "activity", heading: "Activity", expect: "Notebook Assistant read", also: ["Notebook Assistant read Gmail · long-inbox@example.com · 1 time"] },

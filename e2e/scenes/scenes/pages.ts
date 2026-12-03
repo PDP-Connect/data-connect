@@ -39,7 +39,7 @@ export const pageScenes = [
     id: "home-one-source-no-apps",
     journey: "home",
     // One source and no app: Home is Today, and the Apps section carries the one call to connect an assistant.
-    pages: [{ absent: ["Set up DataConnect"], also: ["Connect your assistant"], expect: "No app can read your data yet.", heading: "Today", path: "/" }],
+    pages: [{ absent: ["Set up DataConnect"], also: [{ in: "Apps that can read your data", text: "Connect your assistant" }], expect: "No app can read your data yet.", heading: "Today", path: "/" }],
     steps: [steam("a", steamRun(2))],
     title: "Home: one healthy source and no app can read it yet",
   }),

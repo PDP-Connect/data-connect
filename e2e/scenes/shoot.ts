@@ -23,6 +23,7 @@ import { claimDirectory } from "./claims.ts"
 import { writeGallery } from "./gallery.ts"
 import { publicOriginHeaders, simulatePublicPostOrigin } from "./public-origin.ts"
 import { observeRows } from "./observe.ts"
+import { forbiddenSeenScript, watchForbiddenText } from "./first-paint.ts"
 import type { Scene, ScenePage } from "./scene-types.ts"
 import { seededBy } from "./scene-types.ts"
 import { releaseHolds, type Seeded, seedScene, signIn } from "./seed.ts"
@@ -123,10 +124,20 @@ async function expectationProblems(page: Page, text: string, scenePage: ScenePag
   const problems: string[] = []
   if (scenePage.heading && await page.getByRole("heading", { exact: true, name: scenePage.heading }).count() === 0)
     problems.push(`Expected the heading "${scenePage.heading}"`)
-  for (const sentence of scenePage.also ?? [])
-    if (!text.includes(sentence)) problems.push(`Expected text "${sentence}"`)
+  for (const sentence of scenePage.also ?? []) {
+    if (typeof sentence === "string") {
+      if (!text.includes(sentence)) problems.push(`Expected text "${sentence}"`)
+      continue
+    }
+    const section = page.getByRole("heading", { exact: true, name: sentence.in }).first().locator("xpath=ancestor::section[1]")
+    const inside = await section.innerText({ timeout: 2_000 }).catch(() => "")
+    if (!inside.includes(sentence.text)) problems.push(`Expected text "${sentence.text}" under the heading "${sentence.in}"`)
+  }
   for (const sentence of scenePage.absent ?? [])
     if (text.includes(sentence)) problems.push(`"${sentence}" must not be shown`)
+  const seen = scenePage.absent?.length ? await page.evaluate(forbiddenSeenScript).catch(() => []) : []
+  for (const sentence of seen)
+    if (!text.includes(sentence)) problems.push(`"${sentence}" must not be shown, and was shown while the page loaded`)
   return problems
 }
 
@@ -272,6 +283,8 @@ async function capture(
         for (const proxy of backendProxies) proxy.unavailable = serverUnavailable
         for (const loading of options.loading && !scenePage.captureFault ? [true, false] : [prolongedLoading]) {
           const page = await context.newPage()
+          // Text a page must not show is also watched from the first parsed byte, not only once it has settled.
+          if (scenePage.absent?.length) await page.addInitScript(watchForbiddenText, scenePage.absent)
           const errors: string[] = []
           page.on("console", message => {
             if (message.type() === "error") errors.push(`${message.text().slice(0, 300)}${message.location().url ? ` [${message.location().url.replace(/^https?:\/\/[^/]+/, "")}]` : ""}`)

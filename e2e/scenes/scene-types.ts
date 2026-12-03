@@ -156,9 +156,12 @@ export interface ScenePage {
   readonly expect: string
   /** The page's heading, as a person reads it. */
   readonly heading?: string
-  /** More visible text the page must show: each is a sentence that would be false if the page had the wrong facts. */
-  readonly also?: readonly string[]
-  /** Text the page must not show: it would be false for this scene's facts. */
+  /**
+   * More visible text the page must show: each is a sentence that would be false if the page had the wrong facts.
+   * `{ in, text }` must be inside the section under the heading named `in`, not merely somewhere on the page.
+   */
+  readonly also?: readonly (string | { readonly in: string; readonly text: string })[]
+  /** Text the page must not show, at any moment from its first paint: it would be false for this scene's facts. */
   readonly absent?: readonly string[]
   /** Choose this fictional export before pressing the page button. */
   readonly file?: SceneFile
