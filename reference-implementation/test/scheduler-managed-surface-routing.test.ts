@@ -498,7 +498,11 @@ test("a schedule stopped while its token is being minted starts no run", async (
       await waitFor(() => mintRequested, 5000);
       scheduler.stop();
       releaseMint("live-owner-token");
-      await new Promise((resolve) => setTimeout(resolve, 200));
+      // Let the mint's continuation run to its end: the dispatch either starts a run now or has been dropped.
+      for (let turn = 0; turn < 50; turn += 1) {
+        // biome-ignore lint/performance/noAwaitInLoops: each turn yields to the event loop in order
+        await new Promise((resolve) => setImmediate(resolve));
+      }
     } finally {
       scheduler.stop();
     }
