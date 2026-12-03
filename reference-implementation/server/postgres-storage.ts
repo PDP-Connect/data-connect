@@ -51,6 +51,7 @@ import {
   testDatabaseGuardActive,
 } from "./postgres-test-database-guard.ts";
 import { RECORD_REJECTION_GENERATION, recordRejectionReplayKey } from "./record-rejection-replay-key.ts";
+import { PRE_UPGRADE_SCHEDULE_GENERATION, QUEUED_LEASE_STATUSES_SQL } from "./schedule-generation.ts";
 import { bumpStorageGeneration } from "./storage-generation.ts";
 
 const VALID_BACKENDS = new Set(["sqlite", "postgres"]);
@@ -893,6 +894,27 @@ async function ensurePostgresBrowserSurfaceLeaseColumnsAndIndexes(client: PoolCl
   `);
   if (column.rowCount === 0) {
     await client.query("ALTER TABLE browser_surface_leases ADD COLUMN surface_subject_id TEXT");
+  }
+  const generationColumn = await client.query(`
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = current_schema() AND table_name = 'browser_surface_leases'
+      AND column_name = 'schedule_generation'
+  `);
+  if (generationColumn.rowCount === 0) {
+    // The column's presence is what tells a later boot the stamp is done, so the
+    // column and the stamp commit together: a crash between them must leave no column.
+    await client.query("BEGIN");
+    try {
+      await client.query("ALTER TABLE browser_surface_leases ADD COLUMN schedule_generation TEXT");
+      await client.query(
+        `UPDATE browser_surface_leases SET schedule_generation = $1 WHERE status IN (${QUEUED_LEASE_STATUSES_SQL})`,
+        [PRE_UPGRADE_SCHEDULE_GENERATION]
+      );
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    }
   }
   const index = await client.query<IndexDefinitionRow>(`
     SELECT indexdef FROM pg_indexes
@@ -3049,8 +3071,10 @@ async function bootstrapPostgresSchemaOnce({
         jitter_seconds INTEGER NOT NULL DEFAULT 0,
         enabled BOOLEAN NOT NULL DEFAULT TRUE,
         created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL
+        updated_at TEXT NOT NULL,
+        generation TEXT NOT NULL DEFAULT ''
       );
+      ALTER TABLE connector_schedules ADD COLUMN IF NOT EXISTS generation TEXT NOT NULL DEFAULT '';
 
       -- The deployment's durable controller identity; see the matching
       -- comment in server/db.ts for why it is a table and not an env var.
@@ -3161,7 +3185,8 @@ async function bootstrapPostgresSchemaOnce({
           'launch_precondition_failed',
           'lease_wait_timeout',
           'retained_capacity_reserved'
-        ))
+        )),
+        schedule_generation TEXT
       );
 
       CREATE UNIQUE INDEX IF NOT EXISTS idx_pg_browser_surface_leases_one_non_terminal_run

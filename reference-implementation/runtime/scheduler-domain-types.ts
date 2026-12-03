@@ -18,6 +18,7 @@
  */
 
 import type { SchedulerStore } from "../server/stores/scheduler-store.ts";
+import type { DispatchTicket } from "./scheduler/admission.ts";
 import type { ConnectorEnvironmentBinding } from "./connector-child-environment.ts";
 import type { RunBaseLogger } from "./run-logger.ts";
 import type { PendingPressureGap } from "./scheduler-source-pressure-cooldown.ts";
@@ -344,7 +345,33 @@ export type HumanRequiredStateEscalationHandler = (info: {
   readonly connectorId: string;
   readonly connectorInstanceId: string;
   readonly reason: "blocked" | "needs_attention";
-}) => void | Promise<void>;
+  /**
+   * Present on escalations raised by an automatic dispatch. A handler that
+   * awaits before its side effect (e.g. a push) calls it immediately before
+   * that side effect and skips delivery when it resolves false: the scheduler
+   * was stopped or the schedule disabled in the meantime.
+   */
+  readonly shouldDeliver?: () => Promise<boolean>;
+}) => EscalationOutcome | Promise<EscalationOutcome>;
+
+/**
+ * What a handler reports for an escalation. `"dropped"` means nothing was
+ * delivered (the dispatch was stale), so the scheduler raises it again on a later
+ * valid tick; anything else counts as delivered or attempted.
+ */
+export type EscalationOutcome = void | "dropped";
+
+/**
+ * How the dispatch governor and the pre-run gate raise an escalation: the
+ * escalation plus the admission ticket of the automatic dispatch that raised it,
+ * passed explicitly by the caller. The scheduler binds the escalation to that
+ * ticket and drops it when there is none (nothing to bind it to), so no
+ * escalation is ever attributed to a dispatch that did not raise it.
+ */
+export type DispatchEscalationHandler = (
+  info: Omit<Parameters<HumanRequiredStateEscalationHandler>[0], "shouldDeliver">,
+  ticket: DispatchTicket | undefined
+) => EscalationOutcome | Promise<EscalationOutcome>;
 
 /**
  * Routes a managed-connector scheduled run through `controller.runNow` so it
@@ -368,8 +395,9 @@ export type HumanRequiredStateEscalationHandler = (info: {
  * handle that `controller.runNow` returns immediately.
  *
  * Early-exit statuses (browser_surface_queued, browser_surface_probe_failed,
- * browser_surface_lost, surface_failed) are returned without awaiting, since
- * no run was started and there is nothing to await.
+ * browser_surface_lost, surface_failed, not_started) are returned without
+ * awaiting, since no run was started and there is nothing to await.
+ * `not_started` means admission refused the run.
  *
  * Returning null signals that this connector is not managed; launchRun falls
  * through to the direct runConnector path unchanged.
@@ -396,10 +424,25 @@ export type RunManagedConnectorViaController = (
   connectorId: string,
   opts: {
     connectorInstanceId: string;
+    /**
+     * The adapter calls this once `controller.runNow` has started a run, before it
+     * awaits the run's outcome. Until then a rejection or a surface-unavailable
+     * status is a no-start outcome: the scheduler records it only while the
+     * dispatch is still valid. From then on the run is an attempt, and whatever
+     * ends it is recorded. An adapter that never calls it has all its outcomes
+     * treated as no-start outcomes.
+     */
+    onStarted?: () => void;
     ownerSubjectId: string;
     ownerToken: string;
     priorityClass: "background";
     recoveryOnly?: boolean;
+    /**
+     * The schedule generation the dispatch was admitted under. The adapter passes
+     * it to `controller.runNow`, which refuses to start the run (`not_started`)
+     * unless the schedule still has it. Absent for a scheduler with no schedule table.
+     */
+    scheduleGeneration?: string;
     triggerKind: "scheduled";
     runId?: string;
     traceContext?: unknown;
@@ -513,6 +556,10 @@ export interface SchedulerOptions {
     | "hasLegacySchedulerEventMarker"
     | "upsertActiveRun"
     | "upsertLastRunTime"
-  >;
+  > &
+    // Optional so fakes without a schedule table keep working. When present, a
+    // tick mints its admission ticket from the schedule row, and every launch
+    // re-reads the row so a disable or a stop is honoured even by a stale dispatch.
+    Partial<Pick<SchedulerStore, "bumpScheduleGenerations" | "getSchedule" | "reconcileScheduleInvalidations">>;
   setState?: SetStateHandler;
 }

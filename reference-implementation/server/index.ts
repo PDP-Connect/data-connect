@@ -121,6 +121,7 @@ import { createLiveRevisions, type LiveRevisions, registerDefaultLiveTopics } fr
 import { createInstanceIdentityProvider } from "./instance-identity.ts";
 import { createRecoveryKeyStore } from "./recovery-key-store.ts";
 import {
+  createEscalationDelivery,
   probeNonPressureRecoverableCount,
   probeSourcePressureGaps,
   projectManagedRuntimeFailure,
@@ -716,7 +717,7 @@ import {
   createResumableRunHistoryBackfillStage,
   runStartupRunHistoryBackfillToCompletion,
 } from "./stores/run-history-backfill-stage.ts";
-import { getDefaultSchedulerStore, type SchedulerStore } from "./stores/scheduler-store.ts";
+import { getDefaultSchedulerStore, invalidateAdmittedWorkAtBoot, type SchedulerStore } from "./stores/scheduler-store.ts";
 import {
   connectorHasRetainedSemanticState,
   countDirtySearchIndexScopes,
@@ -739,7 +740,6 @@ import { createStreamingSessionStore } from "./streaming/sessions.ts";
 import { buildLogger, createApp } from "./transport.ts";
 import {
   createWebPushSubscriptionStore,
-  fanoutEscalationWebPush,
   fanoutPendingInteractionWebPush,
   fanoutTestWebPush,
   resolveWebPushConfig,
@@ -8985,6 +8985,9 @@ export async function startServer(
       registerNonce: (args) => runTargetRegistry.registerNonce(args),
     },
   });
+  // Runs queued by a previous process must not start in this one: no generation a
+  // dead process admitted work under may match once this process promotes or dispatches.
+  await invalidateAdmittedWorkAtBoot(getDefaultSchedulerStore());
   await controller.reconcileBrowserSurfaceLeasesAfterBoot();
   await reconcileUnrestoredPresentationScreens({
     browserSurfaceAllocator: (browserSurfaceControllerOptions as Record<string, unknown>)
@@ -10187,7 +10190,7 @@ function logScheduleRefreshSkip(
   );
 }
 
-function createReferenceSchedulerManager({
+export function createReferenceSchedulerManager({
   connectionScopedRunEnvResolver = buildConnectionScopedRunEnvResolver(DB_PATH),
   controller,
   connectorEnvironmentPolicy,
@@ -10332,7 +10335,9 @@ function createReferenceSchedulerManager({
     if (stopped) {
       return;
     }
-    scheduler?.stop();
+    // The new scheduler takes over the same schedules, so what the old one queued
+    // for a browser surface stays valid; only an explicit stop() invalidates it.
+    scheduler?.retire();
     scheduler = null;
     const connectors = await buildConnectors();
     if (stopped || connectors.length === 0) {
@@ -10353,6 +10358,7 @@ function createReferenceSchedulerManager({
             return null;
           }
           const handle = await controller.runNow(connectorId, {
+            ...(opts.scheduleGeneration === undefined ? {} : { scheduleGeneration: opts.scheduleGeneration }),
             connectorInstanceId: opts.connectorInstanceId,
             ownerSubjectId: opts.ownerSubjectId,
             ownerToken: opts.ownerToken,
@@ -10362,6 +10368,7 @@ function createReferenceSchedulerManager({
             triggerKind: opts.triggerKind,
           } as import("../runtime/controller.ts").RunNowOptions);
           const surfaceUnavailableStatuses = new Set([
+            "not_started",
             "run_browser_surface_queued",
             "browser_surface_probe_failed",
             "browser_surface_lost",
@@ -10370,6 +10377,8 @@ function createReferenceSchedulerManager({
           if (handle.status && surfaceUnavailableStatuses.has(handle.status)) {
             return handle as unknown as Awaited<ReturnType<RunManagedFn>>;
           }
+          // From here the run exists: whatever ends it is the outcome of an attempt.
+          opts.onStarted?.();
           const terminalStatus = await controller.awaitRun(handle.run_id);
           const terminalEvent = await getRunTerminalEvent(handle.run_id);
           const terminalData =
@@ -10632,48 +10641,16 @@ function createReferenceSchedulerManager({
       // §10-F: push escalation on transition into human-required state.
       // Fires ONCE per streak/flag (dedup lives in the scheduler runtime maps
       // announcedBlockedClass + notifiedNeedsHumanSkips). Errors are swallowed
-      // so a push delivery failure never crashes the scheduler loop.
-      // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: This protocol transition owns ordered state invariants that must remain local.
-      onHumanRequiredStateEscalation: async ({ connectorId, connectorInstanceId, reason }) => {
-        let connectorDisplayName = connectorId;
-        let connectionUrl = "/deployment";
-        // biome-ignore lint/suspicious/noEvolvingTypes: This runtime-untyped boundary requires staged type narrowing.
-        let renderedVerdict = null;
-        const routeId = connectorInstanceId || connectorId;
-        try {
-          const summary = await getConnectorSummaryForRoute(routeId, controller);
-          if (summary) {
-            connectorDisplayName = summary.connector_display_name?.trim() || connectorId;
-            connectionUrl = `/sources/${encodeURIComponent(summary.connection_id || routeId)}`;
-            renderedVerdict = summary.rendered_verdict;
-          }
-        } catch (err) {
-          const message = err instanceof Error ? err.message : String(err);
-          logger?.warn?.(
-            `[scheduler] verdict projection failed for escalation ${connectorId}/${routeId}; suppressing push: ${message}`
-          );
-        }
-        try {
-          await fanoutEscalationWebPush({
-            config: webPushConfig,
-            connectionUrl,
-            connectorDisplayName,
-            ownerSubjectId,
-            reason,
-            store: webPushSubscriptionStore,
-            ...(renderedVerdict === null
-              ? {}
-              : {
-                  renderedVerdict:
-                    renderedVerdict as unknown as import("../server/web-push-notifications.ts").EscalationRenderedVerdict,
-                }),
-            log: logger,
-          });
-        } catch (err) {
-          const message = err instanceof Error ? err.message : String(err);
-          logger?.warn?.(`[scheduler] §10-F escalation push failed for ${connectorId} (${reason}): ${message}`);
-        }
-      },
+      // so a push delivery failure never crashes the scheduler loop. The shared
+      // consumer re-checks `shouldDeliver` after its verdict projection, so an
+      // escalation from a stopped scheduler or a disabled schedule sends no push.
+      onHumanRequiredStateEscalation: createEscalationDelivery({
+        controller,
+        logger,
+        ownerSubjectId,
+        webPushConfig,
+        webPushSubscriptionStore,
+      }),
       // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: This protocol transition owns ordered state invariants that must remain local.
       onInteraction: async (...args: unknown[]) => {
         const interaction = args[0] as Record<string, unknown>;
@@ -10799,8 +10776,14 @@ function createReferenceSchedulerManager({
 
   function stop() {
     stopped = true;
-    scheduler?.stop();
+    const stopping = scheduler?.stop();
     scheduler = null;
+    void stopping?.then((result) => {
+      if (!result.invalidated) {
+        // Not durable: the store refuses these schedules until a later start lands it.
+        logger.error({ err: result.error }, "scheduler stop did not invalidate the work it had admitted");
+      }
+    });
   }
 
   return { cancelRun, refresh, start: refresh, stop };
