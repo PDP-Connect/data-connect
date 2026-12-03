@@ -114,3 +114,33 @@ test("a day's newest stopped or interrupted sync carries its recorded reason, so
     assert.equal(byConnection.get("cut_account")?.cause, "controller_terminated_before_run_finished");
   } finally { closeDb(); }
 });
+
+test("a legacy row with only raw error text keeps it out of the typed reason, in the day and per-run views", async () => {
+  initDb();
+  try {
+    // No failure_reason or terminal_reason: only free text that happens to name typed codes.
+    for (const [id, connection, text] of [
+      ["legacy_auth", "legacy_a", "upstream said authentication_error"],
+      ["legacy_stop", "legacy_b", "owner_cancelled"],
+    ]) {
+      getDb()
+        .prepare(`INSERT INTO run_history(run_id, connector_instance_id, connector_id, source_json, status, records_emitted, started_at, completed_at, error) VALUES (?, ?, 'mail', '{}', 'failed', 0, '2026-11-25T01:00:00.000Z', '2026-11-25T01:00:00.000Z', ?)`)
+        .run(id, connection, text);
+    }
+    getDb()
+      .prepare(`INSERT INTO run_history(run_id, connector_instance_id, connector_id, source_json, status, records_emitted, started_at, completed_at, failure_reason, error) VALUES ('structured', 'structured_a', 'mail', '{}', 'failed', 0, '2026-11-25T01:00:00.000Z', '2026-11-25T01:00:00.000Z', 'authentication_error', 'text')`)
+      .run();
+    const days = await readSyncHistory({ first: "2026-11-25", last: "2026-11-25", offset: 0 }, "sqlite");
+    if (days.mode !== "days") throw new Error("wrong response");
+    const day = new Map(days.data.map((row) => [row.connection_id, row]));
+    assert.equal(day.get("legacy_a")?.evidence?.reason ?? null, null, "raw text is not a typed reason");
+    assert.equal(day.get("legacy_a")?.evidence?.error, "upstream said authentication_error", "the text is kept as text");
+    assert.equal(day.get("legacy_b")?.evidence?.reason ?? null, null);
+    assert.equal(day.get("structured_a")?.evidence?.reason, "authentication_error", "a structured reason stays typed");
+    for (const [run, reason] of [["legacy_auth", null], ["legacy_stop", null], ["structured", "authentication_error"]] as const) {
+      const one = await readSyncHistory({ first: "2026-11-25", last: "2026-11-25", offset: 0, run_id: run, connection_id: run === "legacy_auth" ? "legacy_a" : run === "legacy_stop" ? "legacy_b" : "structured_a" }, "sqlite");
+      if (one.mode !== "syncs") throw new Error("wrong response");
+      assert.equal(one.data[0]?.evidence?.reason ?? null, reason, run);
+    }
+  } finally { closeDb(); }
+});

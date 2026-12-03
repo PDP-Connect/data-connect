@@ -24,7 +24,7 @@ export function OneSyncView({ model, offset, practice = false }: { model: OneSyn
   const sourceHref = practice && m.connection
     ? `/sources/${encodeURIComponent(m.connection)}`
     : historySourceDetailHref(m.currentSource);
-  const cause = resolveSyncCause(m.evidence ?? {reason:m.cause},m.currentSource?.serviceName ?? m.name,{viewerIsRunOwner:m.currentSource?.viewerIsRunOwner ?? false});
+  const cause = resolveSyncCause(m.evidence ?? {error:m.cause},m.currentSource?.serviceName ?? m.name,{viewerIsRunOwner:m.currentSource?.viewerIsRunOwner ?? false});
   const waiting = answer?.row === 8 ? answer.sentence.text.split(/(?<=\.)\s/)[0] ?? null : null;
   const sentence = m.outcome === "finished" ? `Finished.${took ? ` It took ${took}.` : ""}`
     : m.outcome === "syncing" ? `Syncing now.${m.started ? ` Started ${startedAgo(m.started)}.` : ""}`
