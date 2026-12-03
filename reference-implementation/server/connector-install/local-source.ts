@@ -317,22 +317,25 @@ function buildRecord(
   }
 }
 
+const STATE_FILE = "connector-local-sources.json"
+
 function normalizeState(value: unknown): LocalSourceState {
+  const refuse = (check: string): never => {
+    throw new Error(
+      `Developer local connector source state ${STATE_FILE} is invalid: ${check}.`
+    )
+  }
   if (!value || typeof value !== "object" || Array.isArray(value)) {
-    throw new Error("Developer local connector source state is invalid.")
+    return refuse("the file must hold a JSON object")
   }
   const record = value as Record<string, unknown>
   const sources = record.sources
   const selected = record.selectedByConnectorKey
-  if (
-    !sources ||
-    typeof sources !== "object" ||
-    Array.isArray(sources) ||
-    !selected ||
-    typeof selected !== "object" ||
-    Array.isArray(selected)
-  ) {
-    throw new Error("Developer local connector source state is invalid.")
+  if (!sources || typeof sources !== "object" || Array.isArray(sources)) {
+    return refuse('"sources" must be an object keyed by source id')
+  }
+  if (!selected || typeof selected !== "object" || Array.isArray(selected)) {
+    return refuse('"selectedByConnectorKey" must be an object keyed by connector key')
   }
   return {
     selectedByConnectorKey: { ...(selected as Record<string, string | null>) },
@@ -368,12 +371,24 @@ function selectedSourceId(
 export function createFileLocalConnectorSourceStore(
   dataDir = process.env.PDPP_DATA_DIR || join(process.cwd(), "data")
 ): LocalConnectorSourceStore {
-  const statePath = join(dataDir, "connector-local-sources.json")
+  const statePath = join(dataDir, STATE_FILE)
   const read = (): LocalSourceState => {
     if (!existsSync(statePath)) {
       return emptyState()
     }
-    return normalizeState(JSON.parse(readFileSync(statePath, "utf8")))
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(readFileSync(statePath, "utf8"))
+    } catch (error) {
+      if (error instanceof SyntaxError) {
+        throw new Error(
+          `Developer local connector source state ${STATE_FILE} is invalid: the file is not valid JSON.`,
+          { cause: error }
+        )
+      }
+      throw error
+    }
+    return normalizeState(parsed)
   }
   const write = (state: LocalSourceState): void => {
     mkdirSync(dataDir, { recursive: true })

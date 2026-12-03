@@ -563,19 +563,24 @@ function truncateHostErrorField(value: string): string {
 
 function normalizeEndpoint(endpoint: string): string {
 	const trimmed = endpoint.trim();
+	let parsed: URL;
 	try {
-		const parsed = new URL(trimmed);
-		if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-			throw new Error("unsupported protocol");
-		}
-		return parsed.href.endsWith("/") ? parsed.href.slice(0, -1) : parsed.href;
-	} catch (error) {
+		parsed = new URL(trimmed);
+	} catch {
+		// The parse error carries the raw input (`input`), which can hold userinfo, so it is not kept as the cause.
 		throw new HostBrowserSurfaceAllocatorError(
 			"host_browser_surface_invalid_config",
-			"host browser surface endpoint must be a valid http(s) URL",
-			{ cause: error },
+			"host browser surface endpoint must be a valid http(s) URL; the value given is not a URL",
 		);
 	}
+	if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+		// Only the scheme is named: the address and any userinfo in it stay out of the message.
+		throw new HostBrowserSurfaceAllocatorError(
+			"host_browser_surface_invalid_config",
+			`host browser surface endpoint must be a valid http(s) URL; got scheme "${parsed.protocol.slice(0, -1)}"`,
+		);
+	}
+	return parsed.href.endsWith("/") ? parsed.href.slice(0, -1) : parsed.href;
 }
 
 function parseHostSurfaceLeaseResponse(

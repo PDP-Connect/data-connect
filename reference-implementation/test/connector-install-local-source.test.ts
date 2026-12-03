@@ -234,3 +234,21 @@ test("a confined read refuses a parent directory swapped for a link outside the 
     /Manifest changed while it was being read/
   )
 })
+
+for (const [name, contents, failed] of [
+  ["a file that is not JSON", "{not json", /connector-local-sources\.json.*not valid JSON/],
+  ["a file whose top level is not an object", JSON.stringify([]), /connector-local-sources\.json.*must hold a JSON object/],
+  ["a file whose sources are not an object", JSON.stringify({ sources: [], selectedByConnectorKey: {} }), /connector-local-sources\.json.*"sources" must be an object/],
+  ["a file whose selections are not an object", JSON.stringify({ sources: {}, selectedByConnectorKey: null }), /connector-local-sources\.json.*"selectedByConnectorKey" must be an object/],
+] as const) {
+  test(`${name} is refused by name and the store stays closed`, async () => {
+    const dataDir = mkdtempSync(join(process.cwd(), "tmp-local-source-state-"))
+    temporaryRoots.push(dataDir)
+    const statePath = join(dataDir, "connector-local-sources.json")
+    writeFileSync(statePath, contents)
+    const store = createFileLocalConnectorSourceStore(dataDir)
+    await assert.rejects(() => store.list(), failed)
+    await assert.rejects(() => store.add(fixture({ key: "after-bad-state" })), failed)
+    assert.equal(readFileSync(statePath, "utf8"), contents)
+  })
+}

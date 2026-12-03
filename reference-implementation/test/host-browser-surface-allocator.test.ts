@@ -14,6 +14,7 @@ import { parseNekoBrowserSurfaceRuntimeConfig } from "../runtime/browser-surface
 import {
 	createHostBrowserSurfaceAllocator,
 	type HostBrowserSurfaceAllocator,
+	HostBrowserSurfaceAllocatorError,
 } from "../runtime/host-browser-surface-allocator.ts";
 import { createBrowserProfilePurger } from "../server/browser-profile-purge.ts";
 import { canonicalConnectorKey } from "../server/connector-key.ts";
@@ -80,6 +81,38 @@ function hostAllocator(fetchImpl: typeof fetch): HostBrowserSurfaceAllocator {
 		token: "shared-secret",
 	});
 }
+
+test("an endpoint with another scheme is refused by naming the scheme, never the address or its credentials", () => {
+	let refusal: unknown;
+	try {
+		createHostBrowserSurfaceAllocator({
+			endpoint: "ftp://operator:hunter2@files.internal.example:2121/agent",
+			headless: false,
+			token: "shared-secret",
+		});
+	} catch (error) {
+		refusal = error;
+	}
+	assert.ok(refusal instanceof HostBrowserSurfaceAllocatorError);
+	assert.equal(refusal.code, "host_browser_surface_invalid_config");
+	assert.match(refusal.message, /http\(s\) URL/);
+	assert.match(refusal.message, /ftp/);
+	const visible = `${refusal.message} ${String(refusal.cause)} ${JSON.stringify(refusal.cause)}`;
+	assert.doesNotMatch(visible, /operator|hunter2|files\.internal|2121/);
+});
+
+test("an endpoint that is not a URL is refused without echoing what was given", () => {
+	let refusal: unknown;
+	try {
+		createHostBrowserSurfaceAllocator({ endpoint: "//operator:hunter2@files.internal.example", headless: false, token: "shared-secret" });
+	} catch (error) {
+		refusal = error;
+	}
+	assert.ok(refusal instanceof HostBrowserSurfaceAllocatorError);
+	assert.match(refusal.message, /http\(s\) URL/);
+	const cause = refusal.cause as { input?: unknown } | undefined;
+	assert.doesNotMatch(`${refusal.message} ${String(cause)} ${String(cause?.input)}`, /hunter2/);
+});
 
 test("host mode refuses to boot without its bearer token", () => {
 	assert.throws(

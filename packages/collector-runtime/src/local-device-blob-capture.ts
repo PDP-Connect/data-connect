@@ -75,7 +75,13 @@ export async function captureBlobArtifact(input: CaptureBlobArtifactInput): Prom
     throw new TypeError("blob_upload jsonPath must be an RFC 6901 JSON pointer");
   }
   // 1. Bytes to durable local disk, hashed on the way in. No network.
-  const entry = await input.spool.put(input.content);
+  const where = `connector ${input.connectorId}, stream ${input.stream}, record ${input.recordKey}`;
+  let entry: Awaited<ReturnType<LocalDeviceBlobSpool["put"]>>;
+  try {
+    entry = await input.spool.put(input.content);
+  } catch (error) {
+    throw new Error(`blob capture failed to spool the body for ${where}: ${causeMessage(error)}`, { cause: error });
+  }
 
   const payload: BlobUploadPayload = {
     connectorId: input.connectorId,
@@ -96,14 +102,26 @@ export async function captureBlobArtifact(input: CaptureBlobArtifactInput): Prom
     parts: [input.connectorId, input.stream, input.recordKey, input.jsonPath ?? "", entry.sha256],
     sourceInstanceId: input.sourceInstanceId,
   });
-  input.outbox.enqueue({
-    id: outboxId,
-    kind: "blob_upload",
-    payload,
-    sourceInstanceId: input.sourceInstanceId,
-  });
+  try {
+    input.outbox.enqueue({
+      id: outboxId,
+      kind: "blob_upload",
+      payload,
+      sourceInstanceId: input.sourceInstanceId,
+    });
+  } catch (error) {
+    // The body is already spooled under its digest; naming it lets an operator find the orphan.
+    throw new Error(
+      `blob capture failed to queue the upload in the outbox for ${where} (spooled body sha256 ${entry.sha256}): ${causeMessage(error)}`,
+      { cause: error }
+    );
+  }
 
   return { outboxId, sha256: entry.sha256, sizeBytes: entry.sizeBytes };
+}
+
+function causeMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 // RFC 6901 JSON Pointer: empty, or `/`-separated tokens whose `~` is `~0` or `~1`.

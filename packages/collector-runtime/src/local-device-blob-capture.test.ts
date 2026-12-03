@@ -140,3 +140,50 @@ test("blob upload guard rejects malformed digest, byte count, instance or pointe
     assert.equal(isBlobUploadPayload({ ...originalPayload, ...invalid }), false);
   }
 });
+
+test("a spool failure names the connector, stream and record, and keeps the cause", async (t) => {
+  const outbox = new LocalDeviceOutbox({ path: ":memory:" });
+  t.after(() => outbox.close());
+  const cause = new Error("ENOSPC: no space left on device");
+  const spool = { put: () => Promise.reject(cause) } as unknown as CaptureSpool;
+
+  await assert.rejects(
+    () => captureBlobArtifact({ ...fixture(outbox), spool }),
+    (error: Error) => {
+      assert.match(error.message, /spool/);
+      assert.match(error.message, /connector test-connector/);
+      assert.match(error.message, /stream test-stream/);
+      assert.match(error.message, /record test-record/);
+      assert.match(error.message, /ENOSPC/);
+      assert.doesNotMatch(error.message, /synthetic artifact/);
+      assert.equal(error.cause, cause);
+      return true;
+    }
+  );
+  assert.equal(outbox.list().length, 0);
+});
+
+test("an enqueue failure names the coordinates and the digest of the spooled body", async (t) => {
+  const outbox = new LocalDeviceOutbox({ path: ":memory:" });
+  t.after(() => outbox.close());
+  const cause = new Error("SQLITE_FULL: database or disk is full");
+  const input = fixture(outbox);
+  (outbox as unknown as { enqueue: () => never }).enqueue = () => {
+    throw cause;
+  };
+
+  await assert.rejects(
+    () => captureBlobArtifact(input),
+    (error: Error) => {
+      assert.match(error.message, /outbox/);
+      assert.match(error.message, /connector test-connector/);
+      assert.match(error.message, /stream test-stream/);
+      assert.match(error.message, /record test-record/);
+      assert.ok(error.message.includes(sha256), "the digest of the spooled body is named");
+      assert.match(error.message, /SQLITE_FULL/);
+      assert.doesNotMatch(error.message, /synthetic artifact/);
+      assert.equal(error.cause, cause);
+      return true;
+    }
+  );
+});
