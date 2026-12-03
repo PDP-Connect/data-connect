@@ -1,0 +1,252 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+import assert from "node:assert/strict";
+import test from "node:test";
+import * as React from "react";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { syncDaySentence } from "../syncs/daily-syncs-view.tsx";
+import { SyncDayRows } from "../syncs/day/sync-day-view.tsx";
+import { HistoryRuns } from "../syncs/history-runs.tsx";
+import type { HistorySource } from "../history/source-names.ts";
+import { buildSourcesDemoSummaries } from "../sources/sources-demo-data.ts";
+import type { RefConnectorSummary, SyncDay, SyncEntry } from "./ref-client.ts";
+import { sourceAnswer, sourceStatusWords } from "./source-status-words.ts";
+import { resolveSyncCause } from "./sync-cause.ts";
+
+(globalThis as typeof globalThis & { React: typeof React }).React = React;
+
+const ON_ITS_OWN = "DataConnect will try again on its own.";
+const NOW = { now: new Date("2026-06-13T00:00:00Z") };
+
+type RunStatus = "failed" | "cancelled" | "abandoned";
+interface Ended {
+  code: string;
+  status: RunStatus;
+  trigger?: string;
+  accepted?: number;
+  armed?: boolean;
+  connectorError?: unknown;
+}
+
+function endedSource({ code, status, trigger, accepted, armed = true, connectorError }: Ended): RefConnectorSummary {
+  const base = buildSourcesDemoSummaries("mixed")[0]!;
+  return {
+    ...base,
+    display_name: "Northwind",
+    connector_display_name: "Northwind",
+    last_run: {
+      ...base.last_run!,
+      failure_reason: status === "failed" ? code : null,
+      terminal_reason: code,
+      status,
+      ...(accepted === undefined ? {} : { records_accepted: accepted }),
+      ...(trigger === undefined ? {} : { trigger_kind: trigger }),
+      ...(connectorError === undefined ? {} : { connector_error: connectorError }),
+    },
+    owner_state: { ...base.owner_state!, resolver: "system_degraded" as const },
+    schedule: { ...base.schedule!, enabled: armed },
+  } as RefConnectorSummary;
+}
+const page = (input: Ended) => sourceAnswer(endedSource(input), NOW);
+
+// The words the design lead ruled on 2026-12-03 (sync-failure-words-1203.md), verbatim.
+const CLOSED = "DataConnect closed while this sync was running.";
+const SAVE_FAULT = "This sync stopped because of a fault in DataConnect, not in Northwind.";
+const START_FAULT = "This sync could not start because of a fault in DataConnect, not in Northwind.";
+const DOESNT_KNOW_WHY = "The last sync stopped and DataConnect doesn’t know why. Your records are kept.";
+const WAS_STOPPED = "This sync was stopped.";
+
+interface Entry {
+  codes: string[];
+  status: RunStatus;
+  head: string;
+  kept: boolean;
+  list: string;
+  failure: boolean;
+}
+const RETRYING: Entry[] = [
+  { codes: ["controller_terminated_before_run_finished"], status: "abandoned", head: CLOSED, kept: true, list: "Interrupted: DataConnect closed.", failure: false },
+  { codes: ["ingest_envelope_contract_violation", "ingest_response_invalid"], status: "failed", head: SAVE_FAULT, kept: true, list: "Stopped: a fault in DataConnect.", failure: true },
+  { codes: ["scheduler_dispatch_wedged", "store_unreadable"], status: "failed", head: START_FAULT, kept: false, list: "Did not start: a fault in DataConnect.", failure: true },
+  { codes: ["connector_reported_failed"], status: "failed", head: DOESNT_KNOW_WHY, kept: false, list: DOESNT_KNOW_WHY, failure: true },
+  { codes: ["connector_reported_cancelled"], status: "cancelled", head: DOESNT_KNOW_WHY, kept: false, list: DOESNT_KNOW_WHY, failure: true },
+];
+
+test("a scheduled sync that stops for these codes keeps its records and says it will try again on its own", () => {
+  for (const entry of RETRYING)
+    for (const code of entry.codes) {
+      const some = page({ code, status: entry.status, trigger: "scheduled", accepted: 1200 });
+      const kept = entry.kept ? " Copied at least 1,200 records." : "";
+      assert.equal(some.words, `${entry.head}${kept} ${ON_ITS_OWN}`, code);
+      assert.equal(some.action, null, code);
+      assert.equal(some.problem, entry.failure, code);
+      assert.equal(page({ code, status: entry.status, trigger: "scheduled", accepted: 0 }).words, `${entry.head} ${ON_ITS_OWN}`, code);
+      assert.match(page({ code, status: entry.status, trigger: "scheduled", accepted: 1 }).words, entry.kept ? /Copied at least 1 record\. / : /^(?!.*Copied)/, code);
+    }
+});
+
+test("without an armed retry the page says nothing of retrying and offers Sync again, never Try again", () => {
+  for (const entry of RETRYING)
+    for (const code of entry.codes) {
+      const byPerson = page({ code, status: entry.status, trigger: "manual", accepted: 1200 });
+      assert.equal(byPerson.words, `${entry.head}${entry.kept ? " Copied at least 1,200 records." : ""}`, code);
+      assert.equal(byPerson.action?.kind, "sync_now", code);
+      assert.equal(byPerson.action?.label, entry.kept ? "Sync again to copy the rest." : "Sync again", code);
+      const none = page({ code, status: entry.status, trigger: "manual", accepted: 0 });
+      assert.equal(none.action?.label, "Sync again", code);
+      const unarmed = page({ code, status: entry.status, trigger: "scheduled", accepted: 0, armed: false });
+      assert.equal(unarmed.words, entry.head, code);
+      assert.equal(unarmed.action?.label, "Sync again", code);
+      for (const answer of [byPerson, none, unarmed, page({ code, status: entry.status, trigger: "scheduled", accepted: 3 })]) {
+        assert.doesNotMatch(answer.words, /try again at the next check/i, code);
+        assert.notEqual(answer.action?.label, "Try again", code);
+        assert.doesNotMatch(answer.words, new RegExp(code), "the code never reaches the person");
+      }
+    }
+});
+
+test("an interruption and the person's Stop are not drawn as problems", () => {
+  assert.equal(page({ code: "controller_terminated_before_run_finished", status: "abandoned", trigger: "scheduled" }).problem, false);
+  assert.equal(page({ code: "owner_cancelled", status: "cancelled", trigger: "manual" }).problem, false);
+  assert.equal(page({ code: "owner_cancel_forced", status: "cancelled", trigger: "manual" }).problem, false);
+});
+
+test("the connector's own error text stays out of the sentence for a failure it reports without a reason", () => {
+  const secret = "the upstream said: boom-7731";
+  for (const [code, status] of [["connector_reported_failed", "failed"], ["connector_reported_cancelled", "cancelled"]] as const) {
+    const answer = page({ code, status, trigger: "scheduled", accepted: 5, connectorError: { message: secret } });
+    assert.equal(answer.words, `${DOESNT_KNOW_WHY} ${ON_ITS_OWN}`, code);
+    assert.doesNotMatch(answer.words, /boom|upstream/, code);
+  }
+  // A cause the connector does name still gets its own authored words.
+  const signIn = page({ code: "connector_reported_failed", status: "failed", trigger: "manual", connectorError: { code: "session_expired" } });
+  assert.match(signIn.words, /sign-in/);
+});
+
+test("Stop: the page says the sync was stopped, names no one, keeps the records and offers Sync again", () => {
+  for (const code of ["owner_cancelled", "owner_cancel_forced"]) {
+    const some = page({ code, status: "cancelled", trigger: "manual", accepted: 1200 });
+    assert.equal(some.words, `${WAS_STOPPED} Copied at least 1,200 records.`, code);
+    assert.equal(some.action?.label, "Sync again to copy the rest.", code);
+    assert.equal(some.action?.kind, "sync_now", code);
+    const none = page({ code, status: "cancelled", trigger: "manual", accepted: 0 });
+    assert.equal(none.words, WAS_STOPPED, code);
+    assert.equal(none.action?.label, "Sync again", code);
+    // A scheduled sync the person stopped is not retried by this sentence either: no RETRY, the button stays.
+    const scheduled = page({ code, status: "cancelled", trigger: "scheduled", accepted: 0 });
+    assert.equal(scheduled.words, WAS_STOPPED, code);
+    assert.equal(scheduled.action?.label, "Sync again", code);
+    for (const answer of [some, none, scheduled]) {
+      assert.doesNotMatch(answer.words, /you stopped|try again|owner_cancel/i, code);
+      assert.notEqual(answer.action?.label, "Try again", code);
+    }
+  }
+});
+
+test("a sync the person stopped is not a failure on a source that is otherwise fine", () => {
+  const base = buildSourcesDemoSummaries("mixed")[0]!;
+  const healthy = {
+    ...base,
+    last_run: { ...base.last_run!, status: "cancelled", terminal_reason: "owner_cancelled", failure_reason: null },
+    owner_state: { ...base.owner_state!, resolver: "healthy" as const },
+  } as RefConnectorSummary;
+  const answer = sourceStatusWords(healthy, NOW);
+  assert.match(answer.words, /^This sync was stopped\./);
+  assert.equal(answer.action?.label.startsWith("Sync again"), true);
+});
+
+const entry = (code: string, outcome: SyncEntry["outcome"], trigger: string): SyncEntry => ({
+  at: "2026-06-12T08:00:00Z",
+  started_at: "2026-06-12T08:00:00Z",
+  completed_at: "2026-06-12T08:01:00Z",
+  connection_id: "cin_words",
+  connector_id: "gmail",
+  cause: code,
+  evidence: { connector_error: null, error: null, reason: code },
+  history_id: `run-${trigger}`,
+  id: `run-${trigger}`,
+  outcome,
+  records: 12,
+  trigger,
+});
+const historySource = (retryArmed: boolean): HistorySource => ({ connector: "gmail", id: "cin_words", name: "Northwind", retryArmed });
+const listHtml = (row: SyncEntry, retryArmed = true) =>
+  renderToStaticMarkup(createElement(HistoryRuns, { offset: 0, rows: [row], sources: [historySource(retryArmed)] }));
+
+const LIST_LINES: Array<[string, SyncEntry["outcome"], string]> = [
+  ["controller_terminated_before_run_finished", "interrupted", "Interrupted: DataConnect closed."],
+  ["ingest_envelope_contract_violation", "failed", "Stopped: a fault in DataConnect."],
+  ["ingest_response_invalid", "failed", "Stopped: a fault in DataConnect."],
+  ["scheduler_dispatch_wedged", "failed", "Did not start: a fault in DataConnect."],
+  ["store_unreadable", "failed", "Did not start: a fault in DataConnect."],
+  ["connector_reported_failed", "failed", DOESNT_KNOW_WHY],
+  ["owner_cancelled", "stopped", "Stopped."],
+  ["owner_cancel_forced", "stopped", "Stopped."],
+];
+
+test("the recent-syncs list gives each worded code its one line, never the code", () => {
+  for (const [code, outcome, line] of LIST_LINES) {
+    for (const trigger of ["scheduled", "manual"]) {
+      const html = listHtml(entry(code, outcome, trigger));
+      assert.ok(html.includes(line), `${code}: ${line}`);
+      assert.doesNotMatch(html, new RegExp(code), `${code} must not show`);
+      assert.doesNotMatch(html, /Try again|You stopped|Stopped by you/, code);
+    }
+  }
+});
+
+test("the day line and the day's sync rows say the same things", () => {
+  const day = (code: string, outcome: SyncDay["last_outcome"]): SyncDay => ({
+    cause: code,
+    connection_id: "cin_words",
+    connector_id: "gmail",
+    could_not_start: 0,
+    day: "2026-06-12",
+    evidence: { connector_error: null, error: null, reason: code },
+    failed: outcome === "failed" ? 1 : 0,
+    finished: 0,
+    interrupted: outcome === "interrupted" ? 1 : 0,
+    last_at: "2026-06-12T08:01:00Z",
+    last_outcome: outcome,
+    last_trigger: "scheduled",
+    manual: 0,
+    ran: 1,
+    records: 0,
+    stopped: outcome === "stopped" ? 1 : 0,
+  });
+  assert.equal(syncDaySentence(day("controller_terminated_before_run_finished", "interrupted"), "Northwind"), "Interrupted: DataConnect closed.");
+  assert.equal(syncDaySentence(day("ingest_response_invalid", "failed"), "Northwind"), "Stopped: a fault in DataConnect.");
+  assert.equal(syncDaySentence(day("store_unreadable", "failed"), "Northwind"), "Did not start: a fault in DataConnect.");
+  assert.equal(syncDaySentence(day("owner_cancelled", "stopped"), "Northwind"), "Stopped.");
+  const rows = (code: string, outcome: SyncEntry["outcome"]) =>
+    renderToStaticMarkup(
+      createElement(SyncDayRows, { day: "2026-06-12", name: "Northwind", offset: 0, rows: [entry(code, outcome, "scheduled")], sources: [historySource(true)] })
+    );
+  const fault = rows("ingest_response_invalid", "failed");
+  assert.match(fault, /Stopped/);
+  assert.ok(fault.includes(`${SAVE_FAULT} ${ON_ITS_OWN}`));
+  assert.doesNotMatch(fault, /ingest_response_invalid/);
+  const stopped = rows("owner_cancelled", "stopped");
+  assert.ok(stopped.includes(WAS_STOPPED));
+  assert.doesNotMatch(stopped, /try again/i);
+});
+
+test("each entry is reachable from the stored code alone", () => {
+  for (const code of [
+    "controller_terminated_before_run_finished",
+    "ingest_envelope_contract_violation",
+    "ingest_response_invalid",
+    "scheduler_dispatch_wedged",
+    "store_unreadable",
+    "connector_reported_failed",
+    "connector_reported_cancelled",
+    "owner_cancelled",
+    "owner_cancel_forced",
+  ]) {
+    const cause = resolveSyncCause({ reason: code }, "Northwind");
+    assert.equal(cause.known, true, code);
+    assert.ok(cause.stop, code);
+    assert.equal(cause.needsPerson, false, code);
+  }
+});

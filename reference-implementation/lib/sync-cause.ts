@@ -7,7 +7,7 @@ export const RETRY_AFTER_FAILURE_LABEL = "Try again";
 const REJECTED_SIGN_IN = /\b(auth_failed|invalid_credentials|authentication_failed|login_failed|credential_rejected|credential_invalid|credentials_invalid|stored_credential_rejected)\b/;
 
 export interface SyncCauseEvidence { reason?: string | null; error?: string | null; connector_error?: unknown }
-export interface SyncCause { /** The sync stopped because the server was busy saving other data. Its words depend on who started it and what was copied: see busySyncSentence. */ busy?: true; sentence: string; action: "Sign in again" | "Try again" | null; known: boolean; needsPerson: boolean; /** The service itself did not answer (retryable). Not a fault in DataConnect's program. */ unavailable?: boolean; /** The service refused the saved credential. */ credentialRejected?: boolean; /** The service asked DataConnect to slow down: waiting is the remedy, not another try now. */ slowDown?: boolean }
+export interface SyncCause { /** A sync that stopped with its own worded entry: its words depend on who started it and what was copied, see stopSentence. */ stop?: WordedStop; sentence: string; action: "Sign in again" | "Try again" | null; known: boolean; needsPerson: boolean; /** The service itself did not answer (retryable). Not a fault in DataConnect's program. */ unavailable?: boolean; /** The service refused the saved credential. */ credentialRejected?: boolean; /** The service asked DataConnect to slow down: waiting is the remedy, not another try now. */ slowDown?: boolean }
 /** Said after a failure when the next scheduled check will run the sync again. One wording for every page. */
 export const TRY_AGAIN_AT_NEXT_CHECK = "DataConnect will try again at the next check.";
 /** Said when a failed or paused sync retries by itself; `coming` is an optional " in 20 minutes". One wording for the backed-off row and the busy-sync words. */
@@ -15,28 +15,84 @@ export function tryAgainOnItsOwn(coming = ""): string {
   return `DataConnect will try again on its own${coming}.`;
 }
 
-export interface BusySyncFacts {
+/** What the words of a stopped sync depend on. */
+export interface StopFacts {
   /** Records the server saved before the sync stopped, when known. */
   copied: number | null;
   /** A scheduled check will run again by itself. A sync the person started does not. */
   retryByItself: boolean;
 }
 
-/** A sync that stopped because DataConnect was busy saving other data. It names no update, no other person and no other person's source. */
-export function busySyncSentence({ copied, retryByItself }: BusySyncFacts): string {
-  const head = `This sync ${retryByItself ? "paused" : "stopped"} because DataConnect was busy saving other data.`;
-  const saved = copied !== null && copied > 0 ? `Copied at least ${copied.toLocaleString("en-US")} record${copied === 1 ? "" : "s"}.` : null;
-  return [head, saved, retryByItself ? tryAgainOnItsOwn() : null].filter((part) => part !== null).join(" ");
+/**
+ * One worded entry for a sync that stopped. The parts are shared and never rewritten per code:
+ * KEPT is "Copied at least N records." (nothing when N is 0), RETRY is "DataConnect will try again on its own."
+ * and is said only while a schedule is armed. Without it the button says "Sync again".
+ */
+export interface WordedStop {
+  /** The first sentence. */
+  head: (name: string, retryByItself: boolean) => string;
+  /** The one-line form for a list of syncs. */
+  list: (retryByItself: boolean) => string;
+  /** The short outcome label of a row that spells out the sentence below it. The row's own outcome word when absent. */
+  label?: (retryByItself: boolean) => string;
+  /** Says how many records were kept. */
+  kept: boolean;
+  /** Says it will try again on its own while a schedule is armed. */
+  retry: boolean;
+  /** Offers the button to sync again (only while no retry is coming, when `retry` is set). */
+  button: boolean;
+  /** The sync did not fail: it was stopped or cut off. Never drawn as a problem. */
+  failure: boolean;
 }
 
-/** The button after a busy sync the person started. */
-export function busySyncAgainLabel(copied: number | null): string {
+/** KEPT: what was copied before the sync stopped. */
+export function keptSentence(copied: number | null): string | null {
+  return copied !== null && copied > 0 ? `Copied at least ${copied.toLocaleString("en-US")} record${copied === 1 ? "" : "s"}.` : null;
+}
+
+/** The sentence for a stopped sync: head, then KEPT, then RETRY. */
+export function stopSentence(stop: WordedStop, name: string, { copied, retryByItself }: StopFacts): string {
+  return [stop.head(name, retryByItself), stop.kept ? keptSentence(copied) : null, stop.retry && retryByItself ? tryAgainOnItsOwn() : null].filter((part) => part !== null).join(" ");
+}
+
+/** The button after a stop, when it is offered: "Sync again to copy the rest." once something was kept. */
+export function syncAgainLabel(copied: number | null): string {
   return copied !== null && copied > 0 ? "Sync again to copy the rest." : "Sync again";
 }
 
-/** The one-line form for a list of syncs. */
-export function busySyncListLine(retryByItself: boolean): string {
-  return `${retryByItself ? "Paused" : "Stopped"}: DataConnect was busy.`;
+/** Whether the page offers the button: not while the schedule is about to try again on its own. */
+export function offersSyncAgain(stop: WordedStop, retryByItself: boolean): boolean {
+  return stop.button && !(stop.retry && retryByItself);
+}
+
+const STOPS = {
+  busy: { head: (_name, retryByItself) => `This sync ${retryByItself ? "paused" : "stopped"} because DataConnect was busy saving other data.`, list: (retryByItself) => `${retryByItself ? "Paused" : "Stopped"}: DataConnect was busy.`, label: (retryByItself) => retryByItself ? "Paused" : "Stopped", kept: true, retry: true, button: true, failure: true },
+  closed: { head: () => "DataConnect closed while this sync was running.", list: () => "Interrupted: DataConnect closed.", label: () => "Interrupted", kept: true, retry: true, button: true, failure: false },
+  saveFault: { head: (name) => `This sync stopped because of a fault in DataConnect, not in ${name}.`, list: () => "Stopped: a fault in DataConnect.", label: () => "Stopped", kept: true, retry: true, button: true, failure: true },
+  startFault: { head: (name) => `This sync could not start because of a fault in DataConnect, not in ${name}.`, list: () => "Did not start: a fault in DataConnect.", label: () => "Did not start", kept: false, retry: true, button: true, failure: true },
+  /** The connector's own status carries the cause, which only the technical details show. */
+  unknown: { head: (name) => unknownSyncStop(name), list: () => unknownSyncStop(""), kept: false, retry: true, button: true, failure: true },
+  /** No record says who pressed Stop, so the words name no one. */
+  stopped: { head: () => "This sync was stopped.", list: () => "Stopped.", kept: true, retry: false, button: true, failure: false },
+} satisfies Record<string, WordedStop>;
+
+/** Failure codes with their own entry. The two the connector reports itself are matched last: its own error may name a cause the table words better. */
+const CONNECTOR_REPORTED_CODES = ["connector_reported_failed", "connector_reported_cancelled"];
+const STOP_CODES: Record<string, WordedStop> = {
+  ingest_endpoint_saturated: STOPS.busy,
+  controller_terminated_before_run_finished: STOPS.closed,
+  ingest_envelope_contract_violation: STOPS.saveFault,
+  ingest_response_invalid: STOPS.saveFault,
+  scheduler_dispatch_wedged: STOPS.startFault,
+  store_unreadable: STOPS.startFault,
+  connector_reported_failed: STOPS.unknown,
+  connector_reported_cancelled: STOPS.unknown,
+  owner_cancelled: STOPS.stopped,
+  owner_cancel_forced: STOPS.stopped,
+};
+
+function stopCause(stop: WordedStop, name: string): SyncCause {
+  return { stop, sentence: stopSentence(stop, name, { copied: null, retryByItself: false }), action: null, known: true, needsPerson: false };
 }
 
 /** A sync the person pressed. Every other trigger, and an unknown one, is the schedule's. */
@@ -69,7 +125,7 @@ export function resolveSyncCause(evidence: SyncCauseEvidence, name: string): Syn
   if (/\b(?:rate_limited|upstream_pressure)\b/.test(text)) return { sentence: `${name} asked DataConnect to slow down.`, action: null, known: true, needsPerson: false, slowDown: true };
   if (/\bstatic_secret_credential_unavailable\b/.test(text)) return { sentence: `DataConnect could not find the saved sign-in details for ${name}.`, action: "Sign in again", known: true, needsPerson: true };
   if (/\b(?:surface_start_failed|headed_browser_unavailable)\b|browsertype\.launch/.test(text)) return { sentence: "DataConnect could not start its browser.", action: null, known: true, needsPerson: false };
-  if (/\bingest_endpoint_saturated\b/.test(text)) return { busy: true, sentence: busySyncSentence({ copied: null, retryByItself: false }), action: null, known: true, needsPerson: false };
+  for (const [code, stop] of Object.entries(STOP_CODES)) if (!CONNECTOR_REPORTED_CODES.includes(code) && new RegExp(`\\b${code}\\b`).test(text)) return stopCause(stop, name);
   if (/\bingest_http_error\b/.test(text)) return { sentence: "DataConnect could not save the copies because its storage refused them.", action: null, known: true, needsPerson: false };
   if (/\bconnector_protocol_violation\b/.test(text)) return { sentence: `DataConnect could not use the copy from ${name}.`, action: null, known: true, needsPerson: false };
   if (/\b(?:econnrefused|econnreset|enotfound|eai_again|etimedout)\b/.test(text)) return { sentence: `DataConnect could not reach everything it needed to sync ${name}.`, action: null, known: true, needsPerson: false };
@@ -80,6 +136,7 @@ export function resolveSyncCause(evidence: SyncCauseEvidence, name: string): Syn
   if (/\bcontroller_restarted\b/.test(text)) return { sentence: "DataConnect restarted before the sync finished.", action: null, known: true, needsPerson: false };
   if (/\bqueued_before_upgrade\b/.test(text)) return { sentence: "DataConnect was updated while this sync was waiting, so it did not run.", action: "Try again", known: true, needsPerson: false };
   if (/\brun_timed_out\b/.test(text)) return { sentence: "DataConnect stopped the sync because it took too long.", action: null, known: true, needsPerson: false };
+  for (const code of CONNECTOR_REPORTED_CODES) if (new RegExp(`\\b${code}\\b`).test(text)) return stopCause(STOP_CODES[code]!, name);
   return { sentence: unknownSyncStop(name), action: "Try again", known: false, needsPerson: false };
 }
 

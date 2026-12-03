@@ -9,7 +9,7 @@ import { ListPage } from "../components/page-kinds.tsx";
 import { EmptyRows, Row, RowGroup } from "../components/row.tsx";
 import { StateMark } from "../components/state-mark.tsx";
 import Link from "next/link";
-import { busySyncListLine, resolveSyncCause, startedByPerson } from "../lib/sync-cause.ts";
+import { resolveSyncCause, startedByPerson } from "../lib/sync-cause.ts";
 import { AppendHistory, type HistoryPageChunk } from "../history/append-history.tsx";
 import { HistoryFilters } from "../history/history-filters.tsx";
 import { personDay } from "../history/day-cut.ts";
@@ -28,13 +28,14 @@ export function syncDaySentence(row: CurrentSyncDay, name: string, missingNames:
   const knownMissing=[...new Set(missingNames.filter(candidate=>candidate!=="records"))];
   const missing = row.missing?.length ? ` · ${knownMissing.length ? knownMissing.join(", ") : "Some records"} didn't come` : "";
   if (!row.ran) { return `Not checked · could not start ${row.could_not_start.toLocaleString("en-US")} time${row.could_not_start===1?"":"s"}${currentPart}`; }
-  if (row.last_outcome === "failed") {
-    const resolved = resolveSyncCause(row.evidence ?? {reason:row.cause},name);
-    if (resolved.busy) {
-      // The current line would repeat the busy words, so only another kind of current state is added.
-      const busyCurrent = row.currentState && !row.currentState.startsWith("Now: This sync ") ? currentPart : "";
-      return `${busySyncListLine(retryArmed && !startedByPerson(row.last_trigger))}${row.could_not_start ? ` · ${row.could_not_start.toLocaleString("en-US")} could not start` : ""}${missing}${busyCurrent}`;
-    }
+  const resolved = row.last_outcome === "failed" || row.last_outcome === "stopped" || row.last_outcome === "interrupted" ? resolveSyncCause(row.evidence ?? {reason:row.cause},name) : null;
+  if (resolved?.stop) {
+    // The current line would repeat the stop's own words, so only another kind of current state is added.
+    const repeatsStop = row.currentState !== undefined && [true, false].some(byItself => row.currentState!.replace(/^Now: /,"").startsWith(resolved.stop!.head(name, byItself)));
+    const otherCurrent = row.currentState && !repeatsStop ? currentPart : "";
+    return `${resolved.stop.list(retryArmed && !startedByPerson(row.last_trigger))}${row.could_not_start ? ` · ${row.could_not_start.toLocaleString("en-US")} could not start` : ""}${missing}${otherCurrent}`;
+  }
+  if (row.last_outcome === "failed" && resolved) {
     const cause = resolved.sentence;
     // "Now" must not repeat the cause, nor send a step that is the person's to the maintainers.
     // When "Now" starts with the same words as the cause, the line says them once.

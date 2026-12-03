@@ -4,7 +4,7 @@
 import { recordCountLabel } from "./record-count-label.ts";
 import { substituteCommandTemplate } from "../../../lib/pdpp-cli-command.ts";
 import { keptSecretWord, savedSecretNoun, savedSecretUpdateLabel } from "./saved-secret-words.ts";
-import { busySyncAgainLabel, busySyncSentence, EMPTY_FIRST_SYNC_CHECK, RETRY_AFTER_FAILURE_LABEL, resolveSyncCause, startedByPerson, TRY_AGAIN_AT_NEXT_CHECK, tryAgainOnItsOwn, unknownSyncStop, type SyncCause } from "./sync-cause.ts";
+import { EMPTY_FIRST_SYNC_CHECK, offersSyncAgain, RETRY_AFTER_FAILURE_LABEL, resolveSyncCause, startedByPerson, stopSentence, syncAgainLabel, TRY_AGAIN_AT_NEXT_CHECK, tryAgainOnItsOwn, unknownSyncStop, type SyncCause, type WordedStop } from "./sync-cause.ts";
 import { formatSourceRowSchedule, isScheduled, lastSuccessfulSync, sourceHasSynced } from "./schedule-words.ts";
 import { personDay } from "../history/day-cut.ts";
 import { formatLocalTime } from "../settings/plain-text.ts";
@@ -421,15 +421,25 @@ export function scheduleArmed(source: RefConnectorSummary): boolean {
 }
 
 /**
- * The last sync stopped because DataConnect was busy saving other data. What the person can expect depends on
- * who started it: a scheduled check runs again by itself, a sync the person pressed does not.
+ * The last sync stopped and the cause has its own worded entry (see `WordedStop`). What the person can expect depends
+ * on who started it: a scheduled check runs again by itself, a sync the person pressed does not.
  */
-function busyRunAnswer(source: RefConnectorSummary, run: RefConnectorRunSummary): MatchedStatus {
+function wordedStopAnswer(source: RefConnectorSummary, run: RefConnectorRunSummary, stop: WordedStop, name: string): MatchedStatus {
   const copied = run.records_accepted ?? null;
   const retryByItself = scheduleArmed(source) && !startedByPerson(run.trigger_kind);
-  const sentence = busySyncSentence({ copied, retryByItself });
-  const syncAgain = retryByItself || !canStartSync(source) ? null : action("sync_now", busySyncAgainLabel(copied), false);
-  return { row: retryByItself ? 12 : 16, words: sentence, tone: "plain", action: syncAgain, sentence: { text: sentence, slot: null }, problem: true };
+  const sentence = stopSentence(stop, name, { copied, retryByItself });
+  const syncAgain = offersSyncAgain(stop, retryByItself) && canStartSync(source) ? action("sync_now", syncAgainLabel(stop.kept ? copied : null), false) : null;
+  return { row: retryByItself ? 12 : 16, words: sentence, tone: "plain", action: syncAgain, sentence: { text: sentence, slot: null }, problem: stop.failure };
+}
+
+/** A run the person stopped, or that DataConnect closing cut off: neither is a failure, and each has its own words. */
+function endedRunAnswer(source: RefConnectorSummary, name: string): MatchedStatus | null {
+  const run = source.last_run;
+  if (!run || (run.status !== "cancelled" && run.status !== "abandoned")) {
+    return null;
+  }
+  const { stop } = resolveSyncCause({ reason: run.failure_reason ?? run.terminal_reason, connector_error: run.connector_error }, name);
+  return stop ? wordedStopAnswer(source, run, stop, name) : null;
 }
 
 function failedRunAnswer(source: RefConnectorSummary, options: SourceStatusOptions, name: string, any = false): MatchedStatus | null {
@@ -446,8 +456,8 @@ function failedRunAnswer(source: RefConnectorSummary, options: SourceStatusOptio
   const cause = failed
     ? resolveSyncCause({ reason: run.failure_reason ?? run.terminal_reason, connector_error: run.connector_error }, name)
     : resolveSyncCause({ connector_error: gaps }, name);
-  if (failed && cause.busy) {
-    return busyRunAnswer(source, run);
+  if (failed && cause.stop) {
+    return wordedStopAnswer(source, run, cause.stop, name);
   }
   if (failed && !cause.known) {
     const schedule = source.schedule;
@@ -578,6 +588,10 @@ function matchSourceStatus(source: RefConnectorSummary, options: SourceStatusOpt
         ? action("server_cta", reattachAction.cta, false)
         : null;
     return { row: 10, words: withWhen(AUTOMATIC_SYNC_OFF), tone: "faint", action: ownerPausedAction , sentence: { text: source.source_kind === "local_device" ? `Paused on ${source.local_device_progress?.device_name ?? "the computer that holds this data"}. Resume it there.` : source.status === "paused" ? `Paused. Your records${options.signInRepairAvailable ? ` and ${keptSecretWord(options.credentialKind)}` : ""} are kept.${when ? ` Last synced ${when}.` : ""}` : `${AUTOMATIC_SYNC_OFF}.${when ? ` Last synced ${when}.` : ""}`, slot: null }, problem: false };
+  }
+  const ended = endedRunAnswer(source, name);
+  if (ended) {
+    return ended;
   }
   if (resolver === "blocked_maintainer") {
     if (onlyUnmeasuredCompleteness(source)) {

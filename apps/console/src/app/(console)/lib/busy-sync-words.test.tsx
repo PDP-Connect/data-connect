@@ -13,7 +13,7 @@ import type { HistorySource } from "../history/source-names.ts";
 import { buildSourcesDemoSummaries } from "../sources/sources-demo-data.ts";
 import type { RefConnectorSummary, SyncDay, SyncEntry } from "./ref-client.ts";
 import { sourceStatusWords } from "./source-status-words.ts";
-import { busySyncListLine, resolveSyncCause } from "./sync-cause.ts";
+import { resolveSyncCause } from "./sync-cause.ts";
 
 // The brand icon in a row needs React in scope, as in the other rendered history tests.
 (globalThis as typeof globalThis & { React: typeof React }).React = React;
@@ -100,7 +100,7 @@ test("the busy words name no update, no code and no other person", () => {
   const cause = resolveSyncCause({ reason: BUSY }, "Northwind");
   assert.equal(cause.sentence, STOPPED);
   assert.equal(cause.known, true);
-  assert.equal(cause.busy, true);
+  assert.ok(cause.stop, "the busy code has its own worded entry");
 });
 
 test("the recent-syncs list says Paused for a retry that is armed and Stopped otherwise, never the code", () => {
@@ -122,7 +122,7 @@ test("the recent-syncs list says Paused for a retry that is armed and Stopped ot
   const html = (rows: SyncEntry[], sources: HistorySource[]) =>
     renderToStaticMarkup(createElement(HistoryRuns, { offset: 0, rows, sources }));
   const scheduled = html([entry("scheduled", "run_a")], [armed]);
-  assert.match(scheduled, new RegExp(`${busySyncListLine(true).replace(".", "\\.")}`));
+  assert.match(scheduled, /Paused: DataConnect was busy\./);
   assert.match(html([entry("manual", "run_b")], [armed]), /Stopped: DataConnect was busy\./);
   assert.match(
     html([entry("scheduled", "run_c")], [{ ...armed, retryArmed: false }]),
@@ -130,8 +130,9 @@ test("the recent-syncs list says Paused for a retry that is armed and Stopped ot
   );
   for (const markup of [scheduled, html([entry("manual", "run_b")], [armed])])
     assert.doesNotMatch(markup, /ingest_endpoint_saturated|storage/);
-  assert.equal(busySyncListLine(true), "Paused: DataConnect was busy.");
-  assert.equal(busySyncListLine(false), "Stopped: DataConnect was busy.");
+  const busy = resolveSyncCause({ reason: BUSY }, "Northwind").stop!;
+  assert.equal(busy.list(true), "Paused: DataConnect was busy.");
+  assert.equal(busy.list(false), "Stopped: DataConnect was busy.");
 });
 
 test("a day row says Paused or Stopped from the newest sync's trigger", () => {
@@ -159,26 +160,25 @@ test("a day row says Paused or Stopped from the newest sync's trigger", () => {
 });
 
 // Failure codes the runtime and the scheduler can write. Every one needs an entry in the sync-cause table, so a
-// failed sync gets words and not "DataConnect doesn't know why". These have none yet; a new code must not join them.
-const NOT_YET_WORDED: Record<string, string> = {
-  authentication_error: "failure without its own words yet",
-  connector_reported_failed: "the connector's own error carries the cause",
-  controller_terminated_before_run_finished: "shown as an interrupted sync, not a failure",
-  grant_consumed: "grant lifecycle, the connector is disabled",
-  grant_expired: "grant lifecycle, the connector is disabled",
-  grant_invalid: "grant lifecycle, the connector is disabled",
-  grant_revoked: "grant lifecycle, the connector is disabled",
-  ingest_envelope_contract_violation: "failure without its own words yet",
-  ingest_response_invalid: "failure without its own words yet",
-  permission_error: "failure without its own words yet",
-  protocol_capability_unsupported: "failure without its own words yet",
-  quarantined: "failure without its own words yet",
-  scheduler_dispatch_wedged: "failure without its own words yet",
-  store_unreadable: "failure without its own words yet",
-  connector_reported_cancelled: "a cancellation, shown as Stopped",
-  owner_cancel_forced: "a cancellation, shown as Stopped",
-  owner_cancelled: "a cancellation, shown as Stopped",
-};
+// failed sync gets words and not "DataConnect doesn't know why". A code leaves this file only one way: it gets words.
+//
+// Not a run failure at all: the code scan reads every code the runtime writes, and these never end a sync.
+const NOT_A_RUN_FAILURE = {
+  quarantined: "per-item event, never ends a sync",
+} as const satisfies Record<string, string>;
+
+// Waiting for words. Each carries the row that will word it, so the list cannot quietly become permanent.
+const AWAITING_WORDS = {
+  authentication_error: "SYNC-WORDS-B",
+  grant_consumed: "SYNC-WORDS-A",
+  grant_expired: "SYNC-WORDS-A",
+  grant_invalid: "SYNC-WORDS-A",
+  grant_revoked: "SYNC-WORDS-A",
+  permission_error: "SYNC-WORDS-C",
+  // Held for the design lead: the code also means the connector's own manifest is wrong, not only "needs a newer
+  // DataConnect" (see sync-failure-codes-1203.md). No row yet.
+  protocol_capability_unsupported: "awaiting-design-lead",
+} as const satisfies Record<string, string>;
 
 const RUNTIME_DIR = join(import.meta.dirname, "../../../../../../reference-implementation/runtime");
 function sources(directory: string, found: string[] = []): string[] {
@@ -205,16 +205,33 @@ function writtenFailureCodes(): Set<string> {
   return codes;
 }
 
-test("every failure code the runtime writes has words in the sync-cause table, or is listed as not yet worded", () => {
+test("every failure code the runtime writes has words in the sync-cause table, or waits on a named row", () => {
   const codes = writtenFailureCodes();
   assert.ok(codes.has(BUSY), "the scan finds the busy code, so it is reading the right files");
   assert.ok(codes.size > 15);
+  const wordless = (code: string) => !resolveSyncCause({ reason: code }, "Northwind").known;
   const unworded = [...codes].filter(
-    (code) => !resolveSyncCause({ reason: code }, "Northwind").known && !(code in NOT_YET_WORDED)
+    (code) => wordless(code) && !(code in AWAITING_WORDS) && !(code in NOT_A_RUN_FAILURE)
   );
   assert.deepEqual(unworded, [], "add an entry for each new failure code in lib/sync-cause.ts");
-  const stale = Object.keys(NOT_YET_WORDED).filter(
-    (code) => resolveSyncCause({ reason: code }, "Northwind").known || !codes.has(code)
+  const stale = [...Object.keys(AWAITING_WORDS), ...Object.keys(NOT_A_RUN_FAILURE)].filter(
+    (code) => !codes.has(code) || (code in AWAITING_WORDS && !wordless(code))
   );
-  assert.deepEqual(stale, [], "drop codes from the list once they have words or stop being written");
+  assert.deepEqual(stale, [], "drop codes from the lists once they have words or stop being written");
+  // Words, or out of the scan with a reason, never both: a code in the scan list has no entry because it is not a failure.
+  for (const code of Object.keys(NOT_A_RUN_FAILURE)) assert.ok(wordless(code), `${code} is not a sync failure and must not render as one`);
+});
+
+test("only the traced codes may wait for words, each on its own row", () => {
+  assert.deepEqual(Object.keys(AWAITING_WORDS).sort(), [
+    "authentication_error",
+    "grant_consumed",
+    "grant_expired",
+    "grant_invalid",
+    "grant_revoked",
+    "permission_error",
+    "protocol_capability_unsupported",
+  ]);
+  for (const [code, row] of Object.entries(AWAITING_WORDS))
+    assert.match(row, code === "protocol_capability_unsupported" ? /^awaiting-design-lead$/ : /^SYNC-WORDS-[ABC]$/, code);
 });

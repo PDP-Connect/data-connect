@@ -89,7 +89,7 @@ export async function readSyncHistory(input: SyncHistoryInput, backend: HistoryB
     MAX(CASE WHEN latest=1 THEN ${outcome} END) AS last_outcome,
     MAX(CASE WHEN latest=1 THEN trigger_kind END) AS last_trigger,
     SUM(CASE WHEN ${ran} AND trigger_kind='manual' THEN 1 ELSE 0 END) AS manual,
-    MAX(CASE WHEN latest=1 AND status='failed' THEN coalesce(failure_reason,terminal_reason,error) END) AS cause,
+    MAX(CASE WHEN latest=1 AND status IN ('failed','cancelled','abandoned') THEN coalesce(failure_reason,terminal_reason,error) END) AS cause,
     MAX(CASE WHEN latest=1 THEN error END) AS raw_error,
     MAX(CASE WHEN latest=1 THEN ${jsonText("connector_error_json")} END) AS connector_error,
     ${gapsAggregate} FILTER (WHERE status='succeeded' AND ${jsonText("known_gaps_json")} NOT IN ('[]','{}','null')) AS gaps

@@ -92,3 +92,25 @@ test("Postgres sync days and paging match the SQLite fixture", { skip: configure
     await check("postgres");
   });
 });
+test("a day's newest stopped or interrupted sync carries its recorded reason, so the day line can word it", async () => {
+  initDb();
+  try {
+    for (const [id, status, time, reason] of [
+      ["stop", "cancelled", "2026-11-25T01:00:00.000Z", "owner_cancelled"],
+      ["cut", "abandoned", "2026-11-25T02:00:00.000Z", "controller_terminated_before_run_finished"],
+    ]) {
+      const connection = id === "stop" ? "stopped_account" : "cut_account";
+      getDb()
+        .prepare(`INSERT INTO run_history(run_id, connector_instance_id, connector_id, source_json, status, records_emitted, started_at, completed_at, terminal_reason) VALUES (?, ?, 'mail', '{}', ?, 0, ?, ?, ?)`)
+        .run(id, connection, status, time, time, reason);
+    }
+    const days = await readSyncHistory({ first: "2026-11-25", last: "2026-11-25", offset: 0 }, "sqlite");
+    if (days.mode !== "days") throw new Error("wrong response");
+    const byConnection = new Map(days.data.map((row) => [row.connection_id, row]));
+    assert.equal(byConnection.get("stopped_account")?.last_outcome, "stopped");
+    assert.equal(byConnection.get("stopped_account")?.cause, "owner_cancelled");
+    assert.equal(byConnection.get("stopped_account")?.evidence?.reason, "owner_cancelled");
+    assert.equal(byConnection.get("cut_account")?.last_outcome, "interrupted");
+    assert.equal(byConnection.get("cut_account")?.cause, "controller_terminated_before_run_finished");
+  } finally { closeDb(); }
+});
