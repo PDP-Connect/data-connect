@@ -213,6 +213,11 @@ await assertPostgresProfilePreflight({
 let fileCounter = 0;
 const runnerId = randomBytes(4).toString("hex");
 const testTimingRunId = randomBytes(8).toString("hex");
+// Test files can start a nested runner (for example, the signal-cleanup test).
+// It inherits the selected outer file's environment, but its captured output
+// is part of that test's behavior, so only the top-level CI runner reports
+// runner-boundary timings.
+const reportRunnerTimings = process.env.PDPP_TEST_FILE === undefined;
 // A separate, wider nonce names the run's TEMPLATE. It is not the same value
 // as `runnerId` above because the two have different jobs: `runnerId` is
 // embedded in per-file database names, whose authorization grammar
@@ -364,7 +369,9 @@ async function allocateTestDb(
         await client.query(`DROP DATABASE IF EXISTS "${dbName}" WITH (FORCE)`);
       } finally {
         await client.end().catch(() => undefined);
-        process.stdout.write(`PDPP_TEST_DB_DROP ${JSON.stringify({ database: dbName, file: label ? `${filePath}.${label}` : filePath, ms: Date.now() - dropStartedAt, runId: testTimingRunId })}\n`);
+        if (reportRunnerTimings) {
+          process.stdout.write(`PDPP_TEST_DB_DROP ${JSON.stringify({ database: dbName, file: label ? `${filePath}.${label}` : filePath, ms: Date.now() - dropStartedAt, runId: testTimingRunId })}\n`);
+        }
       }
     },
   });
@@ -464,7 +471,9 @@ async function runNodeTest(filePath: string, extraArgs: string[]): Promise<NodeT
         rawTailDir: KILLED_FILE_RAW_TAIL_DIR,
         startedAt,
       }).then(async (outcome) => {
-        process.stdout.write(`PDPP_TEST_CHILD_TIMING ${JSON.stringify({ file: filePath, firstTestEventMs: firstTestEventMs ?? null, totalMs: Date.now() - childStartedAt, runId: testTimingRunId })}\n`);
+        if (reportRunnerTimings) {
+          process.stdout.write(`PDPP_TEST_CHILD_TIMING ${JSON.stringify({ file: filePath, firstTestEventMs: firstTestEventMs ?? null, totalMs: Date.now() - childStartedAt, runId: testTimingRunId })}\n`);
+        }
         // The file's slot is released only when nothing it started is alive,
         // including after a runner signal, where only the SIGTERM went out.
         if (processGroupAlive(child)) {
