@@ -24,7 +24,10 @@ import { fileURLToPath } from "node:url";
 
 const repoRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 
-function runRunner(listPath: string): Promise<{ code: number | null; output: string }> {
+function runRunner(
+  listPath: string,
+  extraEnv: NodeJS.ProcessEnv = {},
+): Promise<{ code: number | null; output: string }> {
   return new Promise((resolveRun, reject) => {
     const child = spawn(process.execPath, ["scripts/run-tests.ts", "--files-from", listPath], {
       cwd: repoRoot,
@@ -36,6 +39,7 @@ function runRunner(listPath: string): Promise<{ code: number | null; output: str
         NODE_TEST_CONTEXT: undefined,
         PDPP_TEST_POSTGRES_URL: undefined,
         PDPP_TEST_PROFILE: "memory-default",
+        ...extraEnv,
       },
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -104,4 +108,43 @@ test("a named skip is accepted by the gate", async () => {
     'import test from "node:test";\n' + 'test("a named skip placeholder", { skip: "fixture reason" }, () => {});\n'
   );
   assert.equal(code, 0, `the runner rejected a named skip. Output:\n${output.slice(-2000)}`);
+  assert.doesNotMatch(output, /failure summary|::error file=/);
+});
+
+test("a failed test summary includes the file's failure count", async () => {
+  const { code, output } = await runFixture(
+    'import test from "node:test";\n' +
+      'test("a failing assertion", () => { throw new Error("fixture failure"); });\n'
+  );
+  assert.notEqual(code, 0, `the runner exited 0 for a failed test. Output:\n${output.slice(-2000)}`);
+  assert.match(output, /Failed test files \(1\):[\s\S]*zz-failure-event-fixture-\w+\.test\.ts: test failures: 1/);
+  assert.match(output, /::error file=scripts\/zz-failure-event-fixture-\w+\.test\.ts::test failures: 1/);
+  assert.match(output, /Total failed files: 1/);
+});
+
+test("a hard-timeout summary names the failed file and emits a CI annotation", async () => {
+  const fixture = `scripts/zz-failure-summary-fixture-${randomBytes(4).toString("hex")}.test.ts`;
+  const workDir = await mkdtemp(join(tmpdir(), "pdpp-failure-summary-"));
+  const listPath = join(workDir, "files.txt");
+  await writeFile(
+    join(repoRoot, fixture),
+    'import test from "node:test";\n' +
+      'test("keeps producing reporter diagnostics", async (context) => {\n' +
+      '  while (true) { context.diagnostic("progress"); await new Promise((resolve) => setTimeout(resolve, 10)); }\n' +
+      '});\n',
+  );
+  await writeFile(listPath, `${fixture}\n`);
+  try {
+    const { code, output } = await runRunner(listPath, {
+      PDPP_TEST_FILE_TIMEOUT_MS: "1200",
+      PDPP_TEST_FILE_HARD_TIMEOUT_MS: "1600",
+    });
+    assert.notEqual(code, 0, `the runner exited 0 after a hard timeout. Output:\n${output.slice(-2000)}`);
+    assert.match(output, new RegExp(`Failed test files \\(1\\):[\\s\\S]*${fixture}.*hard deadline exceeded after 1600 ms`));
+    assert.match(output, new RegExp(`::error file=${fixture}::hard deadline exceeded after 1600 ms`));
+    assert.match(output, /Total failed files: 1/);
+  } finally {
+    await rm(join(repoRoot, fixture), { force: true });
+    await rm(workDir, { force: true, recursive: true });
+  }
 });
