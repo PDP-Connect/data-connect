@@ -160,6 +160,7 @@ async function createGrant(asUrl: string, sourceId: string, subjectId: string): 
   return approvalBody.grant_id;
 }
 
+// Retain the original parent label in Node's full names for these subtests.
 describe("Collection Profile conformance", () => {
   after(closeTrackedTestServers);
 

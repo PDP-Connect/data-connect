@@ -81,6 +81,7 @@ interface AuthGateScenario {
   readonly prepare: (ctx: AuthGatePrepareContext) => Promise<TestServer>;
 }
 
+// Retain the original parent label in Node's full names for these subtests.
 describe("PDPP CLI smoke", () => {
   test("trace show returns the enclosing trace for an issued grant", async () => {
     await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
