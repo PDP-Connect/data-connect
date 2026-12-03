@@ -29,6 +29,7 @@ import { closeTestServer } from "./helpers/close-test-server.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 import { introspectionHeaders } from "./helpers/introspection.ts";
 import { TEST_INTROSPECTION_SERVER_OPTS } from "./helpers/introspection-test-credentials.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 interface JsonObject {
   // biome-ignore lint/suspicious/noExplicitAny: HTTP JSON test boundary.
@@ -40,7 +41,7 @@ type Server = Awaited<ReturnType<typeof startServer>>;
 const CLIENT_ID = "concert_recommendation_app";
 const OWNER_CLIENT_ID = "cli_longview";
 const OWNER_ID = "pairwise_as_bindings_owner";
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 
 const stream = {
   name: "notes",

@@ -7,6 +7,7 @@ import { createServer } from "node:http";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 
+import { configuredPostgresTestUrl } from "./postgres-test-urls.ts";
 import {
 	TEST_INTROSPECTION_SERVER_OPTS,
 	TEST_RS_INTROSPECTION_CREDENTIALS,
@@ -14,10 +15,10 @@ import {
 
 if (process.env.CORE1_DETAIL_PG === "1") {
 	assert.ok(
-		process.env.PDPP_TEST_POSTGRES_URL,
+		configuredPostgresTestUrl,
 		"PostgreSQL mode needs the wrapper-provided owned database",
 	);
-	process.env.PDPP_DATABASE_URL = process.env.PDPP_TEST_POSTGRES_URL;
+	process.env.PDPP_DATABASE_URL = configuredPostgresTestUrl;
 }
 const { basicIntrospectionAuthorization } = await import(
 	"../../server/introspection-http.ts"
