@@ -537,6 +537,55 @@ test("steps that run out show one line, the records found, and Try again sends t
 	await ui.unmount();
 });
 
+test("an answer cut twice shows the text so far with a Continue button, which asks the model to go on", async () => {
+	const ui = await mount([
+		{ cutOff: true, text: ["First part, "] },
+		{ cutOff: true, text: ["second part, "] },
+		{ text: ["and the end."] },
+	]);
+	await ui.type("Tell me everything");
+	await ui.click("Send");
+	await ui.settle(150);
+	assert.equal(ui.harness.exchanges[0]?.status, "cut-off");
+	assert.match(ui.text(), /First part, second part,/);
+	assert.match(ui.text(), /The answer was cut off\./);
+	assert.doesNotMatch(ui.text(), /model settings|token limit/i);
+	await ui.click("Continue");
+	await ui.settle(150);
+	assert.equal(ui.harness.exchanges.length, 2);
+	assert.equal(ui.harness.exchanges[1]?.question, "Continue");
+	assert.match(ui.text(), /and the end\./);
+	assert.ok(![...ui.container.querySelectorAll("button")].some((b) => b.textContent === "Continue") || ui.harness.exchanges[1]?.status === "answered");
+	await ui.unmount();
+});
+
+test("when the oldest questions leave the model's memory the thread says so once, quietly, where it happened", async () => {
+	const ui = await mountWith((m) => {
+		const scripted = m.createScriptedModel((_input, index) =>
+			index % 2 === 0
+				? { calls: [{ arguments: { q: "x" }, name: "search" }] }
+				: { text: ["ok ".repeat(200)] },
+		);
+		const fake = m.createFakeMcp({ call: () => found, tools: [lookup] });
+		return m.createAskHarness({
+			model: scripted.model,
+			settings: () => ({ contextTokens: 1500, maxTokens: 200, thinking: false }),
+			transport: { fetch: fake.fetch, url: "/mcp" },
+		});
+	});
+	for (let n = 1; n <= 8; n++) {
+		await ui.type(`question ${n}`);
+		await ui.click("Send");
+		await ui.settle(120);
+	}
+	const notes = ui.container.querySelectorAll("[data-ask-memory-note]");
+	assert.equal(notes.length, 1, "the note appears once");
+	assert.equal(notes[0]?.textContent, "Earlier messages are no longer in the model's memory.");
+	assert.equal(ui.container.querySelectorAll("[data-ask-question]").length, 8, "every question stays on screen");
+	assert.doesNotMatch(ui.text(), /[Cc]lear the thread/);
+	await ui.unmount();
+});
+
 test("a step cap with nothing found says so without 'Here's what I found'", async () => {
 	const plan = Array.from({ length: 12 }, () => ({
 		calls: [{ arguments: { q: "none" }, name: "search" }],
