@@ -1438,6 +1438,8 @@ peopleTest(
 );
 
 test("the mcp-package routes bind a consent challenge to the person who started it", async () => {
+	// Read every body to its end: an unread body is cut off when the server closes the socket, and Node 24's fetch then throws from a socket callback.
+	const drained = async (pending: Promise<Response>) => { const reply = await pending; await reply.arrayBuffer(); return reply; };
 	const redirectUri = "https://client.example.test/cb";
 	const registered = await fetch(`${world.asUrl}/oauth/register`, {
 		body: JSON.stringify({
@@ -1461,7 +1463,7 @@ test("the mcp-package routes bind a consent challenge to the person who started 
 	assert.equal(model.status, 200, "control: A reads A's challenge");
 	const picker = model.body as HostedMcpConsentChallengeModel;
 	assert.ok(picker.sources.length, "control: A's picker offers sources");
-	const loginPage = await fetch(`${world.asUrl}/owner/login`, { headers: { Cookie: B().sessionCookie } });
+	const loginPage = await drained(fetch(`${world.asUrl}/owner/login`, { headers: { Cookie: B().sessionCookie } }));
 	const csrfCookie = loginPage.headers.getSetCookie().find((value) => value.startsWith("pdpp_owner_csrf="))?.split(";")[0];
 	assert.ok(csrfCookie, "control: the sign-in page issues a CSRF cookie");
 	const csrf = csrfCookie.slice("pdpp_owner_csrf=".length);
@@ -1475,15 +1477,15 @@ test("the mcp-package routes bind a consent challenge to the person who started 
 	const headersFor = (cookie: string, csrfPair: boolean) => ({
 		Accept: "text/html", "Content-Type": "application/x-www-form-urlencoded", Cookie: csrfPair ? `${cookie}; ${csrfCookie}` : cookie,
 	});
-	const ownPage = await fetch(`${world.asUrl}/oauth/authorize/mcp-package?consent_challenge=${challengeId}`, { headers: { Accept: "text/html", Cookie: A().sessionCookie }, redirect: "manual" });
+	const ownPage = await drained(fetch(`${world.asUrl}/oauth/authorize/mcp-package?consent_challenge=${challengeId}`, { headers: { Accept: "text/html", Cookie: A().sessionCookie }, redirect: "manual" }));
 	assert.equal(ownPage.status, 200, "control: A opens A's own mcp-package page");
-	const foreignPage = await fetch(`${world.asUrl}/oauth/authorize/mcp-package?consent_challenge=${challengeId}`, { headers: { Accept: "text/html", Cookie: B().sessionCookie }, redirect: "manual" });
+	const foreignPage = await drained(fetch(`${world.asUrl}/oauth/authorize/mcp-package?consent_challenge=${challengeId}`, { headers: { Accept: "text/html", Cookie: B().sessionCookie }, redirect: "manual" }));
 	assert.equal(foreignPage.status, 404, "B cannot open A's challenge");
-	const foreignApproval = await fetch(`${world.asUrl}/oauth/authorize/mcp-package`, { method: "POST", body: form, redirect: "manual", headers: headersFor(B().sessionCookie, true) });
+	const foreignApproval = await drained(fetch(`${world.asUrl}/oauth/authorize/mcp-package`, { method: "POST", body: form, redirect: "manual", headers: headersFor(B().sessionCookie, true) }));
 	assert.equal(foreignApproval.status, 404, "B cannot approve A's challenge");
-	const foreignConfirm = await fetch(`${world.asUrl}/oauth/authorize/mcp-package/confirm`, { method: "POST", body: new URLSearchParams({ _csrf: csrf, consent_challenge: challengeId, confirmation_nonce: "guess" }), redirect: "manual", headers: headersFor(B().sessionCookie, true) });
+	const foreignConfirm = await drained(fetch(`${world.asUrl}/oauth/authorize/mcp-package/confirm`, { method: "POST", body: new URLSearchParams({ _csrf: csrf, consent_challenge: challengeId, confirmation_nonce: "guess" }), redirect: "manual", headers: headersFor(B().sessionCookie, true) }));
 	assert.equal(foreignConfirm.status, 404, "B cannot confirm A's challenge");
-	const foreignCancel = await fetch(`${world.asUrl}/oauth/authorize/mcp-package/cancel`, { method: "POST", body: new URLSearchParams({ _csrf: csrf, consent_challenge: challengeId }), redirect: "manual", headers: headersFor(B().sessionCookie, true) });
+	const foreignCancel = await drained(fetch(`${world.asUrl}/oauth/authorize/mcp-package/cancel`, { method: "POST", body: new URLSearchParams({ _csrf: csrf, consent_challenge: challengeId }), redirect: "manual", headers: headersFor(B().sessionCookie, true) }));
 	assert.equal(foreignCancel.status, 404, "B cannot cancel A's challenge");
 	const stillPending = await asA.as(`/oauth/authorize/consent-challenges/${challengeId}`);
 	assert.equal(stillPending.status, 200, "B's attempts left A's challenge pending");
