@@ -71,6 +71,8 @@ function toPending(row: PendingRow): PendingRepair {
   };
 }
 
+const DEFAULT_LIST_LIMIT = 1000;
+
 const LIST_SQL = `SELECT connector_instance_id, connector_id, stream, job_id, after_record_key, attempts
   FROM record_derived_repair_pending
   WHERE (next_attempt_at IS NULL OR next_attempt_at <= $1)
@@ -83,7 +85,7 @@ export async function listPendingRecordDerivedRepairs(
   filter: { readonly connectorId?: string; readonly limit?: number; readonly nowIso?: string } = {}
 ): Promise<PendingRepair[]> {
   const nowIso = filter.nowIso ?? new Date().toISOString();
-  const limit = filter.limit ?? 1000;
+  const limit = filter.limit ?? DEFAULT_LIST_LIMIT;
   if (isPostgresStorageBackend()) {
     const result = await postgresQuery<PendingRow>(LIST_SQL, [nowIso, filter.connectorId ?? null, limit]);
     return result.rows.map(toPending);
@@ -258,17 +260,26 @@ const repairsInFlight = new Set<string>();
  * its row with a backoff; the row stays queued.
  */
 export async function runRecordDerivedRepairRound(
-  options: { readonly connectorId?: string; readonly maxDurationMs?: number; readonly nowIso?: string } = {}
+  options: {
+    readonly connectorId?: string;
+    readonly limit?: number;
+    readonly maxDurationMs?: number;
+    readonly nowIso?: string;
+  } = {}
 ): Promise<RecordDerivedRepairRoundResult> {
   const deadline = Date.now() + (options.maxDurationMs ?? Number.POSITIVE_INFINITY);
-  const pending = await listPendingRecordDerivedRepairs(options);
+  const cap = options.limit ?? DEFAULT_LIST_LIMIT;
+  // List one row past the cap: seeing it means the cap cut the list and the
+  // round is incomplete even if everything it did list succeeds.
+  const listed = await listPendingRecordDerivedRepairs({ ...options, limit: cap + 1 });
+  const pending = listed.slice(0, cap);
   for (const repair of pending) {
     await repairHookForTest?.("after-snapshot", repair);
   }
   let attempted = 0;
   let completed = 0;
   let failed = 0;
-  let incomplete = false;
+  let incomplete = listed.length > cap;
   // Postgres resumes per stream; SQLite repairs a connector in one pass.
   const groups: PendingRepair[][] = [];
   for (const repair of pending) {
