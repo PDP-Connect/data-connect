@@ -107,6 +107,12 @@ jobs:
       - name: Test desktop release version rules
         run: node --test scripts/desktop-release.test.mjs scripts/npm-release-tags.test.mjs scripts/startup-window.test.mjs
 
+      - name: Test Linux packaging and remote browser config
+        run: >-
+          node --import tsx scripts/test-scratch/run-command.ts -- node --test
+          scripts/finalize-linux-appimage.test.js
+          scripts/docker-neko-dynamic-allocator-smoke.test.mjs
+
       - name: Typecheck console
         run: npm run types:check --workspace=apps/console
 
@@ -130,7 +136,43 @@ jobs:
       - name: Test e2e harness (no browser)
         run: |
           npm --prefix e2e ci --no-audit --no-fund
-          node --test e2e/harness.test.mjs e2e/harness-cleanup.test.mjs
+          node --test e2e/harness.test.mjs e2e/harness-cleanup.test.mjs \
+            e2e/harness-teardown-deadline.test.mjs e2e/harness-teardown-timer.test.mjs
+
+      # Node-test suites that no other job reaches. The hosted runner is the isolation boundary, so
+      # test-sandbox runs each command directly.
+      - name: Test vendored UI and display packages
+        env:
+          TEST_SANDBOX_DISABLE: "1"
+        run: |
+          set -euo pipefail
+          for pkg in operator-ui brand-react display list-envelope; do
+            npm test --workspace "reference-implementation/vendor/${pkg}"
+          done
+
+      - name: Test playwright-runner
+        run: node --test playwright-runner/*.test.cjs playwright-runner/scripts/build-options.test.js
+
+      # The release-gate suites in this directory (draft-boundary, host-route-history, recovery,
+      # release-journey, restart-sigkill, runtime-consent, sdk-refusal, contract-preflight) need the 105 GB
+      # disk floor and a package archive; they run through scripts/reachability/run-release.mjs, not here.
+      # provider-independence is red today and is not listed: see scripts/reachability/README.md.
+      - name: Test remote-access reachability fixtures
+        env:
+          TEST_SANDBOX_DISABLE: "1"
+        run: >-
+          node --import tsx --test
+          scripts/reachability/cost-projection.test.mjs
+          scripts/reachability/disk-floor.test.mjs
+          scripts/reachability/effect-fixtures.test.mjs
+          scripts/reachability/external-route.test.mjs
+          scripts/reachability/initial-proof.test.mjs
+          scripts/reachability/install-boundary.test.mjs
+          scripts/reachability/installed-package.test.mjs
+          scripts/reachability/install-tarball.test.mjs
+          scripts/reachability/reconcile-stop.test.mjs
+          scripts/reachability/run-release-disk.test.mjs
+          scripts/reachability/setup-operation.test.mjs
 
       # `vitest run` without --passWithNoTests: an empty collection exits 1 on its own,
       # so a vite.config.ts `test.include` that silently stops matching fails the job
