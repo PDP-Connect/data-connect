@@ -324,9 +324,10 @@ export function safePairwiseDetailError(value: unknown): Error & {
 		// Names only the connector key the caller read through; the owner must repair that manifest.
 		return Object.assign(new Error(message), { code });
 	}
-	const unknownField = /^Unknown field: [\w.-]{1,128}$/.exec(message);
+	// The message repeats only the field names the caller sent, then (see readable-fields.ts) the names the stream
+	// declares as readable: manifest names, never values or stored ids.
+	const unknownField = /^Unknown field: [\w.-]{1,128}(?:, [\w.-]{1,128})*\.(?: This stream's readable fields: [^\n]{1,2000})?$/.exec(message);
 	if (code === "unknown_field" && unknownField) {
-		// The message repeats only the field name the caller sent.
 		return Object.assign(new Error(unknownField[0]), { code });
 	}
 	if (code === "stream_not_declared" || code === "invalid_expand") {

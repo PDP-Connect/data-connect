@@ -45,7 +45,15 @@ export function createHostedRecordFetch(
 
 async function projectHostedRecord(response: Response, url: URL, handle: string, storedId: string): Promise<Response> {
   if (!response.ok) return response;
-  const record = await response.clone().json() as Record<string, unknown>;
+  // A proxy can answer a success with an empty or non-JSON body: the caller's own response handling deals with it.
+  let parsed: unknown;
+  try {
+    parsed = await response.clone().json();
+  } catch {
+    return response;
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return response;
+  const record = parsed as Record<string, unknown>;
   if (record.object !== "record" || record.instance_id !== handle) return response;
 
   // These legacy MCP clients match saved results using the same identity
