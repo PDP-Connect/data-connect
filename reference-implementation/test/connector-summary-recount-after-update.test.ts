@@ -583,3 +583,93 @@ test("an overdue recount whose report throws is reported again on the next tick"
 		await reporter.run(at + 120_000);
 		assert.deepEqual(reported, [INSTANCE_ID], "the failed report is retried once, then not repeated");
 	}));
+
+test("an early synchronous throw in one sweep phase still lets every later phase start", () =>
+	withTempDb(async () => {
+		const started: string[] = [];
+		const phaseErrors: string[] = [];
+		await runConnectorMaintenanceSweep({
+			deviceSilenceStage: {
+				run: () => {
+					started.push("device_silence");
+					throw new Error("thrown before any promise");
+				},
+			} as never,
+			nowIso: () => "2026-12-03T10:00:00.000Z",
+			onPhaseError: (phase) => void phaseErrors.push(String(phase)),
+			recountOverdue: {
+				run: async () => {
+					started.push("recount_overdue");
+				},
+			},
+			runEvidenceSweep: () => {
+				started.push("evidence");
+				throw new Error("thrown before any promise");
+			},
+			runHistoryBackfillStage: {
+				run: async () => {
+					started.push("run_history_backfill");
+					return {} as never;
+				},
+			} as never,
+		});
+		assert.deepEqual(
+			[...phaseErrors].sort(),
+			["device_silence", "evidence"],
+			"each synchronous throw is its own phase error"
+		);
+		for (const phase of ["device_silence", "evidence", "run_history_backfill", "recount_overdue"]) {
+			assert.ok(started.includes(phase), `${phase} was started`);
+		}
+	}));
+
+test("an unchanging population over the cap is reported in full, a page a tick, each once", () =>
+	withTempDb(async () => {
+		await seedCountedConnection(1);
+		const ids = [INSTANCE_ID, "cin_cap_b", "cin_cap_c", "cin_cap_d", "cin_cap_e"];
+		for (const extra of ids.slice(1)) {
+			addInstance(extra);
+		}
+		await reconcileConnectorSummaryEvidence(null);
+		await registerConnector(manifest("2.0.0", "at"), { backfillRetrievalIndexes: false });
+		ids.forEach((id, index) => {
+			getDb()
+				.prepare("UPDATE connector_summary_evidence SET recount_marked_at = ? WHERE connector_instance_id = ?")
+				.run(`2026-12-03T09:00:0${index}.000Z`, id);
+		});
+		const now = Date.parse("2026-12-03T12:00:00.000Z");
+		const reported: string[] = [];
+		const reporter = createRecountOverdueReporter({
+			limit: 2,
+			report: (entry) => void reported.push(entry.connectorInstanceId),
+		});
+		await reporter.run(now);
+		assert.deepEqual(reported, ids.slice(0, 2), "the first tick reads the oldest page");
+		await reporter.run(now + 60_000);
+		await reporter.run(now + 120_000);
+		assert.deepEqual(reported, ids, "the next ticks reach the rows beyond the first page: none is hidden behind it");
+		for (let tick = 3; tick < 8; tick++) {
+			await reporter.run(now + tick * 60_000);
+		}
+		assert.deepEqual(reported, ids, "a second pass over the same marks logs nothing more");
+	}));
+
+test("the overdue read can continue after a given row, in the same order", () =>
+	withTempDb(async () => {
+		await seedCountedConnection(1);
+		addInstance("cin_after_b");
+		await reconcileConnectorSummaryEvidence(null);
+		await registerConnector(manifest("2.0.0", "at"), { backfillRetrievalIndexes: false });
+		getDb()
+			.prepare("UPDATE connector_summary_evidence SET recount_marked_at = ? WHERE connector_instance_id = ?")
+			.run("2026-12-03T09:00:00.000Z", INSTANCE_ID);
+		getDb()
+			.prepare("UPDATE connector_summary_evidence SET recount_marked_at = ? WHERE connector_instance_id = ?")
+			.run("2026-12-03T09:00:01.000Z", "cin_after_b");
+		const now = Date.parse("2026-12-03T12:00:00.000Z");
+		const first = await readOverdueRecounts(now, RECOUNT_OVERDUE_AFTER_MS, 1);
+		assert.deepEqual(first.map((entry) => entry.connectorInstanceId), [INSTANCE_ID]);
+		const next = await readOverdueRecounts(now, RECOUNT_OVERDUE_AFTER_MS, 1, first[0]);
+		assert.deepEqual(next.map((entry) => entry.connectorInstanceId), ["cin_after_b"]);
+		assert.deepEqual(await readOverdueRecounts(now, RECOUNT_OVERDUE_AFTER_MS, 1, next[0]), [], "nothing after the last");
+	}));

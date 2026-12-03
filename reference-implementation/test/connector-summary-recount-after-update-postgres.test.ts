@@ -14,6 +14,7 @@ import { registerConnector } from "../server/auth.ts";
 import { publishConnectorActivation } from "../server/connector-install/activation-authority.ts";
 import type { ConnectorInstallRecord } from "../server/connector-install/index.ts";
 import {
+	createRecountOverdueReporter,
 	RECOUNT_OVERDUE_AFTER_MS,
 	readOverdueRecounts,
 } from "../server/connector-recount-overdue.ts";
@@ -315,5 +316,44 @@ test("PostgreSQL: a pending recount with no mark and no computed time, and a con
 		);
 		await reconcileConnectorSummaryEvidence(null);
 		assert.deepEqual(await readOverdueRecounts(Date.parse(basis) + RECOUNT_OVERDUE_AFTER_MS + 1_000), []);
+	});
+});
+
+test("PostgreSQL: the overdue read continues after a given row, and the reporter walks a population larger than a page", {
+	skip: POSTGRES_SKIP,
+}, async () => {
+	await withPostgres(async () => {
+		await seedCounted();
+		const ids = [INSTANCE_ID, "cin_cap_pg_b", "cin_cap_pg_c"];
+		const now = new Date().toISOString();
+		for (const extra of ids.slice(1)) {
+			await postgresQuery(
+				`INSERT INTO connector_instances(
+           connector_instance_id, owner_subject_id, connector_id, display_name, status,
+           source_kind, source_binding_key, source_binding_json, created_at, updated_at, revoked_at
+         ) VALUES ($1, 'owner_local', $2, $1, 'active', 'account', $1, '{}'::jsonb, $3, $3, NULL)`,
+				[extra, CONNECTOR_ID, now],
+			);
+		}
+		await reconcileConnectorSummaryEvidence(null);
+		await registerConnector(manifest("2.0.0", "at"), { backfillRetrievalIndexes: false });
+		for (const [index, id] of ids.entries()) {
+			await postgresQuery("UPDATE connector_summary_evidence SET recount_marked_at = $2 WHERE connector_instance_id = $1", [
+				id,
+				`2026-12-03T09:00:0${index}.000Z`,
+			]);
+		}
+		const at = Date.parse("2026-12-03T12:00:00.000Z");
+		const first = await readOverdueRecounts(at, RECOUNT_OVERDUE_AFTER_MS, 2);
+		assert.deepEqual(first.map((entry) => entry.connectorInstanceId), ids.slice(0, 2));
+		const rest = await readOverdueRecounts(at, RECOUNT_OVERDUE_AFTER_MS, 2, first[1]);
+		assert.deepEqual(rest.map((entry) => entry.connectorInstanceId), ids.slice(2));
+
+		const reported: string[] = [];
+		const reporter = createRecountOverdueReporter({ limit: 2, report: (entry) => void reported.push(entry.connectorInstanceId) });
+		for (let tick = 0; tick < 5; tick++) {
+			await reporter.run(at + tick * 60_000);
+		}
+		assert.deepEqual(reported, ids, "every row is reported once");
 	});
 });

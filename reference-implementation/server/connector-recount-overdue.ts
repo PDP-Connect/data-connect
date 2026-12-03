@@ -63,11 +63,15 @@ interface OverdueRow {
 	marked_at: string;
 }
 
-/** Pending recounts marked before `now - thresholdMs`, oldest first, at most `limit`. */
+/**
+ * Pending recounts marked before `now - thresholdMs`, oldest first, at most `limit`. With `after`, only the rows that
+ * sort strictly after that row (mark time, then connection id), so a caller can walk a population larger than one page.
+ */
 export async function readOverdueRecounts(
 	nowMs: number,
 	thresholdMs: number = RECOUNT_OVERDUE_AFTER_MS,
 	limit: number = RECOUNT_OVERDUE_MAX_ROWS,
+	after: Pick<OverdueRecount, "connectorInstanceId" | "markedAt"> | null = null,
 ): Promise<readonly OverdueRecount[]> {
 	const cutoff = new Date(nowMs - thresholdMs).toISOString();
 	let rows: readonly OverdueRow[];
@@ -80,10 +84,16 @@ export async function readOverdueRecounts(
            LEFT JOIN connector_summary_evidence AS evidence
              ON evidence.connector_instance_id = instance.connector_instance_id
           WHERE (evidence.connector_instance_id IS NULL OR evidence.manifest_generation < instance.manifest_generation)
-            AND COALESCE(evidence.recount_marked_at, evidence.computed_at, instance.updated_at) < $1
+            AND COALESCE(evidence.recount_marked_at, evidence.computed_at, instance.updated_at) < $1${
+							after
+								? ` AND (COALESCE(evidence.recount_marked_at, evidence.computed_at, instance.updated_at), instance.connector_instance_id) > ($3, $4)`
+								: ""
+						}
           ORDER BY marked_at ASC, instance.connector_instance_id ASC
           LIMIT $2`,
-				[cutoff, limit],
+				after
+					? [cutoff, limit, after.markedAt, after.connectorInstanceId]
+					: [cutoff, limit],
 			)
 		).rows;
 	} else {
@@ -95,11 +105,19 @@ export async function readOverdueRecounts(
            LEFT JOIN connector_summary_evidence AS evidence
              ON evidence.connector_instance_id = instance.connector_instance_id
           WHERE (evidence.connector_instance_id IS NULL OR evidence.manifest_generation < instance.manifest_generation)
-            AND COALESCE(evidence.recount_marked_at, evidence.computed_at, instance.updated_at) < ?
+            AND COALESCE(evidence.recount_marked_at, evidence.computed_at, instance.updated_at) < ?${
+							after
+								? ` AND (COALESCE(evidence.recount_marked_at, evidence.computed_at, instance.updated_at), instance.connector_instance_id) > (?, ?)`
+								: ""
+						}
           ORDER BY marked_at ASC, instance.connector_instance_id ASC
           LIMIT ?`,
 			)
-			.all<OverdueRow>(cutoff, limit);
+			.all<OverdueRow>(
+				...(after
+					? [cutoff, after.markedAt, after.connectorInstanceId, limit]
+					: [cutoff, limit]),
+			);
 	}
 	return rows.map((row) => ({
 		connectorId: row.connector_id,
@@ -109,35 +127,57 @@ export async function readOverdueRecounts(
 }
 
 /**
- * Remembers which overdue recounts it already reported, so a recount that stays pending is logged once and not on
- * every 60 s tick. The memory lives in this process only: after a restart a recount that is still pending is
- * reported once more. A recount that finishes and is later marked again can be reported again. A report that
- * throws is not remembered, so the next tick tries it again.
+ * Walks the overdue recounts a page a tick and logs each once, so a population larger than one page is reported in
+ * full: a page that never finishes cannot hide the rows behind it. The walk is a cursor over the read's own order
+ * (oldest mark first); at the end of the list it starts over, and only then forgets rows that are no longer overdue.
+ * What it already reported lives in this process only: after a restart a recount that is still pending is reported
+ * once more. A recount that finishes and is later marked again can be reported again. A report that throws is not
+ * remembered and leaves the cursor where it was, so the next tick tries the same page again.
  */
 export function createRecountOverdueReporter(options: {
-	readonly read?: (nowMs: number) => Promise<readonly OverdueRecount[]>;
+	/** Rows per tick; defaults to `RECOUNT_OVERDUE_MAX_ROWS`. */
+	readonly limit?: number;
+	readonly read?: (
+		nowMs: number,
+		limit: number,
+		after: OverdueRecount | null,
+	) => Promise<readonly OverdueRecount[]>;
 	readonly report: (overdue: OverdueRecount) => void;
 }): { readonly run: (nowMs: number) => Promise<void> } {
-	const read = options.read ?? ((nowMs: number) => readOverdueRecounts(nowMs));
+	const limit = options.limit ?? RECOUNT_OVERDUE_MAX_ROWS;
+	const read =
+		options.read ??
+		((nowMs: number, pageLimit: number, after: OverdueRecount | null) =>
+			readOverdueRecounts(nowMs, RECOUNT_OVERDUE_AFTER_MS, pageLimit, after));
 	const reported = new Map<string, string>();
+	let cursor: OverdueRecount | null = null;
+	let seenThisWalk = new Set<string>();
 	return {
 		async run(nowMs) {
-			const overdue = await read(nowMs);
-			const stillOverdue = new Set(
-				overdue.map((entry) => entry.connectorInstanceId),
-			);
-			for (const id of reported.keys()) {
-				if (!stillOverdue.has(id)) {
-					reported.delete(id);
-				}
-			}
-			for (const entry of overdue) {
+			const page = await read(nowMs, limit, cursor);
+			const seen = new Set(seenThisWalk);
+			for (const entry of page) {
+				seen.add(entry.connectorInstanceId);
 				if (reported.get(entry.connectorInstanceId) === entry.markedAt) {
 					continue;
 				}
 				options.report(entry);
 				reported.set(entry.connectorInstanceId, entry.markedAt);
 			}
+			const last = page.at(-1);
+			if (page.length < limit || !last) {
+				// End of the list: forget what is no longer overdue, and start the next walk from the oldest.
+				for (const id of reported.keys()) {
+					if (!seen.has(id)) {
+						reported.delete(id);
+					}
+				}
+				cursor = null;
+				seenThisWalk = new Set();
+				return;
+			}
+			cursor = last;
+			seenThisWalk = seen;
 		},
 	};
 }
