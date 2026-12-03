@@ -792,7 +792,7 @@ function GapDiagnosticsPanel({ diagnostics }: { diagnostics?: Record<string, unk
   return (
     <details className="mt-2">
       <summary className="pdpp-caption cursor-pointer text-muted-foreground hover:text-foreground">
-        connector diagnostics
+        Raw report
         {isSentinel ? (
           <span className="ml-2 text-muted-foreground/70">(Shortened to fit. Code: {String(diagnostics.reason)})</span>
         ) : null}

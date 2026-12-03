@@ -54,6 +54,9 @@ const ENUM_LABELS: Readonly<Record<string, string>> = Object.freeze({
   subject: "The person the data is about",
 });
 
+/** Said when a value has no name here yet. The page shows its code beside it. */
+export const UNKNOWN_VALUE_SENTENCE = "DataConnect doesn't have a name for this value yet.";
+
 export function enumLabel(value: unknown): string | null {
   const key = typeof value === "boolean" ? String(value) : typeof value === "string" ? value.trim() : "";
   return key && Object.hasOwn(ENUM_LABELS, key) ? ENUM_LABELS[key]! : null;
