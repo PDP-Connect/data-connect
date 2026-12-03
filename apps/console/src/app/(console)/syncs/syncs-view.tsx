@@ -139,7 +139,7 @@ function FailureCardPanel({ card, connectorIcons }: { card: FailureCard; connect
         <p className="rr-fix__expl">{summary.prose}</p>
         {summary.cta === "wait" && summary.nextAttemptAt ? (
           <p className="rr-fix__meta">
-            Next automatic attempt <IcTimestamp mode="relative" value={summary.nextAttemptAt} />.
+            Tries again <IcTimestamp mode="relative" value={summary.nextAttemptAt} /> · <IcTimestamp mode="absolute" value={summary.nextAttemptAt} />
           </p>
         ) : null}
         {summary.lastSuccessAt ? (
@@ -624,7 +624,7 @@ function SyncGroupSchedule({
     <div className="rr-sync-group__schedule">
       <span className="rr-sync-group__cadence">{cadence}</span>
       <span className="rr-sync-group__next">next {nextAt ? <IcTimestamp mode="relative" value={nextAt} /> : next}</span>
-      {scheduleReason ? <span className="rr-sync-group__next">not scheduled: {scheduleReason}</span> : null}
+      {scheduleReason ? <span className="rr-sync-group__next">Not set to sync on its own. Code: <code>{scheduleReason}</code></span> : null}
     </div>
   );
 }
