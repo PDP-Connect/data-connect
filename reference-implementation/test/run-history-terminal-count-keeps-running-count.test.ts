@@ -76,7 +76,7 @@ test("PostgreSQL: a terminal event without records_emitted keeps the running cou
         client.release();
       }
       const rows = await postgresQuery("SELECT records_emitted FROM run_history WHERE run_id = 'run-count'");
-      assert.equal(Number(rows.rows[0].records_emitted), 7000);
+      assert.equal(Number(rows.rows[0]?.records_emitted), 7000);
     }
   );
 });
