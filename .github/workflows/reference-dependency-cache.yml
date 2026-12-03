@@ -1,0 +1,35 @@
+name: Warm reference dependency caches
+
+on:
+  push:
+    branches: [integration]
+    paths:
+      - package.json
+      - package-lock.json
+      - connectors/lock.json
+      - .github/actions/reference-dependencies/action.yml
+      - .github/workflows/reference-dependency-cache.yml
+
+permissions:
+  contents: read
+
+jobs:
+  warm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.22.1"
+          package-manager-cache: false
+
+      - name: Install and cache reference dependencies
+        uses: ./.github/actions/reference-dependencies
+        with:
+          save: 'true'
