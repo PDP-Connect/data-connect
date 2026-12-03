@@ -32,6 +32,8 @@ const DEFAULT_QUEUE_FILE_NAME = "collector-runner-queue.sqlite";
 export interface CollectorStatePathInput {
   /** Test hook that simulates a legacy collector write after canonical installation. */
   afterMigrationInstall?: (() => void) | undefined;
+  /** Test hook that simulates a failure right after the retirement fence's transaction commits, inside the reconcile. */
+  afterFenceCommit?: (() => void) | undefined;
   /** Test hook that simulates a crash after the legacy retirement fence commits. */
   afterRetirementFence?: (() => void) | undefined;
   /** Test hook that simulates another process acting on the queue right after this run linked the canonical name. */
@@ -448,7 +450,8 @@ export function resolveCollectorQueuePath(input: CollectorStatePathInput = {}): 
     input.beforeMigrationReconcile,
     input.afterMigrationInstall,
     input.afterRetirementFence,
-    input.beforeSnapshotPublish
+    input.beforeSnapshotPublish,
+    input.afterFenceCommit
   );
 }
 
@@ -592,7 +595,8 @@ function migrateLegacyStore(
   beforeReconcile?: (() => void) | undefined,
   afterInstall?: (() => void) | undefined,
   afterRetirementFence?: (() => void) | undefined,
-  beforeSnapshotPublish?: (() => void) | undefined
+  beforeSnapshotPublish?: (() => void) | undefined,
+  afterFenceCommit?: (() => void) | undefined
 ): string {
   mkdirSync(dirname(canonicalPath), { mode: 0o700, recursive: true });
   const temporaryPath = `${canonicalPath}.migration-${process.pid}-${randomUUID()}.tmp`;
@@ -615,7 +619,10 @@ function migrateLegacyStore(
     }
 
     beforeReconcile?.();
-    if (reconcileLegacyWrites(legacyPath, temporaryPath, canonicalPath, sourceInstanceId) === "canonical_exists") {
+    if (
+      reconcileLegacyWrites(legacyPath, temporaryPath, canonicalPath, sourceInstanceId, afterFenceCommit) ===
+      "canonical_exists"
+    ) {
       // An earlier crashed attempt may have left this source fenced.
       liftRetirementFence(legacyPath, sourceInstanceId);
       return abandonMigrationForExistingCanonical(legacyPath, canonicalPath, sourceInstanceId, temporaryPath, lock);
@@ -645,8 +652,12 @@ function migrateLegacyStore(
   } catch (error) {
     source?.close();
     // Once the fence names the snapshot, the snapshot is the record that the
-    // install has not happened: keep it, as a crash would, for the restart.
-    if (!fenced) {
+    // install has not happened: keep it, as a crash would, for the restart. The
+    // fence commits inside reconcileLegacyWrites, so a step after the commit can
+    // throw before `fenced` is set, and an ambiguous COMMIT error leaves it
+    // unknown whether the row landed. Ask the legacy file, and keep the snapshot
+    // whenever a retirement row names it or the file cannot say.
+    if (!(fenced || retirementMayNameSnapshot(legacyPath, sourceInstanceId, temporaryPath))) {
       rmSync(temporaryPath, { force: true });
     }
     if (lock) {
@@ -754,7 +765,8 @@ function reconcileLegacyWrites(
   legacyPath: string,
   temporaryPath: string,
   canonicalPath: string,
-  sourceInstanceId: string
+  sourceInstanceId: string,
+  afterFenceCommit?: (() => void) | undefined
 ): "canonical_exists" | "reconciled" {
   let source: DatabaseSync | undefined;
   try {
@@ -829,6 +841,7 @@ function reconcileLegacyWrites(
     carryPerSourceTables(source, sourceLiteral);
     installRetirementFence(source, sourceInstanceId, canonicalPath, temporaryPath);
     source.exec("COMMIT");
+    afterFenceCommit?.();
     source.exec("DETACH DATABASE migrated");
     return "reconciled";
   } catch (error) {
@@ -1311,6 +1324,15 @@ function settlePriorAttempt(legacyPath: string, canonicalPath: string, sourceIns
     "legacy_state_migration_failed",
     `the legacy queue ${legacyPath} for source '${sourceInstanceId}' records a migration that has started, and the file it was migrating into (${canonicalPath}) is missing. This cannot prove that the migration did not already publish a queue that delivered rows, so the legacy queue was not migrated again: its pending rows may already have been delivered. Restore ${canonicalPath} from a backup, or accept that those rows may be delivered a second time by running with --queue ${shellQuote(legacyPath)}`
   );
+}
+
+/** True when the legacy file's retirement row for this source names `snapshotPath`, or when it cannot be read. */
+function retirementMayNameSnapshot(legacyPath: string, sourceInstanceId: string, snapshotPath: string): boolean {
+  try {
+    return readRetirement(legacyPath, sourceInstanceId)?.snapshotPath === snapshotPath;
+  } catch {
+    return true;
+  }
 }
 
 function readRetirement(legacyPath: string, sourceInstanceId: string): { snapshotPath: string | null } | null {

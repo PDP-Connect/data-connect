@@ -1839,6 +1839,77 @@ test("the fence is installed on a legacy file that has none of the terminal tabl
   });
 });
 
+test("a failure right after the fence commits keeps the snapshot the retirement row names, and the next start recovers", () => {
+  withTempRoot("pdpp-durable-state-post-commit-", (root) => {
+    const stateRoot = join(root, "user-state");
+    const installRoot = join(root, "npx-temp-package");
+    const legacyPath = packageLegacyPath(installRoot, "collector-runner-queue.sqlite");
+    const canonicalPath = canonicalCollectorQueuePath({
+      connectorId: "claude-code",
+      sourceInstanceId: SOURCE_A,
+      stateRoot,
+    });
+    seedOutbox(legacyPath, SOURCE_A, "legacy-pending");
+    const base = {
+      connectorId: "claude-code",
+      moduleUrl: modulePath(installRoot),
+      sourceInstanceId: SOURCE_A,
+      stateRoot,
+    };
+
+    // The commit has landed; DETACH, the close or an ambiguous COMMIT error then throws.
+    assert.throws(() =>
+      resolveCollectorQueuePath({
+        ...base,
+        afterFenceCommit: () => {
+          throw new Error("simulated failure after the fence's COMMIT");
+        },
+      })
+    );
+    const snapshots = () => readdirSync(dirname(canonicalPath)).filter((name) => name.endsWith(".tmp"));
+    assert.equal(snapshots().length, 1, "the snapshot the retirement row names is kept");
+    assert.equal(existsSync(canonicalPath), false);
+    assert.throws(() => seedOutbox(legacyPath, SOURCE_A, "legacy-after"), /retired/, "the legacy source is fenced");
+
+    // The next start finds the row and its snapshot and finishes the move, instead of refusing for good.
+    const resolved = resolveCollectorQueuePath(base);
+    assert.equal(resolved, canonicalPath);
+    assert.equal(sourceSummary(canonicalPath, SOURCE_A), 1);
+    assert.equal(snapshots().length, 0);
+  });
+});
+
+test("a failure before the fence commits still removes the snapshot", () => {
+  withTempRoot("pdpp-durable-state-pre-commit-", (root) => {
+    const stateRoot = join(root, "user-state");
+    const installRoot = join(root, "npx-temp-package");
+    const legacyPath = packageLegacyPath(installRoot, "collector-runner-queue.sqlite");
+    const canonicalPath = canonicalCollectorQueuePath({
+      connectorId: "claude-code",
+      sourceInstanceId: SOURCE_A,
+      stateRoot,
+    });
+    seedOutbox(legacyPath, SOURCE_A, "legacy-pending");
+    assert.throws(() =>
+      resolveCollectorQueuePath({
+        connectorId: "claude-code",
+        moduleUrl: modulePath(installRoot),
+        sourceInstanceId: SOURCE_A,
+        stateRoot,
+        beforeMigrationReconcile: () => {
+          throw new Error("simulated failure before the fence");
+        },
+      })
+    );
+    assert.equal(
+      readdirSync(dirname(canonicalPath)).some((name) => name.endsWith(".tmp")),
+      false,
+      "no row names the snapshot, so it is removed"
+    );
+    seedOutbox(legacyPath, SOURCE_A, "legacy-still-writable");
+  });
+});
+
 test("a fence left by a crashed attempt is lifted when a canonical queue appears before reconcile", () => {
   withTempRoot("pdpp-durable-state-stale-fence-", (root) => {
     const stateRoot = join(root, "user-state");
