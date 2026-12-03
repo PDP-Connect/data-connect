@@ -192,11 +192,16 @@ export function AppsBlock({ data }: { data: HomeData }) {
     <RowGroup label="Apps that can read your data" action={
       <span className="rr-g-buttons">
         {data.allTokensLink ? <Link href={data.tokensHref}>Manage full access</Link> : null}
-        {lead
-          ? <Link className={buttonClass({ tone: "filled" })} href={data.appsHref}>Connect your assistant</Link>
-          : <Link href={data.appsHref}>Connect an app</Link>}
+        {lead ? null : <Link href={data.appsHref}>Connect an app</Link>}
       </span>
     }>
+      {lead ? (
+        // The sentence takes the place of AppsPending's line; the primary call goes under it.
+        <div className="rr-g-stack">
+          <p className="rr-g-second">No app can read your data yet.</p>
+          <Link className={buttonClass({ tone: "filled" })} href={data.appsHref}>Connect your assistant</Link>
+        </div>
+      ) : null}
       {data.apps.slice(0, HOME_APP_LIMIT).map((app) => (
         <AppRow app={app} key={app.id} />
       ))}
@@ -214,7 +219,7 @@ export function AppsBlock({ data }: { data: HomeData }) {
           {homeFullAccessLine(data.activeTokenCount)}
         </Link>
       ) : null}
-      {data.appsEmpty ? (
+      {data.appsEmpty && !lead ? (
         <Text as="p" className={`${SECOND_LINE} py-3`}>
           No app can read your data yet.
         </Text>
@@ -229,7 +234,7 @@ export function AppsPending({ appsHref }: { appsHref: string }) {
   return (
     <div aria-busy="true" className="rr-home-apps__pending">
       <RowGroup label="Apps that can read your data" action={<span className="rr-g-buttons"><Link href={appsHref}>Connect an app</Link></span>}>
-        <p className="rr-g-group__note">Checking app access…</p>
+        <div className="rr-g-stack"><p className="rr-g-second">Checking app access…</p></div>
       </RowGroup>
     </div>
   );

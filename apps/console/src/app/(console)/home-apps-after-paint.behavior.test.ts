@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import test, { mock } from "node:test";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { JSDOM } from "jsdom";
 Object.assign(globalThis, { React });
 mock.module("server-only", { exports: {} });
 mock.module("next/headers", { exports: { cookies: async () => ({ get: (name: string) => name === "dc-setup-skipped" ? { value: "1" } : undefined }) } });
@@ -154,6 +155,32 @@ test("with sources and no apps, the Apps section's own call is the one primary b
   assert.match(filled[0]!, /href="\/connect"/);
   assert.match(filled[0]!, />Connect your assistant</);
   assert.doesNotMatch(html, />Connect an app</, "the quiet link is replaced, not repeated");
+});
+
+/** Where a line of text sits in its section: the chain of tags and classes, and each step's index among its siblings. */
+function placeOf(html: string, text: string): string {
+  const { document } = new JSDOM(html).window;
+  let node: Element | null = [...document.querySelectorAll("p")].find((p) => p.textContent === text) ?? null;
+  assert.ok(node, `"${text}" is on the page`);
+  const steps: string[] = [];
+  while (node && node.tagName !== "SECTION") {
+    steps.push(`${node.tagName}.${node.className}#${[...(node.parentElement?.children ?? [])].indexOf(node)}`);
+    node = node.parentElement;
+  }
+  return steps.join(" < ");
+}
+
+test("with no apps, the sentence comes first and the primary button under it, in the place the loading line held", async () => {
+  const { default: Page } = await page;
+  await reset(); appNames = [];
+  const result = await Page({ searchParams: Promise.resolve({}) });
+  const html = await appsHtml(result);
+  assert.ok(html.indexOf("No app can read your data yet.") < html.indexOf("Connect your assistant"), "sentence, then button");
+  const heading = html.slice(0, html.indexOf("rr-g-group__body"));
+  assert.doesNotMatch(heading, /Connect your assistant/, "the button is not in the heading row");
+  assert.doesNotMatch(heading, />Connect an app</, "no quiet link in the heading row for the no-apps state");
+  const fallback = renderToStaticMarkup(standing(result).props.appsSlot.props.fallback);
+  assert.equal(placeOf(html, "No app can read your data yet."), placeOf(fallback, "Checking app access…"), "the line does not move when the answer arrives");
 });
 
 test("a person with apps sees no primary button in the Apps section", async () => {
