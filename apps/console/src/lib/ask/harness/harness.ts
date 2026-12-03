@@ -40,6 +40,8 @@ export const DEFAULT_SYSTEM_PROMPT =
 	"Word search is for topics and names.";
 
 export interface HarnessOptions {
+	/** How many records one tool result holds, from its structured content. Used only for the line that replaces a result set aside; the harness does not read result shapes itself. */
+	countRecords?: (structured: unknown) => number;
 	/**
 	 * Names of the server's read tools, used only for a tool the server gives no
 	 * read-only annotation at all. Tools marked destructive are never offered.
@@ -162,6 +164,10 @@ export function createAskHarness(options: HarnessOptions): AskHarness {
 			const exchangeId = `x${++counter}`;
 			try {
 				for await (const { exchange, messages } of runAgent({
+					...(options.countRecords
+						? { countRecords: options.countRecords }
+						: {}),
+					droppedBefore: exchanges.some((e) => e.droppedEarlier),
 					exchangeId,
 					fallbackReadToolNames: options.fallbackReadToolNames ?? [],
 					history,
