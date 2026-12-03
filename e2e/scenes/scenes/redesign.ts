@@ -129,6 +129,7 @@ export const redesignScenes = [
   }),
   defineScene({
     id: "home-setup-skipped",
+    // The one place the skip cookie is set on purpose: the skip itself is what this scene tests.
     title: "Home: setup skip is remembered on a fresh page load",
     steps: [{ skipSetup: true }],
     pages: [{ path: "/", expect: "Today" }],
