@@ -46,8 +46,9 @@ import {
   runUndeclaredParentScenario,
 } from "./helpers/checkpoint-dependency-multi-parent-scenario.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 
 interface ClosableServer {
   abortStartupBackfill: (reason: unknown) => void;

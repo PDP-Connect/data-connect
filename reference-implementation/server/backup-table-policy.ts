@@ -92,6 +92,10 @@ export const BACKUP_TABLE_INVENTORY: Record<string, BackupTableInventoryEntry> =
     classification: "backup_required",
     reason: "Installed connector activation state is durable runtime authority for which verified manifest revision may run.",
   },
+  connector_activation_source_identity_evidence: {
+    classification: "backup_required",
+    reason: "Immutable pre-migration activation declarations preserve the source identity evidence used to derive the current activation.",
+  },
   connector_checkpoint_withholds: {
     classification: "backup_required",
     reason:
@@ -289,6 +293,10 @@ export const BACKUP_TABLE_INVENTORY: Record<string, BackupTableInventoryEntry> =
     classification: "backup_required",
     reason: "Manifest write violations are durable diagnostics for connector integrity.",
   },
+  manual_import_sets: {
+    classification: "backup_required",
+    reason: "Import set claims and their run receipts prevent resubmitting stored exports.",
+  },
   manual_upload_artifacts: {
     classification: "backup_required",
     reason: "Manual upload artifact metadata must match restored artifact files.",
@@ -328,6 +336,10 @@ export const BACKUP_TABLE_INVENTORY: Record<string, BackupTableInventoryEntry> =
   people_invites: {
     classification: "backup_required",
     reason: "Pending invites survive restart. The storage restore step cancels them because they may have been used after the backup.",
+  },
+  owner_show_on_today_preferences: {
+    classification: "backup_required",
+    reason: "Per-owner Today visibility choices are user-set preferences that must survive restore.",
   },
   pending_consents: {
     classification: "backup_required",

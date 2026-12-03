@@ -30,6 +30,7 @@ import { ingestRecord } from "../server/records.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 import { closeTestServer, type TestServer } from "./helpers/close-test-server.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 interface Backend {
   databaseUrl?: string;
@@ -44,7 +45,7 @@ interface JsonObject {
 const CLIENT_ID = "concert_recommendation_app";
 const OWNER_CLIENT_ID = "cli_longview";
 const OWNER_ID = "rs_changes_filter_owner";
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 
 function notesStream(): JsonObject {
   return {

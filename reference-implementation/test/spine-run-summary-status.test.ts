@@ -519,3 +519,33 @@ test("batched summary hydration places null-event_seq rows last in the hydrated 
     );
   });
 });
+
+test("SQLite in-progress filter preserves live and partial runs", async () => {
+  await withSpine(async () => {
+    const events = [
+      ["live", "run.started", "started"],
+      ["orphan", "run.started", "started"],
+      ["abandoned", "run.abandoned", "failed"],
+      ["failed", "run.failed", "failed"],
+      ["partial", "run.progress", "in_progress"],
+    ] as const;
+    for (const [index, [id, eventType, status]] of events.entries()) {
+      // biome-ignore lint/performance/noAwaitInLoops: fixture events must retain their order.
+      await emitSpineEvent({
+        data: { boot_epoch: "00000000-0000-4000-8000-000000000002", connector_instance_id: `instance-${index}`, seq: 1 },
+        event_type: eventType, object_id: id, object_type: "run",
+        occurred_at: `2026-06-0${5 - index}T00:00:00Z`, run_id: id,
+        source_id: index % 2 ? "two" : "one", source_kind: "connector", status,
+      });
+    }
+    getDb().prepare(`INSERT INTO controller_active_runs
+      (connector_instance_id, connector_id, run_id, trace_id, scenario_id, started_at)
+      VALUES (?, ?, ?, ?, ?, ?)`)
+      .run("instance", "one", "live", "trace", "scn", "2026-06-05T00:00:00Z");
+    const all = await listSpineCorrelations("run", { limit: 20 });
+    const filtered = await listSpineCorrelations("run", { limit: 4, status: "in_progress" });
+    assert.deepEqual(filtered.summaries, all.summaries.filter((summary) => summary.status === "in_progress"));
+    assert.deepEqual(filtered.summaries.map((summary) => summary.id), ["live", "partial"]);
+    assert.equal(filtered.hasMore, false);
+  });
+});

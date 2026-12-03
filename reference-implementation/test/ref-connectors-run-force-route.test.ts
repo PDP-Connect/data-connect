@@ -11,6 +11,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { RunAdmission } from "../runtime/controller.ts";
 import { mintReadAuthority } from "./helpers/people/read-authority.ts";
+import { closeDb, initDb } from "../server/db.ts";
+import { createSqliteConnectorDetailGapStore } from "../server/stores/connector-detail-gap-store.ts";
 import type { MountOwnerConnectionRunContext } from "../server/routes/owner-connection-run.ts";
 import { mountOwnerConnectionRun } from "../server/routes/owner-connection-run.ts";
 import type { MountRefConnectorsContext } from "../server/routes/ref-connectors.ts";
@@ -808,4 +810,42 @@ test("POST /_ref/connections/:id/run resumes a paused historical_archive row bef
   assert.deepEqual(harness.calls.resumeHistoricalArchiveConnectionIfPaused, [
     { connectorInstanceId: "cin_recovered_archive_setup", ownerSubjectId: "owner_local" },
   ]);
+});
+
+
+test("an explicit older-item retry requeues only recoverable terminal gaps on the requested connection", async () => {
+  initDb(":memory:");
+  try {
+    const store = createSqliteConnectorDetailGapStore();
+    async function terminalGap(connection: string, reason: string, retryable: boolean) {
+      const gap = await store.upsertPendingGap({
+        connectorId: "chatgpt",
+        connectorInstanceId: connection,
+        recordKey: reason,
+        reason,
+        retryable,
+        stream: "messages",
+      });
+      assert.ok(gap);
+      await store.markGapStatus(gap.gap_id, "terminal", { reason });
+      return gap.gap_id;
+    }
+    const parked = await terminalGap("cin_one", "quarantined", true);
+    const exhausted = await terminalGap("cin_one", "retry_exhausted", true);
+    const permanent = await terminalGap("cin_one", "not_found", false);
+    const other = await terminalGap("cin_two", "quarantined", true);
+    const params = { connectorInstanceId: "cin_one" };
+    const harness = buildHarness(mountRefConnectionRun);
+
+    assert.equal((await harness.invoke({ params })).statusCode, 202);
+    assert.equal((await store.getGapById(parked))?.status, "terminal");
+    assert.equal((await harness.invoke({ params, body: { retry_older_items: true } })).statusCode, 202);
+    assert.equal((await store.getGapById(parked))?.status, "pending");
+    assert.equal((await store.getGapById(exhausted))?.status, "pending");
+    assert.equal((await store.getGapById(permanent))?.status, "terminal");
+    assert.equal((await store.getGapById(other))?.status, "terminal");
+    assert.equal(harness.calls.runNow.length, 2);
+  } finally {
+    closeDb();
+  }
 });

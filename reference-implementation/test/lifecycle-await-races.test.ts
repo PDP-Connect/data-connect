@@ -511,7 +511,7 @@ function seedMismatchedVectorTable(): void {
     "INSERT INTO semantic_search_backfill_progress(connector_instance_id, connector_id, stream, fields_fingerprint, model_id, dimensions, distance_metric) VALUES (?, ?, ?, '[]', 'new-model', 4, 'l2')"
   ).run(INSTANCE_ID, CONNECTOR_ID, STREAM);
   db.prepare(
-    "INSERT INTO semantic_search_snapshots(snapshot_id, query, plan_hash, results_json) VALUES ('new-snapshot', 'q', 'h', '[]')"
+    "INSERT INTO semantic_search_snapshots(snapshot_id, query_digest, plan_hash, results_json) VALUES ('new-snapshot', 'q', 'h', '[]')"
   ).run();
 }
 

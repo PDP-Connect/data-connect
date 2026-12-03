@@ -37,6 +37,15 @@ export interface AutostartStore {
   requestChange: (desiredEnabled: boolean) => Promise<AutostartState>
 }
 
+export class AutostartStateNotReportedError extends Error {
+  readonly code = "autostart_state_not_reported"
+
+  constructor() {
+    super("Autostart state is not available yet. The DataConnect desktop app has not reported its autostart state.")
+    this.name = "AutostartStateNotReportedError"
+  }
+}
+
 export function autostartStatePath(dataDir: string): string {
   return join(dataDir, "autostart-state.json")
 }
@@ -136,7 +145,7 @@ export function createAutostartStore(dataDir: string, onWrite: () => void = () =
   async function load(): Promise<AutostartState> {
     const raw = await readJson(statePath)
     if (!raw) {
-      throw new Error("Autostart state is not available yet. The DataConnect desktop app has not reported its autostart state.")
+      throw new AutostartStateNotReportedError()
     }
     const state = parseObserved(raw)
     return { enabled: state.enabled, error: state.error, pending: await hasPendingCommand() }
@@ -153,15 +162,19 @@ export function createAutostartStore(dataDir: string, onWrite: () => void = () =
         commandId, kind: "set_autostart_enabled", desiredEnabled,
         createdAt: new Date(lastAcceptedAt).toISOString(), status: "accepted",
       })
-      onWrite()
+      // The command is already visible. Observe the desktop's actual result
+      // even if the local wake callback fails after publication.
+      try { onWrite() } catch { /* the regular result wait still owns the outcome */ }
     })
     publishQueue = published.catch(() => undefined)
     await published
 
-    const deadline = Date.now() + timeoutMs
-    while (Date.now() < deadline) {
-      await sleep(pollIntervalMs)
+    const deadline = performance.now() + timeoutMs
+    for (let remaining = deadline - performance.now(); remaining > 0; remaining = deadline - performance.now()) {
+      await sleep(Math.min(pollIntervalMs, remaining))
+      if (performance.now() >= deadline) break
       const result = parseAutostartResult(await readJson(resultPath), commandId, desiredEnabled)
+      if (performance.now() >= deadline) break
       if (!result) continue
       if (result.status === "failed" || result.enabled !== desiredEnabled || result.error) {
         throw new Error(result.error || "Desktop autostart did not reach the requested state")

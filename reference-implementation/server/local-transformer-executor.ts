@@ -2,10 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createInterface, type Interface } from "node:readline";
 import { fileURLToPath } from "node:url";
+import { stringifyForJsonl } from "@pdpp/connector-protocol";
 import { resolveEmbeddingConcurrency } from "./embedding-concurrency.ts";
+
+const LINE_SEPARATOR_PATTERN = /[\u2028\u2029\r\n]/;
 
 export class LocalTransformerExecutorError extends Error {
   code: string;
@@ -21,13 +25,19 @@ interface PendingJob {
   readonly attempt: number;
   readonly backendIdentity: string;
   readonly generation: number;
+  /** True when the text holds U+2028, U+2029, \r or \n: the characters a line reader may split on. */
+  readonly hasLineSeparator: boolean;
   readonly reject: (error: Error) => void;
   readonly resolve: (vector: Float32Array) => void;
   readonly submittedAt: number;
   /** Set when the child reports it began the job; the deadline restarts there. */
   startedAt: number | null;
+  /** Short fingerprint of the text for correlating log lines; never the text. */
+  readonly textHash: string;
   readonly textChars: number;
   timer: ReturnType<typeof setTimeout>;
+  /** Set once the job line is handed to the child's stdin. */
+  writtenAt: number | null;
 }
 
 interface ChildTelemetry {
@@ -41,11 +51,23 @@ interface ChildReply {
   readonly attempt?: number;
   readonly backendIdentity?: string;
   readonly error?: string;
-  readonly generation?: number;
-  readonly jobId?: string;
+  readonly generation: number;
+  readonly jobId: string;
   readonly started?: boolean;
   readonly telemetry?: ChildTelemetry;
   readonly vector?: unknown;
+}
+
+function isChildReply(value: unknown): value is ChildReply {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const prototype = Object.getPrototypeOf(value);
+  if (prototype !== Object.prototype && prototype !== null) {
+    return false;
+  }
+  const reply = value as Record<string, unknown>;
+  return typeof reply.jobId === "string" && Number.isInteger(reply.generation);
 }
 
 interface ChildStdin {
@@ -112,6 +134,10 @@ interface ChildSession {
   fenced: boolean;
   finalized: boolean;
   readonly generation: number;
+  // Last matched reply only; these are observations, not a live child probe.
+  lastActive: number | null;
+  lastQueueDepth: number | null;
+  lastReplyAt: number | null;
   readonly reader: Interface;
   readonly resolveExited: () => void;
   termination: Promise<void> | null;
@@ -285,12 +311,15 @@ export class LocalTransformerExecutor {
         attempt,
         backendIdentity,
         generation: session.generation,
+        hasLineSeparator: LINE_SEPARATOR_PATTERN.test(text),
         reject,
         resolve,
         startedAt: null,
         submittedAt: Date.now(),
         textChars: text.length,
+        textHash: createHash("sha256").update(text).digest("hex").slice(0, 12),
         timer: this.#deadlineTimer(session, jobId),
+        writtenAt: null,
       });
     });
 
@@ -301,15 +330,19 @@ export class LocalTransformerExecutor {
         throw new Error("transformer child stdin is unavailable");
       }
       stdin.write(
-        `${JSON.stringify({
+        stringifyForJsonl({
           attempt,
           backendIdentity,
           config,
           generation: session.generation,
           jobId,
           text,
-        })}\n`
+        })
       );
+      const written = this.#pending.get(jobId);
+      if (written) {
+        written.writtenAt = Date.now();
+      }
       this.#sampleChildRss(session);
     } catch {
       this.#beginTermination(session, "transformer_child_io_failed").catch(() => undefined);
@@ -323,6 +356,7 @@ export class LocalTransformerExecutor {
    * healthy work must not eat the run budget.
    */
   #deadlineTimer(session: ChildSession, jobId: string): ReturnType<typeof setTimeout> {
+    const dueAt = Date.now() + this.#deadlineMs;
     return setTimeout(() => {
       const pending = this.#pending.get(jobId);
       if (pending && pending.startedAt === null && this.#childIsRunningAJob(session)) {
@@ -336,10 +370,24 @@ export class LocalTransformerExecutor {
         const startedAt = pending.startedAt;
         console.warn(
           `[local-transformer] deadline ${JSON.stringify({
+            child_state: {
+              active: session.lastActive,
+              exit_confirmed: session.exitConfirmed,
+              fenced: session.fenced,
+              generation: session.generation,
+              last_reply_age_ms: session.lastReplyAt === null ? null : now - session.lastReplyAt,
+              pid: session.child.pid ?? null,
+              queue_depth: session.lastQueueDepth,
+              terminating: Boolean(session.termination),
+            },
             pending_jobs: this.#pending.size,
             queue_wait_ms: (startedAt ?? now) - pending.submittedAt,
             run_ms: startedAt === null ? 0 : now - startedAt,
+            started_jobs: [...this.#pending.values()].filter(
+              (job) => job.generation === session.generation && job.startedAt !== null
+            ).length,
             text_chars: pending.textChars,
+            timer_lag_ms: Math.max(0, now - dueAt),
           })}`
         );
       }
@@ -443,6 +491,9 @@ export class LocalTransformerExecutor {
       fenced: false,
       finalized: false,
       generation: this.#generation,
+      lastActive: null,
+      lastQueueDepth: null,
+      lastReplyAt: null,
       reader: createInterface({ crlfDelay: Number.POSITIVE_INFINITY, input: child.stdout }),
       resolveExited,
       termination: null,
@@ -464,21 +515,29 @@ export class LocalTransformerExecutor {
   }
 
   #handleReply(session: ChildSession, line: string) {
-    let reply: ChildReply;
+    let value: unknown;
     try {
-      reply = JSON.parse(line) as ChildReply;
+      value = JSON.parse(line) as unknown;
     } catch {
+      this.#endOnUnmatchedReply(session, "unparseable_line");
+      return;
+    }
+    if (!isChildReply(value)) {
+      this.#endOnUnmatchedReply(session, "invalid_shape");
+      return;
+    }
+    const reply = value;
+    if (this.#session !== session || session.fenced) {
+      return;
+    }
+    if (reply.jobId === "") {
+      this.#endOnUnmatchedReply(session, "no_job_id");
+      return;
+    }
+    if (reply.generation !== session.generation) {
       return;
     }
     this.#recordChildTelemetry(session, reply.telemetry);
-    if (
-      this.#session !== session ||
-      session.fenced ||
-      reply.generation !== session.generation ||
-      typeof reply.jobId !== "string"
-    ) {
-      return;
-    }
     const pending = this.#pending.get(reply.jobId);
     if (
       !pending ||
@@ -488,6 +547,9 @@ export class LocalTransformerExecutor {
     ) {
       return;
     }
+    session.lastReplyAt = Date.now();
+    session.lastActive = asPositiveInteger(reply.telemetry?.active);
+    session.lastQueueDepth = asPositiveInteger(reply.telemetry?.queueDepth);
     if (reply.started) {
       clearTimeout(pending.timer);
       pending.startedAt = Date.now();
@@ -497,10 +559,48 @@ export class LocalTransformerExecutor {
     this.#pending.delete(reply.jobId);
     clearTimeout(pending.timer);
     if (reply.error || !Array.isArray(reply.vector)) {
+      this.#logJob(reply.jobId, pending, "failed");
       pending.reject(new LocalTransformerExecutorError("transformer_compute_failed"));
       return;
     }
+    this.#logJob(reply.jobId, pending, "done");
     pending.resolve(Float32Array.from(reply.vector));
+  }
+
+  /**
+   * A reply that names no job cannot be matched to anything waiting, so the
+   * job it answers is never answered: it would sit until its deadline. End the
+   * generation now so every job on it fails at once with the true reason.
+   */
+  #endOnUnmatchedReply(session: ChildSession, replyClass: string) {
+    if (this.#session !== session || session.fenced || session.termination) {
+      return;
+    }
+    console.warn(
+      `[local-transformer] unmatched_reply ${JSON.stringify({
+        class: replyClass,
+        generation: session.generation,
+        pending_jobs: this.#pending.size,
+      })}`
+    );
+    this.#beginTermination(session, "transformer_unmatched_reply").catch(() => undefined);
+  }
+
+  /** One structured line per job when it settles. Carries a text fingerprint, never the text. */
+  #logJob(jobId: string, pending: PendingJob, outcome: string) {
+    console.info(
+      `[local-transformer] job ${JSON.stringify({
+        finished_at: Date.now(),
+        generation: pending.generation,
+        has_line_separator: pending.hasLineSeparator,
+        job_id: jobId,
+        outcome,
+        started_at: pending.startedAt,
+        submitted_at: pending.submittedAt,
+        text_hash: pending.textHash,
+        written_at: pending.writtenAt,
+      })}`
+    );
   }
 
   #handleChildFault(session: ChildSession) {
@@ -621,6 +721,7 @@ export class LocalTransformerExecutor {
       }
       this.#pending.delete(jobId);
       clearTimeout(pending.timer);
+      this.#logJob(jobId, pending, reason);
       // A deadline tears the whole child down, but only the job whose timer
       // fired ran past it. The others were waiting on the same child.
       const collateral = reason === "transformer_deadline" && jobId !== session.deadlineJobId;

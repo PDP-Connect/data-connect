@@ -6,8 +6,9 @@ import type {
   ConnectorInstallRecord,
   ConnectorInstallService,
 } from "../connector-install/index.ts";
+import { ConnectorAddInstallRefusal, isRegistryUnreachable } from "../connector-install/index.ts";
 import type { LocalConnectorSourceRecord } from "../connector-install/local-source.ts";
-import { type BrowserEnrollmentReadinessResolver, readReadinessCatalog, toReadinessWire } from "../connector-readiness.ts";
+import { type BrowserEnrollmentReadinessResolver, readReadinessCatalog, toReadinessWire, waitForCatalogRead } from "../connector-readiness.ts";
 import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract.ts";
 
 interface Request {
@@ -20,6 +21,8 @@ interface Response {
 }
 type Handler = (req: Request, res: Response) => Promise<void>;
 const DIGEST = /^sha256:[0-9a-f]{64}$/;
+const OFFLINE_INSTALL_MESSAGE = "Adding this service needs an internet connection. Try again when this computer is online.";
+const OFFLINE_CATALOG_MESSAGE = "The list of services could not be checked because the registry could not be reached.";
 interface App {
   get: (path: string, ...args: RouteArg<Handler>[]) => App;
   post: (path: string, ...args: RouteArg<Handler>[]) => App;
@@ -130,19 +133,40 @@ export function mountOwnerConnectorInstall(
     readonly pdppError: PdppErrorFn;
     /** The server-owned browser-setup verdict, shared with the template list and the enrollment route. */
     readonly readinessResolver: BrowserEnrollmentReadinessResolver;
+    readonly catalogReadTimeoutMs?: number;
+    /** Host-wide prerequisites for Add before an artifact's own requirements can be checked. */
+    readonly setupAvailability?: () => { browser: boolean; credential_storage: boolean };
   }
 ): void {
   const guarded = [options.requireToken, options.requireOwner] as const;
   const implementationChanged = (): void => {
     options.onImplementationChanged?.();
   };
-  const catalogHandler: Handler = async (_req, res) => {
+  const catalogHandler: Handler = async (req, res) => {
+    const bounded = req.query?.bounded === "1";
+    let read: ReturnType<NonNullable<ConnectorInstallService["catalogView"]>> | undefined;
     try {
+      read = options.service.catalogView?.({ retainUntilObserved: bounded, ...(typeof req.query?.retry === "string" ? { retryToken: req.query.retry } : {}) }) ??
+        options.service.catalog().then((entries) => ({ entries, fetchedAt: null, fresh: true }));
+      const view = bounded ? await waitForCatalogRead(read, options.catalogReadTimeoutMs) : await read;
+      if (view === "loading") {
+        res.status(202).json({ catalog_loading: true, data: [], object: "connector_install_catalog" });
+        return;
+      }
+      if (bounded) { options.service.releaseCatalogView?.(read); }
       res.json({
-        data: (await options.service.catalog()).map(projectCatalogEntry),
+        data: view.entries.map(projectCatalogEntry),
+        ...(view.fetchedAt ? { fetched_at: view.fetchedAt } : {}),
+        fresh: view.fresh,
         object: "connector_install_catalog",
+        ...(options.setupAvailability ? { setup_availability: options.setupAvailability() } : {}),
       });
     } catch (error) {
+      if (isRegistryUnreachable(error)) {
+        options.pdppError(res, 503, "registry_unreachable", OFFLINE_CATALOG_MESSAGE);
+        return;
+      }
+      if (bounded && read) { options.service.releaseCatalogView?.(read); }
       options.handleError(res, error);
     }
   };
@@ -153,7 +177,7 @@ export function mountOwnerConnectorInstall(
       options.handleError(res, error);
     }
   };
-  const installHandler: Handler = async (req, res) => {
+  const installHandler = (mode: "add" | "pinned"): Handler => async (req, res) => {
     try {
       const connectorId = req.body?.connector_id;
       const digest = req.body?.digest;
@@ -169,11 +193,20 @@ export function mountOwnerConnectorInstall(
       const installed = await options.service.install(
         connectorId,
         digest,
+        mode,
         (await options.callerIsAdmin(req)) ? undefined : { currentVersionOnly: true }
       );
       implementationChanged();
       res.status(201).json({ data: projectStatus(installed), object: "connector_install" });
     } catch (error) {
+      if (error instanceof ConnectorAddInstallRefusal) {
+        options.pdppError(res, 409, error.code, error.message, "digest");
+        return;
+      }
+      if (isRegistryUnreachable(error)) {
+        options.pdppError(res, 503, "registry_unreachable", OFFLINE_INSTALL_MESSAGE);
+        return;
+      }
       options.handleError(res, error);
     }
   };
@@ -191,6 +224,10 @@ export function mountOwnerConnectorInstall(
       implementationChanged();
       res.json({ data: projectStatus(updated), object: "connector_install" });
     } catch (error) {
+      if (isRegistryUnreachable(error)) {
+        options.pdppError(res, 503, "registry_unreachable", OFFLINE_INSTALL_MESSAGE);
+        return;
+      }
       options.handleError(res, error);
     }
   };
@@ -307,9 +344,11 @@ export function mountOwnerConnectorInstall(
       }
       const catalog = requested.length > 0 ? undefined
         : await (options.readinessResolver.readCatalog?.() ?? readReadinessCatalog(() => options.service.catalog()));
-      const keys = requested.length > 0 ? requested : await readinessCandidateKeys(options.service, catalog ?? null);
+      const keys = requested.length > 0 ? requested :
+        await readinessCandidateKeys(options.service, catalog === "loading" ? null : catalog ?? null);
       res.json({
-        ...(requested.length === 0 ? {catalog_available: catalog !== null} : {}),
+        ...(catalog === "loading" ? { catalog_loading: true } :
+          requested.length === 0 ? { catalog_available: catalog !== null } : {}),
         data: (await options.readinessResolver.resolveMany(keys, catalog)).map(toReadinessWire),
         object: "connector_browser_enrollment_readiness",
       });
@@ -321,7 +360,8 @@ export function mountOwnerConnectorInstall(
   app.get("/v1/owner/connector-install/readiness", ...guarded, readinessHandler);
   app.get("/v1/owner/connector-install/status", ...guarded, statusHandler);
   app.get("/v1/owner/connector-install/local-sources", options.requireAdmin, localSourcesHandler);
-  app.post("/v1/owner/connector-install/install", options.requirePerson, installHandler);
+  app.post("/v1/owner/connector-install/install", options.requirePerson, installHandler("pinned"));
+  app.post("/v1/owner/connector-install/install-for-add", options.requirePerson, installHandler("add"));
   app.post("/v1/owner/connector-install/update", options.requirePerson, updateHandler);
   app.post("/v1/owner/connector-install/uninstall", options.requireAdmin, uninstallHandler);
   app.post("/v1/owner/connector-install/local-sources/add", options.requireAdmin, localAddHandler);

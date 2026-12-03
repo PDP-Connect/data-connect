@@ -139,8 +139,38 @@ export type WebPushConfig =
       privateKey: string | null;
       publicKey: string | null;
       subject: string;
+      unavailableCause: WebPushUnavailableCause;
       unavailableReason: string;
     };
+
+/**
+ * Why the server cannot send Web Push, as a stable code the console maps to
+ * owner-facing copy. `unavailableReason` is the operator message for the same
+ * cause, taken from `WEB_PUSH_UNAVAILABLE_REASONS` so the two never disagree.
+ */
+export type WebPushUnavailableCause =
+  | "incomplete_override"
+  | "no_encryption_key"
+  | "not_configured"
+  | "stored_keys_unreadable";
+
+export const WEB_PUSH_UNAVAILABLE_REASONS: Readonly<Record<WebPushUnavailableCause, string>> = {
+  incomplete_override: "Only one of PDPP_WEB_PUSH_VAPID_PUBLIC_KEY and PDPP_WEB_PUSH_VAPID_PRIVATE_KEY is set",
+  no_encryption_key: "No credential encryption key is set, so the server cannot store its web push keys",
+  not_configured: "VAPID public/private keys are not configured",
+  stored_keys_unreadable: "The stored web push key pair could not be read",
+};
+
+export function unavailableWebPushConfig(cause: WebPushUnavailableCause, subject: string): WebPushConfig {
+  return {
+    enabled: false,
+    privateKey: null,
+    publicKey: null,
+    subject,
+    unavailableCause: cause,
+    unavailableReason: WEB_PUSH_UNAVAILABLE_REASONS[cause],
+  };
+}
 
 /** The `console`-shaped sink each fanout logs transport warnings through. */
 interface WebPushLog {
@@ -240,13 +270,7 @@ export function resolveWebPushConfig(env: NodeJS.ProcessEnv = process.env): WebP
       unavailableReason: null,
     };
   }
-  return {
-    enabled: false,
-    privateKey: privateKey || null,
-    publicKey: publicKey || null,
-    subject,
-    unavailableReason: "VAPID public/private keys are not configured",
-  };
+  return unavailableWebPushConfig(publicKey || privateKey ? "incomplete_override" : "not_configured", subject);
 }
 
 function redactEndpoint(endpoint: string | null | undefined): string | null {
@@ -683,9 +707,9 @@ export function getDefaultWebPushSubscriptionStore(): WebPushSubscriptionStore {
 
 export function buildTestPushPayload({ now = nowIso() }: { now?: string } = {}) {
   return {
-    body: "Your dashboard browser can receive Web Push alerts.",
+    body: "This is a test. Notifications work on this device.",
     timestamp: now,
-    title: "PDPP test notification",
+    title: "DataConnect",
     type: "pdpp.test_notification",
     url: "/",
   };
@@ -777,14 +801,14 @@ export function resolveWebPushUrgency(payload: unknown): WebPushUrgency {
   return "high";
 }
 
-function interactionPushBody(sensitivity: InteractionSensitivity): string {
-  switch (sensitivity) {
-    case "external":
-      return "A connector needs you to take an action.";
-    case "informational":
-      return "A connector run is waiting for owner action.";
+function interactionPushBody(kind: string): string {
+  switch (kind) {
+    case "credentials":
+      return "Open DataConnect to finish signing in.";
+    case "otp":
+      return "Open DataConnect to continue this sync.";
     default:
-      return "A connector needs owner input.";
+      return "Open DataConnect to continue this sync.";
   }
 }
 
@@ -802,6 +826,18 @@ export interface PendingInteractionInput {
 }
 
 export type PushRouteTo = "interaction" | "run" | "connector";
+
+/** Lock-screen text uses the service identity, never the owner's connection label. */
+export function buildSchedulerPushText(
+  source: { connector_display_name?: unknown; connector_id?: unknown; display_name?: unknown },
+  interaction?: PendingInteractionInput | null
+) {
+  const connectorDisplayName = nonEmptyString(source.connector_display_name) || nonEmptyString(source.connector_id) || "Connector";
+  const body = interaction
+    ? interactionPushBody(typeof interaction.kind === "string" ? interaction.kind : "interaction")
+    : "Open DataConnect to continue this sync.";
+  return { connectorDisplayName, title: `${connectorDisplayName} needs you`, body };
+}
 
 export interface BuildPendingInteractionPushPayloadArgs {
   connectorDisplayName: string;
@@ -826,18 +862,19 @@ export function buildPendingInteractionPushPayload({
       : `/syncs/${encodedRunId}`;
   const sensitivity = classifyInteractionSensitivity(kind);
   if (routeTo === "connector") return buildSharedSourcePushPayload(connectorDisplayName);
+  const text = buildSchedulerPushText({ connector_display_name: connectorDisplayName }, interaction ?? {});
   // Freeze the payload shape so a future contributor cannot accidentally
   // attach connector-supplied free text (`interaction.message`, `.schema`,
   // `.data`) by spreading the interaction object in.
   return Object.freeze({
-    body: interactionPushBody(sensitivity),
+    body: text.body,
     connector_display_name: connectorDisplayName,
     interaction_id: interactionId,
     interaction_kind: kind,
     interaction_sensitivity: sensitivity,
     run_id: runId,
     timestamp: nowIso(),
-    title: `PDPP ${connectorDisplayName}: action needed`,
+    title: text.title,
     type: "pdpp.pending_interaction",
     url,
   });
@@ -893,14 +930,14 @@ export function buildAssistancePushPayload({
   // the assistance object in and pipe `.message`/`.data` through.
   return Object.freeze({
     assistance_request_id: assistanceRequestId,
-    body: "A connector needs you to act in another app.",
+    body: "Open DataConnect to continue this sync.",
     connector_display_name: connectorDisplayName,
     notification_tier: NOTIFICATION_TIERS.ACTION_REQUIRED,
     owner_action: typeof assistance?.owner_action === "string" ? assistance.owner_action : null,
     response_contract: "none",
     run_id: runId,
     timestamp: nowIso(),
-    title: `PDPP ${connectorDisplayName}: action needed`,
+    title: `${connectorDisplayName} needs you`,
     type: "pdpp.assistance_requested",
     url: `/syncs/${encodeURIComponent(runId)}`,
   });
@@ -1392,8 +1429,7 @@ export function buildEscalationPushPayload({
   // dead-but-429ing provider), the only actionable message is "check the
   // dashboard". Connector-specific copy must NOT appear in the body because
   // push bodies are visible on lock screens before the owner authenticates.
-  const body = "Your attention is required to continue syncing.";
-  const title = `PDPP ${connectorDisplayName}: action needed`;
+  const { body, title } = buildSchedulerPushText({ connector_display_name: connectorDisplayName });
   return Object.freeze({
     body,
     connector_display_name: connectorDisplayName,

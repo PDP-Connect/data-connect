@@ -42,6 +42,17 @@ function event(event_type: string, data: Record<string, unknown>): SpineEvent {
   };
 }
 
+test("stored legacy sign-in instructions hide private values and email addresses", () => {
+  const current = getCurrentRunAssistance([
+    event("run.interaction_required", {
+      interaction_id: "legacy_1",
+      kind: "manual_action",
+      message: " Sign in as alice@example.com at https://example.com/login?token=secret with otp=123456 ",
+    }),
+  ]);
+  assert.equal(current?.message, "Sign in as [REDACTED_EMAIL] at [REDACTED_URL] with otp=[REDACTED]");
+});
+
 test("browser-surface assistance without a registered surface is current but not streamable", () => {
   const events = [
     event("run.assistance_requested", {
@@ -284,4 +295,13 @@ test("a resolved non-browser (app-push) assistance request is not treated as bro
   ];
 
   assert.equal(hasResolvedBrowserSurfaceAssistance(events), false);
+});
+
+test("a long sign-in instruction reaches the owner whole, not cut at 200 characters", () => {
+  const message = `${"Finish the security check in the secure browser, then continue. ".repeat(10)}Last words.`;
+  const assistance = getCurrentRunAssistance([
+    event("run.assistance_requested", { assistance_request_id: "a_long", kind: "manual_action", message, owner_action: "operate_attachment" }),
+  ]);
+  assert.equal(assistance?.message, message);
+  assert.ok((assistance?.message.length ?? 0) > 600);
 });

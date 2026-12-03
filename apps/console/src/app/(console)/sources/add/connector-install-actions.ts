@@ -6,15 +6,19 @@
 import { revalidatePath } from "next/cache";
 import {
   addConnectorLocalSource,
-  installConnector,
-  listConnectorInstallCatalog,
+  ConnectorAddReleaseChangedError,
+  ConnectorDownloadError,
+  installConnectorForAdd,
   reloadConnectorLocalSource,
   removeConnectorLocalSource,
   selectConnectorLocalSource,
   updateConnector,
   uninstallConnector,
 } from "../../lib/connector-install-client.ts";
+import type { ConnectorUpdateResult } from "../../lib/connector-install-contract.ts";
+import { connectorUpdateFailure } from "../../lib/connector-install-transient.ts";
 import { requireDashboardAccess } from "../../lib/dashboard-access.ts";
+import { installFailureCopy } from "./connect-copy.ts";
 
 export type ConnectorInstallActionResult = { ok: true } | { ok: false; message: string };
 
@@ -25,7 +29,7 @@ function actionMessage(err: unknown): string {
 export async function installConnectorAction(
   connectorId: string,
   digest: string
-): Promise<ConnectorInstallActionResult> {
+): Promise<ConnectorInstallActionResult | { diskSpace?: true; downloadFailed?: true; releaseChanged?: true; message: string; ok: false }> {
   await requireDashboardAccess("/sources/add");
   const normalizedConnectorId = connectorId.trim();
   const normalizedDigest = digest.trim();
@@ -36,54 +40,42 @@ export async function installConnectorAction(
     };
   }
   try {
-    // The rendered digest can be older than the catalog by the time the person
-    // clicks. Refuse one that is no longer the latest rather than install a
-    // superseded package. The server enforces the same rule for anyone who is
-    // not an admin (an admin may choose an older version, to roll back), so a
-    // catalog change between this read and the install request is refused there.
-    const latest = (await listConnectorInstallCatalog()).find(
-      (entry) => entry.connector_id === normalizedConnectorId && entry.latest
-    );
-    if (!latest) {
-      revalidatePath("/sources/add");
-      return {
-        message: "This package is no longer listed in the catalog. Reload the catalog and try again.",
-        ok: false,
-      };
-    }
-    if (latest.digest !== normalizedDigest) {
-      revalidatePath("/sources/add");
-      return {
-        message: "A newer package version is available. Reload the catalog and try again.",
-        ok: false,
-      };
-    }
-    await installConnector({
+    await installConnectorForAdd({
       connectorId: normalizedConnectorId,
       digest: normalizedDigest,
     });
     revalidatePath("/sources/add");
     return { ok: true };
   } catch (err) {
-    return { message: actionMessage(err), ok: false };
+    if (err instanceof ConnectorAddReleaseChangedError) {
+      return { message: installFailureCopy.releaseChanged, ok: false, releaseChanged: true };
+    }
+    if (/ENOSPC|no space left on device/i.test(actionMessage(err))) {
+      return { diskSpace: true, message: installFailureCopy.diskSpace, ok: false };
+    }
+    if (err instanceof ConnectorDownloadError) {
+      return { downloadFailed: true, message: installFailureCopy.download, ok: false };
+    }
+    return { message: "", ok: false };
   }
 }
 
-export async function updateConnectorAction(connectorId: string): Promise<ConnectorInstallActionResult> {
-  await requireDashboardAccess("/sources/add");
+export async function updateConnectorAction(connectorId: string): Promise<ConnectorUpdateResult> {
+  await requireDashboardAccess("/settings/packages");
   const normalizedConnectorId = connectorId.trim();
   if (!normalizedConnectorId) {
     return {
       message: "The connector package target is incomplete. Reload the catalog and try again.",
       ok: false,
+      reason: "no_target",
     };
   }
   try {
-    await updateConnector(normalizedConnectorId);
+    const installed = await updateConnector(normalizedConnectorId);
     revalidatePath("/sources/add");
-    return { ok: true };
+    return { ok: true, version: installed.version };
   } catch (err) {
-    return { message: actionMessage(err), ok: false };
+    return { message: actionMessage(err), ok: false, reason: connectorUpdateFailure(err) };
   }
 }
 

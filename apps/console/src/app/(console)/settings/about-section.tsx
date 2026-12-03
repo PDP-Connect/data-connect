@@ -1,10 +1,10 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import type { ProductIdentity } from "@pdpp/brand-react"
 import { KV, KVRow } from "@pdpp/brand-react"
-import { Section } from "@pdpp/operator-ui/components/primitives"
+import Link from "next/link"
 import { OpenExternalLink } from "../components/open-external-link.tsx"
+import { RowGroup } from "../components/row.tsx"
 
 const PROJECT_URL = "https://github.com/PDP-Connect/data-connect"
 const DOCS_URL = "https://pdpp.dev"
@@ -17,54 +17,40 @@ const SUPPORT_URL = `${PROJECT_URL}/issues`
 // TODO(legal): replace the repository NOTICE link with a complete third-party
 // notices artifact for every dependency shipped in the desktop bundle.
 
-export function AboutSection({ identity }: { identity: ProductIdentity }) {
+export function AboutSection() {
   return (
-    <Section
-      description={`${identity.protocolName} is the protocol ${identity.name} uses to grant apps access to your data without giving up control of it.`}
-      title="About"
-    >
+    <RowGroup label="About">
       <KV>
-        <KVRow k="Product">{identity.name}</KVRow>
-        <KVRow k="Version">{identity.version}</KVRow>
-        <KVRow k="Build">{identity.build}</KVRow>
-        <KVRow k="Protocol">{identity.protocolName}</KVRow>
         <KVRow k="Copyright">© 2026 The PDP-Connect Contributors</KVRow>
       </KV>
-      <nav
-        aria-label="Product resources"
-        className="mt-4 flex flex-wrap gap-x-4 gap-y-2"
-      >
+      <nav aria-label="Product resources" className="rr-g-links">
         <OpenExternalLink
-          className="pdpp-caption text-foreground underline underline-offset-4"
           href={DOCS_URL}
         >
           Docs
         </OpenExternalLink>
         <OpenExternalLink
-          className="pdpp-caption text-foreground underline underline-offset-4"
           href={PROJECT_URL}
         >
           Source
         </OpenExternalLink>
         <OpenExternalLink
-          className="pdpp-caption text-foreground underline underline-offset-4"
           href={LICENSE_URL}
         >
           Apache-2.0 license
         </OpenExternalLink>
         <OpenExternalLink
-          className="pdpp-caption text-foreground underline underline-offset-4"
           href={NOTICES_URL}
         >
           Third-party notices
         </OpenExternalLink>
         <OpenExternalLink
-          className="pdpp-caption text-foreground underline underline-offset-4"
           href={SUPPORT_URL}
         >
           Support
         </OpenExternalLink>
+        <Link href="/privacy">Privacy</Link>
       </nav>
-    </Section>
+    </RowGroup>
   )
 }

@@ -6,14 +6,18 @@ import { getStorageBackendKind } from "../postgres-storage.ts"
 import { resolveCredentialEncryptionKey } from "../stores/credential-encryption.ts"
 import { resolveDatabaseEncryptionKey } from "../sqlite-encryption.ts"
 import { resolveReadAuthority, type ReadAuthorityDeps, type ReadAuthorityRequest } from "../read-authority.ts"
+import type { OwnerLoginRateLimitRequest } from "../owner-login-rate-limit.ts"
+import { type OwnerPasswordCheck, passOwnerPasswordGate } from "../owner-password-check.ts"
 import type { MiddlewareHandler, RouteArg } from "./_route-contract.ts"
 
 interface RouteRequest {
   readonly body?: unknown
+  readonly headers?: OwnerLoginRateLimitRequest["headers"]
 }
 
 interface RouteResponse {
   json: (body: unknown) => unknown
+  setHeader?: (name: string, value: string) => unknown
   status: (code: number) => RouteResponse
 }
 
@@ -22,6 +26,8 @@ type RouteHandler = (req: RouteRequest, res: RouteResponse) => unknown | Promise
 interface AppLike {
   post: (path: string, ...args: RouteArg<RouteHandler>[]) => AppLike
 }
+
+export type { OwnerPasswordCheck } from "../owner-password-check.ts"
 
 export interface ServerRecoveryKitExporter {
   exportCode: () => string
@@ -52,6 +58,9 @@ export function createServerRecoveryKitExporter({
 export interface MountOwnerRecoveryKitContext {
   exporter: ServerRecoveryKitExporter
   handleError: (res: unknown, err: unknown) => void
+  /** Re-asks for the password before every export; see POST contract below. Runs after `requireAdmin`. */
+  ownerPassword: OwnerPasswordCheck
+  /** Admin-only gate: an admin's own sign-in, no password (the re-ask above is the second gate). */
   requireAdmin: MiddlewareHandler
 }
 
@@ -79,8 +88,9 @@ export function mountOwnerRecoveryKit(app: AppLike, ctx: MountOwnerRecoveryKitCo
   app.post(
     "/v1/owner/recovery-kit/export",
     ctx.requireAdmin,
-    async (_req: RouteRequest, res: RouteResponse) => {
+    async (req: RouteRequest, res: RouteResponse) => {
       try {
+        if (!(await passOwnerPasswordGate(ctx.ownerPassword, req, res))) return
         const code = ctx.exporter.exportCode()
         res.json({ data: { code }, object: "recovery_kit_export" })
       } catch (err) {

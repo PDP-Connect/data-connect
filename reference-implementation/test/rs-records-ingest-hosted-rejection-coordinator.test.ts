@@ -15,9 +15,10 @@ import { closePostgresStorage, postgresQuery } from "../server/postgres-storage.
 import { mountRefRunCancel, type RunCancelResult } from "../server/routes/run-cancel.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 import { forgetInstallOwner } from "./helpers/people/new-install.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const TEST_DCR_INITIAL_ACCESS_TOKEN = "pdpp-reference-test-initial-access-token";
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 const RUN_ID = `${process.pid}_${Date.now()}`;
 const OWNER_PASSWORD = "hosted-rejection-owner-password";
 const CSRF_HIDDEN_FIELD_RE = /<input type="hidden" name="_csrf" value="([^"]+)"\s*\/>/;

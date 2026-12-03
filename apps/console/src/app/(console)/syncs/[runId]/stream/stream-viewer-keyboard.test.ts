@@ -50,7 +50,7 @@ const NEKO_SETTLING_MEDIA_DISPLAYABLE_RE =
   /const displayable = nekoMediaSettleSampleHasDisplayableFrame\(sample\)[\s\S]*if \(displayable && !mediaDisplayableRef\.current\) \{[\s\S]*setMediaDisplayable\(true\)[\s\S]*neko\.media\.displayable[\s\S]*if \(result\.status === "settled"\)/;
 const NEKO_STABLE_PRESENTATION_CONTAINER_RECT_RE =
   /stablePresentationContainerRect\(actualContainerRect,\s*presentationViewportInfo\)/;
-const NEKO_LOADING_OVERLAY_CLASS_RE = /className="absolute inset-0 z-20/;
+const NEKO_LOADING_OVERLAY_CLASS_RE = /className="rr-g-text-body absolute inset-0 z-20/;
 const NEKO_LOADING_OVERLAY_DATA_ATTR_RE = /data-pdpp-stream-loading/;
 const NEKO_VISUAL_QUALITY_IGNORES_OCCLUDED_MEDIA_RE =
   /node\.matches\("\[data-pdpp-stream-loading\]"\)[\s\S]*const issues = occluded \? \[\] : classifyVisualQualityIssues\(media\)/;
@@ -101,7 +101,7 @@ const VIEWER_DIRECT_CDP_KEYBOARD_POST_RE = /postInput\(\{[\s\S]*type: "keyboard"
 const VIEWER_REACT_CDP_KEYBOARD_HANDLER_RE = /onKeyDown=\{\(e\) => handleKey\(e, "keydown"\)\}|function handleKey\(/;
 const STREAM_SURFACE_RESOLUTION_POLL_PROP_RE = /pollForResolution\?: boolean/;
 const STREAM_SURFACE_RESOLUTION_POLL_GATE_RE =
-  /if \(!pollForResolution\) \{\s*return;\s*\}[\s\S]*setInterval\(\(\) => router\.refresh\(\), RESOLUTION_POLL_MS\)/;
+  /if \(!pollForResolution\) \{\s*return;\s*\}[\s\S]*setInterval\(\(\) => \{ if \(navigator\.onLine\) router\.refresh\(\); \}, RESOLUTION_POLL_MS\)/;
 const STREAM_PLAYGROUND_RESOLUTION_POLL_DISABLED_RE = /<StreamSurface[\s\S]*pollForResolution=\{false\}/;
 const SETTLING_DISPLAYABLE_BLOCK_RE = /if \(displayable && !mediaDisplayableRef\.current\) \{[\s\S]*?\n {8}\}/;
 const SET_MEDIA_READY_TRUE_RE = /setMediaReady\(true\)/;

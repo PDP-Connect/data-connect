@@ -9,6 +9,11 @@
 
 import { createHash, randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
+import {
+  type AppAccess, type AppAccessGrantRow, type AppAccessEventRow,
+  type AppAccessMemberRow, type AppAccessInstanceRow, projectAppAccess, attachGrantLastReads,
+} from "./app-access.ts";
+import { readAppReadingProjection } from "./app-history.ts";
 
 import { postgresQuery, withPostgresTransaction } from "../server/postgres-storage.ts";
 import {
@@ -17,6 +22,46 @@ import {
   writePostgresRunHistoryForSpineEvent,
 } from "../server/stores/run-history-writer.ts";
 import { type RunLeaseScope, runLeaseScopePredicate, spineOwnerPredicate } from "./spine-owner.ts";
+
+export const APP_ACCESS_EVENTS_SQL = `SELECT g.grant_id, e.connector_instance_id,
+  NULL::text AS last_read_at,
+  MAX(CASE WHEN e.event_type = 'grant.revoked' THEN e.occurred_at END) AS revoked_at,
+  COUNT(*) FILTER (WHERE e.event_type = 'disclosure.served' AND e.occurred_at >= $2 AND e.occurred_at <= $3) AS reads_last_7_days
+  FROM spine_events e JOIN grants g ON e.grant_id = g.grant_id
+  WHERE g.subject_id = $1 AND e.event_type IN ('disclosure.served', 'grant.revoked')
+  GROUP BY g.grant_id, e.connector_instance_id`;
+
+export async function postgresListAppAccess(
+  subjectId: string,
+  now = new Date().toISOString(),
+  query = postgresQuery
+): Promise<AppAccess[]> {
+  const since = new Date(Date.parse(now) - 7 * 86_400_000).toISOString();
+  const [grants, events, members, instances, connections, reading] = await Promise.all([
+    query<AppAccessGrantRow>(
+      `SELECT g.grant_id, g.client_id, g.status, g.issued_at, g.expires_at,
+      g.grant_json, g.storage_binding_json, g.trust_signal_json, c.metadata_json
+      FROM grants g LEFT JOIN oauth_clients c ON c.client_id = g.client_id WHERE g.subject_id = $1`,
+      [subjectId]
+    ),
+    query<AppAccessEventRow>(APP_ACCESS_EVENTS_SQL, [subjectId, since, now]),
+    query<AppAccessMemberRow>(
+      `SELECT m.grant_id, m.package_id, p.package_json, p.created_at FROM grant_package_members m
+      JOIN grants g ON g.grant_id = m.grant_id
+      JOIN grant_packages p ON p.package_id = m.package_id AND p.subject_id = g.subject_id AND p.client_id = g.client_id
+      WHERE g.subject_id = $1`,
+      [subjectId]
+    ),
+    query<AppAccessInstanceRow>(
+      `SELECT client_id, handle, internal_id FROM pairwise_identity_handles
+      WHERE subject_id = $1 AND kind = 'instance'`,
+      [subjectId]
+    ),
+    query<{ connector_id: string; connector_instance_id: string }>(`SELECT connector_id, connector_instance_id FROM connector_instances WHERE owner_subject_id = $1`, [subjectId]),
+    readAppReadingProjection(subjectId,{first:"0001-01-01",last:"9999-12-30",offset:0},"postgres",async(sql,values)=>query(sql,values)),
+  ]);
+  return projectAppAccess(grants.rows, attachGrantLastReads(events.rows,reading.grants), members.rows, instances.rows, now, connections.rows);
+}
 
 /**
  * Shared by both spine append backends and auth event builders. Keep full
@@ -262,7 +307,7 @@ interface CorrelationAggregateRow extends SummaryAggregate {
 }
 
 interface RecentCorrelationRow {
-  readonly event_seq: number | null;
+  readonly event_seq: string | number | null;
   readonly id: string | null;
   readonly occurred_at: string;
 }
@@ -1064,12 +1109,12 @@ export async function postgresFoldRunSummariesByIds(
   return new Map(entries);
 }
 
-function hasOnlyFirstPageRecentFilters(filters: SpineCorrelationFilters): boolean {
+function hasOnlyFirstPageRecentFilters(column: CorrelationColumn, filters: SpineCorrelationFilters): boolean {
   return !(
     filters.cursor ||
     filters.since ||
     filters.until ||
-    filters.status ||
+    (filters.status && !(column === "run_id" && filters.status === "in_progress")) ||
     filters.clientId ||
     filters.connectorInstanceId ||
     filters.sourceKind ||
@@ -1089,7 +1134,7 @@ function compareSummaryRows(a: SummaryAggregate, b: SummaryAggregate): number {
 
 interface RecentCorrelationScanState {
   readonly beforeAt: string | null;
-  readonly beforeSeq: number | null;
+  readonly beforeSeq: string | number | null;
   readonly scanned: number;
   readonly seen: Map<string, string>;
 }
@@ -1121,17 +1166,22 @@ async function scanRecentCorrelationRows(
     return state.seen;
   }
 
+  // A null sequence cannot form the next keyset cursor safely.
+  if (result.rows.some((row) => row.event_seq === null)) {
+    return null;
+  }
   for (const row of result.rows) {
-    if (row.id && !state.seen.has(row.id)) {
+    if (row.id !== null && !state.seen.has(row.id)) {
       state.seen.set(row.id, row.occurred_at);
     }
   }
   const scanned = state.scanned + result.rows.length;
-  const ordered = [...state.seen.entries()].map(([id, last_at]) => ({ id, last_at })).sort(compareSummaryRows);
-  if (ordered.length >= limit + 1) {
-    const boundary = ordered[Math.min(limit, ordered.length - 1)]?.last_at;
+  if (state.seen.size >= limit + 1) {
+    // Insertion order follows the database timestamp ordering. Include all
+    // rows at the boundary before choosing IDs with tied timestamps.
+    const boundary = [...state.seen.values()][limit];
     const lastRow = result.rows.at(-1);
-    if (boundary && String(lastRow?.occurred_at || "") < String(boundary)) {
+    if (boundary && lastRow?.occurred_at !== boundary) {
       return state.seen;
     }
   }
@@ -1145,7 +1195,7 @@ async function scanRecentCorrelationRows(
   }
   return scanRecentCorrelationRows(column, limit, subjectId, {
     beforeAt: last.occurred_at,
-    beforeSeq: Number(last.event_seq || 0),
+    beforeSeq: last.event_seq,
     scanned,
     seen: state.seen,
   });
@@ -1154,7 +1204,8 @@ async function scanRecentCorrelationRows(
 async function listRecentCorrelationAggregates(
   column: CorrelationColumn,
   limit: number,
-  subjectId: string
+  subjectId: string,
+  sqlOrder = false
 ): Promise<CorrelationAggregateRow[] | null> {
   const seen = await scanRecentCorrelationRows(column, limit, subjectId, {
     beforeAt: null,
@@ -1166,11 +1217,19 @@ async function listRecentCorrelationAggregates(
     return null;
   }
 
-  const orderedIds = [...seen.entries()]
-    .map(([id, last_at]) => ({ id, last_at }))
-    .sort(compareSummaryRows)
-    .slice(0, limit + 1)
-    .map((row) => row.id);
+  // The original aggregate uses PostgreSQL collation for id ties.
+  const candidates = [...seen.entries()];
+  const orderedIds = sqlOrder
+    ? (await postgresQuery<{ id: string }>(
+        `SELECT id FROM unnest($1::text[], $2::text[]) AS candidate(id, last_at)
+         ORDER BY last_at DESC, id ASC LIMIT $3`,
+        [candidates.map(([id]) => id), candidates.map(([, at]) => at), limit + 1]
+      )).rows.map((row) => row.id)
+    : candidates
+        .map(([id, last_at]) => ({ id, last_at }))
+        .sort(compareSummaryRows)
+        .slice(0, limit + 1)
+        .map((row) => row.id);
   if (orderedIds.length === 0) {
     return [];
   }
@@ -1183,10 +1242,8 @@ async function listRecentCorrelationAggregates(
     [subjectId, ...orderedIds]
   );
   const byId = new Map(aggregate.rows.map((row) => [row.id, row]));
-  return orderedIds
-    .map((id) => byId.get(id))
-    .filter(isPresent)
-    .sort(compareSummaryRows);
+  const rows = orderedIds.map((id) => byId.get(id)).filter(isPresent);
+  return sqlOrder ? rows : rows.sort(compareSummaryRows);
 }
 
 const SPINE_INSERT_EVENT_SQL = `INSERT INTO spine_events (
@@ -1500,8 +1557,8 @@ async function loadCorrelationAggregates(
   filters: SpineCorrelationFilters,
   limit: number
 ): Promise<CorrelationAggregateRow[]> {
-  if (hasOnlyFirstPageRecentFilters(filters)) {
-    const recent = await listRecentCorrelationAggregates(column, limit, filters.subjectId);
+  if (hasOnlyFirstPageRecentFilters(column, filters)) {
+    const recent = await listRecentCorrelationAggregates(column, limit, filters.subjectId, filters.status === "in_progress");
     if (recent !== null) {
       return recent;
     }

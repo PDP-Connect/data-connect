@@ -5,9 +5,8 @@
 
 /**
  * OverTimeChart — a quiet Grafana-style VOLUME BAND above the feed (design
- * over-time-chart §1/§5). Records-per-time-bucket of the SAME filtered set the
- * feed shows, from the server `group_by_time` aggregate (TRUE totals over the
- * filtered grant-scoped corpus — bar height == reachable reality). Brushable
+ * over-time-chart §1/§5). Records per time bucket for the selected source and
+ * chart range, from the server aggregate. Brushable
  * (drag a span) + click-a-bar + hover tooltips. The brush writes the ONE
  * canonical `(since, until)` Date object via the same widened `setRange` the
  * Date controls use; the shaded selection overlay is a PURE function of the URL
@@ -18,13 +17,13 @@
  * `./explore-over-time-chart.ts`; this file is presentation + pointer handling.
  */
 
-import { useCallback, useMemo, useRef, useState } from "react";
+import { chartPointerIndex } from "./chart-pointer.ts";
+import { type PointerEvent, useCallback, useMemo, useRef, useState } from "react";
 import {
   type Bucket,
   type BucketSeries,
   barsToRange,
   bucketLabel,
-  chartCaption,
   chartIsBrushable,
   rangeToSelectedBars,
 } from "./explore-over-time-chart.ts";
@@ -43,6 +42,11 @@ interface OverTimeChartProps {
 interface DragState {
   end: number;
   start: number;
+}
+
+export function chartHeading(granularity: BucketSeries["granularity"], since: string, until: string): string {
+  if (!since && !until) return `Records per ${granularity}, last month`;
+  return `Records per ${granularity}, ${since.slice(0, 10) || "beginning"} – ${until.slice(0, 10) || "now"}`;
 }
 
 /**
@@ -81,7 +85,7 @@ function fitBucketDomain(buckets: readonly Bucket[], total: number): readonly Bu
 }
 
 export function OverTimeChart({ series, since, until, descriptorKind, onSelectRange }: OverTimeChartProps) {
-  const { buckets: rawBuckets, granularity, total, partial } = series;
+  const { buckets: rawBuckets, granularity, total } = series;
   const brushable = chartIsBrushable(descriptorKind);
 
   // DOMAIN AUTO-FIT (see `fitBucketDomain`): trim leading/trailing buckets that
@@ -99,6 +103,9 @@ export function OverTimeChart({ series, since, until, descriptorKind, onSelectRa
   // Transient drag span (desktop brush). Null when not dragging.
   const [drag, setDrag] = useState<DragState | null>(null);
   const draggingRef = useRef(false);
+  const pointerId = useRef<number | null>(null);
+  const pointerDrag = useRef<DragState | null>(null);
+  const suppressClick = useRef(false);
   const [hovered, setHovered] = useState<number | null>(null);
 
   const commitIndices = useCallback(
@@ -127,34 +134,40 @@ export function OverTimeChart({ series, since, until, descriptorKind, onSelectRa
     [brushable, selectedIndices, commitIndices, onSelectRange]
   );
 
-  const onPointerDown = useCallback(
-    (i: number) => {
-      if (!brushable) {
-        return;
-      }
-      draggingRef.current = true;
-      setDrag({ end: i, start: i });
-    },
-    [brushable]
-  );
+  const onPointerDown = useCallback((i: number, event: PointerEvent) => {
+    if (!brushable || !event.isPrimary || pointerId.current !== null) return;
+    const band = event.currentTarget.parentElement;
+    band?.setPointerCapture(event.pointerId);
+    suppressClick.current = false;
+    pointerId.current = event.pointerId;
+    draggingRef.current = true;
+    pointerDrag.current = { start: i, end: i };
+    setDrag(pointerDrag.current);
+  }, [brushable]);
 
-  const onPointerEnterBar = useCallback((i: number) => {
-    setHovered(i);
-    if (draggingRef.current) {
-      setDrag((d) => (d ? { ...d, end: i } : { end: i, start: i }));
-    }
-  }, []);
+  const onPointerEnterBar = useCallback((i: number) => setHovered(i), []);
 
-  const onPointerUp = useCallback(() => {
-    if (draggingRef.current && drag) {
-      draggingRef.current = false;
-      commitIndices(drag.start, drag.end);
-      setDrag(null);
-      return;
+  const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
+    if (event.pointerId !== pointerId.current || !pointerDrag.current) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    const end = chartPointerIndex(event.clientX, rect.left, rect.width, buckets.length);
+    pointerDrag.current = { ...pointerDrag.current, end };
+    setDrag(pointerDrag.current);
+  };
+  const endPointer = (event: PointerEvent<HTMLDivElement>, cancel: boolean) => {
+    if (event.pointerId !== pointerId.current) return;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+    const span = pointerDrag.current;
+    suppressClick.current = !cancel;
+    if (!cancel && span) {
+      if (span.start === span.end) onBarClick(span.start);
+      else commitIndices(span.start, span.end);
     }
+    pointerId.current = null;
+    pointerDrag.current = null;
     draggingRef.current = false;
     setDrag(null);
-  }, [drag, commitIndices]);
+  };
 
   // While dragging, the live read-out shows the tentative span.
   const dragSpanLabel = useMemo(() => {
@@ -173,7 +186,10 @@ export function OverTimeChart({ series, since, until, descriptorKind, onSelectRa
       : `${bucketLabel(loB, granularity)} – ${bucketLabel(hiB, granularity)}`;
   }, [drag, buckets, granularity]);
 
-  if (buckets.length === 0) {
+  const enoughBuckets = granularity === "day"
+    ? rawBuckets.filter((bucket) => bucket.count > 0).length >= 7
+    : buckets.filter((bucket) => bucket.count > 0).length >= 2;
+  if (!enoughBuckets) {
     return null;
   }
 
@@ -183,30 +199,26 @@ export function OverTimeChart({ series, since, until, descriptorKind, onSelectRa
   return (
     <div className="rr-x-chart">
       <div className="rr-x-chart__head">
-        <span className="rr-x-chart__caption">{chartCaption(descriptorKind, granularity)}</span>
-        <span className="rr-x-chart__total">
-          {partial ? (
-            <span className="rr-x-chart__partial" title="Some streams could not be counted exactly">
-              Some counts unavailable
-            </span>
-          ) : (
-            <>
-              <span className="rr-x-chart__total-num">{total.toLocaleString()}</span> records
-            </>
-          )}
-        </span>
+        <span className="rr-x-chart__caption">{chartHeading(granularity, since, until)}</span>
+        <span className="rr-x-chart__total">Peak: {maxCount.toLocaleString()} {maxCount === 1 ? "record" : "records"}</span>
       </div>
       {/* The band groups the bars; each bar is a button (or a static slot when
           not brushable) carrying its day + honest count. The brush overlay is the
           focus+context band — the whole distribution stays visible. */}
       {/* biome-ignore lint/a11y/useSemanticElements: a chart band is an ARIA grouping of bars, not a form fieldset; role="group" with an aria-label is the correct semantic. */}
       <div
-        aria-label={`${chartCaption(descriptorKind, granularity)}${brushable ? ", brush to filter" : ""}`}
+        aria-label={`${chartHeading(granularity, since, until)}${brushable ? ", brush to filter" : ""}`}
         className={["rr-x-chart__band", brushable ? "is-brushable" : ""].filter(Boolean).join(" ")}
         onPointerLeave={() => {
           setHovered(null);
         }}
-        onPointerUp={onPointerUp}
+        onClickCapture={event => {
+          if (event.detail > 0 && suppressClick.current) event.stopPropagation();
+          suppressClick.current = false;
+        }}
+        onPointerMove={onPointerMove}
+        onPointerUp={event => endPointer(event, false)}
+        onPointerCancel={event => endPointer(event, true)}
         role="group"
       >
         {buckets.map((bucket, i) => (
@@ -219,7 +231,7 @@ export function OverTimeChart({ series, since, until, descriptorKind, onSelectRa
             key={bucket.key}
             maxCount={maxCount}
             onClick={() => onBarClick(i)}
-            onPointerDown={() => onPointerDown(i)}
+            onPointerDown={event => onPointerDown(i, event)}
             onPointerEnter={() => onPointerEnterBar(i)}
             selected={selectedIndices.has(i)}
           />
@@ -243,7 +255,7 @@ interface ChartBarProps {
   inDrag: boolean;
   maxCount: number;
   onClick: () => void;
-  onPointerDown: () => void;
+  onPointerDown: (event: PointerEvent) => void;
   onPointerEnter: () => void;
   selected: boolean;
 }
@@ -280,7 +292,7 @@ function ChartBar({
       className="rr-x-chart__bar-fill"
       // The height percentage is a data-driven value, not a theme token; inline
       // style is the honest place for a per-bar measurement.
-      style={{ height: `${Math.max(ratio * 100, bucket.count > 0 ? 6 : 0)}%` }}
+      style={{ height: `${ratio * 100}%` }}
     />
   );
   if (!brushable) {

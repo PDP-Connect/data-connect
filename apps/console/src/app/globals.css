@@ -25,6 +25,10 @@
    shell.css). Used by the React components in @pdpp/brand-react. */
 @import "@pdpp/brand-react/components.css";
 @import "@pdpp/brand-react/shell.css";
+/* The grammar: page kinds, rows, state marks, copy fields and the two button sizes. Last, so the
+   shapes win over the brand sheet's own sizes. See: apps/console/src/styles/grammar.css. */
+@import "../styles/grammar-tokens.css";
+@import "../styles/grammar.css";
 
 /*
  * The operator console renders most of its surfaces from the @pdpp/operator-ui
@@ -64,6 +68,44 @@
   }
 }
 
+/* Touch size. On a touch screen every control has a hit area of at least 44 px on its
+   short side. A link or button is not redrawn: an invisible box, centred on it, takes
+   the press. A text field, select or textarea is a replaced element and cannot carry
+   that box, so it takes the height itself and its drawn size does change. A checkbox
+   or radio is left to the label around it (see .rr-s-confirm label in sources-view.css).
+   Written once here, so no page patches its own links or buttons. Utilities
+   (absolute, sticky, an own ::after) win over this base layer on purpose. */
+@media (pointer: coarse) {
+  @layer base {
+    :where(a[href], button, summary, [role="button"], [role="link"]) {
+      position: relative;
+    }
+    :where(a[href], button, summary, [role="button"], [role="link"])::after {
+      content: "";
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: max(100%, var(--scale-44));
+      height: max(100%, var(--scale-44));
+      transform: translate(-50%, -50%);
+    }
+    /* A field is a replaced element: it takes no ::after, so it gets the height itself. */
+    :where(input:not([type="hidden"], [type="checkbox"], [type="radio"], [type="range"], [type="file"]), select, textarea) {
+      min-height: var(--scale-44);
+    }
+    /* A bare checkbox is drawn larger and pressed through its label, which is 44px tall. */
+    :where(input[type="checkbox"], input[type="radio"]) {
+      flex: none;
+      height: var(--scale-22);
+      width: var(--scale-22);
+    }
+    :where(label:has(> input[type="checkbox"], > input[type="radio"])) {
+      align-items: center;
+      min-height: var(--scale-44);
+    }
+  }
+}
+
 /* ─────────────────────────────────────────────────────────────────────────────
    NAV-vs-ACTION: the overview's "Manage →" links.
 
@@ -87,7 +129,35 @@
      primary way in. A navigation affordance is always visible. */
   opacity: 1;
 }
-.rr-rel__manage:hover,
+@media (hover: hover) and (pointer: fine){
+.rr-rel__manage:hover {
+  color: var(--primary);
+}
+}
 .rr-rel__manage:focus-visible {
   color: var(--primary);
+}
+
+/* One placeholder colour for every field: the muted text token at full strength.
+   The shared sheets set it at 70% opacity, which falls below 4.5:1 on the light theme. */
+input::placeholder,
+textarea::placeholder {
+  color: var(--muted-foreground) !important;
+  opacity: 1 !important;
+}
+
+/* Round 11 (F3) drew every button 44px high on a touch screen. Round 2 of the grammar (owner's
+   decision): a button is drawn at one of the two sizes (36px regular, 44px large, grammar.css) and its
+   press area is at least 44px through the invisible hit area in the base layer above, which every
+   `button`, `a[href]` and `[role="button"]` gets on a coarse pointer. These controls carry their own
+   position, so they get the same hit area here, outside any layer. */
+@media (pointer: coarse) {
+  .rr-lens,
+  .rr-x-queryinput__chevron,
+  .rr-x-queryinput__jump,
+  .rr-x-toolbar-button,
+  .rr-x-chip__x,
+  .rr-x-datechip__x {
+    position: relative;
+  }
 }

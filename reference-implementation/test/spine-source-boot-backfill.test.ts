@@ -25,8 +25,9 @@ import { closeDb, getDb, initDb } from "../server/db.ts";
 import { createPeopleStore } from "../server/stores/people-store.ts";
 import { closePostgresStorage, getPostgresPool, initPostgresStorage } from "../server/postgres-storage.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 type SpineEventRow = Parameters<typeof mergeEventRows>[0][number];
 
 function spineEventRow(eventId: string, eventSeq: number | null, status: string): SpineEventRow {
@@ -614,6 +615,71 @@ if (POSTGRES_URL) {
         'the tail window must admit only real-numbered rows under the null-last DESC policy; a null-event_seq row reaching the merged array (status "null-tail") means the tail window wrongly admitted it ahead of a real row'
       );
       assert.equal(summary.event_count, NUMBERED_COUNT + 5);
+    });
+  });
+  test("status-only run page keeps the original page and uses bounded recent discovery", async () => {
+    await withTempDb(async (url) => {
+      await initPostgresStorage({ backend: "postgres", databaseUrl: url });
+      const pool = getPostgresPool();
+      await pool.query(`INSERT INTO spine_events
+        (event_id, event_type, occurred_at, recorded_at, scenario_id, trace_id, actor_type, actor_id,
+         object_type, object_id, status, run_id, source_kind, source_id, data_json, version)
+        SELECT 'finished-' || n, 'run.completed', to_char(timestamp '2026-01-01' + n * interval '1 second', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), to_char(timestamp '2026-01-01' + n * interval '1 second', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+          'scn', 'trace', 'runtime', 'test', 'run', 'finished-' || n, 'succeeded', 'finished-' || n,
+          'connector', CASE WHEN n % 2 = 0 THEN 'one' ELSE 'two' END, '{}'::jsonb, '1'
+        FROM generate_series(1, 20000) n`);
+      await pool.query(`INSERT INTO spine_events
+        (event_id, event_type, occurred_at, recorded_at, scenario_id, trace_id, actor_type, actor_id,
+         object_type, object_id, status, run_id, source_kind, source_id, data_json, version)
+        SELECT id, type, at, at, 'scn', 'trace', 'runtime', 'test', 'run', id, status, id,
+          'connector', source, '{}'::jsonb, '1'
+        FROM (VALUES
+          ('live', 'run.started', '2026-06-05T00:00:00Z', 'started', 'one'),
+          ('orphan', 'run.started', '2026-06-04T00:00:00Z', 'started', 'two'),
+          ('abandoned', 'run.abandoned', '2026-06-03T00:00:00Z', 'failed', 'one'),
+          ('failed', 'run.failed', '2026-06-02T00:00:00Z', 'failed', 'two'),
+          ('partial', 'run.progress', '2026-06-01T00:00:00Z', 'in_progress', 'two')
+        ) AS events(id, type, at, status, source)`);
+      await pool.query(`INSERT INTO controller_active_runs
+        (connector_instance_id, connector_id, run_id, trace_id, scenario_id, started_at)
+        VALUES ('instance', 'one', 'live', 'trace', 'scn', '2026-06-05T00:00:00Z')`);
+      const expected = await postgresListSpineCorrelations("run", { limit: 4, sourceKind: "connector", status: "in_progress" });
+      await pool.query("ANALYZE spine_events");
+      if (process.env.PDPP_EXPLAIN_LIVE_RUNS) {
+        for (const query of [
+          "SELECT run_id AS id, MIN(occurred_at), MAX(occurred_at) AS last_at, COUNT(*) FROM spine_events WHERE run_id IS NOT NULL GROUP BY run_id ORDER BY last_at DESC, id ASC LIMIT 101",
+          "SELECT run_id AS id, occurred_at, event_seq FROM spine_events WHERE run_id IS NOT NULL ORDER BY occurred_at DESC, event_seq DESC LIMIT 2020",
+          `SELECT run_id AS id, MIN(occurred_at), MAX(occurred_at), COUNT(*) FROM spine_events WHERE run_id = ANY(ARRAY['live','orphan','abandoned','failed','partial']) GROUP BY run_id`,
+        ]) {
+          // biome-ignore lint/performance/noAwaitInLoops: the plans are measured sequentially.
+          const plan = await pool.query(`EXPLAIN (ANALYZE, BUFFERS) ${query}`);
+          process.stdout.write(`${plan.rows.map((row: Record<string, string>) => row["QUERY PLAN"]).join("\n")}\n`);
+        }
+      }
+      const original = pool.query.bind(pool);
+      const sql: string[] = [];
+      pool.query = ((query: string, ...args: unknown[]) => {
+        sql.push(query);
+        return (original as (...params: unknown[]) => unknown)(query, ...args);
+      }) as typeof pool.query;
+      try {
+        const actual = await postgresListSpineCorrelations("run", { limit: 4, status: "in_progress" });
+        assert.deepEqual(actual, expected);
+        assert.deepEqual(actual.summaries.map((summary) => summary.id), ["live"]);
+        assert.equal(actual.hasMore, true);
+        assert.ok(sql.some((query) => query.includes("ORDER BY occurred_at DESC, event_seq DESC")), "must use recent event discovery");
+        await pool.query(`UPDATE spine_events SET occurred_at = '2026-06-05T00:00:00Z' WHERE run_id IN ('live', 'orphan', 'abandoned', 'failed', 'partial')`);
+        const tiedExpected = await postgresListSpineCorrelations("run", { limit: 2, sourceKind: "connector", status: "in_progress" });
+        assert.deepEqual(await postgresListSpineCorrelations("run", { limit: 2, status: "in_progress" }), tiedExpected);
+        await pool.query('ALTER TABLE spine_events ALTER COLUMN event_seq DROP NOT NULL');
+        await pool.query(`UPDATE spine_events SET event_seq = NULL WHERE run_id = 'live'`);
+        const nullExpected = await postgresListSpineCorrelations("run", { limit: 2, sourceKind: "connector", status: "in_progress" });
+        sql.length = 0;
+        assert.deepEqual(await postgresListSpineCorrelations("run", { limit: 2, status: "in_progress" }), nullExpected);
+        assert.ok(sql.some((query) => query.includes("GROUP BY run_id") && !query.includes(" IN (")), "null sequence falls back to the original aggregate");
+      } finally {
+        pool.query = original as typeof pool.query;
+      }
     });
   });
 } else {

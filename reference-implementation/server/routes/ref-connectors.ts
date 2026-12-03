@@ -52,6 +52,11 @@ import { ownDataOwner, type ReadAuthority } from "../read-authority.ts";
 import { foreignConnectionAsUnknown } from "../stores/connector-instance-store.ts";
 import type { FleetHealthVerdict } from "../fleet-health.ts";
 import type { CredentialStateChange } from "../stores/connector-instance-credential-store.ts";
+import {
+  getDefaultConnectorDetailGapStore,
+  type createPostgresConnectorDetailGapStore,
+  TERMINAL_REQUEUE_REASON_ALLOWLIST,
+} from "../stores/connector-detail-gap-store.ts";
 import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract.ts";
 import { assertRemoteControlSupported } from "./_route-contract.ts";
 
@@ -262,13 +267,21 @@ export interface MountRefConnectorsContext {
     connectorInstanceId: string;
     ownerSubjectId: string;
   }) => Promise<boolean>;
+  prepareManualImportRun?: (input: {
+    connectionId: string;
+    ownerSubjectId: string;
+    setId?: string | undefined;
+  }) => Promise<{ runId: string; start: boolean } | null>;
+  undoManualImportRun?: (connectionId: string, runId: string) => Promise<void>;
   runNow: (
     connectorId: string,
     options: {
       connectorInstanceId?: string | null;
       force?: boolean;
       fullRefresh?: boolean;
+      manualImport?: boolean;
       runAdmission?: RunAdmission;
+      runId?: string;
       resources?: Readonly<Record<string, readonly string[]>>;
     }
   ) => Promise<unknown>;
@@ -544,6 +557,24 @@ export function mountRefConnectorsList(app: AppLike, ctx: MountRefConnectorsCont
       }
     }
   );
+}
+
+export function mountRefConnectorManifests(
+  app: AppLike,
+  ctx: Pick<MountRefConnectorsContext, "handleError" | "requireOwnerSession"> & {
+    listRegisteredConnectorManifests: () => Promise<{
+      data: readonly Record<string, unknown>[];
+      unreadable_connector_ids: readonly string[];
+    }>;
+  }
+): void {
+  app.get("/_ref/connector-manifests", ctx.requireOwnerSession, async (_req: RouteRequest, res: RouteResponse) => {
+    try {
+      res.json({ object: "list", ...(await ctx.listRegisteredConnectorManifests()) });
+    } catch (err) {
+      ctx.handleError(res, err);
+    }
+  });
 }
 
 /**
@@ -936,6 +967,9 @@ async function executeRunNow(
     ownerSubjectId: string | null;
     runAdmission: RunAdmission;
     tombstoneCleared?: boolean;
+    retryOlderItems?: boolean;
+    importSetId?: string | undefined;
+    usePendingImportSet?: boolean;
   }
 ): Promise<void> {
   assertRemoteControlSupported(namespace);
@@ -944,14 +978,53 @@ async function executeRunNow(
   // the console surface and the owner-bearer surface agree on what the flag
   // means. Strict `=== true`, so an ordinary run is unaffected.
   const fullRefresh = (req.body as Record<string, unknown> | null | undefined)?.full_refresh === true;
-  const started = await ctx.runNow(namespace.connectorId, {
-    connectorInstanceId: namespace.connectorInstanceId,
-    force: audit.force,
-    fullRefresh,
-    ...(audit.ownerSubjectId ? { ownerSubjectId: audit.ownerSubjectId } : {}),
-    ...(audit.runAdmission === "collection" ? {} : { runAdmission: audit.runAdmission }),
-    ...(resources ? { resources } : {}),
-  });
+  if (audit.retryOlderItems) {
+    const store = getDefaultConnectorDetailGapStore() as ReturnType<typeof createPostgresConnectorDetailGapStore>;
+    try {
+      for (const reason of TERMINAL_REQUEUE_REASON_ALLOWLIST) {
+        // biome-ignore lint/performance/noAwaitInLoops: complete each scoped write before starting the next, including on partial failure.
+        await store.requeueQuarantinedTerminalGapsForConnectorInstance(
+          namespace.connectorId,
+          namespace.connectorInstanceId,
+          { reason }
+        );
+      }
+    } finally {
+      // The requeue is durable even if a concurrent run wins run admission.
+      ctx.invalidateConnectorSummariesCache?.();
+    }
+  }
+  const importRun =
+    audit.usePendingImportSet && audit.ownerSubjectId && ctx.prepareManualImportRun
+      ? await ctx.prepareManualImportRun({
+          connectionId: namespace.connectorInstanceId,
+          ownerSubjectId: audit.ownerSubjectId,
+          setId: audit.importSetId,
+        })
+      : null;
+  if (audit.importSetId && !importRun) {
+    ctx.pdppError(res, 404, "manual_upload_artifact_not_found", "This import is unavailable for this source.");
+    return;
+  }
+  if (importRun && !importRun.start) {
+    res.status(202).json({ run_id: importRun.runId });
+    return;
+  }
+  let started: unknown;
+  try {
+    started = await ctx.runNow(namespace.connectorId, {
+      connectorInstanceId: namespace.connectorInstanceId,
+      force: audit.force,
+      fullRefresh,
+      ...(audit.ownerSubjectId ? { ownerSubjectId: audit.ownerSubjectId } : {}),
+      ...(audit.runAdmission === "collection" ? {} : { runAdmission: audit.runAdmission }),
+      ...(resources ? { resources } : {}),
+      ...(importRun ? { runId: importRun.runId, manualImport: true } : {}),
+    });
+  } catch (err) {
+    if (importRun) await ctx.undoManualImportRun?.(namespace.connectorInstanceId, importRun.runId);
+    throw err;
+  }
   ctx.invalidateConnectorSummariesCache?.();
   // Scoped, awaited dirty marking: starting a run is a run-lifecycle event
   // that changes this connection's last-run evidence. Instance id known.
@@ -1070,12 +1143,16 @@ export function mountRefConnectionRun(app: AppLike, ctx: MountRefConnectorsConte
         });
         connectionId = namespace.connectorInstanceId;
         connectorKey = ctx.canonicalConnectorKey(namespace.connectorId) ?? namespace.connectorId;
+        const importSetId = (req.body as Record<string, unknown> | null | undefined)?.import_set_id;
         await executeRunNow(ctx, req, res, namespace, {
           connectionId,
           connectorKey,
           force,
           ownerSubjectId,
           runAdmission,
+          importSetId: typeof importSetId === "string" ? importSetId : undefined,
+          usePendingImportSet: runAdmission === "setup",
+          retryOlderItems: (req.body as Record<string, unknown> | null | undefined)?.retry_older_items === true,
         });
       } catch (err) {
         await emitConnectionControlAudit(ctx, res, {

@@ -1,0 +1,89 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+"use client";
+
+import Link from "next/link";
+import { createContext, useContext, useState, type ReactNode } from "react";
+import type { NeedKind } from "../lib/need-groups.ts";
+import { Button, buttonClass } from "./button.tsx";
+import { Row, RowGroup } from "./row.tsx";
+
+type NeedItem = { id: string; row: ReactNode };
+export type NeedEntry = (NeedItem & { hasAction: boolean }) | {
+  id: string;
+  kind: NeedKind;
+  name: string;
+  names: string;
+  note?: string | null;
+  items: readonly NeedItem[];
+};
+
+const PrimaryNeed = createContext(false);
+
+function needActionTone(primary: boolean) {
+  return primary ? "filled" : "outlined";
+}
+
+export function useNeedActionTone() {
+  return needActionTone(useContext(PrimaryNeed));
+}
+
+export function NeedActionLink({ href, children, label }: { href: string; children: ReactNode; label?: string }) {
+  const tone = useNeedActionTone();
+  return <Link aria-label={label} className={`${buttonClass({ tone })} rr-g-need-action`} href={href}>{children}</Link>;
+}
+
+export function NeedListRow({ children, sourceId, menu = false }: {
+  children: ReactNode;
+  sourceId?: string;
+  menu?: boolean;
+}) {
+  return <li className="rr-g-need-row" data-menu={menu ? "" : undefined} data-source-row={sourceId}>{children}</li>;
+}
+
+/** One filled action, and at most one group open. Expanded rows keep their own actions. */
+export function NeedsYou({ entries, label, id, children }: {
+  entries: readonly NeedEntry[];
+  label: string;
+  id?: string;
+  children?: ReactNode;
+}) {
+  const [open, setOpen] = useState<string | null>(null);
+  const firstAction = entries.findIndex((entry) => "row" in entry ? entry.hasAction : true);
+  return (
+    <div className="rr-g-needs">
+      <RowGroup id={id} label={label}>
+        {entries.length > 0 ? (
+          <ul className="rr-g-needs-list">
+            {entries.map((entry, index) => {
+              if ("row" in entry) {
+                return <PrimaryNeed.Provider key={entry.id} value={index === firstAction}>{entry.row}</PrimaryNeed.Provider>;
+              }
+              const expanded = open === entry.id;
+              const toggle = () => setOpen(expanded ? null : entry.id);
+              const actionLabel = expanded ? "Hide" : entry.kind === "collector" ? "Check your devices" : "Review";
+              return (
+                <li data-need-kind={entry.kind} key={entry.id}>
+                  <Row
+                    action={<Button aria-expanded={expanded} aria-label={`${actionLabel} ${entry.name}`} onClick={toggle} tone={needActionTone(index === firstAction)} type="button">{actionLabel}</Button>}
+                    expanded={expanded}
+                    name={entry.name}
+                    onClick={toggle}
+                    second={<>{entry.names}{entry.note ? <span className="rr-g-need-note">{entry.note}</span> : null}</>}
+                  >
+                    {expanded ? (
+                      <ul className="rr-g-needs-list">
+                        {entry.items.map((item) => <PrimaryNeed.Provider key={item.id} value={false}>{item.row}</PrimaryNeed.Provider>)}
+                      </ul>
+                    ) : null}
+                  </Row>
+                </li>
+              );
+            })}
+          </ul>
+        ) : null}
+        {children}
+      </RowGroup>
+    </div>
+  );
+}

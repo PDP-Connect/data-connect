@@ -112,8 +112,13 @@ test("on the managed desktop the owner-set marker decides", async () => {
     "pdpp-reference-implementation/owner-password-owner-set"
   )
   const dir = await mkdtemp(join(tmpdir(), "owner-set-"))
-  const saved = { host: process.env.PDPP_MANAGED_DESKTOP_HOST, dir: process.env.PDPP_DATA_DIR }
+  const saved = {
+    host: process.env.PDPP_MANAGED_DESKTOP_HOST,
+    source: process.env.PDPP_OWNER_PASSWORD_SOURCE,
+    dir: process.env.PDPP_DATA_DIR,
+  }
   process.env.PDPP_MANAGED_DESKTOP_HOST = "1"
+  process.env.PDPP_OWNER_PASSWORD_SOURCE = "desktop_generated"
   process.env.PDPP_DATA_DIR = dir
   const { loadOwnerPasswordSet } = await loadOwnerPasswordData()
   try {
@@ -121,7 +126,11 @@ test("on the managed desktop the owner-set marker decides", async () => {
     await writeFile(join(dir, OWNER_PASSWORD_OWNER_SET_MARKER_FILE), JSON.stringify({ version: 1 }))
     assert.equal(await loadOwnerPasswordSet(), true)
   } finally {
-    for (const [name, value] of [["PDPP_MANAGED_DESKTOP_HOST", saved.host], ["PDPP_DATA_DIR", saved.dir]] as const) {
+    for (const [name, value] of [
+      ["PDPP_MANAGED_DESKTOP_HOST", saved.host],
+      ["PDPP_OWNER_PASSWORD_SOURCE", saved.source],
+      ["PDPP_DATA_DIR", saved.dir],
+    ] as const) {
       if (value === undefined) delete process.env[name]
       else process.env[name] = value
     }

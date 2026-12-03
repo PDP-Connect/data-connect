@@ -1,0 +1,1092 @@
+/*
+ * Copyright The PDP-Connect Contributors
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   GRAMMAR — the few shapes every page is made of
+   apps/console/src/styles/grammar.css
+
+   The look (colours, type, corners) lives in ink-carbon.css. This sheet
+   draws the shapes that use it, so a page file supplies content only:
+     .rr-g-page    ListPage / ThingPage / TaskPage / CheckPage (page-kinds.tsx)
+     .rr-g-group   RowGroup (row.tsx)
+     .rr-g-row     Row, EmptyRows (row.tsx)
+     .rr-g-state   StateMark (state-mark.tsx)
+     .rr-g-copy    CopyField (copy-field.tsx)
+     .pdpp-btn     the two button sizes, for every button in the console
+   Every size here is a role token from grammar-tokens.css; this sheet holds no
+   raw size, weight or colour of its own (grammar.invariants.test.ts).
+   Unlayered on purpose: it must win over page utilities and the brand sheet.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+/* ─── Page: head, margins, groups, foot ─────────────────────────────── */
+.rr-g-page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  width: 100%;
+  min-width: 0;
+  max-width: var(--page-width);
+  margin-inline: auto;
+}
+/* Every page kind starts its column at the same left edge. A task or a document keeps its narrower
+   measure on its own parts, so it never moves the column's origin. */
+.rr-g-page[data-page-kind="task"] > *,
+.rr-g-page[data-page-kind="task"] > .rr-g-page__scroll > * {
+  max-width: var(--page-width-task);
+}
+.rr-g-page[data-page-kind="document"] > * {
+  max-width: var(--page-width-reading);
+}
+.rr-g-page[data-wide] {
+  max-width: none;
+}
+/* A page that fills the window (Chat): the shell's scroller stops scrolling, the page takes its height,
+   and the body takes what the head leaves, so a thread can scroll above a message box pinned at the foot. */
+.rr-content:has(> .rr-g-page[data-fill]) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding-bottom: 0;
+}
+.rr-g-page[data-fill] {
+  flex: 1;
+  min-height: 0;
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.rr-g-page[data-fill] > .rr-g-page__body {
+  min-height: 0;
+  grid-template-rows: minmax(0, 1fr);
+}
+/* A technical page sets raw values (ids, JSON, logs) in monospace at the second-text size. */
+.rr-g-page[data-page-kind="technical"] :is(code, pre, kbd) {
+  font-family: var(--font-mono);
+  font-size: var(--text-second);
+}
+.rr-g-page[data-page-kind="technical"] pre {
+  margin: 0;
+  padding: var(--pad-block);
+  overflow-x: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--muted);
+  border-radius: var(--radius-control);
+}
+/* Prose on a document page: a heading per part, paragraphs at row size. */
+.rr-g-prose {
+  display: grid;
+  gap: var(--gap-stack);
+  font-size: var(--text-row);
+  line-height: var(--leading-state);
+  color: var(--foreground);
+}
+.rr-g-prose :is(h2) {
+  margin: var(--prose-head-gap) 0 0;
+  font-size: var(--text-state);
+  font-weight: var(--weight-title);
+  line-height: var(--leading-state);
+}
+.rr-g-prose p {
+  margin: 0;
+}
+.rr-g-page__head {
+  display: grid;
+  gap: var(--head-gap);
+  min-width: 0;
+}
+.rr-g-page__trail {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gap-tight);
+  margin: 0;
+  font-size: var(--text-crumb);
+  line-height: var(--leading-second);
+  color: var(--foreground-faint);
+}
+.rr-g-page__trail a {
+  color: inherit;
+  text-underline-offset: var(--underline-offset-tight);
+}
+@media (hover: hover) and (pointer: fine) {
+.rr-g-page__trail a:hover {
+  color: var(--foreground);
+  text-decoration: underline;
+}
+}
+.rr-g-page__title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap-stack);
+  min-width: 0;
+}
+.rr-g-page__name {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-stack);
+  min-width: 0;
+}
+.rr-g-page__mark {
+  display: inline-flex;
+  flex: none;
+  width: var(--thing-mark);
+  height: var(--thing-mark);
+}
+.rr-g-page__mark > * {
+  width: 100%;
+  height: 100%;
+}
+.rr-g-page__title {
+  margin: 0;
+  min-width: 0;
+  /* A title is at most two lines; a record titled by its first sentence ends in an ellipsis. */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font-size: var(--text-title);
+  font-weight: var(--weight-title);
+  line-height: var(--leading-title);
+  letter-spacing: var(--title-tracking);
+  color: var(--foreground);
+}
+.rr-g-page__count {
+  margin-left: var(--gap-inline);
+  font-size: var(--text-second);
+  font-weight: var(--weight-plain);
+  letter-spacing: 0;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted-foreground);
+}
+.rr-g-page__intro {
+  margin: 0;
+  max-width: var(--prose-width);
+  font-size: var(--text-intro);
+  line-height: var(--leading-row);
+  color: var(--muted-foreground);
+}
+.rr-g-page__state {
+  margin: 0;
+  display: flex;
+  /* The state sentence, then its one action under it, never beside it. */
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--gap-inline) var(--gap-form);
+  font-size: var(--text-state);
+  line-height: var(--leading-state);
+  color: var(--foreground);
+}
+/* A Check page's verdict when the page body draws it (it is computed where the checks run):
+   it sits under the head like the state line. */
+.rr-g-verdict {
+  margin: 0;
+  font-size: var(--text-state);
+  line-height: var(--leading-state);
+  color: var(--foreground);
+}
+.rr-g-page__body > .rr-g-verdict:first-child {
+  margin-top: calc(var(--head-gap) - var(--group-gap));
+}
+.rr-g-page__body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: var(--group-gap);
+  min-width: 0;
+  margin-top: var(--group-gap);
+}
+.rr-g-page__body > * {
+  min-width: 0;
+}
+/* biome-ignore lint/correctness/noUnknownFunction: Tailwind v4 resolves theme() during processing. */
+@media (min-width: theme(--breakpoint-sm)) {
+  .rr-g-label-value-grid {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+}
+.rr-g-auto-grid {
+  grid-template-columns: auto 1fr;
+}
+.rr-g-wrap-anywhere {
+  overflow-wrap: anywhere;
+}
+.rr-g-text-body {
+  font-size: var(--text-copy-body);
+  font-weight: var(--weight-copy-body);
+  line-height: var(--leading-copy-body);
+}
+.rr-g-text-small {
+  font-size: var(--text-copy-small);
+  font-weight: var(--weight-copy-small);
+  line-height: var(--leading-copy-small);
+}
+.rr-g-copy-body .pdpp-caption {
+  font-size: var(--text-body);
+  font-weight: var(--text-body--font-weight);
+  line-height: var(--text-body--line-height);
+}
+/* An empty slot (a portal target, a section that rendered nothing) takes no gap. */
+.rr-g-page__body > :empty {
+  display: none;
+}
+/* A Task's one filled button, last. Full width only on a phone. */
+.rr-g-page__submit {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gap-stack);
+  margin-top: var(--group-gap);
+}
+.rr-g-page:has(> .rr-g-page__scroll) {
+  min-height: 0;
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+.rr-g-page[data-page-kind="task"] > .rr-g-page__scroll {
+  display: grid;
+  align-content: start;
+  min-width: 0;
+  min-height: 0;
+  max-width: none;
+  overflow-y: auto;
+  scroll-padding-block: var(--pad-block);
+}
+.rr-g-page__submit[data-sticky] {
+  margin-top: 0;
+  padding-block: var(--pad-block) var(--pad-sticky-end);
+  background: var(--background);
+  border-top: var(--hairline) solid var(--border);
+}
+/* A block in the submit slot (a confirm sentence and its buttons) takes the full line; buttons keep their label width. */
+.rr-g-page__submit > :not(.pdpp-btn, a, button) {
+  min-width: 0;
+  flex: 1 1 100%;
+}
+@media (max-width: 560px) {
+  .rr-g-page__submit > .pdpp-btn:not(.pdpp-btn--ghost):not(.pdpp-btn--destructive) {
+    flex: 1 1 100%;
+  }
+}
+.rr-g-page__foot {
+  margin-top: var(--group-gap);
+}
+/* The link is TechnicalDetailsLink; the foot owns the space above it. */
+.rr-g-page__foot > a {
+  margin-top: 0;
+}
+
+/* A word about the whole page ("Experimental"), on its own small line above the title. */
+.rr-g-tag {
+  display: flex;
+  width: fit-content;
+  margin-bottom: var(--gap-label);
+  padding: var(--hairline) var(--gap-inline);
+  font-size: var(--text-second);
+  font-weight: var(--weight-label);
+  line-height: var(--leading-second);
+  letter-spacing: 0;
+  color: var(--muted-foreground);
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--pill);
+}
+
+/* Technical details folded at the foot: ids and raw answers nobody acts on. */
+.rr-g-technical > summary {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--touch-min);
+  font-size: var(--text-second);
+  color: var(--muted-foreground);
+  text-decoration: underline;
+  text-underline-offset: var(--underline-offset);
+  cursor: pointer;
+}
+.rr-g-technical[open] > summary {
+  margin-bottom: var(--gap-stack);
+}
+
+/* Line icons from the bundled set: 16px, third text colour (GRAMMAR.md 9). */
+.rr-g-icon {
+  width: var(--icon);
+  height: var(--icon);
+  flex: none;
+  color: var(--foreground-faint);
+}
+
+/* A wrapper that only carries data attributes: it takes no box of its own. */
+.rr-g-contents {
+  display: contents;
+}
+
+/* Two columns on a wide screen (Home: what needs you and the sources, then the apps); one on a phone. */
+.rr-g-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--group-gap);
+}
+@media (min-width: 860px) {
+  .rr-g-split {
+    grid-template-columns: minmax(0, 1fr) var(--aside-width);
+  }
+  /* The head's action belongs to the main column, so it ends at that column's right edge. */
+  .rr-g-page:has(.rr-g-split) .rr-g-page__title-row {
+    max-width: calc(100% - var(--aside-width) - var(--group-gap));
+  }
+}
+
+/* ─── Group of rows ──────────────────────────────────────────────────── */
+.rr-g-group {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  scroll-margin-top: var(--anchor-offset);
+}
+/* Groups inside a wrapper that is not the page body (a pager) keep the same space between them. */
+:not(.rr-g-page__body) > .rr-g-group + .rr-g-group {
+  margin-top: var(--group-gap);
+}
+.rr-g-group__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--gap-label) var(--gap-form);
+  margin-bottom: var(--gap-label);
+}
+.rr-g-group__label {
+  margin: 0;
+  font-size: var(--text-label);
+  font-weight: var(--weight-label);
+  line-height: var(--leading-second);
+  color: var(--muted-foreground);
+}
+.rr-g-group__note {
+  margin: 0 0 var(--gap-label);
+  max-width: var(--prose-width);
+  font-size: var(--text-second);
+  line-height: var(--leading-second);
+  color: var(--muted-foreground);
+}
+.rr-g-group__body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+}
+/* Prose, forms and stacks inside a group keep the row rhythm. A plain wrapper (a div around a
+   row) takes no space of its own. */
+.rr-g-group__body > :where(p, form, dl, pre, nav, .rr-g-stack, [role="status"], [role="alert"]) {
+  margin: 0;
+  padding-block: var(--pad-block);
+  font-size: var(--text-row);
+  line-height: var(--leading-row);
+}
+.rr-g-group__body > * + *,
+.rr-g-row + .rr-g-row,
+.rr-g-row__more + .rr-g-row {
+  border-top: var(--hairline) solid var(--border);
+}
+
+/* Content roles inside a group or under an opened row: a stack, a second-text line, a value. */
+.rr-g-stack {
+  display: grid;
+  gap: var(--gap-stack);
+  max-width: var(--prose-width);
+  min-width: 0;
+}
+.rr-g-stack > * {
+  margin: 0;
+}
+/* A button is the width of its label, also in a stack or a form. */
+:is(.rr-g-stack, .rr-g-form) > .pdpp-btn {
+  justify-self: start;
+}
+.rr-g-second {
+  margin: 0;
+  font-size: var(--text-second);
+  line-height: var(--leading-second);
+  color: var(--muted-foreground);
+}
+/* A value shown once to be kept (a recovery code, a password): monospace, wrapped, selectable. */
+.rr-g-code {
+  margin: 0;
+  padding: var(--field-pad-block) var(--field-pad-inline);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  font-family: var(--font-mono);
+  font-size: var(--text-row);
+  color: var(--foreground);
+  background: var(--muted);
+  border-radius: var(--radius-control);
+}
+.rr-g-value {
+  font-variant-numeric: tabular-nums;
+  color: var(--foreground);
+}
+
+/* Buttons side by side: a confirm's Remove and Cancel, a field and its Save. */
+.rr-g-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gap-inline);
+}
+
+/* A line of quiet links (About's resources). */
+.rr-g-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gap-inline) var(--gap-form);
+}
+.rr-g-links a {
+  font-size: var(--text-second);
+  color: var(--foreground);
+  text-decoration: underline;
+  text-underline-offset: var(--underline-offset);
+}
+
+/* ─── Row ────────────────────────────────────────────────────────────── */
+/* What a row opened (a confirm, a field, its own rows), right under it, with no hairline between. */
+.rr-g-row__more {
+  min-width: 0;
+  padding: 0 0 var(--row-more-pad);
+  font-size: var(--text-row);
+}
+.rr-g-group__body > .rr-g-row__more {
+  border-top: 0;
+}
+/* Keep the account in “and 2 more” readable on a narrow screen. */
+.rr-g-row__more > .rr-g-second {
+  display: block;
+  overflow-wrap: anywhere;
+}
+/* Under a row with a mark, what it opened starts where the name starts. */
+.rr-g-row[data-mark] + .rr-g-row__more {
+  padding-left: calc(var(--row-mark) + var(--row-gap));
+}
+/* The trailing item sits on the row's first line, at the right; the name takes the rest. A row never
+   gets a second line holding only a button: an action whose label does not fit beside the name is a
+   link row (the action lives on the page it opens) or has a shorter label (GRAMMAR.md 3). */
+.rr-g-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: var(--row-gap);
+  min-height: var(--row-min);
+  padding-block: var(--row-pad);
+  color: inherit;
+  text-decoration: none;
+}
+.rr-g-row[data-mark] {
+  grid-template-columns: var(--row-mark) minmax(0, 1fr) auto;
+}
+@media (hover: hover) and (pointer: fine) {
+a.rr-g-row:hover,
+button.rr-g-row:hover {
+  background: linear-gradient(var(--muted), var(--muted)) no-repeat center / calc(100% + 2 * var(--gap-inline)) 100%;
+}
+}
+.rr-g-row.rr-g-row--split {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  column-gap: var(--row-gap);
+  padding-block: 0;
+}
+.rr-g-row--split > .rr-g-row {
+  position: static;
+  flex: 1;
+  min-width: 0;
+}
+.rr-g-row--split > .rr-g-row::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.rr-g-row__action {
+  position: relative;
+  pointer-events: none;
+  flex: none;
+  padding-block: var(--row-pad);
+}
+.rr-g-row__action > * {
+  pointer-events: auto;
+}
+@media (hover: hover) and (pointer: fine) {
+.rr-g-row--split:hover {
+  background: linear-gradient(var(--muted), var(--muted)) no-repeat center / calc(100% + 2 * var(--gap-inline)) 100%;
+}
+.rr-g-row--split > .rr-g-row:hover {
+  background: transparent;
+}
+}
+a.rr-g-row:focus-visible,
+button.rr-g-row:focus-visible {
+}
+button.rr-g-row {
+  width: 100%;
+  font: inherit;
+  text-align: start;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+.rr-g-row__mark {
+  display: inline-flex;
+  width: var(--row-mark);
+  height: var(--row-mark);
+}
+.rr-g-row__mark > * {
+  width: 100%;
+  height: 100%;
+}
+.rr-g-row__text {
+  display: grid;
+  min-width: 0;
+}
+.rr-g-row__name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--text-row);
+  font-weight: var(--weight-name);
+  line-height: var(--leading-row);
+  color: var(--foreground);
+}
+.rr-g-row[data-tone="danger"] .rr-g-row__name {
+  color: var(--destructive);
+}
+.rr-g-row__second {
+  overflow-wrap: anywhere;
+  font-size: var(--text-second);
+  line-height: var(--leading-second);
+  color: var(--muted-foreground);
+}
+@media (min-width: 601px) {
+  .rr-g-row[data-second="one"] .rr-g-row__second {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+.rr-g-row__trail {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 0;
+  font-size: var(--text-second);
+  color: var(--muted-foreground);
+}
+.rr-g-row__time {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.rr-g-row__chevron {
+  width: var(--icon);
+  height: var(--icon);
+  color: var(--foreground-faint);
+}
+/* A switch in a row's trailing slot: a track with a knob; the sizes and colours are roles (grammar-tokens.css). */
+.rr-g-switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  width: var(--switch-track-width);
+  height: var(--switch-track-height);
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--pill);
+  background: var(--muted);
+}
+.rr-g-switch[aria-checked="true"] {
+  border-color: var(--primary);
+  background: var(--primary);
+}
+.rr-g-switch::after {
+  content: "";
+  position: absolute;
+  left: var(--switch-inset);
+  width: var(--switch-knob);
+  height: var(--switch-knob);
+  border-radius: var(--pill);
+  background: var(--background);
+  transition: transform var(--duration-press) var(--ease-enter);
+}
+.rr-g-switch[aria-checked="true"]::after {
+  transform: translateX(var(--switch-travel));
+}
+.rr-g-switch:disabled {
+  opacity: 0.6;
+}
+.rr-g-switch:focus-visible {
+  outline: var(--focus-width) solid var(--ring);
+  outline-offset: var(--focus-width);
+}
+/* A list of rows drawn as a list (ul/ol) keeps no bullets or indent of its own. */
+:is(ul, ol).rr-g-group__body {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+/* Numbered steps inside a group: plain numbers, row-size text. */
+.rr-g-steps {
+  display: grid;
+  gap: var(--gap-tight);
+  margin: 0;
+  padding-left: var(--steps-indent);
+  list-style: decimal;
+  font-size: var(--text-row);
+}
+
+/* A small text action inside a row's second line ("Change"): it is not a button on a line of its own. */
+.rr-g-inline {
+  padding: 0;
+  font: inherit;
+  color: var(--primary);
+  cursor: pointer;
+  background: none;
+  border: 0;
+  text-underline-offset: var(--underline-offset-tight);
+}
+@media (hover: hover) and (pointer: fine) {
+.rr-g-inline:hover {
+  text-decoration: underline;
+}
+}
+
+/* The add row of an empty or open list: "+ Create a token". */
+.rr-g-row--add .rr-g-row__name {
+  color: var(--primary);
+}
+/* The muted line that says what will appear here. */
+.rr-g-empty {
+  display: flex;
+  align-items: center;
+  min-height: var(--row-min);
+  margin: 0;
+  padding-block: 0;
+  line-height: var(--leading-row);
+  font-size: var(--text-row);
+  color: var(--muted-foreground);
+}
+
+/* ─── Form: fields, then the submit right under them ─────────────────── */
+.rr-g-form {
+  display: grid;
+  gap: var(--gap-form);
+  max-width: var(--form-width);
+  min-width: 0;
+}
+.rr-g-field.pdpp-field {
+  display: grid;
+  gap: var(--gap-tight);
+  min-width: 0;
+}
+.rr-g-field > .pdpp-field__label {
+  font-size: var(--text-label);
+  font-weight: var(--weight-label);
+  line-height: var(--leading-second);
+  color: var(--foreground);
+}
+/* The control inside a Field: a plain input, select or textarea, or the brand IcInput, drawn alike. */
+.rr-g-field :is(input:not([type="checkbox"], [type="radio"], [type="hidden"]), select, textarea) {
+  width: 100%;
+  min-height: var(--field-height);
+  padding: var(--field-pad-block) var(--field-pad-inline);
+  font: inherit;
+  font-size: var(--text-row);
+  color: var(--foreground);
+  background: var(--background);
+  border: var(--hairline) solid var(--control-border);
+  border-radius: var(--radius-control);
+}
+.rr-g-field :is(input, select, textarea):focus-visible {
+}
+.rr-g-field :is(input, textarea)::placeholder {
+  color: var(--foreground-faint);
+}
+.rr-g-field input[type="number"] {
+  max-width: var(--field-number-width);
+}
+.rr-g-field input[type="file"] {
+  padding-block: var(--copy-pad);
+}
+/* A field cannot carry the invisible 44px hit area a button has, so on a touch screen it is drawn 44px. */
+@media (pointer: coarse) {
+  .rr-g-field :is(input:not([type="checkbox"], [type="radio"], [type="hidden"]), select) {
+    min-height: var(--touch-min);
+  }
+}
+.rr-g-field > .pdpp-field__hint {
+  display: block;
+  margin: 0;
+  font-size: var(--text-second);
+  line-height: var(--leading-second);
+  color: var(--muted-foreground);
+}
+.rr-g-form__submit {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gap-inline);
+  margin-top: calc(-1 * var(--gap-label));
+}
+/* A checkbox field: the box and its sentence on one line. */
+.rr-g-check {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--gap-check);
+  font-size: var(--text-row);
+}
+
+/* ─── State mark: a dot, then the words ─────────────────────────────── */
+.rr-g-state {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--gap-tight);
+  font-variant-numeric: tabular-nums;
+  color: var(--muted-foreground);
+}
+.rr-g-state__dot {
+  flex: none;
+  width: var(--state-dot);
+  height: var(--state-dot);
+  border-radius: 50%;
+  background: currentColor;
+  transform: translateY(calc(-1 * var(--hairline)));
+}
+.rr-g-state[data-tone="attention"] {
+  font-weight: var(--weight-emphasis);
+  color: var(--attention);
+}
+.rr-g-state[data-tone="accent"] {
+  color: var(--primary);
+}
+.rr-g-state[data-tone="danger"] {
+  font-weight: var(--weight-emphasis);
+  color: var(--destructive);
+}
+
+/* ─── Copy field ─────────────────────────────────────────────────────── */
+.rr-g-copywrap {
+  display: grid;
+  gap: var(--gap-label);
+  min-width: 0;
+}
+.rr-g-copy:focus-within {
+}
+.rr-g-copy {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-inline);
+  min-width: 0;
+  min-height: var(--button-large);
+  padding: var(--copy-pad) var(--copy-pad) var(--copy-pad) var(--field-pad-inline);
+  background: var(--background);
+  border: var(--hairline) solid var(--control-border);
+  border-radius: var(--radius-control);
+}
+.rr-g-copy__value {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  font-family: inherit;
+  background: transparent;
+  border: 0;
+  outline: none;
+  text-overflow: ellipsis;
+  font-size: var(--text-row);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--foreground);
+}
+/* A long value (a command) wraps inside the field rather than widening the page. */
+code.rr-g-copy__value {
+  font-family: var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 600px) {
+  .rr-g-copy {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .rr-g-copy__value {
+    max-width: 100%;
+  }
+}
+.rr-g-copy__button {
+  flex: none;
+  min-height: var(--copy-button);
+  padding: 0 var(--select-pad);
+  font: inherit;
+  font-size: var(--text-second);
+  font-weight: var(--weight-label);
+  color: var(--foreground);
+  cursor: pointer;
+  background: transparent;
+  border: var(--hairline) solid var(--control-border);
+  border-radius: var(--radius-control);
+}
+@media (hover: hover) and (pointer: fine) {
+.rr-g-copy__button:hover {
+  background: var(--muted);
+}
+}
+.rr-g-copy__status {
+  font-size: var(--text-second);
+  color: var(--muted-foreground);
+}
+
+/* ─── Buttons: two sizes, one width rule ────────────────────────────── */
+/* Regular is every button; large is the single filled button of a Task page and the action of a
+   "needs you" row. `--sm` asked for a third size; it is regular now. Width is the label's. */
+.pdpp-btn,
+.pdpp-btn--sm,
+.pdpp-btn--ghost.pdpp-btn--sm {
+  min-height: var(--button-regular);
+  padding: 0 var(--button-pad);
+  font-size: var(--text-button);
+  font-weight: var(--weight-button);
+  border-radius: var(--radius-control);
+}
+/* A button that asked for the old 44px floor (`min-h-11`) draws the regular size; its press area is the
+   hit area (globals.css). */
+.pdpp-btn.min-h-11,
+[data-slot="button"].min-h-11 {
+  min-height: var(--button-regular);
+}
+.pdpp-btn--lg,
+.pdpp-btn--lg.min-h-11 {
+  min-height: var(--button-large);
+  padding: 0 var(--button-large-pad);
+  font-size: var(--text-button-large);
+  font-weight: var(--weight-button-large);
+}
+/* A line of filters over a list: selects, a date and a checkbox, each the regular button's height. */
+.rr-g-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gap-inline) var(--gap-stack);
+  min-width: 0;
+}
+.rr-g-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--gap-tight);
+  min-height: var(--button-regular);
+  font-size: var(--text-button);
+  color: var(--foreground);
+}
+.rr-g-filters .rr-g-select {
+  max-width: 100%;
+}
+/* A select beside a filter's Apply: the regular button's height. */
+.rr-g-select {
+  min-height: var(--button-regular);
+  padding: 0 var(--select-pad);
+  font: inherit;
+  font-size: var(--text-button);
+  color: var(--foreground);
+  background: var(--background);
+  border: var(--hairline) solid var(--control-border);
+  border-radius: var(--radius-control);
+}
+/* A quiet button: a text button with no box (a toggle, "Show all"); same height and press area. */
+.pdpp-btn.rr-g-btn--quiet {
+  color: var(--muted-foreground);
+  background: transparent;
+  border-color: transparent;
+}
+@media (hover: hover) and (pointer: fine) {
+.pdpp-btn.rr-g-btn--quiet:hover:not(:disabled) {
+  color: var(--foreground);
+  background: var(--muted);
+}
+}
+/* Filter chips: one height. A chip that opens a filter is a button. */
+button.rr-g-chip {
+  min-height: var(--button-regular);
+  max-width: 100%;
+  font: inherit;
+  font-size: var(--text-second);
+  font-weight: var(--weight-label);
+  color: var(--foreground);
+  cursor: pointer;
+  background: var(--background);
+}
+@media (hover: hover) and (pointer: fine) {
+button.rr-g-chip:hover {
+  background: var(--muted);
+}
+}
+button.rr-g-chip:focus-visible {
+}
+.rr-g-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--gap-tight);
+  min-height: var(--chip);
+  padding: 0 var(--chip-pad);
+  font-size: var(--text-second);
+  font-weight: var(--weight-label);
+  border: var(--hairline) solid var(--control-border);
+  border-radius: var(--pill);
+}
+
+@media (max-width: 600px) {
+  button.rr-g-chip,
+  .rr-g-copy__button {
+    min-height: var(--touch-min);
+  }
+}
+
+/* First-answer path: the shared Steps shape. All sizes derive from grammar tokens. */
+.rr-g-steps-path { list-style: none; padding: 0; margin: 0; }
+.rr-g-steps-path > li { display: grid; grid-template-columns: var(--row-mark) minmax(0, 1fr); gap: var(--row-gap); position: relative; padding-bottom: var(--group-gap); }
+.rr-g-steps-path > li:not(:last-child)::before { content: ""; position: absolute; left: calc(var(--row-mark) / 2); top: calc(var(--row-mark) + var(--step-line-gap)); bottom: var(--step-line-gap); width: var(--hairline); background: var(--border); }
+.rr-g-steps-path__number { width: var(--row-mark); height: var(--row-mark); border: var(--hairline) solid var(--border); border-radius: var(--pill); display: grid; place-items: center; font-size: var(--text-second); font-variant-numeric: tabular-nums; }
+.rr-g-steps-path__number svg { width: var(--text-row); height: var(--text-row); }
+.rr-g-steps-path [data-state="current"] > .rr-g-steps-path__number { background: var(--foreground); color: var(--background); }
+.rr-g-steps-path__title { font-size: var(--text-intro); font-weight: var(--weight-title); line-height: var(--row-mark); }
+.rr-g-steps-path [data-state="later"] { color: var(--muted-foreground); }
+.rr-g-record-figure { display: block; color: var(--foreground); font-size: var(--text-row); }
+.rr-g-record-day { color: var(--muted-foreground); font-size: var(--text-label); padding-block: var(--row-gap); }
+
+.rr-g-state--sentence[data-tone="attention"] { font-weight: var(--weight-plain); }
+
+/* Record fields read as text, including multi-paragraph source content. */
+.rr-g-record-text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
+
+/* Read-only record fields keep the same vertical rhythm as ordinary rows. */
+.rr-g-group__body > .rr-g-field { padding-block: var(--pad-block); }
+
+.rr-source-recovery :is(button, a.pdpp-btn) { min-height: var(--button-large); }
+
+.rr-g-record-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 600px) {
+  .rr-g-record-name {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+  }
+  .rr-g-record-second {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+  }
+}
+
+/* A chosen filter: one chip-like line; the words give way (ellipsis), the clear control and the count stay. */
+.rr-g-chosen {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-stack);
+  min-width: 0;
+}
+.rr-g-chosen__chip {
+  min-width: 0;
+  max-width: 100%;
+}
+.rr-g-chosen__words {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rr-g-chosen__clear {
+  display: inline-flex;
+  flex: none;
+  padding: 0;
+  font: inherit;
+  color: var(--muted-foreground);
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+}
+.rr-g-chosen__clear svg {
+  width: var(--text-second);
+  height: var(--text-second);
+}
+.rr-g-chosen__count {
+  flex: none;
+  white-space: nowrap;
+}
+
+/* The filter box over a long list (FilterBox in components/filter-box.tsx): one field, one optional note. */
+.rr-s-filter {
+  display: grid;
+  gap: var(--gap-tight);
+}
+
+.rr-s-filter__input {
+  width: 100%;
+  max-width: var(--filter-width);
+  padding: var(--gap-tight) var(--gap-check);
+  color: var(--foreground);
+  background: var(--background);
+  border: var(--hairline) solid var(--control-border);
+  border-radius: var(--radius-control);
+}
+
+.rr-s-filter__note {
+  margin: 0;
+  font-size: var(--text-second);
+}
+
+/* One line of filters over a technical list (FilterLine in components/filter-line.tsx). */
+.rr-s-filter-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--gap-tight);
+}
+
+.rr-s-filter-line__field {
+  display: grid;
+  gap: var(--gap-tight);
+}
+
+.rr-s-filter-line__label {
+  font-size: var(--text-second);
+  color: var(--muted-foreground);
+}
+
+/* Actions trail a Needs you row on desktop and have their own line on a phone. */
+.rr-g-needs {
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--radius);
+  padding-inline: var(--pad-block);
+}
+.rr-g-split .rr-g-needs + .rr-g-group { margin-top: var(--group-gap); }
+.rr-g-needs-list {
+  display: grid;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.rr-g-need-note { display: block; }
+.rr-g-need-row {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gap-tight);
+  list-style: none;
+  border-bottom: var(--hairline) solid var(--border);
+}
+.rr-g-need-row[data-menu] { padding-right: var(--need-row-menu-clearance); }
+.rr-g-need-row > .rr-g-row { flex: 1 1 var(--need-row-text-width); min-width: 0; }
+.rr-g-need-row > .rr-g-need-action { flex: none; margin: 0; max-width: 100%; }
+@media (max-width: 600px) {
+  .rr-g-need-row { padding-bottom: var(--pad-block); }
+  .rr-g-need-row[data-menu] { padding-right: 0; }
+  .rr-g-need-row > .rr-g-row { flex-basis: 100%; }
+  .rr-g-need-row[data-menu] > .rr-g-row { padding-right: var(--need-row-menu-clearance); }
+  .rr-g-need-row > .rr-g-need-action,
+  .rr-g-need-row > .rr-g-need-action > button { width: 100%; max-width: none; min-height: var(--button-large); }
+}

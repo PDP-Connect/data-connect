@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { readServerData } from "./server-read.ts";
 import type { LocalCollectorTemplate } from "./local-collector-support.ts";
 import { listOwnerConnectorTemplates } from "./rs-client.ts";
 
@@ -10,9 +11,6 @@ import { listOwnerConnectorTemplates } from "./rs-client.ts";
  * connector can be enrolled" apart from "the answer is unknown".
  */
 export async function loadLocalCollectorTemplates(): Promise<readonly LocalCollectorTemplate[] | null> {
-  try {
-    return await listOwnerConnectorTemplates();
-  } catch {
-    return null;
-  }
+  const read = await readServerData(listOwnerConnectorTemplates());
+  return read.available ? read.data : null;
 }

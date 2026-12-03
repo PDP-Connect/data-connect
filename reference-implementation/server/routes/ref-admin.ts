@@ -105,6 +105,7 @@ export interface MountRefAdminContext {
   // Subject resolution — mirrors `getOwnerSubjectId` closure in index.js.
   readonly getOwnerSubjectId: (req: RouteRequest) => string;
   readonly getPendingApprovalDetail: (approvalId: string, subjectId: string) => Promise<RefApprovalDetail | null>;
+  readonly getConsentRequestOutcome: (approvalId: string) => Promise<{ state: string; name: string | null; address: string | null; clientId: string | null; refusedByOwner?: true } | null>;
   readonly handleError: (res: unknown, err: unknown) => void;
   readonly listActiveTokensForOwnerClient: (
     clientId: string,
@@ -316,6 +317,22 @@ export function mountRefSearch(app: AppLike, ctx: MountRefAdminContext): void {
 // Reference-only pending approvals queue. The canonical `ref.approvals.list`
 // operation owns the envelope, the redaction guarantees, and the sort.
 export function mountRefApprovals(app: AppLike, ctx: MountRefAdminContext): void {
+  app.get(
+    "/_ref/approvals/:approvalId/outcome",
+    ctx.requireOwnerSession,
+    async (req: RouteRequest, res: RouteResponse) => {
+      try {
+        const outcome = await ctx.getConsentRequestOutcome(req.params.approvalId || "");
+        if (!outcome) {
+          ctx.pdppError(res, 404, "not_found", "Request not found");
+          return;
+        }
+        res.json(outcome);
+      } catch (err) {
+        ctx.handleError(res, err);
+      }
+    }
+  );
   app.get(
     "/_ref/approvals",
     { contract: "refListApprovals" },

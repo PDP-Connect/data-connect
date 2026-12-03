@@ -81,3 +81,33 @@ test("sends the export with the owner session and CSRF when both are present", a
   assert.equal(requests.length, 1)
   assert.match(requests[0]?.url ?? "", /\/v1\/owner\/recovery-kit\/export$/)
 })
+
+test("sends the password once in the JSON body, beside the session and CSRF pair", async () => {
+  const { exportRecoveryKitCode } = await loadClient()
+  csrfCookie = "csrf-value"
+  sessionCookie = "pdpp_owner_session=abc"
+  stubFetch(() => Response.json({ data: { code: "0200-0000-036B-6579-E5EA" }, object: "recovery_kit_export" }))
+
+  assert.equal(await exportRecoveryKitCode("hunter2-hunter2-hunter2"), "0200-0000-036B-6579-E5EA")
+  const sent = requests[0]?.init
+  assert.equal(sent?.method, "POST")
+  assert.deepEqual(JSON.parse(String(sent?.body)), { password: "hunter2-hunter2-hunter2", _csrf: "csrf-value" })
+  const headers = sent?.headers as Record<string, string>
+  assert.equal(headers["Content-Type"], "application/json")
+  assert.match(headers.Cookie ?? "", /pdpp_owner_session=abc/)
+})
+
+test("a refusal carries the server's stable error code and never echoes the password", async () => {
+  const { exportRecoveryKitCode, RecoveryKitExportRefusedError } = await loadClient()
+  csrfCookie = "csrf-value"
+  sessionCookie = "pdpp_owner_session=abc"
+  stubFetch(() => Response.json({ error: { code: "owner_password_invalid", message: "That password is not right." } }, { status: 401 }))
+
+  await assert.rejects(exportRecoveryKitCode("secret-secret-secret"), (err: unknown) => {
+    assert.ok(err instanceof RecoveryKitExportRefusedError)
+    assert.equal(err.code, "owner_password_invalid")
+    assert.equal(err.status, 401)
+    assert.doesNotMatch(`${err.message}${JSON.stringify(err)}`, /secret-secret-secret/)
+    return true
+  })
+})

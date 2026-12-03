@@ -468,11 +468,11 @@ export function mountOwnerReachability(app: App, ctx: OwnerReachabilityContext):
   });
   // A journal that fails or stalls is the very condition /state must still report. Answer from
   // the service's own state, with the scan marked unavailable, instead of failing or hanging.
-  async function readOperations(): Promise<OperationRecord[] | null> {
+  async function readOperations(): Promise<Awaited<ReturnType<typeof ctx.operations.scan>> | null> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       return await Promise.race([
-        ctx.operations.list(),
+        ctx.operations.scan(),
         new Promise<null>((resolve) => {
           timer = setTimeout(() => resolve(null), ctx.stateJournalTimeoutMs ?? STATE_JOURNAL_TIMEOUT_MS);
         }),
@@ -486,7 +486,12 @@ export function mountOwnerReachability(app: App, ctx: OwnerReachabilityContext):
   get("/state", async () => {
     const state = service().state();
     const listed = await readOperations();
-    const records = listed ?? [];
+    const records = listed?.records ?? [];
+    // A retained handle or interrupted start is evidence even if no route is listed now.
+    const hasAddressEvidence = state.routes.length > 0 || state.lifecycle.handle !== null ||
+      records.some((record) => Boolean(record.handle) || (record.kind === "start" && record.stage !== "settled"));
+    const journalUnreadable = Math.max(state.journalUnreadable, listed?.unreadable ?? 0);
+    const journalScan = listed === null ? "unavailable" : state.journalScan;
     const operations = records
       .filter((record) => record.stage !== "settled")
       .map((record) => ({
@@ -499,8 +504,9 @@ export function mountOwnerReachability(app: App, ctx: OwnerReachabilityContext):
       }));
     return {
       evidenceSource: state.evidenceSource,
-      journalScan: listed === null ? ("unavailable" as const) : state.journalScan,
-      journalUnreadable: state.journalUnreadable,
+      hasAddressHistory: hasAddressEvidence ? true : journalScan === "ok" && journalUnreadable === 0 ? false : null,
+      journalScan,
+      journalUnreadable,
       lifecycle: state.lifecycle,
       recovery: state.recovery,
       // False: the journal could not be read in time, so `operations` is unknown, not empty.
@@ -510,7 +516,7 @@ export function mountOwnerReachability(app: App, ctx: OwnerReachabilityContext):
       // The bounded list is /state's only journal source: on the degraded path,
       // and for a route whose record it does not carry, attribution and stop
       // intent stay unknown instead of awaiting an unbounded journal read.
-      routes: await projectRoutes(state.routes, listed ?? undefined, false),
+      routes: await projectRoutes(state.routes, listed?.records, false),
       passwordSet: ctx.passwordSet ? await ctx.passwordSet() : true,
       services: await ctx.setups.list(),
       starting: state.starting,

@@ -1,16 +1,12 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-//! The default tray agent and authenticated console webview.
+//! The desktop tray agent, staged reference stack, and authenticated console.
 //!
-//! This path owns the staged reference stack and the authenticated console
-//! webview, and runs by default. `DATACONNECT_LEGACY_STACK=1` opts a
-//! developer out, back to the legacy `main` window, kept only as a design
-//! reference. Explicit RI/console URLs remain an attach-only development
-//! escape hatch.
+//! Explicit RI/console URLs are supported for attach-only development.
 
 use crate::commands::process_supervisor::{
-    allocate_loopback_port, loopback_port_range_is_free, EnvironmentSpec, EventSink,
+    allocate_loopback_port, loopback_port_range_is_free, pick_loopback_port, EnvironmentSpec, EventSink,
     LifecycleState, ProcessLifecycleEvent, ProcessSpec, Readiness, RestartPolicy, StopPolicy,
     Supervisor, SupervisorError, SupervisorHandle, DESKTOP_PROCESS_GROUP_GRACE,
 };
@@ -19,9 +15,9 @@ use crate::commands::{
     login_reference_server_with_password_and_host, DESKTOP_OWNER_SESSION_LABEL,
 };
 use crate::owner_credential::{
-    configured_owner_password, credential_encryption_key_path, database_encryption_key_path,
-    load_or_create_credential_encryption_key, load_or_create_database_encryption_key,
-    load_or_create_owner_credential, owner_credential_path, DatabaseKeyError,
+    configured_owner_password, credential_encryption_key_path,
+    load_or_create_credential_encryption_key, load_or_create_owner_credential,
+    load_startup_secrets, owner_credential_path, DatabaseKeyError,
 };
 use crate::remote_access::{
     load_remote_access_config, off_remote_access_config, save_remote_access_config,
@@ -31,7 +27,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::TrayIconBuilder;
@@ -40,6 +36,7 @@ use tauri::{AppHandle, Emitter, Manager, Runtime, WebviewUrl, WebviewWindowBuild
 use tauri_plugin_notification::NotificationExt;
 
 pub(crate) const CONSOLE_WINDOW_LABEL: &str = "console";
+const STARTUP_WINDOW_LABEL: &str = "startup";
 pub(crate) const RECOVERY_WINDOW_LABEL: &str = "recovery";
 const TRAY_ICON_ID: &str = "dataconnect-tray";
 
@@ -103,6 +100,11 @@ const CREDENTIAL_KEY_LOST_CAUSE: &str = "legacy_v1_kit_missing_credential_key";
 // either, so it is exactly as unable to activate ngrok as a plain self-hosted
 // deployment, and must report the same honest "unavailable" answer.
 const MANAGED_DESKTOP_HOST_ENV: &str = "PDPP_MANAGED_DESKTOP_HOST";
+const DESKTOP_LAUNCH_ID_ENV: &str = "PDPP_DESKTOP_LAUNCH_ID";
+// Stable for this DataConnect process so the console can distinguish a new app
+// launch from a page reload.
+static DESKTOP_LAUNCH_ID: LazyLock<String> =
+    LazyLock::new(|| uuid::Uuid::new_v4().as_simple().to_string());
 // With `MANAGED_DESKTOP_HOST_ENV`, tells the RI and the console that the
 // desktop keychain supplies `PDPP_OWNER_PASSWORD`. The value stays
 // `desktop_generated` after the owner sets their own password in the
@@ -113,6 +115,59 @@ const OWNER_PASSWORD_SOURCE_DESKTOP_GENERATED: &str = "desktop_generated";
 const OWNER_CREDENTIAL_REVEAL_PROOF_ENV: &str = "PDPP_OWNER_CREDENTIAL_REVEAL_PROOF";
 const OWNER_CREDENTIAL_REVEAL_COOKIE: &str = "pdpp_owner_credential_reveal";
 const UNIFIED_SHUTDOWN_BUDGET: Duration = Duration::from_secs(10);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum StartupFailureKind {
+    Unknown,
+    Server,
+    SignIn,
+    Console,
+    Window,
+    Recovery(RecoveryPage),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct StartupWindowCopy {
+    pub(crate) message: &'static str,
+    pub(crate) failed: bool,
+}
+
+fn startup_window_copy(
+    status: UnifiedStatus,
+    failure: Option<StartupFailureKind>,
+) -> StartupWindowCopy {
+    let (message, failed) = match status {
+        UnifiedStatus::Starting => ("Starting DataConnect on this computer", false),
+        UnifiedStatus::Restarting => ("DataConnect is restarting on this computer.", false),
+        UnifiedStatus::Ready => ("DataConnect is ready", false),
+        UnifiedStatus::Error => (
+            match failure {
+                Some(StartupFailureKind::Server) => {
+                    "DataConnect couldn't start its server. Try again or show the log."
+                }
+                Some(StartupFailureKind::SignIn) => {
+                    "DataConnect couldn't sign in to its server. Try again or show the log."
+                }
+                Some(StartupFailureKind::Console) | Some(StartupFailureKind::Window) => {
+                    "DataConnect couldn't open its window. Try again or show the log."
+                }
+                Some(StartupFailureKind::Unknown | StartupFailureKind::Recovery(_)) | None => {
+                    "DataConnect couldn't start. Try again or show the log."
+                }
+            },
+            true,
+        ),
+        UnifiedStatus::NeedsRecovery => (
+            "DataConnect needs your recovery code to open this computer's vault",
+            false,
+        ),
+        UnifiedStatus::NeedsPairing => ("Connect DataConnect to your server", false),
+        UnifiedStatus::Quitting => ("Closing DataConnect", false),
+        UnifiedStatus::Stopped => ("DataConnect has stopped", false),
+    };
+    StartupWindowCopy { message, failed }
+}
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 enum UnifiedStatus {
@@ -158,6 +213,7 @@ impl UnifiedStatus {
 #[derive(Default)]
 struct UnifiedRuntimeState {
     status: Mutex<UnifiedStatus>,
+    startup_failure: Mutex<Option<StartupFailureKind>>,
     console_origin: Mutex<Option<String>>,
     /// The RI's own loopback origin from the last successful bootstrap --
     /// mirrors `console_origin`'s role, but for the RI's port. Needed
@@ -356,20 +412,8 @@ fn tray_action_for_menu_id(id: &str) -> TrayAction {
     }
 }
 
-/// Return whether the legacy opt-out flag disables the unified stack, without
-/// treating any other value as a disable. Unified is the default; setting
-/// `DATACONNECT_LEGACY_STACK=1` is a deliberate developer opt-out kept for
-/// design reference, never a supported end-user path.
-pub(crate) fn disabled_for_value(value: Option<&str>) -> bool {
-    value == Some("1")
-}
-
-pub(crate) fn is_enabled() -> bool {
-    !disabled_for_value(std::env::var("DATACONNECT_LEGACY_STACK").ok().as_deref())
-}
-
 pub(crate) fn remote_access_configuration_supported() -> bool {
-    is_enabled() && !attach_mode()
+    !attach_mode()
 }
 
 fn browser_url_from_runtime_origin(console_origin: Option<&str>) -> Result<String, String> {
@@ -686,6 +730,13 @@ pub(crate) fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Erro
     let should_show = !crate::commands::read_start_minimized_preference();
     let app_handle = app.handle().clone();
     let _ = NAVIGATION_DIALOG_APP.set(app_handle.clone());
+    if should_show
+        && !opens_attach_window_at_launch(crate::profile::current(), &crate::attach::current_target())
+    {
+        if let Err(error) = open_startup_window(&app_handle) {
+            log::warn!("Failed to open startup progress: {error}");
+        }
+    }
     // Before anything is spawned: a previous session's orphan may still be
     // holding the loopback port this session is about to ask for.
     reap_orphans_from_dead_sessions(&app_handle);
@@ -709,13 +760,7 @@ pub(crate) fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Erro
         crate::attach_window::open_attach_window(&app_handle, Default::default());
         return Ok(());
     }
-    tauri::async_runtime::spawn(async move {
-        if let Err(failure) =
-            bootstrap_and_open_console(app_handle.clone(), should_show, None, None).await
-        {
-            handle_bootstrap_failure(&app_handle, "Unified DataConnect startup", failure);
-        }
-    });
+    spawn_console_bootstrap(app_handle, should_show, false);
     Ok(())
 }
 
@@ -749,37 +794,121 @@ fn log_url_origin(url: &tauri::Url) -> String {
     format!("{}://{}", url.scheme(), url.host_str().unwrap_or(""))
 }
 
-pub(crate) fn focus_or_bootstrap(app: AppHandle) {
-    if let Some(window) = app.get_webview_window(CONSOLE_WINDOW_LABEL) {
-        let _ = window.show();
-        let _ = window.set_focus();
-        return;
-    }
-    tauri::async_runtime::spawn(async move {
-        if let Err(failure) = bootstrap_and_open_console(app.clone(), true, None, None).await {
-            handle_bootstrap_failure(&app, "Opening the DataConnect console", failure);
-        }
-    });
+fn unified_status(app: &AppHandle) -> UnifiedStatus {
+    app.try_state::<UnifiedRuntimeState>()
+        .and_then(|state| state.status.lock().ok().map(|status| *status))
+        .unwrap_or_default()
 }
 
-/// Shared reaction to a `bootstrap_and_open_console` failure for both of its
-/// callers above: a plain error just flips the tray to "Error" (unchanged
-/// behavior), but `NeedsRecovery` additionally opens the dedicated recovery
-/// window so the owner has an actionable next step instead of a silent tray
-/// label change.
+fn startup_failure(app: &AppHandle) -> Option<StartupFailureKind> {
+    app.try_state::<UnifiedRuntimeState>()
+        .and_then(|state| state.startup_failure.lock().ok().and_then(|failure| *failure))
+}
+
+pub(crate) fn focus_or_bootstrap(app: AppHandle) {
+    let status = unified_status(&app);
+    if matches!(status, UnifiedStatus::Error | UnifiedStatus::NeedsRecovery)
+        && startup_failure(&app).is_some()
+    {
+        // The tray callback runs on the event loop. A new webview must be
+        // built from an async task, and bootstrap owns the window during an attempt.
+        let gate = app.state::<UnifiedRuntimeState>().stack_start_gate.clone();
+        tauri::async_runtime::spawn(with_stack_start_gate(gate, move || async move {
+            if !shutdown_has_been_requested(&app)
+                && matches!(unified_status(&app), UnifiedStatus::Error | UnifiedStatus::NeedsRecovery)
+            {
+                if let Some(kind) = startup_failure(&app) {
+                    show_startup_failure(&app, kind);
+                }
+            }
+        }));
+        return;
+    }
+    let opening = matches!(status, UnifiedStatus::Starting | UnifiedStatus::Restarting)
+        && startup_is_in_progress(&app);
+    let window = app
+        .get_webview_window(STARTUP_WINDOW_LABEL)
+        .or_else(|| app.get_webview_window(RECOVERY_WINDOW_LABEL))
+        .or_else(|| app.get_webview_window(crate::attach_window::ATTACH_WINDOW_LABEL))
+        .or_else(|| {
+            (!opening && status != UnifiedStatus::Error)
+                .then(|| app.get_webview_window(CONSOLE_WINDOW_LABEL))
+                .flatten()
+        });
+    if let Some(window) = window {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    } else if !opening {
+        spawn_console_bootstrap(app, true, false);
+    }
+}
+
+fn open_startup_window(app: &AppHandle) -> tauri::Result<()> {
+    let window = if let Some(window) = app.get_webview_window(STARTUP_WINDOW_LABEL) {
+        window.unminimize()?;
+        window
+    } else {
+        WebviewWindowBuilder::new(
+            app,
+            STARTUP_WINDOW_LABEL,
+            WebviewUrl::App("startup.html".into()),
+        )
+        .title(crate::profile::decorate("DataConnect"))
+        .inner_size(520.0, 300.0)
+        .min_inner_size(440.0, 260.0)
+        .center()
+        .build()?
+    };
+    window.show()?;
+    window.set_focus()?;
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) fn startup_window_status(app: AppHandle) -> StartupWindowCopy {
+    startup_window_copy(unified_status(&app), startup_failure(&app))
+}
+
+#[tauri::command]
+pub(crate) fn startup_retry(app: AppHandle) {
+    spawn_console_bootstrap(app, true, true);
+}
+
+#[tauri::command]
+pub(crate) fn startup_show_logs(app: AppHandle) -> Result<(), String> {
+    open_log_file(&app)
+}
+
+/// Show the appropriate recovery page or report the failure in the startup window.
 fn handle_bootstrap_failure(app: &AppHandle, context: &str, failure: BootstrapFailure) {
-    match failure {
-        BootstrapFailure::NeedsRecovery => {
-            log::error!(
-                "{context} failed: database encryption key is missing while an encrypted vault exists"
-            );
-            set_status(app, UnifiedStatus::NeedsRecovery);
-            open_recovery_window(app);
+    if shutdown_has_been_requested(app) {
+        return;
+    }
+    let (kind, status, message) = match failure {
+        BootstrapFailure::Recovery { page, message } => {
+            let status = match page {
+                RecoveryPage::Vault => UnifiedStatus::NeedsRecovery,
+                RecoveryPage::StartupSecrets => UnifiedStatus::Error,
+            };
+            (StartupFailureKind::Recovery(page), status, message)
         }
-        BootstrapFailure::Other(error) => {
-            log::error!("{context} failed: {error}");
-            set_status(app, UnifiedStatus::Error);
-        }
+        BootstrapFailure::Other { message, kind } => (kind, UnifiedStatus::Error, message),
+    };
+    log::error!("{context} failed: {message}");
+    if let Ok(mut failure) = app.state::<UnifiedRuntimeState>().startup_failure.lock() {
+        *failure = Some(kind);
+    }
+    set_status(app, status);
+    show_startup_failure(app, kind);
+}
+
+fn show_startup_failure(app: &AppHandle, kind: StartupFailureKind) {
+    if let StartupFailureKind::Recovery(page) = kind {
+        open_recovery_window(app, page);
+        close_startup_window(app);
+    } else if let Err(error) = open_startup_window(app) {
+        log::error!("Failed to open the startup error window: {error}");
     }
 }
 
@@ -959,6 +1088,18 @@ fn add_browser_host_environment(app: &AppHandle, env: &mut BTreeMap<OsString, Os
                 .map(|(name, value)| (OsString::from(name), OsString::from(value))),
         );
     }
+}
+
+/// The environment variable the RI reads to learn where its console is.
+const CONSOLE_PUBLIC_URL_ENV: &str = "CONSOLE_PUBLIC_URL";
+
+/// Tell the RI where the console it redirects owners to really listens.
+/// The RI starts first, so the console's port is chosen before this runs.
+fn add_console_origin_environment(env: &mut BTreeMap<OsString, OsString>, console_port: u16) {
+    env.insert(
+        OsString::from(CONSOLE_PUBLIC_URL_ENV),
+        OsString::from(format!("http://127.0.0.1:{console_port}")),
+    );
 }
 
 fn ri_process_spec(
@@ -1187,6 +1328,10 @@ fn managed_desktop_environment(
             OsString::from(MANAGED_DESKTOP_HOST_ENV),
             OsString::from("1"),
         );
+        env.insert(
+            OsString::from(DESKTOP_LAUNCH_ID_ENV),
+            OsString::from(DESKTOP_LAUNCH_ID.as_str()),
+        );
         if matches!(owner_password_source, OwnerPasswordSource::DesktopGenerated) {
             env.insert(
                 OsString::from(OWNER_PASSWORD_SOURCE_ENV),
@@ -1227,6 +1372,10 @@ fn console_process_spec(
         (OsString::from("PORT"), OsString::from("{port}")),
         (OsString::from("PDPP_AS_URL"), OsString::from(ri_origin)),
         (OsString::from("PDPP_RS_URL"), OsString::from(rs_origin)),
+        (
+            OsString::from("PDPP_DESKTOP_RESTART_VIA_NAVIGATION"),
+            OsString::from("1"),
+        ),
         (
             OsString::from("PDPP_OWNER_PASSWORD"),
             OsString::from(owner_password),
@@ -1312,6 +1461,10 @@ impl EventSink for UnifiedEventSink {
         } else {
             false
         };
+        // Bootstrap owns the status through teardown, sign-in and window handoff.
+        if startup_is_in_progress(&self.app) {
+            return;
+        }
         let authenticated = state
             .session_cookie
             .lock()
@@ -1385,7 +1538,7 @@ fn start_managed_stack(
         .map_err(|error| format!("Failed to resolve DataConnect app-data directory: {error}"))?
         .join(UNIFIED_DB_DIRECTORY);
     let owner_credential_reveal_proof = owner_credential_reveal_proof_key()?;
-    let ri_env = prepare_ri_start(
+    let mut ri_env = prepare_ri_start(
         &data_dir,
         owner_password,
         owner_password_source,
@@ -1394,6 +1547,27 @@ fn start_managed_stack(
         database_encryption_key,
         owner_session_reset,
     )?;
+
+    // The console's port is chosen here, before the RI starts, because the RI
+    // redirects owners to the console and must be told where it listens. It
+    // is persisted on disk, not only remembered for this session: see
+    // `crate::console_port` for why, and for the order of choices (pin,
+    // persisted port, this session's port, fresh).
+    let persisted_console_port = crate::console_port::read_persisted_console_port(&data_dir);
+    let console_port_plan = crate::console_port::plan_console_port(
+        remote_access.console_port,
+        persisted_console_port,
+        read_preferred_console_port(app),
+        |port| loopback_port_range_is_free(port, false),
+        || allocate_loopback_port(false, None).ok(),
+    );
+    let console_port = pick_loopback_port(
+        false,
+        remote_access.console_port,
+        console_port_plan.preferred,
+    )
+    .map_err(|error| format!("Failed to choose the console port: {error}"))?;
+    add_console_origin_environment(&mut ri_env, console_port);
 
     let sink = UnifiedEventSink { app: app.clone() };
     // One observer per supervisor (each owns its own label's lease file).
@@ -1435,18 +1609,6 @@ fn start_managed_stack(
     // exactly the same one-restart-to-settle shape the RI has always used,
     // now shared by the console instead of the console being privileged
     // with same-boot knowledge the RI never had.
-    //
-    // The console's port is persisted on disk, not only remembered for this
-    // session: see `crate::console_port` for why, and for the order of
-    // choices (pin, persisted port, this session's port, fresh).
-    let persisted_console_port = crate::console_port::read_persisted_console_port(&data_dir);
-    let console_port_plan = crate::console_port::plan_console_port(
-        remote_access.console_port,
-        persisted_console_port,
-        read_preferred_console_port(app),
-        |port| loopback_port_range_is_free(port, false),
-        || allocate_loopback_port(false, None).ok(),
-    );
     let console = Supervisor::new(
         console_process_spec(
             &node_binary,
@@ -1463,7 +1625,7 @@ fn start_managed_stack(
         sink.clone(),
     )
     .with_observer(lease_observer())
-    .start_on_port(console_port_plan.preferred);
+    .start_on_port(Some(console_port));
     let console = match console {
         Ok(console) => console,
         Err(error) => {
@@ -1476,6 +1638,23 @@ fn start_managed_stack(
             });
         }
     };
+    if console.port() != console_port {
+        // Another process took the port after it was chosen. The RI already
+        // redirects owners to `console_port`, so keep going only if the
+        // console is really there.
+        let stops = [console.stop(), ri.stop()]
+            .into_iter()
+            .filter_map(|result| result.err().map(|error| error.to_string()))
+            .collect::<Vec<_>>();
+        return Err(format!(
+            "The console port {console_port} was taken before the console started{}",
+            if stops.is_empty() {
+                String::new()
+            } else {
+                format!("; failed to stop: {}", stops.join("; "))
+            }
+        ));
+    }
     report_console_port_outcome(
         app,
         &data_dir,
@@ -2507,8 +2686,8 @@ enum ShutdownRequest {
 }
 
 fn startup_is_in_progress(app: &AppHandle) -> bool {
-    // Ownership of startup/restart outlives the tray's Starting label.
-    app.state::<UnifiedRuntimeState>().stack_start_gate.try_lock().is_err()
+    app.try_state::<UnifiedRuntimeState>()
+        .is_some_and(|state| state.stack_start_gate.try_lock().is_err())
 }
 
 fn begin_background_shutdown(app: &AppHandle, initial_stack: Option<UnifiedStack>, exit_code: i32) {
@@ -2643,6 +2822,14 @@ fn open_log_file(app: &AppHandle) -> Result<(), String> {
             .map_err(|error| format!("Failed to create DataConnect log file: {error}"))?;
     }
     open::that_detached(log_file).map_err(|error| format!("Failed to open log file: {error}"))
+}
+
+#[tauri::command]
+pub(crate) fn show_startup_recovery_log(window: tauri::WebviewWindow) -> Result<(), String> {
+    if window.label() != RECOVERY_WINDOW_LABEL {
+        return Err("Open the DataConnect recovery window to show the log.".into());
+    }
+    open_log_file(window.app_handle())
 }
 
 /// Resolve the unified SQLite database path -- the same
@@ -2798,8 +2985,8 @@ pub(crate) fn unified_database_path(app: &AppHandle) -> Result<PathBuf, String> 
 /// credential encryption keys and the remote-access config. Loaded together
 /// because every one of them is a synchronous OS keychain (D-Bus
 /// secret-service on Linux) or filesystem call -- see
-/// owner_credential.rs::load_or_create_owner_credential and its
-/// load_or_create_*_encryption_key siblings, all backed by SystemKeyring.
+/// owner_credential::load_startup_secrets, which reads the startup keychain
+/// item or loads the app-data fallback files.
 struct BootstrapSecrets {
     password: String,
     owner_password_source: OwnerPasswordSource,
@@ -2820,18 +3007,30 @@ pub(crate) enum OwnerPasswordSource {
 /// or on disk I/O, none of which should run inline on a Tokio worker thread
 /// borrowed from the shared async runtime.
 ///
-/// Returns `DatabaseKeyError` (not a plain `String`) specifically so the one
-/// caller below can distinguish "the database key is missing while an
-/// encrypted vault exists" -- which should open the recovery window -- from
-/// every other bootstrap failure, which should not.
+/// Preserve the failure type so bootstrap can offer the appropriate recovery.
 fn load_bootstrap_secrets(
     app: &AppHandle,
     attach_mode: bool,
 ) -> Result<BootstrapSecrets, DatabaseKeyError> {
-    let credential_path =
-        owner_credential_path(app).map_err(DatabaseKeyError::Other)?;
-    let stored_credential =
-        load_or_create_owner_credential(&credential_path).map_err(DatabaseKeyError::Other)?;
+    let remote_access = if attach_mode {
+        off_remote_access_config()
+    } else {
+        load_remote_access_config(app).map_err(DatabaseKeyError::Other)?
+    };
+    let credential_path = owner_credential_path(app).map_err(DatabaseKeyError::Other)?;
+    let (stored_credential, credential_encryption_key, database_encryption_key) = if attach_mode {
+        let owner = load_or_create_owner_credential(&credential_path)
+            .map_err(DatabaseKeyError::StartupSecrets)?;
+        (owner, None, None)
+    } else {
+        let database_path = unified_database_path(app).map_err(DatabaseKeyError::Other)?;
+        let secrets = load_startup_secrets(&credential_path, &database_path)?;
+        (
+            secrets.owner,
+            Some(secrets.credential_key),
+            Some(secrets.database_key),
+        )
+    };
     let configured_password = configured_owner_password();
     let owner_password_source = if configured_password.is_some() {
         OwnerPasswordSource::Configured
@@ -2839,35 +3038,6 @@ fn load_bootstrap_secrets(
         OwnerPasswordSource::DesktopGenerated
     };
     let password = configured_password.unwrap_or(stored_credential);
-    let remote_access = if attach_mode {
-        off_remote_access_config()
-    } else {
-        load_remote_access_config(app).map_err(DatabaseKeyError::Other)?
-    };
-
-    let (credential_encryption_key, database_encryption_key) = if attach_mode {
-        (None, None)
-    } else {
-        let credential_encryption_key_path =
-            credential_encryption_key_path(app).map_err(DatabaseKeyError::Other)?;
-        let database_encryption_key_path =
-            database_encryption_key_path(app).map_err(DatabaseKeyError::Other)?;
-        let database_path = unified_database_path(app).map_err(DatabaseKeyError::Other)?;
-        let database_encryption_key = load_or_create_database_encryption_key(
-            &database_encryption_key_path,
-            &database_path,
-        )?;
-        (
-            Some(
-                load_or_create_credential_encryption_key(
-                    &credential_encryption_key_path,
-                    &database_path,
-                )
-                .map_err(DatabaseKeyError::Other)?,
-            ),
-            Some(database_encryption_key),
-        )
-    };
 
     Ok(BootstrapSecrets {
         password,
@@ -2878,28 +3048,48 @@ fn load_bootstrap_secrets(
     })
 }
 
-/// Bootstrap failure shapes `bootstrap_and_open_console` needs to react to
-/// differently: `NeedsRecovery` opens the dedicated recovery window instead
-/// of just flipping the tray to an inert "Error" state, because this one
-/// failure has a real owner-actionable next step (import a recovery code)
-/// that no other bootstrap failure has.
 enum BootstrapFailure {
-    NeedsRecovery,
-    Other(String),
+    Recovery {
+        page: RecoveryPage,
+        message: String,
+    },
+    Other {
+        message: String,
+        kind: StartupFailureKind,
+    },
 }
 
 impl From<DatabaseKeyError> for BootstrapFailure {
     fn from(error: DatabaseKeyError) -> Self {
         match error {
-            DatabaseKeyError::Missing(_) => Self::NeedsRecovery,
-            DatabaseKeyError::Other(message) => Self::Other(message),
+            DatabaseKeyError::Missing(message) => Self::Recovery {
+                page: RecoveryPage::Vault,
+                message,
+            },
+            DatabaseKeyError::StartupSecrets(message) => Self::Recovery {
+                page: RecoveryPage::StartupSecrets,
+                message,
+            },
+            DatabaseKeyError::Other(message) => Self::Other {
+                message,
+                kind: StartupFailureKind::Server,
+            },
         }
     }
 }
 
 impl From<String> for BootstrapFailure {
     fn from(message: String) -> Self {
-        Self::Other(message)
+        Self::Other {
+            message,
+            kind: StartupFailureKind::Unknown,
+        }
+    }
+}
+
+impl BootstrapFailure {
+    fn at(kind: StartupFailureKind, message: String) -> Self {
+        Self::Other { message, kind }
     }
 }
 
@@ -3003,7 +3193,7 @@ async fn open_saved_attachment(
     attachment: crate::attach::Attachment,
     should_show: bool,
     preserved_path: Option<String>,
-) -> Result<(), String> {
+) -> Result<(), BootstrapFailure> {
     let startup = resolve_attached_startup(
         &attachment,
         &crate::attach::KeychainSessionStore,
@@ -3037,6 +3227,7 @@ async fn open_saved_attachment(
             }
             set_status(app, UnifiedStatus::NeedsPairing);
             crate::attach_window::open_attach_window(app, prefill);
+            close_startup_window(app);
             Ok(())
         }
         AttachedStartup::IdentityChanged { prefill } => {
@@ -3045,6 +3236,7 @@ async fn open_saved_attachment(
             crate::attach_window::forget_console_session_cookie(app, &origin).await;
             set_status(app, UnifiedStatus::NeedsPairing);
             crate::attach_window::open_attach_window(app, prefill);
+            close_startup_window(app);
             Ok(())
         }
         AttachedStartup::Unreachable { prefill, error } => {
@@ -3053,34 +3245,53 @@ async fn open_saved_attachment(
                 "DataConnect cannot reach the server",
                 &error,
             );
+            set_status(app, UnifiedStatus::NeedsPairing);
             crate::attach_window::open_attach_window(app, prefill);
-            Err(error)
+            close_startup_window(app);
+            Ok(())
         }
     }
 }
 
-async fn bootstrap_and_open_console(
-    app: AppHandle,
-    should_show: bool,
-    preserved_path: Option<String>,
-    owner_session_reset: Option<OwnerSessionReset>,
-) -> Result<(), BootstrapFailure> {
+fn spawn_console_bootstrap(app: AppHandle, should_show: bool, retry: bool) {
+    tauri::async_runtime::spawn(async move {
+        let boot_app = app.clone();
+        bootstrap_and_open_console(&app, retry, |preserved_path| {
+            bootstrap_and_open_console_with_stack_guard(boot_app, should_show, preserved_path, None)
+        })
+        .await;
+    });
+}
+
+async fn bootstrap_and_open_console<Fut>(
+    app: &AppHandle,
+    retry: bool,
+    bootstrap: impl FnOnce(Option<String>) -> Fut,
+)
+where
+    Fut: std::future::Future<Output = Result<(), BootstrapFailure>>,
+{
     let start_gate = app.state::<UnifiedRuntimeState>().stack_start_gate.clone();
-    match try_with_stack_start_gate(start_gate, || {
-        bootstrap_and_open_console_with_stack_guard(
-            app,
-            should_show,
-            preserved_path,
-            owner_session_reset,
-        )
-    })
-    .await
-    {
-        Ok(result) => result,
-        Err(()) => {
-            log::debug!("Ignoring duplicate unified stack bootstrap while one is in flight");
-            Ok(())
+    let attempt = || async {
+        if shutdown_has_been_requested(app) {
+            return;
         }
+        if retry
+            && (unified_status(app) != UnifiedStatus::Error
+                || matches!(startup_failure(app), None | Some(StartupFailureKind::Recovery(_))))
+        {
+            return;
+        }
+        let preserved_path = console_path_before_restart(app);
+        set_status(app, UnifiedStatus::Starting);
+        if let Err(failure) = bootstrap(preserved_path).await {
+            handle_bootstrap_failure(app, "Opening DataConnect", failure);
+        }
+    };
+    if retry {
+        with_stack_start_gate(start_gate, attempt).await;
+    } else if try_with_stack_start_gate(start_gate, attempt).await.is_err() {
+        log::debug!("Ignoring duplicate unified stack bootstrap while one is in flight");
     }
 }
 
@@ -3090,12 +3301,12 @@ async fn bootstrap_and_open_console_with_stack_guard(
     preserved_path: Option<String>,
     owner_session_reset: Option<OwnerSessionReset>,
 ) -> Result<(), BootstrapFailure> {
-    set_status(&app, UnifiedStatus::Starting);
+    if let Ok(mut failure) = app.state::<UnifiedRuntimeState>().startup_failure.lock() {
+        *failure = None;
+    }
 
     if let crate::attach::AttachTarget::Saved(attachment) = crate::attach::current_target() {
-        return open_saved_attachment(&app, attachment, should_show, preserved_path)
-            .await
-            .map_err(BootstrapFailure::from);
+        return open_saved_attachment(&app, attachment, should_show, preserved_path).await;
     }
 
     let attach = attach_mode();
@@ -3115,7 +3326,10 @@ async fn bootstrap_and_open_console_with_stack_guard(
         database_encryption_key,
     } = tokio::task::spawn_blocking(move || load_bootstrap_secrets(&secrets_app, attach))
         .await
-        .map_err(|error| BootstrapFailure::Other(format!("Bootstrap secrets task failed: {error}")))?
+        .map_err(|error| BootstrapFailure::Other {
+            message: format!("Bootstrap secrets task failed: {error}"),
+            kind: StartupFailureKind::Server,
+        })?
         .map_err(BootstrapFailure::from)?;
 
     let (ri_origin, console_url, managed) = if attach_mode() {
@@ -3166,7 +3380,6 @@ async fn bootstrap_and_open_console_with_stack_guard(
         stack_restart_request_id,
     )
     .await
-    .map_err(BootstrapFailure::from)
 }
 
 /// How `finish_bootstrap` gets the owner session: sign in to the local RI
@@ -3207,7 +3420,7 @@ async fn finish_bootstrap(
     trusted_hosts: &str,
     preserved_path: Option<String>,
     stack_restart_request_id: Option<u64>,
-) -> Result<(), String> {
+) -> Result<(), BootstrapFailure> {
     let host_header = ri_readiness_host_header(trusted_hosts);
     let ri_origin_for_state = ri_origin.clone();
     let session_cookie = match sign_in {
@@ -3222,7 +3435,7 @@ async fn finish_bootstrap(
             Ok(login) => login.session_cookie,
             Err(error) => {
                 teardown_managed_on_error(app, managed, StopReason::BootstrapFailed);
-                return Err(error);
+                return Err(BootstrapFailure::at(StartupFailureKind::SignIn, error));
             }
         },
         OwnerSignIn::Session(session) => session,
@@ -3241,7 +3454,7 @@ async fn finish_bootstrap(
     .await
     {
         teardown_managed_on_error(app, managed, StopReason::BootstrapFailed);
-        return Err(error);
+        return Err(BootstrapFailure::at(StartupFailureKind::Console, error));
     }
 
     let console_origin = console_url
@@ -3251,14 +3464,14 @@ async fn finish_bootstrap(
         Ok(origin) => origin,
         Err(error) => {
             teardown_managed_on_error(app, managed, StopReason::BootstrapFailed);
-            return Err(error);
+            return Err(BootstrapFailure::at(StartupFailureKind::Console, error));
         }
     };
     let owner_cookie = match owner_session_cookie(&console_origin, &session_cookie) {
         Ok(cookie) => cookie,
         Err(error) => {
             teardown_managed_on_error(app, managed, StopReason::BootstrapFailed);
-            return Err(error);
+            return Err(BootstrapFailure::at(StartupFailureKind::Window, error));
         }
     };
     let reveal_cookie = if managed {
@@ -3266,7 +3479,7 @@ async fn finish_bootstrap(
             Ok(cookie) => Some(cookie),
             Err(error) => {
                 teardown_managed_on_error(app, managed, StopReason::BootstrapFailed);
-                return Err(error);
+                return Err(BootstrapFailure::at(StartupFailureKind::Window, error));
             }
         }
     } else {
@@ -3291,7 +3504,7 @@ async fn finish_bootstrap(
     })();
     if let Err(error) = state_update {
         teardown_managed_on_error(app, managed, StopReason::BootstrapFailed);
-        return Err(error);
+        return Err(BootstrapFailure::from(error));
     }
 
     let console_origin_for_health_watch = console_origin.to_string();
@@ -3307,8 +3520,9 @@ async fn finish_bootstrap(
 
     if let Err(error) = create_or_update_console_window(app, navigate_to, cookies, should_show).await {
         teardown_managed_on_error(app, managed, StopReason::BootstrapFailed);
-        return Err(error);
+        return Err(BootstrapFailure::at(StartupFailureKind::Window, error));
     }
+    close_startup_window(app);
     spawn_console_deep_health_watch(console_origin_for_health_watch);
     // No failure branch is left: this start carried out the restart request
     // it read. Complete it before Ready, while the restart watcher still
@@ -3322,6 +3536,14 @@ async fn finish_bootstrap(
     set_status(app, UnifiedStatus::Ready);
     close_recovery_window(app);
     Ok(())
+}
+
+fn close_startup_window(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(STARTUP_WINDOW_LABEL) {
+        if let Err(error) = window.close() {
+            log::warn!("Failed to close startup window: {error}");
+        }
+    }
 }
 
 fn credential_recovery_state_path(app: &AppHandle) -> Result<PathBuf, String> {
@@ -3429,13 +3651,9 @@ async fn import_database_encryption_recovery_code_with_stack_guard(
     let secrets = tokio::task::spawn_blocking(move || load_bootstrap_secrets(&secrets_app, attach))
         .await
         .map_err(|error| format!("Bootstrap secrets task failed: {error}"))?;
-    // Only the database key was missing (that's the precondition for this
-    // command being reachable at all -- the recovery window only opens on
-    // DatabaseKeyError::Missing). Owner password, remote-access config, and
-    // the credential encryption key must already have loaded successfully;
-    // load_bootstrap_secrets fails all-or-nothing per encryption key, so a
-    // fresh Missing here (keychain still down) or an unrelated Other error
-    // both need to surface rather than be silently retried.
+    // The vault recovery form offers code import when only the database key
+    // is missing. If the key is still missing, load the other secrets
+    // independently. Surface keychain read failures before attempting recovery.
     let (password, remote_access, credential_encryption_key) = match secrets {
         Ok(secrets) => (
             secrets.password,
@@ -3522,7 +3740,9 @@ async fn import_database_encryption_recovery_code_with_stack_guard(
                 credential_encryption_key,
             )
         }
-        Err(DatabaseKeyError::Other(message)) => return Err(message),
+        Err(DatabaseKeyError::StartupSecrets(message) | DatabaseKeyError::Other(message)) => {
+            return Err(message);
+        }
     };
 
     let app_for_attempt = app.clone();
@@ -3642,11 +3862,15 @@ async fn import_database_encryption_recovery_code_with_stack_guard(
         None,
     )
     .await
+    .map_err(|failure| match failure {
+        BootstrapFailure::Recovery { message, .. } | BootstrapFailure::Other { message, .. } => {
+            message
+        }
+    })
 }
 
-/// The console window's current path+query, read BEFORE `teardown()` runs --
-/// once teardown starts the window (and whatever page it was showing) is
-/// gone, so this has to happen first or there is nothing left to read.
+/// The console window's current path, query and fragment. Capture them before
+/// stopping the server, while the window can still report the original page.
 /// Never fails the caller: a missing window, an unreadable URL, or a path
 /// that fails `ConsolePathAndQuery::parse`'s validation all fall back to
 /// `None` (root) rather than blocking or erroring the restart -- per
@@ -3711,60 +3935,71 @@ pub(crate) async fn restart_after_remote_access_config(
     if !remote_access_configuration_supported() {
         return Err("Remote access requires the managed desktop stack".into());
     }
-    let result = restart_managed_stack(app.clone(), owner_session_reset).await;
-    // Without this a failed restart left the tray at "Restarting" or
-    // "Starting", and the owner-password restart watcher, which waits while
-    // a bootstrap runs, would wait forever.
-    if result.is_err() {
-        set_status(&app, UnifiedStatus::Error);
-    }
-    result
-}
-
-async fn restart_managed_stack(
-    app: AppHandle,
-    owner_session_reset: Option<OwnerSessionReset>,
-) -> Result<(), String> {
     let start_gate = app.state::<UnifiedRuntimeState>().stack_start_gate.clone();
-    with_stack_start_gate(start_gate, || {
-        restart_managed_stack_with_stack_guard(app, owner_session_reset)
+    with_stack_start_gate(start_gate, || async move {
+        if shutdown_has_been_requested(&app) {
+            return Err("DataConnect is shutting down".into());
+        }
+        restart_managed_stack_with_stack_guard(&app, |preserved_path| {
+            replace_managed_stack(app.clone(), preserved_path, owner_session_reset)
+        })
+        .await
     })
     .await
 }
 
-async fn restart_managed_stack_with_stack_guard(
+async fn restart_managed_stack_with_stack_guard<Fut>(
+    app: &AppHandle,
+    restart: impl FnOnce(Option<String>) -> Fut,
+) -> Result<(), String>
+where
+    Fut: std::future::Future<Output = Result<(), BootstrapFailure>>,
+{
+    let preserved_path = console_path_before_restart(app);
+    set_status(app, UnifiedStatus::Restarting);
+    let startup_opened = open_startup_window(app)
+        .inspect_err(|error| log::warn!("Failed to open the restart window: {error}"))
+        .is_ok();
+    if let (true, Some(window)) = (startup_opened, app.get_webview_window(CONSOLE_WINDOW_LABEL)) {
+        // Wait for the UI thread to hide the window before stopping the server.
+        let (hidden, wait_for_hide) = tokio::sync::oneshot::channel();
+        if let Err(error) = app.run_on_main_thread(move || {
+            if let Err(error) = window.hide() {
+                log::warn!("Failed to hide the console during restart: {error}");
+            }
+            let _ = hidden.send(());
+        }) {
+            log::warn!("Failed to dispatch the console hide during restart: {error}");
+        }
+        let _ = wait_for_hide.await;
+    }
+    restart(preserved_path).await.map_err(|failure| {
+        let message = match &failure {
+            BootstrapFailure::Recovery { message, .. }
+            | BootstrapFailure::Other { message, .. } => message.clone(),
+        };
+        handle_bootstrap_failure(app, "Restarting DataConnect", failure);
+        message
+    })
+}
+
+async fn replace_managed_stack(
     app: AppHandle,
+    preserved_path: Option<String>,
     owner_session_reset: Option<OwnerSessionReset>,
-) -> Result<(), String> {
-    let preserved_path = console_path_before_restart(&app);
-    set_status(&app, UnifiedStatus::Restarting);
+) -> Result<(), BootstrapFailure> {
     tokio::task::spawn_blocking({
         let app = app.clone();
         move || teardown(&app, StopReason::ConfigChange)
     })
     .await
-    .map_err(|error| format!("Remote-access shutdown task failed: {error}"))??;
+    .map_err(|error| format!("Managed stack shutdown task failed: {error}"))??;
     // A restart after a config change is always user-initiated from a
     // visible settings surface, so the console must reappear regardless of
     // the start-minimized preference (that preference only governs the
     // very first launch of the app).
-    //
-    // A NeedsRecovery failure here is surfaced the same way every other
-    // bootstrap failure from this call site always has been (as a returned
-    // error string for the watcher to log) rather than opening the recovery
-    // window directly -- restarting after a remote-access config change is
-    // not the moment to also introduce new recovery-window UI; the tray
-    // status still reaches NeedsRecovery on the NEXT natural bootstrap
-    // attempt (app relaunch or "Open console"), which does open it.
     bootstrap_and_open_console_with_stack_guard(app, true, preserved_path, owner_session_reset)
         .await
-        .map_err(|failure| match failure {
-            BootstrapFailure::NeedsRecovery => {
-                "Database encryption key is missing while an encrypted SQLite vault exists"
-                    .to_string()
-            }
-            BootstrapFailure::Other(message) => message,
-        })
 }
 
 const REMOTE_ACCESS_CONFIG_POLL_INTERVAL: Duration = Duration::from_secs(3);
@@ -4239,7 +4474,13 @@ fn tick_autostart_watcher(app: &AppHandle) -> Result<(), String> {
     )
 }
 
-/// Open the standalone recovery-code entry window, or focus it if it's
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum RecoveryPage {
+    Vault,
+    StartupSecrets,
+}
+
+/// Open the standalone recovery window, or focus it if it's
 /// already open (a repeat bootstrap failure, e.g. after a rejected code,
 /// must not stack duplicate windows).
 ///
@@ -4264,8 +4505,25 @@ fn tick_autostart_watcher(app: &AppHandle) -> Result<(), String> {
 /// a bundled *resource* (`tauri.conf.json`'s `bundle.resources`), because
 /// `WebviewUrl::App` paths are frontend-asset-root-relative, not
 /// resource-root-relative.
-fn open_recovery_window(app: &AppHandle) {
+fn open_recovery_window(app: &AppHandle, page: RecoveryPage) {
+    let (path, title) = match page {
+        RecoveryPage::Vault => ("recovery.html", "DataConnect — Unlock your data"),
+        RecoveryPage::StartupSecrets => (
+            "recovery.html?startup-secrets",
+            "DataConnect — Could not start",
+        ),
+    };
     if let Some(window) = app.get_webview_window(RECOVERY_WINDOW_LABEL) {
+        if let Ok(mut url) = window.url() {
+            let query = path.split_once('?').map(|(_, query)| query);
+            if url.path() == "/recovery.html" && url.query() != query {
+                url.set_query(query);
+                if let Err(error) = window.navigate(url) {
+                    log::error!("Failed to update the DataConnect recovery window: {error}");
+                }
+            }
+        }
+        let _ = window.set_title(title);
         let _ = window.show();
         let _ = window.set_focus();
         return;
@@ -4273,9 +4531,9 @@ fn open_recovery_window(app: &AppHandle) {
     let result = WebviewWindowBuilder::new(
         app,
         RECOVERY_WINDOW_LABEL,
-        WebviewUrl::App("recovery.html".into()),
+        WebviewUrl::App(path.into()),
     )
-    .title("DataConnect — Restore vault access")
+    .title(title)
     .inner_size(560.0, 420.0)
     .min_inner_size(480.0, 360.0)
     .center()
@@ -4665,6 +4923,12 @@ fn is_console_origin(url: &tauri::Url, console_origin: &tauri::Url) -> bool {
         && url.port_or_known_default() == console_origin.port_or_known_default()
 }
 
+fn current_console_origin<R: Runtime>(app: &AppHandle<R>) -> Option<tauri::Url> {
+    let state = app.try_state::<UnifiedRuntimeState>()?;
+    let origin = state.console_origin.lock().ok()?;
+    origin.as_deref()?.parse().ok()
+}
+
 /// Set to `1` to make `decide_console_navigation` log what it WOULD open
 /// instead of actually calling `open::that_detached` -- for verification
 /// runs (this file's own unit tests, a standalone repro binary, or a
@@ -4705,12 +4969,22 @@ fn decide_console_navigation(url: &tauri::Url, console_origin: &tauri::Url) -> b
         ),
         ask_before_opening_externally,
         open_external_url,
+        || {
+            if let Some(app) = NAVIGATION_DIALOG_APP.get() {
+                crate::attach_window::request_relaunch(app, None);
+            } else {
+                log::warn!("on_navigation: no app handle for restart; not restarting");
+            }
+        },
     )
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum NavigationPolicy {
     AllowInternal,
+    RestartDesktop,
+    QuitDesktop,
+    RefuseDesktopActionAttached,
     OpenExternally,
     /// Attached to a remote server: the page comes from that server, and
     /// the webview gives no signal that the owner clicked, so the owner
@@ -4724,7 +4998,23 @@ fn console_navigation_policy(
     console_origin: &tauri::Url,
     attached: bool,
 ) -> NavigationPolicy {
-    if is_console_origin(url, console_origin) {
+    if is_console_origin(url, console_origin)
+        && url.path() == "/__desktop/quit"
+        && url.query().is_none()
+        && url.fragment().is_none()
+    {
+        if attached {
+            NavigationPolicy::RefuseDesktopActionAttached
+        } else {
+            NavigationPolicy::QuitDesktop
+        }
+    } else if is_desktop_restart_url(url, console_origin) {
+        if attached {
+            NavigationPolicy::RefuseDesktopActionAttached
+        } else {
+            NavigationPolicy::RestartDesktop
+        }
+    } else if is_console_origin(url, console_origin) {
         NavigationPolicy::AllowInternal
     } else if url.scheme() != "https" {
         NavigationPolicy::Refuse
@@ -4735,7 +5025,14 @@ fn console_navigation_policy(
     }
 }
 
-/// `decide_console_navigation` with the confirm dialog and the opener
+fn is_desktop_restart_url(url: &tauri::Url, console_origin: &tauri::Url) -> bool {
+    is_console_origin(url, console_origin)
+        && url.path() == "/__desktop/restart"
+        && url.query().is_none()
+        && url.fragment().is_none()
+}
+
+/// `decide_console_navigation` with the confirm dialog, opener and restart
 /// injected. `confirm` gets the target origin and a reply callback; it must
 /// not block, because navigation handlers run on the UI thread.
 fn decide_console_navigation_with(
@@ -4744,11 +5041,29 @@ fn decide_console_navigation_with(
     attached: bool,
     confirm: impl FnOnce(String, Box<dyn FnOnce(bool) + Send>),
     open: impl FnOnce(&tauri::Url) + Send + 'static,
+    restart: impl FnOnce(),
 ) -> bool {
     match console_navigation_policy(url, console_origin, attached) {
         NavigationPolicy::AllowInternal => {
             log::info!("{}", console_navigation_notice(url, "allowed-internal"));
             return true;
+        }
+        NavigationPolicy::QuitDesktop => {
+            if let Some(app) = NAVIGATION_DIALOG_APP.get() {
+                app.exit(0);
+            } else {
+                log::warn!("on_navigation: no app handle for quit; not quitting");
+            }
+        }
+        NavigationPolicy::RestartDesktop => {
+            log::info!("{}", console_navigation_notice(url, "restart-requested"));
+            restart();
+        }
+        NavigationPolicy::RefuseDesktopActionAttached => {
+            log::warn!(
+                "{}",
+                console_navigation_notice(url, "refused (attached server)")
+            );
         }
         NavigationPolicy::OpenExternally => open(url),
         NavigationPolicy::ConfirmThenOpen => {
@@ -5024,10 +5339,16 @@ async fn create_or_update_console_window(
     let blank_url: tauri::Url = "about:blank"
         .parse()
         .map_err(|error| format!("Failed to create blank console URL: {error}"))?;
-    let console_origin_for_navigation = url.clone();
+    let initial_origin = url.clone();
+    let navigation_app = app.clone();
+    // A managed restart can pick a new port and reuse this window.
+    let navigation_origin = move || {
+        current_console_origin(&navigation_app).unwrap_or_else(|| initial_origin.clone())
+    };
     let window =
         WebviewWindowBuilder::new(app, CONSOLE_WINDOW_LABEL, WebviewUrl::External(blank_url))
             .title(crate::profile::decorate("DataConnect"))
+            .initialization_script("window.__PDPP_DESKTOP_WEBVIEW__ = true;")
             .visible(false)
             // Sizing grounded in measured prior art, not a round number —
             // see ai/research/desktop-app-packaging/vscode-electron-window-state-sizing-precedent-2026.md.
@@ -5043,11 +5364,19 @@ async fn create_or_update_console_window(
             // exists and why it lives here (set once, on the builder, at
             // the console window's own construction) rather than as
             // anything the page's JS decides.
-            .on_navigation(move |url| decide_console_navigation(url, &console_origin_for_navigation))
+            .on_navigation(move |url| decide_console_navigation(url, &navigation_origin()))
             .build()
             .map_err(|error| format!("Failed to create console window: {error}"))?;
 
-    crate::webview_cookies::set_cookies_then_navigate(window.as_ref(), cookies, url).await?;
+    if let Err(error) =
+        crate::webview_cookies::set_cookies_then_navigate(window.as_ref(), cookies, url).await
+    {
+        // A retry must build a fresh window with the current console origin and handlers.
+        window.destroy().map_err(|destroy_error| {
+            format!("{error}; failed to destroy unfinished console window: {destroy_error}")
+        })?;
+        return Err(error);
+    }
 
     let window_for_close = window.clone();
     window.on_window_event(move |event| {
@@ -5218,6 +5547,9 @@ fn set_status(app: &AppHandle, status: UnifiedStatus) {
         let mut state = state;
         *state = status;
     }
+    if let Some(window) = app.get_webview_window(STARTUP_WINDOW_LABEL) {
+        let _ = window.emit("startup-status", startup_window_copy(status, startup_failure(app)));
+    }
     let Some(tray) = app.tray_by_id(&tray_icon_id()) else {
         return;
     };
@@ -5242,6 +5574,367 @@ mod tests {
     use std::thread;
     use std::time::Instant;
     use tempfile::{tempdir, NamedTempFile};
+
+    #[cfg(target_os = "linux")]
+    fn run_startup_window_test<Fut>(test: impl FnOnce(AppHandle) -> Fut)
+    where
+        Fut: std::future::Future<Output = ()> + Send + 'static,
+    {
+        use std::borrow::Cow;
+        use tauri::utils::assets::{AssetKey, AssetsIter, CspHash};
+
+        struct StartupAsset;
+
+        impl tauri::Assets<tauri::Wry> for StartupAsset {
+            fn get(&self, key: &AssetKey) -> Option<Cow<'_, [u8]>> {
+                (key.as_ref() == "/startup.html").then(|| {
+                    // The mock context omits the generated global API bundle.
+                    // Use the real IPC transport for the page's initial status.
+                    Cow::Owned(include_str!("../../public/startup.html").replacen(
+                        "<head>",
+                        r#"<head><script>
+                            window.__TAURI__ = {
+                                core: { invoke: command => window.__TAURI_INTERNALS__.invoke(command) },
+                                event: { listen() {} },
+                            };
+                        </script>"#,
+                        1,
+                    ).into_bytes())
+                })
+            }
+
+            fn iter(&self) -> Box<AssetsIter<'_>> {
+                Box::new(std::iter::empty())
+            }
+
+            fn csp_hashes(&self, _: &AssetKey) -> Box<dyn Iterator<Item = CspHash<'_>> + '_> {
+                Box::new(std::iter::empty())
+            }
+        }
+
+        let context = tauri::test::mock_context(StartupAsset);
+        let app = tauri::Builder::<tauri::Wry>::default()
+            .any_thread()
+            .manage(UnifiedRuntimeState::default())
+            .invoke_handler(tauri::generate_handler![startup_window_status])
+            .build(context)
+            .expect("build startup window fixture");
+        let handle = app.handle().clone();
+        let test_task = tauri::async_runtime::spawn(test(handle.clone()));
+        let exit_task = tauri::async_runtime::spawn(async move {
+            let result = test_task.await;
+            handle.exit(0);
+            result
+        });
+        app.run_return(|_, event| {
+            if let tauri::RunEvent::ExitRequested {
+                code: None, api, ..
+            } = event
+            {
+                api.prevent_exit();
+            }
+        });
+        tauri::async_runtime::block_on(exit_task)
+            .expect("exit startup window fixture")
+            .expect("run startup window fixture");
+    }
+
+    #[cfg(target_os = "linux")]
+    async fn wait_for_fixture_window(mut ready: impl FnMut() -> bool) {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !ready() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("fixture window did not reach the expected state");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "needs an isolated X display and session bus"]
+    fn a_failed_restart_reopens_a_closed_startup_window() {
+        run_startup_window_test(|app| async move {
+            let server = FakeHttpServer::start(vec![("/settings", ("200 OK", "Settings"))]);
+            let url = server.url("/settings").parse().unwrap();
+            create_or_update_console_window(&app, url, Vec::new(), true)
+                .await
+                .unwrap();
+            let console = app.get_webview_window(CONSOLE_WINDOW_LABEL).unwrap();
+            wait_for_fixture_window(|| console.url().is_ok_and(|url| url.path() == "/settings"))
+                .await;
+
+            let result = restart_managed_stack_with_stack_guard(&app, |path| {
+                let app = app.clone();
+                async move {
+                    assert_eq!(path.as_deref(), Some("/settings"));
+                    assert!(
+                        !console.is_visible().unwrap(),
+                        "hide the console before teardown"
+                    );
+                    app.get_webview_window(STARTUP_WINDOW_LABEL)
+                        .unwrap()
+                        .close()
+                        .unwrap();
+                    wait_for_fixture_window(|| {
+                        app.get_webview_window(STARTUP_WINDOW_LABEL).is_none()
+                    })
+                    .await;
+                    Err(BootstrapFailure::at(
+                        StartupFailureKind::Server,
+                        "fixture failure".into(),
+                    ))
+                }
+            })
+            .await;
+            assert_eq!(result, Err("fixture failure".into()));
+
+            let startup = app
+                .get_webview_window(STARTUP_WINDOW_LABEL)
+                .expect("reopen the error window");
+            assert!(startup.is_visible().unwrap());
+            use webkit2gtk::WebViewExt;
+            // Read the real startup page after its status IPC has resolved.
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+            loop {
+                    let (send, receive) = tokio::sync::oneshot::channel();
+                    startup.with_webview(move |webview| {
+                        webview.inner().evaluate_javascript(
+                            r#"
+                                if (document.querySelector('#message')?.textContent !==
+                                        "DataConnect couldn't start its server. Try again or show the log."
+                                    || document.querySelector('#actions')?.hidden !== false
+                                    || document.querySelector('#retry')?.textContent !== 'Try again') {
+                                    throw new Error(JSON.stringify({
+                                        page: location.href,
+                                        message: document.querySelector('#message')?.textContent,
+                                        actionsHidden: document.querySelector('#actions')?.hidden,
+                                        hasBridge: !!window.__TAURI__,
+                                    }));
+                                }
+                                true;
+                            "#,
+                            None, None, None::<&gtk::gio::Cancellable>,
+                            move |result| { let _ = send.send(result.map(|_| ())); },
+                        );
+                    }).unwrap();
+                    match tokio::time::timeout_at(deadline, receive).await
+                        .expect("evaluate startup page").unwrap()
+                    {
+                        Ok(()) => break,
+                        Err(error) if tokio::time::Instant::now() >= deadline - Duration::from_millis(20) => {
+                            panic!("a visible error and Try again on the startup page: {error}");
+                        }
+                        Err(_) => tokio::time::sleep(Duration::from_millis(20)).await,
+                    }
+            }
+        });
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "needs an isolated X display and session bus"]
+    fn retry_after_restart_failure_restores_the_existing_console() {
+        run_startup_window_test(|app| async move {
+            let server = FakeHttpServer::start(vec![
+                ("/", ("200 OK", "Home")),
+                ("/settings", ("200 OK", "Settings")),
+            ]);
+            let url = server.url("/settings").parse().unwrap();
+            create_or_update_console_window(&app, url, Vec::new(), true)
+                .await
+                .unwrap();
+            let console = app.get_webview_window(CONSOLE_WINDOW_LABEL).unwrap();
+            wait_for_fixture_window(|| console.url().is_ok_and(|url| url.path() == "/settings"))
+                .await;
+
+            let result = restart_managed_stack_with_stack_guard(&app, |_| async {
+                Err(BootstrapFailure::at(
+                    StartupFailureKind::Server,
+                    "fixture failure".into(),
+                ))
+            })
+            .await;
+            assert!(result.is_err());
+            app.get_webview_window(STARTUP_WINDOW_LABEL).unwrap().close().unwrap();
+            wait_for_fixture_window(|| app.get_webview_window(STARTUP_WINDOW_LABEL).is_none()).await;
+            focus_or_bootstrap(app.clone());
+            wait_for_fixture_window(|| {
+                app.get_webview_window(STARTUP_WINDOW_LABEL)
+                    .is_some_and(|window| window.is_visible().unwrap())
+            }).await;
+            let startup = app.get_webview_window(STARTUP_WINDOW_LABEL).unwrap();
+            startup.hide().unwrap();
+            wait_for_fixture_window(|| !startup.is_visible().unwrap()).await;
+            focus_or_bootstrap(app.clone());
+            wait_for_fixture_window(|| startup.is_visible().unwrap()).await;
+            assert!(startup_window_status(app.clone()).failed);
+            assert!(!console.is_visible().unwrap());
+
+            bootstrap_and_open_console(&app, true, |path| {
+                let app = app.clone();
+                let origin = server.url("/");
+                async move {
+                    assert_eq!(path.as_deref(), Some("/settings"));
+                    finish_bootstrap(
+                        &app,
+                        OwnerSignIn::Session("test".into()),
+                        origin.clone(),
+                        origin,
+                        false,
+                        true,
+                        "",
+                        path,
+                        None,
+                    )
+                    .await
+                }
+            })
+            .await;
+            wait_for_fixture_window(|| app.get_webview_window(STARTUP_WINDOW_LABEL).is_none())
+                .await;
+            assert!(
+                console.is_visible().unwrap(),
+                "show the same console window"
+            );
+            assert_eq!(console.url().unwrap().path(), "/settings");
+            assert_eq!(unified_status(&app), UnifiedStatus::Ready);
+        });
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "needs an isolated X display and session bus"]
+    fn a_failed_first_console_navigation_allows_a_clean_retry() {
+        let app = tauri::Builder::<tauri::Wry>::default()
+            .any_thread()
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .expect("build isolated webview fixture");
+        let (destroyed, destruction) = tokio::sync::oneshot::channel();
+        let handle = app.handle().clone();
+        let fixture = TcpListener::bind("127.0.0.1:0").expect("bind loopback fixture");
+        let url: tauri::Url = format!("http://{}/", fixture.local_addr().unwrap())
+            .parse()
+            .unwrap();
+        let task = tauri::async_runtime::spawn(async move {
+            // WebKitGTK's native cookie builder rejects a cookie without a domain.
+            let cookies = vec![Cookie::new("test_session", "invalid")];
+            let first = create_or_update_console_window(&handle, url.clone(), cookies, false).await;
+            let destroyed = tokio::time::timeout(Duration::from_secs(3), destruction).await;
+            let had_console = handle.get_webview_window(CONSOLE_WINDOW_LABEL).is_some();
+            let retry = create_or_update_console_window(&handle, url, Vec::new(), false).await;
+            let has_console = handle.get_webview_window(CONSOLE_WINDOW_LABEL).is_some();
+            handle.exit(0);
+            (first, destroyed, had_console, retry, has_console)
+        });
+        let mut destroyed = Some(destroyed);
+        app.run_return(move |_, event| match event {
+            tauri::RunEvent::WindowEvent {
+                label,
+                event: WindowEvent::Destroyed,
+                ..
+            } if label == CONSOLE_WINDOW_LABEL => {
+                if let Some(sender) = destroyed.take() {
+                    let _ = sender.send(());
+                }
+            }
+            tauri::RunEvent::ExitRequested { code: None, api, .. } => api.prevent_exit(),
+            _ => {}
+        });
+        let (first, destroyed, had_console, retry, has_console) =
+            tauri::async_runtime::block_on(task).expect("run console window fixture");
+        assert_eq!(
+            first.expect_err("initial navigation must fail"),
+            "Failed to construct authentication cookie"
+        );
+        assert!(matches!(destroyed, Ok(Ok(()))), "failed console stayed open");
+        assert!(!had_console, "retry should start without a console");
+        assert_eq!(retry, Ok(()));
+        assert!(has_console, "retry should register a fresh console");
+    }
+
+    #[test]
+    fn startup_window_copy_for_starting() {
+        assert_eq!(
+            startup_window_copy(UnifiedStatus::Starting, None).message,
+            "Starting DataConnect on this computer"
+        );
+    }
+
+    #[test]
+    fn startup_window_copy_for_restarting() {
+        let copy = startup_window_copy(UnifiedStatus::Restarting, None);
+        assert_eq!(copy.message, "DataConnect is restarting on this computer.");
+        assert!(!copy.failed);
+    }
+
+    #[test]
+    fn untyped_bootstrap_errors_display_generic_copy() {
+        let failure = BootstrapFailure::from("Could not sign in or start the server".to_string());
+        let BootstrapFailure::Other { kind, .. } = failure else {
+            panic!("untyped errors must use the startup window");
+        };
+        assert_eq!(kind, StartupFailureKind::Unknown);
+        assert_eq!(
+            startup_window_copy(UnifiedStatus::Error, Some(kind)).message,
+            "DataConnect couldn't start. Try again or show the log."
+        );
+    }
+
+    #[test]
+    fn startup_window_copy_for_ready() {
+        assert_eq!(startup_window_copy(UnifiedStatus::Ready, None).message, "DataConnect is ready");
+    }
+
+    #[test]
+    fn startup_window_copy_for_needs_recovery() {
+        assert_eq!(
+            startup_window_copy(UnifiedStatus::NeedsRecovery, None).message,
+            "DataConnect needs your recovery code to open this computer's vault"
+        );
+    }
+
+    #[test]
+    fn startup_window_copy_for_server_failure() {
+        let copy = startup_window_copy(UnifiedStatus::Error, Some(StartupFailureKind::Server));
+        assert!(copy.failed);
+        assert!(copy.message.contains("server"));
+    }
+
+    #[test]
+    fn startup_window_copy_for_sign_in_failure() {
+        let copy = startup_window_copy(UnifiedStatus::Error, Some(StartupFailureKind::SignIn));
+        assert!(copy.failed);
+        assert!(copy.message.contains("sign in"));
+    }
+
+    #[test]
+    fn startup_window_copy_for_console_failure() {
+        let copy = startup_window_copy(UnifiedStatus::Error, Some(StartupFailureKind::Console));
+        assert!(copy.failed);
+        assert!(copy.message.contains("window"));
+    }
+
+    #[test]
+    fn startup_window_copy_for_window_failure() {
+        let copy = startup_window_copy(UnifiedStatus::Error, Some(StartupFailureKind::Window));
+        assert!(copy.failed);
+        assert!(copy.message.contains("window"));
+    }
+
+    #[test]
+    fn startup_keychain_failure_routes_to_the_recovery_window() {
+        let failure = BootstrapFailure::from(DatabaseKeyError::StartupSecrets(
+            "keychain read denied".into(),
+        ));
+        assert!(matches!(
+            failure,
+            BootstrapFailure::Recovery {
+                page: RecoveryPage::StartupSecrets,
+                ..
+            }
+        ));
+    }
 
     #[test]
     fn quit_during_managed_launch_stops_late_handles_without_publication() {
@@ -6085,14 +6778,6 @@ server.listen(Number(process.env.PORT), '127.0.0.1');
     }
 
     #[test]
-    fn legacy_stack_opt_out_requires_exact_one_flag() {
-        assert!(disabled_for_value(Some("1")));
-        assert!(!disabled_for_value(Some("0")));
-        assert!(!disabled_for_value(Some("true")));
-        assert!(!disabled_for_value(None));
-    }
-
-    #[test]
     fn ri_readiness_host_header_trusts_the_configured_ngrok_host() {
         assert_eq!(
             ri_readiness_host_header("vault.ngrok-free.app"),
@@ -6252,6 +6937,38 @@ server.listen(Number(process.env.PORT), '127.0.0.1');
             body.contains("log::warn!"),
             "a failed deep health check must still be visible somewhere, just not fatal"
         );
+    }
+
+    #[test]
+    fn the_ri_is_told_the_console_origin_the_window_loads() {
+        let mut env = BTreeMap::new();
+        add_console_origin_environment(&mut env, 7664);
+        assert_eq!(
+            env.get(std::ffi::OsStr::new(CONSOLE_PUBLIC_URL_ENV)),
+            Some(&OsString::from("http://127.0.0.1:7664"))
+        );
+    }
+
+    /// The console's port is chosen before the RI starts, and the RI's
+    /// environment carries it. A runtime test would need a real `AppHandle`
+    /// (see `console_deep_health_watch_can_only_log_never_act`), so this pins
+    /// the order in the source.
+    #[test]
+    fn the_console_port_is_chosen_before_the_ri_starts() {
+        let source = include_str!("unified.rs");
+        let body = source
+            .split_once("fn start_managed_stack(")
+            .expect("start_managed_stack must exist")
+            .1;
+        let position = |needle: &str| {
+            body.find(needle)
+                .unwrap_or_else(|| panic!("start_managed_stack must call {needle}"))
+        };
+        let pick = position("pick_loopback_port(");
+        let origin = position("add_console_origin_environment(");
+        let ri_start = position("ri_process_spec(");
+        assert!(pick < origin, "the port is chosen before the RI environment names it");
+        assert!(origin < ri_start, "the RI environment names the console before the RI starts");
     }
 
     #[test]
@@ -7277,10 +7994,17 @@ server.listen(Number(process.env.PORT), '127.0.0.1');
         let key = |name: &'static str| std::ffi::OsStr::new(name);
 
         let (ri, console) = environments(OwnerPasswordSource::DesktopGenerated);
-        for name in [MANAGED_DESKTOP_HOST_ENV, OWNER_PASSWORD_SOURCE_ENV, "PDPP_DATA_DIR"] {
+        assert_eq!(
+            console.get(key("PDPP_DESKTOP_RESTART_VIA_NAVIGATION")),
+            Some(&OsString::from("1"))
+        );
+        for name in [MANAGED_DESKTOP_HOST_ENV, DESKTOP_LAUNCH_ID_ENV, OWNER_PASSWORD_SOURCE_ENV, "PDPP_DATA_DIR"] {
             assert_eq!(console.get(key(name)), ri.get(key(name)), "{name}");
         }
         assert_eq!(console.get(key(MANAGED_DESKTOP_HOST_ENV)), Some(&OsString::from("1")));
+        let launch_id = console.get(key(DESKTOP_LAUNCH_ID_ENV)).expect("desktop launch ID");
+        assert_eq!(launch_id.to_string_lossy().len(), 32);
+        assert_eq!(launch_id, ri.get(key(DESKTOP_LAUNCH_ID_ENV)).expect("RI launch ID"));
         assert_eq!(
             console.get(key(OWNER_PASSWORD_SOURCE_ENV)),
             Some(&OsString::from(OWNER_PASSWORD_SOURCE_DESKTOP_GENERATED))
@@ -7288,7 +8012,11 @@ server.listen(Number(process.env.PORT), '127.0.0.1');
         assert_eq!(console.get(key("PDPP_DATA_DIR")), Some(&OsString::from("/tmp/unified")));
 
         let (ri, console) = environments(OwnerPasswordSource::Configured);
-        for name in [MANAGED_DESKTOP_HOST_ENV, OWNER_PASSWORD_SOURCE_ENV, "PDPP_DATA_DIR"] {
+        assert_eq!(
+            console.get(key("PDPP_DESKTOP_RESTART_VIA_NAVIGATION")),
+            Some(&OsString::from("1"))
+        );
+        for name in [MANAGED_DESKTOP_HOST_ENV, DESKTOP_LAUNCH_ID_ENV, OWNER_PASSWORD_SOURCE_ENV, "PDPP_DATA_DIR"] {
             assert_eq!(console.get(key(name)), ri.get(key(name)), "{name}");
         }
         assert_eq!(console.get(key(OWNER_PASSWORD_SOURCE_ENV)), None);
@@ -8134,7 +8862,7 @@ setInterval(() => {}, 1000);
             &source[start..end]
         };
         let bootstrap = section(
-            "async fn bootstrap_and_open_console(",
+            "fn spawn_console_bootstrap(",
             "async fn finish_bootstrap(",
         );
         let read = bootstrap
@@ -9201,7 +9929,7 @@ setInterval(() => {}, 1000);
         let body = &source[start..];
         assert!(
             body.contains(
-                ".on_navigation(move |url| decide_console_navigation(url, &console_origin_for_navigation))"
+                ".on_navigation(move |url| decide_console_navigation(url, &navigation_origin()))"
             ),
             "create_or_update_console_window must attach on_navigation unconditionally on \
              the WebviewWindowBuilder -- no cookie, no runtime detection, nothing that can \
@@ -9228,6 +9956,26 @@ setInterval(() => {}, 1000);
             &"http://pdpp.dev:4310/".parse().expect("different host"),
             &console
         ));
+    }
+
+    #[test]
+    fn console_navigation_uses_the_restarted_console_origin() {
+        let app = tauri::test::mock_app();
+        app.manage(UnifiedRuntimeState::default());
+        let previous_page = "http://127.0.0.1:4310/settings".parse().unwrap();
+        let new_page = "http://127.0.0.1:4311/settings".parse().unwrap();
+        let state = app.state::<UnifiedRuntimeState>();
+        *state.console_origin.lock().unwrap() = Some("http://127.0.0.1:4311".into());
+
+        let origin = current_console_origin(app.handle()).unwrap();
+        assert_eq!(
+            console_navigation_policy(&new_page, &origin, false),
+            NavigationPolicy::AllowInternal,
+        );
+        assert_eq!(
+            console_navigation_policy(&previous_page, &origin, false),
+            NavigationPolicy::Refuse,
+        );
     }
 
     /// A restart from a real, non-root Settings visit returns to that exact
@@ -9381,37 +10129,6 @@ setInterval(() => {}, 1000);
         assert_eq!(result.path(), "/");
     }
 
-    /// `console_path_before_restart` needs a real `AppHandle` with a live
-    /// webview window, which `tauri::test::mock_app()` cannot provide (same
-    /// limitation `finish_bootstrap_tears_down_with_a_tunnel_preserving_reason`
-    /// documents) -- so this proves the ordering property source-side: the
-    /// window's URL must be read BEFORE `teardown` runs, because teardown
-    /// destroys the window (and whatever page it was showing) that read
-    /// would otherwise have nothing left to look at.
-    #[test]
-    fn restart_after_remote_access_config_reads_the_console_path_before_teardown() {
-        let source = include_str!("unified.rs");
-        let start = source
-            .find("pub(crate) async fn restart_after_remote_access_config(")
-            .expect("restart_after_remote_access_config must exist");
-        let end = source[start..]
-            .find("\nconst REMOTE_ACCESS_CONFIG_POLL_INTERVAL")
-            .map(|offset| start + offset)
-            .unwrap_or(source.len());
-        let body = &source[start..end];
-        let path_read_pos = body
-            .find("console_path_before_restart(&app)")
-            .expect("restart_after_remote_access_config must call console_path_before_restart");
-        let teardown_pos = body
-            .find("move || teardown(&app, StopReason::ConfigChange)")
-            .expect("restart_after_remote_access_config must call teardown");
-        assert!(
-            path_read_pos < teardown_pos,
-            "console_path_before_restart must run before teardown -- teardown destroys the \
-             window whose URL it needs to read"
-        );
-    }
-
     #[test]
     fn decide_console_navigation_allows_the_consoles_own_origin() {
         let console: tauri::Url = "http://127.0.0.1:4310/".parse().expect("console url");
@@ -9498,10 +10215,70 @@ setInterval(() => {}, 1000);
                 reply(answer);
             },
             move |url: &tauri::Url| opened_in.lock().unwrap().push(url.to_string()),
+            || {},
         );
         let asked = asked.lock().unwrap().clone();
         let opened = opened.lock().unwrap().clone();
         (allowed, asked, opened)
+    }
+
+    #[test]
+    fn quit_navigation_is_only_allowed_for_the_local_console() {
+        let console: tauri::Url = "http://127.0.0.1:4310/".parse().unwrap();
+        let quit: tauri::Url = "http://127.0.0.1:4310/__desktop/quit".parse().unwrap();
+        assert_eq!(
+            console_navigation_policy(&quit, &console, false),
+            NavigationPolicy::QuitDesktop
+        );
+        assert_eq!(
+            console_navigation_policy(&quit, &console, true),
+            NavigationPolicy::RefuseDesktopActionAttached
+        );
+        let other: tauri::Url = "http://127.0.0.1:4311/__desktop/quit".parse().unwrap();
+        assert_eq!(console_navigation_policy(&other, &console, false), NavigationPolicy::Refuse);
+    }
+
+    #[test]
+    fn reserved_console_url_requests_one_restart_and_cancels_navigation() {
+        use std::cell::Cell;
+        let console: tauri::Url = "http://127.0.0.1:4310/".parse().expect("console url");
+        let url: tauri::Url = "http://127.0.0.1:4310/__desktop/restart"
+            .parse()
+            .expect("restart url");
+        let restarts = Cell::new(0);
+        let allowed = decide_console_navigation_with(
+            &url,
+            &console,
+            false,
+            |_, _| panic!("restart must not ask"),
+            |_| panic!("restart must not open externally"),
+            || restarts.set(restarts.get() + 1),
+        );
+        assert!(!allowed, "the reserved navigation must be cancelled");
+        assert_eq!(restarts.get(), 1);
+    }
+
+    #[test]
+    fn reserved_console_url_does_not_restart_another_origin_or_attached_server() {
+        use std::cell::Cell;
+        let console: tauri::Url = "http://127.0.0.1:4310/".parse().expect("console url");
+        for (raw, attached) in [
+            ("http://127.0.0.1:4311/__desktop/restart", false),
+            ("http://127.0.0.1:4310/__desktop/restart", true),
+        ] {
+            let url: tauri::Url = raw.parse().expect("restart url");
+            let restarts = Cell::new(0);
+            let allowed = decide_console_navigation_with(
+                &url,
+                &console,
+                attached,
+                |_, _| panic!("restart must not ask"),
+                |_| panic!("loopback navigation must not open externally"),
+                || restarts.set(restarts.get() + 1),
+            );
+            assert!(!allowed, "reserved URL must be cancelled: {raw}");
+            assert_eq!(restarts.get(), 0, "reserved URL must not restart: {raw}");
+        }
     }
 
     #[test]

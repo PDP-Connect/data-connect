@@ -54,10 +54,13 @@ export interface ConsentStreamModel {
    * control entirely — the stream has no date axis to narrow.
    */
   readonly timePhrase?: string;
+  readonly timeMeaning?: string;
 }
 
 export interface ConsentSourceModel {
   readonly account: string;
+  readonly accountLabel?: string;
+  readonly connectionId?: string | null;
   /** Optional for compatibility with servers predating display identity. */
   readonly connectorId?: string;
   readonly icon?: ConsentSourceIcon | null;
@@ -65,13 +68,6 @@ export interface ConsentSourceModel {
   readonly name: string;
   readonly selectionValue: string;
   readonly streams: readonly ConsentStreamModel[];
-}
-
-/** Removes the duplicated source-name prefix from an owner-facing account label. */
-export function sourceAccountLabel(sourceName: string, account: string): string {
-  const normalize = (value: string) => value.replace(/[\p{P}\s]+/gu, "").toLocaleLowerCase();
-  const match = account.match(/^(.+?)\s*-\s*(.*)$/u);
-  return match && normalize(match[1] ?? "") === normalize(sourceName) ? match[2] ?? "" : account;
 }
 
 export function clientPublishedLinks(
@@ -95,6 +91,7 @@ export interface ConsentScreenModel {
     /** Same-origin URL for AS-cached approved logo bytes; null uses the monogram fallback. */
     readonly logo: string | null;
     readonly monogram: string;
+    readonly nameNotice?: string | null;
     readonly name: string;
     readonly policyLinks: ReadonlyArray<{ readonly href: string; readonly label: string }>;
     /** Host the owner will be sent back to. A different fact from `domain`. */
@@ -105,11 +102,37 @@ export interface ConsentScreenModel {
     readonly defaultId: string;
     readonly options: ReadonlyArray<{ readonly days: number | null; readonly id: string; readonly label: string }>;
   };
-  readonly purpose: { readonly code: string; readonly description: string };
+  readonly purpose: { readonly authorship?: "server"; readonly statement?: string; readonly declared?: boolean; readonly code: string; readonly description: string };
+  readonly recordIdentifiers?: string;
   readonly retention: string;
+  readonly afterGrant?: { readonly summary: readonly string[]; readonly details: readonly string[] };
   readonly reviewDigest: string;
   readonly sources: readonly ConsentSourceModel[];
 }
+
+/**
+ * What a pending request's saved review adds to the model when the screen shows it as a review: the
+ * choices are fixed, so the screen shows these facts and offers only Allow and Don't allow.
+ * Built by `reviewedConsent` (grants/approvals/[approvalId]/review-consent-model.ts).
+ */
+export interface ConsentReviewFacts {
+  readonly accessMode: string;
+  readonly approvalId: string;
+  /** What "everything" means for a request that asks for all kinds today; empty when it does not. */
+  readonly breadth: string;
+  /** One line after the trust word: when the app registered, or that who is asking could not be checked. */
+  readonly askingNote: string;
+  /** When the request ends, or null when its saved review states no end. */
+  readonly expiresAt: string | null;
+  /** The exact limits per kind (fields, specific records, dates), by `ConsentStreamModel.id`; empty when none. */
+  readonly limits: Readonly<Record<string, string>>;
+  /** The pending request the decision is bound to. */
+  readonly requestUri: string;
+}
+
+export type ConsentActionResult =
+  | { readonly ok: true; readonly redirectUrl: string }
+  | { readonly ok: false; readonly message: string };
 
 /** One source's decision: the source, and which of its streams the owner chose. */
 export interface ConsentSelectedSource {
