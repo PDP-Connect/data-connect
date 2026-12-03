@@ -65,7 +65,7 @@ import { canRestartDesktop, type DesktopRestartOffer } from "./desktop-restart.t
 import { restartDataConnect } from "./failure-recovery.ts";
 import { passwordStatus, usePasswordWindow } from "./password-gate.ts";
 import { technicalCapabilityLabel, technicalPasswordState } from "./technical/technical-words.ts";
-import { enumLabel } from "../lib/enum-labels.ts";
+import { describeValue, enumLabel, UNKNOWN_VALUE_SENTENCE } from "../lib/enum-labels.ts";
 
 type Inventory = ReturnType<typeof projectInventory>;
 type Route = ReturnType<typeof projectRoute> & { stopRequested?: boolean };
@@ -1367,7 +1367,7 @@ export function RemoteAccessSetting({
           {operation.failureCode || operation.recovery ? (
             <Diagnostics>
               {operation.failureCode ? <p>Code: {operation.failureCode}</p> : null}
-              {operation.recovery ? <p>Recovery: {operation.recovery.reason}</p> : null}
+              {operation.recovery ? <p>Recovery code: {operation.recovery.reason}</p> : null}
             </Diagnostics>
           ) : null}
         </section>
@@ -1411,19 +1411,19 @@ export function RemoteAccessSetting({
           const detailsBody = (
             <>
               <p className="break-words">
-                Requested target:{" "}
+                Address you asked for:{" "}
                 {route.hostConfiguration.target.known
                   ? route.hostConfiguration.target.value
-                  : `Unknown: ${route.hostConfiguration.target.reason}`}
+                  : `${UNKNOWN_VALUE_SENTENCE} Code: ${route.hostConfiguration.target.reason}`}
               </p>
               <p className="break-words">
-                Observed binding ({route.binding.authority}):{" "}
-                {route.binding.target.known ? route.binding.target.value : `Unknown: ${route.binding.target.reason}`}
+                Address in use (reported by {describeValue(route.binding.authority)}):{" "}
+                {route.binding.target.known ? route.binding.target.value : `${UNKNOWN_VALUE_SENTENCE} Code: ${route.binding.target.reason}`}
               </p>
               <p>
                 {state.lifecycle?.stopRequested && state.lifecycle.confinement.known && state.lifecycle.confinement.value
                   ? "Stopped locally"
-                  : "Local confinement not observed"}{" "}
+                  : "Not confirmed as stopped on this computer"}{" "}
                 · Cleanup: {route.cleanup.state}
               </p>
               <p>
@@ -1598,18 +1598,18 @@ export function RemoteAccessSetting({
         {inventory?.providers.map((item) => (
           <div key={`${item.providerId}-${item.reach}`}>
             <p>
-              {item.label} · {item.providerId} · {item.reach} · {item.transport}
+              {item.label} · Service id: {item.providerId} · Reach: {describeValue(item.reach)} · Connection: {describeValue(item.transport)}
             </p>
             {Object.entries(item.availability).map(([kind, available]) => (
               <p key={kind}>
-                {kind}: {available.state}
-                {available.reason ? ` — ${available.reason}` : ""}
+                {describeValue(kind)}: {describeValue(available.state)}
+                {available.reason ? ` — ${describeValue(available.reason)}` : ""}
               </p>
             ))}
             {item.prerequisites.map((prerequisite) => (
               <p key={prerequisite.id}>
-                {prerequisite.id}: {prerequisite.state} ·{" "}
-                {prerequisite.version.known ? prerequisite.version.value : prerequisite.version.reason} ·{" "}
+                {describeValue(prerequisite.id)}: {describeValue(prerequisite.state)} ·{" "}
+                {prerequisite.version.known ? prerequisite.version.value : describeValue(prerequisite.version.reason)} ·{" "}
                 {prerequisite.observedAt ? formatLocalTime(prerequisite.observedAt) : "not checked"}
               </p>
             ))}

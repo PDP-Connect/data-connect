@@ -237,7 +237,7 @@ test("dashboard Web Push status changes are announced as live status regions", a
 test("browser support details are folded under Details", async () => {
   const src = await readFile(join(HERE, "web-push-settings.tsx"), "utf8");
   // DIRECTION.md, Notifications: browser support details are folded under Details.
-  assert.match(src, /<summary className="rr-g-text-small min-h-11 cursor-pointer py-3 text-muted-foreground">Notification devices and diagnostics<\/summary>/);
+  assert.match(src, /<summary className="rr-g-text-small min-h-11 cursor-pointer py-3 text-muted-foreground">Your notification devices and details for someone helping you<\/summary>/);
 });
 
 test("notification list states keep visible words plain and show only receiving devices", () => {

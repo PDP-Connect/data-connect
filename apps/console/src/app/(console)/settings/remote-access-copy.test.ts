@@ -1025,3 +1025,13 @@ test("the password-store messages read as plain sentences", async () => {
 	assert.equal(ERROR_MESSAGES.secret_backend_unavailable, "DataConnect couldn't reach this computer’s password store. Try again.");
 	for (const message of Object.values(ERROR_MESSAGES)) { assert.ok(!/the this /i.test(message), message); }
 });
+
+test("an unknown value reads as the neutral sentence with its code labelled", async () => {
+  await withScreen(world(), async ({ container, settle }) => {
+    await settle();
+    const text = container.textContent ?? "";
+    assert.match(text, /Connection: DataConnect doesn't have a name for this value yet\. Code: https_tunnel/);
+    assert.match(text, /Reach: DataConnect doesn't have a name for this value yet\. Code: /);
+    assert.doesNotMatch(text, /Observed binding|Local confinement/);
+  }, true);
+});
