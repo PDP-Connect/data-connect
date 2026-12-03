@@ -2383,7 +2383,8 @@ test("the published queue's new name is flushed before the snapshot's name is re
       syncIo: io,
     });
     // First flush: both names exist (linked, not yet unlinked). Second: only the canonical name.
-    assert.deepEqual(atDirectorySync, [
+    // On Windows the adapter skips the directory flush (the platform refuses fsync on a directory), so none is made.
+    assert.deepEqual(atDirectorySync, process.platform === "win32" ? [] : [
       { canonical: true, snapshots: 1 },
       { canonical: true, snapshots: 0 },
     ]);
