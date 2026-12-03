@@ -68,13 +68,13 @@ import {
   type TerminalRunAck,
 } from "./local-device-outbox.ts";
 import { resolveConnectorCommand } from "./resolve-tsx-binary.ts";
-import { resumableRelease, type VerifiedRelease } from "./verified-release.ts";
 import {
   assertPlacementOrThrow,
   COLLECTOR_RUNTIME_CAPABILITIES,
   type ConnectorPlacementInput,
   type RuntimeBindingName,
 } from "./runtime-capabilities.ts";
+import { resumableRelease, type VerifiedRelease } from "./verified-release.ts";
 
 /**
  * Build-derived agent version reported on every heartbeat this runner emits,
@@ -656,11 +656,6 @@ interface CollectorConnectorSpecExtra {
   readonly sourceRootScopableStreams?: readonly string[];
   /** Streams the collector should request from the connector. */
   readonly streams: readonly string[];
-  /**
-   * The verified release this run launches, set only by the release resolver.
-   * It alone permits resuming a stopped scan; see {@link VerifiedRelease}.
-   */
-  readonly verifiedRelease?: VerifiedRelease;
   /** Optional explicit stream backfills requested from the connector. */
   readonly streamsToBackfill?: readonly string[];
   /**
@@ -671,6 +666,11 @@ interface CollectorConnectorSpecExtra {
    * have.
    */
   readonly timeScopableStreams?: readonly string[];
+  /**
+   * The verified release this run launches, set only by the release resolver.
+   * It alone permits resuming a stopped scan; see {@link VerifiedRelease}.
+   */
+  readonly verifiedRelease?: VerifiedRelease;
 }
 
 export type CollectorConnectorSpec = ConnectorPlacementInput & CollectorConnectorSpecExtra;

@@ -70,7 +70,6 @@ export {
   runCollectorConnector,
   transformRecordsToCollectorEnvelopes,
 } from "./collector-runner.ts";
-export { attestVerifiedRelease, type VerifiedRelease } from "./verified-release.ts";
 export {
   type BlobUploadPayload,
   type CaptureBlobArtifactInput,
@@ -155,3 +154,4 @@ export {
   type RuntimeCapabilityProfile,
   RuntimeCapabilityUndeclaredError,
 } from "./runtime-capabilities.ts";
+export { attestVerifiedRelease, type VerifiedRelease } from "./verified-release.ts";
