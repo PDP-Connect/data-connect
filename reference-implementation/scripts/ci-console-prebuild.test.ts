@@ -26,7 +26,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const WORKFLOW_PATH = join(__dirname, "../../.github/workflows/reference-implementation.yml");
 const POSTGRES_WORKFLOW_PATH = join(__dirname, "../../.github/workflows/reference-implementation-postgres.yml");
 const MUTATION_WORKFLOW_PATH = join(__dirname, "../../.github/workflows/mutation.yml");
-const ARTIFACT_NAME = "reference-console-${{ github.run_id }}-${{ github.run_attempt }}";
+const ARTIFACT_NAME = "reference-console-${{ github.run_id }}";
 
 interface ReferenceLane {
   workflowPath: string;
@@ -96,12 +96,17 @@ async function assertReferenceLaneUsesSharedConsole(lane: ReferenceLane) {
   );
 
   assert.ok(upload.includes("uses: actions/upload-artifact@"), "the producer must upload the build");
-  assert.ok(upload.includes(`name: ${ARTIFACT_NAME}`), "the artifact name must be scoped to this run attempt");
+  assert.ok(upload.includes(`name: ${ARTIFACT_NAME}`), "the artifact name must be scoped to this run");
+  assert.ok(
+    !upload.includes("run_attempt") && !download.includes("run_attempt"),
+    "the artifact name must not change between attempts, or re-running only a failed shard finds no build"
+  );
+  assert.ok(upload.includes("overwrite: true"), "a re-run producer must replace the earlier attempt's build");
   assert.ok(upload.includes("path: apps/console/.next/**"), "the artifact must contain the console build output");
   assert.ok(upload.includes("include-hidden-files: true"), "the hidden .next directory must be included");
   assert.ok(upload.includes("if-no-files-found: error"), "a missing console build must fail the producer");
   assert.ok(download.includes("uses: actions/download-artifact@"), "each shard must download the build artifact");
-  assert.ok(download.includes(`name: ${ARTIFACT_NAME}`), "each shard must request this run attempt's artifact");
+  assert.ok(download.includes(`name: ${ARTIFACT_NAME}`), "each shard must request this run's artifact");
   assert.ok(download.includes("path: apps/console/.next"), "each shard must restore the build to the path the tests read");
 
   const buildIndex = producer.indexOf(build);

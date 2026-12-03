@@ -107,7 +107,10 @@ jobs:
       - name: Upload built console
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: reference-console-${{ github.run_id }}-${{ github.run_attempt }}
+          # One name per run, not per attempt: re-running only a failed shard
+          # keeps the producer's earlier upload, and a re-run producer replaces it.
+          name: reference-console-${{ github.run_id }}
+          overwrite: true
           path: apps/console/.next/**
           include-hidden-files: true
           if-no-files-found: error
@@ -164,7 +167,7 @@ jobs:
       - name: Download built console
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: reference-console-${{ github.run_id }}-${{ github.run_attempt }}
+          name: reference-console-${{ github.run_id }}
           path: apps/console/.next
 
       - name: Test reference implementation (postgres)
