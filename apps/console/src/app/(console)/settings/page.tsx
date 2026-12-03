@@ -18,7 +18,7 @@ import { AboutSection } from "./about-section.tsx"
 import { DesktopPairingSetting } from "./desktop-pairing-setting.tsx"
 import { DesktopSettingsPractice } from "./desktop-settings-practice.tsx"
 import { DesktopSettingsSetting } from "./desktop-settings-setting.tsx"
-import { loadOwnerPasswordSet, loadOwnerPasswordSource } from "./owner-password-data.ts"
+import { loadOwnerPasswordSet, loadOwnerPasswordState } from "./owner-password-data.ts"
 import { loadOwnerSessionInventory } from "./owner-sessions-data.ts"
 import { RecoveryKeySetting } from "./recovery-key-setting.tsx"
 
@@ -26,18 +26,24 @@ export const metadata: Metadata = {
   title: "Settings",
 }
 
+/** The server checks are for the admin; a member's page holds their own tokens, webhooks and early features. */
+function developersSecond(isAdmin: boolean): string {
+  return isAdmin ? "Tokens, webhooks, server checks and early features" : "Tokens, webhooks and early features"
+}
+
 export default async function SettingsPage({ searchParams }: { searchParams?: Promise<{ demo?: string }> }) {
   const demo = (await searchParams)?.demo
   const practice = settingsPracticeFor(demo)
   const identity = getProductIdentity()
   const managedDesktopHost = isManagedDesktopHost(practice)
-  const [hasLocalRevealProof, ownerSessions, ownerPasswordSource, ownerPasswordSet] =
-    practice ? [practice.revealProof, practice.inventory, practice.passwordSource, practice.passwordSet] as const : await Promise.all([
+  const [hasLocalRevealProof, ownerSessions, ownerPasswordState, ownerPasswordSet] =
+    practice ? [practice.revealProof, practice.inventory, { source: practice.passwordSource, credentialRevealPeopleAllowed: true }, practice.passwordSet] as const : await Promise.all([
       hasValidLocalOwnerCredentialRevealProofCookie(),
       loadOwnerSessionInventory(),
-      loadOwnerPasswordSource(),
+      loadOwnerPasswordState(),
       loadOwnerPasswordSet(),
     ])
+  const ownerPasswordSource = ownerPasswordState.source
 
   const signedIn = ownerSessions.enabled ? `${ownerSessions.sessions.length} signed in` : null
   const signInWords = [ownerPasswordSource ? (ownerPasswordSet ? "Password set" : "No password yet") : null, signedIn].filter(Boolean).join(" · ") || undefined
@@ -56,10 +62,10 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
         </RowGroup>
         <RowGroup label="Updates">
           <Row external href="https://github.com/PDP-Connect/data-connect/releases" name={`DataConnect ${identity.version}`} second="See the latest version" />
-          <Row href="/settings/packages" name="Data source updates" second={summary.updates === null ? "Could not check" : summary.updates ? `${summary.updates} available` : "All up to date"} />
+          {ownerSessions.isAdmin ? <Row href="/settings/packages" name="Data source updates" second={summary.updates === null ? "Could not check" : summary.updates ? `${summary.updates} available` : "All up to date"} /> : null}
         </RowGroup>
         <RowGroup label="More">
-          <Row href="/settings/developers" name="For developers" second="Tokens, webhooks, server checks and early features" />
+          <Row href="/settings/developers" name="For developers" second={developersSecond(ownerSessions.isAdmin)} />
           {ownerSessions.isAdmin ? <Row href="/owner/people" name="People" second="Who can sign in to this server" /> : null}
         </RowGroup>
         {managedDesktopHost && hasLocalRevealProof && ownerSessions.isAdmin ? (
@@ -67,7 +73,7 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
             <QuitDesktop readRunning={readRunningSyncs} />
             {practice ? <DesktopSettingsPractice /> : <DesktopSettingsSetting />}
             <Row name="Recovery code">
-              {practice ? <RecoveryKeySetting passwordSource={ownerPasswordSource} practice practiceState={practice.recoveryState} /> : <RecoveryKeySetting passwordSource={ownerPasswordSource} />}
+              {practice ? <RecoveryKeySetting passwordSource={ownerPasswordSource} practice practiceState={practice.recoveryState} /> : <RecoveryKeySetting passwordSource={ownerPasswordSource} severalPeople={!ownerPasswordState.credentialRevealPeopleAllowed} />}
             </Row>
           </RowGroup>
         ) : null}

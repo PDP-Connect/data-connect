@@ -7,12 +7,15 @@ import { ListPage } from "../../components/page-kinds.tsx"
 import { Row, RowGroup } from "../../components/row.tsx"
 import { RecordroomShellWithPalette } from "../../components/recordroom-shell-with-palette.tsx"
 import { DeveloperModeSetting } from "../developer-mode-setting.tsx"
+import { loadOwnerSessionInventory } from "../owner-sessions-data.ts"
 import { settingsTrail } from "../settings-trail.ts"
 
 export const metadata: Metadata = { title: "For developers" }
 
 /** The one door to the pages for someone who runs a server or writes scripts; the menu does not list them. */
-export default function DeveloperSettingsPage() {
+export default async function DeveloperSettingsPage() {
+  // Provider apps and server checks belong to the whole server; a member sees only what is theirs.
+  const { isAdmin } = await loadOwnerSessionInventory()
   return (
     <RecordroomShellWithPalette>
       <ListPage
@@ -22,11 +25,11 @@ export default function DeveloperSettingsPage() {
       >
         <RowGroup label="Access">
           <Row href="/deployment/tokens" name={SCRIPT_ACCESS_LABEL} second="Let a script you run read your data without signing in." />
-          <Row href="/deployment/provider-apps" name="Sign-in apps for data sources" second="Shared sign-in details that some data sources need." />
+          {isAdmin ? <Row href="/deployment/provider-apps" name="Sign-in apps for data sources" second="Shared sign-in details that some data sources need." /> : null}
           <Row href="/event-subscriptions" name="Webhooks" second="Tell another app when something new arrives." />
         </RowGroup>
-        <RowGroup label="Your server">
-          <Row href="/deployment" name="Server checks" second="See whether DataConnect itself is working." />
+        <RowGroup label={isAdmin ? "Your server" : "Your devices"}>
+          {isAdmin ? <Row href="/deployment" name="Server checks" second="See whether DataConnect itself is working." /> : null}
           <Row href="/device-exporters" name="Collectors on your devices" second="Send data from a phone or computer DataConnect cannot reach." />
         </RowGroup>
         <RowGroup label="Early features">
