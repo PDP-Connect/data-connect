@@ -9,8 +9,11 @@ success="${2:?usage: postgres-skip-gate.sh LOG SUCCESS_FILE}"
 [[ -f "$log" ]] || { echo "postgres-skip-gate: missing log" >&2; exit 1; }
 
 # The 2026-11-29 scheduled run reported 30 passed cases explicitly named as
-# skipped when the PostgreSQL URL is unset. Leave room for suite changes.
-minimum_postgres=20
+# skipped when the PostgreSQL URL is unset. Leave room for suite changes. A sharded
+# run sees only its slice of those cases, and the cases cluster in a few files, so the
+# workflow sets the slice's floor lower through PDPP_POSTGRES_MINIMUM.
+minimum_postgres="${PDPP_POSTGRES_MINIMUM:-20}"
+[[ "$minimum_postgres" =~ ^[0-9]+$ ]] || { echo "postgres-skip-gate: PDPP_POSTGRES_MINIMUM must be a number" >&2; exit 1; }
 if ! events="$(grep -a 'PDPP_TEST_ACCOUNTING_EVENT ' "$log" | sed 's/^.*PDPP_TEST_ACCOUNTING_EVENT //' | jq -Rsc '
   [split("\n")[] | select(length > 0) | fromjson |
    if (type == "object" and (.type == "test:pass" or .type == "test:fail") and
