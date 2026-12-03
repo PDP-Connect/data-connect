@@ -865,12 +865,13 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     // browser surface) must not start after a later start, so the schedules take a
     // fresh generation. `start()` waits for this write.
     if (schedulerStore?.bumpScheduleGenerations) {
-      stopInvalidation = Promise.resolve(schedulerStore.bumpScheduleGenerations(connectors.map(runtimeKey))).catch(
-        (err: unknown) => {
-          const message = err instanceof Error ? err.message : String(err);
-          console.error(`[scheduler] failed to invalidate admitted work on stop: ${message}`);
-        }
-      );
+      const bump = schedulerStore.bumpScheduleGenerations.bind(schedulerStore);
+      const keys = connectors.map(runtimeKey);
+      // An async wrapper: a store that throws synchronously must not escape `stop()`.
+      stopInvalidation = (async () => bump(keys))().catch((err: unknown) => {
+        const message = err instanceof Error ? err.message : String(err);
+        console.error(`[scheduler] failed to invalidate admitted work on stop: ${message}`);
+      });
     }
     return stopInvalidation;
   }
