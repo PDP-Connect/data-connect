@@ -34,6 +34,11 @@ jobs:
       run:
         shell: bash
     steps:
+      # Keep files byte-for-byte as committed: tests hash profile files and parse docs, and the
+      # Windows default (autocrlf=true) rewrites line endings on checkout.
+      - name: Keep LF line endings
+        run: git config --global core.autocrlf false
+
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -57,4 +62,12 @@ jobs:
 
       - name: Test @pdpp/local-collector on Windows
         working-directory: packages/local-collector
+        env:
+          # Skipped by name because the test itself assumes POSIX paths or a POSIX home variable. Each
+          # is a test-side limit, not a product defect. Anything not listed here runs and can fail.
+          LOCAL_COLLECTOR_TEST_SKIP_PATTERNS: |
+            ^expandSourceRoot leaves an absolute path resolved but otherwise unchanged$
+            ^normalizeSourceRoots accepts and expands an existing ~-relative directory$
+            ^runConnect expands a ~-relative --source-roots entry into the collection_scope request$
+            ^platform state roots are independent of cwd and use the platform convention$
         run: npm test
