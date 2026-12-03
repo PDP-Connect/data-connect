@@ -49,6 +49,8 @@ export function runCountPhrase(outcome: OneSyncModel["outcome"], count: number):
   if (outcome !== "interrupted" || count === 0) return copiedRecords(count);
   return `copied at least ${count.toLocaleString("en-US")} record${count === 1 ? "" : "s"}`;
 }
-export function runCountSentence(outcome: OneSyncModel["outcome"], count: number): string {
-  return count === 0 ? "Nothing to copy." : `${runCountPhrase(outcome, count).replace(/^c/, "C")}.`;
+/** Null when there is nothing true to say: a cut-off run that reported no count did not find "nothing to copy". */
+export function runCountSentence(outcome: OneSyncModel["outcome"], count: number): string | null {
+  if (count === 0) return outcome === "interrupted" ? null : "Nothing to copy.";
+  return `${runCountPhrase(outcome, count).replace(/^c/, "C")}.`;
 }
