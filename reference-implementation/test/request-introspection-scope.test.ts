@@ -74,3 +74,21 @@ test("a remembered result past its exp or cache_expires_at is introspected again
     assert.deepEqual(calls, ["a", "a"], field);
   }
 });
+
+test("a remembered result is reused for 59 seconds and introspected again at 60", async () => {
+  const { calls, introspect } = countingIntrospector();
+  let nowMs = 5_000_000;
+  await runInIntrospectionScope(async () => {
+    await introspectOncePerScope("a", introspect, () => nowMs);
+    nowMs += 59_000;
+    await introspectOncePerScope("a", introspect, () => nowMs);
+    assert.deepEqual(calls, ["a"]);
+    nowMs += 1000;
+    await introspectOncePerScope("a", introspect, () => nowMs);
+    assert.deepEqual(calls, ["a", "a"]);
+    // The replacement is itself fresh for another 59 seconds.
+    nowMs += 59_000;
+    await introspectOncePerScope("a", introspect, () => nowMs);
+    assert.deepEqual(calls, ["a", "a"]);
+  });
+});

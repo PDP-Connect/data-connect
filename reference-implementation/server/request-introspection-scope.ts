@@ -25,7 +25,15 @@ interface ScopedTokenInfo {
   [key: string]: unknown;
 }
 
-const scopeStorage = new AsyncLocalStorage<Map<string, Promise<ScopedTokenInfo>>>();
+interface MemoEntry {
+  readonly fetchedAtMs: number;
+  readonly info: Promise<ScopedTokenInfo>;
+}
+
+const scopeStorage = new AsyncLocalStorage<Map<string, MemoEntry>>();
+
+// spec-core, introspection cache rule: positive results MUST NOT be cached longer than min(token_exp, 60 seconds).
+const MAX_POSITIVE_CACHE_MS = 60_000;
 
 /** Run `fn` so every token it introspects, directly or through `app.inject`, is checked at most once. */
 export function runInIntrospectionScope<T>(fn: () => T): T {
@@ -41,19 +49,21 @@ export async function introspectOncePerScope<T extends ScopedTokenInfo>(
   if (!scope) {
     return introspect(token);
   }
-  let pending = scope.get(token) as Promise<T> | undefined;
-  // A token revoked during one assistant request keeps working until that
-  // request ends; the next request re-checks.
-  if (!pending || isStale(await pending, nowMs())) {
-    pending = introspect(token);
-    scope.set(token, pending);
+  let entry = scope.get(token) as { fetchedAtMs: number; info: Promise<T> } | undefined;
+  // A revocation reaches a running assistant request within 60 seconds, as the spec allows; the next request always re-checks.
+  if (!entry || isStale(entry.fetchedAtMs, await entry.info, nowMs())) {
+    entry = { fetchedAtMs: nowMs(), info: introspect(token) };
+    scope.set(token, entry);
   }
   // Each caller mutates its own copy (`active`, `inactive_reason`).
-  return structuredClone(await pending);
+  return structuredClone(await entry.info);
 }
 
 // `exp` and `cache_expires_at` are seconds, as `createRemoteIntrospector` reads them.
-function isStale(info: ScopedTokenInfo, nowMs: number): boolean {
+function isStale(fetchedAtMs: number, info: ScopedTokenInfo, nowMs: number): boolean {
   const nowSeconds = nowMs / 1000;
-  return [info.exp, info.cache_expires_at].some((limit) => typeof limit === "number" && limit <= nowSeconds);
+  return (
+    nowMs - fetchedAtMs >= MAX_POSITIVE_CACHE_MS ||
+    [info.exp, info.cache_expires_at].some((limit) => typeof limit === "number" && limit <= nowSeconds)
+  );
 }
