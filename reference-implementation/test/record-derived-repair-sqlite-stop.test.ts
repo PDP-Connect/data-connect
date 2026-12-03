@@ -15,6 +15,7 @@ import test from "node:test";
 import { registerConnector } from "../server/auth.ts";
 import { connectorInstanceWriteCoordinatorStatsForTests } from "../server/connector-instance-write-coordinator.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { installedConnectorManifestRegistration } from "../server/connector-install/manifest-registration.ts";
 import { runRecordDerivedRepairRound } from "../server/record-derived-repair.ts";
 import {
 	__setSqliteRecordSortBackfillPhaseHookForTest,
@@ -217,4 +218,37 @@ test("a round that gives up on a backfill still running keeps its key held until
 			"once the backfill has stopped the sweep's retry runs",
 		);
 		assert.equal(semanticTime(), GOOD_TIME);
+	}));
+
+// The install service starts the next connector's repair when this function returns, so it must not return while the
+// stopped repair's write still holds the storage, even after the round has given up on it at its stop grace.
+test("the post-install repair does not return while a stopped repair's write is still held, so the next connector's repair cannot start beside it", () =>
+	withDriftedRecord(async () => {
+		const { entered, release } = pauseBackfill();
+		const controller = new AbortController();
+		let returned = false;
+		const repair = installedConnectorManifestRegistration
+			.repairManifestDerivedState({ connector_id: CONNECTOR_ID }, controller.signal, { stopGraceMs: 20 })
+			.then(
+				() => {
+					returned = true;
+				},
+				() => {
+					returned = true;
+				},
+			);
+		await entered.promise;
+		controller.abort(new Error("repair stopped at its bound"));
+		// Past the 20 ms stop grace: the round has given up on the blocked write.
+		await new Promise((settle) => setTimeout(settle, 45));
+		assert.equal(
+			returned,
+			false,
+			"the repair returned at the grace while its write was still held: the next connector's repair would start beside it",
+		);
+		release.resolve();
+		await repair;
+		assert.equal(returned, true);
+		await untilIdle();
+		assert.equal(semanticTime(), "drifted", "the stopped repair wrote after the stop");
 	}));

@@ -4,7 +4,7 @@
 import { registerConnector } from "../auth.ts";
 import { canonicalConnectorKeyFromManifest } from "../connector-key.ts";
 import { pinnedLocalCollectorManifest } from "../local-collector-profiles.ts";
-import { runRecordDerivedRepairRound } from "../record-derived-repair.ts";
+import { runRecordDerivedRepairRound, whenRecordDerivedRepairsSettled } from "../record-derived-repair.ts";
 import { reconcileConnectorSearchIndexScopes } from "../search-index-reconcile.ts";
 import type { InstalledManifestProvenance } from "./index.ts";
 
@@ -46,17 +46,32 @@ export const installedConnectorManifestRegistration = {
       verifiedSourceDeclaration: effective === manifest && provenance?.sourceDeclarationVerified === true,
     });
   },
-  repairManifestDerivedState: async (manifest: Record<string, unknown>, signal?: AbortSignal): Promise<string> => {
+  repairManifestDerivedState: async (
+    manifest: Record<string, unknown>,
+    signal?: AbortSignal,
+    repairOptions?: { readonly stopGraceMs?: number }
+  ): Promise<string> => {
     const effective = effectiveManifest(manifest);
     const connectorId = canonicalConnectorKeyFromManifest(effective) ?? effective.connector_id;
     if (typeof connectorId !== "string") throw new Error("Connector manifest has no key for derived repair");
-    const columns = await runRecordDerivedRepairRound({ connectorId, ...(signal ? { signal } : {}) });
-    signal?.throwIfAborted();
-    await reconcileConnectorSearchIndexScopes(connectorId, signal);
-    if (columns.failed > 0) {
-      throw new Error(
-        `Record column repair failed for ${String(columns.failed)} stream(s) of ${connectorId}; they stay queued and the maintenance sweep retries them.`
-      );
+    try {
+      const columns = await runRecordDerivedRepairRound({
+        connectorId,
+        ...(signal ? { signal } : {}),
+        ...(repairOptions?.stopGraceMs === undefined ? {} : { stopGraceMs: repairOptions.stopGraceMs }),
+      });
+      signal?.throwIfAborted();
+      await reconcileConnectorSearchIndexScopes(connectorId, signal);
+      if (columns.failed > 0) {
+        throw new Error(
+          `Record column repair failed for ${String(columns.failed)} stream(s) of ${connectorId}; they stay queued and the maintenance sweep retries them.`
+        );
+      }
+    } finally {
+      // A stopped round gives up on a blocked write after its grace and returns. This function returns only when that
+      // write is over: the install service starts the next connector's repair when it returns, and that repair must
+      // not begin on storage the first one's write still holds.
+      await whenRecordDerivedRepairsSettled();
     }
     return connectorId;
   },

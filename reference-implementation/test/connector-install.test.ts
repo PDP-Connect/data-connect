@@ -2655,6 +2655,50 @@ test("a repair stopped at its bound is waited for: the next connector's repair s
   }
 });
 
+// A repair callback that never acknowledges the abort is an operator fault, reported once at its own bound as such, not as
+// a stop. The chain still waits for it (storage may be held); nothing the caller does waits on the chain.
+test("a repair that never acknowledges its stop is reported as an operator fault, not as stopped, and the next repair keeps waiting", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-connector-install-"));
+  const ids = ["github", "notion"];
+  const catalog = ids.map((id) => ({ ...entry, connector_id: id, connector_key: id }));
+  const started: string[] = [];
+  const reported: { connectorId: string; error: unknown }[] = [];
+  const hung = deferred();
+  try {
+    const service = fixtureService(dataDir, {
+      catalogLoader: async () => catalog,
+      derivedRepairSettleBoundMs: 60,
+      derivedRepairTimeoutMs: 60,
+      installArtifact: writeProfileInstaller("1.0.0"),
+      onDerivedRepairError: (connectorId, error) => reported.push({ connectorId, error }),
+      repairManifestDerivedState: async (manifest) => {
+        const id = String(manifest.connector_id);
+        started.push(id);
+        if (id === "github") {
+          // Ignores the abort signal altogether.
+          await hung.promise;
+        }
+        return id;
+      },
+    });
+    for (const id of ids) {
+      // Installing and updating never wait on the blocked repair chain.
+      await service.install(id, digest);
+    }
+    await waitFor(() => reported.length === 1);
+    assert.equal(reported[0]?.connectorId, "github");
+    assert.equal((reported[0]?.error as { code?: string } | undefined)?.code, "connector_derived_repair_stuck");
+    assert.deepEqual(started, ["github"], "the next repair still waits: the hung one may hold storage");
+    hung.resolve();
+    await waitFor(() => started.length === 2);
+    await delay(40);
+    assert.equal(reported.length, 1, "once it ends it is not also reported as stopped");
+  } finally {
+    hung.resolve();
+    rmSync(dataDir, { force: true, recursive: true });
+  }
+});
+
 test("sequential updates of the same connector keep their repair order", async () => {
   const dataDir = mkdtempSync(join(tmpdir(), "pdpp-connector-install-"));
   const first = `sha256:${"c".repeat(64)}`;

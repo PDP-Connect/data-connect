@@ -286,6 +286,19 @@ async function repairSqliteConnector(repairs: readonly PendingRepair[], signal?:
 }
 
 const repairsInFlight = new Set<string>();
+/** Repairs the round started and has not seen settle, including any it gave up on at the stop grace. */
+const unsettledRepairs = new Set<Promise<void>>();
+
+/**
+ * Resolves when every repair a round has started has really settled. A round that is stopped returns after the
+ * stop grace even if its write is still blocked; a caller that must not start other work on the same storage until
+ * that write is over (the install service's one-repair-at-a-time slot) waits here.
+ */
+export async function whenRecordDerivedRepairsSettled(): Promise<void> {
+  while (unsettledRepairs.size > 0) {
+    await Promise.all([...unsettledRepairs]);
+  }
+}
 
 /**
  * How long a stopped round waits for the repair it stopped to reach its next signal check: a page already in a
@@ -377,14 +390,11 @@ export async function runRecordDerivedRepairRound(
       repairing = isPostgresStorageBackend()
         ? repairPostgresStream(fresh[0] as PendingRepair, deadline, options.signal)
         : repairSqliteConnector(fresh, options.signal);
-      repairing.then(
-        () => {
-          repairSettled = true;
-        },
-        () => {
-          repairSettled = true;
-        }
-      );
+      const settledSignal: Promise<void> = repairing.then(noop, noop).then(() => {
+        repairSettled = true;
+        unsettledRepairs.delete(settledSignal);
+      });
+      unsettledRepairs.add(settledSignal);
       const outcome = await abortable(repairing, options.signal);
       if (outcome === "completed") completed += group.length;
       else incomplete = true;

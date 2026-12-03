@@ -1102,6 +1102,11 @@ export function createConnectorInstallService(options: {
    * the maintenance sweep retries them.
    */
   readonly derivedRepairTimeoutMs?: number;
+  /**
+   * After a repair is told to stop, how long to wait for it to settle before reporting it as an operator fault
+   * (`connector_derived_repair_stuck`). The next connector's repair keeps waiting until it really settles.
+   */
+  readonly derivedRepairSettleBoundMs?: number;
   /** Wall-clock bound for one install or update, lock waits included. */
   readonly installTimeoutMs?: number;
   readonly assertUninstallAllowed?: (connectorId: string) => Promise<void>;
@@ -1398,6 +1403,7 @@ export function createConnectorInstallService(options: {
   // installs back to back; letting their repairs overlap would put up to one
   // repair per connector on the shared write slots next to the owner's syncs.
   const derivedRepairTimeoutMs = options.derivedRepairTimeoutMs ?? DERIVED_REPAIR_TIMEOUT_MS;
+  const derivedRepairSettleBoundMs = options.derivedRepairSettleBoundMs ?? DERIVED_REPAIR_SETTLE_BOUND_MS;
   let derivedRepairTail: Promise<void> = Promise.resolve();
   const scheduleDerivedRepair = (record: ConnectorInstallRecord): void => {
     const repair = options.repairManifestDerivedState;
@@ -1406,7 +1412,12 @@ export function createConnectorInstallService(options: {
     }
     const report = options.onDerivedRepairError ?? reportDerivedRepairError;
     derivedRepairTail = derivedRepairTail
-      .then(() => runBoundedRepair(record.connectorId, (signal) => repair(record.manifest, signal), derivedRepairTimeoutMs))
+      .then(() =>
+        runBoundedRepair(record.connectorId, (signal) => repair(record.manifest, signal), derivedRepairTimeoutMs, {
+          onStuck: (error) => report(record.connectorId, error),
+          settleBoundMs: derivedRepairSettleBoundMs,
+        })
+      )
       .then(
         () => undefined,
         (error: unknown) => {
@@ -1769,6 +1780,19 @@ export class ConnectorInstallTimeoutError extends Error {
 /** Default bound for one connector's post-install repair: after it the repair is told to stop. It resumes from its durable rows. */
 const DERIVED_REPAIR_TIMEOUT_MS = 15 * 60_000;
 
+/** How long a repair told to stop may take to settle before it is reported as an operator fault. */
+const DERIVED_REPAIR_SETTLE_BOUND_MS = 10 * 60_000;
+
+export class ConnectorDerivedRepairStuckError extends Error {
+  readonly code = "connector_derived_repair_stuck";
+  constructor(connectorId: string, settleBoundMs: number) {
+    super(
+      `The derived-state repair of ${connectorId} did not stop within ${String(settleBoundMs)} ms of being told to. It may still hold database locks, so later repairs keep waiting for it to end. Operator action: check the database for a blocked write.`
+    );
+    this.name = "ConnectorDerivedRepairStuckError";
+  }
+}
+
 export class ConnectorDerivedRepairTimeoutError extends Error {
   readonly code = "connector_derived_repair_timeout";
   constructor(connectorId: string, timeoutMs: number) {
@@ -1790,16 +1814,32 @@ export class ConnectorDerivedRepairTimeoutError extends Error {
 async function runBoundedRepair(
   connectorId: string,
   run: (signal: AbortSignal) => Promise<unknown>,
-  timeoutMs: number
+  timeoutMs: number,
+  stuck: { onStuck: (error: Error) => void; settleBoundMs: number }
 ): Promise<void> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(new ConnectorDerivedRepairTimeoutError(connectorId, timeoutMs)), timeoutMs);
+  let settleTimer: NodeJS.Timeout | undefined;
+  let reportedStuck = false;
+  const timer = setTimeout(() => {
+    controller.abort(new ConnectorDerivedRepairTimeoutError(connectorId, timeoutMs));
+    // A repair that does not acknowledge the abort is an operator fault, reported once at its own bound. The chain still
+    // waits for it to settle (storage may be held), but nothing user-facing waits on the chain.
+    settleTimer = setTimeout(() => {
+      reportedStuck = true;
+      stuck.onStuck(new ConnectorDerivedRepairStuckError(connectorId, stuck.settleBoundMs));
+    }, stuck.settleBoundMs);
+  }, timeoutMs);
   try {
     await run(controller.signal);
   } catch (error) {
+    // Once reported as stuck, a later "stopped" report would misname the fault.
+    if (reportedStuck) {
+      return;
+    }
     throw controller.signal.aborted ? controller.signal.reason : error;
   } finally {
     clearTimeout(timer);
+    clearTimeout(settleTimer);
   }
 }
 
