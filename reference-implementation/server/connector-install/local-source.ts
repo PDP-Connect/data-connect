@@ -92,8 +92,48 @@ export interface LocalRunSource {
   readonly source_kind: "developer_local"
 }
 
-function sha256(path: string): string {
-  return `sha256:${createHash("sha256").update(readFileSync(path)).digest("hex")}`
+/**
+ * An error whose message this module wrote and is safe to show: it names a stage and, for a native failure, one code
+ * from a fixed list. Nothing the operating system or the caller supplied (a path, a raw message) is in it. Anything
+ * else thrown inside this boundary is shown only as a generic failure.
+ */
+export class LocalSourceError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = "LocalSourceError"
+  }
+}
+
+const KNOWN_FILESYSTEM_CODES: ReadonlySet<string> = new Set([
+  "EACCES",
+  "EBUSY",
+  "EIO",
+  "ELOOP",
+  "EMFILE",
+  "ENAMETOOLONG",
+  "ENFILE",
+  "ENOENT",
+  "ENOTDIR",
+  "EPERM",
+])
+
+/** Run a native filesystem call; a native failure becomes a stage plus an allow-listed code, with no cause attached. */
+function nativeCall<T>(stage: string, call: () => T): T {
+  try {
+    return call()
+  } catch (error) {
+    if (error instanceof LocalSourceError) {
+      throw error
+    }
+    const code = (error as NodeJS.ErrnoException | null)?.code
+    const known = typeof code === "string" && KNOWN_FILESYSTEM_CODES.has(code)
+    // biome-ignore lint/style/useErrorCause: the native error carries the configured path; it must not travel outward.
+    throw new LocalSourceError(`${stage} could not be read (${known ? code : "unknown"}).`)
+  }
+}
+
+function sha256(path: string, stage = "Collection Profile file"): string {
+  return `sha256:${createHash("sha256").update(nativeCall(stage, () => readFileSync(path))).digest("hex")}`
 }
 
 function assertRecord(
@@ -101,7 +141,7 @@ function assertRecord(
   label: string
 ): asserts value is Record<string, unknown> {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    throw new Error(`${label} must be an object.`)
+    throw new LocalSourceError(`${label} must be an object.`)
   }
 }
 
@@ -130,15 +170,15 @@ export function checkConfinedFile(
     relative(root, candidate).startsWith(`..${sep}`) ||
     isAbsolute(relative(root, candidate))
   ) {
-    throw new Error(`${label} must stay within the local source root.`)
+    throw new LocalSourceError(`${label} must stay within the local source root.`)
   }
-  const resolved = realpathSync(candidate)
+  const resolved = nativeCall(label, () => realpathSync(candidate))
   if (resolved !== root && !resolved.startsWith(`${root}${sep}`)) {
-    throw new Error(`${label} escapes the local source root.`)
+    throw new LocalSourceError(`${label} escapes the local source root.`)
   }
-  const stat = lstatSync(resolved)
+  const stat = nativeCall(label, () => lstatSync(resolved))
   if (!stat.isFile()) {
-    throw new Error(`${label} must resolve to a file.`)
+    throw new LocalSourceError(`${label} must resolve to a file.`)
   }
   return { label, path: resolved, stat }
 }
@@ -155,25 +195,27 @@ export function readConfinedFile(
   refusal = `${file.label} exceeds the ${limit} byte limit.`
 ): Buffer {
   // A substituted FIFO must reach the regular-file check without blocking.
-  const fd = openSync(file.path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+  const fd = nativeCall(file.label, () =>
+    openSync(file.path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+  )
   try {
-    const opened = fstatSync(fd)
+    const opened = nativeCall(file.label, () => fstatSync(fd))
     if (
       !opened.isFile() ||
       opened.dev !== file.stat.dev ||
       opened.ino !== file.stat.ino
     ) {
-      throw new Error(`${file.label} changed while it was being read.`)
+      throw new LocalSourceError(`${file.label} changed while it was being read.`)
     }
-    if (opened.size > limit) throw new Error(refusal)
+    if (opened.size > limit) throw new LocalSourceError(refusal)
     const buffer = Buffer.alloc(limit + 1)
     let length = 0
     while (length < buffer.length) {
-      const n = readSync(fd, buffer, length, buffer.length - length, null)
+      const n = nativeCall(file.label, () => readSync(fd, buffer, length, buffer.length - length, null))
       if (n === 0) break
       length += n
     }
-    if (length > limit) throw new Error(refusal)
+    if (length > limit) throw new LocalSourceError(refusal)
     return buffer.subarray(0, length)
   } finally {
     closeSync(fd)
@@ -182,13 +224,13 @@ export function readConfinedFile(
 
 function canonicalRoot(sourcePath: string): string {
   if (!sourcePath.trim() || !isAbsolute(sourcePath)) {
-    throw new Error(
+    throw new LocalSourceError(
       "Local connector source path must be an absolute directory path."
     )
   }
-  const root = realpathSync(sourcePath)
-  if (!lstatSync(root).isDirectory()) {
-    throw new Error("Local connector source path must be a directory.")
+  const root = nativeCall("Local connector source path", () => realpathSync(sourcePath))
+  if (!nativeCall("Local connector source path", () => lstatSync(root)).isDirectory()) {
+    throw new LocalSourceError("Local connector source path must be a directory.")
   }
   return root
 }
@@ -227,10 +269,10 @@ function readManifest(root: string): {
   )
   const decoded = decodeLocalManifestJson(bytes.toString("utf8"))
   if (decoded.kind === "invalid_json") {
-    throw new Error("Collection Profile manifest is invalid JSON.")
+    throw new LocalSourceError("Collection Profile manifest is invalid JSON.")
   }
   if (decoded.kind === "duplicate_key") {
-    throw new Error("Collection Profile manifest contains duplicate JSON object keys.")
+    throw new LocalSourceError("Collection Profile manifest contains duplicate JSON object keys.")
   }
   const parsed = decoded.value
   assertRecord(parsed, "Collection Profile manifest")
@@ -245,14 +287,14 @@ function readManifest(root: string): {
     typeof version !== "string" ||
     !version.trim()
   ) {
-    throw new Error(
+    throw new LocalSourceError(
       "Collection Profile manifest must declare a valid connector_id, connector_key, and version."
     )
   }
   validateConnectorManifest(projectLocalConnectorArtifactForManifestValidation(parsed))
   const streams = parsed.streams
   if (!Array.isArray(streams) || streams.length === 0) {
-    throw new Error(
+    throw new LocalSourceError(
       "Collection Profile manifest must declare at least one stream."
     )
   }
@@ -321,7 +363,7 @@ const STATE_FILE = "connector-local-sources.json"
 
 function normalizeState(value: unknown): LocalSourceState {
   const refuse = (check: string): never => {
-    throw new Error(
+    throw new LocalSourceError(
       `Developer local connector source state ${STATE_FILE} is invalid: ${check}.`
     )
   }
@@ -384,7 +426,7 @@ export function createFileLocalConnectorSourceStore(
         // The parse error can quote the text around the fault, and the file is hand-editable. Only the position
         // is kept, and the error itself is not attached as the cause.
         const position = /position (\d+)/.exec(error.message)?.[1]
-        throw new Error(
+        throw new LocalSourceError(
           `Developer local connector source state ${STATE_FILE} is invalid: the file is not valid JSON${
             position ? ` (fault at position ${position})` : ""
           }.`
@@ -425,7 +467,7 @@ export function createFileLocalConnectorSourceStore(
         state.selectedByConnectorKey[existing?.connectorKey ?? ""] === sourceId
       )
       if (existing && record.connectorKey !== existing.connectorKey) {
-        throw new Error(
+        throw new LocalSourceError(
           "Added Collection Profile changed connector identity."
         )
       }
@@ -456,7 +498,7 @@ export function createFileLocalConnectorSourceStore(
       const state = read()
       const record = state.sources[sourceId]
       if (!record) {
-        throw new Error("Developer local connector source was not found.")
+        throw new LocalSourceError("Developer local connector source was not found.")
       }
       const sources = { ...state.sources }
       delete sources[sourceId]
@@ -470,14 +512,14 @@ export function createFileLocalConnectorSourceStore(
       const state = read()
       const existing = state.sources[sourceId]
       if (!existing) {
-        throw new Error("Developer local connector source was not found.")
+        throw new LocalSourceError("Developer local connector source was not found.")
       }
       const root = canonicalRoot(existing.root)
       const selected =
         state.selectedByConnectorKey[existing.connectorKey] === sourceId
       const record = buildRecord(root, selected)
       if (record.connectorKey !== existing.connectorKey) {
-        throw new Error(
+        throw new LocalSourceError(
           "Reloaded Collection Profile changed connector identity."
         )
       }
@@ -492,12 +534,12 @@ export function createFileLocalConnectorSourceStore(
       const normalizedKey =
         canonicalConnectorKey(connectorKey) ?? connectorKey.trim()
       if (!CONNECTOR_KEY.test(normalizedKey)) {
-        throw new Error("Connector key is invalid.")
+        throw new LocalSourceError("Connector key is invalid.")
       }
       if (sourceId !== null) {
         const source = state.sources[sourceId]
         if (!source || source.connectorKey !== normalizedKey) {
-          throw new Error(
+          throw new LocalSourceError(
             "Developer local connector source does not belong to this connector."
           )
         }
@@ -582,7 +624,10 @@ export function inspectActiveLocalConnectorSource(
       } as const
     } catch (error) {
       return {
-        reason: error instanceof Error ? error.message : String(error),
+        reason:
+          error instanceof LocalSourceError
+            ? error.message
+            : "Local Collection Profile could not be checked.",
         status: "invalid",
       } as const
     }

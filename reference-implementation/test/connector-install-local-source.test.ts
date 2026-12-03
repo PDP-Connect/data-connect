@@ -10,6 +10,7 @@ import {
   writeFileSync,
   existsSync,
   lstatSync,
+  unlinkSync,
   readFileSync,
   renameSync,
   symlinkSync,
@@ -20,6 +21,7 @@ import { afterEach, test } from "node:test"
 import {
   createFileLocalConnectorSourceStore,
   inspectActiveLocalConnectorSource,
+  LocalSourceError,
   readConfinedFile,
 } from "../server/connector-install/local-source.ts"
 
@@ -275,4 +277,71 @@ test("a state file that is not JSON is refused without quoting its contents or k
   const shown = [String(refusal), refusal.message, refusal.stack ?? "", inspect(refusal, { depth: null, showHidden: true })].join("\n")
   assert.ok(!shown.includes(sentinel), "file contents appear in what the error shows")
   assert.equal(readFileSync(statePath, "utf8"), contents)
+})
+
+test("an invalid-status reason for a missing or raced file names a stage and a code, never the configured path", async () => {
+  const dataDir = mkdtempSync(join(process.cwd(), "tmp-local-source-state-"))
+  temporaryRoots.push(dataDir)
+  const sourcePath = fixture()
+  const store = createFileLocalConnectorSourceStore(dataDir)
+  const source = await store.add(sourcePath)
+  await store.select(source.connectorKey, source.sourceId)
+  const shownAbout = (reason: string) => reason
+  const assertNoPath = (reason: string) => {
+    for (const piece of [sourcePath, "tmp-local-source-test", process.cwd()]) {
+      assert.ok(!shownAbout(reason).includes(piece), `the reason shows ${piece}: ${reason}`)
+    }
+  }
+
+  // The entrypoint is gone between load and inspection.
+  unlinkSync(join(sourcePath, "dist", "collection-profile.mjs"))
+  const missing = await inspectActiveLocalConnectorSource(store, source.connectorId)
+  assert.equal(missing.status, "invalid")
+  assert.ok(missing.status === "invalid")
+  assertNoPath(missing.reason)
+  assert.match(missing.reason, /Collection Profile entrypoint could not be read \(ENOENT\)/)
+
+  // The whole source root is gone.
+  rmSync(sourcePath, { force: true, recursive: true })
+  const noRoot = await inspectActiveLocalConnectorSource(store, source.connectorId)
+  assert.ok(noRoot.status === "invalid")
+  assertNoPath(noRoot.reason)
+  assert.match(noRoot.reason, /Local connector source path could not be read \(ENOENT\)/)
+})
+
+test("a file removed after its confinement check is refused with a stage and code and no cause", () => {
+  const root = fixture()
+  const path = join(root, "profile", "collection-profile.json")
+  const checked = { label: "Manifest", path, stat: lstatSync(path) }
+  unlinkSync(path)
+  let refusal: unknown
+  try {
+    readConfinedFile(checked, 1024)
+  } catch (error) {
+    refusal = error
+  }
+  assert.ok(refusal instanceof LocalSourceError)
+  assert.equal(refusal.message, "Manifest could not be read (ENOENT).")
+  assert.equal(refusal.cause, undefined)
+  const shown = [String(refusal), refusal.stack ?? "", inspect(refusal, { depth: null, showHidden: true })].join("\n")
+  assert.ok(!shown.includes(root), "the configured path appears in what the error shows")
+})
+
+test("an error that is not one of this module's own is shown only as a generic failure", async () => {
+  const dataDir = mkdtempSync(join(process.cwd(), "tmp-local-source-state-"))
+  temporaryRoots.push(dataDir)
+  const sourcePath = fixture()
+  const store = createFileLocalConnectorSourceStore(dataDir)
+  const source = await store.add(sourcePath)
+  await store.select(source.connectorKey, source.sourceId)
+  const record = await store.getSelectedForConnector(source.connectorKey)
+  assert.ok(record)
+  // A record whose root is not a string makes realpathSync throw a TypeError that quotes its argument.
+  const hostile = { ...record, root: { toString: () => "SENTINEL-HOSTILE-ROOT" } as unknown as string }
+  const result = await inspectActiveLocalConnectorSource(
+    { ...store, getSelectedForConnector: async () => hostile } as typeof store,
+    source.connectorId
+  )
+  assert.ok(result.status === "invalid")
+  assert.ok(!result.reason.includes("SENTINEL-HOSTILE-ROOT"))
 })
