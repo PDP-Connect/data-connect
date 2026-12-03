@@ -1887,10 +1887,6 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     if (!(await stillAdmitted())) {
       return null;
     }
-    // The schedule's own token was minted when the schedule was built and may have expired or been
-    // revoked since; each run asks for a live one, as a run started by the owner does.
-    const ownerToken = await ownerTokenForRun(ownerSubjectId, schedule.ownerToken);
-
     // ── Restart-race guard: managed connector with no routing seam → DEFER ────
     //
     // A managed (browser-surface-leased) connector MUST run through
@@ -1913,6 +1909,15 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
       return recordAndNotify(
         buildBrowserSurfaceUnavailableSkip(connectorId, "surface_routing_unavailable", connectorInstanceId)
       );
+    }
+
+    // The schedule's own token was minted when the schedule was built and may have expired or been
+    // revoked since; each run asks for a live one, as a run started by the owner does. This comes after the
+    // deferral above, so a tick that will not run mints nothing, and the mint is one more await in which the
+    // scheduler may have been stopped or the schedule disabled.
+    const ownerToken = await ownerTokenForRun(ownerSubjectId, schedule.ownerToken);
+    if (!(await stillAdmitted())) {
+      return null;
     }
 
     // ── Managed-connector scheduled run: route through controller.runNow ──────
