@@ -37,6 +37,7 @@ import {
   createSqliteConnectorInstanceStore,
 } from "../server/stores/connector-instance-store.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 type Json = Record<string, unknown>;
 interface ListPage {
@@ -1803,7 +1804,7 @@ test("multi-binding fan-in conforms to PDPP Core on SQLite (memory-default)", { 
   }
 });
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 if (POSTGRES_URL) {
   test("multi-binding fan-in conforms to PDPP Core on PostgreSQL", { timeout: PARENT_TIMEOUT_MS }, async (t) => {
     await withTemporaryPostgresDatabase(
