@@ -33,7 +33,11 @@ import { seedPreRegisteredClients } from "../server/auth.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { DEFAULT_PRE_REGISTERED_PUBLIC_CLIENTS } from "../server/reference-local-defaults.ts";
 import { createSqliteBrowserSurfaceLeaseStore } from "../server/stores/browser-surface-lease-store.ts";
-import { getDefaultSchedulerStore } from "../server/stores/scheduler-store.ts";
+import {
+  createSqliteSchedulerStore,
+  invalidateAdmittedWorkAtBoot,
+  type SchedulerStore,
+} from "../server/stores/scheduler-store.ts";
 import { buildConnectorSchedule, drain, HANG_GUARD } from "./helpers/scheduler-stop-harness.ts";
 import { seedBackgroundSafeConnection, seedEnabledSchedule } from "./helpers/seed-enabled-schedule.ts";
 import { makeTemporaryDbPath } from "./helpers/temp-dir.ts";
@@ -103,13 +107,14 @@ async function world(t: TestContext) {
     },
   };
   const leaseStore = createSqliteBrowserSurfaceLeaseStore();
-  const schedulerStore = getDefaultSchedulerStore();
+  // A store of its own per scenario: a stop whose write failed is remembered in the store's memory.
+  const schedulerStore = createSqliteSchedulerStore();
   const launched: string[] = [];
   let releaseOccupant: () => void = () => undefined;
 
   // A "process": a lease manager rebuilt from the durable lease table, and a
   // controller over it. The run options it was handed in memory die with it.
-  async function boot() {
+  async function boot(store: SchedulerStore = schedulerStore) {
     const manager = new BrowserSurfaceLeaseManager({
       config: {
         defaultPriorityClass: "background",
@@ -152,7 +157,7 @@ async function world(t: TestContext) {
         }
         return succeeded();
       },
-      schedulerStore,
+      schedulerStore: store,
     });
     return { controller, manager };
   }
@@ -257,11 +262,21 @@ async function promoteQueuedRun(w: Awaited<ReturnType<typeof world>>, controller
   await controller.drainActiveRuns(1000);
 }
 
+// A new process, as `startServer` makes one: a store with no memory of the dead
+// process, and the boot step that gives every schedule a fresh generation before
+// anything is promoted from the queue.
+async function restartProcess(w: Awaited<ReturnType<typeof world>>) {
+  const store = createSqliteSchedulerStore();
+  await invalidateAdmittedWorkAtBoot(store);
+  return w.boot(store);
+}
+
 for (const restart of [false, true]) {
   for (const change of ["none", "retire", "disable", "re-enable", "edit", "stop"] as const) {
     const where = restart ? "after a restart" : "in the same process";
-    const outcome =
-      change === "none"
+    const outcome = restart
+      ? `never starts, whatever happened to its schedule (${change})`
+      : change === "none"
         ? "starts while its schedule is unchanged"
         : change === "retire"
           ? "still starts when a refresh retires the scheduler that queued it"
@@ -275,11 +290,11 @@ for (const restart of [false, true]) {
       await first.controller.drainActiveRuns(1000);
 
       await applyChange(w, change);
-      const promoting = restart ? await w.boot() : first;
+      const promoting = restart ? await restartProcess(w) : first;
       await promoteQueuedRun(w, promoting.controller);
 
       const started = w.launched.includes("run_queued");
-      const keeps = change === "none" || change === "retire";
+      const keeps = !restart && (change === "none" || change === "retire");
       assert.equal(started, keeps, `run_queued ${started ? "started" : "did not start"}`);
       if (!keeps) {
         assert.deepEqual(w.launched, ["run_occupant"], "the connector was launched only for the occupant");
@@ -324,6 +339,47 @@ test("a queued scheduled run never starts after a stop whose durable write faile
   assert.equal((stopped as { invalidated?: boolean } | undefined)?.invalidated, false, "the stop reports that its invalidation failed");
 });
 
+// The same stop, but the process then dies before storage recovers. Nothing durable
+// records the stop, and the next process's store starts with an empty memory: only
+// the boot step keeps the run that was queued before the stop from starting.
+test("a queued scheduled run never starts in a new process after a stop whose durable write failed", HANG_GUARD, async (t) => {
+  const w = await world(t);
+  const first = await w.boot();
+  await queueScheduledRun(w, first.controller);
+  w.releaseOccupant();
+  await first.controller.drainActiveRuns(1000);
+
+  const scheduler = createScheduler({
+    admitRunConnection: async (input) => ({
+      connectorId: input.connectorId,
+      connectorInstanceId: input.connectorInstanceId ?? input.connectorId,
+      ownerSubjectId: input.ownerSubjectId ?? OWNER,
+    }),
+    connectors: [buildConnectorSchedule("/nonexistent/connector.mjs", { connectorId: QUEUED, connectorInstanceId: QUEUED_INSTANCE })],
+    onInteraction: async () => ({ accepted: true, status: "cancelled" }),
+    readinessChecker: async () => ({ ready: false, reason: "not used" }),
+    rsUrl: "http://localhost.invalid",
+    schedulerStore: w.schedulerStore,
+  });
+  scheduler.start();
+  await drain();
+  closeDb();
+  const stopped = await scheduler.stop();
+  initDb(w.dbPath);
+  assert.equal((stopped as { invalidated?: boolean } | undefined)?.invalidated, false, "the stop did not reach storage");
+  assert.equal(
+    await w.leaseStore.getRunScheduleGeneration?.("run_queued"),
+    (await createSqliteSchedulerStore().getSchedule(QUEUED_INSTANCE))?.generation,
+    "nothing durable fences the queued run: its lease still carries the schedule's generation"
+  );
+
+  const restarted = await restartProcess(w);
+  await promoteQueuedRun(w, restarted.controller);
+  assert.deepEqual(w.launched, ["run_occupant"], "the run queued before the stop did not start");
+  const lease = (await w.leaseStore.listLeases()).find((candidate) => candidate.run_id === "run_queued");
+  assert.equal(lease?.status, "released", "its lease is released");
+});
+
 // A lease queued before leases recorded where they came from cannot be told apart
 // from one a person asked for, and no schedule generation was recorded for it. The
 // upgrade must not let it start as if it were unrestricted: it is retired, and a
@@ -355,4 +411,43 @@ test("a scheduled lease queued before the upgrade never starts once its schedule
     history.data.map((entry) => ({ cause: "cause" in entry ? entry.cause : null, outcome: "outcome" in entry ? entry.outcome : null })),
     [{ cause: "queued_before_upgrade", outcome: "could_not_start" }]
   );
+});
+
+// The column's presence tells a later start that the stamp is done, so an upgrade
+// that dies between adding the column and stamping must leave no column behind.
+// The stamp is made to fail; the next start must then add the column and stamp.
+test("an upgrade interrupted before its stamp leaves no column, and the next start stamps", HANG_GUARD, (t) => {
+  closeDb();
+  const dbPath = makeTemporaryDbPath("pdpp-interrupted-upgrade-");
+  initDb(dbPath);
+  closeDb();
+  const legacy = new Database(dbPath);
+  legacy.exec(`
+    INSERT INTO browser_surface_leases(
+      lease_id, connector_id, profile_key, run_id, status, priority_class, requested_at, expires_at, fencing_token
+    ) VALUES ('lease_waiting', 'chatgpt', 'chatgpt', 'run_waiting', 'waiting_for_browser_surface', 'background',
+      '2026-05-12T12:00:00Z', '2026-05-12T12:30:00Z', 1);
+    ALTER TABLE browser_surface_leases DROP COLUMN schedule_generation;
+    CREATE TRIGGER stamp_fails BEFORE UPDATE ON browser_surface_leases BEGIN SELECT RAISE(ABORT, 'stamp failed'); END;
+  `);
+  legacy.close();
+  t.after(() => closeDb());
+
+  assert.throws(() => initDb(dbPath), /stamp failed/);
+  closeDb();
+  const probe = new Database(dbPath);
+  const columns = () =>
+    (probe.prepare("PRAGMA table_info(browser_surface_leases)").all() as { name: string }[]).map((column) => column.name);
+  assert.ok(!columns().includes("schedule_generation"), "the interrupted upgrade left no column behind");
+  probe.exec("DROP TRIGGER stamp_fails");
+
+  initDb(dbPath);
+  closeDb();
+  assert.ok(columns().includes("schedule_generation"), "the next start adds the column");
+  assert.deepEqual(
+    probe.prepare("SELECT run_id, schedule_generation FROM browser_surface_leases").all(),
+    [{ run_id: "run_waiting", schedule_generation: "pre-upgrade" }],
+    "and stamps the waiting lease"
+  );
+  probe.close();
 });

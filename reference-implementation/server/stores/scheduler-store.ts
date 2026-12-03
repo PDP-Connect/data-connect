@@ -1860,6 +1860,27 @@ export function createSchedulerStore(): SchedulerStore {
   return isPostgresStorageBackend() ? createPostgresSchedulerStore() : createSqliteSchedulerStore();
 }
 
+/**
+ * Gives every schedule a fresh generation. A process runs this once at start,
+ * before anything is promoted from the browser-surface queue or dispatched.
+ *
+ * An automatic run may start only under the generation it was admitted with, so
+ * this refuses every scheduled run a previous process left queued, whatever that
+ * process managed to write before it died: a stop whose generation write failed
+ * leaves no durable trace, and the new process's own memory of it is empty. The
+ * refused runs are released and their schedules admit the work again at the next
+ * tick. Manual runs carry no generation and keep their place.
+ *
+ * Throws when the write fails: the process must not start dispatching over
+ * generations that dead work could still match.
+ */
+export async function invalidateAdmittedWorkAtBoot(store: SchedulerStore): Promise<void> {
+  const ids = (await store.listSchedules()).map((schedule) => schedule.connector_instance_id);
+  if (ids.length > 0) {
+    await store.bumpScheduleGenerations?.(ids);
+  }
+}
+
 let defaultStore: SchedulerStore | null = null;
 let defaultStoreBackend: string | null = null;
 

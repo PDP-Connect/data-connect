@@ -36,7 +36,11 @@ import { DEFAULT_PRE_REGISTERED_PUBLIC_CLIENTS } from "../server/reference-local
 import { PRE_UPGRADE_SCHEDULE_GENERATION } from "../server/schedule-generation.ts";
 import { createRunManagedConnectorViaController } from "../server/scheduler-manager-factory.ts";
 import { createPostgresBrowserSurfaceLeaseStore } from "../server/stores/browser-surface-lease-store.ts";
-import { createPostgresSchedulerStore } from "../server/stores/scheduler-store.ts";
+import {
+  createPostgresSchedulerStore,
+  invalidateAdmittedWorkAtBoot,
+  type SchedulerStore,
+} from "../server/stores/scheduler-store.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
@@ -153,6 +157,35 @@ test("Postgres upgrade adds the generation columns and stamps leases waiting for
     },
     "a second start does not stamp again"
   );
+});
+
+test("Postgres: an upgrade interrupted before its stamp leaves no column, and the next start stamps", { ...HANG_GUARD, skip: SKIP }, async (t) => {
+  t.after(async () => {
+    await closePostgresStorage();
+    await resetSchema();
+  });
+  await resetSchema();
+  const databaseUrl = POSTGRES_URL as string;
+  await initPostgresStorage({ backend: "postgres", databaseUrl });
+  await closePostgresStorage();
+  await dropGenerationColumns();
+  await withAdmin(async (admin) => {
+    await insertLease(admin, "run_waiting", "waiting_for_browser_surface");
+    // Makes the stamp fail, as a crash between the column and the stamp would.
+    await admin.query(`
+      CREATE FUNCTION stamp_fails() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'stamp failed'; END $$;
+      CREATE TRIGGER stamp_fails BEFORE UPDATE ON browser_surface_leases FOR EACH ROW EXECUTE FUNCTION stamp_fails();
+    `);
+  });
+
+  await assert.rejects(initPostgresStorage({ backend: "postgres", databaseUrl }), /stamp failed/);
+  await closePostgresStorage();
+  assert.deepEqual(await generationColumns(), ["connector_schedules.generation"], "the interrupted upgrade left no lease column behind");
+  await withAdmin((admin) => admin.query("DROP TRIGGER stamp_fails ON browser_surface_leases"));
+
+  await initPostgresStorage({ backend: "postgres", databaseUrl });
+  assert.deepEqual(await generationColumns(), ["browser_surface_leases.schedule_generation", "connector_schedules.generation"]);
+  assert.deepEqual(await leaseGenerations(), { run_waiting: PRE_UPGRADE_SCHEDULE_GENERATION }, "the next start stamps the waiting lease");
 });
 
 test("Postgres schedule edits, enabled flips and scheduler stops each give the schedule a fresh generation", { ...HANG_GUARD, skip: SKIP }, async (t) => {
@@ -330,7 +363,7 @@ async function world(t: TestContext) {
   const launched: string[] = [];
   let releaseOccupant: () => void = () => undefined;
 
-  async function boot() {
+  async function boot(store: SchedulerStore = schedulerStore) {
     const manager = new BrowserSurfaceLeaseManager({
       config: {
         defaultPriorityClass: "background",
@@ -373,7 +406,7 @@ async function world(t: TestContext) {
         }
         return succeeded();
       },
-      schedulerStore,
+      schedulerStore: store,
     });
     return { controller, manager };
   }
@@ -484,6 +517,72 @@ test("Postgres: a run queued before the upgrade is refused and released at promo
   assert.ok(!w.launched.includes("run_queued"), "under a new run id, not the refused one");
   await scheduler.stop();
   await restarted.controller.drainActiveRuns(1000);
+});
+
+test("Postgres: a queued scheduled run never starts in a new process after a stop whose durable write failed", { ...HANG_GUARD, skip: SKIP }, async (t) => {
+  const w = await world(t);
+  const first = await w.boot();
+  const now = new Date().toISOString();
+  await w.schedulerStore.createSchedule({
+    connector_id: QUEUED,
+    connector_instance_id: QUEUED_INSTANCE,
+    created_at: now,
+    enabled: true,
+    interval_seconds: 3600,
+    jitter_seconds: 0,
+    updated_at: now,
+  });
+  const generation = (await w.schedulerStore.getSchedule(QUEUED_INSTANCE))?.generation;
+  assert.ok(generation, "the schedule has a generation");
+  await first.controller.runNow(OCCUPANT, { manifest: manifest("managed-profile", false), ownerToken: "t", runId: "run_occupant" });
+  await first.controller.runNow(QUEUED, {
+    connectorInstanceId: QUEUED_INSTANCE,
+    manifest: manifest("queued-profile", true),
+    ownerSubjectId: OWNER,
+    ownerToken: "t",
+    priorityClass: "background",
+    runId: "run_queued",
+    scheduleGeneration: generation,
+    triggerKind: "scheduled",
+  });
+  w.releaseOccupant();
+  await first.controller.drainActiveRuns(1000);
+
+  // The scheduler that queued it is stopped while storage is unreachable.
+  const scheduler = createScheduler({
+    admitRunConnection: async (input) => ({
+      connectorId: input.connectorId,
+      connectorInstanceId: input.connectorInstanceId ?? input.connectorId,
+      ownerSubjectId: input.ownerSubjectId ?? OWNER,
+    }),
+    connectors: [buildConnectorSchedule("/nonexistent/connector.mjs", { connectorId: QUEUED, connectorInstanceId: QUEUED_INSTANCE })],
+    onInteraction: async () => ({ accepted: true, status: "cancelled" }),
+    readinessChecker: async () => ({ ready: false, reason: "not used" }),
+    rsUrl: "http://localhost.invalid",
+    schedulerStore: w.schedulerStore,
+  });
+  await scheduler.start();
+  await drain();
+  await closePostgresStorage();
+  const stopped = await scheduler.stop();
+  await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL as string });
+  assert.equal((stopped as { invalidated?: boolean } | undefined)?.invalidated, false, "the stop did not reach storage");
+  assert.equal(
+    await leaseGenerationOf("run_queued"),
+    (await createPostgresSchedulerStore().getSchedule(QUEUED_INSTANCE))?.generation,
+    "nothing durable fences the queued run: its lease still carries the schedule's generation"
+  );
+
+  // A new process: a store with no memory of the stop, and the boot step.
+  const store = createPostgresSchedulerStore();
+  await invalidateAdmittedWorkAtBoot(store);
+  const restarted = await w.boot(store);
+  w.advance(600_001);
+  await restarted.controller.cleanupIdleBrowserSurfaces();
+  await waitFor("the promoted run is released or launched", async () => (await runLease(w, "run_queued"))?.status === "released" || w.launched.includes("run_queued"));
+  await restarted.controller.drainActiveRuns(1000);
+  assert.deepEqual(w.launched, ["run_occupant"], "the run queued before the stop did not start");
+  assert.equal((await runLease(w, "run_queued"))?.status, "released", "its lease is released");
 });
 
 async function leaseGenerationOf(runId: string): Promise<string | null | undefined> {

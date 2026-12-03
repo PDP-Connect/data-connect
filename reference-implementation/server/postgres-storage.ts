@@ -883,11 +883,20 @@ async function ensurePostgresBrowserSurfaceLeaseColumnsAndIndexes(client: PoolCl
       AND column_name = 'schedule_generation'
   `);
   if (generationColumn.rowCount === 0) {
-    await client.query("ALTER TABLE browser_surface_leases ADD COLUMN schedule_generation TEXT");
-    await client.query(
-      `UPDATE browser_surface_leases SET schedule_generation = $1 WHERE status IN (${QUEUED_LEASE_STATUSES_SQL})`,
-      [PRE_UPGRADE_SCHEDULE_GENERATION]
-    );
+    // The column's presence is what tells a later boot the stamp is done, so the
+    // column and the stamp commit together: a crash between them must leave no column.
+    await client.query("BEGIN");
+    try {
+      await client.query("ALTER TABLE browser_surface_leases ADD COLUMN schedule_generation TEXT");
+      await client.query(
+        `UPDATE browser_surface_leases SET schedule_generation = $1 WHERE status IN (${QUEUED_LEASE_STATUSES_SQL})`,
+        [PRE_UPGRADE_SCHEDULE_GENERATION]
+      );
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    }
   }
   const index = await client.query<IndexDefinitionRow>(`
     SELECT indexdef FROM pg_indexes
