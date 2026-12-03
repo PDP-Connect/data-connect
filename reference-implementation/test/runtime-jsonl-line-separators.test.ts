@@ -11,8 +11,15 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { after, before, test } from "node:test";
 import { runConnector } from "../runtime/index.ts";
+import { closeDb, initDb } from "../server/db.ts";
+import { makeTemporaryDbPath } from "./helpers/temp-dir.ts";
+
+// Placement writes the run's effective-authority record before spawn, so this
+// spawn fixture needs a database.
+before(() => initDb(makeTemporaryDbPath("jsonl-separators-db-")));
+after(() => closeDb());
 
 // U+2028 / U+2029 are valid unescaped inside a JSON string, but a connector
 // that reads its input with `readline` (as connectors did) treats them as line
