@@ -49,9 +49,13 @@
 		"AS DELETE /_ref/web-push/subscriptions": {
 			"class": "person",
 			"evidence": "replayed",
-			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
-			"result": "claimed_not_tested",
+			"reason": "Acts for the signed-in person only. The isolation suite proves it with seeded data for both people: A's request returns A's data and none of B's, on SQLite and PostgreSQL. Red-proof: giving the handler B's subject turns the row red.",
+			"result": "green_guard",
 			"status": 200,
+			"test": {
+				"file": "test/people-server-isolation.test.ts",
+				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+			},
 			"readAuthority": "pending:S2"
 		},
 		"AS DELETE /admin/runs/:runId/interactions/:interactionId/streaming-target": {
@@ -111,8 +115,12 @@
 		"AS GET /_ref/app-access": {
 			"class": "person",
 			"evidence": "read",
-			"reason": "Lists only the caller's own apps: the route reads listAppAccess(getOwnerSubjectId(req)) (index.ts mountRefAppAccess).",
-			"result": "claimed_not_tested",
+			"reason": "Acts for the signed-in person only. The isolation suite proves it with seeded data for both people: A's request returns A's data and none of B's, on SQLite and PostgreSQL. Red-proof: giving the handler B's subject turns the row red.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-server-isolation.test.ts",
+				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+			},
 			"readAuthority": "pending:S2"
 		},
 		"AS GET /_ref/app-history": {
@@ -175,8 +183,12 @@
 		"AS GET /_ref/clients": {
 			"class": "person",
 			"evidence": "read",
-			"reason": "Lists owner-issued clients for the caller's subject (listOwnerIssuedClients(subjectId), ref-admin.ts:433-438). The world has none for A, so it is read, not replayed.",
-			"result": "claimed_not_tested",
+			"reason": "Acts for the signed-in person only. The isolation suite proves it with seeded data for both people: A's request returns A's data and none of B's, on SQLite and PostgreSQL. Red-proof: giving the handler B's subject turns the row red.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-server-isolation.test.ts",
+				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+			},
 			"readAuthority": "pending:S2"
 		},
 		"AS GET /_ref/clients/:clientId/tokens": {
@@ -194,8 +206,12 @@
 		"AS GET /_ref/connections": {
 			"class": "person",
 			"evidence": "replayed",
-			"reason": "The list test shows each person's own connections and no other person's connection id, but does not request a foreign connection and assert refusal.",
-			"result": "claimed_not_tested",
+			"reason": "Acts for the signed-in person only. The isolation suite proves it with seeded data for both people: A's request returns A's data and none of B's, on SQLite and PostgreSQL. Red-proof: giving the handler B's subject turns the row red.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-server-isolation.test.ts",
+				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+			},
 			"readAuthority": "function"
 		},
 		"AS GET /_ref/connections/:connectorInstanceId": {
@@ -228,8 +244,12 @@
 		"AS GET /_ref/connector-instances": {
 			"class": "person",
 			"evidence": "replayed",
-			"reason": "The list test shows each person's own connections and no other person's connection id, but does not request a foreign connection and assert refusal.",
-			"result": "claimed_not_tested",
+			"reason": "Acts for the signed-in person only. The isolation suite proves it with seeded data for both people: A's request returns A's data and none of B's, on SQLite and PostgreSQL. Red-proof: giving the handler B's subject turns the row red.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-server-isolation.test.ts",
+				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+			},
 			"readAuthority": "function"
 		},
 		"AS GET /_ref/connector-instances/:connectorInstanceId": {
@@ -249,8 +269,12 @@
 		"AS GET /_ref/connectors": {
 			"class": "person",
 			"evidence": "replayed",
-			"reason": "The list test shows each person's own connectors and no other person's connection id, but does not request a foreign connection and assert refusal.",
-			"result": "claimed_not_tested",
+			"reason": "Acts for the signed-in person only. The isolation suite proves it with seeded data for both people: A's request returns A's data and none of B's, on SQLite and PostgreSQL. Red-proof: giving the handler B's subject turns the row red.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-server-isolation.test.ts",
+				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+			},
 			"readAuthority": "function"
 		},
 		"AS GET /_ref/connectors/:connectorId": {
@@ -415,9 +439,13 @@
 		"AS GET /_ref/fleet-health": {
 			"class": "person",
 			"evidence": "replayed",
-			"reason": "The verdict is built from the caller's own sources and answers B with none of A's (probed). The one server-wide input is the runtime state, which names no source and gives no count.",
-			"result": "claimed_not_tested",
+			"reason": "Acts for the signed-in person only. The isolation suite proves it with seeded data for both people: A's request returns A's data and none of B's, on SQLite and PostgreSQL. Red-proof: giving the handler B's subject turns the row red.",
+			"result": "green_guard",
 			"status": 200,
+			"test": {
+				"file": "test/people-server-isolation.test.ts",
+				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+			},
 			"readAuthority": "function"
 		},
 		"AS GET /_ref/grant-packages": {
@@ -659,9 +687,13 @@
 		"AS GET /_ref/web-push/subscriptions": {
 			"class": "person",
 			"evidence": "replayed",
-			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
-			"result": "claimed_not_tested",
+			"reason": "Acts for the signed-in person only. The isolation suite proves it with seeded data for both people: A's request returns A's data and none of B's, on SQLite and PostgreSQL. Red-proof: giving the handler B's subject turns the row red.",
+			"result": "green_guard",
 			"status": 200,
+			"test": {
+				"file": "test/people-server-isolation.test.ts",
+				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+			},
 			"readAuthority": "pending:S2"
 		},
 		"AS GET /connectors/:connectorId": {

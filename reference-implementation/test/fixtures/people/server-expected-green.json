@@ -234,6 +234,46 @@
       "key": "AS POST /device/deny",
       "kind": "existence",
       "evidence": "The seeded pending request for B's device can be denied. The unknown code is rejected."
+    },
+    {
+      "key": "AS DELETE /_ref/web-push/subscriptions",
+      "kind": "existence",
+      "evidence": "A's delete of an endpoint that only B registered removes nothing of B's."
+    },
+    {
+      "key": "AS GET /_ref/app-access",
+      "kind": "content",
+      "evidence": "A's list holds none of B's seeded apps."
+    },
+    {
+      "key": "AS GET /_ref/clients",
+      "kind": "content",
+      "evidence": "A's list holds none of B's seeded clients."
+    },
+    {
+      "key": "AS GET /_ref/connections",
+      "kind": "content",
+      "evidence": "A's list holds none of B's connections."
+    },
+    {
+      "key": "AS GET /_ref/connector-instances",
+      "kind": "content",
+      "evidence": "A's list holds none of B's connections."
+    },
+    {
+      "key": "AS GET /_ref/connectors",
+      "kind": "content",
+      "evidence": "A's list holds none of B's connections."
+    },
+    {
+      "key": "AS GET /_ref/fleet-health",
+      "kind": "content",
+      "evidence": "A's verdict names none of B's sources."
+    },
+    {
+      "key": "AS GET /_ref/web-push/subscriptions",
+      "kind": "content",
+      "evidence": "A's list holds none of B's seeded subscriptions."
     }
   ],
   "sqlite": [
