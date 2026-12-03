@@ -16,7 +16,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { registerConnector } from "../server/auth.ts";
 import { closeDb, initDb } from "../server/db.ts";
-import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
+import {
+  closePostgresStorage,
+  getPostgresPool,
+  initPostgresStorage,
+  postgresQuery,
+} from "../server/postgres-storage.ts";
 import { ingestRecord, ingestRecords } from "../server/records.ts";
 import { __setLexicalBackfillPhaseHookForTest } from "../server/search.ts";
 import { reconcileSearchIndexDirtyScope } from "../server/search-index-reconcile.ts";
@@ -267,8 +272,21 @@ if (POSTGRES_URL) {
     await new Promise((resolve) => setTimeout(resolve, 1500));
     await postgresQuery("UPDATE search_index_dirty SET dirty = 1 WHERE connector_instance_id = $1", [instance]);
     await reconcileSearchIndexDirtyScope(await scopeOf(connectorId, instance)); // converge (build)
-    assert.equal((await rows(instance)).length, TOTAL);
-    const before = JSON.stringify((await rows(instance)).slice(0, 2000).map((r) => r.xmin));
+    const indexFingerprint = async () =>
+      (
+        await postgresQuery<{ row_count: string; digest: string }>(
+          `SELECT COUNT(*)::text AS row_count,
+                  md5(string_agg(
+                    json_build_array(record_key, field, xmin::text)::text,
+                    E'\\n' ORDER BY record_key, field
+                  )) AS digest
+             FROM lexical_search_index
+            WHERE connector_instance_id = $1 AND stream = 'alpha'`,
+          [instance]
+        )
+      ).rows[0];
+    const before = await indexFingerprint();
+    assert.equal(Number(before?.row_count), TOTAL);
     const temp = async () => {
       await postgresQuery("SELECT pg_stat_clear_snapshot()");
       return Number(
@@ -289,7 +307,7 @@ if (POSTGRES_URL) {
     const tempDelta = (await temp()) - t0;
     console.log(`MEASURE-20k in-sync repair: ${ms.toFixed(0)}ms, temp_bytes delta ${tempDelta}`);
     assert.equal(outcome.outcome, "converged");
-    assert.equal(JSON.stringify((await rows(instance)).slice(0, 2000).map((r) => r.xmin)), before, "no rewrite");
+    assert.deepEqual(await indexFingerprint(), before, "no row anywhere in the 20k-row index was rewritten");
     assert.ok(tempDelta < 4_000_000, `temp spill ${tempDelta} bytes (old FULL JOIN spilled ~61MB at this size)`);
     assert.ok(ms < 15_000, `repair took ${ms}ms`);
 
@@ -385,9 +403,39 @@ if (POSTGRES_URL) {
     const s0 = await stat();
     await postgresQuery("UPDATE search_index_dirty SET dirty = 1 WHERE connector_instance_id = $1", [instance]);
     const t0 = performance.now();
-    await reconcileSearchIndexDirtyScope(await scopeOf(connectorId, instance));
+    const pool = getPostgresPool();
+    const originalQuery = pool.query;
+    const scopedContentQueries: unknown[][] = [];
+    pool.query = new Proxy(originalQuery, {
+      apply(target, thisArg, args) {
+        const sql = typeof args[0] === "string" ? args[0] : args[0]?.text;
+        const params = args[1];
+        if (
+          typeof sql === "string" &&
+          sql.includes("FROM records") &&
+          sql.includes("connector_instance_id = $1") &&
+          sql.includes("stream = $2") &&
+          sql.includes("deleted = FALSE") &&
+          sql.includes("id > $3") &&
+          sql.includes("ORDER BY id ASC")
+        ) {
+          scopedContentQueries.push(Array.isArray(params) ? params.slice(0, 2) : []);
+        }
+        return Reflect.apply(target, thisArg, args);
+      },
+    });
+    try {
+      await reconcileSearchIndexDirtyScope(await scopeOf(connectorId, instance));
+    } finally {
+      pool.query = originalQuery;
+    }
     const ms = performance.now() - t0;
     assert.equal(JSON.stringify((await rows(instance)).map((r) => r.xmin)), before, "no row rewritten");
+    assert.deepEqual(
+      scopedContentQueries,
+      Array.from({ length: 4 }, () => [instance, "alpha"]),
+      "one scoped content scan reads three full pages and one final empty page"
+    );
     await new Promise((resolve) => setTimeout(resolve, 600)); // stats collector flush
     await postgresQuery("SELECT pg_stat_clear_snapshot()");
     const s1 = await stat();
