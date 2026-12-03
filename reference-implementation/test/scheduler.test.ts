@@ -2909,6 +2909,7 @@ rl.on('line', (line) => {
 // fix that, so the scheduler renews the token and retries, within the same `maxRetries` bound as any retry.
 async function runWithRefusedRunToken(options: {
   acceptedToken: string;
+  dispatchLivenessCeilingMs?: number;
   maxRetries: number;
   refreshOwnerToken: (ownerSubjectId: string) => Promise<string>;
 }): Promise<{ attempts: number; completedRuns: RunRecord[]; refreshedFor: string[]; tokensSeen: string[] }> {
@@ -2984,6 +2985,9 @@ rl.on('line', (line) => {
           ownerToken: "stale_owner_token",
         },
       ],
+      ...(options.dispatchLivenessCeilingMs === undefined
+        ? {}
+        : { dispatchLivenessCeilingMs: options.dispatchLivenessCeilingMs }),
       getState: async () => null,
       onInteraction: async (interaction: unknown) => cancelledInteractionResponse(interaction),
       onRunComplete: (record) => completedRuns.push(record),
@@ -3038,10 +3042,11 @@ test("scheduler renews a refused run token and the retry succeeds", async () => 
 });
 
 test("scheduler stops after its retry bound when the run token stays refused", async () => {
+  let renewals = 0;
   const { attempts, completedRuns, refreshedFor } = await runWithRefusedRunToken({
     acceptedToken: "no_token_is_accepted",
     maxRetries: 1,
-    refreshOwnerToken: async () => "still_refused_token",
+    refreshOwnerToken: async () => `new_but_refused_token_${++renewals}`,
   });
   const [record] = completedRuns;
   assert.ok(record, "expected a completed run record");
@@ -3068,6 +3073,28 @@ test("scheduler stops at once when the run token cannot be renewed", async () =>
   assert.equal(attempts, 1, "no retry without a new token");
   assert.deepEqual(tokensSeen, ["stale_owner_token"], "with no live token to be had, the schedule's own is sent");
 });
+
+// A renewal that gives no new token ends the retries: sending the token the server just refused would only be refused again.
+for (const [name, refreshOwnerToken, dispatchLivenessCeilingMs] of [
+  ["comes back empty", async () => "", undefined],
+  ["comes back as the token already in use", async () => "stale_owner_token", undefined],
+  ["never settles", () => new Promise<string>(() => undefined), 50],
+] as const) {
+  test(`scheduler ends in one attempt and records the failure when the token renewal ${name}`, async () => {
+    const { attempts, completedRuns, tokensSeen } = await runWithRefusedRunToken({
+      acceptedToken: "fresh_owner_token",
+      ...(dispatchLivenessCeilingMs === undefined ? {} : { dispatchLivenessCeilingMs }),
+      maxRetries: 2,
+      refreshOwnerToken,
+    });
+    const [record] = completedRuns;
+    assert.ok(record, "expected a completed run record");
+    assert.equal(record.status, "failed");
+    assert.equal(record.terminalReason, "authentication_error");
+    assert.equal(attempts, 1, "no retry without a new token");
+    assert.deepEqual(tokensSeen, ["stale_owner_token"]);
+  });
+}
 
 test("scheduler does not retry runtime permission failures from state persistence", async () => {
   const manifest = {

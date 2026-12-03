@@ -668,7 +668,7 @@ export function createReferenceSchedulerManager({
             intervalMs: Math.max(1, schedule.interval_seconds) * 1000,
             manifest,
             ownerSubjectId,
-            ownerToken: await controller.issueRuntimeOwnerToken(),
+            ownerToken: await controller.issueRuntimeOwnerToken(ownerSubjectId),
           };
         } catch (err) {
           logScheduleRefreshSkip(logger, schedule, err);

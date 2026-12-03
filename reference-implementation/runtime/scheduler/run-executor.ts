@@ -87,6 +87,12 @@ export interface RunExecutorDeps {
   admitLaunch?: AdmitSchedulerLaunch | null;
   /** See `SchedulerOptions.refreshOwnerToken`. */
   refreshOwnerToken?: RefreshOwnerToken | null;
+  /**
+   * The dispatch deadline (`SchedulerOptions.dispatchLivenessCeilingMs`, resolved). A token renewal runs before the
+   * attempt's lease and watchdog exist, so this bounds it: a renewal that has not settled by then counts as no token.
+   * Absent, 0 or infinite: unbounded, as for the pre-launch gate.
+   */
+  dispatchLivenessCeilingMs?: number;
   admitRunConnection:
     | ((input: {
         connectorId: string;
@@ -836,6 +842,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
   const {
     admitLaunch,
     refreshOwnerToken = null,
+    dispatchLivenessCeilingMs = Number.POSITIVE_INFINITY,
     admitRunConnection,
     approvedEnvironmentBindings,
     approvedProxyConnectorIds,
@@ -1266,16 +1273,31 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     return (await ownerTokenForRetry(ownerSubjectId, scheduled)) ?? scheduled;
   }
 
-  // The token to send on the next attempt: a new one after the server refused
-  // the last. Null when none could be had, which ends the retries.
+  // The token to send on the next attempt: a new one after the server refused the last. Null when none could be had,
+  // which ends the retries: the renewal failed, came back empty, came back as the token just refused, or did not
+  // settle within the dispatch deadline (it runs before the attempt's lease and watchdog, so nothing else bounds it).
   async function ownerTokenForRetry(ownerSubjectId: string | undefined, current: string): Promise<string | null> {
     if (!refreshOwnerToken || ownerSubjectId === undefined) {
       return null;
     }
+    let timer: NodeJS.Timeout | undefined;
     try {
-      return (await refreshOwnerToken(ownerSubjectId)) || current;
+      const renewal = Promise.resolve(refreshOwnerToken(ownerSubjectId));
+      const next =
+        Number.isFinite(dispatchLivenessCeilingMs) && dispatchLivenessCeilingMs > 0
+          ? await Promise.race([
+              renewal,
+              new Promise<null>((resolve) => {
+                timer = setTimeout(() => resolve(null), dispatchLivenessCeilingMs);
+                timer.unref?.();
+              }),
+            ])
+          : await renewal;
+      return next && next !== current ? next : null;
     } catch {
       return null;
+    } finally {
+      clearTimeout(timer);
     }
   }
 

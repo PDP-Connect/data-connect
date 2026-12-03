@@ -580,6 +580,7 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
 
   const runExecutor = createRunExecutor({
     refreshOwnerToken,
+    dispatchLivenessCeilingMs: schedulerDispatchLivenessCeilingMs,
     admitLaunch,
     admitRunConnection,
     blobUploadCredentialHooks,

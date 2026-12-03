@@ -304,6 +304,7 @@ test("T2c: scheduled managed connector retries a runtime-owned retryable verdict
 // schedule was built, so the managed route renews it before each retry, within the same `maxRetries` bound.
 async function runManagedWithRefusedToken(options: {
   acceptedToken: string;
+  dispatchLivenessCeilingMs?: number;
   maxRetries: number;
   refreshOwnerToken: ((ownerSubjectId: string) => Promise<string>) | null;
 }): Promise<{ completedRuns: RunRecord[]; refreshedFor: string[]; tokensSent: string[] }> {
@@ -326,6 +327,9 @@ async function runManagedWithRefusedToken(options: {
           ownerToken: "stale-owner-token",
         },
       ],
+      ...(options.dispatchLivenessCeilingMs === undefined
+        ? {}
+        : { dispatchLivenessCeilingMs: options.dispatchLivenessCeilingMs }),
       onInteraction: async () => ({ accepted: true, status: "cancelled" }),
       onRunComplete: (record) => completedRuns.push(record),
       ...(options.refreshOwnerToken
@@ -396,10 +400,11 @@ test("managed scheduled run: a refused run token is renewed and the retry succee
 });
 
 test("managed scheduled run: stops after the retry bound when the token stays refused", async () => {
+  let renewals = 0;
   const { completedRuns, refreshedFor, tokensSent } = await runManagedWithRefusedToken({
     acceptedToken: "no-token-is-accepted",
     maxRetries: 1,
-    refreshOwnerToken: async () => "still-refused-token",
+    refreshOwnerToken: async () => `new-but-refused-token-${++renewals}`,
   });
   const [record] = completedRuns;
   assert.ok(record, "a completed run record was captured");
@@ -436,6 +441,26 @@ test("managed scheduled run: stops at once when the run token cannot be renewed"
   assert.equal(record.status, "failed");
   assert.deepEqual(tokensSent, ["stale-owner-token"], "with no live token to be had, the schedule's own is sent");
 });
+
+for (const [name, refreshOwnerToken, dispatchLivenessCeilingMs] of [
+  ["comes back empty", async () => "", undefined],
+  ["comes back as the token already in use", async () => "stale-owner-token", undefined],
+  ["never settles", () => new Promise<string>(() => undefined), 50],
+] as const) {
+  test(`managed scheduled run: ends in one attempt and records the failure when the token renewal ${name}`, async () => {
+    const { completedRuns, tokensSent } = await runManagedWithRefusedToken({
+      acceptedToken: "fresh-owner-token",
+      ...(dispatchLivenessCeilingMs === undefined ? {} : { dispatchLivenessCeilingMs }),
+      maxRetries: 2,
+      refreshOwnerToken,
+    });
+    const [record] = completedRuns;
+    assert.ok(record);
+    assert.equal(record.status, "failed");
+    assert.equal(record.terminalReason, "authentication_error");
+    assert.deepEqual(tokensSent, ["stale-owner-token"], "no retry without a new token");
+  });
+}
 
 test("T2c-neg: a connector's own retry claim never starts a managed retry (no runtime verdict)", async () => {
   // Negative control. `connector_error.retryable: true` and a retry_by_runtime
