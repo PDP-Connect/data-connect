@@ -582,7 +582,9 @@ export interface RuntimeRunConnectorOptions {
    * The runtime records a non-terminal `run.cancel_requested` event, terminates
    * the connector child via the graceful-then-`SIGKILL` escalation, and (when
    * the child exits without `DONE`) resolves the run terminal as
-   * `run.cancelled` with `owner_cancelled` / `owner_cancel_forced`. Abort after
+   * `run.cancelled` with `owner_cancelled` / `owner_cancel_forced`, or
+   * `system_cancelled` when the signal's reason is `"system_cancelled"` (a cancel
+   * DataConnect requested itself, not the owner's Stop). Abort after
    * a terminal event is recorded is a no-op.
    * A signal reason of `"run_timed_out"` is recorded as a runtime timeout
    * rather than owner cancellation.
@@ -3794,6 +3796,11 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
   let observationDiagnosisWrite: Promise<void> | null = null;
   let runTimedOut = false;
   let ownerCancelForced = false;
+  // The cancel was DataConnect's own request (signal reason `system_cancelled`),
+  // not the owner's Stop. The run is recorded `system_cancelled` either way it ends.
+  let cancelledBySystem = false;
+  const cancelTerminalReason = (): "owner_cancel_forced" | "owner_cancelled" | "system_cancelled" =>
+    cancelledBySystem ? "system_cancelled" : ownerCancelForced ? "owner_cancel_forced" : "owner_cancelled";
   const terminalStopRequested = (): boolean => ownerCancelRequested || runTimedOut;
   const knownGaps: Record<string, unknown>[] = [];
   // Streams whose batch ingest was rejected as not_found for a stream the runtime
@@ -5236,11 +5243,12 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       }
       if (!runTimedOut) {
         ownerCancelRequested = true;
+        cancelledBySystem = cancelSignal?.reason === "system_cancelled";
         // Emit the audit marker without blocking the terminate path; the terminal
         // `run.cancelled` event is emitted later by the close handler.
         emitRunSpineEvent({
           actor_id: connectorId,
-          actor_type: "owner",
+          actor_type: cancelledBySystem ? "runtime" : "owner",
           data: { source: runSource, ...(triggerKind ? { trigger_kind: triggerKind } : {}) },
           event_type: "run.cancel_requested",
           object_id: runId,
@@ -7123,7 +7131,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
         return "connector_reported_failed";
       }
       if (status === "cancelled") {
-        return ownerCancelRequested ? "owner_cancelled" : "connector_reported_cancelled";
+        return ownerCancelRequested ? cancelTerminalReason() : "connector_reported_cancelled";
       }
       return null;
     }
@@ -7244,11 +7252,11 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       // The owner cancelled this run and the connector child exited without
       // DONE. Keep this intentional stop distinct from connector failure.
       finalStatus = "cancelled";
-      const cancelReason = ownerCancelForced ? "owner_cancel_forced" : "owner_cancelled";
+      const cancelReason = cancelTerminalReason();
       await closeOpenStructuredAssistance("cancelled", { reason: cancelReason });
       await emitRunSpineEvent({
         actor_id: connectorId,
-        actor_type: "owner",
+        actor_type: cancelledBySystem ? "runtime" : "owner",
         data: buildRunTerminalData({
           connectorError: null,
           exitCode: code,
@@ -7337,7 +7345,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       if (runTimedOut) {
         closeTerminalReason = runtimeTimeoutReason || "run_timed_out";
       } else if (finalStatus === "cancelled" && ownerCancelRequested) {
-        closeTerminalReason = ownerCancelForced ? "owner_cancel_forced" : "owner_cancelled";
+        closeTerminalReason = cancelTerminalReason();
       }
       const closeTerminalPhase = derivedTerminal.phase;
       const exposeConnectorExitDiagnostic = finalStatus === "failed" && !doneMessage;

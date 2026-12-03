@@ -74,7 +74,7 @@ setInterval(() => {}, 1000);
 
 async function runCancelQueueScenario(
   t: TestContext,
-  { ignoreSigterm, runId }: { ignoreSigterm: boolean; runId: string }
+  { abortReason, ignoreSigterm, runId }: { abortReason?: string; ignoreSigterm: boolean; runId: string }
 ): Promise<{ ingestCount: number; requestCountAtCancel: number | null; result: unknown }> {
   if (!ignoreSigterm) {
     // The runtime escalates to SIGKILL on its own 250 ms timer if the child has
@@ -160,7 +160,7 @@ async function runCancelQueueScenario(
   cancellation.signal.addEventListener("abort", () => {
     requestCountAtCancel = ingestCount;
   });
-  firstIngest.then(() => cancellation.abort());
+  firstIngest.then(() => cancellation.abort(abortReason));
   const result = await runConnector({
     admitRunConnection: async ({ connectorId, ownerSubjectId }) => ({
       connectorId,
@@ -212,3 +212,18 @@ test("runtime cancellation drops queued ingest work for an uncooperative child",
   assert.ok(ingestCount >= 1, "the first already-started ingest is preserved");
   assert.ok(ingestCount < FLOOD_SIZE, "forced terminalization does not drain the queued flood");
 });
+
+// A cancel DataConnect requests itself (a browser view it could not restore) is not the owner's Stop. The
+// controller aborts the run's signal with the reason `system_cancelled`; the run must not be recorded as
+// `owner_cancelled`, which the pages word as "You stopped this sync."
+for (const ignoreSigterm of [false, true]) {
+  test(`a cancel DataConnect requested ends as system_cancelled (${ignoreSigterm ? "forced" : "cooperative"} child)`, async (t) => {
+    const { result } = await runCancelQueueScenario(t, {
+      abortReason: "system_cancelled",
+      ignoreSigterm,
+      runId: `run_cancel_queue_system_${ignoreSigterm ? "forced" : "graceful"}`,
+    });
+    assert.equal((result as { status: string }).status, "cancelled");
+    assert.equal((result as { terminal_reason: string }).terminal_reason, "system_cancelled");
+  });
+}

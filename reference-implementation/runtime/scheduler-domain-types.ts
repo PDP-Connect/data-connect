@@ -60,6 +60,7 @@ export type TerminalNonGrantReason =
   | "controller_terminated_before_run_finished"
   | "owner_cancel_forced"
   | "owner_cancelled"
+  | "system_cancelled"
   | "run_timed_out"
   | "scheduler_dispatch_wedged"
   | "permission_error";

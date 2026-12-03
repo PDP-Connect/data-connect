@@ -5724,7 +5724,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
       // an owner identity.
       const restoreFailureOwnerSubjectId = controller?.getActiveRunOwnerSubjectId(run_id);
       if (restoreFailureOwnerSubjectId) {
-        await originalCancelRun?.(run_id, restoreFailureOwnerSubjectId);
+        await originalCancelRun?.(run_id, restoreFailureOwnerSubjectId, { by: "system" });
       }
     },
     ownerAuth,
@@ -5758,7 +5758,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
         // cancellation because the connector may need it in order to exit.
         const restoreFailureOwnerSubjectId = controller?.getActiveRunOwnerSubjectId(runId);
         const cancellation = restoreFailureOwnerSubjectId
-          ? originalCancelRun?.(runId, restoreFailureOwnerSubjectId)
+          ? originalCancelRun?.(runId, restoreFailureOwnerSubjectId, { by: "system" })
           : undefined;
         await originalRespondToInteraction(runId, {
           interaction_id: interactionId,
@@ -5782,7 +5782,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
       return originalRespondToInteraction(runId, input as Parameters<typeof originalRespondToInteraction>[1]);
     };
     if (originalCancelRun) {
-      controller.cancelRun = async (runId, requestingOwnerSubjectId) => {
+      controller.cancelRun = async (runId, requestingOwnerSubjectId, cancelOptions) => {
         // Cancellation is a run-final barrier even when the connector is
         // blocked in structured browser assistance rather than a legacy
         // pending INTERACTION. Retire every presentation lifecycle here;
@@ -5791,7 +5791,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
           reason: "run_cancelled",
           run_id: runId,
         });
-        return await originalCancelRun(runId, requestingOwnerSubjectId);
+        return await originalCancelRun(runId, requestingOwnerSubjectId, cancelOptions);
       };
     }
     if (opts.presentationTerminalBarrier && typeof opts.presentationTerminalBarrier === "object") {

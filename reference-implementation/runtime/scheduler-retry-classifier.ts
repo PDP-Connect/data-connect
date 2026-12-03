@@ -58,6 +58,7 @@ const NON_RETRYABLE_TERMINAL_REASONS: ReadonlySet<TerminalReason> = new Set<Term
   "owner_cancel_forced",
   "owner_cancelled",
   "permission_error",
+  "system_cancelled",
 ]);
 
 // A run failure that requires owner auth repair (browser session_required, an
