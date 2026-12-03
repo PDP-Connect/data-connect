@@ -2589,6 +2589,115 @@ test("a repair that fails does not stop the next connector's repair", async () =
   }
 });
 
+function writeProfileInstaller(version: string) {
+  return (root: string, target: { connector_id: string; version?: string }) => {
+    mkdirSync(join(root, "profile"), { recursive: true });
+    mkdirSync(join(root, "dist"), { recursive: true });
+    writeFileSync(
+      join(root, "profile", "collection-profile.json"),
+      JSON.stringify({ connector_id: target.connector_id, version: target.version ?? version })
+    );
+    writeFileSync(join(root, "dist", "collection-profile.mjs"), "export {};\n");
+    writeFileSync(join(root, "provenance.json"), "{}\n");
+  };
+}
+
+test("a repair that never settles is stopped at its bound, and the next connector's repair starts after it", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-connector-install-"));
+  const ids = ["github", "notion"];
+  const catalog = ids.map((id) => ({ ...entry, connector_id: id, connector_key: id }));
+  const signals = new Map<string, AbortSignal>();
+  const startedAt = new Map<string, number>();
+  const aborted = new Map<string, boolean>();
+  const reported: { connectorId: string; error: unknown }[] = [];
+  const BOUND_MS = 150;
+  try {
+    const service = fixtureService(dataDir, {
+      catalogLoader: async () => catalog,
+      derivedRepairTimeoutMs: BOUND_MS,
+      installArtifact: writeProfileInstaller("1.0.0"),
+      onDerivedRepairError: (connectorId, error) => reported.push({ connectorId, error }),
+      repairManifestDerivedState: (manifest, signal) => {
+        const id = String(manifest.connector_id);
+        startedAt.set(id, Date.now());
+        if (signal) signals.set(id, signal);
+        // The first connector's storage call hangs: this promise never settles.
+        // The second records whether the first was already stopped when it began.
+        aborted.set(id, signals.get("github")?.aborted === true);
+        return id === "github" ? new Promise<void>(() => undefined) : Promise.resolve();
+      },
+    });
+    for (const id of ids) {
+      await service.install(id, digest);
+    }
+    await waitFor(() => startedAt.has("notion"));
+    const waited = (startedAt.get("notion") ?? 0) - (startedAt.get("github") ?? 0);
+    assert.ok(waited >= BOUND_MS - 20, `the next repair starts only after the bound (waited ${String(waited)} ms)`);
+    assert.equal(aborted.get("notion"), true, "the hung repair was stopped (its signal aborted) before the next one started");
+    await waitFor(() => reported.length === 1);
+    assert.equal(reported[0]?.connectorId, "github");
+    assert.equal((reported[0]?.error as { code?: string }).code, "connector_derived_repair_timeout");
+  } finally {
+    rmSync(dataDir, { force: true, recursive: true });
+  }
+});
+
+test("sequential updates of the same connector keep their repair order", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-connector-install-"));
+  const first = `sha256:${"c".repeat(64)}`;
+  const second = `sha256:${"d".repeat(64)}`;
+  const catalog = [
+    { ...entry, digest: first, version: "1.0.0" },
+    { ...entry, digest: second, version: "1.1.0" },
+  ];
+  const order: string[] = [];
+  const release = deferred();
+  try {
+    const service = fixtureService(dataDir, {
+      catalogLoader: async () => catalog,
+      installArtifact: writeProfileInstaller("1.0.0"),
+      repairManifestDerivedState: async (manifest) => {
+        order.push(String(manifest.version));
+        if (order.length === 1) await release.promise;
+      },
+    });
+    await service.install("github", first);
+    await service.install("github", second);
+    await waitFor(() => order.length === 1);
+    await delay(50);
+    assert.deepEqual(order, ["1.0.0"], "the update's repair waits for the earlier version's");
+    release.resolve();
+    await waitFor(() => order.length === 2);
+    assert.deepEqual(order, ["1.0.0", "1.1.0"]);
+  } finally {
+    release.resolve();
+    rmSync(dataDir, { force: true, recursive: true });
+  }
+});
+
+test("a reporter that throws is logged before it is swallowed", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-connector-install-"));
+  const logged: string[] = [];
+  const original = console.error;
+  console.error = (...args: unknown[]) => void logged.push(args.map(String).join(" "));
+  try {
+    const service = fixtureService(dataDir, {
+      installArtifact: writeProfileInstaller("1.0.0"),
+      onDerivedRepairError: () => {
+        throw new Error("the reporter itself failed");
+      },
+      repairManifestDerivedState: async () => {
+        throw new Error("derived repair failed");
+      },
+    });
+    await service.install("github", digest);
+    await waitFor(() => logged.some((line) => line.includes("the reporter itself failed")));
+  } finally {
+    console.error = original;
+    rmSync(dataDir, { force: true, recursive: true });
+  }
+});
+
 test("owner connector-install routes register both guards and reject missing install fields", async () => {
   type RegisteredHandler = (
     req: { body?: Record<string, unknown> },

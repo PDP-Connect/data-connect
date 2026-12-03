@@ -46,12 +46,13 @@ export const installedConnectorManifestRegistration = {
       verifiedSourceDeclaration: effective === manifest && provenance?.sourceDeclarationVerified === true,
     });
   },
-  repairManifestDerivedState: async (manifest: Record<string, unknown>): Promise<string> => {
+  repairManifestDerivedState: async (manifest: Record<string, unknown>, signal?: AbortSignal): Promise<string> => {
     const effective = effectiveManifest(manifest);
     const connectorId = canonicalConnectorKeyFromManifest(effective) ?? effective.connector_id;
     if (typeof connectorId !== "string") throw new Error("Connector manifest has no key for derived repair");
-    const columns = await runRecordDerivedRepairRound({ connectorId });
-    await reconcileConnectorSearchIndexScopes(connectorId);
+    const columns = await runRecordDerivedRepairRound({ connectorId, ...(signal ? { signal } : {}) });
+    signal?.throwIfAborted();
+    await reconcileConnectorSearchIndexScopes(connectorId, signal);
     if (columns.failed > 0) {
       throw new Error(
         `Record column repair failed for ${String(columns.failed)} stream(s) of ${connectorId}; they stay queued and the maintenance sweep retries them.`

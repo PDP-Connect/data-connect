@@ -1094,8 +1094,14 @@ export function createConnectorInstallService(options: {
    * O(records), so it runs after the install locks are released and the
    * install has returned. A failure is reported, not rolled back.
    */
-  readonly repairManifestDerivedState?: (manifest: Record<string, unknown>) => Promise<unknown>;
+  readonly repairManifestDerivedState?: (manifest: Record<string, unknown>, signal?: AbortSignal) => Promise<unknown>;
   readonly onDerivedRepairError?: (connectorId: string, error: unknown) => void;
+  /**
+   * Wall-clock bound for one connector's repair. At the bound the repair is stopped (its signal aborts, so it
+   * issues no further write) and the next connector's repair starts; the repair's durable rows stay queued and
+   * the maintenance sweep retries them.
+   */
+  readonly derivedRepairTimeoutMs?: number;
   /** Wall-clock bound for one install or update, lock waits included. */
   readonly installTimeoutMs?: number;
   readonly assertUninstallAllowed?: (connectorId: string) => Promise<void>;
@@ -1391,22 +1397,26 @@ export function createConnectorInstallService(options: {
   // repair reads the connector's whole record set. "Update all" finishes its
   // installs back to back; letting their repairs overlap would put up to one
   // repair per connector on the shared write slots next to the owner's syncs.
+  const derivedRepairTimeoutMs = options.derivedRepairTimeoutMs ?? DERIVED_REPAIR_TIMEOUT_MS;
   let derivedRepairTail: Promise<void> = Promise.resolve();
   const scheduleDerivedRepair = (record: ConnectorInstallRecord): void => {
     const repair = options.repairManifestDerivedState;
     if (!repair) {
       return;
     }
+    const report = options.onDerivedRepairError ?? reportDerivedRepairError;
     derivedRepairTail = derivedRepairTail
-      .then(() => repair(record.manifest))
+      .then(() => runBoundedRepair(record.connectorId, (signal) => repair(record.manifest, signal), derivedRepairTimeoutMs))
       .then(
         () => undefined,
         (error: unknown) => {
-          (options.onDerivedRepairError ?? reportDerivedRepairError)(record.connectorId, error);
+          report(record.connectorId, error);
         }
       )
-      // A reporter that throws must not end the chain: later repairs still run.
-      .catch(() => undefined);
+      // A reporter that throws must not end the chain: later repairs still run. The failure is logged.
+      .catch((reporterError: unknown) => {
+        console.error(`[connector-install] Reporting the derived-state repair of ${record.connectorId} failed:`, reporterError);
+      });
   };
   function installEntry(
     connectorId: string, target: ConnectorCatalogEntry | { addDigest: string }
@@ -1753,6 +1763,41 @@ export class ConnectorInstallTimeoutError extends Error {
   constructor(connectorId: string, timeoutMs: number) {
     super(`Connector installation of ${connectorId} exceeded ${String(timeoutMs)} ms and was aborted.`);
     this.name = "ConnectorInstallTimeoutError";
+  }
+}
+
+/** Default bound for one connector's post-install repair. It resumes from its durable rows when cut off. */
+const DERIVED_REPAIR_TIMEOUT_MS = 15 * 60_000;
+
+export class ConnectorDerivedRepairTimeoutError extends Error {
+  readonly code = "connector_derived_repair_timeout";
+  constructor(connectorId: string, timeoutMs: number) {
+    super(
+      `The derived-state repair of ${connectorId} exceeded ${String(timeoutMs)} ms and was stopped; its queued rows stay and the maintenance sweep retries them.`
+    );
+    this.name = "ConnectorDerivedRepairTimeoutError";
+  }
+}
+
+/**
+ * Run one repair with a wall-clock bound. At the bound the signal aborts and the call rejects, whether or not the
+ * repair ever settles, so the next connector's repair can start. Aborting first is what stops the repair writing:
+ * it checks the signal before each write (and inside each chunk's transaction), so waking up late changes nothing.
+ */
+async function runBoundedRepair(
+  connectorId: string,
+  run: (signal: AbortSignal) => Promise<unknown>,
+  timeoutMs: number
+): Promise<void> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(new ConnectorDerivedRepairTimeoutError(connectorId, timeoutMs)), timeoutMs);
+  try {
+    await new Promise<void>((resolve, reject) => {
+      controller.signal.addEventListener("abort", () => reject(controller.signal.reason), { once: true });
+      run(controller.signal).then(() => resolve(), reject);
+    });
+  } finally {
+    clearTimeout(timer);
   }
 }
 
