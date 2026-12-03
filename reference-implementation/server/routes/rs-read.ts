@@ -87,7 +87,7 @@ import {
   type FilterField,
   parseClientFilterParameters,
 } from "../client-request-filters.ts";
-import { issueRsCursor, resolveRsCursor } from "../rs-opaque-cursors.ts";
+import { issueRsCursor, type RsCursorKind, resolveRsCursor } from "../rs-opaque-cursors.ts";
 import {
   clientReadableFieldNames,
   fieldsNotInGrantMessage,
@@ -462,7 +462,7 @@ export interface MountRsReadContext {
     grant: GrantLike | null,
     params: Record<string, unknown>,
     manifest: ManifestLike,
-    options: { extraWarnings: ResolverWarning[] }
+    options: { cursorAuthority: unknown; extraWarnings: ResolverWarning[] }
   ) => Promise<unknown>;
   rejectQuery: (
     res: unknown,
@@ -2001,6 +2001,13 @@ function buildRecordsListDeps(
         streamName: stream,
       });
       return await ctx.queryRecordsAcrossBindings(bindings, stream, grant, params, m, {
+        // Multi-connection continuation tokens are bound to this caller.
+        cursorAuthority: {
+          client_id: tokenInfo.client_id ?? null,
+          grant_id: tokenInfo.grant_id ?? null,
+          subject_id: tokenInfo.subject_id ?? null,
+          token_kind: tokenInfo.pdpp_token_kind ?? null,
+        },
         extraWarnings: resolverWarnings || [],
       });
     },
@@ -2069,7 +2076,11 @@ export function mountRsRecordsList(app: AppLike, ctx: MountRsReadContext): void 
         const cursorContext = bindCursors
           ? clientCursorContext(tokenInfo, req.params.stream as string, requestParams)
           : null;
-        const pageCursorContext = { context: cursorContext, changes_since: requestParams.changes_since ?? null };
+        // A page cursor carries its change session inside the held token, and
+        // Core forbids sending changes_since beside it. Binding the context to
+        // changes_since would make the cursor unresumable alone, so issuing and
+        // following use the same context: the grant, stream and query filters.
+        let resumedKind: RsCursorKind | null = null;
         if (bindCursors) {
           for (const param of ["cursor", "changes_since"] as const) {
             const token = requestParams[param];
@@ -2078,10 +2089,13 @@ export function mountRsRecordsList(app: AppLike, ctx: MountRsReadContext): void 
               const resolved = await resolveRsCursor({
                 token,
                 param,
-                context: param === "cursor" ? pageCursorContext : cursorContext,
+                context: cursorContext,
                 accept: param === "cursor" ? ["page", "changes_page"] : ["changes_since"],
               });
               requestParams[param] = resolved.internalCursor;
+              if (param === "cursor") {
+                resumedKind = resolved.kind;
+              }
             }
           }
         }
@@ -2148,14 +2162,14 @@ export function mountRsRecordsList(app: AppLike, ctx: MountRsReadContext): void 
         });
 
         if (bindCursors) {
-          const pageKind = requestParams.changes_since ? "changes_page" : "page";
+          const pageKind = requestParams.changes_since || resumedKind === "changes_page" ? "changes_page" : "page";
           for (const key of ["next_cursor", "next_changes_since"] as const) {
             const internalCursor = result.result[key];
             if (typeof internalCursor === "string") {
               // biome-ignore lint/performance/noAwaitInLoops: Registry writes share per-grant quota accounting.
               result.result[key] = await issueRsCursor({
                 internalCursor,
-                context: key === "next_cursor" ? pageCursorContext : cursorContext,
+                context: cursorContext,
                 scope: tokenInfo.grant_id,
                 kind: key === "next_changes_since" ? "changes_since" : pageKind,
               });

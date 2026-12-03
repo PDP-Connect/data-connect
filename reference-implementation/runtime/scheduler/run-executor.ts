@@ -32,7 +32,7 @@ import { createTraceContext, emitSpineEvent, type SpineTraceContext } from "../.
 import { describeRunConfigFailure, RunConfigBlockedError } from "../../server/connector-run-config.ts";
 import type { SchedulerRunHistoryRecord } from "../../server/stores/scheduler-store.ts";
 import type { ConnectorEnvironmentBinding } from "../connector-child-environment.ts";
-import { runConnector } from "../index.ts";
+import { type LaunchAuthority, runConnector } from "../index.ts";
 import {
   type AutomationRefreshPolicy,
   projectRunAutomationPolicy,
@@ -42,6 +42,7 @@ import {
 import { createRunLogger, NOOP_RUN_BASE_LOGGER, type RunBaseLogger } from "../run-logger.ts";
 import type { DispatchTicket } from "./admission.ts";
 import type {
+  AdmitSchedulerLaunch,
   ConnectorSchedule,
   GetStateHandler,
   InteractionHandler,
@@ -80,6 +81,8 @@ export interface RunExecutorRuntimeState {
 }
 
 export interface RunExecutorDeps {
+  /** See `SchedulerOptions.admitLaunch`. */
+  admitLaunch?: AdmitSchedulerLaunch | null;
   admitRunConnection:
     | ((input: {
         connectorId: string;
@@ -356,6 +359,7 @@ interface RunConnectorCall {
   staticSecretEnv?: Record<string, string> | null;
   traceContext?: SpineTraceContext;
   triggerKind?: RunTriggerKind;
+  withLaunchAuthority?: LaunchAuthority;
 }
 
 interface StartedRunInfo {
@@ -388,6 +392,8 @@ async function invokeRunConnector(call: RunConnectorCall): Promise<RunConnectorR
   // `runConnector` is still JS; its parameter signature is refined through
   // `runtime/index.d.ts`. The return shape is validated by the callers
   // (retry classifier + record builders) — they only read documented fields.
+  // `withLaunchAuthority` is set per attempt from `admitLaunch`; the runtime
+  // refuses a call that arrives without it.
   const raw = await runConnector(call);
   return raw as RunConnectorResult;
 }
@@ -824,6 +830,7 @@ const MANAGED_DISPATCH_DROPPED = Symbol("managed-dispatch-dropped");
 
 export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
   const {
+    admitLaunch,
     admitRunConnection,
     approvedEnvironmentBindings,
     approvedProxyConnectorIds,
@@ -1276,6 +1283,14 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
             buildBrowserSurfaceUnavailableSkip(schedule.connectorId, "run_already_active", schedule.connectorInstanceId)
           ),
         };
+      }
+      if (admitLaunch) {
+        // Start what is installed now, under the lifecycle lock; the path and
+        // manifest captured when the schedule was built may be a replaced version.
+        const admission = await admitLaunch(schedule);
+        lease.call.connectorPath = admission.connectorPath;
+        lease.call.manifest = admission.manifest;
+        lease.call.withLaunchAuthority = admission.withLaunchAuthority(lease.call.cancelSignal ?? undefined);
       }
       lease.call.blobUploadToken = mintAttemptBlobUploadToken(schedule, lease.call, lease.call.runId!);
       const result = await runConnectorImpl(lease.call);

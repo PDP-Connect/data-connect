@@ -91,8 +91,23 @@ import {
   postgresListStreams,
   postgresPrepareDeviceFinalRecords,
   postgresQueryRecords,
+  postgresOpenFanInChangesWindow,
+  postgresRankFanInKeys,
+  postgresReadFanInChangesWindow,
+  postgresReadFanInRecordsPage,
 } from "./postgres-records.ts";
 import { isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "./postgres-storage.ts";
+import {
+  denseRanks,
+  type FanInKeyRanker,
+  type FanInLocalRows,
+  type FanInRowKey,
+  fanInHasMore,
+  fanInResumeKeys,
+  mergeFanInHeads,
+  passOverBehindCursor,
+} from "./records-fan-in-merge.ts";
+import { issueRsCursor, type RsCursorKind, resolveRsCursor } from "./rs-opaque-cursors.ts";
 import {
   assertExpansionInstanceAuthorized,
   assertNonEmptyJsonField,
@@ -526,6 +541,9 @@ interface ReadWarning {
   param?: string;
 }
 interface FanInOptions {
+  // The authenticated caller (token kind, subject, client, grant) that fan-in
+  // continuation tokens are bound to.
+  cursorAuthority?: unknown;
   streamStore?: { listStreams: typeof listStreams };
   concurrency?: unknown;
   extraWarnings?: ReadWarning[];
@@ -3309,7 +3327,8 @@ function compareComparableValues(left: unknown, right: unknown, fieldSchema: Jso
  * (cursor_value, primary_key) → (cursor_value, primary_key) comparison with
  * the manifest-declared schema types. `order === 'ASC'` produces ascending
  * order, `'DESC'` descending. Missing cursor values (null/'') bucket last in
- * ASC and first in DESC — matches the SQL path's `__cursor_missing` keyway.
+ * both directions (Core §8 "Stable sort") — matches the SQL path's
+ * missing-flag ASC key.
  */
 function compareLogicalPositions(
   left: LogicalPosition | null | undefined,
@@ -3342,9 +3361,9 @@ function compareLogicalPositions(
 // Order two logical positions by the stream's cursor_field alone. Returns a
 // direction-applied comparison, or 0 to defer to the primary-key tiebreak
 // (no cursor_field declared, or both values equal/present-and-equal). A missing
-// cursor value sorts after a present one in ASC, before it in DESC.
+// cursor value sorts after a present one in both directions.
 // A cursor value counts as "missing" when null/undefined or the empty string,
-// matching the SQL `__cursor_missing` bucket.
+// matching the SQL missing-value bucket.
 function isMissingCursorValue(value: unknown): boolean {
   return value === null || value === "";
 }
@@ -3363,7 +3382,7 @@ function compareCursorField(
   const leftMissing = isMissingCursorValue(left?.cursor_value);
   const rightMissing = isMissingCursorValue(right?.cursor_value);
   if (leftMissing !== rightMissing) {
-    return (leftMissing ? 1 : -1) * direction;
+    return leftMissing ? 1 : -1;
   }
   if (!(leftMissing || rightMissing)) {
     const fieldSchema = getFieldSchema(manifestStream, cursorField);
@@ -3387,7 +3406,10 @@ function buildRecordSortPosition(
     if (rawData?.[field] !== undefined) {
       return rawData[field];
     }
-    return decodedKeyParts[index] ?? null;
+    const fallback = decodedKeyParts[index] ?? null;
+    return fallback !== null && isNumericFieldSchema(getFieldSchema(manifestStream, field))
+      ? Number(fallback)
+      : fallback;
   });
 
   return {
@@ -3877,39 +3899,14 @@ function appendSqliteGrantTimeConstraint(
 }
 
 /**
- * Exact-parity note (vs `compareLogicalPositions`):
+ * SQLite pagination uses numeric scalar order and BINARY (UTF-8 byte) text
+ * order. Missing cursor values sort last in both directions. The shared
+ * `sqliteRecordOrder` terms also drive its seeks and fan-in comparator.
  *
- * - The JS comparator sorts by `cursor_field` (if declared), with missing
- *   values (null or '') sorted **after** present values in ASC, **before**
- *   in DESC. We reproduce that with a `__cursor_missing` boolean in the
- *   SELECT list and an explicit two-key ORDER BY: `__cursor_missing ASC/DESC`
- *   first, then the field value.
- * - Within "present cursor" rows the JS comparator uses either numeric compare
- *   (integer/number schemas) or `localeCompare` (strings). SQLite's ORDER BY
- *   on `json_extract(...)` uses numeric ordering for SQLite's INTEGER/REAL
- *   affinity values and BINARY collation for TEXT. For our corpus every
- *   declared `cursor_field` is typed as integer/number or as a string with
- *   `format: date` / `format: date-time` (ISO-8601), where lexical BINARY
- *   order equals temporal order — semantic parity holds.
- * - Nullable variants like `["string", "null"]` or `["integer", "null"]` are
- *   semantically the same sort basis with additional null rows; those null
- *   rows fall into the `__cursor_missing` bucket which ORDER BY already
- *   places after present values in ASC (before in DESC). No parity break.
- * - For any cursor_field whose non-null type is not numeric and not ISO
- *   date/date-time (e.g. a plain `"string"` or `["string", "null"]` with no
- *   date/date-time format), we bail out rather than silently accept
- *   BINARY-vs-localeCompare drift. That leaves slice-2 handlers free to
- *   narrow the scope later without anyone relying on accidental parity today.
- * - `primary_key` parts fall through to the same rules. Every stream in
- *   our corpus uses `["id"]` primary keys — always strings of ASCII hex /
- *   UUID / etc. BINARY == localeCompare on ASCII.
- */
-/**
- * Returns `{supported, reason}` for a stream's `cursor_field`. A supported
- * cursor field means the SQL-pushdown records path will produce results
- * consistent with the JS comparator. Unsupported shapes route the stream
- * through `fetchVisibleRecordRowsInMemory` instead — see the fallback in
- * `fetchVisibleRecordRowsPaginated`.
+ * SQL pushdown supports numeric and ISO date/date-time cursor schemas.
+ * Other cursor shapes retain the existing in-memory logical comparator.
+ * That path uses localeCompare for strings; BINARY and localeCompare are
+ * distinct collations, including for ASCII strings.
  */
 function classifyCursorFieldSqlSupport(manifestStream: ManifestStream | null | undefined): {
   reason: string | null;
@@ -3955,93 +3952,93 @@ function logSqlFallbackOnce(connectorId: string, stream: string, reason: string)
   console.warn(`[records] stream ${connectorId}/${stream} using in-memory pagination fallback: ${reason}`);
 }
 
-/**
- * Build the seek predicate WHERE clause that selects rows strictly after
- * `cursorPosition` in the requested `order`, honoring the same missing/present
- * bucketing as `compareLogicalPositions`.
- *
- * Returns `{sql, binds}` where `sql` is a ready-to-inject predicate fragment
- * (no leading AND) and `binds` is the positional params in order.
- *
- * Assumes primary_key has exactly one scalar column (verified against the
- * current corpus; widening this requires a per-pk-column seek builder).
- */
-function buildCursorSeekClause(
+// SQLite list-order invariant. SQL ordering, continuation and fan-in ranking
+// all consume these same terms: missing bucket, normalized cursor, full typed
+// primary key, then (for changes) encoded identity as a final tie-break.
+function sqliteRecordOrder(
   manifestStream: ManifestStream | null | undefined,
-  cursorPosition: Required<LogicalPosition>,
-  order: PageOrder
-): { binds: BindValue[]; sql: string } {
-  const cursorField = manifestStream?.cursor_field || null;
-  const primaryKeyFields = normalizePrimaryKey(manifestStream?.primary_key);
-  if (primaryKeyFields.length === 0) {
-    throw new Error("[records] cursor seek requires a manifest-declared primary_key");
+  order: PageOrder,
+  source: "changes" | "records" = "records"
+) {
+  const fields = normalizePrimaryKey(manifestStream?.primary_key);
+  if (!fields.length) {
+    throw new Error("[records] manifest primary_key is required");
   }
-  if (primaryKeyFields.length > 1) {
-    // Parity with `compareLogicalPositions` for multi-part primary keys would
-    // require nested `OR (pk0 = pv0 AND (pk1 > pv1 OR …))` — worth building
-    // when a corpus stream actually uses one. Today every stream has ["id"].
-    throw new Error("[records] SQL cursor seek is not implemented for multi-part primary keys");
-  }
-  const [pkField] = primaryKeyFields;
-  if (!pkField) {
-    throw new Error("[records] cursor seek requires a manifest-declared primary_key");
-  }
-  const pkExpr = jsonExtractExpr(pkField);
-
-  const cursorMissing = cursorPosition.cursor_value === null || cursorPosition.cursor_value === "";
-  const pkValue = asSqliteBindValue(cursorPosition.primary_key[0] ?? null);
-  const cursorValue = asSqliteBindValue(cursorPosition.cursor_value);
-  const cmp = order === "ASC" ? ">" : "<";
-
-  if (!cursorField) {
-    // No cursor_field declared → sort key is just primary_key.
-    return { binds: [pkValue], sql: `AND ${pkExpr} ${cmp} ?` };
-  }
-
-  const cursorExpr = jsonExtractExpr(cursorField);
-  // __cursor_missing in the SELECT is (cursor IS NULL OR cursor = '').
-  // Missing-bucket sort position: ASC → last (1), DESC → first (1 still, since
-  // we flip the direction of the `__cursor_missing` ORDER clause itself).
-  if (cursorMissing) {
-    if (order === "ASC") {
-      // Cursor is in the missing bucket; all non-missing rows came before this
-      // page, so we only need to seek inside the missing bucket by pk.
-      return {
-        binds: [pkValue],
-        sql: `AND (${cursorExpr} IS NULL OR ${cursorExpr} = '') AND ${pkExpr} ${cmp} ?`,
-      };
+  const tupleKey = "CASE WHEN json_valid(record_key) THEN json_type(record_key) = 'array' ELSE 0 END";
+  const primaryKeyColumns = fields.map((field, index) => {
+    // decodeKey accepts scalar and array envelopes even for a single field.
+    const scalarKey = index === 0 ? "record_key" : "NULL";
+    let key = `CASE WHEN (${tupleKey}) THEN json_extract(record_key, '$[${index}]') ELSE ${scalarKey} END`;
+    if (isNumericFieldSchema(getFieldSchema(manifestStream, field))) {
+      key = `CAST(${key} AS NUMERIC)`;
     }
-    // DESC: missing-bucket came first; the missing bucket's remainder is
-    // pk-ordered DESC; the non-missing bucket hasn't started yet and still
-    // needs to be served. Combine: "still in missing bucket and past pk" OR
-    // "now in non-missing bucket".
-    return {
-      binds: [pkValue],
-      sql:
-        `AND ((${cursorExpr} IS NULL OR ${cursorExpr} = '') AND ${pkExpr} ${cmp} ? ` +
-        `  OR (${cursorExpr} IS NOT NULL AND ${cursorExpr} <> ''))`,
-    };
+    const path = jsonPathForTopLevelField(field).replace(/'/g, "''");
+    // Match buildRecordSortPosition: omitted fields use the envelope key;
+    // explicit JSON null remains null. Tombstones always use the key.
+    return `CASE WHEN deleted = 1 OR json_type(record_json, '${path}') IS NULL THEN ${key} ELSE ${jsonExtractExpr(field)} END`;
+  });
+  const terms: Array<{
+    sql: string;
+    order: PageOrder;
+    value: (position: SqlitePosition | null | undefined) => unknown;
+  }> = [];
+  if (manifestStream?.cursor_field) {
+    const cursor = source === "changes" ? "__cv" : jsonExtractExpr(manifestStream.cursor_field);
+    const missing = `(${cursor} IS NULL OR ${cursor} = '')`;
+    terms.push(
+      {
+        sql: `CASE WHEN ${missing} THEN 1 ELSE 0 END`,
+        order: "ASC",
+        value: (position) => (isMissingCursorValue(position?.cursor_value ?? null) ? 1 : 0),
+      },
+      {
+        sql: `CASE WHEN ${missing} THEN NULL ELSE ${cursor} END`,
+        order,
+        value: (position) => (isMissingCursorValue(position?.cursor_value ?? null) ? null : position?.cursor_value),
+      }
+    );
   }
-
-  // Non-missing cursor.
-  if (order === "ASC") {
-    // Strictly-after = same cursor+later pk, OR later cursor, OR missing bucket (after all non-missing).
-    return {
-      binds: [cursorValue, pkValue, cursorValue],
-      sql:
-        `AND ((${cursorExpr} = ? AND ${pkExpr} ${cmp} ?) ` +
-        `  OR (${cursorExpr} IS NOT NULL AND ${cursorExpr} <> '' AND ${cursorExpr} ${cmp} ?) ` +
-        `  OR (${cursorExpr} IS NULL OR ${cursorExpr} = ''))`,
-    };
+  primaryKeyColumns.forEach((column, index) => {
+    terms.push({
+      sql: source === "changes" ? `__pk_${index}` : column,
+      order,
+      value: (position) => position?.primary_key?.[index] ?? null,
+    });
+  });
+  if (source === "changes") {
+    terms.push({ sql: "record_key", order, value: (position) => position?.record_key ?? null });
   }
-  // DESC: missing bucket came first and is already consumed; now we're in
-  // non-missing descending. Strictly-before = same cursor+earlier pk OR earlier cursor.
   return {
-    binds: [cursorValue, pkValue, cursorValue],
-    sql:
-      `AND ${cursorExpr} IS NOT NULL AND ${cursorExpr} <> '' ` +
-      `AND ((${cursorExpr} = ? AND ${pkExpr} ${cmp} ?) ` +
-      `  OR (${cursorExpr} ${cmp} ?))`,
+    primaryKeyColumns,
+    orderByParts: terms.map((term) => `${term.sql} ${term.order}`),
+    compare(left: SqlitePosition | null | undefined, right: SqlitePosition | null | undefined): number {
+      for (const term of terms) {
+        const cmp = compareSqliteSqlValues(term.value(left), term.value(right));
+        if (cmp) {
+          return cmp * (term.order === "ASC" ? 1 : -1);
+        }
+      }
+      return 0;
+    },
+    seek(position: SqlitePosition): { binds: BindValue[]; sql: string } {
+      const binds: BindValue[] = [];
+      const branches = terms.map((term, index) => {
+        const equal = terms.slice(0, index).map((prefix) => {
+          binds.push(asSqliteBindValue(prefix.value(position)));
+          return `${prefix.sql} IS ?`;
+        });
+        const value = asSqliteBindValue(term.value(position));
+        let later: string;
+        if (value === null) {
+          later = term.order === "ASC" ? `${term.sql} IS NOT NULL` : "0";
+        } else {
+          binds.push(value);
+          later = term.order === "ASC" ? `${term.sql} > ?` : `(${term.sql} < ? OR ${term.sql} IS NULL)`;
+        }
+        return `(${[...equal, later].join(" AND ")})`;
+      });
+      return { binds, sql: `AND (${branches.join(" OR ")})` };
+    },
   };
 }
 
@@ -4053,7 +4050,7 @@ function buildCursorSeekClause(
  *
  * Contract:
  *   - Access-control filters (time_constraint, resources) are applied in SQL.
- *   - ORDER BY is applied in SQL, reproducing `compareLogicalPositions`.
+ *   - ORDER BY uses the shared SQLite sort terms.
  *   - Cursor-based seek is applied in SQL; no result is materialized for
  *     rows before the cursor.
  *   - Request-side filters (compiledFilters) are kept in JS per the spec;
@@ -4135,7 +4132,6 @@ function fetchVisibleRecordRowsInMemory({
 
 interface PaginatedSqlParts {
   orderByParts: string[];
-  primaryKeyField: string;
   seekBinds: BindValue[];
   seekSql: string;
   selectParts: string[];
@@ -4151,26 +4147,8 @@ function buildPaginatedSqlParts(
   cursorPosition: Required<LogicalPosition> | null,
   order: PageOrder
 ): PaginatedSqlParts {
-  const cursorField = manifestStream?.cursor_field || null;
-  const primaryKeyFields = normalizePrimaryKey(manifestStream?.primary_key);
-  if (primaryKeyFields.length === 0) {
-    throw new Error("[records] manifest primary_key is required");
-  }
-  const [primaryKeyField] = primaryKeyFields;
-  if (!primaryKeyField) {
-    throw new Error("[records] manifest primary_key is required");
-  }
-
+  const ordering = sqliteRecordOrder(manifestStream, order);
   const selectParts = ["record_key", "record_json", "emitted_at"];
-  if (cursorField) {
-    // NULLIF folds '' into NULL so the missing bucket ties on the cursor and
-    // orders by pk alone, which is what buildCursorSeekClause seeks by.
-    selectParts.push(`NULLIF(${jsonExtractExpr(cursorField)}, '') AS __cursor_val`);
-    selectParts.push(
-      `CASE WHEN ${jsonExtractExpr(cursorField)} IS NULL OR ${jsonExtractExpr(cursorField)} = '' ` +
-        "     THEN 1 ELSE 0 END AS __cursor_missing"
-    );
-  }
 
   const whereParts = ["connector_instance_id = ?", "stream = ?", "deleted = 0"];
   const whereBinds: BindValue[] = [connectorInstanceId, stream];
@@ -4184,19 +4162,12 @@ function buildPaginatedSqlParts(
   let seekSql = "";
   const seekBinds: BindValue[] = [];
   if (cursorPosition) {
-    const seek = buildCursorSeekClause(manifestStream, cursorPosition, order);
+    const seek = ordering.seek(cursorPosition);
     seekSql = seek.sql;
     seekBinds.push(...seek.binds);
   }
 
-  const orderByParts: string[] = [];
-  if (cursorField) {
-    orderByParts.push(`__cursor_missing ${order}`);
-    orderByParts.push(`__cursor_val ${order}`);
-  }
-  orderByParts.push(`${jsonExtractExpr(primaryKeyField)} ${order}`);
-
-  return { orderByParts, primaryKeyField, seekBinds, seekSql, selectParts, whereBinds, whereParts };
+  return { orderByParts: ordering.orderByParts, seekBinds, seekSql, selectParts, whereBinds, whereParts };
 }
 
 function fetchVisibleRecordRowsPaginated({
@@ -5162,7 +5133,14 @@ interface PagedRecordsArgs {
   stream: string;
 }
 
-async function buildPagedRecordsResponse({
+async function buildPagedRecordsResponse(args: PagedRecordsArgs): Promise<ListResponse> {
+  return (await buildPagedRecordsPage(args)).response;
+}
+
+// One local records page plus the raw sort position of each returned row, in
+// page order. Fan-in needs the positions to merge connections and resume each
+// one after its last emitted row; they never reach the response.
+async function buildPagedRecordsPage({
   compiledFilters,
   connectorId,
   connectorInstanceId,
@@ -5178,7 +5156,10 @@ async function buildPagedRecordsResponse({
   requestParams,
   requestWarnings,
   stream,
-}: PagedRecordsArgs): Promise<ListResponse> {
+}: PagedRecordsArgs): Promise<{
+  positions: LogicalPosition[];
+  response: ListResponse;
+}> {
   const cursorPosition = normalizePaginationCursor(paginationCursor, order);
   const { rows: pagedRows, hasMore } = fetchVisibleRecordRowsPaginated({
     compiledFilters,
@@ -5247,7 +5228,10 @@ async function buildPagedRecordsResponse({
   }
 
   attachRequestWarningsToResponse(response, requestWarnings);
-  return response;
+  return {
+    positions: effectivePageRows.map((row) => row.sortPosition),
+    response,
+  };
 }
 
 interface ValidatedQueryContext {
@@ -7146,26 +7130,6 @@ function ensureBindingsOrThrow(
   }
 }
 
-// Throw the structured `invalid_argument` error when a multi-binding fan-in
-// caller passes `changes_since`. Per-binding version counters cannot be
-// safely merged across connections.
-function assertChangesSinceNotMultiBinding(requestParams: RequestParams, bindings: readonly ReadBinding[]): void {
-  const changesSinceRaw = requestParams.changes_since;
-  if (!(typeof changesSinceRaw === "string" && changesSinceRaw.length > 0)) {
-    return;
-  }
-  const err: CodedReadError = Object.assign(
-    new Error(
-      "`changes_since` is not supported across multiple connections. Retry with `connection_id` to bind the cursor to a single connection."
-    ),
-    { code: "invalid_argument" }
-  );
-  err.param = "changes_since";
-  err.retry_with = "connection_id";
-  err.available_connections = bindings.map(projectReadBindingForWire).filter((binding) => binding !== null);
-  throw err;
-}
-
 function projectReadBindingForWire(binding: ReadBinding) {
   return projectBindingForWire({
     connectorId: binding.connectorId,
@@ -7198,9 +7162,7 @@ function applyExtraWarningsToSingleResponse(
 interface FanInListAccumulator {
   countAllExact: boolean;
   countSum: number;
-  hasMoreAny: boolean;
   meta: RecordResponseMeta | null;
-  unioned: ResponseRecord[];
   windowAllPresent: boolean;
   windowBoundsAllPresent: boolean;
   windowEarliestMs: number | null;
@@ -7215,20 +7177,14 @@ interface FanInListContext {
   requestedWindow: string | null;
 }
 
-// Fold one binding's list result into the fan-in accumulator. Mutates acc in
-// place. The window merging rules mirror the count rules: all-or-omit, sum
-// totals, global min/max for bounds — never emit a merged window if any
-// binding omits it.
-function foldListResult(acc: FanInListAccumulator, result: ListResponse, ctx: FanInListContext): void {
-  if (Array.isArray(result.data)) {
-    acc.unioned.push(...result.data);
-  }
-  if (result.has_more) {
-    acc.hasMoreAny = true;
-  }
-  acc.meta = mergeMetaWarnings(acc.meta, result.meta);
+// Fold one binding's list metadata (warnings, count, window) into the fan-in
+// accumulator. Mutates acc in place. The window merging rules mirror the count
+// rules: all-or-omit, sum totals, global min/max for bounds — never emit a
+// merged window if any binding omits it.
+function foldListMeta(acc: FanInListAccumulator, meta: RecordResponseMeta | undefined, ctx: FanInListContext): void {
+  acc.meta = mergeMetaWarnings(acc.meta, meta);
   if (acc.countAllExact && ctx.requestedCount) {
-    const c = result.meta?.count;
+    const c = meta?.count;
     if (c && c.kind === "exact" && Number.isFinite(Number(c.value))) {
       acc.countSum += Number(c.value);
     } else {
@@ -7236,14 +7192,14 @@ function foldListResult(acc: FanInListAccumulator, result: ListResponse, ctx: Fa
     }
   }
   if (acc.windowAllPresent && ctx.requestedWindow) {
-    foldListWindowResult(acc, result);
+    foldListWindowMeta(acc, meta);
   }
 }
 
-// Fold the window portion of one binding result into the accumulator. Kept
-// separate to keep foldListResult's complexity budget below the limit.
-function foldListWindowResult(acc: FanInListAccumulator, result: ListResponse): void {
-  const w = result.meta?.window;
+// Fold the window portion of one binding's metadata into the accumulator. Kept
+// separate to keep foldListMeta's complexity budget below the limit.
+function foldListWindowMeta(acc: FanInListAccumulator, meta: RecordResponseMeta | undefined): void {
+  const w = meta?.window;
   if (!(w && Number.isFinite(Number(w.total)))) {
     acc.windowAllPresent = false;
     return;
@@ -7306,37 +7262,912 @@ function finalizeFanInListWindow(
   return { ...(meta || {}), window: mergedWindow };
 }
 
+// ─── Multi-connection read (PDPP Core §8 List records) ─────────────────────
+//
+// A grant may list several instance handles for one stream (Core §7
+// StreamGrant `instance_ids`). The combined list must still honour `limit`,
+// the `(cursor_field, primary_key)` order with missing cursor values last,
+// `next_cursor` continuation, and `changes_since` sessions anchored to the
+// horizon chosen on page 1.
+//
+// Two layers:
+//
+// (a) The storage read takes the canonical connection list and typed state
+//     and returns rows and typed state: per-connection resume keys and the
+//     last emitted row for record pages, per-connection frozen windows for
+//     change sessions. Each engine supplies per-connection pages, change
+//     windows and one comparator (FanInEngine); records-fan-in-merge.ts
+//     merges them the same way for both engines. Nothing in this layer reads
+//     or writes a public token.
+//
+// (b) The public read canonicalizes the authorized connections, turns the
+//     request's `cursor` or `changes_since` into typed state, calls (a) under
+//     one global limit, and seals the next state into an opaque token from
+//     rs-opaque-cursors.ts. The token is bound to the caller's authority, the
+//     stream grant, the connection set and (for page cursors) the query
+//     shape: a token from another caller, query, connection set or token
+//     space is `invalid_cursor`, and none is ever replayed against every
+//     connection.
+//
+// Records pages: each connection's buffer is up to `limit` rows after its
+// resume key. The state also holds the last emitted row; rows a concurrent
+// write placed behind it are passed over (as a single-connection keyset
+// cursor does) and the buffer is refilled before any head is chosen. These
+// are live keysets: an emitted identity moved ahead may reappear, and an
+// unread identity moved behind the cursor may be omitted.
+//
+// Change pages: each connection's window `(since, max]` is frozen on page 1
+// and re-checked on every page exactly as a single-connection feed checks
+// its own (reset generation, pruned history, head). Its buffer comes from one
+// key-only query that seeks strictly after the connection's last consumed key
+// and reads a bounded number of candidates; only those are hydrated. The
+// terminal `next_changes_since` keeps one horizon per connection, so a
+// lagging connection is never filtered by a sibling's version counter. The
+// single-connection change feed is unchanged (version order; `order`
+// rejected).
+
+// ─── (a) Storage read ───────────────────────────────────────────────────────
+
+// Refetches allowed when concurrent writes put a whole buffer behind the
+// last emitted row; past this the connection blocks at its frontier instead.
+const FAN_IN_REFILL_ROUNDS = 8;
+// Candidates one connection may examine for one change page, and a soft
+// payload budget per connection per page: the summed JSON.stringify length
+// (UTF-16 code units, not response bytes) of the changes it contributes. The
+// first change is always admitted, however large, so every page progresses.
+const FAN_IN_CHANGE_EXAMINE_FLOOR = 64;
+const FAN_IN_CHANGE_PAGE_CHARS = 8 * 1024 * 1024;
+
+interface FanInWindowLimits {
+  budget: number;
+  payloadChars: number;
+}
+
+function fanInWindowLimits(take: number): FanInWindowLimits {
+  return { budget: Math.max(FAN_IN_CHANGE_EXAMINE_FLOOR, 4 * (take + 1)), payloadChars: FAN_IN_CHANGE_PAGE_CHARS };
+}
+
+interface FanInReadObservation {
+  binding: string;
+  candidates: number;
+  hydrated: number;
+  phase: "changes";
+}
+
+let fanInReadObserver: ((observation: FanInReadObservation) => void) | null = null;
+
+/** Test-only: observe the work each fan-in change page does per connection. */
+export function __setFanInReadObserverForTest(observer: ((observation: FanInReadObservation) => void) | null): void {
+  fanInReadObserver = observer;
+}
+
+/**
+ * Record-page state: the sort key each connection resumes after (null before
+ * its first row) and the last emitted row (null on page 1).
+ */
+interface FanInRecordsState {
+  after: unknown[];
+  at: FanInRowKey | null;
+}
+
+/**
+ * Where a change session starts on one connection: version 0 for
+ * `beginning`, else the horizon and reset generation the previous session
+ * ended at.
+ */
+interface FanInChangesStart {
+  epoch?: string;
+  since: number;
+}
+
+/**
+ * One connection's frozen change window `(since, max]` under reset generation
+ * `epoch`, and the key of the last change consumed from it (null before the
+ * first).
+ */
+interface FanInChangesWindow {
+  after: unknown;
+  epoch: string;
+  max: number;
+  since: number;
+}
+
+interface FanInLocalRecordsPage extends FanInLocalRows<ResponseRecord> {
+  meta?: RecordResponseMeta;
+}
+
+interface FanInWindowRead extends FanInLocalRows<ResponseRecord> {
+  candidates: number;
+  examined: number;
+}
+
+/** One multi-connection read: the canonical connections and the per-connection query. */
+interface FanInRead {
+  bindings: readonly ReadBinding[];
+  grant: ReadGrant;
+  limit: number;
+  manifest: ReadManifest | null;
+  manifestStream: ManifestStream | null;
+  opts: FanInOptions;
+  order: PageOrder;
+  // The caller's query without the connection selector, the public cursors
+  // or `limit`.
+  params: RequestParams;
+  stream: string;
+}
+
+/**
+ * What a storage engine supplies to a multi-connection read. Keys are the
+ * engine's own sort positions; only `ranker` compares them.
+ */
+interface FanInEngine {
+  openChangesWindow(
+    binding: ReadBinding,
+    stream: string,
+    start: FanInChangesStart
+  ): Promise<{ epoch: string; max: number }>;
+  ranker(manifestStream: ManifestStream | null, source: "changes" | "records"): FanInKeyRanker;
+  readChangesWindow(
+    binding: ReadBinding,
+    read: FanInRead,
+    window: FanInChangesWindow,
+    limits: FanInWindowLimits
+  ): Promise<FanInWindowRead>;
+  readRecordsPage(binding: ReadBinding, read: FanInRead, after: unknown): Promise<FanInLocalRecordsPage>;
+}
+
+const SQLITE_FAN_IN_ENGINE: FanInEngine = {
+  openChangesWindow: (binding, stream, start) => Promise.resolve(openSqliteFanInChangesWindow(binding, stream, start)),
+  ranker: sqliteFanInRanker,
+  readChangesWindow: readSqliteFanInChangesWindow,
+  readRecordsPage: readSqliteFanInRecordsPage,
+};
+
+// postgres-records.ts declares its own grant, manifest and record types; the
+// shapes are the same at runtime.
+const postgresFanInRecordsPage = postgresReadFanInRecordsPage as unknown as (
+  target: RecordStorageTarget,
+  stream: string,
+  grant: ReadGrant,
+  params: RequestParams,
+  manifest: ReadManifest | null,
+  after: unknown
+) => Promise<FanInLocalRecordsPage>;
+const postgresFanInChangesWindow = postgresReadFanInChangesWindow as unknown as (
+  target: RecordStorageTarget,
+  stream: string,
+  grant: ReadGrant,
+  params: RequestParams,
+  manifest: ReadManifest | null,
+  window: FanInChangesWindow,
+  take: number,
+  limits: FanInWindowLimits
+) => Promise<FanInWindowRead>;
+
+const POSTGRES_FAN_IN_ENGINE: FanInEngine = {
+  openChangesWindow: (binding, stream, start) =>
+    postgresOpenFanInChangesWindow(binding.connectorInstanceId, stream, start),
+  ranker: () => postgresRankFanInKeys,
+  readChangesWindow: (binding, read, window, limits) =>
+    postgresFanInChangesWindow(
+      buildBindingStorageTarget(binding.connectorId, binding.connectorInstanceId),
+      read.stream,
+      read.grant,
+      { ...read.params, limit: read.limit },
+      read.manifest,
+      window,
+      read.limit,
+      limits
+    ),
+  readRecordsPage: (binding, read, after) =>
+    postgresFanInRecordsPage(
+      buildBindingStorageTarget(binding.connectorId, binding.connectorInstanceId),
+      read.stream,
+      read.grant,
+      { ...read.params, limit: read.limit },
+      read.manifest,
+      after
+    ),
+};
+
+function fanInEngine(): FanInEngine {
+  return isPostgresStorageBackend() ? POSTGRES_FAN_IN_ENGINE : SQLITE_FAN_IN_ENGINE;
+}
+
+/**
+ * One merged records page and the state to continue from. `metas` are the
+ * connections' own page metadata (warnings, count, window) for the caller to
+ * fold.
+ */
+async function readFanInRecords(
+  read: FanInRead,
+  state: FanInRecordsState | null
+): Promise<{
+  hasMore: boolean;
+  metas: Array<RecordResponseMeta | undefined>;
+  records: ResponseRecord[];
+  state: FanInRecordsState;
+}> {
+  const engine = fanInEngine();
+  const rankKeys = engine.ranker(read.manifestStream, "records");
+  const after = state ? [...state.after] : read.bindings.map(() => null);
+  const readPage = (index: number, position: unknown) =>
+    engine.readRecordsPage(read.bindings[index] as ReadBinding, read, position);
+  const concurrency = fanInReadConcurrency(read.opts);
+  const mapOptions = fanInMapOptions(read.opts);
+
+  let pages: FanInLocalRecordsPage[] = await mapWithConcurrency(
+    read.bindings,
+    concurrency,
+    (_, index) => readPage(index, after[index] ?? null),
+    mapOptions
+  );
+  const metas = pages.map((page) => page.meta);
+  const at = state?.at ?? null;
+  if (at) {
+    pages = await mapWithConcurrency(
+      pages,
+      concurrency,
+      async (page, index) => {
+        const result = await passOverBehindCursor(
+          page,
+          index,
+          at,
+          (position) => readPage(index, position),
+          rankKeys,
+          read.order,
+          FAN_IN_REFILL_ROUNDS
+        );
+        if (result.passed !== undefined) {
+          after[index] = result.passed;
+        }
+        return result.page;
+      },
+      mapOptions
+    );
+  }
+
+  const merged = await mergeFanInHeads(pages, read.limit, rankKeys, read.order);
+  const last = merged.emitted.at(-1);
+  return {
+    hasMore: fanInHasMore(pages, merged.consumed),
+    metas,
+    records: merged.emitted.map(({ row }) => row.record),
+    state: {
+      after: fanInResumeKeys(pages, merged.consumed, after),
+      at: last ? { binding: last.binding, key: last.row.key } : at,
+    },
+  };
+}
+
+/** Freeze every connection's change window before any change is read (Core §8). */
+function openFanInChanges(read: FanInRead, starts: readonly FanInChangesStart[]): Promise<FanInChangesWindow[]> {
+  const engine = fanInEngine();
+  return mapWithConcurrency(
+    read.bindings,
+    fanInReadConcurrency(read.opts),
+    async (binding, index) => {
+      const start = starts[index] ?? { since: 0 };
+      const { epoch, max } = await engine.openChangesWindow(binding, read.stream, start);
+      return { after: null, epoch, max, since: start.since };
+    },
+    fanInMapOptions(read.opts)
+  );
+}
+
+/**
+ * One merged change page and the windows to continue from. When `hasMore`
+ * is false the session has ended at each window's `max`.
+ */
+async function readFanInChanges(
+  read: FanInRead,
+  windows: readonly FanInChangesWindow[]
+): Promise<{ hasMore: boolean; records: ResponseRecord[]; windows: FanInChangesWindow[] }> {
+  const engine = fanInEngine();
+  const limits = fanInWindowLimits(read.limit);
+  const pages = await mapWithConcurrency(
+    read.bindings,
+    fanInReadConcurrency(read.opts),
+    async (binding, index) => {
+      const page = await engine.readChangesWindow(binding, read, windows[index] as FanInChangesWindow, limits);
+      fanInReadObserver?.({
+        binding: binding.connectorInstanceId,
+        candidates: page.candidates,
+        hydrated: page.examined,
+        phase: "changes",
+      });
+      return page;
+    },
+    fanInMapOptions(read.opts)
+  );
+  const merged = await mergeFanInHeads(pages, read.limit, engine.ranker(read.manifestStream, "changes"), read.order);
+  const resume = fanInResumeKeys(
+    pages,
+    merged.consumed,
+    windows.map((window) => window.after)
+  );
+  return {
+    hasMore: fanInHasMore(pages, merged.consumed),
+    records: merged.emitted.map(({ row }) => row.record),
+    windows: windows.map((window, index) => ({ ...window, after: resume[index] ?? null })),
+  };
+}
+
+// ─── (a) SQLite engine ──────────────────────────────────────────────────────
+
+async function readSqliteFanInRecordsPage(
+  binding: ReadBinding,
+  read: FanInRead,
+  after: unknown
+): Promise<FanInLocalRecordsPage> {
+  const target = buildBindingStorageTarget(binding.connectorId, binding.connectorInstanceId);
+  const ctx = await validateQueryRecordsRequest(
+    target,
+    read.stream,
+    read.grant,
+    { ...read.params, limit: read.limit },
+    read.manifest
+  );
+  const position = after as LogicalPosition | null;
+  const { positions, response } = await buildPagedRecordsPage({
+    compiledFilters: ctx.compiledFilters,
+    connectorId: ctx.connectorId,
+    connectorInstanceId: ctx.connectorInstanceId,
+    consentTimeField: ctx.consentTimeField,
+    effective: ctx.effective,
+    expansions: ctx.expansions,
+    limit: ctx.limit,
+    manifest: read.manifest,
+    manifestStream: ctx.mStream,
+    order: ctx.order,
+    paginationCursor: position
+      ? { cursor_value: position.cursor_value, order: ctx.order, primary_key: position.primary_key, session: "records" }
+      : null,
+    recordIdentity: ctx.recordIdentity,
+    requestParams: { ...read.params, limit: read.limit },
+    requestWarnings: ctx.requestWarnings,
+    stream: read.stream,
+  });
+  return {
+    hasMore: response.has_more,
+    ...(response.meta ? { meta: response.meta } : {}),
+    rows: response.data.map((record, index) => ({ key: positions[index] ?? null, record })),
+  };
+}
+
+// Start one connection's change window, checking `since` exactly as a
+// single-connection feed does; the current head becomes the horizon.
+function openSqliteFanInChangesWindow(
+  binding: ReadBinding,
+  stream: string,
+  start: FanInChangesStart
+): { epoch: string; max: number } {
+  return transaction(() => {
+    const validated = validateChangesSinceVersions(
+      { ...(start.epoch === undefined ? {} : { epoch: start.epoch }), kind: "changes_since", version: start.since },
+      null,
+      binding.connectorInstanceId,
+      stream
+    );
+    return { epoch: validated.epoch, max: validated.effectiveSessionMaxVersion };
+  });
+}
+
+/**
+ * One connection's change window `(since, max]` in list order (Core §8
+ * "Stable sort") instead of version order, read in one snapshot that first
+ * re-checks the window as a continued single-connection page would.
+ *
+ * A changed record is placed by its state at the horizon `max`: the current
+ * `records` row when it has not been written since the horizon, else its
+ * latest `record_changes` row at or below the horizon. A tombstone has no
+ * cursor value, so it sorts with the missing values; its primary key keeps the
+ * declared type. One key-only query seeks strictly after `after` and fetches
+ * at most `budget` candidates; only those are hydrated and checked for
+ * eligibility. The returned `frontier` is the last candidate examined, so a
+ * page cut short by the budget or the payload cap resumes after it.
+ */
+async function readSqliteFanInChangesWindow(
+  binding: ReadBinding,
+  read: FanInRead,
+  window: FanInChangesWindow,
+  limits: FanInWindowLimits
+): Promise<FanInWindowRead> {
+  const target = buildBindingStorageTarget(binding.connectorId, binding.connectorInstanceId);
+  const ctx = await validateQueryRecordsRequest(
+    target,
+    read.stream,
+    read.grant,
+    { ...read.params, limit: read.limit },
+    read.manifest
+  );
+  rejectFiltersWithChangesFeed(ctx.compiledFilters);
+  const { compiledFilters, connectorInstanceId, effective, mStream, recordIdentity } = ctx;
+  return transaction(() => {
+    validateChangesSinceVersions(
+      null,
+      {
+        after_version: window.since,
+        epoch: window.epoch,
+        session: "changes",
+        session_max_version: window.max,
+        since_version: window.since,
+      },
+      connectorInstanceId,
+      read.stream
+    );
+    const { binds, sql } = buildSqliteChangeCandidatesSql(
+      connectorInstanceId,
+      read.stream,
+      mStream,
+      ctx.order,
+      window,
+      limits.budget
+    );
+    // REVIEWED-DYNAMIC: key-only candidate seek; ORDER BY mirrors the list
+    // order and LIMIT bounds the rows read.
+    const candidates = [...iterateDynamicSqlAcknowledged<SqliteChangeCandidateRow>(sql, binds)];
+    const result: FanInWindowRead = {
+      candidates: candidates.length,
+      examined: 0,
+      frontier: window.after,
+      hasMore: false,
+      rows: [],
+    };
+    let chars = 0;
+    for (const candidate of candidates) {
+      const key: SqliteChangeKey = {
+        cursor_value: candidate.__cv ?? null,
+        primary_key: normalizePrimaryKey(mStream.primary_key).map((_, index) => candidate[`__pk_${index}`]),
+        record_key: candidate.record_key,
+      };
+      result.examined += 1;
+      const record = resolveChangeGroupRecord(
+        { latest_version: candidate.state_version, record_key: candidate.record_key },
+        connectorInstanceId,
+        read.stream,
+        window.since,
+        effective,
+        compiledFilters,
+        recordIdentity
+      );
+      if (record) {
+        const size = JSON.stringify(record).length;
+        if (result.rows.length === read.limit || (result.rows.length > 0 && chars + size > limits.payloadChars)) {
+          result.hasMore = true;
+          return result;
+        }
+        chars += size;
+        result.rows.push({ key, record });
+      }
+      result.frontier = key;
+    }
+    result.hasMore = candidates.length >= limits.budget;
+    return result;
+  });
+}
+
+interface SqliteChangeCandidateRow {
+  __cv?: unknown;
+  [column: string]: unknown;
+  record_key: string;
+  state_version: number;
+}
+
+interface SqliteChangeKey {
+  cursor_value: unknown;
+  primary_key: unknown[];
+  record_key: string;
+}
+
+function isNumericFieldSchema(fieldSchema: JsonSchema | null): boolean {
+  const types = nonNullSchemaTypes(fieldSchema);
+  return types.has("integer") || types.has("number");
+}
+
+// Key-only candidates of one change window in list order, strictly after
+// `window.after`. Both halves expose the same columns: __cv (null for
+// tombstones), __pk_N (all typed key parts, recovered from the encoded key
+// when the row has no key value) and record_key as the final tie-break.
+function buildSqliteChangeCandidatesSql(
+  connectorInstanceId: string,
+  stream: string,
+  manifestStream: ManifestStream | null | undefined,
+  order: PageOrder,
+  window: FanInChangesWindow,
+  limit: number
+): { binds: BindValue[]; sql: string } {
+  const cursorField = manifestStream?.cursor_field || null;
+  const ordering = sqliteRecordOrder(manifestStream, order, "changes");
+  const pkColumns = ordering.primaryKeyColumns.map((column, index) => `${column} AS __pk_${index}`);
+  const cvExpr = cursorField ? `CASE WHEN deleted = 1 THEN NULL ELSE ${jsonExtractExpr(cursorField)} END` : "NULL";
+  const columns = `record_key, version AS state_version, ${cvExpr} AS __cv, ${pkColumns.join(", ")}`;
+  const current = `SELECT ${columns} FROM records
+     WHERE connector_instance_id = ? AND stream = ? AND version > ? AND version <= ?`;
+  const atHorizon = `SELECT ${columns} FROM record_changes AS c
+     WHERE connector_instance_id = ? AND stream = ? AND version > ? AND version <= ?
+       AND record_key IN (SELECT record_key FROM records WHERE connector_instance_id = ? AND stream = ? AND version > ?)
+       AND version = (SELECT MAX(c2.version) FROM record_changes AS c2
+                       WHERE c2.connector_instance_id = c.connector_instance_id AND c2.stream = c.stream
+                         AND c2.record_key = c.record_key AND c2.version <= ?)`;
+  const binds: BindValue[] = [
+    connectorInstanceId,
+    stream,
+    window.since,
+    window.max,
+    connectorInstanceId,
+    stream,
+    window.since,
+    window.max,
+    connectorInstanceId,
+    stream,
+    window.max,
+    window.max,
+  ];
+  const after = window.after as SqliteChangeKey | null;
+  const seek = after ? ordering.seek(after) : { binds: [], sql: "" };
+  binds.push(...seek.binds, limit);
+  const sql = `
+    SELECT * FROM (${current} UNION ALL ${atHorizon}) AS t
+    WHERE 1 = 1 ${seek.sql}
+    ORDER BY ${ordering.orderByParts.join(", ")}
+    LIMIT ?`;
+  return { binds, sql };
+}
+
+/**
+ * Mirror of SQLite's ORDER BY over `json_extract` values: NULL, then numbers
+ * (booleans are 0/1), then text in BINARY (UTF-8 byte) order.
+ */
+function compareSqliteSqlValues(left: unknown, right: unknown): number {
+  const rank = (value: unknown) => {
+    if (value === null || value === undefined) {
+      return 0;
+    }
+    return typeof value === "number" || typeof value === "boolean" ? 1 : 2;
+  };
+  const leftRank = rank(left);
+  const rightRank = rank(right);
+  if (leftRank !== rightRank) {
+    return leftRank - rightRank;
+  }
+  if (leftRank === 0) {
+    return 0;
+  }
+  if (leftRank === 1) {
+    return Number(left) - Number(right);
+  }
+  const text = (value: unknown) => (typeof value === "string" ? value : JSON.stringify(value));
+  return Buffer.compare(Buffer.from(text(left)), Buffer.from(text(right)));
+}
+
+type SqlitePosition = LogicalPosition & { record_key?: string };
+
+// The SQLite fan-in comparator: the order SQLite's own reader uses for this
+// stream, i.e. the SQL ORDER BY mirror, or the in-memory fallback comparator
+// for cursor fields the SQL path does not support. Change windows are always
+// ordered in SQL.
+function sqliteFanInRanker(manifestStream: ManifestStream | null, source: "changes" | "records"): FanInKeyRanker {
+  const inSql = source === "changes" || classifyCursorFieldSqlSupport(manifestStream).supported;
+  return (keys, order) => {
+    const compare = inSql
+      ? sqliteRecordOrder(manifestStream, order, source).compare
+      : (left: SqlitePosition | null, right: SqlitePosition | null) =>
+          compareLogicalPositions(left, right, manifestStream, order);
+    return Promise.resolve(
+      denseRanks(keys, (left, right) => compare(left as SqlitePosition | null, right as SqlitePosition | null))
+    );
+  };
+}
+
+// ─── (b) Public read ────────────────────────────────────────────────────────
+
+// One canonical order for the binding set: deduplicated by connection id and
+// sorted by it, independent of resolver order.
+function canonicalFanInBindings(bindings: readonly ReadBinding[]): ReadBinding[] {
+  const byId = new Map<string, ReadBinding>();
+  for (const binding of bindings) {
+    if (!byId.has(binding.connectorInstanceId)) {
+      byId.set(binding.connectorInstanceId, binding);
+    }
+  }
+  return [...byId.values()].sort((left, right) => {
+    if (left.connectorInstanceId < right.connectorInstanceId) {
+      return -1;
+    }
+    return left.connectorInstanceId > right.connectorInstanceId ? 1 : 0;
+  });
+}
+
+function nonEmptyStringParam(value: unknown): string | null {
+  return typeof value === "string" && value.length > 0 ? value : null;
+}
+
+// Per-connection request parameters: the caller's query shape without the
+// connection selector, the public cursors, or `limit` (set per read).
+function fanInBaseParams(requestParams: RequestParams): RequestParams {
+  const base: RequestParams = { ...requestParams };
+  for (const key of ["changes_since", "connection_id", "connector_instance_id", "cursor", "limit"]) {
+    delete base[key];
+  }
+  return base;
+}
+
+interface FanInTokenScope {
+  authority: unknown;
+  bindings: string[];
+  grant: unknown;
+  stream: string;
+}
+
+function fanInTokenScope(
+  bindings: readonly ReadBinding[],
+  grant: ReadGrant,
+  stream: string,
+  opts: FanInOptions
+): FanInTokenScope {
+  return {
+    authority: opts.cursorAuthority ?? null,
+    bindings: bindings.map((binding) => binding.connectorInstanceId),
+    grant: grant.streams.find((entry) => entry.name === stream) ?? null,
+    stream,
+  };
+}
+
+// The query a page cursor may continue: everything but the cursor, the page
+// size and the sync token, with the order resolved.
+function fanInQueryShape(requestParams: RequestParams, order: PageOrder): Record<string, unknown> {
+  const shape: Record<string, unknown> = { ...fanInBaseParams(requestParams) };
+  delete shape.order;
+  delete shape.sort;
+  shape.order = order;
+  return shape;
+}
+
+function issueFanInToken(
+  kind: RsCursorKind,
+  scope: FanInTokenScope,
+  query: Record<string, unknown> | null,
+  state: Record<string, unknown>
+): Promise<string> {
+  return issueRsCursor({
+    context: query ? { ...scope, query } : scope,
+    internalCursor: JSON.stringify(state),
+    kind,
+    // Quota per caller and stream, so one stream's tokens never evict another's.
+    scope: { authority: scope.authority, stream: scope.stream },
+  });
+}
+
+function malformedFanInToken(): Error & { code: string } {
+  return codedError("Malformed cursor", "invalid_cursor");
+}
+
+function parseFanInState(internalCursor: string): Record<string, unknown> {
+  let state: unknown = null;
+  try {
+    state = JSON.parse(internalCursor);
+  } catch {
+    throw malformedFanInToken();
+  }
+  if (!isRecordData(state)) {
+    throw malformedFanInToken();
+  }
+  return state;
+}
+
+async function resolveFanInPageToken(
+  raw: string,
+  scope: FanInTokenScope,
+  query: Record<string, unknown>
+): Promise<{ kind: RsCursorKind; state: Record<string, unknown> }> {
+  const { internalCursor, kind } = await resolveRsCursor({
+    accept: ["page", "changes_page"],
+    context: { ...scope, query },
+    param: "cursor",
+    token: raw,
+  });
+  return { kind, state: parseFanInState(internalCursor) };
+}
+
+function decodeVersion(value: unknown): number {
+  if (Number.isSafeInteger(value) && (value as number) >= 0) {
+    return value as number;
+  }
+  throw malformedFanInToken();
+}
+
+function decodeEpoch(value: unknown): string {
+  if (typeof value === "string") {
+    return value;
+  }
+  throw malformedFanInToken();
+}
+
+// A storage sort key carried in a token: an engine position object, or null
+// before a connection's first row.
+function decodeSortKey(value: unknown): unknown {
+  if (value === null || value === undefined) {
+    return null;
+  }
+  if (isRecordData(value)) {
+    return value;
+  }
+  throw malformedFanInToken();
+}
+
+// `beginning`, or a fan-in sync token issued for exactly this caller, grant
+// and connection set, mapped to where each connection's session starts.
+async function resolveFanInSince(raw: string, scope: FanInTokenScope): Promise<FanInChangesStart[]> {
+  if (raw === "beginning") {
+    return scope.bindings.map(() => ({ since: 0 }));
+  }
+  if (!raw.startsWith("pdc_")) {
+    throw codedError(CHANGES_SINCE_MALFORMED_MESSAGE, "invalid_cursor");
+  }
+  const { internalCursor } = await resolveRsCursor({
+    accept: ["changes_since"],
+    context: scope,
+    param: "changes_since",
+    token: raw,
+  });
+  const { since } = parseFanInState(internalCursor);
+  if (!(Array.isArray(since) && since.length === scope.bindings.length)) {
+    throw malformedFanInToken();
+  }
+  return since.map((entry) => {
+    if (!isRecordData(entry)) {
+      throw malformedFanInToken();
+    }
+    return { epoch: decodeEpoch(entry.epoch), since: decodeVersion(entry.version) };
+  });
+}
+
+function decodeRecordsState(state: Record<string, unknown>, bindingCount: number): FanInRecordsState {
+  const { after, at } = state;
+  if (!(Array.isArray(after) && after.length === bindingCount)) {
+    throw malformedFanInToken();
+  }
+  const resume = after.map(decodeSortKey);
+  if (at === null) {
+    return { after: resume, at: null };
+  }
+  if (!(isRecordData(at) && Number.isSafeInteger(at.binding)) || (at.binding as number) < 0) {
+    throw malformedFanInToken();
+  }
+  if ((at.binding as number) >= bindingCount) {
+    throw malformedFanInToken();
+  }
+  return { after: resume, at: { binding: at.binding as number, key: decodeSortKey(at.key) } };
+}
+
+function decodeChangesState(state: Record<string, unknown>, bindingCount: number): FanInChangesWindow[] {
+  const { windows } = state;
+  if (!(Array.isArray(windows) && windows.length === bindingCount)) {
+    throw malformedFanInToken();
+  }
+  return windows.map((entry) => {
+    if (!isRecordData(entry)) {
+      throw malformedFanInToken();
+    }
+    const since = decodeVersion(entry.since);
+    const max = decodeVersion(entry.max);
+    if (max < since) {
+      throw malformedFanInToken();
+    }
+    return { after: decodeSortKey(entry.after), epoch: decodeEpoch(entry.epoch), max, since };
+  });
+}
+
+function rejectUnsupportedChangesParams(requestParams: RequestParams): void {
+  // `order` is a Core list parameter and applies to change sessions too (Core
+  // §8). The owner-only list extras stay rejected, as on one connection.
+  rejectListOnlyParamsForChangesFeed({ ...requestParams, order: undefined });
+  const expand = requestParams.expand;
+  if ((Array.isArray(expand) && expand.length > 0) || (typeof expand === "string" && expand.length > 0)) {
+    throw invalidQueryError("expand is not supported with changes_since", "invalid_expand");
+  }
+}
+
+function fanInListAccumulator(requestedCount: string | null, requestedWindow: string | null): FanInListAccumulator {
+  return {
+    countAllExact: !!requestedCount && requestedCount !== "none",
+    countSum: 0,
+    meta: null,
+    windowAllPresent: !!requestedWindow && requestedWindow !== "none",
+    windowBoundsAllPresent: true,
+    windowEarliestMs: null,
+    windowLatestMs: null,
+    windowTotalSum: 0,
+  };
+}
+
+function withLimitAndExtraWarnings(
+  meta: RecordResponseMeta | null,
+  requestParams: RequestParams,
+  extraWarnings: readonly ReadWarning[]
+): RecordResponseMeta | null {
+  let next = meta;
+  const { clamped, requested } = clampRecordsPageLimit(requestParams.limit);
+  if (clamped && requested !== null) {
+    next = appendUniqueWarning(next, buildLimitClampedWarning(requested));
+  }
+  for (const warning of extraWarnings) {
+    next = appendUniqueWarning(next, warning);
+  }
+  return next;
+}
+
+function attachFanInMeta(response: ListResponse, meta: RecordResponseMeta | null): ListResponse {
+  if (meta && Object.keys(meta).length) {
+    response.meta = meta;
+  }
+  return response;
+}
+
+interface FanInPublicRead {
+  extraWarnings: readonly ReadWarning[];
+  query: Record<string, unknown>;
+  read: FanInRead;
+  requestParams: RequestParams;
+  scope: FanInTokenScope;
+}
+
+async function respondFanInRecords(pub: FanInPublicRead, state: FanInRecordsState | null): Promise<ListResponse> {
+  const page = await readFanInRecords(pub.read, state);
+  const requestedCount = typeof pub.requestParams.count === "string" ? pub.requestParams.count : null;
+  const requestedWindow = typeof pub.requestParams.window === "string" ? pub.requestParams.window : null;
+  const acc = fanInListAccumulator(requestedCount, requestedWindow);
+  for (const meta of page.metas) {
+    foldListMeta(acc, meta, { requestedCount, requestedWindow });
+  }
+  const response: ListResponse = { data: page.records, has_more: page.hasMore, object: "list" };
+  if (page.hasMore) {
+    response.next_cursor = await issueFanInToken("page", pub.scope, pub.query, {
+      after: page.state.after,
+      at: page.state.at,
+    });
+  }
+  let meta = finalizeFanInListCount(acc, requestedCount, acc.meta);
+  meta = finalizeFanInListWindow(acc, requestedWindow, meta);
+  return attachFanInMeta(response, withLimitAndExtraWarnings(meta, pub.requestParams, pub.extraWarnings));
+}
+
+async function respondFanInChanges(
+  pub: FanInPublicRead,
+  windows: readonly FanInChangesWindow[]
+): Promise<ListResponse> {
+  const page = await readFanInChanges(pub.read, windows);
+  const response: ListResponse = { data: page.records, has_more: page.hasMore, object: "list" };
+  if (page.hasMore) {
+    response.next_cursor = await issueFanInToken("changes_page", pub.scope, pub.query, { windows: page.windows });
+  } else {
+    // Only the terminal page hands out the next session's token: an earlier
+    // copy would skip the changes this session has not yet returned.
+    response.next_changes_since = await issueFanInToken("changes_since", pub.scope, null, {
+      since: page.windows.map((window) => ({ epoch: window.epoch, version: window.max })),
+    });
+  }
+  return attachFanInMeta(response, withLimitAndExtraWarnings(null, pub.requestParams, pub.extraWarnings));
+}
+
 /**
  * Fan-in records list across multiple bindings under one grant.
  *
- * Returns a canonical list envelope whose `data` is the union of records
- * across the addressed bindings. Each record carries `connection_id`,
- * deprecated `connector_instance_id`, and `display_name` when known —
- * already wired by per-binding `queryRecords`.
+ * Returns a canonical list envelope over the addressed bindings. Each record
+ * carries `connection_id`, deprecated `connector_instance_id`, and
+ * `display_name` when known — already wired by the per-binding readers.
  *
- * Cursor / count honesty under fan-in:
+ * Under fan-in the combined list keeps the single-connection contract (see
+ * "Multi-connection read" above): `limit` bounds the combined page, records
+ * follow the backend's `(cursor_field, primary_key)` order with a connection
+ * tie-break, `next_cursor` continues the traversal with only the Core
+ * parameters, and `changes_since` sessions keep one horizon per connection.
  *
- * - `changes_since` is NOT supported under multi-binding fan-in. The
- *   per-binding `next_changes_since` cursors are per-(connector_instance_id,
- *   stream) version counters, and merging them across bindings would either
- *   silently skip changes on the binding(s) whose counter lags or wrap
- *   numeric semantics in a base64 lexical comparison. We reject `changes_since`
- *   with a typed `invalid_argument` carrying recovery guidance (narrow the
- *   call with `connection_id`). Spec: P1 fix in
- *   `tmp/workstreams/fan-in-branch-owner-review-report.md`.
- *
- * - Per-binding `next_cursor` cannot be safely unioned today. When any
- *   binding has more pages, the response emits a structured
- *   `meta.warnings[{code:"partial_results"}]` so callers know that fan-in
- *   pagination is partial and they should narrow with `connection_id` to
- *   page exhaustively. `next_cursor` is intentionally omitted on the
- *   multi-binding envelope.
- *
- * - `meta.count` is summed across bindings only when every binding produced
- *   an `exact` count over the same shape; if any binding omits or downgrades
- *   it, the fan-in response drops `meta.count` and emits a
- *   `count_downgraded` warning. The previous behavior (carrying whichever
- *   binding's count ran last) is removed.
+ * `meta.count` is summed across bindings only when every binding produced an
+ * `exact` count over the same shape; if any binding omits or downgrades it,
+ * the fan-in response drops `meta.count` and emits a `count_downgraded`
+ * warning.
  */
 export async function queryRecordsAcrossBindings(
   bindings: readonly ReadBinding[],
@@ -7353,9 +8184,10 @@ export async function queryRecordsAcrossBindings(
   });
 
   const extraWarnings = Array.isArray(opts.extraWarnings) ? opts.extraWarnings : [];
+  const ordered = canonicalFanInBindings(bindings);
 
-  if (bindings.length === 1) {
-    const binding = requireSingleBinding(bindings);
+  if (ordered.length === 1) {
+    const binding = requireSingleBinding(ordered);
     const single = await queryRecords(
       buildBindingStorageTarget(binding.connectorId, binding.connectorInstanceId),
       stream,
@@ -7367,84 +8199,49 @@ export async function queryRecordsAcrossBindings(
     return single;
   }
 
-  // P1: reject `changes_since` under multi-binding fan-in. Per-binding
-  // version counters cannot be combined into a single forward-progress
-  // cursor without silently skipping changes on a lagging binding. The
-  // caller must narrow with `connection_id` to get a sound cursor.
-  assertChangesSinceNotMultiBinding(requestParams, bindings);
-
-  // Drop request-time connection_id when fanning in across multiple bindings;
-  // queryRecords would reject an unrelated id with connection_not_found, but
-  // here we have already filtered the binding list per the grant + request.
-  const perBindingParams = { ...requestParams };
-  perBindingParams.connection_id = undefined;
-  perBindingParams.connector_instance_id = undefined;
-
-  const requestedCount = typeof requestParams.count === "string" ? requestParams.count : null;
-  const requestedWindow = typeof requestParams.window === "string" ? requestParams.window : null;
-  const ctx: FanInListContext = { requestedCount, requestedWindow };
-  const acc: FanInListAccumulator = {
-    countAllExact: !!requestedCount && requestedCount !== "none",
-    countSum: 0,
-    hasMoreAny: false,
-    meta: null,
-    unioned: [],
-    windowAllPresent: !!requestedWindow && requestedWindow !== "none",
-    windowBoundsAllPresent: true,
-    windowEarliestMs: null,
-    windowLatestMs: null,
-    windowTotalSum: 0,
-  };
-
-  const results = await mapWithConcurrency(
-    bindings,
-    fanInReadConcurrency(opts),
-    (binding) => {
-      const target = buildBindingStorageTarget(binding.connectorId, binding.connectorInstanceId);
-      return queryRecords(target, stream, grant, perBindingParams, manifest);
+  const rawCursor = nonEmptyStringParam(requestParams.cursor);
+  const changesSince = nonEmptyStringParam(requestParams.changes_since);
+  if (rawCursor && changesSince) {
+    throw invalidQueryError(
+      "cursor and changes_since cannot be combined: pass changes_since to start a session, then follow next_cursor alone",
+      "invalid_request"
+    );
+  }
+  const manifestStream = manifest?.streams?.find((entry) => entry.name === stream) ?? null;
+  const order = resolveListOrder(requestParams.order, validateCanonicalSort(requestParams.sort, manifestStream));
+  const scope = fanInTokenScope(ordered, grant, stream, opts);
+  const pub: FanInPublicRead = {
+    extraWarnings,
+    query: fanInQueryShape(requestParams, order),
+    read: {
+      bindings: ordered,
+      grant,
+      // One global limit: it bounds the combined page and each buffer.
+      limit: clampRecordsPageLimit(requestParams.limit).limit,
+      manifest,
+      manifestStream,
+      opts,
+      order,
+      params: fanInBaseParams(requestParams),
+      stream,
     },
-    fanInMapOptions(opts)
-  );
-
-  for (const result of results) {
-    foldListResult(acc, result, ctx);
-  }
-
-  const response: ListResponse = {
-    data: acc.unioned,
-    has_more: acc.hasMoreAny,
-    object: "list",
+    requestParams,
+    scope,
   };
-
-  // P2: explicit structured warning when fan-in collapses pagination. We do
-  // not emit `next_cursor` here because per-binding cursors cannot be
-  // unioned today.
-  let { meta } = acc;
-  if (acc.hasMoreAny) {
-    meta = appendUniqueWarning(meta, {
-      code: CANONICAL_WARNING_CODES.PARTIAL_RESULTS,
-      message:
-        "has_more=true and next_cursor is not emitted under multi-connection fan-in. Retry with `connection_id` to page a single connection.",
-      param: "connection_id",
-    });
+  if (changesSince) {
+    rejectUnsupportedChangesParams(requestParams);
+    const starts = await resolveFanInSince(changesSince, scope);
+    return respondFanInChanges(pub, await openFanInChanges(pub.read, starts));
   }
-
-  // P3: honest meta.count and meta.window under fan-in.
-  meta = finalizeFanInListCount(acc, requestedCount, meta);
-  meta = finalizeFanInListWindow(acc, requestedWindow, meta);
-
-  // P3: resolver-supplied warnings (e.g. deprecated_alias_used) are
-  // stripped from per-binding params for multi-binding fan-in, so they
-  // would never appear on the response unless the route threads them
-  // back in here.
-  for (const w of extraWarnings) {
-    meta = appendUniqueWarning(meta, w);
+  if (!rawCursor) {
+    return respondFanInRecords(pub, null);
   }
-
-  if (meta && Object.keys(meta).length) {
-    response.meta = meta;
+  const { kind, state } = await resolveFanInPageToken(rawCursor, scope, pub.query);
+  if (kind === "changes_page") {
+    rejectUnsupportedChangesParams(requestParams);
+    return respondFanInChanges(pub, decodeChangesState(state, ordered.length));
   }
-  return response;
+  return respondFanInRecords(pub, decodeRecordsState(state, ordered.length));
 }
 
 /**
