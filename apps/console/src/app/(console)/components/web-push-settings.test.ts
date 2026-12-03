@@ -24,7 +24,7 @@ const SERVICE_WORKER_CLIENTS_CLAIM_PATTERN = /self\.clients\.claim\(\)/;
 // The SW allows the overview root plus clean owner-section prefixes at segment
 // boundaries.
 const SERVICE_WORKER_DASHBOARD_URL_ALLOWLIST_PATTERN =
-  /url === "\/"[\s\S]*PDPP_ALLOWED_URL_PREFIXES\.some\(\(prefix\) => url === prefix \|\| url\.startsWith\(`\$\{prefix\}\/`\)\)/;
+  /path === "\/"[\s\S]*PDPP_ALLOWED_URL_PREFIXES\.some\(\(prefix\) => path === prefix \|\| path\.startsWith\(`\$\{prefix\}\/`\)\)/;
 const SERVICE_WORKER_ALLOWLIST_HAS_SOURCES = /"\/sources"/;
 const SERVICE_WORKER_ALLOWLIST_HAS_SYNCS = /"\/syncs"/;
 const SERVICE_WORKER_ALLOWLIST_HAS_NOTIFICATIONS = /"\/notifications"/;

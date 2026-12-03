@@ -80,12 +80,37 @@ function pdppDefaultBody(type) {
         ? "This is a test. Notifications work on this device."
         : "Open DataConnect to see what it needs.";
 }
+// Apps and Activity used to live at /grants and /audit. A notification stored before the move, or sent by a
+// server that has not been updated yet, still carries the old address: open the page at its present address.
+const PDPP_LEGACY_URL_PREFIXES = [
+    ["/grants", "/apps"],
+    ["/audit", "/activity"],
+];
+const PDPP_URL_PATH_END = /[?#]/;
+function pdppPathOf(url) {
+    return url.split(PDPP_URL_PATH_END, 1)[0] ?? "";
+}
+function pdppCurrentDashboardUrl(url) {
+    const path = pdppPathOf(url);
+    // `/grants/<id>/revoke` is the server's protocol address, not a page, so it is not carried over.
+    if (path.endsWith("/revoke")) {
+        return url;
+    }
+    for (const [legacy, current] of PDPP_LEGACY_URL_PREFIXES) {
+        if (path === legacy || path.startsWith(`${legacy}/`)) {
+            return `${current}${url.slice(legacy.length)}`;
+        }
+    }
+    return url;
+}
 function pdppIsAllowedDashboardUrl(url) {
+    // The query and fragment are not part of the address: only the path is compared.
+    const path = pdppPathOf(url);
     // The overview root and any clean owner section.
-    if (url === "/") {
+    if (path === "/") {
         return true;
     }
-    return PDPP_ALLOWED_URL_PREFIXES.some((prefix) => url === prefix || url.startsWith(`${prefix}/`));
+    return PDPP_ALLOWED_URL_PREFIXES.some((prefix) => path === prefix || path.startsWith(`${prefix}/`));
 }
 self.addEventListener("push", (event) => {
     if (!isDashboardPushEvent(event)) {
@@ -106,7 +131,7 @@ self.addEventListener("push", (event) => {
             return;
         }
         const fallbackUrl = pdppDefaultFallbackUrl(payload.type);
-        const rawUrl = typeof payload.url === "string" ? payload.url : fallbackUrl;
+        const rawUrl = pdppCurrentDashboardUrl(typeof payload.url === "string" ? payload.url : fallbackUrl);
         const targetUrl = pdppIsAllowedDashboardUrl(rawUrl) ? rawUrl : fallbackUrl;
         const title = typeof payload.title === "string" ? payload.title : pdppDefaultTitle(payload.type);
         const body = typeof payload.body === "string" ? payload.body : pdppDefaultBody(payload.type);
@@ -126,12 +151,12 @@ self.addEventListener("notificationclick", (event) => {
     event.notification.close();
     event.waitUntil((async () => {
         const notificationData = event.notification.data;
-        const rawUrl = typeof notificationData === "object" &&
+        const rawUrl = pdppCurrentDashboardUrl(typeof notificationData === "object" &&
             notificationData !== null &&
             "url" in notificationData &&
             typeof notificationData.url === "string"
             ? notificationData.url
-            : PDPP_RUNS_URL;
+            : PDPP_RUNS_URL);
         const targetUrl = pdppIsAllowedDashboardUrl(rawUrl) ? rawUrl : PDPP_RUNS_URL;
         const url = new URL(targetUrl, dashboardWindow.location.origin).href;
         const clientList = await self.clients.matchAll({ includeUncontrolled: true, type: "window" });

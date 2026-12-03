@@ -70,6 +70,8 @@ const SCANNED_ROOTS = [
 /** Files that may name an old address, and why. */
 const ALLOWED: Record<string, string> = {
   "apps/console/src/proxy.ts": "rewrites the AS grant-revoke protocol endpoint and explains why it keeps that address",
+  "apps/console/public/pdpp-dashboard-sw.ts": "maps old addresses in already-stored notifications to the new ones (see dashboard-sw-click.behavior.test.ts)",
+  "apps/console/public/pdpp-dashboard-sw.js": "the served transpile of pdpp-dashboard-sw.ts",
 };
 
 function sourceFiles(dir: string): string[] {
