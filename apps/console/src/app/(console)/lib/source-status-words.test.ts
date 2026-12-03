@@ -1089,3 +1089,12 @@ test("a run cut off by the app closing names no step the page does not offer", (
   assert.equal(sourceStateSentence(device, options).text, CUT_OFF_BY_CLOSE);
   assert.doesNotMatch(sourceStatusWords(device, options).words, /Sync again|doesn’t know why/);
 });
+
+test("a run cut off by the app closing leaves any other sentence unchanged", () => {
+  // The cut-off rewrite applies only to the "doesn't know why" sentence; a known cause such as a needed sign-in stays.
+  const base = fixture(8);
+  const cut = source({ ...base, last_run: { ...base.last_run!, terminal_reason: "orphaned_started_run" } });
+  const options = { now: NOW, name: "Example source" };
+  assert.deepEqual(sourceAnswer(cut, options), sourceAnswer(source(base), options));
+  assert.equal(sourceAnswer(cut, options).sentence.text, "Example source needs you to sign in again.");
+});
