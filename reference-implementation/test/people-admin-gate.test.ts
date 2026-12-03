@@ -121,3 +121,36 @@ test("the install's status reads people use to add a source stay open to a membe
 		assert.equal(reply.status, 200, `${path}: a member reads it (people install connectors from the verified catalog)`);
 	}
 });
+
+test("member-readable install status and live revisions contain no person's ids", async () => {
+	const routes = ["/v1/owner/connector-install/status", "/v1/owner/live/revisions"];
+	const privateIds = Object.values(world.people).flatMap((person) => [
+		person.subject,
+		person.app.clientId,
+		person.app.grantId,
+		person.blobId,
+		person.collector.connectorInstanceId,
+		person.collector.deviceId,
+		person.collector.sourceInstanceId,
+		person.connectionId,
+		person.pendingConsent.deviceCode,
+		person.pendingConsent.requestUri,
+		person.recordKey,
+		person.runs.finished,
+		person.runs.running,
+		person.scheduleConnectionId,
+		person.webhook.subscriptionId,
+	]);
+	for (const path of routes) {
+		for (const who of ["A", "B"] as const) {
+			const response = await fetch(`${world.rsUrl}${path}`, {
+				headers: { Accept: "application/json", Authorization: `Bearer ${world.people[who].ownerToken}` },
+			});
+			const body = await response.text();
+			assert.equal(response.status, 200, `${path}: ${who} can read this install-wide status`);
+			for (const id of privateIds) {
+				assert.ok(!body.includes(id), `${path}: ${who}'s response includes a person's private id ${id}`);
+			}
+		}
+	}
+});
