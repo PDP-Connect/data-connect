@@ -1583,7 +1583,7 @@ test("a member's computer, sources, records, syncs and heartbeats are visible to
 	const listings = [
 		"/_ref/device-exporters", "/_ref/device-exporters/diagnostics", "/_ref/device-exporters/source-instances",
 		"/_ref/connections", "/_ref/connectors?limit=100", `/_ref/sync-history?${history}`, "/_ref/runs", "/_ref/traces", "/_ref/schedules",
-		`/_ref/search?q=${recordId}`, `/_ref/records/timeline?first=${day(-1)}&last=${day(1)}&offset=0`,
+		`/_ref/search?q=${recordId}`, `/_ref/search?q=${runId}`, `/_ref/search?q=${computer.connectorInstanceId}`, `/_ref/records/timeline?first=${day(-1)}&last=${day(1)}&offset=0`,
 	];
 	const direct = [
 		`/_ref/connections/${computer.connectorInstanceId}`, `/_ref/connections/${computer.connectorInstanceId}/setup-status`,
@@ -1601,6 +1601,8 @@ test("a member's computer, sources, records, syncs and heartbeats are visible to
 	assert.ok(ownDevices.includes(computer.deviceId), "control: the member sees their own computer");
 	const ownSync = await (await fetch(`${world.asUrl}/_ref/sync-history?${history}&run_id=${runId}`, { headers: { Accept: "application/json", Cookie: ownCookie } })).text();
 	assert.ok(ownSync.includes(runId), "control: the member sees their computer's sync in Sync history");
+	const ownSearch = await (await fetch(`${world.asUrl}/_ref/search?q=${runId}`, { headers: { Accept: "application/json", Cookie: ownCookie } })).text();
+	assert.ok(ownSearch.includes(runId), `control: the member finds their computer's sync by searching its run id: ${ownSearch.slice(0, 300)}`);
 	const leaks: string[] = [];
 	for (const reader of readers) {
 		for (const path of listings) {
