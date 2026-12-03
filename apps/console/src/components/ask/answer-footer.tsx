@@ -21,10 +21,10 @@ export function AnswerFooter({
 }) {
 	const { details } = exchange;
 	return (
-		<div className="mt-1 text-xs">
+		<div className="mt-1 text-sm">
 			<div className="flex flex-wrap items-center gap-x-5">
 				<details className="min-w-0">
-					<summary className="flex min-h-11 cursor-pointer items-center text-primary">
+					<summary className="flex min-h-11 min-w-11 cursor-pointer items-center text-primary">
 						Details
 					</summary>
 					<p className="pb-2 text-muted-foreground" data-ask-details="">
@@ -40,14 +40,14 @@ export function AnswerFooter({
 				</details>
 				<button
 					aria-pressed={exchange.marked}
-					className="min-h-11 text-primary"
+					className="min-h-11 min-w-11 text-primary"
 					onClick={() => onMark(!exchange.marked)}
 					type="button"
 				>
 					{exchange.marked ? "Marked as not right" : "Not right"}
 				</button>
 				{exchange.marked ? (
-					<CopyReportButton className="min-h-11 text-primary" report={buildReport(exchange)} />
+					<CopyReportButton className="min-h-11 min-w-11 text-primary" report={buildReport(exchange)} />
 				) : null}
 			</div>
 		</div>

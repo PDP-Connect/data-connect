@@ -216,13 +216,16 @@ function WhoIsAsking({ client, purpose, note }: { client: ConsentScreenModel["cl
   const verified = client.trust === "domain" || client.trust === "verified";
   const registeredTrust = client.trust === "verified" ? "Verified by this server" : approvalLabels.unverified;
   const trustLabel = client.trust === "domain" ? "Verified domain" : registeredTrust;
+  // The warning below already says DataConnect could not confirm the app, so an unverified app with
+  // something to say about itself shows only that ("Registered just now"), not "not verified" twice.
+  const standing = verified || !note ? `${trustLabel}${note ? ` · ${note}` : ""}` : note.replace(/^./u, letter => letter.toUpperCase());
   return (
     <RowGroup label={approvalLabels.identity}>
       <div className={styles.identity}>
         <Row name={client.name} second={client.returnTo ? <bdi>{approvalReturnTo(client.returnTo)}</bdi> : undefined} />
         {client.nameNotice ? <p className="rr-g-second"><bdi>{client.nameNotice}</bdi></p> : null}
         {/* An unverified app still shows its domain, so a name that does not match its website stands out. */}
-        <p className="rr-g-second">{client.trust !== "verified" && client.domain ? <><bdi>{client.domain}</bdi> · </> : null}{trustLabel}{note ? ` · ${note}` : ""}</p>
+        <p className="rr-g-second">{client.trust !== "verified" && client.domain ? <><bdi>{client.domain}</bdi> · </> : null}{standing}</p>
         {verified ? null : <p><StateMark tone="attention" className="rr-g-state--sentence">{unverifiedAppWarning}</StateMark></p>}
         {purpose ? <p className="rr-g-second"><bdi>{purpose}</bdi></p> : null}
       </div>
@@ -582,9 +585,10 @@ function ReviewSourceRow({
   const expanded = isOpen || Boolean(searchQuery);
   const limited = source.streams.some(stream => limits[stream.id]);
   const label = grouped ? shownAccount || "Account" : source.name;
-  const count = `${source.streams.length} ${source.streams.length === 1 ? "kind" : "kinds"}${limited ? " · some limited" : ""}`;
+  // One kind needs no count: the ticked kind below it is the whole list.
+  const count = source.streams.length === 1 ? "" : `${source.streams.length} kinds${limited ? " · some limited" : ""}`;
   return (
-    <section className={styles.sourceRow} data-grouped={grouped} hidden={hidden}>
+    <section className={styles.sourceRow} data-grouped={grouped} data-review-row="" hidden={hidden}>
       <div className={styles.sourceHead} data-account-head>
         {!grouped ? <span className={styles.sourceIcon}>
           <ConnectorMark connectorId={source.connectorId ?? ""} icon={source.icon ?? null} name={source.name} />
@@ -593,7 +597,7 @@ function ReviewSourceRow({
           <span className={styles.sourceLabel}>
             <span className={`pdpp-body ${styles.sourceName}`}><bdi>{label}</bdi></span>
             {!grouped && shownAccount ? <span className={styles.sourceAccount}><bdi>{shownAccount}</bdi></span> : null}
-            <span className={styles.sourceCount}>{count}</span>
+            {count ? <span className={styles.sourceCount}>{count}</span> : null}
           </span>
         </span>
         {collapsible ? (
@@ -1064,7 +1068,9 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
       </div> : null}
     </>
   ) : null;
-  const dataSourceCount = `${model.sources.length} data source${model.sources.length === 1 ? "" : "s"}`;
+  // One service with several data sources already says its count beside its name; a second line would repeat it.
+  const singleService = services.length === 1 && services[0]![1].length > 1;
+  const dataSourceCount = singleService ? null : `${model.sources.length} data source${model.sources.length === 1 ? "" : "s"}`;
   const serviceHead = (accounts: readonly ConsentSourceModel[]) => (
     <div className={styles.serviceHead}><ConnectorMark connectorId={accounts[0]!.connectorId || ""} icon={accounts[0]!.icon} name={accounts[0]!.name} /><span><bdi>{accounts[0]!.name}</bdi></span><span className="pdpp-caption">{accounts.length} data sources</span></div>
   );
@@ -1109,7 +1115,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
               <>
                 {search_}
                 {review.facts.breadth ? <p className="rr-g-second">{review.facts.breadth}</p> : null}
-                <div className={styles.listHeading}><span>{dataSourceCount}</span></div>
+                {dataSourceCount ? <div className={styles.listHeading}><span>{dataSourceCount}</span></div> : null}
                 {noMatch}
                 {services.map(([service, accounts]) => (
                   <section key={service} className={styles.serviceGroup} hidden={!accounts.some(source => visibleSources.includes(source))}>
@@ -1133,7 +1139,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
               <>
                 {search_}
                 <div className={styles.listHeading}>
-                  <span>{dataSourceCount}</span>
+                  {dataSourceCount ? <span>{dataSourceCount}</span> : null}
                     <div className={styles.fieldBulkActions}>
                     <Button tone="link" onClick={() => selectShown(true)} disabled={!visibleSources.length}>{query ? "Select shown" : "Select all"}</Button>
                     <span aria-hidden="true">·</span>

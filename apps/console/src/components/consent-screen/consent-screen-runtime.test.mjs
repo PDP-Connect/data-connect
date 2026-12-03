@@ -1437,3 +1437,48 @@ test("picker shows the facts it states before Allow even when the selected data 
     assert.ok(visible.includes(fact), `Missing before Allow: ${fact}`);
   }
 });
+
+// ─── A review of a request that cannot be changed ──────────────────────────
+const { buildConsentDemoReviewFacts } = await import("./consent-screen-demo.ts");
+
+function renderReview(state, edit = (reviewModel) => reviewModel) {
+  const reviewModel = edit(structuredClone(buildConsentDemoModel(state)));
+  const form = async () => {};
+  return render(
+    createElement(ConsentScreen, {
+      model: reviewModel,
+      review: { approveAction: form, denyAction: form, facts: buildConsentDemoReviewFacts(reviewModel), technical: null },
+    })
+  );
+}
+
+test("an unverified app's grey line says when it registered, not 'not verified' beside the warning", () => {
+  const view = renderReview("review-unverified");
+  const grey = [...view.container.querySelectorAll("p.rr-g-second")].map((node) => node.textContent);
+  assert.ok(grey.some((line) => /Registered 2 days ago$/.test(line ?? "")), grey.join(" | "));
+  assert.ok(!grey.some((line) => /not verified/i.test(line ?? "")));
+  assert.ok(view.getByText(unverifiedAppWarning));
+});
+
+test("a review of one data source with one kind shows no kind count", () => {
+  const view = renderReview("review", (reviewModel) => {
+    reviewModel.sources[0].streams = reviewModel.sources[0].streams.slice(0, 1);
+    return reviewModel;
+  });
+  assert.doesNotMatch(view.container.textContent ?? "", /\b1 kind\b/);
+  const two = renderReview("review");
+  assert.match(two.container.textContent ?? "", /2 kinds/);
+});
+
+test("one service with two data sources says '2 data sources' once", () => {
+  const view = renderReview("review", (reviewModel) => {
+    const second = { ...structuredClone(reviewModel.sources[0]), id: "demo:second", selectionValue: "demo:second", account: "Spotify - sam@example.com" };
+    reviewModel.sources.push(second);
+    return reviewModel;
+  });
+  const matches = (view.container.textContent ?? "").match(/2 data sources/g) ?? [];
+  // The service head names the count; the bar's summary is the only other place.
+  const outsideBar = view.container.cloneNode(true);
+  outsideBar.querySelector(".rr-g-page__submit")?.remove();
+  assert.equal((outsideBar.textContent.match(/2 data sources/g) ?? []).length, 1, `${matches.length} in all`);
+});

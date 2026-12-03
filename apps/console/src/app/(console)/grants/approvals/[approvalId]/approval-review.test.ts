@@ -244,7 +244,8 @@ test("a request from an app that gave no name says who it is on the review page 
     })
   );
   assert.match(html, /Sends you back to tools\.example/);
-  assert.match(html, /not verified · registered 3 minutes ago/);
+  assert.match(html, />Registered 3 minutes ago</);
+  assert.doesNotMatch(html, /not verified/);
   assert.doesNotMatch(html, /\/cb|code=|state=/);
 });
 
