@@ -10,6 +10,7 @@
  * Runs against the E2E harness's disposable SQLite instance and loopback services.
  */
 import { expect, test, type Page } from "@playwright/test"
+import { createHash, randomBytes } from "node:crypto"
 import { join } from "node:path"
 
 const BASE = process.env.E2E_BASE_URL!
@@ -17,6 +18,7 @@ const AS = process.env.E2E_AS_URL!
 const RS = process.env.E2E_RS_URL!
 const PASSWORD_A = process.env.E2E_OWNER_PASSWORD!
 const PASSWORD_B = "synthetic-household-password-2026"
+const CONSENT_CALLBACK = "https://client.example.test/cb"
 const A_MARKERS = [
   "private to a",
   "a mailbox",
@@ -185,37 +187,63 @@ async function ownerBearer(sessionCookie: string): Promise<string> {
   return result.body.access_token ?? result.body.accessToken
 }
 
-async function pendingConsent(instanceId: string, purpose: string) {
-  const { readShippedManifests } =
-    await import("../reference-implementation/test/helpers/shipped-manifests.ts")
-  const manifest = readShippedManifests().find(
-    entry => entry.file === "gmail.json"
-  )!.manifest as { source: { id: string } }
-  const result = await api(AS, "/oauth/par", {
+async function pendingConsent(asUrl: string, session: string, appName: string, ownConnection: string, otherConnection: string) {
+  const registration = await api(asUrl, "/oauth/register", {
     method: "POST",
     headers: { "Content-Type": "application/json", Accept: "application/json" },
     body: JSON.stringify({
-      client_id: "longview",
-      authorization_details: [
-        {
-          access_mode: "continuous",
-          purpose_code: "https://pdpp.dev/purpose/personalization",
-          purpose_description: purpose,
-          source: { id: manifest.source.id, kind: "connector" },
-          streams: [
-            {
-              fields: ["id", "received_at", "subject"],
-              instance_ids: [instanceId],
-              name: "messages",
-            },
-          ],
-          type: "https://pdpp.dev/data-access",
-        },
-      ],
+      application_type: "web",
+      client_name: appName,
+      grant_types: ["authorization_code"],
+      redirect_uris: [CONSENT_CALLBACK],
+      response_types: ["code"],
+      token_endpoint_auth_method: "none",
     }),
   })
-  expect(result.response.status, `create ${purpose} consent`).toBe(201)
-  return result.body.request_uri as string
+  expect(registration.response.status, `register ${appName}`).toBe(201)
+  const state = randomBytes(16).toString("base64url")
+  const query = new URLSearchParams({
+    client_id: registration.body.client_id,
+    code_challenge: createHash("sha256").update(randomBytes(32).toString("base64url")).digest("base64url"),
+    code_challenge_method: "S256",
+    redirect_uri: CONSENT_CALLBACK,
+    response_type: "code",
+    scope: "mcp",
+    state,
+  })
+  const headers = { Accept: "application/json", Cookie: session }
+  const authorize = await api(asUrl, `/oauth/authorize?${query}`, { headers })
+  expect(authorize.response.status, `open ${appName} consent`).toBe(302)
+  const challenge = new URL(authorize.response.headers.get("location") ?? "", asUrl).searchParams.get("challenge")
+  expect(challenge, `challenge for ${appName}`).toBeTruthy()
+  const encoded = encodeURIComponent(challenge!)
+  const model = await api(asUrl, `/oauth/authorize/consent-challenges/${encoded}`, { headers })
+  expect(model.response.status, `load ${appName} consent`).toBe(200)
+  const offered = model.body.sources.map((source: { connectionId: string }) => source.connectionId)
+  expect(offered, `${appName} offers this person's source`).toContain(ownConnection)
+  expect(offered, `${appName} omits the other person's source`).not.toContain(otherConnection)
+  return { path: `/consent?challenge=${encoded}`, state }
+}
+
+async function openConsent(page: Page, path: string) {
+  await page.goto(`${BASE}${path}`)
+  await expect(page.locator('[data-hydrated="true"]')).toBeVisible()
+  await page.getByRole("checkbox", { name: "Gmail", exact: true }).check()
+  const allow = page.getByRole("button", { name: "Allow", exact: true })
+  await expect(allow).toBeEnabled()
+  return allow
+}
+
+async function allowConsent(page: Page, path: string, state: string) {
+  const allow = await openConsent(page, path)
+  await Promise.all([
+    page.waitForURL(url => url.href.startsWith(`${CONSENT_CALLBACK}?`)),
+    allow.click(),
+  ])
+  const callback = new URL(page.url())
+  expect(callback.searchParams.get("state")).toBe(state)
+  expect(Boolean(callback.searchParams.get("code"))).toBe(true)
+  expect(callback.searchParams.has("error")).toBe(false)
 }
 
 async function browserLogin(page: Page, name: string, password: string) {
@@ -233,30 +261,12 @@ async function browserLogin(page: Page, name: string, password: string) {
   await page.waitForLoadState("networkidle")
 }
 
-async function assertPrivateView(page: Page, path: string, positive?: string) {
-  await page.goto(`${BASE}${path}`, { waitUntil: "networkidle" })
-  let text = (await page.locator("main").innerText()).replace(/\s+/g, " ")
-  expect(text, `${path} must render visible content`).not.toBe("")
-  if (positive)
-    expect(text, `${path} must show B's own marker ${positive}`).toContain(
-      positive
-    )
-  for (const marker of A_MARKERS)
-    expect(text, `${path} leaked A marker ${marker}`).not.toContain(marker)
-  return text
-}
-
 async function assertCurrentPrivateView(page: Page, positive: string) {
   const text = (await page.locator("main").innerText()).replace(/\s+/g, " ")
-  expect(text, "restored browser-history page must render content").not.toBe("")
-  expect(
-    text,
-    "restored browser-history page must show B's own data"
-  ).toContain(positive)
+  const path = new URL(page.url()).pathname
+  expect(text, `${path} must show B's own data`).toContain(positive)
   for (const marker of A_MARKERS)
-    expect(text, `browser history leaked A marker ${marker}`).not.toContain(
-      marker
-    )
+    expect(text, `${path} leaked A marker ${marker}`).not.toContain(marker)
 }
 
 test("one household browser switches from A to B without retaining A's data or approval", async ({
@@ -329,10 +339,14 @@ test("one household browser switches from A to B without retaining A's data or a
   const bearerB = await ownerBearer(cookieB)
   await seedMailbox("a", bearerA)
   await seedMailbox("b", bearerB)
-  const requestA = await pendingConsent("cin_people_a", "pending request of a")
-  const requestB = await pendingConsent("cin_people_b", "pending request of b")
+  const requestA = await pendingConsent(AS, cookieA, "pending request of a", "cin_people_a", "cin_people_b")
+  const requestB = await pendingConsent(AS, cookieB, "pending request of b", "cin_people_b", "cin_people_a")
+  const approvedA = await pendingConsent(AS, cookieA, "approved app of a", "cin_people_a", "cin_people_b")
 
   const context = await browser.newContext()
+  await context.route(url => `${url.origin}${url.pathname}` === CONSENT_CALLBACK, route =>
+    route.fulfill({ contentType: "text/plain", body: "Test app callback" })
+  )
   const pageA = await context.newPage()
   await browserLogin(pageA, "ada", PASSWORD_A)
   await pageA.goto(`${BASE}/sources`, { waitUntil: "networkidle" })
@@ -342,14 +356,9 @@ test("one household browser switches from A to B without retaining A's data or a
     "A's sources view has its own positive control"
   ).toContain("a mailbox")
 
-  // Keep A's actual approval form open with its CSRF value while signing out in
-  // a second tab. The shared browser context then submits that stale form as B.
   const approvalPage = await context.newPage()
-  await approvalPage.goto(
-    `${BASE}/consent?request_uri=${encodeURIComponent(requestA)}`
-  )
-  await approvalPage.getByRole("button", { name: /allow/i }).click()
-  await approvalPage.waitForLoadState("networkidle")
+  await allowConsent(approvalPage, approvedA.path, approvedA.state)
+  const originalAllow = await openConsent(approvalPage, requestA.path)
   const signOutPage = await context.newPage()
   await signOutPage.goto(`${BASE}/owner/login`)
   await signOutPage.getByRole("button", { name: "Sign out" }).click()
@@ -358,64 +367,27 @@ test("one household browser switches from A to B without retaining A's data or a
   await pageA.goBack({ waitUntil: "networkidle" })
   await pageA.goForward({ waitUntil: "networkidle" })
   await assertCurrentPrivateView(pageA, "b mailbox")
-  const staleSubmit = approvalPage
-    .locator('form[action="/consent/approve"] button[type="submit"]')
-    .first()
-  await expect(staleSubmit).toBeVisible()
-  const [staleResponse] = await Promise.all([
-    approvalPage.waitForResponse(
-      response =>
-        response.url().includes("/consent/approve") &&
-        response.request().method() === "POST"
-    ),
-    staleSubmit.click(),
-  ])
-  expect(
-    staleResponse.status(),
-    "A's stale approval must be refused after B signs in"
-  ).toBeGreaterThanOrEqual(400)
+  await originalAllow.click()
+  const decision = approvalPage.getByRole("complementary", { name: "Your choice" })
+  await expect(decision.getByRole("alert")).toContainText(/no longer|nothing was shared/i)
+  expect(new URL(approvalPage.url()).pathname).toBe("/consent")
 
   const approvalB = await context.newPage()
-  await approvalB.goto(
-    `${BASE}/consent?request_uri=${encodeURIComponent(requestB)}`
-  )
-  await approvalB.getByRole("button", { name: /allow/i }).click()
-  await approvalB.waitForLoadState("networkidle")
-  const finalAllow = approvalB
-    .locator('form[action="/consent/approve"] button[type="submit"]')
-    .first()
-  await expect(finalAllow).toBeVisible()
-  const [approvedResponse] = await Promise.all([
-    approvalB.waitForResponse(
-      response =>
-        response.url().includes("/consent/approve") &&
-        response.request().method() === "POST"
-    ),
-    finalAllow.click(),
-  ])
-  expect(
-    approvedResponse.status(),
-    "B's own consent approval succeeds"
-  ).toBeLessThan(400)
+  await allowConsent(approvalB, requestB.path, requestB.state)
 
   const surfaces = [
     { path: "/explore?q=private%20to%20b", positive: "private to b" },
     { path: "/sources", positive: "b mailbox" },
     { path: "/grants", positive: "pending request of b" },
-    { path: "/search?q=msg_b_1", positive: "msg_b_1" },
+    { path: "/search?q=private%20to%20b", positive: "private to b" },
   ]
   for (const { path, positive } of surfaces) {
-    await assertPrivateView(signOutPage, path, positive)
+    await signOutPage.goto(`${BASE}${path}`, { waitUntil: "networkidle" })
+    await assertCurrentPrivateView(signOutPage, positive)
     await signOutPage.reload({ waitUntil: "networkidle" })
-    await assertPrivateView(signOutPage, path, positive)
+    await assertCurrentPrivateView(signOutPage, positive)
   }
   await signOutPage.goBack({ waitUntil: "networkidle" })
-  const backText = await signOutPage.locator("main").innerText()
-  expect(
-    backText,
-    "browser back retains B's own grant as a positive control"
-  ).toContain("pending request of b")
-  for (const marker of A_MARKERS)
-    expect(backText, `back navigation leaked ${marker}`).not.toContain(marker)
+  await assertCurrentPrivateView(signOutPage, "pending request of b")
   await context.close()
 })
