@@ -7,12 +7,19 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
-import { test } from "node:test";
+import { after, before, test } from "node:test";
 import type { RuntimeRunConnectorResult } from "../runtime/index.ts";
 import { createJsonlLineDispatcher } from "../runtime/index.ts";
 import { runConnector } from "./helpers/run-bundled-connector.ts";
 import { isClosedPipeWriteError } from "../runtime/pipe-errors.ts";
 import { type DeriveTerminalReasonInput, deriveTerminalReason } from "../runtime/terminal-reason.ts";
+import { closeDb, initDb } from "../server/db.ts";
+import { makeTemporaryDbPath } from "./helpers/temp-dir.ts";
+
+// Placement writes the run's effective-authority record before spawn, so these
+// spawn fixtures need a database.
+before(() => initDb(makeTemporaryDbPath("pipe-resilience-db-")));
+after(() => closeDb());
 
 /**
  * `deriveTerminalReason`'s `doneMessage` type only declares the `status`
