@@ -2,42 +2,69 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import test from "node:test";
-import { groupAlive, isSignalableId, killGroup, pidAlive, ProcessLedger } from "./test-process-groups.ts";
+import { fileURLToPath } from "node:url";
+import {
+  groupAlive,
+  isSignalableId,
+  killGroup,
+  pidAlive,
+  ProcessLedger,
+  processStartToken,
+  sigtermProofSupervisor,
+} from "./test-process-groups.ts";
 
-// A group leader and a grandchild that both ignore SIGTERM and report the grandchild's pid.
-const SUPERVISOR = [
-  "const { spawn } = require('node:child_process');",
-  "const grandchild = spawn(process.execPath, ['-e', \"process.on('SIGTERM', () => {}); setInterval(() => {}, 1000);\"], { stdio: 'ignore' });",
-  "process.on('SIGTERM', () => {});",
-  "process.stdout.write('GRANDCHILD_PID=' + grandchild.pid + '\\n');",
-  "setInterval(() => {}, 1000);",
-].join("\n");
+const MODULE = fileURLToPath(new URL("./test-process-groups.ts", import.meta.url));
 
-async function spawnGroup(ledger: ProcessLedger): Promise<{ grandchild: number; leader: number }> {
-  const child = ledger.trackGroup(
-    spawn(process.execPath, ["-e", SUPERVISOR], { detached: true, stdio: ["ignore", "pipe", "ignore"] })
-  );
-  const grandchild = await new Promise<number>((resolve, reject) => {
+interface Reported {
+  pid: number;
+  token: string;
+}
+
+/** The grandchild a `sigtermProofSupervisor` child reported on its stdout. */
+function reportedGrandchild(child: ChildProcess): Promise<Reported> {
+  return new Promise((resolve, reject) => {
     child.on("error", reject);
     child.stdout?.on("data", (chunk: Buffer) => {
-      const found = /GRANDCHILD_PID=(\d+)/.exec(chunk.toString());
+      const found = /GRANDCHILD=(\{.*\})/.exec(chunk.toString());
       if (found) {
-        resolve(Number(found[1]));
+        resolve(JSON.parse(found[1] as string) as Reported);
       }
     });
   });
+}
+
+function exited(child: ChildProcess): Promise<void> {
+  return child.exitCode !== null || child.signalCode !== null
+    ? Promise.resolve()
+    : new Promise((resolve) => child.once("exit", () => resolve()));
+}
+
+async function spawnGroup(ledger: ProcessLedger): Promise<{ grandchild: number; leader: number }> {
+  const child = ledger.trackGroup(
+    spawn(process.execPath, ["-e", sigtermProofSupervisor(MODULE)], { detached: true, stdio: ["ignore", "pipe", "ignore"] })
+  );
+  const grandchild = await reportedGrandchild(child);
   assert.ok(child.pid);
-  ledger.trackPid(grandchild);
-  return { grandchild, leader: child.pid };
+  assert.equal(ledger.trackPid(grandchild.pid, grandchild.token), true);
+  return { grandchild: grandchild.pid, leader: child.pid };
+}
+
+async function gone(done: () => boolean, limitMs = 3000): Promise<boolean> {
+  const deadline = Date.now() + limitMs;
+  while (Date.now() < deadline && !done()) {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  return done();
 }
 
 test("killGroup ends a group whose members ignore SIGTERM, grandchild included", async () => {
   const ledger = new ProcessLedger();
   const { grandchild, leader } = await spawnGroup(ledger);
   assert.ok(groupAlive(leader) && pidAlive(grandchild), "the fixture is running");
-  await killGroup(leader, 100);
+  // This test holds the child it just spawned, so it vouches for the group.
+  await killGroup(leader, () => true, 100);
   assert.equal(groupAlive(leader), false);
   assert.equal(pidAlive(grandchild), false);
   await ledger.reapAndAssertNoneAlive();
@@ -62,7 +89,7 @@ test("the ledger reaps what a failed test left behind, and a file can assert non
 test("reaping groups that are already gone is not an error", async () => {
   const ledger = new ProcessLedger();
   const { leader } = await spawnGroup(ledger);
-  await killGroup(leader, 100);
+  await killGroup(leader, () => true, 100);
   await ledger.reapAndAssertNoneAlive();
 });
 
@@ -80,28 +107,45 @@ test("ids that address everything are refused: 0, 1, negatives and non-integers 
   }
   const ledger = new ProcessLedger();
   for (const id of [0, 1, -1, 2.5]) {
-    assert.equal(ledger.trackPid(id), false);
+    assert.equal(ledger.trackPid(id, "any"), false);
     assert.equal(ledger.trackGroup({ pid: id }).pid, id);
   }
   assert.deepEqual(ledger.alive(), []);
   assert.equal(groupAlive(1), false);
   assert.equal(pidAlive(1), false);
-  await assert.rejects(killGroup(1), /refusing to signal/);
+  await assert.rejects(
+    killGroup(1, () => true),
+    /refusing to signal/
+  );
   await ledger.reapAndAssertNoneAlive();
 });
 
-test("a process that started before the caller's own start is ignored, not recorded and not signalled", async () => {
+test("a pid read from a file is adopted only if its start time is the one captured at spawn", async () => {
   const stranger = spawnStranger();
   const strangerPid = stranger.pid as number;
   try {
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    const captured = await new Promise<string>((resolve) => {
+      const poll = setInterval(() => {
+        const token = processStartToken(strangerPid);
+        if (token !== null) {
+          clearInterval(poll);
+          resolve(token);
+        }
+      }, 10);
+    });
     const ledger = new ProcessLedger();
-    // A fixture directory left by an overlapping or earlier run names this pid: the caller started ten seconds ago.
-    assert.equal(ledger.trackPid(strangerPid, { notStartedBefore: Date.now() + 10_000 }), false);
+    // A pid file names this number, but the start time written with it belongs to an earlier process: the number was reused.
+    assert.equal(ledger.trackPid(strangerPid, "proc:an-earlier-process"), false);
     await ledger.reapAndAssertNoneAlive();
-    assert.equal(pidAlive(strangerPid), true, "the other run's process was not signalled");
+    assert.equal(pidAlive(strangerPid), true, "a process that is not the recorded one was not signalled");
+    // With the start time captured while the process was held, the same number is the recorded process.
+    assert.equal(ledger.trackPid(strangerPid, captured), true);
+    await ledger.reapAndAssertNoneAlive();
+    assert.equal(await gone(() => !pidAlive(strangerPid)), true, "the recorded process was ended");
   } finally {
-    process.kill(-strangerPid, "SIGKILL");
+    if (stranger.exitCode === null && stranger.signalCode === null) {
+      stranger.kill("SIGKILL");
+    }
   }
 });
 
@@ -113,7 +157,7 @@ test("a recorded number that now names a different process is reported and never
     // Stand in for the OS reusing the number: the start time read at reap time is not the one read when recording.
     let reads = 0;
     const ledger = new ProcessLedger({ startToken: () => `start-${reads++ === 0 ? "recorded" : "someone-else"}` });
-    assert.equal(ledger.trackPid(strangerPid), true);
+    assert.equal(ledger.trackPid(strangerPid, "start-recorded"), true);
     await assert.rejects(ledger.reapAndAssertNoneAlive(), new RegExp(`unverifiable: ${strangerPid}`));
     assert.equal(pidAlive(strangerPid), true, "the process with a reused number was not signalled");
   } finally {
@@ -121,10 +165,10 @@ test("a recorded number that now names a different process is reported and never
   }
 });
 
-test("a group is forgotten when its child exits, so a later reap cannot signal the number", async () => {
+test("a group is forgotten when its child exits and no member is left, so a later reap cannot signal the number", async () => {
   const ledger = new ProcessLedger();
   const child = ledger.trackGroup(spawn(process.execPath, ["-e", "process.exit(0)"], { detached: true, stdio: "ignore" }));
-  await new Promise((resolve) => child.once("exit", resolve));
+  await exited(child);
   assert.deepEqual(ledger.alive(), []);
   const stranger = spawnStranger();
   try {
@@ -134,6 +178,96 @@ test("a group is forgotten when its child exits, so a later reap cannot signal t
     process.kill(-(stranger.pid as number), "SIGKILL");
   }
 });
+
+test("a group whose leader has exited but whose SIGTERM-proof grandchild lives is kept, and ended by the reap", async () => {
+  // A second ledger is the backstop if the first fails to end the grandchild.
+  const backstop = new ProcessLedger();
+  const ledger = new ProcessLedger();
+  const child = ledger.trackGroup(
+    spawn(process.execPath, ["-e", sigtermProofSupervisor(MODULE, true)], { detached: true, stdio: ["ignore", "pipe", "ignore"] })
+  );
+  const leader = child.pid as number;
+  try {
+    // The grandchild is deliberately not recorded: the ledger has only the group.
+    const grandchild = await reportedGrandchild(child);
+    assert.equal(backstop.trackPid(grandchild.pid, grandchild.token), true);
+    await exited(child);
+    assert.equal(pidAlive(grandchild.pid), true, "the leader is gone and the grandchild runs");
+    assert.deepEqual(ledger.alive(), [leader], "the group is still recorded while a member lives");
+    await ledger.reapAndAssertNoneAlive();
+    assert.equal(pidAlive(grandchild.pid), false);
+    assert.equal(groupAlive(leader), false);
+  } finally {
+    await backstop.reapAndAssertNoneAlive();
+  }
+});
+
+test("the SIGKILL after the grace is not sent when the group can no longer be proven the recorded one", async () => {
+  const sent: string[] = [];
+  let terminated = false;
+  // The group is "alive" throughout. Once SIGTERM has gone out, its leader's start time is no longer the recorded one:
+  // the group ended during the grace and the number now names someone else's.
+  const ledger = new ProcessLedger({
+    send: (target, signal) => {
+      if (signal !== 0) {
+        sent.push(`${signal}:${target}`);
+        terminated = terminated || signal === "SIGTERM";
+      }
+      return true;
+    },
+    startToken: () => (terminated ? "someone-else" : "recorded"),
+  });
+  ledger.trackGroup({ once: () => undefined, pid: 424242 });
+  await assert.rejects(ledger.reapAndAssertNoneAlive(), /unverifiable: 424242/);
+  assert.deepEqual(sent, ["SIGTERM:-424242"]);
+});
+
+// A stand-in test process: it records a detached supervisor group in a ledger, then waits to be interrupted.
+function interruptedTestProcess(): string {
+  return [
+    "const { spawn } = require('node:child_process');",
+    `const { ProcessLedger, processStartToken, sigtermProofSupervisor } = require(${JSON.stringify(MODULE)});`,
+    "const ledger = new ProcessLedger();",
+    `const supervisor = sigtermProofSupervisor(${JSON.stringify(MODULE)});`,
+    "const child = ledger.trackGroup(spawn(process.execPath, ['-e', supervisor], { detached: true, stdio: ['ignore', 'pipe', 'ignore'] }));",
+    "const leader = JSON.stringify({ pid: child.pid, token: processStartToken(child.pid) });",
+    "child.stdout.on('data', (data) => process.stdout.write('LEADER=' + leader + ' ' + data));",
+    "setInterval(() => {}, 1000);",
+  ].join("\n");
+}
+
+for (const signal of ["SIGINT", "SIGTERM"] as const) {
+  test(`${signal} to a test process ends the detached groups it recorded and the process still dies of the signal`, async () => {
+    // The backstop ends the groups if the interrupted process did not.
+    const backstop = new ProcessLedger();
+    const inner = spawn(process.execPath, ["-e", interruptedTestProcess()], { stdio: ["ignore", "pipe", "ignore"] });
+    try {
+      const reported = await new Promise<{ grandchild: Reported; leader: Reported }>((resolve, reject) => {
+        inner.on("error", reject);
+        inner.stdout?.on("data", (chunk: Buffer) => {
+          const found = /LEADER=(\{.*?\}) GRANDCHILD=(\{.*\})/.exec(chunk.toString());
+          if (found) {
+            resolve({ grandchild: JSON.parse(found[2] as string), leader: JSON.parse(found[1] as string) });
+          }
+        });
+      });
+      assert.equal(backstop.trackPid(reported.leader.pid, reported.leader.token), true);
+      assert.equal(backstop.trackPid(reported.grandchild.pid, reported.grandchild.token), true);
+      assert.ok(groupAlive(reported.leader.pid) && pidAlive(reported.grandchild.pid), "the fixture is running");
+      const closed = new Promise<void>((resolve) => inner.once("close", () => resolve()));
+      inner.kill(signal);
+      await closed;
+      assert.equal(inner.signalCode, signal, "the signal is re-raised, so the process still dies of it");
+      assert.equal(await gone(() => !groupAlive(reported.leader.pid)), true, "the detached group was ended");
+      assert.equal(pidAlive(reported.grandchild.pid), false, "so was its SIGTERM-proof grandchild");
+    } finally {
+      if (inner.exitCode === null && inner.signalCode === null) {
+        inner.kill("SIGKILL");
+      }
+      await backstop.reapAndAssertNoneAlive();
+    }
+  });
+}
 
 test("a group that cannot be ended fails the assertion", async () => {
   // The signaller drops SIGTERM and SIGKILL, so the group stays alive however it is reaped.

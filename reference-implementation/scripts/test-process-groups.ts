@@ -14,9 +14,17 @@
  *
  * A number is not a process: the operating system reuses pids, and a checkout
  * can be shared by overlapping runs. So the ledger never signals a bare
- * number. It records each process's start time when it is recorded, signals a
- * target only while that start time still matches, and signals nothing, and
- * reports the target, when it cannot tell.
+ * number. A process's identity is its start time, read while the caller holds
+ * the process (at spawn): `trackGroup` reads it from the child it was handed,
+ * and `trackPid` takes the start time the spawner captured, never one read
+ * later. The ledger signals a target only while its start time still matches,
+ * and signals nothing, and reports the target, when it cannot tell. The same
+ * check runs again before each later signal, SIGKILL included.
+ *
+ * A group outlives its leader when a member ignores SIGTERM. The group's id
+ * cannot be reused while any member lives, so the ledger keeps the group after
+ * its leader exits, anchored to the start times of the members found then, and
+ * forgets it only when the group is empty.
  */
 
 import { spawnSync } from "node:child_process";
@@ -25,8 +33,6 @@ import { readFileSync } from "node:fs";
 const DEFAULT_GRACE_MS = 200;
 const WAIT_STEP_MS = 20;
 const WAIT_LIMIT_MS = 5000;
-/** `ps` reports the start time to the second. */
-const START_TOLERANCE_MS = 2000;
 
 type Signaller = (target: number, signal: NodeJS.Signals | 0) => boolean;
 
@@ -69,19 +75,6 @@ export function processStartToken(pid: number): string | null {
   return token === "" ? null : `ps:${token}`;
 }
 
-/** The start time in milliseconds, from `ps`, or null. Used only to rule out a process older than the one expected. */
-function psStartMs(pid: number): number | null {
-  const ps = spawnSync("ps", ["-o", "lstart=", "-p", String(pid)], {
-    encoding: "utf8",
-    env: { ...process.env, LC_ALL: "C" },
-  });
-  if (ps.status !== 0 || ps.stdout.trim() === "") {
-    return null;
-  }
-  const parsed = Date.parse(ps.stdout.trim());
-  return Number.isNaN(parsed) ? null : parsed;
-}
-
 /** True while any process of the group led by `pid` exists. */
 export function groupAlive(pid: number): boolean {
   return isSignalableId(pid) && sendSignal(-pid, 0);
@@ -102,16 +95,63 @@ async function waitUntil(done: () => boolean, limitMs: number): Promise<boolean>
   return done();
 }
 
-/** End a whole process group: SIGTERM, a short grace, then SIGKILL to the negative pid. The caller vouches for the id. */
-export async function killGroup(pid: number, graceMs = DEFAULT_GRACE_MS, send: Signaller = sendSignal): Promise<void> {
+/**
+ * End a whole process group: SIGTERM, a short grace, then SIGKILL to the negative pid. `stillOurs` is asked before
+ * each signal, so the SIGKILL after the grace is sent only if the group is still the one the caller recorded: a
+ * group that ended during the grace may have its number reused by someone else's.
+ */
+export async function killGroup(
+  pid: number,
+  stillOurs: () => boolean,
+  graceMs = DEFAULT_GRACE_MS,
+  send: Signaller = sendSignal
+): Promise<void> {
   if (!isSignalableId(pid)) {
     throw new Error(`refusing to signal process group ${String(pid)}`);
   }
+  if (!stillOurs()) {
+    return;
+  }
   send(-pid, "SIGTERM");
   if (!(await waitUntil(() => !send(-pid, 0), graceMs))) {
+    if (!stillOurs()) {
+      return;
+    }
     send(-pid, "SIGKILL");
   }
   await waitUntil(() => !send(-pid, 0), WAIT_LIMIT_MS);
+}
+
+/** The pids whose process group is `pgid`, from `ps` (the same flags work on Linux and macOS). */
+function groupMembers(pgid: number): number[] {
+  const ps = spawnSync("ps", ["-A", "-o", "pid=,pgid="], { encoding: "utf8" });
+  if (ps.status !== 0) {
+    return [];
+  }
+  const members: number[] = [];
+  for (const line of ps.stdout.split("\n")) {
+    const [pid, group] = line.trim().split(/\s+/).map(Number);
+    if (group === pgid && Number.isInteger(pid)) {
+      members.push(pid as number);
+    }
+  }
+  return members;
+}
+
+/**
+ * A supervisor that leads a process group, with a grandchild in it: both ignore SIGTERM. It prints
+ * `GRANDCHILD=<json {pid, token}>`, the token read while it holds the live grandchild. Pass `exitAfterReport` for a
+ * leader that exits at once and leaves the grandchild running. `module` is the path of this file.
+ */
+export function sigtermProofSupervisor(module: string, exitAfterReport = false): string {
+  return [
+    "const { spawn } = require('node:child_process');",
+    `const { processStartToken } = require(${JSON.stringify(module)});`,
+    "const grandchild = spawn(process.execPath, ['-e', \"process.on('SIGTERM', () => {}); setInterval(() => {}, 1000);\"], { stdio: 'ignore' });",
+    "process.on('SIGTERM', () => {});",
+    "process.stdout.write('GRANDCHILD=' + JSON.stringify({ pid: grandchild.pid, token: processStartToken(grandchild.pid) }) + '\\n');",
+    exitAfterReport ? "setTimeout(() => process.exit(0), 50);" : "setInterval(() => {}, 1000);",
+  ].join("\n");
 }
 
 export interface ProcessLedgerOptions {
@@ -121,29 +161,46 @@ export interface ProcessLedgerOptions {
   startToken?: (pid: number) => string | null;
 }
 
-export interface TrackPidOptions {
-  /** Ignore a process that started before this time (ms since the epoch): it cannot be the one the caller started. */
-  notStartedBefore?: number;
+interface GroupRecord {
+  leader: number;
+  leaderToken: string;
+  /** Set once the leader child has exited. From then on only a surviving member can attest the group. */
+  leaderExited: boolean;
+  /** The members found when the leader exited, with their start times. */
+  survivors: Map<number, string>;
 }
 
+const SIGNALS: NodeJS.Signals[] = ["SIGINT", "SIGTERM"];
+
 export class ProcessLedger {
-  /** Group leader pid to the leader's start token. A group is recorded only while its leader child has not exited. */
-  readonly #groups = new Map<number, string>();
+  readonly #groups = new Map<number, GroupRecord>();
   readonly #pids = new Map<number, string>();
   /** Targets the ledger would not signal because it could not confirm they are the recorded process. */
   readonly #unverified = new Set<number>();
   readonly #send: Signaller;
   readonly #token: (pid: number) => string | null;
-  readonly #onExit = () => {
-    for (const [pid, token] of this.#groups) {
-      if (this.#token(pid) === token) {
-        this.#send(-pid, "SIGKILL");
+  /** SIGKILL everything recorded that is still provably ours. Synchronous: it runs as the process ends. */
+  readonly #killRecorded = () => {
+    for (const record of this.#groups.values()) {
+      if (this.#groupState(record) === "ours") {
+        this.#send(-record.leader, "SIGKILL");
       }
     }
     for (const [pid, token] of this.#pids) {
-      if (this.#token(pid) === token) {
+      if (this.#pidState(pid, token) === "ours") {
         this.#send(pid, "SIGKILL");
       }
+    }
+  };
+  readonly #onExit = () => this.#killRecorded();
+  // The runner is detached, so a terminal SIGINT or a SIGTERM reaches only this process: it ends without `after`, and
+  // not every harness turns the signal into an `exit` event. End the recorded processes, then let the signal finish
+  // its work: re-raise it unless another listener (the test runner's own) is going to end the process.
+  readonly #onSignal = (signal: NodeJS.Signals) => {
+    this.#killRecorded();
+    this.#detach();
+    if (process.listenerCount(signal) === 0) {
+      process.kill(process.pid, signal);
     }
   };
 
@@ -151,12 +208,22 @@ export class ProcessLedger {
     this.#send = options.send ?? sendSignal;
     this.#token = options.startToken ?? processStartToken;
     process.once("exit", this.#onExit);
+    for (const signal of SIGNALS) {
+      process.on(signal, this.#onSignal);
+    }
+  }
+
+  #detach(): void {
+    process.removeListener("exit", this.#onExit);
+    for (const signal of SIGNALS) {
+      process.removeListener(signal, this.#onSignal);
+    }
   }
 
   /**
-   * Record a child spawned with `detached: true`: it leads its own process group. The record ends with the child's
-   * `exit` event: from then on its number may belong to someone else, so a member that outlives the leader is recorded
-   * with `trackPid`.
+   * Record a child spawned with `detached: true`: it leads its own process group. The leader's start time is read
+   * here, from the child just handed over. When the leader exits the group is kept if any member is still alive (a
+   * member may ignore SIGTERM) and forgotten only when it is empty.
    */
   trackGroup<T extends { pid?: number | undefined; once?: (event: "exit", listener: () => void) => unknown }>(
     child: T
@@ -165,80 +232,110 @@ export class ProcessLedger {
     if (!isSignalableId(pid)) {
       return child;
     }
-    const token = this.#token(pid);
-    if (token === null) {
+    const leaderToken = this.#token(pid);
+    if (leaderToken === null) {
       // Already gone, or unreadable: there is nothing to confirm a later signal against.
       return child;
     }
-    this.#groups.set(pid, token);
-    child.once?.("exit", () => {
-      this.#groups.delete(pid);
-    });
+    const record: GroupRecord = { leader: pid, leaderExited: false, leaderToken, survivors: new Map() };
+    this.#groups.set(pid, record);
+    child.once?.("exit", () => this.#leaderExited(record));
     return child;
   }
 
-  /** Record a single process, such as a grandchild whose pid a fixture reported. Returns whether it was recorded. */
-  trackPid(pid: number, options: TrackPidOptions = {}): boolean {
-    if (!isSignalableId(pid)) {
-      return false;
+  #leaderExited(record: GroupRecord): void {
+    record.leaderExited = true;
+    if (!this.#send(-record.leader, 0)) {
+      this.#groups.delete(record.leader);
+      return;
     }
-    const token = this.#token(pid);
-    if (token === null) {
-      return false;
-    }
-    if (options.notStartedBefore !== undefined) {
-      const started = psStartMs(pid);
-      if (started === null || started < options.notStartedBefore - START_TOLERANCE_MS) {
-        return false;
+    // While any member lives the group's id cannot be reused, so members found now attest the group until they are gone.
+    for (const member of groupMembers(record.leader)) {
+      const token = member === record.leader ? null : this.#token(member);
+      if (token !== null) {
+        record.survivors.set(member, token);
       }
     }
-    this.#pids.set(pid, token);
+  }
+
+  /**
+   * Record a single process, such as a grandchild whose pid a fixture reported. `startToken` is its start time as
+   * `processStartToken` read it while the spawner held the process; a number read from a file proves nothing alone.
+   * Returns whether it was recorded: false when the process is gone or the number now belongs to another process.
+   */
+  trackPid(pid: number, startToken: string): boolean {
+    if (!isSignalableId(pid) || this.#token(pid) !== startToken) {
+      return false;
+    }
+    this.#pids.set(pid, startToken);
     return true;
   }
 
-  /** The recorded groups and pids that still have a live process. */
+  /** "ours": present and proven the recorded group. "gone": no member left. "unknown": present, not provable. */
+  #groupState(record: GroupRecord): "gone" | "ours" | "unknown" {
+    if (!this.#send(-record.leader, 0)) {
+      return "gone";
+    }
+    if (!record.leaderExited) {
+      return this.#token(record.leader) === record.leaderToken ? "ours" : "unknown";
+    }
+    for (const [member, token] of record.survivors) {
+      if (this.#token(member) === token) {
+        return "ours";
+      }
+    }
+    return "unknown";
+  }
+
+  #pidState(pid: number, token: string): "gone" | "ours" | "unknown" {
+    if (!this.#send(pid, 0)) {
+      return "gone";
+    }
+    return this.#token(pid) === token ? "ours" : "unknown";
+  }
+
+  /** True while the group is provably ours. A group present but not provable is set aside and reported. */
+  #groupOurs(record: GroupRecord): boolean {
+    const state = this.#groupState(record);
+    if (state === "unknown") {
+      this.#unverified.add(record.leader);
+    }
+    return state === "ours";
+  }
+
+  /** The recorded groups and pids that are provably still alive. */
   alive(): number[] {
     return [
-      ...[...this.#groups.keys()].filter((pid) => this.#send(-pid, 0)),
-      ...[...this.#pids.keys()].filter((pid) => this.#send(pid, 0)),
+      ...[...this.#groups.values()].filter((r) => this.#groupState(r) === "ours").map((r) => r.leader),
+      ...[...this.#pids].filter(([pid, token]) => this.#pidState(pid, token) === "ours").map(([pid]) => pid),
     ];
   }
 
   async reapAll(graceMs = DEFAULT_GRACE_MS): Promise<void> {
-    const groups = [...this.#groups].filter(([pid, token]) => this.#confirmed(pid, token, true));
-    await Promise.all(groups.map(([pid]) => killGroup(pid, graceMs, this.#send)));
+    const groups = [...this.#groups.values()].filter((record) => this.#groupOurs(record));
+    await Promise.all(
+      groups.map((record) => killGroup(record.leader, () => this.#groupOurs(record), graceMs, this.#send))
+    );
     for (const [pid, token] of this.#pids) {
-      if (this.#send(pid, 0) && this.#confirmed(pid, token)) {
+      const state = this.#pidState(pid, token);
+      if (state === "ours") {
         this.#send(pid, "SIGKILL");
+      } else if (state === "unknown") {
+        this.#unverified.add(pid);
       }
     }
     await waitUntil(() => this.alive().length === 0, WAIT_LIMIT_MS);
     // What is confirmed gone is forgotten, so a later reap cannot meet a reused number.
-    for (const pid of [...this.#groups.keys()]) {
-      if (!this.#send(-pid, 0)) {
-        this.#groups.delete(pid);
+    for (const record of [...this.#groups.values()]) {
+      if (this.#groupState(record) === "gone") {
+        this.#groups.delete(record.leader);
       }
     }
-    for (const pid of [...this.#pids.keys()]) {
-      if (!this.#send(pid, 0)) {
+    for (const [pid, token] of [...this.#pids]) {
+      if (this.#pidState(pid, token) === "gone") {
         this.#pids.delete(pid);
       }
     }
-  }
-
-  /** True when `pid` is still the process recorded; otherwise it is set aside and reported, never signalled. */
-  #confirmed(pid: number, token: string, group = false): boolean {
-    const now = this.#token(pid);
-    if (now === token) {
-      return true;
-    }
-    // Gone entirely is not doubt: there is nothing left to signal.
-    const present = group ? this.#send(-pid, 0) : this.#send(pid, 0);
-    if (now === null && !present) {
-      return false;
-    }
-    this.#unverified.add(pid);
-    return false;
   }
 
   /** Reap, then fail loudly if anything recorded is still alive or could not be confirmed. */
@@ -248,6 +345,6 @@ export class ProcessLedger {
     if (left.length > 0) {
       throw new Error(`test left processes running or unverifiable: ${[...new Set(left)].join(", ")}`);
     }
-    process.removeListener("exit", this.#onExit);
+    this.#detach();
   }
 }

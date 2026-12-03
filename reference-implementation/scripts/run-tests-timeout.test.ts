@@ -31,16 +31,28 @@ import { ProcessLedger } from "./test-process-groups.ts";
 const spawned = new ProcessLedger();
 // The scratch directories this file made, each with a unique name. The checkout is shared: another run's fixture
 // directories sit beside these, and their pid files name processes that are not ours.
-const ownScratch = new Map<string, number>();
+const ownScratch = new Set<string>();
+
+/**
+ * Record the grandchild a hung fixture left in one of this file's scratch directories. The fixture wrote its pid and
+ * its start time (`grandchild.token`) as it spawned it, while it held the process. The pid alone proves nothing: it
+ * may name a later, unrelated process. A pid whose start time no longer matches is not recorded.
+ */
+async function enrollGrandchild(dir: string): Promise<void> {
+  try {
+    const pid = Number(await readFile(join(dir, "grandchild.pid"), "utf8"));
+    const token = await readFile(join(dir, "grandchild.token"), "utf8");
+    spawned.trackPid(pid, token);
+  } catch {
+    // no grandchild was started, or its files are already gone
+  }
+}
+
 after(async () => {
   // The runner starts each test file in a process group of its own, so killing the runner's group does not reach a
-  // file's grandchild. A fixture that was interrupted before its own cleanup still has its pid file in its directory.
-  for (const [dir, createdAt] of ownScratch) {
-    try {
-      spawned.trackPid(Number(await readFile(join(dir, "grandchild.pid"), "utf8")), { notStartedBefore: createdAt });
-    } catch {
-      // no grandchild was started, or its pid file is already gone
-    }
+  // file's grandchild. A fixture that was interrupted before its own cleanup still has its files in its directory.
+  for (const dir of ownScratch) {
+    await enrollGrandchild(dir);
   }
   await spawned.reapAndAssertNoneAlive();
 });
@@ -49,7 +61,7 @@ const scriptsDir = dirname(fileURLToPath(import.meta.url));
 
 async function makeScratch(): Promise<string> {
   const dir = await mkdtemp(join(scriptsDir, ".ri-timeout-fixture-"));
-  ownScratch.set(dir, Date.now());
+  ownScratch.add(dir);
   return dir;
 }
 const runTestsPath = join(scriptsDir, "run-tests.ts");
@@ -92,8 +104,11 @@ const HUNG_FILE = [
   'import { spawn } from "node:child_process";',
   'import { writeFileSync } from "node:fs";',
   'import test from "node:test";',
+  'import { processStartToken } from "../test-process-groups.ts";',
   'test("hang", () => {',
   '  const grandchild = spawn(process.execPath, ["-e", "process.on(\'SIGTERM\', () => {}); setInterval(() => {}, 1000);"], { stdio: "ignore" });',
+  // The start time is read while this file holds the grandchild, and written before the pid so a reader of the pid has it.
+  '  writeFileSync(new URL("./grandchild.token", import.meta.url), String(processStartToken(grandchild.pid)));',
   '  writeFileSync(new URL("./grandchild.pid", import.meta.url), String(grandchild.pid));',
   '  process.stderr.write("HUNG-FIXTURE-OUTPUT Authorization: Bearer SYNTHETIC-HUNG-SECRET\\n");',
   // A header whose value arrives on the next line after a pause.
@@ -247,13 +262,8 @@ for (const mode of [[], ["--test-isolation=none"]]) {
           assert.equal(result.counts.completed_files, 2, "both files' children exited");
           assert.equal(result.counts.failed_files, 1, `only the hung file fails\n${shown}`);
         } finally {
-          try {
-            // Ended by the after hook, only if it is still the process this scratch directory's fixture started.
-            const pid = Number(await readFile(join(scratch, "grandchild.pid"), "utf8"));
-            spawned.trackPid(pid, { notStartedBefore: ownScratch.get(scratch) ?? Date.now() });
-          } catch {
-            // gone, as expected
-          }
+          // Ended by the after hook, only if it is still the process this scratch directory's fixture started.
+          await enrollGrandchild(scratch);
         }
       } finally {
         await rm(scratch, { force: true, recursive: true });
