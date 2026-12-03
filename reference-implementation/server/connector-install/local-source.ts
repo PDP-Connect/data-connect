@@ -381,9 +381,13 @@ export function createFileLocalConnectorSourceStore(
       parsed = JSON.parse(readFileSync(statePath, "utf8"))
     } catch (error) {
       if (error instanceof SyntaxError) {
+        // The parse error can quote the text around the fault, and the file is hand-editable. Only the position
+        // is kept, and the error itself is not attached as the cause.
+        const position = /position (\d+)/.exec(error.message)?.[1]
         throw new Error(
-          `Developer local connector source state ${STATE_FILE} is invalid: the file is not valid JSON.`,
-          { cause: error }
+          `Developer local connector source state ${STATE_FILE} is invalid: the file is not valid JSON${
+            position ? ` (fault at position ${position})` : ""
+          }.`
         )
       }
       throw error

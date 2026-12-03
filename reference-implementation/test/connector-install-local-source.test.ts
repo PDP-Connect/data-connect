@@ -15,6 +15,7 @@ import {
   symlinkSync,
 } from "node:fs"
 import { join } from "node:path"
+import { inspect } from "node:util"
 import { afterEach, test } from "node:test"
 import {
   createFileLocalConnectorSourceStore,
@@ -252,3 +253,26 @@ for (const [name, contents, failed] of [
     assert.equal(readFileSync(statePath, "utf8"), contents)
   })
 }
+
+test("a state file that is not JSON is refused without quoting its contents or keeping the parse error", async () => {
+  const sentinel = "SENTINEL-FILE-9c1d"
+  const dataDir = mkdtempSync(join(process.cwd(), "tmp-local-source-state-"))
+  temporaryRoots.push(dataDir)
+  const statePath = join(dataDir, "connector-local-sources.json")
+  // One line of text a person might have in a hand-edited file, then a syntax error that quotes what follows it.
+  const contents = `{"sources": {"${sentinel}": 1}, ${sentinel} }`
+  writeFileSync(statePath, contents)
+  const store = createFileLocalConnectorSourceStore(dataDir)
+  let refusal: unknown
+  try {
+    await store.list()
+  } catch (error) {
+    refusal = error
+  }
+  assert.ok(refusal instanceof Error)
+  assert.match(refusal.message, /connector-local-sources\.json.*not valid JSON/)
+  assert.equal(refusal.cause, undefined)
+  const shown = [String(refusal), refusal.message, refusal.stack ?? "", inspect(refusal, { depth: null, showHidden: true })].join("\n")
+  assert.ok(!shown.includes(sentinel), "file contents appear in what the error shows")
+  assert.equal(readFileSync(statePath, "utf8"), contents)
+})

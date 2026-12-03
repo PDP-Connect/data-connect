@@ -4,8 +4,10 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
+import { inspect } from "node:util";
 import {
   type CaptureBlobArtifactInput,
+  BlobCaptureError,
   captureBlobArtifact,
   isBlobUploadPayload,
 } from "./local-device-blob-capture.ts";
@@ -84,7 +86,11 @@ test("same digest with contradictory size or MIME cannot mutate the existing row
     { ...input, mimeType: "text/plain" },
   ]) {
     // biome-ignore lint/performance/noAwaitInLoops: each case inspects the shared outbox after its own rejection.
-    await assert.rejects(captureBlobArtifact(contradictory), /local outbox id collision with different payload/);
+    await assert.rejects(
+      captureBlobArtifact(contradictory),
+      (error: unknown) =>
+        error instanceof BlobCaptureError && error.stage === "enqueue" && error.errorCode === "LOCAL_OUTBOX_ID_COLLISION"
+    );
     assert.deepEqual(outbox.list(), original);
   }
 });
@@ -99,7 +105,7 @@ test("a rejected spool write never queues an upload", async (t) => {
   } satisfies Pick<CaptureSpool, "put">;
   await assert.rejects(
     captureBlobArtifact({ ...fixture(outbox), spool: spool as unknown as CaptureSpool }),
-    /synthetic spool failure/
+    (error: unknown) => error instanceof BlobCaptureError && error.stage === "spool" && error.errorCode === "unknown"
   );
   assert.deepEqual(outbox.list(), []);
 });
@@ -141,49 +147,114 @@ test("blob upload guard rejects malformed digest, byte count, instance or pointe
   }
 });
 
-test("a spool failure names the connector, stream and record, and keeps the cause", async (t) => {
+const SENTINEL_RECORD_KEY = "SENTINEL-RECORD-5e2b@example.com";
+const SENTINEL_DEPENDENCY = "SENTINEL-DEPENDENCY-5e2b";
+const SENTINEL_PATH = "/home/SENTINEL-PATH-5e2b/blobs";
+
+/** Everything a log line, a serializer or a debugger could show about an error and its causes. */
+function everythingShownAbout(error: unknown): string {
+  const parts: string[] = [String(error), inspect(error, { depth: null, showHidden: true })];
+  for (let current: unknown = error, depth = 0; current && depth < 10; depth++) {
+    if (current instanceof Error) {
+      parts.push(current.message, current.stack ?? "", JSON.stringify(current, Object.getOwnPropertyNames(current)));
+      current = (current as { cause?: unknown }).cause;
+    } else {
+      parts.push(String(current));
+      break;
+    }
+  }
+  return parts.join("\n");
+}
+
+function dependencyError(code: unknown): Error {
+  return Object.assign(
+    new Error(`${SENTINEL_DEPENDENCY}: cannot write ${SENTINEL_PATH}/${SENTINEL_RECORD_KEY}`, {
+      cause: new Error(`inner ${SENTINEL_DEPENDENCY} ${SENTINEL_RECORD_KEY}`),
+    }),
+    { code, path: `${SENTINEL_PATH}/${SENTINEL_RECORD_KEY}` }
+  );
+}
+
+function assertNoSentinels(error: unknown): void {
+  const shown = everythingShownAbout(error);
+  for (const sentinel of [SENTINEL_RECORD_KEY, SENTINEL_DEPENDENCY, SENTINEL_PATH, "SENTINEL-"]) {
+    assert.ok(!shown.includes(sentinel), `${sentinel} appears in what the error shows`);
+  }
+}
+
+async function captureFailure(input: CaptureBlobArtifactInput): Promise<BlobCaptureError> {
+  let failure: unknown;
+  try {
+    await captureBlobArtifact(input);
+  } catch (error) {
+    failure = error;
+  }
+  assert.ok(failure instanceof BlobCaptureError, "the failure is a BlobCaptureError");
+  return failure;
+}
+
+test("a spool failure names the connector, stream, stage and a safe code, and nothing from the record or the dependency", async (t) => {
   const outbox = new LocalDeviceOutbox({ path: ":memory:" });
   t.after(() => outbox.close());
-  const cause = new Error("ENOSPC: no space left on device");
-  const spool = { put: () => Promise.reject(cause) } as unknown as CaptureSpool;
+  const spool = { put: () => Promise.reject(dependencyError("ENOSPC")) } as unknown as CaptureSpool;
 
-  await assert.rejects(
-    () => captureBlobArtifact({ ...fixture(outbox), spool }),
-    (error: Error) => {
-      assert.match(error.message, /spool/);
-      assert.match(error.message, /connector test-connector/);
-      assert.match(error.message, /stream test-stream/);
-      assert.match(error.message, /record test-record/);
-      assert.match(error.message, /ENOSPC/);
-      assert.doesNotMatch(error.message, /synthetic artifact/);
-      assert.equal(error.cause, cause);
-      return true;
-    }
-  );
+  const failure = await captureFailure({ ...fixture(outbox), recordKey: SENTINEL_RECORD_KEY, spool });
+
+  assert.equal(failure.stage, "spool");
+  assert.equal(failure.errorCode, "ENOSPC");
+  assert.match(failure.message, /spool/);
+  assert.match(failure.message, /connector test-connector/);
+  assert.match(failure.message, /stream test-stream/);
+  assert.match(failure.message, /ENOSPC/);
+  assert.match(failure.message, /correlation [0-9a-f]{12}\b/);
+  assert.equal(failure.sha256, undefined, "nothing was spooled, so there is no digest");
+  assert.equal(failure.cause, undefined, "the dependency's error is not kept");
+  assertNoSentinels(failure);
   assert.equal(outbox.list().length, 0);
 });
 
-test("an enqueue failure names the coordinates and the digest of the spooled body", async (t) => {
+test("an enqueue failure adds the digest of the spooled body and still names nothing from the record or the dependency", async (t) => {
   const outbox = new LocalDeviceOutbox({ path: ":memory:" });
   t.after(() => outbox.close());
-  const cause = new Error("SQLITE_FULL: database or disk is full");
-  const input = fixture(outbox);
+  const input = { ...fixture(outbox), recordKey: SENTINEL_RECORD_KEY };
   (outbox as unknown as { enqueue: () => never }).enqueue = () => {
-    throw cause;
+    throw dependencyError("SQLITE_FULL");
   };
 
-  await assert.rejects(
-    () => captureBlobArtifact(input),
-    (error: Error) => {
-      assert.match(error.message, /outbox/);
-      assert.match(error.message, /connector test-connector/);
-      assert.match(error.message, /stream test-stream/);
-      assert.match(error.message, /record test-record/);
-      assert.ok(error.message.includes(sha256), "the digest of the spooled body is named");
-      assert.match(error.message, /SQLITE_FULL/);
-      assert.doesNotMatch(error.message, /synthetic artifact/);
-      assert.equal(error.cause, cause);
-      return true;
-    }
-  );
+  const failure = await captureFailure(input);
+
+  assert.equal(failure.stage, "enqueue");
+  assert.equal(failure.errorCode, "SQLITE_FULL");
+  assert.equal(failure.sha256, sha256);
+  assert.match(failure.message, /outbox/);
+  assert.match(failure.message, /connector test-connector/);
+  assert.match(failure.message, /stream test-stream/);
+  assert.ok(failure.message.includes(sha256), "the digest of the spooled body is named");
+  assert.equal(failure.cause, undefined);
+  assertNoSentinels(failure);
+});
+
+test("a dependency code that is not a plain identifier is reported as unknown", async (t) => {
+  const outbox = new LocalDeviceOutbox({ path: ":memory:" });
+  t.after(() => outbox.close());
+  for (const code of [`SENTINEL code with spaces ${SENTINEL_RECORD_KEY}`, 42, undefined]) {
+    const spool = { put: () => Promise.reject(dependencyError(code)) } as unknown as CaptureSpool;
+    const failure = await captureFailure({ ...fixture(outbox), recordKey: SENTINEL_RECORD_KEY, spool });
+    assert.equal(failure.errorCode, "unknown");
+    assertNoSentinels(failure);
+  }
+});
+
+test("the correlation id is the same for one record and not derived from it", async (t) => {
+  const outbox = new LocalDeviceOutbox({ path: ":memory:" });
+  t.after(() => outbox.close());
+  const spool = { put: () => Promise.reject(dependencyError("EIO")) } as unknown as CaptureSpool;
+  const first = await captureFailure({ ...fixture(outbox), recordKey: SENTINEL_RECORD_KEY, spool });
+  const again = await captureFailure({ ...fixture(outbox), recordKey: SENTINEL_RECORD_KEY, spool });
+  const other = await captureFailure({ ...fixture(outbox), recordKey: "another-record", spool });
+
+  assert.equal(again.correlationId, first.correlationId, "a repeated failure of one record is recognisable");
+  assert.notEqual(other.correlationId, first.correlationId);
+  const unsalted = createHash("sha256").update(SENTINEL_RECORD_KEY).digest("hex");
+  assert.ok(!unsalted.startsWith(first.correlationId), "the id is not a plain hash of the record key");
 });

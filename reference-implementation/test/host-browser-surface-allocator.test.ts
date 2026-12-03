@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { inspect } from "node:util";
 import test from "node:test";
 
 import {
@@ -100,6 +101,115 @@ test("an endpoint with another scheme is refused by naming the scheme, never the
 	const visible = `${refusal.message} ${String(refusal.cause)} ${JSON.stringify(refusal.cause)}`;
 	assert.doesNotMatch(visible, /operator|hunter2|files\.internal|2121/);
 });
+
+const SENTINEL_USERINFO = "SENTINEL-USERINFO-7f3a";
+const SENTINEL_HOST = "sentinel-host-7f3a.internal.example";
+const SENTINEL_CAUSE = "SENTINEL-CAUSE-7f3a";
+
+/** Everything a log line, a serializer or a debugger could show about an error and its causes. */
+function everythingShownAbout(error: unknown): string {
+	const parts: string[] = [String(error), inspect(error, { depth: null, showHidden: true })];
+	for (let current: unknown = error, depth = 0; current && depth < 10; depth++) {
+		if (current instanceof Error) {
+			parts.push(current.message, current.stack ?? "", JSON.stringify(current, Object.getOwnPropertyNames(current)));
+			current = (current as { cause?: unknown }).cause;
+		} else {
+			parts.push(String(current));
+			break;
+		}
+	}
+	return parts.join("\n");
+}
+
+function sentinelEndpointAllocator(fetchImpl: typeof fetch): HostBrowserSurfaceAllocator {
+	return createHostBrowserSurfaceAllocator({
+		endpoint: `http://operator:${SENTINEL_USERINFO}@${SENTINEL_HOST}:9916/agent`,
+		fetchImpl,
+		headless: false,
+		now: () => new Date("2026-09-16T16:00:00.000Z"),
+		requestTimeoutMs: 50,
+		token: "shared-secret",
+	});
+}
+
+const sentinelRequest: EnsureBrowserSurfaceRequest = {
+	connectorId: "chase",
+	profileKey: "chase:cin_chase",
+	surfaceSubjectId: "cin_chase",
+	surfaceId: "surface_1",
+};
+
+for (const [label, fetchImpl, code] of [
+	[
+		"an unreachable host",
+		(async () => {
+			throw new TypeError(`fetch failed for ${SENTINEL_HOST}`, {
+				cause: Object.assign(new Error(`connect ECONNREFUSED ${SENTINEL_HOST} ${SENTINEL_CAUSE}`), { code: "ECONNREFUSED" }),
+			});
+		}) as typeof fetch,
+		"host_browser_surface_unreachable",
+	],
+	[
+		"a stalled host",
+		((_url: unknown, init?: RequestInit) =>
+			new Promise((_resolve, reject) => {
+				init?.signal?.addEventListener("abort", () =>
+					reject(new Error(`aborted ${SENTINEL_HOST} ${SENTINEL_CAUSE}`)),
+				);
+			})) as typeof fetch,
+		"host_browser_surface_timeout",
+	],
+	[
+		"an answer that is not JSON",
+		(async () =>
+			({
+				json: async () => {
+					throw new SyntaxError(`Unexpected token ${SENTINEL_CAUSE} in JSON at ${SENTINEL_HOST}`);
+				},
+				ok: true,
+				status: 200,
+			}) as unknown as Response) as typeof fetch,
+		"host_browser_surface_malformed_response",
+	],
+	[
+		"an HTTP error without a body",
+		(async () =>
+			({
+				json: async () => {
+					throw new SyntaxError(SENTINEL_CAUSE);
+				},
+				ok: false,
+				status: 500,
+			}) as unknown as Response) as typeof fetch,
+		"host_browser_surface_http_error",
+	],
+] as const) {
+	test(`a failed host request (${label}) shows no address, credentials or raw cause`, async () => {
+		const allocator = sentinelEndpointAllocator(fetchImpl);
+		allocator.bindRunToSurface({ runId: "run-sentinel", surfaceId: "surface_1" });
+		let refusal: unknown;
+		try {
+			await allocator.ensureSurface(sentinelRequest);
+		} catch (error) {
+			refusal = error;
+		}
+		const recorded = allocator.lastStartFailure("run-sentinel");
+		assert.equal(recorded?.code, code);
+		if (code === "host_browser_surface_timeout") {
+			// No answer is reported as a surface that is still starting; the failure is recorded, not thrown.
+			assert.equal(refusal, undefined);
+		} else {
+			assert.ok(refusal instanceof HostBrowserSurfaceAllocatorError, "the request failed with the allocator's own error");
+			assert.equal(refusal.code, code);
+			assert.equal((refusal as { cause?: unknown }).cause, undefined, "no raw cause is kept");
+			assert.match(refusal.message, /host browser surface (POST|DELETE)/);
+		}
+		const shown = `${everythingShownAbout(refusal)}\n${JSON.stringify(recorded)}`;
+		for (const sentinel of [SENTINEL_USERINFO, SENTINEL_HOST, SENTINEL_CAUSE]) {
+			assert.ok(!shown.includes(sentinel), `${sentinel} appears in what the failure shows`);
+		}
+	});
+}
 
 test("an endpoint that is not a URL is refused without echoing what was given", () => {
 	let refusal: unknown;

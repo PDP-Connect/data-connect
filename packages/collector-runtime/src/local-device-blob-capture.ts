@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { createHmac, randomBytes } from "node:crypto";
 import type { LocalDeviceBlobSpool, LocalDeviceBlobSpoolContent } from "./local-device-blob-spool.ts";
 import { buildLocalDeviceOutboxId, type LocalDeviceOutbox } from "./local-device-outbox.ts";
 
@@ -39,6 +40,62 @@ export interface CaptureBlobArtifactInput {
   stream: string;
 }
 
+/**
+ * A capture that failed to spool or to queue.
+ *
+ * It names the connector, the stream, the stage, a stable code, the digest of the body once it is spooled, and an
+ * opaque correlation id. It never carries the record key (which can be an email address or a provider id tied to a
+ * person), the dependency's error text, or the dependency's error as a cause: those can quote paths, keys and
+ * content. The correlation id is a keyed hash of the record coordinates, keyed per process: a repeated failure of one
+ * record in a run is recognisable, and the id cannot be turned back into the key by hashing guesses.
+ */
+export class BlobCaptureError extends Error {
+  readonly connectorId: string;
+  readonly correlationId: string;
+  /** A stable code from the dependency's error (for example `ENOSPC`), or `unknown`. */
+  readonly errorCode: string;
+  readonly sha256: string | undefined;
+  readonly stage: "enqueue" | "spool";
+  readonly stream: string;
+
+  constructor(input: {
+    connectorId: string;
+    correlationId: string;
+    errorCode: string;
+    sha256?: string;
+    stage: "enqueue" | "spool";
+    stream: string;
+  }) {
+    const what = input.stage === "spool" ? "spool the body" : "queue the upload in the outbox";
+    const digest = input.sha256 ? `, spooled body sha256 ${input.sha256}` : "";
+    super(
+      `blob capture failed to ${what} for connector ${input.connectorId}, stream ${input.stream} (code ${input.errorCode}${digest}, correlation ${input.correlationId})`
+    );
+    this.name = "BlobCaptureError";
+    this.connectorId = input.connectorId;
+    this.correlationId = input.correlationId;
+    this.errorCode = input.errorCode;
+    this.sha256 = input.sha256;
+    this.stage = input.stage;
+    this.stream = input.stream;
+  }
+}
+
+const CORRELATION_KEY = randomBytes(32);
+const SAFE_ERROR_CODE = /^[A-Z][A-Z0-9_]{1,48}$/;
+
+function safeErrorCode(error: unknown): string {
+  const code = typeof error === "object" && error !== null ? (error as { code?: unknown }).code : undefined;
+  return typeof code === "string" && SAFE_ERROR_CODE.test(code) ? code : "unknown";
+}
+
+function correlationIdFor(input: CaptureBlobArtifactInput): string {
+  return createHmac("sha256", CORRELATION_KEY)
+    .update(JSON.stringify([input.connectorId, input.stream, input.recordKey, input.jsonPath ?? ""]))
+    .digest("hex")
+    .slice(0, 12);
+}
+
 export interface CaptureBlobArtifactResult {
   /** Outbox row id of the queued upload. */
   outboxId: string;
@@ -75,12 +132,17 @@ export async function captureBlobArtifact(input: CaptureBlobArtifactInput): Prom
     throw new TypeError("blob_upload jsonPath must be an RFC 6901 JSON pointer");
   }
   // 1. Bytes to durable local disk, hashed on the way in. No network.
-  const where = `connector ${input.connectorId}, stream ${input.stream}, record ${input.recordKey}`;
   let entry: Awaited<ReturnType<LocalDeviceBlobSpool["put"]>>;
   try {
     entry = await input.spool.put(input.content);
   } catch (error) {
-    throw new Error(`blob capture failed to spool the body for ${where}: ${causeMessage(error)}`, { cause: error });
+    throw new BlobCaptureError({
+      connectorId: input.connectorId,
+      correlationId: correlationIdFor(input),
+      errorCode: safeErrorCode(error),
+      stage: "spool",
+      stream: input.stream,
+    });
   }
 
   const payload: BlobUploadPayload = {
@@ -111,17 +173,17 @@ export async function captureBlobArtifact(input: CaptureBlobArtifactInput): Prom
     });
   } catch (error) {
     // The body is already spooled under its digest; naming it lets an operator find the orphan.
-    throw new Error(
-      `blob capture failed to queue the upload in the outbox for ${where} (spooled body sha256 ${entry.sha256}): ${causeMessage(error)}`,
-      { cause: error }
-    );
+    throw new BlobCaptureError({
+      connectorId: input.connectorId,
+      correlationId: correlationIdFor(input),
+      errorCode: safeErrorCode(error),
+      sha256: entry.sha256,
+      stage: "enqueue",
+      stream: input.stream,
+    });
   }
 
   return { outboxId, sha256: entry.sha256, sizeBytes: entry.sizeBytes };
-}
-
-function causeMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 // RFC 6901 JSON Pointer: empty, or `/`-separated tokens whose `~` is `~0` or `~1`.

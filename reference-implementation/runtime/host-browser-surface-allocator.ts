@@ -431,11 +431,11 @@ class HostBrowserSurfaceAllocatorImpl implements HostBrowserSurfaceAllocator {
 		return this.#request(method, url, JSON.stringify(body), async (response) => {
 			try {
 				return await response.json();
-			} catch (error) {
+			} catch {
+				// The parse error can quote the answer, which the host controls: it is not kept.
 				throw new HostBrowserSurfaceAllocatorError(
 					"host_browser_surface_malformed_response",
-					`host browser surface ${method} ${url} returned invalid JSON`,
-					{ cause: error },
+					`host browser surface ${describeRequest(method, url)} returned invalid JSON`,
 				);
 			}
 		});
@@ -491,14 +491,12 @@ class HostBrowserSurfaceAllocatorImpl implements HostBrowserSurfaceAllocator {
 			if (controller.signal.aborted) {
 				throw new HostBrowserSurfaceAllocatorError(
 					"host_browser_surface_timeout",
-					`host browser surface ${method} ${url} timed out after ${this.#requestTimeoutMs}ms`,
-					{ cause: error },
+					`host browser surface ${describeRequest(method, url)} timed out after ${this.#requestTimeoutMs}ms`,
 				);
 			}
 			throw new HostBrowserSurfaceAllocatorError(
 				"host_browser_surface_unreachable",
-				`host browser surface ${method} ${url} is unreachable`,
-				{ cause: error },
+				`host browser surface ${describeRequest(method, url)} is unreachable${transportCodeSuffix(error)}`,
 			);
 		} finally {
 			clearTimeout(timeout);
@@ -510,7 +508,7 @@ class HostBrowserSurfaceAllocatorImpl implements HostBrowserSurfaceAllocator {
 		url: string,
 		response: FetchResponseLike,
 	): Promise<HostBrowserSurfaceAllocatorError> {
-		const baseMessage = `host browser surface ${method} ${url} returned HTTP ${response.status}`;
+		const baseMessage = `host browser surface ${describeRequest(method, url)} returned HTTP ${response.status}`;
 		let body: unknown;
 		try {
 			body = await response.json();
@@ -553,6 +551,34 @@ class HostBrowserSurfaceAllocatorImpl implements HostBrowserSurfaceAllocator {
 			},
 		);
 	}
+}
+
+/**
+ * Name a request by its method and route, never by its address. The endpoint can carry userinfo, a host name and a
+ * path an operator chose, and the id segment of a lease or run route names a run: none of that belongs in a message
+ * that reaches logs and the console.
+ */
+function describeRequest(method: string, url: string): string {
+	const route = /\/browser-surface\/(leases|runs)(\/|$)/.exec(url);
+	if (!route) {
+		return `${method} request`;
+	}
+	return `${method} /browser-surface/${route[1]}${route[2] === "/" ? "/:id" : ""}`;
+}
+
+/**
+ * The stable code of a transport error (for example ECONNREFUSED), when it has one of the plain form. The error's
+ * message and cause chain name the address and are not used.
+ */
+function transportCodeSuffix(error: unknown): string {
+	for (let current: unknown = error, depth = 0; current && depth < 5; depth++) {
+		const code = (current as { code?: unknown }).code;
+		if (typeof code === "string" && /^[A-Z][A-Z0-9_]{1,48}$/.test(code)) {
+			return ` (${code})`;
+		}
+		current = (current as { cause?: unknown }).cause;
+	}
+	return "";
 }
 
 function truncateHostErrorField(value: string): string {
