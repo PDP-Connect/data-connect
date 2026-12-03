@@ -22,7 +22,7 @@
  * for that scope.
  */
 
-import { exec, getOne, iterate, referenceQueries, writeTransaction } from "../../lib/db.ts";
+import { allowUnboundedReadAcknowledged, exec, getOne, iterate, referenceQueries, writeTransaction } from "../../lib/db.ts";
 import { withConnectorInstanceControlPlaneWrite } from "../connector-instance-write-coordinator.ts";
 import type { PostgresTransactionClient } from "../postgres-storage.ts";
 import { isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "../postgres-storage.ts";
@@ -39,6 +39,8 @@ export interface SearchIndexScopeKey {
 
 export interface DirtySearchIndexScope extends SearchIndexScopeKey {
   readonly connectorId: string;
+  /** A non-ingest mark requires exact verification before this revision clears. */
+  readonly needsFullCheck: boolean;
   /** Queue-ordering/diagnostics ONLY -- not a CAS token. See `revision`. */
   readonly markedAt: string;
   /**
@@ -57,32 +59,41 @@ export interface DirtySearchIndexScope extends SearchIndexScopeKey {
 /** Call from inside the SAME SQLite `writeTransaction` as the record mutation. */
 export function markSearchIndexDirtySqlite(
   key: SearchIndexScopeKey & { readonly connectorId: string },
-  nowIso: string
+  nowIso: string,
+  needsFullCheck = true
 ): void {
-  exec(referenceQueries.searchIndexDirtyMarkDirty, [key.connectorInstanceId, key.connectorId, key.stream, nowIso]);
+  exec(referenceQueries.searchIndexDirtyMarkDirty, [
+    key.connectorInstanceId,
+    key.connectorId,
+    key.stream,
+    nowIso,
+    Number(needsFullCheck),
+  ]);
 }
 
 /** Call from inside the SAME `withPostgresTransaction` client as the record mutation. */
 export async function markSearchIndexDirtyPostgres(
   client: SqlClient,
   key: SearchIndexScopeKey & { readonly connectorId: string },
-  nowIso: string
+  nowIso: string,
+  needsFullCheck = true
 ): Promise<void> {
   // revision increments ATOMICALLY in this same statement (fresh row: 1;
   // existing row: current + 1) — see mark-dirty.sql's identical SQLite
   // shape and this file's DirtySearchIndexScope doc comment for why this,
   // not marked_at, is the reconcile clear's CAS token.
   await client.query(
-    `INSERT INTO search_index_dirty(connector_instance_id, connector_id, stream, dirty, marked_at, revision, operator_parked)
-     VALUES ($1, $2, $3, 1, $4, 1, 0)
+    `INSERT INTO search_index_dirty(connector_instance_id, connector_id, stream, dirty, marked_at, revision, operator_parked, needs_full_check)
+     VALUES ($1, $2, $3, 1, $4, 1, 0, $5)
      ON CONFLICT(connector_instance_id, stream) DO UPDATE SET
        connector_id = excluded.connector_id,
        dirty = 1,
+       needs_full_check = GREATEST(search_index_dirty.needs_full_check, excluded.needs_full_check),
        marked_at = excluded.marked_at,
        attempts = CASE WHEN search_index_dirty.operator_parked = 0 THEN 0 ELSE search_index_dirty.attempts END,
        next_attempt_at = CASE WHEN search_index_dirty.operator_parked = 0 THEN NULL ELSE search_index_dirty.next_attempt_at END,
        revision = search_index_dirty.revision + 1`,
-    [key.connectorInstanceId, key.connectorId, key.stream, nowIso]
+    [key.connectorInstanceId, key.connectorId, key.stream, nowIso, Number(needsFullCheck)]
   );
 }
 
@@ -108,7 +119,7 @@ export async function clearSearchIndexDirty(
     const query = client ? client.query.bind(client) : postgresQuery;
     const result = await query(
       `UPDATE search_index_dirty
-       SET dirty = 0, reconciled_at = $4, last_error = NULL, attempts = 0, next_attempt_at = NULL
+       SET dirty = 0, needs_full_check = 0, reconciled_at = $4, last_error = NULL, attempts = 0, next_attempt_at = NULL
        WHERE connector_instance_id = $1 AND stream = $2 AND revision = $3
          AND dirty <> 0 AND operator_parked = 0`,
       [key.connectorInstanceId, key.stream, expectedRevision, nowIso]
@@ -294,9 +305,10 @@ export async function listDirtySearchIndexScopes(
       connector_instance_id: string;
       marked_at: string;
       revision: string | number;
+      needs_full_check: number;
       stream: string;
     }>(
-      `SELECT connector_instance_id, connector_id, stream, marked_at, revision
+      `SELECT connector_instance_id, connector_id, stream, marked_at, revision, needs_full_check
        FROM search_index_dirty
        WHERE dirty <> 0
          AND operator_parked = 0
@@ -310,6 +322,7 @@ export async function listDirtySearchIndexScopes(
       connectorId: row.connector_id,
       connectorInstanceId: row.connector_instance_id,
       markedAt: row.marked_at,
+      needsFullCheck: Boolean(row.needs_full_check),
       revision: Number(row.revision),
       stream: row.stream,
     }));
@@ -320,6 +333,7 @@ export async function listDirtySearchIndexScopes(
     connector_instance_id: string;
     marked_at: string;
     revision: number;
+    needs_full_check: number;
     stream: string;
   }>(referenceQueries.searchIndexDirtyListDirty, [new Date().toISOString()])) {
     if (filter.connectorId !== undefined && row.connector_id !== filter.connectorId) {
@@ -329,6 +343,7 @@ export async function listDirtySearchIndexScopes(
       connectorId: row.connector_id,
       connectorInstanceId: row.connector_instance_id,
       markedAt: row.marked_at,
+      needsFullCheck: Boolean(row.needs_full_check),
       revision: Number(row.revision),
       stream: row.stream,
     });
@@ -337,6 +352,82 @@ export async function listDirtySearchIndexScopes(
     }
   }
   return scopes;
+}
+
+/**
+ * A dirty scope that has failed this many times in a row is blocked for the
+ * owner's purposes: the backoff ladder is past its quick retries (0s, 5s,
+ * 15s), so "search is behind" is no longer a blip.
+ */
+export const SEARCH_INDEX_BLOCKED_AFTER_FAILURES = 3;
+
+/** One connector's dirty scopes ("groups"): how many wait, fail repeatedly, or are parked. */
+export interface SearchIndexBacklogRow {
+  readonly connectorId: string;
+  readonly dirtyGroups: number;
+  readonly failedGroups: number;
+  /** Raw stored message of the most recently retried failed (not parked) group. Never show it; map it to a category. */
+  readonly lastError: string | null;
+  /** Retry time (ISO) of that group: when it last failed, give or take its backoff. */
+  readonly lastErrorAt: string | null;
+  readonly parkedGroups: number;
+}
+
+/**
+ * Per connector with dirty scopes: waiting, failed (this many failures in a
+ * row, not parked) and parked groups, plus the message of the most recently
+ * retried failed one. Ordered by connector id. Read-only; feeds the search
+ * status on the deployment page.
+ */
+export async function listSearchIndexBacklog(): Promise<SearchIndexBacklogRow[]> {
+  type Row = {
+    connector_id: string;
+    dirty_groups: string | number;
+    failed_groups: string | number | null;
+    last_error: string | null;
+    last_error_at: string | null;
+    parked_groups: string | number | null;
+  };
+  let rows: readonly Row[];
+  if (isPostgresStorageBackend()) {
+    // Same statement as queries/search/index-dirty/backlog-by-connector.sql, with $1 for the threshold.
+    const result = await postgresQuery<Row>(
+      `SELECT d.connector_id AS connector_id,
+              COUNT(*) AS dirty_groups,
+              SUM(CASE WHEN d.operator_parked <> 0 THEN 1 ELSE 0 END) AS parked_groups,
+              SUM(CASE WHEN d.operator_parked = 0 AND d.attempts >= $1 THEN 1 ELSE 0 END) AS failed_groups,
+              (SELECT e.last_error FROM search_index_dirty e
+                WHERE e.connector_id = d.connector_id AND e.dirty <> 0
+                  AND e.operator_parked = 0 AND e.attempts >= $1 AND e.last_error IS NOT NULL
+                ORDER BY e.next_attempt_at DESC NULLS LAST, e.connector_instance_id ASC, e.stream ASC LIMIT 1) AS last_error,
+              (SELECT e.next_attempt_at FROM search_index_dirty e
+                WHERE e.connector_id = d.connector_id AND e.dirty <> 0
+                  AND e.operator_parked = 0 AND e.attempts >= $1 AND e.last_error IS NOT NULL
+                ORDER BY e.next_attempt_at DESC NULLS LAST, e.connector_instance_id ASC, e.stream ASC LIMIT 1) AS last_error_at
+       FROM search_index_dirty d
+       WHERE d.dirty <> 0
+       GROUP BY d.connector_id
+       ORDER BY d.connector_id ASC
+       LIMIT 1024`,
+      [SEARCH_INDEX_BLOCKED_AFTER_FAILURES]
+    );
+    rows = result.rows;
+  } else {
+    // REVIEWED-BOUNDED: small_enumeration_table — one row per connector.
+    rows = allowUnboundedReadAcknowledged<Row>(referenceQueries.searchIndexDirtyBacklogByConnector, [
+      SEARCH_INDEX_BLOCKED_AFTER_FAILURES,
+      SEARCH_INDEX_BLOCKED_AFTER_FAILURES,
+      SEARCH_INDEX_BLOCKED_AFTER_FAILURES,
+    ]);
+  }
+  return rows.map((row) => ({
+    connectorId: row.connector_id,
+    dirtyGroups: Number(row.dirty_groups),
+    failedGroups: Number(row.failed_groups ?? 0),
+    lastError: row.last_error,
+    lastErrorAt: row.last_error_at,
+    parkedGroups: Number(row.parked_groups ?? 0),
+  }));
 }
 
 export async function countDirtySearchIndexScopes(): Promise<number> {
@@ -407,8 +498,8 @@ export async function markStartupSearchIndexFailure({
             assertCurrentStorageGeneration(generation);
             // biome-ignore lint/performance/noAwaitInLoops: One connection's stream batch shares its deletion fence and transaction.
             await client.query(
-              `INSERT INTO search_index_dirty(connector_instance_id, connector_id, stream, dirty, marked_at, revision, operator_parked)
-             SELECT $1, $2, $3, 1, $4, 1, 0
+              `INSERT INTO search_index_dirty(connector_instance_id, connector_id, stream, dirty, marked_at, revision, operator_parked, needs_full_check)
+             SELECT $1, $2, $3, 1, $4, 1, 0, 1
              WHERE NOT EXISTS (SELECT 1 FROM connector_instances WHERE connector_instance_id = $1 AND connector_id <> $2)
                AND NOT EXISTS (SELECT 1 FROM connector_instance_tombstones WHERE connector_instance_id = $1)
              ON CONFLICT(connector_instance_id, stream) DO UPDATE SET
@@ -416,7 +507,7 @@ export async function markStartupSearchIndexFailure({
                marked_at = CASE WHEN search_index_dirty.dirty <> 0 THEN search_index_dirty.marked_at ELSE excluded.marked_at END,
                attempts = CASE WHEN search_index_dirty.dirty <> 0 OR search_index_dirty.operator_parked <> 0 THEN search_index_dirty.attempts ELSE 0 END,
                next_attempt_at = CASE WHEN search_index_dirty.dirty <> 0 OR search_index_dirty.operator_parked <> 0 THEN search_index_dirty.next_attempt_at ELSE NULL END,
-               dirty = 1, revision = search_index_dirty.revision + 1`,
+               dirty = 1, needs_full_check = 1, revision = search_index_dirty.revision + 1`,
               [connectorInstanceId, connectorId, stream, now]
             );
           }

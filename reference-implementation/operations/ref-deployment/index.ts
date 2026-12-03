@@ -61,6 +61,7 @@ export interface RefDeploymentReport {
   readonly environment: readonly RefDeploymentEnvEntry[];
   readonly lexical: Readonly<Record<string, unknown>>;
   readonly manifests: readonly Readonly<Record<string, unknown>>[];
+  readonly mcp_resource?: string | null;
   readonly runtime_capabilities: Readonly<Record<string, unknown>>;
   readonly semantic: Readonly<Record<string, unknown>>;
   readonly warnings: readonly Readonly<Record<string, unknown>>[];

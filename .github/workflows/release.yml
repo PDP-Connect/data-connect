@@ -29,6 +29,7 @@ on:
       - package.json
       - package-lock.json
       - index.html
+      - public/**
       - tsconfig*.json
       - vite.config.ts
       - src/**
@@ -198,6 +199,12 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
 
+      - name: Restore connector release archives
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .connector-release-cache
+          key: connector-release-archives-v2-${{ runner.os }}-${{ hashFiles('connectors/lock.json') }}
+
       - name: Install frontend dependencies
         run: npm ci
 
@@ -242,7 +249,14 @@ jobs:
           node scripts/ensure-console-stack.js --profile release
 
       - name: Verify staged reference implementation
-        run: node scripts/verify-reference-stack.mjs --profile release
+        shell: bash
+        run: |
+          set -euo pipefail
+          node_binary="src-tauri/binaries/pdpp-node-${{ matrix.target }}"
+          if [ "${{ matrix.os_family }}" = "windows" ]; then
+            node_binary="${node_binary}.exe"
+          fi
+          node scripts/verify-reference-stack.mjs --profile release --node-binary "$node_binary"
 
       - name: Clear cached AppImage staging output
         if: matrix.os_family == 'linux'

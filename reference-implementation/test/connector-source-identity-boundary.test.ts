@@ -11,15 +11,13 @@
  *   1. a retained declaration keeps its `source.id`; provenance cannot change it (the one exception,
  *      a verified package moving a legacy projection, is in connector-source-identity-move.test.ts);
  *   2. otherwise an explicit declaration or source.id supplies the current identity;
- *   3. otherwise declared legacy_source_ids may supply a historical projection;
- *   4. otherwise the key registers without minting a source identity.
+ *   3. otherwise the key registers without minting a source identity.
  *
  * Covers both write paths.
  */
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { PoolClient } from "pg";
 import { executeAsPolyfillConnectorDetail } from "../operations/as-polyfill-connector-detail/index.ts";
 import { executeAsPolyfillConnectorRegister } from "../operations/as-polyfill-connector-register/index.ts";
 import {
@@ -35,19 +33,18 @@ import {
   getConnectorActivation,
   publishConnectorActivation,
 } from "../server/connector-install/activation-authority.ts";
-import { createConnectorInstallStore, type ConnectorInstallRecord } from "../server/connector-install/index.ts";
-import { canonicalConnectorKey } from "../server/connector-key.ts";
+import type { ConnectorInstallRecord } from "../server/connector-install/index.ts";
 import { validateConnectorManifest } from "../server/connector-manifest-validation.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
-import { readPolyfillManifests } from "../server/polyfill-connectors-runtime.ts";
 import {
   closePostgresStorage,
   getPostgresPool,
   initPostgresStorage,
   isPostgresStorageBackend,
 } from "../server/postgres-storage.ts";
-import { COLLECTION_PROFILE_URI, snapshotContentAddressedSourceDeclarationFromLegacyConnectorManifest } from "../server/source-declaration-legacy-collection.ts";
+import { snapshotContentAddressedSourceDeclarationFromLegacyConnectorManifest } from "../server/source-declaration-legacy-collection.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const PUBLISHER = "https://publishers.example/accepted";
 const DOC_ONE = "https://docs.example/manifests/one.json";
@@ -56,6 +53,8 @@ const EXPLICIT_SOURCE = "https://sources.example/explicit/identity-boundary";
 const OTHER_SOURCE = "https://sources.example/other/identity-boundary";
 
 const INVALID_REQUEST = "invalid_request";
+// The retained identity in these scenarios is a declared, current one, so the refusal is not an older setup.
+const SOURCE_IDENTITY_COLLISION = "connector_source_identity_collision";
 const ALREADY_BOUND = /already bound to source/;
 const CANONICAL_KEY_MESSAGE = /connector_id must match connector_key/;
 const INVALID_SOURCE_DECLARATION = /Invalid SourceDeclaration/;
@@ -81,12 +80,6 @@ function streamFor(name: string) {
   };
 }
 
-function fixtureLegacyIds(overrides: Record<string, unknown>): string[] | undefined {
-  const key = canonicalConnectorKey(overrides.connector_key ?? overrides.connector_id);
-  const owner = readPolyfillManifests().find(({ manifest }) => manifest.connector_key === key)?.manifest;
-  return typeof owner?.connector_id === "string" ? [owner.connector_id] : undefined;
-}
-
 function legacyManifest(overrides: Record<string, unknown>): Record<string, unknown> {
   return {
     capabilities: { human_interaction: [] },
@@ -94,7 +87,6 @@ function legacyManifest(overrides: Record<string, unknown>): Record<string, unkn
     protocol_version: "0.1.0",
     streams: [streamFor("items")],
     version: "1.0.0",
-    legacy_source_ids: fixtureLegacyIds(overrides),
     ...overrides,
   };
 }
@@ -205,18 +197,12 @@ scenario("an explicit source.id is the current identity independently of provena
 });
 
 for (const path of ["registration", "activation"] as const) {
-  for (const moved of [false, true]) {
-    scenario(`an unchanged registry GET projection round-trips through ${path} byte-identically (retained move: ${moved})`, async () => {
+    scenario(`an unchanged registry GET projection round-trips through ${path} byte-identically`, async () => {
       const key = "srcid-projection-roundtrip";
-      const history = "urn:source:projection-roundtrip-history";
-      if (moved) {
-        await registerConnector(legacyManifest({ connector_key: key, legacy_source_ids: [history], manifest_uri: DOC_ONE }), { skipDerivedRepair: true });
-      }
       const manifest = legacyManifest({
         connector_key: key,
         source: { id: EXPLICIT_SOURCE },
         manifest_uri: DOC_ONE,
-        ...(moved ? { legacy_source_ids: [history], version: "1.1.0" } : {}),
       });
       if (path === "registration") {
         await registerConnector(manifest, { skipDerivedRepair: true });
@@ -232,14 +218,6 @@ for (const path of ["registration", "activation"] as const) {
         (detail.envelope.source_declaration as { publisher: { id: string } }).publisher.id,
         "https://pdpp.dev/reference-implementation"
       );
-      if (moved) {
-        const declaration = detail.envelope.source_declaration as { extensions: Record<string, { legacy_source_ids?: string[] }> };
-        assert.deepEqual(
-          declaration.extensions[COLLECTION_PROFILE_URI]?.legacy_source_ids,
-          [history],
-          "registry GET contains the moved-from identity before the round trip"
-        );
-      }
       // Object member order is not declaration content.
       const returned = {
         ...detail.envelope,
@@ -257,7 +235,6 @@ for (const path of ["registration", "activation"] as const) {
       assert.deepEqual(await storedConnectorRowFor(key), rowBefore);
       assert.deepEqual(detail.envelope, await storedFor(key), "admission does not mutate the caller's declaration");
     });
-  }
 
   scenario(`a changed manifest with its old registry projection is refused through ${path}`, async () => {
     const key = "srcid-stale-projection";
@@ -307,14 +284,6 @@ for (const path of ["registration", "activation"] as const) {
   });
 }
 
-scenario("an uninstalled connector's retained registration still owns its legacy identity", async () => {
-  await publishConnectorActivation(installRecord("srcid-uninstalled", legacyManifest({ connector_key: "srcid-uninstalled", source: { id: EXPLICIT_SOURCE }, legacy_source_ids: [OTHER_SOURCE] })));
-  await createConnectorInstallStore().deactivateAndRemoveActivation!("srcid-uninstalled");
-  assert.equal(await getConnectorActivation("srcid-uninstalled"), null);
-  assert.ok(await storedFor("srcid-uninstalled"));
-  await assertRejectedWithoutWrite("srcid-claimant", () => registerConnector(legacyManifest({ connector_key: "srcid-claimant", source: { id: OTHER_SOURCE } }), { skipDerivedRepair: true }), /already owned/);
-});
-
 // Causal guard: an explicit, valid declaration does not make an unknown URL an operational key.
 scenario("a URL-only connector_id with an explicit valid declaration is refused before any write", async () => {
   const url = "https://sources.example/connectors/srcid-explicit-url";
@@ -343,6 +312,7 @@ for (const [label, provenance] of PROVENANCE_VARIANTS) {
       legacyManifest({
         connector_id: key,
         connector_key: key,
+        source: { id: firstPartySource("amazon") },
         ...provenance,
       }),
       {
@@ -353,180 +323,20 @@ for (const [label, provenance] of PROVENANCE_VARIANTS) {
   });
 }
 
-scenario("a familiar key without a declaration gets no legacy identity", async () => {
-  await registerConnector(legacyManifest({ connector_key: "amazon", legacy_source_ids: undefined }), { skipDerivedRepair: true });
+scenario("a familiar key without a source identity gets no inferred identity", async () => {
+  await registerConnector(legacyManifest({ connector_key: "amazon", source: undefined }), { skipDerivedRepair: true });
   assert.equal(retainedSourceId(await storedFor("amazon")), undefined);
 });
 
 scenario("pre-projection registration keeps no identity until a matching manifest declares one", () => {
   const previous = { connector_id: "amazon", connector_key: "amazon" };
   const context = retainedStorageContext(previous);
-  const without = legacyManifest({ connector_key: "amazon", legacy_source_ids: undefined });
+  const without = legacyManifest({ connector_key: "amazon", source: undefined });
   assert.equal(normalizeConnectorManifestForStorage(without, context).storedManifest.source_declaration, undefined);
-  assert.equal(retainedSourceId(normalizeConnectorManifestForStorage(legacyManifest({ connector_key: "amazon" }), context).storedManifest), firstPartySource("amazon"));
+  assert.equal(retainedSourceId(normalizeConnectorManifestForStorage(legacyManifest({ connector_key: "amazon", source: { id: firstPartySource("amazon") } }), context).storedManifest), firstPartySource("amazon"));
   assert.throws(() => normalizeConnectorManifestForStorage(legacyManifest({ connector_key: "gmail" }), context), /does not match/);
 });
 
-scenario("a manifest update cannot drop a historical identity claimed by its registration", async () => {
-  const manifest = legacyManifest({ connector_key: "srcid-monotonic", source: { id: EXPLICIT_SOURCE }, legacy_source_ids: ["urn:source:historical"] });
-  await registerConnector(manifest, { skipDerivedRepair: true });
-  await assert.rejects(() => registerConnector({ ...manifest, legacy_source_ids: undefined, version: "1.1.0" }, { skipDerivedRepair: true }), /cannot drop.*identity/);
-  assert.deepEqual((await storedFor("srcid-monotonic"))?.legacy_source_ids, ["urn:source:historical"]);
-
-  const overlapId = "urn:source:monotonic-overlap";
-  await registerConnector(legacyManifest({ connector_key: "srcid-monotonic-overlap", legacy_source_ids: [overlapId] }), { skipDerivedRepair: true });
-  await registerConnector(legacyManifest({ connector_key: "srcid-monotonic-overlap", source: { id: overlapId }, version: "1.1.0" }), { skipDerivedRepair: true });
-  await assertRejectedWithoutWrite("srcid-overlap-claimant", () => registerConnector(
-    legacyManifest({ connector_key: "srcid-overlap-claimant", source: { id: overlapId } }), { skipDerivedRepair: true }
-  ), /already owned/);
-  const declaration = (await storedFor("srcid-monotonic-overlap"))?.source_declaration as {
-    extensions: Record<string, { legacy_source_ids?: string[] }>;
-  };
-  assert.deepEqual(declaration.extensions[COLLECTION_PROFILE_URI]?.legacy_source_ids, [overlapId]);
-});
-
-scenario("a declared legacy identity cannot belong to another connector", async () => {
-  await registerConnector(legacyManifest({ connector_key: "amazon" }), { skipDerivedRepair: true });
-  await assertRejectedWithoutWrite("gmail", () => registerConnector(legacyManifest({ connector_key: "gmail", legacy_source_ids: [firstPartySource("amazon")] }), { skipDerivedRepair: true }), /already owned/);
-});
-
-scenario("a declared legacy identity cannot equal another connector's current identity", async () => {
-  await registerConnector(legacyManifest({ connector_key: "srcid-primary", source_declaration: explicitDeclaration("srcid-primary", EXPLICIT_SOURCE) }), { skipDerivedRepair: true });
-  await assertRejectedWithoutWrite("srcid-legacy", () => registerConnector(legacyManifest({ connector_key: "srcid-legacy", legacy_source_ids: [EXPLICIT_SOURCE] }), { skipDerivedRepair: true }), /already owned/);
-});
-
-for (const path of ["registration", "activation"] as const) {
-  scenario(`a pre-alias historical projection retains legacy membership when stated as current through ${path}`, async () => {
-    const { storedManifest } = normalizeConnectorManifestForStorage(
-      legacyManifest({ connector_key: "srcid-historical-owner", legacy_source_ids: [EXPLICIT_SOURCE] })
-    );
-    delete storedManifest.legacy_source_ids;
-    if (isPostgresStorageBackend()) {
-      await getPostgresPool().query("INSERT INTO connectors(connector_id, manifest) VALUES($1, $2::jsonb)",
-        ["srcid-historical-owner", JSON.stringify(storedManifest)]);
-    } else {
-      getDb().prepare("INSERT INTO connectors(connector_id, manifest) VALUES(?, ?)")
-        .run("srcid-historical-owner", JSON.stringify(storedManifest));
-    }
-    await assertRejectedWithoutWrite("srcid-current-claimant", () => registerConnector(
-      legacyManifest({ connector_key: "srcid-current-claimant", source: { id: EXPLICIT_SOURCE } }),
-      { skipDerivedRepair: true }
-    ), /already owned/);
-
-    const update = legacyManifest({ connector_key: "srcid-historical-owner", source: { id: EXPLICIT_SOURCE }, version: "1.1.0" });
-    if (path === "registration") {
-      await registerConnector(update, { skipDerivedRepair: true });
-    } else {
-      await publishConnectorActivation(installRecord("srcid-historical-owner", update));
-    }
-    await assertRejectedWithoutWrite("srcid-current-claimant", () => registerConnector(
-      legacyManifest({ connector_key: "srcid-current-claimant", source: { id: EXPLICIT_SOURCE } }),
-      { skipDerivedRepair: true }
-    ), /already owned/);
-    const retained = await storedFor("srcid-historical-owner");
-    assert.ok(retained);
-    assert.equal(retainedSourceId(retained), EXPLICIT_SOURCE);
-    const declaration = retained.source_declaration as { extensions: Record<string, { legacy_source_ids?: string[] }> };
-    assert.deepEqual(declaration.extensions[COLLECTION_PROFILE_URI]?.legacy_source_ids, [EXPLICIT_SOURCE]);
-    const replay = await postRegister(retained);
-    assert.equal(replay.outcome, "success", JSON.stringify(replay));
-  });
-}
-
-scenario("concurrent legacy identity claims by different keys commit exactly one", async () => {
-  const keys = ["srcid-owner-a", "srcid-owner-b"];
-  const results = await Promise.allSettled(
-    keys.map((key) => registerConnector(legacyManifest({ connector_key: key, legacy_source_ids: [EXPLICIT_SOURCE] }), { skipDerivedRepair: true }))
-  );
-  const winnerIndex = results.findIndex((result) => result.status === "fulfilled");
-  const loserIndex = results.findIndex((result) => result.status === "rejected");
-  assert.notEqual(winnerIndex, -1, "one legacy identity claimant commits");
-  assert.notEqual(loserIndex, -1, "the other claimant is rejected");
-  const loser = rejectionOf(results[loserIndex]) as { code?: unknown; message?: unknown };
-  assert.equal(loser.code, INVALID_REQUEST);
-  assert.match(String(loser.message), /already owned/);
-
-  const storedRows = await Promise.all(keys.map((key) => storedFor(key)));
-  assert.equal(storedRows.filter(Boolean).length, 1, "the source has exactly one persisted owner");
-  assert.deepEqual(storedRows[winnerIndex]?.legacy_source_ids, [EXPLICIT_SOURCE]);
-  assert.equal(storedRows[loserIndex], null, "the refused claimant has no connector row");
-});
-
-scenario("registration and activation cannot claim the same legacy identity for different keys", async () => {
-  const registrationKey = "srcid-race-register-owner";
-  const activationKey = "srcid-race-activation-owner";
-  let settled: Promise<PromiseSettledResult<unknown>[]> | undefined;
-  let blocker: PoolClient | undefined;
-  let blockerHasLock = false;
-
-  try {
-    if (isPostgresStorageBackend()) {
-      const client = await getPostgresPool().connect();
-      blocker = client;
-      await client.query("BEGIN");
-      await client.query("SELECT pg_advisory_xact_lock(hashtext('connector_source_ownership'))");
-      blockerHasLock = true;
-    }
-
-    const tasks = [
-      registerConnector(legacyManifest({ connector_key: registrationKey, legacy_source_ids: [EXPLICIT_SOURCE] }), { skipDerivedRepair: true }),
-      publishConnectorActivation(
-        installRecord(
-          activationKey,
-          legacyManifest({
-            connector_id: activationKey,
-            connector_key: activationKey,
-            legacy_source_ids: [EXPLICIT_SOURCE],
-          })
-        )
-      ),
-    ];
-    settled = Promise.allSettled(tasks);
-    if (blockerHasLock) {
-      await waitForOwnershipLockWaiters(2);
-    }
-
-    if (blockerHasLock && blocker) {
-      await blocker.query("COMMIT");
-      blockerHasLock = false;
-    }
-
-    const results = await settled;
-    const winnerIndex = results.findIndex((result) => result.status === "fulfilled");
-    const loserIndex = results.findIndex((result) => result.status === "rejected");
-    assert.notEqual(winnerIndex, -1, "one legacy identity claimant commits");
-    assert.notEqual(loserIndex, -1, "the other claimant is rejected");
-    const loser = rejectionOf(results[loserIndex]) as { code?: unknown; message?: unknown };
-    assert.equal(loser.code, INVALID_REQUEST);
-    assert.match(String(loser.message), /already owned/);
-
-    const storedRows = await Promise.all([storedFor(registrationKey), storedFor(activationKey)]);
-    assert.equal(storedRows.filter(Boolean).length, 1, "the legacy identity has exactly one persisted owner");
-    const winnerKey = winnerIndex === 0 ? registrationKey : activationKey;
-    const loserKey = loserIndex === 0 ? registrationKey : activationKey;
-    assert.equal(retainedSourceId(storedRows[winnerIndex] ?? null), EXPLICIT_SOURCE);
-    assert.equal(storedRows[loserIndex], null, "the refused claimant has no connector row");
-
-    const winnerActivation = await getConnectorActivation(winnerKey);
-    const loserActivation = await getConnectorActivation(loserKey);
-    if (winnerKey === activationKey) {
-      assert.equal(retainedSourceId(winnerActivation?.canonicalManifest ?? null), EXPLICIT_SOURCE);
-    } else {
-      assert.equal(winnerActivation, null, "registration does not publish an activation");
-    }
-    assert.equal(loserActivation, null, "the refused claimant has no activation row");
-  } finally {
-    if (blockerHasLock) {
-      await blocker?.query("ROLLBACK");
-    }
-    blocker?.release();
-    if (settled) {
-      await settled;
-    }
-  }
-});
-
-// Control: an explicit validated declaration is the supported route for a first-party key too.
 scenario("an explicit declaration wins over the manifest declaration on a first registration", async () => {
   const key = "amazon";
   await registerConnector(
@@ -609,7 +419,7 @@ scenario("an explicit different source identity cannot replace the retained one"
       ),
     (error: unknown) => {
       const err = error as { code?: unknown; message?: unknown };
-      assert.equal(err.code, INVALID_REQUEST);
+      assert.equal(err.code, SOURCE_IDENTITY_COLLISION);
       assert.match(String(err.message), ALREADY_BOUND);
       return true;
     }
@@ -624,7 +434,7 @@ scenario("an explicit different source identity cannot replace the retained one"
 
 scenario("a pre-projection retained key mismatch leaves the stored row unchanged", async () => {
   const key = "amazon";
-  const preProjection = legacyManifest({ connector_id: key, connector_key: key, legacy_source_ids: undefined });
+  const preProjection = legacyManifest({ connector_id: key, connector_key: key, source: undefined });
   if (isPostgresStorageBackend()) {
     await getPostgresPool().query("INSERT INTO connectors(connector_id, manifest) VALUES($1, $2::jsonb)", [
       key,
@@ -932,33 +742,6 @@ function explicitRegistration(key: string, sourceId: string, extra: Record<strin
   );
 }
 
-async function waitForOwnershipLockWaiters(expectedCount: number): Promise<void> {
-  const deadline = Date.now() + 10_000;
-  while (Date.now() < deadline) {
-    const result = await getPostgresPool().query<{ pid: string }>(
-      `SELECT DISTINCT a.pid::text AS pid
-       FROM pg_locks l JOIN pg_stat_activity a USING (pid)
-       WHERE l.locktype = 'advisory' AND NOT l.granted AND l.objsubid = 1
-         AND l.classid = (((hashtext('connector_source_ownership')::bigint >> 32) & 4294967295)::oid)
-         AND l.objid = ((hashtext('connector_source_ownership')::bigint & 4294967295)::oid)
-         AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())
-         AND a.datname = current_database()`
-    );
-    if (result.rows.length >= expectedCount) {
-      return;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  assert.fail(`expected ${expectedCount} distinct PostgreSQL writers waiting for source ownership`);
-}
-
-function rejectionOf(result: PromiseSettledResult<unknown> | undefined): unknown {
-  if (result?.status !== "rejected") {
-    throw new Error("expected a rejected ownership claimant");
-  }
-  return result.reason;
-}
-
 // Causal replay of the unlocked interleaving (source-identity-boundary-r5 model, Locked = FALSE): both writers read
 // "no retained identity" before either persists. The commit-time check must keep the first commit and refuse the
 // second, leaving the registry row byte-identical.
@@ -982,7 +765,7 @@ scenario(
       park.release(OTHER_SOURCE);
       await assert.rejects(writerB, (error: unknown) => {
         const err = error as { code?: unknown; message?: unknown };
-        assert.equal(err.code, INVALID_REQUEST);
+        assert.equal(err.code, SOURCE_IDENTITY_COLLISION);
         assert.match(String(err.message), ALREADY_BOUND);
         return true;
       });
@@ -1018,7 +801,7 @@ scenario(
       park.release(EXPLICIT_SOURCE);
       await assert.rejects(registration, (error: unknown) => {
         const err = error as { code?: unknown; message?: unknown };
-        assert.equal(err.code, INVALID_REQUEST);
+        assert.equal(err.code, SOURCE_IDENTITY_COLLISION);
         assert.match(String(err.message), ALREADY_BOUND);
         return true;
       });
@@ -1078,14 +861,14 @@ async function assertAbsenceDeclaration(declaration: null | undefined): Promise<
     legacyManifest({ connector_id: "amazon", connector_key: "amazon", source_declaration: declaration }),
     { skipDerivedRepair: true }
   );
-  assert.equal(retainedSourceId(await storedFor("amazon")), firstPartySource("amazon"));
+  assert.equal(retainedSourceId(await storedFor("amazon")), undefined);
   const key = "srcid-null-unmapped";
   await registerConnector(legacyManifest({ connector_key: key, source_declaration: declaration }), { skipDerivedRepair: true });
   assert.equal(retainedSourceId(await storedFor(key)), undefined);
 }
 
 scenario(
-  "a null or undefined declaration is absence: declared legacy identities apply, absent identities stay absent, retained keys keep",
+  "a null or undefined declaration is absence: absent identities stay absent and retained keys keep",
   async () => {
     await assertAbsenceDeclaration(null);
     await assertAbsenceDeclaration(undefined);
@@ -1152,7 +935,7 @@ scenario("an identical POST to a retained connector is idempotent and keeps its 
   assert.equal(retainedSourceId(await storedFor(key)), EXPLICIT_SOURCE);
 });
 
-// POST control: a first-party identical re-POST with no declaration is idempotent under the declared source.
+// POST control: a first-party identical re-POST with no declaration stays identity-free and idempotent.
 scenario("an identical POST of a first-party connector without a declaration is idempotent", async () => {
   const manifest = legacyManifest({
     connector_id: "amazon",
@@ -1163,7 +946,7 @@ scenario("an identical POST of a first-party connector without a declaration is 
   assert.equal(first.outcome, "success", JSON.stringify(first));
   const second = await postRegister(manifest);
   assert.equal(second.outcome, "success", JSON.stringify(second));
-  assert.equal(retainedSourceId(await storedFor("amazon")), firstPartySource("amazon"));
+  assert.equal(retainedSourceId(await storedFor("amazon")), undefined);
 });
 
 // POST: a version update without a declaration keeps the retained source, whatever provenance it names.
@@ -1295,47 +1078,13 @@ scenario("an installer publish cannot rebind a retained source to an explicit di
       ),
     (error: unknown) => {
       const err = error as { code?: unknown; message?: unknown };
-      assert.equal(err.code, INVALID_REQUEST);
+      assert.equal(err.code, SOURCE_IDENTITY_COLLISION);
       assert.match(String(err.message), ALREADY_BOUND);
       return true;
     }
   );
   assert.deepEqual(await storedConnectorRowFor(key), before, "a rejected install leaves the complete connector row unchanged");
   assert.equal(await getConnectorActivation(key), null, "no activation is written for a rejected publish");
-});
-
-scenario("an installer's legacy identity cannot claim another connector's current source identity", async () => {
-  const ownerKey = "srcid-install-owner";
-  const claimantKey = "srcid-install-claimant";
-  await registerConnector(
-    legacyManifest({
-      connector_id: ownerKey,
-      connector_key: ownerKey,
-      source_declaration: explicitDeclaration(ownerKey, EXPLICIT_SOURCE),
-    }),
-    { skipDerivedRepair: true }
-  );
-  const ownerBefore = await storedConnectorRowFor(ownerKey);
-  const claimantManifest = legacyManifest({
-    connector_id: claimantKey,
-    connector_key: claimantKey,
-    legacy_source_ids: [EXPLICIT_SOURCE],
-  });
-  assert.equal(claimantManifest.source_declaration, undefined, "the incoming package has no explicit SourceDeclaration");
-
-  await assert.rejects(
-    () => publishConnectorActivation(installRecord(claimantKey, claimantManifest)),
-    (error: unknown) => {
-      const err = error as { code?: unknown; message?: unknown };
-      assert.equal(err.code, INVALID_REQUEST);
-      assert.match(String(err.message), /already owned/);
-      return true;
-    }
-  );
-
-  assert.deepEqual(await storedConnectorRowFor(ownerKey), ownerBefore, "the original owner row is unchanged");
-  assert.equal(await storedFor(claimantKey), null, "the refused package has no connector row");
-  assert.equal(await getConnectorActivation(claimantKey), null, "the refused package has no activation row");
 });
 
 scenario("an installer publish accepts a fresh key without minting an identity", async () => {
@@ -1345,14 +1094,14 @@ scenario("an installer publish accepts a fresh key without minting an identity",
   assert.ok(await getConnectorActivation(key));
 });
 
-test("SQLite: pre-projection stored registration updates without inventing an identity", async () => {
+test("SQLite: pre-projection stored registration accepts an explicit source identity", async () => {
   initDb(":memory:");
   try {
-    const manifest = legacyManifest({ connector_key: "amazon", connector_id: "amazon", legacy_source_ids: undefined });
+    const manifest = legacyManifest({ connector_key: "amazon", connector_id: "amazon", source: undefined });
     getDb().prepare("INSERT INTO connectors(connector_id, manifest) VALUES(?, ?)").run("amazon", JSON.stringify(manifest));
     await registerConnector({ ...manifest, version: "1.1.0" }, { skipDerivedRepair: true });
     assert.equal(retainedSourceId(await storedFor("amazon")), undefined);
-    await registerConnector({ ...manifest, version: "1.2.0", legacy_source_ids: [firstPartySource("amazon")] }, { skipDerivedRepair: true });
+    await registerConnector({ ...manifest, version: "1.2.0", source: { id: firstPartySource("amazon") } }, { skipDerivedRepair: true });
     assert.equal(retainedSourceId(await storedFor("amazon")), firstPartySource("amazon"));
   } finally { closeDb(); }
 });
@@ -1368,9 +1117,9 @@ for (const entry of SCENARIOS) {
   });
 
   test(`PostgreSQL: ${entry.name} (skipped: PDPP_TEST_POSTGRES_URL unset)`, {
-    skip: !process.env.PDPP_TEST_POSTGRES_URL,
+    skip: !configuredPostgresTestUrl,
   }, async () => {
-    const url = process.env.PDPP_TEST_POSTGRES_URL;
+    const url = configuredPostgresTestUrl;
     assert.ok(url);
     await withTemporaryPostgresDatabase(
       {

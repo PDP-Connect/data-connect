@@ -22,8 +22,9 @@ import {
   createPostgresConnectorInstanceStore,
 } from "../server/stores/connector-instance-store.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 const CONNECTOR_ID = "github";
 const CONNECTION_ID = "cin_revoke_credential_characterization";
 const OWNER_SUBJECT_ID = "owner_revoke_credential_characterization";

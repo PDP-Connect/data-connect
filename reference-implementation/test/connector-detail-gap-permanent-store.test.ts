@@ -37,6 +37,7 @@ import {
   createSqliteConnectorDetailGapStore,
 } from "../server/stores/connector-detail-gap-store.ts";
 import Database from "./helpers/sqlite-driver.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 type GapStore = ReturnType<typeof createSqliteConnectorDetailGapStore>;
 
@@ -76,6 +77,8 @@ const sqliteBackend: Backend = {
         closeDb();
         const raw = new Database(dbPath);
         try {
+          // SQLite refuses to drop a column an index names; the reopen rebuilds the index.
+          raw.exec("DROP INDEX IF EXISTS idx_connector_detail_gaps_latest_pending");
           raw.exec("ALTER TABLE connector_detail_gaps DROP COLUMN retryable");
         } finally {
           raw.close();
@@ -101,7 +104,7 @@ const sqliteBackend: Backend = {
   },
 };
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL as string;
+const POSTGRES_URL = configuredPostgresTestUrl as string;
 
 const postgresBackend: Backend = {
   name: "postgres",

@@ -14,7 +14,7 @@
 
 import { createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";
-import { type Pool as PgPool, Pool, type PoolClient, type QueryResultRow } from "pg";
+import { Client, type Pool as PgPool, Pool, type PoolClient, type QueryResultRow } from "pg";
 import {
   CONNECTOR_ID_RENAME_MIGRATION_ID,
   type ConnectorIdRenameResult,
@@ -44,12 +44,14 @@ import {
   readPostgresMigrationLedgerRow,
   RUN_HISTORY_DEVICE_RUN_PROVENANCE_MIGRATION_ID,
 } from "./postgres-migration-ledger.ts";
+import { rewriteRetiredSourceFieldActivation, rewriteRetiredSourceFieldManifest } from "./retired-source-field-migration.ts";
 import {
   assertTestDatabase,
   claimAlreadyAdmittedTestDatabaseChildAttachment,
   testDatabaseGuardActive,
 } from "./postgres-test-database-guard.ts";
 import { RECORD_REJECTION_GENERATION, recordRejectionReplayKey } from "./record-rejection-replay-key.ts";
+import { PRE_UPGRADE_SCHEDULE_GENERATION, QUEUED_LEASE_STATUSES_SQL } from "./schedule-generation.ts";
 import { bumpStorageGeneration } from "./storage-generation.ts";
 
 const VALID_BACKENDS = new Set(["sqlite", "postgres"]);
@@ -104,6 +106,8 @@ let pool: PgPool | null = null;
 let bulkPool: PgPool | null = null;
 let lockPool: PgPool | null = null;
 let lockPoolCapacity = 0;
+// Database the open pools point at; the background index build opens its own connection to it.
+let activeDatabaseUrl: string | null = null;
 
 /**
  * Connection-lane sizing, 2026-08-21. The RI runs the HTTP server, the run
@@ -384,7 +388,23 @@ function semanticHotHnswPredicate(connectorInstanceId: string): string {
     `AND ${SEMANTIC_HNSW_DIMENSION_PREDICATE})`
   );
 }
-const POSTGRES_SEMANTIC_HNSW_BUILD_LOCK = [482_571, 152];
+const POSTGRES_SEMANTIC_HNSW_BUILD_LOCK = [482_571, 152];const POSTGRES_RUN_HISTORY_INDEX_BUILD_LOCK = [482_571, 154];
+/**
+ * Read-path indexes on run_history (scheduler-store.ts newestRunHistoryPerConnectionSql
+ * probes the first once per source; listScheduledFailureStreaks probes the second).
+ * Built after start-up with CREATE INDEX CONCURRENTLY, never in schema setup.
+ */
+export const RUN_HISTORY_INSTANCE_INDEXES = [
+  {
+    name: "idx_pg_run_history_instance_latest",
+    columns: "connector_instance_id, (COALESCE(completed_at, started_at)) DESC, id DESC",
+  },
+  {
+    name: "idx_pg_run_history_instance_completed",
+    columns: "connector_instance_id, completed_at DESC, id DESC",
+  },
+] as const;
+
 const POSTGRES_SEMANTIC_HNSW_BUILD_TIMEOUT_ENV = "PDPP_PG_SEMANTIC_HNSW_BUILD_TIMEOUT_MS";
 const POSTGRES_SEMANTIC_HNSW_BUILD_DEFAULT_TIMEOUT_MS = 10 * 60 * 1000;
 const POSTGRES_SEMANTIC_HNSW_BUILD_HARD_MAX_TIMEOUT_MS = 30 * 60 * 1000;
@@ -875,6 +895,27 @@ async function ensurePostgresBrowserSurfaceLeaseColumnsAndIndexes(client: PoolCl
   if (column.rowCount === 0) {
     await client.query("ALTER TABLE browser_surface_leases ADD COLUMN surface_subject_id TEXT");
   }
+  const generationColumn = await client.query(`
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = current_schema() AND table_name = 'browser_surface_leases'
+      AND column_name = 'schedule_generation'
+  `);
+  if (generationColumn.rowCount === 0) {
+    // The column's presence is what tells a later boot the stamp is done, so the
+    // column and the stamp commit together: a crash between them must leave no column.
+    await client.query("BEGIN");
+    try {
+      await client.query("ALTER TABLE browser_surface_leases ADD COLUMN schedule_generation TEXT");
+      await client.query(
+        `UPDATE browser_surface_leases SET schedule_generation = $1 WHERE status IN (${QUEUED_LEASE_STATUSES_SQL})`,
+        [PRE_UPGRADE_SCHEDULE_GENERATION]
+      );
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    }
+  }
   const index = await client.query<IndexDefinitionRow>(`
     SELECT indexdef FROM pg_indexes
     WHERE schemaname = current_schema() AND tablename = 'browser_surface_leases'
@@ -981,6 +1022,38 @@ async function migratePostgresRetainedSizeRejectionColumns(client: PoolClient): 
 
 export function postgresQuery<Row extends QueryResultRow = QueryResultRow>(sql: string, params: unknown[] = []) {
   return getPostgresPool().query<Row>(sql, params);
+}
+
+/**
+ * Runs one statement with JIT compilation off, scoped to this statement.
+ *
+ * For a bounded index-probe read the planner can still put a very large cost on a nested loop over a big table
+ * (it cannot know the probe returns one row), which is above `jit_above_cost` and so compiles the plan: about a
+ * quarter of a second spent to run a statement that takes a millisecond. `SET LOCAL` needs a transaction, and a
+ * bare `SET` would leak onto the next caller of the pooled connection, so this opens a short transaction around
+ * the one statement, as `postgresQueryBounded` does.
+ */
+export async function postgresQueryWithoutJit<Row extends QueryResultRow = QueryResultRow>(
+  sql: string,
+  params: unknown[] = []
+): Promise<{ rowCount: number | null; rows: Row[] }> {
+  const client = await getPostgresPool().connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("SET LOCAL jit = off");
+    const result = await client.query<Row>(sql, params);
+    await client.query("COMMIT");
+    return { rowCount: result.rowCount, rows: result.rows };
+  } catch (err) {
+    try {
+      await client.query("ROLLBACK");
+    } catch {
+      // Rollback failure must not hide the original statement error.
+    }
+    throw err;
+  } finally {
+    client.release();
+  }
 }
 
 async function migratePostgresRecordRejectionBytePayload(client: PoolClient): Promise<void> {
@@ -1570,6 +1643,7 @@ export async function initExistingPostgresRepairStorage(
   bulkPool = createPostgresPool(config.databaseUrl, POSTGRES_BULK_POOL_MAX, NOOP_STORAGE_LOG);
   lockPoolCapacity = 1;
   lockPool = createPostgresPool(config.databaseUrl, lockPoolCapacity, NOOP_STORAGE_LOG);
+  activeDatabaseUrl = config.databaseUrl;
   activeBackend = "postgres";
   try {
     const result = await pool.query<{ table_name: string }>(
@@ -1629,6 +1703,7 @@ export async function initPostgresStorage(
   bulkPool = createPostgresPool(config.databaseUrl, POSTGRES_BULK_POOL_MAX, log);
   lockPoolCapacity = 1;
   lockPool = createPostgresPool(config.databaseUrl, lockPoolCapacity, log);
+  activeDatabaseUrl = config.databaseUrl;
   activeBackend = "postgres";
   // Storage-lifecycle fence (server/storage-generation.ts): a fresh pool
   // means any deferred work scheduled against a prior pool (this function's
@@ -1648,6 +1723,7 @@ export async function closePostgresStorage() {
   bulkPool = null;
   lockPool = null;
   lockPoolCapacity = 0;
+  activeDatabaseUrl = null;
   activeBackend = "sqlite";
   semanticEmbeddingColumnMode = "jsonb";
   semanticIterativeScanSupported = false;
@@ -1659,15 +1735,15 @@ export async function closePostgresStorage() {
   // against the pool this just closed must never run against whatever pool
   // a later initPostgresStorage() creates.
   bumpStorageGeneration();
-  if (current) {
-    await current.end();
-  }
-  if (currentBulkPool) {
-    await currentBulkPool.end();
-  }
-  if (currentLockPool) {
-    await currentLockPool.end();
-  }
+  // Stop the optional index build first: it may be waiting behind an old writer
+  // transaction, and each step of stopping it has its own deadline.
+  await stopRunHistoryIndexBuilds();
+  // Bounded as a whole: a pool whose checked-out client never comes back must
+  // not hold a graceful stop forever.
+  await withDeadline(
+    Promise.allSettled([current?.end(), currentBulkPool?.end(), currentLockPool?.end()]),
+    POSTGRES_POOL_END_DEADLINE_MS
+  );
 }
 
 /**
@@ -1755,6 +1831,14 @@ async function bootstrapPostgresSchemaOnce({
         repair_reason TEXT,
         repair_error_json TEXT,
         updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS connector_activation_source_identity_evidence (
+        connector_id TEXT NOT NULL,
+        old_activation_id TEXT NOT NULL,
+        canonical_manifest_json TEXT NOT NULL,
+        preserved_at TEXT NOT NULL,
+        PRIMARY KEY (connector_id, old_activation_id)
       );
 
       CREATE TABLE IF NOT EXISTS connector_install_catalog_state (
@@ -2075,6 +2159,26 @@ async function bootstrapPostgresSchemaOnce({
       CREATE UNIQUE INDEX IF NOT EXISTS idx_pg_acquisition_batches_owner_connector_artifact
         ON acquisition_batches(owner_subject_id, connector_id, artifact_sha256)
         WHERE artifact_sha256 IS NOT NULL;
+
+      CREATE TABLE IF NOT EXISTS manual_import_sets (
+        set_id TEXT PRIMARY KEY,
+        owner_subject_id TEXT NOT NULL,
+        connector_id TEXT NOT NULL REFERENCES connectors(connector_id) ON DELETE CASCADE,
+        set_hash TEXT NOT NULL,
+        connection_id TEXT REFERENCES connector_instances(connector_instance_id) ON DELETE CASCADE,
+        run_id TEXT UNIQUE,
+        expires_at TEXT NOT NULL,
+        released INTEGER NOT NULL DEFAULT 0,
+        cleaned INTEGER NOT NULL DEFAULT 0
+      );
+      ALTER TABLE manual_import_sets ADD COLUMN IF NOT EXISTS requested_connection_id
+        TEXT REFERENCES connector_instances(connector_instance_id) ON DELETE CASCADE;
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_manual_import_sets_source_hash
+        ON manual_import_sets(COALESCE(connection_id, requested_connection_id), set_hash) WHERE released = 0;
+      DROP INDEX IF EXISTS idx_manual_import_sets_active_hash;
+      DROP INDEX IF EXISTS idx_manual_import_sets_new_source_hash;
+      CREATE INDEX IF NOT EXISTS idx_manual_import_sets_connection
+        ON manual_import_sets(connection_id);
 
       CREATE TABLE IF NOT EXISTS manual_upload_artifacts (
         artifact_id TEXT PRIMARY KEY,
@@ -2646,6 +2750,14 @@ async function bootstrapPostgresSchemaOnce({
       CREATE INDEX IF NOT EXISTS idx_owner_sessions_subject_active
         ON owner_sessions(subject_id, revoked_at, expires_at);
 
+      CREATE TABLE IF NOT EXISTS owner_show_on_today_preferences (
+        owner_subject_id TEXT NOT NULL,
+        connection_id TEXT NOT NULL,
+        stream TEXT NOT NULL,
+        show_on_today BOOLEAN NOT NULL,
+        PRIMARY KEY (owner_subject_id, connection_id, stream)
+      );
+
       CREATE TABLE IF NOT EXISTS owner_password_verifier (
         singleton SMALLINT PRIMARY KEY CHECK (singleton = 1),
         verifier_json TEXT NOT NULL,
@@ -2959,8 +3071,10 @@ async function bootstrapPostgresSchemaOnce({
         jitter_seconds INTEGER NOT NULL DEFAULT 0,
         enabled BOOLEAN NOT NULL DEFAULT TRUE,
         created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL
+        updated_at TEXT NOT NULL,
+        generation TEXT NOT NULL DEFAULT ''
       );
+      ALTER TABLE connector_schedules ADD COLUMN IF NOT EXISTS generation TEXT NOT NULL DEFAULT '';
 
       -- The deployment's durable controller identity; see the matching
       -- comment in server/db.ts for why it is a table and not an env var.
@@ -3071,7 +3185,8 @@ async function bootstrapPostgresSchemaOnce({
           'launch_precondition_failed',
           'lease_wait_timeout',
           'retained_capacity_reserved'
-        ))
+        )),
+        schedule_generation TEXT
       );
 
       CREATE UNIQUE INDEX IF NOT EXISTS idx_pg_browser_surface_leases_one_non_terminal_run
@@ -3235,6 +3350,13 @@ async function bootstrapPostgresSchemaOnce({
 
       CREATE INDEX IF NOT EXISTS idx_pg_run_history_connector_completed
         ON run_history(connector_id, completed_at, id);
+
+      -- The connection-leading run_history indexes read by
+      -- newestRunHistoryPerConnectionSql and listScheduledFailureStreaks are
+      -- NOT built here: a plain CREATE INDEX blocks run_history writes for the
+      -- whole build on a large table. runPostgresRunHistoryIndexMaintenance
+      -- builds them CONCURRENTLY after the listeners bind. Until they are
+      -- valid the same statements return the same rows, only slower.
 
       -- run_id alone is NOT globally unique: two different connections
       -- can independently mint the same run_id (Date.now()-based
@@ -3421,7 +3543,7 @@ async function bootstrapPostgresSchemaOnce({
 
       CREATE TABLE IF NOT EXISTS lexical_search_snapshots (
         snapshot_id TEXT PRIMARY KEY,
-        query TEXT NOT NULL,
+        query_digest TEXT NOT NULL,
         plan_hash TEXT NOT NULL,
         results_json JSONB NOT NULL,
         created_at TEXT NOT NULL DEFAULT (now() AT TIME ZONE 'utc')::text
@@ -3433,8 +3555,10 @@ async function bootstrapPostgresSchemaOnce({
         stream TEXT NOT NULL,
         fields_fingerprint TEXT NOT NULL,
         updated_at TEXT NOT NULL,
+        indexed_through_version BIGINT,
         PRIMARY KEY(connector_instance_id, stream)
       );
+      ALTER TABLE lexical_search_meta ADD COLUMN IF NOT EXISTS indexed_through_version BIGINT;
 
       CREATE TABLE IF NOT EXISTS semantic_search_blob (
         connector_id TEXT NOT NULL,
@@ -3448,11 +3572,23 @@ async function bootstrapPostgresSchemaOnce({
       ALTER TABLE semantic_search_blob ADD COLUMN IF NOT EXISTS input_identity TEXT;
       CREATE TABLE IF NOT EXISTS semantic_search_snapshots (
         snapshot_id TEXT PRIMARY KEY,
-        query TEXT NOT NULL,
+        query_digest TEXT NOT NULL,
         plan_hash TEXT NOT NULL,
         results_json JSONB NOT NULL,
         created_at TEXT NOT NULL DEFAULT (now() AT TIME ZONE 'utc')::text
       );
+
+      DO $$
+      DECLARE snapshot_table TEXT;
+      BEGIN
+        FOREACH snapshot_table IN ARRAY ARRAY['lexical_search_snapshots', 'semantic_search_snapshots'] LOOP
+          IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema()
+                     AND table_name = snapshot_table AND column_name = 'query') THEN
+            EXECUTE format('DELETE FROM %I', snapshot_table);
+            EXECUTE format('ALTER TABLE %I RENAME COLUMN query TO query_digest', snapshot_table);
+          END IF;
+        END LOOP;
+      END $$;
 
       CREATE TABLE IF NOT EXISTS semantic_search_meta (
         connector_id TEXT NOT NULL,
@@ -3702,6 +3838,7 @@ async function bootstrapPostgresSchemaOnce({
         connector_id TEXT NOT NULL,
         stream TEXT NOT NULL,
         dirty INTEGER NOT NULL DEFAULT 1,
+        needs_full_check INTEGER NOT NULL DEFAULT 0,
         marked_at TEXT NOT NULL,
         revision BIGINT NOT NULL DEFAULT 0,
         reconciled_at TEXT,
@@ -3734,6 +3871,12 @@ async function bootstrapPostgresSchemaOnce({
       ALTER TABLE search_index_dirty ADD COLUMN IF NOT EXISTS attempts INTEGER NOT NULL DEFAULT 0;
       ALTER TABLE search_index_dirty ADD COLUMN IF NOT EXISTS next_attempt_at TEXT;
       ALTER TABLE search_index_dirty ADD COLUMN IF NOT EXISTS revision BIGINT NOT NULL DEFAULT 0;
+      DO $$ BEGIN
+        IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'search_index_dirty' AND column_name = 'needs_full_check') THEN
+          ALTER TABLE search_index_dirty ADD COLUMN needs_full_check INTEGER NOT NULL DEFAULT 0;
+          UPDATE search_index_dirty SET needs_full_check = 1 WHERE dirty <> 0;
+        END IF;
+      END $$;
       -- Before the operator-park flag existed nothing could park a scope on
       -- purpose, so every delay from before it is an automatic failure backoff.
       -- Every eligibility query reads operator_parked = 0, so a row left NULL
@@ -4075,6 +4218,7 @@ async function bootstrapPostgresSchemaOnce({
     // A migration that reads a missing ledger table would have to guess its
     // own completion, which is the defect the ledger exists to remove.
     await ensurePostgresMigrationLedger(client);
+    await migratePostgresRetiredCollectionSourceField(client);
     await client.query(`ALTER TABLE acquisition_batches ADD COLUMN IF NOT EXISTS superseded_by_batch_id TEXT REFERENCES acquisition_batches(batch_id) ON DELETE SET NULL`);
     const batchIndex = await client.query<{ indexdef: string }>("SELECT indexdef FROM pg_indexes WHERE schemaname = current_schema() AND indexname = 'idx_pg_acquisition_batches_owner_connector_artifact'");
     if (!batchIndex.rows[0]?.indexdef.includes("superseded_by_batch_id")) {
@@ -4108,6 +4252,8 @@ async function bootstrapPostgresSchemaOnce({
     await migratePostgresStreamEvidenceRunRegistry(client);
     await migratePostgresSemanticEmbeddingToVector(client, log);
     await ensurePostgresLexicalScopedGinIndex(client, log);
+    await ensurePostgresAppHistoryTimeIndex(client, log);
+    await ensurePostgresClientReadTimeIndex(client, log);
     await ensurePostgresRecordsCanonicalCountIndex(client, log);
     await ensurePostgresRecordsInstanceStreamIdIndex(client, log);
     await ensurePostgresRecordsInstanceDeletedIdIndex(client, log);
@@ -4971,6 +5117,224 @@ export async function isPostgresSemanticGlobalHnswUsable(): Promise<boolean> {
   }
 }
 
+async function runHistoryIndexState(client: Client, name: string): Promise<"absent" | "valid" | "invalid"> {
+  const result = await client.query<{ indisvalid: boolean }>(
+    "SELECT indisvalid FROM pg_index WHERE indexrelid = to_regclass($1)",
+    [name]
+  );
+  const row = result.rows[0];
+  if (!row) {
+    return "absent";
+  }
+  return row.indisvalid ? "valid" : "invalid";
+}
+
+/**
+ * Build one run_history index without blocking writers. An interrupted
+ * CONCURRENTLY build leaves an INVALID index that IF NOT EXISTS would treat as
+ * present, so an invalid one is dropped and the build is tried once more.
+ */
+async function ensureRunHistoryIndex(
+  client: Client,
+  index: (typeof RUN_HISTORY_INSTANCE_INDEXES)[number],
+  log: StorageLog,
+  stop: RunHistoryIndexBuildHandle
+): Promise<void> {
+  let lastError: unknown = null;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    if (stop.requested) {
+      throw new Error("run_history index build stopped for shutdown");
+    }
+    const state = await runHistoryIndexState(client, index.name);
+    if (state === "valid") {
+      return;
+    }
+    if (state === "invalid") {
+      log(`[PDPP] run_history index maintenance: dropping invalid index ${index.name}`);
+      await client.query(`DROP INDEX CONCURRENTLY IF EXISTS ${sqlIdentifier(index.name)}`);
+    }
+    try {
+      const startedAt = Date.now();
+      await client.query(
+        `CREATE INDEX CONCURRENTLY IF NOT EXISTS ${sqlIdentifier(index.name)} ON run_history(${index.columns})`
+      );
+      log(`[PDPP] run_history index maintenance: built ${index.name} in ${Date.now() - startedAt}ms`);
+    } catch (error) {
+      if ((error as { code?: string }).code === "57014" || stop.requested) {
+        // Cancelled by a schema bootstrap: step aside instead of retrying.
+        throw error;
+      }
+      lastError = error;
+    }
+  }
+  if ((await runHistoryIndexState(client, index.name)) === "valid") {
+    return;
+  }
+  throw lastError ?? new Error(`run_history index ${index.name} is not valid after rebuild`);
+}
+
+/**
+ * Create the run_history read indexes in the background. Holds the bootstrap
+ * key in shared mode, as derived-index maintenance does, so a schema bootstrap
+ * cancels this run instead of waiting behind its locks. Failure is logged and
+ * retried on the next start.
+ */
+export function runPostgresRunHistoryIndexMaintenance(options: PostgresSemanticHnswMaintenanceOptions = {}): Promise<void> {
+  if (!(isPostgresStorageBackend() && activeDatabaseUrl)) {
+    return Promise.resolve();
+  }
+  const handle: RunHistoryIndexBuildHandle = { client: null, databaseUrl: activeDatabaseUrl, done: Promise.resolve(), requested: false };
+  handle.done = buildRunHistoryIndexes(handle, options.log ?? NOOP_STORAGE_LOG).finally(() => {
+    runHistoryIndexBuilds.delete(handle);
+  });
+  runHistoryIndexBuilds.add(handle);
+  return handle.done;
+}
+
+/**
+ * One in-flight background build. It runs on its own connection, outside every
+ * pool: the build can wait behind an old writer transaction for as long as
+ * that lasts, and a pooled client would hold the single lock-pool slot (and,
+ * to cancel it, need a PID looked up through a pool whose sessions get reused).
+ * `client` is set only while that connection is open and still the builder's.
+ */
+interface RunHistoryIndexBuildHandle {
+  client: Client | null;
+  databaseUrl: string;
+  done: Promise<void>;
+  requested: boolean;
+}
+const runHistoryIndexBuilds = new Set<RunHistoryIndexBuildHandle>();
+const RUN_HISTORY_INDEX_CANCEL_DEADLINE_MS = 2000;
+const RUN_HISTORY_INDEX_STOP_DEADLINE_MS = 3000;
+const POSTGRES_POOL_END_DEADLINE_MS = 5000;
+
+/**
+ * Send a cancel request for exactly this builder's session. The request names
+ * the connection's own process id and secret key (the wire protocol's cancel
+ * request), so it cannot reach another session, and nothing is looked up
+ * through a shared pool.
+ */
+function cancelRunHistoryIndexBuildSession(target: Client, databaseUrl: string): Promise<void> {
+  return new Promise<void>((resolve) => {
+    const canceller = new Client({ connectionString: databaseUrl });
+    const connection = (canceller as unknown as { connection: { once(event: string, fn: () => void): void; end(): void } })
+      .connection;
+    connection.once("end", () => resolve());
+    connection.once("error", () => resolve());
+    try {
+      (canceller as unknown as { cancel(client: Client, query: unknown): void }).cancel(
+        target,
+        (target as unknown as { activeQuery: unknown }).activeQuery
+      );
+    } catch {
+      resolve();
+    }
+  });
+}
+
+let runHistoryIndexCancelHook: ((cancel: () => Promise<void>) => Promise<void>) | null = null;
+/** Test seam: wrap or delay the cancel request. */
+export function __setRunHistoryIndexCancelHookForTest(hook: typeof runHistoryIndexCancelHook): void {
+  runHistoryIndexCancelHook = hook;
+}
+
+function withDeadline(work: Promise<unknown>, ms: number): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  return Promise.race([
+    work.then(
+      () => undefined,
+      () => undefined
+    ),
+    new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, ms);
+      timer.unref();
+    }),
+  ]).finally(() => clearTimeout(timer));
+}
+
+/**
+ * Stop any in-flight run_history index build so shutdown cannot wait on it. The
+ * build waits behind older writer transactions with no statement timeout. Each
+ * step has its own deadline: cancel the session, wait for the build to settle,
+ * then drop the connection. A cancelled CONCURRENTLY build leaves an INVALID
+ * index that the next start rebuilds.
+ */
+export async function stopRunHistoryIndexBuilds(): Promise<void> {
+  const builds = [...runHistoryIndexBuilds];
+  for (const build of builds) {
+    build.requested = true;
+  }
+  await Promise.all(
+    builds.map(async (build) => {
+      const target = build.client;
+      if (target) {
+        const send = () => cancelRunHistoryIndexBuildSession(target, build.databaseUrl);
+        await withDeadline(runHistoryIndexCancelHook ? runHistoryIndexCancelHook(send) : send(), RUN_HISTORY_INDEX_CANCEL_DEADLINE_MS);
+      }
+      await withDeadline(build.done, RUN_HISTORY_INDEX_STOP_DEADLINE_MS);
+      // Still running (cancel lost or stalled): drop its connection so nothing waits on it.
+      (build.client as unknown as { connection?: { stream?: { destroy(): void } } } | null)?.connection?.stream?.destroy();
+    })
+  );
+}
+
+async function buildRunHistoryIndexes(handle: RunHistoryIndexBuildHandle, log: StorageLog): Promise<void> {
+  const client = new Client({ connectionString: handle.databaseUrl });
+  client.on("error", () => undefined);
+  let lockHeld = false;
+  let bootstrapExclusionHeld = false;
+  try {
+    await client.connect();
+    handle.client = client;
+    if (handle.requested) {
+      return;
+    }
+    await client.query("SET statement_timeout = 0");
+    await client.query(`SET client_connection_check_interval = ${POSTGRES_CLIENT_CONNECTION_CHECK_INTERVAL_MS}`).catch(() => undefined);
+    const lock = await client.query("SELECT pg_try_advisory_lock($1, $2) AS locked", POSTGRES_RUN_HISTORY_INDEX_BUILD_LOCK);
+    lockHeld = lock.rows[0]?.locked === true;
+    if (!lockHeld) {
+      log("[PDPP] run_history index maintenance: builder already owned by another process");
+      return;
+    }
+    const bootstrapExclusion = await client.query(
+      "SELECT pg_try_advisory_lock_shared($1, $2) AS locked",
+      POSTGRES_BOOTSTRAP_SERIALIZATION_LOCK
+    );
+    bootstrapExclusionHeld = bootstrapExclusion.rows[0]?.locked === true;
+    if (!bootstrapExclusionHeld) {
+      log("[PDPP] run_history index maintenance: schema bootstrap in progress; will retry on next start");
+      return;
+    }
+    for (const index of RUN_HISTORY_INSTANCE_INDEXES) {
+      // biome-ignore lint/performance/noAwaitInLoops: indexes build one at a time to bound I/O.
+      await ensureRunHistoryIndex(client, index, log, handle);
+    }
+  } catch (error) {
+    log(`[PDPP] run_history index maintenance failed (retryable): ${postgresMaintenanceErrorMessage(error)}`);
+  } finally {
+    // The session ends here, which releases its advisory locks and settings.
+    handle.client = null;
+    await withDeadline(client.end(), RUN_HISTORY_INDEX_CANCEL_DEADLINE_MS);
+  }
+}
+
+/** Schedule the run_history index build outside the readiness await chain. */
+export function schedulePostgresRunHistoryIndexMaintenance({
+  log = NOOP_STORAGE_LOG,
+  run = runPostgresRunHistoryIndexMaintenance,
+}: PostgresSemanticHnswMaintenanceOptions & {
+  run?: (options: PostgresSemanticHnswMaintenanceOptions) => Promise<void>;
+} = {}): Promise<void> {
+  log("[PDPP] run_history index maintenance: builder scheduled after AS/RS listen");
+  return new Promise((resolve) => setImmediate(resolve))
+    .then(() => run({ log }))
+    .catch((error) => {
+      log(`[PDPP] run_history index maintenance: scheduler failed after listeners (retryable): ${error}`);
+    });
+}
+
 /** Schedule the optional builder without adding it to the readiness await chain. */
 export function schedulePostgresSemanticHnswMaintenance({
   log = NOOP_STORAGE_LOG,
@@ -5361,6 +5725,33 @@ async function migratePostgresConnectorDetailGapInstanceColumns(client: PoolClie
     await client.query(`
       CREATE INDEX IF NOT EXISTS idx_pg_connector_detail_gaps_pending
         ON connector_detail_gaps(connector_instance_id, grant_id, status, stream, next_attempt_after)
+    `);
+    // Newest pending retryable gap per stream (latestPendingGapReasonsByStream).
+    // The gap instants are text, and text-to-timestamptz is only STABLE, so an
+    // index needs this IMMUTABLE parse. It is total: only strict ISO 8601
+    // (YYYY-MM-DDTHH:MM:SS[.fff] with Z or +-HH:MM) parses, so no session
+    // setting changes the result; anything else, or an impossible date that
+    // passes the pattern, is NULL instead of an error, so a bad stored value
+    // can never stop start-up. NULL instants sort last (NULLS LAST in every
+    // use), as SQLite's julianday NULL does under DESC. The exception block
+    // costs a subtransaction per call, and makes the function parallel-unsafe.
+    await client.query(`
+      CREATE OR REPLACE FUNCTION pdpp_gap_instant(value TEXT) RETURNS TIMESTAMPTZ
+      LANGUAGE plpgsql IMMUTABLE STRICT AS $$
+      BEGIN
+        IF value !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$' THEN
+          RETURN NULL;
+        END IF;
+        RETURN value::timestamptz;
+      EXCEPTION WHEN OTHERS THEN
+        RETURN NULL;
+      END
+      $$
+    `);
+    await client.query(`
+      CREATE INDEX IF NOT EXISTS idx_pg_connector_detail_gaps_latest_pending
+        ON connector_detail_gaps(connector_id, connector_instance_id, stream, (pdpp_gap_instant(COALESCE(last_attempt_at, updated_at))) DESC NULLS LAST, gap_id DESC)
+        WHERE status = 'pending' AND (retryable IS NULL OR retryable <> 0)
     `);
     await client.query("COMMIT");
   } catch (err) {
@@ -6439,6 +6830,30 @@ async function ensurePostgresLexicalScopedGinIndex(
   log(`[PDPP] Lexical search migration: scoped GIN index ready in ${Math.round((Date.now() - startedAt) / 1000)}s`);
 }
 
+/** Build without blocking writes to an existing, potentially large spine. */
+async function ensurePostgresAppHistoryTimeIndex(client: PoolClient, log: StorageLog = NOOP_STORAGE_LOG): Promise<void> {
+  const existing = await client.query(`SELECT ix.indisvalid AS valid FROM pg_class idx
+    JOIN pg_namespace ns ON ns.oid=idx.relnamespace JOIN pg_index ix ON ix.indexrelid=idx.oid
+    WHERE ns.nspname=current_schema() AND idx.relname='idx_pg_spine_events_app_history_time'`);
+  if (existing.rows[0]?.valid === true) return;
+  if (existing.rows.length) await client.query("DROP INDEX CONCURRENTLY IF EXISTS idx_pg_spine_events_app_history_time");
+  log("[PDPP] Spine migration: building app-history time index");
+  await client.query(`CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_pg_spine_events_app_history_time
+    ON spine_events (occurred_at) WHERE event_type IN ('disclosure.served','query.rejected','consent.approved','consent.denied','grant.issued','grant.revoked','grant_package.issued','grant_package.revoked','client.deleted')`);
+}
+
+/** An interrupted concurrent build leaves an invalid index that must be rebuilt. */
+async function ensurePostgresClientReadTimeIndex(client: PoolClient, log: StorageLog = NOOP_STORAGE_LOG): Promise<void> {
+  const existing = await client.query(`SELECT ix.indisvalid AS valid FROM pg_class idx
+    JOIN pg_namespace ns ON ns.oid=idx.relnamespace JOIN pg_index ix ON ix.indexrelid=idx.oid
+    WHERE ns.nspname=current_schema() AND idx.relname='idx_pg_spine_events_client_read_time'`);
+  if (existing.rows[0]?.valid === true) return;
+  if (existing.rows.length) await client.query("DROP INDEX CONCURRENTLY IF EXISTS idx_pg_spine_events_client_read_time");
+  log("[PDPP] Spine migration: building client read index");
+  await client.query(`CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_pg_spine_events_client_read_time
+    ON spine_events (client_id, occurred_at DESC) WHERE event_type='disclosure.served' AND client_id IS NOT NULL`);
+}
+
 /**
  * Production incident, 2026-08-18 (found chasing a5505bb59/this branch's own
  * discovery-side fix): `repairCandidatePostgres`'s per-connection canonical
@@ -7151,17 +7566,18 @@ async function enqueuePostgresLocalDeviceProjectionRepair(
     // `stores/search-index-dirty-store.ts`: that module imports THIS one, and
     // `postgres-storage.ts` is a leaf on purpose so schema bootstrap cannot
     // be made to depend on store initialization order. The statement is a
-    // verbatim copy of `markSearchIndexDirtyPostgres`, including the
-    // in-statement `revision` increment that the reconcile clear CAS's on;
+    // equivalent to `markSearchIndexDirtyPostgres` with a full check,
+    // including the in-statement `revision` increment the reconcile clear CAS's on;
     // `postgres-boot-migration-resume.test.ts` asserts the two stay
     // equivalent, so a drift in either shows up as a test failure rather
     // than a silently un-reconciled scope.
     await client.query(
-      `INSERT INTO search_index_dirty(connector_instance_id, connector_id, stream, dirty, marked_at, revision, operator_parked)
-       VALUES ($1, $2, $3, 1, $4, 1, 0)
+      `INSERT INTO search_index_dirty(connector_instance_id, connector_id, stream, dirty, marked_at, revision, operator_parked, needs_full_check)
+       VALUES ($1, $2, $3, 1, $4, 1, 0, 1)
        ON CONFLICT(connector_instance_id, stream) DO UPDATE SET
          connector_id = excluded.connector_id,
          dirty = 1,
+         needs_full_check = 1,
          marked_at = excluded.marked_at,
          attempts = CASE WHEN search_index_dirty.operator_parked = 0 THEN 0 ELSE search_index_dirty.attempts END,
          next_attempt_at = CASE WHEN search_index_dirty.operator_parked = 0 THEN NULL ELSE search_index_dirty.next_attempt_at END,
@@ -7669,6 +8085,145 @@ async function migratePostgresRenamedConnectorIds(
   const summary = describeConnectorIdRename(result);
   if (summary) {
     log(`[PDPP] ${summary}`);
+  }
+}
+
+const RETIRED_SOURCE_FIELD_MIGRATION_ID = "retired_collection_source_ids_v1";
+const RETIRED_SOURCE_FIELD_MAX_PASSES = 5;
+
+async function postgresRetiredSourceFieldIds(client: PoolClient): Promise<string[]> {
+  const rows = await client.query<{ connector_id: string; kind: string; manifest: string; record_json: string | null }>(
+    `SELECT connector_id,'connector' AS kind,manifest::text AS manifest,NULL::text AS record_json FROM connectors WHERE manifest::text LIKE '%legacy_source_ids%'
+     UNION ALL SELECT connector_id,'activation',canonical_manifest_json,record_json FROM connector_activations
+       WHERE canonical_manifest_json LIKE '%legacy_source_ids%' OR record_json LIKE '%legacy_source_ids%'
+     UNION ALL SELECT connector_id,'install',record_json,NULL FROM connector_installs WHERE record_json LIKE '%legacy_source_ids%'`
+  );
+  const ids = new Set<string>();
+  for (const row of rows.rows) {
+    if (row.kind === "activation") {
+      if (row.record_json === null) {
+        throw new Error("activation record is missing");
+      }
+      if (rewriteRetiredSourceFieldActivation(row.record_json, row.manifest).changed) {
+        ids.add(row.connector_id);
+      }
+    } else if (row.kind === "connector") {
+      if (rewriteRetiredSourceFieldManifest(row.manifest) !== row.manifest) {
+        ids.add(row.connector_id);
+      }
+    } else {
+      const record = JSON.parse(row.manifest) as Record<string, unknown>;
+      if (record.manifest && typeof record.manifest === "object") {
+        const manifest = JSON.stringify(record.manifest);
+        if (rewriteRetiredSourceFieldManifest(manifest) !== manifest) {
+          ids.add(row.connector_id);
+        }
+      }
+    }
+  }
+  return [...ids].sort();
+}
+
+async function migratePostgresRetiredCollectionSourceField(client: PoolClient): Promise<void> {
+  const receipt = await client.query<{ status: string }>(
+    "SELECT status FROM storage_migration_ledger WHERE migration_id=$1",
+    [RETIRED_SOURCE_FIELD_MIGRATION_ID]
+  );
+  const done = receipt.rows[0]?.status === "complete";
+  let ids = await postgresRetiredSourceFieldIds(client);
+  if (done && ids.length === 0) {
+    return;
+  }
+  if (!done && ids.length === 0) {
+    const exists = await client.query("SELECT 1 FROM connectors UNION ALL SELECT 1 FROM connector_activations UNION ALL SELECT 1 FROM connector_installs LIMIT 1");
+    if (exists.rows.length === 0) {
+      return;
+    }
+  }
+  let changedRows = 0;
+  for (let pass = 0; pass < RETIRED_SOURCE_FIELD_MAX_PASSES; pass += 1) {
+    for (const connectorId of ids) {
+      // One client and per-connector locks require serial transactions.
+      // biome-ignore lint/performance/noAwaitInLoops: each transaction must complete before the next begins.
+      await client.query("BEGIN");
+      try {
+        await client.query("SELECT pg_advisory_xact_lock(hashtext('connector_source_ownership'))");
+        await client.query("SELECT pg_advisory_xact_lock(hashtext('connector_activation'), hashtext($1))", [connectorId]);
+        // Match uninstall's install-before-activation row lock order.
+        const install = await client.query<{ record_json: string }>("SELECT record_json FROM connector_installs WHERE connector_id=$1 FOR UPDATE", [connectorId]);
+        const activation = await client.query<{
+          activation_id: string;
+          canonical_manifest_json: string;
+          record_json: string;
+        }>("SELECT activation_id,canonical_manifest_json,record_json FROM connector_activations WHERE connector_id=$1 FOR UPDATE", [connectorId]);
+        const [row] = activation.rows;
+        if (row) {
+          const next = rewriteRetiredSourceFieldActivation(row.record_json, row.canonical_manifest_json);
+          if (next.changed) {
+            await client.query(`INSERT INTO connector_activation_source_identity_evidence
+              (connector_id,old_activation_id,canonical_manifest_json,preserved_at)
+              VALUES($1,$2,$3,clock_timestamp()::text) ON CONFLICT DO NOTHING`,
+            [connectorId, row.activation_id, next.oldCanonicalManifestJson]);
+            await client.query(`UPDATE connector_activations SET record_json=$1,canonical_manifest_json=$2,
+              manifest_revision=$3,activation_id=$4 WHERE connector_id=$5 AND activation_id=$6`,
+            [next.recordJson, next.canonicalManifestJson, next.manifestRevision, next.activationId, connectorId, row.activation_id]);
+            changedRows += 1;
+          }
+        }
+        const registry = await client.query<{ manifest: unknown }>("SELECT manifest FROM connectors WHERE connector_id=$1 FOR UPDATE", [connectorId]);
+        if (registry.rows[0]) {
+          const raw = typeof registry.rows[0].manifest === "string" ? registry.rows[0].manifest : JSON.stringify(registry.rows[0].manifest);
+          const next = rewriteRetiredSourceFieldManifest(raw);
+          if (next !== raw) {
+            await client.query("UPDATE connectors SET manifest=$1::jsonb WHERE connector_id=$2", [next, connectorId]);
+            changedRows += 1;
+          }
+        }
+        if (install.rows[0]) {
+          const record = JSON.parse(install.rows[0].record_json) as Record<string, unknown>;
+          if (record.manifest && typeof record.manifest === "object") {
+            const before = JSON.stringify(record.manifest);
+            const next = rewriteRetiredSourceFieldManifest(before);
+            if (next !== before) {
+              await client.query("UPDATE connector_installs SET record_json=$1 WHERE connector_id=$2", [JSON.stringify({ ...record, manifest: JSON.parse(next) }), connectorId]);
+              changedRows += 1;
+            }
+          }
+        }
+        await client.query("COMMIT");
+      } catch (error) {
+        await client.query("ROLLBACK");
+        throw error;
+      }
+    }
+    await client.query("BEGIN");
+    try {
+      await client.query("SELECT pg_advisory_xact_lock(hashtext('connector_source_ownership'))");
+      // A writer that does not take this advisory lock can insert after the scan;
+      // the boot-time scan repairs that row on the next start, even with a receipt.
+      ids = await postgresRetiredSourceFieldIds(client);
+      if (ids.length > 0) {
+        if (pass === RETIRED_SOURCE_FIELD_MAX_PASSES - 1) {
+          throw new Error(`${RETIRED_SOURCE_FIELD_MIGRATION_ID}: legacy rows were still arriving after ${RETIRED_SOURCE_FIELD_MAX_PASSES} passes`);
+        }
+        await client.query("ROLLBACK");
+        continue;
+      }
+      if (done && changedRows === 0) {
+        await client.query("COMMIT");
+        return;
+      }
+      await client.query(`INSERT INTO storage_migration_ledger(migration_id,status,attempt_count,changed_rows,started_at,updated_at,completed_at)
+        VALUES($1,'complete',1,$2::bigint,clock_timestamp()::text,clock_timestamp()::text,clock_timestamp()::text)
+        ON CONFLICT(migration_id) DO UPDATE SET status='complete',attempt_count=storage_migration_ledger.attempt_count+1,
+          changed_rows=EXCLUDED.changed_rows,updated_at=EXCLUDED.updated_at,completed_at=EXCLUDED.completed_at`,
+      [RETIRED_SOURCE_FIELD_MIGRATION_ID, changedRows]);
+      await client.query("COMMIT");
+      return;
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    }
   }
 }
 

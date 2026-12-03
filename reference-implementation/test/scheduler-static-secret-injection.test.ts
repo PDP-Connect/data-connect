@@ -55,10 +55,10 @@ import {
   type ConnectorConnectionEnvironment,
   composeConnectorChildEnvironment,
 } from "../runtime/connector-child-environment.ts";
-import { runConnector } from "../runtime/index.ts";
-import { createScheduler } from "../runtime/scheduler.ts";
+import { runConnector } from "./helpers/run-bundled-connector.ts";
+import { createScheduler } from "./helpers/bundled-launch-admission.ts";
 import type { RunRecord } from "../runtime/scheduler-domain-types.ts";
-import { closeDb, getDb } from "../server/db.ts";
+import { closeDb, getDb, initDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
@@ -885,6 +885,8 @@ test("startServer controller and scheduler-manager pass operator policy into spa
 });
 
 test("manual run forwards bounded trigger and automation metadata to connector children", async () => {
+  // Placement writes the effective-authority record before spawn, so this test needs a database.
+  initDb(":memory:");
   const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-run-metadata-"));
   const { connectorPath, snapshotPath } = writeEnvSnapshotConnector(tmpDir, "manual-run", [
     "PDPP_RUN_AUTOMATION_MODE",
@@ -967,6 +969,8 @@ test("manual run forwards bounded trigger and automation metadata to connector c
 });
 
 test("connector stderr progress and retained diagnostics redact secret and proxy needles", async () => {
+  // Placement writes the effective-authority record before spawn, so this test needs a database.
+  initDb(":memory:");
   const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-stderr-redaction-"));
   const secretNeedle = "secret=shortNeedle";
   const proxyNeedle = "http://operator:proxy-password@proxy.example";
@@ -1098,6 +1102,8 @@ test("connector stderr progress and retained diagnostics redact secret and proxy
 });
 
 test("connector children receive run-scoped capabilities without unrelated parent secrets", async () => {
+  // Placement writes the effective-authority record before spawn, so this test needs a database.
+  initDb(":memory:");
   const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-run-env-isolation-"));
   const connectionSecretName = "PDPP_TEST_CONNECTION_SCOPED_SECRET";
   const operatorSecretName = "PDPP_TEST_UNRELATED_OPERATOR_SECRET";

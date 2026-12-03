@@ -33,6 +33,25 @@ function open(invoke = vi.fn(async () => undefined)) {
 }
 
 describe("the owner password window", () => {
+  it("asks the owner to set a password", () => {
+    const page = new DOMParser().parseFromString(html, "text/html");
+    expect(page.title).toBe("DataConnect - Set a password");
+    expect(page.querySelector("h1")?.textContent).toBe("Set a password");
+    const native = readFileSync(resolve(process.cwd(), "src-tauri/src/owner_credential.rs"), "utf8");
+    expect(native).toContain('.title("DataConnect - Set a password")');
+  });
+
+  it("uses Connect wording only for the Connect origin", () => {
+    document.body.innerHTML = body;
+    mountOwnerPasswordDialog(document, { invoke: vi.fn(), clipboard: { writeText: async () => undefined }, origin: "connect" });
+    expect(document.getElementById("password-explanation")?.textContent).toBe("Your assistant's sign-in page asks for this password. You also use it to sign in from a browser.");
+    window.dispatchEvent(new CustomEvent("dataconnect:password-origin", { detail: "remote" }));
+    expect(document.getElementById("password-explanation")?.textContent?.replace(/\s+/g, " ").trim()).toBe("Once remote access is on, anyone with your address reaches the sign-in page. This password is the only way in.");
+    document.body.innerHTML = body;
+    mountOwnerPasswordDialog(document, { invoke: vi.fn(), clipboard: { writeText: async () => undefined }, origin: "unknown" });
+    expect(document.getElementById("password-explanation")?.textContent?.replace(/\s+/g, " ").trim()).toBe("Once remote access is on, anyone with your address reaches the sign-in page. This password is the only way in.");
+  });
+
   it("does not leave the length check to the browser's own bubble", () => {
     document.body.innerHTML = body;
     expect(document.getElementById("password-form")?.hasAttribute("novalidate")).toBe(true);

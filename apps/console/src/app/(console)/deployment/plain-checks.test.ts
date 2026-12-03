@@ -1,0 +1,233 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+import assert from "node:assert/strict"
+import { test } from "node:test"
+import {
+  buildServerPractice,
+  plainServerChecks,
+  checksHeadline,
+} from "./plain-checks.ts"
+for (const state of [
+  "fine",
+  "search-off",
+  "attention",
+  "blocked",
+  "checking",
+]) {
+  test(`server practice ${state} has five checks and an honest verdict`, () => {
+    const model = buildServerPractice(state)!
+    const rows = plainServerChecks(model.inputs, model.address, model.probe)
+    assert.equal(rows.length, 5)
+    assert.doesNotMatch(
+      rows.map(row => row.sentence).join(" "),
+      /PDPP|readiness|origin|connector|deployment/
+    )
+    assert.match(
+      checksHeadline(rows),
+      state === "blocked"
+        ? /can’t work/
+        : state === "attention"
+          ? /needs attention/
+          : state === "checking"
+            ? /Checking/
+            : /Everything is working/
+    )
+  })
+}
+
+test("address repair matches desktop and server capabilities", () => {
+  const model = buildServerPractice("fine")!;
+  const desktop = plainServerChecks(model.inputs, "https://another.example", model.probe, true)[1]!;
+  const server = plainServerChecks(model.inputs, "https://another.example", model.probe, false)[1]!;
+  assert.equal(desktop.href, "/settings/remote-access");
+  assert.equal(server.href, undefined);
+  assert.match(server.action!, /where DataConnect is installed/);
+});
+
+test("the missing-password repair opens the sign-in page", () => {
+  const model = buildServerPractice("blocked")!;
+  const password = plainServerChecks(model.inputs, null, model.probe, true)[0]!;
+  assert.equal(password.href, "/settings/sign-in");
+});
+
+test("a search check that could not run is not reported as working", () => {
+  const model = buildServerPractice("fine")!;
+  const inputs = { ...model.inputs, embeddingBackendAvailable: false, embeddingWarmStatus: null };
+  const rows = plainServerChecks(inputs, model.address, model.probe);
+  const search = rows.find(row => row.name === "Search")!;
+  assert.match(search.sentence, /could not check/);
+  assert.equal(search.status, "warn");
+  assert.equal(checksHeadline(rows), "1 check needs attention.");
+});
+
+test("the headline is a status line, so no heading is left with only another heading under it", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const source = await readFile(new URL("./server-checks.tsx", import.meta.url), "utf8");
+  // GRAMMAR.md 1: a Check page's one-sentence verdict, drawn under the head.
+  assert.match(source, /<p className="rr-g-verdict" role="status">\{checksHeadline\(rows\)\}<\/p>/);
+});
+
+test("the headline does not say everything works while configured search is still getting ready", () => {
+  const model = buildServerPractice("fine")!
+  const getting = {
+    ...model.inputs,
+    embeddingBackendAvailable: false,
+    embeddingModelCachePresent: false,
+    embeddingWarmStatus: { ...(model.inputs.embeddingWarmStatus ?? {}), status: "downloading", mode: "semantic" },
+  } as typeof model.inputs
+  const rows = plainServerChecks(getting, model.address, model.probe)
+  assert.equal(rows.find(row => row.name === "Search")!.status, "info")
+  assert.doesNotMatch(checksHeadline(rows), /Everything is working/)
+  assert.match(checksHeadline(rows), /Search/)
+  const off = buildServerPractice("search-off")!
+  assert.match(checksHeadline(plainServerChecks(off.inputs, off.address, off.probe)), /Everything is working/)
+})
+
+// Round 8 (F9): a check marked as needing attention offers the step; it never leaves the person guessing.
+test("every check that needs attention names a step", () => {
+  for (const state of ["fine", "search-off", "attention", "blocked", "checking"]) {
+    const model = buildServerPractice(state)!;
+    const searchUnknown = { ...model.inputs, embeddingBackendAvailable: false, embeddingWarmStatus: null };
+    for (const inputs of [model.inputs, searchUnknown]) {
+      for (const row of plainServerChecks(inputs, model.address, model.probe, true)) {
+        if (row.status === "warn" || row.status === "error") assert.ok(row.action || row.href, `${state}: ${row.name}`);
+      }
+    }
+  }
+});
+
+for (const state of [null, "building"] as const) {
+  test(`storage with index state ${state} cannot claim everything is working`, () => {
+    const model = buildServerPractice("fine")!;
+    const rows = plainServerChecks({ ...model.inputs, vectorIndexState: state }, model.address, model.probe);
+    const storage = rows.find(row => row.name === "Storage")!;
+    assert.equal(storage.status, "warn");
+    assert.doesNotMatch(storage.sentence, /stored and indexed/);
+    assert.doesNotMatch(checksHeadline(rows), /Everything is working/);
+    assert.ok(storage.action || storage.href);
+  });
+}
+
+for (const fieldCount of [0, 2]) {
+  test(`a built report with ${fieldCount} semantic fields makes no indexing claim`, async () => {
+    const { extractReadinessInputs } = await import("../components/deployment-readiness-rows.ts");
+    const model = buildServerPractice("fine")!;
+    const report = {
+      database: { path: "", top_relations: [] }, disk_headroom: [],
+      environment: [{ name: "PDPP_OWNER_PASSWORD", provenance: "redacted" }, { name: "PDPP_REFERENCE_ORIGIN", provenance: "present", value: model.address }],
+      semantic: {
+        backend: { configured: true, available: true, model_cache_present: true, download_allowed: true },
+        index: { kind: "sqlite-vec", state: "built", backfill_progress: null },
+        participation: {
+          connector_count: fieldCount ? 1 : 0, stream_count: fieldCount ? 1 : 0, field_count: fieldCount,
+          tuples: ["title", "body"].slice(0, fieldCount).map(field => ({ connector_id: "archive", stream: "notes", field, provenance: "native" })),
+        },
+      },
+    } as unknown as import("../lib/ref-client.ts").DeploymentDiagnostics;
+    const rows = plainServerChecks(extractReadinessInputs(report), model.address, model.probe);
+    const storage = rows.find(row => row.name === "Storage")!;
+    assert.equal(storage.status, "ok");
+    assert.match(storage.sentence, /No search-index problems were reported/);
+    assert.doesNotMatch(storage.sentence, /stored and indexed/);
+  });
+}
+// The search status says what is true: moving, behind (and where), or broken (and why).
+function storageRow(vectorIndexHealth: NonNullable<Parameters<typeof plainServerChecks>[0]["vectorIndexHealth"]>, state: "built" | "stale" = "stale") {
+  const model = buildServerPractice("fine")!
+  const inputs = { ...model.inputs, vectorIndexHealth, vectorIndexState: state }
+  return plainServerChecks(inputs, model.address, model.probe).find((row) => row.name === "Storage")!
+}
+
+test("search catching up is not a warning and asks for nothing", () => {
+  const row = storageRow({ behind_sources: [], cause: null, kind: "catching_up" })
+  assert.equal(row.sentence, "Search is catching up on new records. Nothing to do.")
+  assert.notEqual(row.status, "warn")
+  assert.equal(row.action, undefined)
+})
+
+test("search behind names the sources and does not tell the owner to restart", () => {
+  const row = storageRow({ behind_sources: ["Slack", "Codex"], cause: null, kind: "behind" })
+  assert.equal(row.sentence, "Search is missing recent records from Slack and Codex.")
+  assert.equal(row.status, "warn")
+  assert.equal(row.action, undefined)
+})
+
+test("search behind from a stopped rebuild is the one case a restart fixes", () => {
+  const row = storageRow({ behind_sources: [], cause: null, kind: "behind" })
+  assert.equal(row.status, "warn")
+  assert.equal(row.action, "Restart DataConnect.")
+})
+
+test("search broken keeps the true cause", () => {
+  const row = storageRow({ behind_sources: [], cause: "profile_mismatch", kind: "broken" })
+  assert.match(row.sentence, /different search model/)
+  assert.equal(row.status, "warn")
+})
+
+test("a model mismatch says what differs", () => {
+  const row = storageRow({ behind_sources: [], cause: "profile_mismatch", cause_detail: "built with minilm, now using bge-small", kind: "broken" })
+  assert.equal(row.sentence, "The search index needs attention. It was built with minilm, now using bge-small.")
+})
+
+test("search with no search model states that cause and offers no restart that cannot fix it", () => {
+  const row = storageRow({ behind_sources: [], cause: "no_backend", kind: "broken" })
+  assert.match(row.sentence, /no search model is set up/)
+  assert.equal(row.status, "ok")
+  assert.equal(row.action, undefined)
+})
+
+test("a healthy index keeps a bounded claim and an older server still warns", () => {
+  assert.equal(storageRow({ behind_sources: [], cause: null, kind: "ok" }, "built").sentence, "Your data is stored. No search-index problems were reported.")
+  const model = buildServerPractice("fine")!
+  const old = plainServerChecks({ ...model.inputs, vectorIndexState: "stale" }, model.address, model.probe).find((row) => row.name === "Storage")!
+  assert.match(old.sentence, /could not tell why/)
+  assert.equal(old.status, "warn")
+})
+
+// What the owner is told for each state of the search backlog.
+test("search waiting its turn says catching up and never asks for anything", () => {
+  const row = storageRow({ behind_sources: [], cause: null, failed_groups: 0, kind: "catching_up", last_reason: null, parked_groups: 0 })
+  assert.equal(row.sentence, "Search is catching up on new records. Nothing to do.")
+  assert.equal(row.status, "info")
+  assert.doesNotMatch(row.sentence, /needs attention|missing/)
+})
+
+test("each failing data source has its own check and reason", () => {
+  const model = buildServerPractice("fine")!
+  const vectorIndexHealth = {
+    behind_sources: ["Alpha", "Beta", "Parked"],
+    cause: null,
+    failed_groups: 3,
+    kind: "behind" as const,
+    last_reason: "the search model did not respond",
+    parked_groups: 1,
+    source_failures: [
+      { connector_id: "alpha", name: "Alpha", reason: "storage could not be read or written" },
+      { connector_id: "beta", name: "Beta", reason: "the search model did not respond" },
+      { connector_id: "parked", name: "Parked", reason: "Indexing is paused until resumed" },
+    ],
+  }
+  const rows = plainServerChecks({ ...model.inputs, vectorIndexHealth }, model.address, model.probe)
+  assert.deepEqual(rows.filter((row) => row.status === "warn").map(({ name, sentence }) => [name, sentence]), [
+    ["Alpha", "Search could not index recent records. Storage could not be read or written."],
+    ["Beta", "Search could not index recent records. The search model did not respond."],
+    ["Parked", "Search could not index recent records. Indexing is paused until resumed."],
+  ])
+})
+
+test("older servers cannot give a reason for each failing source", () => {
+  const model = buildServerPractice("fine")!
+  const vectorIndexHealth = { behind_sources: ["Alpha", "Beta"], cause: null, failed_groups: 3, kind: "behind" as const, last_reason: "shared reason" }
+  const rows = plainServerChecks({ ...model.inputs, vectorIndexHealth }, model.address, model.probe)
+  assert.deepEqual(rows.filter((row) => row.status === "warn").map(({ name, sentence }) => [name, sentence]), [
+    ["Alpha", "Search is missing recent records. DataConnect could not check why."],
+    ["Beta", "Search is missing recent records. DataConnect could not check why."],
+  ])
+})
+
+test("a search status that could not be read says so and is never ok", () => {
+  const model = buildServerPractice("fine")!
+  const row = plainServerChecks({ ...model.inputs, vectorIndexHealth: null, vectorIndexKind: "sqlite-vec", vectorIndexState: null }, model.address, model.probe).find((r) => r.name === "Storage")!
+  assert.match(row.sentence, /could not check the search index/)
+  assert.equal(row.status, "warn")
+})

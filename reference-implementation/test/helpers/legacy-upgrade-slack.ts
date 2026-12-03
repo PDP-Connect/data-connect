@@ -53,7 +53,12 @@ interface ManifestStream {
 }
 
 function manifest071(): Row & { streams: ManifestStream[] } {
-  return JSON.parse(readFileSync(join(FIXTURES, "slack-0.7.1.json"), "utf8"));
+  const manifest = JSON.parse(readFileSync(join(FIXTURES, "slack-0.7.1.json"), "utf8")) as Row & { streams: ManifestStream[] };
+  // These registration tests cover preserving local history after identity adoption. The verified
+  // package install path that changes the synthetic identity is covered by connector-source-identity-move.test.ts.
+  const source = manifest.source as Row;
+  manifest.source = { ...source, id: "https://registry.pdpp.dev/connectors/slack" };
+  return manifest;
 }
 
 function emitted(stream: string): Row[] {

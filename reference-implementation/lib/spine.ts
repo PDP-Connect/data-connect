@@ -10,6 +10,16 @@ import {
   writeSqliteRunHistoryForSpineEventOn,
 } from "../server/stores/run-history-writer.ts";
 import {
+  type AppAccess,
+  type AppAccessEventRow,
+  type AppAccessGrantRow,
+  type AppAccessInstanceRow,
+  type AppAccessMemberRow,
+  attachGrantLastReads,
+  projectAppAccess,
+} from "./app-access.ts";
+import { readAppReadingProjection } from "./app-history.ts";
+import {
   execNamedOn,
   getMany,
   getOne,
@@ -25,6 +35,7 @@ import {
   postgresGetRunRecordOutcomes,
   postgresGetRunStartedEvent,
   postgresGetRunTerminalEvent,
+  postgresListAppAccess,
   postgresListRunSummariesByConnectorIds,
   postgresListSpineCorrelations,
   postgresListSpineEventsPage,
@@ -52,6 +63,50 @@ export const DEFAULT_SCENARIO_ID = "scn_reference_default";
 const SPINE_VERSION = "reference.spine.v1";
 
 export type SpineDatabase = BetterSqliteDatabase;
+
+export async function listAppAccessSqlite(
+  subjectId: string,
+  now = new Date().toISOString(),
+  db: SpineDatabase = getDb()
+): Promise<AppAccess[]> {
+  const grants = db
+    .prepare(`SELECT g.grant_id, g.client_id, g.status, g.issued_at, g.expires_at,
+    g.grant_json, g.storage_binding_json, g.trust_signal_json, c.metadata_json
+    FROM grants g LEFT JOIN oauth_clients c ON c.client_id = g.client_id WHERE g.subject_id = ?`)
+    .all(subjectId) as AppAccessGrantRow[];
+  const events = db
+    .prepare(`SELECT e.grant_id, e.connector_instance_id,
+    NULL AS last_read_at,
+    MAX(CASE WHEN e.event_type = 'grant.revoked' THEN e.occurred_at END) AS revoked_at,
+    SUM(CASE WHEN e.event_type = 'disclosure.served' AND e.occurred_at >= ? AND e.occurred_at <= ? THEN 1 ELSE 0 END) AS reads_last_7_days
+    FROM spine_events e WHERE e.grant_id IN (SELECT grant_id FROM grants WHERE subject_id = ?)
+    AND e.event_type IN ('disclosure.served', 'grant.revoked') GROUP BY e.grant_id, e.connector_instance_id`)
+    .all(new Date(Date.parse(now) - 7 * 86_400_000).toISOString(), now, subjectId) as AppAccessEventRow[];
+  const members = db
+    .prepare(`SELECT m.grant_id, m.package_id, p.package_json, p.created_at FROM grant_package_members m
+    JOIN grants g ON g.grant_id = m.grant_id
+    JOIN grant_packages p ON p.package_id = m.package_id AND p.subject_id = g.subject_id AND p.client_id = g.client_id
+    WHERE g.subject_id = ?`)
+    .all(subjectId) as AppAccessMemberRow[];
+  const instances = db
+    .prepare(`SELECT client_id, handle, internal_id FROM pairwise_identity_handles
+    WHERE subject_id = ? AND kind = 'instance'`)
+    .all(subjectId) as AppAccessInstanceRow[];
+  const connections = db
+    .prepare("SELECT connector_id, connector_instance_id FROM connector_instances WHERE owner_subject_id = ?")
+    .all(subjectId) as { connector_id: string; connector_instance_id: string }[];
+  const reading = await readAppReadingProjection(
+    subjectId,
+    { first: "0001-01-01", last: "9999-12-30", offset: 0 },
+    "sqlite",
+    async (sql, values) => ({ rows: db.prepare(sql).all(...values) })
+  );
+  return projectAppAccess(grants, attachGrantLastReads(events, reading.grants), members, instances, now, connections);
+}
+
+export function listAppAccess(subjectId: string, now = new Date().toISOString()): AppAccess[] | Promise<AppAccess[]> {
+  return isPostgresStorageBackend() ? postgresListAppAccess(subjectId, now) : listAppAccessSqlite(subjectId, now);
+}
 
 export type SpineCorrelationKey = "trace" | "grant" | "run";
 
@@ -1167,12 +1222,19 @@ function pickSummaryStatus(events: readonly SpineEventRecord[]): string {
     return terminalStatus;
   }
 
+  // One rule for "running now": no terminal event and a lease. The status=in_progress
+  // list query uses the same rule. Without a lease nothing is running the run, so a run
+  // that started, or whose last event still says in progress, is an orphan.
   const runId = pickFirstNonNull(events, "run_id") as string | null;
-  if (events.some((ev) => ev.event_type === "run.started")) {
-    return hasActiveRunLease(runId) ? "in_progress" : "failed";
+  if (hasActiveRunLease(runId)) {
+    return "in_progress";
+  }
+  const latest = findLatestStatus(events, () => true);
+  if (events.some((ev) => ev.event_type === "run.started") || (runId && latest === "in_progress")) {
+    return "failed";
   }
 
-  return findLatestStatus(events, () => true) ?? "unknown";
+  return latest ?? "unknown";
 }
 
 function findFirstConnectorId(events: readonly SpineEventRecord[]): string | null {
@@ -1571,6 +1633,26 @@ interface CorrelationAggregateSql {
   readonly sql: string;
 }
 
+/**
+ * `status=in_progress` on the run list is answered inside the query, not by filtering
+ * a page afterwards, so `has_more` and the cursor are exact. One rule decides "running
+ * now", here and in `pickSummaryStatus`: no terminal event and a lease
+ * (`controller_active_runs`). Every run the controller starts holds a lease from
+ * admission until its terminal event, so the query reads the lease table's runs and
+ * never scans every run. A run without a lease is not running.
+ */
+function isExactInProgressRunList(column: string, filters: SpineCorrelationFilters): boolean {
+  return column === "run_id" && filters.status === "in_progress";
+}
+
+function inProgressRunPredicate(terminalTypePlaceholders: string): string {
+  return `run_id IN (
+    SELECT lease.run_id FROM controller_active_runs lease
+    WHERE NOT EXISTS (
+        SELECT 1 FROM spine_events terminal
+        WHERE terminal.run_id = lease.run_id AND terminal.event_type IN (${terminalTypePlaceholders}) AND terminal.status <> 'unknown'))`;
+}
+
 // Builds the GROUP-BY aggregate query that narrows correlations before
 // per-id event hydration. SQL filters cover columns that are constant across
 // every event in a correlation (client_id, source_kind/id, grant_id),
@@ -1618,6 +1700,11 @@ function buildCorrelationAggregateSql(
   if (filters.q) {
     whereParts.push(`${column} LIKE ?`);
     whereBinds.push(`%${String(filters.q)}%`);
+  }
+  if (isExactInProgressRunList(column, filters)) {
+    const terminalTypes = [...RUN_TERMINAL_EVENT_TYPES];
+    whereParts.push(inProgressRunPredicate(terminalTypes.map(() => "?").join(", ")));
+    whereBinds.push(...terminalTypes);
   }
 
   const { lastAt: cursorLastAt, id: cursorId } = parseCursor(decodeCursor(filters.cursor));
@@ -1766,13 +1853,23 @@ function listSpineCorrelationsSqlite(
   }
 
   const limit = clampLimit(filters.limit);
-  // Over-fetch by a generous multiplier so the remaining page-scope JS filters
-  // (status, connectorId for non-run correlations, fuzzy q on secondary fields)
-  // have room to reject without under-filling the response.
-  const sqlLimit = limit * 4;
+  // `status=in_progress` on runs is exact: the query keeps only running runs, so it
+  // scans one page plus a lookahead row and needs no status filter after.
+  //
+  // Otherwise over-fetch by a generous multiplier so the remaining page-scope JS
+  // filters (status, connectorId for non-run correlations, fuzzy q on secondary
+  // fields) have room to reject without under-filling the response. A window that
+  // ends before the runs do reports `has_more` with a cursor at the last run it
+  // looked at, even when it found no match, so a caller can always continue and is
+  // never told "nothing more" about runs it did not examine.
+  const exact = isExactInProgressRunList(column, filters);
+  const scanLimit = exact ? limit : limit * 4;
+  const hydrateFilters = exact ? { ...filters, status: null } : filters;
 
-  const { sql, binds } = buildCorrelationAggregateSql(column, filters, sqlLimit);
-  const aggRows = [...iterateDynamicSqlAcknowledged<CorrelationAggregateRow>(sql, binds)];
+  // One lookahead row past the window says whether the window ended before the runs did.
+  const { sql, binds } = buildCorrelationAggregateSql(column, filters, scanLimit + 1);
+  const fetched = [...iterateDynamicSqlAcknowledged<CorrelationAggregateRow>(sql, binds)];
+  const aggRows = fetched.slice(0, scanLimit);
 
   const correlationKind = CORRELATION_KIND_FOR_COLUMN[column];
   const eventsById = loadEventsForSummaries(
@@ -1781,7 +1878,7 @@ function listSpineCorrelationsSqlite(
   );
   const summaries: SpineSummary[] = [];
   for (const aggRow of aggRows) {
-    const summary = hydrateAggregateRow(aggRow, key, filters, eventsById);
+    const summary = hydrateAggregateRow(aggRow, key, hydrateFilters, eventsById);
     if (!summary) {
       continue;
     }
@@ -1791,10 +1888,17 @@ function listSpineCorrelationsSqlite(
     }
   }
 
-  const hasMore = summaries.length > limit;
+  const matchesBeyondPage = summaries.length > limit;
+  const hasMore = matchesBeyondPage || fetched.length > scanLimit;
   const page = summaries.slice(0, limit);
   const tail = page.at(-1);
-  const nextCursor = hasMore && tail ? `${tail.last_at}::${tail.id ?? ""}` : null;
+  const lastScanned = aggRows.at(-1);
+  let nextCursor: string | null = null;
+  if (hasMore && matchesBeyondPage && tail) {
+    nextCursor = `${tail.last_at}::${tail.id ?? ""}`;
+  } else if (hasMore && lastScanned) {
+    nextCursor = `${lastScanned.last_at}::${lastScanned.id}`;
+  }
 
   if (key === "grant" && page.length > 0) {
     attachGrantPackageMembership(page);

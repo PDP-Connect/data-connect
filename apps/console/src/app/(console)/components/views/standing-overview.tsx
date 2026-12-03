@@ -1,349 +1,279 @@
+import type { ReactNode } from "react";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-/**
- * StandingOverview — the Ink Carbon "Standing" (Overview) presentation.
- *
- * Answers the owner's three questions calmly:
- *   1. What can act as you   — bearer (owner) tokens, "reads everything".
- *   2. Who can read parts of you — scoped grants, humanized.
- *   3. What's been read       — recent traces, humanized.
- * Plus "Anything wrong" — attention list, or an all-clear reassurance panel.
- *
- * Pure presentation: it takes a fully-derived `StandingData` (see
- * standing-view-model.ts) and renders kit primitives. No data fetching, no
- * tone logic here — that lives in the view-model so it stays testable.
- *
- * Design source: docs/design-system/ink-carbon/project/recordroom/rr-overview.jsx.
- */
-import { Endorse, Eyebrow, IcTimestamp, Monogram } from "@pdpp/brand-react";
+import { buttonClass } from "../button.tsx";
+import { Text } from "@pdpp/brand-react";
 import "@pdpp/brand-react/components.css";
+import { cn } from "@pdpp/operator-ui/ui/utils";
+import Link from "next/link";
 import { ConnectorMark } from "../connector-mark.tsx";
-import type { StandingData } from "./standing-view-model.ts";
+import { NewRecords } from "./new-records.tsx";
+import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
+import { NeedActionLink, NeedListRow, NeedsYou, type NeedEntry } from "../needs-you.tsx";
+import { Row, RowGroup } from "../row.tsx";
+import { sourceRecordCountLabel } from "../../lib/source-record-count.ts";
+import { ListPage } from "../page-kinds.tsx";
+import { appHomeReadingLine } from "../../grants/app-access-words.ts";
+import { SourceStatusText } from "../source-status-text.tsx";
+import { homeFullAccessLine } from "./home-copy.ts";
+import type { HistorySource } from "../../history/source-names.ts";
+import { HOME_APP_LIMIT, type HomeData, type HomeNeedItem, type HomeNeedRow, type HomeSourceRow } from "./standing-view-model.ts";
 
-function HeroLine({ line }: { line: StandingData["hero"]["line"] }) {
+const SECOND_LINE = "rr-g-text-small text-muted-foreground";
+
+function LogoTile({ iconId, name, size = "small" }: { iconId: string; name: string; size?: "large" | "small" }) {
+  const dimensions = size === "large" ? "size-10" : "size-8";
+
   return (
-    <h1 className="rr-stand-hero__line">
-      {line.text}
-      {line.emphasis ? <em>{line.emphasis}</em> : null}
-      {line.tail ?? null}
-    </h1>
+    <span
+      aria-hidden="true"
+      className={`${dimensions} inline-flex shrink-0 items-center justify-center rounded-[26%] border border-border bg-muted`}
+    >
+      <ConnectorMark connectorId={iconId} name={name} />
+    </span>
   );
 }
 
-function Hero({ hero }: { hero: StandingData["hero"] }) {
+
+function PageWarning({ href }: { href: string }) {
   return (
-    <section className={["rr-stand-hero", `is-${hero.tone}`].join(" ")}>
-      <span className="rr-stand-hero__kicker">{hero.kicker}</span>
-      <HeroLine line={hero.line} />
-      <p className="rr-stand-hero__sub">{hero.sub}</p>
-      {hero.cta ? (
-        <div className="rr-stand-hero__foot">
-          <a className={hero.cta.human ? "pdpp-btn pdpp-btn--human" : "pdpp-btn pdpp-btn--sm"} href={hero.cta.href}>
-            {hero.cta.label}
-          </a>
-        </div>
-      ) : null}
-    </section>
+    <Text as="p" className="rr-g-text-small mb-5 text-muted-foreground">
+      DataConnect could not check the record totals, so they may be out of date.{" "}
+      <Link
+        className="text-primary underline-offset-4 hover:underline"
+        href={href}
+      >
+        Check server status
+      </Link>
+      .
+    </Text>
   );
 }
 
-function BearerBlock({
-  bearers,
-  bearersOverflow,
-  tokensHref,
-}: {
-  bearers: StandingData["bearers"];
-  bearersOverflow: number;
-  tokensHref: string;
-}) {
+function ReadFailure({ href, message }: { href: string; message: string }) {
   return (
-    <section className="rr-stand-block">
-      <div className="rr-stand-block__head">
-        <h2 className="rr-stand-block__title">What can act as you</h2>
-        <a className="rr-link" href={tokensHref}>
-          owner tokens →
-        </a>
-      </div>
-      {bearers.length > 0 ? (
-        <div className="rr-bearer">
-          {bearers.map((b) => {
-            // When the client carries a human name, `who` is that name and the
-            // raw machine `clientId` is shown beneath it as a secondary, muted,
-            // truncated mono line. When there is no name, `who === clientId`, so
-            // we show it once (the id IS the identity) and let it truncate.
-            const hasDistinctId = b.clientId !== b.who;
-            return (
-              <div className="rr-bearer__row" key={b.clientId}>
-                <span className="rr-bearer__id">
-                  <span className="rr-bearer__who" title={b.who}>
-                    {b.who}
-                  </span>
-                  {hasDistinctId ? (
-                    <span className="rr-bearer__client" title={b.clientId}>
-                      {b.clientId}
-                    </span>
-                  ) : null}
-                </span>
-                <span className="rr-bearer__tag">reads everything</span>
-                {/* Same field, same primitive as the tokens page: the
-                    registration timestamp renders through IcTimestamp, so the
-                    two owner surfaces speak one timestamp voice. The label word
-                    degrades to "first issued" when the client has >1 token. */}
-                <span className="rr-bearer__how">
-                  {b.how} · {b.issuedLabel} <IcTimestamp value={b.issuedAt} />
-                </span>
-                {/* NAV, not a mutation. This opens the owner-tokens page; the
-                    actual revoke ceremony lives there. It previously read
-                    "revoke" in a `rr-rel__revoke` slot — destructive wording and
-                    destructive chrome on a link that only navigates. The name
-                    now matches what the click does. */}
-                <a className="rr-rel__revoke rr-rel__manage" href={b.revokeHref}>
-                  Manage →
-                </a>
-              </div>
-            );
-          })}
-          {bearersOverflow > 0 ? (
-            <a className="rr-link rr-bearer__more" href={tokensHref}>
-              +{bearersOverflow} more owner {bearersOverflow === 1 ? "credential" : "credentials"} →
-            </a>
-          ) : null}
-          <p className="rr-bearer__note">
-            An owner token reads everything — every source, every field, exactly what you see. Keep the list short;
-            revoke anytime.
-          </p>
-        </div>
-      ) : (
-        <p className="rr-stand-empty">
-          No token can act as you. Nothing has full access — only your signed-in owner session reads everything here.
-        </p>
-      )}
-    </section>
+    <Text as="p" className={SECOND_LINE}>
+      {message}{" "}
+      <Link
+        className="text-primary underline-offset-4 hover:underline"
+        href={href}
+      >
+        Try again
+      </Link>
+    </Text>
   );
 }
 
-function RelationshipsBlock({
-  relationships,
-  grantsHref,
-  grantPackages,
-}: {
-  relationships: StandingData["relationships"];
-  grantsHref: string;
-  grantPackages: StandingData["grantPackages"];
-}) {
+function HomeNeedItemRow({ need }: { need: HomeNeedItem }) {
+  const second = need.status && need.source ? (
+    <span data-source-id={need.source.connection_id} data-status-row={need.status.row}>
+      <SourceStatusText status={need.status} />
+    </span>
+  ) : need.detail;
   return (
-    <section className="rr-stand-block">
-      <div className="rr-stand-block__head">
-        <h2 className="rr-stand-block__title">Who can read parts of you</h2>
-        <span className="rr-stand-block__links">
-          {grantPackages ? (
-            <a className="rr-link" href={grantPackages.href}>
-              {grantPackages.count === 1 ? "grant package" : `${grantPackages.count} grant packages`} →
-            </a>
-          ) : null}
-          <a className="rr-link" href={grantsHref}>
-            all grants →
-          </a>
-        </span>
-      </div>
-      {relationships.length > 0 ? (
-        <div className="rr-rel-list">
-          {relationships.map((r) => (
-            <div className="rr-rel" key={r.clientId}>
-              <span className="rr-rel__who">
-                <Monogram name={r.who} />
-                <span>
-                  <span title={r.who}>{r.who}</span>
-                  {r.showClientId ? (
-                    <span className="rr-bearer__client" title={r.clientId}>
-                      {r.clientId}
-                    </span>
-                  ) : null}
-                </span>
-              </span>
-              <span className="rr-rel__reads">
-                {r.reads} · <Endorse status={r.status} />
-              </span>
-              <span className="rr-rel__meta">{r.terms}</span>
-              {/* NAV, not a mutation: opens the grant (or the filtered grants
-                  list when the group has no single subject). The label is
-                  supplied by the view-model and already carries the arrow. */}
-              <a className="rr-rel__revoke rr-rel__manage" href={r.actionHref}>
-                {r.actionLabel}
-              </a>
-            </div>
-          ))}
-        </div>
-      ) : (
-        <p className="rr-stand-empty">No grants are active. No connected app can read this instance yet.</p>
-      )}
-    </section>
-  );
-}
-
-function LatelyBlock({ lately, tracesHref }: { lately: StandingData["lately"]; tracesHref: string }) {
-  return (
-    <section className="rr-stand-block">
-      <div className="rr-stand-block__head">
-        <h2 className="rr-stand-block__title">What's been read</h2>
-        {/* Honest CTA: the overview shows a grouped preview of recent reads and
-            the link lands on the Audit log (itself grouped, with a
-            per-event drill one click further). "audit log →" names the
-            destination; the old "every read →" implied this preview was the
-            exhaustive log, which it is not. */}
-        <a className="rr-link" href={tracesHref}>
-          audit log →
-        </a>
-      </div>
-      {lately.length > 0 ? (
-        <div className="rr-lately">
-          {lately.map((e) => (
-            <div className={["rr-lately__row", e.deny ? "is-deny" : null].filter(Boolean).join(" ")} key={e.id}>
-              <span className="rr-lately__text">
-                <b>{e.text.who}</b> {e.text.rest}
-              </span>
-              <span className="rr-lately__when">{e.when}</span>
-            </div>
-          ))}
-        </div>
-      ) : (
-        <p className="rr-stand-empty">Nothing has been read yet. When an app reads a record, it shows up here.</p>
-      )}
-    </section>
-  );
-}
-
-/**
- * Source attention is projected once by the shared source-work model. The
- * overview shows each row's owner-safe label and next step, while Syncs stays
- * the deeper recovery surface.
- */
-function AttentionBlock({
-  sections,
-  fleetHealth,
-  healthySourceCount,
-  syncsHref,
-}: {
-  sections: StandingData["sourceWorkSections"];
-  fleetHealth: StandingData["fleetHealth"];
-  healthySourceCount: StandingData["healthySourceCount"];
-  syncsHref: string;
-}) {
-  const rowCount = sections.reduce((sum, section) => sum + section.rows.length, 0);
-  return (
-    <section className="rr-stand-block">
-      <h2 className="rr-stand-block__title">Source attention</h2>
-      {healthySourceCount !== null && healthySourceCount > 0 ? (
-        <p className="rr-stand-empty">
-          {healthySourceCount} {healthySourceCount === 1 ? "source is" : "sources are"} healthy and need no action.
-        </p>
-      ) : null}
-      {rowCount > 0 ? (
-        <div className="rr-attn" data-row-count={rowCount}>
-          {sections.map((section) => (
-            <div className="rr-attn__section" key={section.id}>
-              <div className={["rr-attn__section-summary", `is-${section.tone}`].join(" ")}>
-                <span className="rr-attn__section-title">{section.title}</span>
-                <span className="rr-attn__section-count">{section.countLabel}</span>
-              </div>
-              {section.rows.map((row) => (
-                <div className={["rr-attn__row", `is-${section.tone}`].join(" ")} key={row.id}>
-                  <a className="rr-attn__what" href={row.href}>
-                    {row.connectorId ? (
-                      <ConnectorMark spacing="after" connectorId={row.connectorId} name={row.what} />
-                    ) : null}
-                    {row.what}
-                  </a>
-                  <span className="rr-attn__why">{row.why}</span>
-                </div>
-              ))}
-            </div>
-          ))}
-          <a className="rr-link rr-attn__syncs-link" href={syncsHref}>
-            Review in Syncs →
-          </a>
-        </div>
-      ) : (
-        <div className="rr-allclear">
-          <span className="rr-allclear__text">
-            {fleetHealth?.state === "healthy"
-              ? "All assessed sources are healthy."
-              : "No source rows need review here. Source health is still being checked."}
-          </span>
-        </div>
-      )}
-    </section>
-  );
-}
-
-const NOTIFICATIONS_SETUP_COPY: Readonly<Record<StandingData["notificationsSetup"], string>> = {
-  configured:
-    "At least one device is enrolled for alerts on source reconnects, syncs waiting on you, and other owner-action events.",
-  not_configured:
-    "No device is enrolled yet. Enable browser or installed-app alerts for source reconnects, syncs waiting on you, and other owner-action events.",
-  unknown: "Could not check whether any device is enrolled for alerts right now.",
-};
-
-function NotificationsBlock({ href, setup }: { href: string; setup: StandingData["notificationsSetup"] }) {
-  return (
-    <section className="rr-stand-block">
-      <div className="rr-stand-block__head">
-        <h2 className="rr-stand-block__title">Notifications</h2>
-        <a className="rr-link" href={href}>
-          {setup === "configured" ? "manage →" : "setup →"}
-        </a>
-      </div>
-      <p className="rr-stand-empty">{NOTIFICATIONS_SETUP_COPY[setup]}</p>
-    </section>
-  );
-}
-
-export interface StandingOverviewProps {
-  data: StandingData;
-  grantsHref: string;
-  /** Optional banner above the view (e.g. seeded-demo notice). */
-  notice?: string;
-  notificationsHref: string;
-  /** Where "Review in Syncs →" points — the one place attention items are listed in full. */
-  syncsHref: string;
-  tokensHref: string;
-  tracesHref: string;
-}
-
-export function StandingOverview({
-  data,
-  grantsHref,
-  notificationsHref,
-  syncsHref,
-  tokensHref,
-  tracesHref,
-  notice,
-}: StandingOverviewProps) {
-  return (
-    <div className="rr-stand">
-      {notice ? (
-        <div style={{ marginBottom: 4 }}>
-          <Eyebrow>{notice}</Eyebrow>
-        </div>
-      ) : null}
-      <Hero hero={data.hero} />
-      <BearerBlock bearers={data.bearers} bearersOverflow={data.bearersOverflow} tokensHref={tokensHref} />
-      <div className="rr-stand-grid">
-        <RelationshipsBlock
-          grantPackages={data.grantPackages}
-          grantsHref={grantsHref}
-          relationships={data.relationships}
-        />
-        <LatelyBlock lately={data.lately} tracesHref={tracesHref} />
-      </div>
-      <AttentionBlock
-        fleetHealth={data.fleetHealth}
-        healthySourceCount={data.healthySourceCount}
-        sections={data.sourceWorkSections}
-        syncsHref={syncsHref}
+    <NeedListRow>
+      <Row
+        mark={<LogoTile iconId={need.iconId} name={need.name} />}
+        name={need.kind === "approval" ? `${need.name} is asking to read your data` : need.name}
+        second={<>{second}{need.who || need.syncNote ? <span className="rr-g-need-note">{need.who ?? need.syncNote}</span> : null}</>}
       />
-      <NotificationsBlock href={notificationsHref} setup={data.notificationsSetup} />
+      {need.actionLabel ? <NeedActionLink href={need.actionHref} label={need.actionLabel === "Review" ? `Review ${need.name}` : undefined}>{need.actionLabel}</NeedActionLink> : null}
+    </NeedListRow>
+  );
+}
+
+function homeNeedEntry(need: HomeNeedRow): NeedEntry {
+  if (need.kind !== "group") {
+    return { id: need.id, hasAction: Boolean(need.actionLabel), row: <HomeNeedItemRow need={need} /> };
+  }
+  return {
+    id: need.id,
+    kind: need.needKind,
+    name: need.name,
+    names: need.detail,
+    note: need.syncNote,
+    items: need.items.map((item) => ({ id: item.id, row: <HomeNeedItemRow need={item} /> })),
+  };
+}
+
+export function NeedsBlock({ data }: { data: HomeData }) {
+  if (!data.needsVisible) return null;
+
+  return (
+    <NeedsYou entries={data.needs.map(homeNeedEntry)} id="home-needs-heading" label="Needs you">
+      {data.needsError ? <ReadFailure href={data.reloadHref} message="Couldn’t check what needs your attention." /> : null}
+      {data.moreSourceNeeds ? (
+        <Link className="rr-g-second" href={data.sourcesHref}>{data.moreSourceNeeds}</Link>
+      ) : null}
+      {data.needsMore ? (
+        <Link className="rr-g-second" href={data.allAppsHref}>All apps</Link>
+      ) : null}
+    </NeedsYou>
+  );
+}
+
+function DataSourceRow({ source }: { source: HomeSourceRow }) {
+  return <Row href={source.href} name={source.name} mark={<LogoTile iconId={source.source.connector_id} name={source.name} />}
+    second={<span data-source-id={source.source.connection_id} data-status-row={source.status.row}><SourceStatusText status={source.status} /></span>}
+    time={sourceRecordCountLabel(source.source)} />;
+}
+
+function DataSourcesBlock({ data }: { data: HomeData }) {
+  return (
+    <RowGroup label="Data sources" action={data.firstRun || data.noSources ? undefined : <Link href={data.addSourceHref}>Add a data source</Link>}>
+
+      {data.dataSourceError ? <ReadFailure href={data.reloadHref} message="Couldn’t load data sources." /> : null}
+      {!data.dataSourceError && data.dataSources.length > 0 ? (
+        <div>
+          {data.dataSources.map((source) => (
+            <DataSourceRow key={source.id} source={source} />
+          ))}
+        </div>
+      ) : null}
+      {data.sourcesEmptyLine ? (
+        <Text as="p" className={SECOND_LINE}>
+          {data.sourcesEmptyLine}
+        </Text>
+      ) : null}
+      {data.sourceTotalLink ? (
+        <div className="border-border/70 border-t py-3">
+          <Link
+            className="rr-g-text-body text-primary tabular-nums underline-offset-4 hover:underline"
+            href={data.sourcesHref}
+          >
+            {data.sourceTotalLink}
+          </Link>
+        </div>
+      ) : data.showMoreSources ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-border/70 border-t py-3">
+          <Text as="p" className={`${SECOND_LINE} tabular-nums`}>
+            Showing {data.shownSourceCount.toLocaleString("en-US")} of your data sources.
+          </Text>
+          <Link
+            className="rr-g-text-body text-primary underline-offset-4 hover:underline"
+            href={data.sourcesHref}
+          >
+            All data sources
+          </Link>
+        </div>
+      ) : null}
+    </RowGroup>
+  );
+}
+
+/** While something needs the person, the sources list would show a second, different problem list; one line points to it. */
+function SourcesSummary({ data }: { data: HomeData }) {
+  return (
+    <RowGroup label="Data sources">
+      {data.dataSourceError ? (
+        <ReadFailure href={data.reloadHref} message="Couldn't check your data sources." />
+      ) : (
+        <Row href={data.sourcesHref} name={data.partialSourceCount === null
+          ? data.sourcesSummary ?? "All data sources"
+          : `Checked ${data.partialSourceCount.toLocaleString("en-US")} of your data sources.`} />
+      )}
+    </RowGroup>
+  );
+}
+
+function AppRow({ app }: { app: HomeData["apps"][number] }) {
+  return <Row href={app.href} name={app.name} second={[appHomeReadingLine(app.reads, app.lastRead), app.endSoon].filter(Boolean).join(" · ")} />;
+}
+
+/** With data sources and no app, nothing else on Today is the page's main action, so this section's own call is. */
+function leadsWithAssistant(data: HomeData): boolean {
+  return data.appsEmpty && data.shownSourceCount > 0 && !data.needsVisible;
+}
+
+export function AppsBlock({ data }: { data: HomeData }) {
+  const lead = leadsWithAssistant(data);
+  return (
+    <RowGroup label="Apps that can read your data" action={
+      <span className="rr-g-buttons">
+        {data.allTokensLink ? <Link href={data.tokensHref}>Manage full access</Link> : null}
+        {lead ? null : <Link href={data.appsHref}>Connect an app</Link>}
+      </span>
+    }>
+      {lead ? (
+        // The sentence takes the place of AppsPending's line; the primary call goes under it.
+        <div className="rr-g-stack">
+          <p className="rr-g-second">No app can read your data yet.</p>
+          <Link className={buttonClass({ tone: "filled" })} href={data.appsHref}>Connect your assistant</Link>
+        </div>
+      ) : null}
+      {data.apps.slice(0, HOME_APP_LIMIT).map((app) => (
+        <AppRow app={app} key={app.id} />
+      ))}
+      {data.allAppsLink ? (
+        <Link className={`${SECOND_LINE} block py-3`} href={data.allAppsHref}>
+          {data.allAppsLink}
+        </Link>
+      ) : null}
+      {data.activeTokenCount > 0 ? (
+        // Lead decision (home-pictures 7): a quiet line under the apps, not set like an app name.
+        <Link
+          className={`${SECOND_LINE} block py-3 tabular-nums underline underline-offset-4 hover:text-foreground   `}
+          href={data.allAppsHref}
+        >
+          {homeFullAccessLine(data.activeTokenCount)}
+        </Link>
+      ) : null}
+      {data.appsEmpty && !lead ? (
+        <Text as="p" className={`${SECOND_LINE} py-3`}>
+          No app can read your data yet.
+        </Text>
+      ) : null}
+      {data.appError ? <ReadFailure href={data.reloadHref} message="Couldn’t check app access." /> : null}
+    </RowGroup>
+  );
+}
+
+/** The Apps section's place while its reads run: same heading, final height, no statement about apps. */
+export function AppsPending({ appsHref }: { appsHref: string }) {
+  return (
+    <div aria-busy="true" className="rr-home-apps__pending">
+      <RowGroup label="Apps that can read your data" action={<span className="rr-g-buttons"><Link href={appsHref}>Connect an app</Link></span>}>
+        <div className="rr-g-stack"><p className="rr-g-second">Checking app access…</p></div>
+      </RowGroup>
     </div>
+  );
+}
+
+export function StandingOverview({ data, notice, records = [], recordsSlot, appsSlot, recordsFailed = false, hiddenTodayKinds = [], todayChoicesUnavailable = false, kindSentences, now = Date.now(), sources = [], timezoneOffset = null }: { data: HomeData; notice?: string; records?: ExplorerFeedEntry[]; recordsSlot?: ReactNode; appsSlot?: ReactNode; recordsFailed?: boolean; hiddenTodayKinds?: readonly { connectionId: string; stream: string }[]; todayChoicesUnavailable?: boolean; kindSentences?: ReadonlyMap<string, string>; now?: number; sources?: HistorySource[]; timezoneOffset?: number | null }) {
+  if (data.serverUnreachable) {
+    return <ListPage title="Today">
+      <ReadFailure href={data.reloadHref} message="Home couldn’t load because DataConnect couldn’t reach your server." />
+    </ListPage>;
+  }
+  // Today leads with the next setup action and what it does. Once setup is complete,
+  // show what needs attention, recent records, data sources, then app access.
+  const addSourceFirst = data.firstRun || data.noSources;
+  // Apps may arrive after the first paint, so the page's head never leads with them: the Apps section's own call does.
+  const nextStep = addSourceFirst ? { href: data.addSourceHref, label: "Add a data source" } : undefined;
+
+  return (
+    <ListPage
+      action={nextStep ? (
+        <Link className={buttonClass({ tone: "filled" })} href={nextStep.href}>{nextStep.label}</Link>
+      ) : undefined}
+      summary={addSourceFirst ? "Nothing needs you · No data sources yet" : [data.title, data.subtitle].filter(Boolean).join(" · ")}
+      title="Today"
+    >
+      {notice ? <p className="rr-g-second">{notice}</p> : null}
+      {data.warning ? <PageWarning href={data.deploymentHref} /> : null}
+      {data.summaryError ? <ReadFailure href={data.reloadHref} message="Couldn’t load the Home summary." /> : null}
+      <div className="rr-g-split">
+        <div className="min-w-0">
+          <NeedsBlock data={data} />
+          {todayChoicesUnavailable ? <RowGroup><p className="rr-g-group__note">Couldn't load your Today choices.</p></RowGroup> : null}
+          {todayChoicesUnavailable || addSourceFirst ? null : recordsSlot ?? <NewRecords entries={records} failed={recordsFailed} hiddenKinds={hiddenTodayKinds} kindSentences={kindSentences} now={now} sources={sources} timezoneOffset={timezoneOffset} />}
+          {data.needsVisible ? <SourcesSummary data={data} /> : <DataSourcesBlock data={data} />}
+        </div>
+        <div className="min-w-0">
+          {appsSlot ?? <AppsBlock data={data} />}
+        </div>
+      </div>
+    </ListPage>
   );
 }

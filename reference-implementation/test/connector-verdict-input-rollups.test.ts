@@ -10,6 +10,7 @@ import {
   type CollectionReportEntryLike,
   type ManifestStreamLike,
   streamPriority,
+  synthesizeConnectorVerdict,
 } from "../runtime/connector-verdict-input.ts";
 
 // Mutation-killing tests for the PURE per-stream rollup projection helpers in
@@ -264,4 +265,77 @@ test("buildProgressEvidence: preserves an explicit observed_at and null facts (n
   assert.equal(ev.retained_records, null);
   assert.equal(ev.records_committed_last_run, null);
   assert.equal(ev.mode, "deferred");
+});
+
+// --------------------------------------------------------------------------
+// gap_reason — why a resumable stream is missing data
+// --------------------------------------------------------------------------
+
+function resumableVerdict(latestGapReasons: readonly { reason: string | null; stream: string }[]) {
+  return synthesizeConnectorVerdict({
+    snapshot: { ...snap({ coverage: "partial" }), forward_disposition: "resumable", state: "degraded" },
+    report: [entry({ collected: 0, considered: 1, coverage_condition: "partial", pending_detail_gaps: 1, stream: "messages" })],
+    manifestStreams: [{ name: "messages" }],
+    latestGapReasons,
+    refresh: null,
+    progress: null,
+  });
+}
+
+test("a resumable stream carries the reason code recorded on its latest pending gap", () => {
+  const verdict = resumableVerdict([{ reason: "temporary_unavailable", stream: "messages" }]);
+  const row = verdict.streams.find((stream) => stream.stream_id === "messages");
+  assert.equal(row?.gap_reason, "temporary_unavailable");
+});
+
+test("a reason from another stream is not shown on this stream", () => {
+  const verdict = resumableVerdict([{ reason: "rate_limited", stream: "other" }]);
+  const row = verdict.streams.find((stream) => stream.stream_id === "messages");
+  assert.ok(row, "the stream row exists");
+  assert.equal("gap_reason" in row, false);
+});
+
+test("a gap reason outside the retried-by-runtime classes adds no gap_reason field", () => {
+  const verdict = resumableVerdict([{ reason: "account_1234567890", stream: "messages" }]);
+  const row = verdict.streams.find((stream) => stream.stream_id === "messages");
+  assert.ok(row, "the stream row exists");
+  assert.equal("gap_reason" in row, false);
+});
+
+test("a source in a bad state whose latest gap records no reason adds no gap_reason (the state is never read as a reason)", () => {
+  const verdict = synthesizeConnectorVerdict({
+    // Every state hint points at a rate limit; the gap itself records none.
+    snapshot: {
+      ...snap({ attention: "open", coverage: "partial" }),
+      forward_disposition: "resumable",
+      next_attempt_at: "2026-09-30T12:00:00.000Z",
+      reason_code: "rate_limited",
+      state: "degraded",
+    },
+    report: [entry({ collected: 0, considered: 1, coverage_condition: "partial", pending_detail_gaps: 1, stream: "messages", skipped: { reason: "rate_limited" } } as never)],
+    manifestStreams: [{ name: "messages" }],
+    latestGapReasons: [{ reason: null, stream: "messages" }],
+    refresh: null,
+    progress: null,
+  });
+  const row = verdict.streams.find((stream) => stream.stream_id === "messages");
+  assert.ok(row, "the stream row exists");
+  assert.equal("gap_reason" in row, false);
+});
+
+test("a reason DataConnect does not retry by itself is not shown as the gap's reason", () => {
+  for (const reason of ["auth_failure", "gone", "permanent_forbidden", "quarantined", "user_disabled", "source_unrepresentable"]) {
+    const verdict = resumableVerdict([{ reason, stream: "messages" }]);
+    const row = verdict.streams.find((stream) => stream.stream_id === "messages");
+    assert.ok(row, "the stream row exists");
+    assert.equal("gap_reason" in row, false, reason);
+  }
+});
+
+test("every reason DataConnect retries by itself reaches gap_reason as its recorded code", () => {
+  for (const reason of ["rate_limited", "upstream_pressure", "run_cap_deferred", "retry_exhausted", "temporary_unavailable"]) {
+    const verdict = resumableVerdict([{ reason, stream: "messages" }]);
+    const row = verdict.streams.find((stream) => stream.stream_id === "messages");
+    assert.equal(row?.gap_reason, reason, reason);
+  }
 });

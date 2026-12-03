@@ -24,8 +24,9 @@ import pg from "pg";
 import { postgresListExistingSemanticKeysForRecords } from "../server/postgres-search.ts";
 import { bootstrapPostgresSchema, closePostgresStorage, initPostgresStorage } from "../server/postgres-storage.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 
 const CONNECTOR_ID = "claude-code";
 const CONNECTOR_INSTANCE_ID = "cin_bounded_keys_test";

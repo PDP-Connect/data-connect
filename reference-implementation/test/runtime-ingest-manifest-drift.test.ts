@@ -16,12 +16,14 @@
 // WITH the drift stream to runConnector (so the runtime validates it into START
 // scope). No mocks of the ingest path.
 
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { isTransientManifestDriftIngestFailure, loadSyncState, runConnector } from "../runtime/index.ts";
+import { isTransientManifestDriftIngestFailure, loadSyncState } from "../runtime/index.ts";
+import { runConnector } from "./helpers/run-bundled-connector.ts";
 import { getConnectorManifest } from "../server/auth.ts";
 import { startServer } from "../server/index.ts";
 import { closePostgresStorage, getStorageBackendKind } from "../server/postgres-storage.ts";
@@ -245,7 +247,7 @@ function plainStream(name: string) {
 type DriftChildState = Record<string, { cursor?: string } | undefined> | null;
 
 type DriftBackend = "postgres" | "sqlite";
-const POSTGRES_URL = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 
 // The Postgres variant of a drift test runs only when the repo's dedicated
 // Postgres test listener is configured, like the other Postgres-backed tests.

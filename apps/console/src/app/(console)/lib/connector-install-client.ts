@@ -9,6 +9,8 @@
  * connector instance source binding.
  */
 
+import { ADD_RELEASE_CHANGED } from "../../../../../../reference-implementation/server/connector-install/add-install-policy.ts";
+import { SOURCE_IDENTITY_COLLISION, SOURCE_IDENTITY_REFUSED } from "../../../../../../reference-implementation/server/connector-install/source-identity-refusal.ts";
 import {
   ConnectorInstallContractError,
   type ConnectorInstallCatalogEntry,
@@ -28,6 +30,7 @@ import {
 import { describeErrorText } from "./describe-error.ts";
 import {
   isConnectorInstallRouteUnavailableError,
+  isRegistryUnreachableCatalogError,
   isTransientConnectorInstallCatalogError,
 } from "./connector-install-transient.ts";
 import {
@@ -37,6 +40,16 @@ import {
   ResourceServerHttpError,
 } from "./owner-token.ts";
 import { verifyDashboardSession } from "./verify-session.ts";
+import { refErrorCode } from "./static-secret-refusal.ts";
+
+export class ConnectorDownloadError extends ResourceServerHttpError {}
+export class ConnectorAddReleaseChangedError extends ResourceServerHttpError {}
+/** The server refused the update: the source still retains its older identity. A retry gets the same answer. */
+export class ConnectorUpdateSourceIdentityError extends ResourceServerHttpError {}
+/** The server refused the update: its identity conflicts with a current one. A retry gets the same answer. */
+export class ConnectorUpdateSourceCollisionError extends ResourceServerHttpError {}
+const ADD_INSTALL_PATH = "/v1/owner/connector-install/install-for-add";
+const UPDATE_PATH = "/v1/owner/connector-install/update";
 
 async function connectorInstallFetch(path: string, init: RequestInit = {}): Promise<unknown> {
   await verifyDashboardSession();
@@ -60,11 +73,23 @@ async function connectorInstallFetch(path: string, init: RequestInit = {}): Prom
   }
   if (!response.ok) {
     const body = await response.text();
-    throw new ResourceServerHttpError(
-      path,
-      response.status,
-      describeErrorText(body, `connector install request failed (${response.status})`)
-    );
+    const message = describeErrorText(body, `connector install request failed (${response.status})`);
+    if (path === ADD_INSTALL_PATH) {
+      const code = refErrorCode(body);
+      if (response.status === 503 && code === "registry_unreachable") {
+        throw new ConnectorDownloadError(path, response.status, message);
+      }
+      if (response.status === 409 && code === ADD_RELEASE_CHANGED) {
+        throw new ConnectorAddReleaseChangedError(path, response.status, message);
+      }
+    }
+    // Only these two codes carry the documented rollback. Any other 409 stays an ordinary failure.
+    if (path === UPDATE_PATH && response.status === 409) {
+      const code = refErrorCode(body);
+      if (code === SOURCE_IDENTITY_REFUSED) throw new ConnectorUpdateSourceIdentityError(path, response.status, message);
+      if (code === SOURCE_IDENTITY_COLLISION) throw new ConnectorUpdateSourceCollisionError(path, response.status, message);
+    }
+    throw new ResourceServerHttpError(path, response.status, message);
   }
   return response.json();
 }
@@ -75,11 +100,22 @@ function warnSkippedCatalogEntries(skipped: number): void {
   }
 }
 
-async function fetchInstallCatalog(): Promise<{ entries: ConnectorInstallCatalogEntry[]; skipped: number }> {
-  const payload = await connectorInstallFetch("/v1/owner/connector-install/catalog");
+async function fetchInstallCatalog(boundedCatalog: boolean, retryToken?: string): Promise<{
+  entries: ConnectorInstallCatalogEntry[];
+  fetchedAt: string | null;
+  fresh: boolean;
+  loading?: true;
+  setupAvailability?: ConnectorInstallSnapshot["setupAvailability"];
+  skipped: number;
+}> {
+  const params = new URLSearchParams();
+  if (boundedCatalog) { params.set("bounded", "1"); }
+  if (retryToken) { params.set("retry", retryToken); }
+  const query = params.toString();
+  const payload = await connectorInstallFetch(`/v1/owner/connector-install/catalog${query ? `?${query}` : ""}`);
   const parsed = parseConnectorInstallCatalogResponse(payload);
   warnSkippedCatalogEntries(parsed.skipped);
-  return { entries: [...parsed.data], skipped: parsed.skipped };
+  return { entries: [...parsed.data], fetchedAt: parsed.fetchedAt, fresh: parsed.fresh, loading: parsed.loading, setupAvailability: parsed.setupAvailability, skipped: parsed.skipped };
 }
 
 async function fetchInstallStatus(): Promise<{ entries: ConnectorInstallStatus[]; skipped: number }> {
@@ -95,10 +131,6 @@ async function fetchInstallStatus(): Promise<{ entries: ConnectorInstallStatus[]
     );
   }
   return { entries: [...parsed.data], skipped: 0 };
-}
-
-export async function listConnectorInstallCatalog(): Promise<ConnectorInstallCatalogEntry[]> {
-  return (await fetchInstallCatalog()).entries;
 }
 
 export async function listConnectorInstallStatus(): Promise<ConnectorInstallStatus[]> {
@@ -126,9 +158,11 @@ export async function getConnectorReadiness(connectorId: string): Promise<Connec
  * One read of the three install facts, or `null` when the server predates the
  * install route family (the page then shows no package facts at all).
  */
-export async function getConnectorInstallSnapshot(): Promise<ConnectorInstallSnapshot | null> {
+export async function getConnectorInstallSnapshot(
+  { boundedCatalog = false, retryToken }: { boundedCatalog?: boolean; retryToken?: string } = {}
+): Promise<ConnectorInstallSnapshot | null> {
   try {
-    return await readConnectorInstallSnapshot();
+    return await readConnectorInstallSnapshot(boundedCatalog, retryToken);
   } catch (err) {
     if (isConnectorInstallRouteUnavailableError(err)) {
       return null;
@@ -137,15 +171,21 @@ export async function getConnectorInstallSnapshot(): Promise<ConnectorInstallSna
   }
 }
 
-async function readConnectorInstallSnapshot(): Promise<ConnectorInstallSnapshot> {
+async function readConnectorInstallSnapshot(boundedCatalog: boolean, retryToken?: string): Promise<ConnectorInstallSnapshot> {
   let catalogUnavailableReason: ConnectorInstallSnapshot["catalogUnavailableReason"];
   // Settle every leg before judging any of them, so the outcome does not
   // depend on which route answers first.
   const [catalogLeg, statusLeg, localSourcesLeg] = await Promise.allSettled([
-    fetchInstallCatalog().catch((err: unknown) => {
+    fetchInstallCatalog(boundedCatalog, retryToken).catch((err: unknown) => {
       if (isTransientConnectorInstallCatalogError(err)) {
         catalogUnavailableReason = "transient_busy";
-        return { entries: [], skipped: 0 };
+        return { entries: [], fetchedAt: null, fresh: false, loading: undefined, setupAvailability: undefined, skipped: 0 };
+      }
+      // Offline with no kept list: the services already on this computer
+      // still list, so this leg does not decide the page.
+      if (isRegistryUnreachableCatalogError(err)) {
+        catalogUnavailableReason = "registry_unreachable";
+        return { entries: [], fetchedAt: null, fresh: false, loading: undefined, setupAvailability: undefined, skipped: 0 };
       }
       return Promise.reject(err);
     }),
@@ -173,8 +213,11 @@ async function readConnectorInstallSnapshot(): Promise<ConnectorInstallSnapshot>
   const skippedEntries = catalog.skipped + status.skipped;
   return {
     catalog: catalog.entries,
+    ...(catalog.loading ? { catalogLoading: true } : {}),
+    ...(catalog.fresh ? {} : { catalogNotFresh: { fetchedAt: catalog.fetchedAt } }),
     ...(catalogUnavailableReason ? { catalogUnavailableReason } : {}),
     localSources: localSourcesLeg.value,
+    ...(catalog.setupAvailability ? { setupAvailability: catalog.setupAvailability } : {}),
     ...(skippedEntries > 0 ? { skippedEntries } : {}),
     status: status.entries,
   };
@@ -197,8 +240,8 @@ function parseLocalSourceRecord(payload: unknown, operation: "add" | "reload"): 
   return source;
 }
 
-export async function installConnector(input: InstallConnectorInput): Promise<ConnectorInstallStatus> {
-  const payload = await connectorInstallFetch("/v1/owner/connector-install/install", {
+export async function installConnectorForAdd(input: InstallConnectorInput): Promise<ConnectorInstallStatus> {
+  const payload = await connectorInstallFetch(ADD_INSTALL_PATH, {
     body: JSON.stringify({
       connector_id: input.connectorId,
       digest: input.digest,
@@ -209,7 +252,7 @@ export async function installConnector(input: InstallConnectorInput): Promise<Co
 }
 
 export async function updateConnector(connectorId: string): Promise<ConnectorInstallStatus> {
-  const payload = await connectorInstallFetch("/v1/owner/connector-install/update", {
+  const payload = await connectorInstallFetch(UPDATE_PATH, {
     body: JSON.stringify({ connector_id: connectorId }),
     method: "POST",
   });

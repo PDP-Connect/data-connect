@@ -1,0 +1,56 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import assert from "node:assert/strict";
+import test from "node:test";
+import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { addSourceBlockCopy, browserSetupBlock } from "./connect-copy.ts";
+import { CannotBeAddedHere, ConnectTask } from "./connect-parts.tsx";
+
+Object.assign(globalThis, { React });
+
+test("a service with a blocked browser shows one reason and a way back to the picker", () => {
+  const html = renderToStaticMarkup(<CannotBeAddedHere block={browserSetupBlock("Example", "host_requirement_unmet")} connectorKey="example" name="Example" />);
+  assert.match(html, /<h1[^>]*>.*Example/);
+  assert.match(html, /This server can&#x27;t open the browser Example needs\./);
+  assert.match(html, /href="\/sources\/add"[^>]*>Choose another service/);
+  assert.doesNotMatch(html, />Check again</);
+});
+
+test("an unchecked service gives one verdict with a real check action", () => {
+  const html = renderToStaticMarkup(
+    <AppRouterContext.Provider value={{ refresh() {} } as never}>
+      <CannotBeAddedHere block={addSourceBlockCopy("Example (browser session)", "unchecked")} connectorKey="example" name="Example (browser session)" />
+    </AppRouterContext.Provider>,
+  );
+  assert.match(html, /Couldn&#x27;t check whether Example can be added\./);
+  assert.doesNotMatch(html, /browser session/);
+  assert.match(html, /<button[^>]*>Check again<\/button>/);
+});
+
+test("a browser setup waiting for the catalog shows progress and starts without a retry click", () => {
+  const html = renderToStaticMarkup(
+    <AppRouterContext.Provider value={{ refresh() {} } as never}>
+      <CannotBeAddedHere block={browserSetupBlock("Example", "catalog_loading")} connectorKey="example" name="Example" />
+    </AppRouterContext.Provider>,
+  );
+  assert.match(html, /role="status">Checking whether Example can be added…/);
+  assert.doesNotMatch(html, /Couldn&#x27;t check|>Check again</);
+});
+
+test("the trail of a Connect page ends with the page itself", () => {
+  const html = renderToStaticMarkup(<ConnectTask connectorKey="steam" icon={null} name="Steam" />);
+  const trail = html.match(/<nav[^>]*>[\s\S]*?<\/nav>/)?.[0] ?? "";
+  assert.match(trail, /Add a data source<\/a>/);
+  assert.match(trail, /Connect Steam<\/span>/);
+});
+
+test("unavailable sign-in options show retry instead of an incomplete form", async () => {
+  const { SignInConnectBody } = await import("./connect-bodies.tsx");
+  const html = renderToStaticMarkup(<SignInConnectBody canConnect capture={null} captureUnavailable service={{ accounts: [], connectorKey: "github", icon: null, name: "GitHub", tier: null }} />);
+  assert.match(html, /Sign-in options could not be loaded/);
+  assert.match(html, /Try again/);
+  assert.doesNotMatch(html, /<form/);
+});

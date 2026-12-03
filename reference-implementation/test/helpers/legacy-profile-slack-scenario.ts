@@ -219,6 +219,13 @@ const withoutClock = (state: Row | undefined) => {
 };
 
 const sorted = (values: Iterable<string>) => [...values].sort();
+const registerSlackWithRetainedSource = (manifest: Row) => {
+	const source = manifest.source as Row;
+	return registerConnector({
+		...manifest,
+		source: { ...source, id: "https://registry.pdpp.dev/connectors/slack" },
+	} as never);
+};
 
 /**
  * 0.6.0 registration + 0.6.0 emitter -> register 0.7.1 + 0.7.1 emitter, both compiled, both run
@@ -230,7 +237,7 @@ export async function assertCompiledSlackUpgrade(
 ): Promise<void> {
 	const dir = scratchDir();
 	mkdirSync(dir, { recursive: true });
-	const harness = createSlackRunHarness(dir, registerConnector as never);
+	const harness = createSlackRunHarness(dir, registerSlackWithRetainedSource as never);
 	const report: Record<string, unknown> = {};
 	try {
 		await withLegacyServer(
@@ -304,17 +311,18 @@ export async function assertCompiledSlackUpgrade(
 				);
 
 				// ---- step 1: register the 0.7.1 manifest. No 0.7.1 code has run yet. ----
+				const updatedManifest = JSON.parse(readFileSync(
+					join(SLACK_PROFILE_FIXTURES, "..", "..", "legacy-upgrade", "slack-0.7.1.json"),
+					"utf8",
+				)) as Row;
+				// This path proves data preservation after the identity is adopted. The verified package
+				// move from the server projection is covered by connector-source-identity-move.test.ts.
+				updatedManifest.source = {
+					...(updatedManifest.source as Row),
+					id: "https://registry.pdpp.dev/connectors/slack",
+				};
 				const registered = await fetchJson(`${urls.asUrl}/connectors`, {
-					body: readFileSync(
-						join(
-							SLACK_PROFILE_FIXTURES,
-							"..",
-							"..",
-							"legacy-upgrade",
-							"slack-0.7.1.json",
-						),
-						"utf8",
-					),
+					body: JSON.stringify(updatedManifest),
 					headers: { "Content-Type": "application/json" },
 					method: "POST",
 				});
@@ -574,6 +582,10 @@ export async function assertCompiledSlackUpgrade(
 				const mw = "channel_memberships grant WITHOUT fetched_at";
 				const w = "workspace grant WITH fetched_at";
 				const ww = "workspace grant WITHOUT fetched_at";
+				const expectedReadableFields = {
+					[m]: "id, channel_id, user_id",
+					[w]: "id, name",
+				} as const;
 				const NO = "no fields param";
 				const EXPLICIT = "fields=id,fetched_at";
 				const rowsOf = (read: GrantRead | undefined) =>
@@ -621,7 +633,7 @@ export async function assertCompiledSlackUpgrade(
 							`${stage} ${label}`,
 						);
 					}
-					for (const label of [m, w]) {
+					for (const label of [m, w] as const) {
 						if (isRegistered) {
 							assert.equal(
 								reads[label]?.[EXPLICIT]?.status,
@@ -630,7 +642,7 @@ export async function assertCompiledSlackUpgrade(
 							);
 							assert.deepEqual(reads[label]?.[EXPLICIT]?.body, {
 								code: "unknown_field",
-								message: "Unknown field: fetched_at",
+								message: `Unknown field: fetched_at. This stream's readable fields: ${expectedReadableFields[label]}. Use only these names, spelled exactly as printed after "fields=" in the schema result; parameter names such as sort, expand or limit are not fields.`,
 							});
 						} else {
 							assert.equal(

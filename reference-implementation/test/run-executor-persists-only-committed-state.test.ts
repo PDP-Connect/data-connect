@@ -22,6 +22,7 @@ import { projectRunAutomationPolicy } from "../runtime/run-automation-policy.ts"
 import { createRunExecutor, type RunExecutorRuntimeState } from "../runtime/scheduler/run-executor.ts";
 import type { ConnectorSchedule } from "../runtime/scheduler-domain-types.ts";
 import { closeDb, initDb } from "../server/db.ts";
+import { bundledLaunchAdmission } from "./helpers/bundled-launch-admission.ts";
 
 const CONNECTOR_ID = "https://registry.pdpp.dev/connectors/persists-only-committed-state";
 const CONNECTOR_INSTANCE_ID = "cin_persists_only_committed_state";
@@ -80,6 +81,7 @@ test("a succeeded scheduled run does not persist a cursor the runtime withheld",
     const runtime = freshRuntime();
     const persisted: unknown[] = [];
     const { launchRun } = createRunExecutor({
+      admitLaunch: bundledLaunchAdmission,
       admitRunConnection: async ({ connectorId, connectorInstanceId, ownerSubjectId }) => ({
         connectorId,
         connectorInstanceId: connectorInstanceId ?? CONNECTOR_INSTANCE_ID,

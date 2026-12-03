@@ -35,7 +35,7 @@ import { join } from "node:path";
 import type { TestContext } from "node:test";
 import test from "node:test";
 import type { RuntimeRunConnectorResult } from "../runtime/index.ts";
-import { runConnector } from "../runtime/index.ts";
+import { runConnector } from "./helpers/run-bundled-connector.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../server/owner-auth.ts";
 import { makeDefaultAccountConnectorInstanceId } from "../server/stores/connector-instance-store.ts";
@@ -238,6 +238,15 @@ async function runCancelScenario(
   { doneOnSigterm, ignoreSigterm, runId }: { doneOnSigterm?: boolean; ignoreSigterm: boolean; runId: string }
 ) {
   freshDb(t);
+  if (!ignoreSigterm) {
+    // The runtime escalates to SIGKILL on its own 250 ms timer if the child has
+    // not exited. A graceful scenario is about the child exiting on SIGTERM, not
+    // about how fast the host lets it: freeze the timer, never tick it, so
+    // the run ends on the child's own exit (the event this scenario asserts) and
+    // a loaded host cannot turn `owner_cancelled` into `owner_cancel_forced`.
+    // Nothing else in this scenario waits on setTimeout.
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+  }
   const { server, requests, ingested } = startMockRs();
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const address = server.address();

@@ -275,6 +275,13 @@ export interface VerdictStreamRow {
   readonly considered: number | null;
   readonly coverage: CoverageAxis;
   readonly disposition: ForwardDisposition;
+  /**
+   * Why a resumable stream is missing data: the reason code recorded on its
+   * latest pending gap, only for a reason DataConnect retries by itself.
+   * Absent otherwise, so its presence is the flag. The owner's words for it
+   * are the console's, not the wire's.
+   */
+  readonly gap_reason?: string;
   /** Owner-facing per-stream sentence; never claims resumed collection if terminal. */
   readonly statement: string;
   readonly stream_id: string;
@@ -396,6 +403,8 @@ export interface StreamRollup {
   readonly collected: number | null;
   readonly considered: number | null;
   readonly coverage: CoverageAxis;
+  /** Reason code of the stream's latest pending retryable gap, when one is stored. */
+  readonly gap_reason?: string | null;
   /** Whether the stream's outstanding gap is recoverable by an ordinary future run. */
   readonly gap_retryable: boolean;
   /** Manifest stream priority. `required` streams weight the worst-wins rollup. */
@@ -1997,7 +2006,7 @@ function buildRequiredActions(
     actions.push({
       affects: [],
       audience: "owner",
-      cta: "Refresh now",
+      cta: "Sync now",
       kind: "refresh_now",
       satisfied_when: { kind: "confirming_run_succeeded" },
       surface: { kind: "runtime_retry" },
@@ -2430,12 +2439,12 @@ function buildForwardStatement(
   if (primary && primary.audience === "owner") {
     switch (primary.kind) {
       case "reauth":
-        return "Reconnect this account and collection resumes.";
+        return "Reconnect this account to sync again.";
       case "add_info":
         if (primary.remediation?.kind === "local_collector_recovery") {
           return primary.remediation.summary;
         }
-        return "Complete the requested action and collection resumes.";
+        return "Finish this step to sync again.";
       case "refresh_now":
         return "Run a refresh to bring this up to date.";
       case "retry_gap":
@@ -2657,12 +2666,14 @@ function buildStreamRows(
       stream.collected !== null && stream.considered !== null
         ? Math.min(stream.collected, stream.considered)
         : stream.collected;
+    const gapReason = disposition === "resumable" ? stream.gap_reason : null;
     return {
       action_ref: actionRefFor(stream, disposition, actions),
       collected,
       considered: stream.considered,
       coverage: stream.coverage,
       disposition,
+      ...(gapReason ? { gap_reason: gapReason } : {}),
       statement:
         stream.reported_collected === true && disposition === "complete"
           ? "The connector reports it collected this."

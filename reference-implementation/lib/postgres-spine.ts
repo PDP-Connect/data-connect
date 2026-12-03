@@ -9,13 +9,82 @@
 
 import { createHash, randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
-
-import { postgresQuery, withPostgresTransaction } from "../server/postgres-storage.ts";
+import { postgresQuery, postgresQueryWithoutJit, withPostgresTransaction } from "../server/postgres-storage.ts";
 import {
   isRunHistoryRelevantEventType,
   type RunHistorySpineEvent,
   writePostgresRunHistoryForSpineEvent,
 } from "../server/stores/run-history-writer.ts";
+import {
+  type AppAccess,
+  type AppAccessEventRow,
+  type AppAccessGrantRow,
+  type AppAccessInstanceRow,
+  type AppAccessMemberRow,
+  attachGrantLastReads,
+  projectAppAccess,
+} from "./app-access.ts";
+import { readAppReadingProjection } from "./app-history.ts";
+
+export const APP_ACCESS_EVENTS_SQL = `SELECT g.grant_id, e.connector_instance_id,
+  NULL::text AS last_read_at,
+  MAX(CASE WHEN e.event_type = 'grant.revoked' THEN e.occurred_at END) AS revoked_at,
+  COUNT(*) FILTER (WHERE e.event_type = 'disclosure.served' AND e.occurred_at >= $2 AND e.occurred_at <= $3) AS reads_last_7_days
+  FROM spine_events e JOIN grants g ON e.grant_id = g.grant_id
+  WHERE g.subject_id = $1 AND e.event_type IN ('disclosure.served', 'grant.revoked')
+  GROUP BY g.grant_id, e.connector_instance_id`;
+
+export async function postgresListAppAccess(
+  subjectId: string,
+  now = new Date().toISOString(),
+  suppliedQuery?: typeof postgresQuery
+): Promise<AppAccess[]> {
+  const since = new Date(Date.parse(now) - 7 * 86_400_000).toISOString();
+  // The event counts and the reading projection aggregate every served event; JIT only adds compile time to them
+  // (see readAppReadingProjection). A caller-supplied `query` is used as given, even when it is `postgresQuery`
+  // itself: the default is chosen by the argument being absent, not by what it equals.
+  const query = suppliedQuery ?? postgresQuery;
+  const queryEvents = suppliedQuery ? suppliedQuery<AppAccessEventRow> : postgresQueryWithoutJit<AppAccessEventRow>;
+  const [grants, events, members, instances, connections, reading] = await Promise.all([
+    query<AppAccessGrantRow>(
+      `SELECT g.grant_id, g.client_id, g.status, g.issued_at, g.expires_at,
+      g.grant_json, g.storage_binding_json, g.trust_signal_json, c.metadata_json
+      FROM grants g LEFT JOIN oauth_clients c ON c.client_id = g.client_id WHERE g.subject_id = $1`,
+      [subjectId]
+    ),
+    queryEvents(APP_ACCESS_EVENTS_SQL, [subjectId, since, now]),
+    query<AppAccessMemberRow>(
+      `SELECT m.grant_id, m.package_id, p.package_json, p.created_at FROM grant_package_members m
+      JOIN grants g ON g.grant_id = m.grant_id
+      JOIN grant_packages p ON p.package_id = m.package_id AND p.subject_id = g.subject_id AND p.client_id = g.client_id
+      WHERE g.subject_id = $1`,
+      [subjectId]
+    ),
+    query<AppAccessInstanceRow>(
+      `SELECT client_id, handle, internal_id FROM pairwise_identity_handles
+      WHERE subject_id = $1 AND kind = 'instance'`,
+      [subjectId]
+    ),
+    query<{ connector_id: string; connector_instance_id: string }>(
+      "SELECT connector_id, connector_instance_id FROM connector_instances WHERE owner_subject_id = $1",
+      [subjectId]
+    ),
+    readAppReadingProjection(
+      subjectId,
+      { first: "0001-01-01", last: "9999-12-30", offset: 0 },
+      "postgres",
+      suppliedQuery ? async (sql, values) => suppliedQuery(sql, values) : undefined
+    ),
+  ]);
+  return projectAppAccess(
+    grants.rows,
+    attachGrantLastReads(events.rows, reading.grants),
+    members.rows,
+    instances.rows,
+    now,
+    connections.rows
+  );
+}
 
 /**
  * Shared by both spine append backends and auth event builders. Keep full
@@ -43,9 +112,8 @@ export function normalizeDeviceAuditFields(
   if (objectType !== "pending_consent" && objectType !== "owner_device_auth") {
     return { data, object_id: objectId };
   }
-  const safeData = data && typeof data === "object" && !Array.isArray(data)
-    ? { ...(data as Record<string, unknown>) }
-    : {};
+  const safeData =
+    data && typeof data === "object" && !Array.isArray(data) ? { ...(data as Record<string, unknown>) } : {};
   delete safeData.user_code;
   return { data: safeData, object_id: deriveDeviceAuditId(objectId) };
 }
@@ -254,12 +322,6 @@ interface CorrelationAggregateRow extends SummaryAggregate {
   readonly first_at: string;
   readonly id: string;
   readonly last_at: string;
-}
-
-interface RecentCorrelationRow {
-  readonly event_seq: number | null;
-  readonly id: string | null;
-  readonly occurred_at: string;
 }
 
 interface LifecycleEventRow {
@@ -609,7 +671,6 @@ const RUN_TERMINAL_EVENT_TYPE_LIST = [...RUN_TERMINAL_EVENT_TYPES];
 const SUMMARY_EVENT_HEAD_LIMIT = 5000;
 const SUMMARY_EVENT_TAIL_LIMIT = 200;
 const RECENT_CORRELATION_SCAN_CHUNK = 1000;
-const RECENT_CORRELATION_SCAN_FALLBACK_AFTER = 100_000;
 
 async function hasPostgresActiveRunLease(runId: string | null): Promise<boolean> {
   if (!runId) {
@@ -780,17 +841,21 @@ async function projectSummaryStatus(id: string, events: SpineEventRecord[]): Pro
     return terminalStatus;
   }
 
-  const hasRunStarted = events.some((event) => event.event_type === "run.started");
-  if (hasRunStarted) {
-    // Pass 2 (fallback): no run-terminal event yet. A started run is only
-    // in progress while controller_active_runs still carries its lease;
-    // otherwise it is an orphan and must not keep owner surfaces live.
-    // Non-run correlations still use the most recent non-"unknown" status.
-    const runId = events.find((event) => event.run_id)?.run_id || id || null;
-    return (await hasPostgresActiveRunLease(runId)) ? "in_progress" : "failed";
+  // One rule for "running now": no terminal event and a lease. The status=in_progress
+  // list query uses the same rule. Without a lease nothing is running the run, so a run
+  // that started, or whose last event still says in progress, is an orphan and must not
+  // keep owner surfaces live. Non-run correlations still use the most recent
+  // non-"unknown" status.
+  const runId = events.find((event) => event.run_id)?.run_id || id || null;
+  if (await hasPostgresActiveRunLease(runId)) {
+    return "in_progress";
   }
-
-  return latestKnownEventStatus(events);
+  const hasRunStarted = events.some((event) => event.event_type === "run.started");
+  const latest = latestKnownEventStatus(events);
+  if (hasRunStarted || (runId && latest === "in_progress")) {
+    return "failed";
+  }
+  return latest;
 }
 
 function assembleSummaryObject(
@@ -1064,112 +1129,103 @@ function hasOnlyFirstPageRecentFilters(filters: SpineCorrelationFilters): boolea
   );
 }
 
-function compareSummaryRows(a: SummaryAggregate, b: SummaryAggregate): number {
-  const lastAt = String(b.last_at || "").localeCompare(String(a.last_at || ""));
-  if (lastAt !== 0) {
-    return lastAt;
-  }
-  return String(a.id || "").localeCompare(String(b.id || ""));
-}
-
-interface RecentCorrelationScanState {
-  readonly beforeAt: string | null;
-  readonly beforeSeq: number | null;
+interface RecentCorrelationScanRow {
+  readonly id: string;
+  readonly last_at: string;
   readonly scanned: number;
-  readonly seen: Map<string, string>;
+  readonly oldest_at: string;
+  readonly boundary: string | null;
 }
 
-async function scanRecentCorrelationRows(
+/**
+ * Widths of the newest-first scan. Each tier is one statement over the newest N rows; the next, ten times wider,
+ * runs only when the last could not decide. The last tier (`null`) reads every row, so the answer is always exact.
+ */
+function recentCorrelationScanWidths(
+  limit: number,
+  base = Math.max(RECENT_CORRELATION_SCAN_CHUNK, limit * 20)
+): (number | null)[] {
+  return [base, base * 10, base * 100, null];
+}
+
+/**
+ * Candidates for the newest `limit + 1` correlation ids, found by widening one index-ordered scan of the newest rows
+ * instead of paging it: every id whose newest event is at or after the (limit + 1)th newest time, so every id tied
+ * with the (limit + 1)th is included. It does not order them; the caller's SQL does (see
+ * listRecentCorrelationAggregates).
+ */
+async function scanRecentCorrelationRows(column: CorrelationColumn, limit: number, base?: number): Promise<string[]> {
+  let found: string[] = [];
+  for (const width of recentCorrelationScanWidths(limit, base)) {
+    const result = await postgresQuery<RecentCorrelationScanRow>(
+      `WITH batch AS (
+         SELECT ${column} AS id, occurred_at
+         FROM spine_events
+         WHERE ${column} IS NOT NULL
+         ORDER BY occurred_at DESC, event_seq DESC
+         LIMIT $1
+       ), newest AS (
+         SELECT id, MAX(occurred_at) AS last_at FROM batch GROUP BY id
+       ), cutoff AS (
+         SELECT last_at FROM newest ORDER BY last_at DESC OFFSET $2 LIMIT 1
+       ), span AS (
+         SELECT COUNT(*)::int AS scanned, MIN(occurred_at) AS oldest_at FROM batch
+       )
+       SELECT newest.id, newest.last_at, span.scanned, span.oldest_at, (SELECT last_at FROM cutoff) AS boundary
+       FROM newest CROSS JOIN span
+       WHERE newest.last_at >= COALESCE((SELECT last_at FROM cutoff), newest.last_at)`,
+      [width, limit]
+    );
+    const first = result.rows[0];
+    if (!first) {
+      return [];
+    }
+    found = result.rows.map((row) => row.id);
+    // Every row was read, or fewer rows exist than the width: nothing older can change the answer.
+    if (width === null || first.scanned < width) {
+      return found;
+    }
+    // With more than `limit` ids, the answer is final once the scan reaches strictly past the boundary time;
+    // ids tied at the boundary time may still sit beyond the scanned rows.
+    if (first.boundary !== null && first.oldest_at !== first.boundary) {
+      return found;
+    }
+  }
+  return found;
+}
+
+/**
+ * The newest `limit + 1` ids with their totals, in the order every other page of this list uses: `last_at DESC, id ASC`
+ * under the database's own collation, the same as the keyset cursor's `id > cursor`. The order and the cut are made by
+ * the aggregate statement, never re-sorted here: JavaScript's `localeCompare` and PostgreSQL's collation disagree on
+ * mixed-case and non-ASCII ids, and a tie sliced in one order and continued in the other loses an id between pages.
+ *
+ * Consistency: the scan tiers and this aggregate are separate statements, so an event written between them can move
+ * an id into or out of the page, and the totals are those at the aggregate's moment. The list never mixes pages from
+ * one moment with another's: each page is read afresh, as before this scan existed (the old paging used up to one
+ * statement per 1,000 rows, a wider window).
+ *
+ * `base` is the first tier's width; tests pass a small one to reach every tier.
+ */
+export async function listRecentCorrelationAggregates(
   column: CorrelationColumn,
   limit: number,
-  state: RecentCorrelationScanState
-): Promise<Map<string, string> | null> {
-  const params: QueryParameter[] = [];
-  let cursorSql = "";
-  if (state.beforeAt !== null && state.beforeSeq !== null) {
-    params.push(state.beforeAt, state.beforeSeq);
-    cursorSql = "AND (occurred_at < $1 OR (occurred_at = $1 AND event_seq < $2))";
-  }
-  params.push(Math.max(RECENT_CORRELATION_SCAN_CHUNK, limit * 20));
-  const limitPlaceholder: string = `$${params.length}`;
-  const result = await postgresQuery<RecentCorrelationRow>(
-    `SELECT ${column} AS id, occurred_at, event_seq
-     FROM spine_events
-     WHERE ${column} IS NOT NULL
-       ${cursorSql}
-     ORDER BY occurred_at DESC, event_seq DESC
-     LIMIT ${limitPlaceholder}`,
-    params
-  );
-  if (result.rows.length === 0) {
-    return state.seen;
-  }
-
-  for (const row of result.rows) {
-    if (row.id && !state.seen.has(row.id)) {
-      state.seen.set(row.id, row.occurred_at);
-    }
-  }
-  const scanned = state.scanned + result.rows.length;
-  const ordered = [...state.seen.entries()].map(([id, last_at]) => ({ id, last_at })).sort(compareSummaryRows);
-  if (ordered.length >= limit + 1) {
-    const boundary = ordered[Math.min(limit, ordered.length - 1)]?.last_at;
-    const lastRow = result.rows.at(-1);
-    if (boundary && String(lastRow?.occurred_at || "") < String(boundary)) {
-      return state.seen;
-    }
-  }
-  if (scanned >= RECENT_CORRELATION_SCAN_FALLBACK_AFTER) {
-    return null;
-  }
-
-  const last = result.rows.at(-1);
-  if (!last) {
-    return state.seen;
-  }
-  return scanRecentCorrelationRows(column, limit, {
-    beforeAt: last.occurred_at,
-    beforeSeq: Number(last.event_seq || 0),
-    scanned,
-    seen: state.seen,
-  });
-}
-
-async function listRecentCorrelationAggregates(
-  column: CorrelationColumn,
-  limit: number
-): Promise<CorrelationAggregateRow[] | null> {
-  const seen = await scanRecentCorrelationRows(column, limit, {
-    beforeAt: null,
-    beforeSeq: null,
-    scanned: 0,
-    seen: new Map<string, string>(),
-  });
-  if (seen === null) {
-    return null;
-  }
-
-  const orderedIds = [...seen.entries()]
-    .map(([id, last_at]) => ({ id, last_at }))
-    .sort(compareSummaryRows)
-    .slice(0, limit + 1)
-    .map((row) => row.id);
-  if (orderedIds.length === 0) {
+  base?: number
+): Promise<CorrelationAggregateRow[]> {
+  const candidates = await scanRecentCorrelationRows(column, limit, base);
+  if (candidates.length === 0) {
     return [];
   }
-  const placeholders = orderedIds.map((_, i) => `$${i + 1}`).join(", ");
   const aggregate = await postgresQuery<CorrelationAggregateRow>(
     `SELECT ${column} AS id, MIN(occurred_at) AS first_at, MAX(occurred_at) AS last_at, COUNT(*)::int AS event_count
      FROM spine_events
-     WHERE ${column} IN (${placeholders})
-     GROUP BY ${column}`,
-    orderedIds
+     WHERE ${column} = ANY($1::text[])
+     GROUP BY ${column}
+     ORDER BY last_at DESC, id ASC
+     LIMIT $2`,
+    [candidates, limit + 1]
   );
-  const byId = new Map(aggregate.rows.map((row) => [row.id, row]));
-  return orderedIds
-    .map((id) => byId.get(id))
-    .filter(isPresent)
-    .sort(compareSummaryRows);
+  return aggregate.rows;
 }
 
 const SPINE_INSERT_EVENT_SQL = `INSERT INTO spine_events (
@@ -1423,6 +1479,26 @@ interface CorrelationAggregateQuery {
   readonly sql: string;
 }
 
+/**
+ * `status=in_progress` on the run list is answered inside the query, not by filtering a
+ * page afterwards, so `has_more` and the cursor are exact. One rule decides "running
+ * now", here and in `projectSummaryStatus`: no terminal event and a lease
+ * (`controller_active_runs`). Every run the controller starts holds a lease from
+ * admission until its terminal event, so the query reads the lease table's runs and
+ * never scans every run. A run without a lease is not running.
+ */
+function isExactInProgressRunList(column: CorrelationColumn, filters: SpineCorrelationFilters): boolean {
+  return column === "run_id" && filters.status === "in_progress";
+}
+
+function inProgressRunPredicate(terminalTypesParam: string): string {
+  return `run_id IN (
+    SELECT lease.run_id FROM controller_active_runs lease
+    WHERE NOT EXISTS (
+        SELECT 1 FROM spine_events terminal
+        WHERE terminal.run_id = lease.run_id AND terminal.event_type = ANY(${terminalTypesParam}) AND terminal.status <> 'unknown'))`;
+}
+
 function buildCorrelationAggregateQuery(
   column: CorrelationColumn,
   filters: SpineCorrelationFilters,
@@ -1454,6 +1530,10 @@ function buildCorrelationAggregateQuery(
     params.push(`%${String(filters.q)}%`);
     whereParts.push(`${column} LIKE $${params.length}`);
   }
+  if (isExactInProgressRunList(column, filters)) {
+    params.push(RUN_TERMINAL_EVENT_TYPE_LIST);
+    whereParts.push(inProgressRunPredicate(`$${params.length}::text[]`));
+  }
 
   const havingParts: string[] = [];
   if (filters.since) {
@@ -1463,6 +1543,17 @@ function buildCorrelationAggregateQuery(
   if (filters.until) {
     params.push(filters.until);
     havingParts.push(`MIN(occurred_at) <= $${params.length}`);
+  }
+  // Keyset cursor `<last_at>::<id>`, matching the `last_at DESC, id ASC` order below.
+  const cursor = typeof filters.cursor === "string" ? filters.cursor : "";
+  const cursorSeparator = cursor.indexOf("::");
+  if (cursorSeparator > 0) {
+    params.push(cursor.slice(0, cursorSeparator), cursor.slice(cursorSeparator + 2));
+    const lastAtPlaceholder = `$${params.length - 1}`;
+    const idPlaceholder = `$${params.length}`;
+    havingParts.push(
+      `(MAX(occurred_at) < ${lastAtPlaceholder} OR (MAX(occurred_at) = ${lastAtPlaceholder} AND ${column} > ${idPlaceholder}))`
+    );
   }
   const havingSql = havingParts.length > 0 ? ` HAVING ${havingParts.join(" AND ")}` : "";
   params.push(limit + 1);
@@ -1484,10 +1575,7 @@ async function loadCorrelationAggregates(
   limit: number
 ): Promise<CorrelationAggregateRow[]> {
   if (hasOnlyFirstPageRecentFilters(filters)) {
-    const recent = await listRecentCorrelationAggregates(column, limit);
-    if (recent !== null) {
-      return recent;
-    }
+    return listRecentCorrelationAggregates(column, limit);
   }
   const query = buildCorrelationAggregateQuery(column, filters, limit);
   const result = await postgresQuery<CorrelationAggregateRow>(query.sql, query.params);
@@ -1518,6 +1606,13 @@ async function decorateCorrelationSummaries(kind: CorrelationKind, summaries: Su
   return decorated;
 }
 
+let runListHydrationHook: (() => Promise<void>) | null = null;
+
+/** Test seam: runs between the run-id read and event hydration of a correlation list. */
+export function __testOnlySetRunListHydrationHook(hook: (() => Promise<void>) | null): void {
+  runListHydrationHook = hook;
+}
+
 export async function postgresListSpineCorrelations(
   kind: string,
   filters: SpineCorrelationFilters = {}
@@ -1529,30 +1624,41 @@ export async function postgresListSpineCorrelations(
   }
   const limit = Math.max(1, Math.min(Number(filters.limit) || 50, 500));
 
-  // Page-scope filters (applied after the aggregation): status filter is
-  // applied against the summary's projected run-status, so it must run
-  // after summarizeRows. The SQLite path does the same.
-  const resultRows = await loadCorrelationAggregates(column, filters, limit);
-  const pageRows = resultRows.slice(0, limit);
+  // `status=in_progress` on runs: the id query keeps only leased runs without an end
+  // event, so `has_more` and the cursor come from that query and the window is one
+  // page plus a lookahead. Ids and events are separate reads, though, so a run can end
+  // between them. Every row is therefore re-checked against its projected status
+  // after hydration and a run that is no longer running is dropped. The page can then
+  // be short; `has_more` and the cursor still describe the id window, so a caller
+  // continues from the last run examined.
+  //
+  // Any other status is projected from the run's events, so it is filtered after
+  // summarizing, inside a window of `limit * 4` runs. A window that ends before the
+  // runs do reports `has_more` with a cursor at the last run it looked at, even
+  // when it found no match, so a caller can always continue and is never told
+  // "nothing more" about runs it did not examine.
+  const exact = isExactInProgressRunList(column, filters);
+  const wanted = filters.status ? String(filters.status) : null;
+  const scanLimit = exact ? limit : wanted ? limit * 4 : limit;
+  const resultRows = await loadCorrelationAggregates(column, filters, scanLimit);
+  const scannedRows = resultRows.slice(0, scanLimit);
+  await runListHydrationHook?.();
   const eventsById = await fetchRowsForSummaries(
     key,
     column,
-    pageRows.map((row) => row.id)
+    scannedRows.map((row) => row.id)
   );
-  let summaries = await Promise.all(pageRows.map((row) => summarizeRows(row.id, eventsById.get(row.id) || [], row)));
+  const scanned = await Promise.all(scannedRows.map((row) => summarizeRows(row.id, eventsById.get(row.id) || [], row)));
+  const matches = wanted ? scanned.filter((s) => s && s.status === wanted) : scanned;
 
-  if (filters.status) {
-    const wanted = String(filters.status);
-    summaries = summaries.filter((s) => s && s.status === wanted);
-  }
-
-  summaries = await decorateCorrelationSummaries(key, summaries);
-
-  const hasMore = resultRows.length > limit;
+  const windowEndedEarly = resultRows.length > scanLimit;
+  const hasMore = matches.length > limit || windowEndedEarly;
+  const page = matches.slice(0, limit);
+  const cursorSource = matches.length > limit ? page.at(-1) : scanned.at(-1);
   return {
     hasMore,
-    nextCursor: hasMore ? encodeSummaryCursor(summaries.at(-1)) : null,
-    summaries,
+    nextCursor: hasMore ? encodeSummaryCursor(cursorSource) : null,
+    summaries: await decorateCorrelationSummaries(key, page),
   };
 }
 

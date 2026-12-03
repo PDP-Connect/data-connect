@@ -30,7 +30,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { ConnectorSchedule } from "../runtime/scheduler-domain-types.ts";
-import { defaultReadinessChecker } from "../runtime/scheduler-readiness.ts";
+import { attendedBrowserHostAvailable, defaultReadinessChecker } from "../runtime/scheduler-readiness.ts";
 
 const TOP_LEVEL_REGEX_1 = /required browser runtime is not configured/;
 const TOP_LEVEL_REGEX_2 = /required external tool faketool is not available\./;
@@ -49,6 +49,9 @@ const BROWSER_ENV_KEYS = [
   "PDPP_NEKO_MANAGED_CONNECTORS",
   "PDPP_ALLOW_UNMANAGED_BROWSER_SCHEDULES",
   "PDPP_RUNTIME_BROWSER",
+  "PDPP_FORCE_CONTAINER",
+  "PDPP_ALLOW_HEADED_CONTAINER_BROWSER",
+  "PDPP_BROWSER_HEADLESS",
   "DISPLAY",
 ];
 
@@ -199,6 +202,21 @@ test("defaultReadinessChecker never applies an override for a tool whose manifes
   }));
 
 // ─── browser surface ─────────────────────────────────────────────────────
+
+test("attended setup accepts the desktop browser service", () =>
+  withEnv({
+    PDPP_FORCE_CONTAINER: "1",
+    PDPP_BROWSER_SURFACE_MODE: "host",
+    PDPP_BROWSER_SURFACE_HOST_ENDPOINT: "http://127.0.0.1:12345",
+  }, () => assert.equal(attendedBrowserHostAvailable(), true)));
+
+test("attended setup accepts a self-hosted image with its managed display", () =>
+  withEnv({ PDPP_FORCE_CONTAINER: "1", PDPP_RUNTIME_BROWSER: "1", DISPLAY: ":99" },
+    () => assert.equal(attendedBrowserHostAvailable(), true)));
+
+test("attended setup withholds browser packages in a container without a browser surface", () =>
+  withEnv({ PDPP_FORCE_CONTAINER: "1", PDPP_ALLOW_UNMANAGED_BROWSER_SCHEDULES: "1" },
+    () => assert.equal(attendedBrowserHostAvailable(), false)));
 
 test("defaultReadinessChecker fails closed when a browser binding is required but no surface is configured", () =>
   withEnv({}, async () => {

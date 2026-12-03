@@ -21,6 +21,7 @@ import {
 import { resolveCredentialFreeFixtureRunEnv } from "./helpers/credential-free-run-fixture.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 type TestServer = Awaited<ReturnType<typeof startServer>>;
 type JsonObject = Record<string, unknown>;
@@ -43,6 +44,7 @@ function stringField(value: JsonObject, field: string): string {
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REFERENCE_IMPL_DIR = join(__dirname, "..");
+const SEED_CONNECTOR_PATH = join(REFERENCE_IMPL_DIR, "connectors", "seed", "index.ts");
 
 async function closeServer(server: TestServer): Promise<void> {
   await Promise.allSettled([
@@ -80,6 +82,9 @@ async function withHarness(
   process.env.PDPP_SOURCE_WEBHOOK_SECRETS = `spotify:${secret}:${sourceId}`;
   const server = await startServer({
     asPort: 0,
+    // The policy tests below edit the registered manifest after registration, so it
+    // stops being byte-identical to the shipped fixture; pin the seed explicitly.
+    connectorPathResolver: () => SEED_CONNECTOR_PATH,
     connectionScopedRunEnvResolver: resolveCredentialFreeFixtureRunEnv,
     dbPath: ":memory:",
     quiet: true,
@@ -184,7 +189,7 @@ async function seedConnectorInstance(input: {
   });
 }
 
-const POSTGRES_URL = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 
 async function withPostgresHarness(
   fn: (input: {
@@ -213,6 +218,7 @@ async function withPostgresHarness(
         const manifest = JSON.parse(readFileSync(join(REFERENCE_IMPL_DIR, "fixtures/seed-manifests/spotify.json"), "utf8"));
         const server = await startServer({
           asPort: 0,
+          connectorPathResolver: () => SEED_CONNECTOR_PATH,
           connectionScopedRunEnvResolver: resolveCredentialFreeFixtureRunEnv,
           dbPath: ":memory:",
           quiet: true,

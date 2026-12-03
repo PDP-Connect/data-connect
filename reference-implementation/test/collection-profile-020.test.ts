@@ -10,13 +10,14 @@
 // Spec: data-connectors docs/spec/collection-profile.md, Sections 3.4, 3.8,
 // 5.5, 5.8, 5.10 to 5.13, 6.2 and 8.
 
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 import assert from "node:assert/strict";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after, before, mock } from "node:test";
 import { listSpineEventsPage } from "../lib/spine.ts";
-import { runConnector } from "../runtime/index.ts";
+import { runConnector } from "./helpers/run-bundled-connector.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
@@ -44,7 +45,7 @@ const RETRYABLE_FIELD = /DONE\.error\.retryable/;
 // admission store and the observation store all use Postgres. Without it the
 // file runs on in-memory SQLite, as before. The journey and assertions are the
 // same on both backends. No shared or production database is ever selected.
-const POSTGRES_URL = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 // The admitted instance row for this connector. Set in `before`, so each run
 // and each persisted-record lookup use a real instance, as production does.
 let INSTANCE_ID = "";

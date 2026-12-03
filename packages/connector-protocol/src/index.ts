@@ -84,6 +84,7 @@ export {
 export { isMainModule } from "./is-main-module.ts";
 export {
   emitToStdout,
+  JsonlLineReader,
   parseJsonlLine,
   stringifyForJsonl,
 } from "./safe-emit.ts";
@@ -102,3 +103,5 @@ export {
   type StreamRequest,
   type TimeRange,
 } from "./scope-filters.ts";
+
+export { type FeedRole, type FeedStream, parseFeedRole, streamFeedRole } from "./stream-display.ts";

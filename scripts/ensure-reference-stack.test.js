@@ -14,12 +14,13 @@ import {
   writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
+import { dirname, join, sep } from "node:path"
 import { fileURLToPath } from "node:url"
 import { afterEach, describe, expect, it } from "vitest"
 import {
   assertBundledNgrok,
   buildManifest,
+  ensureHostDependencies,
   installStagedDependencies,
   launchScript,
   writeLaunchScript,
@@ -37,8 +38,8 @@ import { parseArgs as parseVerifyArgs } from "./verify-reference-stack.mjs"
 const temporaryRoots = []
 const projectRoot = dirname(dirname(fileURLToPath(import.meta.url)))
 
-function fixtureRoot() {
-  const root = mkdtempSync(join(tmpdir(), "reference-stack-fixture-"))
+function fixtureRoot(parent = tmpdir()) {
+  const root = mkdtempSync(join(parent, "reference-stack-fixture-"))
   temporaryRoots.push(root)
   mkdirSync(join(root, "reference-implementation", "server"), {
     recursive: true,
@@ -96,6 +97,7 @@ function fixtureRoot() {
     "vec\n"
   )
   mkdirSync(join(root, "scripts"), { recursive: true })
+  writeFileSync(join(root, "package.json"), '{"dependencies":{}}\n')
   writeFileSync(join(root, "scripts", "ensure-reference-stack.js"), "// recipe v1\n")
   writeFileSync(join(root, "scripts", "is-main-module.js"), "// helper v1\n")
   writeFileSync(join(root, "scripts", "stage-generations.js"), "// helper v1\n")
@@ -165,7 +167,15 @@ function tauriHookFixture() {
         : "so"
   writeFileSync(
     fakeNpm,
-    `import { mkdirSync, writeFileSync } from "node:fs"\nimport { join } from "node:path"\n\nif (process.argv[2] === "install") {\n  const files = [\n    ["node_modules/tsx/package.json", "{}\\n"],\n    ["node_modules/patchright/package.json", "{}\\n"],\n    ["node_modules/@ngrok/ngrok/package.json", '{"name": "@ngrok/ngrok", "version": "1.7.0", "main": "fixture.node"}'],\n    ["node_modules/@ngrok/ngrok/fixture.node", "inert fixture"],\n    ["node_modules/@ngrok/ngrok-linux-x64-gnu/package.json", '{"name": "@ngrok/ngrok-linux-x64-gnu", "version": "1.7.0", "main": "fixture.node"}'],\n    ["node_modules/@ngrok/ngrok-linux-x64-gnu/fixture.node", "inert fixture"],\n    ["node_modules/better-sqlite3/build/Release/better_sqlite3.node", "sqlite\\n"],\n    ["node_modules/sqlite-vec/build/Release/vec0.${nativeExtension}", "vec\\n"],\n  ]\n  for (const [path, content] of files) {\n    const filePath = join(process.cwd(), path)\n    mkdirSync(join(filePath, ".."), { recursive: true })\n    writeFileSync(filePath, content)\n  }\n}\n`
+    `import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"\nimport { join } from "node:path"\n\nif (process.argv[2] === "install") {\n  const files = [\n    ["node_modules/tsx/package.json", "{}\\n"],\n    ["node_modules/patchright/package.json", "{}\\n"],\n    ["node_modules/@ngrok/ngrok/package.json", '{"name": "@ngrok/ngrok", "version": "1.7.0", "main": "fixture.node"}'],\n    ["node_modules/@ngrok/ngrok/fixture.node", "inert fixture"],\n    ["node_modules/@ngrok/ngrok-linux-x64-gnu/package.json", '{"name": "@ngrok/ngrok-linux-x64-gnu", "version": "1.7.0", "main": "fixture.node"}'],\n    ["node_modules/@ngrok/ngrok-linux-x64-gnu/fixture.node", "inert fixture"],\n    ["node_modules/better-sqlite3/build/Release/better_sqlite3.node", "sqlite\\n"],\n    ["node_modules/sqlite-vec/build/Release/vec0.${nativeExtension}", "vec\\n"],\n  ]\n  for (const [path, content] of files) {\n    const filePath = join(process.cwd(), path)\n    mkdirSync(join(filePath, ".."), { recursive: true })\n    writeFileSync(filePath, content)\n  }\n  rmSync(join(process.cwd(), "node_modules", "tsx"), { force: true, recursive: true })\n  cpSync(${JSON.stringify(join(projectRoot, "node_modules", "tsx"))}, join(process.cwd(), "node_modules", "tsx"), { recursive: true, filter: source => !source.endsWith("/.bin") })\n  const { dependencies } = JSON.parse(readFileSync("package.json", "utf8"))
+  for (const [name, specifier] of Object.entries(dependencies)) {
+    if (!specifier.startsWith("file:vendor-packages/")) continue
+    const packageRoot = join(process.cwd(), "node_modules", name)
+    mkdirSync(packageRoot, { recursive: true })
+    writeFileSync(join(packageRoot, "package.json"), JSON.stringify({ name, type: "module", exports: "./index.js" }))
+    writeFileSync(join(packageRoot, "index.js"), "export {}\\n")
+  }
+}\n`
   )
 
   return { fakeNpm, nodeBinary, root, target }
@@ -176,7 +186,169 @@ afterEach(() => {
     rmSync(root, { force: true, recursive: true })
 })
 
+// The shipped launcher loads the server with `--import tsx`, so the staged
+// tree needs a real tsx, not the stub fixtureRoot writes. `.bin` holds
+// symlinks, which staging refuses.
+function installRealTsx(root) {
+  const target = join(root, "node_modules", "tsx")
+  rmSync(target, { force: true, recursive: true })
+  cpSync(join(projectRoot, "node_modules", "tsx"), target, {
+    recursive: true,
+    filter: source => !source.endsWith(`${sep}.bin`),
+  })
+}
+
+function vendoredPackageFixture({
+  present,
+  source,
+  parent,
+  transitive = false,
+  typescript = false,
+}) {
+  const root = fixtureRoot(parent)
+  writeFileSync(
+    join(root, "package.json"),
+    JSON.stringify({ dependencies: { x: "file:vendor-packages/x" } })
+  )
+  if (present) {
+    const packageRoot = join(root, "node_modules", "x")
+    mkdirSync(packageRoot, { recursive: true })
+    writeFileSync(
+      join(packageRoot, "package.json"),
+      JSON.stringify({
+        type: "module",
+        exports: typescript ? "./src/index.ts" : "./index.js",
+      })
+    )
+    installRealTsx(root)
+    if (typescript) {
+      mkdirSync(join(packageRoot, "src"), { recursive: true })
+      writeFileSync(join(packageRoot, "src", "index.ts"), source)
+    } else {
+      writeFileSync(join(packageRoot, "index.js"), source)
+    }
+  }
+  if (transitive) writeDependency(root)
+  writeFileSync(join(root, "package-lock.json"), '{"lockfileVersion":3}\n')
+  writeLaunchScript(root)
+  const manifest = buildManifest({
+    nodeBinary: process.execPath,
+    projectRoot: root,
+    stageRoot: root,
+    target: "linux-x64",
+    profile: "debug",
+  })
+  writeFileSync(join(root, "manifest.json"), `${JSON.stringify(manifest)}\n`)
+  return root
+}
+
+function writeDependency(root) {
+  const path = join(root, "node_modules", "transitive-fixture")
+  mkdirSync(path, { recursive: true })
+  writeFileSync(join(path, "package.json"), '{"type":"module","exports":"./index.js"}')
+  writeFileSync(join(path, "index.js"), "export default 1\n")
+}
+
 describe("reference stack staging contract", () => {
+  it("rejects a transitive dependency available only outside the stage", () => {
+    const parent = mkdtempSync(join(tmpdir(), "reference-stack-parent-"))
+    temporaryRoots.push(parent)
+    writeDependency(parent)
+    const root = vendoredPackageFixture({
+      parent,
+      present: true,
+      source: 'import "transitive-fixture"\n',
+    })
+
+    expect(() => verifyReferenceStackRoot(root)).toThrow(/transitive-fixture/)
+  })
+
+  it("loads transitive dependencies present in the stage", () => {
+    const root = vendoredPackageFixture({
+      present: true,
+      source: 'import "transitive-fixture"\n',
+      transitive: true,
+    })
+
+    expect(verifyReferenceStackRoot(root).target).toBe("linux-x64")
+  })
+
+  it("fails verification when a vendored package is missing", () => {
+    const root = vendoredPackageFixture({ present: false, source: "" })
+
+    expect(() =>
+      verifyReferenceStackRoot(root, process.execPath)
+    ).toThrow(/vendored dependency x/)
+  })
+
+  it("fails verification when a vendored package import throws", () => {
+    const root = vendoredPackageFixture({
+      present: true,
+      source: 'throw new Error("broken fixture")\n',
+    })
+
+    expect(() =>
+      verifyReferenceStackRoot(root, process.execPath)
+    ).toThrow(/vendored dependency x/)
+  })
+
+  it("fails verification when a vendored package import times out", () => {
+    const root = vendoredPackageFixture({
+      present: true,
+      source: "await new Promise(() => setInterval(() => {}, 1000))\n",
+    })
+
+    expect(() => verifyReferenceStackRoot(root, process.execPath, 100)).toThrow(
+      /vendored dependency x.*timed out.*SIGTERM/
+    )
+  })
+
+  it("passes verification when a vendored package imports", () => {
+    const root = vendoredPackageFixture({
+      present: true,
+      source: "export {}\n",
+    })
+
+    expect(verifyReferenceStackRoot(root, process.execPath).target).toBe(
+      "linux-x64"
+    )
+  })
+
+  it("passes verification when a vendored package exports TypeScript source", () => {
+    // The app loads the server with `--import tsx`, which strips types under
+    // node_modules. Plain Node refuses (ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING).
+    const root = vendoredPackageFixture({
+      present: true,
+      source: "export const answer: number = 42\n",
+      typescript: true,
+    })
+
+    expect(verifyReferenceStackRoot(root, process.execPath).target).toBe(
+      "linux-x64"
+    )
+  })
+
+  it("refuses missing host dependencies outside CI without running npm", () => {
+    const root = fixtureRoot()
+    const marker = join(root, "npm-ran")
+    const fakeNode = join(root, "fake-node")
+    const fakeNpm = join(root, "fake-npm")
+    writeFileSync(fakeNode, `#!/bin/sh\ntouch "${marker}"\n`, { mode: 0o755 })
+    writeFileSync(fakeNpm, "")
+    const oldCi = process.env.CI
+    const oldNpm = process.env.npm_execpath
+    delete process.env.CI
+    process.env.npm_execpath = fakeNpm
+    try {
+      expect(() => ensureHostDependencies(root, fakeNode)).toThrow(/provision/i)
+      expect(existsSync(marker)).toBe(false)
+    } finally {
+      if (oldCi === undefined) delete process.env.CI
+      else process.env.CI = oldCi
+      if (oldNpm === undefined) delete process.env.npm_execpath
+      else process.env.npm_execpath = oldNpm
+    }
+  })
   it("derives a profile-scoped output root", () => {
     expect(referenceStackRoot("/workspace/data-connect", "release")).toBe(
       "/workspace/data-connect/src-tauri/target/release/reference-stack/ri"
@@ -236,6 +408,7 @@ describe("reference stack staging contract", () => {
       ])
     ).toMatchObject({
       profile: "release",
+      nodeBinary: process.execPath,
       root: "/workspace/src-tauri/target/release/reference-stack/ri",
     })
     expect(() =>
@@ -327,7 +500,7 @@ describe("reference stack staging contract", () => {
       'console.info("[reference-implementation] launch entry started")'
     )
     expect(source).toContain('NODE_ENV: "production"')
-    expect(source).toContain('"--import",\n  "tsx"')
+    expect(source).toContain('...["--import","tsx"]')
     expect(source).toContain("parent-lifeline.mjs")
     expect(source).toContain("PDPP_DB_PATH")
     expect(source).toContain(

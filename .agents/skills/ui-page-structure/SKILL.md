@@ -7,48 +7,23 @@ description: Standardize DataConnect route/page layout, logic/JSX separation, te
 
 ## Purpose
 
-Keep route-level code predictable: entry files, page-only components (and hooks), tests, and helpers live together. Enforce logic/JSX separation, require tests, and document with a README when the structure settles. Shared UI stays in `src/components`.
+Keep route-level code predictable: entry files, page-only components (and hooks), tests, and helpers live together. Enforce logic/JSX separation, require tests, and document with a README when the structure settles. Shared console UI lives under `apps/console/src/app/(console)/components/` or `apps/console/src/components/` according to its scope.
 
 ## Rules (short)
 
-- **Route entry**: `src/pages/<route>/index.tsx` exports the page component.
-- **Tiny single-file exception**: keep `src/pages/<route>.tsx` when the page is small and has no page-local components/hooks/tests/types/utils; once any co-located file is needed, move to `src/pages/<route>/`.
-- **Page-only UI + hooks**: `src/pages/<route>/components/*` (hooks live with related components; no standalone `hooks/` dir).
+- **Route entry**: `apps/console/src/app/<route>/page.tsx` exports the page component.
+- **Page-only UI + hooks**: the route’s `components/` folder (hooks live with related components; no standalone `hooks/` dir).
 - **Types + utils**: colocate in the route folder (`types.ts`, `utils.ts`, etc.).
 - **Logic vs JSX**: keep logic in hooks/logic files, JSX in components (details below).
-- **Extraction trigger**: if route `index.tsx` has more than one `useEffect` or includes direct IPC/file-system/network orchestration, extract a single page-local orchestration hook before adding more behavior.
+- **Extraction trigger**: if a route’s client component has more than one `useEffect` or includes direct IPC/file-system/network orchestration, extract a single page-local orchestration hook before adding more behavior.
 - **Tests**: add enough to give confidence the page works; keep scope tight (no over-engineering).
-- **Shared UI**: only in `src/components` (cross-page only).
 - **Avoid “sections” folders**: page sections are just components.
 - **README required**: when structure is settled, add page README per `ui-page-readme` (can be after-the-fact).
 - **Composition + React patterns**: follow `vercel-composition-patterns` and `vercel-react-best-practices` when shaping component APIs and hook usage.
 
-## Recommended layout
+## Example route
 
-```
-src/pages/settings/
-  index.tsx
-  README.md
-  types.ts
-  utils.ts
-  components/
-    settings-account.tsx
-    settings-apps.tsx
-    settings-storage.tsx
-    settings-about.tsx
-  index.test.tsx
-```
-
-```
-src/pages/runs/
-  index.tsx
-  README.md
-  components/
-    run-item.tsx
-    use-run-item.ts
-  utils.ts
-  index.test.tsx
-```
+Use `apps/console/src/app/(console)/settings/page.tsx` for a route entry with co-located settings components and tests.
 
 ## Logic vs JSX (practical split)
 
@@ -64,14 +39,14 @@ src/pages/runs/
 ## Hook placement heuristic
 
 - **Route-level hooks**: routing, store, auth, network, or multi-component orchestration live at the
-  route root (`src/pages/<route>/`).
+  route root (the folder that owns `page.tsx`).
 - **Component-level hooks**: logic only used by a single component lives next to that component
   (use `components/<component>/` when a component grows).
 - **Root hook cap**: keep 1-3 hooks at the route root; if you need more, split by component folder.
 
 ## Tests (minimum bar)
 
-- `index.test.tsx` covering critical wiring and one or two key UI states.
+- A co-located page test covering critical wiring and one or two key UI states.
 - Add hook/component tests where behavior is non-trivial or risk-prone.
 - If runtime capability changes behavior (for example desktop/Tauri vs browser), include at least one test for each branch.
 - Avoid snapshots; assert behavior and side effects.
