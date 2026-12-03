@@ -128,9 +128,9 @@ const RED_BUDGET = { conflict: 0, known_red: 242, needs_decision: 0 };
  * with a reviewer's change to both numbers.
  */
 const SETTLED_BUDGET = {
-	claimed_not_tested: 46,
+	claimed_not_tested: 41,
 
-	green_guard: 45,
+	green_guard: 50,
 	not_applicable: 119,
 	refused: 134,
 };

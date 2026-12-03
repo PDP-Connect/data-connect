@@ -435,7 +435,7 @@ function request(
     query.set("last", "2099-01-01");
   }
   if (template === "/_ref/app-history/records") {
-    query.set("grant_ids", select(ids.grantId));
+    query.set("grant_ids", value("grantId"));
   }
   if (template === "/_ref/connectors") {
     query.set("limit", "10");
