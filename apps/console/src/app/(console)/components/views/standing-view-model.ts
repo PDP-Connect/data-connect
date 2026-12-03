@@ -166,8 +166,9 @@ export interface HomeData {
   setupSourceCount: number;
   needsVisible: boolean;
   /**
-   * True when what Home says about first run, setup or an empty install depends on the apps reads: no data source
-   * is shown. Otherwise those statements cannot depend on apps, and the Apps section may arrive after the first paint.
+   * True when what Home says about first run, setup or an empty install depends on the apps reads: the source read
+   * succeeded and shows no data source. Otherwise those statements cannot depend on apps (a failed source read rules
+   * setup out by itself), and the Apps section may arrive after the first paint.
    */
   needsApps: boolean;
   noSources: boolean;
@@ -512,7 +513,7 @@ export function buildHomeViewModel(input: HomeInputs): HomeData {
     needingSources,
     setupSourceCount: sortedDataSources.length + needingSources.length,
     needsVisible: needs.length > 0 || needsReadIncomplete,
-    needsApps: sourceReadFailed || preparedSources.length === 0,
+    needsApps: !sourceReadFailed && preparedSources.length === 0,
     noSources,
     sourcesSummary: sourceReadComplete
       ? homeSourcesSummary(preparedSources.length, syncedTodayCount)
