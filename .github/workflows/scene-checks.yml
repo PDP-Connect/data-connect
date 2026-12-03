@@ -1,0 +1,205 @@
+name: scene-checks
+
+# Runs the practice-scene checks (e2e/scenes): each scene starts a fresh reference server and the
+# production console build, does what an owner would do, and fails if a page does not say what is
+# true for that scene's facts. See e2e/scenes/README.md.
+#
+# Which scenes run is e2e/scenes/ci-scope.ts (`shoot --ci`). Phase 1 is large-account and the Home
+# scenes. A scene that fails today stays in that file's `skip` with one line saying why; widen
+# `match` until it is /./ and every scene runs.
+#
+# Shape mirrors reference-implementation.yml: `classify` decides from the changed files whether the
+# scenes can have changed, the job runs only then, and `scene checks gate` always reports. The gate
+# is the one context to make a required check: unlike a workflow-level `paths:` filter, it still
+# reports on a pull request that touches none of the paths, so a required context never waits
+# for a run that will not come.
+
+env:
+  # onnxruntime-node's install script downloads CUDA binaries on linux/x64 even on CPU-only
+  # runners; that download is the ETIMEDOUT flake that fails `npm ci`. Nothing here needs it.
+  ONNXRUNTIME_NODE_INSTALL: "skip"
+
+on:
+  pull_request:
+    branches-ignore: [testeng/integration]
+  merge_group: {}
+  push:
+    branches: [integration]
+  workflow_dispatch: {}
+
+concurrency:
+  # A push to integration is judged on its own commit; every other ref supersedes its earlier run.
+  group: scene-checks-${{ github.ref == 'refs/heads/integration' && github.sha || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  classify:
+    name: classify scene-impacting changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      scene_impacting: ${{ steps.changes.outputs.scene_impacting }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Classify scene-impacting changes
+        id: changes
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || '' }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
+        run: |
+          set -euo pipefail
+
+          # A push or a manual run answers "is this commit green", whatever files it touched.
+          if [[ "${EVENT_NAME}" == "push" || -z "${BASE_SHA}" ]]; then
+            echo "scene_impacting=true" >> "$GITHUB_OUTPUT"
+            echo "${EVENT_NAME}: running the scene checks unconditionally."
+            exit 0
+          fi
+
+          git diff --name-only "${BASE_SHA}" "${HEAD_SHA}" > "$RUNNER_TEMP/scene-changed-files.txt"
+
+          scene_impacting=false
+          while IFS= read -r path; do
+            # The console and the scenes, and what a scene renders from: the reference server and
+            # its vendored packages, the workspace packages the server imports, the shipped
+            # connector manifests, and the installed dependencies.
+            case "$path" in
+              .github/workflows/scene-checks.yml|\
+              apps/console/*|\
+              e2e/*|\
+              reference-implementation/*|\
+              packages/connector-protocol/*|\
+              packages/collector-runtime/*|\
+              connectors/*|\
+              public/desktop-ui-tokens.generated.css|\
+              package.json|\
+              package-lock.json)
+                scene_impacting=true
+                break
+                ;;
+            esac
+          done < "$RUNNER_TEMP/scene-changed-files.txt"
+
+          echo "scene_impacting=${scene_impacting}" >> "$GITHUB_OUTPUT"
+          if [[ "${scene_impacting}" == "true" ]]; then
+            echo "Scene-impacting changes detected; running the scene checks."
+          else
+            echo "No scene-impacting changes; the gate passes without running the scenes."
+          fi
+
+  scenes:
+    name: scene checks
+    needs: classify
+    if: needs.classify.outputs.scene_impacting == 'true'
+    # Pinned to 24.04 like the reference-implementation jobs, so the browser and native modules
+    # stay on one ABI.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.22.1"
+          cache: npm
+
+      # Restore the installed trees (keyed on the lockfiles) and install only on a miss, as
+      # reference-implementation.yml does. The browser cache is keyed on e2e's lockfile: it
+      # fixes the Playwright revision, and so which headless shell the scenes launch.
+      - name: Restore installed node_modules
+        id: node-modules-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            node_modules
+            .connector-release-cache
+            reference-implementation/node_modules
+            packages/local-collector/node_modules
+            apps/console/node_modules
+            e2e/node_modules
+            ~/.cache/ms-playwright
+          key: scene-node-modules-v1-${{ runner.os }}-ubuntu24.04-node24.22.1-${{ hashFiles('package-lock.json', 'connectors/lock.json', 'e2e/package-lock.json') }}
+
+      - name: Install dependencies
+        if: steps.node-modules-cache.outputs.cache-hit != 'true'
+        run: |
+          npm ci
+          npm --prefix e2e ci --no-audit --no-fund
+
+      # A restored tree skips npm's lifecycle scripts, so run what `npm ci` would.
+      - name: Run install lifecycle scripts on a restored tree
+        if: steps.node-modules-cache.outputs.cache-hit == 'true'
+        run: npm run postinstall
+
+      # A no-op when the cache already holds the revision. --with-deps installs the system
+      # libraries the browser needs, which the cache cannot hold.
+      - name: Install the scene browser
+        run: npm --prefix e2e exec -- playwright install --with-deps chromium-headless-shell
+
+      # The workspace packages the server imports, then the production console build the
+      # scenes serve. `doctor` also checks that the browser and the scene ports are there.
+      - name: Build the workspace packages and the console
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+        run: npm --prefix e2e run -s scenes -- doctor --build --human
+
+      # The scenes' own tests: each check fires on a page made to break it, the outside-service
+      # stand-ins, the port claims. The live ones need the build above and skip without it.
+      - name: Test the scene tooling
+        run: node --import tsx --test --test-concurrency=2 e2e/scenes/*.test.ts
+
+      - name: Check the scenes
+        run: npm --prefix e2e run -s scenes -- shoot --ci --size phone,desktop --theme light --jobs 2 --out "$RUNNER_TEMP/scenes"
+
+      - name: Upload the scene manifest and pictures
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scene-checks-output
+          path: ${{ runner.temp }}/scenes
+          if-no-files-found: ignore
+          retention-days: 7
+
+  gate:
+    name: scene checks gate
+    needs: [classify, scenes]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Aggregate required sub-job results
+        run: |
+          set -euo pipefail
+
+          fail=0
+          for job_result in \
+            "classify:${{ needs.classify.result }}" \
+            "scenes:${{ needs.scenes.result }}"
+          do
+            name="${job_result%%:*}"
+            result="${job_result##*:}"
+            if [[ "${result}" != "success" && "${result}" != "skipped" ]]; then
+              echo "::error::${name} reported ${result}"
+              fail=1
+            fi
+          done
+
+          if [[ "${{ needs.classify.result }}" != "success" ]]; then
+            echo "::error::classify reported ${{ needs.classify.result }}"
+            fail=1
+          fi
+
+          exit "${fail}"
