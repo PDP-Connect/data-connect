@@ -4494,7 +4494,9 @@ export function createController(opts: ControllerOptions = {}): Controller {
       const cancellation = activeRunCancellations.get(runId);
       if (cancellation && !cancellation.abort.signal.aborted) {
         try {
-          cancellation.abort.abort();
+          // Tagged, as the scheduler's own timeout is: an untagged abort reads as the owner's cancel and records an
+          // owner-attributed `run.cancel_requested` before the timeout terminal.
+          cancellation.abort.abort("run_timed_out");
         } catch {
           /* idempotent */
         }
