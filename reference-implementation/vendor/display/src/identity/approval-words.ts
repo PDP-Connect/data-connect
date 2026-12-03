@@ -207,7 +207,6 @@ function approvalDate(value: string): string {
 const HOSTED_SINGLE_USE_HOURS = 24;
 export const HOSTED_SINGLE_USE_TTL_MS = HOSTED_SINGLE_USE_HOURS * 60 * 60 * 1000;
 export const approvalHostedSingleUseLabel = `${HOSTED_SINGLE_USE_HOURS} hours`;
-export const approvalHostedSingleUseDetail = `It can read for up to ${approvalHostedSingleUseLabel}. After that it has to ask again.`;
 
 /**
  * The four lengths every approval page offers, in the order they are shown.
@@ -289,11 +288,23 @@ export function approvalEndSentence(end: string | number | null | undefined, clo
  * date could be a day off: the length ("2 data sources · for 90 days").
  */
 export const approvalDurationChoiceLength: Record<keyof typeof approvalDurationChoiceLabels, string> = {
-  "24h": `up to ${approvalHostedSingleUseLabel}`,
+  "24h": `for ${approvalHostedSingleUseLabel}`,
   "90d": `for ${approvalDurationChoiceLabels["90d"]}`,
   "1y": `for ${approvalDurationChoiceLabels["1y"]}`,
   never: "until you remove it",
 };
+
+/**
+ * Does the Allow bar stay pinned to the window? Only while the pinned region (the bar and whatever sits under
+ * it) takes no more than a third of the window's height; taller than that, the bar follows the end of the page
+ * instead, so the terms above it keep the screen and both buttons stay reachable by scrolling, at any size or
+ * zoom. The console page and the server-drawn page both ask this one question.
+ *
+ * Self-contained on purpose, like {@link approvalEnd}: the server-drawn page puts this function's source into its script.
+ */
+export function approvalBarPinned(regionHeight: number, viewportHeight: number): boolean {
+  return regionHeight * 3 <= viewportHeight;
+}
 
 /**
  * The Allow bar's one summary line: "2 data sources · until 27 Feb 2027".

@@ -72,7 +72,7 @@ export const routeScenes = [
     pages: [
       { expect: "Scene Assistant", name: "consent", path: "/consent?request_uri={request:r}" },
       { expect: "What it can read", name: "server-review", path: "/consent?request_uri={request:reviewed}", approvalOrder: { mode: "review", sources: 1 } },
-      { expect: "Scene Assistant wants to read Steam", name: "approval", path: "/grants/approvals/{approval:reviewed}", approvalOrder: { mode: "review", sources: 1 } },
+      { expect: "Scene Assistant wants to read Steam", name: "approval", path: "/grants/approvals/{approval:reviewed}", approvalOrder: { mode: "pinned-review", sources: 1 } },
       { expect: "Exact reviewed artifact", name: "approval-technical", path: "/grants/approvals/{approval:reviewed}?technical=1" },
       { expect: "Scene Assistant wants to read Steam", name: "console-confirmation", path: "/grants/approvals/{approval:reviewed}?confirm=1" },
       { expect: "For how long", name: "console-picker", path: "/oauth/authorize?{picker:p}", approvalOrder: { mode: "picker", sources: 1 } },
@@ -129,7 +129,7 @@ export const routeScenes = [
     pages: [
       { expect: "Scene Assistant", name: "server-request", path: "/consent?request_uri={request:r}" },
       { expect: "What it can read", name: "server-review", path: "/consent?request_uri={request:reviewed}" },
-      { expect: "Scene Assistant wants to read Steam", name: "console-review", path: "/grants/approvals/{approval:reviewed}", approvalOrder: { mode: "review", sources: 2 } },
+      { expect: "Scene Assistant wants to read Steam", name: "console-review", path: "/grants/approvals/{approval:reviewed}", approvalOrder: { mode: "pinned-review", sources: 2 } },
       { expect: "Scene Assistant", name: "console-picker", path: "/oauth/authorize?{picker:p}", actions: [{ role: "checkbox", name: "Personal" }, { role: "checkbox", name: "Work" }] },
       { expect: "Scene Assistant", name: "server-picker", pickerForm: true, path: "/oauth/authorize/mcp-package?{picker:p}", actions: [{ role: "checkbox", name: "Personal" }, { role: "checkbox", name: "Work" }] },
     ],

@@ -22,7 +22,7 @@
   const scroller = document.querySelector(".hosted-ui-picker-scroll");
   const scrollers = [scroller, document.scrollingElement].filter(Boolean);
   const terms = () => [
-    ...document.querySelectorAll(".hosted-ui-consent-after p, .hosted-ui-access-mode-meta, .hosted-ui-picker-duration .hosted-ui-access-mode-label, [data-hosted-approval-duration]"),
+    ...document.querySelectorAll(".hosted-ui-consent-after p, .hosted-ui-picker-duration .hosted-ui-access-mode-label, [data-hosted-approval-duration]"),
   ].filter(visible);
   const inView = (element) => {
     const box = element.getBoundingClientRect();

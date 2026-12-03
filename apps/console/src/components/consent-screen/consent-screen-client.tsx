@@ -44,7 +44,8 @@ import {
   HOSTED_SINGLE_USE_TTL_MS,
   approvalLabels,
   approvalPickerNeedsSource,
-  approvalHostedSingleUseDetail,
+  approvalBarPinned,
+  approvalDurationChoiceLength,
   approvalDurationChoiceLabels,
   approvalPickerNote,
   approvalReturnTo,
@@ -720,6 +721,11 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
   const [showHeldData, setShowHeldData] = useState(false);
   const [search, setSearch] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
+  const pageRef = useRef<HTMLDivElement>(null);
+  const failureRef = useRef<HTMLParagraphElement>(null);
+  // Whether the decision bar is pinned to the window: only while it takes at most a third of the window's height.
+  // The bar measures the same pinned or not, so this never flips itself back.
+  const [barPinned, setBarPinned] = useState(true);
   const [activeIndex, setActiveIndex] = useState(-1);
   const [expiry, setExpiry] = useState(() => {
     const preset = model.grantExpiry.options.find((option) => option.id === model.grantExpiry.defaultId);
@@ -743,6 +749,25 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
     setHydrated(true);
     setClock({ now: Date.now(), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone });
   }, []);
+
+  // The bar's height is the same pinned or not, so the answer holds until the window or the bar's words change.
+  useEffect(() => {
+    const bar = pageRef.current?.querySelector<HTMLElement>(".rr-g-page__submit[data-bar]");
+    if (!bar) return;
+    const measure = () => setBarPinned(approvalBarPinned(bar.getBoundingClientRect().height, window.innerHeight));
+    measure();
+    window.addEventListener("resize", measure);
+    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(measure) : null;
+    observer?.observe(bar);
+    return () => {
+      window.removeEventListener("resize", measure);
+      observer?.disconnect();
+    };
+  }, [completed]);
+  // A failed approval is said in the page, so bring it into view rather than into the bar.
+  useEffect(() => {
+    failureRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [submitError, review?.failed]);
 
   const accountLabels = useMemo(() => displayedAccounts(inputModel.sources), [inputModel.sources]);
   const chosenSources = model.sources.flatMap(source => {
@@ -960,7 +985,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
   const durationSentence = review
     ? clock && review.facts.expiresAt ? approvalEndSentence(review.facts.expiresAt, clock) : approvalDuration(review.facts.accessMode, review.facts.expiresAt)
     : personEnd !== undefined ? approvalEndSentence(personEnd, clock!)
-      : accessMode === "single_use" ? approvalHostedSingleUseDetail : approvalDuration(accessMode, noEndDate ? null : expiry);
+      : accessMode === "single_use" ? `${approvalDurationChoiceLength["24h"].replace(/^./u, letter => letter.toUpperCase())}.` : approvalDuration(accessMode, noEndDate ? null : expiry);
   const searchFrom = reviewing ? 12 : 8;
   let summary = "";
   if (model.sources.length) {
@@ -996,11 +1021,6 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
   );
   const decision = (
     <aside aria-label="Your choice" className={styles.decision}>
-      {failure && (
-        <p role="alert">
-          <StateMark tone="attention">{failure}</StateMark>
-        </p>
-      )}
       {summary ? <p>{summary}</p> : null}
       <div className="rr-g-buttons">
         {review ? (
@@ -1033,7 +1053,6 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
       {review ? null : <GrantExpiryControls choice={durationChoice} setChoice={setDurationChoice} expiry={expiry} setExpiry={setExpiry} options={model.grantExpiry.options} />}
       {invalidExpiry ? <p role="alert">Choose a date from {humanDate(grantExpiryDateBounds().min)} to {humanDate(grantExpiryDateBounds().max)}.</p> : null}
       <p>{durationSentence}</p>
-      {!review && accessMode === "single_use" ? <p className="rr-g-second">{approvalHostedSingleUseDetail}</p> : null}
     </section>
   );
   const afterYouAllow = model.sources.length ? (
@@ -1095,16 +1114,22 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
   ) : null;
 
   return (
-    <div className={styles.page} data-review={review?.technicalHref ? "" : undefined} data-hydrated={hydrated ? "true" : "false"}>
+    <div ref={pageRef} className={styles.page} data-review={review?.technicalHref ? "" : undefined} data-hydrated={hydrated ? "true" : "false"}>
       {review?.technicalHref ? null : <DataConnectMark host={dataConnectHost} />}
       <TaskPage
         mark={<ClientMark client={model.client} />}
         stickySubmit
+        submitPinned={barPinned}
         submit={decision}
         technical={review?.technicalHref}
         technicalFold={review ? review.technical : <pre>{JSON.stringify(model, null, 2)}</pre>}
         title={approvalHeadline(model.client.name, services.length === 1 ? [services[0]![1][0]!.name] : model.sources.map(source => source.name))}
       >
+        {failure ? (
+          <p role="alert" ref={failureRef}>
+            <StateMark tone="attention">{failure}</StateMark>
+          </p>
+        ) : null}
         <WhoIsAsking
           client={model.client}
           note={review?.facts.askingNote}

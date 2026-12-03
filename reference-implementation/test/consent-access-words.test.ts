@@ -32,6 +32,7 @@ test("the console review, console picker and server pages use the shared approva
     "approvalPickerNote",
     "approvalReviewNote",
     "approvalSummaryLine",
+    "approvalBarPinned",
     "unverifiedAppWarning",
   ];
   const sharedText = [
@@ -43,7 +44,6 @@ test("the console review, console picker and server pages use the shared approva
     shared.approvalLabels.allow,
     shared.approvalLabels.deny,
     shared.approvalLabels.technical,
-    shared.approvalHostedSingleUseDetail,
     shared.approvalDurationWords.ongoing,
     shared.approvalPickerNote,
     shared.approvalReviewNote,

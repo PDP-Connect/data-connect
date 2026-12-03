@@ -28,7 +28,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { approvalCopies, approvalDurationChoiceLabels, approvalHostedSingleUseDetail, approvalLabels, unverifiedAppWarning } from "@pdpp/display";
+import { approvalCopies, approvalBarPinned, approvalDurationChoiceLabels, approvalLabels, HOSTED_SINGLE_USE_TTL_MS, unverifiedAppWarning } from "@pdpp/display";
 
 import { canonicalConnectorKey } from "../server/connector-key.ts";
 import {
@@ -1001,8 +1001,10 @@ test("picker asks how long as one list, with the same four words as the console"
   // The default is bounded, so a forgotten grant closes by itself.
   assert.match(html, /name="grant_duration" value="90d"[^>]*checked \/>/);
   assert.equal((html.match(/<input type="radio" name="grant_duration"[^>]*checked/g) ?? []).length, 1);
-  // Without script the page still says what 24 hours means, once.
-  assert.equal(html.split(approvalHostedSingleUseDetail).length - 1, 1);
+  // The 24 hours is the grant's real length, so it is read off the length the server issues, not typed again.
+  assert.equal(labels[0], `${HOSTED_SINGLE_USE_TTL_MS / 3_600_000} hours`);
+  // The choice stands alone: no extra line under it about what the app can or cannot do after 24 hours.
+  assert.doesNotMatch(html, /has to ask again|can read for up to|renew/i);
   const durationIndex = html.indexOf('id="picker-duration-heading"');
   const controlIndex = html.indexOf("data-hosted-mcp-grant-duration");
   const sourceSelectionIndex = html.indexOf('aria-label="Data sources"');
@@ -1013,6 +1015,53 @@ test("picker asks how long as one list, with the same four words as the console"
   assert.match(html, /<p data-hosted-approval-duration hidden><\/p>/);
   assert.ok(controlIndex < sourceSelectionIndex, "the duration control precedes the source choices");
   assert.ok(sourceSelectionIndex < reviewSummaryIndex, "the summary follows the source choices");
+});
+
+test("the bar is pinned while it takes at most a third of the window", () => {
+  // A 420px window: a third is 140px.
+  assert.equal(approvalBarPinned(139, 420), true, "just under a third");
+  assert.equal(approvalBarPinned(140, 420), true, "exactly a third");
+  assert.equal(approvalBarPinned(141, 420), false, "just over a third");
+  // The cases the scenes draw: 390x420 pins the 132px bar; 195x210 (200% zoom) does not.
+  assert.equal(approvalBarPinned(132, 420), true);
+  assert.equal(approvalBarPinned(132, 210), false);
+  assert.equal(approvalBarPinned(132, 396), true);
+  assert.equal(approvalBarPinned(132, 395), false);
+});
+
+test("the page's script asks the same question as the console, and gets the same answers", async () => {
+  const html = await renderPicker();
+  const inlined = /function approvalBarPinned\([^)]*\)\s*\{[^}]*\}/u.exec(html)?.[0];
+  assert.ok(inlined, "the page's script carries the shared function");
+  const inPage = new Function(`return ${inlined}`)() as typeof approvalBarPinned;
+  for (let viewport = 100; viewport <= 1200; viewport += 7) {
+    for (let region = 0; region <= 500; region += 3) {
+      assert.equal(inPage(region, viewport), approvalBarPinned(region, viewport), `${region}px in ${viewport}px`);
+    }
+  }
+  // The console imports that function; it does not carry a rule of its own.
+  const { readFileSync } = await import("node:fs");
+  const consoleSource = readFileSync(new URL("../../apps/console/src/components/consent-screen/consent-screen-client.tsx", import.meta.url), "utf8");
+  assert.match(consoleSource, /approvalBarPinned\(/u);
+  assert.doesNotMatch(consoleSource, /innerHeight\s*\/\s*3|\*\s*3\s*<=/u);
+});
+
+/** What a person reads on the page: markup, scripts and styles gone, and the folded technical details left out. */
+function readableText(html: string): string {
+  return html
+    .replace(/<(script|style)\b[\s\S]*?<\/\1>/g, " ")
+    .replace(/<details class="hosted-ui-details">[\s\S]*?<\/details>/g, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ");
+}
+
+test("no word on the picker says the grant is one use, single use or one time", async () => {
+  // The reader of the guard itself: it must see the words it forbids.
+  assert.match(readableText("<p>For one use only. Single use. One-time.</p>"), /one use.*single use.*one-time/i);
+  for (const options of [{}, { client: CIMD_CLIENT_SELF_DESCRIBED }]) {
+    const text = readableText(await renderPicker(makeCaps(), options));
+    assert.doesNotMatch(text, /one[- ]use|single[- ]use|one[- ]time/i);
+  }
 });
 
 // ── FIX 5: resolved fields and time range are stated ──────────────────────────

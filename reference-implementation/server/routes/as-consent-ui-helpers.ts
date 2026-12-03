@@ -29,7 +29,7 @@ import {
   humanizeFieldLabel,
   approvalDuration,
   approvalDurationWords,
-  approvalHostedSingleUseDetail,
+  approvalBarPinned,
   approvalHeadline,
   approvalLabels,
   approvalPickerNeedsSource,
@@ -3738,14 +3738,10 @@ export async function renderHostedMcpSourceSelection(
     const days = findGrantExpiryOption(choice.expiryId)?.days ?? null;
     const ttl = choice.accessMode === "single_use" ? HOSTED_SINGLE_USE_TTL_MS : days === null ? null : days * 24 * 60 * 60 * 1000;
     const checked = choice.id === HOSTED_MCP_DEFAULT_GRANT_DURATION_ID ? " checked" : "";
-    const detail = choice.id === "24h"
-      ? `<span class="hosted-ui-access-mode-meta">${ui.escapeHtml(approvalHostedSingleUseDetail)}</span>`
-      : "";
     return `<label class="hosted-ui-access-mode-option">
             <input type="radio" name="grant_duration" value="${ui.escapeHtml(choice.id)}" data-access-mode="${ui.escapeHtml(choice.accessMode)}" data-grant-expiry="${ui.escapeHtml(choice.expiryId)}" data-length="${ui.escapeHtml(approvalDurationChoiceLength[choice.id])}"${ttl === null ? "" : ` data-ttl-ms="${ttl}"`}${checked} />
             <span class="hosted-ui-access-mode-body">
               <span class="hosted-ui-access-mode-label"><bdi>${ui.escapeHtml(choice.label)}</bdi></span>
-              ${detail}
             </span>
           </label>`;
   }).join("");
@@ -3889,6 +3885,8 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
     if (message) {
       error.textContent = message;
       error.hidden = false;
+      // The message sits in the page, above the bar: bring it into view rather than into the bar.
+      error.scrollIntoView?.({ block: "nearest" });
     } else {
       error.textContent = "";
       error.hidden = true;
@@ -4046,6 +4044,7 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
   // The one phrase for when access ends, shared with the console; see approvalEnd in @pdpp/display.
   ${approvalEnd.toString()}
   ${approvalEndSentence.toString()}
+  ${approvalBarPinned.toString()}
   const needsSource = ${JSON.stringify(approvalPickerNeedsSource)};
   const words = ${JSON.stringify(approvalSummaryWords)};
   const formatDate = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "UTC", year: "numeric" });
@@ -4210,6 +4209,19 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
       decisionField.value = "";
     }
   };
+
+  // Pin the decision bar only while it takes at most a third of the window; otherwise it follows the end of the
+  // page (CSS reads data-approval-bar). Without the script the bar stays pinned, its shortest form.
+  const bar = form.querySelector(".hosted-ui-consent-pair");
+  const pinBar = () => {
+    if (!bar) return;
+    bar.dataset.approvalBar = approvalBarPinned(bar.getBoundingClientRect().height, innerHeight) ? "pinned" : "flow";
+  };
+  if (bar) {
+    pinBar();
+    addEventListener("resize", pinBar);
+    if (typeof ResizeObserver === "function") new ResizeObserver(pinBar).observe(bar);
+  }
 
   form.addEventListener("change", () => {
     // The decision moved, so the one-shot submit retry is owed again.

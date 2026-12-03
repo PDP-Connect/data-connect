@@ -2,16 +2,19 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { Page } from "playwright"
-import { approvalLabels } from "../../reference-implementation/vendor/display/src/identity/approval-words.ts"
+import { approvalBarPinned, approvalLabels } from "../../reference-implementation/vendor/display/src/identity/approval-words.ts"
 
 /**
- * Window sizes the pinned decision bar must survive. `zoom` is browser zoom: a window of 1/zoom the size
- * in CSS pixels, which is what a person at 200% zoom has. Not swept: zoom on an already short window
- * (195x210), where two 44px buttons and a summary leave no room for any page above them, in any design.
+ * Window sizes the decision bar must survive. `zoom` is browser zoom: a window of 1/zoom the size in CSS
+ * pixels, which is what a person at 200% zoom has. `bar` is the state the one-third rule gives there: pinned
+ * while the bar takes at most a third of the window, else it ends the page. A window so short that two 44px
+ * buttons and a summary fill it (195x210) is the flow case: the bar is in the page's flow and both buttons are
+ * reached by scrolling.
  */
 const VIEWS = [
   { name: "as shot" },
-  { name: "a short phone (390x420)", width: 390, height: 420 },
+  { name: "a short phone (390x420)", width: 390, height: 420, bar: "pinned" },
+  { name: "a short phone at 200% zoom (195x210)", width: 390, height: 420, zoom: 2, bar: "flow" },
   { name: "a narrow phone (320x568)", width: 320, height: 568 },
   { name: "200% zoom", zoom: 2 },
 ] as const
@@ -36,22 +39,46 @@ export async function decisionVisibleProblems(page: Page): Promise<string[]> {
       const height = Math.round(("height" in view ? view.height : original.height) / zoom)
       await page.setViewportSize({ width, height })
       for (const step of STEPS) {
-        const found = await page.evaluate(measure, { allow: approvalLabels.allow, deny: approvalLabels.deny, step })
+        const found = await page.evaluate(measure, {
+          allow: approvalLabels.allow,
+          deny: approvalLabels.deny,
+          expect: "bar" in view ? view.bar : null,
+          step,
+        })
         for (const problem of found) problems.push(`${view.name} (${width}x${height}), ${step}: ${problem}`)
+      }
+      // The rule is the shared one, from the words package: pinned only while the bar takes at most a third of the window.
+      const seen = await page.evaluate(sizeOfBar)
+      if (typeof seen === "string") problems.push(`${view.name} (${width}x${height}): ${seen}`)
+      else {
+        const wanted = approvalBarPinned(seen.height, seen.window) ? "pinned" : "flow"
+        if (seen.state !== wanted)
+          problems.push(`${view.name} (${width}x${height}): the bar is ${seen.state}, but at ${seen.height}px of ${seen.window}px it should be ${wanted}`)
       }
     }
   } finally {
     await page.setViewportSize(original)
-    await page.evaluate(measure, { allow: approvalLabels.allow, deny: approvalLabels.deny, step: "top" })
+    await page.evaluate(measure, { allow: approvalLabels.allow, deny: approvalLabels.deny, expect: null, step: "top" })
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
   }
   return problems
 }
 
-async function measure({ allow: allowLabel, deny: denyLabel, step }: { allow: string; deny: string; step: "top" | "bottom" | "focus" }) {
+function sizeOfBar() {
+  const allow = [...document.querySelectorAll("button")].find(element => element.getClientRects().length > 0 && /^Allow$/.test(element.textContent?.trim() ?? ""))
+  const bar = allow?.closest(".rr-g-page__submit[data-bar], [data-approval-bar]") as HTMLElement | null | undefined
+  if (!bar) return "Allow is not in a decision bar"
+  const state = bar.dataset.bar ?? bar.dataset.approvalBar
+  return { height: bar.getBoundingClientRect().height, state, window: innerHeight }
+}
+
+async function measure({ allow: allowLabel, deny: denyLabel, expect, step }: { allow: string; deny: string; expect: "pinned" | "flow" | null; step: "top" | "bottom" | "focus" }) {
   const read = (element: Element) => element.textContent?.trim() ?? ""
   const visible = (element: Element) => element.getClientRects().length > 0
   const frame = () => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+  // The window may just have changed size: let the page settle its bar (pinned or in flow) before measuring.
+  await frame()
+  await frame()
   const buttons = [...document.querySelectorAll("button")].filter(visible)
   const allow = buttons.find(element => read(element) === allowLabel) as HTMLButtonElement | undefined
   const deny = buttons.find(element => read(element) === denyLabel) as HTMLButtonElement | undefined
@@ -60,7 +87,13 @@ async function measure({ allow: allowLabel, deny: denyLabel, step }: { allow: st
     ["fixed", "sticky"].includes(getComputedStyle(element).position) || element.matches(".rr-g-page__submit[data-sticky]")
   let bar: Element | null = null
   for (let parent: Element | null = allow; parent && !bar; parent = parent.parentElement) if (pinned(parent)) bar = parent
+  // A bar that ends the page instead of pinning (the one-third rule) carries its state in data-bar / data-approval-bar.
+  const flowing = bar === null ? allow.closest('[data-bar="flow"], [data-approval-bar="flow"]') : null
+  if (flowing) bar = flowing
   if (!bar) return ["Allow is not in a pinned bar"]
+  const state = flowing ? "flow" : "pinned"
+  const problems: string[] = []
+  if (expect && state !== expect) problems.push(`the bar is ${state}, not ${expect}`)
 
   // Move every scroller the review has: the window and each element that scrolls vertically.
   const scrollers = [...document.querySelectorAll("*")].filter(element => {
@@ -74,8 +107,9 @@ async function measure({ allow: allowLabel, deny: denyLabel, step }: { allow: st
     allow.focus()
   }
   await frame()
+  // A bar in the page's flow is below the fold until the page is scrolled to its end.
+  if (state === "flow" && step === "top") return problems
 
-  const problems: string[] = []
   const whole = (element: Element, name: string, truncatable = false) => {
     const box = element.getBoundingClientRect()
     if (box.width === 0 || box.height === 0) return problems.push(`${name} is not drawn`)

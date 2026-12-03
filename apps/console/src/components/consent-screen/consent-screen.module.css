@@ -551,7 +551,7 @@
 .page:has(:global(.rr-g-page__submit[data-sticky])) :global(.rr-g-page) { flex: 1; gap: 0; }
 .page :global(.rr-g-page__scroll) { gap: var(--scale-8); }
 /* The pinned bar is the page's column: its text starts where the page's text starts, on both request types. */
-.page :global(.rr-g-page__submit[data-sticky]) { width: 100%; max-width: var(--page-width-task); padding: var(--scale-12) 0; }
+.page :global(.rr-g-page__submit[data-bar]) { width: 100%; max-width: var(--page-width-task); padding: var(--scale-12) 0; }
 .page :global(.rr-g-page__head) { gap: var(--scale-8); }
 .page :global(.rr-g-page__title) { -webkit-line-clamp: none; }
 /* Keep approval type roles above the primitive sheet when Next loads it later. */
@@ -619,7 +619,7 @@
 .page[data-review] { padding: 0; }
 /* A review inside the console shell: the shell's scroller holds the page, so the page takes the height the
    shell leaves (not the whole window, which would push the pinned decision bar below the fold). */
-:global(.rr-content):has(> .page[data-review]) { display: flex; flex-direction: column; overflow: hidden; padding-bottom: 0; }
+:global(.rr-content):has(> .page[data-review] :global(.rr-g-page__submit[data-sticky])) { display: flex; flex-direction: column; overflow: hidden; padding-bottom: 0; }
 .page[data-review]:has(:global(.rr-g-page__submit[data-sticky])) { flex: 1; height: auto; min-height: 0; }
 .sourceRow { padding-block: var(--scale-4); }
 .sourceRow[open] { padding-bottom: 0; }

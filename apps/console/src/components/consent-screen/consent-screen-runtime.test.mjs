@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { after, afterEach, mock, test } from "node:test";
 import { JSDOM } from "jsdom";
-import { approvalCopies, approvalDurationWords, approvalEnd, approvalEndSentence, approvalHostedSingleUseDetail, approvalHeadline, approvalLabels, recordIdentifierDisclosure, unverifiedAppWarning } from "@pdpp/display";
+import { approvalCopies, approvalDurationWords, approvalEnd, approvalEndSentence, approvalHeadline, approvalLabels, recordIdentifierDisclosure, unverifiedAppWarning } from "@pdpp/display";
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", {
   url: "http://localhost/consent?challenge=example",
@@ -1187,6 +1187,39 @@ test("B4 owner-safe server rejection stays visible",async()=>{
  const v=pickerRegressionView();await act(async()=>fireEvent.click(v.getByRole("button",{name:"Don't allow"})));
  assert.equal(v.getByRole("alert").textContent,"This request has expired.");
 });
+test("a failed approval is said in the page, above the bar, never inside it",async()=>{
+ const v=pickerRegressionView();await act(async()=>fireEvent.click(v.getByRole("button",{name:"Don't allow"})));
+ const alert=v.getByRole("alert");
+ const bar=v.container.querySelector(".rr-g-page__submit");
+ assert.ok(bar&&!bar.contains(alert),"the error is outside the pinned bar");
+ assert.ok(alert.compareDocumentPosition(bar)&Node.DOCUMENT_POSITION_FOLLOWING,"the error comes before the bar");
+ assert.ok(alert.closest(".rr-g-page__scroll"),"the error is in the page's own content");
+});
+test("the bar is pinned only while it takes at most a third of the window, and the same summary stays in it",()=>{
+ const v=pickerRegressionView();fireEvent.click(v.getByRole("checkbox",{name:"Spotify"}));
+ const bar=()=>v.container.querySelector(".rr-g-page__submit");
+ assert.equal(bar().dataset.bar,"pinned");assert.equal(bar().hasAttribute("data-sticky"),true);
+ const summary=bar().querySelector("p").textContent;
+ const was=window.innerHeight;
+ // A window so short that the bar would be more than a third of it.
+ const box=bar().getBoundingClientRect.bind(bar());
+ bar().getBoundingClientRect=()=>({...box(),height:was/3+1});
+ act(()=>{window.dispatchEvent(new window.Event("resize"))});
+ assert.equal(bar().dataset.bar,"flow");assert.equal(bar().hasAttribute("data-sticky"),false);
+ // Same bar: the same summary and both buttons, now in the page's flow.
+ assert.equal(bar().querySelector("p").textContent,summary);
+ assert.ok(bar().contains(v.getByRole("button",{name:"Allow"}))&&bar().contains(v.getByRole("button",{name:"Don't allow"})));
+ bar().getBoundingClientRect=()=>({...box(),height:was/3});
+ act(()=>{window.dispatchEvent(new window.Event("resize"))});
+ assert.equal(bar().dataset.bar,"pinned");
+});
+test("no word on the picker says the grant is one use, single use or one time",()=>{
+ const v=pickerRegressionView();fireEvent.click(v.getByRole("checkbox",{name:"Spotify"}));
+ fireEvent.click(v.getByRole("button",{name:"24 hours"}));
+ const text=[...v.container.querySelectorAll("*")].filter(e=>!e.closest("details:not([open]), script, style")).map(e=>[...e.childNodes].filter(n=>n.nodeType===3).map(n=>n.textContent).join(" ")).join(" ");
+ assert.match("For one use only. Single use. One-time.",/one use.*single use.*one-time/i);
+ assert.doesNotMatch(text,/one[- ]use|single[- ]use|one[- ]time/i);
+});
 test("B5 required fields are locked and optional identifiers are selectable",()=>{
  const v=pickerRegressionView();fireEvent.click(v.getByRole("checkbox",{name:/Your saved tracks/}));
  fireEvent.click(v.getByRole("button",{name:/Limit fields or dates|Limit fields or dates/}));
@@ -1247,7 +1280,11 @@ test("every duration posts the displayed terms and custom dates enforce server b
    fireEvent.change(input,{target:{value:"2000-01-01"}});assert.equal(v.getByRole("button",{name:"Allow"}).disabled,true);
    date=tomorrow.toISOString().slice(0,10);fireEvent.change(input,{target:{value:date}});
   }
-  if (mode === "single_use") assert.ok(v.getByText(approvalHostedSingleUseDetail));
+  if (mode === "single_use") {
+   // The end is fixed at approval, so it is said as a date and time, and nothing more is said about the 24 hours.
+   assert.ok(v.getByText(/^Until \d{1,2} \w{3}, \d{2}:\d{2}\.$/));
+   assert.equal(v.queryByText(/has to ask again|can read for up to|renew/i),null);
+  }
   else if (expiry === "never") assert.ok(v.getByText(approvalDurationWords.ongoing));
   else assert.ok(v.getByText(/^Until \d/));
   await act(async()=>fireEvent.click(v.getByRole("button",{name:"Allow"})));
@@ -1438,9 +1475,10 @@ test("picker shows the facts it states before Allow even when the selected data 
     if (!node.parentElement.closest("[hidden], details:not([open]), script, style")) visible += node.textContent + " ";
   }
   assert.match(visible.replace(/\s+/g, " "), /1 of 7 kinds/);
-  for (const fact of [fixture.client.name, source.name, approvalHostedSingleUseDetail, "may keep what it has already read"]) {
+  for (const fact of [fixture.client.name, source.name, "may keep what it has already read"]) {
     assert.ok(visible.includes(fact), `Missing before Allow: ${fact}`);
   }
+  assert.match(visible, /Until \d{1,2} \w{3}, \d{2}:\d{2}\./);
 });
 
 // ─── A review of a request that cannot be changed ──────────────────────────

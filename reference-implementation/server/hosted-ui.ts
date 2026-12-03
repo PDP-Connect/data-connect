@@ -683,9 +683,6 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   font-weight: 600;
   color: var(--foreground);
 }
-.hosted-ui-access-mode-meta {
-  color: var(--muted-foreground);
-}
 
 .hosted-ui-actions {
   display: flex;
@@ -1258,6 +1255,12 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   margin: 0;
   color: var(--foreground);
 }
+/* A decision bar too tall to pin (the script's call: see approvalBarPinned) follows the end of the page, with the
+   same summary beside the same buttons. Nothing is fixed, so nothing covers a sentence, and the page scrolls
+   whole, so both buttons are reachable at any size or zoom. */
+.hosted-ui-console-page:has([data-approval-bar="flow"]) { block-size: auto; }
+.hosted-ui-console-page:has([data-approval-bar="flow"]) .hosted-ui-picker-scroll { overflow: visible; }
+.hosted-ui-decision-actions[data-approval-bar="flow"] { position: static; }
 .hosted-ui-consent-kinds > [data-approval-note] { margin: 0; }
 .hosted-ui-consent-after { display: flex; flex-direction: column; gap: var(--gap-inline); }
 .hosted-ui-consent-source-mark[src] {

@@ -20,6 +20,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import test, { after, before } from "node:test";
 import {
+  approvalBarPinned,
   approvalDurationChoiceLabels,
   approvalDurationChoiceLength,
   approvalEnd,
@@ -202,6 +203,125 @@ for (const size of SIZES) {
   });
 }
 
+// ── One bar: pinned only while it takes at most a third of the window ────────
+
+/** Facts about the bar and the page, read in the page: where the bar is, whether anything is fixed, and what can be reached. */
+async function barFacts(page: Page) {
+  return (await page.evaluate(`(() => {
+    const visible = (element) => element.getClientRects().length > 0;
+    const bar = document.querySelector(".hosted-ui-consent-pair");
+    const allow = document.querySelector('button[name="decision"][value="allow"]');
+    const deny = document.querySelector('button[name="decision"][value="cancel"]');
+    const fixed = [...document.querySelectorAll("body *")].filter((element) => visible(element) && ["fixed", "sticky"].includes(getComputedStyle(element).position)).map((element) => element.className || element.tagName);
+    const box = bar.getBoundingClientRect();
+    const whole = (element) => { const b = element.getBoundingClientRect(); return b.top >= 0 && b.bottom <= innerHeight && b.left >= 0 && b.right <= innerWidth; };
+    return {
+      state: bar.dataset.approvalBar,
+      height: Math.round(box.height),
+      innerHeight,
+      fixed,
+      barAtWindowBottom: Math.abs(box.bottom - innerHeight) <= 1,
+      wholePage: document.documentElement.scrollHeight > innerHeight,
+      summary: bar.querySelector("[data-approval-summary]").textContent.trim(),
+      reached: (() => {
+        window.scrollTo(0, document.documentElement.scrollHeight);
+        for (const scroller of document.querySelectorAll(".hosted-ui-picker-scroll")) scroller.scrollTop = scroller.scrollHeight;
+        return { allow: whole(allow), deny: whole(deny), summary: whole(bar.querySelector("[data-approval-summary]")) };
+      })(),
+    };
+  })()`)) as {
+    barAtWindowBottom: boolean;
+    fixed: string[];
+    height: number;
+    innerHeight: number;
+    reached: { allow: boolean; deny: boolean; summary: boolean };
+    state: string;
+    summary: string;
+    wholePage: boolean;
+  };
+}
+
+for (const size of SIZES) {
+  test(`one bar at ${size.width}x${size.height}: pinned while it takes a third of the window or less`, async () => {
+    const page = await open(size);
+    try {
+      await tickASource(page);
+      const facts = await barFacts(page);
+      assert.ok(facts.height * 3 <= facts.innerHeight, `the bar is ${facts.height}px of a ${facts.innerHeight}px window`);
+      assert.equal(facts.state, "pinned");
+      assert.equal(facts.barAtWindowBottom, true, "a pinned bar sits at the bottom of the window");
+      assert.deepEqual(facts.reached, { allow: true, deny: true, summary: true });
+    } finally {
+      await close(page);
+    }
+  });
+}
+
+for (const size of [
+  { height: 300, name: "a short window", width: 390 },
+  { height: 240, name: "a phone at 200% zoom on its side", width: 320 },
+]) {
+  test(`one bar in ${size.name} (${size.width}x${size.height}): too tall to pin, so it ends the page, with nothing fixed`, async () => {
+    const page = await open({ ...size, name: size.name } as (typeof SIZES)[number]);
+    try {
+      await tickASource(page);
+      const facts = await barFacts(page);
+      assert.ok(facts.height * 3 > facts.innerHeight, `the bar is ${facts.height}px of a ${facts.innerHeight}px window: it is not too tall here`);
+      assert.equal(facts.state, "flow");
+      assert.deepEqual(facts.fixed, [], "nothing is fixed to the window, so nothing covers a terms sentence");
+      assert.equal(facts.wholePage, true, "the page scrolls whole");
+      // Scrolled to the end, the summary and both buttons are whole in the window.
+      assert.deepEqual(facts.reached, { allow: true, deny: true, summary: true });
+      assert.match(facts.summary, /^1 data source · until /u, "the same summary, with the term, sits beside the buttons");
+      const facts2 = await measure(page, { reach: false, top: false });
+      assert.deepEqual(facts2.covered, [], "scrolled to, the terms sentences are in view");
+    } finally {
+      await close(page);
+    }
+  });
+}
+
+test("the bar follows the window: it is pinned, then ends the page when the window gets short, then pins again", async () => {
+  const page = await open(SIZES[0]);
+  try {
+    await tickASource(page);
+    const summary = (await barFacts(page)).summary;
+    assert.equal((await barFacts(page)).state, "pinned");
+    await page.setViewportSize({ height: 300, width: 390 });
+    const short = await barFacts(page);
+    assert.equal(short.state, "flow");
+    assert.equal(short.summary, summary, "the same summary in either place");
+    await page.setViewportSize({ height: 844, width: 390 });
+    assert.equal((await barFacts(page)).state, "pinned");
+  } finally {
+    await close(page);
+  }
+});
+
+test("an approval error is said in the page, above the bar, and brought into view, never inside the bar", async () => {
+  const page = await open(SIZES[0]);
+  try {
+    await tickASource(page);
+    // Leave the source ticked with nothing under it, as a form built by hand could, and press Allow.
+    await page.evaluate(`for (const box of document.querySelectorAll("[data-hosted-mcp-stream-checkbox]")) box.checked = false`);
+    await page.locator('button[name="decision"][value="allow"]').click();
+    const where = (await page.evaluate(`(() => {
+      const error = document.querySelector("[data-hosted-mcp-picker-error]");
+      const bar = document.querySelector(".hosted-ui-consent-pair");
+      const a = error.getBoundingClientRect();
+      const b = bar.getBoundingClientRect();
+      return { hidden: error.hidden, insideBar: bar.contains(error), above: a.bottom <= b.top + 1, inView: a.top >= 0 && a.bottom <= innerHeight, text: error.textContent.trim() };
+    })()`)) as { above: boolean; hidden: boolean; inView: boolean; insideBar: boolean; text: string };
+    assert.equal(where.hidden, false, "the error is shown");
+    assert.ok(where.text.length > 0);
+    assert.equal(where.insideBar, false);
+    assert.equal(where.above, true, "the error is above the bar");
+    assert.equal(where.inView, true, "the error is in view");
+  } finally {
+    await close(page);
+  }
+});
+
 const CLOCKS = [
   { name: "UTC", now: NOW, timeZone: "UTC" },
   { name: "a person ahead of UTC, late in the UTC day", now: Date.parse("2026-12-03T23:30:00Z"), timeZone: "Pacific/Auckland" },
@@ -280,7 +400,7 @@ test("with scripting off, Allow can still be pressed and the bar says the length
 });
 
 test("the phrase the page's script uses is the shared function's source, with no build helper in it", () => {
-  for (const shared of [approvalEnd, approvalEndSentence]) {
+  for (const shared of [approvalEnd, approvalEndSentence, approvalBarPinned]) {
     assert.equal(shared.toString().includes("__name"), false);
   }
 });
