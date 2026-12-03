@@ -26,6 +26,7 @@ import {
   __setReadPathIndexProbeHookForTest,
   closePostgresStorage,
   forgetPostgresReadIndexValidity,
+  getPostgresPool,
   initPostgresStorage,
   isPostgresReadIndexValid,
   postgresQuery,
@@ -432,7 +433,7 @@ if (configuredPostgresTestUrl) {
     );
   });
 
-  test("a Home read does not wait for the index definition probe, however slow it is", async () => {
+  test("a Home read does not wait for the index definition probe, however slow it is, even with one free pool connection", async () => {
     await withTemporaryPostgresDatabase(
       {
         closeConnections: closePostgresStorage,
@@ -455,6 +456,9 @@ if (configuredPostgresTestUrl) {
             release = resolve;
           });
         });
+        // The pool has 8 connections; seven are busy, so Home reads have one slot. A probe that took a pooled connection
+        // would hold that slot while stalled and the read would queue behind it.
+        const busy = await Promise.all(Array.from({ length: 7 }, () => getPostgresPool().connect()));
         try {
           const stalled = new Promise<never>((_, reject) => {
             setTimeout(() => reject(new Error("the read waited for the stalled probe")), 5000).unref();
@@ -485,6 +489,9 @@ if (configuredPostgresTestUrl) {
           assert.match(after.sql[0] ?? "", SKIP_SCAN);
           assert.deepEqual({ apps: after.apps, grants: after.grants }, { apps: during.apps, grants: during.grants });
         } finally {
+          for (const client of busy) {
+            client.release();
+          }
           release();
           __setReadPathIndexProbeHookForTest(null);
         }

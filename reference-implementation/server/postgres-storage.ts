@@ -5198,13 +5198,12 @@ function indexDefinitionTail(definition: string): string {
  * What PostgreSQL reports (`pg_get_indexdef`) for each read-path index once it is built as written, found by building
  * each on an empty temporary copy of its table inside a transaction that is rolled back. The server normalizes the
  * expressions, so the text of an index in the database can only be compared with one the server itself produced.
- * If the rollback cannot be confirmed the error carries `discardConnection`, and the caller must not reuse the connection.
+ * Run it on a connection that is closed afterwards (the transaction is rolled back, but the connection is not reused).
  */
 async function probeReadPathIndexDefinitions(client: Pick<Client, "query">): Promise<Map<string, string>> {
   await readPathIndexProbeHook?.();
   const expected = new Map<string, string>();
   await client.query("BEGIN");
-  let outcome: { error: unknown } | null = null;
   try {
     const copied = new Set<string>();
     for (const [position, index] of READ_PATH_INDEXES.entries()) {
@@ -5223,16 +5222,9 @@ async function probeReadPathIndexDefinitions(client: Pick<Client, "query">): Pro
       }
       expected.set(index.name, indexDefinitionTail(definition));
     }
-  } catch (error) {
-    outcome = { error };
-  }
-  try {
-    await client.query("ROLLBACK");
-  } catch (rollbackError) {
-    throw Object.assign(new Error(`read index probe: rollback not confirmed: ${postgresMaintenanceErrorMessage(rollbackError)}`), { discardConnection: true });
-  }
-  if (outcome) {
-    throw outcome.error;
+  } finally {
+    // The caller's connection ends with the probe, so a rollback that fails changes nothing that outlives it.
+    await client.query("ROLLBACK").catch(() => undefined);
   }
   return expected;
 }
@@ -5258,38 +5250,30 @@ const READ_PATH_INDEX_PROBE_RETRY_MS = 30_000;
 /** A read's probe gives up on a lock or a slow server quickly; the background builder has no such limit. */
 const READ_PATH_INDEX_PROBE_LOCK_TIMEOUT_MS = 2000;
 const READ_PATH_INDEX_PROBE_STATEMENT_TIMEOUT_MS = 5000;
+const READ_PATH_INDEX_PROBE_CONNECT_TIMEOUT_MS = 5000;
 
 /**
- * Start the definition probe on a pooled connection without waiting for it. A Home read never waits on the probe:
- * until it has finished, the read uses its older statement. The probe sets short lock and statement time limits (it
- * reads only the table's definition), a failure is retried no sooner than every 30 s, and a connection whose rollback
- * could not be confirmed is destroyed, not returned to the pool.
+ * Start the definition probe without waiting for it, on its own connection outside every pool, so that a Home read
+ * (which uses the pools) never queues behind it. A read never waits on the probe: until it has finished, the read uses
+ * its older statement. One probe runs at a time (single flight); it sets short lock and statement time limits (it
+ * reads only the table's definition); a failure is retried no sooner than every 30 s; the connection is closed when
+ * the probe ends, so nothing it set or left open is reused.
  */
 function startReadPathIndexProbeInBackground(): void {
-  if (readPathIndexProbeInFlight || Date.now() - readPathIndexProbeFailedAt < READ_PATH_INDEX_PROBE_RETRY_MS) {
+  const databaseUrl = activeDatabaseUrl;
+  if (!databaseUrl || readPathIndexProbeInFlight || Date.now() - readPathIndexProbeFailedAt < READ_PATH_INDEX_PROBE_RETRY_MS) {
     return;
   }
   const run = async (): Promise<void> => {
-    const client = await getPostgresPool().connect();
-    let discard: unknown;
+    const client = new Client({ connectionString: databaseUrl, connectionTimeoutMillis: READ_PATH_INDEX_PROBE_CONNECT_TIMEOUT_MS });
+    client.on("error", () => undefined);
     try {
+      await client.connect();
       await client.query(`SET lock_timeout = ${READ_PATH_INDEX_PROBE_LOCK_TIMEOUT_MS}`);
       await client.query(`SET statement_timeout = ${READ_PATH_INDEX_PROBE_STATEMENT_TIMEOUT_MS}`);
       knownReadPathIndexDefinitions ??= await probeReadPathIndexDefinitions(client);
-      await client.query("RESET lock_timeout");
-      await client.query("RESET statement_timeout");
-    } catch (error) {
-      if ((error as { discardConnection?: boolean }).discardConnection) {
-        discard = error;
-      } else {
-        // The limits stay on this session, so try to lift them; a session that cannot be reset is not reused.
-        await client.query("RESET lock_timeout; RESET statement_timeout").catch((resetError) => {
-          discard = resetError;
-        });
-      }
-      throw error;
     } finally {
-      client.release(discard ? new Error(postgresMaintenanceErrorMessage(discard)) : undefined);
+      await withDeadline(client.end(), RUN_HISTORY_INDEX_CANCEL_DEADLINE_MS);
     }
   };
   readPathIndexProbeInFlight = run()
@@ -5307,12 +5291,19 @@ function startReadPathIndexProbeInBackground(): void {
  * another predicate (made by hand, left by an older release, or built before a key changed) would send the skip scan
  * through the table, so it does not count. Remembered for 30 s (an answer either way); a failed look-up counts as "not
  * valid", which only ever means the older, slower statement runs. The expected definitions come from a probe that this
- * function never waits for: while they are unknown the answer is "not valid" and is not remembered.
+ * function never waits for: while they are unknown the answer is "not valid", is given before any query, and is not
+ * remembered.
  */
 export async function isPostgresReadIndexValid(name: string): Promise<boolean> {
   const known = readPathIndexValidity.get(name);
   if (known && Date.now() - known.checkedAt < READ_PATH_INDEX_VALIDITY_TTL_MS) {
     return known.valid;
+  }
+  const expected = knownReadPathIndexDefinitions;
+  if (!expected) {
+    // Not known yet: start finding out, and answer without touching the pool (the answer is not remembered).
+    startReadPathIndexProbeInBackground();
+    return false;
   }
   let valid = false;
   try {
@@ -5324,14 +5315,7 @@ export async function isPostgresReadIndexValid(name: string): Promise<boolean> {
         [name, index.table]
       );
       const [row] = result.rows;
-      if (row?.indisvalid === true && row.indisready === true && row.on_table === true) {
-        if (!knownReadPathIndexDefinitions) {
-          // Not known yet: start finding out, use the older statement now, and ask again on the next read.
-          startReadPathIndexProbeInBackground();
-          return false;
-        }
-        valid = indexDefinitionTail(row.definition) === knownReadPathIndexDefinitions.get(name);
-      }
+      valid = row?.indisvalid === true && row.indisready === true && row.on_table === true && indexDefinitionTail(row.definition) === expected.get(name);
     }
   } catch {
     valid = false;
