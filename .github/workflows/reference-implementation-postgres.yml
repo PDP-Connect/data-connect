@@ -169,9 +169,20 @@ jobs:
       - name: Report skipped tests
         if: always()
         env:
-          # About 100 such cases exist in all; one slice gets between 5 and 70.
-          PDPP_POSTGRES_MINIMUM: "3"
+          # About 100 such cases exist in all, and a slice can hold none; the job
+          # below holds the sum over all slices to the whole-lane floor of 20.
+          PDPP_POSTGRES_MINIMUM: "0"
+          PDPP_POSTGRES_COUNT_FILE: ${{ runner.temp }}/postgres-count-${{ matrix.shard }}.txt
         run: bash scripts/ci/postgres-skip-gate.sh "${RUNNER_TEMP}/postgres-lane.log" "${RUNNER_TEMP}/postgres-lane.success" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the slice's PostgreSQL case count
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: postgres-count-${{ matrix.shard }}
+          path: ${{ runner.temp }}/postgres-count-${{ matrix.shard }}.txt
+          if-no-files-found: warn
+          retention-days: 1
 
   # One check for the lane, whatever the shard count: the name a branch rule
   # would require. A skipped lane (the gate decided not to run it) passes.
@@ -182,6 +193,24 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
+      - name: Download the slices' PostgreSQL case counts
+        if: needs.test-postgres-shard.result == 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: postgres-count-*
+          merge-multiple: true
+          path: counts
+
+      - name: Require PostgreSQL execution evidence across all slices
+        if: needs.test-postgres-shard.result == 'success'
+        run: |
+          set -euo pipefail
+          # The whole-lane floor of scripts/ci/postgres-skip-gate.sh, held over the sum.
+          [[ "$(ls counts | wc -l)" -eq 6 ]] || { echo "::error::expected 6 slice counts"; exit 1; }
+          total=$(cat counts/*.txt | awk '{ sum += $1 } END { print sum + 0 }')
+          echo "PostgreSQL lane: ${total} URL-dependent PostgreSQL cases passed in 6 slices" >> "$GITHUB_STEP_SUMMARY"
+          [[ "$total" -ge 20 ]] || { echo "::error::PostgreSQL execution evidence is insufficient: ${total} cases, expected at least 20"; exit 1; }
+
       - name: Require every shard to pass
         env:
           GATE_RESULT: ${{ needs.gate.result }}
