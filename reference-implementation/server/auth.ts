@@ -80,7 +80,7 @@ import { PRODUCT_ICON_SVG, productIconUrl } from "./product-icons.ts";
 import { CONSOLE_OWNER_CLIENT_ID, REUSED_OWNER_BEARER_CLIENT_IDS } from "./reference-local-defaults.ts";
 import { connectionEvidenceLagsPostgres, connectionEvidenceLagsSqlite } from "./evidence-generation-lag.ts";
 import { fingerprintSearchFields } from "./search-field-fingerprint.ts";
-import { semanticStreamsBehindBackend } from "./search-semantic.ts";
+import { getSemanticBackend, semanticStreamsBehindBackend } from "./search-semantic.ts";
 import {
   lockOwnerPasswordVerifierRevision,
   ownerPasswordVerifierRevision,
@@ -3587,6 +3587,10 @@ interface DerivedInputs {
   /** Inputs of the lexical and semantic indexes: the stored field fingerprints. */
   readonly search: string;
   readonly searchDeclared: boolean;
+  /** Fingerprint of the declared lexical fields, or null when the stream declares none. */
+  readonly lexicalFingerprint: string | null;
+  /** Fingerprint of the declared semantic fields, or null when the stream declares none. */
+  readonly semanticFingerprint: string | null;
 }
 
 /** Streams of a manifest by name, with the inputs that feed each stream's derived record state. */
@@ -3616,9 +3620,34 @@ function derivedInputsByStream(manifest: unknown): Map<string, DerivedInputs> {
       columns: JSON.stringify([entry.cursor_field ?? null, entry.consent_time_field ?? null, entry.primary_key ?? null]),
       search: JSON.stringify([fingerprintSearchFields(lexical), fingerprintSearchFields(semantic)]),
       searchDeclared: lexical.length > 0 || semantic.length > 0,
+      lexicalFingerprint: lexical.length > 0 ? fingerprintSearchFields(lexical) : null,
+      semanticFingerprint: semantic.length > 0 ? fingerprintSearchFields(semantic) : null,
     });
   }
   return byName;
+}
+
+/**
+ * Streams of the new manifest whose declared search fields have no matching stored index metadata: a lexical or
+ * semantic metadata row is missing, or its `fields_fingerprint` differs from the declared fields. That is the state
+ * a failed or lost index build leaves, and the state the search repairs act on (they rebuild when the row is missing
+ * or its fingerprint differs). A version-only publication must not skip such a stream. Semantic metadata is only
+ * expected when a semantic backend is configured. Reads no records; the caller drops streams with no records.
+ */
+function streamsMissingSearchMeta(
+  manifestJson: string,
+  stored: {
+    readonly lexical: ReadonlyMap<string, string>;
+    readonly semantic: ReadonlyMap<string, string>;
+    readonly semanticConfigured: boolean;
+  }
+): string[] {
+  return [...derivedInputsByStream(manifestJson)].flatMap(([name, inputs]) => {
+    const lexicalGap = inputs.lexicalFingerprint !== null && stored.lexical.get(name) !== inputs.lexicalFingerprint;
+    const semanticGap =
+      stored.semanticConfigured && inputs.semanticFingerprint !== null && stored.semantic.get(name) !== inputs.semanticFingerprint;
+    return lexicalGap || semanticGap ? [name] : [];
+  });
 }
 
 /**
@@ -3642,19 +3671,27 @@ function derivedInputsByStream(manifest: unknown): Map<string, DerivedInputs> {
  *   - `semanticBehind`: a stream's stored semantic index identity (model,
  *     dimensions, metric, profile, dtype) differs from the configured backend.
  *     It is read from the index meta rows, never from records.
+ *   - `searchMetaGaps`: a stream with records declares search fields but its
+ *     lexical or semantic index metadata is missing or carries another fields
+ *     fingerprint (see `streamsMissingSearchMeta`): an index build failed or was
+ *     lost, and only a queued repair would rebuild it.
  * An earlier failed repair is not lost by the skip: its queue rows were written
  * in the manifest transaction and stay until done.
  */
 function derivedRepairPlanner(
   previousManifest: unknown,
   manifestJson: string
-): (state: { readonly lagging: boolean; readonly semanticBehind: readonly string[] }) => {
+): (state: {
+  readonly lagging: boolean;
+  readonly searchMetaGaps: readonly string[];
+  readonly semanticBehind: readonly string[];
+}) => {
   readonly columnStreams: string[];
   readonly searchStreams: string[];
 } {
   const before = derivedInputsByStream(previousManifest);
   const after = derivedInputsByStream(manifestJson);
-  return ({ lagging, semanticBehind }) => {
+  return ({ lagging, searchMetaGaps, semanticBehind }) => {
     const columnStreams = [...after].flatMap(([name, inputs]) =>
       lagging || before.get(name)?.columns !== inputs.columns ? [name] : []
     );
@@ -3664,7 +3701,7 @@ function derivedRepairPlanner(
       const changed =
         lagging ||
         previous?.search !== next?.search ||
-        (next?.searchDeclared === true && semanticBehind.includes(name));
+        (next?.searchDeclared === true && (semanticBehind.includes(name) || searchMetaGaps.includes(name)));
       return changed && (previous?.searchDeclared || next?.searchDeclared) ? [name] : [];
     });
     return { columnStreams, searchStreams };
@@ -3769,15 +3806,33 @@ async function persistManifestAndAdvanceGenerations(
         for (const { connector_instance_id: connectorInstanceId } of instances.rows) {
           const meta = await client.query<{
             stream: string;
+            fields_fingerprint: string;
             model_id: string;
             dimensions: number | string;
             distance_metric: string;
           }>(
-            "SELECT stream, model_id, dimensions, distance_metric FROM semantic_search_meta WHERE connector_instance_id = $1",
+            "SELECT stream, fields_fingerprint, model_id, dimensions, distance_metric FROM semantic_search_meta WHERE connector_instance_id = $1",
             [connectorInstanceId]
           );
+          const lexicalMeta = await client.query<{ stream: string; fields_fingerprint: string }>(
+            "SELECT stream, fields_fingerprint FROM lexical_search_meta WHERE connector_instance_id = $1",
+            [connectorInstanceId]
+          );
+          const gaps = [];
+          for (const stream of streamsMissingSearchMeta(persistedManifestJson, {
+            lexical: new Map(lexicalMeta.rows.map((row) => [row.stream, row.fields_fingerprint])),
+            semantic: new Map(meta.rows.map((row) => [row.stream, row.fields_fingerprint])),
+            semanticConfigured: getSemanticBackend() !== null,
+          })) {
+            const any = await client.query(
+              "SELECT 1 FROM records WHERE connector_instance_id = $1 AND stream = $2 LIMIT 1",
+              [connectorInstanceId, stream]
+            );
+            if ((any.rowCount ?? 0) > 0) gaps.push(stream);
+          }
           const plan = planFor({
             lagging: await connectionEvidenceLagsPostgres(client, connectorInstanceId),
+            searchMetaGaps: gaps,
             semanticBehind: semanticStreamsBehindBackend(meta.rows),
           });
           for (const stream of plan.searchStreams) {
@@ -3836,12 +3891,31 @@ async function persistManifestAndAdvanceGenerations(
         .all<{ connector_instance_id: string }>(connectorId);
       for (const { connector_instance_id: connectorInstanceId } of instances) {
         const meta = db
-          .prepare("SELECT stream, model_id, dimensions, distance_metric FROM semantic_search_meta WHERE connector_instance_id = ?")
-          .all<{ stream: string; model_id: string; dimensions: number | string; distance_metric: string }>(
-            connectorInstanceId
-          );
+          .prepare(
+            "SELECT stream, fields_fingerprint, model_id, dimensions, distance_metric FROM semantic_search_meta WHERE connector_instance_id = ?"
+          )
+          .all<{
+            stream: string;
+            fields_fingerprint: string;
+            model_id: string;
+            dimensions: number | string;
+            distance_metric: string;
+          }>(connectorInstanceId);
+        const lexicalMeta = db
+          .prepare("SELECT stream, fields_fingerprint FROM lexical_search_meta WHERE connector_instance_id = ?")
+          .all<{ stream: string; fields_fingerprint: string }>(connectorInstanceId);
+        const gaps = streamsMissingSearchMeta(persistedManifestJson, {
+          lexical: new Map(lexicalMeta.map((row) => [row.stream, row.fields_fingerprint])),
+          semantic: new Map(meta.map((row) => [row.stream, row.fields_fingerprint])),
+          semanticConfigured: getSemanticBackend() !== null,
+        }).filter(
+          (stream) =>
+            db.prepare("SELECT 1 FROM records WHERE connector_instance_id = ? AND stream = ? LIMIT 1").get(connectorInstanceId, stream) !==
+            undefined
+        );
         const plan = planFor({
           lagging: connectionEvidenceLagsSqlite(db, connectorInstanceId),
+          searchMetaGaps: gaps,
           semanticBehind: semanticStreamsBehindBackend(meta),
         });
         for (const stream of plan.searchStreams) {

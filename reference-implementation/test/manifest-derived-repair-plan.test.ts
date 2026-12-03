@@ -10,6 +10,8 @@ import test from "node:test";
 import { registerConnector } from "../server/auth.ts";
 import { reconcileConnectorSummaryEvidence } from "../server/connector-summary-evidence-engine.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { ingestRecord } from "../server/records.ts";
+import { fingerprintSearchFields } from "../server/search-field-fingerprint.ts";
 import { backendStorageIdentity, configureSemanticBackend, makeStubBackend } from "../server/search-semantic.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 
@@ -212,4 +214,121 @@ test("a semantic index built by another model is queued even when no field chang
   } finally {
     configureSemanticBackend(null);
   }
+});
+
+// Skipping is only right when the stored index metadata says the declared fields were built. A failed or lost
+// build leaves a missing or stale metadata row, and a version-only publication used to queue the repair that
+// rebuilds it.
+
+async function addRecords(stream: string, count: number) {
+  for (let index = 0; index < count; index += 1) {
+    await ingestRecord(
+      { connector_id: CONNECTOR_ID, connector_instance_id: INSTANCE_ID },
+      {
+        data: { at: "2026-12-01T00:00:00.000Z", body: `body ${index}`, id: `${stream}-${index}`, subject: `subject ${index}` },
+        emitted_at: "2026-12-01T00:00:00.000Z",
+        key: `${stream}-${index}`,
+        stream,
+      },
+      { deferIndexes: true }
+    );
+  }
+}
+
+const lexicalMeta = (stream: string, fingerprint: string) =>
+  getDb()
+    .prepare(
+      `INSERT OR REPLACE INTO lexical_search_meta(connector_instance_id, connector_id, stream, fields_fingerprint, updated_at)
+       VALUES(?, ?, ?, ?, ?)`
+    )
+    .run(INSTANCE_ID, CONNECTOR_ID, stream, fingerprint, new Date().toISOString());
+
+const semanticMeta = (stream: string, fingerprint: string, backend: ReturnType<typeof makeStubBackend>) =>
+  getDb()
+    .prepare(
+      `INSERT OR REPLACE INTO semantic_search_meta(connector_instance_id, connector_id, stream, fields_fingerprint, model_id, dimensions, distance_metric, updated_at)
+       VALUES(?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+    .run(
+      INSTANCE_ID,
+      CONNECTOR_ID,
+      stream,
+      fingerprint,
+      backendStorageIdentity(backend),
+      backend.dimensions(),
+      backend.distanceMetric(),
+      new Date().toISOString()
+    );
+
+async function withRecords<T>(body: () => Promise<T>): Promise<T> {
+  return await withInstalled(async () => {
+    await addRecords("messages", 3);
+    await addRecords("notes", 3);
+    clearQueues();
+    return await body();
+  });
+}
+
+test("a stream with records but no lexical index metadata is queued by a version-only update", async () => {
+  await withRecords(async () => {
+    lexicalMeta("messages", fingerprintSearchFields(["subject", "body"]));
+    // `notes` has records and declares lexical fields, but its index build left no metadata row.
+    await publish("1.0.1", STREAMS);
+    assert.deepEqual(queued(), { columns: [], search: ["notes"] });
+  });
+});
+
+test("a stream whose lexical index metadata carries another fields fingerprint is queued by a version-only update", async () => {
+  await withRecords(async () => {
+    lexicalMeta("messages", fingerprintSearchFields(["subject", "body"]));
+    lexicalMeta("notes", fingerprintSearchFields(["body"]));
+    await publish("1.0.1", STREAMS);
+    assert.deepEqual(queued(), { columns: [], search: ["notes"] });
+  });
+});
+
+test("matching lexical index metadata still skips, and a stream with no records is not queued for missing metadata", async () => {
+  await withRecords(async () => {
+    lexicalMeta("messages", fingerprintSearchFields(["subject", "body"]));
+    lexicalMeta("notes", fingerprintSearchFields(["subject"]));
+    await publish("1.0.1", STREAMS);
+    assert.deepEqual(queued(), { columns: [], search: [] });
+    await publish("1.0.2", [...STREAMS, { lexical: ["subject"], name: "empty" }]);
+    assert.deepEqual(queued(), { columns: ["empty"], search: ["empty"] }, "only the new stream, as before; the others stay skipped");
+  });
+});
+
+test("with a semantic backend, missing or stale semantic metadata is queued and a matching row is not", async () => {
+  const backend = makeStubBackend();
+  configureSemanticBackend(backend);
+  try {
+    await withRecords(async () => {
+      lexicalMeta("messages", fingerprintSearchFields(["subject", "body"]));
+      lexicalMeta("notes", fingerprintSearchFields(["subject"]));
+
+      await publish("1.0.1", STREAMS);
+      assert.deepEqual(queued(), { columns: [], search: ["messages"] }, "records, semantic fields declared, no semantic metadata row");
+
+      clearQueues();
+      semanticMeta("messages", fingerprintSearchFields(["subject"]), backend);
+      await publish("1.0.2", STREAMS);
+      assert.deepEqual(queued(), { columns: [], search: ["messages"] }, "the model matches but the fields fingerprint is stale");
+
+      clearQueues();
+      semanticMeta("messages", fingerprintSearchFields(["body"]), backend);
+      await publish("1.0.3", STREAMS);
+      assert.deepEqual(queued(), { columns: [], search: [] }, "built by the configured backend for these fields: nothing to redo");
+    });
+  } finally {
+    configureSemanticBackend(null);
+  }
+});
+
+test("without a semantic backend, absent semantic metadata is expected and queues nothing", async () => {
+  await withRecords(async () => {
+    lexicalMeta("messages", fingerprintSearchFields(["subject", "body"]));
+    lexicalMeta("notes", fingerprintSearchFields(["subject"]));
+    await publish("1.0.1", STREAMS);
+    assert.deepEqual(queued(), { columns: [], search: [] });
+  });
 });
