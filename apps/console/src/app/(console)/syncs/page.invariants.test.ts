@@ -10,13 +10,10 @@ test("legacy peek links redirect before history reads", () => {
   assert.ok(page.includes("encodeURIComponent(params.peek)"));
   assert.ok(!page.includes("getRunTimeline"));
 });
-test("a failed history load is logged with its error class and message", () => {
-  assert.ok(source("./page.tsx").includes("console.error(`sync history: could not load: ${describeError(error)}`)"));
-});
 test("daily history uses durable totals and a separate bounded live read", () => {
   const loader = source("./load-sync-history.ts");
   assert.ok(loader.includes("listSyncHistory({"));
-  assert.ok(loader.includes("currentRunsOrNone(sources)"));
+  assert.ok(loader.includes("currentRuns(sources)"));
   assert.ok(source("./current-runs.ts").includes('listRuns({ status: "in_progress", limit: 100'));
   assert.ok(loader.includes('withCurrentSourceState(history.data,sources)'));
   assert.ok(loader.includes('syncDayProblem(row)'));

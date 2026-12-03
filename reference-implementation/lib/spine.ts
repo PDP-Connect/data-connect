@@ -1614,6 +1614,30 @@ interface CorrelationAggregateSql {
   readonly sql: string;
 }
 
+/**
+ * `status=in_progress` on the run list is answered inside the query, not by filtering
+ * a page afterwards, so `has_more` and the cursor are exact. The answer matches
+ * `pickSummaryStatus`: a run with no terminal event is in progress when it has
+ * started and holds a lease, or, with no start event, when its latest known status
+ * says so. Only leased runs can qualify, so the query reads the lease table's runs
+ * and never scans every run. A run without a lease (an orphan) is not listed.
+ */
+function isExactInProgressRunList(column: string, filters: SpineCorrelationFilters): boolean {
+  return column === "run_id" && filters.status === "in_progress";
+}
+
+function inProgressRunPredicate(terminalTypePlaceholders: string): string {
+  return `run_id IN (
+    SELECT lease.run_id FROM controller_active_runs lease
+    WHERE NOT EXISTS (
+        SELECT 1 FROM spine_events terminal
+        WHERE terminal.run_id = lease.run_id AND terminal.event_type IN (${terminalTypePlaceholders}) AND terminal.status <> 'unknown')
+      AND (EXISTS (SELECT 1 FROM spine_events started WHERE started.run_id = lease.run_id AND started.event_type = 'run.started')
+        OR (SELECT latest.status FROM spine_events latest
+            WHERE latest.run_id = lease.run_id AND latest.status <> 'unknown'
+            ORDER BY (latest.event_seq IS NULL) DESC, latest.event_seq DESC, latest.event_id DESC LIMIT 1) = 'in_progress'))`;
+}
+
 // Builds the GROUP-BY aggregate query that narrows correlations before
 // per-id event hydration. SQL filters cover columns that are constant across
 // every event in a correlation (client_id, source_kind/id, grant_id),
@@ -1661,6 +1685,11 @@ function buildCorrelationAggregateSql(
   if (filters.q) {
     whereParts.push(`${column} LIKE ?`);
     whereBinds.push(`%${String(filters.q)}%`);
+  }
+  if (isExactInProgressRunList(column, filters)) {
+    const terminalTypes = [...RUN_TERMINAL_EVENT_TYPES];
+    whereParts.push(inProgressRunPredicate(terminalTypes.map(() => "?").join(", ")));
+    whereBinds.push(...terminalTypes);
   }
 
   const { lastAt: cursorLastAt, id: cursorId } = parseCursor(decodeCursor(filters.cursor));
@@ -1809,10 +1838,18 @@ function listSpineCorrelationsSqlite(
   }
 
   const limit = clampLimit(filters.limit);
-  // Over-fetch by a generous multiplier so the remaining page-scope JS filters
-  // (status, connectorId for non-run correlations, fuzzy q on secondary fields)
-  // have room to reject without under-filling the response.
-  const sqlLimit = limit * 4;
+  // `status=in_progress` on runs is exact: the query keeps only in-progress runs,
+  // so it reads one page plus a lookahead row and needs no status filter after.
+  //
+  // Otherwise over-fetch by a generous multiplier so the remaining page-scope JS
+  // filters (status, connectorId for non-run correlations, fuzzy q on secondary
+  // fields) have room to reject without under-filling the response. A window that
+  // ends before the runs do reports `has_more` with a cursor at the last run it
+  // looked at, even when it found no match, so a caller can always continue and is
+  // never told "nothing more" about runs it did not examine.
+  const exact = isExactInProgressRunList(column, filters);
+  const sqlLimit = exact ? limit + 1 : limit * 4;
+  const hydrateFilters = exact ? { ...filters, status: null } : filters;
 
   const { sql, binds } = buildCorrelationAggregateSql(column, filters, sqlLimit);
   const aggRows = [...iterateDynamicSqlAcknowledged<CorrelationAggregateRow>(sql, binds)];
@@ -1824,7 +1861,7 @@ function listSpineCorrelationsSqlite(
   );
   const summaries: SpineSummary[] = [];
   for (const aggRow of aggRows) {
-    const summary = hydrateAggregateRow(aggRow, key, filters, eventsById);
+    const summary = hydrateAggregateRow(aggRow, key, hydrateFilters, eventsById);
     if (!summary) {
       continue;
     }
@@ -1834,10 +1871,17 @@ function listSpineCorrelationsSqlite(
     }
   }
 
-  const hasMore = summaries.length > limit;
+  const matchesBeyondPage = summaries.length > limit;
+  const hasMore = matchesBeyondPage || aggRows.length >= sqlLimit;
   const page = summaries.slice(0, limit);
   const tail = page.at(-1);
-  const nextCursor = hasMore && tail ? `${tail.last_at}::${tail.id ?? ""}` : null;
+  const lastScanned = aggRows.at(-1);
+  let nextCursor: string | null = null;
+  if (hasMore && matchesBeyondPage && tail) {
+    nextCursor = `${tail.last_at}::${tail.id ?? ""}`;
+  } else if (hasMore && lastScanned) {
+    nextCursor = `${lastScanned.last_at}::${lastScanned.id}`;
+  }
 
   if (key === "grant" && page.length > 0) {
     attachGrantPackageMembership(page);

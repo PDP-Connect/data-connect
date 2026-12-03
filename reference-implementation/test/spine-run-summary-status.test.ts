@@ -523,6 +523,12 @@ test("SQLite in-progress filter preserves live and partial runs", async () => {
       (connector_instance_id, connector_id, run_id, trace_id, scenario_id, started_at)
       VALUES (?, ?, ?, ?, ?, ?)`)
       .run("instance", "one", "live", "trace", "scn", "2026-06-05T00:00:00Z");
+    // The in-progress list reads leased runs: a run with no start event is listed
+    // while it holds a lease and its latest known status says in progress.
+    getDb().prepare(`INSERT INTO controller_active_runs
+      (connector_instance_id, connector_id, run_id, trace_id, scenario_id, started_at)
+      VALUES (?, ?, ?, ?, ?, ?)`)
+      .run("instance-partial", "one", "partial", "trace", "scn", "2026-06-01T00:00:00Z");
     const all = await listSpineCorrelations("run", { limit: 20 });
     const filtered = await listSpineCorrelations("run", { limit: 4, status: "in_progress" });
     assert.deepEqual(filtered.summaries, all.summaries.filter((summary) => summary.status === "in_progress"));
