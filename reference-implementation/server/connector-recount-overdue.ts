@@ -131,8 +131,9 @@ export async function readOverdueRecounts(
  * full: a page that never finishes cannot hide the rows behind it. The walk is a cursor over the read's own order
  * (oldest mark first); at the end of the list it starts over, and only then forgets rows that are no longer overdue.
  * What it already reported lives in this process only: after a restart a recount that is still pending is reported
- * once more. A recount that finishes and is later marked again can be reported again. A report that throws is not
- * remembered and leaves the cursor where it was, so the next tick tries the same page again.
+ * once more. A recount that finishes and is later marked again can be reported again. A report that throws is
+ * handed to `onReportError` and the walk goes on past it, so a failing sink cannot stall the rows behind that one; the
+ * row is not remembered as reported and is tried again on the next walk.
  */
 export function createRecountOverdueReporter(options: {
 	/** Rows per tick; defaults to `RECOUNT_OVERDUE_MAX_ROWS`. */
@@ -143,6 +144,8 @@ export function createRecountOverdueReporter(options: {
 		after: OverdueRecount | null,
 	) => Promise<readonly OverdueRecount[]>;
 	readonly report: (overdue: OverdueRecount) => void;
+	/** Told when `report` throws for a row; the walk goes on past it. Defaults to dropping the error. */
+	readonly onReportError?: (overdue: OverdueRecount, err: unknown) => void;
 }): { readonly run: (nowMs: number) => Promise<void> } {
 	const limit = options.limit ?? RECOUNT_OVERDUE_MAX_ROWS;
 	const read =
@@ -151,33 +154,39 @@ export function createRecountOverdueReporter(options: {
 			readOverdueRecounts(nowMs, RECOUNT_OVERDUE_AFTER_MS, pageLimit, after));
 	const reported = new Map<string, string>();
 	let cursor: OverdueRecount | null = null;
-	let seenThisWalk = new Set<string>();
+	// Ids of the overdue rows read so far in this walk. Kept from page to page (so the wrap can tell which reported
+	// rows are no longer overdue) and cleared at the wrap, so it holds at most the overdue population.
+	const seenThisWalk = new Set<string>();
 	return {
 		async run(nowMs) {
 			const page = await read(nowMs, limit, cursor);
-			const seen = new Set(seenThisWalk);
 			for (const entry of page) {
-				seen.add(entry.connectorInstanceId);
+				seenThisWalk.add(entry.connectorInstanceId);
 				if (reported.get(entry.connectorInstanceId) === entry.markedAt) {
 					continue;
 				}
-				options.report(entry);
-				reported.set(entry.connectorInstanceId, entry.markedAt);
+				try {
+					options.report(entry);
+					reported.set(entry.connectorInstanceId, entry.markedAt);
+				} catch (err) {
+					// The sink failing for one row must not pin the cursor: the walk goes on past it. The row is not
+					// remembered as reported, so the next walk tries it again.
+					options.onReportError?.(entry, err);
+				}
 			}
 			const last = page.at(-1);
 			if (page.length < limit || !last) {
 				// End of the list: forget what is no longer overdue, and start the next walk from the oldest.
 				for (const id of reported.keys()) {
-					if (!seen.has(id)) {
+					if (!seenThisWalk.has(id)) {
 						reported.delete(id);
 					}
 				}
 				cursor = null;
-				seenThisWalk = new Set();
+				seenThisWalk.clear();
 				return;
 			}
 			cursor = last;
-			seenThisWalk = seen;
 		},
 	};
 }

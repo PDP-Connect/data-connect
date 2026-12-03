@@ -9032,6 +9032,12 @@ export async function startServer(
         "connector-maintenance sweep: a record recount marked after a connector update is still pending"
       );
     },
+    onReportError: ({ connectorId, connectorInstanceId }, err) => {
+      logger.error?.(
+        { connectorId, connectorInstanceId, err },
+        "connector-maintenance sweep: reporting an overdue recount failed; the sweep goes on"
+      );
+    },
   });
   const connectorMaintenanceSweep = createResumableConnectorMaintenanceSweep({
     recountOverdue,

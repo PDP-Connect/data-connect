@@ -562,13 +562,15 @@ test("a synchronous throw from the overdue check does not skip the other sweep p
 		assert.deepEqual(phaseErrors, ["recount_overdue"], "reported as its own phase, and the sweep still completed");
 	}));
 
-test("an overdue recount whose report throws is reported again on the next tick", () =>
+test("an overdue recount whose report throws is reported again on the next walk, and the failure is handed on", () =>
 	withTempDb(async () => {
 		const at = Date.parse("2026-12-03T12:00:00.000Z");
 		const entry = { connectorId: CONNECTOR_ID, connectorInstanceId: INSTANCE_ID, markedAt: "2026-12-03T09:00:00.000Z" };
 		let calls = 0;
 		const reported: string[] = [];
+		const failures: string[] = [];
 		const reporter = createRecountOverdueReporter({
+			onReportError: (failed) => void failures.push(failed.connectorInstanceId),
 			read: async () => [entry],
 			report: (overdue) => {
 				calls += 1;
@@ -578,10 +580,50 @@ test("an overdue recount whose report throws is reported again on the next tick"
 				reported.push(overdue.connectorInstanceId);
 			},
 		});
-		await assert.rejects(reporter.run(at), /log sink failed/);
+		await reporter.run(at);
+		assert.deepEqual(failures, [INSTANCE_ID], "the failure is handed to the caller, not thrown through the sweep");
 		await reporter.run(at + 60_000);
 		await reporter.run(at + 120_000);
 		assert.deepEqual(reported, [INSTANCE_ID], "the failed report is retried once, then not repeated");
+	}));
+
+test("a sink that always fails for one row cannot stall the rows behind it, on the first page or a later one", () =>
+	withTempDb(async () => {
+		const ids = ["a", "b", "c", "d", "e"];
+		const rows = ids.map((id, index) => ({
+			connectorId: CONNECTOR_ID,
+			connectorInstanceId: id,
+			markedAt: `2026-12-03T09:00:0${index}.000Z`,
+		}));
+		// A fake read that pages the fixed list the way the real one does: after the given row, at most `limit`.
+		const read = async (_now: number, limit: number, after: { connectorInstanceId: string } | null) => {
+			const start = after ? ids.indexOf(after.connectorInstanceId) + 1 : 0;
+			return rows.slice(start, start + limit);
+		};
+		for (const failing of ["a", "c"]) {
+			const reported: string[] = [];
+			const failures: string[] = [];
+			const reporter = createRecountOverdueReporter({
+				limit: 2,
+				onReportError: (entry) => void failures.push(entry.connectorInstanceId),
+				read,
+				report: (entry) => {
+					if (entry.connectorInstanceId === failing) {
+						throw new Error("sink refuses this row");
+					}
+					reported.push(entry.connectorInstanceId);
+				},
+			});
+			for (let tick = 0; tick < 3; tick++) {
+				await reporter.run(tick * 60_000);
+			}
+			assert.deepEqual(
+				reported,
+				ids.filter((id) => id !== failing),
+				`every other row is reported although ${failing} keeps failing`
+			);
+			assert.deepEqual(failures, [failing], "its failure was handed on once in the first walk");
+		}
 	}));
 
 test("an early synchronous throw in one sweep phase still lets every later phase start", () =>
