@@ -172,14 +172,15 @@ async function seedMailbox(label: "a" | "b", ownerBearer: string) {
 }
 
 async function ownerBearer(sessionCookie: string): Promise<string> {
-  const form = await csrf(AS, "/owner", sessionCookie)
-  const result = await postJson(
-    AS,
-    "/oauth/owner_bearer",
-    { client_id: "dataconnect-console" },
-    form.cookie,
-    form.token
-  )
+  const result = await api(AS, "/oauth/owner_bearer", {
+    method: "POST",
+    headers: {
+      Cookie: sessionCookie,
+      "Content-Type": "application/json",
+      Accept: "application/json",
+    },
+    body: JSON.stringify({ client_id: "dataconnect-console" }),
+  })
   expect(result.response.status).toBe(200)
   return result.body.access_token ?? result.body.accessToken
 }
@@ -350,7 +351,7 @@ test("one household browser switches from A to B without retaining A's data or a
   await approvalPage.getByRole("button", { name: /allow/i }).click()
   await approvalPage.waitForLoadState("networkidle")
   const signOutPage = await context.newPage()
-  await signOutPage.goto(`${BASE}/owner`)
+  await signOutPage.goto(`${BASE}/owner/login`)
   await signOutPage.getByRole("button", { name: "Sign out" }).click()
   await signOutPage.waitForURL(/owner\/login/)
   await browserLogin(signOutPage, "bea", PASSWORD_B)
