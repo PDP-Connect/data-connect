@@ -137,6 +137,13 @@ jobs:
           PDPP_TEST_SHARD_RECEIPT: ${{ runner.temp }}/postgres-test-shard-${{ matrix.shard }}.json
         run: |
           set -euo pipefail
+          # test-sandbox's default slice is half the cores and 35% of memory,
+          # sized for a shared workstation. This runner is a disposable VM
+          # running only this job: give the sandbox all the cores (it logged 2
+          # workers on 4 cores) and 90% of memory.
+          TEST_SANDBOX_SLICE_CPU=$(( $(nproc) * 100 ))
+          TEST_SANDBOX_SLICE_MEM=$(awk '/^MemTotal:/ { print int($2 * 1024 * 0.9) }' /proc/meminfo)
+          export TEST_SANDBOX_SLICE_CPU TEST_SANDBOX_SLICE_MEM
           rm -f "${RUNNER_TEMP}/postgres-lane.success"
           npm --prefix reference-implementation run test:postgres 2>&1 | tee "${RUNNER_TEMP}/postgres-lane.log"
           printf '%s\n' success > "${RUNNER_TEMP}/postgres-lane.success"
