@@ -212,7 +212,6 @@ test("a scheduled attempt after the connector is uninstalled starts no copy of i
         ownerSubjectId: ownerSubjectId ?? "owner_local",
       }),
     getState: () => Promise.resolve(null),
-    handleGrantFailureDisable: () => undefined,
     isManagedConnector: () => false,
     markNeedsHuman: () => undefined,
     maxRunWallClockMs: 0,
@@ -231,7 +230,6 @@ test("a scheduled attempt after the connector is uninstalled starts no copy of i
     runtime: {
       announcedBackoffClass: new Map(),
       announcedBlockedClass: new Map(),
-      exhaustedGrants: new Set(),
       history: [],
       running: true,
     },
