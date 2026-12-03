@@ -9,6 +9,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { runConnector } from "./helpers/run-bundled-connector.ts";
+import { main as runCliMain } from "../cli/index.ts";
 import { registerConnector } from "../server/auth.ts";
 import { canonicalConnectorKey } from "../server/connector-key.ts";
 import { getDb } from "../server/db.ts";
@@ -261,10 +262,10 @@ export async function fetchJson<T = GenericJsonBody>(url: string, opts: RequestI
   return { body, status: resp.status };
 }
 
-export async function withHarness(fn: (ctx: HarnessContext) => Promise<void>) {
+export async function withHarness(fn: (ctx: HarnessContext) => Promise<void>, dbPath = ":memory:") {
   const server = await startServer({
     asPort: 0,
-    dbPath: ":memory:",
+    dbPath,
     dynamicClientRegistrationInitialAccessTokens: [TEST_DCR_INITIAL_ACCESS_TOKEN],
     preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
     quiet: true,
@@ -628,7 +629,7 @@ export async function approveGrant(asUrl: string, subjectId: string, params: Gra
 
 // Strip the one-line "warning: \"pdpp <group> <sub>\" is deprecated; use
 // \"pdpp ref <group> <sub>\" instead." emitted by the legacy operator
-// aliases (cli/index.js:126). The aliases route to the same handlers as
+// aliases (cli/index.ts). The aliases route to the same handlers as
 // the canonical `pdpp ref ...` forms, so the warning is operationally
 // invisible to test expectations that assert `stderr === ''`. Coverage
 // of the deprecation behavior itself lives in the legacy-alias test in cli.test.ts.
@@ -644,21 +645,20 @@ interface ExecFileError extends Error {
   readonly stdout?: string;
 }
 
-export async function runCli(args: readonly string[], env: Record<string, string> = {}) {
-  const { stdout, stderr } = await execFile(process.execPath, [CLI_PATH, ...args], {
-    cwd: REFERENCE_IMPL_DIR,
-    env: {
-      ...process.env,
-      AS_URL: "",
-      PDPP_AS_URL: "",
-      PDPP_RS_INTROSPECTION_CLIENT_ID: TEST_RS_INTROSPECTION_CREDENTIALS.clientId,
-      PDPP_RS_INTROSPECTION_CLIENT_SECRET: TEST_RS_INTROSPECTION_CREDENTIALS.clientSecret,
-      PDPP_RS_URL: "",
-      RS_URL: "",
-      ...env,
-    },
-  });
+function cliEnvironment(env: Record<string, string>): NodeJS.ProcessEnv {
+  return {
+    ...process.env,
+    AS_URL: "",
+    PDPP_AS_URL: "",
+    PDPP_RS_INTROSPECTION_CLIENT_ID: TEST_RS_INTROSPECTION_CREDENTIALS.clientId,
+    PDPP_RS_INTROSPECTION_CLIENT_SECRET: TEST_RS_INTROSPECTION_CREDENTIALS.clientSecret,
+    PDPP_RS_URL: "",
+    RS_URL: "",
+    ...env,
+  };
+}
 
+function parseCliResult(stdout: string, stderr: string) {
   let json: CliJsonBody | null = null;
   if (stdout) {
     try {
@@ -675,20 +675,100 @@ export async function runCli(args: readonly string[], env: Record<string, string
   };
 }
 
+function captureWrite(chunks: Buffer[]) {
+  return ((
+    chunk: string | Uint8Array,
+    encodingOrCallback?: BufferEncoding | ((error?: Error | null) => void),
+    callback?: (error?: Error | null) => void
+  ) => {
+    const encoding = typeof encodingOrCallback === "string" ? encodingOrCallback : undefined;
+    chunks.push(typeof chunk === "string" ? Buffer.from(chunk, encoding) : Buffer.from(chunk));
+    const done = typeof encodingOrCallback === "function" ? encodingOrCallback : callback;
+    done?.();
+    return true;
+  }) as typeof process.stdout.write;
+}
+
+let inProcessCliQueue = Promise.resolve();
+
+async function runCliInProcess(args: readonly string[], env: Record<string, string> = {}) {
+  let release!: () => void;
+  const previous = inProcessCliQueue;
+  inProcessCliQueue = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await previous;
+
+  const stdoutChunks: Buffer[] = [];
+  const stderrChunks: Buffer[] = [];
+  const oldStdoutWrite = process.stdout.write;
+  const oldStderrWrite = process.stderr.write;
+  const oldCwd = process.cwd();
+  const oldEnv = { ...process.env };
+  const oldExitCode = process.exitCode;
+
+  try {
+    Object.assign(process.env, cliEnvironment(env));
+    process.chdir(REFERENCE_IMPL_DIR);
+    process.stdout.write = captureWrite(stdoutChunks);
+    process.stderr.write = captureWrite(stderrChunks);
+
+    const code = await runCliMain(args, { stdout: process.stdout, stderr: process.stderr });
+    const stdout = Buffer.concat(stdoutChunks).toString("utf8");
+    const stderr = Buffer.concat(stderrChunks).toString("utf8");
+    return { code, stderr, stdout };
+  } finally {
+    process.stdout.write = oldStdoutWrite;
+    process.stderr.write = oldStderrWrite;
+    process.chdir(oldCwd);
+    for (const key of Object.keys(process.env)) {
+      delete process.env[key];
+    }
+    Object.assign(process.env, oldEnv);
+    process.exitCode = oldExitCode;
+    release();
+  }
+}
+
+function makeExecFileError(args: readonly string[], result: { code: number; stderr: string; stdout: string }) {
+  const error = new Error(`Command failed: ${process.execPath} ${CLI_PATH} ${args.join(" ")}`) as ExecFileError;
+  Object.assign(error, { code: result.code, stderr: result.stderr, stdout: result.stdout });
+  return error;
+}
+
+export async function runCli(args: readonly string[], env: Record<string, string> = {}) {
+  const result = await runCliInProcess(args, env);
+  if (result.code !== 0) {
+    throw makeExecFileError(args, result);
+  }
+  return parseCliResult(result.stdout, result.stderr);
+}
+
 export async function runCliExpectFailure(args: readonly string[], env: Record<string, string> = {}) {
+  const result = await runCliInProcess(args, env);
+  if (result.code === 0) {
+    assert.fail("Expected CLI command to fail");
+  }
+  return {
+    code: result.code,
+    stderr: scrubLegacyAliasWarning(result.stderr),
+    stdout: result.stdout,
+  };
+}
+
+export async function runCliSpawned(args: readonly string[], env: Record<string, string> = {}) {
+  const { stdout, stderr } = await execFile(process.execPath, [CLI_PATH, ...args], {
+    cwd: REFERENCE_IMPL_DIR,
+    env: cliEnvironment(env),
+  });
+  return parseCliResult(stdout, stderr);
+}
+
+export async function runCliExpectFailureSpawned(args: readonly string[], env: Record<string, string> = {}) {
   try {
     await execFile(process.execPath, [CLI_PATH, ...args], {
       cwd: REFERENCE_IMPL_DIR,
-      env: {
-        ...process.env,
-        AS_URL: "",
-        PDPP_AS_URL: "",
-        PDPP_RS_INTROSPECTION_CLIENT_ID: TEST_RS_INTROSPECTION_CREDENTIALS.clientId,
-        PDPP_RS_INTROSPECTION_CLIENT_SECRET: TEST_RS_INTROSPECTION_CREDENTIALS.clientSecret,
-        PDPP_RS_URL: "",
-        RS_URL: "",
-        ...env,
-      },
+      env: cliEnvironment(env),
     });
     assert.fail("Expected CLI command to fail");
   } catch (err) {
