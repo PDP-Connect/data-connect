@@ -7,3 +7,21 @@ export function technicalPasswordNote(desktop: boolean): string {
     ? "Your password is set in DataConnect, under Settings, Password and sign-in."
     : "The password is set by whoever runs this server.";
 }
+
+/** What the host can do, by the id the server reports. An id with no entry prints as its code. */
+const CAPABILITY_LABELS: Readonly<Record<string, string>> = Object.freeze({
+  "installer.execute": "Can run installers",
+  "privilege.elevate": "Can ask for administrator rights",
+  "runtime.attached": "Connected to a running host",
+  "runtime.durable": "Keeps running after a restart",
+  "secrets.backend": "Has a safe place to keep secrets",
+});
+
+export function technicalCapabilityLabel(id: string): string | null {
+  return Object.hasOwn(CAPABILITY_LABELS, id) ? CAPABILITY_LABELS[id]! : null;
+}
+
+/** The password line: one wording on every page. */
+export function technicalPasswordState(isSet: boolean): string {
+  return isSet ? "Password set" : "No password yet";
+}

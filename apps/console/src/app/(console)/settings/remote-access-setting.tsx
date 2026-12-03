@@ -64,6 +64,8 @@ import { Button } from "../components/button.tsx";
 import { canRestartDesktop, type DesktopRestartOffer } from "./desktop-restart.ts";
 import { restartDataConnect } from "./failure-recovery.ts";
 import { passwordStatus, usePasswordWindow } from "./password-gate.ts";
+import { technicalCapabilityLabel, technicalPasswordState } from "./technical/technical-words.ts";
+import { enumLabel } from "../lib/enum-labels.ts";
 
 type Inventory = ReturnType<typeof projectInventory>;
 type Route = ReturnType<typeof projectRoute> & { stopRequested?: boolean };
@@ -1545,21 +1547,19 @@ export function RemoteAccessSetting({
       {technical ? <Diagnostics label="Remote access details">
         {Object.entries(capabilities).map(([id, observation]) => (
           <p key={id}>
-            {id}: {observation.known ? String(observation.value) : `Unknown: ${observation.reason}`}
+            {technicalCapabilityLabel(id) ?? id}:{" "}
+            {observation.known ? (enumLabel(observation.value) ?? String(observation.value)) : <>Not known. Code: <code>{observation.reason}</code></>}
           </p>
         ))}
         {host.known ? (
           <>
             <p>
-              Password:{" "}
               {host.value.password.known
-                ? host.value.password.value
-                  ? "Set"
-                  : "Not set"
-                : `Unknown: ${host.value.password.reason}`}
+                ? technicalPasswordState(host.value.password.value)
+                : <>Password state not known. Code: <code>{host.value.password.reason}</code></>}
             </p>
             <p className="break-words">
-              Target: {host.value.target.known ? host.value.target.value : `Unknown: ${host.value.target.reason}`}
+              Target: {host.value.target.known ? host.value.target.value : <>Not known. Code: <code>{host.value.target.reason}</code></>}
             </p>
             <div className="grid gap-2">
               <Field id="remote-access-port" label="Port">
