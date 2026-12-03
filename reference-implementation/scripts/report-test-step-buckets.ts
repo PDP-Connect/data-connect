@@ -17,7 +17,7 @@ function totals(): Totals {
 }
 
 async function gh(args: string[]): Promise<string> {
-  return (await execFileAsync("gh", ["api", ...args], { maxBuffer: 256 * 1024 * 1024 })).stdout;
+  return (await execFileAsync("gh", ["api", "--allow-escape-sequences", ...args], { maxBuffer: 256 * 1024 * 1024 })).stdout;
 }
 
 function add(target: Totals, bucket: Bucket, file: string, ms: number, count = 1): void {
