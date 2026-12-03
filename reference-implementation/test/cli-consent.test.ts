@@ -24,7 +24,8 @@ import {
   issueNorthstarClientGrant,
   issueOwnerToken,
   runCli,
-  runCliExpectFailure,
+  runCliSpawned,
+  runCliExpectFailureSpawned,
   seedNorthstar,
   seedSpotify,
   startGrantRequest,
@@ -141,7 +142,7 @@ describe("PDPP CLI smoke", () => {
         )
       );
 
-      const registration = await runCli([
+      const registration = await runCliSpawned([
         "provider",
         "register",
         registrationPath,
@@ -176,7 +177,7 @@ describe("PDPP CLI smoke", () => {
         )
       );
 
-      const result = await runCli(["grant", "start", requestPath, "--as-url", asUrl, "--format", "json"]);
+      const result = await runCliSpawned(["grant", "start", requestPath, "--as-url", asUrl, "--format", "json"]);
       assert.ok(result.json, "expected CLI --format json output to parse");
 
       assert.ok(
@@ -248,7 +249,7 @@ describe("PDPP CLI smoke", () => {
           )
         );
 
-        const result = await runCliExpectFailure([
+        const result = await runCliExpectFailureSpawned([
           "grant",
           "start",
           requestPath,
@@ -963,7 +964,7 @@ describe("PDPP CLI smoke", () => {
         )
       );
 
-      const result = await runCliExpectFailure(["grant", "start", requestPath, "--as-url", asUrl, "--format", "json"]);
+      const result = await runCliExpectFailureSpawned(["grant", "start", requestPath, "--as-url", asUrl, "--format", "json"]);
 
       assert.notEqual(result.code, 0);
       assert.match(result.stderr, TOP_LEVEL_REGEX_44);
@@ -995,7 +996,7 @@ describe("PDPP CLI smoke", () => {
         )
       );
 
-      const result = await runCliExpectFailure(["grant", "start", requestPath, "--as-url", asUrl, "--format", "json"]);
+      const result = await runCliExpectFailureSpawned(["grant", "start", requestPath, "--as-url", asUrl, "--format", "json"]);
 
       assert.notEqual(result.code, 0);
       assert.match(result.stderr, TOP_LEVEL_REGEX_45);
@@ -1152,7 +1153,7 @@ describe("PDPP CLI smoke", () => {
         )
       );
 
-      const result = await runCliExpectFailure([
+      const result = await runCliExpectFailureSpawned([
         "provider",
         "register",
         requestPath,
@@ -1195,7 +1196,7 @@ describe("PDPP CLI smoke", () => {
         )
       );
 
-      const result = await runCliExpectFailure(["grant", "start", requestPath, "--as-url", asUrl, "--format", "json"]);
+      const result = await runCliExpectFailureSpawned(["grant", "start", requestPath, "--as-url", asUrl, "--format", "json"]);
 
       assert.notEqual(result.code, 0);
       assert.match(result.stderr, TOP_LEVEL_REGEX_50);
@@ -1228,7 +1229,7 @@ describe("PDPP CLI smoke", () => {
         )
       );
 
-      const result = await runCliExpectFailure(["grant", "start", requestPath, "--as-url", asUrl, "--format", "json"]);
+      const result = await runCliExpectFailureSpawned(["grant", "start", requestPath, "--as-url", asUrl, "--format", "json"]);
 
       assert.notEqual(result.code, 0);
       assert.match(result.stderr, TOP_LEVEL_REGEX_51);
@@ -1267,7 +1268,7 @@ describe("PDPP CLI smoke", () => {
           )
         );
 
-        const result = await runCliExpectFailure([
+        const result = await runCliExpectFailureSpawned([
           "grant",
           "start",
           requestPath,
@@ -1308,7 +1309,7 @@ describe("PDPP CLI smoke", () => {
     const cacheRoot = mkdtempSync(join(tmpdir(), "pdpp-agent-bootstrap-"));
 
     try {
-      const result = await runCli([
+      const result = await runCliSpawned([
         "agent",
         "bootstrap",
         "--as-url",

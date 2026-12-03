@@ -24,7 +24,8 @@ import {
   issueNorthstarClientGrant,
   issueOwnerToken,
   runCli,
-  runCliExpectFailure,
+  runCliSpawned,
+  runCliExpectFailureSpawned,
   seedNorthstar,
   type GenericJsonBody,
   updateRegisteredClientRow,
@@ -53,7 +54,7 @@ test("PDPP CLI smoke", async (t) => {
   await t.test("auth introspect returns owner token metadata", async () => {
     await withHarness(async ({ asUrl, rsUrl }) => {
       const ownerToken = await issueOwnerToken(asUrl, "cli_owner");
-      const result = await runCli(["auth", "introspect", "--rs-url", rsUrl, "--token", ownerToken, "--format", "json"]);
+      const result = await runCliSpawned(["auth", "introspect", "--rs-url", rsUrl, "--token", ownerToken, "--format", "json"]);
       assert.ok(result.json, "expected CLI --format json output to parse");
 
       assert.equal(result.json.active, true);
@@ -109,7 +110,7 @@ test("PDPP CLI smoke", async (t) => {
   );
 
   await t.test("auth introspect requires caller credentials from the environment", async () => {
-    const result = await runCliExpectFailure(
+    const result = await runCliExpectFailureSpawned(
       ["auth", "introspect", "--rs-url", "http://localhost:1", "--token", "token"],
       {
         PDPP_RS_INTROSPECTION_CLIENT_ID: "",
@@ -415,7 +416,7 @@ test("PDPP CLI smoke", async (t) => {
         metadata_json: "{",
       });
 
-      const result = await runCliExpectFailure([
+      const result = await runCliExpectFailureSpawned([
         "auth",
         "login",
         "--rs-url",
@@ -609,7 +610,7 @@ test("PDPP CLI smoke", async (t) => {
 });
 
 // Explicit coverage for the `pdpp ref` migration deprecation hint emitted
-// by cli/index.js when legacy operator aliases are invoked. The
+// by cli/index.ts when legacy operator aliases are invoked. The
 // CLI smoke tests scrub this warning via
 // `scrubLegacyAliasWarning`; this test pins the warning behavior itself
 // so a future change to the alias surface still trips a test rather than
@@ -638,6 +639,61 @@ test("legacy operator aliases emit a deprecation hint pointing at `pdpp ref ...`
       TOP_LEVEL_REGEX_2,
       "legacy `pdpp trace show` alias should emit a single deprecation hint on stderr"
     );
+  });
+});
+
+test("agent unknown subcommands return a usage exit code through the CLI process", async () => {
+  const result = await runCliExpectFailureSpawned(["agent", "not-a-command"]);
+
+  assert.equal(result.code, 2);
+  assert.match(result.stderr, /Unknown agent subcommand: not-a-command/);
+  assert.equal(result.stdout, "");
+});
+
+test("run and trace usage errors return process exit codes", async (t) => {
+  await t.test("run", async () => {
+    const result = await runCliExpectFailureSpawned(["run", "not-a-command"]);
+
+    assert.equal(result.code, 2);
+    assert.match(result.stderr, /Usage: pdpp run timeline/);
+    assert.equal(result.stdout, "");
+  });
+
+  await t.test("trace", async () => {
+    const result = await runCliExpectFailureSpawned(["trace", "not-a-command"]);
+
+    assert.equal(result.code, 2);
+    assert.match(result.stderr, /Usage: pdpp trace show/);
+    assert.equal(result.stdout, "");
+  });
+});
+
+test("seed succeeds and rejects unsupported connectors through the CLI process", async (t) => {
+  await t.test("seed successful connector run", async () => {
+    const { dbPath, cleanup } = createTempDbPath();
+
+    try {
+      await withHarness(async ({ asUrl, rsUrl }) => {
+        const result = await runCliSpawned(
+          ["seed", "--connector", "spotify", "--as-url", asUrl, "--rs-url", rsUrl],
+          { PDPP_DB_PATH: dbPath }
+        );
+
+        assert.match(result.stdout, /Seeding 1 connector\(s\)/);
+        assert.match(result.stdout, /spotify … ok/);
+        assert.match(result.stdout, /records:/);
+      }, dbPath);
+    } finally {
+      cleanup();
+    }
+  });
+
+  await t.test("seed unsupported connector", async () => {
+    const result = await runCliExpectFailureSpawned(["seed", "--connector", "not-a-connector"]);
+
+    assert.equal(result.code, 2);
+    assert.match(result.stderr, /Unknown seed connector: not-a-connector/);
+    assert.equal(result.stdout, "");
   });
 });
 

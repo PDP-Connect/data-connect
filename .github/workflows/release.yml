@@ -27,6 +27,7 @@ on:
     # the push trigger below builds the full matrix on integration.
     paths:
       - .github/workflows/release.yml
+      - .github/actions/dependency-download-cache/action.yml
       - .github/workflows/desktop-release.yml
       - package.json
       - package-lock.json
@@ -73,6 +74,7 @@ on:
     branches: [integration]
     paths:
       - .github/workflows/release.yml
+      - .github/actions/dependency-download-cache/action.yml
       - .github/workflows/desktop-release.yml
       - package.json
       - package-lock.json
@@ -142,6 +144,8 @@ jobs:
             pkg_target: node22-macos-arm64
             binary_name: playwright-runner
             ps_binary_name: personal-server
+          # onnxruntime-node@1.30.0 ships only a Darwin arm64 binding. Keep
+          # this leg on its current x64 runner until the package provides x64.
           - platform: macos-15-intel
             os_family: macos
             target: x86_64-apple-darwin
@@ -221,11 +225,36 @@ jobs:
           fi
           node scripts/verify-release-ref.mjs --release-tag "$RELEASE_TAG"
 
+      - name: Setup Windows Dev Drive
+        if: matrix.os_family == 'windows'
+        uses: samypr100/setup-dev-drive@562171fe8df7401fdf582d766cd3b6ab80d5b1a0 # v4.1.0
+        with:
+          drive-size: 10GB
+          env-mapping: |
+            CARGO_HOME,{{ DEV_DRIVE }}\cargo
+            CARGO_TARGET_DIR,{{ DEV_DRIVE }}\target
+            CARGO_BUILD_BUILD_DIR,{{ DEV_DRIVE }}\t
+            NPM_CONFIG_CACHE,{{ DEV_DRIVE }}\npm-cache
+
+      - name: Link Windows Cargo target to Dev Drive
+        if: matrix.os_family == 'windows'
+        shell: pwsh
+        run: |
+          $targetLink = Join-Path $env:GITHUB_WORKSPACE 'src-tauri\target'
+          if (Test-Path $targetLink) {
+            throw "Cargo target path already exists: $targetLink"
+          }
+          New-Item -ItemType Directory -Force -Path $env:CARGO_TARGET_DIR | Out-Null
+          New-Item -ItemType Junction -Path $targetLink -Target $env:CARGO_TARGET_DIR | Out-Null
+
       - name: Setup Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24.22.1"
-          cache: npm
+          architecture: ${{ matrix.node_arch }}
+
+      - name: Restore dependency download caches
+        uses: ./.github/actions/dependency-download-cache
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
@@ -233,19 +262,13 @@ jobs:
           toolchain: stable
           targets: ${{ matrix.target }}
 
-      # Cargo 1.100's per-crate search paths exceed Windows' command-line limit
-      # for sigstore. Keep intermediate paths short without moving the bundles.
-      - name: Shorten Windows Rust build paths
-        if: matrix.os_family == 'windows'
-        shell: pwsh
-        run: '"CARGO_BUILD_BUILD_DIR=C:\t" >> $env:GITHUB_ENV'
-
       - name: Cache Rust dependencies and build output
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri -> target
           key: ${{ matrix.target }}
-          cache-directories: ${{ matrix.os_family == 'windows' && 'C:\t' || '' }}
+          cache-directories: ${{ matrix.os_family == 'windows' && env.CARGO_BUILD_BUILD_DIR || '' }}
+          save-if: ${{ github.event_name == 'push' }}
 
       - name: Stage Node.js runtime sidecar
         shell: bash
@@ -256,12 +279,6 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
-
-      - name: Restore connector release archives
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .connector-release-cache
-          key: connector-release-archives-v2-${{ runner.os }}-${{ hashFiles('connectors/lock.json') }}
 
       - name: Install frontend dependencies
         run: npm ci
@@ -305,6 +322,12 @@ jobs:
             --target "${{ matrix.target }}" \
             --profile release
           node scripts/ensure-console-stack.js --profile release
+
+      - name: Save dependency download caches
+        if: github.event_name == 'push'
+        uses: ./.github/actions/dependency-download-cache
+        with:
+          save: 'true'
 
       - name: Verify staged reference implementation
         shell: bash
@@ -651,7 +674,7 @@ jobs:
           cache-from: |
             type=gha,scope=core
             type=gha,scope=reference
-          cache-to: type=gha,mode=max,scope=core
+          cache-to: ${{ github.event_name == 'push' && format('type=gha,mode=max,scope={0}', 'core') || '' }}
           context: .
           file: ./Dockerfile
           build-args: |
