@@ -7,7 +7,8 @@ import { readAddSourceCatalog } from "./add-source-catalog-read.ts";
 import { AddSourceTask } from "./add-source-header.tsx";
 import { StateMark } from "../../components/state-mark.tsx";
 import { isDeterministicSourcesReadError } from "../read-error-classification.ts";
-import { buildAddSourceList } from "./add-source-list-model.ts";
+import { loadOwnerPasswordState } from "../../settings/owner-password-data.ts";
+import { buildAddSourceList, setupGroup } from "./add-source-list-model.ts";
 import { AddSourceList, AddSourceLoadFailed } from "./add-source-list.tsx";
 import { setupErrorCopy } from "./setup-error-copy.ts";
 
@@ -25,9 +26,16 @@ export default async function AddSourcePage({ searchParams }: { searchParams: Pr
   let model: ReturnType<typeof buildAddSourceList>;
   let notFresh: Awaited<ReturnType<typeof readAddSourceCatalog>>["catalogNotFresh"];
   try {
-    const read = await readAddSourceCatalog({ boundedCatalog: true, checkKeyStorage: true, retryToken });
+    const [read, ownerAccess] = await Promise.all([
+      readAddSourceCatalog({ boundedCatalog: true, checkKeyStorage: true, retryToken }),
+      loadOwnerPasswordState(),
+    ]);
     notFresh = read.catalogNotFresh;
-    model = buildAddSourceList(read);
+    // Sources set up on the computer that runs DataConnect are offered to an admin only. A member gets no
+    // tile for them, so a search for one ends in the ordinary "nothing matches" line.
+    model = buildAddSourceList(ownerAccess.isAdmin
+      ? read
+      : { ...read, catalog: read.catalog.filter((entry) => setupGroup(entry) !== "computer") });
   } catch (err) {
     if (err instanceof ReferenceServerUnreachableError || isDeterministicSourcesReadError(err)) {
       return (

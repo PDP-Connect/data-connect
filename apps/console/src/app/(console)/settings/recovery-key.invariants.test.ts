@@ -53,11 +53,11 @@ test("the exported code is rendered in a selectable, copyable block", async () =
   assert.match(setting, /navigator\.clipboard\?\.writeText/)
 })
 
-test("export asks for the current password", async () => {
+test("export asks for the password with a visible label", async () => {
   const setting = await readFile(SETTING_FILE, "utf8")
-  assert.match(setting, /Current password/)
+  assert.match(setting, /Enter your password to show your recovery code/)
   assert.match(setting, /type="password"/)
-  assert.match(setting, /exportKit\(password\)/)
+  assert.match(setting, /exportKit\(typed\)/)
 })
 
 test("the action calls the recovery-kit client and requires dashboard access, matching the remote-access precedent", async () => {

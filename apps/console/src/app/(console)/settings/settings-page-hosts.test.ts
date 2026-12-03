@@ -56,7 +56,7 @@ function loadPage(): Promise<Page> {
     })
     mock.module(new URL("./owner-sessions-data.ts", import.meta.url).href, {
       namedExports: {
-        loadOwnerSessionInventory: async () => ({ bearers: [], enabled: true, sessions: [] }),
+        loadOwnerSessionInventory: async () => ({ bearers: [], enabled: true, isAdmin: currentAdmin, sessions: [] }),
       },
     })
     mock.module(new URL("./owner-password-data.ts", import.meta.url).href, {

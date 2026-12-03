@@ -23,7 +23,7 @@ import { Field } from "../components/field.tsx";
  */
 export function OwnerPasswordSetting({
   canReveal = false,
-  credentialRevealPeopleAllowed = false,
+  credentialRevealPeopleAllowed = true,
   managedDesktop = false,
   passwordSet = true,
   source,
@@ -31,7 +31,7 @@ export function OwnerPasswordSetting({
 }: {
   practice?: boolean
   canReveal?: boolean
-  /** The server's `credential_reveal_people_allowed`; false shows the per-person sentence instead of a reveal button. */
+  /** The server's `credential_reveal_people_allowed`: false once there are two or more people; shows the per-person sentence instead of a reveal button. */
   credentialRevealPeopleAllowed?: boolean
   managedDesktop?: boolean
   /** False while the owner has not chosen a password yet (desktop only). */
@@ -127,7 +127,7 @@ export function OwnerPasswordSetting({
     return <p className="rr-g-second">This password is set where DataConnect was installed. Change it there, then restart DataConnect.</p>
   }
 
-  if (source === "desktop" && !canReveal) {
+  if (source === "desktop" && !canReveal && credentialRevealPeopleAllowed) {
     return <p className="rr-g-second">Change or show the password in the DataConnect app on the computer that runs it.</p>
   }
 

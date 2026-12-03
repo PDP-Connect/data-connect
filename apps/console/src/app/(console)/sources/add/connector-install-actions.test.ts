@@ -20,8 +20,16 @@ mock.module("../../lib/dashboard-access.ts", {
   },
 });
 mock.module("../../lib/verify-session.ts", { namedExports: { verifyDashboardSession: async () => undefined } });
+// Installs are writes: they carry the admin's own session cookie and CSRF pair, never the owner bearer.
+mock.module("next/headers", {
+  namedExports: {
+    cookies: async () => ({ get: (name: string) => (name === "pdpp_owner_csrf" ? { value: "fixture-csrf" } : undefined) }),
+  },
+});
 mock.module("../../lib/owner-token.ts", {
   namedExports: {
+    getAsInternalUrl: () => "http://as.invalid",
+    getOwnerSessionCookieHeader: async () => "pdpp_owner_session=fixture-session",
     getOwnerToken: async () => "fixture-owner",
     getRsInternalUrl: () => "http://rs.invalid",
     ReferenceServerUnreachableError: class extends Error {},
@@ -43,7 +51,11 @@ test("the Add action sends only the chosen digest to the guarded install operati
     {
       body: JSON.stringify({ connector_id: "github", digest: installed.digest }),
       cache: "no-store",
-      headers: { Authorization: "Bearer fixture-owner", "content-type": "application/json" },
+      headers: {
+        Cookie: "pdpp_owner_session=fixture-session; pdpp_owner_csrf=fixture-csrf",
+        "content-type": "application/json",
+        "x-pdpp-csrf": "fixture-csrf",
+      },
       method: "POST",
     },
   ]);
