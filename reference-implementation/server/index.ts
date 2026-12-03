@@ -130,7 +130,7 @@ import { NekoSurfaceAllocatorClient } from "../runtime/neko-surface-allocator.ts
 import { isClosedPipeWriteError } from "../runtime/pipe-errors.ts";
 import { hasForwardEvidenceDebt } from "../runtime/recovery-decision.ts";
 import { projectRunAutomationPolicy } from "../runtime/run-automation-policy.ts";
-import { createScheduler } from "../runtime/scheduler.ts";
+import { createProductionScheduler } from "../runtime/scheduler.ts";
 import { isVendoredUndiciParserAssertion } from "../runtime/undici-parser-errors.ts";
 import {
   buildPendingConsentRequestUri,
@@ -10401,16 +10401,12 @@ function createReferenceSchedulerManager({
           } as unknown as Awaited<ReturnType<RunManagedFn>>;
         }) as RunManagedFn)
       : null;
-    scheduler = createScheduler({
+    scheduler = createProductionScheduler({
       ...(controller?.blobUploadCredentialHooks ? { blobUploadCredentialHooks: controller.blobUploadCredentialHooks } : {}),
       // Every direct (non-managed) scheduled launch starts the implementation
       // installed at that moment, under the connector lifecycle lock.
-      ...(controller
-        ? {
-            admitLaunch: ({ connectorId, connectorInstanceId = connectorId }) =>
-              controller.admitLaunch(connectorId, { connectorInstanceId }),
-          }
-        : {}),
+      admitLaunch: ({ connectorId, connectorInstanceId = connectorId }) =>
+        controller.admitLaunch(connectorId, { connectorInstanceId }),
       connectors,
       ...(connectorEnvironmentPolicy?.approvedBindings.length
         ? {

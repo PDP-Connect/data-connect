@@ -4283,12 +4283,15 @@ export function createController(opts: ControllerOptions = {}): Controller {
   /**
    * The code a run would start now, with its manifest. Both come from the same
    * inspection of the active install, so an update cannot hand a run one
-   * version's manifest and another's entrypoint.
+   * version's manifest and another's entrypoint. An uninstalled connector has
+   * no implementation, not even the bundled seed fallback: the uninstall marker
+   * is checked here, so admission, the launch guard and `admitLaunch` all see it.
    */
   async function resolveRunImplementation(
     connectorId: string,
     options: RunNowOptions
   ): Promise<{ connectorPath: string | null; manifest?: ConnectorManifest; runSource?: ConnectorRunSource }> {
+    assertConnectorLifecycleAvailable(connectorLifecycleDataDir(), canonicalConnectorKey(connectorId) ?? connectorId);
     const activeLocalSource = await inspectActiveLocalConnectorSource(localSourceStore, connectorId);
     if (activeLocalSource.status === "invalid") {
       throw new ControllerError(
