@@ -155,3 +155,4 @@ export {
   type RuntimeCapabilityProfile,
   RuntimeCapabilityUndeclaredError,
 } from "./runtime-capabilities.ts";
+export type { VerifiedRelease } from "./verified-release.ts";

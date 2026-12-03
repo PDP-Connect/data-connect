@@ -114,6 +114,7 @@ export {
   resolveScopedStreamTimeRanges,
   runCollectorConnector,
   transformRecordsToCollectorEnvelopes,
+  type VerifiedRelease,
 } from "../../collector-runtime/src/index.ts";
 export {
   type EmittedMessage,

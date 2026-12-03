@@ -700,6 +700,79 @@ export class LocalDeviceOutbox {
     return row ? rowToItem(row) : null;
   }
 
+  /** The row a budget-stopped scan of this source and scope left, if any. See `scan-progress.ts`. */
+  readScanProgress(key: { scope: string; sourceInstanceId: string }): {
+    basis: string;
+    batchLimit: number;
+    cursors: Record<string, unknown>;
+  } | null {
+    const row = this.#db
+      .prepare(
+        "SELECT basis, batch_limit, cursors_json FROM local_device_scan_progress WHERE source_instance_id = ? AND scope = ?"
+      )
+      .get(key.sourceInstanceId, key.scope);
+    if (!isRecord(row) || typeof row.basis !== "string" || typeof row.cursors_json !== "string") {
+      return null;
+    }
+    const cursors: unknown = JSON.parse(row.cursors_json);
+    return {
+      basis: row.basis,
+      batchLimit: Number(row.batch_limit),
+      cursors: isRecord(cursors) ? cursors : {},
+    };
+  }
+
+  saveScanProgress(
+    key: { scope: string; sourceInstanceId: string },
+    progress: { basis: string; batchLimit: number; cursors: Readonly<Record<string, unknown>> },
+    history: readonly string[] = []
+  ): void {
+    this.#db.exec("BEGIN IMMEDIATE");
+    try {
+      this.#db
+        .prepare(
+          "INSERT OR REPLACE INTO local_device_scan_progress (source_instance_id, scope, basis, batch_limit, cursors_json) VALUES (?, ?, ?, ?, ?)"
+        )
+        .run(key.sourceInstanceId, key.scope, progress.basis, progress.batchLimit, JSON.stringify(progress.cursors));
+      this.#db
+        .prepare(
+          "INSERT OR REPLACE INTO local_device_scan_history (source_instance_id, scope, positions_json) VALUES (?, ?, ?)"
+        )
+        .run(key.sourceInstanceId, key.scope, JSON.stringify(history));
+      this.#db.exec("COMMIT");
+    } catch (error) {
+      this.#db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  readScanHistory(key: { scope: string; sourceInstanceId: string }): string[] {
+    const row = this.#db
+      .prepare("SELECT positions_json FROM local_device_scan_history WHERE source_instance_id = ? AND scope = ?")
+      .get(key.sourceInstanceId, key.scope);
+    if (!isRecord(row) || typeof row.positions_json !== "string") {
+      return [];
+    }
+    const value: unknown = JSON.parse(row.positions_json);
+    return Array.isArray(value) && value.every((item) => typeof item === "string") ? value : [];
+  }
+
+  clearScanProgress(key: { scope: string; sourceInstanceId: string }): void {
+    this.#db.exec("BEGIN IMMEDIATE");
+    try {
+      this.#db
+        .prepare("DELETE FROM local_device_scan_history WHERE source_instance_id = ? AND scope = ?")
+        .run(key.sourceInstanceId, key.scope);
+      this.#db
+        .prepare("DELETE FROM local_device_scan_progress WHERE source_instance_id = ? AND scope = ?")
+        .run(key.sourceInstanceId, key.scope);
+      this.#db.exec("COMMIT");
+    } catch (error) {
+      this.#db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
   deleteSucceeded(id: string): boolean {
     const result = this.#db.prepare("DELETE FROM local_device_outbox WHERE id = ? AND status = 'succeeded'").run(id);
     return Number(result.changes) === 1;
@@ -1467,6 +1540,7 @@ export class LocalDeviceOutbox {
     this.#applySchemaV4();
     this.#applySchemaV5();
     this.#applySchemaV6();
+    this.#applyScanResumeTable();
     if (version < CURRENT_SCHEMA_VERSION) {
       this.#db.exec(`PRAGMA user_version = ${CURRENT_SCHEMA_VERSION}`);
     }
@@ -1622,6 +1696,31 @@ export class LocalDeviceOutbox {
         this.#db.exec(`ALTER TABLE local_device_terminal_coverage_receipts ADD COLUMN ${name} ${type}`);
       }
     }
+  }
+
+  /**
+   * The saved position of a scan the per-run budget stopped. One row per source,
+   * replaced on each stop and removed when the scan finishes, so it never grows.
+   * It is an additive table: an older collector that opens the file ignores it,
+   * so `user_version` stays where it was.
+   */
+  #applyScanResumeTable(): void {
+    this.#db.exec(`
+      CREATE TABLE IF NOT EXISTS local_device_scan_history (
+        source_instance_id TEXT NOT NULL,
+        scope TEXT NOT NULL,
+        positions_json TEXT NOT NULL,
+        PRIMARY KEY (source_instance_id, scope)
+      );
+      CREATE TABLE IF NOT EXISTS local_device_scan_progress (
+        source_instance_id TEXT NOT NULL,
+        scope TEXT NOT NULL,
+        basis TEXT NOT NULL,
+        batch_limit INTEGER NOT NULL,
+        cursors_json TEXT NOT NULL,
+        PRIMARY KEY (source_instance_id, scope)
+      );
+    `);
   }
 
   /** Schema v5 — latest acknowledged coverage survives outbox pruning. */

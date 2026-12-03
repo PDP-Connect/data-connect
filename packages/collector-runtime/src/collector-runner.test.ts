@@ -2,10 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { after as afterTest, test } from "node:test";
 
 import { buildAgentVersion } from "./collector-build-info.ts";
@@ -14,6 +15,7 @@ import {
   COLLECTOR_STDERR_MAX_BYTES,
   type CollectorConnectorSpec,
   CollectorStateReadError,
+  collectorScopeFingerprint,
   DEFAULT_COLLECTOR_OUTBOX_POLICY,
   drainCollectorOutbox,
   recoverAndSummarizeOutbox,
@@ -37,6 +39,8 @@ import {
   RuntimeCapabilityMismatchError,
   RuntimeCapabilityUndeclaredError,
 } from "./runtime-capabilities.ts";
+import { scanScopeBoundary } from "./scan-progress.ts";
+import { attestVerifiedRelease } from "./verified-release.ts";
 
 /**
  * Test-only stand-in for the composition layer's resolved `executionRoot`
@@ -4517,6 +4521,894 @@ test("runCollectorConnector caps one first-backfill scan without losing queued w
     assert.deepEqual(largerBudgetRetry.flushedState, {
       messages: "must-not-commit",
     });
+  } finally {
+    await harness.close();
+  }
+});
+
+/**
+ * A connector that walks `files` files of two records each and emits a cursor
+ * (the index of the last finished file) after every file. It starts after the
+ * cursor in START.state, as a connector that resumes from its checkpoint does.
+ */
+async function writeFileWalkingConnector(files: number): Promise<string> {
+  return await writeFixtureConnector({
+    script: `
+      let buf = "";
+      await new Promise((r) => process.stdin.on("data", (c) => {
+        buf += c;
+        if (buf.includes("\\n")) r();
+      }));
+      const start = JSON.parse(buf.split("\\n")[0]);
+      const after = start.state && typeof start.state.messages === "number" ? start.state.messages : -1;
+      let emitted = 0;
+      for (let file = after + 1; file < ${files}; file++) {
+        for (let i = 0; i < 2; i++) {
+          emitted += 1;
+          process.stdout.write(JSON.stringify({
+            type: "RECORD",
+            stream: "messages",
+            key: "f" + file + "-" + i,
+            data: { file, i },
+            emitted_at: "2026-01-01T00:00:00.000Z",
+          }) + "\\n");
+        }
+        process.stdout.write(JSON.stringify({ type: "STATE", stream: "messages", cursor: file }) + "\\n");
+        if (file === 0) {
+          // A second stream that finishes in the first file and never emits STATE again.
+          process.stdout.write(JSON.stringify({ type: "STATE", stream: "sessions", cursor: "sessions-done" }) + "\\n");
+        }
+      }
+      process.stdout.write(JSON.stringify({ type: "DONE", status: "succeeded", records_emitted: emitted }) + "\\n");
+    `,
+  });
+}
+
+function fileWalkRun(input: {
+  args?: string[];
+  typedCoverage?: boolean;
+  /** A digest string in the spec, as any caller can supply. */
+  artifactDigest?: string;
+  baseUrl: string;
+  /** Batches one sync may queue before it stops. */
+  budget?: number;
+  /** The connector spec's own environment (`connector.env`). */
+  env?: Record<string, string>;
+  executionRoot?: string;
+  fixture: string;
+  queuePath: string;
+  resources?: Record<string, string[]>;
+  runId: string;
+  /** Environment names the verified profile declares as inputs. */
+  resumeInputEnvNames?: string[];
+  /** The collection scope the run declares. */
+  scope?: { source_roots: string[] };
+  streamsToBackfill?: string[];
+  /** A digest the test attests for the fixture, as the release resolver does after verifying it. */
+  verifiedDigest?: string;
+}) {
+  return runCollectorConnector({
+    baseUrl: input.baseUrl,
+    batchSize: 2,
+    connector: {
+      args: input.args ?? [input.fixture],
+      ...(input.artifactDigest ? { artifactDigest: input.artifactDigest } : {}),
+      ...(input.verifiedDigest
+        ? {
+            verifiedRelease: attestVerifiedRelease({
+              command: "node",
+              digest: input.verifiedDigest,
+              entrypoint: input.fixture,
+            }),
+          }
+        : {}),
+      command: "node",
+      ...(input.env ? { env: input.env } : {}),
+      ...(input.resources ? { resources: input.resources } : {}),
+      ...(input.scope ? { scope: input.scope } : {}),
+      ...(input.resumeInputEnvNames ? { resumeInputEnvNames: input.resumeInputEnvNames } : {}),
+      ...(input.streamsToBackfill ? { streamsToBackfill: input.streamsToBackfill } : {}),
+      ...(input.typedCoverage
+        ? {
+            ...RUN_COVERAGE_DECLARATION,
+            artifactDigest: WALK_DIGEST,
+            coverageStoreStreams: ["messages", "sessions"],
+            manifestFingerprint: "a".repeat(64),
+            runCoverageVersion: 1,
+          }
+        : {}),
+      connector_id: "fixture-file-walk",
+      protocol_capabilities: input.typedCoverage ? ["RUN_COVERAGE_V1"] : [],
+      runtime_requirements: { bindings: {} },
+      streams: ["messages", "sessions"],
+    },
+    deviceId: "device-1",
+    deviceToken: "device-token",
+    executionRoot: input.executionRoot ?? TEST_EXECUTION_ROOT,
+    outboxPolicy: { maxEnqueuedBatchesPerRun: input.budget ?? 2, retryBackoffMs: 0 },
+    queuePath: input.queuePath,
+    runId: input.runId,
+    sourceInstanceId: "src-file-walk",
+  });
+}
+
+function ingestedKeys(harness: CollectorHarness): string[] {
+  return harness.ingestedBatches.flatMap((batch) =>
+    (batch.records ?? []).map((record) => `f${record.data?.file}-${record.data?.i}`)
+  );
+}
+
+const WALK_DIGEST = `sha256:${"a".repeat(64)}`;
+
+test("a scan larger than the per-run budget resumes from its last cursor and publishes only when it finishes", async () => {
+  // Five files, two records each, a budget of two batches (one file per batch):
+  // three syncs. The cursors a stopped sync saw stay private to the collector;
+  // the server sees state and a terminal record only from the sync that finishes.
+  const harness = await startCollectorHarness({ priorState: {} });
+  try {
+    const queuePath = await tempQueuePath();
+    const fixture = await writeFileWalkingConnector(5);
+
+    const first = await fileWalkRun({
+      baseUrl: harness.url,
+      fixture,
+      queuePath,
+      runId: "walk-1",
+      verifiedDigest: WALK_DIGEST,
+    });
+    assert.equal(first.scanBudgetExceeded, true);
+    assert.equal(first.flushedState, null);
+    assert.deepEqual(ingestedKeys(harness), ["f0-0", "f0-1", "f1-0", "f1-1"]);
+
+    const second = await fileWalkRun({
+      baseUrl: harness.url,
+      fixture,
+      queuePath,
+      runId: "walk-2",
+      verifiedDigest: WALK_DIGEST,
+    });
+    assert.equal(second.skippedScanForBacklog, false, "the stopped scan is resumed, not skipped");
+    assert.equal(second.scanBudgetExceeded, true);
+    assert.equal(second.flushedState, null);
+    assert.equal(harness.terminalCommits.length, 0, "a half-finished scan publishes no terminal record");
+    assert.equal(
+      harness.stateOps.filter((op) => op.method === "PUT").length,
+      0,
+      "a half-finished scan publishes no state"
+    );
+
+    const third = await fileWalkRun({
+      baseUrl: harness.url,
+      fixture,
+      queuePath,
+      runId: "walk-3",
+      verifiedDigest: WALK_DIGEST,
+    });
+    assert.equal(third.scanBudgetExceeded, false);
+    assert.equal(third.done?.status, "succeeded");
+    // The last sync published the cursors of the earlier ones with its own: the
+    // second stream finished in the first sync and emitted nothing since.
+    assert.deepEqual(third.flushedState, { messages: 4, sessions: "sessions-done" });
+    assert.equal(harness.terminalCommits.length, 1);
+
+    // Every record reached the server once: none lost, none sent again.
+    assert.deepEqual(
+      ingestedKeys(harness),
+      Array.from({ length: 5 }, (_, file) => [`f${file}-0`, `f${file}-1`]).flat()
+    );
+
+    // The finished scan cleared its saved position: the next sync starts from the
+    // published cursor, not from a stale private one.
+    const fourth = await fileWalkRun({
+      baseUrl: harness.url,
+      fixture,
+      queuePath,
+      runId: "walk-4",
+      verifiedDigest: WALK_DIGEST,
+    });
+    assert.equal(fourth.recordsQueued, 0);
+    assert.equal(fourth.done?.status, "succeeded");
+  } finally {
+    await harness.close();
+  }
+});
+
+// A connector run with NODE_OPTIONS=--import <mutable file> executes that file
+// before the verified entry file, in the same process, so the verified release
+// would be resumed under code nobody verified. The environment a verified run
+// starts with has no variable that makes the interpreter load other code.
+const CODE_LOADING_ENV = {
+  DYLD_INSERT_LIBRARIES: "/tmp/inject.dylib",
+  LD_PRELOAD: "/tmp/inject.so",
+  NODE_FUTURE_FLAG: "x",
+  NODE_OPTIONS: "--max-old-space-size=256",
+  NODE_PATH: "/tmp/mutable-modules",
+  OPENSSL_CONF: "/tmp/openssl.cnf",
+} as const;
+
+async function writeEnvReportingConnector(): Promise<string> {
+  return await writeFixtureConnector({
+    script: `
+      await new Promise((r) => process.stdin.once("data", r));
+      const names = ${JSON.stringify(Object.keys(CODE_LOADING_ENV))};
+      const seen = Object.fromEntries(names.map((name) => [name, process.env[name] ?? null]));
+      process.stdout.write(JSON.stringify({
+        type: "RECORD", stream: "messages", key: "env", data: { seen },
+        emitted_at: "2026-01-01T00:00:00.000Z",
+      }) + "\\n");
+      process.stdout.write(JSON.stringify({ type: "DONE", status: "succeeded", records_emitted: 1 }) + "\\n");
+    `,
+  });
+}
+
+async function seenEnv(input: { env?: Record<string, string>; parent: boolean; verified: boolean }) {
+  const harness = await startCollectorHarness({ priorState: {} });
+  const saved = { ...process.env };
+  try {
+    if (input.parent) {
+      Object.assign(process.env, CODE_LOADING_ENV);
+    }
+    const fixture = await writeEnvReportingConnector();
+    await fileWalkRun({
+      baseUrl: harness.url,
+      ...(input.env ? { env: input.env } : {}),
+      fixture,
+      queuePath: await tempQueuePath(),
+      runId: "env-1",
+      ...(input.verified ? { verifiedDigest: WALK_DIGEST } : {}),
+    });
+    const [record] = harness.ingestedBatches.flatMap((batch) => batch.records ?? []);
+    assert.ok(record, "the connector's record reached the server");
+    return (record.data as { seen: Record<string, string | null> }).seen;
+  } finally {
+    for (const name of Object.keys(CODE_LOADING_ENV)) {
+      if (saved[name] === undefined) {
+        delete process.env[name];
+      } else {
+        process.env[name] = saved[name];
+      }
+    }
+    await harness.close();
+  }
+}
+
+const NO_CODE_LOADING_ENV = Object.fromEntries(Object.keys(CODE_LOADING_ENV).map((name) => [name, null]));
+
+test("a verified run does not inherit the variables that load other code from the collector's environment", async () => {
+  assert.deepEqual(await seenEnv({ parent: true, verified: true }), NO_CODE_LOADING_ENV);
+});
+
+test("a verified run does not take those variables from the connector spec's environment either", async () => {
+  assert.deepEqual(await seenEnv({ env: { ...CODE_LOADING_ENV }, parent: false, verified: true }), NO_CODE_LOADING_ENV);
+});
+
+test("a run that is not a verified release keeps its environment as it was", async () => {
+  assert.deepEqual(await seenEnv({ parent: true, verified: false }), CODE_LOADING_ENV);
+});
+
+interface LocalCollectorBin {
+  parseArgs: (argv: string[]) => unknown;
+  prepareConnectorSpec: (
+    options: unknown,
+    install: (options: { installRoot: string; pin: unknown }) => Promise<{ directory: string; entrypoint: string }>
+  ) => Promise<CollectorConnectorSpec>;
+}
+
+interface CollectionProfilesModule {
+  installedCollectionProfile: (installRoot: string, pin: unknown) => { directory: string; entrypoint: string };
+}
+
+// The whole chain a production run takes: the release resolver prepares the
+// spec for a bundled connector (verifying and attesting the release), and the
+// runner resumes a stopped scan under it across syncs. The stand-in for the
+// installer writes the fixture at the entry path the resolver computed.
+test("a bundled connector prepared by the release resolver resumes a stopped scan across syncs", async () => {
+  const root = await createTempDir("pdpp-profile-root-");
+  const previousRoot = process.env.PDPP_COLLECTION_PROFILE_ROOT;
+  process.env.PDPP_COLLECTION_PROFILE_ROOT = root;
+  // The local collector's sources are loaded by variable path: this package's
+  // type-check does not include that package's installer typings.
+  const binPath = "../../local-collector/bin/pdpp-local-collector.ts";
+  const profilesPath = "../../local-collector/src/managed/collection-profiles.ts";
+  let bin: LocalCollectorBin;
+  let profiles: CollectionProfilesModule;
+  try {
+    bin = (await import(binPath)) as LocalCollectorBin;
+    profiles = (await import(profilesPath)) as CollectionProfilesModule;
+  } finally {
+    if (previousRoot === undefined) {
+      delete process.env.PDPP_COLLECTION_PROFILE_ROOT;
+    } else {
+      process.env.PDPP_COLLECTION_PROFILE_ROOT = previousRoot;
+    }
+  }
+  const harness = await startCollectorHarness({ priorState: {} });
+  try {
+    const walker = await readFile(await writeFileWalkingConnector(5), "utf8");
+    const prepare = () =>
+      bin.prepareConnectorSpec(
+        bin.parseArgs([
+          "run",
+          "--base-url",
+          harness.url,
+          "--device-id",
+          "device-1",
+          "--device-token",
+          "device-token",
+          "--connection-id",
+          "connection-1",
+          "--connector",
+          "codex",
+        ]),
+        async (options) => {
+          const release = profiles.installedCollectionProfile(options.installRoot, options.pin);
+          await mkdir(join(release.directory, "dist"), { recursive: true });
+          await mkdir(join(release.directory, "profile"), { recursive: true });
+          await writeFile(release.entrypoint, walker);
+          await writeFile(
+            join(release.directory, "profile", "collection-profile.json"),
+            JSON.stringify({ protocol_capabilities: [], streams: [] })
+          );
+          return release;
+        }
+      );
+    const queuePath = await tempQueuePath();
+    const run = async (runId: string) => {
+      const spec = await prepare();
+      assert.ok(spec.verifiedRelease, "the resolver attested the bundled launch");
+      return await runCollectorConnector({
+        baseUrl: harness.url,
+        batchSize: 2,
+        connector: { ...spec, streams: ["messages", "sessions"] },
+        deviceId: "device-1",
+        deviceToken: "device-token",
+        executionRoot: TEST_EXECUTION_ROOT,
+        outboxPolicy: { maxEnqueuedBatchesPerRun: 2, retryBackoffMs: 0 },
+        queuePath,
+        runId,
+        sourceInstanceId: "src-bundled",
+      });
+    };
+
+    const first = await run("bundled-1");
+    assert.equal(first.scanBudgetExceeded, true);
+    const second = await run("bundled-2");
+    assert.equal(second.skippedScanForBacklog, false);
+    const third = await run("bundled-3");
+    assert.equal(third.done?.status, "succeeded");
+    assert.deepEqual(
+      ingestedKeys(harness),
+      Array.from({ length: 5 }, (_, file) => [`f${file}-0`, `f${file}-1`]).flat(),
+      "every record reached the server once: the later syncs carried on instead of starting over"
+    );
+  } finally {
+    await harness.close();
+  }
+});
+
+// A launch that is not the verified one never resumes, and its open budget gap
+// keeps it from rescanning from the start.
+test("a launch that is not the verified one is not resumed, restarts once, and is then not rescanned", async () => {
+  const harness = await startCollectorHarness({ priorState: {} });
+  try {
+    const queuePath = await tempQueuePath();
+    const fixture = await writeFileWalkingConnector(5);
+
+    await fileWalkRun({ baseUrl: harness.url, fixture, queuePath, runId: "walk-a", verifiedDigest: WALK_DIGEST });
+    assert.deepEqual(ingestedKeys(harness), ["f0-0", "f0-1", "f1-0", "f1-1"]);
+
+    const other = await fileWalkRun({
+      args: [fixture, "--updated"],
+      baseUrl: harness.url,
+      fixture,
+      queuePath,
+      runId: "walk-b",
+      verifiedDigest: WALK_DIGEST,
+    });
+    assert.equal(other.skippedScanForBacklog, false, "another launch is one explicit restart");
+    assert.equal(other.scanBudgetExceeded, true);
+    assert.deepEqual(
+      ingestedKeys(harness),
+      ["f0-0", "f0-1", "f1-0", "f1-1", "f0-0", "f0-1", "f1-0", "f1-1"],
+      "it starts from the published state, not from the saved position"
+    );
+    const again = await fileWalkRun({
+      args: [fixture, "--updated"],
+      baseUrl: harness.url,
+      fixture,
+      queuePath,
+      runId: "walk-c",
+      verifiedDigest: WALK_DIGEST,
+    });
+    assert.equal(again.skippedScanForBacklog, true, "its own stop has no position, so it is not scanned again");
+    assert.equal(ingestedKeys(harness).length, 8, "nothing more is queued");
+  } finally {
+    await harness.close();
+  }
+});
+
+// A saved position is the scan's cursors for the data the same code read under
+// one set of inputs. An input that changes which data it reads (its environment,
+// the resources of a scoped run, the streams it backfills, where it runs) makes
+// the cursors mean something else, so the scan starts over under the new inputs.
+type WalkInputs = Partial<Parameters<typeof fileWalkRun>[0]>;
+const CHANGED_INPUTS: ReadonlyArray<readonly [string, WalkInputs, WalkInputs]> = [
+  ["its environment", { env: { ACCOUNT: "a" } }, { env: { ACCOUNT: "b" } }],
+  ["the names in its environment", { env: { ACCOUNT_A: "x" } }, { env: { ACCOUNT_B: "x" } }],
+  ["its resources", { resources: { messages: ["root-a"] } }, { resources: { messages: ["root-b"] } }],
+  ["the streams it backfills", { streamsToBackfill: ["messages"] }, { streamsToBackfill: ["sessions"] }],
+  ["its execution root", {}, { executionRoot: join(TEST_EXECUTION_ROOT, "..") }],
+];
+
+for (const [label, before, after] of CHANGED_INPUTS) {
+  test(`a saved scan position is dropped when ${label} changed`, async () => {
+    const harness = await startCollectorHarness({ priorState: {} });
+    try {
+      const queuePath = await tempQueuePath();
+      const fixture = await writeFileWalkingConnector(5);
+      const run = (runId: string, inputs: WalkInputs) =>
+        fileWalkRun({ baseUrl: harness.url, fixture, queuePath, runId, verifiedDigest: WALK_DIGEST, ...inputs });
+
+      await run("inputs-a", before);
+      assert.deepEqual(ingestedKeys(harness), ["f0-0", "f0-1", "f1-0", "f1-1"]);
+      const second = await run("inputs-b", after);
+      assert.equal(second.skippedScanForBacklog, false, "the changed run is not blocked by the earlier stop");
+      assert.deepEqual(
+        ingestedKeys(harness).slice(4),
+        ["f0-0", "f0-1", "f1-0", "f1-1"],
+        "it starts over rather than from the cursor saved under other inputs"
+      );
+    } finally {
+      await harness.close();
+    }
+  });
+}
+
+test("a saved scan position is kept when the inputs are the same, however the environment is ordered", async () => {
+  const harness = await startCollectorHarness({ priorState: {} });
+  try {
+    const queuePath = await tempQueuePath();
+    const fixture = await writeFileWalkingConnector(5);
+    const run = (runId: string, env: Record<string, string>) =>
+      fileWalkRun({ baseUrl: harness.url, env, fixture, queuePath, runId, verifiedDigest: WALK_DIGEST });
+    await run("same-a", { ACCOUNT: "a", REGION: "eu" });
+    await run("same-b", { ACCOUNT: "a", REGION: "eu" });
+    assert.deepEqual(ingestedKeys(harness), ["f0-0", "f0-1", "f1-0", "f1-1", "f2-0", "f2-1", "f3-0", "f3-1"]);
+  } finally {
+    await harness.close();
+  }
+});
+
+// A scan that cannot carry on from a saved position would start over, queue the
+// same first batches and stop at the same place, for ever. The open budget gap
+// keeps the next sync from scanning until the limit is raised.
+test("a local script that is not a verified release is not rescanned from the start while its budget gap is open", async () => {
+  const harness = await startCollectorHarness({ priorState: {} });
+  try {
+    const queuePath = await tempQueuePath();
+    const fixture = await writeFileWalkingConnector(5);
+
+    const first = await fileWalkRun({ baseUrl: harness.url, fixture, queuePath, runId: "walk-a" });
+    assert.equal(first.scanBudgetExceeded, true);
+    const second = await fileWalkRun({ baseUrl: harness.url, fixture, queuePath, runId: "walk-b" });
+    assert.equal(second.skippedScanForBacklog, true, "the unverified scan is not started again");
+    assert.deepEqual(ingestedKeys(harness), ["f0-0", "f0-1", "f1-0", "f1-1"], "no batch is queued twice");
+
+    const gaps = new LocalDeviceOutbox({ path: queuePath }).listByKind({
+      kind: "gap",
+      sourceInstanceId: "src-file-walk",
+    });
+    assert.ok(
+      gaps.some((gap) => JSON.stringify(gap.payload).includes("not a verified release")),
+      "the budget gap says why the scan cannot carry on"
+    );
+
+    // Raising the limit lets the scan run, and it finishes.
+    const raised = await fileWalkRun({ baseUrl: harness.url, budget: 20, fixture, queuePath, runId: "walk-c" });
+    assert.equal(raised.skippedScanForBacklog, false);
+    assert.equal(raised.done?.status, "succeeded");
+  } finally {
+    await harness.close();
+  }
+});
+
+test("a local script with a supplied digest string is not rescanned from the start while its budget gap is open", async () => {
+  // Any caller can put a digest in the spec. Only a release the resolver verified
+  // names immutable code, so a digest string alone is not permission to resume.
+  const harness = await startCollectorHarness({ priorState: {} });
+  try {
+    const queuePath = await tempQueuePath();
+    const fixture = await writeFileWalkingConnector(5);
+    const run = (runId: string) =>
+      fileWalkRun({ artifactDigest: WALK_DIGEST, baseUrl: harness.url, fixture, queuePath, runId });
+
+    await run("walk-a");
+    const second = await run("walk-b");
+    assert.equal(second.skippedScanForBacklog, true);
+    assert.deepEqual(
+      ingestedKeys(harness),
+      ["f0-0", "f0-1", "f1-0", "f1-1"],
+      "a digest nobody verified does not resume"
+    );
+  } finally {
+    await harness.close();
+  }
+});
+
+// A verified release resumes only from a position it saved. One that stopped
+// before its connector emitted any STATE has none, so a second scan would start
+// from the published state and stop at the same place: the gap blocks it.
+test("a verified release that stopped with no saved position is not rescanned from the start", async () => {
+  const harness = await startCollectorHarness({ priorState: {} });
+  try {
+    const queuePath = await tempQueuePath();
+    const fixture = await writeFixtureConnector({
+      script: `
+        await new Promise((r) => process.stdin.once("data", r));
+        for (let i = 0; i < 12; i++) {
+          process.stdout.write(JSON.stringify({
+            type: "RECORD", stream: "messages", key: "f" + i + "-0", data: { file: i, i: 0 },
+            emitted_at: "2026-01-01T00:00:00.000Z",
+          }) + "\\n");
+        }
+        process.stdout.write(JSON.stringify({ type: "DONE", status: "succeeded", records_emitted: 12 }) + "\\n");
+      `,
+    });
+    const run = (runId: string) =>
+      fileWalkRun({ baseUrl: harness.url, fixture, queuePath, runId, verifiedDigest: WALK_DIGEST });
+
+    const first = await run("nostate-a");
+    assert.equal(first.scanBudgetExceeded, true);
+    assert.deepEqual(
+      new LocalDeviceOutbox({ path: queuePath }).readScanProgress({
+        scope: collectorScopeFingerprint(null),
+        sourceInstanceId: "src-file-walk",
+      })?.cursors,
+      {},
+      "the stop is recorded, with no position to resume from"
+    );
+    const queued = ingestedKeys(harness).length;
+    const second = await run("nostate-b");
+    assert.equal(second.skippedScanForBacklog, true, "nothing to resume from, so the scan is not started again");
+    assert.equal(ingestedKeys(harness).length, queued, "no batch is queued twice");
+  } finally {
+    await harness.close();
+  }
+});
+
+test("a changed basis with no STATE restarts once, then does not repeat the same prefix", async () => {
+  // Basis A saved a position. The run now has basis B (another environment), stops before
+  // any STATE, and writes its own row. The two syncs after it are blocked, not repeated.
+  const harness = await startCollectorHarness({ priorState: {} });
+  try {
+    const queuePath = await tempQueuePath();
+    const walking = await writeFileWalkingConnector(5);
+    await fileWalkRun({
+      baseUrl: harness.url,
+      env: { WALK_ACCOUNT: "a" },
+      fixture: walking,
+      queuePath,
+      runId: "ab-a",
+      verifiedDigest: WALK_DIGEST,
+    });
+    const silent = await writeFixtureConnector({
+      script: `
+        await new Promise((r) => process.stdin.once("data", r));
+        for (let i = 0; i < 12; i++) {
+          process.stdout.write(JSON.stringify({
+            type: "RECORD", stream: "messages", key: "f" + i + "-0", data: { file: i, i: 0 },
+            emitted_at: "2026-01-01T00:00:00.000Z",
+          }) + "\\n");
+        }
+        process.stdout.write(JSON.stringify({ type: "DONE", status: "succeeded", records_emitted: 12 }) + "\\n");
+      `,
+    });
+    const runB = (runId: string) =>
+      fileWalkRun({
+        baseUrl: harness.url,
+        env: { WALK_ACCOUNT: "b" },
+        fixture: silent,
+        queuePath,
+        runId,
+        verifiedDigest: WALK_DIGEST,
+      });
+    const restart = await runB("ab-b");
+    assert.equal(restart.skippedScanForBacklog, false, "the changed basis gets one explicit restart");
+    assert.equal(restart.scanBudgetExceeded, true);
+    const queued = ingestedKeys(harness).length;
+    assert.equal((await runB("ab-c")).skippedScanForBacklog, true, "the first retry does not scan again");
+    assert.equal((await runB("ab-d")).skippedScanForBacklog, true, "the second retry does not scan again");
+    assert.equal(ingestedKeys(harness).length, queued, "no later sync queues the prefix again");
+  } finally {
+    await harness.close();
+  }
+});
+
+/** Run syncs one after another until one finishes its scan, at most six. */
+async function untilFinished(
+  sync: (attempt: number) => Promise<{ done: { status?: string } | null }>,
+  attempt = 0
+): Promise<boolean> {
+  if (attempt >= 6) {
+    return false;
+  }
+  return (await sync(attempt)).done?.status === "succeeded" || (await untilFinished(sync, attempt + 1));
+}
+
+test("two scopes of one source do not clear or block each other", async () => {
+  const harness = await startCollectorHarness({ priorState: {} });
+  try {
+    const queuePath = await tempQueuePath();
+    const fixture = await writeFileWalkingConnector(5);
+    const broad = (runId: string) =>
+      fileWalkRun({ baseUrl: harness.url, fixture, queuePath, runId, verifiedDigest: WALK_DIGEST });
+    const narrow = (runId: string) =>
+      fileWalkRun({
+        baseUrl: harness.url,
+        fixture,
+        queuePath,
+        runId,
+        scope: { source_roots: ["/narrow"] },
+        verifiedDigest: WALK_DIGEST,
+      });
+    const progress = (scope: ReturnType<typeof collectorScopeFingerprint>) =>
+      new LocalDeviceOutbox({ path: queuePath }).readScanProgress({ scope, sourceInstanceId: "src-file-walk" });
+    const broadScope = collectorScopeFingerprint(null);
+    const narrowScope = collectorScopeFingerprint({ source_roots: ["/narrow"] });
+
+    const b1 = await broad("alt-b1");
+    assert.equal(b1.scanBudgetExceeded, true);
+    const saved = progress(broadScope);
+    assert.ok(saved && Object.keys(saved.cursors).length > 0, "the broad scan saved a position");
+    const n1 = await narrow("alt-n1");
+    assert.equal(n1.skippedScanForBacklog, false, "a narrow scan is not blocked by the broad scan's stop");
+    assert.deepEqual(progress(broadScope), saved, "the narrow scan leaves the broad row alone");
+    assert.ok(progress(narrowScope), "the narrow scan wrote its own row");
+    // The narrow scan finishes on its own. It recovers its own budget gap and leaves the broad one.
+    assert.equal(await untilFinished((i) => narrow(`alt-n-${i}`)), true, "the narrow scan finishes");
+    const gapBoundaries = () =>
+      new LocalDeviceOutbox({ path: queuePath })
+        .listByKind({ kind: "gap", sourceInstanceId: "src-file-walk" })
+        .map((item) => (item.payload as { streamBoundary?: string }).streamBoundary);
+    assert.ok(
+      gapBoundaries().includes(scanScopeBoundary(broadScope)),
+      "the broad scope's gap stays after the narrow scan"
+    );
+    assert.ok(!gapBoundaries().includes(scanScopeBoundary(narrowScope)), "the narrow scope's own gap is recovered");
+    assert.deepEqual(progress(broadScope), saved, "the narrow scan's finish leaves the broad row alone");
+    // The broad scan carries on from its own position until it finishes.
+    const b2 = await broad("alt-b2");
+    assert.equal(b2.skippedScanForBacklog, false);
+    assert.equal(await untilFinished((i) => broad(`alt-b-${i}`)), true, "the broad scan carries on and finishes");
+    assert.equal(progress(broadScope), null, "the finished broad scan cleared its own row");
+  } finally {
+    await harness.close();
+  }
+});
+
+test("a typed narrow success leaves the broader budget gap open", async () => {
+  const harness = await startCollectorHarness({ priorState: {} });
+  try {
+    const queuePath = await tempQueuePath();
+    const broad = await writeFileWalkingConnector(5);
+    await fileWalkRun({
+      baseUrl: harness.url,
+      fixture: broad,
+      queuePath,
+      runId: "typed-broad",
+      verifiedDigest: WALK_DIGEST,
+    });
+    const narrow = await writeFixtureConnector({
+      script: `
+      let buf = "";
+      await new Promise((r) => process.stdin.on("data", (c) => { buf += c; if (buf.includes("\\n")) r(); }));
+      const start = JSON.parse(buf.split("\\n")[0]);
+      process.stdout.write(JSON.stringify({ type: "DONE", status: "succeeded", records_emitted: 0,
+        coverage: { version: 1, collection_scope: start.collection_scope, streams: [
+          { stream: "messages", scoped: true, stores: [{ store: "messages", status: "collected" }] },
+          { stream: "sessions", scoped: true, stores: [{ store: "sessions", status: "collected" }] }
+        ] } }) + "\\n");
+    `,
+    });
+    const result = await fileWalkRun({
+      baseUrl: harness.url,
+      fixture: narrow,
+      queuePath,
+      runId: "typed-narrow",
+      scope: { source_roots: ["/narrow"] },
+      typedCoverage: true,
+    });
+    assert.equal(result.done?.status, "succeeded");
+    assert.ok(
+      harness.terminalCommits.some(
+        (commit) => Array.isArray(commit.terminal_facts) && commit.terminal_facts.length > 0
+      ),
+      "typed coverage committed"
+    );
+    const gaps = new LocalDeviceOutbox({ path: queuePath }).listByKind({
+      kind: "gap",
+      sourceInstanceId: "src-file-walk",
+    });
+    assert.ok(
+      gaps.some(
+        (gap) =>
+          (gap.payload as { streamBoundary?: string }).streamBoundary ===
+          scanScopeBoundary(collectorScopeFingerprint(null))
+      )
+    );
+  } finally {
+    await harness.close();
+  }
+});
+
+for (const mode of ["zero", "cycle"] as const) {
+  test(`persisted ${mode} cursor cannot repeat a tried position`, async () => {
+    const harness = await startCollectorHarness({ priorState: {} });
+    try {
+      const queuePath = await tempQueuePath();
+      const fixture = await writeFixtureConnector({
+        script: `
+        let buf = "";
+        await new Promise((r) => process.stdin.on("data", (c) => { buf += c; if (buf.includes("\\n")) r(); }));
+        const start = JSON.parse(buf.split("\\n")[0]);
+        const cursor = ${mode === "zero" ? 'JSON.parse("-0")' : '(start.state?.messages === "A" ? "B" : "A")'};
+        for (let i = 0; i < 12; i++) {
+          process.stdout.write(JSON.stringify({ type: "RECORD", stream: "messages", key: "f" + i,
+            data: { file: i, i: 0 }, emitted_at: "2026-01-01T00:00:00.000Z" }) + "\\n");
+          if (i === 1) process.stdout.write('{"type":"STATE","stream":"messages","cursor":' + (${mode === "zero" ? '"-0"' : "JSON.stringify(cursor)"}) + '}\\n');
+        }
+        process.stdout.write(JSON.stringify({ type: "DONE", status: "succeeded", records_emitted: 12 }) + "\\n");
+      `,
+      });
+      const run = (runId: string) =>
+        fileWalkRun({ baseUrl: harness.url, fixture, queuePath, runId, verifiedDigest: WALK_DIGEST });
+      await run(`${mode}-1`);
+      await run(`${mode}-2`);
+      if (mode === "cycle") {
+        await run(`${mode}-3`);
+      }
+      const row = new LocalDeviceOutbox({ path: queuePath }).readScanProgress({
+        scope: collectorScopeFingerprint(null),
+        sourceInstanceId: "src-file-walk",
+      });
+      assert.deepEqual(row?.cursors, {});
+      assert.equal((await run(`${mode}-blocked`)).skippedScanForBacklog, true);
+    } finally {
+      await harness.close();
+    }
+  });
+}
+
+test("a repeated cursor blocks the next scan", async () => {
+  const harness = await startCollectorHarness({ priorState: {} });
+  try {
+    const queuePath = await tempQueuePath();
+    const fixture = await writeFixtureConnector({
+      script: `
+      await new Promise((r) => process.stdin.once("data", r));
+      for (let i = 0; i < 12; i++) {
+        process.stdout.write(JSON.stringify({ type: "RECORD", stream: "messages", key: "f" + i,
+          data: { file: i, i: 0 }, emitted_at: "2026-01-01T00:00:00.000Z" }) + "\\n");
+        if (i === 1) process.stdout.write(JSON.stringify({ type: "STATE", stream: "messages", cursor: { nested: [1, 2] } }) + "\\n");
+      }
+      process.stdout.write(JSON.stringify({ type: "DONE", status: "succeeded", records_emitted: 12 }) + "\\n");
+    `,
+    });
+    const run = (runId: string) =>
+      fileWalkRun({ baseUrl: harness.url, fixture, queuePath, runId, verifiedDigest: WALK_DIGEST });
+    assert.equal((await run("repeat-a")).scanBudgetExceeded, true);
+    assert.equal((await run("repeat-b")).scanBudgetExceeded, true);
+    const row = new LocalDeviceOutbox({ path: queuePath }).readScanProgress({
+      scope: collectorScopeFingerprint(null),
+      sourceInstanceId: "src-file-walk",
+    });
+    assert.deepEqual(row?.cursors, {});
+    assert.equal((await run("repeat-c")).skippedScanForBacklog, true);
+  } finally {
+    await harness.close();
+  }
+});
+
+// The basis hashes the environment the child receives, restricted to the names the spec sets, the
+// verified profile declares, and the OS location set. A change to a declared name in the collector's
+// own environment restarts the scan; a change to a name nothing declares does not (the documented limit).
+for (const [label, name, declared, restarts] of [
+  ["a name the profile declares", "WALK_PROFILE_ROOT", true, true],
+  ["an OS location", "XDG_DATA_HOME", false, true],
+  ["a name no profile declares", "WALK_UNDECLARED", false, false],
+] as const) {
+  test(`a change to ${label} in the collector's environment ${restarts ? "restarts" : "does not restart"} a stopped scan`, async () => {
+    const harness = await startCollectorHarness({ priorState: {} });
+    const previous = process.env[name];
+    try {
+      const queuePath = await tempQueuePath();
+      const fixture = await writeFileWalkingConnector(5);
+      const run = (runId: string) =>
+        fileWalkRun({
+          baseUrl: harness.url,
+          fixture,
+          queuePath,
+          resumeInputEnvNames: declared ? [name] : [],
+          runId,
+          verifiedDigest: WALK_DIGEST,
+        });
+      process.env[name] = "one";
+      await run("pe-a");
+      process.env[name] = "two";
+      const before = ingestedKeys(harness).length;
+      await run("pe-b");
+      const keys = ingestedKeys(harness).slice(before);
+      assert.deepEqual(
+        keys,
+        restarts ? ["f0-0", "f0-1", "f1-0", "f1-1"] : ["f2-0", "f2-1", "f3-0", "f3-1"],
+        restarts ? "the scan starts over" : "the scan resumes"
+      );
+    } finally {
+      if (previous === undefined) {
+        delete process.env[name];
+      } else {
+        process.env[name] = previous;
+      }
+      await harness.close();
+    }
+  });
+}
+
+test("a saved scan position is reused only under the digest it was saved under", async () => {
+  const harness = await startCollectorHarness({ priorState: {} });
+  try {
+    const queuePath = await tempQueuePath();
+    const fixture = await writeFileWalkingConnector(5);
+
+    await fileWalkRun({ baseUrl: harness.url, fixture, queuePath, runId: "d-a", verifiedDigest: WALK_DIGEST });
+    await fileWalkRun({ baseUrl: harness.url, fixture, queuePath, runId: "d-b", verifiedDigest: WALK_DIGEST });
+    assert.deepEqual(ingestedKeys(harness).slice(4), ["f2-0", "f2-1", "f3-0", "f3-1"], "the same digest resumes");
+
+    const before = ingestedKeys(harness).length;
+    await fileWalkRun({
+      baseUrl: harness.url,
+      fixture,
+      queuePath,
+      runId: "d-c",
+      verifiedDigest: `sha256:${"b".repeat(64)}`,
+    });
+    assert.deepEqual(
+      ingestedKeys(harness).slice(before),
+      ["f0-0", "f0-1", "f1-0", "f1-1"],
+      "another release starts the scan over"
+    );
+  } finally {
+    await harness.close();
+  }
+});
+
+test("a finished scan whose checkpoint could not be published leaves no position for the next sync", async () => {
+  // The state write fails, as it does when the process dies between a finished
+  // scan and its published checkpoint. The server state is then unchanged, so a
+  // position left behind would still match it and a later sync would resume from
+  // the tail of a scan that already finished.
+  const harness = await startCollectorHarness({ priorState: {}, stateWriteStatus: 500 });
+  try {
+    const queuePath = await tempQueuePath();
+    const fixture = await writeFileWalkingConnector(5);
+    const run = (runId: string) =>
+      fileWalkRun({ baseUrl: harness.url, fixture, queuePath, runId, verifiedDigest: WALK_DIGEST });
+    const savedPositions = () => {
+      const db = new DatabaseSync(queuePath);
+      try {
+        return Number((db.prepare("SELECT COUNT(*) AS n FROM local_device_scan_progress").get() as { n: number }).n);
+      } finally {
+        db.close();
+      }
+    };
+
+    await run("walk-1");
+    await run("walk-2");
+    assert.equal(savedPositions(), 1, "a stopped scan saves its position");
+    const third = await run("walk-3");
+    assert.equal(third.done?.status, "succeeded", "the scan finished");
+    assert.equal(third.flushedState, null, "its checkpoint was not published");
+    assert.equal(savedPositions(), 0, "the finished scan's position is gone although its checkpoint is not published");
   } finally {
     await harness.close();
   }

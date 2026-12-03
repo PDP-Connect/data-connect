@@ -19,7 +19,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 
-import { bindOptionalRunCoverageToRelease, buildConnectorSpec, parseArgs, prepareConnectorSpec } from "../bin/pdpp-local-collector.ts";
+import { bindOptionalRunCoverageToRelease, buildConnectorSpec, COLLECTION_PROFILE_ROOT, parseArgs, prepareConnectorSpec, profileDeclaredEnvNames } from "../bin/pdpp-local-collector.ts";
 import { ALLOW_CUSTOM_COMMAND_ENV } from "../src/errors.ts";
 import { COLLECTION_PROFILE_PINS } from "../src/generated/collection-profile-pins.generated.ts";
 import { LOCAL_COLLECTOR_DEFINITIONS } from "../src/generated/collector-definitions.generated.ts";
@@ -314,7 +314,61 @@ test("prepareConnectorSpec installs the pinned profile before a pinned connector
     (spec.args[0] as string).endsWith(join("connectors", "codex", pin.digest.replace(":", "-"), "dist", "collection-profile.mjs")),
     String(spec.args[0])
   );
+  // The resolver attests the release it just verified, for the file the run launches.
+  assert.equal(spec.verifiedRelease?.digest, pin.digest);
+  assert.equal(spec.verifiedRelease?.entrypoint, spec.args[0]);
+  // The names the verified profile declares as inputs join the scan resume basis.
+  assert.deepEqual(
+    spec.resumeInputEnvNames,
+    profileDeclaredEnvNames(JSON.parse(readFileSync(new URL("codex.json", REFERENCE_PROFILE_DIR), "utf8")))
+  );
+  assert.ok(spec.resumeInputEnvNames?.includes("CODEX_HOME"), "the home override is declared");
 });
+
+test("profileDeclaredEnvNames reads declared variables, home and path overrides, and tool overrides", () => {
+  assert.deepEqual(
+    profileDeclaredEnvNames({
+      runtime_requirements: {
+        environment_variables: ["A_DIR"],
+        external_tools: [{ detect: { executable_env_override: "A_BIN" } }],
+        local_paths: { home_env_override: "A_HOME", paths: [{ env_override: "A_SESSIONS" }, { label: "no override" }] },
+      },
+      streams: [{ name: "not_scanned", env_override: "IGNORED" }],
+    }),
+    ["A_BIN", "A_DIR", "A_HOME", "A_SESSIONS"]
+  );
+  assert.deepEqual(profileDeclaredEnvNames(null), []);
+  assert.deepEqual(profileDeclaredEnvNames({ runtime_requirements: { environment_variables: [3, "OK"] } }), ["OK"]);
+});
+
+// A pinned connector run with any launch other than the bundled one runs code the
+// installer never verified, so it is never a verified release.
+for (const [label, extra] of [
+  ["a mutable script before the verified file", (entry: string) => ["--args", `/home/me/mutable.mjs ${entry}`]],
+  ["a preloaded script", (entry: string) => ["--args", `--import /home/me/mutable.mjs ${entry}`]],
+  ["an extra argument after the verified file", (entry: string) => ["--args", `${entry} --flag`]],
+  ["a different script in place of it", () => ["--args", "/home/me/mutable.mjs"]],
+] as const) {
+  test(`prepareConnectorSpec attests no release for ${label}`, async () => {
+    const entrypoint = installedCollectionProfile(
+      COLLECTION_PROFILE_ROOT,
+      COLLECTION_PROFILE_PINS.find((pin) => pin.connectorId === "codex") as CollectionProfilePin
+    ).entrypoint;
+    const spec = await prepareConnectorSpec(
+      parseArgs([...RUN_ARGS, "--connector", "codex", ...extra(entrypoint)]),
+      async (options) => {
+        const directory = join(scratch, "prepared-codex-override");
+        mkdirSync(join(directory, "profile"), { recursive: true });
+        writeFileSync(
+          join(directory, "profile", "collection-profile.json"),
+          readFileSync(new URL("codex.json", REFERENCE_PROFILE_DIR))
+        );
+        return { ...installedCollectionProfile(options.installRoot, options.pin), directory };
+      }
+    );
+    assert.equal(spec.verifiedRelease, undefined);
+  });
+}
 
 test("a 0.2.0 profile with RUN_COVERAGE_V1 and inventories requests store evidence", () => {
   const spec = buildConnectorSpec(parseArgs([...RUN_ARGS, "--connector", "codex", "--streams", "messages,sessions"]));
@@ -376,7 +430,7 @@ test("prepareConnectorSpec installs nothing for a custom --command", async () =>
   process.env[ALLOW_CUSTOM_COMMAND_ENV] = "1";
   try {
     let calls = 0;
-    await prepareConnectorSpec(
+    const custom = await prepareConnectorSpec(
       parseArgs([...RUN_ARGS, "--connector", "codex", "--command", process.execPath, "--args", "/tmp/fixture.mjs"]),
       async (options) => {
         calls += 1;
@@ -384,6 +438,7 @@ test("prepareConnectorSpec installs nothing for a custom --command", async () =>
       }
     );
     assert.equal(calls, 0);
+    assert.equal(custom.verifiedRelease, undefined, "a custom command is never a verified release");
   } finally {
     if (previous === undefined) {
       delete process.env[ALLOW_CUSTOM_COMMAND_ENV];

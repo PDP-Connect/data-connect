@@ -74,6 +74,8 @@ import {
   type ConnectorPlacementInput,
   type RuntimeBindingName,
 } from "./runtime-capabilities.ts";
+import { gateScan, recordScanOutcome, type ScanRun, scanScopeBoundary } from "./scan-progress.ts";
+import { resumableRelease, type VerifiedRelease, withoutCodeLoadingEnv } from "./verified-release.ts";
 
 /**
  * Build-derived agent version reported on every heartbeat this runner emits,
@@ -102,8 +104,6 @@ const KEYED_SECRET_RE =
   /\b(authorization|bearer|token|password|passwd|cookie|secret|otp|api[_-]?key)\b\s*[:=]\s*["']?[^"',\s}]+/gi;
 const OTP_RE = /\b\d{6}\b/g;
 const LONG_OPAQUE_RE = /\b[A-Za-z0-9_-]{24,}\b/g;
-const SCAN_BATCH_LIMIT_DETAIL_RE =
-  /enqueued\s+\d+\s+batches\s+>=\s+(?:run batch limit|(?:maxEnqueuedBatchesPerRun|\[REDACTED\]))\s+(\d+)/;
 const CONNECTOR_PROTOCOL_DEBUG_DIR_ENV = "PDPP_DEBUG_CONNECTOR_PROTOCOL_DIR";
 /**
  * Matches the REDACTED, PERSISTED `last_error` text a dead-letter row was
@@ -213,10 +213,12 @@ function classifyLocalDeviceFailure(error: unknown): boolean {
  *   `blocked` heartbeat instead of growing the backlog further. The
  *   already-pending work continues to drain on subsequent invocations.
  * - `maxEnqueuedBatchesPerRun`: first-backfill/scan safety valve. When a
- *   connector emits more durable record batches than this during one
- *   invocation, the runner stops the child, records a retryable
- *   policy-budget gap, drains already-queued work, and refuses to commit
- *   checkpoint state for the interrupted scan.
+ *   connector emits a record after this many durable record batches during
+ *   one invocation, the runner stops the child, records a retryable
+ *   policy-budget gap, drains already-queued work, and publishes no
+ *   checkpoint state for the interrupted scan. The STATE the child emitted
+ *   before the stop is kept privately on the device, and the next invocation
+ *   starts the connector from it; only a scan that finishes publishes.
  */
 export interface CollectorOutboxPolicy {
   drainBatchSize: number;
@@ -643,6 +645,11 @@ interface CollectorConnectorSpecExtra {
   readonly manifestFingerprint?: string;
   /** Optional stream resources for scoped connector runs. */
   readonly resources?: Readonly<Record<string, readonly string[]>>;
+  /**
+   * Names of environment variables the verified profile declares as inputs (account or root overrides).
+   * They join the resume basis, so a cursor is not reused after one of them changes.
+   */
+  readonly resumeInputEnvNames?: readonly string[];
   /** Set only when an accepted base profile inventories every requested stream. */
   readonly runCoverageVersion?: 1;
   /**
@@ -665,6 +672,11 @@ interface CollectorConnectorSpecExtra {
    * have.
    */
   readonly timeScopableStreams?: readonly string[];
+  /**
+   * The verified release this run launches, set only by the release resolver.
+   * It alone permits resuming a stopped scan; see {@link VerifiedRelease}.
+   */
+  readonly verifiedRelease?: VerifiedRelease;
 }
 
 export type CollectorConnectorSpec = ConnectorPlacementInput & CollectorConnectorSpecExtra;
@@ -799,7 +811,8 @@ export interface CollectorRunResult {
   /**
    * True when a spawned connector was stopped by the per-run scan enqueue
    * budget. Already-emitted records remain durable; checkpoint state is
-   * intentionally not committed because the scan boundary is incomplete.
+   * not published because the scan boundary is incomplete. The cursors the
+   * connector emitted before the stop are saved privately for the next run.
    */
   scanBudgetExceeded: boolean;
   sentBatches: number;
@@ -956,6 +969,60 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
       recordsPending: pendingOutboxWorkCount(postDrainSummary),
     });
     const priorState = priorStateProjection.state;
+    // The SERVER is the authority on the declared boundary: it is persisted with
+    // the connection and delivered on the state read, so it cannot be widened by
+    // a local flag or lost when the CLI process goes away. A caller-supplied
+    // scope only applies when the connection declared none.
+    const declaredScope = readCollectionScopeFromState(priorState) ?? config.connector.scope ?? null;
+    const scopedConfig: CollectorRunConfig = {
+      ...config,
+      connector: { ...config.connector, scope: declaredScope },
+    };
+    // What a budget-stopped scan left on this device is one row per source and scope (see
+    // scan-progress.ts), and it alone decides whether this sync may scan and from where. The
+    // cursors are the scan's own position, never published: the connector starts from them and the
+    // server learns of them only from the run that finishes. A position means what the connector
+    // version that emitted it says, so cursors are saved and read only for a release the resolver
+    // verified (see VerifiedRelease). Any other connector neither saves nor reads one.
+    const release = resumableRelease(config.connector.verifiedRelease, config.connector);
+    const scopeFingerprint = collectorScopeFingerprint(declaredScope);
+    const scanKey = { scope: scopeFingerprint, sourceInstanceId: config.sourceInstanceId };
+    const scanRun: ScanRun = {
+      basis: hashCanonicalJson({
+        args: config.connector.args,
+        artifact_digest: release?.digest ?? null,
+        command: config.connector.command,
+        connector_id: config.connector.connector_id,
+        // Inputs that change which data the same code reads, and so what a cursor means: the
+        // environment the child receives (reduced to a digest, so no value is stored or logged),
+        // the resources a scoped run reads, the streams it backfills, and where it runs.
+        env: scanInputEnvDigest(config.connector),
+        execution_root: config.executionRoot,
+        resources: config.connector.resources ?? null,
+        scope: scopeFingerprint,
+        state: priorState,
+        streams: config.connector.streams,
+        streams_to_backfill: config.connector.streamsToBackfill ?? null,
+      }),
+      batchLimit: policy.maxEnqueuedBatchesPerRun,
+      resumable: release !== null,
+    };
+    const gate = gateScan(outbox, scanKey, scanRun);
+    if (gate.action === "blocked") {
+      return await skipScan({
+        autoPrunePolicy,
+        autoRecoveredTransientDeadLetters,
+        client,
+        config,
+        outbox,
+        policy,
+        postDrainSummary,
+        preScanDrain,
+        recoveredLeases,
+        satisfiedBindings,
+      });
+    }
+    const resumeCursors = gate.action === "resume" ? gate.cursors : {};
     // The run id the server orders this run by, and the one its terminal
     // record names. Registered before the scan, so every record the scan
     // admits is ordered after any earlier run's proof.
@@ -974,24 +1041,20 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
     });
     startingHeartbeatSent = true;
 
-    // The SERVER is the authority on the declared boundary: it is persisted with
-    // the connection and delivered on the state read, so it cannot be widened by
-    // a local flag or lost when the CLI process goes away. A caller-supplied
-    // scope only applies when the connection declared none.
-    const declaredScope = readCollectionScopeFromState(priorState) ?? config.connector.scope ?? null;
-    const scopedConfig: CollectorRunConfig = {
-      ...config,
-      connector: { ...config.connector, scope: declaredScope },
-    };
     const streamResult = await streamConnectorIntoOutbox({
       ...(config.abortSignal ? { abortSignal: config.abortSignal } : {}),
       batchSize: config.batchSize ?? 100,
       config: scopedConfig,
       outbox,
       policy,
-      priorState,
+      priorState: { ...priorState, ...resumeCursors },
+      scanResumable: release !== null,
     });
-    const { done, bufferedState } = streamResult;
+    const { done } = streamResult;
+    // A finished scan publishes the cursors of its earlier attempts together
+    // with its own: a stream finished in an earlier attempt may emit no STATE now.
+    const bufferedState =
+      done?.status === "succeeded" ? { ...resumeCursors, ...streamResult.bufferedState } : streamResult.bufferedState;
     const enqueueResult = {
       enqueuedBatches: streamResult.enqueuedBatches,
       recordsQueued: streamResult.recordsQueued,
@@ -1016,6 +1079,27 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
       afterRecordsSummary.leased === 0 &&
       afterRecordsSummary.deadLetter === 0;
     const durableDebt = afterRecordsSummary.ready + afterRecordsSummary.leased + afterRecordsSummary.deadLetter;
+    if (streamResult.scanBudgetExceeded) {
+      // Every budget stop writes this scope's row, so the next sync's gate always has a
+      // basis to compare. Cursors are kept only once every record before them is delivered
+      // (as a published checkpoint would be) and only when this run made progress; a stop
+      // with none leaves `{}`, which blocks the same scan until the limit is raised.
+      const partial = Object.keys(streamResult.partialCursors).length > 0 && durableAdmission;
+      // Hash the same JSON form the outbox stores, including -0 normalization.
+      const position = (value: unknown) => hashCanonicalJson(JSON.parse(JSON.stringify(value)));
+      const starting = position({ ...priorState, ...resumeCursors });
+      const effective = position({ ...priorState, ...resumeCursors, ...streamResult.partialCursors });
+      const history = outbox.readScanHistory(scanKey);
+      if (!history.includes(starting)) {
+        history.push(starting);
+      }
+      const canResume = partial && !history.includes(effective) && history.length < 256;
+      recordScanOutcome(outbox, scanKey, scanRun, {
+        history,
+        kind: "budget",
+        partialCursors: canResume ? { ...resumeCursors, ...streamResult.partialCursors } : {},
+      });
+    }
     const typedTerminalFacts = buildTypedTerminalCoverageFacts({
       connector: config.connector,
       done,
@@ -1046,6 +1130,13 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
       // plain state checkpoint.
       terminalEvidence = { facts: [], version: 2 };
     }
+    if (done?.status === "succeeded") {
+      // The finished scan has used its saved position. It goes before the
+      // checkpoint is published, so a crash or a failed publish between the two
+      // costs a rescan from the published state and never leaves a position
+      // that a later sync with an unchanged state would resume from.
+      recordScanOutcome(outbox, scanKey, scanRun, { kind: "success" });
+    }
     const checkpointResult = await maybeCommitCheckpoint({
       afterRecordsSummary,
       bufferedState: checkpointState,
@@ -1064,13 +1155,25 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
     // whose typed coverage committed. A scoped success, a corrective heartbeat,
     // and a run that negotiated no coverage are deliberately insufficient.
     const coverageCheckpointCommitted = checkpointResult.flushedState !== null && typedTerminalFacts !== null;
+    const deferGapRecovery =
+      streamResult.scanBudgetExceeded || done?.status !== "succeeded" || !coverageCheckpointCommitted;
     await recoverResolvedLocalCollectorGaps({
       client,
       config,
-      deferRecoveredGapCleanup:
-        streamResult.scanBudgetExceeded || done?.status !== "succeeded" || !coverageCheckpointCommitted,
+      deferRecoveredGapCleanup: deferGapRecovery,
       outbox,
     });
+    if (!streamResult.scanBudgetExceeded && done?.status === "succeeded") {
+      // A scan that went on across syncs and reached its end has resolved this scope's budget gap,
+      // whether or not the connector reports typed coverage. Only this scope's: another scope's
+      // gap names another boundary and stays.
+      await recoverResolvedLocalCollectorGaps({
+        client,
+        config,
+        onlyGapBoundary: scanScopeBoundary(scopeFingerprint),
+        outbox,
+      });
+    }
 
     // Bound the retained acknowledged tail now that the drain has completed,
     // BEFORE reading the summary the heartbeat and run result report. Only
@@ -1217,10 +1320,15 @@ interface MaybeSkipScanInput {
   satisfiedBindings: readonly RuntimeBindingName[];
 }
 
-async function maybeSkipScanForBacklog(input: MaybeSkipScanInput): Promise<CollectorRunResult | null> {
-  if (!hasScanBlockingOutboxWork(input.outbox, input.config.sourceInstanceId, input.policy)) {
-    return null;
+function maybeSkipScanForBacklog(input: MaybeSkipScanInput): Promise<CollectorRunResult | null> {
+  if (!hasScanBlockingOutboxWork(input.outbox, input.config.sourceInstanceId)) {
+    return Promise.resolve(null);
   }
+  return skipScan(input);
+}
+
+/** Skip this sync's scan: record the queue-depth gap if that is the cause, report, and return. */
+async function skipScan(input: MaybeSkipScanInput): Promise<CollectorRunResult> {
   const recordsPending = pendingOutboxWorkCount(input.postDrainSummary);
   // When the skip is triggered by the configured queue-depth ceiling we
   // record a durable gap row so the deferred scan is visible as
@@ -1369,6 +1477,8 @@ interface StreamConnectorIntoOutboxInput {
   outbox: LocalDeviceOutbox;
   policy: CollectorOutboxPolicy;
   priorState: Readonly<Record<string, unknown>>;
+  /** Whether a budget stop can save the scan's position for the next run. */
+  scanResumable: boolean;
 }
 
 interface StreamConnectorIntoOutboxResult {
@@ -1379,6 +1489,13 @@ interface StreamConnectorIntoOutboxResult {
   done: Extract<EmittedMessage, { type: "DONE" }> | null;
   duplicateStreamEvidence: ReadonlySet<string>;
   enqueuedBatches: number;
+  /**
+   * Cursors a budget stop can leave for the next run: every STATE received
+   * before the stop, each covering only records queued before it. Empty when
+   * the run was not stopped, or when it reported a skipped record, because the
+   * runner cannot tell which cursor a skip falls under.
+   */
+  partialCursors: Readonly<Record<string, unknown>>;
   recordsObservedByStream: ReadonlyMap<string, number>;
   recordsQueued: number;
   scanBudgetExceeded: boolean;
@@ -1646,11 +1763,6 @@ async function streamConnectorIntoOutbox(
     recordsQueued += envelopes.length;
     enqueuedBatches += 1;
     batchSeq += 1;
-    scanBudgetExceeded = maybeRecordScanBudgetGap({
-      enqueuedBatches,
-      input,
-      scanBudgetExceeded,
-    });
   };
 
   const notifyOnMessage = (message: EmittedMessage): void => {
@@ -1672,6 +1784,13 @@ async function streamConnectorIntoOutbox(
       throw new Error(`${input.config.connector.connector_id} emitted ${message.type} after terminal DONE`);
     }
     if (message.type === "RECORD") {
+      // The budget is spent only when the connector has another record. A scan
+      // that fills it exactly and ends with DONE finished, and the STATE that
+      // follows the last queued batch is still read before the stop.
+      scanBudgetExceeded = maybeRecordScanBudgetGap({ enqueuedBatches, input, scanBudgetExceeded });
+      if (scanBudgetExceeded) {
+        return;
+      }
       recordsObserved += 1;
       recordsObservedByStream.set(message.stream, (recordsObservedByStream.get(message.stream) ?? 0) + 1);
       pendingRecords.push(message);
@@ -1880,6 +1999,7 @@ async function streamConnectorIntoOutbox(
     done: scanBudgetExceeded ? null : done,
     duplicateStreamEvidence,
     enqueuedBatches,
+    partialCursors: Object.freeze(scanBudgetExceeded && skipCountByStream.size === 0 ? { ...bufferedState } : {}),
     recordsObservedByStream,
     recordsQueued,
     scanBudgetExceeded,
@@ -1987,12 +2107,18 @@ function maybeRecordScanBudgetGap(input: {
   ensureCollectorGapRow({
     clock: () => new Date(),
     connectorId: input.input.config.connector.connector_id,
-    details: `enqueued ${input.enqueuedBatches} batches >= run batch limit ${input.input.policy.maxEnqueuedBatchesPerRun}`,
+    details: `enqueued ${input.enqueuedBatches} batches >= run batch limit ${input.input.policy.maxEnqueuedBatchesPerRun}; ${
+      input.input.scanResumable
+        ? "the next sync resumes only if a usable new position is saved; otherwise the scan is blocked until the run batch limit is raised because no usable new position was saved"
+        : "this connector is not a verified release, so it cannot carry on from a saved position and the scan runs again only when the run batch limit is raised"
+    }`,
     outbox: input.input.outbox,
     reason: "policy_budget",
     retryable: true,
     ...(input.input.config.runId ? { runId: input.input.config.runId } : {}),
     sourceInstanceId: input.input.config.sourceInstanceId,
+    // One gap per scope, so a scan of one scope never reports or recovers another's.
+    streamBoundary: scanScopeBoundary(collectorScopeFingerprint(input.input.config.connector.scope)),
   });
   return true;
 }
@@ -2153,6 +2279,8 @@ async function recoverResolvedLocalCollectorGaps(input: {
   client: Pick<LocalDeviceClient, "recoverLocalCollectorGap">;
   config: CollectorRunConfig;
   deferRecoveredGapCleanup?: boolean;
+  /** Recover only the gap that names this boundary: the budget gap of a scan scope that has since finished. */
+  onlyGapBoundary?: string;
   outbox: LocalDeviceOutbox;
 }): Promise<void> {
   if (input.deferRecoveredGapCleanup) {
@@ -2167,34 +2295,53 @@ async function recoverResolvedLocalCollectorGaps(input: {
     statuses: ["succeeded"],
   });
   for (const item of succeededGaps) {
-    let payload: GapPayload;
-    try {
-      payload = assertGapPayload(item.payload, item.id);
-    } catch (error) {
-      process.stderr.write(
-        `${input.config.connector.connector_id} skipped malformed succeeded gap recovery ${item.id}: ${
-          error instanceof Error ? error.message : String(error)
-        }\n`
-      );
-      continue;
-    }
-    try {
-      await input.client.recoverLocalCollectorGap({
-        connector_id: payload.connectorId,
-        reason: payload.reason,
-        source_instance_id: payload.sourceInstanceId,
-        ...(input.config.runId ? { recovered_run_id: input.config.runId } : {}),
-        ...(payload.stream ? { stream: payload.stream } : {}),
-        ...(payload.streamBoundary ? { stream_boundary: payload.streamBoundary } : {}),
-      });
-      input.outbox.deleteSucceeded(item.id);
-    } catch (error) {
-      process.stderr.write(
-        `${input.config.connector.connector_id} local gap recovery deferred for ${item.id}: ${
-          error instanceof Error ? error.message : String(error)
-        }\n`
-      );
-    }
+    await recoverSucceededGap(input, item);
+  }
+}
+
+async function recoverSucceededGap(
+  input: {
+    client: Pick<LocalDeviceClient, "recoverLocalCollectorGap">;
+    config: CollectorRunConfig;
+    onlyGapBoundary?: string;
+    outbox: LocalDeviceOutbox;
+  },
+  item: LocalDeviceOutboxItem
+): Promise<void> {
+  let payload: GapPayload;
+  try {
+    payload = assertGapPayload(item.payload, item.id);
+  } catch (error) {
+    process.stderr.write(
+      `${input.config.connector.connector_id} skipped malformed succeeded gap recovery ${item.id}: ${
+        error instanceof Error ? error.message : String(error)
+      }\n`
+    );
+    return;
+  }
+  if (
+    input.onlyGapBoundary === undefined
+      ? payload.streamBoundary?.startsWith("scan-budget:")
+      : payload.streamBoundary !== input.onlyGapBoundary
+  ) {
+    return;
+  }
+  try {
+    await input.client.recoverLocalCollectorGap({
+      connector_id: payload.connectorId,
+      reason: payload.reason,
+      source_instance_id: payload.sourceInstanceId,
+      ...(input.config.runId ? { recovered_run_id: input.config.runId } : {}),
+      ...(payload.stream ? { stream: payload.stream } : {}),
+      ...(payload.streamBoundary ? { stream_boundary: payload.streamBoundary } : {}),
+    });
+    input.outbox.deleteSucceeded(item.id);
+  } catch (error) {
+    process.stderr.write(
+      `${input.config.connector.connector_id} local gap recovery deferred for ${item.id}: ${
+        error instanceof Error ? error.message : String(error)
+      }\n`
+    );
   }
 }
 
@@ -3398,11 +3545,34 @@ function pendingOutboxWorkCount(summary: LocalDeviceOutboxSummary): number {
   return summary.ready + summary.leased;
 }
 
-function hasScanBlockingOutboxWork(
-  outbox: LocalDeviceOutbox,
-  sourceInstanceId: string,
-  policy: Pick<CollectorOutboxPolicy, "maxEnqueuedBatchesPerRun">
-): boolean {
+/** Variables outside the connector's declaration that still decide which account or root it reads. */
+const OS_INPUT_ENV_NAMES: ReadonlySet<string> = new Set(["APPDATA", "HOME", "LOCALAPPDATA", "TZ", "USERPROFILE"]);
+
+/**
+ * A digest of the environment the child would receive, restricted to the variables that can change
+ * what it reads: those the spec sets, those the verified profile declares, and the OS locations in
+ * `OS_INPUT_ENV_NAMES` and `XDG_*`. Values are hashed and never stored or logged. A variable the
+ * signed artifact reads that no profile declares is not in this set.
+ */
+function scanInputEnvDigest(connector: CollectorConnectorSpec): string {
+  const merged: NodeJS.ProcessEnv = { ...process.env, ...connector.env };
+  const received = resumableRelease(connector.verifiedRelease, connector) ? withoutCodeLoadingEnv(merged) : merged;
+  const declared = new Set([...Object.keys(connector.env ?? {}), ...(connector.resumeInputEnvNames ?? [])]);
+  const entries = Object.entries(received)
+    .filter(
+      (entry): entry is [string, string] =>
+        typeof entry[1] === "string" &&
+        (declared.has(entry[0]) || OS_INPUT_ENV_NAMES.has(entry[0]) || entry[0].startsWith("XDG_"))
+    )
+    .sort(([left], [right]) => left.localeCompare(right, "en"));
+  return hashCanonicalJson(entries);
+}
+
+/**
+ * Whether work already on the device stops this sync from scanning. A budget stop is not here: it is
+ * decided later, from the scope's progress row (see `gateScan`), once the exact basis exists.
+ */
+function hasScanBlockingOutboxWork(outbox: LocalDeviceOutbox, sourceInstanceId: string): boolean {
   if (
     outbox.hasNonSucceededWork({
       excludeKinds: ["gap", "terminal_run_commit"],
@@ -3411,37 +3581,15 @@ function hasScanBlockingOutboxWork(
   ) {
     return true;
   }
-  if (outbox.hasNonSucceededWork({ kinds: ["terminal_run_commit"], sourceInstanceId, statuses: ["ready", "leased"] })) {
-    return true;
-  }
-  return outbox.listByKind({ kind: "gap", sourceInstanceId }).some((item) => isUnresolvedScanBudgetGap(item, policy));
+  return outbox.hasNonSucceededWork({
+    kinds: ["terminal_run_commit"],
+    sourceInstanceId,
+    statuses: ["ready", "leased"],
+  });
 }
 
 function hasCheckpointBlockingOutboxWork(outbox: LocalDeviceOutbox, sourceInstanceId: string): boolean {
   return outbox.hasNonSucceededWork({ sourceInstanceId });
-}
-
-function isUnresolvedScanBudgetGap(
-  item: LocalDeviceOutboxItem,
-  policy: Pick<CollectorOutboxPolicy, "maxEnqueuedBatchesPerRun">
-): boolean {
-  if (item.status === "dead_letter") {
-    return false;
-  }
-  let payload: GapPayload;
-  try {
-    payload = assertGapPayload(item.payload, item.id);
-  } catch {
-    return item.status !== "succeeded";
-  }
-  if (payload.reason !== "policy_budget" || !payload.retryable || !payload.details) {
-    return false;
-  }
-  const match = payload.details.match(SCAN_BATCH_LIMIT_DETAIL_RE);
-  if (!match?.[1]) {
-    return false;
-  }
-  return policy.maxEnqueuedBatchesPerRun <= Number(match[1]);
 }
 
 /**
@@ -3677,11 +3825,14 @@ function spawnConnector(
   childContext: CollectorChildContext,
   executionRoot: string
 ): ChildProcessWithoutNullStreams {
-  const env = {
+  const merged = {
     ...process.env,
     ...buildCollectorChildEnv(childContext),
     ...connector.env,
   };
+  // A verified release runs as verified: nothing in the environment, from the
+  // collector or from the spec, may make the interpreter load other code first.
+  const env = resumableRelease(connector.verifiedRelease, connector) ? withoutCodeLoadingEnv(merged) : merged;
   env.PATH = buildCollectorChildPath(env.PATH, executionRoot);
   // Resolve `tsx` to an absolute path rather than trusting the augmented PATH
   // alone: the augmentation is necessary for the child's own tooling but is
