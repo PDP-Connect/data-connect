@@ -224,6 +224,7 @@ test("the private file holds the newest 64 KB of a flood, from a character bound
 });
 
 test("a timeout kills the whole process group before the result resolves", async () => {
+  const testStartedAt = Date.now();
   // Both the child and its grandchild ignore SIGTERM, so only the SIGKILL
   // escalation can end them. The grandchild has no stdio, so `close` alone
   // would not wait for it.
@@ -247,17 +248,10 @@ test("a timeout kills the whole process group before the result resolves", async
   // The grandchild's pid is raw output, so it is read from the private file.
   const pid = Number(/GRANDCHILD_PID=(\d+)/.exec((await readRawTail(dir, outcome.output)).text)?.[1]);
   await rm(root, { force: true, recursive: true });
-  spawned.trackPid(pid);
+  spawned.trackPid(pid, { notStartedBefore: testStartedAt });
   assert.ok(Number.isInteger(pid) && pid > 0, `the grandchild reported its pid\n${outcome.output}`);
-  try {
-    assert.throws(() => process.kill(pid, 0), { code: "ESRCH" }, "the grandchild must be gone when the result resolves");
-  } finally {
-    try {
-      process.kill(pid, "SIGKILL");
-    } catch {
-      // already gone
-    }
-  }
+  // If it is still alive, the after hook ends it, and only while it is still the process recorded above.
+  assert.throws(() => process.kill(pid, 0), { code: "ESRCH" }, "the grandchild must be gone when the result resolves");
   assert.equal(outcome.killed, true);
 });
 

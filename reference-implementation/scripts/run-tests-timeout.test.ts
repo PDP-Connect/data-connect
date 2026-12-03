@@ -29,15 +29,15 @@ import { ProcessLedger } from "./test-process-groups.ts";
 // Every runner this file starts (each leads a process group) and every grandchild a fixture reports, so a failed,
 // timed-out or interrupted test cannot leave a SIGTERM-proof process running after the file ends.
 const spawned = new ProcessLedger();
+// The scratch directories this file made, each with a unique name. The checkout is shared: another run's fixture
+// directories sit beside these, and their pid files name processes that are not ours.
+const ownScratch = new Map<string, number>();
 after(async () => {
   // The runner starts each test file in a process group of its own, so killing the runner's group does not reach a
-  // file's grandchild. A fixture that was interrupted before its own cleanup still has its pid file here.
-  for (const name of await readdir(scriptsDir)) {
-    if (!name.startsWith(".ri-timeout-fixture-")) {
-      continue;
-    }
+  // file's grandchild. A fixture that was interrupted before its own cleanup still has its pid file in its directory.
+  for (const [dir, createdAt] of ownScratch) {
     try {
-      spawned.trackPid(Number(await readFile(join(scriptsDir, name, "grandchild.pid"), "utf8")));
+      spawned.trackPid(Number(await readFile(join(dir, "grandchild.pid"), "utf8")), { notStartedBefore: createdAt });
     } catch {
       // no grandchild was started, or its pid file is already gone
     }
@@ -46,6 +46,12 @@ after(async () => {
 });
 
 const scriptsDir = dirname(fileURLToPath(import.meta.url));
+
+async function makeScratch(): Promise<string> {
+  const dir = await mkdtemp(join(scriptsDir, ".ri-timeout-fixture-"));
+  ownScratch.set(dir, Date.now());
+  return dir;
+}
 const runTestsPath = join(scriptsDir, "run-tests.ts");
 const RESULT_PREFIX = "PDPP_TEST_ACCOUNTING_RESULT ";
 
@@ -150,7 +156,7 @@ for (const mode of [[], ["--test-isolation=none"]]) {
   for (const ci of [false, true]) {
     const label = `${mode.join(" ") || "default isolation"}, ${ci ? "CI=1" : "CI unset"}`;
     test(`a hung file is reported failed with structured fields only and the next file still runs (${label})`, async () => {
-      const scratch = await mkdtemp(join(scriptsDir, ".ri-timeout-fixture-"));
+      const scratch = await makeScratch();
       // Stands in for the run's TMPDIR, which test:scratch and test-sandbox own
       // and remove when the run ends: the raw tail must not go there.
       const tmp = await mkdtemp(join(tmpdir(), "ri-timeout-tmp-"));
@@ -242,9 +248,9 @@ for (const mode of [[], ["--test-isolation=none"]]) {
           assert.equal(result.counts.failed_files, 1, `only the hung file fails\n${shown}`);
         } finally {
           try {
+            // Ended by the after hook, only if it is still the process this scratch directory's fixture started.
             const pid = Number(await readFile(join(scratch, "grandchild.pid"), "utf8"));
-            spawned.trackPid(pid);
-            process.kill(pid, "SIGKILL");
+            spawned.trackPid(pid, { notStartedBefore: ownScratch.get(scratch) ?? Date.now() });
           } catch {
             // gone, as expected
           }
@@ -270,7 +276,7 @@ const LOGGING_FILE = [
 ].join("\n");
 
 test("a test that logs but takes longer than the idle budget is not killed (default isolation)", async () => {
-  const scratch = await mkdtemp(join(scriptsDir, ".ri-timeout-fixture-"));
+  const scratch = await makeScratch();
   const stateHome = await mkdtemp(join(tmpdir(), "ri-timeout-state-"));
   try {
     await writeFile(join(scratch, "logging.test.mjs"), LOGGING_FILE);
@@ -360,7 +366,7 @@ const FORGED_NAME_FILE = [
 
 for (const ci of [false, true]) {
   test(`a forged started-test name reaches no public channel (--test-isolation=none, ${ci ? "CI=1" : "CI unset"})`, async () => {
-    const scratch = await mkdtemp(join(scriptsDir, ".ri-timeout-fixture-"));
+    const scratch = await makeScratch();
     const stateHome = await mkdtemp(join(tmpdir(), "ri-timeout-state-"));
     try {
       await writeFile(join(scratch, "forged-name.test.mjs"), FORGED_NAME_FILE);
@@ -408,7 +414,7 @@ for (const ci of [false, true]) {
 // carry test names, as for every file.)
 for (const ci of [false, true]) {
   test(`an accounting error keeps the run's accounting result and prints no test text (${ci ? "CI=1" : "CI unset"})`, async () => {
-    const scratch = await mkdtemp(join(scriptsDir, ".ri-timeout-fixture-"));
+    const scratch = await makeScratch();
     const stateHome = await mkdtemp(join(tmpdir(), "ri-timeout-state-"));
     try {
       await writeFile(
@@ -483,7 +489,7 @@ for (const [kind, line] of [
 ] as const) {
   for (const ci of [false, true]) {
     test(`a forged ${kind} event prints only the error kind (--test-isolation=none, ${ci ? "CI=1" : "CI unset"})`, async () => {
-      const scratch = await mkdtemp(join(scriptsDir, ".ri-timeout-fixture-"));
+      const scratch = await makeScratch();
       const stateHome = await mkdtemp(join(tmpdir(), "ri-timeout-state-"));
       try {
         await writeFile(
@@ -520,7 +526,7 @@ for (const [kind, line] of [
 // exits 0 when only a todo test fails). The gate goes red for it, and the file
 // must count as failed.
 test("a file whose child exits 0 but whose summary records a failure counts as a failed file", async () => {
-  const scratch = await mkdtemp(join(scriptsDir, ".ri-timeout-fixture-"));
+  const scratch = await makeScratch();
   const stateHome = await mkdtemp(join(tmpdir(), "ri-timeout-state-"));
   try {
     const reporterModule = pathToFileURL(join(scriptsDir, "test-accounting", "node-reporter.ts")).href;
