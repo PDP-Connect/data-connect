@@ -19,6 +19,14 @@ const ENUM_LABELS: Readonly<Record<string, string>> = Object.freeze({
   running: "Running",
   pending: "Pending",
   in_progress: "In progress",
+  // How a device's check-in reads
+  blocked: "Blocked",
+  healthy: "Healthy",
+  retrying: "Trying again",
+  stale: "Out of date",
+  starting: "Starting",
+  stopped: "Stopped",
+  unknown: "Unknown",
   // Schedule mode
   automatic: "Automatic",
   manual: "Manual",
