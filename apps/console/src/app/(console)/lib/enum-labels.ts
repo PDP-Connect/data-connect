@@ -59,5 +59,19 @@ export function enumLabel(value: unknown): string | null {
   return key && Object.hasOwn(ENUM_LABELS, key) ? ENUM_LABELS[key]! : null;
 }
 
-/** Shown beside a labelled code when a value has no name here yet. Identical in every technical-words PR. */
+/** Shown beside a labelled code when a value has no name here yet. The only place this sentence is written (`unknown-value-sentence.test.ts` enforces it). */
 export const UNKNOWN_VALUE_SENTENCE = "DataConnect doesn't have a name for this value yet.";
+
+/**
+ * What a page shows for a stored value: the label alone, or for a value with no
+ * label the shared sentence with the value as `code`. The page prints `code`
+ * beside the text as "Code: x" in the code font. No value at all reads "Not recorded".
+ */
+export function enumReading(value: unknown): { code: string | null; text: string } {
+  const label = enumLabel(value);
+  if (label !== null) {
+    return { code: null, text: label };
+  }
+  const code = typeof value === "string" ? value.trim() : "";
+  return code ? { code, text: UNKNOWN_VALUE_SENTENCE } : { code: null, text: "Not recorded" };
+}
