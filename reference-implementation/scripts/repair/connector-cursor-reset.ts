@@ -100,6 +100,7 @@ import {
   connectorInstanceAdvisoryLockKey,
   connectorInstanceLockWaitMs,
 } from "../../server/connector-instance-write-coordinator.ts";
+import { admitOwnerOperationDatabase } from "../../server/postgres-test-database-guard.ts";
 
 const { Pool } = pg;
 
@@ -448,6 +449,8 @@ async function runCli(): Promise<void> {
     .toISOString()
     .replace(/[^0-9]/g, "")
     .slice(0, 14);
+
+  await admitOwnerOperationDatabase("connector-cursor-reset", databaseUrl);
 
   const pool = new Pool({ connectionString: databaseUrl });
   let exitCode = 0;

@@ -7,6 +7,7 @@ import { createOwnerPasswordVerifier, OWNER_PASSWORD_MIN_LENGTH } from "../../se
 import { OWNER_SESSION_DEFAULT_SUBJECT_ID } from "../../server/owner-session.ts";
 import { closePostgresStorage, initPostgresStorage, resolveStorageBackend } from "../../server/postgres-storage.ts";
 import { createOwnerPasswordVerifierStore } from "../../server/stores/owner-password-verifier-store.ts";
+import { declareOwnerOperation } from "../../server/postgres-test-database-guard.ts";
 
 let pendingSecretInput = "";
 
@@ -86,6 +87,7 @@ export async function resetOwnerPassword(): Promise<void> {
   }
 
   try {
+    declareOwnerOperation("reset-owner-password");
     await initDb(backend.backend === "postgres" ? ":memory:" : (sqlitePath as string));
     await initPostgresStorage(backend.backend === "postgres" ? backend : null);
     const passwordStore = createOwnerPasswordVerifierStore();

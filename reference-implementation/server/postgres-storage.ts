@@ -47,8 +47,9 @@ import {
 import { rewriteRetiredSourceFieldActivation, rewriteRetiredSourceFieldManifest } from "./retired-source-field-migration.ts";
 import {
   assertTestDatabase,
+  assertTestDatabaseMarker,
   claimAlreadyAdmittedTestDatabaseChildAttachment,
-  testDatabaseGuardActive,
+  testDatabaseAdmissionRequired,
 } from "./postgres-test-database-guard.ts";
 import { RECORD_REJECTION_GENERATION, recordRejectionReplayKey } from "./record-rejection-replay-key.ts";
 import { PRE_UPGRADE_SCHEDULE_GENERATION, QUEUED_LEASE_STATUSES_SQL } from "./schedule-generation.ts";
@@ -1636,6 +1637,12 @@ export async function initExistingPostgresRepairStorage(
   if (config?.backend !== "postgres") {
     throw new Error("existing PostgreSQL repair storage requires a PostgreSQL database URL");
   }
+  // A repair opens a populated database on purpose, so this checks the marker
+  // only, not that `records` is empty. It needs the same refusal as
+  // initPostgresStorage: a test or scratch caller must name a marked database.
+  if (testDatabaseAdmissionRequired()) {
+    await assertTestDatabaseMarker(config.databaseUrl);
+  }
   if (pool) {
     await closePostgresStorage();
   }
@@ -1683,10 +1690,13 @@ export async function initPostgresStorage(
   // where a test can be stopped before it writes into a real database. A test
   // lane must prove its target is a provisioned scratch database; an unmarked
   // database (production included) is refused loudly. Product/production boots
-  // do not set the test env vars and are untouched.
+  // do not set the test env vars, and the server's entry point declares itself
+  // (declareProductionServerProcess), so they are untouched. A caller that is
+  // neither a test lane nor a declared production or owner process -- a scratch
+  // or repro script -- is held to the same marker check.
   // See server/postgres-test-database-guard.ts for why this is a sentinel
   // rather than a production-URL blacklist.
-  if (testDatabaseGuardActive()) {
+  if (testDatabaseAdmissionRequired()) {
     if (testOnlyAlreadyAdmittedChildAttachment === undefined) {
       await assertTestDatabase(config.databaseUrl);
     } else {

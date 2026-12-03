@@ -13,6 +13,7 @@
 import type { Pool as PgPool, PoolClient } from "pg";
 import { Pool } from "pg";
 import { closePostgresStorage, getPostgresPool, initPostgresStorage } from "../../server/postgres-storage.ts";
+import { declareOwnerOperation } from "../../server/postgres-test-database-guard.ts";
 import type { RawValue } from "./transformers.ts";
 
 type SqlValue = RawValue;
@@ -65,6 +66,7 @@ const ALL_TABLE_NAMES = [
  * @returns {Promise<{pool: Pool, close: () => Promise<void>}>}
  */
 export function openPostgresTarget(databaseUrl: string): { pool: PgPool; close: () => Promise<void> } {
+  declareOwnerOperation("migrate-storage");
   const pool = new Pool({ connectionString: databaseUrl });
   return {
     close: async () => {
@@ -88,6 +90,7 @@ export function openPostgresTarget(databaseUrl: string): { pool: PgPool; close: 
  * @returns {Promise<void>}
  */
 export async function bootstrapTargetSchema(databaseUrl: string): Promise<void> {
+  declareOwnerOperation("migrate-storage");
   await initPostgresStorage({
     backend: "postgres",
     databaseUrl,

@@ -45,6 +45,7 @@
 
 import { readFileSync } from "node:fs";
 import { Pool } from "pg";
+import { admitOwnerOperationDatabase } from "../server/postgres-test-database-guard.ts";
 
 export interface MappingEntry {
   canonicalConnectorInstanceId: string | null;
@@ -332,6 +333,8 @@ async function main(): Promise<void> {
   if (!databaseUrl) {
     throw new Error("PDPP_DATABASE_URL or DATABASE_URL is required to run this tool.");
   }
+
+  await admitOwnerOperationDatabase("connector-instance-groups-migrate", databaseUrl);
 
   const pool = new Pool({ connectionString: databaseUrl });
   try {

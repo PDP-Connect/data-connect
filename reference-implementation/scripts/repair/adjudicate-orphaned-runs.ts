@@ -100,6 +100,7 @@ import process from "node:process";
 import { pathToFileURL } from "node:url";
 // biome-ignore lint/correctness/noUnresolvedImports: Biome cannot resolve this installed package export; Node and TypeScript resolve it.
 import pg from "pg";
+import { admitOwnerOperationDatabase } from "../../server/postgres-test-database-guard.ts";
 
 const { Pool } = pg;
 
@@ -546,6 +547,8 @@ async function main(): Promise<void> {
     .replace(/[^0-9]/g, "")
     .slice(0, 14);
   const scope = args.connectors.length > 0 ? args.connectors.join("_") : "all";
+
+  await admitOwnerOperationDatabase("adjudicate-orphaned-runs", databaseUrl);
 
   const pool = new Pool({ connectionString: databaseUrl });
   try {
