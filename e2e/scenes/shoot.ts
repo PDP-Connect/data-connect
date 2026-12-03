@@ -119,12 +119,12 @@ export async function capturePageFailure(page: Page, loading: boolean): Promise<
   return (await page.locator(LOADING_REGION).count()) && !(await page.locator(PAGE_TITLE).count()) ? "loading_only" : null
 }
 
-/** What a page's declared words got wrong: a heading that is not there, text it lacks, text it must not have. */
-async function expectationProblems(page: Page, text: string, scenePage: ScenePage): Promise<string[]> {
+/** What a capture shows against the scene's declared words. */
+export async function captureExpectation(page: Page, text: string, scenePage: ScenePage, checkPositive: boolean): Promise<ShotRecord["expect"]> {
   const problems: string[] = []
-  if (scenePage.heading && await page.getByRole("heading", { exact: true, name: scenePage.heading }).count() === 0)
+  if (checkPositive && scenePage.heading && await page.getByRole("heading", { exact: true, name: scenePage.heading }).count() === 0)
     problems.push(`Expected the heading "${scenePage.heading}"`)
-  for (const sentence of scenePage.also ?? []) {
+  for (const sentence of checkPositive ? (scenePage.also ?? []) : []) {
     if (typeof sentence === "string") {
       if (!text.includes(sentence)) problems.push(`Expected text "${sentence}"`)
       continue
@@ -141,7 +141,7 @@ async function expectationProblems(page: Page, text: string, scenePage: ScenePag
     else for (const sentence of seen)
       if (!text.includes(sentence)) problems.push(`"${sentence}" must not be shown, and was shown while the page loaded`)
   }
-  return problems
+  return { found: problems.length === 0 && (!checkPositive || text.includes(scenePage.expect)), text: scenePage.expect, ...(problems.length ? { problems } : {}) }
 }
 
 async function waitForSceneText(page: Page, expected: string) {
@@ -380,7 +380,8 @@ async function capture(
           const aria = await page.locator("body").ariaSnapshot().catch(() => "")
           await writeFile(join(shotsDir, `${base}.txt`), text)
           await writeFile(join(shotsDir, `${base}.aria.yml`), aria)
-          const problems = loading && !prolongedLoading ? [] : await expectationProblems(page, text, scenePage)
+          // A prolonged-loading fault explicitly expects loading text and has no settled shot.
+          const expect = await captureExpectation(page, text, scenePage, !loading || prolongedLoading)
           const checks = loading && !prolongedLoading ? [] : ownerChecks(facts, text, path)
           const unexpected = unexpectedConsoleErrors(errors, scenePage.expectedConsole, text)
           if (unexpected.length && !loading)
@@ -390,7 +391,7 @@ async function capture(
             checks,
             codeRev: options.codeRev,
             consoleErrors: errors,
-            expect: { found: (loading && !prolongedLoading) || (text.includes(scenePage.expect) && problems.length === 0), text: scenePage.expect, ...(problems.length ? { problems } : {}) },
+            expect,
             journey: scene.journey ?? null,
             loading,
             ms: Date.now() - started,

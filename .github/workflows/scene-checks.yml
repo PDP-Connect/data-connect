@@ -81,6 +81,8 @@ jobs:
               packages/collector-runtime/*|\
               connectors/*|\
               public/desktop-ui-tokens.generated.css|\
+              scripts/fetch-connectors.js|\
+              src/lib/open-resource.ts|\
               package.json|\
               package-lock.json)
                 scene_impacting=true

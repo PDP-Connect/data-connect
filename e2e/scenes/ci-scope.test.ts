@@ -13,11 +13,9 @@ test("the scope names real scenes and every skip has a reason", () => {
 })
 
 test("the job runs large-account and the Home scenes, less the skipped ones", () => {
-  const ids = ciScenes(scenes).map(scene => scene.id)
-  assert.ok(ids.includes("large-account"))
-  assert.ok(ids.includes("home-one-healthy"))
-  for (const skipped of Object.keys(ciScope.skip)) assert.ok(!ids.includes(skipped), `${skipped} is skipped`)
-  for (const id of ids) assert.ok(/^(large-account$|home-)/.test(id), `${id} is in scope`)
+  const expected = scenes.map(scene => scene.id)
+    .filter(id => (id === "large-account" || id.startsWith("home-")) && !(id in ciScope.skip))
+  assert.deepEqual(ciScenes(scenes).map(scene => scene.id), expected)
 })
 
 test("a stale or unexplained skip is reported", () => {
