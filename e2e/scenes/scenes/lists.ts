@@ -57,7 +57,7 @@ export const listScenes = [
   defineScene({
     id: "sources-reinstall-group",
     title: "Today and Data sources: two sources need installing again",
-    steps: [steam("a", steamRun(2)), auto("github", "b"), { uninstall: "a" }, { uninstall: "b" }, { skipSetup: true }],
+    steps: [steam("a", steamRun(2)), auto("github", "b"), { uninstall: "a" }, { uninstall: "b" }],
     pages: [
       { expect: "2 data sources need installing again.", name: "home", path: "/" },
       { expect: "2 data sources need installing again.", name: "sources", path: "/sources" },

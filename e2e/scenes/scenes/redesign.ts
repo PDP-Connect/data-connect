@@ -124,7 +124,6 @@ export const redesignScenes = [
         record("balances", "scene-checking|2026-11-28T12:00:00Z", { id: "scene-checking|2026-11-28T12:00:00Z", account_id: "scene-checking", as_of: "2026-11-28T12:00:00Z", ledger_balance_cents: 4250, available_balance_cents: 4250 }),
         done(1),
       ] } },
-      { skipSetup: true },
     ],
     pages: [{ path: "/", expect: "Today" }],
   }),

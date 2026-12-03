@@ -50,7 +50,7 @@ test("same failed-sync evidence gives every current surface the history cause an
     const words=sourceStatusWords(shared,{now:new Date()});
     if(reason === "rate_limited") { assert.equal(words.action?.filled,false); assert.equal(words.needsYou,false); }
     const list=toSourceInstanceView(shared).statusWords;
-    const homeModel=buildHomeViewModel({approvals:[],approvalsFailed:false,approvalsHaveMore:false,grants:[],grantsFailed:false,grantsHaveMore:false,ownerClients:[],ownerClientsFailed:false,ownerClientsHaveMore:false,sourcePage:{kind:"ok",hasMore:false,sources:[shared]},summary:null,summaryFailed:false,traces:[],tracesFailed:false,tracesHaveMore:false,now:new Date(),reloadHref:"/",hrefs:{addSource:"/sources/add",connect:"/connect",deployment:"/deployment",deploymentTokens:"/deployment/tokens",grant:(id)=>`/apps/${id}`,approval:(id)=>`/apps/approvals/${id}`,grants:"/apps",source:(id)=>`/sources/${id}`,sources:"/sources"}});
+    const homeModel=buildHomeViewModel({approvals:[],approvalsFailed:false,approvalsHaveMore:false,apps:{status:"not-read" as const},sourcePage:{kind:"ok",hasMore:false,sources:[shared]},summary:null,summaryFailed:false,now:new Date(),reloadHref:"/",hrefs:{addSource:"/sources/add",connect:"/connect",deployment:"/deployment",deploymentTokens:"/deployment/tokens",grant:(id)=>`/apps/${id}`,approval:(id)=>`/apps/approvals/${id}`,grants:"/apps",source:(id)=>`/sources/${id}`,sources:"/sources"}});
     const [need] = homeModel.needs;
     assert.notEqual(need?.kind, "group", "a single source has its own row");
     const item = need?.kind === "group" ? undefined : need;
