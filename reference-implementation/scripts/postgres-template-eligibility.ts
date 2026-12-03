@@ -42,6 +42,8 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/app-history.test.ts",
   "test/history-date-bounds.test.ts",
   "test/ref-app-history.test.ts",
+  // Run-list pagination over seeded spine events; Postgres is a fixture, not the schema-bootstrap subject.
+  "test/ref-spine-correlations-status-pagination.test.ts",
   "test/sync-history.test.ts",
   "test/web-push-key-config-postgres.test.ts",
   "test/approval-review-seam.test.ts",
@@ -279,6 +281,7 @@ export const POSTGRES_TEMPLATE_COLD_REQUIRED_FILES: readonly string[] = [
   "test/postgres-bootstrap-deadlock-retry.test.ts",
   "test/postgres-derived-index-maintenance.test.ts",
   "test/postgres-hnsw-postlisten.test.ts",
+  "test/postgres-run-history-index-maintenance.test.ts",
   "test/postgres-orphan-blob-reclaim.test.ts",
   "test/postgres-record-index-bootstrap.test.ts",
   "test/postgres-record-index-idempotency-oracle.test.ts",
@@ -301,6 +304,7 @@ export const POSTGRES_TEMPLATE_COLD_REQUIRED_FILES: readonly string[] = [
   "test/run-history-device-run-provenance-migration-deadlines.test.ts",
   "test/run-history-duplicate-run-id-identity.test.ts",
   "test/run-history-interrupted-migration-reconciliation.test.ts",
+  "test/run-history-terminal-count-keeps-running-count.test.ts",
   "test/run-history-writer-authority.test.ts",
   // Re-runs the schema bootstrap over a seeded legacy table.
   "test/search-index-null-parked.test.ts",

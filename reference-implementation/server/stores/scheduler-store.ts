@@ -46,6 +46,7 @@ import {
   getStorageBackendKind,
   isPostgresStorageBackend,
   postgresQuery,
+  postgresQueryWithoutJit,
   withPostgresTransaction,
 } from "../postgres-storage.ts";
 import { makeDefaultAccountConnectorInstanceId } from "./connector-instance-store.ts";
@@ -406,6 +407,29 @@ const SCHEDULER_RUN_HISTORY_COLUMNS = `
 const PRODUCT_RUN_HISTORY_COLUMNS = `${SCHEDULER_RUN_HISTORY_COLUMNS},
   facts_json,
   actor_type`;
+
+/**
+ * The newest `run_history` row of each listed connection, read by one index probe per connection.
+ *
+ * Ranking every row of every listed connection with a window function made the read grow with the
+ * history (a source that has synced every 15 minutes for months has tens of thousands of rows), and
+ * the Sources and Home lists ran it three times per load. A lateral probe reads one row per
+ * connection from `idx_pg_run_history_instance_latest`, whose key is the ordering used here.
+ * `filter` is a trusted SQL fragment over `run_history`'s own columns, never caller input.
+ */
+export function newestRunHistoryPerConnectionSql(filter: string): string {
+  return `SELECT history.*
+         FROM unnest($1::text[]) AS input(connector_instance_id)
+         CROSS JOIN LATERAL (
+           SELECT ${PRODUCT_RUN_HISTORY_COLUMNS}
+           FROM run_history
+           WHERE connector_instance_id = input.connector_instance_id
+             ${filter}
+           ORDER BY COALESCE(completed_at, started_at) DESC, id DESC
+           LIMIT 1
+         ) AS history
+         ORDER BY history.connector_id ASC, history.connector_instance_id ASC`;
+}
 
 // ─── SQLite implementation ──────────────────────────────────────────────────
 
@@ -1576,41 +1600,8 @@ export function createPostgresSchedulerStore(): SchedulerStore {
       const rows: ProductRunHistoryRecord[] = [];
       for (const ids of chunks) {
         // biome-ignore lint/performance/noAwaitInLoops: bounded chunks preserve deterministic result order.
-        const result = await postgresQuery(
-          `WITH scoped_history AS (
-           SELECT history.id,
-                  history.connector_instance_id,
-                  history.connector_id,
-                  history.source_json,
-                  history.status,
-                  history.records_emitted,
-                  history.reported_records_emitted,
-                  history.checkpoint_summary_json,
-                  history.known_gaps_json,
-                  history.connector_error_json,
-                  history.run_id,
-                  history.trace_id,
-                  history.failure_reason,
-                  history.terminal_reason,
-                  history.started_at,
-                  history.completed_at,
-                  history.error,
-                  history.attempt,
-                  history.scheduler_managed,
-                  history.facts_json,
-                  history.actor_type,
-                  ROW_NUMBER() OVER (
-                    PARTITION BY history.connector_instance_id
-                    ORDER BY COALESCE(history.completed_at, history.started_at) DESC, history.id DESC
-                  ) AS row_rank
-           FROM unnest($1::text[]) AS input(connector_instance_id)
-           JOIN run_history AS history USING (connector_instance_id)
-           WHERE ($2::text IS NULL OR history.status = $2)
-         )
-         SELECT ${PRODUCT_RUN_HISTORY_COLUMNS}
-         FROM scoped_history
-         WHERE row_rank = 1
-         ORDER BY connector_id ASC, connector_instance_id ASC`,
+        const result = await postgresQueryWithoutJit(
+          newestRunHistoryPerConnectionSql("AND ($2::text IS NULL OR status = $2)"),
           [ids, status]
         );
         rows.push(...(result.rows as SchedulerRunHistoryRow[]).map(rowToProductRunHistoryRecord));
@@ -1630,41 +1621,8 @@ export function createPostgresSchedulerStore(): SchedulerStore {
       const rows: ProductRunHistoryRecord[] = [];
       for (const ids of chunks) {
         // biome-ignore lint/performance/noAwaitInLoops: bounded chunks preserve deterministic result order.
-        const result = await postgresQuery(
-          `WITH scoped_history AS (
-           SELECT history.id,
-                  history.connector_instance_id,
-                  history.connector_id,
-                  history.source_json,
-                  history.status,
-                  history.records_emitted,
-                  history.reported_records_emitted,
-                  history.checkpoint_summary_json,
-                  history.known_gaps_json,
-                  history.connector_error_json,
-                  history.run_id,
-                  history.trace_id,
-                  history.failure_reason,
-                  history.terminal_reason,
-                  history.started_at,
-                  history.completed_at,
-                  history.error,
-                  history.attempt,
-                  history.scheduler_managed,
-                  history.facts_json,
-                  history.actor_type,
-                  ROW_NUMBER() OVER (
-                    PARTITION BY history.connector_instance_id
-                    ORDER BY COALESCE(history.completed_at, history.started_at) DESC, history.id DESC
-                  ) AS row_rank
-           FROM unnest($1::text[]) AS input(connector_instance_id)
-           JOIN run_history AS history USING (connector_instance_id)
-           WHERE history.status <> 'running'
-         )
-         SELECT ${PRODUCT_RUN_HISTORY_COLUMNS}
-         FROM scoped_history
-         WHERE row_rank = 1
-         ORDER BY connector_id ASC, connector_instance_id ASC`,
+        const result = await postgresQueryWithoutJit(
+          newestRunHistoryPerConnectionSql("AND status <> 'running'"),
           [ids]
         );
         rows.push(...(result.rows as SchedulerRunHistoryRow[]).map(rowToProductRunHistoryRecord));
@@ -1679,10 +1637,37 @@ export function createPostgresSchedulerStore(): SchedulerStore {
     async listScheduledFailureStreaks(connectorInstanceIds) {
       const rows: { connectionId: string; failures: number }[] = [];
       for (const ids of connectionIdChunksOfSize(connectorInstanceIds, POSTGRES_CONNECTION_ID_BATCH_SIZE)) {
-        const result = await postgresQuery(`WITH ranked AS (
-          SELECT connector_instance_id, status, SUM(CASE WHEN status = 'succeeded' THEN 1 ELSE 0 END) OVER (PARTITION BY connector_instance_id ORDER BY completed_at DESC, id DESC ROWS UNBOUNDED PRECEDING) AS successes
-          FROM run_history WHERE connector_instance_id = ANY($1::text[]) AND scheduler_managed AND status <> 'running'
-        ) SELECT connector_instance_id, COUNT(*) AS failures FROM ranked WHERE successes = 0 AND status = 'failed' GROUP BY connector_instance_id`, [ids]);
+        // A streak is the scheduled failures newer than the newest scheduled success, in the order
+        // `completed_at DESC, id DESC` (NULL completed_at first, as a descending sort puts it). Find that
+        // success with one probe of `idx_pg_run_history_instance_completed`, then count only the rows after it:
+        // the work follows the streak, not the history. Each UNION branch is one position of the success row
+        // (none, dated, undated) so the planner can bound the count by index range.
+        const newerFailures = (position: string) => `SELECT 1 FROM run_history AS h
+              WHERE h.connector_instance_id = input.connector_instance_id AND h.scheduler_managed AND h.status = 'failed'
+                AND ${position}`;
+        const result = await postgresQueryWithoutJit(
+          `SELECT input.connector_instance_id, streak.failures
+         FROM unnest($1::text[]) AS input(connector_instance_id)
+         LEFT JOIN LATERAL (
+           SELECT completed_at, id FROM run_history
+           WHERE connector_instance_id = input.connector_instance_id AND scheduler_managed AND status = 'succeeded'
+           ORDER BY completed_at DESC, id DESC
+           LIMIT 1
+         ) AS success ON true
+         CROSS JOIN LATERAL (
+           SELECT COUNT(*) AS failures FROM (
+             ${newerFailures("success.id IS NULL")}
+             UNION ALL
+             ${newerFailures("success.completed_at IS NOT NULL AND (h.completed_at, h.id) > (success.completed_at, success.id)")}
+             UNION ALL
+             ${newerFailures("success.completed_at IS NOT NULL AND h.completed_at IS NULL")}
+             UNION ALL
+             ${newerFailures("success.id IS NOT NULL AND success.completed_at IS NULL AND h.completed_at IS NULL AND h.id > success.id")}
+           ) AS newer
+         ) AS streak
+         WHERE streak.failures > 0`,
+          [ids]
+        );
         for (const row of result.rows) rows.push({ connectionId: String(row.connector_instance_id), failures: Number(row.failures) });
       }
       return rows;

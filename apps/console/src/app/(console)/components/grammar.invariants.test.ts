@@ -272,7 +272,8 @@ const BUDGET: Record<string, readonly [number, number, number, number, number]> 
   "(console)/grants/request/page.tsx": [37, 23, 0, 3, 2],
   "(console)/grants/technical/page.tsx": [26, 4, 1, 0, 0],
   "(console)/notifications/page.tsx": [42, 10, 2, 1, 3],
-  "(console)/page.tsx": [9, 0, 0, 0, 2],
+  // Home's filled buttons are in source three times, never drawn together: the first-run setup button, the head's Add a data source, and the Apps section's Connect your assistant (sources and no apps).
+  "(console)/page.tsx": [9, 0, 0, 0, 3],
   "(console)/schedules/page.tsx": [34, 12, 0, 1, 1],
   "(console)/search/page.tsx": [10, 11, 1, 0, 0],
   "(console)/settings/packages/page.tsx": [3, 0, 0, 0, 0],
