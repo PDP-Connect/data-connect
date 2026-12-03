@@ -1,5 +1,11 @@
 {
 	"tests": {
+		"home-reads-answer-for-the-person-signed-in": {
+			"file": "people-risks.test.ts",
+			"reason": "Home reads the apps and the data sources through the console client with no person id. Each person's answer holds only their own apps and sources, and a new person with nothing connected gets none, so the admin's apps never complete another person's setup step.",
+			"slice": "S2",
+			"status": "green_guard"
+		},
 		"sign-out-removes-this-browsers-push-registration": {
 			"failsWith": "sign-out left this browser's push registration active",
 			"file": "people-risks.test.ts",

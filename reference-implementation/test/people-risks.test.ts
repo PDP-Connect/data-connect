@@ -23,7 +23,8 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
-import { sqlAll } from "../server/stores/people-store.ts";
+import { createPeopleStore, sqlAll } from "../server/stores/people-store.ts";
+import { createOwnerPasswordVerifier } from "../server/owner-password-verifier.ts";
 import { configureSemanticBackend, getSemanticBackend, makeStubBackend } from "../server/search-semantic.ts";
 import { createWebPushSubscriptionStore, fanoutTestWebPush } from "../server/web-push-notifications.ts";
 import { createAutostartStore, isCommandFileName } from "../server/autostart-store.ts";
@@ -1431,6 +1432,40 @@ peopleTest(
 		}
 	},
 );
+
+// P11. Home reads the apps and the data sources through the console's own client, with no person id: the
+// answer must be the signed-in person's, so each person's Home is decided from their own facts. A new
+// person with nothing connected must not inherit the admin's apps or sources.
+peopleTest("home-reads-answer-for-the-person-signed-in", async () => {
+	const people = createPeopleStore();
+	const cora = { name: "Cora", password: "people-home-password-for-cora", signInName: "cora", subjectId: "owner_cora" };
+	await people.createPerson({
+		isAdmin: false, name: cora.name, signInName: cora.signInName, subjectId: cora.subjectId,
+		verifier: await createOwnerPasswordVerifier(cora.password),
+	});
+	try {
+		const coraCookie = await signInAs(world.asUrl, cora.signInName, cora.password);
+		const homeReads = (read: <T>(fn: () => Promise<T>) => Promise<T>) => Promise.all([
+			read(() => consoleHarness.refClient.listAppAccess()),
+			read(() => consoleHarness.refClient.listConnectorSummaries({ limit: 100 })),
+		]).then(([apps, sources]) => ({ apps: JSON.stringify(apps.data), appRows: apps.data.length, sourceRows: sources.data.length, sources: JSON.stringify(sources.data) }));
+		const asPerson = (person: "A" | "B") => (fn: <T>() => Promise<T>) => consoleHarness.asRequest(person, fn as never);
+		const a = await homeReads(asPerson("A") as never);
+		const b = await homeReads(asPerson("B") as never);
+		const c = await homeReads((fn) => consoleHarness.asCookie(coraCookie, fn));
+		assert.ok(a.apps.includes(A().app.grantId) && a.appRows > 0 && a.sourceRows > 0, "control: A's Home has A's own app and sources");
+		assert.ok(b.apps.includes(B().app.grantId) && b.appRows > 0 && b.sourceRows > 0, "control: B's Home has B's own app and sources");
+		const leaks = [
+			...leakedFromA(`${b.apps} ${b.sources}`).map((needle) => `B's Home read ${needle}`),
+			...(b.apps.includes(A().app.grantId) ? ["B's Home read A's app grant"] : []),
+			...leakedFromA(`${c.apps} ${c.sources}`).map((needle) => `a new person's Home read ${needle}`),
+		];
+		assert.deepEqual(leaks, [], `a person's Home read another person's apps or sources: ${leaks.join("; ")}`);
+		assert.deepEqual([c.appRows, c.sourceRows], [0, 0], "a person with nothing connected sees no apps and no sources, so their setup step is theirs alone");
+	} finally {
+		await sqlAll("DELETE FROM people WHERE subject_id = ? RETURNING subject_id", [cora.subjectId]);
+	}
+});
 
 registerCompletenessCheck("people-risks.test.ts");
 
