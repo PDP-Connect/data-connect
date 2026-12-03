@@ -49,6 +49,10 @@ import {
 	registerCompletenessCheck,
 } from "./helpers/people/known-red.ts";
 import { B_PASSWORD, OWNER_PASSWORD, signInAs, type PeopleWorld, startPeopleWorld } from "./helpers/people/world.ts";
+import { COLLECTOR_PROTOCOL_VERSION } from "../server/collector-protocol.ts";
+import { issueOwnerToken } from "../server/auth.ts";
+import { createOwnerPasswordVerifier } from "../server/owner-password-verifier.ts";
+import { createPeopleStore } from "../server/stores/people-store.ts";
 
 
 let world: PeopleWorld;
@@ -1523,6 +1527,122 @@ test("the device pages list only the signed-in person's devices and sources", as
 		assert.ok(!bText.includes(A().collector.sourceInstanceId), `B's ${path} never names A's source`);
 		assert.ok(bText.includes(B().collector.deviceId), `control: B's ${path} names B's own device`);
 	}
+});
+
+test("a member's computer, sources, records, syncs and heartbeats are visible to no one else, not even the admin", async () => {
+	const member = B();
+	const computer = member.collector;
+	// The member's computer: a heartbeat from the device, a record on its source, and a finished sync.
+	const beat = await fetch(`${world.asUrl}/_ref/device-exporters/${encodeURIComponent(computer.deviceId)}/heartbeat`, {
+		method: "POST",
+		headers: { Authorization: `Bearer ${computer.deviceToken}`, "Content-Type": "application/json", "X-PDPP-Collector-Protocol": COLLECTOR_PROTOCOL_VERSION },
+		body: JSON.stringify({ source_instances: [{ source_instance_id: computer.sourceInstanceId, status: "healthy", records_pending: 0 }] }),
+	});
+	assert.equal(beat.status, 200, `control: the device's heartbeat is accepted: ${await beat.clone().text()}`);
+	const codexId = "https://registry.pdpp.dev/connectors/codex";
+	const recordId = "member_computer_session_1";
+	const ingested = await fetch(`${world.rsUrl}/v1/ingest/sessions?${new URLSearchParams({ connector_id: codexId, connector_instance_id: computer.connectorInstanceId })}`, {
+		method: "POST", headers: { Authorization: `Bearer ${member.ownerToken}`, "Content-Type": "application/x-ndjson" },
+		body: `${JSON.stringify({ data: { id: recordId }, emitted_at: "2026-04-01T00:00:00Z", key: recordId })}\n`,
+	});
+	assert.equal(ingested.status, 200, `control: the member's computer stores a record: ${await ingested.clone().text()}`);
+	const runId = "run_member_computer_sync";
+	const syncEvent = (type: string, status: string) => ({
+		actor_id: codexId, actor_type: "runtime",
+		data: {
+			boot_epoch: "00000000-0000-4000-8000-0000000000b1", connection_id: computer.connectorInstanceId,
+			connector_instance_id: computer.connectorInstanceId, records_emitted: 1, seq: 1, source: { id: codexId, kind: "connector" },
+		},
+		event_id: `evt_${runId}_${type}`, event_type: type, object_id: runId, object_type: "run", run_id: runId, status,
+	});
+	await emitSpineEvent(syncEvent("run.started", "started"));
+	await emitSpineEvent(syncEvent("run.completed", "succeeded"));
+
+	// Readers who are not the member: the admin, and a second member made here.
+	const people = createPeopleStore();
+	await people.createPerson({ isAdmin: false, name: "C", signInName: "cleo", subjectId: "owner_c", verifier: await createOwnerPasswordVerifier(B_PASSWORD) });
+	const cleoCookie = await signInAs(world.asUrl, "cleo", B_PASSWORD);
+	const readers = [
+		{ name: "the admin", cookie: A().sessionCookie, token: A().ownerToken },
+		{ name: "another member", cookie: cleoCookie, token: await issueOwnerToken("owner_c", { clientId: "pdpp_cli" }) },
+	];
+	const day = (offsetDays: number) => new Date(Date.now() + offsetDays * 86_400_000).toISOString().slice(0, 10);
+	const history = `first=${day(-1)}&last=${day(1)}&offset=0`;
+	const markers = [computer.deviceId, computer.sourceInstanceId, computer.connectorInstanceId, "laptop-b", recordId, runId];
+	const listings = [
+		"/_ref/device-exporters", "/_ref/device-exporters/diagnostics", "/_ref/device-exporters/source-instances",
+		"/_ref/connections", "/_ref/connectors?limit=100", `/_ref/sync-history?${history}`, "/_ref/runs", "/_ref/traces", "/_ref/schedules",
+		`/_ref/search?q=${recordId}`, `/_ref/records/timeline?first=${day(-1)}&last=${day(1)}&offset=0`,
+	];
+	const direct = [
+		`/_ref/connections/${computer.connectorInstanceId}`, `/_ref/connections/${computer.connectorInstanceId}/setup-status`,
+		`/_ref/runs/${runId}`, `/_ref/runs/${runId}/timeline`,
+		`/_ref/sync-history?${history}&run_id=${runId}`, `/_ref/sync-history?${history}&connection_id=${computer.connectorInstanceId}&day=${day(0)}`,
+	];
+	const ownCookie = member.sessionCookie;
+	const ownRecords = await fetch(`${world.rsUrl}/v1/streams/sessions/records?connector_id=${encodeURIComponent(codexId)}&connector_instance_id=${computer.connectorInstanceId}`, { headers: { Accept: "application/json", Authorization: `Bearer ${member.ownerToken}` } });
+	assert.ok((await ownRecords.text()).includes(recordId), "control: the member reads their own computer's record");
+	for (const path of listings) {
+		const own = await fetch(`${world.asUrl}${path}`, { headers: { Accept: "application/json", Cookie: ownCookie } });
+		assert.ok(own.status < 500, `control: the member can ask ${path} (${own.status})`);
+	}
+	const ownDevices = await (await fetch(`${world.asUrl}/_ref/device-exporters`, { headers: { Accept: "application/json", Cookie: ownCookie } })).text();
+	assert.ok(ownDevices.includes(computer.deviceId), "control: the member sees their own computer");
+	const ownSync = await (await fetch(`${world.asUrl}/_ref/sync-history?${history}&run_id=${runId}`, { headers: { Accept: "application/json", Cookie: ownCookie } })).text();
+	assert.ok(ownSync.includes(runId), "control: the member sees their computer's sync in Sync history");
+	const leaks: string[] = [];
+	for (const reader of readers) {
+		for (const path of listings) {
+			// biome-ignore lint/performance/noAwaitInLoops: a few requests, in order, to keep the failure message readable.
+			const reply = await fetch(`${world.asUrl}${path}`, { headers: { Accept: "application/json", Cookie: reader.cookie } });
+			const text = await reply.text();
+			for (const marker of markers) if (text.includes(marker)) leaks.push(`${reader.name} read ${marker} from ${path}`);
+		}
+		for (const path of direct) {
+			// biome-ignore lint/performance/noAwaitInLoops: see above.
+			const reply = await fetch(`${world.asUrl}${path}`, { headers: { Accept: "application/json", Cookie: reader.cookie } });
+			const text = await reply.text();
+			if (reply.status < 400 && markers.some((marker) => text.includes(marker))) leaks.push(`${reader.name} got ${reply.status} with the member's data from ${path}`);
+		}
+		for (const path of [
+			`/v1/streams/sessions/records?connector_id=${encodeURIComponent(codexId)}&connector_instance_id=${computer.connectorInstanceId}`,
+			`/v1/streams/sessions/records/${recordId}?connector_id=${encodeURIComponent(codexId)}&connector_instance_id=${computer.connectorInstanceId}`,
+			"/v1/streams",
+		]) {
+			// biome-ignore lint/performance/noAwaitInLoops: see above.
+			const reply = await fetch(`${world.rsUrl}${path}`, { headers: { Accept: "application/json", Authorization: `Bearer ${reader.token}` } });
+			const text = await reply.text();
+			// A refusal echoes the id the caller typed; only an answer that carries data is a leak.
+			if (reply.status < 400 && markers.some((marker) => text.includes(marker))) leaks.push(`${reader.name} read the member's records from ${path} (${reply.status})`);
+		}
+		// The device credential is the member's alone: the member's device token is no sign-in for anyone else's session reads.
+		const state = await fetch(`${world.asUrl}/_ref/device-exporters/${encodeURIComponent(computer.deviceId)}/source-instances/${encodeURIComponent(computer.sourceInstanceId)}/state`, { headers: { Accept: "application/json", Cookie: reader.cookie } });
+		if (state.status < 400) leaks.push(`${reader.name} read the computer's sync state (${state.status})`);
+	}
+	assert.deepEqual(leaks, []);
+});
+
+test("an enrollment code made by one member cannot be redeemed under another member's sign-in", async () => {
+	const made = await actAs(world, personActor(world, "A")).as("/_ref/device-exporters/enrollment-codes", {
+		method: "POST", body: { connector_id: "codex", local_binding_name: "laptop-enroll-guard" },
+	});
+	assert.equal(made.status, 201, `control: A makes a code: ${made.text}`);
+	const code = (made.body as { enrollment_code: string }).enrollment_code;
+	const redeem = (cookie?: string) => fetch(`${world.asUrl}/_ref/device-exporters/enroll`, {
+		method: "POST", body: JSON.stringify({ enrollment_code: code }),
+		headers: { Accept: "application/json", "Content-Type": "application/json", "X-PDPP-Collector-Protocol": COLLECTOR_PROTOCOL_VERSION, ...(cookie ? { Cookie: cookie } : {}) },
+	});
+	const asB = await redeem(B().sessionCookie);
+	assert.equal(asB.status, 403, `B cannot use A's code: ${await asB.clone().text()}`);
+	const bDevices = await (await fetch(`${world.asUrl}/_ref/device-exporters`, { headers: { Accept: "application/json", Cookie: B().sessionCookie } })).text();
+	assert.ok(!bDevices.includes("laptop-enroll-guard"), "nothing attached to B");
+	// The refusal consumed nothing: the code still enrolls for A, who made it.
+	const asA = await redeem(A().sessionCookie);
+	assert.equal(asA.status, 201, `control: A's own sign-in redeems A's code: ${await asA.clone().text()}`);
+	const aDevices = await (await fetch(`${world.asUrl}/_ref/device-exporters`, { headers: { Accept: "application/json", Cookie: A().sessionCookie } })).text();
+	assert.ok(aDevices.includes("laptop-enroll-guard"), "the computer attached to A");
+	const bAfter = await (await fetch(`${world.asUrl}/_ref/device-exporters`, { headers: { Accept: "application/json", Cookie: B().sessionCookie } })).text();
+	assert.ok(!bAfter.includes("laptop-enroll-guard"), "and not to B");
 });
 
 registerCompletenessCheck("people-risks.test.ts");

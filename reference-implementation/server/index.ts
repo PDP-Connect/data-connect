@@ -6890,6 +6890,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
     deviceExporterStore,
     emitSpineEvent,
     enforceCollectorProtocolVersion,
+    readSignedInPerson: async (req: unknown) =>
+      ownerAuth.enabled ? ((await readAuthorityDeps.readSession(req as ReadAuthorityRequest))?.sub ?? null) : null,
     enqueueDeviceIndexMaintenance,
     ensureReferenceConnectorCatalogEntry,
     generateReferenceSecret,
