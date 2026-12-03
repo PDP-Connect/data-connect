@@ -526,8 +526,6 @@ const REMEDIATION_THREADS_HOST_LABELS =
 const REMEDIATION_HOST_TESTID = /data-testid="diagnostics-outbox-remediation-host"/;
 const REMEDIATION_NAMES_BOUND_DEVICE = /Computer\{hostLabels\.length/;
 const BOUND_HOST_LABELS_PREFERS_DISPLAY_NAME = /source\.device_display_name \?\? source\.local_binding_name/;
-const SOURCE_ERROR_RENDERS_MESSAGE = /Last error: \{formatSourceLastError\(source\.last_error\)\}/;
-const SOURCE_ERROR_FORMATTER_PICKS_MESSAGE = /pick\("message"\) \?\? pick\("reason"\)/;
 const BOUND_HOST_LABELS_NO_DEVICE_ID = /device_id/;
 const SOURCE_ERROR_RAW_JSON_TITLE = /title=\{JSON\.stringify\(source\.last_error\)\}/;
 
@@ -548,11 +546,15 @@ test("bound host labels prefer the owner-meaningful display name over the opaque
   assert.doesNotMatch(helperSlice, BOUND_HOST_LABELS_NO_DEVICE_ID);
 });
 
-test("source last_error renders an inline human message, not just a hidden title", async () => {
+test("source: computer error details stay inside Raw report", async () => {
   const src = await readFile(DIAG_FILE, "utf8");
-  assert.match(src, SOURCE_ERROR_RENDERS_MESSAGE);
-  assert.match(src, SOURCE_ERROR_FORMATTER_PICKS_MESSAGE);
-  // The full error object stays out of the hover title; the Raw report fold is its only home.
+  const error = src.slice(src.indexOf("function SourceLastError"), src.indexOf("function LocalCollectorGapDiagnostics"));
+  assert.match(src, /<SourceLastError error=\{source\.last_error\} \/>/);
+  assert.match(error, /enumReading\(code\)/);
+  assert.match(error, /Code: <code/);
+  const reading = error.slice(0, error.indexOf("<details"));
+  assert.doesNotMatch(reading, /\{message\}/);
+  assert.match(error, /<details[\s\S]*?Raw report<\/summary>[\s\S]*?\{message\}[\s\S]*?<\/details>/);
   assert.doesNotMatch(src, SOURCE_ERROR_RAW_JSON_TITLE);
 });
 

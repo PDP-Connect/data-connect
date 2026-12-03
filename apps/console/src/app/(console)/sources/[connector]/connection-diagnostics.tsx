@@ -27,6 +27,7 @@ import {
   summarizeSchedule,
 } from "../../lib/connection-evidence.ts";
 import { dispositionForInstallState } from "../../lib/connector-implementation.ts";
+import { enumReading } from "../../lib/enum-labels.ts";
 import type {
   DeviceSourceInstance,
   RefActionRemediation,
@@ -873,14 +874,7 @@ function SourceInstanceDiagnostics({ source }: { source: DeviceSourceInstance })
         <span className="pdpp-caption text-muted-foreground tabular-nums">{recordsPending}</span>
         <SourceOutboxState source={source} />
         <LocalCollectorGapDiagnostics source={source} />
-        {source.last_error ? (
-          <span
-            className="pdpp-caption text-destructive"
-            data-testid="diagnostics-source-error"
-          >
-            Last error: {formatSourceLastError(source.last_error)}
-          </span>
-        ) : null}
+        {source.last_error ? <SourceLastError error={source.last_error} /> : null}
         {/*
           The link text names the destination, not the device. It used to render
           `source.device_id` verbatim, which is an opaque identifier: a reader
@@ -902,25 +896,28 @@ function SourceInstanceDiagnostics({ source }: { source: DeviceSourceInstance })
   );
 }
 
-/**
- * Render a source instance's structured `last_error` as one short operator
- * line. The reference reports `last_error` as a free-form object; we surface
- * the most specific human field we can find (`message`, else `reason`, else
- * `code`/`type`) and cap its length so a stalled collector shows *what* failed
- * inline — not just "Last error reported" with the detail hidden in a title.
- * The full object stays in the `title` for deeper inspection.
- */
-function formatSourceLastError(error: Record<string, unknown>): string {
+function SourceLastError({ error }: { error: Record<string, unknown> }) {
   const pick = (key: string): string | null => {
     const value = error[key];
-    return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
+    const text = typeof value === "string" ? value.trim() : "";
+    return text.length > 160 ? `${text.slice(0, 159)}…` : text || null;
   };
   const message = pick("message") ?? pick("reason") ?? pick("error") ?? pick("detail");
   const code = pick("code") ?? pick("type");
-  const human = message ?? code ?? "reported (open the device for detail)";
-  const withCode = message && code ? `${human} Code: ${code}` : code && !message ? `Error reported. Code: ${code}` : human;
-  const MAX = 160;
-  return withCode.length > MAX ? `${withCode.slice(0, MAX - 1)}…` : withCode;
+  return (
+    <>
+      <span className="pdpp-caption text-destructive" data-testid="diagnostics-source-error">
+        {code ? enumReading(code).text : "This computer reported an error."}
+        {code ? <> Code: <code className="break-words font-mono">{code}</code></> : null}
+      </span>
+      {message ? (
+        <details className="pdpp-caption text-muted-foreground">
+          <summary className="cursor-pointer">Raw report</summary>
+          <p className="break-words">{message}</p>
+        </details>
+      ) : null}
+    </>
+  );
 }
 
 function LocalCollectorGapDiagnostics({ source }: { source: DeviceSourceInstance }) {
@@ -1042,14 +1039,18 @@ function sourceOutboxToneClass(tone: ReturnType<typeof formatSourceOutboxState>[
 }
 
 function outboxCauseExplanation(cause: RefActionRemediation["cause"], hostPhrase: string, stepCount: number): string {
-  const commandPhrase = stepCount === 1 ? "the command below" : "the commands below, in order";
+  const commandAdvice = stepCount === 0
+    ? "The commands for this source aren't available on this page."
+    : stepCount === 1
+      ? `Run the command below on ${hostPhrase}.`
+      : `Run the commands below on ${hostPhrase}, in order.`;
   switch (cause) {
     case "dead_letter_backlog":
-      return `Some records were saved on ${hostPhrase}, but they did not upload to this server. This page cannot fix that from here. Run ${commandPhrase} on ${hostPhrase}.`;
+      return `Some records were saved on ${hostPhrase}, but they did not upload to this server. This page cannot fix that from here. ${commandAdvice}`;
     case "state_read_failed":
-      return `The server cannot read what DataConnect on ${hostPhrase} last saved. Run ${commandPhrase} on ${hostPhrase}. You do not need to retry the failed uploads.`;
+      return `The server cannot read what DataConnect on ${hostPhrase} last saved. ${commandAdvice} You do not need to retry the failed uploads.`;
     case "stale_pending":
-      return `DataConnect on ${hostPhrase} has saved records that stopped uploading. Run ${commandPhrase} on ${hostPhrase}.`;
+      return `DataConnect on ${hostPhrase} has saved records that stopped uploading. ${commandAdvice}`;
     // The server classified every failed upload as transient (see
     // `deadLetterStalledCause` / `isCompleteTransientDeadLetterSummary`,
     // runtime/connection-health.ts). Its own remediation is `action: "wait"`,
@@ -1060,11 +1061,11 @@ function outboxCauseExplanation(cause: RefActionRemediation["cause"], hostPhrase
     // Distinct from `stale_pending`: the QUEUE is not what stopped, the
     // collector itself stopped checking in after reporting a start or retry.
     case "stale_heartbeat":
-      return `DataConnect on ${hostPhrase} said it was starting or trying again, then stopped checking in. Run ${commandPhrase} on ${hostPhrase}.`;
+      return `DataConnect on ${hostPhrase} said it was starting or trying again, then stopped checking in. ${commandAdvice}`;
     case "stalled_unknown":
-      return `DataConnect on ${hostPhrase} is not making progress. Run ${commandPhrase} on ${hostPhrase} to check it.`;
+      return `DataConnect on ${hostPhrase} is not making progress. ${commandAdvice}`;
     default:
-      return `DataConnect on ${hostPhrase} needs attention. Run ${commandPhrase} on ${hostPhrase}.`;
+      return `DataConnect on ${hostPhrase} needs attention. ${commandAdvice}`;
   }
 }
 
@@ -1191,8 +1192,10 @@ function OutboxStallRemediationPanel({
     hostLabels.length === 0
       ? "the computer that holds this data"
       : `the computer${hostLabels.length === 1 ? "" : "s"} that hold${hostLabels.length === 1 ? "s" : ""} this data (${hostLabels.join(", ")})`;
+  const copyableSteps = steps.filter((step) => step.command !== null);
+  if (plain && copyableSteps.length === 0) return null;
   const explanation = verdictRemediation
-    ? outboxCauseExplanation(verdictRemediation.cause, hostPhrase, steps.length)
+    ? outboxCauseExplanation(verdictRemediation.cause, hostPhrase, copyableSteps.length)
     : `Some saved uploads on ${hostPhrase} are not going through. This page cannot clear them from here. Run these on ${hostPhrase}, in order:`;
   return (
     <div
@@ -1221,7 +1224,7 @@ function OutboxStallRemediationPanel({
         </p>
       ) : null}
       <ol className="flex min-w-0 max-w-full flex-col gap-2" data-testid="diagnostics-outbox-remediation-steps">
-        {steps.filter((step) => !plain || step.command !== null).map((step, index) => (
+        {(plain ? copyableSteps : steps).map((step, index) => (
           <li className="flex min-w-0 max-w-full flex-col gap-0.5" key={step.label}>
             <span className="pdpp-caption font-medium text-foreground">{plain ? `Step ${index + 1}` : step.label}</span>
             {step.caption ? <span className="pdpp-caption text-muted-foreground">{step.caption}</span> : null}

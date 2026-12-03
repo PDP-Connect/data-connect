@@ -18,7 +18,7 @@
  * without a browser harness.
  */
 
-import { enumLabel } from "./enum-labels.ts";
+import { enumLabel, UNKNOWN_VALUE_SENTENCE } from "./enum-labels.ts";
 import type { AxisChip, EvidenceTone } from "@pdpp/display";
 import { formatAttentionAxis, formatCoverageAxis, formatFreshnessAxis, formatOutboxAxis } from "@pdpp/display";
 import type {
@@ -291,7 +291,7 @@ export function formatForwardDisposition(
   disposition: RefForwardDisposition | null | string | undefined,
   options: { coverageReportedCollected?: boolean } = {}
 ): ForwardDispositionSummary | null {
-  if (disposition === null || disposition === undefined) {
+  if (disposition === null || disposition === undefined || disposition.trim().length === 0) {
     return null;
   }
   if (disposition === "complete" && options.coverageReportedCollected === true) {
@@ -303,13 +303,13 @@ export function formatForwardDisposition(
       tone: "neutral",
     };
   }
-  if (disposition !== undefined && Object.hasOwn(FORWARD_DISPOSITION_LABELS, disposition)) {
+  if (Object.hasOwn(FORWARD_DISPOSITION_LABELS, disposition)) {
     return FORWARD_DISPOSITION_LABELS[disposition as RefForwardDisposition];
   }
   return {
     label: "unknown",
     ownerActionNeeded: false,
-    title: `This page does not know this next step yet. Code: ${disposition}`,
+    title: `${UNKNOWN_VALUE_SENTENCE} Code: ${disposition.trim()}`,
     tone: "neutral",
     value: disposition as RefForwardDisposition,
   };
@@ -645,13 +645,14 @@ export function formatSourceOutboxState(
 ): AxisChip {
   const state = source.outbox_state ?? "unknown";
   const diagnostics = source.outbox_diagnostics ?? null;
+  const unreported = "not reported";
   const counts = diagnostics
     ? [
-        `waiting ${diagnostics.pending ?? 0}`,
-        `trying again ${diagnostics.retrying ?? 0}`,
-        `not finished ${diagnostics.stale_leases ?? 0}`,
-        `failed ${diagnostics.dead_letter ?? 0}`,
-        `details to copy ${diagnostics.backlog_open ?? 0}`,
+        `waiting ${diagnostics.pending ?? unreported}`,
+        `trying again ${diagnostics.retrying ?? unreported}`,
+        `not finished ${diagnostics.stale_leases ?? unreported}`,
+        `failed ${diagnostics.dead_letter ?? unreported}`,
+        `details to copy ${diagnostics.backlog_open ?? unreported}`,
       ].join(" · ")
     : "No detailed count of saved uploads was reported.";
 

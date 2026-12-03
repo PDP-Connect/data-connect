@@ -309,6 +309,17 @@ test("formatSourceOutboxState distinguishes granular local collector states", ()
   assert.equal(formatSourceOutboxState({ outbox_diagnostics: null, outbox_state: undefined }).tone, "neutral");
 });
 
+test("saved upload details distinguish an explicit zero from unreported counts", () => {
+  const outbox = formatSourceOutboxState({
+    outbox_diagnostics: { pending: 0, dead_letter: 2 },
+    outbox_state: "dead_letter",
+  });
+  assert.equal(
+    outbox.title,
+    "waiting 0 · trying again not reported · not finished not reported · failed 2 · details to copy not reported"
+  );
+});
+
 test("summarizeAxisChips omits attention when none and always includes coverage/freshness/outbox", () => {
   const out = summarizeAxisChips(
     snapshot({ axes: { attention: "none", coverage: "complete", freshness: "fresh", outbox: "idle" } }).axes

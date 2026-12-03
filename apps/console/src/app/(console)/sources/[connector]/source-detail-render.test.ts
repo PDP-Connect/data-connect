@@ -295,6 +295,19 @@ test("the main device steps keep exactly the technical page's resolved commands"
   assert.equal(main.querySelector("details"), null);
 });
 
+test("technical details explain when none of the recovery commands can be shown", async () => {
+  const { SourceTechnicalDetails } = await import("./source-page.tsx");
+  const model = { ...buildRecoveryDemoModel(16, true), sourceInstances: [] };
+  const document = new JSDOM(
+    renderToStaticMarkup(createElement(SourceTechnicalDetails, { model, now: NOW.toISOString() })),
+  ).window.document;
+  const panel = document.querySelector('[data-testid="diagnostics-outbox-remediation"]');
+  assert.ok(panel);
+  assert.equal(panel.querySelector('[data-testid="diagnostics-outbox-remediation-command"]'), null);
+  assert.doesNotMatch(panel.textContent ?? "", /Run the commands? below/);
+  assert.match(panel.textContent ?? "", /The commands for this source aren't available on this page\./);
+});
+
 
 test("a kind with no count is never 'Not counted yet' and never called empty: it is left out", async () => {
   const document = (await renderDemo("uncounted-kind")).window.document;
