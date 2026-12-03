@@ -74,7 +74,7 @@ interface Controller {
   };
   getActiveRun: (connectorId: string, options: { connectorInstanceId: string }) => unknown;
   isNeedsHuman: (connectorId: string, options: { connectorInstanceId: string }) => boolean;
-  issueRuntimeOwnerToken: () => Promise<string>;
+  issueRuntimeOwnerToken: (ownerSubjectId?: string) => Promise<string>;
   markNeedsHuman: (connectorId: string, options: { connectorInstanceId: string }) => void;
   runNow: (
     connectorId: string,
@@ -668,7 +668,7 @@ export function createReferenceSchedulerManager({
             intervalMs: Math.max(1, schedule.interval_seconds) * 1000,
             manifest,
             ownerSubjectId,
-            ownerToken: await controller.issueRuntimeOwnerToken(),
+            ownerToken: await controller.issueRuntimeOwnerToken(ownerSubjectId),
           };
         } catch (err) {
           logScheduleRefreshSkip(logger, schedule, err);
@@ -703,6 +703,8 @@ export function createReferenceSchedulerManager({
     const schedulerRsUrl = "selfCallRsUrl" in runtimeContext ? runtimeContext.selfCallRsUrl : runtimeContext.rsUrl;
     scheduler = createScheduler({
       ...(controller.blobUploadCredentialHooks ? { blobUploadCredentialHooks: controller.blobUploadCredentialHooks } : {}),
+      // A refused run token is replaced before the retry; see `SchedulerOptions.refreshOwnerToken`.
+      refreshOwnerToken: (subjectId) => controller.issueRuntimeOwnerToken(subjectId),
       admitRunConnection: async ({ connectorId, connectorInstanceId, ownerSubjectId: requestedOwnerSubjectId }) => {
         if (typeof requestedOwnerSubjectId !== "string" || requestedOwnerSubjectId.trim().length === 0) {
           throw new Error("scheduler ownerSubjectId is required for connection admission");
