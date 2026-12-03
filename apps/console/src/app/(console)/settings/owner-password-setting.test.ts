@@ -92,11 +92,9 @@ test("a browser reaching the desktop gets directions without unusable controls",
   assert.doesNotMatch(html, /<button/)
 })
 test("environment passwords say where to change them without technical names or folds", async () => {
-  for (const managedDesktop of [true, false]) {
-    const html = await render({ managedDesktop, source: "env" })
-    assert.match(html, /This password is set where DataConnect was installed/)
-    assert.doesNotMatch(html, /<details|PDPP_|DATACONNECT_|<button/)
-  }
+  const html = await render({ source: "env" })
+  assert.match(html, /This password is set where DataConnect was installed/)
+  assert.doesNotMatch(html, /<details|PDPP_|DATACONNECT_|<button/)
 })
 test("setup passwords keep the current, new and confirmation form", async () => {
   const html = await render({ source: "app" })

@@ -2611,12 +2611,8 @@ function deleteOwnedConnection(connectorInstanceId: string, options: DeleteOwned
   });
 }
 
-function manualUploadImportBaseDir(dbPath = DB_PATH): string {
-  return dbPath === ":memory:" ? path.join(os.tmpdir(), "pdpp-imports") : path.join(path.dirname(dbPath), "imports");
-}
-
 export async function sweepExpiredPeople({
-  importBaseDir = manualUploadImportBaseDir(),
+  importBaseDir = manualUploadBaseDirectory(DB_PATH),
   now = Math.floor(Date.now() / 1000),
   purgeBrowserProfile = createOwnerBrowserProfilePurger({}),
 }: {
@@ -8579,12 +8575,11 @@ function buildRsApp(opts: ServerOpts = {}) {
       const auth = opts.recoveryOwnerAuth;
       const admin = (req as { recoveryExportAdmin?: RecoveryExportAdmin | null }).recoveryExportAdmin;
       if (!(auth && admin)) return { status: "invalid" };
-      const matched = await auth.verifyCurrentPassword(
+      return await auth.verifyCurrentPassword(
         req as unknown as Parameters<typeof auth.verifyCurrentPassword>[0],
         admin,
         submitted
       );
-      return { status: matched ? "ok" : "invalid" };
     },
   };
 
@@ -9331,7 +9326,7 @@ export async function startServer(
     sweep: async () => {
       await connectorMaintenanceSweep.run();
       await sweepExpiredPeople({
-        importBaseDir: manualUploadImportBaseDir(opts.dbPath || undefined),
+        importBaseDir: manualUploadBaseDirectory(opts.dbPath || DB_PATH),
         purgeBrowserProfile: createOwnerBrowserProfilePurger(opts),
       });
     },

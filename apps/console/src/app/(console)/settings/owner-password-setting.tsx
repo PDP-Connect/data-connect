@@ -24,7 +24,6 @@ import { Field } from "../components/field.tsx";
 export function OwnerPasswordSetting({
   canReveal = false,
   credentialRevealPeopleAllowed = true,
-  managedDesktop = false,
   passwordSet = true,
   source,
   practice = false,
@@ -33,7 +32,6 @@ export function OwnerPasswordSetting({
   canReveal?: boolean
   /** The server's `credential_reveal_people_allowed`: false once there are two or more people; shows the per-person sentence instead of a reveal button. */
   credentialRevealPeopleAllowed?: boolean
-  managedDesktop?: boolean
   /** False while the owner has not chosen a password yet (desktop only). */
   passwordSet?: boolean
   source: OwnerPasswordSource

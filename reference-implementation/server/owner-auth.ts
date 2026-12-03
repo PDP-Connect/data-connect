@@ -81,6 +81,7 @@ import {
   type OwnerPasswordVerifier,
 } from "./owner-password-verifier.ts";
 import type { OwnerPasswordVerifierStore } from "./stores/owner-password-verifier-store.ts";
+import type { OwnerPasswordCheckResult } from "./owner-password-check.ts";
 import { createPeopleStore, type PeopleStore, type PersonRecord } from "./stores/people-store.ts";
 import { getOwnerSessionStore } from "./stores/owner-session-store.ts";
 
@@ -249,7 +250,7 @@ export interface OwnerAuthPlaceholder {
    * `issuer_subject_id`).
    */
   readOwnerSession: (req: AuthRequest) => Promise<OwnerSessionPayload | null>;
-  verifyCurrentPassword: (req: AuthRequest, person: PersonRecord, password: string) => Promise<boolean>;
+  verifyCurrentPassword: (req: AuthRequest, person: PersonRecord, password: string) => Promise<OwnerPasswordCheckResult>;
   readOwnerAuthorizationFence: (
     req: AuthRequest
   ) => Promise<{ credentialRevision?: string | null; sessionIdHash?: string } | null>;
@@ -320,7 +321,7 @@ function renderLoginPage({
       : ""
   }
   <div class="hosted-ui-field">
-    <label for="hosted-ui-password">${askSignInName ? "Password" : "Owner password"}</label>
+    <label for="hosted-ui-password">Password</label>
     <input id="hosted-ui-password" type="password" name="password" ${askSignInName ? "" : "autofocus "}autocomplete="current-password" required />
     ${errorBlock}
     <p class="hosted-ui-muted">${credentialSource === "desktop"
@@ -1963,10 +1964,12 @@ export function createOwnerAuthPlaceholder({
     onSessionLogout,
     readOwnerSession: async (req) => await session.readSession(req),
     verifyCurrentPassword: async (req, person, submitted) => {
-      if (!submitted || loginRateLimiter.check(req, person.signInName ?? undefined) !== null) return false;
+      if (!submitted) return { status: "invalid" };
+      const retryAfterSeconds = loginRateLimiter.check(req, person.signInName ?? undefined);
+      if (retryAfterSeconds !== null) return { retryAfterSeconds, status: "rate_limited" };
       const result = await passwordMatches(person, submitted);
       if (result.matched) loginRateLimiter.recordSuccess(req, person.signInName ?? undefined);
-      return result.matched;
+      return { status: result.matched ? "ok" : "invalid" };
     },
     readOwnerAuthorizationFence: async (req) => {
       const record = await session.readSessionRecord(req);

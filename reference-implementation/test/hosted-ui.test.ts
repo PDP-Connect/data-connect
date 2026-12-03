@@ -419,7 +419,7 @@ test("hosted-ui: /owner/login reuses the shared hosted-UI layer", async () => {
     // No return_to query falls back to DEFAULT_RETURN_TO (owner-auth.ts), unchanged by the raise.
     assert.match(html, /name="return_to" value="\/owner\/login"/);
     assert.match(html, /name="_csrf"/);
-    assert.match(html, /<label[^>]*for="hosted-ui-password"/, "has labelled password input");
+    assert.match(html, /<label[^>]*for="hosted-ui-password"[^>]*>Password<\/label>/, "has labelled password input, in integration's word");
     assert.match(html, /data-surface="human"/, "owner login is framed as a human surface");
   });
 });

@@ -1433,3 +1433,21 @@ peopleTest(
 );
 
 registerCompletenessCheck("people-risks.test.ts");
+
+// Last in the file: it spends the admin's sign-in attempt budget.
+test("repeated wrong passwords on a recovery export end in 429 with Retry-After, not an endless 401", async () => {
+	const attempt = () => fetch(`${world.rsUrl}/v1/owner/recovery-key/export`, {
+		body: JSON.stringify({ password: "not the password" }), method: "POST",
+		headers: { Accept: "application/json", "Content-Type": "application/json", Authorization: `Bearer ${A().ownerToken}` },
+		signal: AbortSignal.timeout(5000),
+	});
+	let limited: Response | null = null;
+	for (let tries = 0; tries < 150 && !limited; tries++) {
+		// biome-ignore lint/performance/noAwaitInLoops: each attempt counts against one shared budget, in order.
+		const reply = await attempt();
+		if (reply.status === 429) limited = reply;
+		else assert.equal(reply.status, 401, "a wrong password is refused until the limit trips");
+	}
+	assert.ok(limited, "the limiter trips");
+	assert.ok(Number(limited.headers.get("retry-after")) > 0, "the answer says when to retry");
+});
