@@ -24,3 +24,11 @@ export function gapReasonSentence(reason: string | undefined, sourceName: string
       return null;
   }
 }
+
+/** What a gap with no entry above reads. The code prints beside it, labelled. */
+export const UNKNOWN_GAP_SENTENCE = "Some records could not be copied, and DataConnect doesn't know why.";
+
+/** The sentence for any gap reason: the table's, or the unknown sentence. */
+export function gapSentence(reason: string | undefined, sourceName: string): string {
+  return gapReasonSentence(reason, sourceName) ?? UNKNOWN_GAP_SENTENCE;
+}
