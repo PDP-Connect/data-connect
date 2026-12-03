@@ -120,6 +120,28 @@ if (POSTGRES_URL) {
 
     await assertDatabaseDropped(temporaryDatabase);
   });
+
+  test("temporary Postgres database helper refuses database options together with a template", async () => {
+    // A clone keeps the template's collation, so options given with a template would be dropped without a word.
+    const temporaryDatabase = databaseName("optsplustemplate");
+    let called = false;
+    await assert.rejects(
+      withTemporaryPostgresDatabase(
+        {
+          connectionString: POSTGRES_URL,
+          databaseName: temporaryDatabase,
+          databaseOptions: "TEMPLATE template0 LC_COLLATE 'C' LC_CTYPE 'C'",
+          templateName: "some_template",
+        },
+        () => {
+          called = true;
+        }
+      ),
+      /databaseOptions cannot be combined with a template/
+    );
+    assert.equal(called, false);
+    await assertDatabaseDropped(temporaryDatabase);
+  });
 } else {
   test("temporary Postgres database helper (skipped: PDPP_TEST_POSTGRES_URL unset)", { skip: true }, () => undefined);
 }
