@@ -122,8 +122,13 @@ test("the install's status reads people use to add a source stay open to a membe
 	}
 });
 
-test("member-readable install status and live revisions contain no person's ids", async () => {
-	const routes = ["/v1/owner/connector-install/status", "/v1/owner/live/revisions"];
+test("all four member-readable install replies have public shape and no person's ids", async () => {
+	const routeObjects: Record<(typeof MEMBER_READABLE)[number], string> = {
+		"/v1/owner/connector-install/catalog": "connector_install_catalog",
+		"/v1/owner/connector-install/readiness": "connector_browser_enrollment_readiness",
+		"/v1/owner/connector-install/status": "connector_install_status",
+		"/v1/owner/live/revisions": "owner_live_revisions",
+	};
 	const privateIds = Object.values(world.people).flatMap((person) => [
 		person.subject,
 		person.app.clientId,
@@ -141,16 +146,37 @@ test("member-readable install status and live revisions contain no person's ids"
 		person.scheduleConnectionId,
 		person.webhook.subscriptionId,
 	]);
-	for (const path of routes) {
+	for (const path of MEMBER_READABLE) {
 		for (const who of ["A", "B"] as const) {
 			const response = await fetch(`${world.rsUrl}${path}`, {
 				headers: { Accept: "application/json", Authorization: `Bearer ${world.people[who].ownerToken}` },
 			});
 			const body = await response.text();
 			assert.equal(response.status, 200, `${path}: ${who} can read this install-wide status`);
+			assert.equal((JSON.parse(body) as { object?: string }).object, routeObjects[path], `${path}: ${who} receives the public wire object`);
 			for (const id of privateIds) {
 				assert.ok(!body.includes(id), `${path}: ${who}'s response includes a person's private id ${id}`);
 			}
 		}
 	}
+});
+
+test("the admin can read representative bearer and sign-in gated settings", async () => {
+	const bearerReply = await fetch(`${world.rsUrl}/v1/owner/app-config`, {
+		headers: { Accept: "application/json", Authorization: `Bearer ${world.people.A.ownerToken}` },
+	});
+	const bearerBody = await bearerReply.json() as { object?: string };
+	assert.equal(bearerReply.status, 200);
+	assert.equal(bearerBody.object, "app_config");
+
+	const csrf = await csrfCookieOf(world.people.A.sessionCookie);
+	const sessionReply = await fetch(`${world.rsUrl}/v1/owner/connector-install/local-sources`, {
+		headers: {
+			Accept: "application/json",
+			Cookie: `${world.people.A.sessionCookie}; pdpp_owner_csrf=${csrf}`,
+			"x-pdpp-csrf": csrf,
+		},
+	});
+	await sessionReply.arrayBuffer();
+	assert.equal(sessionReply.status, 200, "the admin's own session can read local sources");
 });
