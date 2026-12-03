@@ -2732,12 +2732,66 @@ test("a reporter that throws while a repair is stuck does not crash the process 
     await delay(60);
     assert.deepEqual(uncaught, [], "a throwing reporter must not become an uncaught exception");
     assert.ok(
-      loggedErrors.some((args) => String(args[0]).includes("Reporting the stuck derived-state repair of github failed")),
+      loggedErrors.some((args) => String(args[0]).includes("Reporting the derived-state repair of github failed")),
       "the reporter failure is logged"
     );
   } finally {
     hung.resolve();
     process.off("uncaughtException", onUncaught);
+    console.error = realConsoleError;
+    rmSync(dataDir, { force: true, recursive: true });
+  }
+});
+
+test("a reporter that rejects while a repair is stuck does not crash the process or break the chain", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-connector-install-"));
+  const uncaught: unknown[] = [];
+  const onUncaught = (error: unknown) => {
+    uncaught.push(error);
+  };
+  const reporterCalls: string[] = [];
+  const started: string[] = [];
+  const hung = deferred();
+  const loggedErrors: unknown[][] = [];
+  const realConsoleError = console.error;
+  console.error = (...args: unknown[]) => {
+    loggedErrors.push(args);
+  };
+  process.on("uncaughtException", onUncaught);
+  process.on("unhandledRejection", onUncaught);
+  try {
+    const ids = ["github", "notion"];
+    const service = fixtureService(dataDir, {
+      catalogLoader: async () => ids.map((id) => ({ ...entry, connector_id: id, connector_key: id })),
+      derivedRepairSettleBoundMs: 40,
+      derivedRepairTimeoutMs: 40,
+      installArtifact: writeProfileInstaller("1.0.0"),
+      // An async reporter fits the `void` type but rejects after the call returns.
+      onDerivedRepairError: async (connectorId) => {
+        reporterCalls.push(connectorId);
+        throw new Error("reporter is down");
+      },
+      repairManifestDerivedState: async (manifest) => {
+        const id = String(manifest.connector_id);
+        started.push(id);
+        if (id === "github") await hung.promise;
+      },
+    });
+    for (const id of ids) await service.install(id, digest);
+    await waitFor(() => reporterCalls.length === 1);
+    await delay(60);
+    assert.deepEqual(uncaught, [], "a rejecting reporter must not become an unhandled rejection or uncaught exception");
+    assert.ok(
+      loggedErrors.some((args) => String(args[0]).includes("Reporting the derived-state repair of github failed")),
+      "the reporter failure is logged"
+    );
+    // The stuck repair ends: a later repair still runs, and its own failure path also survives a rejecting reporter.
+    hung.resolve();
+    await waitFor(() => started.includes("notion"));
+  } finally {
+    hung.resolve();
+    process.off("uncaughtException", onUncaught);
+    process.off("unhandledRejection", onUncaught);
     console.error = realConsoleError;
     rmSync(dataDir, { force: true, recursive: true });
   }

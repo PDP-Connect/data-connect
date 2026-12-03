@@ -1095,7 +1095,8 @@ export function createConnectorInstallService(options: {
    * install has returned. A failure is reported, not rolled back.
    */
   readonly repairManifestDerivedState?: (manifest: Record<string, unknown>, signal?: AbortSignal) => Promise<unknown>;
-  readonly onDerivedRepairError?: (connectorId: string, error: unknown) => void;
+  /** May be sync or async; either way a throw or a rejection is logged and never escapes (see {@link callRepairReporter}). */
+  readonly onDerivedRepairError?: (connectorId: string, error: unknown) => unknown;
   /**
    * Wall-clock bound for one connector's repair. At the bound the repair is stopped (its signal aborts, so it
    * issues no further write) and the next connector's repair starts; the repair's durable rows stay queued and
@@ -1414,20 +1415,16 @@ export function createConnectorInstallService(options: {
     derivedRepairTail = derivedRepairTail
       .then(() =>
         runBoundedRepair(record.connectorId, (signal) => repair(record.manifest, signal), derivedRepairTimeoutMs, {
-          onStuck: (error) => report(record.connectorId, error),
+          onStuck: (error) => callRepairReporter(record.connectorId, report, error),
           settleBoundMs: derivedRepairSettleBoundMs,
         })
       )
       .then(
         () => undefined,
         (error: unknown) => {
-          report(record.connectorId, error);
+          callRepairReporter(record.connectorId, report, error);
         }
-      )
-      // A reporter that throws must not end the chain: later repairs still run. The failure is logged.
-      .catch((reporterError: unknown) => {
-        console.error(`[connector-install] Reporting the derived-state repair of ${record.connectorId} failed:`, reporterError);
-      });
+      );
   };
   function installEntry(
     connectorId: string, target: ConnectorCatalogEntry | { addDigest: string }
@@ -1826,12 +1823,8 @@ async function runBoundedRepair(
     // waits for it to settle (storage may be held), but nothing user-facing waits on the chain.
     settleTimer = setTimeout(() => {
       reportedStuck = true;
-      // This runs in a timer, outside the promise chain: a reporter that throws would be an uncaught exception.
-      try {
-        stuck.onStuck(new ConnectorDerivedRepairStuckError(connectorId, stuck.settleBoundMs));
-      } catch (reporterError) {
-        console.error(`[connector-install] Reporting the stuck derived-state repair of ${connectorId} failed:`, reporterError);
-      }
+      // This runs in a timer, outside the promise chain; the callback is already guarded.
+      stuck.onStuck(new ConnectorDerivedRepairStuckError(connectorId, stuck.settleBoundMs));
     }, stuck.settleBoundMs);
   }, timeoutMs);
   try {
@@ -1869,6 +1862,31 @@ async function settleBeforeDeadline<T>(work: Promise<T>, timeoutMs: number, onTi
     throw error;
   } finally {
     clearTimeout(timer);
+  }
+}
+
+/**
+ * Call a repair-error reporter so that nothing it does can escape: a synchronous throw, or a rejected promise from an
+ * async reporter (which still fits the `void` return type), is logged and swallowed. Callers sit in a timer and at the end
+ * of the repair chain, where an escaped error is an uncaught exception or a broken chain. The log call itself is guarded,
+ * so a failing logger is not the new boundary either.
+ */
+function callRepairReporter(
+  connectorId: string,
+  report: (connectorId: string, error: unknown) => unknown,
+  error: unknown
+): void {
+  const logFailure = (reporterError: unknown): void => {
+    try {
+      console.error(`[connector-install] Reporting the derived-state repair of ${connectorId} failed:`, reporterError);
+    } catch {
+      // Nothing more can be done about a logger that throws.
+    }
+  };
+  try {
+    Promise.resolve(report(connectorId, error)).catch(logFailure);
+  } catch (reporterError) {
+    logFailure(reporterError);
   }
 }
 
