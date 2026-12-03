@@ -539,9 +539,12 @@ export async function runConnectorMaintenanceSweep(options: ConnectorMaintenance
       .catch((err) => {
         onPhaseError?.("run_history_backfill", err);
       }),
-    Promise.resolve(options.recountOverdue?.run(Date.parse(nowIso()))).catch((err) => {
-      onPhaseError?.("recount_overdue", err);
-    }),
+    // `.then` so a synchronous throw from `run` is a phase error, not an escape that skips the phases below.
+    Promise.resolve()
+      .then(() => options.recountOverdue?.run(Date.parse(nowIso())))
+      .catch((err) => {
+        onPhaseError?.("recount_overdue", err);
+      }),
     runSearchIndexDirtyReconcileRound({
       maxDurationMs: options.searchIndexDirtyReconcileMaxDurationMs ?? 2000,
       pageSize: options.searchIndexDirtyReconcilePageSize ?? 25,

@@ -22,6 +22,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { registerConnector } from "../server/auth.ts";
+import { publishConnectorActivation } from "../server/connector-install/activation-authority.ts";
+import type { ConnectorInstallRecord } from "../server/connector-install/index.ts";
 import { runConnectorMaintenanceSweep } from "../server/connector-maintenance-sweep.ts";
 import {
 	createRecountOverdueReporter,
@@ -326,9 +328,12 @@ test("an update that changes no field the derived repairs read still ends its re
 		await seedCountedConnection(3);
 		// A version bump with identical streams: the install queues no column repair or index backfill for it
 		// (those queues are separate), but the publication still marks the counts for a recount.
+		// `skipDerivedRepair` keeps the in-process legacy cursor backfill out of it; whether this version-only update queues
+		// column repair is #1045's skip, not this PR's, so the test does not assert the queues. It proves the mark ends by
+		// the evidence round alone (below).
 		await registerConnector(
 			{ ...manifest("1.0.0"), version: "1.0.1" },
-			{ backfillRetrievalIndexes: false, queueDerivedRepair: true },
+			{ backfillRetrievalIndexes: false, queueDerivedRepair: true, skipDerivedRepair: true },
 		);
 		const during = await summary();
 		assert.equal(
@@ -364,4 +369,142 @@ test("an update that changes no field the derived repairs read still ends its re
 			[],
 			"no overdue error is logged once the sweep has recounted",
 		);
+	}));
+
+const OLD_COMPUTED_AT = "2026-01-01T00:00:00.000Z";
+
+function installRecord(connectorManifest: Record<string, unknown>): ConnectorInstallRecord {
+	const hex = (digit: string) => `sha256:${digit.repeat(64)}`;
+	return {
+		activatedAt: "2026-12-03T10:00:00.000Z",
+		bindings: {},
+		configDigest: hex("0"),
+		connectorId: CONNECTOR_ID,
+		digest: hex("1"),
+		entrypointPath: "/app/entrypoint.js",
+		entrypointSha256: hex("2"),
+		manifest: connectorManifest,
+		manifestPath: "/app/manifest.json",
+		manifestSha256: hex("3"),
+		provenancePath: "/app/provenance.json",
+		provenanceSha256: hex("4"),
+		registry: "ghcr.io",
+		repository: `ghcr.io/example/connectors/${CONNECTOR_ID}`,
+		root: `/var/lib/pdpp/${CONNECTOR_ID}`,
+		tier: null,
+		version: "2.0.0",
+	};
+}
+
+test("an installer activation on SQLite stamps the recount time, so a count computed hours ago is not overdue at once", () =>
+	withTempDb(async () => {
+		await seedCountedConnection(3);
+		getDb()
+			.prepare("UPDATE connector_summary_evidence SET computed_at = ? WHERE connector_instance_id = ?")
+			.run(OLD_COMPUTED_AT, INSTANCE_ID);
+		const before = Date.now();
+		await publishConnectorActivation(installRecord(manifest("2.0.0", "at")));
+		const mark = getDb()
+			.prepare("SELECT recount_marked_at AS marked FROM connector_summary_evidence WHERE connector_instance_id = ?")
+			.get<{ marked: string | null }>(INSTANCE_ID)?.marked;
+		assert.ok(mark, "the activation stamps recount_marked_at in the statement that marks the row stale");
+		assert.ok(Date.parse(mark) >= before - 1_000, `the stamp is this activation's time, not an older mark (${mark})`);
+		assert.deepEqual(
+			await readOverdueRecounts(Date.now() + 60_000),
+			[],
+			"a just-activated source is not overdue; its age counts from the activation, not from the old count",
+		);
+	}));
+
+test("a second activation replaces an older recount mark", () =>
+	withTempDb(async () => {
+		await seedCountedConnection(3);
+		await publishConnectorActivation(installRecord(manifest("2.0.0", "at")));
+		getDb()
+			.prepare("UPDATE connector_summary_evidence SET recount_marked_at = ? WHERE connector_instance_id = ?")
+			.run(OLD_COMPUTED_AT, INSTANCE_ID);
+		await publishConnectorActivation(installRecord(manifest("3.0.0")));
+		const mark = getDb()
+			.prepare("SELECT recount_marked_at AS marked FROM connector_summary_evidence WHERE connector_instance_id = ?")
+			.get<{ marked: string }>(INSTANCE_ID)?.marked;
+		assert.ok(Date.parse(String(mark)) > Date.parse(OLD_COMPUTED_AT), "a prior marker is not reused");
+	}));
+
+function addInstance(instanceId: string): void {
+	const now = new Date().toISOString();
+	getDb()
+		.prepare(
+			`INSERT INTO connector_instances(
+         connector_instance_id, owner_subject_id, connector_id, display_name, status,
+         source_kind, source_binding_key, source_binding_json, created_at, updated_at, revoked_at
+       ) VALUES (?, ?, ?, ?, 'active', 'account', ?, '{}', ?, ?, NULL)`,
+		)
+		.run(instanceId, OWNER, CONNECTOR_ID, instanceId, instanceId, now, now);
+}
+
+test("the overdue read returns at most the limit, oldest first", () =>
+	withTempDb(async () => {
+		await seedCountedConnection(1);
+		for (const extra of ["cin_recount_extra_a", "cin_recount_extra_b"]) {
+			addInstance(extra);
+		}
+		await reconcileConnectorSummaryEvidence(null);
+		await registerConnector(manifest("2.0.0", "at"), { backfillRetrievalIndexes: false });
+		const marks: Array<[string, string]> = [
+			[INSTANCE_ID, "2026-12-03T09:00:03.000Z"],
+			["cin_recount_extra_a", "2026-12-03T09:00:01.000Z"],
+			["cin_recount_extra_b", "2026-12-03T09:00:02.000Z"],
+		];
+		for (const [id, at] of marks) {
+			getDb()
+				.prepare("UPDATE connector_summary_evidence SET recount_marked_at = ? WHERE connector_instance_id = ?")
+				.run(at, id);
+		}
+		const now = Date.parse("2026-12-03T12:00:00.000Z");
+		const all = await readOverdueRecounts(now);
+		assert.equal(all.length, 3, "all three are overdue");
+		const capped = await readOverdueRecounts(now, RECOUNT_OVERDUE_AFTER_MS, 2);
+		assert.deepEqual(
+			capped.map((entry) => entry.connectorInstanceId),
+			["cin_recount_extra_a", "cin_recount_extra_b"],
+			"the oldest two, no more",
+		);
+	}));
+
+test("a synchronous throw from the overdue check does not skip the other sweep phases", () =>
+	withTempDb(async () => {
+		const phaseErrors: string[] = [];
+		await runConnectorMaintenanceSweep({
+			nowIso: () => "2026-12-03T10:00:00.000Z",
+			onPhaseError: (phase) => void phaseErrors.push(String(phase)),
+			recountOverdue: {
+				run: () => {
+					throw new Error("thrown before any promise");
+				},
+			},
+			runEvidenceSweep: async () => ({}),
+		});
+		assert.deepEqual(phaseErrors, ["recount_overdue"], "reported as its own phase, and the sweep still completed");
+	}));
+
+test("an overdue recount whose report throws is reported again on the next tick", () =>
+	withTempDb(async () => {
+		const at = Date.parse("2026-12-03T12:00:00.000Z");
+		const entry = { connectorId: CONNECTOR_ID, connectorInstanceId: INSTANCE_ID, markedAt: "2026-12-03T09:00:00.000Z" };
+		let calls = 0;
+		const reported: string[] = [];
+		const reporter = createRecountOverdueReporter({
+			read: async () => [entry],
+			report: (overdue) => {
+				calls += 1;
+				if (calls === 1) {
+					throw new Error("log sink failed");
+				}
+				reported.push(overdue.connectorInstanceId);
+			},
+		});
+		await assert.rejects(reporter.run(at), /log sink failed/);
+		await reporter.run(at + 60_000);
+		await reporter.run(at + 120_000);
+		assert.deepEqual(reported, [INSTANCE_ID], "the failed report is retried once, then not repeated");
 	}));

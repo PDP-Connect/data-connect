@@ -217,7 +217,11 @@ export async function publishConnectorActivation(record: ConnectorInstallRecord)
           db.prepare(
             "UPDATE connector_instances SET manifest_generation=manifest_generation+1 WHERE connector_id=?"
           ).run(id);
-          db.prepare("UPDATE connector_summary_evidence SET dirty=1,state='stale' WHERE connector_id=?").run(id);
+          // The same stamp the PostgreSQL branch writes: without it the pending recount's age would count from the
+          // old count's computed time, and a source activated just now could read as overdue.
+          db.prepare(
+            "UPDATE connector_summary_evidence SET dirty=1,state='stale',recount_marked_at=? WHERE connector_id=?"
+          ).run(new Date().toISOString(), id);
         }
         db.prepare(`INSERT INTO connector_activations(connector_id,state,record_json,canonical_manifest_json,manifest_revision,activation_id,attempt_id,repair_reason,updated_at)
         VALUES(?,'repair_required',?,?,?,?,?,'Derived manifest repair pending',datetime('now')) ON CONFLICT(connector_id) DO UPDATE SET

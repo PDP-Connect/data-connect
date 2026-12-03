@@ -18,6 +18,12 @@ import { isPostgresStorageBackend, postgresQuery } from "./postgres-storage.ts";
 /** How long a recount may stay pending before it counts as a fault. */
 export const RECOUNT_OVERDUE_AFTER_MS = 30 * 60_000;
 
+/**
+ * Most overdue recounts one tick reads. If repair is broken for many sources at once, the sweep must not load and
+ * log all of them: the oldest are reported first, and the rest come into view as those finish.
+ */
+export const RECOUNT_OVERDUE_MAX_ROWS = 100;
+
 export interface OverdueRecount {
 	readonly connectorId: string;
 	readonly connectorInstanceId: string;
@@ -31,10 +37,11 @@ interface OverdueRow {
 	marked_at: string;
 }
 
-/** Pending recounts marked before `now - thresholdMs`, oldest first. */
+/** Pending recounts marked before `now - thresholdMs`, oldest first, at most `limit`. */
 export async function readOverdueRecounts(
 	nowMs: number,
 	thresholdMs: number = RECOUNT_OVERDUE_AFTER_MS,
+	limit: number = RECOUNT_OVERDUE_MAX_ROWS,
 ): Promise<readonly OverdueRecount[]> {
 	const cutoff = new Date(nowMs - thresholdMs).toISOString();
 	let rows: readonly OverdueRow[];
@@ -48,8 +55,9 @@ export async function readOverdueRecounts(
              ON instance.connector_instance_id = evidence.connector_instance_id
           WHERE evidence.manifest_generation < instance.manifest_generation
             AND COALESCE(evidence.recount_marked_at, evidence.computed_at) < $1
-          ORDER BY marked_at ASC, evidence.connector_instance_id ASC`,
-				[cutoff],
+          ORDER BY marked_at ASC, evidence.connector_instance_id ASC
+          LIMIT $2`,
+				[cutoff, limit],
 			)
 		).rows;
 	} else {
@@ -62,9 +70,10 @@ export async function readOverdueRecounts(
              ON instance.connector_instance_id = evidence.connector_instance_id
           WHERE evidence.manifest_generation < instance.manifest_generation
             AND COALESCE(evidence.recount_marked_at, evidence.computed_at) < ?
-          ORDER BY marked_at ASC, evidence.connector_instance_id ASC`,
+          ORDER BY marked_at ASC, evidence.connector_instance_id ASC
+          LIMIT ?`,
 			)
-			.all<OverdueRow>(cutoff);
+			.all<OverdueRow>(cutoff, limit);
 	}
 	return rows.map((row) => ({
 		connectorId: row.connector_id,
@@ -75,7 +84,9 @@ export async function readOverdueRecounts(
 
 /**
  * Remembers which overdue recounts it already reported, so a recount that stays pending is logged once and not on
- * every 60 s tick. A recount that finishes and is later marked again can be reported again.
+ * every 60 s tick. The memory lives in this process only: after a restart a recount that is still pending is
+ * reported once more. A recount that finishes and is later marked again can be reported again. A report that
+ * throws is not remembered, so the next tick tries it again.
  */
 export function createRecountOverdueReporter(options: {
 	readonly read?: (nowMs: number) => Promise<readonly OverdueRecount[]>;
@@ -98,8 +109,8 @@ export function createRecountOverdueReporter(options: {
 				if (reported.get(entry.connectorInstanceId) === entry.markedAt) {
 					continue;
 				}
-				reported.set(entry.connectorInstanceId, entry.markedAt);
 				options.report(entry);
+				reported.set(entry.connectorInstanceId, entry.markedAt);
 			}
 		},
 	};

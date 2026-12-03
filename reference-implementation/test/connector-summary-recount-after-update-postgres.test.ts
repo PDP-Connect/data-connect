@@ -11,6 +11,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { registerConnector } from "../server/auth.ts";
+import { publishConnectorActivation } from "../server/connector-install/activation-authority.ts";
+import type { ConnectorInstallRecord } from "../server/connector-install/index.ts";
 import {
 	RECOUNT_OVERDUE_AFTER_MS,
 	readOverdueRecounts,
@@ -165,5 +167,63 @@ test("PostgreSQL: an update keeps the last count, marks the recount, and the rep
 			await readOverdueRecounts(markedMs + RECOUNT_OVERDUE_AFTER_MS + 120_000),
 			[],
 		);
+	});
+});
+
+function installRecord(connectorManifest: Record<string, unknown>): ConnectorInstallRecord {
+	const hex = (digit: string) => `sha256:${digit.repeat(64)}`;
+	return {
+		activatedAt: "2026-12-03T10:00:00.000Z",
+		bindings: {},
+		configDigest: hex("0"),
+		connectorId: CONNECTOR_ID,
+		digest: hex("1"),
+		entrypointPath: "/app/entrypoint.js",
+		entrypointSha256: hex("2"),
+		manifest: connectorManifest,
+		manifestPath: "/app/manifest.json",
+		manifestSha256: hex("3"),
+		provenancePath: "/app/provenance.json",
+		provenanceSha256: hex("4"),
+		registry: "ghcr.io",
+		repository: `ghcr.io/example/connectors/${CONNECTOR_ID}`,
+		root: `/var/lib/pdpp/${CONNECTOR_ID}`,
+		tier: null,
+		version: "2.0.0",
+	};
+}
+
+// Parity with SQLite: an installer activation stamps the recount time, so a count computed long ago is not overdue at once.
+test("PostgreSQL: an installer activation stamps the recount time and a count computed hours ago is not overdue at once", {
+	skip: POSTGRES_SKIP,
+}, async () => {
+	await withPostgres(async () => {
+		await registerConnector(manifest("1.0.0"), { backfillRetrievalIndexes: false });
+		const now = new Date().toISOString();
+		await postgresQuery(
+			`INSERT INTO connector_instances(
+         connector_instance_id, owner_subject_id, connector_id, display_name, status,
+         source_kind, source_binding_key, source_binding_json, created_at, updated_at, revoked_at
+       ) VALUES ($1, 'owner_local', $2, 'Recount probe', 'active', 'account', $1, '{}'::jsonb, $3, $3, NULL)`,
+			[INSTANCE_ID, CONNECTOR_ID, now],
+		);
+		await addRecords(0, 3);
+		await reconcileConnectorSummaryEvidence(null);
+		await postgresQuery("UPDATE connector_summary_evidence SET computed_at = $2 WHERE connector_instance_id = $1", [
+			INSTANCE_ID,
+			"2026-01-01T00:00:00.000Z",
+		]);
+		const before = Date.now();
+		await publishConnectorActivation(installRecord(manifest("2.0.0", "at")));
+		const mark = (
+			await postgresQuery<{ marked: string | null }>(
+				"SELECT recount_marked_at AS marked FROM connector_summary_evidence WHERE connector_instance_id = $1",
+				[INSTANCE_ID],
+			)
+		).rows[0]?.marked;
+		assert.ok(mark, "the activation stamps recount_marked_at");
+		assert.ok(Date.parse(mark) >= before - 1_000, `the stamp is this activation's time (${mark})`);
+		assert.deepEqual(await readOverdueRecounts(Date.now() + 60_000), [], "not overdue at once");
+		assert.equal((await readOverdueRecounts(Date.now() + 60_000, RECOUNT_OVERDUE_AFTER_MS, 1)).length, 0);
 	});
 });
