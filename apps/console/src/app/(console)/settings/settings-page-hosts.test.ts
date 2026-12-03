@@ -13,6 +13,7 @@ Object.assign(globalThis, { React })
 type Page = typeof import("./page.tsx")
 
 let loaded: Promise<Page> | null = null
+let currentAdmin = true
 
 // The real settings page and real Section chrome, rendered per host. Replaced:
 // the shell (needs the command-palette context), the data loaders (need a
@@ -54,7 +55,7 @@ function loadPage(): Promise<Page> {
     mock.module(new URL("./owner-password-data.ts", import.meta.url).href, {
       namedExports: {
         loadOwnerPasswordSet: async () => true,
-        loadOwnerPasswordState: async () => ({ credentialRevealPeopleAllowed: true, isAdmin: true, source: "app" }),
+        loadOwnerPasswordState: async () => ({ credentialRevealPeopleAllowed: true, isAdmin: currentAdmin, source: "app" }),
         loadOwnerPasswordSource: async () => "app",
       },
     })
@@ -63,13 +64,16 @@ function loadPage(): Promise<Page> {
   return loaded
 }
 
-async function render(managedDesktopHost: boolean): Promise<string> {
+async function render(managedDesktopHost: boolean, isAdmin = true): Promise<string> {
   const { default: SettingsPage } = await loadPage()
   const previous = process.env.PDPP_MANAGED_DESKTOP_HOST
+  const previousAdmin = currentAdmin
   process.env.PDPP_MANAGED_DESKTOP_HOST = managedDesktopHost ? "1" : "0"
+  currentAdmin = isAdmin
   try {
     return renderToStaticMarkup(await SettingsPage())
   } finally {
+    currentAdmin = previousAdmin
     if (previous === undefined) delete process.env.PDPP_MANAGED_DESKTOP_HOST
     else process.env.PDPP_MANAGED_DESKTOP_HOST = previous
   }
@@ -93,4 +97,12 @@ test("a managed desktop host renders the Desktop and Vault recovery sections alo
   assert.match(html, /data-widget="desktop-settings"/)
   assert.match(html, /Vault recovery code/)
   assert.match(html, /data-widget="recovery-key"/)
+})
+
+test("a non-admin does not see install-wide settings controls", async () => {
+  const html = await render(true, false)
+  assert.doesNotMatch(html, /Remote access/)
+  assert.doesNotMatch(html, /data-widget="desktop-settings"/)
+  assert.doesNotMatch(html, /data-widget="recovery-key"/)
+  assert.match(html, /data-widget="owner-password"/, "personal password settings remain available")
 })

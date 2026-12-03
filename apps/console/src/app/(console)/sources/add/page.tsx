@@ -15,6 +15,7 @@ import type { ConnectorInstallSnapshot } from "../../lib/connector-install-contr
 import type { ConnectorInstallLifecycle } from "../../lib/connector-install-presentation.ts";
 import { buildConnectorInstallLifecycleByConnector } from "../../lib/connector-install-presentation.ts";
 import { getConnectorInstallSnapshot } from "../../lib/connector-install-client.ts";
+import { loadOwnerPasswordState } from "../../settings/owner-password-data.ts";
 import { buildConnectorIconMap, catalogEntryIcon } from "../../lib/connector-icon-map.ts";
 import { ReferenceServerUnreachableError } from "../../lib/owner-token.ts";
 import { listConnectorManifests, listOwnerConnectorTemplates } from "../../lib/rs-client.ts";
@@ -44,6 +45,7 @@ function AddSourceHeader() {
 
 export default async function AddSourcePage({ searchParams }: { searchParams: Promise<PageParams> }) {
   const params = await searchParams;
+  const ownerAccess = await loadOwnerPasswordState();
   let catalog: ConnectorCatalogEntry[] = [];
   let existingSourcesByConnector: Record<string, readonly ExistingSourceSetupLink[]> = {};
   let existingSourcesTruncated = false;
@@ -64,7 +66,7 @@ export default async function AddSourcePage({ searchParams }: { searchParams: Pr
       const [manifests, templates, installSnapshot] = await Promise.all([
         listConnectorManifests(),
         listOwnerConnectorTemplates(),
-        getConnectorInstallSnapshot(),
+        getConnectorInstallSnapshot({ includeLocalSources: ownerAccess.isAdmin }),
       ]);
       connectorIcons = await buildConnectorIconMap(manifests, templates);
       catalog = buildOwnerConnectorCatalog(manifests, templates, installSnapshot?.catalog ?? []).map((entry) => ({
@@ -77,7 +79,7 @@ export default async function AddSourcePage({ searchParams }: { searchParams: Pr
       installCatalogTransientlyUnavailable = installSnapshot?.catalogUnavailableReason === "transient_busy";
       installSkippedEntries = installSnapshot?.skippedEntries ?? 0;
       installCatalogBusySnapshotId = installCatalogTransientlyUnavailable ? randomUUID() : null;
-      localSources = installSnapshot?.localSources ? [...installSnapshot.localSources] : [];
+      localSources = ownerAccess.isAdmin && installSnapshot?.localSources ? [...installSnapshot.localSources] : [];
       // Existing sources come from one walk of the owner's connections:
       // ceil(owner connections / 100) sequential `GET /_ref/connectors`
       // requests, then a selection by catalog connector. The cost follows the
@@ -135,13 +137,14 @@ export default async function AddSourcePage({ searchParams }: { searchParams: Pr
         action={dashboardRoutes.section.addSource}
         catalog={catalog}
         existingSourcesByConnector={existingSourcesByConnector}
+        canUninstall={ownerAccess.isAdmin}
         installCatalogBusySnapshotId={installCatalogBusySnapshotId}
         installCatalogTransientlyUnavailable={installCatalogTransientlyUnavailable}
         installLifecycleByConnector={installLifecycleByConnector}
         installSkippedEntries={installSkippedEntries}
         query={sourceQuery}
       />
-      <LocalConnectorSourcesPanel connectorIcons={connectorIcons} sources={localSources} />
+      {ownerAccess.isAdmin ? <LocalConnectorSourcesPanel connectorIcons={connectorIcons} sources={localSources} /> : null}
     </RecordroomShellWithPalette>
   );
 }

@@ -63,9 +63,33 @@ test("desktop password copy describes local storage without naming a storage mec
 })
 
 test("reveal appears only where the desktop webview can prove it is local", async () => {
-  const html = await render({ canReveal: false, source: "desktop" })
+  const html = await render({ canReveal: false, credentialRevealPeopleAllowed: true, source: "desktop" })
   assert.doesNotMatch(html, /Reveal password/)
   assert.match(html, /Change password/)
+})
+
+test("a multi-person desktop shows only the per-person password sentence", async () => {
+  const html = await render({
+    canReveal: true,
+    credentialRevealPeopleAllowed: false,
+    source: "desktop",
+  })
+  assert.match(html, /Each person signs in with their own password\. To change yours, choose Change password\./)
+  assert.doesNotMatch(html, /stores this password on this computer/)
+  assert.doesNotMatch(html, /Reveal password/)
+  assert.match(html, />Change password</)
+})
+
+test("a multi-person desktop says each person has their own password even where reveal is unavailable", async () => {
+  const html = await render({
+    canReveal: false,
+    credentialRevealPeopleAllowed: false,
+    source: "desktop",
+  })
+  assert.match(html, /Each person signs in with their own password\. To change yours, choose Change password\./)
+  assert.doesNotMatch(html, /stores this password on this computer/)
+  assert.doesNotMatch(html, /Reveal password/)
+  assert.match(html, />Change password</)
 })
 
 test("the desktop copy omits the Linux OS prompt message and change stays available", async () => {
@@ -96,12 +120,12 @@ test("a desktop started with an owner password env var names both variables and 
 })
 
 test("the desktop button says Set password until the owner has set one, then Change password", async () => {
-  const unset = await render({ canReveal: true, passwordSet: false, source: "desktop" })
+  const unset = await render({ canReveal: true, credentialRevealPeopleAllowed: true, passwordSet: false, source: "desktop" })
   assert.match(unset, /<button[^>]*type="button"[^>]*>Set password</)
   assert.doesNotMatch(unset, /Change password/)
-  const set = await render({ canReveal: true, passwordSet: true, source: "desktop" })
+  const set = await render({ canReveal: true, credentialRevealPeopleAllowed: true, passwordSet: true, source: "desktop" })
   assert.match(set, /<button[^>]*type="button"[^>]*>Change password</)
   assert.doesNotMatch(set, /Set password/)
-  const unspecified = await render({ canReveal: true, source: "desktop" })
+  const unspecified = await render({ canReveal: true, credentialRevealPeopleAllowed: true, source: "desktop" })
   assert.match(unspecified, />Change password</)
 })

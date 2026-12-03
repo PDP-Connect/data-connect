@@ -717,7 +717,9 @@ peopleTest("console-connector-install-requires-admin", async () => {
 	try {
 		consoleHarness.ownerToken.clearOwnerToken();
 		await consoleHarness.asRequest("A", () => consoleHarness.ownerToken.getOwnerToken());
-		await assert.rejects(() => consoleHarness.asRequest("B", () => client.uninstallConnector(connectorId)), (error: unknown) => typeof error === "object" && error !== null && "status" in error && error.status === 403);
+		await assert.rejects(() => consoleHarness.asRequest("B", () => client.uninstallConnector(connectorId)), (error: unknown) =>
+			typeof error === "object" && error !== null && "status" in error && error.status === 403 &&
+			"message" in error && typeof error.message === "string" && error.message.endsWith("Only an admin can change this."));
 		assert.ok(await store.getActive(connectorId), "non-admin did not uninstall");
 		const unsigned = await fetch(`${world.rsUrl}/v1/owner/connector-install/uninstall`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ connector_key: connectorId }) });
 		assert.ok([401, 403].includes(unsigned.status));

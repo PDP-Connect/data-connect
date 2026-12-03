@@ -24,6 +24,7 @@ import {
 import {
 	type ReadAuthorityDeps,
 	type ReadAuthorityRequest,
+	installAdminRefusalMessage,
 	openInstanceSession,
 	ownDataOwner,
 	readAuthorityCacheKey,
@@ -552,4 +553,10 @@ test("with owner auth off, only an install with exactly one active person has a 
 	const none: number[] = [];
 	assert.equal(await openInstanceSession(fake(), (n) => none.push(n)), null);
 	assert.deepEqual(none, [0]);
+});
+
+test("an install-wide refusal tells someone not signed in to sign in, and only a signed-in non-admin that it needs an admin", () => {
+	assert.equal(installAdminRefusalMessage("no_credential", "Sign in to read this."), "Sign in to change this.");
+	assert.equal(installAdminRefusalMessage("not_admin", "Only an admin can open server pages."), "Only an admin can change this.");
+	assert.equal(installAdminRefusalMessage("person_removed", "This person was removed."), "This person was removed.");
 });

@@ -48,13 +48,15 @@ export default async function SettingsPage() {
         >
           <DeveloperModeSetting />
         </Section>
-        <Section
-          id="remote-access"
-          description="Use DataConnect from your phone, or let AI apps like ChatGPT reach it."
-          title="Remote access"
-        >
-          <RemoteAccessSetting appVersion={identity.version} />
-        </Section>
+        {ownerPasswordState.isAdmin ? (
+          <Section
+            id="remote-access"
+            description="Use DataConnect from your phone, or let AI apps like ChatGPT reach it."
+            title="Remote access"
+          >
+            <RemoteAccessSetting appVersion={identity.version} />
+          </Section>
+        ) : null}
         {ownerPasswordSource ? (
           <Section
             id="owner-password"
@@ -66,7 +68,11 @@ export default async function SettingsPage() {
             title="Owner password"
           >
             <OwnerPasswordSetting
-              canReveal={ownerPasswordSource === "desktop" && hasLocalRevealProof}
+              canReveal={
+                ownerPasswordState.isAdmin &&
+                ownerPasswordSource === "desktop" &&
+                hasLocalRevealProof
+              }
               credentialRevealPeopleAllowed={ownerPasswordState.credentialRevealPeopleAllowed}
               managedDesktop={managedDesktopHost}
               passwordSet={ownerPasswordSet}
@@ -98,20 +104,20 @@ export default async function SettingsPage() {
             <a className="underline" href="/owner/people">People</a>
           </Section>
         ) : null}
-        {managedDesktopHost ? (
+        {managedDesktopHost && ownerPasswordState.isAdmin ? (
           <>
-        <Section
-          description="Control how DataConnect starts on this computer."
-          title="Desktop"
-        >
-          <DesktopSettingsSetting />
-        </Section>
-        <Section
-          description="Export a printable code that can restore access to your Personal Server vault if your system keychain ever loses its key."
-          title="Vault recovery code"
-        >
-          <RecoveryKeySetting />
-        </Section>
+            <Section
+              description="Control how DataConnect starts on this computer."
+              title="Desktop"
+            >
+              <DesktopSettingsSetting />
+            </Section>
+            <Section
+              description="Export a printable code that can restore access to your Personal Server vault if your system keychain ever loses its key."
+              title="Vault recovery code"
+            >
+              <RecoveryKeySetting />
+            </Section>
           </>
         ) : null}
         <AboutSection identity={identity} />

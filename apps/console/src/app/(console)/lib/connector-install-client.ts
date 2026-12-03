@@ -45,13 +45,13 @@ const LOCAL_SOURCES_PATH = "/v1/owner/connector-install/local-sources";
 
 async function connectorInstallFetch(path: string, init: RequestInit = {}): Promise<unknown> {
   await verifyDashboardSession();
-  // Writes, and the listing of developer local sources (it names server folders), take the
-  // caller's own admin session and CSRF pair; everything else reads with the owner token.
-  const ownSession = init.method === "POST" || path === LOCAL_SOURCES_PATH;
-  const token = ownSession ? null : await getOwnerToken();
-  const session = ownSession ? await getOwnerSessionCookieHeader() : null;
-  let csrf = ownSession ? (await cookies()).get("pdpp_owner_csrf")?.value : undefined;
-  if (session && !csrf) {
+  // Writes, and the local sources listing (it names server folders), need an admin's own session
+  // and CSRF pair. Every other read takes the owner token.
+  const mutation = init.method === "POST" || path === LOCAL_SOURCES_PATH;
+  const token = mutation ? null : await getOwnerToken();
+  const session = mutation ? await getOwnerSessionCookieHeader() : null;
+  let csrf = mutation ? (await cookies()).get("pdpp_owner_csrf")?.value : undefined;
+  if (mutation && session && !csrf) {
     const page = await fetch(`${getAsInternalUrl()}/owner/login`, { cache: "no-store", headers: { Cookie: session } });
     csrf = page.headers.getSetCookie().find((value) => value.startsWith("pdpp_owner_csrf="))?.split(";", 1)[0]?.slice("pdpp_owner_csrf=".length);
   }
@@ -63,6 +63,7 @@ async function connectorInstallFetch(path: string, init: RequestInit = {}): Prom
       headers: {
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
         ...(session && csrf ? { Cookie: `${session}; pdpp_owner_csrf=${csrf}`, "x-pdpp-csrf": csrf } : {}),
+        ...(session && !mutation ? { Cookie: session } : {}),
         ...(init.body === undefined ? {} : { "content-type": "application/json" }),
         ...init.headers,
       },
@@ -139,11 +140,15 @@ export async function getConnectorReadiness(connectorId: string): Promise<Connec
 
 /**
  * One read of the three install facts, or `null` when the server predates the
- * install route family (the page then shows no package facts at all).
+ * install route family (the page then shows no package facts at all). Local
+ * sources are server-folder details only an admin sees, so they are read only
+ * when asked for.
  */
-export async function getConnectorInstallSnapshot(): Promise<ConnectorInstallSnapshot | null> {
+export async function getConnectorInstallSnapshot(
+  options: { includeLocalSources: boolean }
+): Promise<ConnectorInstallSnapshot | null> {
   try {
-    return await readConnectorInstallSnapshot();
+    return await readConnectorInstallSnapshot(options.includeLocalSources);
   } catch (err) {
     if (isConnectorInstallRouteUnavailableError(err)) {
       return null;
@@ -152,7 +157,7 @@ export async function getConnectorInstallSnapshot(): Promise<ConnectorInstallSna
   }
 }
 
-async function readConnectorInstallSnapshot(): Promise<ConnectorInstallSnapshot> {
+async function readConnectorInstallSnapshot(includeLocalSources: boolean): Promise<ConnectorInstallSnapshot> {
   let catalogUnavailableReason: ConnectorInstallSnapshot["catalogUnavailableReason"];
   // Settle every leg before judging any of them, so the outcome does not
   // depend on which route answers first.
@@ -167,9 +172,9 @@ async function readConnectorInstallSnapshot(): Promise<ConnectorInstallSnapshot>
     fetchInstallStatus(),
     // Developer local sources are optional: a server without them still has
     // package facts worth showing.
-    listConnectorLocalSources().catch((err: unknown) =>
+    includeLocalSources ? listConnectorLocalSources().catch((err: unknown) =>
       isConnectorInstallRouteUnavailableError(err) ? [] : Promise.reject(err)
-    ),
+    ) : Promise.resolve([]),
   ]);
   // An auth, server, network or contract failure wins over "this server has
   // no install routes", which the caller turns into an empty page.

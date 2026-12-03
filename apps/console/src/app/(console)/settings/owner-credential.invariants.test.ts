@@ -17,7 +17,7 @@ test("the settings page mounts one Owner password section that holds reveal", as
   assert.match(page, /export default async function SettingsPage/)
   assert.equal(page.match(/title="Owner password"/g)?.length, 1)
   assert.doesNotMatch(page, /<OwnerCredentialSetting/)
-  assert.match(passwordSetting, /canReveal \? <OwnerCredentialSetting revealPeopleAllowed=\{credentialRevealPeopleAllowed\} \/> : null/)
+  assert.match(passwordSetting, /canReveal \|\| !credentialRevealPeopleAllowed \? <OwnerCredentialSetting revealPeopleAllowed=\{credentialRevealPeopleAllowed\} \/> : null/)
   assert.doesNotMatch(page, /Sign in from another device, such as your phone over remote access/)
 })
 
@@ -29,7 +29,7 @@ test("reveal is offered only for the RI's desktop source in the desktop's own we
   )
   assert.match(
     page,
-    /canReveal=\{ownerPasswordSource === "desktop" && hasLocalRevealProof\}/
+    /ownerPasswordState\.isAdmin\s*&&\s*ownerPasswordSource === "desktop"\s*&&\s*hasLocalRevealProof/
   )
   assert.match(page, /hasValidLocalOwnerCredentialRevealProofCookie\(\)/)
   assert.doesNotMatch(page, /PDPP_OWNER_PASSWORD_SOURCE/)

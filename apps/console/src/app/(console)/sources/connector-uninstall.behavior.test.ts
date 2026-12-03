@@ -120,7 +120,7 @@ test("connector row confirms uninstall and displays refusal or success without o
   uninstallCalls = 0;
   refreshCalls = 0;
   confirmResult = false;
-  await mounted(createElement(ConnectorInstallRow, { model }), async (container) => {
+  await mounted(createElement(ConnectorInstallRow, { canUninstall: true, model }), async (container) => {
     const uninstall = button(container, "Uninstall");
     await act(async () => uninstall.click());
     assert.equal(uninstallCalls, 0);
@@ -138,5 +138,55 @@ test("connector row confirms uninstall and displays refusal or success without o
     assert.equal(uninstallCalls, 2);
     assert.equal(container.querySelector('[role="status"]')?.textContent, "Uninstall complete. Refreshing status…");
     assert.equal(refreshCalls, 1);
+  });
+});
+
+const installedWithUpdate = {
+  action: { digest: `sha256:${"b".repeat(64)}`, kind: "update", version: "2.0.0" },
+  activationLabel: "Update available",
+  activationState: "update_available",
+  connectorId: "github",
+  connectorKey: "github",
+  hostBlockReason: null,
+  installedDigest: "sha256:abc…xyz",
+  installedDigestFull: "sha256:abcdef",
+  installedVersion: "1.0.0",
+  targetVersion: "2.0.0",
+  tier: "supported",
+} as ConnectorInstallRowModel;
+
+const notInstalled = {
+  action: { digest: `sha256:${"b".repeat(64)}`, kind: "install", version: "2.0.0" },
+  activationLabel: "Not installed",
+  activationState: "not_installed",
+  connectorId: "github",
+  connectorKey: "github",
+  hostBlockReason: null,
+  installedDigest: null,
+  installedDigestFull: null,
+  installedVersion: null,
+  targetVersion: "2.0.0",
+  tier: "supported",
+} as ConnectorInstallRowModel;
+
+const labels = (container: HTMLElement) => [...container.querySelectorAll("button")].map((item) => item.textContent?.trim());
+
+test("a person who is not an admin sees Install and Update but not Uninstall", async () => {
+  const { ConnectorInstallRow } = await components;
+  await mounted(createElement(ConnectorInstallRow, { canUninstall: false, model: notInstalled }), async (container) => {
+    assert.deepEqual(labels(container), ["Install"]);
+  });
+  await mounted(createElement(ConnectorInstallRow, { canUninstall: false, model: installedWithUpdate }), async (container) => {
+    assert.deepEqual(labels(container), ["Update"]);
+  });
+});
+
+test("an admin sees Install, Update and Uninstall", async () => {
+  const { ConnectorInstallRow } = await components;
+  await mounted(createElement(ConnectorInstallRow, { canUninstall: true, model: notInstalled }), async (container) => {
+    assert.deepEqual(labels(container), ["Install"]);
+  });
+  await mounted(createElement(ConnectorInstallRow, { canUninstall: true, model: installedWithUpdate }), async (container) => {
+    assert.deepEqual(labels(container), ["Update", "Uninstall"]);
   });
 });

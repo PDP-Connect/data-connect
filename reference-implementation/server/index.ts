@@ -282,11 +282,10 @@ import { unresolvedOwnerActionEvidenceFromSummary } from "./owner-action-gate.ts
 import { createOwnerAuthPlaceholder, OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-auth.ts";
 
 import { personalDatasetReads } from "./personal-dataset.ts";
-import { type ReadAuthority, type ReadAuthorityDeps, type ReadAuthorityRequest, openInstanceSession, ownDataOwner, readAuthorityMiddleware } from "./read-authority.ts";
+import { type ReadAuthority, type ReadAuthorityDeps, type ReadAuthorityRequest, installAdminRefusalMessage, openInstanceSession, ownDataOwner, readAuthorityMiddleware } from "./read-authority.ts";
 import { purgeExpiredPeople } from "./people-purge.ts";
 import { createPeopleStore, isPersonDisabled } from "./stores/people-store.ts";
 import { resolvePushRecipients } from "./push-recipients.ts";
-
 import { mountOwnerSetupRoutes } from "./owner-setup.ts";
 import { resolveOwnerExposurePosture } from "./owner-exposure-posture.ts";
 import {
@@ -8197,10 +8196,10 @@ function buildRsApp(opts: ServerOpts = {}) {
   // CSRF pair (the console forwards the token in a header for these internal
   // requests). `server_page` then also needs the person to be an admin;
   // `person_data` accepts any signed-in, active person.
-  const requireSignedInSession = (purpose: "person_data" | "server_page", noCredentialMessage: string) =>
+  const requireSignedInSession = (purpose: "person_data" | "server_page") =>
     (req: ReqLike, res: ResLike, next: () => void) => {
       const auth = opts.recoveryOwnerAuth;
-      if (!auth) return pdppError(res, 401, "no_credential", noCredentialMessage);
+      if (!auth) return pdppError(res, 401, "no_credential", installAdminRefusalMessage("no_credential", ""));
       const check = readAuthorityMiddleware<ReadAuthorityRequest & { readAuthority?: ReadAuthority }, ResLike>(
         {
           people: createPeopleStore(),
@@ -8211,7 +8210,15 @@ function buildRsApp(opts: ServerOpts = {}) {
               ? auth.readOwnerSession(request as unknown as Parameters<typeof auth.readOwnerSession>[0])
               : openInstanceSession(createPeopleStore(), () => undefined),
         },
-        { purpose, refuse: (response, refusal) => pdppError(response, refusal.status, refusal.code, refusal.message) },
+        {
+          purpose,
+          refuse: (response, refusal) => pdppError(
+            response,
+            refusal.status,
+            refusal.code,
+            installAdminRefusalMessage(refusal.code, refusal.message),
+          ),
+        },
       );
       const originalBody = req.body;
       if (req.headers?.["x-pdpp-csrf"]) {
@@ -8223,11 +8230,11 @@ function buildRsApp(opts: ServerOpts = {}) {
         () => { req.body = originalBody; void Promise.resolve(check(req as ReadAuthorityRequest, res, next)).catch((err) => handleError(res, err as ApiError)); },
       );
     };
-  const requireInstallAdmin = requireSignedInSession("server_page", "Sign in as an admin.");
+  const requireInstallAdmin = requireSignedInSession("server_page");
   // Install and update take only verified catalog artifacts (server/connector-install/index.ts
   // install: digest must be in the verified catalog; update: the catalog's latest), so any
   // signed-in person may use them. Uninstall and local sources stay with requireInstallAdmin.
-  const requireInstallPerson = requireSignedInSession("person_data", "Sign in.");
+  const requireInstallPerson = requireSignedInSession("person_data");
   // `person_data` carries no admin flag, so an install asks the people store about the person who signed in.
   const callerIsInstallAdmin = async (req: unknown): Promise<boolean> => {
     const subject = (req as { readAuthority?: ReadAuthority }).readAuthority?.reader.subjectId;
