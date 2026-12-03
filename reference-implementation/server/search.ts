@@ -64,6 +64,7 @@ import {
 } from "./connector-manifest-write-fence.ts";
 import { assertGrantedManifestReadAuthority, assertOwnerSearchFilterAuthority } from "./manifest-read-authority.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-auth.ts";
+import { fingerprintSearchFields } from "./search-field-fingerprint.ts";
 import {
   postgresLexicalCandidateLimit,
   postgresLexicalIndexCountByStream,
@@ -768,7 +769,7 @@ export async function computeLexicalFields({
   if (
     declaredFields !== undefined &&
     manifest &&
-    fingerprintLexicalFields(declared) !== fingerprintLexicalFields(storedFields ?? [])
+    fingerprintSearchFields(declared) !== fingerprintSearchFields(storedFields ?? [])
   ) {
     throw new Error("lexical manifest changed before input computation");
   }
@@ -819,7 +820,7 @@ export async function applyLexicalFieldsWithClient(
   await postgresLexicalMetaUpsertFingerprintWithClient(client, {
     connectorId,
     connectorInstanceId,
-    fieldsFingerprint: fingerprintLexicalFields(computed.declared),
+    fieldsFingerprint: fingerprintSearchFields(computed.declared),
     stream,
     updatedAt: new Date().toISOString(),
   });
@@ -865,7 +866,7 @@ export function applyLexicalFieldsSync({
     connectorId,
     connectorInstanceId,
     stream,
-    fingerprintLexicalFields(computed.declared),
+    fingerprintSearchFields(computed.declared),
     new Date().toISOString(),
   ]);
 }
@@ -1404,6 +1405,34 @@ function indexLexicalChangesForStream({
       stream,
     });
     if (rows.length === 0) {
+      // Reached after a full page (`recordKey` is set): this empty read proves every row through `after.version`
+      // was read, so the whole version group is complete. The page itself could save only one version below,
+      // because its last version might have continued; save the proven position now, fenced like a page write.
+      if (fullPassFingerprint === null && after.recordKey !== null) {
+        const provenThrough = after.version;
+        await withLexicalBackfillWrite(
+          connectorId,
+          resolvedConnectorInstanceId,
+          generation,
+          mStream,
+          () => {
+            exec(referenceQueries.searchMetaAdvancePosition, [
+              provenThrough,
+              resolvedConnectorInstanceId,
+              stream,
+              provenThrough,
+            ]);
+          },
+          async (client) => {
+            await postgresLexicalMetaAdvancePositionWithClient(client, {
+              connectorInstanceId: resolvedConnectorInstanceId,
+              stream,
+              throughVersion: provenThrough,
+            });
+          },
+          resetEpoch
+        );
+      }
       return { indexedRows: indexed, throughVersion: after.version };
     }
     await maybeLexicalBackfillPhaseForTest("after-page-fetch", {
@@ -1547,23 +1576,6 @@ async function sweepLexicalOrphans({
     }
     after = { field: last.field, recordKey: last.record_key };
   }
-}
-
-/**
- * Stable fingerprint of a declared lexical_fields set. Used by the drift
- * detector to recognize manifest changes that swap field membership without
- * changing field count (e.g. ['title'] -> ['selftext']) — the row-count
- * heuristic alone cannot detect that case because stale rows satisfy the
- * count band.
- *
- * Fingerprint is JSON of the sorted, unique field-name list. v1
- * lexical_fields are always plain ASCII identifiers from the schema, so the
- * JSON encoding is stable and collision-free.
- */
-function fingerprintLexicalFields(declaredFields: readonly string[]): string {
-  const unique = Array.from(new Set(declaredFields));
-  unique.sort();
-  return JSON.stringify(unique);
 }
 
 async function lexicalMetaGetFingerprint({
@@ -1861,7 +1873,7 @@ async function backfillLexicalStream({
     stream,
   });
 
-  const newFingerprint = fingerprintLexicalFields(declaredFields);
+  const newFingerprint = fingerprintSearchFields(declaredFields);
   // The reset generation is read before anything else the pass trusts (saved position,
   // newest version, pages), and every write below re-checks it under the instance lock.
   const resetEpoch = await readLexicalResetEpoch(connectorInstanceId);

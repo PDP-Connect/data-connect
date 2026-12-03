@@ -80,6 +80,7 @@ import { intraOpNumThreadsForWorkLimit, resolveEmbeddingConcurrency } from "./em
 import { LocalTransformerExecutor } from "./local-transformer-executor.ts";
 import { assertGrantedManifestReadAuthority, assertOwnerSearchFilterAuthority } from "./manifest-read-authority.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-auth.ts";
+import { fingerprintSearchFields } from "./search-field-fingerprint.ts";
 import {
   postgresAnySemanticProgressRow,
   postgresCountSemanticRecords,
@@ -2243,7 +2244,7 @@ export async function computeSemanticEntries({
   if (
     declaredFields !== undefined &&
     manifest &&
-    fingerprintSemanticFields(declared) !== fingerprintSemanticFields(storedFields ?? [])
+    fingerprintSearchFields(declared) !== fingerprintSearchFields(storedFields ?? [])
   ) {
     throw new Error("semantic manifest changed before input computation");
   }
@@ -2388,7 +2389,7 @@ export async function applySemanticEntriesWithClient(
       connectorInstanceId,
       dimensions: computed.frozenBackend.dimensions(),
       distanceMetric: computed.frozenBackend.distanceMetric(),
-      fieldsFingerprint: fingerprintSemanticFields(computed.declared),
+      fieldsFingerprint: fingerprintSearchFields(computed.declared),
       modelId: computed.frozenBackendIdentity,
       stream,
     });
@@ -2485,7 +2486,7 @@ export function applySemanticEntriesSync({
       connectorInstanceId,
       connectorId,
       stream,
-      fingerprintSemanticFields(computed.declared),
+      fingerprintSearchFields(computed.declared),
       backendStorageIdentity(activeBackend),
       activeBackend.dimensions(),
       activeBackend.distanceMetric(),
@@ -2571,12 +2572,6 @@ export async function semanticIndexDeleteByConnectorStream({
 
 // ─── Drift-detect + backfill ───────────────────────────────────────────────
 
-function fingerprintSemanticFields(declaredFields: readonly string[]): string {
-  const unique = Array.from(new Set(declaredFields));
-  unique.sort();
-  return JSON.stringify(unique);
-}
-
 function semanticIdentityMatches(
   row: SemanticDbRow | null,
   {
@@ -2625,6 +2620,34 @@ export function backendStorageIdentity(b: SemanticEmbeddingBackend): string {
     parts.push(`dtype=${b.dtype()}`);
   }
   return parts.join(";");
+}
+
+/**
+ * Streams whose stored index identity (model, dimensions, metric, profile, dtype) differs from the configured
+ * backend. Reads only the identity columns of `semantic_search_meta` rows the caller already selected, never records.
+ * Empty when no backend is configured: with nothing to compare against, nothing is behind.
+ */
+export function semanticStreamsBehindBackend(
+  rows: readonly {
+    readonly stream: string;
+    readonly model_id: string;
+    readonly dimensions: number | string;
+    readonly distance_metric: string;
+  }[]
+): string[] {
+  if (!backend) return [];
+  const identity = backendStorageIdentity(backend);
+  const dimensions = backend.dimensions();
+  const metric = backend.distanceMetric();
+  return [
+    ...new Set(
+      rows
+        .filter(
+          (row) => row.model_id !== identity || Number(row.dimensions) !== dimensions || row.distance_metric !== metric
+        )
+        .map((row) => row.stream)
+    ),
+  ];
 }
 
 async function buildSemanticIndexEntries(
@@ -4168,7 +4191,7 @@ async function backfillSemanticManifestStream({
     recordsTotal: null,
     stream,
   });
-  const newFingerprint = fingerprintSemanticFields(declaredFields);
+  const newFingerprint = fingerprintSearchFields(declaredFields);
   const connectorInstanceIds = [fencedConnectorInstanceId];
   await runSequential(
     connectorInstanceIds.filter((id) => id === fencedConnectorInstanceId),
@@ -4333,7 +4356,7 @@ async function backfillSemanticIndexForConnectorInstance({
           currentIdentity: {
             dimensions: currentDims,
             distanceMetric: currentMetric,
-            fieldsFingerprint: fingerprintSemanticFields(mStream.query?.search?.semantic_fields ?? []),
+            fieldsFingerprint: fingerprintSearchFields(mStream.query?.search?.semantic_fields ?? []),
             modelId: currentModel,
           },
           currentMetric,
