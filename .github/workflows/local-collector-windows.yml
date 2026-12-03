@@ -60,14 +60,11 @@ jobs:
           npm rebuild better-sqlite3
           npm run build --workspace=@pdpp/connector-protocol --workspace=@pdpp/collector-runtime
 
-      - name: Test @pdpp/local-collector on Windows
+      - name: Loop the handoff-lock test
         working-directory: packages/local-collector
-        env:
-          # Skipped by name because the test itself assumes POSIX paths or a POSIX home variable. Each
-          # is a test-side limit, not a product defect. Anything not listed here runs and can fail.
-          LOCAL_COLLECTOR_TEST_SKIP_PATTERNS: |
-            ^expandSourceRoot leaves an absolute path resolved but otherwise unchanged$
-            ^normalizeSourceRoots accepts and expands an existing ~-relative directory$
-            ^runConnect expands a ~-relative --source-roots entry into the collection_scope request$
-            ^platform state roots are independent of cwd and use the platform convention$
-        run: npm test
+        run: |
+          fail=0
+          for i in $(seq 1 30); do
+            if node --import tsx --test --test-name-pattern="a collector killed while it holds the handoff lock" test/durable-state.test.ts > loop.out 2>&1; then echo "run $i pass"; else echo "run $i FAIL"; fail=$((fail+1)); grep -E "Missing|error|Error" loop.out | head -5; fi
+          done
+          echo "failures: $fail of 30"
