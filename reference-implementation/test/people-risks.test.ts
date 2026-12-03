@@ -1529,7 +1529,13 @@ test("the device pages list only the signed-in person's devices and sources", as
 	}
 });
 
-test("a member's computer, sources, records, syncs and heartbeats are visible to no one else, not even the admin", async () => {
+let memberComputerSetup: ReturnType<typeof buildMemberComputer> | null = null;
+/** One member's computer with a heartbeat, a record and a sync, and the two people who must not see any of it. Built once. */
+function memberComputerFixture() {
+	memberComputerSetup ??= buildMemberComputer();
+	return memberComputerSetup;
+}
+async function buildMemberComputer() {
 	const member = B();
 	const computer = member.collector;
 	// The member's computer: a heartbeat from the device, a record on its source, and a finished sync.
@@ -1569,6 +1575,11 @@ test("a member's computer, sources, records, syncs and heartbeats are visible to
 	const day = (offsetDays: number) => new Date(Date.now() + offsetDays * 86_400_000).toISOString().slice(0, 10);
 	const history = `first=${day(-1)}&last=${day(1)}&offset=0`;
 	const markers = [computer.deviceId, computer.sourceInstanceId, computer.connectorInstanceId, "laptop-b", recordId, runId];
+	return { member, computer, codexId, recordId, runId, readers, day, history, markers };
+}
+
+test("a member's computer, sources, records, syncs and heartbeats are visible to no one else, not even the admin", async () => {
+	const { member, computer, codexId, recordId, runId, readers, day, history, markers } = await memberComputerFixture();
 	const listings = [
 		"/_ref/device-exporters", "/_ref/device-exporters/diagnostics", "/_ref/device-exporters/source-instances",
 		"/_ref/connections", "/_ref/connectors?limit=100", `/_ref/sync-history?${history}`, "/_ref/runs", "/_ref/traces", "/_ref/schedules",
@@ -1620,6 +1631,45 @@ test("a member's computer, sources, records, syncs and heartbeats are visible to
 		if (state.status < 400) leaks.push(`${reader.name} read the computer's sync state (${state.status})`);
 	}
 	assert.deepEqual(leaks, []);
+});
+
+test("the device list shows a member's computer to no one else", async () => {
+	const { member, computer, readers, markers } = await memberComputerFixture();
+	const own = await fetch(`${world.asUrl}/_ref/device-exporters`, { headers: { Accept: "application/json", Cookie: member.sessionCookie } });
+	assert.equal(own.status, 200, "control: the member reads the device list");
+	assert.ok((await own.text()).includes(computer.deviceId), "control: the member's own list names their computer");
+	for (const reader of readers) {
+		const reply = await fetch(`${world.asUrl}/_ref/device-exporters`, { headers: { Accept: "application/json", Cookie: reader.cookie } });
+		assert.equal(reply.status, 200, `${reader.name} can ask the device list`);
+		const text = await reply.text();
+		assert.deepEqual(markers.filter((marker) => text.includes(marker)), [], `${reader.name} must not see the member's computer, sources, sync or record in the device list`);
+	}
+});
+
+test("the device diagnostics show a member's computer and heartbeat to no one else", async () => {
+	const { member, computer, readers, markers } = await memberComputerFixture();
+	const own = await fetch(`${world.asUrl}/_ref/device-exporters/diagnostics`, { headers: { Accept: "application/json", Cookie: member.sessionCookie } });
+	assert.equal(own.status, 200, "control: the member reads the device diagnostics");
+	assert.ok((await own.text()).includes(computer.deviceId), "control: the member's own list names their computer");
+	for (const reader of readers) {
+		const reply = await fetch(`${world.asUrl}/_ref/device-exporters/diagnostics`, { headers: { Accept: "application/json", Cookie: reader.cookie } });
+		assert.equal(reply.status, 200, `${reader.name} can ask the device diagnostics`);
+		const text = await reply.text();
+		assert.deepEqual(markers.filter((marker) => text.includes(marker)), [], `${reader.name} must not see the member's computer, sources, sync or record in the device diagnostics`);
+	}
+});
+
+test("the source-instance list shows a member's sources to no one else", async () => {
+	const { member, computer, readers, markers } = await memberComputerFixture();
+	const own = await fetch(`${world.asUrl}/_ref/device-exporters/source-instances`, { headers: { Accept: "application/json", Cookie: member.sessionCookie } });
+	assert.equal(own.status, 200, "control: the member reads the source-instance list");
+	assert.ok((await own.text()).includes(computer.deviceId), "control: the member's own list names their computer");
+	for (const reader of readers) {
+		const reply = await fetch(`${world.asUrl}/_ref/device-exporters/source-instances`, { headers: { Accept: "application/json", Cookie: reader.cookie } });
+		assert.equal(reply.status, 200, `${reader.name} can ask the source-instance list`);
+		const text = await reply.text();
+		assert.deepEqual(markers.filter((marker) => text.includes(marker)), [], `${reader.name} must not see the member's computer, sources, sync or record in the source-instance list`);
+	}
 });
 
 test("an enrollment code made by one member cannot be redeemed under another member's sign-in", async () => {

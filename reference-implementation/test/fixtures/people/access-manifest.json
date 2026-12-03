@@ -333,10 +333,13 @@
 		},
 		"AS GET /_ref/device-exporters": {
 			"class": "person",
-			"evidence": "replayed",
-			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
-			"result": "claimed_not_tested",
-			"status": 200,
+			"evidence": "isolation",
+			"reason": "The list is built from the caller's own devices and connections; a member's computer, sources and heartbeat appear to no other person, the admin included.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the device list shows a member's computer to no one else"
+			},
 			"readAuthority": "pending:S2"
 		},
 		"AS GET /_ref/device-exporters/:deviceId/source-instances/:sourceInstanceId/state": {
@@ -349,18 +352,24 @@
 		},
 		"AS GET /_ref/device-exporters/diagnostics": {
 			"class": "person",
-			"evidence": "replayed",
-			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
-			"result": "claimed_not_tested",
-			"status": 200,
+			"evidence": "isolation",
+			"reason": "The list is built from the caller's own devices and connections; a member's computer, sources and heartbeat appear to no other person, the admin included.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the device diagnostics show a member's computer and heartbeat to no one else"
+			},
 			"readAuthority": "pending:S2"
 		},
 		"AS GET /_ref/device-exporters/source-instances": {
 			"class": "person",
-			"evidence": "replayed",
-			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
-			"result": "claimed_not_tested",
-			"status": 200,
+			"evidence": "isolation",
+			"reason": "The list is built from the caller's own devices and connections; a member's computer, sources and heartbeat appear to no other person, the admin included.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-risks.test.ts",
+				"name": "the source-instance list shows a member's sources to no one else"
+			},
 			"readAuthority": "pending:S2"
 		},
 		"AS GET /_ref/event-subscriptions": {
