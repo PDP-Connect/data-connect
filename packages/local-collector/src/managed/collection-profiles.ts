@@ -76,7 +76,7 @@ export interface EnsureCollectionProfileOptions {
   readonly pin: CollectionProfilePin;
   /** The install store. Must not contain `durableRoot`, and must not be inside it. */
   readonly installRoot: string;
-  /** Where collected data accumulates (the durable outbox directory). */
+  /** Where collected data accumulates (the folder where saved uploads wait to be sent). */
   readonly durableRoot: string;
   /** Test seam. Defaults to the pinned `@opendatalabs/data-connectors-tools` installer core. */
   readonly loadCore?: () => Promise<CollectionProfileInstallerCore>;
