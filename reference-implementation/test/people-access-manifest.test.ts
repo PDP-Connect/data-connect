@@ -121,6 +121,13 @@ const manifest = JSON.parse(
  * entry, or turning one into something else, changes these counts and fails
  * `the reviewed red budget holds` until a reviewer changes the numbers here.
  */
+/** The tests that prove a console request carries only its own person's bearer: in turn, while another person's bearer is being issued, and from the kept bearer. */
+const CONSOLE_BEARER_TESTS = [
+	"the console hands each person's request their own bearer when two people alternate",
+	"the console hands B's request B's own bearer when B arrives while A's bearer is still being issued",
+	"the console hands each person their own bearer when both arrive together after A's bearer is already kept",
+];
+
 const RED_BUDGET = { conflict: 0, known_red: 86, needs_decision: 0 };
 
 /**
@@ -695,7 +702,8 @@ test("a green entry names a test that asserts a request to its route", () => {
 		if (
 			key.startsWith("console ") &&
 			named.file === "test/people-risks.test.ts" &&
-			text.includes(`test("${named.name}"`)
+			CONSOLE_BEARER_TESTS.every((name) => text.includes(`test("${name}"`)) &&
+			CONSOLE_BEARER_TESTS.includes(named.name)
 		) {
 			continue;
 		}

@@ -631,8 +631,111 @@ test("the console hands each person's request their own bearer when two people a
 		const reply = await fetch(`${world.rsUrl}/v1/owner/connections`, { headers: { Accept: "application/json", Authorization: `Bearer ${bearer}` } });
 		const text = await reply.text();
 		assert.equal(reply.status, 200, `control: round ${round}, ${who}'s bearer reads connections`);
-		assert.ok(text.includes(person.connectionId), `round ${round}: ${who}'s request must carry ${who}'s bearer, which reads ${who}'s connection`);
 		assert.ok(!text.includes(other.connectionId), `round ${round}: ${who}'s request carried ${otherWho}'s bearer and read ${otherWho}'s connection`);
+		assert.ok(text.includes(person.connectionId), `round ${round}: ${who}'s request must carry ${who}'s bearer, which reads ${who}'s connection`);
+	}
+});
+
+/** Reads the caller's own connections with the bearer the console hands this request. Returns what the bearer is, and what it reads. */
+async function consoleReadsConnections(who: "A" | "B"): Promise<{ who: "A" | "B"; bearer: string; text: string }> {
+	const bearer = await consoleHarness.asRequest(who, () => consoleHarness.ownerToken.getOwnerToken());
+	const reply = await fetch(`${world.rsUrl}/v1/owner/connections`, { headers: { Accept: "application/json", Authorization: `Bearer ${bearer}` } });
+	const text = await reply.text();
+	assert.equal(reply.status, 200, `control: ${who}'s bearer reads connections`);
+	return { who, bearer, text };
+}
+
+function assertReadsOwnConnectionOnly(read: { who: "A" | "B"; text: string }, label: string): void {
+	const [own, other] = read.who === "A" ? [A(), B()] : [B(), A()];
+	const otherWho = read.who === "A" ? "B" : "A";
+	assert.ok(!read.text.includes(other.connectionId), `${label}: ${read.who}'s request carried ${otherWho}'s bearer and read ${otherWho}'s connection`);
+	assert.ok(read.text.includes(own.connectionId), `${label}: ${read.who}'s request must carry ${read.who}'s bearer, which reads ${read.who}'s connection`);
+}
+
+test("the console hands B's request B's own bearer when B arrives while A's bearer is still being issued", async () => {
+	consoleHarness.ownerToken.clearOwnerToken();
+	const originalFetch = globalThis.fetch;
+	let releaseA!: () => void;
+	const aMintHeld = new Promise<void>((resolve) => { releaseA = resolve; });
+	let aMintReached!: () => void;
+	const aMintStarted = new Promise<void>((resolve) => { aMintReached = resolve; });
+	let heldOne = false;
+	globalThis.fetch = async (input, init) => {
+		const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+		// Hold only the first bearer issue (A's); B's own issue, if it makes one, goes straight through.
+		if (!heldOne && url.pathname === "/oauth/owner_bearer") {
+			heldOne = true;
+			aMintReached();
+			await aMintHeld;
+		}
+		return originalFetch(input, init);
+	};
+	try {
+		const aRead = consoleReadsConnections("A");
+		await aMintStarted;
+		const bRead = consoleReadsConnections("B");
+		// B's bearer must not wait for A's: if B waits it has joined A's issue. Release A only once B has had its chance.
+		const bFirst = await Promise.race([bRead, new Promise<"waiting">((resolve) => setTimeout(() => resolve("waiting"), 500))]);
+		releaseA();
+		const [a, b] = await Promise.all([aRead, bRead]);
+		assertReadsOwnConnectionOnly(a, "while A's bearer was being issued");
+		assertReadsOwnConnectionOnly(b, "while A's bearer was being issued");
+		assert.notEqual(a.bearer, b.bearer, "A and B must hold different bearers");
+		assert.notEqual(bFirst, "waiting", "B's request waited on A's bearer being issued, so it joined A's issue");
+	} finally {
+		releaseA();
+		globalThis.fetch = originalFetch;
+		consoleHarness.ownerToken.clearOwnerToken();
+	}
+});
+
+test("the console hands each person their own bearer when both arrive together after A's bearer is already kept", async () => {
+	consoleHarness.ownerToken.clearOwnerToken();
+	try {
+		const first = await consoleReadsConnections("A");
+		assertReadsOwnConnectionOnly(first, "A's first request");
+		const together = await Promise.all((["B", "A", "B", "A", "B", "A"] as const).map((who) => consoleReadsConnections(who)));
+		together.forEach((read, index) => assertReadsOwnConnectionOnly(read, `request ${index + 1} of 6, all started together`));
+		const bearers = new Set(together.filter((read) => read.who === "B").map((read) => read.bearer));
+		assert.ok(!bearers.has(first.bearer), "B's requests must not carry the bearer A already holds");
+	} finally {
+		consoleHarness.ownerToken.clearOwnerToken();
+	}
+});
+
+test("the console drops a person's bearer when that session signs out, and a new session for the same person starts from its own", async () => {
+	consoleHarness.ownerToken.clearOwnerToken();
+	const originalFetch = globalThis.fetch;
+	const mints: string[] = [];
+	globalThis.fetch = async (input, init) => {
+		const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+		if (url.pathname === "/oauth/owner_bearer") mints.push(new Headers(init?.headers).get("cookie") ?? "");
+		return originalFetch(input, init);
+	};
+	try {
+		const first = await signInAs(world.asUrl, "ada", OWNER_PASSWORD);
+		const held = (cookie: string) => consoleHarness.asSession(cookie, () => consoleHarness.ownerToken.holdsOwnerTokenForCurrentSession());
+		assert.equal(await held(first), false, "control: a session that has not asked holds no bearer");
+		await consoleHarness.asSession(first, () => consoleHarness.ownerToken.getOwnerToken());
+		assert.equal(await held(first), true, "control: the session holds its bearer once it has asked");
+		assert.deepEqual(mints, [first], "control: the first session issued one bearer, under its own cookie");
+
+		const logout = await fetch(`${world.asUrl}/owner/logout`, { method: "POST", body: "{}", headers: { Accept: "application/json", "Content-Type": "application/json", Cookie: first } });
+		await logout.arrayBuffer();
+		assert.equal(logout.status, 204, "control: the first session signs out");
+		// The signed-out session is presented again (a tab that kept the old cookie): refused, and nothing is kept for it.
+		await assert.rejects(consoleHarness.asSession(first, () => consoleHarness.ownerToken.getOwnerToken()), "the signed-out session is not handed a bearer");
+		assert.equal(await held(first), false, "the signed-out session's bearer is no longer held");
+
+		const second = await signInAs(world.asUrl, "ada", OWNER_PASSWORD);
+		assert.notEqual(second, first, "control: signing in again is a new session");
+		const bearer = await consoleHarness.asSession(second, () => consoleHarness.ownerToken.getOwnerToken());
+		assert.deepEqual(mints, [first, second], "the new session issued its own bearer; it did not reuse the signed-out session's");
+		const read = await fetch(`${world.rsUrl}/v1/owner/connections`, { headers: { Accept: "application/json", Authorization: `Bearer ${bearer}` } });
+		assert.ok((await read.text()).includes(A().connectionId), "control: the new session's bearer reads A's connections");
+	} finally {
+		globalThis.fetch = originalFetch;
+		consoleHarness.ownerToken.clearOwnerToken();
 	}
 });
 

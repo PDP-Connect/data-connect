@@ -84,6 +84,8 @@ const CONSOLE_LIB = new URL(
 export interface ConsoleHarness {
 	/** Run `fn` as one browser request that carries `person`'s session cookie. */
 	asRequest<T>(person: PersonId, fn: () => Promise<T>): Promise<T>;
+	/** Run `fn` as one browser request that carries this session cookie (`name=value`), for a session the test signed in itself. */
+	asSession<T>(cookie: string, fn: () => Promise<T>): Promise<T>;
 	bootstrap: OperatorBootstrapModule;
 	ownerToken: OwnerTokenModule;
 	exportRecoveryKitAction: (password: string) => Promise<{ ok: boolean; code?: string; message?: string }>;
@@ -118,6 +120,7 @@ export interface OperatorBootstrapModule {
 export interface OwnerTokenModule {
 	clearOwnerToken(): void;
 	getOwnerToken(force?: boolean): Promise<string>;
+	holdsOwnerTokenForCurrentSession(): Promise<boolean>;
 }
 
 export async function startConsoleHarness(
@@ -137,6 +140,7 @@ export async function startConsoleHarness(
 		exportRecoveryKitAction: action.exportRecoveryKitAction,
 		asRequest: (person, fn) =>
 			scope.run({ cookie: world.people[person].sessionCookie }, fn),
+		asSession: (cookie, fn) => scope.run({ cookie }, fn),
 		bootstrap,
 		ownerToken,
 	};

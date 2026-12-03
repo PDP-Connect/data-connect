@@ -317,7 +317,9 @@ const admitCurrentOwnerRequest = cache(async (): Promise<void> => {
   if (await readDashboardOwnerSession()) {
     return;
   }
-    await redirectToOwnerLogin();
+  // The AS no longer recognizes this session (signed out, revoked or expired). Do not keep a bearer for it.
+  await forgetCurrentSessionToken();
+  await redirectToOwnerLogin();
 });
 
 export async function getOwnerToken(force = false): Promise<string> {
@@ -353,4 +355,15 @@ export async function getOwnerToken(force = false): Promise<string> {
 
 export function clearOwnerToken(): void {
   cachedTokens.clear();
+}
+
+async function forgetCurrentSessionToken(): Promise<void> {
+  const key = await sessionCacheKey();
+  cachedTokens.delete(key);
+  inFlightMints.delete(key);
+}
+
+/** Whether the console is holding a bearer for the current request's session. Read-only; for tests and diagnostics. */
+export async function holdsOwnerTokenForCurrentSession(): Promise<boolean> {
+  return cachedTokens.has(await sessionCacheKey());
 }
