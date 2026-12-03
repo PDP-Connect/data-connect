@@ -19,6 +19,8 @@ export interface SyncEntry {
   id: string | null; history_id: string; connection_id: string; connector_id: string;
   at: string; started_at: string; completed_at: string | null; outcome: SyncOutcome;
   records: number; trigger: string | null; cause: string | null;
+  /** The person reading is the person whose connection ran: only that person is told "You stopped it". */
+  viewer_is_run_owner?: boolean;
   evidence?: SyncEvidence; missing?: SyncMissing[];
 }
 export type SyncHistory = HistoryList<SyncDay, "days"> | HistoryList<SyncEntry, "syncs">;
@@ -67,12 +69,13 @@ export async function readSyncHistory(input: SyncHistoryInput, backend: HistoryB
       where += ` AND (${time} < ? OR (${time} = ? AND id < ?))`;
       values.push(cursor[0], cursor[0], cursor[1]);
     }
-    const rows = await historyRows<SyncEntry & { raw_error: string | null; connector_error: unknown; gaps: unknown }>(`SELECT run_id AS id, CAST(id AS TEXT) AS history_id,
+    const rows = await historyRows<Omit<SyncEntry, "viewer_is_run_owner"> & { raw_error: string | null; connector_error: unknown; gaps: unknown; owns_run: number | string }>(`SELECT run_id AS id, CAST(id AS TEXT) AS history_id,
       connector_instance_id AS connection_id, connector_id, ${time} AS at, started_at, completed_at,
       ${outcome} AS outcome, records_emitted AS records, trigger_kind AS trigger,
-      coalesce(failure_reason, terminal_reason, error) AS cause, error AS raw_error, connector_error_json AS connector_error, known_gaps_json AS gaps FROM run_history
-      WHERE ${where} ORDER BY ${time} DESC, id DESC LIMIT ?`, [...values, limit + 1], backend, query);
-    const entries = rows.map(({ raw_error, connector_error, gaps, ...row }) => ({ ...row,
+      coalesce(failure_reason, terminal_reason, error) AS cause, error AS raw_error, connector_error_json AS connector_error, known_gaps_json AS gaps,
+      CASE WHEN (SELECT owner_subject_id FROM connector_instances WHERE connector_instances.connector_instance_id = run_history.connector_instance_id) = ? THEN 1 ELSE 0 END AS owns_run FROM run_history
+      WHERE ${where} ORDER BY ${time} DESC, id DESC LIMIT ?`, [input.subject_id, ...values, limit + 1], backend, query);
+    const entries = rows.map(({ raw_error, connector_error, gaps, owns_run, ...row }) => ({ ...row, viewer_is_run_owner: Number(owns_run) === 1,
       evidence: { reason: row.cause, error: raw_error, connector_error: parsed(connector_error) }, missing: syncMissing(gaps) }));
     return historyPage(entries, limit, "syncs", (row) => Buffer.from(JSON.stringify([row.at, row.history_id])).toString("base64url"));
   }

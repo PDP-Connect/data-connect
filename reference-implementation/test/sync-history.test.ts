@@ -73,6 +73,7 @@ async function check(backend: "sqlite" | "postgres") {
   assert.equal(detail.has_more, true);
   if (detail.mode !== "syncs") throw new Error("wrong response");
   assert.deepEqual(detail.data.map((row) => row.outcome), ["could_not_start", "could_not_start"]);
+  assert.ok(detail.data.every((row) => row.viewer_is_run_owner === true), "the owner's own syncs are marked as theirs");
   const next = await readSyncHistory({ ...input, day: input.first, connection_id: "mail_account", limit: 2, ...(detail.next_cursor ? { cursor: detail.next_cursor } : {}) }, backend);
   assert.equal(next.mode, "syncs");
   if (next.mode !== "syncs") throw new Error("wrong response");

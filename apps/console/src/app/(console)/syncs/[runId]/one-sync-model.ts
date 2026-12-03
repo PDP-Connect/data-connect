@@ -17,6 +17,8 @@ export interface OneSyncModel {
   total: number | null; kinds: { kind: string; count: number }[] | null;
   missing: { name: string; canRetry: boolean }[];
   assistance: CurrentRunAssistance | null; retryHref: string | null;
+  /** False when someone else's connection ran: the page then says "This sync was stopped", not "You stopped this". */
+  viewerIsRunOwner?: boolean;
 }
 export function durationWords(started: string | null, completed: string | null): string | null {
   if (!(started && completed)) { return null; }

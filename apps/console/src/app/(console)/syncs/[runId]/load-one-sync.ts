@@ -12,6 +12,7 @@ import { setupHref } from "../../connect/status/[connectionId]/connect-status-li
 import { resolveRunConnectionId } from "./run-detail-labels.ts";
 import { getCollectedKinds, getCollectionTerminalEvent } from "./collected-kinds.ts";
 import { isRunHandleActive } from "./run-terminal-status.ts";
+import { viewerOwnsRun } from "../../lib/viewer-owns-run.ts";
 import { oneSyncKindNames, oneSyncPractice, recordKindName, type OneSyncModel } from "./one-sync-model.ts";
 export async function loadOneSync(id: string, params: Record<string,string | undefined>): Promise<{ model: OneSyncModel | null; offset: number }> {
   const offset = await readPersonOffset();
@@ -55,5 +56,7 @@ export async function loadOneSync(id: string, params: Record<string,string | und
     trigger: persisted?.trigger ?? null, total: persisted?.records ?? (kinds ? kinds.reduce((n,k)=>n+k.count,0) : null), kinds,
     missing: persisted?.missing?.map(gap=>({name:historyKindName(sources,connection,gap.stream),canRetry:gap.retryable})) ?? gaps.filter(gap => gap.stream).map(gap => ({ name: historyKindName(sources,connection,gap.stream ?? null), canRetry: gap.recovery_hint?.retryable === true })), assistance,
     retryHref: setup ? setupHref(setup) : connection ? `/sources/${encodeURIComponent(connection)}` : null,
+    // The server compares the signed-in person with the connection's person; with no row, the reader is the owner.
+    viewerIsRunOwner: persisted?.viewer_is_run_owner ?? viewerOwnsRun({ isInstanceOwner: true }),
   } };
 }
