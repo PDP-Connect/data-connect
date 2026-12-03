@@ -165,7 +165,14 @@ export async function seedScene(scene: Scene, stack: Stack, context: BrowserCont
     )
     for (const entry of entries) {
       const key = registryKey(manifests.get(entry.connector)!)
-      const result = await (await owner()).send("POST", "/v1/owner/connector-install/install", { connector_id: key, digest: artifactDigest(key, entry.installed) })
+      // An install is the admin's own write: their session and the CSRF pair, never the owner bearer.
+      await request.get(`${stack.asUrl}/owner/login`)
+      const csrf = (await context.cookies()).find(cookie => cookie.name === "pdpp_owner_csrf")?.value ?? ""
+      const response = await request.post(`${stack.rsUrl}/v1/owner/connector-install/install`, {
+        data: { connector_id: key, digest: artifactDigest(key, entry.installed) },
+        headers: { "x-pdpp-csrf": csrf },
+      })
+      const result = { body: await response.json().catch(() => null), status: response.status() }
       if (result.status !== 201)
         throw new SceneError("scene", `Installing ${entry.connector}@${entry.installed} failed (${result.status}): ${JSON.stringify(result.body).slice(0, 400)}`, "Check the world's catalogue dial and the server log")
     }
