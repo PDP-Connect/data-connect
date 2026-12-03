@@ -199,7 +199,7 @@ export function TimelineDetailView({
         <TimelineView events={envelope.events} loadMoreHref={loadMoreHref} />
       </Section>
 
-      <Section title="Reference CLI">
+      <Section title="Command line">
         <pre className="pdpp-caption overflow-x-auto rounded-md border border-border/80 bg-muted/30 p-3 font-mono">
           {cliCommand}
         </pre>
@@ -215,7 +215,7 @@ export function TimelineDetailView({
           ) : null;
         })()}
         <p className="pdpp-caption mt-2 text-muted-foreground">
-          The top form requires{" "}
+          The first command needs{" "}
           <a
             className="underline underline-offset-2 hover:text-foreground"
             href="https://www.npmjs.com/package/@pdpp/cli"
@@ -224,9 +224,8 @@ export function TimelineDetailView({
           >
             @pdpp/cli
           </a>{" "}
-          on PATH (or <code className="font-mono">pnpm exec</code> in this monorepo). The bottom form runs without an
-          install via <code className="font-mono">npx</code>. Set{" "}
-          <code className="font-mono">PDPP_OWNER_SESSION_COOKIE</code> when owner auth is enabled.
+          installed. The second runs without installing it. If sign-in is on, set{" "}
+          <code className="font-mono">PDPP_OWNER_SESSION_COOKIE</code>.
         </p>
         <p className="pdpp-caption mt-1 break-all text-muted-foreground">
           raw: <code>{rawUrl}</code>
