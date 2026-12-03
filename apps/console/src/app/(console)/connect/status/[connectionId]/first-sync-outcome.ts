@@ -313,7 +313,8 @@ function failurePresentation(
   }
 
   const cause = resolveSyncCause(
-    { connector_error: facts.connectorError, error: facts.failureReason, reason: status.last_error?.reason },
+    // The run's own typed reason, when it has one, speaks in the typed slot ahead of the status's last error.
+    { connector_error: facts.connectorError, error: facts.failureReason, reason },
     name ?? "the service",
   );
   const repair = cause.needsPerson && status.setup_kind !== "manual_upload" ? repairLabel(status) : null;
