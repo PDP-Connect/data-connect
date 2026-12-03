@@ -18,7 +18,7 @@
  */
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import test from "node:test";
 import {
@@ -396,6 +396,13 @@ test("shared styles use text and color tokens; static inline styles have a named
 			for (const match of rawCssFontSizes(source))
 				offenders.push(`${path}: ${match} (use a shared text role)`);
 		}
+	}
+	// The dev scripts draw JSX outside src; no bracketed font size there either.
+	const scripts = join(SRC, "..", "scripts");
+	for (const name of readdirSync(scripts, { recursive: true }).map(String)) {
+		if (!name.endsWith(".tsx")) continue;
+		for (const match of readFileSync(join(scripts, name), "utf8").matchAll(/\btext-\[[^\]]+\]/g))
+			offenders.push(`scripts/${name}: ${match[0]} (use a shared text role)`);
 	}
 	assert.deepEqual(
 		[...fontExceptionCounts],
