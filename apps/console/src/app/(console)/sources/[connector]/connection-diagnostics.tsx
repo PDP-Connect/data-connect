@@ -877,7 +877,6 @@ function SourceInstanceDiagnostics({ source }: { source: DeviceSourceInstance })
           <span
             className="pdpp-caption text-destructive"
             data-testid="diagnostics-source-error"
-            title={JSON.stringify(source.last_error)}
           >
             Last error: {formatSourceLastError(source.last_error)}
           </span>
@@ -1075,8 +1074,8 @@ function plainCommandCaption(kind: RefActionRemediation["commands"][number]["kin
     case "local_collector_recover_apply": return "Recovers saved data and sends waiting records to DataConnect.";
     case "local_collector_retry_dead_letters_preview": return "Shows which saved records would be sent again and changes nothing.";
     case "local_collector_retry_dead_letters_apply": return "Backs up the saved data and marks failed uploads to be sent again; it does not send them yet.";
-    case "local_collector_run": return "Copies data on this computer and sends waiting records to DataConnect.";
-    case "local_collector_doctor": return "Checks what is blocking this computer and changes nothing.";
+    case "local_collector_run": return "Copies data on the computer that holds this data and sends waiting records to DataConnect.";
+    case "local_collector_doctor": return "Checks what is blocking the computer that holds this data and changes nothing.";
     default: return "Follow this step on the computer that holds the data.";
   }
 }
@@ -1172,7 +1171,7 @@ function OutboxStallRemediationPanel({
       }))
     : [
         {
-          caption: "Checks saved uploads on this computer and changes nothing.",
+          caption: "Checks saved uploads on the computer that holds this data and changes nothing.",
           command: pdppLocalCollectorDoctorCommand(scope),
           label: "1. Diagnose",
         },

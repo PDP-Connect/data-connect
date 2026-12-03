@@ -529,7 +529,7 @@ const BOUND_HOST_LABELS_PREFERS_DISPLAY_NAME = /source\.device_display_name \?\?
 const SOURCE_ERROR_RENDERS_MESSAGE = /Last error: \{formatSourceLastError\(source\.last_error\)\}/;
 const SOURCE_ERROR_FORMATTER_PICKS_MESSAGE = /pick\("message"\) \?\? pick\("reason"\)/;
 const BOUND_HOST_LABELS_NO_DEVICE_ID = /device_id/;
-const SOURCE_ERROR_PRESERVES_TITLE = /title=\{JSON\.stringify\(source\.last_error\)\}/;
+const SOURCE_ERROR_RAW_JSON_TITLE = /title=\{JSON\.stringify\(source\.last_error\)\}/;
 
 test("stalled-outbox remediation panel is threaded the bound host label(s)", async () => {
   const src = await readFile(DIAG_FILE, "utf8");
@@ -552,8 +552,8 @@ test("source last_error renders an inline human message, not just a hidden title
   const src = await readFile(DIAG_FILE, "utf8");
   assert.match(src, SOURCE_ERROR_RENDERS_MESSAGE);
   assert.match(src, SOURCE_ERROR_FORMATTER_PICKS_MESSAGE);
-  // The full object is still preserved in the title for deeper inspection.
-  assert.match(src, SOURCE_ERROR_PRESERVES_TITLE);
+  // The full error object stays out of the hover title; the Raw report fold is its only home.
+  assert.doesNotMatch(src, SOURCE_ERROR_RAW_JSON_TITLE);
 });
 
 test("diagnostics renders a Collection rate block that degrades to an explicit unknown", async () => {

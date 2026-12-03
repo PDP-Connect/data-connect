@@ -1126,7 +1126,7 @@ export function derivePrimaryRowAction(input: {
 }
 
 export interface CollectionRateReadout {
-  /** "last backed off to Xms (reason)" or null when no back-off has fired. */
+  /** Plain sentence plus a labelled code, or null when the request rate was never lowered. */
   backoffLabel: string | null;
   /** "ceiling N/min" sub-line. */
   ceilingLabel: string;
@@ -1162,7 +1162,7 @@ export function formatCollectionRateReadout(
     typeof backoff.at_interval_ms === "number" &&
     Number.isFinite(backoff.at_interval_ms) &&
     typeof backoff.reason === "string"
-      ? `last backed off to ${backoff.at_interval_ms.toLocaleString()}ms (${backoff.reason})`
+      ? `DataConnect slowed down its requests to this source after it pushed back. Code: ${backoff.reason}`
       : null;
   return {
     backoffLabel,

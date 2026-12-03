@@ -58,3 +58,6 @@ export function enumLabel(value: unknown): string | null {
   const key = typeof value === "boolean" ? String(value) : typeof value === "string" ? value.trim() : "";
   return key && Object.hasOwn(ENUM_LABELS, key) ? ENUM_LABELS[key]! : null;
 }
+
+/** Shown beside a labelled code when a value has no name here yet. Identical in every technical-words PR. */
+export const UNKNOWN_VALUE_SENTENCE = "DataConnect doesn't have a name for this value yet.";
