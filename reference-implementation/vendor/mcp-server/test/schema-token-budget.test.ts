@@ -44,7 +44,7 @@ interface CompactViewModule {
 }
 
 const { projectSchemaCompactView, projectSchemaStreamScope, schemaSourceOptions } = (await import(
-  "../../../operations/rs-schema-get/compact-view.ts"
+  "../../../reference-implementation/operations/rs-schema-get/compact-view.ts"
 )) as CompactViewModule;
 
 function mcpCompactSchemaExpected(schema: unknown, opts?: unknown): unknown {
