@@ -44,6 +44,7 @@ import {
 } from "./connector-summary-evidence-engine.ts";
 import type { ConnectorSummaryReconcileObservation } from "./connector-summary-reconcile-observability.ts";
 import { getDb } from "./db.ts";
+import { evidenceGenerationBehind } from "./evidence-generation-lag.ts";
 import { isPostgresStorageBackend, PostgresStatementTimeoutError, postgresQuery } from "./postgres-storage.ts";
 import type { ConnectorMaintenanceCursorLease } from "./stores/connector-maintenance-cursor-store.ts";
 
@@ -873,7 +874,7 @@ function recountPendingSince(row: Row): string | null {
   if (instanceGeneration === undefined || instanceGeneration === null) {
     return null;
   }
-  if (Number(row.manifest_generation ?? 0) >= Number(instanceGeneration)) {
+  if (!evidenceGenerationBehind(row.manifest_generation, instanceGeneration)) {
     return null;
   }
   const markedAt = row.recount_marked_at || row.computed_at || row.instance_updated_at;

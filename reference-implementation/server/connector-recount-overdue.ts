@@ -7,7 +7,8 @@
  * after its mark means the repair is not completing, and the source page keeps telling the person the count is
  * being refreshed.
  *
- * "Pending" is the same fact the summary read uses (`recountPendingSince` in `connector-summary-read-model.ts`): the
+ * "Pending" is the same fact the summary read uses (`recountPendingSince` in `connector-summary-read-model.ts`) and the
+ * post-update repair plan uses (`evidence-generation-lag.ts`, one definition): the
  * row's `manifest_generation` is behind the connection's. The mark time (`recount_marked_at`) only gives the age;
  * a row with no mark and no computed time is aged from the connection's own `updated_at`, so it never hides. A
  * connection with no evidence row at all counts as pending too: the sweep writes that row within a few ticks, and
@@ -16,6 +17,7 @@
  */
 
 import { getDb } from "./db.ts";
+import { EVIDENCE_LAGS_SQL } from "./evidence-generation-lag.ts";
 import { isPostgresStorageBackend, postgresQuery } from "./postgres-storage.ts";
 
 /**
@@ -83,7 +85,7 @@ export async function readOverdueRecounts(
            FROM connector_instances AS instance
            LEFT JOIN connector_summary_evidence AS evidence
              ON evidence.connector_instance_id = instance.connector_instance_id
-          WHERE (evidence.connector_instance_id IS NULL OR evidence.manifest_generation < instance.manifest_generation)
+          WHERE ${EVIDENCE_LAGS_SQL}
             AND COALESCE(evidence.recount_marked_at, evidence.computed_at, instance.updated_at) < $1${
 							after
 								? ` AND (COALESCE(evidence.recount_marked_at, evidence.computed_at, instance.updated_at), instance.connector_instance_id) > ($3, $4)`
@@ -104,7 +106,7 @@ export async function readOverdueRecounts(
            FROM connector_instances AS instance
            LEFT JOIN connector_summary_evidence AS evidence
              ON evidence.connector_instance_id = instance.connector_instance_id
-          WHERE (evidence.connector_instance_id IS NULL OR evidence.manifest_generation < instance.manifest_generation)
+          WHERE ${EVIDENCE_LAGS_SQL}
             AND COALESCE(evidence.recount_marked_at, evidence.computed_at, instance.updated_at) < ?${
 							after
 								? ` AND (COALESCE(evidence.recount_marked_at, evidence.computed_at, instance.updated_at), instance.connector_instance_id) > (?, ?)`
