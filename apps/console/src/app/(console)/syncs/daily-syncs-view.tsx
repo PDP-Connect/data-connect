@@ -9,12 +9,13 @@ import { ListPage } from "../components/page-kinds.tsx";
 import { EmptyRows, Row, RowGroup } from "../components/row.tsx";
 import { StateMark } from "../components/state-mark.tsx";
 import Link from "next/link";
-import { copiedRecords, resolveSyncCause } from "../lib/sync-cause.ts";
+import { resolveSyncCause } from "../lib/sync-cause.ts";
 import { AppendHistory, type HistoryPageChunk } from "../history/append-history.tsx";
 import { HistoryFilters } from "../history/history-filters.tsx";
 import { personDay } from "../history/day-cut.ts";
 import type { CurrentSyncDay } from "./current-source-state.ts";
 import type { SyncDay } from "../lib/ref-client.ts";
+import { runCountPhrase } from "./[runId]/one-sync-model.ts";
 import { ConnectorMark } from "../components/connector-mark.tsx";
 import { dayLabel, startedAgo, historyHref, historyTime, visibleDays } from "../history/day-cut.ts";
 import { historyKindName, sourceName, type HistorySource } from "../history/source-names.ts";
@@ -42,7 +43,9 @@ export function syncDaySentence(row: CurrentSyncDay, name: string, missingNames:
   }
   const checked = row.ran === 1 ? row.manual === 1 ? "You started it" : "Checked once" : `Checked ${row.ran.toLocaleString("en-US")} times`;
   const incomplete = row.failed+row.stopped+row.interrupted;
-  return `${checked} · ${copiedRecords(row.records)}${incomplete ? ` · ${incomplete.toLocaleString("en-US")} did not finish` : ""}${row.could_not_start ? ` · ${row.could_not_start.toLocaleString("en-US")} could not start` : ""}${missing}${currentPart}`;
+  // The total includes cut-off runs, so it is a floor; with no count reported there is nothing true to say.
+  const count = row.interrupted > 0 && row.records === 0 ? "" : ` · ${runCountPhrase(row.interrupted > 0 ? "interrupted" : "finished", row.records)}`;
+  return `${checked}${count}${incomplete ? ` · ${incomplete.toLocaleString("en-US")} did not finish` : ""}${row.could_not_start ? ` · ${row.could_not_start.toLocaleString("en-US")} could not start` : ""}${missing}${currentPart}`;
 }
 /** The current step button belongs under the newest sync of a source, and only when that sync failed. */
 export function currentActionShown(row: CurrentSyncDay): boolean {
