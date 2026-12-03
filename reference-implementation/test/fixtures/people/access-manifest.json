@@ -1541,9 +1541,13 @@
 		},
 		"AS POST /owner/people/leave": {
 			"class": "person",
-			"evidence": "test",
-			"result": "claimed_not_tested",
-			"reason": "Deletes the current signed-in person. Concurrent self-deletion and the last-admin refusal are tested in people-lifecycle.test.ts.",
+			"evidence": "isolation",
+			"reason": "Removes the signed-in person only: a member's leave signs out that member, leaves the admin and another member signed in, and the only admin is refused (409).",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-claimed-routes.test.ts",
+				"name": "a member leaving removes only that member: the admin and another member stay signed in, and the only admin is refused"
+			},
 			"readAuthority": "pending:S3"
 		},
 		"AS POST /owner/recover": {
