@@ -85,7 +85,9 @@ const outward = <ArrowUpRight aria-hidden="true" className="rr-g-row__chevron" /
 
 export function Row(props: RowProps) {
   const { name, second, oneLine, mark, href, showChevron = true, external, add, onClick, tone, children, id, label, expanded, htmlFor, submit, testId, disabled, time, action, control } = props;
-  const pressable = Boolean(href || onClick || submit);
+  // A disabled row with a link is not a link: it is drawn as a plain row, marked unavailable.
+  const linkDisabled = Boolean(disabled && href);
+  const pressable = Boolean((href && !linkDisabled) || onClick || submit);
   const independentTrail = pressable && !add && !time ? action ?? control : null;
   const trail = add || independentTrail ? null : time ? <span className="rr-g-row__time">{time}</span> : action ?? control ?? (external ? outward : pressable && showChevron ? chevron : null);
   const common = {
@@ -96,18 +98,19 @@ export function Row(props: RowProps) {
     "data-testid": testId,
     "data-tone": tone,
     "aria-current": props["aria-current"],
+    "aria-disabled": linkDisabled ? true : undefined,
   };
   const inner = <Inner mark={mark} name={add ? <>+ {name}</> : name} second={second} trail={trail} />;
   // The row keeps one place in the tree whether or not something is open under it, so a press
   // that opens it does not remount the row (and the pressed control keeps its focus).
   let row: ReactNode;
-  if (href && external) {
+  if (href && !linkDisabled && external) {
     row = (
       <a {...common} href={href} id={id}>
         {inner}
       </a>
     );
-  } else if (href) {
+  } else if (href && !linkDisabled) {
     row = (
       <Link {...common} href={href} id={id} prefetch={props.prefetch} scroll={props.scroll}>
         {inner}

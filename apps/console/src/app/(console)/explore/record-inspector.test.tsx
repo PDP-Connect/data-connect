@@ -144,3 +144,40 @@ test("record errors offer a concrete next step without an absent retry control",
   const html = renderToStaticMarkup(createElement(RecordInspector, { record: { ...RECORD, error: "offline" } }));
   assert.match(html, /Reload this page to try again/);
 });
+
+const HIDDEN_RECORD: ExplorerPeekData = {
+  ...RECORD,
+  bodyJson: JSON.stringify({
+    account_id: "acct-SECRET-77",
+    conversation_id: "conversation-42",
+    subject: "Re: lunch",
+  }),
+  fields: [
+    { name: "subject", state: "visible", type: "string", valueJson: '"Re: lunch"' },
+    { name: "account_id", state: "visible", type: "string", valueJson: '"acct-SECRET-77"' },
+    { name: "conversation_id", state: "visible", type: "string", valueJson: '"conversation-42"' },
+  ],
+};
+
+test("a field the page asked to hide appears nowhere in the inspector, and a visible identifier still shows", () => {
+  Object.assign(globalThis, { React: { createElement } });
+  const markup = renderToStaticMarkup(
+    createElement(RecordInspector, { hiddenBodyFields: ["account_id"], record: HIDDEN_RECORD })
+  );
+  assert.doesNotMatch(markup, /acct-SECRET-77/);
+  assert.doesNotMatch(markup, /account_id|Account id/);
+  assert.match(markup, /conversation-42/);
+});
+
+test("a withheld identifier field shows no value in the inspector", () => {
+  Object.assign(globalThis, { React: { createElement } });
+  const withheld: ExplorerPeekData = {
+    ...HIDDEN_RECORD,
+    fields: HIDDEN_RECORD.fields.map((field) =>
+      field.name === "account_id" ? { name: field.name, state: "withheld", type: "string", valueJson: '"acct-SECRET-77"' } : field
+    ),
+  };
+  const markup = renderToStaticMarkup(createElement(RecordInspector, { record: withheld }));
+  assert.doesNotMatch(markup, /acct-SECRET-77/);
+  assert.match(markup, /Withheld fields: account_id/);
+});

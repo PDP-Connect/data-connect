@@ -164,11 +164,16 @@ export function RecordInspector({ fieldLabels = {}, streamLabel = null, fieldSch
   }
 
   const body = parseRecordBody(record);
+  const hiddenBodyFieldNames = new Set(hiddenBodyFields);
+  const withheldFieldNames = new Set(record.fields.filter((field) => field.state === "withheld").map((field) => field.name));
+  // A field the page asked to hide, or this view may not read, shows no value anywhere in the inspector.
+  const isShown = (name: string) => !(hiddenBodyFieldNames.has(name) || withheldFieldNames.has(name));
   const identifierFields = [...new Set([
     ...Object.keys(body),
     ...record.fields.map((field) => field.name),
-  ].filter(isIdentifierField))];
-  const hiddenBodyFieldNames = new Set(hiddenBodyFields);
+  ].filter((name) => isIdentifierField(name) && isShown(name)))];
+  const shownBody = Object.fromEntries(Object.entries(body).filter(([name]) => isShown(name)));
+  const rawJson = record.bodyJson && Object.keys(shownBody).length !== Object.keys(body).length ? JSON.stringify(shownBody) : record.bodyJson;
   const visibleBody = Object.fromEntries(
     Object.entries(body).filter(([name]) => !isIdentifierField(name) && !hiddenBodyFieldNames.has(name))
   );
@@ -230,9 +235,9 @@ export function RecordInspector({ fieldLabels = {}, streamLabel = null, fieldSch
               <span className="rr-x-compiled__label">Read request</span>
               <CopyMono text={`GET ${record.readUrl}`} />
             </div>
-            <IdentifierDetails body={body} fields={identifierFields} record={record} />
+            <IdentifierDetails body={shownBody} fields={identifierFields} record={record} />
             <dl className="rr-x-inspector-details__fields">
-              {record.fields.filter((field) => !isIdentifierField(field.name)).map((field) => (
+              {record.fields.filter((field) => !isIdentifierField(field.name) && !hiddenBodyFieldNames.has(field.name)).map((field) => (
                 <div className="rr-x-inspector-details__row" key={field.name}>
                   <dt>{humanizeFieldLabel(field.name)} · {field.name}</dt>
                   <dd>{field.type ?? "Type not declared"} · {field.state}</dd>
@@ -259,10 +264,10 @@ export function RecordInspector({ fieldLabels = {}, streamLabel = null, fieldSch
               </p>
             ))}
             <p>Record size: {recordSizeLabel(record.recordSizeBytes)}</p>
-            {record.bodyJson ? (
+            {rawJson ? (
               <details>
                 <summary>Raw JSON</summary>
-                <pre>{record.bodyJson}</pre>
+                <pre>{rawJson}</pre>
               </details>
             ) : null}
             {blob?.state === "unavailable" ? <p>{blob.reason ?? "File unavailable for this view."}</p> : null}
