@@ -75,6 +75,32 @@ const connected: ConnectStatus = {
   ],
 };
 
+test("an approval completed outside the page between polls updates the waiting page", async (t) => {
+  const { RefreshConnect } = await component;
+  const { LiveProvider } = await provider;
+  const dom = new JSDOM('<div id="root"></div>', { url: "https://public.example/connect?app=other", pretendToBeVisual: true });
+  Object.assign(globalThis, { React, window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true });
+  Object.assign(globalThis, { EventSource: class extends EventTarget { close() { this.dispatchEvent(new Event("close")); } } });
+  const container = dom.window.document.getElementById("root");
+  assert.ok(container);
+  const root = createRoot(container);
+  const status = { ...connected, appId: "other", access: connected.access.map(app => ({ ...app, client_name: "Practice assistant" })) };
+  t.mock.method(globalThis, "fetch", (input: string | URL | Request) => Promise.resolve(Response.json(String(input).startsWith("/api/connect-read?") ? null : status)));
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.parse("2026-11-28T00:00:00Z") });
+  try {
+    await act(async () => { root.render(React.createElement(LiveProvider, { mintAction: async () => ({ eventsPath: "/events" }), children: React.createElement(RefreshConnect, { initial, appId: "other" }) })); await Promise.resolve(); });
+    await act(async () => { t.mock.timers.tick(5000); await Promise.resolve(); });
+    assert.ok(dom.window.document.body.textContent?.includes("Practice assistant can read 1 data source."));
+    assert.equal(dom.window.document.querySelector('a[href="/grants"]')?.textContent, "See it in Apps");
+    assert.equal(dom.window.document.querySelectorAll('li[data-state="done"]').length, 3);
+    assert.ok(!dom.window.document.body.textContent?.includes("Waiting for Another app"));
+  } finally {
+    await act(async () => root.unmount());
+    t.mock.timers.reset();
+    dom.window.close();
+  }
+});
+
 test("approval and the first positive read update the open page without a refresh", async (t) => {
   const { RefreshConnect } = await component;
   const dom = new JSDOM('<div id="root"></div>', {

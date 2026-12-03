@@ -716,7 +716,7 @@ function buildBearerActorFromTokenInfo(req: RouteRequest): BearerActor | null {
   const ti = (req.tokenInfo || {}) as TokenInfo;
   const grant = (ti.grant || {}) as GrantLike;
   if (ti.pdpp_token_kind === "client") {
-    if (!(ti.client_id && ti.grant_id)) {
+    if (!(ti.client_id && ti.grant_id && ti.subject_id)) {
       return null;
     }
     return {
@@ -724,7 +724,7 @@ function buildBearerActorFromTokenInfo(req: RouteRequest): BearerActor | null {
       clientId: ti.client_id,
       grantId: ti.grant_id,
       grantScope: buildGrantScope(grant, ti.grant_storage_binding),
-      subjectId: ti.subject_id ?? "",
+      subjectId: ti.subject_id,
     };
   }
   if (ti.pdpp_token_kind === "owner") {

@@ -666,10 +666,28 @@ function sourceNeedsYou(status: MatchedStatus): boolean {
   return status.needsOwner ?? actionIsRequired(status.action);
 }
 
+/** Said when the last sync was cut off by DataConnect closing and the page offers no step to finish it. */
+export const CUT_OFF_BY_CLOSE = "Stopped when DataConnect closed. What it had copied is kept.";
+/** The terminal reason a run carries when DataConnect closed while it was running. */
+export const CUT_OFF_REASON = "orphaned_started_run";
+/** The last run was cut off by the app closing: the cause is known, so "doesn't know why" must not appear. */
+function cutOffByClose(source: RefConnectorSummary): boolean { return source.last_run?.terminal_reason === CUT_OFF_REASON; }
+/**
+ * The one sentence for a run cut off by DataConnect closing. The page names a next step only when it offers one:
+ * a button, or a file import for a manual source. Shared by the source page and the first-sync page.
+ */
+export function cutOffWords(offersStep: boolean, manual: boolean): string {
+  if (manual) return "Import the file again to copy the rest.";
+  return offersStep ? "Sync again to copy the rest." : CUT_OFF_BY_CLOSE;
+}
 export function sourceAnswer(source: RefConnectorSummary, options: SourceStatusOptions): SourceAnswer {
   const matched = matchSourceStatus(options.scheduleConfirmed === false ? { ...source, schedule: null } : source, options);
   const { needsOwner: _needsOwner, ...rest } = matched;
-  return { ...rest, needsYou: sourceNeedsYou(matched) };
+  const answer = { ...rest, needsYou: sourceNeedsYou(matched) };
+  if (!cutOffByClose(source) || answer.sentence.text !== unknownSyncStop(stripConnectorPackageSuffix(source.connector_display_name || formatConnectorKeyForDisplay(source.connector_id)))) return answer;
+  // The cause is known. Name the step only when the page offers it: a sync button, or a file import for a manual source.
+  const text = cutOffWords(Boolean(answer.action), source.source_kind === "manual");
+  return { ...answer, words: text, sentence: { text, slot: null } };
 }
 export function sourceStatusWords(source: RefConnectorSummary, options: SourceStatusOptions): SourceStatusWords {
   const {sentence: _sentence, problem: _problem, ...status} = sourceAnswer(source, options);

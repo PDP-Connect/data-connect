@@ -32,6 +32,8 @@ function provider(
 	return {
 		addCustom: none,
 		cancel: () => {},
+		contextTokens: () => 16_384,
+		conversationMemory: () => "standard",
 		download: none,
 		getModel: () => ({ status: "none" }),
 		getSettings: (id) =>
@@ -120,4 +122,42 @@ test("one model shows its name and size, not a list; the address box says which 
 	assert.match(html, /1\.05 GB/);
 	assert.match(html, /LFM2, LFM3 and Qwen 3\.5 family files/);
 	assert.match(html, /tokenizer\s+files in the same folder/);
+});
+
+test("the conversation memory setting sits right after thinking, outside Sampling, with a line for each choice and what longer costs", () => {
+	const html = render({
+		...provider({ kind: "ready", verified: true }),
+		conversationMemory: () => "long",
+	});
+	const memory = html.indexOf("Conversation memory");
+	assert.ok(html.indexOf("think before it answers") < memory);
+	assert.ok(memory < html.indexOf("Tool descriptions"));
+	assert.ok(memory < html.indexOf("Sampling"));
+	assert.match(
+		html,
+		/Standard<span class="rr-g-second block">About 8 pages of conversation\. Best on a phone\.<\/span>/,
+	);
+	assert.match(
+		html,
+		/Long<span class="rr-g-second block">About four times as much\.<\/span>/,
+	);
+	assert.match(
+		html,
+		/Longest<span class="rr-g-second block">About ten times as much\. Slowest to start on a long chat\.<\/span>/,
+	);
+	assert.match(html, /name="ask-conversation-memory" checked=""\/><span>Long</);
+	assert.match(
+		html,
+		/Longer memory keeps more of the conversation but long chats take longer to start answering\./,
+	);
+	assert.doesNotMatch(html, /16,?384|32,?768|65,?536/);
+});
+
+test("while the model loads again for a new memory length, the page says so", () => {
+	const html = render(provider({ kind: "loading", progress: 0.2 }));
+	assert.match(html, /Loading the model again with the new memory/);
+	assert.doesNotMatch(
+		render(provider({ kind: "ready", verified: true })),
+		/Loading the model again/,
+	);
 });

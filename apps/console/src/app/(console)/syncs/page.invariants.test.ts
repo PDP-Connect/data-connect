@@ -13,7 +13,8 @@ test("legacy peek links redirect before history reads", () => {
 test("daily history uses durable totals and a separate bounded live read", () => {
   const loader = source("./load-sync-history.ts");
   assert.ok(loader.includes("listSyncHistory({"));
-  assert.ok(loader.includes('listRuns({ status: "in_progress", limit: 100 })'));
+  assert.ok(loader.includes("currentRunsOrUnread(sources)"));
+  assert.ok(source("./current-runs.ts").includes('listRuns({ status: "in_progress", limit: 100'));
   assert.ok(loader.includes('withCurrentSourceState(history.data,sources)'));
   assert.ok(loader.includes('syncDayProblem(row)'));
   assert.ok(loader.includes("connection_id: params.connection_id"));

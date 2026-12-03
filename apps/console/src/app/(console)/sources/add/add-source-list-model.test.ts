@@ -8,7 +8,7 @@ import { parseConnectorInstallCatalogResponse, type ConnectorInstallCatalogEntry
 import type { ConnectorInstallLifecycle } from "../../lib/connector-install-presentation.ts";
 import { buildConnectorInstallLifecycleByConnector, connectorLookupKey } from "../../lib/connector-install-presentation.ts";
 import { sourceSetupCardModel } from "../../lib/source-setup-presentation.ts";
-import { buildAddSourceList, isConnectableEntry, searchAddSourceList } from "./add-source-list-model.ts";
+import { buildAddSourceList, isConnectableEntry, noMatchCopy, searchAddSourceList } from "./add-source-list-model.ts";
 import { ALL_ENTRIES, amazon, appleHealth, chase, claudeCode, installed, notInstalled, whoop, ynab } from "./add-flow-fixtures.ts";
 
 const lifecycles: Record<string, ConnectorInstallLifecycle> = {
@@ -277,7 +277,7 @@ test("standard search distinguishes a blocked service from an unknown service", 
 
 test("search finds the displayed setup method after name matches", () => {
   const model = build();
-  for (const query of ["FILE", "import"]) {
+  for (const query of ["CSV", "FILE", "import"]) {
     const result = searchAddSourceList(model, query);
     assert.equal(result.kind, "rows");
     if (result.kind === "rows") assert.ok(result.rows.some((row) => row.method === "Import a file"));
@@ -286,6 +286,26 @@ test("search finds the displayed setup method after name matches", () => {
   const result = searchAddSourceList({ ...model, rows: [fileRow, { ...fileRow, displayName: "File Service", connectorKey: "file-service" }] }, "file");
   assert.equal(result.kind, "rows");
   if (result.kind === "rows") assert.equal(result.rows[0]?.displayName, "File Service");
+});
+
+test("unmatched searches explain how to find a file import", () => {
+  assert.equal(noMatchCopy("zzz"), "No services match ‘zzz’. Importing a file? Search for the service the file came from.");
+});
+
+test("file keywords match prefixes of at least two letters, not arbitrary substrings", () => {
+  const model = build();
+  const file = model.rows.find((row) => row.group === "file");
+  assert.ok(file);
+  const isolated = { ...model, rows: [{ ...file, displayName: "Zephyr" }], blocked: [] };
+  for (const query of ["file", "fil", "import", "imp", "csv"]) {
+    assert.equal(searchAddSourceList(isolated, query).kind, "rows", query);
+  }
+  for (const query of ["a", "i", "ort", "port", "ile", "zzz"]) {
+    const result = searchAddSourceList(isolated, query);
+    assert.deepEqual(result, { kind: "no-match", query });
+    assert.equal(noMatchCopy(query), `No services match ‘${query}’. Importing a file? Search for the service the file came from.`);
+  }
+  assert.equal(searchAddSourceList(isolated, "eph").kind, "rows", "names still match substrings");
 });
 
 test("Developer mode can search for services that cannot be added", () => {
@@ -463,11 +483,14 @@ test("missing secure storage blocks a browser service that requires saved sign-i
   assert.ok(model.blocked[0]?.block?.message.includes("store sign-in details"));
 });
 
-test("saved sources remain visible under search and development filters", () => {
+test("saved development sources remain visible when they match search", () => {
   const model = build({ whoop: ["cin_w"] }, [{ ...whoop, publicTier: "development" }, amazon]);
   const result = searchAddSourceList(model, "amazon");
   assert.equal(result.kind, "rows");
-  if (result.kind === "rows") assert.deepEqual(result.rows.map(row => row.displayName), ["Amazon", "WHOOP"]);
+  if (result.kind === "rows") assert.deepEqual(result.rows.map(row => row.displayName), ["Amazon"]);
+  const saved = searchAddSourceList(model, "whoop");
+  assert.equal(saved.kind, "rows");
+  if (saved.kind === "rows") assert.deepEqual(saved.rows.map(row => row.displayName), ["WHOOP"]);
 });
 
 test("catalog package suffixes are hidden on Add", () => {
