@@ -9,7 +9,7 @@ import { ListPage } from "../components/page-kinds.tsx";
 import { EmptyRows, Row, RowGroup } from "../components/row.tsx";
 import { StateMark } from "../components/state-mark.tsx";
 import Link from "next/link";
-import { resolveSyncCause, retryPendingForRun } from "../lib/sync-cause.ts";
+import { resolveSyncCause, retryPendingForRun, startedByHandWords } from "../lib/sync-cause.ts";
 import { AppendHistory, type HistoryPageChunk } from "../history/append-history.tsx";
 import { HistoryFilters } from "../history/history-filters.tsx";
 import { personDay } from "../history/day-cut.ts";
@@ -23,7 +23,7 @@ export function syncCause(cause: string | null, name: string): string | null {
   const result = resolveSyncCause({reason:cause},name);
   return result.known ? result.sentence : null;
 }
-export function syncDaySentence(row: CurrentSyncDay, name: string, missingNames: string[] = [], retryPending = false, viewerIsRunOwner = true): string {
+export function syncDaySentence(row: CurrentSyncDay, name: string, missingNames: string[] = [], retryPending = false, viewerIsRunOwner = false): string {
   const currentPart = row.currentState ? ` · ${row.currentState}` : "";
   const knownMissing=[...new Set(missingNames.filter(candidate=>candidate!=="records"))];
   const missing = row.missing?.length ? ` · ${knownMissing.length ? knownMissing.join(", ") : "Some records"} didn't come` : "";
@@ -47,7 +47,7 @@ export function syncDaySentence(row: CurrentSyncDay, name: string, missingNames:
     const currentAfterFailure = row.currentState && (repeats || (resolved.needsPerson && now.startsWith("Waiting on a fix from the DataConnect maintainers"))) ? "" : currentPart;
     return `Failed${row.failed > 1 ? ` ${row.failed.toLocaleString("en-US")} times` : ""}: ${failure}${row.could_not_start ? ` · ${row.could_not_start.toLocaleString("en-US")} could not start` : ""}${missing}${currentAfterFailure}`;
   }
-  const checked = row.ran === 1 ? row.manual === 1 ? "You started it" : "Checked once" : `Checked ${row.ran.toLocaleString("en-US")} times`;
+  const checked = row.ran === 1 ? row.manual === 1 ? startedByHandWords(viewerIsRunOwner) : "Checked once" : `Checked ${row.ran.toLocaleString("en-US")} times`;
   const incomplete = row.failed+row.stopped+row.interrupted;
   // The total includes cut-off runs, so it is a floor; with no count reported there is nothing true to say.
   const count = row.interrupted > 0 && row.records === 0 ? "" : ` · ${runCountPhrase(row.interrupted > 0 ? "interrupted" : "finished", row.records)}`;
@@ -81,7 +81,7 @@ export function SyncHistoryDays({rows,sources,offset,demo,onlyProblems=false,exp
       {collapsed ? <p className="rr-g-second">{fine.length.toLocaleString("en-US")} data source{fine.length===1?"":"s"} checked, no problems</p> : null}
       {shown.map(row=>{
         const source=sources.find(candidate=>candidate.id===row.connection_id);
-        const sentence=syncDaySentence(row,source?.serviceName ?? name(row),row.missing?.map(item=>historyKindName(sources,row.connection_id,item.stream)),retryPendingForRun(source,row.last_run_id,row.last_trigger),source?.viewerIsRunOwner ?? true);
+        const sentence=syncDaySentence(row,source?.serviceName ?? name(row),row.missing?.map(item=>historyKindName(sources,row.connection_id,item.stream)),retryPendingForRun(source,row.last_run_id,row.last_trigger),source?.viewerIsRunOwner ?? false);
         const action=currentActionShown(row) && source?.currentAnswer?.action ? <Link className={buttonClass({ tone: "outlined" })} href={`/sources/${encodeURIComponent(row.connection_id)}`}>{historyActionLabel(source?.currentAnswer?.action?.label ?? "")}</Link> : null;
         return <Row
           href={historyHref("/syncs/day",{}, {connection_id:row.connection_id,day,...(demo?{demo:"history-day",fixture:demo}:{})})}

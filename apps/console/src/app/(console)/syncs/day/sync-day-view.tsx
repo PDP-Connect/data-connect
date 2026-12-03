@@ -12,7 +12,7 @@ import { SyncHistoryDays } from "../daily-syncs-view.tsx";
 import { historyKindName, historySourceDetailHref, type HistorySource } from "../../history/source-names.ts";
 import type { SyncDay, SyncEntry } from "../../lib/ref-client.ts";
 import { clockLabel, sentenceDayLabel, historyHref } from "../../history/day-cut.ts";
-import { resolveSyncCause, retryPendingForRun, stopSentence } from "../../lib/sync-cause.ts";
+import { resolveSyncCause, retryPendingForRun, startedByHandWords, stopSentence } from "../../lib/sync-cause.ts";
 import { runCountPhrase } from "../[runId]/one-sync-model.ts";
 function syncEntryResult(row:SyncEntry): string {
   return row.outcome === "finished" || row.records > 0 ? ` · ${runCountPhrase(row.outcome,row.records)}` : "";
@@ -28,7 +28,7 @@ export function SyncDayRows({name,day,offset,rows,demo,fixture,sources=[]}:{name
     const source=sources.find(candidate=>candidate.id===row.connection_id);
     const now=source?.currentState && !nowShown.has(`${row.connection_id}:${source.currentState}`) ? source.currentState : null;
     if(now) { nowShown.add(`${row.connection_id}:${now}`); }
-    const resolved=row.outcome === "failed" || row.outcome === "stopped" || row.outcome === "interrupted" || row.outcome === "could_not_start" ? resolveSyncCause(row.evidence ?? {reason:row.cause},source?.serviceName ?? name,{viewerIsRunOwner:source?.viewerIsRunOwner ?? true}) : null;
+    const resolved=row.outcome === "failed" || row.outcome === "stopped" || row.outcome === "interrupted" || row.outcome === "could_not_start" ? resolveSyncCause(row.evidence ?? {reason:row.cause},source?.serviceName ?? name,{viewerIsRunOwner:source?.viewerIsRunOwner ?? false}) : null;
     // A cause with its own words says whether the sync comes back by itself; it is not always a failure.
     const stop=resolved?.stop;
     const retryByItself=retryPendingForRun(source,row.id,row.trigger);
@@ -37,7 +37,7 @@ export function SyncDayRows({name,day,offset,rows,demo,fixture,sources=[]}:{name
       row.outcome === "could_not_start" && !stop ? "DataConnect could not start this sync." : null,
       now,
       row.missing?.length ? syncMissingSentence(row,sources) : null,
-      row.trigger === "manual" ? "You started it" : null,
+      row.trigger === "manual" ? startedByHandWords(source?.viewerIsRunOwner) : null,
     ].filter((line): line is string => Boolean(line));
     return <Row
       href={row.id ? historyHref(`/syncs/${encodeURIComponent(row.id)}`,{}, { day, connection_id: row.connection_id, ...(demo ? { demo: "history-sync",fixture } : {}) }) : undefined}

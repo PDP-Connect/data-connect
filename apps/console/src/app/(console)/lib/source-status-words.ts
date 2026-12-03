@@ -417,19 +417,21 @@ function retryingStatus(source: RefConnectorSummary, options: SourceStatusOption
 }
 
 /** A schedule that will run the source again by itself: on, automatic, and not waiting on the person. */
-export function scheduleArmed(source: RefConnectorSummary): boolean {
+export function scheduleArmed(source: RefConnectorSummary, now: Date): boolean {
   const { schedule } = source;
   // A schedule the back-off has blocked no longer dispatches automatic runs, so nothing will try again on its own.
-  return schedule?.enabled === true && schedule.effective_mode === "automatic" && !schedule.human_attention_needed && !schedule.ineligibility_reason && schedule.scheduler_backoff?.recommended_health_state !== "blocked";
+  // Nor does one with no next run ahead of it: the promise needs a time that has not passed.
+  const next = schedule?.scheduler_backoff?.next_run_at ?? schedule?.next_due_at;
+  return schedule?.enabled === true && schedule.effective_mode === "automatic" && !schedule.human_attention_needed && !schedule.ineligibility_reason && schedule.scheduler_backoff?.recommended_health_state !== "blocked" && Date.parse(next ?? "") > now.getTime();
 }
 
 /**
  * The last sync stopped and the cause has its own worded entry (see `WordedStop`). What the person can expect depends
  * on who started it: a scheduled check runs again by itself, a sync the person pressed does not.
  */
-function wordedStopAnswer(source: RefConnectorSummary, run: RefConnectorRunSummary, stop: WordedStop, name: string): MatchedStatus {
+function wordedStopAnswer(source: RefConnectorSummary, run: RefConnectorRunSummary, stop: WordedStop, name: string, now: Date): MatchedStatus {
   const copied = recordCount(run.records_accepted);
-  const retryByItself = scheduleArmed(source) && startedBySchedule(run.trigger_kind);
+  const retryByItself = scheduleArmed(source, now) && startedBySchedule(run.trigger_kind);
   const sentence = stopSentence(stop, name, { copied, retryByItself });
   const syncAgain = offersSyncAgain(stop, retryByItself) && canStartSync(source) ? action("sync_now", syncAgainLabel(stop.kept ? copied : null), false) : null;
   return { row: retryByItself ? 12 : 16, words: sentence, tone: "plain", action: syncAgain, sentence: { text: sentence, slot: null }, problem: stop.failure };
@@ -441,8 +443,8 @@ function endedRunAnswer(source: RefConnectorSummary, name: string, options: Sour
   if (!run || (run.status !== "cancelled" && run.status !== "abandoned")) {
     return null;
   }
-  const { stop } = resolveSyncCause({ reason: run.failure_reason ?? run.terminal_reason, connector_error: run.connector_error }, name, { viewerIsRunOwner: options.viewerIsRunOwner ?? true });
-  return stop ? wordedStopAnswer(source, run, stop, name) : null;
+  const { stop } = resolveSyncCause({ reason: run.failure_reason ?? run.terminal_reason, connector_error: run.connector_error }, name, { viewerIsRunOwner: options.viewerIsRunOwner ?? false });
+  return stop ? wordedStopAnswer(source, run, stop, name, options.now) : null;
 }
 
 function failedRunAnswer(source: RefConnectorSummary, options: SourceStatusOptions, name: string, any = false): MatchedStatus | null {
@@ -457,10 +459,10 @@ function failedRunAnswer(source: RefConnectorSummary, options: SourceStatusOptio
     return null;
   }
   const cause = failed
-    ? resolveSyncCause({ reason: run.failure_reason ?? run.terminal_reason, connector_error: run.connector_error }, name, { viewerIsRunOwner: options.viewerIsRunOwner ?? true })
+    ? resolveSyncCause({ reason: run.failure_reason ?? run.terminal_reason, connector_error: run.connector_error }, name, { viewerIsRunOwner: options.viewerIsRunOwner ?? false })
     : resolveSyncCause({ connector_error: gaps }, name);
   if (failed && cause.stop) {
-    return wordedStopAnswer(source, run, cause.stop, name);
+    return wordedStopAnswer(source, run, cause.stop, name, options.now);
   }
   if (failed && !cause.known) {
     const schedule = source.schedule;
@@ -469,7 +471,7 @@ function failedRunAnswer(source: RefConnectorSummary, options: SourceStatusOptio
     const needsOwner = source.source_work === "needs_owner";
     // The third failed scheduled check: the schedule is still armed, so the row says what happened
     // instead of promising another check. With no successful sync there is no time to name.
-    const armed = scheduleArmed(source);
+    const armed = scheduleArmed(source, options.now);
     const thirdFailure = armed && (source.scheduled_failure_streak ?? 0) >= 3;
     const lastSynced = lastSuccessfulSync(source);
     const synced = lastSynced !== null && !Number.isNaN(Date.parse(lastSynced));

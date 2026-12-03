@@ -1,12 +1,9 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import type { ConnectorError, TerminalGrantFailureReason, TerminalReason } from "./scheduler-domain-types.ts";
+import type { ConnectorError, TerminalReason } from "./scheduler-domain-types.ts";
 
-export type {
-  TerminalNonGrantReason,
-  TerminalReason,
-} from "./scheduler-domain-types.ts";
+export type { TerminalReason } from "./scheduler-domain-types.ts";
 
 // ─── Retry classifier ────────────────────────────────────────────────────────
 
@@ -36,25 +33,22 @@ function isRetryableHttpStatus(status: unknown): boolean {
   return true;
 }
 
+// The four grant reasons are kept as plain strings. The scheduler no longer tracks grants (nothing sets them), but a
+// server refusal that names one is still recorded as the run's reason, and a refused grant is final: retrying it only
+// repeats the refusal until `maxRetries` is spent.
+const GRANT_REFUSAL_REASONS = ["grant_consumed", "grant_expired", "grant_invalid", "grant_revoked"] as const;
+
 const NON_RETRYABLE_FAILURE_REASONS: ReadonlySet<string> = new Set([
-  "authentication_error",
   "connector_protocol_violation",
-  "grant_consumed",
-  "grant_expired",
-  "grant_invalid",
-  "grant_revoked",
+  ...GRANT_REFUSAL_REASONS,
   "permission_error",
   "run_timed_out",
 ]);
 
-const NON_RETRYABLE_TERMINAL_REASONS: ReadonlySet<TerminalReason> = new Set<TerminalReason>([
-  "authentication_error",
+const NON_RETRYABLE_TERMINAL_REASONS: ReadonlySet<string> = new Set<string>([
   "connector_reported_cancelled",
   "connector_reported_failed",
-  "grant_consumed",
-  "grant_expired",
-  "grant_invalid",
-  "grant_revoked",
+  ...GRANT_REFUSAL_REASONS,
   "owner_cancel_forced",
   "owner_cancelled",
   "permission_error",
@@ -117,11 +111,22 @@ function runRequiresOwnerAuthRepair(err: RunConnectorError | null | undefined): 
   return matchesOwnerAuthMessage(err.failure_reason);
 }
 
+// DataConnect's own server answered 401 to a request the run made, so the run's
+// access token was refused. Only the runtime writes this reason, from the HTTP
+// status (`runtimeFailureReasonFromResponse`); a connector's own sign-in failure
+// carries a connector error and never reaches here. A new token can fix it, so
+// the scheduler retries it, bounded like any other retry (`maxRetries`), and the
+// executor renews the token first (`refreshOwnerToken`). Without a renewed token
+// a retry would send the same refused one.
+function isRunTokenRefused(err: RunConnectorError | null | undefined): boolean {
+  return err?.failure_reason === "authentication_error" || err?.terminal_reason === "authentication_error";
+}
+
 function shouldRetryRunFailure(err: RunConnectorError | null | undefined): boolean {
   if (!err) {
     return false;
   }
-  if (!isRetryableHttpStatus(err.response_status)) {
+  if (!(isRetryableHttpStatus(err.response_status) || (err.response_status === 401 && isRunTokenRefused(err)))) {
     return false;
   }
   if (err.failure_reason && NON_RETRYABLE_FAILURE_REASONS.has(err.failure_reason)) {
@@ -149,24 +154,12 @@ function shouldRetryRunFailure(err: RunConnectorError | null | undefined): boole
   return true;
 }
 
-const TERMINAL_GRANT_FAILURE_REASONS: ReadonlySet<string> = new Set([
-  "grant_consumed",
-  "grant_expired",
-  "grant_invalid",
-  "grant_revoked",
-]);
-
-function isTerminalGrantFailure(reason: string | null | undefined): reason is TerminalGrantFailureReason {
-  return reason !== null && reason !== undefined && TERMINAL_GRANT_FAILURE_REASONS.has(reason);
-}
-
 export type { RunConnectorError };
 export {
   isRetryableHttpStatus,
-  isTerminalGrantFailure,
+  isRunTokenRefused,
   NON_RETRYABLE_FAILURE_REASONS,
   NON_RETRYABLE_TERMINAL_REASONS,
   runRequiresOwnerAuthRepair,
   shouldRetryRunFailure,
-  TERMINAL_GRANT_FAILURE_REASONS,
 };

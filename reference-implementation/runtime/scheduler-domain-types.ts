@@ -12,9 +12,8 @@
  * it references from their real homes (all `import type`, fully erased at
  * runtime). It must NEVER import a VALUE from `scheduler.ts` or any spoke, and
  * never create a runtime (load-time) import edge. The terminal-reason union
- * (`TerminalGrantFailureReason` / `TerminalNonGrantReason` / `TerminalReason`)
- * now lives here in full, so this module no longer imports back from the retry
- * classifier; the prior type-graph edge to that spoke is gone.
+ * (`TerminalReason`) now lives here in full, so this module no longer imports
+ * back from the retry classifier; the prior type-graph edge to that spoke is gone.
  */
 
 import type { SchedulerStore } from "../server/stores/scheduler-store.ts";
@@ -25,13 +24,6 @@ import type { RunBaseLogger } from "./run-logger.ts";
 import type { PendingPressureGap } from "./scheduler-source-pressure-cooldown.ts";
 
 // ─── Shared domain types ────────────────────────────────────────────────────
-
-/**
- * Terminal reasons the runtime reports for a deterministic grant-lifecycle
- * failure. When any of these surface, the scheduler disables the connector
- * until it's restarted with a new grant — retrying would only loop.
- */
-export type TerminalGrantFailureReason = "grant_consumed" | "grant_expired" | "grant_invalid" | "grant_revoked";
 
 /**
  * `controller_restarted` and `controller_terminated_before_run_finished` are
@@ -51,7 +43,7 @@ export type TerminalGrantFailureReason = "grant_consumed" | "grant_expired" | "g
  * `controller_restarted` with `status='failed'` — so code distinguishing
  * restart-ended runs must key on the REASON, not the status.
  */
-export type TerminalNonGrantReason =
+export type TerminalReason =
   | "authentication_error"
   | "connector_protocol_violation"
   | "connector_reported_cancelled"
@@ -65,8 +57,6 @@ export type TerminalNonGrantReason =
   | "scheduler_dispatch_wedged"
   | "permission_error";
 
-export type TerminalReason = TerminalGrantFailureReason | TerminalNonGrantReason;
-
 /**
  * `abandoned` is the status restart reconciliation writes for a run whose
  * owning process died before it could terminalize (`run-history-writer.ts`
@@ -76,7 +66,7 @@ export type TerminalReason = TerminalGrantFailureReason | TerminalNonGrantReason
  */
 export type RunStatus = "abandoned" | "cancelled" | "failed" | "skipped" | "succeeded";
 
-export type GrantAccessMode = "continuous" | "single_use";
+export type RefreshOwnerToken = (ownerSubjectId: string) => Promise<string>;
 
 export interface ConnectorError {
   /** Connector-declared DONE.error.code, when the run reported one. */
@@ -135,7 +125,6 @@ export interface ConnectorSchedule {
   readonly connectorId: string;
   readonly connectorInstanceId?: string;
   readonly connectorPath: string;
-  readonly grantAccessMode?: GrantAccessMode;
   readonly intervalMs: number;
   readonly manifest: SchedulerManifest;
   readonly maxRetries?: number;
@@ -552,6 +541,16 @@ export interface SchedulerOptions {
    * runtime refuses the launch, since it requires a launch authority.
    */
   admitLaunch?: AdmitSchedulerLaunch | null;
+  /**
+   * Returns a live owner token for a schedule's owner. A schedule's own
+   * `ownerToken` is minted once, when the schedule is built, so it can expire or
+   * be revoked while the schedule lives. Each scheduled run asks for a live token
+   * here before it starts, and a run whose token the server refused (401
+   * `authentication_error`) is retried only after this supplies a new one.
+   * Absent: the schedule's token is sent, and that refusal is not retried, since
+   * the same refused token would be sent again.
+   */
+  refreshOwnerToken?: RefreshOwnerToken | null;
   /**
    * When provided, managed-connector scheduled runs are routed through
    * `controller.runNow` (which acquires the neko browser-surface lease with

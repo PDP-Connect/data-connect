@@ -41,6 +41,7 @@ import {
 } from "./oauth-client-auth.ts";
 import { parseManifestJsonText } from "../runtime/binding-declarations.ts";
 import { listActiveBindingsForGrant, projectBindingForWire } from "./connection-identity.ts";
+import { SOURCE_IDENTITY_COLLISION, SOURCE_IDENTITY_REFUSED } from "./connector-install/source-identity-refusal.ts";
 import { canonicalConnectorKey, canonicalConnectorKeyFromManifest } from "./connector-key.ts";
 import {
   invalidConnectorManifest,
@@ -78,6 +79,9 @@ import {
 import { isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "./postgres-storage.ts";
 import { PRODUCT_ICON_SVG, productIconUrl } from "./product-icons.ts";
 import { CONSOLE_OWNER_CLIENT_ID, REUSED_OWNER_BEARER_CLIENT_IDS } from "./reference-local-defaults.ts";
+import { connectionEvidenceLagsPostgres, connectionEvidenceLagsSqlite } from "./evidence-generation-lag.ts";
+import { fingerprintSearchFields } from "./search-field-fingerprint.ts";
+import { getSemanticBackend, semanticStreamsBehindBackend } from "./search-semantic.ts";
 import {
   lockOwnerPasswordVerifierRevision,
   ownerPasswordVerifierRevision,
@@ -3578,52 +3582,130 @@ export async function getAcceptedDeclarationDigest(connectorId: string, version:
   return row?.content_digest ?? null;
 }
 
-/** Streams whose lexical or semantic index a manifest change can invalidate. */
-function retrievalIndexedStreamNames(manifest: unknown): string[] {
-  const parsed = typeof manifest === "string" ? JSON.parse(manifest) : manifest;
-  const streams = (parsed as { streams?: unknown } | null)?.streams;
-  if (!Array.isArray(streams)) {
-    return [];
-  }
-  return streams.flatMap((stream: unknown) => {
-    const search = (stream as { query?: { search?: { lexical_fields?: unknown; semantic_fields?: unknown } } })?.query
-      ?.search;
-    const declares = (fields: unknown) => Array.isArray(fields) && fields.length > 0;
-    const name = (stream as { name?: unknown })?.name;
-    return typeof name === "string" && (declares(search?.lexical_fields) || declares(search?.semantic_fields))
-      ? [name]
-      : [];
-  });
+interface DerivedInputs {
+  /** Inputs of the record columns: cursor_value, semantic_time, primary_key_text. */
+  readonly columns: string;
+  /** Inputs of the lexical and semantic indexes: the stored field fingerprints. */
+  readonly search: string;
+  readonly searchDeclared: boolean;
+  /** Fingerprint of the declared lexical fields, or null when the stream declares none. */
+  readonly lexicalFingerprint: string | null;
+  /** Fingerprint of the declared semantic fields, or null when the stream declares none. */
+  readonly semanticFingerprint: string | null;
 }
 
-function manifestStreamNames(manifest: unknown): string[] {
+/** Streams of a manifest by name, with the inputs that feed each stream's derived record state. */
+function derivedInputsByStream(manifest: unknown): Map<string, DerivedInputs> {
   const parsed = typeof manifest === "string" ? JSON.parse(manifest) : manifest;
   const streams = (parsed as { streams?: unknown } | null)?.streams;
-  return Array.isArray(streams)
-    ? streams.flatMap((stream: unknown) => {
-        const name = (stream as { name?: unknown } | null)?.name;
-        return typeof name === "string" && name ? [name] : [];
-      })
-    : [];
+  const byName = new Map<string, DerivedInputs>();
+  if (!Array.isArray(streams)) {
+    return byName;
+  }
+  for (const stream of streams as unknown[]) {
+    const entry = stream as {
+      consent_time_field?: unknown;
+      cursor_field?: unknown;
+      name?: unknown;
+      primary_key?: unknown;
+      query?: { search?: { lexical_fields?: unknown; semantic_fields?: unknown } };
+    } | null;
+    if (typeof entry?.name !== "string" || !entry.name) {
+      continue;
+    }
+    const fields = (value: unknown): string[] => (Array.isArray(value) ? value.filter((f): f is string => typeof f === "string") : []);
+    const lexical = fields(entry.query?.search?.lexical_fields);
+    const semantic = fields(entry.query?.search?.semantic_fields);
+    // A manifest cannot declare one stream name twice: the registry refuses it (source.declaration.duplicate_stream_name).
+    byName.set(entry.name, {
+      columns: JSON.stringify([entry.cursor_field ?? null, entry.consent_time_field ?? null, entry.primary_key ?? null]),
+      search: JSON.stringify([fingerprintSearchFields(lexical), fingerprintSearchFields(semantic)]),
+      searchDeclared: lexical.length > 0 || semantic.length > 0,
+      lexicalFingerprint: lexical.length > 0 ? fingerprintSearchFields(lexical) : null,
+      semanticFingerprint: semantic.length > 0 ? fingerprintSearchFields(semantic) : null,
+    });
+  }
+  return byName;
+}
+
+/**
+ * Streams of the new manifest whose declared search fields have no matching stored index metadata: a lexical or
+ * semantic metadata row is missing, or its `fields_fingerprint` differs from the declared fields. That is the state
+ * a failed or lost index build leaves, and the state the search repairs act on (they rebuild when the row is missing
+ * or its fingerprint differs). A version-only publication must not skip such a stream. Semantic metadata is only
+ * expected when a semantic backend is configured. Reads no records; the caller drops streams with no records.
+ */
+function streamsMissingSearchMeta(
+  manifestJson: string,
+  stored: {
+    readonly lexical: ReadonlyMap<string, string>;
+    readonly semantic: ReadonlyMap<string, string>;
+    readonly semanticConfigured: boolean;
+  }
+): string[] {
+  return [...derivedInputsByStream(manifestJson)].flatMap(([name, inputs]) => {
+    const lexicalGap = inputs.lexicalFingerprint !== null && stored.lexical.get(name) !== inputs.lexicalFingerprint;
+    const semanticGap =
+      stored.semanticConfigured && inputs.semanticFingerprint !== null && stored.semantic.get(name) !== inputs.semanticFingerprint;
+    return lexicalGap || semanticGap ? [name] : [];
+  });
 }
 
 /**
  * The durable repair a publication queues, in the same transaction as the
- * manifest. Search-index scopes: every stream indexed by the old OR the new
- * manifest, so a stream that lost its last search field still gets its stale
- * index removed. Record-column repair: every stream of the new manifest.
- * Queued even when the manifest is unchanged, because an earlier attempt may
- * have persisted it and then failed its repair.
+ * manifest, for the streams whose derived inputs the publication changes.
+ *
+ * Record-column repair: a stream of the new manifest that is new, or whose
+ * cursor, consent-time or primary-key declaration differs from the previous
+ * manifest's. Search-index scopes: a stream that is new, gone, or whose lexical
+ * or semantic field fingerprint differs, and that either manifest indexes (so a
+ * stream that lost its last search field still gets its stale index removed).
+ *
+ * A stream whose inputs are all unchanged queues nothing: its columns and
+ * indexes were derived from those same inputs, so the repair would read every
+ * record and write none. Two facts defeat that, per connection, because the
+ * manifest comparison cannot see them:
+ *   - `lagging`: the connection's summary evidence is behind its manifest
+ *     generation (see `evidence-generation-lag.ts`), so an earlier publication
+ *     was not absorbed and its repair may have been lost. Every stream queues,
+ *     as before this skip existed.
+ *   - `semanticBehind`: a stream's stored semantic index identity (model,
+ *     dimensions, metric, profile, dtype) differs from the configured backend.
+ *     It is read from the index meta rows, never from records.
+ *   - `searchMetaGaps`: a stream with records declares search fields but its
+ *     lexical or semantic index metadata is missing or carries another fields
+ *     fingerprint (see `streamsMissingSearchMeta`): an index build failed or was
+ *     lost, and only a queued repair would rebuild it.
+ * An earlier failed repair is not lost by the skip: its queue rows were written
+ * in the manifest transaction and stay until done.
  */
-function derivedRepairPlan(
+function derivedRepairPlanner(
   previousManifest: unknown,
   manifestJson: string
-): { readonly columnStreams: string[]; readonly searchStreams: string[] } {
-  return {
-    columnStreams: manifestStreamNames(manifestJson),
-    searchStreams: [
-      ...new Set([...retrievalIndexedStreamNames(previousManifest), ...retrievalIndexedStreamNames(manifestJson)]),
-    ],
+): (state: {
+  readonly lagging: boolean;
+  readonly searchMetaGaps: readonly string[];
+  readonly semanticBehind: readonly string[];
+}) => {
+  readonly columnStreams: string[];
+  readonly searchStreams: string[];
+} {
+  const before = derivedInputsByStream(previousManifest);
+  const after = derivedInputsByStream(manifestJson);
+  return ({ lagging, searchMetaGaps, semanticBehind }) => {
+    const columnStreams = [...after].flatMap(([name, inputs]) =>
+      lagging || before.get(name)?.columns !== inputs.columns ? [name] : []
+    );
+    const searchStreams = [...new Set([...before.keys(), ...after.keys()])].flatMap((name) => {
+      const previous = before.get(name);
+      const next = after.get(name);
+      const changed =
+        lagging ||
+        previous?.search !== next?.search ||
+        (next?.searchDeclared === true && (semanticBehind.includes(name) || searchMetaGaps.includes(name)));
+      return changed && (previous?.searchDeclared || next?.searchDeclared) ? [name] : [];
+    });
+    return { columnStreams, searchStreams };
   };
 }
 
@@ -3717,12 +3799,43 @@ async function persistManifestAndAdvanceGenerations(
         [connectorId, persistedManifestJson]
       );
       if (options.queueDerivedRepair) {
-        const plan = derivedRepairPlan(previous, persistedManifestJson);
+        const planFor = derivedRepairPlanner(previous, persistedManifestJson);
         const instances = await client.query<{ connector_instance_id: string }>(
           "SELECT connector_instance_id FROM connector_instances WHERE connector_id = $1 ORDER BY connector_instance_id",
           [connectorId]
         );
         for (const { connector_instance_id: connectorInstanceId } of instances.rows) {
+          const meta = await client.query<{
+            stream: string;
+            fields_fingerprint: string;
+            model_id: string;
+            dimensions: number | string;
+            distance_metric: string;
+          }>(
+            "SELECT stream, fields_fingerprint, model_id, dimensions, distance_metric FROM semantic_search_meta WHERE connector_instance_id = $1",
+            [connectorInstanceId]
+          );
+          const lexicalMeta = await client.query<{ stream: string; fields_fingerprint: string }>(
+            "SELECT stream, fields_fingerprint FROM lexical_search_meta WHERE connector_instance_id = $1",
+            [connectorInstanceId]
+          );
+          const gaps = [];
+          for (const stream of streamsMissingSearchMeta(persistedManifestJson, {
+            lexical: new Map(lexicalMeta.rows.map((row) => [row.stream, row.fields_fingerprint])),
+            semantic: new Map(meta.rows.map((row) => [row.stream, row.fields_fingerprint])),
+            semanticConfigured: getSemanticBackend() !== null,
+          })) {
+            const any = await client.query(
+              "SELECT 1 FROM records WHERE connector_instance_id = $1 AND stream = $2 LIMIT 1",
+              [connectorInstanceId, stream]
+            );
+            if ((any.rowCount ?? 0) > 0) gaps.push(stream);
+          }
+          const plan = planFor({
+            lagging: await connectionEvidenceLagsPostgres(client, connectorInstanceId),
+            searchMetaGaps: gaps,
+            semanticBehind: semanticStreamsBehindBackend(meta.rows),
+          });
           for (const stream of plan.searchStreams) {
             await markSearchIndexDirtyPostgres(client, { connectorId, connectorInstanceId, stream }, markedAt, true);
           }
@@ -3773,11 +3886,39 @@ async function persistManifestAndAdvanceGenerations(
       moveSourceIdentitySqlite(identityMove);
     }
     if (options.queueDerivedRepair) {
-      const plan = derivedRepairPlan(existing?.manifest ?? null, persistedManifestJson);
+      const planFor = derivedRepairPlanner(existing?.manifest ?? null, persistedManifestJson);
       const instances = db
         .prepare("SELECT connector_instance_id FROM connector_instances WHERE connector_id = ? ORDER BY connector_instance_id")
         .all<{ connector_instance_id: string }>(connectorId);
       for (const { connector_instance_id: connectorInstanceId } of instances) {
+        const meta = db
+          .prepare(
+            "SELECT stream, fields_fingerprint, model_id, dimensions, distance_metric FROM semantic_search_meta WHERE connector_instance_id = ?"
+          )
+          .all<{
+            stream: string;
+            fields_fingerprint: string;
+            model_id: string;
+            dimensions: number | string;
+            distance_metric: string;
+          }>(connectorInstanceId);
+        const lexicalMeta = db
+          .prepare("SELECT stream, fields_fingerprint FROM lexical_search_meta WHERE connector_instance_id = ?")
+          .all<{ stream: string; fields_fingerprint: string }>(connectorInstanceId);
+        const gaps = streamsMissingSearchMeta(persistedManifestJson, {
+          lexical: new Map(lexicalMeta.map((row) => [row.stream, row.fields_fingerprint])),
+          semantic: new Map(meta.map((row) => [row.stream, row.fields_fingerprint])),
+          semanticConfigured: getSemanticBackend() !== null,
+        }).filter(
+          (stream) =>
+            db.prepare("SELECT 1 FROM records WHERE connector_instance_id = ? AND stream = ? LIMIT 1").get(connectorInstanceId, stream) !==
+            undefined
+        );
+        const plan = planFor({
+          lagging: connectionEvidenceLagsSqlite(db, connectorInstanceId),
+          searchMetaGaps: gaps,
+          semanticBehind: semanticStreamsBehindBackend(meta),
+        });
         for (const stream of plan.searchStreams) {
           markSearchIndexDirtySqlite({ connectorId, connectorInstanceId, stream }, markedAt, true);
         }
@@ -5763,7 +5904,7 @@ export async function registerConnector(
   manifest: Record<string, unknown>,
   options: {
     backfillRetrievalIndexes?: boolean;
-    /** Queue the record-column and search-index repair durably with the manifest (see derivedRepairPlan). */
+    /** Queue the record-column and search-index repair durably with the manifest (see derivedRepairPlanner). */
     queueDerivedRepair?: boolean;
     /**
      * Trusted internal publication (startup reconcile, installer): replace the
@@ -6054,8 +6195,11 @@ export function retainedSourceIdentityChange(
   if (move) {
     return move;
   }
+  // Only a retained identity that is still the server's synthetic projection can be called an older
+  // setup. A current identity (declared, or moved by an earlier verified install) is a conflict.
   throw invalidConnectorManifest(
-    `Connector ${connectorId} is already bound to source ${retained}; this registration names ${incoming ?? "no source"}. A source identity change needs an explicit identity-change path.`
+    `Connector ${connectorId} is already bound to source ${retained}; this registration names ${incoming ?? "no source"}. A source identity change needs an explicit identity-change path.`,
+    isSyntheticConnectorProjection(manifestRecordOf(previousManifest)) ? SOURCE_IDENTITY_REFUSED : SOURCE_IDENTITY_COLLISION
   );
 }
 
@@ -6170,17 +6314,20 @@ function assertSourceIdentityMovable(
 ) {
   if (sharedWith !== undefined) {
     throw invalidConnectorManifest(
-      `Connector ${move.connectorId} cannot move source ${move.from} to ${move.to}: connector ${sharedWith} also retains ${move.from}, so the grants and handles that name it cannot be attributed to one connector.`
+      `Connector ${move.connectorId} cannot move source ${move.from} to ${move.to}: connector ${sharedWith} also retains ${move.from}, so the grants and handles that name it cannot be attributed to one connector.`,
+      SOURCE_IDENTITY_COLLISION
     );
   }
   if (handleCollision) {
     throw invalidConnectorManifest(
-      `Connector ${move.connectorId} cannot move source ${move.from} to ${move.to}: a pairwise handle is already issued under ${move.to} for an instance that also has one under ${move.from}.`
+      `Connector ${move.connectorId} cannot move source ${move.from} to ${move.to}: a pairwise handle is already issued under ${move.to} for an instance that also has one under ${move.from}.`,
+      SOURCE_IDENTITY_COLLISION
     );
   }
   if (webhookCollision) {
     throw invalidConnectorManifest(
-      `Connector ${move.connectorId} cannot move source ${move.from} to ${move.to}: a webhook event or run receipt already exists under ${move.to}.`
+      `Connector ${move.connectorId} cannot move source ${move.from} to ${move.to}: a webhook event or run receipt already exists under ${move.to}.`,
+      SOURCE_IDENTITY_COLLISION
     );
   }
 }

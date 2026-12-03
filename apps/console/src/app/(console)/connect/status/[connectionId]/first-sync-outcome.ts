@@ -302,7 +302,8 @@ function failurePresentation(
   if (stopped) {
     const wasCopying = copyStarted || (status.run?.run_id && status.setup_kind !== "browser_session");
     // The same words as every other page that says a sync was stopped (`lib/sync-cause.ts`).
-    const stop = resolveSyncCause({ reason }, name ?? "the service").stop;
+    // Only the person who is setting the source up reads this page, and only the run's owner can stop it.
+    const stop = resolveSyncCause({ reason }, name ?? "the service", { viewerIsRunOwner: true }).stop;
     return {
       title: wasCopying ? (stop?.head(name ?? "the service", false) ?? STOPPED_SYNC) : words.stoppedSetup,
       // What the person has: the stored count, or that none was confirmed. Never a guess.

@@ -8,6 +8,7 @@ import * as React from "react";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { syncDaySentence } from "../syncs/daily-syncs-view.tsx";
+import { SyncDayRows } from "../syncs/day/sync-day-view.tsx";
 import { HistoryRuns } from "../syncs/history-runs.tsx";
 import type { HistorySource } from "../history/source-names.ts";
 import { buildSourcesDemoSummaries } from "../sources/sources-demo-data.ts";
@@ -66,6 +67,20 @@ test("a scheduled sync with no armed schedule stops and offers to sync again, as
   const stopped = words(busySource("scheduled", 40, false));
   assert.equal(stopped.words, `${STOPPED} Copied at least 40 records.`);
   assert.equal(stopped.action?.label, "Sync again to copy the rest.");
+});
+
+test("a schedule with no next run ahead of it promises no retry and keeps the button", () => {
+  const source = busySource("scheduled", 40);
+  const withNext = (next_due_at: string | null | undefined) => ({
+    ...source,
+    schedule: { ...source.schedule!, next_due_at: next_due_at as string, scheduler_backoff: null },
+  });
+  assert.match(words(withNext("2026-06-14T08:00:00Z")).words, new RegExp(ON_ITS_OWN));
+  for (const next of [undefined, null, "2026-06-12T08:00:00Z", "not a time"]) {
+    const answer = words(withNext(next));
+    assert.equal(answer.words, `${STOPPED} Copied at least 40 records.`, String(next));
+    assert.equal(answer.action?.label, "Sync again to copy the rest.", String(next));
+  }
 });
 
 test("a scheduled sync that has backed off after three failures still reads as paused while a check is armed", () => {
@@ -141,6 +156,34 @@ test("the recent-syncs list says Paused for a retry that is armed and Stopped ot
   assert.equal(busy.list(false), "Stopped: DataConnect was busy.");
 });
 
+test("an old failed row stays Stopped when a newer sync succeeded and a schedule is armed today", () => {
+  const row = (id: string, outcome: "failed" | "finished"): SyncEntry => ({
+    at: "2026-06-12T08:00:00Z",
+    started_at: "2026-06-12T08:00:00Z",
+    completed_at: "2026-06-12T08:01:00Z",
+    connection_id: "cin_busy",
+    connector_id: "gmail",
+    cause: outcome === "failed" ? BUSY : null,
+    evidence: outcome === "failed" ? { connector_error: null, error: null, reason: BUSY } : undefined,
+    history_id: id,
+    id,
+    outcome,
+    records: 12,
+    trigger: "scheduled",
+  });
+  // The source's newest run is the successful one; the schedule is armed now.
+  const source: HistorySource = { connector: "gmail", id: "cin_busy", lastRunId: "run_new", name: "Northwind", retryArmed: true };
+  const rows = [row("run_new", "finished"), row("run_old", "failed")];
+  const list = renderToStaticMarkup(createElement(HistoryRuns, { offset: 0, rows, sources: [source] }));
+  assert.match(list, /Stopped: DataConnect was busy\./);
+  assert.doesNotMatch(list, /Paused/);
+  const day = renderToStaticMarkup(
+    createElement(SyncDayRows, { day: "2026-06-12", name: "Northwind", offset: 0, rows, sources: [source] })
+  );
+  assert.match(day, /This sync stopped because DataConnect was busy/);
+  assert.doesNotMatch(day, /try again on its own|paused/i);
+});
+
 test("a day row says Paused or Stopped from the newest sync's trigger", () => {
   const day = (trigger: string): SyncDay => ({
     cause: BUSY,
@@ -191,20 +234,11 @@ test("a stored record count is a non-negative safe integer or nothing", () => {
 });
 
 // Failure codes the runtime and the scheduler can write. Every one needs an entry in the sync-cause table, so a
-// failed sync gets words and not "DataConnect doesn't know why". A code leaves this file only one way: it gets words.
+// failed sync gets words and not "DataConnect doesn't know why".
 //
 // Not a run failure at all: the code scan reads every code the runtime writes, and these never end a sync.
 const NOT_A_RUN_FAILURE = {
   quarantined: "per-item event, never ends a sync",
-} as const satisfies Record<string, string>;
-
-// Waiting for deletion: no run can reach these four (SCHED-GRANT-MEMORY removes the path), so they get no words.
-const PENDING_DELETION = "pending deletion (SCHED-GRANT-MEMORY)";
-const AWAITING_WORDS = {
-  grant_consumed: PENDING_DELETION,
-  grant_expired: PENDING_DELETION,
-  grant_invalid: PENDING_DELETION,
-  grant_revoked: PENDING_DELETION,
 } as const satisfies Record<string, string>;
 
 const RUNTIME_DIR = join(import.meta.dirname, "../../../../../../reference-implementation/runtime");
@@ -235,21 +269,15 @@ function writtenFailureCodes(): Set<string> {
 test("every failure code the runtime writes has words in the sync-cause table, or waits on a named row", () => {
   const codes = writtenFailureCodes();
   assert.ok(codes.has(BUSY), "the scan finds the busy code, so it is reading the right files");
-  assert.ok(codes.size > 15);
+  assert.ok(codes.size > 10);
   const wordless = (code: string) => !resolveSyncCause({ reason: code }, "Northwind").known;
   const unworded = [...codes].filter(
-    (code) => wordless(code) && !(code in AWAITING_WORDS) && !(code in NOT_A_RUN_FAILURE)
+    (code) => wordless(code) && !(code in NOT_A_RUN_FAILURE)
   );
   assert.deepEqual(unworded, [], "add an entry for each new failure code in lib/sync-cause.ts");
-  const stale = [...Object.keys(AWAITING_WORDS), ...Object.keys(NOT_A_RUN_FAILURE)].filter(
-    (code) => !codes.has(code) || (code in AWAITING_WORDS && !wordless(code))
-  );
-  assert.deepEqual(stale, [], "drop codes from the lists once they have words or stop being written");
+  const stale = Object.keys(NOT_A_RUN_FAILURE).filter((code) => !codes.has(code));
+  assert.deepEqual(stale, [], "drop codes from the list once they stop being written");
   // Words, or out of the scan with a reason, never both: a code in the scan list has no entry because it is not a failure.
   for (const code of Object.keys(NOT_A_RUN_FAILURE)) assert.ok(wordless(code), `${code} is not a sync failure and must not render as one`);
 });
 
-test("only the four grant codes may wait, and only for their deletion", () => {
-  assert.deepEqual(Object.keys(AWAITING_WORDS).sort(), ["grant_consumed", "grant_expired", "grant_invalid", "grant_revoked"]);
-  for (const [code, row] of Object.entries(AWAITING_WORDS)) assert.equal(row, PENDING_DELETION, code);
-});
