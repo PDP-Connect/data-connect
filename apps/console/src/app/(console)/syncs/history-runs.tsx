@@ -11,7 +11,7 @@ import {
 } from "../history/day-cut.ts"
 import { sourceName, type HistorySource } from "../history/source-names.ts"
 import type { SyncEntry } from "../lib/ref-client.ts"
-import { copiedRecords, resolveSyncCause, startedByPerson } from "../lib/sync-cause.ts"
+import { copiedRecords, resolveSyncCause, retryPendingForRun } from "../lib/sync-cause.ts"
 type FoldedSyncs = {
   first: SyncEntry
   checked: number
@@ -25,7 +25,7 @@ type FoldedSyncs = {
  */
 function unfinishedRunLine(row: SyncEntry, source: HistorySource | undefined, name: string, label: string | null): string {
   const cause = resolveSyncCause(row.evidence ?? { reason: row.cause }, source?.serviceName ?? name, { viewerIsRunOwner: source?.viewerIsRunOwner ?? true })
-  if (cause.stop) return cause.stop.list(source?.retryArmed === true && !startedByPerson(row.trigger))
+  if (cause.stop) return cause.stop.list(retryPendingForRun(source, row.id, row.trigger))
   return row.outcome === "failed" ? cause.sentence : (label ?? "")
 }
 

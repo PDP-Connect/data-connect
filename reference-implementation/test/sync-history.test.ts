@@ -40,7 +40,7 @@ async function check(backend: "sqlite" | "postgres") {
     evidence: undefined, missing: undefined,
     day: "2026-11-25", connection_id: "mail_account", connector_id: "mail", ran: 2,
     finished: 1, failed: 1, stopped: 0, interrupted: 0, could_not_start: 2, records: 16,
-    last_at: "2026-11-25T01:00:00.000Z", last_outcome: "failed", last_trigger: "scheduled", manual: 1, cause: "auth_failed",
+    last_at: "2026-11-25T01:00:00.000Z", last_outcome: "failed", last_run_id: "two", last_trigger: "scheduled", manual: 1, cause: "auth_failed",
   });
   assert.deepEqual(east.data[0]?.missing, [{stream:"messages",retryable:true}]);
   assert.equal((east.data[0]?.evidence?.connector_error as {code?:string} | undefined)?.code, "session_expired");

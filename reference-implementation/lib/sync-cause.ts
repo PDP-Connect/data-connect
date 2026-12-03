@@ -49,7 +49,7 @@ export interface WordedStop {
 
 /** KEPT: what was copied before the sync stopped. */
 export function keptSentence(copied: number | null): string | null {
-  return copied !== null && copied > 0 ? `Copied at least ${copied.toLocaleString("en-US")} record${copied === 1 ? "" : "s"}.` : null;
+  return recordCount(copied) !== null && copied !== null && copied > 0 ? `Copied at least ${copied.toLocaleString("en-US")} record${copied === 1 ? "" : "s"}.` : null;
 }
 
 /** The sentence for a stopped sync: head, then KEPT, then RETRY. */
@@ -123,8 +123,26 @@ function stopCause(stop: WordedStop, name: string): SyncCause {
 }
 
 /** A sync the person pressed. Every other trigger, and an unknown one, is the schedule's. */
-export function startedByPerson(trigger: string | null | undefined): boolean {
-  return trigger === "manual";
+/** Only a run the schedule started (or its own retry) comes back by itself. A run with no recorded trigger promises nothing. */
+export function startedBySchedule(trigger: string | null | undefined): boolean {
+  return trigger === "scheduled" || trigger === "retry";
+}
+
+/**
+ * Whether a run's row may say "DataConnect will try again on its own": the source has a schedule armed, this run is
+ * the source's newest, and the schedule started it. An older run never promises a retry because a schedule is armed today.
+ */
+export function retryPendingForRun(
+  source: { retryArmed?: boolean; lastRunId?: string | null } | undefined,
+  runId: string | null | undefined,
+  trigger: string | null | undefined
+): boolean {
+  return source?.retryArmed === true && Boolean(runId) && source.lastRunId === runId && startedBySchedule(trigger);
+}
+
+/** A stored record count: a non-negative safe integer, or nothing. Anything else is not evidence of a count. */
+export function recordCount(value: unknown): number | null {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
 }
 
 export function unknownSyncStop(_name: string): string {
