@@ -1861,6 +1861,14 @@ describe("forceLocalArchivePathsForGnuTar", () => {
     expect(env.TAR_OPTIONS).toBeUndefined()
   })
 
+  it("asks the real tar on PATH when no version probe is injected", () => {
+    // Pretend to be Windows so the probe runs here; it reads this machine's own `tar --version`.
+    const env = {}
+    const real = execFileSync("tar", ["--version"], { encoding: "utf8" })
+    expect(forceLocalArchivePathsForGnuTar({ platform: "win32", env })).toBe(/GNU tar/.test(real))
+    expect(env.TAR_OPTIONS).toBe(/GNU tar/.test(real) ? "--force-local" : undefined)
+  })
+
   it("does nothing off Windows, or when tar cannot be run", () => {
     const env = {}
     expect(forceLocalArchivePathsForGnuTar({ platform: "linux", env, tarVersion: gnu })).toBe(false)
