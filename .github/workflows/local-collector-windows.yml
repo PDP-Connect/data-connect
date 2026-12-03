@@ -1,0 +1,73 @@
+name: local-collector windows
+
+env:
+  # Same switch as the Linux lane (local-collector-pack-install-run.yml): skip onnxruntime-node's CUDA download during
+  # `npm ci`. scripts/ci-onnxruntime-install.test.ts guards this setting.
+  ONNXRUNTIME_NODE_INSTALL: "skip"
+
+on:
+  pull_request:
+    # PRs into the test-engineering integration branch are gated by a local
+    # oracle and review; full CI runs once on the batch PR into main.
+    branches-ignore: [testeng/integration]
+    paths:
+      - "packages/local-collector/**"
+      - "packages/collector-runtime/**"
+      - "packages/connector-protocol/**"
+      - "package-lock.json"
+      - ".github/workflows/local-collector-windows.yml"
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # The local collector runs on the owner's own computer, including Windows. Its durable-state file sync has a win32 branch
+  # (open the file r+ and fsync it; Windows cannot fsync a directory) that no Linux job executes, so this job runs the
+  # package's own tests on a real Windows runner. Not a required check yet.
+  local-collector-windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # Keep files byte-for-byte as committed: tests hash profile files and parse docs, and the
+      # Windows default (autocrlf=true) rewrites line endings on checkout.
+      - name: Keep LF line endings
+        run: git config --global core.autocrlf false
+
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.22.1"
+          cache: npm
+
+      # The root postinstall fetches the connector bundle with `tar -tzf C:\...`, which fails on Windows
+      # (GNU tar reads "C:" as a remote host), and the registry step after it then needs that bundle.
+      # Known Windows defect, reported on PR #1067 and not fixed here. The local-collector tests do not
+      # use the bundle, so install without lifecycle scripts and rebuild the one native module they load and build the two workspace packages they import.
+      - name: Install workspace dependencies
+        run: |
+          npm ci --ignore-scripts
+          npm rebuild better-sqlite3
+          npm run build --workspace=@pdpp/connector-protocol --workspace=@pdpp/collector-runtime
+
+      - name: Test @pdpp/local-collector on Windows
+        working-directory: packages/local-collector
+        env:
+          # Skipped by name because the test itself assumes POSIX paths or a POSIX home variable. Each
+          # is a test-side limit, not a product defect. Anything not listed here runs and can fail.
+          LOCAL_COLLECTOR_TEST_SKIP_PATTERNS: |
+            ^expandSourceRoot leaves an absolute path resolved but otherwise unchanged$
+            ^normalizeSourceRoots accepts and expands an existing ~-relative directory$
+            ^runConnect expands a ~-relative --source-roots entry into the collection_scope request$
+            ^platform state roots are independent of cwd and use the platform convention$
+        run: npm test
