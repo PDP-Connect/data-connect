@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { CONSOLE_OWNER_CLIENT_ID, LEGACY_POLYFILL_OWNER_CLIENT_ID } from "../server/reference-local-defaults.ts";
 import { jsonObject, type AppAccess } from "./app-access.ts";
-import { postgresQueryWithoutJit } from "../server/postgres-storage.ts";
+import { isPostgresReadIndexValid, postgresQueryWithoutJit, SERVED_COMBINATION_INDEX_NAME, SERVED_COMBINATION_KEY_COLUMNS } from "../server/postgres-storage.ts";
 import { decodeHistoryPageCursor, HistoryInputError, historyBackend, historyBounds, historyDaySql, historyLimit, historyPage, historyRows, type HistoryQuery, type HistoryBackend, type HistoryInput, type HistoryList } from "./history-query.ts";
 export interface AppHistoryInput extends HistoryInput { client_ids?: string[] }
 export interface AppReadSource { last_at?: string | null; source_id: string; source_kind: string | null; connection_id: string | null; reads: number; records: number | null }
@@ -181,12 +181,82 @@ export async function readAppHistory(subjectId: string, input: AppHistoryInput, 
     ...(input.days ? {first_day:dates.at(-1) ?? null,before_day:hasMore ? selected.at(-1) ?? null : null} : {}) };
 }
 
+type ReadingRow = {client_id:string|null;source_id:string|null;source_kind:string|null;connection_id:string|null;grant_id:string|null;event_connection:string|null;grant_subject:string|null;last_at:string|null;grant_at:string};
+
+/**
+ * The reading rows from the combination index (`SERVED_COMBINATION_INDEX_NAME`), with the same columns, filters and
+ * bounds as the statement it replaces (`sourceSql` in readAppReadingProjection).
+ *
+ * Every served event belongs to one "combination": its grant, app, connection, source, kind, subject, requested
+ * connection and query shape. Production has a few thousand combinations and hundreds of thousands of served events,
+ * and the statement it replaces visited every event to find, per combination, the newest one. This steps through the
+ * index's distinct combinations (one probe each, a "skip scan": PostgreSQL has none built in); the first entry of each
+ * is its newest event, so a combination whose newest event is inside the bounds needs no further probe (one more finds
+ * the newest inside them otherwise). Its cost follows the number of combinations, not events.
+ * The query shape is part of the key, so "newest eligible read" is the head of the combination: eligibility
+ * (not discovery, not an owner app, the app and connection filters) is decided per combination, before the probe.
+ *
+ * The rows are filtered to the person exactly as before (`subject_id`, or a grant that belongs to them); the walk
+ * itself reads other people's combinations only as index keys, and nothing leaves it unfiltered.
+ */
+function combinationReadingSql(input: AppHistoryInput, subjectId: string): { sql: string; params: unknown[] } {
+  const [first, end] = historyBounds(input);
+  const params: unknown[] = [subjectId, first, end, CONSOLE_OWNER_CLIENT_ID, LEGACY_POLYFILL_OWNER_CLIENT_ID];
+  const keyOf = (alias: string) => SERVED_COMBINATION_KEY_COLUMNS.map(column => column.replace(/\b(grant_id|client_id|connector_instance_id|source_id|source_kind|subject_id|data_json)\b/g, `${alias}.$1`));
+  const tuple = (alias: string) => keyOf(alias).join(", ");
+  const columns = SERVED_COMBINATION_KEY_COLUMNS.map((_, index) => `k${index + 1}`);
+  const sameKey = keyOf("e").map((expression, index) => `${expression} = c.${columns[index]}`).join(" AND ");
+  let scope = `client_id IS NOT NULL AND client_id NOT IN ($4, $5) AND shape NOT IN (${DISCOVERY_SHAPES.map(value => `'${value}'`).join(",")})`;
+  if (input.client_ids?.length) {
+    params.push(input.client_ids);
+    scope += ` AND client_id = ANY($${params.length}::text[])`;
+  }
+  if (input.connection_id) {
+    params.push(input.connection_id);
+    scope += ` AND (source_id = $${params.length} OR connection_id = $${params.length})`;
+  }
+  // `newest` is each combination's first index entry, which is its newest event (the key ends in `occurred_at DESC`).
+  // When that lies inside the bounds it is the answer and needs no second probe; otherwise the probe finds the newest
+  // event inside them. `OFFSET 0` keeps the planner from copying that expression into each place `at` is used.
+  const sql = `WITH RECURSIVE combos(${columns.join(", ")}, newest) AS (
+    (SELECT ${tuple("e")}, e.occurred_at FROM spine_events e WHERE e.event_type = 'disclosure.served'
+      ORDER BY ${tuple("e")}, e.occurred_at DESC LIMIT 1)
+    UNION ALL
+    SELECT n.* FROM combos c CROSS JOIN LATERAL (
+      SELECT ${tuple("e")}, e.occurred_at FROM spine_events e WHERE e.event_type = 'disclosure.served'
+        AND (${tuple("e")}) > (${columns.map(column => `c.${column}`).join(", ")})
+      ORDER BY ${tuple("e")}, e.occurred_at DESC LIMIT 1) n
+  )
+  SELECT client_id, source_id, source_kind, connection_id, grant_id, event_connection, grant_subject,
+    MAX(CASE WHEN ${scope} THEN at END) AS last_at, MAX(at) AS grant_at
+  FROM (
+    SELECT coalesce(NULLIF(c.k2, ''), g.client_id) AS client_id,
+      coalesce(NULLIF(c.k3, ''), NULLIF(c.k7, ''), NULLIF(c.k4, '')) AS source_id,
+      CASE WHEN coalesce(NULLIF(c.k3, ''), NULLIF(c.k7, '')) IS NOT NULL THEN 'connector' ELSE NULLIF(c.k5, '') END AS source_kind,
+      coalesce(NULLIF(c.k3, ''), NULLIF(c.k7, '')) AS connection_id, NULLIF(c.k1, '') AS grant_id,
+      NULLIF(c.k3, '') AS event_connection, g.subject_id AS grant_subject, c.k8 AS shape, head.at
+    FROM combos c LEFT JOIN grants g ON g.grant_id = NULLIF(c.k1, '')
+    CROSS JOIN LATERAL (SELECT CASE WHEN c.newest >= $2 AND c.newest < $3 THEN c.newest ELSE (
+        SELECT e.occurred_at FROM spine_events e WHERE e.event_type = 'disclosure.served' AND ${sameKey}
+          AND e.occurred_at >= $2 AND e.occurred_at < $3 ORDER BY e.occurred_at DESC LIMIT 1) END AS at OFFSET 0) head
+    WHERE head.at IS NOT NULL AND (NULLIF(c.k6, '') = $1 OR g.subject_id = $1)
+  ) s GROUP BY client_id, source_id, source_kind, connection_id, grant_id, event_connection, grant_subject`;
+  return { sql, params };
+}
+
 /** Latest disclosed read per app, with source timestamps for the Apps page. */
 export async function readAppReadingProjection(subjectId: string, input: AppHistoryInput, backend: HistoryBackend = historyBackend(), query?: HistoryQuery): Promise<{apps: AppLastRead[]; grants: {grant_id:string; connector_instance_id:string|null; last_read_at:string}[]}> {
   // Both statements below group every served event ever written. On a large history the planner puts their cost above
   // `jit_above_cost`, so each run first compiled its plan (a few hundred ms) to save nothing: they read an index and
   // aggregate, which compilation does not speed up. A caller-supplied `query` is left as it is.
   const heavy: HistoryQuery | undefined = query ?? (backend === "postgres" ? postgresQueryWithoutJit : undefined);
+  // Once the combination index is valid, one statement gives both what the app list and the source rows need, in time
+  // that follows the number of combinations. Until then (a first start after an upgrade builds it in the background)
+  // the two statements below run as they always did.
+  if (backend === "postgres" && heavy && (await isPostgresReadIndexValid(SERVED_COMBINATION_INDEX_NAME))) {
+    const { sql, params } = combinationReadingSql(input, subjectId);
+    return projectReading((await heavy(sql, params)).rows as ReadingRow[], subjectId, true);
+  }
   const {client,source,sourceKind,connection,shape,values,where,from} = appHistorySql(input,backend,subjectId);
   const eligible = `e.event_type='disclosure.served' AND coalesce(${shape},'') NOT IN (${DISCOVERY_SHAPES.map(value=>`'${value}'`).join(",")})`;
   // The direct-client branch can seek the partial (client_id, occurred_at)
@@ -213,10 +283,28 @@ export async function readAppReadingProjection(subjectId: string, input: AppHist
     WHERE e.occurred_at>=? AND e.occurred_at<? AND (e.subject_id=? OR g.subject_id=?) AND e.event_type='disclosure.served' AND ${clientPredicate}
     GROUP BY ${client}, ${source}, ${sourceKind}, ${connection}, e.grant_id, e.connector_instance_id, g.subject_id`;
   const sourceParams=[...sourceValues,first,end,subjectId,subjectId];
-  const rows = await historyRows<{client_id:string|null;source_id:string|null;source_kind:string|null;connection_id:string|null;grant_id:string|null;event_connection:string|null;grant_subject:string|null;last_at:string|null;grant_at:string}>(
+  const rows = await historyRows<ReadingRow>(
     backend === "sqlite" ? `${sourceSql("e.client_id IS NOT NULL")} UNION ALL ${sourceSql("e.client_id IS NULL AND e.grant_id IS NOT NULL")}` : sourceSql("1=1"),
     backend === "sqlite" ? [...sourceParams,...sourceParams] : sourceParams,backend,heavy);
   const apps = new Map(latest.map(row=>({client_id:row.client_id,last_at:[row.direct_at,row.fallback_at].filter((at): at is string=>Boolean(at)).sort().at(-1) ?? null,sources:[]} as AppLastRead)).filter(row=>row.last_at).map(row=>[row.client_id,row]));
+  return projectReading(rows, subjectId, false, apps);
+}
+
+/**
+ * The apps (each with the newest read per source) and the newest read per grant and connection, from the reading rows.
+ * `deriveApps`: the app list comes from the same rows (an app's last read is its newest row's `last_at`), because the
+ * combination-index statement returns no separate list; apps then come out in client id order.
+ */
+function projectReading(rows: ReadingRow[], subjectId: string, deriveApps: boolean, given?: Map<string,AppLastRead>): {apps: AppLastRead[]; grants: {grant_id:string; connector_instance_id:string|null; last_read_at:string}[]} {
+  const apps = given ?? new Map<string,AppLastRead>();
+  if (deriveApps) {
+    for (const row of rows) {
+      if (!row.client_id || !row.last_at) continue;
+      const app = apps.get(row.client_id);
+      if (!app) apps.set(row.client_id, {client_id:row.client_id,last_at:row.last_at,sources:[]});
+      else if (row.last_at > (app.last_at ?? "")) app.last_at = row.last_at;
+    }
+  }
   const grants = new Map<string,{grant_id:string;connector_instance_id:string|null;last_read_at:string}>();
   for (const row of rows) {
     if (row.grant_id && row.grant_subject === subjectId) {
@@ -231,7 +319,9 @@ export async function readAppReadingProjection(subjectId: string, input: AppHist
       else if (!existing) sources?.push({source_id:row.source_id,source_kind:row.source_kind,connection_id:row.connection_id,last_at:row.last_at});
     }
   }
-  return {apps:[...apps.values()],grants:[...grants.values()]};
+  const list = [...apps.values()];
+  if (deriveApps) list.sort((a,b) => (a.client_id < b.client_id ? -1 : a.client_id > b.client_id ? 1 : 0));
+  return {apps:list,grants:[...grants.values()]};
 }
 
 export async function readAppLastReads(subjectId: string, input: AppHistoryInput, backend: HistoryBackend = historyBackend(), query?: HistoryQuery): Promise<AppLastRead[]> {

@@ -1,0 +1,332 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * The Home reads (the app list's last reads and the grants' reading rows, and the apps' access counts) have two
+ * ways to run on PostgreSQL: the statements that visit every served event, used until the combination index is
+ * valid, and the skip scan over that index, used after. They must return the same rows. This builds a database
+ * shaped like production's served events (no connection id on the event, a requested connection on about 1 in 100,
+ * several apps, grants and people, legacy events with no app or no person), reads it both ways, and compares.
+ */
+
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import test from "node:test";
+
+import { type AppHistoryInput, readAppReadingProjection } from "../lib/app-history.ts";
+import type { AppAccessEventRow } from "../lib/app-access.ts";
+import {
+  APP_ACCESS_EVENTS_SQL,
+  APP_ACCESS_RECENT_EVENTS_SQL,
+  mergeServedPairs,
+  postgresListAppAccess,
+} from "../lib/postgres-spine.ts";
+import {
+  closePostgresStorage,
+  forgetPostgresReadIndexValidity,
+  initPostgresStorage,
+  isPostgresReadIndexValid,
+  postgresQuery,
+  REVOKED_GRANT_INDEX_NAME,
+  runPostgresRunHistoryIndexMaintenance,
+  SERVED_COMBINATION_INDEX_NAME,
+  SERVED_TIME_INDEX_NAME,
+  SPINE_HOME_READ_INDEXES,
+} from "../server/postgres-storage.ts";
+import { CONSOLE_OWNER_CLIENT_ID, LEGACY_POLYFILL_OWNER_CLIENT_ID } from "../server/reference-local-defaults.ts";
+import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+
+const NOW = "2026-11-30T00:00:00.000Z";
+const ALL_TIME: AppHistoryInput = { first: "0001-01-01", last: "9999-12-30", offset: 0 };
+const SPINE_INDEXES = SPINE_HOME_READ_INDEXES.map((index) => index.name);
+const SKIP_SCAN = /WITH RECURSIVE combos/;
+const UNIQUE_BUILD_FAILURE = /could not create unique index|duplicate key/;
+
+// Three owners' worth of shapes in one install: `owner` (the person read for), `other` (another person with a grant on
+// the same app), and events with no grant, app or person at all.
+const SEED = `
+INSERT INTO grants (grant_id, subject_id, client_id, grant_json, access_mode, issued_at) VALUES
+  ('g_o1', 'owner', 'app_a', '{}', 'continuous', '2026-01-01T00:00:00.000Z'),
+  ('g_o2', 'owner', 'app_a', '{}', 'continuous', '2026-01-01T00:00:00.000Z'),
+  ('g_o3', 'owner', 'app_b', '{}', 'continuous', '2026-01-01T00:00:00.000Z'),
+  ('g_o4', 'owner', 'app_b', '{}', 'continuous', '2026-01-01T00:00:00.000Z'),
+  ('g_o5', 'owner', 'app_c', '{}', 'continuous', '2026-01-01T00:00:00.000Z'),
+  ('g_o6', 'owner', 'app_d', '{}', 'continuous', '2026-01-01T00:00:00.000Z'),
+  ('g_x1', 'other', 'app_a', '{}', 'continuous', '2026-01-01T00:00:00.000Z'),
+  ('g_x2', 'other', 'app_e', '{}', 'continuous', '2026-01-01T00:00:00.000Z');
+
+INSERT INTO spine_events (event_id, event_type, occurred_at, recorded_at, scenario_id, trace_id, actor_type, actor_id,
+    object_type, object_id, status, grant_id, client_id, subject_id, connector_instance_id, source_id, source_kind,
+    data_json, version)
+SELECT 'served_' || n, 'disclosure.served', t, t, 's', 'tr' || (n % 2000), 'client', 'x', 'query', 'q', 'succeeded',
+    grant_id,
+    -- A fifth of grant reads predate client attribution: the app comes from the grant.
+    CASE WHEN grant_id IS NOT NULL THEN CASE WHEN n % 5 = 0 THEN NULL ELSE grant_client END
+         ELSE (ARRAY['app_a', 'app_b', '${CONSOLE_OWNER_CLIENT_ID}', '${LEGACY_POLYFILL_OWNER_CLIENT_ID}', NULL])[1 + n % 5] END,
+    CASE WHEN grant_id IS NOT NULL THEN CASE WHEN n % 7 = 0 THEN NULL ELSE grant_subject END
+         ELSE (ARRAY['owner', 'other', 'owner', NULL])[1 + n % 4] END,
+    CASE WHEN n % 97 = 0 THEN 'cin_' || (n % 3) ELSE NULL END,
+    (ARRAY['mail', 'calendar', 'notes', NULL, 'files'])[1 + n % 5],
+    CASE WHEN (ARRAY['mail', 'calendar', 'notes', NULL, 'files'])[1 + n % 5] IS NULL THEN NULL
+         ELSE (ARRAY['connector', 'provider_native'])[1 + n % 2] END,
+    CASE WHEN n % 13 = 0 THEN '{}'::jsonb
+         ELSE jsonb_build_object('query_shape',
+           (ARRAY['record_list', 'search', 'schema', 'stream_list', 'connector_list', 'stream_metadata', 'record_detail'])[1 + n % 7]) END
+      || CASE WHEN n % 101 = 0 THEN jsonb_build_object('requested_connection_id', 'cin_req' || (n % 4)) ELSE '{}'::jsonb END,
+    '1'
+FROM (
+  SELECT n,
+    to_char(timestamp '2026-11-30 00:00:00' - interval '60 days' + ((CASE WHEN n % 50 = 0 THEN 1000 ELSE n * 7919 END) % 5184000) * interval '1 second',
+            'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS t,
+    (ARRAY['g_o1', 'g_o2', 'g_o3', 'g_o4', 'g_o5', 'g_o6', 'g_x1', 'g_x2', NULL, NULL])[1 + n % 10] AS grant_id,
+    (ARRAY['app_a', 'app_a', 'app_b', 'app_b', 'app_c', 'app_d', 'app_a', 'app_e', NULL, NULL])[1 + n % 10] AS grant_client,
+    (ARRAY['owner', 'owner', 'owner', 'owner', 'owner', 'owner', 'other', 'other', NULL, NULL])[1 + n % 10] AS grant_subject
+  FROM generate_series(1, 6000) AS n
+) s;
+
+-- Events the reads must ignore, and the revocations the access read counts.
+INSERT INTO spine_events (event_id, event_type, occurred_at, recorded_at, scenario_id, trace_id, actor_type, actor_id,
+    object_type, object_id, status, grant_id, client_id, subject_id, connector_instance_id, data_json, version)
+SELECT 'rejected_' || n, 'query.rejected', '2026-11-20T00:00:00.000Z', '2026-11-20T00:00:00.000Z', 's', 'rj' || n, 'client', 'x',
+    'query', 'q', 'failed', 'g_o1', 'app_a', 'owner', NULL, '{}'::jsonb, '1'
+FROM generate_series(1, 50) AS n;
+INSERT INTO spine_events (event_id, event_type, occurred_at, recorded_at, scenario_id, trace_id, actor_type, actor_id,
+    object_type, object_id, status, grant_id, client_id, subject_id, connector_instance_id, data_json, version) VALUES
+  ('revoked_1', 'grant.revoked', '2026-11-10T00:00:00.000Z', '2026-11-10T00:00:00.000Z', 's', 'rv1', 'owner', 'o', 'grant', 'g_o2', 'succeeded', 'g_o2', NULL, 'owner', NULL, '{}', '1'),
+  ('revoked_2', 'grant.revoked', '2026-11-12T00:00:00.000Z', '2026-11-12T00:00:00.000Z', 's', 'rv2', 'owner', 'o', 'grant', 'g_o4', 'succeeded', 'g_o4', NULL, 'owner', 'cin_0', '{}', '1'),
+  ('revoked_3', 'grant.revoked', '2026-11-12T00:00:00.000Z', '2026-11-12T00:00:00.000Z', 's', 'rv3', 'owner', 'o', 'grant', 'g_x1', 'succeeded', 'g_x1', NULL, 'other', NULL, '{}', '1'),
+  ('revoked_4', 'grant.revoked', '2026-11-14T00:00:00.000Z', '2026-11-14T00:00:00.000Z', 's', 'rv4', 'owner', 'o', 'grant', 'g_o2', 'succeeded', 'g_o2', NULL, 'owner', NULL, '{}', '1');
+-- Served events dated after "now": the 7-day count stops at now, the reading rows do not.
+INSERT INTO spine_events (event_id, event_type, occurred_at, recorded_at, scenario_id, trace_id, actor_type, actor_id,
+    object_type, object_id, status, grant_id, client_id, subject_id, connector_instance_id, source_id, source_kind, data_json, version)
+SELECT 'future_' || n, 'disclosure.served', '2027-01-0' || (1 + n % 9) || 'T00:00:00.000Z', '2027-01-01T00:00:00.000Z', 's', 'fu' || n, 'client', 'x',
+    'query', 'q', 'succeeded', 'g_o' || (1 + n % 6), 'app_a', 'owner', NULL, 'mail', 'connector', '{"query_shape":"record_list"}'::jsonb, '1'
+FROM generate_series(1, 20) AS n;
+ANALYZE spine_events;
+`;
+
+interface Rows {
+  rows: unknown[];
+}
+const statements = () => {
+  const log: string[] = [];
+  const query = (sql: string, values: unknown[]): Promise<Rows> => {
+    log.push(sql);
+    return postgresQuery(sql, values);
+  };
+  return { log, query };
+};
+const byJson = (rows: unknown[]) => rows.map((row) => JSON.stringify(row)).sort();
+
+/** Both read results in a shape that does not depend on the order the database returned rows in. */
+async function readBothWays(subject: string, input: AppHistoryInput) {
+  const { log, query } = statements();
+  const reading = await readAppReadingProjection(subject, input, "postgres", query);
+  return {
+    apps: byJson(reading.apps.map((app) => ({ ...app, sources: byJson(app.sources) }))),
+    grants: byJson(reading.grants),
+    sql: log,
+  };
+}
+
+if (configuredPostgresTestUrl) {
+  test("the Home reads return the same rows from the combination index as from the statements that visit every served event", async () => {
+    await withTemporaryPostgresDatabase(
+      {
+        closeConnections: closePostgresStorage,
+        connectionString: configuredPostgresTestUrl as string,
+        databaseName: `dc_home_idx_${randomUUID().replaceAll("-", "")}`,
+      },
+      async (databaseUrl) => {
+        await initPostgresStorage({ backend: "postgres", databaseUrl });
+        await postgresQuery(SEED);
+        forgetPostgresReadIndexValidity();
+
+        // Inputs that change what the statement must filter: every day, a window (with a time zone shift), two apps, one
+        // connection (a source id, and a requested connection), another person, and a person with nothing.
+        const inputs: [string, string, AppHistoryInput][] = [
+          ["owner", "all time", ALL_TIME],
+          ["owner", "a window", { first: "2026-10-20", last: "2026-11-05", offset: 120 }],
+          ["owner", "the last week", { first: "2026-11-23", last: "2026-11-30", offset: 0 }],
+          ["owner", "two apps", { ...ALL_TIME, client_ids: ["app_a", "app_c"] }],
+          ["owner", "a source", { ...ALL_TIME, connection_id: "mail" }],
+          ["owner", "a requested connection", { ...ALL_TIME, connection_id: "cin_req1" }],
+          ["owner", "an app and a source", { ...ALL_TIME, client_ids: ["app_b"], connection_id: "files" }],
+          ["other", "another person", ALL_TIME],
+          ["nobody", "a person with no data", ALL_TIME],
+        ];
+
+        // 1. Before the index exists, every read uses the statements that visit every served event.
+        assert.equal(await isPostgresReadIndexValid(SERVED_COMBINATION_INDEX_NAME), false);
+        const before = new Map<string, Awaited<ReturnType<typeof readBothWays>>>();
+        for (const [subject, name, input] of inputs) {
+          // biome-ignore lint/performance/noAwaitInLoops: the reads run one at a time so each statement log is its own.
+          const read = await readBothWays(subject, input);
+          assert.ok(
+            !read.sql.some((sql) => sql.includes("combos")),
+            `${name}: no index yet, so the older statements run`
+          );
+          before.set(name, read);
+        }
+        const accessBefore = await postgresListAppAccess("owner", NOW);
+        const otherAccessBefore = await postgresListAppAccess("other", NOW);
+        const ownerApps = await postgresQuery<{ n: number }>(
+          `SELECT count(*)::int AS n FROM spine_events WHERE event_type = 'disclosure.served' AND subject_id = 'owner'
+             AND client_id IN ('${CONSOLE_OWNER_CLIENT_ID}', '${LEGACY_POLYFILL_OWNER_CLIENT_ID}')`
+        );
+        assert.ok(
+          (ownerApps.rows[0]?.n ?? 0) > 0,
+          "the seed has the owner's own apps reading, which are not apps to list"
+        );
+        const listed = (before.get("all time")?.apps ?? []).map(
+          (app) => (JSON.parse(app) as { client_id: string }).client_id
+        );
+        assert.ok(
+          ![CONSOLE_OWNER_CLIENT_ID, LEGACY_POLYFILL_OWNER_CLIENT_ID].some((id) => listed.includes(id)),
+          `and neither is listed (${listed.join(",")})`
+        );
+        assert.ok(before.get("all time")?.apps.length, "the seed has apps with reads");
+        assert.ok(before.get("all time")?.grants.length, "the seed has grants with reads");
+        assert.ok(accessBefore.length > 0, "the seed has app access");
+        assert.ok(
+          accessBefore.some((app) => app.reads_last_7_days > 0),
+          "the seed has reads in the last 7 days"
+        );
+
+        // 2. Build the indexes the way a start-up does, in the background and without blocking writes.
+        await runPostgresRunHistoryIndexMaintenance();
+        forgetPostgresReadIndexValidity();
+        for (const name of SPINE_INDEXES) {
+          // biome-ignore lint/performance/noAwaitInLoops: three look-ups, in order.
+          assert.equal(await isPostgresReadIndexValid(name), true, `${name} is valid after the build`);
+        }
+
+        // 3. After it, the same reads come from the index, one statement for the reading rows, and give the same rows.
+        for (const [subject, name, input] of inputs) {
+          // biome-ignore lint/performance/noAwaitInLoops: the reads run one at a time so each statement log is its own.
+          const read = await readBothWays(subject, input);
+          assert.equal(read.sql.length, 1, `${name}: one statement now`);
+          assert.match(read.sql[0] ?? "", SKIP_SCAN, `${name}: it is the skip scan`);
+          const was = before.get(name);
+          assert.deepEqual(read.apps, was?.apps, `${name}: same apps and sources`);
+          assert.deepEqual(read.grants, was?.grants, `${name}: same grants`);
+        }
+        const { log, query } = statements();
+        const accessAfter = await postgresListAppAccess("owner", NOW, query as typeof postgresQuery);
+        assert.ok(
+          log.some((sql) => sql.includes("COALESCE(SUM(p.reads), 0)")),
+          "the access counts read the small indexes"
+        );
+        assert.ok(!log.some((sql) => sql.includes("COUNT(*) FILTER")), "and no longer visit every served event");
+        assert.deepEqual(accessAfter, accessBefore, "same app access for the person");
+        // The projection hides some of what the rows carry (a revocation on a grant that is still active, a connection with
+        // no reads in 7 days), so the rows themselves are compared too, as the access read takes them.
+        const rowKey = (row: AppAccessEventRow) =>
+          JSON.stringify([
+            row.grant_id,
+            row.connector_instance_id,
+            row.last_read_at,
+            row.revoked_at,
+            Number(row.reads_last_7_days),
+          ]);
+        const since = new Date(Date.parse(NOW) - 7 * 86_400_000).toISOString();
+        const reading = await readAppReadingProjection("owner", ALL_TIME, "postgres");
+        const oldRows = (await postgresQuery<AppAccessEventRow>(APP_ACCESS_EVENTS_SQL, ["owner", since, NOW])).rows;
+        const newRows = (await postgresQuery<AppAccessEventRow>(APP_ACCESS_RECENT_EVENTS_SQL, ["owner", since, NOW]))
+          .rows;
+        assert.ok(
+          oldRows.some((row) => row.revoked_at),
+          "the seed revokes grants"
+        );
+        assert.ok(
+          oldRows.some((row) => Number(row.reads_last_7_days) === 0 && !row.revoked_at),
+          "the seed has pairs with no recent read"
+        );
+        assert.ok(
+          newRows.length < oldRows.length,
+          "the recent-events statement alone omits the pairs only the reading rows know"
+        );
+        assert.deepEqual(
+          mergeServedPairs(newRows, reading.grants).map(rowKey).sort(),
+          oldRows.map(rowKey).sort(),
+          "the same (grant, connection) rows with the same revocations and 7-day counts"
+        );
+        assert.deepEqual(
+          await postgresListAppAccess("other", NOW),
+          otherAccessBefore,
+          "same app access for another person"
+        );
+
+        // 4. Nothing of another person comes back: a person with no grants and no events of their own gets nothing, and
+        //    what `owner` gets names no grant of `other`.
+        assert.deepEqual((await readBothWays("nobody", ALL_TIME)).grants, []);
+        const ownerGrants = (await readBothWays("owner", ALL_TIME)).grants.map((row) => JSON.parse(row).grant_id);
+        assert.ok(ownerGrants.length > 0);
+        assert.ok(!ownerGrants.some((id: string) => id.startsWith("g_x")), "no grant of another person in the rows");
+      }
+    );
+  });
+
+  test("the Home reads use the older statements while a Home read index is missing or invalid, and the next build repairs it", async () => {
+    await withTemporaryPostgresDatabase(
+      {
+        closeConnections: closePostgresStorage,
+        connectionString: configuredPostgresTestUrl as string,
+        databaseName: `dc_home_idx_${randomUUID().replaceAll("-", "")}`,
+      },
+      async (databaseUrl) => {
+        await initPostgresStorage({ backend: "postgres", databaseUrl });
+        await postgresQuery(SEED);
+        await runPostgresRunHistoryIndexMaintenance();
+        forgetPostgresReadIndexValidity();
+        const withIndex = await readBothWays("owner", ALL_TIME);
+        assert.match(withIndex.sql[0] ?? "", SKIP_SCAN);
+
+        // An interrupted CONCURRENTLY build leaves an INVALID index under the name (a unique build over duplicate keys
+        // fails the same way): the reads must not use it, and the next build drops and rebuilds it.
+        await postgresQuery(`DROP INDEX ${SERVED_COMBINATION_INDEX_NAME}`);
+        await assert.rejects(
+          postgresQuery(
+            `CREATE UNIQUE INDEX CONCURRENTLY ${SERVED_COMBINATION_INDEX_NAME} ON spine_events (trace_id) WHERE event_type = 'disclosure.served'`
+          ),
+          UNIQUE_BUILD_FAILURE
+        );
+        forgetPostgresReadIndexValidity();
+        assert.equal(
+          await isPostgresReadIndexValid(SERVED_COMBINATION_INDEX_NAME),
+          false,
+          "an invalid index is not valid"
+        );
+        const during = await readBothWays("owner", ALL_TIME);
+        assert.ok(!during.sql.some((sql) => sql.includes("combos")), "the older statements run while it is invalid");
+        assert.deepEqual(
+          { apps: during.apps, grants: during.grants },
+          { apps: withIndex.apps, grants: withIndex.grants }
+        );
+        assert.deepEqual(
+          await postgresListAppAccess("owner", NOW),
+          await postgresListAppAccess("owner", NOW, postgresQuery)
+        );
+
+        // A missing index of the three that the access counts need sends only the access read back to its older statement.
+        await runPostgresRunHistoryIndexMaintenance();
+        forgetPostgresReadIndexValidity();
+        assert.equal(await isPostgresReadIndexValid(SERVED_COMBINATION_INDEX_NAME), true, "the next build repaired it");
+        await postgresQuery(`DROP INDEX ${REVOKED_GRANT_INDEX_NAME}`);
+        forgetPostgresReadIndexValidity();
+        const { log, query } = statements();
+        await postgresListAppAccess("owner", NOW, query as typeof postgresQuery);
+        assert.ok(
+          log.some((sql) => sql.includes("COUNT(*) FILTER")),
+          "without the revocation index the access counts use the older statement"
+        );
+        assert.ok(
+          log.some((sql) => sql.includes("combos")),
+          "while the reading rows still use the skip scan"
+        );
+        assert.equal(await isPostgresReadIndexValid(SERVED_TIME_INDEX_NAME), true);
+      }
+    );
+  });
+}

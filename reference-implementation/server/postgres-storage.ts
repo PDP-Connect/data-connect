@@ -389,6 +389,15 @@ function semanticHotHnswPredicate(connectorInstanceId: string): string {
   );
 }
 const POSTGRES_SEMANTIC_HNSW_BUILD_LOCK = [482_571, 152];const POSTGRES_RUN_HISTORY_INDEX_BUILD_LOCK = [482_571, 154];
+/** One read-path index built after start-up: `table(columns) INCLUDE (include)`, partial when `where` is set. */
+interface ReadPathIndex {
+  readonly name: string;
+  readonly table: "run_history" | "spine_events";
+  readonly columns: string;
+  readonly include?: string;
+  readonly where?: string;
+}
+
 /**
  * Read-path indexes on run_history (scheduler-store.ts newestRunHistoryPerConnectionSql
  * probes the first once per source; listScheduledFailureStreaks probes the second).
@@ -397,13 +406,65 @@ const POSTGRES_SEMANTIC_HNSW_BUILD_LOCK = [482_571, 152];const POSTGRES_RUN_HIST
 export const RUN_HISTORY_INSTANCE_INDEXES = [
   {
     name: "idx_pg_run_history_instance_latest",
+    table: "run_history",
     columns: "connector_instance_id, (COALESCE(completed_at, started_at)) DESC, id DESC",
   },
   {
     name: "idx_pg_run_history_instance_completed",
+    table: "run_history",
     columns: "connector_instance_id, completed_at DESC, id DESC",
   },
+] as const satisfies readonly ReadPathIndex[];
+
+/**
+ * The key of the Home reads' combination index: what separates one "kind of read" from another, in the order the
+ * skip scan in lib/app-history.ts steps through it. `lib/app-history.ts` builds its statements from the same
+ * expressions (`SERVED_COMBINATION_KEY`), so the index and the statement cannot drift apart.
+ */
+export const SERVED_COMBINATION_INDEX_NAME = "idx_pg_spine_events_served_combination";
+export const SERVED_COMBINATION_KEY_COLUMNS = [
+  "coalesce(grant_id, '')",
+  "coalesce(client_id, '')",
+  "coalesce(connector_instance_id, '')",
+  "coalesce(source_id, '')",
+  "coalesce(source_kind, '')",
+  "coalesce(subject_id, '')",
+  "coalesce(data_json->>'requested_connection_id', '')",
+  "coalesce(data_json->>'query_shape', '')",
 ] as const;
+export const SERVED_TIME_INDEX_NAME = "idx_pg_spine_events_served_time";
+export const REVOKED_GRANT_INDEX_NAME = "idx_pg_spine_events_revoked_grant";
+
+/**
+ * Read-path indexes on spine_events for the Home reads (lib/app-history.ts, lib/postgres-spine.ts): the combination
+ * index (one entry per kind of served read, newest first), the 7-day count and the grant revocations. Built after
+ * start-up with CREATE INDEX CONCURRENTLY, never in schema setup; until one is valid the reads use the statements
+ * they used before it existed (isPostgresReadIndexValid).
+ */
+export const SPINE_HOME_READ_INDEXES = [
+  {
+    name: SERVED_COMBINATION_INDEX_NAME,
+    table: "spine_events",
+    columns: `${SERVED_COMBINATION_KEY_COLUMNS.join(", ")}, occurred_at DESC`,
+    where: "event_type = 'disclosure.served'",
+  },
+  {
+    name: SERVED_TIME_INDEX_NAME,
+    table: "spine_events",
+    columns: "occurred_at",
+    include: "grant_id, connector_instance_id",
+    where: "event_type = 'disclosure.served'",
+  },
+  {
+    name: REVOKED_GRANT_INDEX_NAME,
+    table: "spine_events",
+    columns: "grant_id",
+    include: "connector_instance_id, occurred_at",
+    where: "event_type = 'grant.revoked'",
+  },
+] as const satisfies readonly ReadPathIndex[];
+
+const READ_PATH_INDEXES: readonly ReadPathIndex[] = [...RUN_HISTORY_INSTANCE_INDEXES, ...SPINE_HOME_READ_INDEXES];
 
 const POSTGRES_SEMANTIC_HNSW_BUILD_TIMEOUT_ENV = "PDPP_PG_SEMANTIC_HNSW_BUILD_TIMEOUT_MS";
 const POSTGRES_SEMANTIC_HNSW_BUILD_DEFAULT_TIMEOUT_MS = 10 * 60 * 1000;
@@ -1730,6 +1791,7 @@ export async function closePostgresStorage() {
   // The verified-index cache describes the database being closed, not whatever
   // database a later initPostgresStorage() attaches.
   semanticGlobalHnswVerifiedUsable = false;
+  readPathIndexValidity.clear();
   lexicalPgSearchAvailability = "unavailable";
   // Storage-lifecycle fence: any deferred index-maintenance work scheduled
   // against the pool this just closed must never run against whatever pool
@@ -5117,6 +5179,38 @@ export async function isPostgresSemanticGlobalHnswUsable(): Promise<boolean> {
   }
 }
 
+const READ_PATH_INDEX_VALIDITY_TTL_MS = 30_000;
+const readPathIndexValidity = new Map<string, { valid: boolean; checkedAt: number }>();
+
+/**
+ * Whether a read-path index exists and is valid, so a read that needs it can fall back to its older statement until
+ * the background build finishes. Remembered for 30 s (an answer either way); a failed look-up counts as "not valid",
+ * which only ever means the older, slower statement runs.
+ */
+export async function isPostgresReadIndexValid(name: string): Promise<boolean> {
+  const known = readPathIndexValidity.get(name);
+  if (known && Date.now() - known.checkedAt < READ_PATH_INDEX_VALIDITY_TTL_MS) {
+    return known.valid;
+  }
+  let valid = false;
+  try {
+    const result = await postgresQuery<{ indisvalid: boolean; indisready: boolean }>(
+      "SELECT indisvalid, indisready FROM pg_index WHERE indexrelid = to_regclass($1)",
+      [name]
+    );
+    valid = result.rows[0]?.indisvalid === true && result.rows[0]?.indisready === true;
+  } catch {
+    valid = false;
+  }
+  readPathIndexValidity.set(name, { valid, checkedAt: Date.now() });
+  return valid;
+}
+
+/** Forget what isPostgresReadIndexValid remembered (tests that build or drop an index). */
+export function forgetPostgresReadIndexValidity(): void {
+  readPathIndexValidity.clear();
+}
+
 async function runHistoryIndexState(client: Client, name: string): Promise<"absent" | "valid" | "invalid"> {
   const result = await client.query<{ indisvalid: boolean }>(
     "SELECT indisvalid FROM pg_index WHERE indexrelid = to_regclass($1)",
@@ -5130,35 +5224,36 @@ async function runHistoryIndexState(client: Client, name: string): Promise<"abse
 }
 
 /**
- * Build one run_history index without blocking writers. An interrupted
+ * Build one read-path index without blocking writers. An interrupted
  * CONCURRENTLY build leaves an INVALID index that IF NOT EXISTS would treat as
  * present, so an invalid one is dropped and the build is tried once more.
  */
 async function ensureRunHistoryIndex(
   client: Client,
-  index: (typeof RUN_HISTORY_INSTANCE_INDEXES)[number],
+  index: ReadPathIndex,
   log: StorageLog,
   stop: RunHistoryIndexBuildHandle
 ): Promise<void> {
   let lastError: unknown = null;
   for (let attempt = 0; attempt < 2; attempt += 1) {
     if (stop.requested) {
-      throw new Error("run_history index build stopped for shutdown");
+      throw new Error("read index build stopped for shutdown");
     }
     const state = await runHistoryIndexState(client, index.name);
     if (state === "valid") {
       return;
     }
     if (state === "invalid") {
-      log(`[PDPP] run_history index maintenance: dropping invalid index ${index.name}`);
+      log(`[PDPP] read index maintenance: dropping invalid index ${index.name}`);
       await client.query(`DROP INDEX CONCURRENTLY IF EXISTS ${sqlIdentifier(index.name)}`);
     }
     try {
       const startedAt = Date.now();
       await client.query(
-        `CREATE INDEX CONCURRENTLY IF NOT EXISTS ${sqlIdentifier(index.name)} ON run_history(${index.columns})`
+        `CREATE INDEX CONCURRENTLY IF NOT EXISTS ${sqlIdentifier(index.name)} ON ${index.table}(${index.columns})${index.include ? ` INCLUDE (${index.include})` : ""}${index.where ? ` WHERE ${index.where}` : ""}`
       );
-      log(`[PDPP] run_history index maintenance: built ${index.name} in ${Date.now() - startedAt}ms`);
+      readPathIndexValidity.delete(index.name);
+      log(`[PDPP] read index maintenance: built ${index.name} in ${Date.now() - startedAt}ms`);
     } catch (error) {
       if ((error as { code?: string }).code === "57014" || stop.requested) {
         // Cancelled by a schema bootstrap: step aside instead of retrying.
@@ -5170,11 +5265,11 @@ async function ensureRunHistoryIndex(
   if ((await runHistoryIndexState(client, index.name)) === "valid") {
     return;
   }
-  throw lastError ?? new Error(`run_history index ${index.name} is not valid after rebuild`);
+  throw lastError ?? new Error(`read index ${index.name} is not valid after rebuild`);
 }
 
 /**
- * Create the run_history read indexes in the background. Holds the bootstrap
+ * Create the read-path indexes (run_history, and the Home reads on spine_events) in the background. Holds the bootstrap
  * key in shared mode, as derived-index maintenance does, so a schema bootstrap
  * cancels this run instead of waiting behind its locks. Failure is logged and
  * retried on the next start.
@@ -5254,7 +5349,7 @@ function withDeadline(work: Promise<unknown>, ms: number): Promise<void> {
 }
 
 /**
- * Stop any in-flight run_history index build so shutdown cannot wait on it. The
+ * Stop any in-flight read-path index build so shutdown cannot wait on it. The
  * build waits behind older writer transactions with no statement timeout. Each
  * step has its own deadline: cancel the session, wait for the build to settle,
  * then drop the connection. A cancelled CONCURRENTLY build leaves an INVALID
@@ -5295,7 +5390,7 @@ async function buildRunHistoryIndexes(handle: RunHistoryIndexBuildHandle, log: S
     const lock = await client.query("SELECT pg_try_advisory_lock($1, $2) AS locked", POSTGRES_RUN_HISTORY_INDEX_BUILD_LOCK);
     lockHeld = lock.rows[0]?.locked === true;
     if (!lockHeld) {
-      log("[PDPP] run_history index maintenance: builder already owned by another process");
+      log("[PDPP] read index maintenance: builder already owned by another process");
       return;
     }
     const bootstrapExclusion = await client.query(
@@ -5304,15 +5399,15 @@ async function buildRunHistoryIndexes(handle: RunHistoryIndexBuildHandle, log: S
     );
     bootstrapExclusionHeld = bootstrapExclusion.rows[0]?.locked === true;
     if (!bootstrapExclusionHeld) {
-      log("[PDPP] run_history index maintenance: schema bootstrap in progress; will retry on next start");
+      log("[PDPP] read index maintenance: schema bootstrap in progress; will retry on next start");
       return;
     }
-    for (const index of RUN_HISTORY_INSTANCE_INDEXES) {
+    for (const index of READ_PATH_INDEXES) {
       // biome-ignore lint/performance/noAwaitInLoops: indexes build one at a time to bound I/O.
       await ensureRunHistoryIndex(client, index, log, handle);
     }
   } catch (error) {
-    log(`[PDPP] run_history index maintenance failed (retryable): ${postgresMaintenanceErrorMessage(error)}`);
+    log(`[PDPP] read index maintenance failed (retryable): ${postgresMaintenanceErrorMessage(error)}`);
   } finally {
     // The session ends here, which releases its advisory locks and settings.
     handle.client = null;
@@ -5320,18 +5415,18 @@ async function buildRunHistoryIndexes(handle: RunHistoryIndexBuildHandle, log: S
   }
 }
 
-/** Schedule the run_history index build outside the readiness await chain. */
+/** Schedule the read-path index build outside the readiness await chain. */
 export function schedulePostgresRunHistoryIndexMaintenance({
   log = NOOP_STORAGE_LOG,
   run = runPostgresRunHistoryIndexMaintenance,
 }: PostgresSemanticHnswMaintenanceOptions & {
   run?: (options: PostgresSemanticHnswMaintenanceOptions) => Promise<void>;
 } = {}): Promise<void> {
-  log("[PDPP] run_history index maintenance: builder scheduled after AS/RS listen");
+  log("[PDPP] read index maintenance: builder scheduled after AS/RS listen");
   return new Promise((resolve) => setImmediate(resolve))
     .then(() => run({ log }))
     .catch((error) => {
-      log(`[PDPP] run_history index maintenance: scheduler failed after listeners (retryable): ${error}`);
+      log(`[PDPP] read index maintenance: scheduler failed after listeners (retryable): ${error}`);
     });
 }
 
