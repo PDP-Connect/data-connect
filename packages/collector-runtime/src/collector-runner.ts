@@ -27,6 +27,7 @@ import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import type { EmittedMessage, RunCoverageVerdict, StartMessage, StreamScope } from "@pdpp/connector-protocol";
 import {
   COLLECTION_PROFILE_VERSIONS,
@@ -1085,9 +1086,14 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
       // (as a published checkpoint would be) and only when this run made progress; a stop
       // with none leaves `{}`, which blocks the same scan until the limit is raised.
       const partial = Object.keys(streamResult.partialCursors).length > 0 && durableAdmission;
+      const effective = { ...priorState, ...resumeCursors, ...streamResult.partialCursors };
+      const starting = { ...priorState, ...resumeCursors };
       recordScanOutcome(outbox, scanKey, scanRun, {
         kind: "budget",
-        partialCursors: partial ? { ...resumeCursors, ...streamResult.partialCursors } : {},
+        partialCursors:
+          partial && !isDeepStrictEqual(effective, starting)
+            ? { ...resumeCursors, ...streamResult.partialCursors }
+            : {},
       });
     }
     const typedTerminalFacts = buildTypedTerminalCoverageFacts({
@@ -1153,7 +1159,7 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
       deferRecoveredGapCleanup: deferGapRecovery,
       outbox,
     });
-    if (deferGapRecovery && !streamResult.scanBudgetExceeded && done?.status === "succeeded") {
+    if (!streamResult.scanBudgetExceeded && done?.status === "succeeded") {
       // A scan that went on across syncs and reached its end has resolved this scope's budget gap,
       // whether or not the connector reports typed coverage. Only this scope's: another scope's
       // gap names another boundary and stays.
@@ -2309,7 +2315,11 @@ async function recoverSucceededGap(
     );
     return;
   }
-  if (input.onlyGapBoundary !== undefined && payload.streamBoundary !== input.onlyGapBoundary) {
+  if (
+    input.onlyGapBoundary === undefined
+      ? payload.streamBoundary?.startsWith("scan-budget:")
+      : payload.streamBoundary !== input.onlyGapBoundary
+  ) {
     return;
   }
   try {

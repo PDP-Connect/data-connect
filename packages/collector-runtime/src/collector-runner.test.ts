@@ -4566,6 +4566,7 @@ async function writeFileWalkingConnector(files: number): Promise<string> {
 
 function fileWalkRun(input: {
   args?: string[];
+  typedCoverage?: boolean;
   /** A digest string in the spec, as any caller can supply. */
   artifactDigest?: string;
   baseUrl: string;
@@ -4607,8 +4608,17 @@ function fileWalkRun(input: {
       ...(input.scope ? { scope: input.scope } : {}),
       ...(input.resumeInputEnvNames ? { resumeInputEnvNames: input.resumeInputEnvNames } : {}),
       ...(input.streamsToBackfill ? { streamsToBackfill: input.streamsToBackfill } : {}),
+      ...(input.typedCoverage
+        ? {
+            ...RUN_COVERAGE_DECLARATION,
+            artifactDigest: WALK_DIGEST,
+            coverageStoreStreams: ["messages", "sessions"],
+            manifestFingerprint: "a".repeat(64),
+            runCoverageVersion: 1,
+          }
+        : {}),
       connector_id: "fixture-file-walk",
-      protocol_capabilities: [],
+      ...(input.typedCoverage ? {} : { protocol_capabilities: [] }),
       runtime_requirements: { bindings: {} },
       streams: ["messages", "sessions"],
     },
@@ -5171,6 +5181,89 @@ test("two scopes of one source do not clear or block each other", async () => {
     assert.equal(b2.skippedScanForBacklog, false);
     assert.equal(await untilFinished((i) => broad(`alt-b-${i}`)), true, "the broad scan carries on and finishes");
     assert.equal(progress(broadScope), null, "the finished broad scan cleared its own row");
+  } finally {
+    await harness.close();
+  }
+});
+
+test("a typed narrow success leaves the broader budget gap open", async () => {
+  const harness = await startCollectorHarness({ priorState: {} });
+  try {
+    const queuePath = await tempQueuePath();
+    const broad = await writeFileWalkingConnector(5);
+    await fileWalkRun({
+      baseUrl: harness.url,
+      fixture: broad,
+      queuePath,
+      runId: "typed-broad",
+      verifiedDigest: WALK_DIGEST,
+    });
+    const narrow = await writeFixtureConnector({
+      script: `
+      let buf = "";
+      await new Promise((r) => process.stdin.on("data", (c) => { buf += c; if (buf.includes("\\n")) r(); }));
+      const start = JSON.parse(buf.split("\\n")[0]);
+      process.stdout.write(JSON.stringify({ type: "DONE", status: "succeeded", records_emitted: 0,
+        coverage: { version: 1, collection_scope: start.collection_scope, streams: [
+          { stream: "messages", scoped: true, stores: [{ store: "messages", status: "collected" }] },
+          { stream: "sessions", scoped: true, stores: [{ store: "sessions", status: "collected" }] }
+        ] } }) + "\\n");
+    `,
+    });
+    const result = await fileWalkRun({
+      baseUrl: harness.url,
+      fixture: narrow,
+      queuePath,
+      runId: "typed-narrow",
+      scope: { source_roots: ["/narrow"] },
+      typedCoverage: true,
+    });
+    assert.equal(result.done?.status, "succeeded");
+    assert.ok(
+      harness.terminalCommits.some((commit) => commit.terminal_facts?.length),
+      "typed coverage committed"
+    );
+    const gaps = new LocalDeviceOutbox({ path: queuePath }).listByKind({
+      kind: "gap",
+      sourceInstanceId: "src-file-walk",
+    });
+    assert.ok(
+      gaps.some(
+        (gap) =>
+          (gap.payload as { streamBoundary?: string }).streamBoundary ===
+          scanScopeBoundary(collectorScopeFingerprint(null))
+      )
+    );
+  } finally {
+    await harness.close();
+  }
+});
+
+test("a repeated cursor blocks the next scan", async () => {
+  const harness = await startCollectorHarness({ priorState: {} });
+  try {
+    const queuePath = await tempQueuePath();
+    const fixture = await writeFixtureConnector({
+      script: `
+      await new Promise((r) => process.stdin.once("data", r));
+      for (let i = 0; i < 12; i++) {
+        process.stdout.write(JSON.stringify({ type: "RECORD", stream: "messages", key: "f" + i,
+          data: { file: i, i: 0 }, emitted_at: "2026-01-01T00:00:00.000Z" }) + "\\n");
+        if (i === 1) process.stdout.write(JSON.stringify({ type: "STATE", stream: "messages", cursor: { nested: [1, 2] } }) + "\\n");
+      }
+      process.stdout.write(JSON.stringify({ type: "DONE", status: "succeeded", records_emitted: 12 }) + "\\n");
+    `,
+    });
+    const run = (runId: string) =>
+      fileWalkRun({ baseUrl: harness.url, fixture, queuePath, runId, verifiedDigest: WALK_DIGEST });
+    assert.equal((await run("repeat-a")).scanBudgetExceeded, true);
+    assert.equal((await run("repeat-b")).scanBudgetExceeded, true);
+    const row = new LocalDeviceOutbox({ path: queuePath }).readScanProgress({
+      scope: collectorScopeFingerprint(null),
+      sourceInstanceId: "src-file-walk",
+    });
+    assert.deepEqual(row?.cursors, {});
+    assert.equal((await run("repeat-c")).skippedScanForBacklog, true);
   } finally {
     await harness.close();
   }
