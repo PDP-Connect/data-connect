@@ -116,6 +116,12 @@ export async function withTemporaryPostgresDatabase(
   },
   callback: (databaseUrl: string) => Promise<unknown>
 ): Promise<unknown> {
+  const timingStartedAt = Date.now();
+  const coldReason = databaseOptions
+    ? "database-options"
+    : !templateName
+      ? currentTestFileIsPostgresTemplateEligible() ? "template-disabled" : "file-not-template-eligible"
+      : undefined;
   if (databaseOptions && templateName) {
     // A clone takes the template's collation and encoding, so the options would be dropped without a word.
     throw new Error("withTemporaryPostgresDatabase: databaseOptions cannot be combined with a template; pass templateName: null or omit it");
@@ -194,10 +200,15 @@ export async function withTemporaryPostgresDatabase(
       }
     }
 
+    const dropStartedAt = Date.now();
     try {
       await admin.query(`DROP DATABASE IF EXISTS ${database} WITH (FORCE)`);
     } catch (error) {
       cleanupErrors.push(error);
+    } finally {
+      if (process.env.PDPP_TEST_TIMING === "1") {
+        process.stdout.write(`PDPP_TEST_DB_DROP ${JSON.stringify({ database: databaseName, file: process.env.PDPP_TEST_FILE ?? "unknown", ms: Date.now() - dropStartedAt, runId: process.env.PDPP_TEST_TIMING_RUN_ID })}\n`);
+      }
     }
   }
 
@@ -205,6 +216,10 @@ export async function withTemporaryPostgresDatabase(
     await admin.end();
   } catch (error) {
     cleanupErrors.push(error);
+  }
+
+  if (process.env.PDPP_TEST_TIMING === "1") {
+    process.stdout.write(`PDPP_TEST_TEMP_DB ${JSON.stringify({ database: databaseName, file: process.env.PDPP_TEST_FILE ?? "unknown", ms: Date.now() - timingStartedAt, path: templateName ? "template-clone" : "cold-bootstrap", runId: process.env.PDPP_TEST_TIMING_RUN_ID, ...(coldReason ? { reason: coldReason } : {}) })}\n`);
   }
 
   if (operationError && cleanupErrors.length > 0) {

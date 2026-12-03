@@ -8472,6 +8472,7 @@ export async function startServer(
   opts: ServerOpts = {},
   dependencies: { connectorRegistry?: ConnectorRegistryDependencies } = {}
 ) {
+  const testBootStartedAt = Date.now();
   const introspectionCredentials = resolveIntrospectionCredentials(opts);
   const logger = opts.logger ?? buildLogger({ quiet: !!opts.quiet });
   const requestedAsPort = opts.asPort ?? AS_PORT;
@@ -9815,6 +9816,9 @@ export async function startServer(
           }
         }
       })();
+  if (process.env.PDPP_TEST_TIMING === "1") {
+    process.stdout.write(`PDPP_TEST_SERVER_BOOT ${JSON.stringify({ file: process.env.PDPP_TEST_FILE ?? "unknown", ms: Date.now() - testBootStartedAt, runId: process.env.PDPP_TEST_TIMING_RUN_ID })}\n`);
+  }
   return {
     abortStartupBackfill: (reason: unknown) => startupBackfillAbortController.abort(reason),
     asPort,
