@@ -137,6 +137,7 @@ test("header time and inspector props built from the filtered body carry no with
   const emittedAt = "2026-12-01T00:00:00Z";
   for (const raw of [{ diagnosed_at: SECRET, subject: "Re: lunch" }, { subject: "Re: lunch" }]) {
     const recordData = omitWithheldFields(raw, capabilities);
+    assert.ok(recordData);
     const display = pickSearchDisplayTimestamp({ data: recordData, emittedAt, metadata });
     const headerTime = recordEventTime(display.value, recordData, undefined);
     assert.equal(headerTime, emittedAt);
