@@ -72,7 +72,8 @@ export function checkDockerfile(relativePath: string, repoRoot = REPO_ROOT): Vio
   return violations;
 }
 
-const ROOT_INSTALL_PATTERN = /^RUN\s+npm\s+(?:install|ci)\b/;
+const ROOT_INSTALL_PATTERN = /^RUN\s+(?:--\S+\s+)*npm\s+(?:install|ci)\b/;
+const FROM_INSTRUCTION_PATTERN = /^FROM\s+(?:--\S+\s+)*(\S+)(?:\s+AS\s+(\S+))?/i;
 
 function globToRegExp(glob: string): RegExp {
   const escaped = glob.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, "[^/]*");
@@ -82,7 +83,9 @@ function globToRegExp(glob: string): RegExp {
 /**
  * The first root `npm install`/`npm ci` in a Dockerfile resolves the root
  * package.json's `file:` dependencies (dev ones too, unless it passes
- * `--omit=dev`), so each must be COPY'd into the image before that install.
+ * `--omit=dev`), so each must be COPY'd into that install's stage before it.
+ * Copies are tracked per build stage: a stage starts with what its base stage
+ * had (`FROM deps AS source`) and nothing from unrelated stages.
  */
 export function checkLocalFileDependencies(relativePath: string, repoRoot = REPO_ROOT): Violation[] {
   const fullPath = join(repoRoot, relativePath);
@@ -95,9 +98,18 @@ export function checkLocalFileDependencies(relativePath: string, repoRoot = REPO
     devDependencies?: Record<string, string>;
   };
   const lines = readFileSync(fullPath, "utf8").split("\n");
-  const copied: RegExp[] = [];
+  const stages = new Map<string, RegExp[]>();
+  let copied: RegExp[] = [];
   for (const [index, rawLine] of lines.entries()) {
     const line = rawLine.trim();
+    const from = FROM_INSTRUCTION_PATTERN.exec(line);
+    if (from) {
+      copied = [...(stages.get((from[1] ?? "").toLowerCase()) ?? [])];
+      if (from[2]) {
+        stages.set(from[2].toLowerCase(), copied);
+      }
+      continue;
+    }
     const copy = COPY_INSTRUCTION_PATTERN.exec(line);
     if (copy) {
       const tokens = (copy[1] ?? "").trim().split(WHITESPACE_PATTERN);

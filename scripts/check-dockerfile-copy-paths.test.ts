@@ -81,6 +81,33 @@ test("reports a root file: dependency the first install needs but no earlier COP
   assert.deepEqual(checkLocalFileDependencies("prod.Dockerfile", repoRoot), []);
 });
 
+test("a COPY in an unrelated stage does not satisfy another stage's install", () => {
+  const repoRoot = makeRepo();
+  writeFileSync(
+    path.join(repoRoot, "package.json"),
+    JSON.stringify({ devDependencies: { tool: "file:vendor/tool-abc.tgz" } })
+  );
+  writeFileSync(
+    path.join(repoRoot, "Dockerfile"),
+    [
+      "FROM node:24 AS tools",
+      "COPY vendor/tool-*.tgz vendor/",
+      "FROM node:24 AS deps",
+      "RUN --mount=type=cache,target=/root/.npm npm ci",
+    ].join("\n")
+  );
+  writeFileSync(
+    path.join(repoRoot, "inherited.Dockerfile"),
+    ["FROM node:24 AS base", "COPY vendor/tool-*.tgz vendor/", "FROM base AS deps", "RUN npm ci"].join("\n")
+  );
+
+  assert.deepEqual(checkLocalFileDependencies("Dockerfile", repoRoot), [
+    { dockerfile: "Dockerfile", line: 4, path: "vendor/tool-abc.tgz" },
+  ]);
+  // A stage built FROM an earlier stage keeps that stage's files.
+  assert.deepEqual(checkLocalFileDependencies("inherited.Dockerfile", repoRoot), []);
+});
+
 test("this repo's Dockerfiles COPY every path and root file: dependency they install", () => {
   for (const dockerfile of ["Dockerfile", "deploy/railway/reference.Dockerfile", "deploy/docker/Dockerfile"]) {
     assert.deepEqual(checkDockerfile(dockerfile), [], dockerfile);
