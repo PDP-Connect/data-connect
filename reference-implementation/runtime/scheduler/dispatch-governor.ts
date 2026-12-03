@@ -25,6 +25,7 @@
  * (scheduler/pre-run-gate.ts), timer ownership (startScheduledLoops in shell).
  */
 
+import { QUEUED_BEFORE_UPGRADE_REASON } from "../../server/schedule-generation.ts";
 import { filterFreshPressureRows, resolveRecoveryFirstMode } from "../recovery-decision.ts";
 import {
   type BackoffDecision,
@@ -114,6 +115,9 @@ function normalizeSchedulerEpochMs(epochMs: number | undefined): number {
  * 17 rows respectively). A status-only test would silently miss the second.
  */
 const CONTROLLER_RESTART_TERMINAL_REASONS: ReadonlySet<string> = new Set([
+  // A run that was still waiting for a browser when the app was upgraded: the
+  // server dropped it, so it must not delay the schedule's next sync either.
+  QUEUED_BEFORE_UPGRADE_REASON,
   "controller_restarted",
   "controller_terminated_before_run_finished",
 ]);

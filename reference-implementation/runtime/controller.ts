@@ -121,6 +121,7 @@ import {
   type RunTriggerKind,
 } from "./run-automation-policy.ts";
 import { type SatisfactionEvidenceBag, satisfiedOwnerActions } from "./satisfaction-watcher.ts";
+import { PRE_UPGRADE_SCHEDULE_GENERATION, QUEUED_BEFORE_UPGRADE_REASON } from "../server/schedule-generation.ts";
 import { admitAutomaticStart } from "./scheduler/admission.ts";
 import type { RunRecord } from "./scheduler.ts";
 import { type BackoffDecision, computeNextRunWithBackoff } from "./scheduler-backoff.ts";
@@ -3553,6 +3554,36 @@ export function createController(opts: ControllerOptions = {}): Controller {
     }
   }
 
+  async function recordQueuedBeforeUpgradeNotStarted(input: {
+    readonly connectorId: string;
+    readonly connectorInstanceId: string;
+    readonly runId: string;
+    readonly traceId: string;
+  }): Promise<void> {
+    const at = new Date().toISOString();
+    try {
+      await schedulerStore.appendRunHistory({
+        attempt: 0,
+        checkpointSummary: null,
+        completedAt: at,
+        connectorId: input.connectorId,
+        connectorInstanceId: input.connectorInstanceId,
+        error: "this sync was waiting for a browser when the app was upgraded and was not started",
+        knownGaps: [],
+        recordsEmitted: 0,
+        runId: input.runId,
+        source: buildRunSource(input.connectorId),
+        startedAt: at,
+        status: "skipped",
+        terminalReason: QUEUED_BEFORE_UPGRADE_REASON,
+        traceId: input.traceId,
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      log.warn?.(`[controller] failed to record the pre-upgrade queued run ${input.runId} as not started: ${message}`);
+    }
+  }
+
   async function finalizeRunCleanup(input: {
     readonly browserSurfaceLease: BrowserSurfaceLease | null;
     readonly connectorId: string;
@@ -4594,6 +4625,11 @@ export function createController(opts: ControllerOptions = {}): Controller {
         }))
       ) {
         await finalizeRunCleanup({ browserSurfaceLease, connectorId, connectorInstanceId, key, runId, traceContext });
+        if (options.scheduleGeneration === PRE_UPGRADE_SCHEDULE_GENERATION) {
+          // This run waited through the upgrade and may be one a person asked for.
+          // It never started, so nothing else records it: leave a "could not start" row.
+          await recordQueuedBeforeUpgradeNotStarted({ connectorId, connectorInstanceId, runId, traceId: traceContext.trace_id });
+        }
         return { run_id: runId, status: "not_started", trace_id: traceContext.trace_id };
       }
     } catch (err) {
