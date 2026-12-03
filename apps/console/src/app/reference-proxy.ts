@@ -4,7 +4,7 @@
 import { request as httpRequest } from "node:http";
 import { isIP } from "node:net";
 import { SERVICE_CHALLENGE_PATH } from "pdpp-reference-implementation/reachability-service-challenge";
-import { referenceHasStarted } from "./(console)/lib/reference-ready.ts";
+import { referenceIsStarting } from "./(console)/lib/reference-ready.ts";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -150,7 +150,7 @@ p { line-height: 1.5; color: color-mix(in srgb, CanvasText 72%, Canvas); }
 }
 
 function unavailableResponse(request: Request, target: ReferenceTarget, error: unknown): Response {
-  if (!referenceHasStarted()) {
+  if (referenceIsStarting()) {
     return acceptsHtml(request)
       ? startupPage(target)
       : Response.json(
