@@ -321,7 +321,10 @@ export class LocalDeviceOutbox {
         existing.kind !== input.kind ||
         existing.source_instance_id !== input.sourceInstanceId
       ) {
-        throw new Error(`local outbox id collision with different payload: ${input.id}`);
+        throw Object.assign(new Error(`local outbox id collision with different payload: ${input.id}`), {
+          // A stable code, so a caller that must not repeat the message (see BlobCaptureError) can still name the cause.
+          code: "LOCAL_OUTBOX_ID_COLLISION",
+        });
       }
       return existing;
     }
