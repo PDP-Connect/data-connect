@@ -352,4 +352,16 @@ test("an update that changes no field the derived repairs read still ends its re
 			"the sweep's recount ends it, so the line cannot wait for the fault",
 		);
 		assert.equal(after.total_records, 4);
+
+		// The 30-minute check, run well past the threshold, finds nothing and logs nothing.
+		const logged: string[] = [];
+		const reporter = createRecountOverdueReporter({
+			report: (entry) => logged.push(entry.connectorInstanceId),
+		});
+		await reporter.run(Date.now() + 2 * RECOUNT_OVERDUE_AFTER_MS);
+		assert.deepEqual(
+			logged,
+			[],
+			"no overdue error is logged once the sweep has recounted",
+		);
 	}));
