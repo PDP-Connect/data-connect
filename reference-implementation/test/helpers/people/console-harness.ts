@@ -110,7 +110,7 @@ export interface OperatorBootstrapModule {
 		subjectId: string,
 	): Promise<BootstrapFlow>;
 	exchangeOwnerBootstrapToken(flowId: string): Promise<BootstrapFlow>;
-	getOwnerBootstrapFlow(flowId: string): BootstrapFlow | null;
+	getOwnerBootstrapFlow(flowId: string): Promise<BootstrapFlow | null>;
 	startOwnerBootstrapFlow(
 		clientId: string,
 		name: string,

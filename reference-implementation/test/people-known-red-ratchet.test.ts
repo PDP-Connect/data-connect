@@ -127,7 +127,6 @@ const KNOWN_RED_BASELINE = [
 	"review-13-semantic-query-cache-separates-people",
 	"review-9-unbound-source-webhook-does-not-choose-configured-owner",
 	"P6-silent-collector-alert-goes-to-its-owner",
-	"P7-token-reveal-flow-is-private-to-the-person-who-started-it",
 ];
 const GREEN_GUARD_BASELINE = [
 	"review-8-deployment-requires-admin",
@@ -148,6 +147,7 @@ const GREEN_GUARD_BASELINE = [
 	"P10-collector-queues-and-browser-profiles-do-not-cross-people",
 	"P5-changing-my-password-does-not-change-another-persons",
 	"P9b-owner-token-record-reads-refuse-another-persons-connection",
+	"P7-token-reveal-flow-is-private-to-the-person-who-started-it",
 	"P1-console-bearer-belongs-to-the-asking-person",
 	"console-connection-config-bearer-belongs-to-caller",
 	"console-stream-bearer-belongs-to-caller",

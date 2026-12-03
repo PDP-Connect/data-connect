@@ -37,7 +37,7 @@ export default async function TokensPage({
       ? buildTokenPractice(params.demo)
       : null
   const flow =
-    !practice && params.flow ? takeOwnerBootstrapFlow(params.flow) : null
+    !practice && params.flow ? await takeOwnerBootstrapFlow(params.flow) : null
   let groups: TokenGroup[]
   let inventoryFailed = false
   if (practice)

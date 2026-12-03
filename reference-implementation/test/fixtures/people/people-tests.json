@@ -99,11 +99,10 @@
 			"status": "known_red"
 		},
 		"P7-token-reveal-flow-is-private-to-the-person-who-started-it": {
-			"failsWith": "read the bearer A just issued",
 			"file": "people-risks.test.ts",
-			"reason": "The token-reveal flow store is a process-wide map keyed by flow id with no owner check. B's request reads A's newly issued bearer.",
+			"reason": "A token-reveal flow is stored under the signed-in person's session key, and every read checks that same owner key before returning its bearer.",
 			"slice": "S2",
-			"status": "known_red"
+			"status": "green_guard"
 		},
 		"P8-webhook-list-shows-only-the-signed-in-persons-subscriptions": {
 			"file": "people-risks.test.ts",

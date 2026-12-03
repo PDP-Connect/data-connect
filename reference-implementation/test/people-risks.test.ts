@@ -1249,7 +1249,7 @@ peopleTest(
 	},
 );
 
-// P7. The token-reveal flow store is a process-wide map keyed by flow id.
+// P7. Each token-reveal flow belongs to the signed-in session that started it.
 peopleTest(
 	"P7-token-reveal-flow-is-private-to-the-person-who-started-it",
 	async () => {
@@ -1263,12 +1263,30 @@ peopleTest(
 			return bootstrap.exchangeOwnerBootstrapToken(started.flowId);
 		});
 		assert.ok(flow.token, "set-up: A's flow must have issued a token");
-		const seenByB = await consoleHarness.asRequest("B", async () =>
-			bootstrap.getOwnerBootstrapFlow(flow.flowId),
-		);
+		let releaseA!: () => void;
+		let aIsHeld!: () => void;
+		let bHasStarted!: () => void;
+		const holdA = new Promise<void>((resolve) => { releaseA = resolve; });
+		const held = new Promise<void>((resolve) => { aIsHeld = resolve; });
+		const bStarted = new Promise<void>((resolve) => { bHasStarted = resolve; });
+		const aStep = consoleHarness.asRequest("A", async () => {
+			aIsHeld();
+			await holdA;
+			return bootstrap.getOwnerBootstrapFlow(flow.flowId);
+		});
+		await held;
+		const bStep = consoleHarness.asRequest("B", async () => {
+			bHasStarted();
+			return bootstrap.getOwnerBootstrapFlow(flow.flowId);
+		});
+		await bStarted;
+		const both = Promise.all([aStep, bStep]);
+		const seenByB = await bStep;
+		releaseA();
+		await both;
 		assert.ok(
 			!seenByB?.token,
-			"B's request read the bearer A just issued, because flow ids carry no owner check",
+			`B's request read the bearer A just issued in the interleaved request: ${seenByB?.token ?? "no token"}`,
 		);
 		const takenByB = await consoleHarness
 			.asRequest("B", async () => bootstrap.exchangeOwnerBootstrapToken(flow.flowId))
