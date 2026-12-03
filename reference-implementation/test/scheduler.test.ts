@@ -2756,7 +2756,7 @@ rl.on('line', (line) => {
   }
 });
 
-test("scheduler does not retry runtime authentication failures from ingest", async () => {
+test("scheduler does not retry a refused run token when it has no way to renew the token", async () => {
   const manifest = {
     connector_id: "scheduler-authentication-error",
     display_name: "Scheduler Authentication Error Connector",
@@ -2898,11 +2898,158 @@ rl.on('line', (line) => {
     assert.deepEqual(connectorStats.lastRun?.checkpointSummary, record.checkpointSummary);
 
     const attempts = readFileSync(attemptsPath, "utf8").trim().split("\n").filter(Boolean);
-    assert.equal(attempts.length, 1, "runtime authentication failures should not be retried");
+    assert.equal(attempts.length, 1, "a refused token is not retried when no new token can be had");
   } finally {
     rmSync(tmpDir, { force: true, recursive: true });
     await closeHttpServer(rsServer);
   }
+});
+
+// DataConnect's own server answers 401 to a request the run made: the run's token was refused. A new token can
+// fix that, so the scheduler renews the token and retries, within the same `maxRetries` bound as any retry.
+async function runWithRefusedRunToken(options: {
+  acceptedToken: string;
+  maxRetries: number;
+  refreshOwnerToken: (ownerSubjectId: string) => Promise<string>;
+}): Promise<{ attempts: number; completedRuns: RunRecord[]; refreshedFor: string[]; tokensSeen: string[] }> {
+  const manifest = {
+    connector_id: "scheduler-auth-retry",
+    display_name: "Scheduler Auth Retry Connector",
+    protocol_version: "0.1.0",
+    streams: [
+      {
+        name: "items",
+        primary_key: ["id"],
+        schema: { properties: { id: { type: "string" } }, required: ["id"], type: "object" },
+        semantics: "append_only",
+      },
+    ],
+    version: "1.0.0",
+  };
+  const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-scheduler-auth-retry-"));
+  const connectorPath = join(tmpDir, "connector.mjs");
+  const attemptsPath = join(tmpDir, "attempts.log");
+  writeFileSync(
+    connectorPath,
+    `
+import { appendFileSync } from 'node:fs';
+import { createInterface } from 'readline';
+
+const rl = createInterface({ input: process.stdin, terminal: false });
+rl.on('line', (line) => {
+  const msg = JSON.parse(line);
+  if (msg.type !== 'START') return;
+  appendFileSync(${JSON.stringify(attemptsPath)}, 'attempt\\n', 'utf8');
+  process.stdout.write(JSON.stringify({ type: 'RECORD', stream: 'items', key: 'one', data: { id: 'one' }, emitted_at: new Date().toISOString() }) + '\\n');
+  process.stdout.write(JSON.stringify({ type: 'DONE', status: 'succeeded', records_emitted: 1 }) + '\\n');
+  rl.close();
+  process.exit(0);
+});
+`,
+    "utf8"
+  );
+  const completedRuns: RunRecord[] = [];
+  const tokensSeen: string[] = [];
+  const refreshedFor: string[] = [];
+  const rsServer = http.createServer((req, res) => {
+    const url = new URL(req.url ?? "/", "http://localhost");
+    if (req.method === "POST" && url.pathname === "/v1/ingest/items") {
+      const bearer = String(req.headers.authorization ?? "").replace(/^Bearer /u, "");
+      tokensSeen.push(bearer);
+      if (bearer !== options.acceptedToken) {
+        res.writeHead(401, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: { code: "authentication_error", message: "Invalid or expired token" } }));
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ records_accepted: 1, records_attempted: 1, records_rejected: 0, rejections: [] }));
+      return;
+    }
+    res.writeHead(404, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ error: "not_found" }));
+  });
+  try {
+    await new Promise<void>((resolve) => rsServer.listen(0, () => resolve()));
+    const scheduler = createScheduler({
+      admitRunConnection: fakeAdmitRunConnection(),
+      connectors: [
+        {
+          connectorId: manifest.connector_id,
+          connectorInstanceId: manifest.connector_id,
+          connectorPath,
+          intervalMs: 60_000,
+          manifest,
+          maxRetries: options.maxRetries,
+          ownerSubjectId: "owner_local",
+          ownerToken: "stale_owner_token",
+        },
+      ],
+      getState: async () => null,
+      onInteraction: async (interaction: unknown) => cancelledInteractionResponse(interaction),
+      onRunComplete: (record) => completedRuns.push(record),
+      refreshOwnerToken: (ownerSubjectId) => {
+        refreshedFor.push(ownerSubjectId);
+        return options.refreshOwnerToken(ownerSubjectId);
+      },
+      rsUrl: `http://localhost:${addressPort(rsServer)}`,
+      // biome-ignore lint/suspicious/noEmptyBlockStatements: the run writes no state
+      setState: async () => {},
+    });
+    scheduler.start();
+    await waitFor(() => completedRuns.length === 1, 15_000);
+    scheduler.stop();
+    const attempts = readFileSync(attemptsPath, "utf8").trim().split("\n").filter(Boolean).length;
+    return { attempts, completedRuns, refreshedFor, tokensSeen };
+  } finally {
+    rmSync(tmpDir, { force: true, recursive: true });
+    await closeHttpServer(rsServer);
+  }
+}
+
+test("scheduler renews a refused run token and the retry succeeds", async () => {
+  const { attempts, completedRuns, refreshedFor, tokensSeen } = await runWithRefusedRunToken({
+    acceptedToken: "fresh_owner_token",
+    maxRetries: 2,
+    refreshOwnerToken: async () => "fresh_owner_token",
+  });
+  const [record] = completedRuns;
+  assert.ok(record, "expected a completed run record");
+  assert.equal(record.status, "succeeded");
+  assert.equal(record.attempt, 2);
+  assert.equal(attempts, 2, "the refused attempt is retried once");
+  assert.deepEqual(tokensSeen, ["stale_owner_token", "fresh_owner_token"], "the retry sends the renewed token");
+  assert.deepEqual(refreshedFor, ["owner_local"], "the token is renewed for the schedule's owner");
+});
+
+test("scheduler stops after its retry bound when the run token stays refused", async () => {
+  const { attempts, completedRuns, refreshedFor } = await runWithRefusedRunToken({
+    acceptedToken: "no_token_is_accepted",
+    maxRetries: 1,
+    refreshOwnerToken: async () => "still_refused_token",
+  });
+  const [record] = completedRuns;
+  assert.ok(record, "expected a completed run record");
+  assert.equal(record.status, "failed");
+  assert.equal(record.failureReason, "authentication_error");
+  assert.equal(record.terminalReason, "authentication_error");
+  assert.equal(record.attempt, 2, "one attempt and one retry, then stop");
+  assert.equal(attempts, 2, "no attempt beyond maxRetries");
+  assert.deepEqual(refreshedFor, ["owner_local"], "the token is renewed before the one retry only");
+});
+
+test("scheduler stops at once when the run token cannot be renewed", async () => {
+  const { attempts, completedRuns } = await runWithRefusedRunToken({
+    acceptedToken: "fresh_owner_token",
+    maxRetries: 2,
+    refreshOwnerToken: async () => {
+      throw new Error("owner device approval failed");
+    },
+  });
+  const [record] = completedRuns;
+  assert.ok(record, "expected a completed run record");
+  assert.equal(record.status, "failed");
+  assert.equal(record.terminalReason, "authentication_error");
+  assert.equal(attempts, 1, "no retry without a new token");
 });
 
 test("scheduler does not retry runtime permission failures from state persistence", async () => {

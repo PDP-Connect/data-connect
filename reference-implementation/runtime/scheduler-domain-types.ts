@@ -75,6 +75,8 @@ export type TerminalReason = TerminalGrantFailureReason | TerminalNonGrantReason
  */
 export type RunStatus = "abandoned" | "cancelled" | "failed" | "skipped" | "succeeded";
 
+export type RefreshOwnerToken = (ownerSubjectId: string) => Promise<string>;
+
 export type GrantAccessMode = "continuous" | "single_use";
 
 export interface ConnectorError {
@@ -551,6 +553,14 @@ export interface SchedulerOptions {
    * runtime refuses the launch, since it requires a launch authority.
    */
   admitLaunch?: AdmitSchedulerLaunch | null;
+  /**
+   * Returns a live owner token for a schedule's owner. A schedule's own
+   * `ownerToken` is minted once, when the schedule is built, so a run whose
+   * token the server refused (401 `authentication_error`) is retried only after
+   * this supplies a new one. Absent: that failure is not retried, since the same
+   * refused token would be sent again.
+   */
+  refreshOwnerToken?: RefreshOwnerToken | null;
   /**
    * When provided, managed-connector scheduled runs are routed through
    * `controller.runNow` (which acquires the neko browser-surface lease with

@@ -436,6 +436,7 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     runManagedConnectorViaController = null,
     admitLaunch = null,
     blobUploadCredentialHooks = null,
+    refreshOwnerToken = null,
   } = opts;
 
   const schedulerMaxRunWallClockMs = resolveMaxRunWallClockMs(
@@ -578,6 +579,7 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
   });
 
   const runExecutor = createRunExecutor({
+    refreshOwnerToken,
     admitLaunch,
     admitRunConnection,
     blobUploadCredentialHooks,
