@@ -83,6 +83,9 @@ const components = (async () => {
         updateCalls += 1;
         attempts.push(connectorId);
         if (connectorId === "mail" && failMail) return { ok: false, reason: "registry", message: "raw details" };
+        if (connectorId === "chatgpt") return { ok: false, reason: "source_identity", message: "raw details" };
+        if (connectorId === "amazon") return { ok: false, reason: "source_collision", message: "raw details" };
+        if (connectorId === "gmail") return { ok: false, reason: "unknown", message: "raw details" };
         return { ok: true, version: "2.1.0" };
       },
     },
@@ -210,5 +213,51 @@ test("Update all retains success and retries only the failed service", async () 
     assert.deepEqual(attempts, ["github", "mail", "mail"]);
     assert.match(github?.textContent ?? "", /Updated GitHub\./);
     assert.match(mailRow.textContent ?? "", /2\.1\.0.*Updated Mail\./);
+  });
+});
+
+const UPDATE_REFUSAL_WORDS = [
+  {
+    row: { connectorId: "chatgpt", displayName: "ChatGPT", updateTo: "0.3.21", version: "0.3.1" },
+    words: /Couldn't update ChatGPT\. It was set up in an older way that this update can't replace yet\. Nothing changed: your data and syncs are as they were\./,
+    notWords: /safely replace/,
+  },
+  {
+    row: { connectorId: "amazon", displayName: "Amazon", updateTo: "0.2.31", version: "0.2.15" },
+    words: /Couldn't update Amazon\. This update can't safely replace its current setup\. Nothing changed: your data and syncs are as they were\./,
+    notWords: /older way/,
+  },
+];
+for (const { row: refused, words, notWords } of UPDATE_REFUSAL_WORDS) {
+  test(`an update the source's identity refuses (${refused.displayName}) says nothing changed and offers no retry`, async () => {
+    const { PackageTable } = await components;
+    attempts.length = 0;
+    const target = { ...row, canUninstall: false, canUpdate: true, connectorKey: refused.connectorId, ...refused };
+    await mounted(createElement(PackageTable, { rows: [target] }), async (container) => {
+      await act(async () => button(container, "Update").click());
+      const refusedRow = container.querySelector<HTMLElement>(`[data-testid="package-row-${refused.connectorId}"]`);
+      assert.ok(refusedRow);
+      assert.deepEqual(attempts, [refused.connectorId]);
+      assert.match(refusedRow.textContent ?? "", words);
+      assert.doesNotMatch(refusedRow.textContent ?? "", notWords);
+      assert.ok(refusedRow.querySelector('a[href="/deployment"]'));
+      assert.equal([...refusedRow.querySelectorAll("button")].some((item) => /Retry update|^Update$/.test(item.textContent?.trim() ?? "")), false);
+      assert.doesNotMatch(refusedRow.textContent ?? "", /raw details|couldn't determine/);
+    });
+  });
+}
+
+test("an update refused for an unrecognised reason claims nothing changed and keeps Retry", async () => {
+  const { PackageTable } = await components;
+  attempts.length = 0;
+  const target = { ...row, canUninstall: false, canUpdate: true, connectorId: "gmail", connectorKey: "gmail", displayName: "Gmail", updateTo: "0.2.33", version: "0.2.21" };
+  await mounted(createElement(PackageTable, { rows: [target] }), async (container) => {
+    await act(async () => button(container, "Update").click());
+    const gmail = container.querySelector<HTMLElement>('[data-testid="package-row-gmail"]');
+    assert.ok(gmail);
+    assert.match(gmail.textContent ?? "", /Couldn't update Gmail\. DataConnect couldn't determine what went wrong\./);
+    assert.doesNotMatch(gmail.textContent ?? "", /Nothing changed|older way|safely replace|raw details/);
+    assert.ok(gmail.querySelector('a[href="/deployment"]'));
+    assert.ok(button(gmail, "Retry update"));
   });
 });
