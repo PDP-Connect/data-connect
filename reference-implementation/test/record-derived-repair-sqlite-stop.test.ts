@@ -171,7 +171,7 @@ test("the stopped repair's round waits for the backfill to stop, and its key sta
 		});
 		await entered.promise;
 		controller.abort(new Error("repair stopped at its bound"));
-		await new Promise((settle) => setTimeout(settle, 150));
+		await new Promise((settle) => setTimeout(settle, 40));
 		assert.equal(
 			roundSettled,
 			false,

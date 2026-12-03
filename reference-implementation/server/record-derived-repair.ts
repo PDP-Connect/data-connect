@@ -380,10 +380,14 @@ export async function runRecordDerivedRepairRound(
     } catch (error) {
       if (repairing && options.signal?.aborted) {
         // Give the repair a moment to reach its next signal check, so the caller's next repair starts after it.
+        let graceTimer: NodeJS.Timeout | undefined;
         await Promise.race([
           repairing.then(noop, noop),
-          new Promise((settle) => setTimeout(settle, options.stopGraceMs ?? DEFAULT_STOP_GRACE_MS)),
+          new Promise((settle) => {
+            graceTimer = setTimeout(settle, options.stopGraceMs ?? DEFAULT_STOP_GRACE_MS);
+          }),
         ]);
+        clearTimeout(graceTimer);
       }
       if (error instanceof RepairRecontendedError) {
         incomplete = true;
