@@ -30,7 +30,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { readShippedManifests } from "./helpers/shipped-manifests.ts";
 import type { Controller } from "../runtime/controller.ts";
-import { createScheduler } from "../runtime/scheduler.ts";
+import { createScheduler } from "./helpers/bundled-launch-admission.ts";
 import type { RunRecord } from "../runtime/scheduler-domain-types.ts";
 import { canonicalConnectorKey } from "../server/connector-key.ts";
 import { closeDb } from "../server/db.ts";

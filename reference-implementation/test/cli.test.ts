@@ -13,7 +13,7 @@ import { promisify } from "node:util";
 import { seedableConnectorsFromManifests } from "../cli/commands/seed.ts";
 import { SUPPORTED_SEED_CONNECTOR_KEYS } from "../connectors/seed/index.ts";
 import { cursorAuditFact } from "../runtime/cursor-audit-fact.ts";
-import { runConnector } from "../runtime/index.ts";
+import { runConnector } from "./helpers/run-bundled-connector.ts";
 import { parsePendingConsentRequestUri, registerConnector } from "../server/auth.ts";
 import { canonicalConnectorKey } from "../server/connector-key.ts";
 import { getDb } from "../server/db.ts";
