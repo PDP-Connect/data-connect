@@ -4,9 +4,10 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { closeDb, getDb, initDb } from "../server/db.ts";
-import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
+import { closePostgresStorage, getPostgresPool, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
-import { readAppHistory } from "../lib/app-history.ts";
+import { readAppHistory, readAppLastReads } from "../lib/app-history.ts";
+import { postgresListAppAccess } from "../lib/postgres-spine.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 type Write = (sql: string, values: unknown[]) => Promise<unknown>;
 async function fixture(write: Write) {
@@ -189,5 +190,42 @@ test("Postgres app days and single reads match the SQLite fixture", { skip: conf
       assert.match(lastIndex.rows[0]?.indexdef ?? "", /client_id, occurred_at DESC/);
       await fixture(async (sql, values) => { let n = 0; return postgresQuery(sql.replaceAll("?", () => `$${++n}`), values); });
       await check("postgres");
+
+      // The statements that group every served event run with JIT off (only those, on a borrowed connection), and give
+      // the rows they gave before: the same reads through a caller-supplied query, which is left as it is, match.
+      const pool = getPostgresPool();
+      const connect = pool.connect.bind(pool) as (...args: unknown[]) => Promise<{ query: (...args: unknown[]) => unknown }>;
+      const statements: string[] = [];
+      const wrapped = new WeakSet<object>();
+      (pool as unknown as { connect: unknown }).connect = async (...args: unknown[]) => {
+        // pool.query borrows through the callback form of connect; only the promise form is observed here.
+        if (typeof args[0] === "function") return connect(...args);
+        const client = await connect();
+        if (!wrapped.has(client)) {
+          wrapped.add(client);
+          const run = client.query.bind(client);
+          client.query = (...args: unknown[]) => {
+            statements.push(String(typeof args[0] === "string" ? args[0] : (args[0] as { text?: string })?.text));
+            return run(...args);
+          };
+        }
+        return client;
+      };
+      const range = { first: "1970-01-01", last: "2026-11-30", offset: 0 };
+      const asGiven = async (sql: string, values: unknown[]) => postgresQuery(sql, values);
+      try {
+        const lastRead = await readAppLastReads("owner", range, "postgres");
+        assert.equal(statements.filter((sql) => sql === "SET LOCAL jit = off").length, 2, "both last-read statements run with JIT off");
+        statements.length = 0;
+        const access = await postgresListAppAccess("owner", "2026-11-30T00:00:00.000Z");
+        assert.equal(statements.filter((sql) => sql === "SET LOCAL jit = off").length, 3, "the event counts and both projection statements run with JIT off");
+        statements.length = 0;
+        const given = await readAppLastReads("owner", range, "postgres", asGiven);
+        assert.equal(statements.filter((sql) => sql === "SET LOCAL jit = off").length, 0, "a caller-supplied query is not wrapped");
+        assert.deepEqual(given, lastRead);
+        assert.deepEqual(await postgresListAppAccess("owner", "2026-11-30T00:00:00.000Z", asGiven as typeof postgresQuery), access);
+      } finally {
+        (pool as unknown as { connect: unknown }).connect = connect;
+      }
     });
 });

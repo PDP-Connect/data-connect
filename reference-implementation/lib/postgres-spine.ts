@@ -9,7 +9,7 @@
 
 import { createHash, randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
-import { postgresQuery, withPostgresTransaction } from "../server/postgres-storage.ts";
+import { postgresQuery, postgresQueryWithoutJit, withPostgresTransaction } from "../server/postgres-storage.ts";
 import {
   isRunHistoryRelevantEventType,
   type RunHistorySpineEvent,
@@ -40,6 +40,9 @@ export async function postgresListAppAccess(
   query = postgresQuery
 ): Promise<AppAccess[]> {
   const since = new Date(Date.parse(now) - 7 * 86_400_000).toISOString();
+  // The event counts and the reading projection aggregate every served event; JIT only adds compile time to them
+  // (see readAppReadingProjection). A caller-supplied `query` is used as given.
+  const queryEvents = query === postgresQuery ? postgresQueryWithoutJit<AppAccessEventRow> : query<AppAccessEventRow>;
   const [grants, events, members, instances, connections, reading] = await Promise.all([
     query<AppAccessGrantRow>(
       `SELECT g.grant_id, g.client_id, g.status, g.issued_at, g.expires_at,
@@ -47,7 +50,7 @@ export async function postgresListAppAccess(
       FROM grants g LEFT JOIN oauth_clients c ON c.client_id = g.client_id WHERE g.subject_id = $1`,
       [subjectId]
     ),
-    query<AppAccessEventRow>(APP_ACCESS_EVENTS_SQL, [subjectId, since, now]),
+    queryEvents(APP_ACCESS_EVENTS_SQL, [subjectId, since, now]),
     query<AppAccessMemberRow>(
       `SELECT m.grant_id, m.package_id, p.package_json, p.created_at FROM grant_package_members m
       JOIN grants g ON g.grant_id = m.grant_id
@@ -68,7 +71,7 @@ export async function postgresListAppAccess(
       subjectId,
       { first: "0001-01-01", last: "9999-12-30", offset: 0 },
       "postgres",
-      async (sql, values) => query(sql, values)
+      query === postgresQuery ? undefined : async (sql, values) => query(sql, values)
     ),
   ]);
   return projectAppAccess(
