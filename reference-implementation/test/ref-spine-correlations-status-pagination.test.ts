@@ -93,21 +93,69 @@ function stamp(minutesAgo: number): string {
 }
 
 /**
- * finished   a run that ended (run.completed, status succeeded)
- * failed     a run that ended (run.failed, status failed)
- * live       started and holding a lease: running now
- * orphan     started, no lease, no end: not running
- * stale      started and leased but already ended: not running
+ * Controller kinds start with run.started and hold a lease from admission until the
+ * end event (run-executor / controller / scheduler-store); every one of them is
+ * "running now" while leased:
+ *   live       a scheduled run
+ *   manual     a run started by the owner ("run now")
+ *   webhook    a run started by a source webhook
+ *   upload     a manual-upload import run
+ *   browser    a browser run past surface acquisition
+ *   starting   leased, run.started not written yet (only run.progress_reported so far)
+ * Device exporter runs hold no lease and write no run.started: the server issues a run
+ * sequence at run start and writes its only spine event, run.completed, at the terminal
+ * commit (operations/local-device-terminal-collection.ts), so an in-flight device run
+ * has no spine events at all:
+ *   device     a finished device run (run.completed, actor local_device)
+ * Runs that are not running:
+ *   finished   ended (run.completed, succeeded)
+ *   failed     ended (run.failed)
+ *   orphan     started, no lease, no end
+ *   stale      started and leased but already ended
+ *   partial    run.progress_reported "in_progress", no run.started, no lease
  */
-type RunShape = "failed" | "finished" | "live" | "orphan" | "stale";
+type RunShape =
+  | "browser"
+  | "device"
+  | "failed"
+  | "finished"
+  | "live"
+  | "manual"
+  | "orphan"
+  | "partial"
+  | "stale"
+  | "starting"
+  | "upload"
+  | "webhook";
+
+const RUNNING_SHAPES: readonly RunShape[] = ["browser", "live", "manual", "starting", "upload", "webhook"];
+const TRIGGER_KIND: Partial<Record<RunShape, string>> = {
+  live: "scheduled",
+  manual: "manual",
+  upload: "manual_upload",
+  webhook: "source_webhook",
+};
 
 // Runs are listed newest first; ids are `<shape>_<index>`.
 async function seedRuns(backend: Backend, shapes: readonly RunShape[]): Promise<string[]> {
   let minutesAgo = 0;
   const ids: string[] = [];
-  const emit = async (id: string, eventType: string, status: string, startedBy?: string) => {
+  const emit = async (
+    id: string,
+    eventType: string,
+    status: string,
+    options: { actorType?: string; instanceId?: string; triggerKind?: string } = {}
+  ) => {
     await emitSpineEvent({
-      data: startedBy ? { boot_epoch: BOOT_EPOCH, connector_instance_id: startedBy, seq: 1 } : {},
+      ...(options.actorType ? { actor_type: options.actorType } : {}),
+      data: options.instanceId
+        ? {
+            boot_epoch: BOOT_EPOCH,
+            connector_instance_id: options.instanceId,
+            seq: 1,
+            ...(options.triggerKind ? { trigger_kind: options.triggerKind } : {}),
+          }
+        : {},
       event_type: eventType,
       object_id: id,
       object_type: "run",
@@ -122,6 +170,7 @@ async function seedRuns(backend: Backend, shapes: readonly RunShape[]): Promise<
     minutesAgo += 2;
     const id = `${SOURCE}_${shape}_${String(index).padStart(3, "0")}`;
     ids.push(id);
+    const instanceId = `cin_${id}`;
     if (shape === "finished" || shape === "failed") {
       // biome-ignore lint/performance/noAwaitInLoops: fixture events keep their order.
       await emit(
@@ -129,17 +178,29 @@ async function seedRuns(backend: Backend, shapes: readonly RunShape[]): Promise<
         shape === "finished" ? "run.completed" : "run.failed",
         shape === "finished" ? "succeeded" : "failed"
       );
-      continue;
-    }
-    const instanceId = `cin_${id}`;
-    await emit(id, "run.started", "started", instanceId);
-    if (shape !== "orphan") {
-      await backend.lease(id, instanceId);
-    }
-    if (shape === "stale") {
-      minutesAgo -= 1;
-      await emit(id, "run.completed", "succeeded");
-      minutesAgo += 1;
+    } else if (shape === "device") {
+      await emit(id, "run.completed", "succeeded", { actorType: "local_device" });
+    } else if (shape === "partial" || shape === "starting") {
+      await emit(id, "run.progress_reported", "in_progress");
+      if (shape === "starting") {
+        await backend.lease(id, instanceId);
+      }
+    } else {
+      const triggerKind = TRIGGER_KIND[shape];
+      await emit(id, "run.started", "started", triggerKind ? { instanceId, triggerKind } : { instanceId });
+      if (shape === "browser") {
+        minutesAgo -= 1;
+        await emit(id, "run.browser_surface_ready", "ready");
+        minutesAgo += 1;
+      }
+      if (shape !== "orphan") {
+        await backend.lease(id, instanceId);
+      }
+      if (shape === "stale") {
+        minutesAgo -= 1;
+        await emit(id, "run.completed", "succeeded");
+        minutesAgo += 1;
+      }
     }
   }
   return ids;
@@ -241,6 +302,50 @@ for (const backend of BACKENDS) {
     assert.equal(typeof first.next_cursor, "string");
     const pages = await pageThrough({ limit: 2, status: "succeeded" }, 6);
     assert.deepEqual(pages.flatMap(runIds), ids.slice(-3));
+  });
+
+  withBackend("a window used up exactly, with no run beyond it, does not offer another page", async () => {
+    // limit 2, window 8: exactly 8 runs exist and none matches.
+    await seedRuns(
+      backend,
+      Array.from({ length: 8 }, () => "failed" as const)
+    );
+    const envelope = await listRuns({ limit: 2, status: "succeeded" });
+    assert.deepEqual(runIds(envelope), []);
+    assert.equal(envelope.has_more, false);
+    assert.equal(envelope.next_cursor, undefined);
+  });
+
+  withBackend("the status shown on each run and the in-progress list use one rule, for every run kind", async () => {
+    const shapes: RunShape[] = [
+      "live",
+      "manual",
+      "webhook",
+      "upload",
+      "browser",
+      "starting",
+      "orphan",
+      "stale",
+      "partial",
+      "device",
+      "finished",
+      "failed",
+    ];
+    const ids = await seedRuns(backend, shapes);
+    const all = await listRuns({ limit: 50 });
+    const projected = all.data
+      .filter((entry) => entry.status === "in_progress")
+      .map((entry) => ("run_id" in entry ? String(entry.run_id) : ""));
+    const listed = runIds(await listRuns({ limit: 50, status: "in_progress" }));
+    assert.deepEqual(listed.sort(), projected.sort(), "the list and the shown status agree");
+    assert.deepEqual(
+      listed.sort(),
+      ids.filter((id) => RUNNING_SHAPES.some((shape) => id.includes(`_${shape}_`))).sort(),
+      "every controller kind with a lease is running; no lease, or an end event, is not"
+    );
+    const shown = new Map(all.data.map((entry) => ["run_id" in entry ? String(entry.run_id) : "", entry.status]));
+    assert.equal(shown.get(ids[shapes.indexOf("partial")] as string), "failed", "no lease: an orphan, not running");
+    assert.equal(shown.get(ids[shapes.indexOf("device")] as string), "succeeded");
   });
 
   withBackend("an unfiltered cursor returns the next page, not the first again", async () => {

@@ -9,18 +9,22 @@
 
 import { createHash, randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
-import {
-  type AppAccess, type AppAccessGrantRow, type AppAccessEventRow,
-  type AppAccessMemberRow, type AppAccessInstanceRow, projectAppAccess, attachGrantLastReads,
-} from "./app-access.ts";
-import { readAppReadingProjection } from "./app-history.ts";
-
 import { postgresQuery, withPostgresTransaction } from "../server/postgres-storage.ts";
 import {
   isRunHistoryRelevantEventType,
   type RunHistorySpineEvent,
   writePostgresRunHistoryForSpineEvent,
 } from "../server/stores/run-history-writer.ts";
+import {
+  type AppAccess,
+  type AppAccessEventRow,
+  type AppAccessGrantRow,
+  type AppAccessInstanceRow,
+  type AppAccessMemberRow,
+  attachGrantLastReads,
+  projectAppAccess,
+} from "./app-access.ts";
+import { readAppReadingProjection } from "./app-history.ts";
 
 export const APP_ACCESS_EVENTS_SQL = `SELECT g.grant_id, e.connector_instance_id,
   NULL::text AS last_read_at,
@@ -56,10 +60,25 @@ export async function postgresListAppAccess(
       WHERE subject_id = $1 AND kind = 'instance'`,
       [subjectId]
     ),
-    query<{ connector_id: string; connector_instance_id: string }>(`SELECT connector_id, connector_instance_id FROM connector_instances WHERE owner_subject_id = $1`, [subjectId]),
-    readAppReadingProjection(subjectId,{first:"0001-01-01",last:"9999-12-30",offset:0},"postgres",async(sql,values)=>query(sql,values)),
+    query<{ connector_id: string; connector_instance_id: string }>(
+      "SELECT connector_id, connector_instance_id FROM connector_instances WHERE owner_subject_id = $1",
+      [subjectId]
+    ),
+    readAppReadingProjection(
+      subjectId,
+      { first: "0001-01-01", last: "9999-12-30", offset: 0 },
+      "postgres",
+      async (sql, values) => query(sql, values)
+    ),
   ]);
-  return projectAppAccess(grants.rows, attachGrantLastReads(events.rows,reading.grants), members.rows, instances.rows, now, connections.rows);
+  return projectAppAccess(
+    grants.rows,
+    attachGrantLastReads(events.rows, reading.grants),
+    members.rows,
+    instances.rows,
+    now,
+    connections.rows
+  );
 }
 
 /**
@@ -88,9 +107,8 @@ export function normalizeDeviceAuditFields(
   if (objectType !== "pending_consent" && objectType !== "owner_device_auth") {
     return { data, object_id: objectId };
   }
-  const safeData = data && typeof data === "object" && !Array.isArray(data)
-    ? { ...(data as Record<string, unknown>) }
-    : {};
+  const safeData =
+    data && typeof data === "object" && !Array.isArray(data) ? { ...(data as Record<string, unknown>) } : {};
   delete safeData.user_code;
   return { data: safeData, object_id: deriveDeviceAuditId(objectId) };
 }
@@ -825,17 +843,21 @@ async function projectSummaryStatus(id: string, events: SpineEventRecord[]): Pro
     return terminalStatus;
   }
 
-  const hasRunStarted = events.some((event) => event.event_type === "run.started");
-  if (hasRunStarted) {
-    // Pass 2 (fallback): no run-terminal event yet. A started run is only
-    // in progress while controller_active_runs still carries its lease;
-    // otherwise it is an orphan and must not keep owner surfaces live.
-    // Non-run correlations still use the most recent non-"unknown" status.
-    const runId = events.find((event) => event.run_id)?.run_id || id || null;
-    return (await hasPostgresActiveRunLease(runId)) ? "in_progress" : "failed";
+  // One rule for "running now": no terminal event and a lease. The status=in_progress
+  // list query uses the same rule. Without a lease nothing is running the run, so a run
+  // that started, or whose last event still says in progress, is an orphan and must not
+  // keep owner surfaces live. Non-run correlations still use the most recent
+  // non-"unknown" status.
+  const runId = events.find((event) => event.run_id)?.run_id || id || null;
+  if (await hasPostgresActiveRunLease(runId)) {
+    return "in_progress";
   }
-
-  return latestKnownEventStatus(events);
+  const hasRunStarted = events.some((event) => event.event_type === "run.started");
+  const latest = latestKnownEventStatus(events);
+  if (hasRunStarted || (runId && latest === "in_progress")) {
+    return "failed";
+  }
+  return latest;
 }
 
 function assembleSummaryObject(
@@ -1474,11 +1496,11 @@ interface CorrelationAggregateQuery {
 
 /**
  * `status=in_progress` on the run list is answered inside the query, not by filtering a
- * page afterwards, so `has_more` and the cursor are exact. The answer matches
- * `projectSummaryStatus`: a run with no terminal event is in progress when it has
- * started and holds a lease, or, with no start event, when its latest known status
- * says so. Only leased runs can qualify, so the query reads the small lease table's
- * runs and never scans every run. A run without a lease (an orphan) is not listed.
+ * page afterwards, so `has_more` and the cursor are exact. One rule decides "running
+ * now", here and in `projectSummaryStatus`: no terminal event and a lease
+ * (`controller_active_runs`). Every run the controller starts holds a lease from
+ * admission until its terminal event, so the query reads the lease table's runs and
+ * never scans every run. A run without a lease is not running.
  */
 function isExactInProgressRunList(column: CorrelationColumn, filters: SpineCorrelationFilters): boolean {
   return column === "run_id" && filters.status === "in_progress";
@@ -1489,11 +1511,7 @@ function inProgressRunPredicate(terminalTypesParam: string): string {
     SELECT lease.run_id FROM controller_active_runs lease
     WHERE NOT EXISTS (
         SELECT 1 FROM spine_events terminal
-        WHERE terminal.run_id = lease.run_id AND terminal.event_type = ANY(${terminalTypesParam}) AND terminal.status <> 'unknown')
-      AND (EXISTS (SELECT 1 FROM spine_events started WHERE started.run_id = lease.run_id AND started.event_type = 'run.started')
-        OR (SELECT latest.status FROM spine_events latest
-            WHERE latest.run_id = lease.run_id AND latest.status <> 'unknown'
-            ORDER BY latest.event_seq DESC LIMIT 1) = 'in_progress'))`;
+        WHERE terminal.run_id = lease.run_id AND terminal.event_type = ANY(${terminalTypesParam}) AND terminal.status <> 'unknown'))`;
 }
 
 function buildCorrelationAggregateQuery(
@@ -1635,9 +1653,7 @@ export async function postgresListSpineCorrelations(
     column,
     scannedRows.map((row) => row.id)
   );
-  const scanned = await Promise.all(
-    scannedRows.map((row) => summarizeRows(row.id, eventsById.get(row.id) || [], row))
-  );
+  const scanned = await Promise.all(scannedRows.map((row) => summarizeRows(row.id, eventsById.get(row.id) || [], row)));
   const matches = wanted ? scanned.filter((s) => s && s.status === wanted) : scanned;
 
   const windowEndedEarly = resultRows.length > scanLimit;
