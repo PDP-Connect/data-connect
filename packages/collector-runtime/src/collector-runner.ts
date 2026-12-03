@@ -74,7 +74,7 @@ import {
   type ConnectorPlacementInput,
   type RuntimeBindingName,
 } from "./runtime-capabilities.ts";
-import { resumableRelease, type VerifiedRelease } from "./verified-release.ts";
+import { resumableRelease, type VerifiedRelease, withoutCodeLoadingEnv } from "./verified-release.ts";
 
 /**
  * Build-derived agent version reported on every heartbeat this runner emits,
@@ -3710,11 +3710,14 @@ function spawnConnector(
   childContext: CollectorChildContext,
   executionRoot: string
 ): ChildProcessWithoutNullStreams {
-  const env = {
+  const merged = {
     ...process.env,
     ...buildCollectorChildEnv(childContext),
     ...connector.env,
   };
+  // A verified release runs as verified: nothing in the environment, from the
+  // collector or from the spec, may make the interpreter load other code first.
+  const env = resumableRelease(connector.verifiedRelease, connector) ? withoutCodeLoadingEnv(merged) : merged;
   env.PATH = buildCollectorChildPath(env.PATH, executionRoot);
   // Resolve `tsx` to an absolute path rather than trusting the augmented PATH
   // alone: the augmentation is necessary for the child's own tooling but is

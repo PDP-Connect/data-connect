@@ -54,3 +54,42 @@ export function resumableRelease(
     ? release
     : null;
 }
+
+/**
+ * Environment variables that make the interpreter or the dynamic loader run code
+ * the command line does not name. The run of a verified release is the verified
+ * file and nothing else, so none of these reach it: `NODE_OPTIONS` can carry
+ * `--import` or `--require` of a mutable file, and a preloaded library runs
+ * before the interpreter starts.
+ *
+ * Node's command-line reference (`node(1)`, "Environment variables") names
+ * `NODE_OPTIONS`, `NODE_PATH` (extra module search path), `NODE_PRESERVE_SYMLINKS`
+ * (changes which file a specifier resolves to), `NODE_COMPILE_CACHE` (compiled
+ * code read back from a directory) and `OPENSSL_CONF` / `OPENSSL_MODULES` (an
+ * OpenSSL configuration can load provider modules). The loader variables come
+ * from `ld.so(8)` and `dyld(1)`.
+ *
+ * Stripped, not refused: refusing would let the same code run, only without a
+ * saved position, so a source larger than one sync's budget would never finish
+ * for anyone who has `NODE_OPTIONS=--max-old-space-size=...` in their shell.
+ */
+const CODE_LOADING_ENV_NAMES: ReadonlySet<string> = new Set([
+  "DYLD_FALLBACK_LIBRARY_PATH",
+  "DYLD_FRAMEWORK_PATH",
+  "DYLD_INSERT_LIBRARIES",
+  "DYLD_LIBRARY_PATH",
+  "LD_AUDIT",
+  "LD_LIBRARY_PATH",
+  "LD_PRELOAD",
+  "NODE_COMPILE_CACHE",
+  "NODE_OPTIONS",
+  "NODE_PATH",
+  "NODE_PRESERVE_SYMLINKS",
+  "OPENSSL_CONF",
+  "OPENSSL_MODULES",
+]);
+
+/** `env` without the variables that load code the command line does not name. Names compare in upper case: Windows environments are case-insensitive. */
+export function withoutCodeLoadingEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries(env).filter(([name]) => !CODE_LOADING_ENV_NAMES.has(name.toUpperCase())));
+}

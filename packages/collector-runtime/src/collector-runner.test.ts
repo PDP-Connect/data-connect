@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
@@ -4570,6 +4570,8 @@ function fileWalkRun(input: {
   /** A digest string in the spec, as any caller can supply. */
   artifactDigest?: string;
   baseUrl: string;
+  /** The connector spec's own environment (`connector.env`). */
+  env?: Record<string, string>;
   fixture: string;
   queuePath: string;
   runId: string;
@@ -4592,6 +4594,7 @@ function fileWalkRun(input: {
           }
         : {}),
       command: "node",
+      ...(input.env ? { env: input.env } : {}),
       connector_id: "fixture-file-walk",
       protocol_capabilities: [],
       runtime_requirements: { bindings: {} },
@@ -4683,6 +4686,178 @@ test("a scan larger than the per-run budget resumes from its last cursor and pub
     });
     assert.equal(fourth.recordsQueued, 0);
     assert.equal(fourth.done?.status, "succeeded");
+  } finally {
+    await harness.close();
+  }
+});
+
+// A connector run with NODE_OPTIONS=--import <mutable file> executes that file
+// before the verified entry file, in the same process, so the verified release
+// would be resumed under code nobody verified. The environment a verified run
+// starts with has no variable that makes the interpreter load other code.
+const CODE_LOADING_ENV = {
+  DYLD_INSERT_LIBRARIES: "/tmp/inject.dylib",
+  LD_PRELOAD: "/tmp/inject.so",
+  NODE_OPTIONS: "--max-old-space-size=256",
+  NODE_PATH: "/tmp/mutable-modules",
+  OPENSSL_CONF: "/tmp/openssl.cnf",
+} as const;
+
+async function writeEnvReportingConnector(): Promise<string> {
+  return await writeFixtureConnector({
+    script: `
+      await new Promise((r) => process.stdin.once("data", r));
+      const names = ${JSON.stringify(Object.keys(CODE_LOADING_ENV))};
+      const seen = Object.fromEntries(names.map((name) => [name, process.env[name] ?? null]));
+      process.stdout.write(JSON.stringify({
+        type: "RECORD", stream: "messages", key: "env", data: { seen },
+        emitted_at: "2026-01-01T00:00:00.000Z",
+      }) + "\\n");
+      process.stdout.write(JSON.stringify({ type: "DONE", status: "succeeded", records_emitted: 1 }) + "\\n");
+    `,
+  });
+}
+
+async function seenEnv(input: { env?: Record<string, string>; parent: boolean; verified: boolean }) {
+  const harness = await startCollectorHarness({ priorState: {} });
+  const saved = { ...process.env };
+  try {
+    if (input.parent) {
+      Object.assign(process.env, CODE_LOADING_ENV);
+    }
+    const fixture = await writeEnvReportingConnector();
+    await fileWalkRun({
+      baseUrl: harness.url,
+      ...(input.env ? { env: input.env } : {}),
+      fixture,
+      queuePath: await tempQueuePath(),
+      runId: "env-1",
+      ...(input.verified ? { verifiedDigest: WALK_DIGEST } : {}),
+    });
+    const [record] = harness.ingestedBatches.flatMap((batch) => batch.records ?? []);
+    assert.ok(record, "the connector's record reached the server");
+    return (record.data as { seen: Record<string, string | null> }).seen;
+  } finally {
+    for (const name of Object.keys(CODE_LOADING_ENV)) {
+      if (saved[name] === undefined) {
+        delete process.env[name];
+      } else {
+        process.env[name] = saved[name];
+      }
+    }
+    await harness.close();
+  }
+}
+
+const NO_CODE_LOADING_ENV = Object.fromEntries(Object.keys(CODE_LOADING_ENV).map((name) => [name, null]));
+
+test("a verified run does not inherit the variables that load other code from the collector's environment", async () => {
+  assert.deepEqual(await seenEnv({ parent: true, verified: true }), NO_CODE_LOADING_ENV);
+});
+
+test("a verified run does not take those variables from the connector spec's environment either", async () => {
+  assert.deepEqual(await seenEnv({ env: { ...CODE_LOADING_ENV }, parent: false, verified: true }), NO_CODE_LOADING_ENV);
+});
+
+test("a run that is not a verified release keeps its environment as it was", async () => {
+  assert.deepEqual(await seenEnv({ parent: true, verified: false }), CODE_LOADING_ENV);
+});
+
+interface LocalCollectorBin {
+  parseArgs: (argv: string[]) => unknown;
+  prepareConnectorSpec: (
+    options: unknown,
+    install: (options: { installRoot: string; pin: unknown }) => Promise<{ directory: string; entrypoint: string }>
+  ) => Promise<CollectorConnectorSpec>;
+}
+
+interface CollectionProfilesModule {
+  installedCollectionProfile: (installRoot: string, pin: unknown) => { directory: string; entrypoint: string };
+}
+
+// The whole chain a production run takes: the release resolver prepares the
+// spec for a bundled connector (verifying and attesting the release), and the
+// runner resumes a stopped scan under it across syncs. The stand-in for the
+// installer writes the fixture at the entry path the resolver computed.
+test("a bundled connector prepared by the release resolver resumes a stopped scan across syncs", async () => {
+  const root = await createTempDir("pdpp-profile-root-");
+  const previousRoot = process.env.PDPP_COLLECTION_PROFILE_ROOT;
+  process.env.PDPP_COLLECTION_PROFILE_ROOT = root;
+  // The local collector's sources are loaded by variable path: this package's
+  // type-check does not include that package's installer typings.
+  const binPath = "../../local-collector/bin/pdpp-local-collector.ts";
+  const profilesPath = "../../local-collector/src/managed/collection-profiles.ts";
+  let bin: LocalCollectorBin;
+  let profiles: CollectionProfilesModule;
+  try {
+    bin = (await import(binPath)) as LocalCollectorBin;
+    profiles = (await import(profilesPath)) as CollectionProfilesModule;
+  } finally {
+    if (previousRoot === undefined) {
+      delete process.env.PDPP_COLLECTION_PROFILE_ROOT;
+    } else {
+      process.env.PDPP_COLLECTION_PROFILE_ROOT = previousRoot;
+    }
+  }
+  const harness = await startCollectorHarness({ priorState: {} });
+  try {
+    const walker = await readFile(await writeFileWalkingConnector(5), "utf8");
+    const prepare = () =>
+      bin.prepareConnectorSpec(
+        bin.parseArgs([
+          "run",
+          "--base-url",
+          harness.url,
+          "--device-id",
+          "device-1",
+          "--device-token",
+          "device-token",
+          "--connection-id",
+          "connection-1",
+          "--connector",
+          "codex",
+        ]),
+        async (options) => {
+          const release = profiles.installedCollectionProfile(options.installRoot, options.pin);
+          await mkdir(join(release.directory, "dist"), { recursive: true });
+          await mkdir(join(release.directory, "profile"), { recursive: true });
+          await writeFile(release.entrypoint, walker);
+          await writeFile(
+            join(release.directory, "profile", "collection-profile.json"),
+            JSON.stringify({ protocol_capabilities: [], streams: [] })
+          );
+          return release;
+        }
+      );
+    const queuePath = await tempQueuePath();
+    const run = async (runId: string) => {
+      const spec = await prepare();
+      assert.ok(spec.verifiedRelease, "the resolver attested the bundled launch");
+      return await runCollectorConnector({
+        baseUrl: harness.url,
+        batchSize: 2,
+        connector: { ...spec, streams: ["messages", "sessions"] },
+        deviceId: "device-1",
+        deviceToken: "device-token",
+        executionRoot: TEST_EXECUTION_ROOT,
+        outboxPolicy: { maxEnqueuedBatchesPerRun: 2, retryBackoffMs: 0 },
+        queuePath,
+        runId,
+        sourceInstanceId: "src-bundled",
+      });
+    };
+
+    const first = await run("bundled-1");
+    assert.equal(first.scanBudgetExceeded, true);
+    const second = await run("bundled-2");
+    assert.equal(second.skippedScanForBacklog, false);
+    const third = await run("bundled-3");
+    assert.equal(third.done?.status, "succeeded");
+    assert.deepEqual(
+      ingestedKeys(harness),
+      Array.from({ length: 5 }, (_, file) => [`f${file}-0`, `f${file}-1`]).flat(),
+      "every record reached the server once: the later syncs carried on instead of starting over"
+    );
   } finally {
     await harness.close();
   }
