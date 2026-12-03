@@ -600,7 +600,7 @@ function migrateLegacyStore(
   try {
     ensureSameFilesystem(legacyPath, canonicalPath);
     lock = acquireMigrationLock(lockPath);
-    settlePriorAttempt(legacyPath, canonicalPath, sourceInstanceId);
+    const priorSnapshot = settlePriorAttempt(legacyPath, canonicalPath, sourceInstanceId);
     source = new DatabaseSync(legacyPath, { readOnly: true });
     source.exec("PRAGMA busy_timeout = 5000");
     const escapedPath = temporaryPath.replaceAll("'", "''");
@@ -618,6 +618,11 @@ function migrateLegacyStore(
       return abandonMigrationForExistingCanonical(legacyPath, canonicalPath, sourceInstanceId, temporaryPath, lock);
     }
     fenced = true;
+    // The retirement row now names this attempt's snapshot, so the previous
+    // attempt's snapshot is no longer the only witness. Until this point it was.
+    if (priorSnapshot) {
+      rmSync(priorSnapshot, { force: true });
+    }
 
     const snapshotFd = openSync(temporaryPath, "r");
     try {
@@ -769,8 +774,17 @@ function reconcileLegacyWrites(
       DROP TRIGGER IF EXISTS migrated.pdpp_retire_outbox_delete;
       DROP TABLE IF EXISTS migrated.pdpp_legacy_retirements;
     `);
+    // The snapshot was taken before this write lock. A row the legacy worker
+    // delivered, acknowledged, retried or pruned since then is in the snapshot in
+    // its earlier state, and the locked legacy file is the authority on it: take
+    // every column from it, and drop snapshot rows it no longer has, or the
+    // canonical queue delivers them again.
+    const sourceLiteral = sqlStringLiteral(sourceInstanceId);
     source.exec(`
-      INSERT OR IGNORE INTO migrated.local_device_outbox (
+      DELETE FROM migrated.local_device_outbox
+       WHERE source_instance_id = ${sourceLiteral}
+         AND id NOT IN (SELECT id FROM main.local_device_outbox WHERE source_instance_id = ${sourceLiteral});
+      INSERT INTO migrated.local_device_outbox (
         id, source_instance_id, kind, status, payload_json, body_hash,
         attempt_count, next_attempt_at, lease_holder, lease_epoch,
         lease_until, last_error, acknowledged_at, created_at, updated_at
@@ -779,7 +793,15 @@ function reconcileLegacyWrites(
              attempt_count, next_attempt_at, lease_holder, lease_epoch,
              lease_until, last_error, acknowledged_at, created_at, updated_at
         FROM main.local_device_outbox
-       WHERE source_instance_id = '${sourceInstanceId.replaceAll("'", "''")}'
+       WHERE source_instance_id = ${sourceLiteral}
+      ON CONFLICT(id) DO UPDATE SET
+        source_instance_id = excluded.source_instance_id, kind = excluded.kind, status = excluded.status,
+        payload_json = excluded.payload_json, body_hash = excluded.body_hash,
+        attempt_count = excluded.attempt_count, next_attempt_at = excluded.next_attempt_at,
+        lease_holder = excluded.lease_holder, lease_epoch = excluded.lease_epoch,
+        lease_until = excluded.lease_until, last_error = excluded.last_error,
+        acknowledged_at = excluded.acknowledged_at, created_at = excluded.created_at,
+        updated_at = excluded.updated_at;
     `);
     const hasObservedStreamTable = source
       .prepare(
@@ -788,10 +810,11 @@ function reconcileLegacyWrites(
       .get();
     if (hasObservedStreamTable) {
       source.exec(`
-        INSERT OR IGNORE INTO migrated.local_device_observed_stream (outbox_id, source_instance_id, stream)
+        DELETE FROM migrated.local_device_observed_stream WHERE source_instance_id = ${sourceLiteral};
+        INSERT INTO migrated.local_device_observed_stream (outbox_id, source_instance_id, stream)
         SELECT outbox_id, source_instance_id, stream
           FROM main.local_device_observed_stream
-         WHERE source_instance_id = '${sourceInstanceId.replaceAll("'", "''")}'
+         WHERE source_instance_id = ${sourceLiteral}
       `);
     }
     installRetirementFence(source, sourceInstanceId, canonicalPath, temporaryPath);
@@ -1144,8 +1167,11 @@ function retirementHasSnapshotColumn(db: DatabaseSync): boolean {
  *
  * - No row: nothing was attempted. Migrate.
  * - Row, and the named snapshot still exists: the attempt stopped before it
- *   published, and the legacy file still holds every row. Drop the snapshot and
- *   migrate again.
+ *   published, and the legacy file still holds every row. Migrate again, and
+ *   return the snapshot: it is the only witness until the new attempt's own
+ *   retirement row is committed, so the caller removes it only then. Removing it
+ *   first would let a second interruption leave a row naming nothing, which a
+ *   third start would read as "published".
  * - Row, no snapshot and no canonical file: the snapshot was published and the
  *   canonical file was lost afterwards. The legacy rows may already have been
  *   delivered and acknowledged there, so migrating again would deliver them
@@ -1153,21 +1179,20 @@ function retirementHasSnapshotColumn(db: DatabaseSync): boolean {
  *   or one whose snapshot was removed by someone else cannot be told apart, so
  *   they stop the same way. Stop and say what to do.
  */
-function settlePriorAttempt(legacyPath: string, canonicalPath: string, sourceInstanceId: string): void {
+function settlePriorAttempt(legacyPath: string, canonicalPath: string, sourceInstanceId: string): string | null {
   if (existsSync(canonicalPath)) {
-    return;
+    return null;
   }
   const recorded = readRetirement(legacyPath, sourceInstanceId);
   if (!recorded) {
-    return;
+    return null;
   }
   if (recorded.snapshotPath && existsSync(recorded.snapshotPath)) {
-    rmSync(recorded.snapshotPath, { force: true });
-    return;
+    return recorded.snapshotPath;
   }
   throw new CollectorStateResolutionError(
     "legacy_state_migration_failed",
-    `the local collector queue ${canonicalPath} for source '${sourceInstanceId}' is missing, but the legacy queue ${legacyPath} was already migrated into it. Rows the legacy queue still shows as pending may have been delivered from the canonical queue, so it was not migrated again. Restore ${canonicalPath} from a backup, or run with --queue ${legacyPath} to deliver the legacy queue's pending rows (they may be delivered a second time)`
+    `the legacy queue ${legacyPath} for source '${sourceInstanceId}' records a migration that has started, and the file it was migrating into (${canonicalPath}) is missing. This cannot prove that the migration did not already publish a queue that delivered rows, so the legacy queue was not migrated again: its pending rows may already have been delivered. Restore ${canonicalPath} from a backup, or accept that those rows may be delivered a second time by running with --queue ${shellQuote(legacyPath)}`
   );
 }
 
@@ -1192,6 +1217,10 @@ function readRetirement(legacyPath: string, sourceInstanceId: string): { snapsho
   } finally {
     db.close();
   }
+}
+
+function shellQuote(value: string): string {
+  return `'${value.replaceAll("'", "'\\''")}'`;
 }
 
 function sqlStringLiteral(value: string): string {

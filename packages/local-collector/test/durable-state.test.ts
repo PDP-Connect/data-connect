@@ -1189,6 +1189,61 @@ test("migration retires a live WAL legacy writer before canonical installation",
   });
 });
 
+// The snapshot is taken before the legacy writer is fenced. A row the legacy
+// worker delivered and acknowledged in between exists in both files, and the
+// locked legacy file is the authority on what happened to it: the canonical copy
+// must not deliver it again.
+for (const [label, finishInLegacy] of [
+  [
+    "acknowledged",
+    (db: DatabaseSync) =>
+      db.exec(
+        "UPDATE local_device_outbox SET status = 'succeeded', lease_holder = NULL, lease_until = NULL, acknowledged_at = CURRENT_TIMESTAMP WHERE id = 'in-flight'"
+      ),
+  ],
+  [
+    "acknowledged and pruned",
+    (db: DatabaseSync) => db.exec("DELETE FROM local_device_outbox WHERE id = 'in-flight'"),
+  ],
+] as const) {
+  test(`a legacy row that is ${label} after the snapshot is not pending in the canonical queue`, () => {
+    withTempRoot(`pdpp-durable-state-reconcile-existing-${label.replaceAll(" ", "-")}-`, (root) => {
+      const stateRoot = join(root, "user-state");
+      const installRoot = join(root, "npx-temp-package");
+      const legacyPath = packageLegacyPath(installRoot, "collector-runner-queue.sqlite");
+      const canonicalPath = canonicalCollectorQueuePath({
+        connectorId: "claude-code",
+        sourceInstanceId: SOURCE_A,
+        stateRoot,
+      });
+      seedOutbox(legacyPath, SOURCE_A, "in-flight");
+
+      resolveCollectorQueuePath({
+        connectorId: "claude-code",
+        moduleUrl: modulePath(installRoot),
+        sourceInstanceId: SOURCE_A,
+        stateRoot,
+        beforeMigrationReconcile: () => {
+          const legacy = new DatabaseSync(legacyPath);
+          try {
+            finishInLegacy(legacy);
+          } finally {
+            legacy.close();
+          }
+        },
+      });
+
+      const canonical = new LocalDeviceOutbox({ path: canonicalPath });
+      try {
+        const summary = canonical.summary({ sourceInstanceId: SOURCE_A });
+        assert.equal(summary.ready + summary.leased, 0, "nothing is left to deliver again");
+      } finally {
+        canonical.close();
+      }
+    });
+  });
+}
+
 test("restart completes a handoff after failure between retirement and canonical install", () => {
   withTempRoot("pdpp-durable-state-crash-restart-", (root) => {
     const stateRoot = join(root, "user-state");
@@ -1271,6 +1326,82 @@ test("a canonical queue that goes missing after a completed migration is not reb
     );
     assert.equal(existsSync(canonicalPath), false, "no queue was rebuilt from the legacy rows");
     assert.equal(sourceSummary(legacyPath, SOURCE_A), 1, "the legacy queue is left as it was");
+  });
+});
+
+// The first attempt's snapshot is the only record that nothing was published
+// until the next attempt's own retirement row is committed. A second attempt
+// that stops before that point must leave it, or a third start reads a row that
+// names nothing as "published" and refuses a queue that was never published.
+test("a second interrupted attempt keeps the first attempt's snapshot until its own fence commits", () => {
+  withTempRoot("pdpp-durable-state-three-starts-", (root) => {
+    const stateRoot = join(root, "user-state");
+    const installRoot = join(root, "npx-temp-package");
+    const legacyPath = packageLegacyPath(installRoot, "collector-runner-queue.sqlite");
+    const canonicalPath = canonicalCollectorQueuePath({
+      connectorId: "claude-code",
+      sourceInstanceId: SOURCE_A,
+      stateRoot,
+    });
+    seedOutbox(legacyPath, SOURCE_A, "never-published");
+    const start = (hooks: Partial<Parameters<typeof resolveCollectorQueuePath>[0]> = {}) =>
+      resolveCollectorQueuePath({
+        connectorId: "claude-code",
+        moduleUrl: modulePath(installRoot),
+        sourceInstanceId: SOURCE_A,
+        stateRoot,
+        ...hooks,
+      });
+
+    assert.throws(() =>
+      start({
+        afterRetirementFence: () => {
+          throw new Error("first start stops after the fence");
+        },
+      })
+    );
+    assert.throws(() =>
+      start({
+        beforeMigrationReconcile: () => {
+          throw new Error("second start stops before its fence");
+        },
+      })
+    );
+    assert.equal(existsSync(canonicalPath), false);
+
+    assert.equal(start(), canonicalPath, "the third start migrates: nothing was ever published");
+    assert.equal(sourceSummary(canonicalPath, SOURCE_A), 1);
+  });
+});
+
+test("the stop message cannot claim the publish did not happen and quotes the --queue path", () => {
+  withTempRoot("pdpp-durable-state-it's-quoted-", (root) => {
+    const stateRoot = join(root, "user-state");
+    const installRoot = join(root, "npx-temp-package");
+    const legacyPath = packageLegacyPath(installRoot, "collector-runner-queue.sqlite");
+    const canonicalPath = canonicalCollectorQueuePath({
+      connectorId: "claude-code",
+      sourceInstanceId: SOURCE_A,
+      stateRoot,
+    });
+    seedOutbox(legacyPath, SOURCE_A, "pending-row");
+    const resolve = () =>
+      resolveCollectorQueuePath({
+        connectorId: "claude-code",
+        moduleUrl: modulePath(installRoot),
+        sourceInstanceId: SOURCE_A,
+        stateRoot,
+      });
+    assert.equal(resolve(), canonicalPath);
+    for (const suffix of ["", "-wal", "-shm"]) {
+      rmSync(`${canonicalPath}${suffix}`, { force: true });
+    }
+    assert.throws(resolve, (error: unknown) => {
+      assert.ok(error instanceof CollectorStateResolutionError);
+      assert.match(error.message, /cannot prove that the migration did not already publish/);
+      assert.ok(error.message.includes(`--queue '${legacyPath.replaceAll("'", "'\\''")}'`), error.message);
+      return true;
+    });
   });
 });
 
