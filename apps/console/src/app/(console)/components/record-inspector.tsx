@@ -279,7 +279,7 @@ export function RecordInspector({ fieldLabels = {}, streamLabel = null, fieldSch
               ))}
             </dl>
             <dl className="rr-x-inspector-details__fields">
-              {record.semanticTimestamp ? (
+              {record.semanticTimestamp && !withheldFieldNames.has(record.semanticTimestamp.label) ? (
                 <div className="rr-x-inspector-details__row">
                   <dt>Source time · {record.semanticTimestamp.label}</dt>
                   <dd>{record.semanticTimestamp.value}</dd>

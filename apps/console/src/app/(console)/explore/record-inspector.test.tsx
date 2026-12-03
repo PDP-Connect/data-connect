@@ -202,6 +202,15 @@ test("a withheld field that is not an identifier shows no value anywhere in the 
   assert.match(markup, /Re: lunch/);
 });
 
+test("a withheld source timestamp is not shown in Details", () => {
+  const markup = render({ record: {
+    ...RECORD,
+    semanticTimestamp: { label: "diagnosed_at", value: "SECRET-timestamp" },
+    fields: [{ name: "diagnosed_at", state: "withheld", type: "string", valueJson: null }],
+  } });
+  assert.doesNotMatch(markup, /SECRET-timestamp|Source time/);
+});
+
 test("a hidden field is matched by its top-level path: a same-named nested key in a visible compound field stays readable", () => {
   const bodyJson = JSON.stringify({
     account_id: "acct-SECRET-top",
