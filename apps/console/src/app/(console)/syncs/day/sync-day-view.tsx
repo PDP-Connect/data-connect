@@ -12,9 +12,10 @@ import { SyncHistoryDays } from "../daily-syncs-view.tsx";
 import { historyKindName, historySourceDetailHref, type HistorySource } from "../../history/source-names.ts";
 import type { SyncDay, SyncEntry } from "../../lib/ref-client.ts";
 import { clockLabel, sentenceDayLabel, historyHref } from "../../history/day-cut.ts";
-import { copiedRecords, resolveSyncCause } from "../../lib/sync-cause.ts";
+import { resolveSyncCause } from "../../lib/sync-cause.ts";
+import { runCountPhrase } from "../[runId]/one-sync-model.ts";
 function syncEntryResult(row:SyncEntry): string {
-  return row.outcome === "finished" || row.records > 0 ? ` · ${copiedRecords(row.records)}` : "";
+  return row.outcome === "finished" || row.records > 0 ? ` · ${runCountPhrase(row.outcome,row.records)}` : "";
 }
 function syncMissingSentence(row:SyncEntry,sources:HistorySource[]): string {
   return row.missing?.some(gap=>gap.stream) ? `Didn’t come: ${row.missing.filter(gap=>gap.stream).map(gap=>historyKindName(sources,row.connection_id,gap.stream)).join(", ")}.` : "Some records didn’t come.";
