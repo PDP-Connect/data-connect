@@ -19,7 +19,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 
-import { bindOptionalRunCoverageToRelease, buildConnectorSpec, COLLECTION_PROFILE_ROOT, parseArgs, prepareConnectorSpec } from "../bin/pdpp-local-collector.ts";
+import { bindOptionalRunCoverageToRelease, buildConnectorSpec, COLLECTION_PROFILE_ROOT, parseArgs, prepareConnectorSpec, profileDeclaredEnvNames } from "../bin/pdpp-local-collector.ts";
 import { ALLOW_CUSTOM_COMMAND_ENV } from "../src/errors.ts";
 import { COLLECTION_PROFILE_PINS } from "../src/generated/collection-profile-pins.generated.ts";
 import { LOCAL_COLLECTOR_DEFINITIONS } from "../src/generated/collector-definitions.generated.ts";
@@ -317,6 +317,28 @@ test("prepareConnectorSpec installs the pinned profile before a pinned connector
   // The resolver attests the release it just verified, for the file the run launches.
   assert.equal(spec.verifiedRelease?.digest, pin.digest);
   assert.equal(spec.verifiedRelease?.entrypoint, spec.args[0]);
+  // The names the verified profile declares as inputs join the scan resume basis.
+  assert.deepEqual(
+    spec.resumeInputEnvNames,
+    profileDeclaredEnvNames(JSON.parse(readFileSync(new URL("codex.json", REFERENCE_PROFILE_DIR), "utf8")))
+  );
+  assert.ok(spec.resumeInputEnvNames?.includes("CODEX_HOME"), "the home override is declared");
+});
+
+test("profileDeclaredEnvNames reads declared variables, home and path overrides, and tool overrides", () => {
+  assert.deepEqual(
+    profileDeclaredEnvNames({
+      runtime_requirements: {
+        environment_variables: ["A_DIR"],
+        external_tools: [{ detect: { executable_env_override: "A_BIN" } }],
+        local_paths: { home_env_override: "A_HOME", paths: [{ env_override: "A_SESSIONS" }, { label: "no override" }] },
+      },
+      streams: [{ name: "not_scanned", env_override: "IGNORED" }],
+    }),
+    ["A_BIN", "A_DIR", "A_HOME", "A_SESSIONS"]
+  );
+  assert.deepEqual(profileDeclaredEnvNames(null), []);
+  assert.deepEqual(profileDeclaredEnvNames({ runtime_requirements: { environment_variables: [3, "OK"] } }), ["OK"]);
 });
 
 // A pinned connector run with any launch other than the bundled one runs code the

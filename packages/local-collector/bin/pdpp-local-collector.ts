@@ -3724,12 +3724,38 @@ export async function prepareConnectorSpec(
     if (bound.command === command && bound.args.length === 1 && bound.args[0] === release.entrypoint) {
       return {
         ...bound,
+        resumeInputEnvNames: profileDeclaredEnvNames(profile),
         verifiedRelease: attestVerifiedRelease({ command, digest: release.digest, entrypoint: release.entrypoint }),
       };
     }
     return bound;
   }
   return spec;
+}
+
+/**
+ * The environment variable names a verified profile declares as inputs: its `environment_variables`, the
+ * home and path overrides under `local_paths`, and a tool's `executable_env_override`. They join the scan
+ * resume basis. A variable the artifact reads that no profile declares is not in it.
+ */
+export function profileDeclaredEnvNames(rawProfile: unknown): readonly string[] {
+  const names = new Set<string>();
+  const visit = (value: unknown, key: string | null): void => {
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        if (key === "environment_variables" && typeof item === "string") names.add(item);
+        else visit(item, key);
+      }
+    } else if (value !== null && typeof value === "object") {
+      for (const [k, v] of Object.entries(value)) visit(v, k);
+    } else if (typeof value === "string" && key !== null && key.endsWith("env_override")) {
+      names.add(value);
+    }
+  };
+  if (rawProfile !== null && typeof rawProfile === "object" && !Array.isArray(rawProfile)) {
+    visit((rawProfile as { runtime_requirements?: unknown }).runtime_requirements, null);
+  }
+  return [...names].sort();
 }
 
 /** Bind the elective evidence extension to a supported base and verified manifest inventory. */

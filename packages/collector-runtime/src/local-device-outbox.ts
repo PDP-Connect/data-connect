@@ -697,41 +697,43 @@ export class LocalDeviceOutbox {
     return row ? rowToItem(row) : null;
   }
 
-  /**
-   * The cursors a budget-stopped scan left for its next run, or null when none
-   * were saved or they were saved against a different `basis` (the state, scope
-   * and connector the scan started from).
-   */
-  readScanResume(input: { basis: string; sourceInstanceId: string }): Record<string, unknown> | null {
+  /** The row a budget-stopped scan of this source and scope left, if any. See `scan-progress.ts`. */
+  readScanProgress(key: { scope: string; sourceInstanceId: string }): {
+    basis: string;
+    batchLimit: number;
+    cursors: Record<string, unknown>;
+  } | null {
     const row = this.#db
-      .prepare("SELECT basis, cursors_json FROM local_device_scan_resume WHERE source_instance_id = ?")
-      .get(input.sourceInstanceId);
-    if (!isRecord(row) || row.basis !== input.basis || typeof row.cursors_json !== "string") {
+      .prepare(
+        "SELECT basis, batch_limit, cursors_json FROM local_device_scan_progress WHERE source_instance_id = ? AND scope = ?"
+      )
+      .get(key.sourceInstanceId, key.scope);
+    if (!isRecord(row) || typeof row.basis !== "string" || typeof row.cursors_json !== "string") {
       return null;
     }
     const cursors: unknown = JSON.parse(row.cursors_json);
-    return isRecord(cursors) ? cursors : null;
+    return {
+      basis: row.basis,
+      batchLimit: Number(row.batch_limit),
+      cursors: isRecord(cursors) ? cursors : {},
+    };
   }
 
-  /** Whether a budget-stopped scan left a position for this source, whatever it was saved against. */
-  hasScanResume(sourceInstanceId: string): boolean {
-    return (
-      this.#db
-        .prepare("SELECT 1 AS present FROM local_device_scan_resume WHERE source_instance_id = ?")
-        .get(sourceInstanceId) !== undefined
-    );
-  }
-
-  saveScanResume(input: { basis: string; cursors: Readonly<Record<string, unknown>>; sourceInstanceId: string }): void {
+  saveScanProgress(
+    key: { scope: string; sourceInstanceId: string },
+    progress: { basis: string; batchLimit: number; cursors: Readonly<Record<string, unknown>> }
+  ): void {
     this.#db
       .prepare(
-        "INSERT OR REPLACE INTO local_device_scan_resume (source_instance_id, basis, cursors_json) VALUES (?, ?, ?)"
+        "INSERT OR REPLACE INTO local_device_scan_progress (source_instance_id, scope, basis, batch_limit, cursors_json) VALUES (?, ?, ?, ?, ?)"
       )
-      .run(input.sourceInstanceId, input.basis, JSON.stringify(input.cursors));
+      .run(key.sourceInstanceId, key.scope, progress.basis, progress.batchLimit, JSON.stringify(progress.cursors));
   }
 
-  clearScanResume(sourceInstanceId: string): void {
-    this.#db.prepare("DELETE FROM local_device_scan_resume WHERE source_instance_id = ?").run(sourceInstanceId);
+  clearScanProgress(key: { scope: string; sourceInstanceId: string }): void {
+    this.#db
+      .prepare("DELETE FROM local_device_scan_progress WHERE source_instance_id = ? AND scope = ?")
+      .run(key.sourceInstanceId, key.scope);
   }
 
   deleteSucceeded(id: string): boolean {
@@ -1667,10 +1669,13 @@ export class LocalDeviceOutbox {
    */
   #applyScanResumeTable(): void {
     this.#db.exec(`
-      CREATE TABLE IF NOT EXISTS local_device_scan_resume (
-        source_instance_id TEXT PRIMARY KEY,
+      CREATE TABLE IF NOT EXISTS local_device_scan_progress (
+        source_instance_id TEXT NOT NULL,
+        scope TEXT NOT NULL,
         basis TEXT NOT NULL,
-        cursors_json TEXT NOT NULL
+        batch_limit INTEGER NOT NULL,
+        cursors_json TEXT NOT NULL,
+        PRIMARY KEY (source_instance_id, scope)
       );
     `);
   }
