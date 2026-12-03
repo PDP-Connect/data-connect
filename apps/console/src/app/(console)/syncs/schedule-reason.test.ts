@@ -3,7 +3,8 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { UNKNOWN_VALUE_SENTENCE, scheduleReasonSentence } from "./schedule-reason.ts";
+import { UNKNOWN_VALUE_SENTENCE } from "../lib/enum-labels.ts";
+import { scheduleReasonSentence } from "./schedule-reason.ts";
 
 test("a known schedule reason gets its own sentence", () => {
   assert.match(scheduleReasonSentence("recommended_mode=paused"), /run by hand/);

@@ -1,13 +1,12 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-/** Shown when DataConnect has no wording for a value it was given. The code is printed beside it. */
-export const UNKNOWN_VALUE_SENTENCE = "DataConnect doesn't have a name for this value yet.";
+import { enumReading } from "../lib/enum-labels.ts";
 
 /**
  * Why a source is not set to sync on its own. The reasons come from the
  * server's auto-enrolment check (`auto-enroll-eligible-schedules.ts`).
- * Anything not listed gets the neutral sentence.
+ * Anything not listed gets the shared unknown-value reading (`enumReading`).
  */
 export function scheduleReasonSentence(reason: string): string {
   if (reason === "recommended_mode=paused") {
@@ -25,5 +24,5 @@ export function scheduleReasonSentence(reason: string): string {
   if (reason.startsWith("derived_mode=")) {
     return "This connector may need you to be there, so it is not set to sync on its own.";
   }
-  return UNKNOWN_VALUE_SENTENCE;
+  return enumReading(reason).text;
 }
