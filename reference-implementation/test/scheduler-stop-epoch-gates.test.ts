@@ -339,92 +339,91 @@ function expectSkip(decision: GateDecision): Extract<GateDecision, { kind: "skip
 
 const KEY = INSTANCE_ID;
 
-test("a gate decision holds its record, announce-once mark and escalation until it is committed", async (t) => {
-  await t.test("unresolved attention", async () => {
-    const h = gateHarness({ attention: { key: "attention-1", reason: "owner_input" } });
-    const skip = expectSkip(await h.gate.gateAttention(CONNECTOR_ID, INSTANCE_ID, KEY));
-    assert.deepEqual(h.records, []);
-    assert.equal(h.runtime.notifiedAttentionSkips.size, 0);
-    // A decision that is dropped leaves no trace, so deciding again is not silent.
-    expectSkip(await h.gate.gateAttention(CONNECTOR_ID, INSTANCE_ID, KEY));
+// Each gate's skip decision holds its record, announce-once mark and escalation
+// until it is committed. `decide` takes the decision; `marks` counts the
+// announce-once marks it leaves; `silentAfter` is whether deciding again, after
+// the commit, is silent (the exhausted-grant gate announces every time).
+interface HoldingCase {
+  readonly decide: (h: ReturnType<typeof gateHarness>) => Promise<GateDecision> | GateDecision;
+  readonly escalates?: boolean;
+  readonly inputs?: Parameters<typeof gateHarness>[0];
+  readonly marks: (h: ReturnType<typeof gateHarness>) => number;
+  readonly name: string;
+  readonly setup?: (h: ReturnType<typeof gateHarness>) => void;
+  readonly silentAfter: boolean;
+}
 
-    const record = skip.commit();
-    assert.deepEqual(h.records, [record]);
-    assert.equal(h.runtime.notifiedAttentionSkips.get(KEY), "attention-1");
-    expectEnding(await h.gate.gateAttention(CONNECTOR_ID, INSTANCE_ID, KEY), "silent");
-  });
-
-  await t.test("automation policy", () => {
-    const h = gateHarness();
-    const blocked = projectRunAutomationPolicy({
-      refreshPolicy: { background_safe: false, recommended_mode: "automatic" },
-      triggerKind: "scheduled",
-    });
-    const skip = expectSkip(h.gate.gateAutomationPolicy(CONNECTOR_ID, INSTANCE_ID, KEY, blocked));
-    assert.deepEqual(h.records, []);
-    assert.equal(h.runtime.notifiedNotReadySkips.size, 0);
-    expectSkip(h.gate.gateAutomationPolicy(CONNECTOR_ID, INSTANCE_ID, KEY, blocked));
-
-    const record = skip.commit();
-    assert.deepEqual(h.records, [record]);
-    assert.equal(h.runtime.notifiedNotReadySkips.size, 1);
-    expectEnding(h.gate.gateAutomationPolicy(CONNECTOR_ID, INSTANCE_ID, KEY, blocked), "silent");
-  });
-
-  await t.test("readiness", async () => {
-    const h = gateHarness({ readiness: { ready: false, reason: "required tool is missing" } });
-    const schedule = buildConnectorSchedule(UNUSED_CONNECTOR);
-    const skip = expectSkip(await h.gate.decideNotReady(schedule));
-    assert.deepEqual(h.records, []);
-    assert.equal(h.runtime.notifiedNotReadySkips.size, 0);
-    expectSkip(await h.gate.decideNotReady(schedule));
-
-    const record = skip.commit();
-    assert.deepEqual(h.records, [record]);
-    assert.equal(h.runtime.notifiedNotReadySkips.size, 1);
-    expectEnding(await h.gate.decideNotReady(schedule), "silent");
-  });
-
-  await t.test("needs-human", () => {
-    const h = gateHarness({ needsHuman: true });
-    const skip = expectSkip(h.gate.gateNeedsHuman(CONNECTOR_ID, INSTANCE_ID, KEY, TICKET));
-    assert.deepEqual(h.records, []);
-    assert.equal(h.escalations.length, 0);
-    assert.equal(h.runtime.notifiedNeedsHumanSkips.size, 0);
-    expectSkip(h.gate.gateNeedsHuman(CONNECTOR_ID, INSTANCE_ID, KEY, TICKET));
-
-    const record = skip.commit();
-    assert.deepEqual(h.records, [record]);
-    assert.equal(h.escalations.length, 1);
-    assert.equal(h.escalations[0]?.info.reason, "needs_attention");
-    assert.equal(h.runtime.notifiedNeedsHumanSkips.has(KEY), true);
-    expectEnding(h.gate.gateNeedsHuman(CONNECTOR_ID, INSTANCE_ID, KEY, TICKET), "silent");
-  });
-
-  await t.test("exhausted single_use grant", () => {
-    const h = gateHarness();
-    h.runtime.exhaustedGrants.add(INSTANCE_ID);
-    const skip = expectSkip(h.gate.gateGrantState(CONNECTOR_ID, INSTANCE_ID, "single_use"));
-    assert.deepEqual(h.records, []);
-    const record = skip.commit();
-    assert.deepEqual(h.records, [record]);
-    assert.equal(record.error, "single_use grant already consumed");
-  });
-
-  await t.test("disabled grant", () => {
-    const h = gateHarness();
-    h.runtime.disabledGrantFailures.set(INSTANCE_ID, "grant_revoked");
-    const skip = expectSkip(h.gate.gateGrantState(CONNECTOR_ID, INSTANCE_ID, "continuous"));
-    assert.deepEqual(h.records, []);
-    assert.equal(h.runtime.notifiedDisabledGrantFailures.size, 0);
-    expectSkip(h.gate.gateGrantState(CONNECTOR_ID, INSTANCE_ID, "continuous"));
-
-    const record = skip.commit();
-    assert.deepEqual(h.records, [record]);
-    assert.equal(h.runtime.notifiedDisabledGrantFailures.has(INSTANCE_ID), true);
-    expectEnding(h.gate.gateGrantState(CONNECTOR_ID, INSTANCE_ID, "continuous"), "silent");
-  });
+const blockedPolicy = projectRunAutomationPolicy({
+  refreshPolicy: { background_safe: false, recommended_mode: "automatic" },
+  triggerKind: "scheduled",
 });
+
+const HOLDING_CASES: readonly HoldingCase[] = [
+  {
+    decide: (h) => h.gate.gateAttention(CONNECTOR_ID, INSTANCE_ID, KEY),
+    inputs: { attention: { key: "attention-1", reason: "owner_input" } },
+    marks: (h) => h.runtime.notifiedAttentionSkips.size,
+    name: "unresolved attention",
+    silentAfter: true,
+  },
+  {
+    decide: (h) => h.gate.gateAutomationPolicy(CONNECTOR_ID, INSTANCE_ID, KEY, blockedPolicy),
+    marks: (h) => h.runtime.notifiedNotReadySkips.size,
+    name: "automation policy",
+    silentAfter: true,
+  },
+  {
+    decide: (h) => h.gate.decideNotReady(buildConnectorSchedule(UNUSED_CONNECTOR)),
+    inputs: { readiness: { ready: false, reason: "required tool is missing" } },
+    marks: (h) => h.runtime.notifiedNotReadySkips.size,
+    name: "readiness",
+    silentAfter: true,
+  },
+  {
+    decide: (h) => h.gate.gateNeedsHuman(CONNECTOR_ID, INSTANCE_ID, KEY, TICKET),
+    escalates: true,
+    inputs: { needsHuman: true },
+    marks: (h) => h.runtime.notifiedNeedsHumanSkips.size,
+    name: "needs-human",
+    silentAfter: true,
+  },
+  {
+    decide: (h) => h.gate.gateGrantState(CONNECTOR_ID, INSTANCE_ID, "single_use"),
+    marks: () => 0,
+    name: "exhausted single_use grant",
+    setup: (h) => h.runtime.exhaustedGrants.add(INSTANCE_ID),
+    silentAfter: false,
+  },
+  {
+    decide: (h) => h.gate.gateGrantState(CONNECTOR_ID, INSTANCE_ID, "continuous"),
+    marks: (h) => h.runtime.notifiedDisabledGrantFailures.size,
+    name: "disabled grant",
+    setup: (h) => h.runtime.disabledGrantFailures.set(INSTANCE_ID, "grant_revoked"),
+    silentAfter: true,
+  },
+];
+
+for (const holding of HOLDING_CASES) {
+  test(`a ${holding.name} decision holds its record, announce-once mark and escalation until it is committed`, async () => {
+    const h = gateHarness(holding.inputs);
+    holding.setup?.(h);
+    const skip = expectSkip(await holding.decide(h));
+    assert.deepEqual(h.records, []);
+    assert.equal(holding.marks(h), 0);
+    assert.equal(h.escalations.length, 0);
+    // A decision that is dropped leaves no trace, so deciding again is not silent.
+    expectSkip(await holding.decide(h));
+
+    const record = skip.commit();
+    assert.deepEqual(h.records, [record]);
+    assert.equal(holding.marks(h), holding.silentAfter ? 1 : 0);
+    assert.equal(h.escalations.length, holding.escalates ? 1 : 0);
+    if (holding.escalates) {
+      assert.equal(h.escalations[0]?.info.reason, "needs_attention");
+    }
+    expectEnding(await holding.decide(h), holding.silentAfter ? "silent" : "skip");
+  });
+}
 
 test("the needs-human escalation carries the ticket the preflight was given, and invents none", async () => {
   const schedule = buildConnectorSchedule(UNUSED_CONNECTOR);

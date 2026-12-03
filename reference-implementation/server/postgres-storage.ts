@@ -51,6 +51,7 @@ import {
   testDatabaseGuardActive,
 } from "./postgres-test-database-guard.ts";
 import { RECORD_REJECTION_GENERATION, recordRejectionReplayKey } from "./record-rejection-replay-key.ts";
+import { PRE_UPGRADE_SCHEDULE_GENERATION, QUEUED_LEASE_STATUSES_SQL } from "./schedule-generation.ts";
 import { bumpStorageGeneration } from "./storage-generation.ts";
 
 const VALID_BACKENDS = new Set(["sqlite", "postgres"]);
@@ -876,7 +877,18 @@ async function ensurePostgresBrowserSurfaceLeaseColumnsAndIndexes(client: PoolCl
   if (column.rowCount === 0) {
     await client.query("ALTER TABLE browser_surface_leases ADD COLUMN surface_subject_id TEXT");
   }
-  await client.query("ALTER TABLE browser_surface_leases ADD COLUMN IF NOT EXISTS schedule_generation TEXT");
+  const generationColumn = await client.query(`
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = current_schema() AND table_name = 'browser_surface_leases'
+      AND column_name = 'schedule_generation'
+  `);
+  if (generationColumn.rowCount === 0) {
+    await client.query("ALTER TABLE browser_surface_leases ADD COLUMN schedule_generation TEXT");
+    await client.query(
+      `UPDATE browser_surface_leases SET schedule_generation = $1 WHERE status IN (${QUEUED_LEASE_STATUSES_SQL})`,
+      [PRE_UPGRADE_SCHEDULE_GENERATION]
+    );
+  }
   const index = await client.query<IndexDefinitionRow>(`
     SELECT indexdef FROM pg_indexes
     WHERE schemaname = current_schema() AND tablename = 'browser_surface_leases'

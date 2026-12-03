@@ -9,9 +9,10 @@
 // and a disabled schedule without any stop), side effects of an abandoned
 // credential lookup, the managed-to-direct fallback, and the escalation push.
 //
-// One rule drives all of them: an automatic dispatch is valid only while its
-// captured epoch is not aborted AND the schedule is still enabled in the store,
-// and that is re-checked immediately before every attempt starts.
+// One rule drives all of them: an automatic dispatch is valid only while the
+// scheduler is running AND its schedule is still enabled in the store under the
+// generation the dispatch was admitted with, re-checked immediately before every
+// attempt starts.
 //
 // Every test awaits a deferred that the code under test must resolve, so each
 // carries HANG_GUARD: a regression fails the test instead of hanging the file.
@@ -83,156 +84,96 @@ for (const variant of ["stop", "disable"] as const) {
   });
 }
 
-// ── (b) direct route: retries ──────────────────────────────────────────────
+// ── (b) retries, on both routes ────────────────────────────────────────────
 
-// Runs attempt 1 (a crashing connector, so retryable) until the retry back-off
-// sleep is entered, with `setTimeout` mocked so the 1 s back-off is advanced by
-// the test rather than waited for.
-async function runToRetrySleep(t: TestContext, row: () => ScheduleRow) {
+type Route = "direct" | "managed";
+
+// Runs attempt 1 (retryable failure) until the retry back-off sleep is entered, with
+// `setTimeout` mocked so the 1 s back-off is advanced by the test rather than waited
+// for. The direct route runs a crashing connector; the managed route a controller
+// callback that fails.
+async function runToRetrySleep(t: TestContext, route: Route, row: () => ScheduleRow) {
   initDb(":memory:");
   mock.timers.enable({ apis: ["setTimeout"] });
   t.after(() => mock.timers.reset());
-  const connector = writeConnector(t, "crash");
-  const firstAttemptCleared = deferred<void>();
-  const secondAttemptCleared = deferred<void>();
+  const firstAttempt = deferred<void>();
+  const secondAttempt = deferred<void>();
   const settled = deferred<void>();
-  let clears = 0;
-  const harness = directScheduler(
-    connector.connectorPath,
-    buildStore(row, {
-      deleteActiveRun: () => {
-        clears += 1;
-        (clears === 1 ? firstAttemptCleared : secondAttemptCleared).resolve();
-      },
-    })
-  );
-  t.after(() => harness.scheduler.stop());
-  t.after(() => closeDb());
-  const originalComplete = harness.completed.push.bind(harness.completed);
-  harness.completed.push = (...records: RunRecord[]) => {
-    settled.resolve();
-    return originalComplete(...records);
+  let attempts = 0;
+  const attemptStarted = () => {
+    attempts += 1;
+    (attempts === 1 ? firstAttempt : secondAttempt).resolve();
   };
-  harness.scheduler.start();
-  await firstAttemptCleared.promise;
-  await drain();
-  assert.equal(connector.starts(), 1, "attempt 1 ran and the dispatch is now in its retry back-off");
-  // Either the dispatch was dropped and recorded (`settled`) or, if it wrongly
-  // retried, attempt 2 ran (`secondAttemptCleared`); the test then fails on the
-  // start count instead of hanging in the next, still-mocked, back-off.
-  return {
-    ...harness,
-    connector,
-    outcome: Promise.race([settled.promise, secondAttemptCleared.promise]),
-    secondAttemptCleared: secondAttemptCleared.promise,
-  };
-}
-
-test("direct route: stop() then start() during the retry back-off does not resurrect the old attempt", HANG_GUARD, async (t) => {
-  const { connector, outcome, scheduler } = await runToRetrySleep(t, () => ({ enabled: true }));
-
-  scheduler.stop();
-  scheduler.start();
-  mock.timers.tick(1000);
-  await outcome;
-
-  assert.equal(connector.starts(), 1, "the old epoch must not start attempt 2 after a stop/start");
-});
-
-test("direct route: a schedule disabled during the retry back-off is not retried, even without a stop", HANG_GUARD, async (t) => {
-  let row: ScheduleRow = { enabled: true };
-  const { connector, outcome } = await runToRetrySleep(t, () => row);
-
-  row = { enabled: false };
-  mock.timers.tick(1000);
-  await outcome;
-
-  assert.equal(connector.starts(), 1, "a disabled schedule must not be retried");
-});
-
-test("direct route: a live, still-enabled schedule still retries", HANG_GUARD, async (t) => {
-  const { connector, secondAttemptCleared } = await runToRetrySleep(t, () => ({ enabled: true }));
-
-  mock.timers.tick(1000);
-  await secondAttemptCleared;
-
-  assert.equal(connector.starts(), 2, "an enabled schedule on a live scheduler keeps retrying");
-});
-
-// ── managed route: retries ─────────────────────────────────────────────────
-
-// A managed run whose first attempt fails retryably, paused inside its retry
-// back-off (`setTimeout` mocked).
-async function runManagedToRetrySleep(t: TestContext, row: () => ScheduleRow) {
-  initDb(":memory:");
-  mock.timers.enable({ apis: ["setTimeout"] });
-  t.after(() => mock.timers.reset());
-  const calls: number[] = [];
-  const firstCall = deferred<void>();
-  const secondCall = deferred<void>();
-  const settled = deferred<void>();
-  const via: RunManagedConnectorViaController = async () => {
-    calls.push(calls.length + 1);
-    if (calls.length === 1) {
-      firstCall.resolve();
-    }
-    if (calls.length === 2) {
-      secondCall.resolve();
-    }
-    return { failure_reason: "boom", run_id: `run_${calls.length}`, status: "failed", trace_id: "trace" };
-  };
-  const { scheduler } = directScheduler("/nonexistent/connector.mjs", buildStore(row), {
-    isManagedConnector: () => true,
-    onRunComplete: () => settled.resolve(),
-    runManagedConnectorViaController: via,
-  });
+  let scheduler: ReturnType<typeof directScheduler>["scheduler"];
+  if (route === "direct") {
+    const connector = writeConnector(t, "crash");
+    const harness = directScheduler(connector.connectorPath, buildStore(row, { deleteActiveRun: attemptStarted }));
+    const originalComplete = harness.completed.push.bind(harness.completed);
+    harness.completed.push = (...records: RunRecord[]) => {
+      settled.resolve();
+      return originalComplete(...records);
+    };
+    ({ scheduler } = harness);
+  } else {
+    const via: RunManagedConnectorViaController = async () => {
+      attemptStarted();
+      return { failure_reason: "boom", run_id: `run_${attempts}`, status: "failed", trace_id: "trace" };
+    };
+    ({ scheduler } = directScheduler("/nonexistent/connector.mjs", buildStore(row), {
+      isManagedConnector: () => true,
+      onRunComplete: () => settled.resolve(),
+      runManagedConnectorViaController: via,
+    }));
+  }
   t.after(() => scheduler.stop());
   t.after(() => closeDb());
   scheduler.start();
-  // The first attempt has run and the loop is in its back-off sleep once the
-  // controller has been called and the event loop is quiet.
-  await firstCall.promise;
+  await firstAttempt.promise;
   await drain();
-  assert.deepEqual(calls, [1]);
-  // Either the dispatch was dropped and recorded (`settled`) or it wrongly
-  // retried (`secondCall`); the test then fails on `calls` instead of hanging.
+  assert.equal(attempts, 1, "attempt 1 ran and the dispatch is now in its retry back-off");
+  // Either the dispatch was dropped and recorded (`settled`) or, if it wrongly
+  // retried, attempt 2 ran; the test then fails on the attempt count instead of
+  // hanging in the next, still-mocked, back-off.
   return {
-    calls,
-    outcome: Promise.race([settled.promise, secondCall.promise]),
+    attempts: () => attempts,
+    outcome: Promise.race([settled.promise, secondAttempt.promise]),
     scheduler,
-    secondCall: secondCall.promise,
+    secondAttempt: secondAttempt.promise,
   };
 }
 
-test("managed route: stop() during the retry back-off does not start another controller run", HANG_GUARD, async (t) => {
-  const { calls, outcome, scheduler } = await runManagedToRetrySleep(t, () => ({ enabled: true }));
+for (const route of ["direct", "managed"] as const) {
+  test(`${route} route: stop() then start() during the retry back-off does not resurrect the old attempt`, HANG_GUARD, async (t) => {
+    const { attempts, outcome, scheduler } = await runToRetrySleep(t, route, () => ({ enabled: true }));
 
-  scheduler.stop();
-  mock.timers.tick(1000);
-  await outcome;
+    scheduler.stop();
+    scheduler.start();
+    mock.timers.tick(1000);
+    await outcome;
 
-  assert.deepEqual(calls, [1]);
-});
+    assert.equal(attempts(), 1, "the old dispatch must not start attempt 2 after a stop/start");
+  });
 
-test("managed route: a schedule disabled during the retry back-off is not retried, even without a stop", HANG_GUARD, async (t) => {
-  let row: ScheduleRow = { enabled: true };
-  const { calls, outcome } = await runManagedToRetrySleep(t, () => row);
+  test(`${route} route: a schedule disabled during the retry back-off is not retried, even without a stop`, HANG_GUARD, async (t) => {
+    let row: ScheduleRow = { enabled: true };
+    const { attempts, outcome } = await runToRetrySleep(t, route, () => row);
 
-  row = { enabled: false };
-  mock.timers.tick(1000);
-  await outcome;
+    row = { enabled: false };
+    mock.timers.tick(1000);
+    await outcome;
 
-  assert.deepEqual(calls, [1]);
-});
+    assert.equal(attempts(), 1, "a disabled schedule must not be retried");
+  });
 
-test("managed route: a live, still-enabled schedule still retries", HANG_GUARD, async (t) => {
-  const { calls, secondCall } = await runManagedToRetrySleep(t, () => ({ enabled: true }));
+  test(`${route} route: a live, still-enabled schedule still retries`, HANG_GUARD, async (t) => {
+    const { attempts, secondAttempt } = await runToRetrySleep(t, route, () => ({ enabled: true }));
 
-  mock.timers.tick(1000);
-  await secondCall;
+    mock.timers.tick(1000);
+    await secondAttempt;
 
-  assert.deepEqual(calls, [1, 2]);
-});
+    assert.equal(attempts(), 2, "an enabled schedule on a live scheduler keeps retrying");
+  });
+}
 
 // ── (c) abandoned credential lookup: no side effects ───────────────────────
 

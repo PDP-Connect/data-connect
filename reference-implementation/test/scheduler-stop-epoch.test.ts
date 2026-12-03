@@ -3,17 +3,16 @@
 
 // A stopped or replaced scheduler must not launch a new automatic run.
 //
-// `createReferenceSchedulerManager.restart` stops the old scheduler on every
-// schedule mutation, but a tick already awaiting the dispatch governor's
-// source-pressure probe survived the stop and went on to launch its captured
-// schedule, so a schedule the owner had just disabled still ran once.
+// A tick already awaiting the dispatch governor's source-pressure probe used to
+// survive a stop and go on to launch its captured schedule, so a schedule the
+// owner had just disabled still ran once.
 //
 // These tests pause the automatic-dispatch path at each await gap (governor
 // probe, readiness preflight, credential resolution, state load), stop the
 // scheduler while paused, release the gap, and assert nothing is launched and
-// no run record is created. They also pin the second defence: final admission
-// re-reads the schedule's CURRENT enabled flag from the store, so a disable is
-// honoured even when a stale scheduler instance is not stopped.
+// no run record is created. Final admission also re-reads the schedule from the
+// store, so a disable or deletion is honoured even when a stale scheduler
+// instance is not stopped.
 //
 // Every test awaits a deferred that the code under test must resolve, so each
 // carries HANG_GUARD: a regression fails the test instead of hanging the file.
@@ -143,65 +142,38 @@ for (const stage of ["governor", "preflight", "credentials", "state"] as const) 
   });
 }
 
-test("disable during a pending governor probe on a replaced scheduler launches nothing", HANG_GUARD, async (t) => {
-  let row: ScheduleRow = { enabled: true };
-  const h = buildHarness(
-    "governor",
-    buildStore(() => row)
-  );
-  t.after(() => h.scheduler.stop());
+// A dispatch parked at the governor probe whose schedule then changes in the store.
+// Final admission re-reads the schedule, so each is honoured even when the stale
+// scheduler instance is never stopped.
+const STORE_CHANGES: ReadonlyArray<{ name: string; change: ScheduleRow; stop: boolean }> = [
+  { change: { enabled: false }, name: "disable on a replaced (stopped) scheduler", stop: true },
+  { change: { enabled: false }, name: "disable on a scheduler that was never stopped", stop: false },
+  { change: null, name: "deletion on a scheduler that was never stopped", stop: false },
+];
 
-  h.scheduler.start();
-  await h.entered;
+for (const { change, name, stop } of STORE_CHANGES) {
+  test(`final admission refuses a schedule after a ${name}`, HANG_GUARD, async (t) => {
+    let row: ScheduleRow = { enabled: true };
+    const h = buildHarness(
+      "governor",
+      buildStore(() => row)
+    );
+    t.after(() => h.scheduler.stop());
 
-  // The owner disables the schedule; the manager's restart() stops the old
-  // scheduler and builds a replacement that no longer contains the schedule.
-  row = { enabled: false };
-  h.scheduler.stop();
-  h.release();
-  await drain();
+    h.scheduler.start();
+    await h.entered;
 
-  assert.deepEqual(h.controllerCalls, []);
-  assert.deepEqual(h.completed, []);
-});
+    row = change;
+    if (stop) {
+      h.scheduler.stop();
+    }
+    h.release();
+    await drain();
 
-test("final admission refuses a schedule disabled in the store even if the scheduler was never stopped", HANG_GUARD, async (t) => {
-  let row: ScheduleRow = { enabled: true };
-  const h = buildHarness(
-    "governor",
-    buildStore(() => row)
-  );
-  t.after(() => h.scheduler.stop());
-
-  h.scheduler.start();
-  await h.entered;
-
-  row = { enabled: false };
-  h.release();
-  await drain();
-
-  assert.deepEqual(h.controllerCalls, [], "a stale instance must honour the current disabled flag");
-  assert.deepEqual(h.completed, []);
-});
-
-test("final admission refuses a schedule deleted from the store", HANG_GUARD, async (t) => {
-  let row: ScheduleRow = { enabled: true };
-  const h = buildHarness(
-    "governor",
-    buildStore(() => row)
-  );
-  t.after(() => h.scheduler.stop());
-
-  h.scheduler.start();
-  await h.entered;
-
-  row = null;
-  h.release();
-  await drain();
-
-  assert.deepEqual(h.controllerCalls, []);
-  assert.deepEqual(h.completed, []);
-});
+    assert.deepEqual(h.controllerCalls, [], "the current store row, not the captured one, decides");
+    assert.deepEqual(h.completed, []);
+  });
+}
 
 test("a still-enabled schedule on a live scheduler still dispatches", HANG_GUARD, async (t) => {
   const h = buildHarness(

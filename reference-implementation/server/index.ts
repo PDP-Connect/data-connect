@@ -10317,11 +10317,11 @@ export function createReferenceSchedulerManager({
     if (stopped) {
       return;
     }
-    const stopping = scheduler?.stop();
+    // The new scheduler takes over the same schedules, so what the old one queued
+    // for a browser surface stays valid; only an explicit stop() invalidates it.
+    scheduler?.retire();
     scheduler = null;
     const connectors = await buildConnectors();
-    // Work the old scheduler admitted must be invalid before the new one ticks.
-    await stopping;
     if (stopped || connectors.length === 0) {
       return;
     }
@@ -10758,8 +10758,14 @@ export function createReferenceSchedulerManager({
 
   function stop() {
     stopped = true;
-    void scheduler?.stop();
+    const stopping = scheduler?.stop();
     scheduler = null;
+    void stopping?.then((result) => {
+      if (!result.invalidated) {
+        // Not durable: the store refuses these schedules until a later start lands it.
+        logger.error({ err: result.error }, "scheduler stop did not invalidate the work it had admitted");
+      }
+    });
   }
 
   return { cancelRun, refresh, start: refresh, stop };

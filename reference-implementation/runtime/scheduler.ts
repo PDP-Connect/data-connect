@@ -102,11 +102,22 @@ export interface Scheduler {
   getStats: () => SchedulerStats;
   start: () => void;
   /**
-   * Stops dispatching at once. The promise resolves when the schedules' fresh
-   * generations are durable, i.e. when work admitted before the stop can no longer start.
+   * Replaces this scheduler with another over the same schedules: stops
+   * dispatching at once and leaves what it admitted alone. Work it queued for a
+   * browser surface still belongs to schedules that carry on.
    */
-  stop: () => Promise<void>;
+  retire: () => void;
+  /**
+   * Stops dispatching at once and gives each schedule a fresh generation, so
+   * work admitted before the stop can no longer start. Resolves when that is
+   * durable, and never rejects: a failed write comes back as
+   * `{ invalidated: false }` for the caller to surface. Until a later `start()`
+   * lands the write, the store refuses those schedules (see `invalidationPending`).
+   */
+  stop: () => Promise<StopResult>;
 }
+
+export type StopResult = { readonly invalidated: true } | { readonly invalidated: false; readonly error: string };
 
 // biome-ignore lint/performance/noBarrelFile: intentional facade — scheduler.ts is the single public entry point and re-exports the retry classifier's public surface so consumers keep one import path.
 export * from "./scheduler-retry-classifier.ts";
@@ -429,7 +440,7 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
   // dispatch holds the generation it was admitted under (its ticket), so one that
   // was already past a gate when the scheduler was stopped, or that is still
   // queued for a browser surface, can no longer start.
-  let stopInvalidation: Promise<void> = Promise.resolve();
+  let stopInvalidation: Promise<StopResult> = Promise.resolve({ invalidated: true });
 
   function logRunHistoryPersistFailure(record: RunRecord, message: string): void {
     createRunLogger(baseLogger, {
@@ -685,19 +696,36 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     }
   }
 
+  // Waits for the last stop's invalidation and retries any that failed; a
+  // scheduler whose schedules still hold generations that stopped work could use
+  // does not arm.
+  async function armAfterStop(): Promise<boolean> {
+    await stopInvalidation;
+    try {
+      await schedulerStore?.reconcileScheduleInvalidations?.();
+      return true;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      console.error(`[scheduler] not starting: a stop's invalidation is still not durable: ${message}`);
+      return false;
+    }
+  }
+
   function start(): void {
     if (runtime.running) {
       return;
     }
     runtime.running = true;
-    Promise.resolve()
-      .then(() => stopInvalidation)
-      .then(hydratePersistence)
-      .then(() => {
-        if (!runtime.running) {
+    armAfterStop()
+      .then(async (armed) => {
+        if (!armed) {
+          runtime.running = false;
           return;
         }
-        startScheduledLoops();
+        await hydratePersistence();
+        if (runtime.running) {
+          startScheduledLoops();
+        }
       })
       .catch((err: unknown) => {
         const message = err instanceof Error ? err.message : String(err);
@@ -852,26 +880,44 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     }
   }
 
-  function stop(): Promise<void> {
+  // Stops dispatching; false when it was not running.
+  function haltDispatching(): boolean {
     if (!runtime.running) {
-      return stopInvalidation;
+      return false;
     }
     runtime.running = false;
     for (const timer of runtime.timers) {
       clearInterval(timer);
     }
     runtime.timers.length = 0;
+    return true;
+  }
+
+  async function invalidateAdmittedWork(): Promise<StopResult> {
+    const bump = schedulerStore?.bumpScheduleGenerations?.bind(schedulerStore);
+    if (!bump) {
+      return { invalidated: true };
+    }
+    try {
+      await bump(connectors.map(runtimeKey));
+      return { invalidated: true };
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      console.error(`[scheduler] failed to invalidate admitted work on stop: ${message}`);
+      return { error: message, invalidated: false };
+    }
+  }
+
+  function retire(): void {
+    haltDispatching();
+  }
+
+  function stop(): Promise<StopResult> {
     // Work admitted before this stop (a dispatch past its gates, a run queued for a
     // browser surface) must not start after a later start, so the schedules take a
     // fresh generation. `start()` waits for this write.
-    if (schedulerStore?.bumpScheduleGenerations) {
-      const bump = schedulerStore.bumpScheduleGenerations.bind(schedulerStore);
-      const keys = connectors.map(runtimeKey);
-      // An async wrapper: a store that throws synchronously must not escape `stop()`.
-      stopInvalidation = (async () => bump(keys))().catch((err: unknown) => {
-        const message = err instanceof Error ? err.message : String(err);
-        console.error(`[scheduler] failed to invalidate admitted work on stop: ${message}`);
-      });
+    if (haltDispatching()) {
+      stopInvalidation = invalidateAdmittedWork();
     }
     return stopInvalidation;
   }
@@ -896,7 +942,7 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     return stats;
   }
 
-  return { getHistory, getStats, start, stop };
+  return { getHistory, getStats, retire, start, stop };
 }
 
 // ─── Observations for the post-experiment memo ──────────────────────────────

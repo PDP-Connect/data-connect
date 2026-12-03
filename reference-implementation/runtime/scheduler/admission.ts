@@ -12,10 +12,18 @@ export interface DispatchTicket {
   readonly generation: string;
 }
 
+/** What admission reads of a schedule. */
+interface AdmissionSchedule {
+  readonly enabled: boolean;
+  readonly generation: string;
+  /** A generation change meant for this schedule has not reached the database (see `ScheduleRecord`). */
+  readonly invalidationPending?: true;
+}
+
 /** The slice of the scheduler store that admission reads. */
 export type ReadSchedule = (
   connectorInstanceId: string
-) => Promise<{ readonly enabled: boolean; readonly generation: string } | null> | { readonly enabled: boolean; readonly generation: string } | null;
+) => Promise<AdmissionSchedule | null> | AdmissionSchedule | null;
 
 /**
  * The one admission rule for an AUTOMATIC run: it may start only while its
@@ -26,8 +34,9 @@ export type ReadSchedule = (
  * and so does every side effect of a dispatch that has not started (skip
  * record, cadence stamp, escalation). Manual runs never ask.
  *
- * The check is fail-closed: a store error refuses the run, and the next tick
- * decides again.
+ * The check is fail-closed: a store error refuses the run, and so does a
+ * schedule whose invalidation has not landed yet (its stored generation still
+ * belongs to work that was stopped). The next tick decides again.
  */
 export async function admitAutomaticStart(
   readSchedule: ReadSchedule,
@@ -35,7 +44,11 @@ export async function admitAutomaticStart(
 ): Promise<boolean> {
   try {
     const schedule = await readSchedule(ticket.connectorInstanceId);
-    return schedule?.enabled === true && schedule.generation === ticket.generation;
+    return (
+      schedule?.enabled === true &&
+      schedule.invalidationPending !== true &&
+      schedule.generation === ticket.generation
+    );
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     console.error(

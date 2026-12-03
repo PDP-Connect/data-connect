@@ -17,6 +17,7 @@
 
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
+import Database from "better-sqlite3";
 import {
   type BrowserSurface,
   type BrowserSurfaceAllocator,
@@ -61,7 +62,8 @@ const succeeded = (): RuntimeRunConnectorResult => ({
 // scenario: the second controller of a restart finds the first one's durable state.
 async function world(t: TestContext) {
   closeDb();
-  initDb(makeTemporaryDbPath("pdpp-queued-admission-"));
+  const dbPath = makeTemporaryDbPath("pdpp-queued-admission-");
+  initDb(dbPath);
   // After a restart the promoted run mints its own owner bearer, as production does.
   await seedPreRegisteredClients(DEFAULT_PRE_REGISTERED_PUBLIC_CLIENTS.map((client) => ({ ...client, metadata: { ...client.metadata } })));
   __resetControllerInteractionStateForTests();
@@ -159,6 +161,7 @@ async function world(t: TestContext) {
       now = new Date(now.getTime() + ms);
     },
     boot,
+    dbPath,
     launched,
     leaseStore,
     releaseOccupant: () => releaseOccupant(),
@@ -166,7 +169,7 @@ async function world(t: TestContext) {
   };
 }
 
-type Change = "disable" | "none" | "re-enable" | "stop";
+type Change = "disable" | "edit" | "none" | "re-enable" | "retire" | "stop";
 
 // Queues a scheduled run for QUEUED_INSTANCE behind a busy surface, as the
 // scheduler does: under the generation the schedule has now.
@@ -204,9 +207,14 @@ async function applyChange(w: Awaited<ReturnType<typeof world>>, change: Change)
   if (change === "re-enable") {
     await w.schedulerStore.setScheduleEnabled(QUEUED_INSTANCE, true, at());
   }
-  if (change === "stop") {
-    // A scheduler over this schedule is started and stopped. Stopping gives its
-    // schedules a fresh generation; the schedule stays enabled throughout.
+  if (change === "edit") {
+    await w.schedulerStore.updateSchedule(QUEUED_INSTANCE, { enabled: true, interval_seconds: 7200, jitter_seconds: 0, updated_at: at() });
+  }
+  if (change === "stop" || change === "retire") {
+    // A scheduler over this schedule is started, then either stopped (a fresh
+    // generation for its schedules) or retired (replaced by another over the same
+    // schedules, as on a refresh: what it queued stays valid). The schedule stays
+    // enabled throughout.
     const scheduler = createScheduler({
       admitRunConnection: async (input) => ({
         connectorId: input.connectorId,
@@ -221,7 +229,11 @@ async function applyChange(w: Awaited<ReturnType<typeof world>>, change: Change)
     });
     scheduler.start();
     await drain();
-    scheduler.stop();
+    if (change === "stop") {
+      await scheduler.stop();
+    } else {
+      scheduler.retire();
+    }
     await drain();
   }
 }
@@ -245,9 +257,15 @@ async function promoteQueuedRun(w: Awaited<ReturnType<typeof world>>, controller
 }
 
 for (const restart of [false, true]) {
-  for (const change of ["none", "disable", "re-enable", "stop"] as const) {
+  for (const change of ["none", "retire", "disable", "re-enable", "edit", "stop"] as const) {
     const where = restart ? "after a restart" : "in the same process";
-    test(`a queued scheduled run promoted ${where} ${change === "none" ? "starts while its schedule is unchanged" : `never starts after a ${change}`}`, HANG_GUARD, async (t) => {
+    const outcome =
+      change === "none"
+        ? "starts while its schedule is unchanged"
+        : change === "retire"
+          ? "still starts when a refresh retires the scheduler that queued it"
+          : `never starts after a schedule ${change}`;
+    test(`a queued scheduled run promoted ${where} ${outcome}`, HANG_GUARD, async (t) => {
       const w = await world(t);
       const first = await w.boot();
       await queueScheduledRun(w, first.controller);
@@ -260,8 +278,9 @@ for (const restart of [false, true]) {
       await promoteQueuedRun(w, promoting.controller);
 
       const started = w.launched.includes("run_queued");
-      assert.equal(started, change === "none", `run_queued ${started ? "started" : "did not start"}`);
-      if (change !== "none") {
+      const keeps = change === "none" || change === "retire";
+      assert.equal(started, keeps, `run_queued ${started ? "started" : "did not start"}`);
+      if (!keeps) {
         assert.deepEqual(w.launched, ["run_occupant"], "the connector was launched only for the occupant");
         const lease = (await w.leaseStore.listLeases()).find((candidate) => candidate.run_id === "run_queued");
         assert.equal(lease?.status, "released", "the refused run's lease is released");
@@ -269,3 +288,63 @@ for (const restart of [false, true]) {
     });
   }
 }
+
+// A stop that cannot reach the database must not look like a stop. The write fails
+// while storage is closed; storage then recovers and the run that was queued before
+// the stop reaches the front of the queue. It must not start, and the stop must say
+// that its invalidation did not land.
+test("a queued scheduled run never starts after a stop whose durable write failed and storage then recovered", HANG_GUARD, async (t) => {
+  const w = await world(t);
+  const first = await w.boot();
+  await queueScheduledRun(w, first.controller);
+  w.releaseOccupant();
+  await first.controller.drainActiveRuns(1000);
+
+  const scheduler = createScheduler({
+    admitRunConnection: async (input) => ({
+      connectorId: input.connectorId,
+      connectorInstanceId: input.connectorInstanceId ?? input.connectorId,
+      ownerSubjectId: input.ownerSubjectId ?? OWNER,
+    }),
+    connectors: [buildConnectorSchedule("/nonexistent/connector.mjs", { connectorId: QUEUED, connectorInstanceId: QUEUED_INSTANCE })],
+    onInteraction: async () => ({ accepted: true, status: "cancelled" }),
+    readinessChecker: async () => ({ ready: false, reason: "not used" }),
+    rsUrl: "http://localhost.invalid",
+    schedulerStore: w.schedulerStore,
+  });
+  scheduler.start();
+  await drain();
+  closeDb();
+  const stopped = await scheduler.stop();
+  initDb(w.dbPath);
+
+  await promoteQueuedRun(w, first.controller);
+  assert.deepEqual(w.launched, ["run_occupant"], "the run queued before the stop did not start");
+  assert.equal((stopped as { invalidated?: boolean } | undefined)?.invalidated, false, "the stop reports that its invalidation failed");
+});
+
+// A lease queued before leases recorded where they came from cannot be told apart
+// from one a person asked for, and no schedule generation was recorded for it. The
+// upgrade must not let it start as if it were unrestricted: it is retired, and a
+// fresh tick admits the work again.
+test("a scheduled lease queued before the upgrade never starts once its schedule is disabled", HANG_GUARD, async (t) => {
+  const w = await world(t);
+  const first = await w.boot();
+  await queueScheduledRun(w, first.controller);
+  w.releaseOccupant();
+  await first.controller.drainActiveRuns(1000);
+  await applyChange(w, "disable");
+
+  // The database as the previous release left it: no schedule generation on the lease.
+  closeDb();
+  const legacy = new Database(w.dbPath);
+  legacy.exec("ALTER TABLE browser_surface_leases DROP COLUMN schedule_generation");
+  legacy.close();
+  initDb(w.dbPath);
+
+  const restarted = await w.boot();
+  await promoteQueuedRun(w, restarted.controller);
+  assert.deepEqual(w.launched, ["run_occupant"], "the pre-upgrade lease did not start");
+  const lease = (await w.leaseStore.listLeases()).find((candidate) => candidate.run_id === "run_queued");
+  assert.equal(lease?.status, "released", "the retired lease is released");
+});

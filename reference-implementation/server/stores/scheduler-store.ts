@@ -67,6 +67,13 @@ export interface ScheduleRecord {
   readonly interval_seconds: number;
   readonly jitter_seconds: number;
   readonly updated_at: string;
+  /**
+   * Set only on a row read from the store that wrote it, and only while a
+   * generation change meant for this schedule has failed to reach the database.
+   * Its stored `generation` then still belongs to work that must not start, so
+   * admission refuses the schedule until the change is retried and lands.
+   */
+  readonly invalidationPending?: true;
 }
 
 export interface ScheduleCreate {
@@ -324,6 +331,8 @@ export interface SchedulerStore {
   ) => Promise<readonly ScheduleRecord[]> | readonly ScheduleRecord[];
   /** Gives each listed schedule a fresh generation, invalidating the automatic runs admitted under the old one. */
   bumpScheduleGenerations?: (connectorInstanceIds: readonly string[]) => Promise<void> | void;
+  /** Retries every generation change that failed to reach the database; throws while one still fails. */
+  reconcileScheduleInvalidations?: () => Promise<void> | void;
   setScheduleEnabled: (connectorInstanceId: string, enabled: boolean, updatedAt: string) => Promise<void> | void;
   updateSchedule: (connectorInstanceId: string, patch: ScheduleUpdate) => Promise<void> | void;
   upsertActiveRun: (record: ActiveRunRecord) => Promise<boolean> | boolean;
@@ -432,6 +441,31 @@ interface SchedulerRunHistoryRow extends Record<string, unknown> {
   readonly status: "cancelled" | "failed" | "running" | "skipped" | "succeeded";
   readonly terminal_reason: string | null;
   readonly trace_id: string | null;
+}
+
+/**
+ * Schedules whose generation change failed to reach the database. The change is
+ * what invalidates the automatic runs a stop left queued, so until it lands the
+ * schedule is reported as `invalidationPending` and admission refuses it.
+ */
+function createPendingInvalidations() {
+  const pending = new Set<string>();
+  return {
+    annotate(record: ScheduleRecord): ScheduleRecord {
+      return pending.has(record.connector_instance_id) ? { ...record, invalidationPending: true } : record;
+    },
+    failed(ids: readonly string[]): void {
+      for (const id of ids) {
+        pending.add(id);
+      }
+    },
+    ids: (): string[] => [...pending],
+    landed(ids: readonly string[]): void {
+      for (const id of ids) {
+        pending.delete(id);
+      }
+    },
+  };
 }
 
 function rowToScheduleRecord(row: ScheduleSqliteRow): ScheduleRecord {
@@ -625,6 +659,19 @@ function hasLegacyMarkerPayload(
 }
 
 export function createSqliteSchedulerStore(): SchedulerStore {
+  const invalidations = createPendingInvalidations();
+  function bumpGenerations(connectorInstanceIds: readonly string[]): void {
+    const generation = randomUUID();
+    try {
+      for (const connectorInstanceId of connectorInstanceIds) {
+        exec(referenceQueries.controllerBumpScheduleGeneration, [generation, connectorInstanceId]);
+      }
+    } catch (err) {
+      invalidations.failed(connectorInstanceIds);
+      throw err;
+    }
+    invalidations.landed(connectorInstanceIds);
+  }
   // biome-ignore assist/source/useSortedKeys: Store verbs follow the lifecycle order documented by SchedulerStore.
   return {
     appendRunHistory(record) {
@@ -789,7 +836,7 @@ export function createSqliteSchedulerStore(): SchedulerStore {
 
     getSchedule(connectorInstanceId) {
       const row = getOne<ScheduleSqliteRow>(referenceQueries.controllerGetScheduleByConnector, [connectorInstanceId]);
-      return row ? rowToScheduleRecord(row) : null;
+      return row ? invalidations.annotate(rowToScheduleRecord(row)) : null;
     },
 
     hasLegacySchedulerEventMarker(connectorId, connectorInstanceId, prefix, reasonClass, sinceCompletedAt) {
@@ -1032,10 +1079,12 @@ export function createSqliteSchedulerStore(): SchedulerStore {
       );
     },
 
-    bumpScheduleGenerations(connectorInstanceIds) {
-      const generation = randomUUID();
-      for (const connectorInstanceId of connectorInstanceIds) {
-        exec(referenceQueries.controllerBumpScheduleGeneration, [generation, connectorInstanceId]);
+    bumpScheduleGenerations: bumpGenerations,
+
+    reconcileScheduleInvalidations() {
+      const ids = invalidations.ids();
+      if (ids.length > 0) {
+        bumpGenerations(ids);
       }
     },
 
@@ -1049,7 +1098,6 @@ export function createSqliteSchedulerStore(): SchedulerStore {
       exec(referenceQueries.controllerUpdateSchedule, [
         patch.interval_seconds,
         patch.jitter_seconds,
-        flag,
         randomUUID(),
         flag,
         patch.updated_at,
@@ -1097,6 +1145,19 @@ export function createSqliteSchedulerStore(): SchedulerStore {
 }
 
 export function createPostgresSchedulerStore(): SchedulerStore {
+  const invalidations = createPendingInvalidations();
+  async function bumpGenerations(connectorInstanceIds: readonly string[]): Promise<void> {
+    try {
+      await postgresQuery("UPDATE connector_schedules SET generation = $1 WHERE connector_instance_id = ANY($2::text[])", [
+        randomUUID(),
+        [...connectorInstanceIds],
+      ]);
+    } catch (err) {
+      invalidations.failed(connectorInstanceIds);
+      throw err;
+    }
+    invalidations.landed(connectorInstanceIds);
+  }
   // biome-ignore assist/source/useSortedKeys: Store verbs follow the lifecycle order documented by SchedulerStore.
   return {
     // `actor_type = 'runtime'`: the scheduler's own append is a server run by
@@ -1387,7 +1448,9 @@ export function createPostgresSchedulerStore(): SchedulerStore {
          WHERE connector_instance_id = $1`,
         [connectorInstanceId]
       );
-      return result.rows[0] ? rowToScheduleRecord(result.rows[0] as ScheduleSqliteRow) : null;
+      return result.rows[0]
+        ? invalidations.annotate(rowToScheduleRecord(result.rows[0] as ScheduleSqliteRow))
+        : null;
     },
 
     async hasLegacySchedulerEventMarker(connectorId, connectorInstanceId, prefix, reasonClass, sinceCompletedAt) {
@@ -1697,11 +1760,13 @@ export function createPostgresSchedulerStore(): SchedulerStore {
       );
     },
 
-    async bumpScheduleGenerations(connectorInstanceIds) {
-      await postgresQuery("UPDATE connector_schedules SET generation = $1 WHERE connector_instance_id = ANY($2::text[])", [
-        randomUUID(),
-        [...connectorInstanceIds],
-      ]);
+    bumpScheduleGenerations: bumpGenerations,
+
+    async reconcileScheduleInvalidations() {
+      const ids = invalidations.ids();
+      if (ids.length > 0) {
+        await bumpGenerations(ids);
+      }
     },
 
     async setScheduleEnabled(connectorInstanceId, enabled, updatedAt) {
@@ -1720,11 +1785,11 @@ export function createPostgresSchedulerStore(): SchedulerStore {
         `UPDATE connector_schedules
          SET interval_seconds = $1,
              jitter_seconds = $2,
-             generation = CASE WHEN enabled IS DISTINCT FROM $3::boolean THEN $4 ELSE generation END,
-             enabled = $3::boolean,
+             generation = $3,
+             enabled = $4::boolean,
              updated_at = $5
          WHERE connector_instance_id = $6`,
-        [patch.interval_seconds, patch.jitter_seconds, patch.enabled, randomUUID(), patch.updated_at, connectorInstanceId]
+        [patch.interval_seconds, patch.jitter_seconds, randomUUID(), patch.enabled, patch.updated_at, connectorInstanceId]
       );
     },
 

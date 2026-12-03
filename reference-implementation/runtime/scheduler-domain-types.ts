@@ -560,6 +560,6 @@ export interface SchedulerOptions {
     // Optional so fakes without a schedule table keep working. When present, a
     // tick mints its admission ticket from the schedule row, and every launch
     // re-reads the row so a disable or a stop is honoured even by a stale dispatch.
-    Partial<Pick<SchedulerStore, "bumpScheduleGenerations" | "getSchedule">>;
+    Partial<Pick<SchedulerStore, "bumpScheduleGenerations" | "getSchedule" | "reconcileScheduleInvalidations">>;
   setState?: SetStateHandler;
 }
