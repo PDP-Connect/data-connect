@@ -78,6 +78,7 @@ import {
 import { isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "./postgres-storage.ts";
 import { PRODUCT_ICON_SVG, productIconUrl } from "./product-icons.ts";
 import { CONSOLE_OWNER_CLIENT_ID, REUSED_OWNER_BEARER_CLIENT_IDS } from "./reference-local-defaults.ts";
+import { fingerprintSearchFields } from "./search-field-fingerprint.ts";
 import {
   lockOwnerPasswordVerifierRevision,
   ownerPasswordVerifierRevision,
@@ -3578,53 +3579,78 @@ export async function getAcceptedDeclarationDigest(connectorId: string, version:
   return row?.content_digest ?? null;
 }
 
-/** Streams whose lexical or semantic index a manifest change can invalidate. */
-function retrievalIndexedStreamNames(manifest: unknown): string[] {
-  const parsed = typeof manifest === "string" ? JSON.parse(manifest) : manifest;
-  const streams = (parsed as { streams?: unknown } | null)?.streams;
-  if (!Array.isArray(streams)) {
-    return [];
-  }
-  return streams.flatMap((stream: unknown) => {
-    const search = (stream as { query?: { search?: { lexical_fields?: unknown; semantic_fields?: unknown } } })?.query
-      ?.search;
-    const declares = (fields: unknown) => Array.isArray(fields) && fields.length > 0;
-    const name = (stream as { name?: unknown })?.name;
-    return typeof name === "string" && (declares(search?.lexical_fields) || declares(search?.semantic_fields))
-      ? [name]
-      : [];
-  });
+interface DerivedInputs {
+  /** Inputs of the record columns: cursor_value, semantic_time, primary_key_text. */
+  readonly columns: string;
+  /** Inputs of the lexical and semantic indexes: the stored field fingerprints. */
+  readonly search: string;
+  readonly searchDeclared: boolean;
 }
 
-function manifestStreamNames(manifest: unknown): string[] {
+/** Streams of a manifest by name, with the inputs that feed each stream's derived record state. */
+function derivedInputsByStream(manifest: unknown): Map<string, DerivedInputs> {
   const parsed = typeof manifest === "string" ? JSON.parse(manifest) : manifest;
   const streams = (parsed as { streams?: unknown } | null)?.streams;
-  return Array.isArray(streams)
-    ? streams.flatMap((stream: unknown) => {
-        const name = (stream as { name?: unknown } | null)?.name;
-        return typeof name === "string" && name ? [name] : [];
-      })
-    : [];
+  const byName = new Map<string, DerivedInputs>();
+  if (!Array.isArray(streams)) {
+    return byName;
+  }
+  for (const stream of streams as unknown[]) {
+    const entry = stream as {
+      consent_time_field?: unknown;
+      cursor_field?: unknown;
+      name?: unknown;
+      primary_key?: unknown;
+      query?: { search?: { lexical_fields?: unknown; semantic_fields?: unknown } };
+    } | null;
+    if (typeof entry?.name !== "string" || !entry.name) {
+      continue;
+    }
+    const fields = (value: unknown): string[] => (Array.isArray(value) ? value.filter((f): f is string => typeof f === "string") : []);
+    const lexical = fields(entry.query?.search?.lexical_fields);
+    const semantic = fields(entry.query?.search?.semantic_fields);
+    byName.set(entry.name, {
+      columns: JSON.stringify([entry.cursor_field ?? null, entry.consent_time_field ?? null, entry.primary_key ?? null]),
+      search: JSON.stringify([fingerprintSearchFields(lexical), fingerprintSearchFields(semantic)]),
+      searchDeclared: lexical.length > 0 || semantic.length > 0,
+    });
+  }
+  return byName;
 }
 
 /**
  * The durable repair a publication queues, in the same transaction as the
- * manifest. Search-index scopes: every stream indexed by the old OR the new
- * manifest, so a stream that lost its last search field still gets its stale
- * index removed. Record-column repair: every stream of the new manifest.
- * Queued even when the manifest is unchanged, because an earlier attempt may
- * have persisted it and then failed its repair.
+ * manifest, for the streams whose derived inputs the publication changes.
+ *
+ * Record-column repair: a stream of the new manifest that is new, or whose
+ * cursor, consent-time or primary-key declaration differs from the previous
+ * manifest's. Search-index scopes: a stream that is new, gone, or whose lexical
+ * or semantic field fingerprint differs, and that either manifest indexes (so a
+ * stream that lost its last search field still gets its stale index removed).
+ *
+ * A stream whose inputs are all unchanged queues nothing: its columns and
+ * indexes were derived from those same inputs, so the repair would read every
+ * record and write none. An earlier failed repair is not lost by this: its
+ * queue rows were written in the manifest transaction and stay until done.
  */
 function derivedRepairPlan(
   previousManifest: unknown,
   manifestJson: string
 ): { readonly columnStreams: string[]; readonly searchStreams: string[] } {
-  return {
-    columnStreams: manifestStreamNames(manifestJson),
-    searchStreams: [
-      ...new Set([...retrievalIndexedStreamNames(previousManifest), ...retrievalIndexedStreamNames(manifestJson)]),
-    ],
-  };
+  const before = derivedInputsByStream(previousManifest);
+  const after = derivedInputsByStream(manifestJson);
+  const columnStreams = [...after].flatMap(([name, inputs]) =>
+    before.get(name)?.columns === inputs.columns ? [] : [name]
+  );
+  const searchStreams = [...new Set([...before.keys(), ...after.keys()])].flatMap((name) => {
+    const previous = before.get(name);
+    const next = after.get(name);
+    if (previous?.search === next?.search) {
+      return [];
+    }
+    return previous?.searchDeclared || next?.searchDeclared ? [name] : [];
+  });
+  return { columnStreams, searchStreams };
 }
 
 /** Retain a previously explicit source identity when an update omits source.id. */

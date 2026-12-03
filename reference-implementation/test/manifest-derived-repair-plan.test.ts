@@ -1,0 +1,165 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+// A publication queues column repair and search re-checks only for streams whose
+// derived inputs it changes. A new version with the same fields queues nothing,
+// so an update does not read every record of the source for no reason.
+
+import assert from "node:assert/strict";
+import test from "node:test";
+import { registerConnector } from "../server/auth.ts";
+import { closeDb, getDb, initDb } from "../server/db.ts";
+import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
+
+const CONNECTOR_ID = "derived-plan-probe";
+const INSTANCE_ID = "cin_derived_plan_probe_a";
+
+interface StreamSpec {
+  cursor?: string;
+  lexical?: string[];
+  name: string;
+  semantic?: string[];
+}
+
+function manifestOf(version: string, streams: StreamSpec[]) {
+  return withFixtureSourceDeclaration(
+    {
+      capabilities: { human_interaction: [] },
+      connector_id: CONNECTOR_ID,
+      display_name: "Derived plan probe",
+      manifest_uri: `https://registry.pdpp.dev/connectors/${CONNECTOR_ID}`,
+      protocol_version: "0.1.0",
+      streams: streams.map((stream) => ({
+        ...(stream.cursor ? { cursor_field: stream.cursor } : {}),
+        name: stream.name,
+        primary_key: ["id"],
+        query: {
+          search: {
+            ...(stream.lexical ? { lexical_fields: stream.lexical } : {}),
+            ...(stream.semantic ? { semantic_fields: stream.semantic } : {}),
+          },
+        },
+        schema: {
+          properties: {
+            id: { type: "string" },
+            subject: { format: "date-time", type: "string" },
+            body: { type: "string" },
+            at: { format: "date-time", type: "string" },
+          },
+          required: ["id"],
+          type: "object",
+        },
+        selection: { fields: true, resources: true },
+        semantics: "append_only",
+      })),
+      version,
+    },
+    { sourceId: `https://registry.pdpp.dev/connectors/${CONNECTOR_ID}` }
+  );
+}
+
+const publish = (version: string, streams: StreamSpec[]) =>
+  registerConnector(manifestOf(version, streams), { queueDerivedRepair: true, skipDerivedRepair: true });
+
+const queued = () => ({
+  columns: getDb()
+    .prepare("SELECT stream FROM record_derived_repair_pending WHERE connector_id = ? ORDER BY stream")
+    .all<{ stream: string }>(CONNECTOR_ID)
+    .map((row) => row.stream),
+  search: getDb()
+    .prepare("SELECT stream FROM search_index_dirty WHERE connector_id = ? AND dirty <> 0 ORDER BY stream")
+    .all<{ stream: string }>(CONNECTOR_ID)
+    .map((row) => row.stream),
+});
+
+function clearQueues() {
+  getDb().prepare("DELETE FROM record_derived_repair_pending WHERE connector_id = ?").run(CONNECTOR_ID);
+  getDb().prepare("DELETE FROM search_index_dirty WHERE connector_id = ?").run(CONNECTOR_ID);
+}
+
+const STREAMS: StreamSpec[] = [
+  { cursor: "at", lexical: ["subject", "body"], name: "messages", semantic: ["body"] },
+  { cursor: "at", lexical: ["subject"], name: "notes" },
+  { name: "plain" },
+];
+
+async function withInstalled<T>(body: () => Promise<T>): Promise<T> {
+  initDb(":memory:");
+  try {
+    await publish("1.0.0", STREAMS);
+    const now = new Date().toISOString();
+    getDb()
+      .prepare(
+        `INSERT INTO connector_instances(connector_instance_id, owner_subject_id, connector_id, display_name,
+           source_kind, source_binding_key, created_at, updated_at)
+         VALUES(?, 'owner', ?, 'Probe', 'account', ?, ?, ?)`
+      )
+      .run(INSTANCE_ID, CONNECTOR_ID, INSTANCE_ID, now, now);
+    assert.deepEqual(queued(), { columns: [], search: [] }, "no instance existed at the first publication");
+    clearQueues();
+    return await body();
+  } finally {
+    closeDb();
+  }
+}
+
+test("a new version with the same derived inputs queues no repair and no index re-check", async () => {
+  await withInstalled(async () => {
+    await publish("1.0.1", STREAMS);
+    assert.equal(
+      getDb()
+        .prepare("SELECT manifest->>'version' AS version FROM connectors WHERE connector_id = ?")
+        .get<{ version: string }>(CONNECTOR_ID)?.version,
+      "1.0.1",
+      "the update itself was applied"
+    );
+    assert.deepEqual(queued(), { columns: [], search: [] });
+  });
+});
+
+test("changing one lexical field queues exactly that stream, for columns not at all", async () => {
+  await withInstalled(async () => {
+    await publish("1.0.1", [
+      STREAMS[0] as StreamSpec,
+      { ...(STREAMS[1] as StreamSpec), lexical: ["body"] },
+      STREAMS[2] as StreamSpec,
+    ]);
+    assert.deepEqual(queued(), { columns: [], search: ["notes"] });
+  });
+});
+
+test("changing a cursor queues that stream's columns and nothing else", async () => {
+  await withInstalled(async () => {
+    await publish("1.0.1", [
+      { ...(STREAMS[0] as StreamSpec), cursor: "subject" },
+      STREAMS[1] as StreamSpec,
+      STREAMS[2] as StreamSpec,
+    ]);
+    assert.deepEqual(queued(), { columns: ["messages"], search: [] });
+  });
+});
+
+test("a new stream is queued as before; a search-less new stream queues columns only", async () => {
+  await withInstalled(async () => {
+    await publish("1.0.1", [...STREAMS, { lexical: ["subject"], name: "fresh" }, { name: "fresh_plain" }]);
+    assert.deepEqual(queued(), { columns: ["fresh", "fresh_plain"], search: ["fresh"] });
+  });
+});
+
+test("a stream that loses its last search field is queued so its index is removed", async () => {
+  await withInstalled(async () => {
+    await publish("1.0.1", [{ cursor: "at", name: "messages" }, STREAMS[1] as StreamSpec, STREAMS[2] as StreamSpec]);
+    assert.deepEqual(queued(), { columns: [], search: ["messages"] });
+  });
+});
+
+test("the order of declared fields is not a change", async () => {
+  await withInstalled(async () => {
+    await publish("1.0.1", [
+      { cursor: "at", lexical: ["body", "subject"], name: "messages", semantic: ["body"] },
+      STREAMS[1] as StreamSpec,
+      STREAMS[2] as StreamSpec,
+    ]);
+    assert.deepEqual(queued(), { columns: [], search: [] });
+  });
+});

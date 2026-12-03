@@ -80,6 +80,7 @@ import { intraOpNumThreadsForWorkLimit, resolveEmbeddingConcurrency } from "./em
 import { LocalTransformerExecutor } from "./local-transformer-executor.ts";
 import { assertGrantedManifestReadAuthority, assertOwnerSearchFilterAuthority } from "./manifest-read-authority.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-auth.ts";
+import { fingerprintSearchFields } from "./search-field-fingerprint.ts";
 import {
   postgresAnySemanticProgressRow,
   postgresCountSemanticRecords,
@@ -2243,7 +2244,7 @@ export async function computeSemanticEntries({
   if (
     declaredFields !== undefined &&
     manifest &&
-    fingerprintSemanticFields(declared) !== fingerprintSemanticFields(storedFields ?? [])
+    fingerprintSearchFields(declared) !== fingerprintSearchFields(storedFields ?? [])
   ) {
     throw new Error("semantic manifest changed before input computation");
   }
@@ -2388,7 +2389,7 @@ export async function applySemanticEntriesWithClient(
       connectorInstanceId,
       dimensions: computed.frozenBackend.dimensions(),
       distanceMetric: computed.frozenBackend.distanceMetric(),
-      fieldsFingerprint: fingerprintSemanticFields(computed.declared),
+      fieldsFingerprint: fingerprintSearchFields(computed.declared),
       modelId: computed.frozenBackendIdentity,
       stream,
     });
@@ -2485,7 +2486,7 @@ export function applySemanticEntriesSync({
       connectorInstanceId,
       connectorId,
       stream,
-      fingerprintSemanticFields(computed.declared),
+      fingerprintSearchFields(computed.declared),
       backendStorageIdentity(activeBackend),
       activeBackend.dimensions(),
       activeBackend.distanceMetric(),
@@ -2570,12 +2571,6 @@ export async function semanticIndexDeleteByConnectorStream({
 }
 
 // ─── Drift-detect + backfill ───────────────────────────────────────────────
-
-function fingerprintSemanticFields(declaredFields: readonly string[]): string {
-  const unique = Array.from(new Set(declaredFields));
-  unique.sort();
-  return JSON.stringify(unique);
-}
 
 function semanticIdentityMatches(
   row: SemanticDbRow | null,
@@ -4168,7 +4163,7 @@ async function backfillSemanticManifestStream({
     recordsTotal: null,
     stream,
   });
-  const newFingerprint = fingerprintSemanticFields(declaredFields);
+  const newFingerprint = fingerprintSearchFields(declaredFields);
   const connectorInstanceIds = [fencedConnectorInstanceId];
   await runSequential(
     connectorInstanceIds.filter((id) => id === fencedConnectorInstanceId),
@@ -4333,7 +4328,7 @@ async function backfillSemanticIndexForConnectorInstance({
           currentIdentity: {
             dimensions: currentDims,
             distanceMetric: currentMetric,
-            fieldsFingerprint: fingerprintSemanticFields(mStream.query?.search?.semantic_fields ?? []),
+            fieldsFingerprint: fingerprintSearchFields(mStream.query?.search?.semantic_fields ?? []),
             modelId: currentModel,
           },
           currentMetric,
