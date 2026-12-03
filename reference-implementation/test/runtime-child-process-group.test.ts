@@ -33,7 +33,7 @@ import type { TestContext } from "node:test";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import type { RuntimeRunConnectorResult } from "../runtime/index.ts";
-import { runConnector } from "../runtime/index.ts";
+import { runConnector } from "./helpers/run-bundled-connector.ts";
 import { closeDb, initDb } from "../server/db.ts";
 
 const STREAM = "items";

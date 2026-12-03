@@ -17,6 +17,8 @@ import { listGrantedConnectionsForStream } from "./connection-identity.ts";
 import { grantFieldNames } from "./readable-fields.ts";
 import {
   getLatestConnectorRunSummary,
+  getLatestRunSummaryAcrossConnections,
+  getLatestRunSummaryAmongConnections,
   getManifestRefreshPolicy,
   getMaximumStalenessSeconds,
 } from "./connector-run-evidence.ts";
@@ -59,24 +61,87 @@ function buildFreshness(lastUpdated: string | null = null) {
   return deriveReferenceFreshness({ recordLastUpdatedAt: lastUpdated });
 }
 
+/**
+ * Run evidence for the connections a surface actually reads. `connectionIds` is
+ * the set the surface resolved for its records (per stream, after any
+ * request-time narrowing); null means an owner-wide surface that may see every
+ * connection. A bound instance id never widens a given set: it counts only if
+ * the set contains it.
+ */
 export async function getConnectorFreshnessEvidence({
   storageBinding,
   manifest,
+  connectionIds = null,
 }: {
   storageBinding: StorageBinding;
   manifest: Record<string, unknown> | null | undefined;
+  connectionIds?: readonly string[] | null;
 }) {
   const connectorId = storageBinding.connector_id ?? null;
   const refreshPolicy = getManifestRefreshPolicy(manifest);
-  const [lastRun, lastSuccessfulRun] = await Promise.all([
-    getLatestConnectorRunSummary(connectorId),
-    getLatestConnectorRunSummary(connectorId, "succeeded"),
-  ]);
+  const boundInstanceId = storageBinding.connector_instance_id ?? null;
+  const latest = (status: string | null) => {
+    if (connectionIds) {
+      const ids = boundInstanceId ? connectionIds.filter((id) => id === boundInstanceId) : connectionIds;
+      return getLatestRunSummaryAmongConnections(connectorId, status, ids);
+    }
+    return boundInstanceId
+      ? getLatestConnectorRunSummary(connectorId, status, boundInstanceId)
+      : getLatestRunSummaryAcrossConnections(connectorId, status);
+  };
+  const [lastRun, lastSuccessfulRun] = await Promise.all([latest(null), latest("succeeded")]);
   return {
     lastRun,
     lastSuccessfulRun,
     maximumStalenessSeconds: getMaximumStalenessSeconds(refreshPolicy),
   };
+}
+
+/**
+ * Per-stream run evidence for a surface: each stream is judged by the
+ * connections resolved for that stream, exactly as its records are. With no
+ * grant (owner-wide) every stream shares one evidence object.
+ */
+export async function getStreamFreshnessEvidenceByStream({
+  storageBinding,
+  manifest,
+  grant,
+  ownerSubjectId,
+  connectionId = null,
+}: {
+  storageBinding: StorageBinding;
+  manifest: Record<string, unknown>;
+  grant: Record<string, unknown> | null;
+  ownerSubjectId: string | null;
+  /** The request's connection selector, applied before freshness is computed. */
+  connectionId?: string | null;
+}): Promise<(streamName: string) => ConnectorFreshnessEvidence | null> {
+  const requestParams = connectionId ? { connection_id: connectionId } : {};
+  if (!grant) {
+    const shared = await getConnectorFreshnessEvidence({
+      connectionIds: connectionId ? [connectionId] : null,
+      manifest,
+      storageBinding,
+    });
+    return () => shared;
+  }
+  const grantStreams = Array.isArray(grant.streams) ? (grant.streams as Record<string, unknown>[]) : [];
+  const byStream = new Map<string, ConnectorFreshnessEvidence>();
+  await Promise.all(
+    grantStreams.map(async (streamGrant) => {
+      const name = streamGrant.name as string;
+      const bindings = await resolveStreamBindings({
+        grant,
+        ownerSubjectId,
+        requestParams,
+        storageBinding,
+        streamName: name,
+      });
+      const connectionIds = bindings.map((binding) => binding.connectorInstanceId);
+      byStream.set(name, await getConnectorFreshnessEvidence({ connectionIds, manifest, storageBinding }));
+    })
+  );
+  return (streamName) => byStream.get(streamName) ?? null;
 }
 
 export function buildConnectorAwareFreshness(
@@ -225,6 +290,41 @@ function mergeStreamSummary(
   };
 }
 
+async function resolveStreamBindings({
+  grant,
+  ownerRead = false,
+  ownerSubjectId,
+  requestParams,
+  storageBinding,
+  streamName,
+}: {
+  grant: Record<string, unknown>;
+  ownerRead?: boolean;
+  ownerSubjectId: string | null;
+  requestParams: Record<string, unknown>;
+  storageBinding: StorageBinding;
+  streamName: string;
+}) {
+  try {
+    const resolved = await resolveReadRequestBindings({
+      grant: grant as unknown as Parameters<typeof resolveReadRequestBindings>[0]["grant"],
+      ownerRead,
+      ...(ownerSubjectId ? { ownerSubjectId } : {}),
+      requestParams,
+      storageBinding: storageBinding as unknown as NonNullable<
+        Parameters<typeof resolveReadRequestBindings>[0]["storageBinding"]
+      >,
+      streamName,
+    });
+    return resolved.bindings;
+  } catch (error) {
+    if (error instanceof Error && (error as Error & { code?: string }).code === "connection_not_found") {
+      return [];
+    }
+    throw error;
+  }
+}
+
 export async function listSubjectVisibleStreamSummaries({
   storageBinding,
   manifest,
@@ -253,26 +353,15 @@ export async function listSubjectVisibleStreamSummaries({
   const rows = await listStreamsByResolvedBindings(
     typedGrant,
     manifest as Parameters<typeof listStreamsByResolvedBindings>[1],
-    async (streamGrant) => {
-      try {
-        const resolved = await resolveReadRequestBindings({
-          grant: typedGrant,
-          ownerRead: grant === null,
-          ...(ownerSubjectId ? { ownerSubjectId } : {}),
-          requestParams: {},
-          storageBinding: storageBinding as unknown as NonNullable<
-            Parameters<typeof resolveReadRequestBindings>[0]["storageBinding"]
-          >,
-          streamName: streamGrant.name,
-        });
-        return resolved.bindings;
-      } catch (error) {
-        if (error instanceof Error && (error as Error & { code?: string }).code === "connection_not_found") {
-          return [];
-        }
-        throw error;
-      }
-    }
+    (streamGrant) =>
+      resolveStreamBindings({
+        grant: typedGrant as unknown as Record<string, unknown>,
+        ownerRead: grant === null,
+        ownerSubjectId,
+        requestParams: {},
+        storageBinding,
+        streamName: streamGrant.name,
+      })
   );
   const summaries = new Map<string, Record<string, unknown>>();
   for (const summary of rows) {
@@ -287,12 +376,14 @@ export async function buildConnectorSchemaItem({
   manifest,
   grant = null as Record<string, unknown> | null,
   ownerSubjectId = null as string | null,
+  connectionId = null as string | null,
 }: {
   source: { kind?: string; id?: string } | null | undefined;
   storageBinding: StorageBinding;
   manifest: Record<string, unknown>;
   grant?: Record<string, unknown> | null;
   ownerSubjectId?: string | null;
+  connectionId?: string | null;
 }) {
   const connectorId = (storageBinding.connector_id as string | null | undefined) ?? null;
   const rawStreamSummaries = await listSubjectVisibleStreamSummaries({
@@ -319,8 +410,11 @@ export async function buildConnectorSchemaItem({
   // distinguish "target stream not granted" from "target stream unknown".
   const manifestStreamNames = new Set(manifestStreamsArr.map((stream) => stream.name as string));
   const grantedMoney = await readGrantedMoneyFields(grant);
-  const freshnessEvidence = await getConnectorFreshnessEvidence({
+  const freshnessFor = await getStreamFreshnessEvidenceByStream({
+    connectionId,
+    grant,
     manifest,
+    ownerSubjectId,
     storageBinding,
   });
 
@@ -342,7 +436,7 @@ export async function buildConnectorSchemaItem({
         });
       }
       return buildStreamMetadataEntry({
-        freshness: buildConnectorAwareFreshness(freshnessEvidence, lastUpdated),
+        freshness: buildConnectorAwareFreshness(freshnessFor(streamName), lastUpdated),
         grantedConnections,
         grantStreams,
         manifestStream,
@@ -396,8 +490,10 @@ export async function buildConnectorDiscoveryItem({
         .map((streamGrant) => manifestStreamsArr.find((stream) => stream.name === streamGrant.name))
         .filter(Boolean) as Record<string, unknown>[])
     : manifestStreamsArr;
-  const freshnessEvidence = await getConnectorFreshnessEvidence({
+  const freshnessFor = await getStreamFreshnessEvidenceByStream({
+    grant,
     manifest,
+    ownerSubjectId,
     storageBinding,
   });
 
@@ -408,7 +504,7 @@ export async function buildConnectorDiscoveryItem({
     streams: visibleStreams.map((stream) =>
       buildStreamDiscoverySummary({
         connectorId,
-        freshnessEvidence,
+        freshnessEvidence: freshnessFor(stream.name as string),
         stream,
         summary: summaryByName.get(stream.name as string) || null,
       })

@@ -43,6 +43,7 @@ import { getDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
 import { makeDefaultAccountConnectorInstanceId } from "../server/stores/connector-instance-store.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
+import { bundledLaunchAdmission } from "./helpers/bundled-launch-admission.ts";
 
 interface DeviceAuthorization {
   device_code: string;
@@ -386,6 +387,7 @@ function makeHarness(
   overrides?: Pick<RunExecutorDeps, "schedulerStore" | "runConnectorImpl">
 ): ReturnType<typeof createRunExecutor>["launchRun"] {
   const deps: RunExecutorDeps = {
+    admitLaunch: bundledLaunchAdmission,
     admitRunConnection: async ({ connectorId, connectorInstanceId, ownerSubjectId }) => ({
       connectorId,
       connectorInstanceId: connectorInstanceId ?? CONNECTOR_INSTANCE_ID,
