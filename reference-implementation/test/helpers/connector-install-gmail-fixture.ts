@@ -32,16 +32,52 @@ export const shippedGmail = JSON.parse(
 export const installedGmail = { ...shippedGmail, version: GMAIL_INSTALL_VERSION };
 
 /**
+ * A newer version of the shipped manifest that changes one derived input (the `threads` cursor field), so installing
+ * it queues a record-column repair. A version that changes none queues nothing.
+ */
+export function gmailUpdateChangingDerivedInput(version: string): Record<string, unknown> {
+  return {
+    ...installedGmail,
+    streams: (installedGmail.streams as Record<string, unknown>[]).map((stream) =>
+      stream.name === "threads" ? { ...stream, cursor_field: "first_message_date" } : stream
+    ),
+    version,
+  };
+}
+
+/**
+ * The manifest an instance migrated from an older server has registered: `messages` derives its cursor from
+ * another field, and `messages` and `message_bodies` declare no search fields. The install publishes a manifest
+ * that changes those inputs, so it queues the column repair and the index backfill the tests drive. An update
+ * that changed none of them would queue nothing.
+ */
+export const previousGmail = {
+  ...shippedGmail,
+  streams: (shippedGmail.streams as Record<string, unknown>[]).map((stream) => {
+    if (stream.name !== "messages" && stream.name !== "message_bodies") return stream;
+    const { query, ...rest } = stream as { query?: Record<string, unknown> } & Record<string, unknown>;
+    const { search: _search, ...otherQuery } = query ?? {};
+    return {
+      ...rest,
+      ...(stream.name === "messages" ? { cursor_field: "date" } : {}),
+      ...(Object.keys(otherQuery).length > 0 ? { query: otherQuery } : {}),
+    };
+  }),
+  version: "8.0.0",
+};
+
+/**
  * Register gmail and seed connections with `messages` and `message_bodies`
- * records. `registered` picks the registry manifest: the shipped one, or the
- * one the install publishes (a registry left ahead of its install).
+ * records. `registered` picks the registry manifest: the previous one an
+ * older server left (the default), the shipped one, or the one the install
+ * publishes (a registry left ahead of its install).
  */
 export async function seedMigratedGmail(options: {
   readonly instances: readonly string[];
   readonly recordsPerStream: number;
   readonly registered?: Record<string, unknown>;
 }): Promise<void> {
-  await registerConnector(options.registered ?? shippedGmail, { backfillRetrievalIndexes: false });
+  await registerConnector(options.registered ?? previousGmail, { backfillRetrievalIndexes: false });
   const now = new Date().toISOString();
   for (const connectorInstanceId of options.instances) {
     await postgresQuery(
