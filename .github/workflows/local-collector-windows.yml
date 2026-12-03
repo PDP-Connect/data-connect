@@ -50,15 +50,8 @@ jobs:
           node-version: "24.22.1"
           cache: npm
 
-      # The root postinstall fetches the connector bundle with `tar -tzf C:\...`, which fails on Windows
-      # (GNU tar reads "C:" as a remote host), and the registry step after it then needs that bundle.
-      # Known Windows defect, reported on PR #1067 and not fixed here. The local-collector tests do not
-      # use the bundle, so install without lifecycle scripts and rebuild the one native module they load and build the two workspace packages they import.
       - name: Install workspace dependencies
-        run: |
-          npm ci --ignore-scripts
-          npm rebuild better-sqlite3
-          npm run build --workspace=@pdpp/connector-protocol --workspace=@pdpp/collector-runtime
+        run: npm ci
 
       - name: Test @pdpp/local-collector on Windows
         working-directory: packages/local-collector
