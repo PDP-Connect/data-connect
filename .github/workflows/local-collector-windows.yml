@@ -34,6 +34,18 @@ jobs:
       run:
         shell: bash
     steps:
+      - name: tar experiment
+        run: |
+          which -a tar
+          tar --version | head -1
+          mkdir -p t && echo hi > t/a && (cd t && tar -czf ../x.tgz a)
+          W=$(cygpath -w "$PWD/x.tgz"); echo "path: $W"
+          echo "--- plain"; tar -tzf "$W" && echo OK || echo FAIL
+          echo "--- TAR_OPTIONS env (bash)"; TAR_OPTIONS=--force-local tar -tzf "$W" && echo OK || echo FAIL
+          echo "--- flag"; tar --force-local -tzf "$W" && echo OK || echo FAIL
+          echo "--- node execFileSync with process.env.TAR_OPTIONS"
+          node -e 'const {execFileSync}=require("child_process");process.env.TAR_OPTIONS="--force-local";try{console.log(execFileSync("tar",["-tzf",process.argv[1]],{encoding:"utf8"}))}catch(e){console.log("FAIL",String(e.stderr||e.message))}' "$W"
+          echo "--- node execFileSync, cmd.exe PATH order"; cmd.exe /c "where tar"
       # Keep files byte-for-byte as committed: tests hash profile files and parse docs, and the
       # Windows default (autocrlf=true) rewrites line endings on checkout.
       - name: Keep LF line endings
@@ -63,6 +75,9 @@ jobs:
       - name: Loop the handoff-lock test
         working-directory: packages/local-collector
         run: |
+          # The holder keeps its lock handle referenced: the old harness dropped it, so GC could free the lock.
+          sed -i 's|^acquireMigrationLock(${JSON.stringify(lockPath)});|globalThis.__held = acquireMigrationLock(${JSON.stringify(lockPath)});|' test/durable-state.test.ts
+          grep -n "__held" test/durable-state.test.ts
           fail=0
           for i in $(seq 1 30); do
             if node --import tsx --test --test-name-pattern="a collector killed while it holds the handoff lock" test/durable-state.test.ts > loop.out 2>&1; then echo "run $i pass"; else echo "run $i FAIL"; fail=$((fail+1)); grep -E "Missing|error|Error" loop.out | head -5; fi
