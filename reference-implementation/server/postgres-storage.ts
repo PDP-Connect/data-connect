@@ -51,6 +51,7 @@ import {
   testDatabaseGuardActive,
 } from "./postgres-test-database-guard.ts";
 import { RECORD_REJECTION_GENERATION, recordRejectionReplayKey } from "./record-rejection-replay-key.ts";
+import { PRE_UPGRADE_SCHEDULE_GENERATION, QUEUED_LEASE_STATUSES_SQL } from "./schedule-generation.ts";
 import { bumpStorageGeneration } from "./storage-generation.ts";
 
 const VALID_BACKENDS = new Set(["sqlite", "postgres"]);
@@ -893,6 +894,27 @@ async function ensurePostgresBrowserSurfaceLeaseColumnsAndIndexes(client: PoolCl
   `);
   if (column.rowCount === 0) {
     await client.query("ALTER TABLE browser_surface_leases ADD COLUMN surface_subject_id TEXT");
+  }
+  const generationColumn = await client.query(`
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = current_schema() AND table_name = 'browser_surface_leases'
+      AND column_name = 'schedule_generation'
+  `);
+  if (generationColumn.rowCount === 0) {
+    // The column's presence is what tells a later boot the stamp is done, so the
+    // column and the stamp commit together: a crash between them must leave no column.
+    await client.query("BEGIN");
+    try {
+      await client.query("ALTER TABLE browser_surface_leases ADD COLUMN schedule_generation TEXT");
+      await client.query(
+        `UPDATE browser_surface_leases SET schedule_generation = $1 WHERE status IN (${QUEUED_LEASE_STATUSES_SQL})`,
+        [PRE_UPGRADE_SCHEDULE_GENERATION]
+      );
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    }
   }
   const index = await client.query<IndexDefinitionRow>(`
     SELECT indexdef FROM pg_indexes
@@ -3049,8 +3071,10 @@ async function bootstrapPostgresSchemaOnce({
         jitter_seconds INTEGER NOT NULL DEFAULT 0,
         enabled BOOLEAN NOT NULL DEFAULT TRUE,
         created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL
+        updated_at TEXT NOT NULL,
+        generation TEXT NOT NULL DEFAULT ''
       );
+      ALTER TABLE connector_schedules ADD COLUMN IF NOT EXISTS generation TEXT NOT NULL DEFAULT '';
 
       -- The deployment's durable controller identity; see the matching
       -- comment in server/db.ts for why it is a table and not an env var.
@@ -3161,7 +3185,8 @@ async function bootstrapPostgresSchemaOnce({
           'launch_precondition_failed',
           'lease_wait_timeout',
           'retained_capacity_reserved'
-        ))
+        )),
+        schedule_generation TEXT
       );
 
       CREATE UNIQUE INDEX IF NOT EXISTS idx_pg_browser_surface_leases_one_non_terminal_run
@@ -5691,6 +5716,33 @@ async function migratePostgresConnectorDetailGapInstanceColumns(client: PoolClie
     await client.query(`
       CREATE INDEX IF NOT EXISTS idx_pg_connector_detail_gaps_pending
         ON connector_detail_gaps(connector_instance_id, grant_id, status, stream, next_attempt_after)
+    `);
+    // Newest pending retryable gap per stream (latestPendingGapReasonsByStream).
+    // The gap instants are text, and text-to-timestamptz is only STABLE, so an
+    // index needs this IMMUTABLE parse. It is total: only strict ISO 8601
+    // (YYYY-MM-DDTHH:MM:SS[.fff] with Z or +-HH:MM) parses, so no session
+    // setting changes the result; anything else, or an impossible date that
+    // passes the pattern, is NULL instead of an error, so a bad stored value
+    // can never stop start-up. NULL instants sort last (NULLS LAST in every
+    // use), as SQLite's julianday NULL does under DESC. The exception block
+    // costs a subtransaction per call, and makes the function parallel-unsafe.
+    await client.query(`
+      CREATE OR REPLACE FUNCTION pdpp_gap_instant(value TEXT) RETURNS TIMESTAMPTZ
+      LANGUAGE plpgsql IMMUTABLE STRICT AS $$
+      BEGIN
+        IF value !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$' THEN
+          RETURN NULL;
+        END IF;
+        RETURN value::timestamptz;
+      EXCEPTION WHEN OTHERS THEN
+        RETURN NULL;
+      END
+      $$
+    `);
+    await client.query(`
+      CREATE INDEX IF NOT EXISTS idx_pg_connector_detail_gaps_latest_pending
+        ON connector_detail_gaps(connector_id, connector_instance_id, stream, (pdpp_gap_instant(COALESCE(last_attempt_at, updated_at))) DESC NULLS LAST, gap_id DESC)
+        WHERE status = 'pending' AND (retryable IS NULL OR retryable <> 0)
     `);
     await client.query("COMMIT");
   } catch (err) {
