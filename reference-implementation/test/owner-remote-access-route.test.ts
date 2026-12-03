@@ -15,7 +15,10 @@ test('legacy facade refuses mutation and never reads or returns the credential s
   mountOwnerRemoteAccess(app, { service: null, requireToken: token, requireOwner: owner, requireAdminBearer: owner, requireCsrf: csrf });
   for (const [key, handlers] of routes) {
     assert.equal(handlers[0], token); assert.equal(handlers[1], owner);
-    if (key.startsWith('POST')) assert.equal(handlers[2], csrf);
+    if (key.startsWith('POST')) {
+      assert.equal(handlers[2], owner, 'the admin-bearer gate runs before CSRF');
+      assert.equal(handlers[3], csrf);
+    }
     const captured = { status: 200, value: undefined as unknown };
     const response = { status: (status: number) => { captured.status = status; return response; }, json: (value: unknown) => { captured.value = value; } };
     (handlers.at(-1) as (request: unknown, response: unknown) => void)({}, response);
