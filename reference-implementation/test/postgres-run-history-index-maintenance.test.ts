@@ -157,4 +157,55 @@ if (POSTGRES_URL) {
       }
     });
   });
+
+  test("a graceful close cancels a build waiting behind an old writer and the next start repairs the index", async () => {
+    await withTempDatabase(async (url) => {
+      await initPostgresStorage({ backend: "postgres", databaseUrl: url });
+      const pool = new Pool({ connectionString: url, max: 4 });
+      const holder = await pool.connect();
+      let holderOpen = true;
+      try {
+        for (const name of INDEX_NAMES) {
+          await pool.query(`DROP INDEX IF EXISTS ${name}`);
+        }
+        // An older writer transaction that stays open: the build must wait behind it, with no timeout.
+        await holder.query("BEGIN");
+        await holder.query(INSERT_RUN, ["held-1", "cin_a"]);
+        const build = runPostgresRunHistoryIndexMaintenance();
+        const deadline = Date.now() + 15_000;
+        let waiting = false;
+        while (!waiting && Date.now() < deadline) {
+          // biome-ignore lint/performance/noAwaitInLoops: polling for the build to reach its wait.
+          const activity = await pool.query(
+            `SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND query ILIKE 'CREATE INDEX%run_history%' AND wait_event_type IS NOT NULL`
+          );
+          waiting = (activity.rowCount ?? 0) > 0;
+          if (!waiting) {
+            await new Promise((resolve) => setTimeout(resolve, 20));
+          }
+        }
+        assert.equal(waiting, true, "the build is waiting behind the open writer transaction");
+
+        const closeStartedAt = Date.now();
+        await closePostgresStorage();
+        const closeMs = Date.now() - closeStartedAt;
+        assert.ok(closeMs < 4000, `close finished in ${closeMs} ms instead of waiting on the build`);
+        await build;
+        assert.equal((await indexStates(pool))[INDEX_NAMES[0]!], false, "the cancelled build left an invalid index");
+
+        await holder.query("COMMIT");
+        holderOpen = false;
+        await initPostgresStorage({ backend: "postgres", databaseUrl: url });
+        await runPostgresRunHistoryIndexMaintenance();
+        assert.deepEqual(await indexStates(pool), { [INDEX_NAMES[0]!]: true, [INDEX_NAMES[1]!]: true });
+      } finally {
+        if (holderOpen) {
+          await holder.query("ROLLBACK").catch(() => undefined);
+        }
+        holder.release();
+        await pool.end();
+        await closePostgresStorage();
+      }
+    });
+  });
 }

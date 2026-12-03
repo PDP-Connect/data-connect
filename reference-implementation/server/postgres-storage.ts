@@ -1708,6 +1708,9 @@ export async function closePostgresStorage() {
   // against the pool this just closed must never run against whatever pool
   // a later initPostgresStorage() creates.
   bumpStorageGeneration();
+  // Stop the optional index build first: it may be waiting behind an old writer
+  // transaction and would hold a lock-pool client for as long as that lasts.
+  await stopRunHistoryIndexBuilds(current);
   if (current) {
     await current.end();
   }
@@ -1715,9 +1718,19 @@ export async function closePostgresStorage() {
     await currentBulkPool.end();
   }
   if (currentLockPool) {
-    await currentLockPool.end();
+    // Bounded: a lock-pool client that never comes back must not hold a graceful stop forever.
+    let giveUp: NodeJS.Timeout | undefined;
+    await Promise.race([
+      currentLockPool.end(),
+      new Promise<void>((resolve) => {
+        giveUp = setTimeout(resolve, POSTGRES_LOCK_POOL_END_DEADLINE_MS);
+        giveUp.unref();
+      }),
+    ]);
+    clearTimeout(giveUp);
   }
 }
+const POSTGRES_LOCK_POOL_END_DEADLINE_MS = 10_000;
 
 /**
  * Runs the full bootstrap DDL/migration batch exactly once, against a fresh
@@ -5098,10 +5111,14 @@ async function runHistoryIndexState(client: PoolClient, name: string): Promise<"
 async function ensureRunHistoryIndex(
   client: PoolClient,
   index: (typeof RUN_HISTORY_INSTANCE_INDEXES)[number],
-  log: StorageLog
+  log: StorageLog,
+  stop: RunHistoryIndexBuildHandle
 ): Promise<void> {
   let lastError: unknown = null;
   for (let attempt = 0; attempt < 2; attempt += 1) {
+    if (stop.requested) {
+      throw new Error("run_history index build stopped for shutdown");
+    }
     const state = await runHistoryIndexState(client, index.name);
     if (state === "valid") {
       return;
@@ -5117,7 +5134,7 @@ async function ensureRunHistoryIndex(
       );
       log(`[PDPP] run_history index maintenance: built ${index.name} in ${Date.now() - startedAt}ms`);
     } catch (error) {
-      if ((error as { code?: string }).code === "57014") {
+      if ((error as { code?: string }).code === "57014" || stop.requested) {
         // Cancelled by a schema bootstrap: step aside instead of retrying.
         throw error;
       }
@@ -5136,17 +5153,74 @@ async function ensureRunHistoryIndex(
  * cancels this run instead of waiting behind its locks. Failure is logged and
  * retried on the next start.
  */
-export async function runPostgresRunHistoryIndexMaintenance({
-  log = NOOP_STORAGE_LOG,
-}: PostgresSemanticHnswMaintenanceOptions = {}): Promise<void> {
+export function runPostgresRunHistoryIndexMaintenance(options: PostgresSemanticHnswMaintenanceOptions = {}): Promise<void> {
   if (!isPostgresStorageBackend()) {
+    return Promise.resolve();
+  }
+  const handle: RunHistoryIndexBuildHandle = { done: Promise.resolve(), pid: null, requested: false };
+  handle.done = buildRunHistoryIndexes(handle, options.log ?? NOOP_STORAGE_LOG).finally(() => {
+    runHistoryIndexBuilds.delete(handle);
+  });
+  runHistoryIndexBuilds.add(handle);
+  return handle.done;
+}
+
+/** One in-flight background build: its backend pid (once connected), a stop flag and its completion. */
+interface RunHistoryIndexBuildHandle {
+  done: Promise<void>;
+  pid: number | null;
+  requested: boolean;
+}
+const runHistoryIndexBuilds = new Set<RunHistoryIndexBuildHandle>();
+const RUN_HISTORY_INDEX_STOP_DEADLINE_MS = 5000;
+
+/**
+ * Stop any in-flight run_history index build so the lock pool can end. The
+ * build waits behind older writer transactions with no statement timeout, so
+ * without this a graceful stop could wait on it indefinitely. The cancelled
+ * CONCURRENTLY build leaves an INVALID index that the next start rebuilds.
+ */
+async function stopRunHistoryIndexBuilds(canceller: Pool | null): Promise<void> {
+  const builds = [...runHistoryIndexBuilds];
+  if (builds.length === 0) {
     return;
   }
+  for (const build of builds) {
+    build.requested = true;
+  }
+  const cancel = async () => {
+    for (const build of builds) {
+      if (build.pid !== null && canceller) {
+        // biome-ignore lint/performance/noAwaitInLoops: at most one build runs per process.
+        await canceller.query("SELECT pg_cancel_backend($1)", [build.pid]).catch(() => undefined);
+      }
+    }
+  };
+  const deadline = Date.now() + RUN_HISTORY_INDEX_STOP_DEADLINE_MS;
+  // A build that has not yet reported its pid sees the flag before its next statement; re-cancel until done.
+  while (Date.now() < deadline) {
+    // biome-ignore lint/performance/noAwaitInLoops: bounded poll until the builds settle.
+    await cancel();
+    const settled = await Promise.race([
+      Promise.allSettled(builds.map((build) => build.done)).then(() => true),
+      new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 100)),
+    ]);
+    if (settled) {
+      return;
+    }
+  }
+}
+
+async function buildRunHistoryIndexes(handle: RunHistoryIndexBuildHandle, log: StorageLog): Promise<void> {
   const client = await getPostgresLockPool().connect();
   let lockHeld = false;
   let bootstrapExclusionHeld = false;
   let timeoutReset = false;
   try {
+    handle.pid = ((await client.query("SELECT pg_backend_pid() AS pid")).rows[0] as { pid: number }).pid;
+    if (handle.requested) {
+      return;
+    }
     const lock = await client.query("SELECT pg_try_advisory_lock($1, $2) AS locked", POSTGRES_RUN_HISTORY_INDEX_BUILD_LOCK);
     lockHeld = lock.rows[0]?.locked === true;
     if (!lockHeld) {
@@ -5166,7 +5240,7 @@ export async function runPostgresRunHistoryIndexMaintenance({
     timeoutReset = true;
     for (const index of RUN_HISTORY_INSTANCE_INDEXES) {
       // biome-ignore lint/performance/noAwaitInLoops: indexes build one at a time to bound I/O.
-      await ensureRunHistoryIndex(client, index, log);
+      await ensureRunHistoryIndex(client, index, log, handle);
     }
   } catch (error) {
     log(`[PDPP] run_history index maintenance failed (retryable): ${postgresMaintenanceErrorMessage(error)}`);
