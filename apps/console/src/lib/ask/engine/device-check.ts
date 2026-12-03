@@ -6,7 +6,11 @@ import type { GpuFacts } from "./device-protocol.ts";
 export interface DeviceFacts extends GpuFacts {
 	deviceMemoryGb?: number;
 	mobile?: boolean;
+	/** The shorter side of the screen in CSS pixels, when the browser says. */
+	screenShortSidePx?: number;
 	storageFreeBytes?: number;
+	/** The device has a touch screen, when the browser says. */
+	touch?: boolean;
 }
 
 /** What the engine will run on: its own rule (a WebGPU adapter, else WebGL 2), then whether that is a real GPU. */
