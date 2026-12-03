@@ -487,6 +487,25 @@ test("raw gap evidence stays intact under Raw report on the technical page", asy
   assert.match(evidence?.textContent ?? "", /machine_failure_/);
 });
 
+test("a computer's report remains collapsed and preserves the bounded original message", async () => {
+  const { SourceTechnicalDetails } = await import("./source-page.tsx");
+  const model = buildRecoveryDemoModel(16, true);
+  const [device] = model.sourceInstances;
+  assert.ok(device);
+  const message = `Machine report: ${"x".repeat(180)}`;
+  const sourceInstances = [{ ...device, last_error: { code: "fixture_error", message } }];
+  const html = renderToStaticMarkup(createElement(SourceTechnicalDetails, { model: { ...model, sourceInstances }, now: NOW.toISOString() }));
+  const document = new JSDOM(html).window.document;
+  const reading = document.querySelector('[data-testid="diagnostics-source-error"]');
+  assert.match(reading?.textContent ?? "", /Code: fixture_error/);
+  assert.doesNotMatch(reading?.textContent ?? "", /Machine report:/);
+  const report = reading?.nextElementSibling;
+  assert.equal(report?.tagName, "DETAILS");
+  assert.equal(report?.hasAttribute("open"), false);
+  assert.equal(report?.querySelector("summary")?.textContent, "Raw report");
+  assert.equal(report?.querySelector("p")?.textContent, `${message.slice(0, 159)}…`);
+});
+
 test("positive kinds never carry the whole-kind failure sentence", async () => {
   for (const state of ["atlas", "partly-some-lost"]) {
     const dom = await renderDemo(state);

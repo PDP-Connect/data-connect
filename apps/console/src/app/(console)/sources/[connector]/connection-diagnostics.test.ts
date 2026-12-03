@@ -552,9 +552,9 @@ test("source: computer error details stay inside Raw report", async () => {
   assert.match(src, /<SourceLastError error=\{source\.last_error\} \/>/);
   assert.match(error, /enumReading\(code\)/);
   assert.match(error, /Code: <code/);
-  const reading = error.slice(0, error.indexOf("<details"));
+  const reading = error.slice(0, error.indexOf("<TechnicalDisclosure"));
   assert.doesNotMatch(reading, /\{message\}/);
-  assert.match(error, /<details[\s\S]*?Raw report<\/summary>[\s\S]*?\{message\}[\s\S]*?<\/details>/);
+  assert.match(error, /<TechnicalDisclosure label="Raw report">[\s\S]*?\{message\}[\s\S]*?<\/TechnicalDisclosure>/);
   assert.doesNotMatch(src, SOURCE_ERROR_RAW_JSON_TITLE);
 });
 

@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { TechnicalDisclosure } from "../../components/page-kinds.tsx";
 import { UNKNOWN_GAP_SENTENCE } from "../../lib/gap-reason-sentence.ts";
 import { IcTimestamp } from "@pdpp/brand-react";
 import { CopyButton } from "@pdpp/operator-ui/components/copy-button";
@@ -911,10 +912,9 @@ function SourceLastError({ error }: { error: Record<string, unknown> }) {
         {code ? <> Code: <code className="break-words font-mono">{code}</code></> : null}
       </span>
       {message ? (
-        <details className="pdpp-caption text-muted-foreground">
-          <summary className="cursor-pointer">Raw report</summary>
-          <p className="break-words">{message}</p>
-        </details>
+        <TechnicalDisclosure label="Raw report">
+          <p className="rr-g-second break-words">{message}</p>
+        </TechnicalDisclosure>
       ) : null}
     </>
   );
