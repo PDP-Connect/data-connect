@@ -3759,6 +3759,12 @@
 			"kind": "install_maintenance",
 			"evidence": "read"
 		},
+		"job handle postgresRunHistoryIndexMaintenanceDone": {
+			"result": "not_applicable",
+			"reason": "Index maintenance over derived run-history rows; no subject chosen.",
+			"kind": "search_index",
+			"evidence": "read"
+		},
 		"job handle postgresSemanticHnswMaintenanceDone": {
 			"result": "not_applicable",
 			"reason": "Index maintenance over derived rows; no subject chosen.",

@@ -131,7 +131,7 @@ const SETTLED_BUDGET = {
 	claimed_not_tested: 58,
 
 	green_guard: 28,
-	not_applicable: 118,
+	not_applicable: 119,
 	refused: 131,
 };
 

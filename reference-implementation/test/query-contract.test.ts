@@ -1292,7 +1292,7 @@ test("a grant shows each stream the last sync of that stream's own connection", 
       assert.equal(schema.status, 200, JSON.stringify(schema.body));
       assert.equal(attempted(schema.body.connectors[0].streams, "top_artists"), bAt);
     },
-    { mutateManifest: addTestRefreshPolicy }
+    { mutateManifest: addTestRefreshPolicy, ownerSubjectId: "freshness_scope_owner" }
   );
 });
 
