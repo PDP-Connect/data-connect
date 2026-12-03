@@ -527,6 +527,56 @@ test("a computer's report remains collapsed and preserves the bounded original m
   assert.equal(report?.querySelector("p")?.textContent, `${message.slice(0, 159)}…`);
 });
 
+test("a structured computer error without a recognized message says details are unavailable", async () => {
+  const { SourceTechnicalDetails } = await import("./source-page.tsx");
+  const model = buildRecoveryDemoModel(16, true);
+  const [device] = model.sourceInstances;
+  assert.ok(device);
+  const sourceInstances = [{ ...device, last_error: { diagnostic_payload: { private_text: "not for display" } } }];
+  const html = renderToStaticMarkup(createElement(SourceTechnicalDetails, { model: { ...model, sourceInstances }, now: NOW.toISOString() }));
+  const document = new JSDOM(html).window.document;
+  assert.match(document.querySelector('[data-testid="diagnostics-source-error"]')?.textContent ?? "", /This computer reported an error/);
+  assert.match(document.body.textContent ?? "", /The detailed report is not available on this page\./);
+  assert.doesNotMatch(document.body.textContent ?? "", /not for display/);
+});
+
+test("a local gap reason inherited from Object.prototype uses the shared unknown wording", async () => {
+  const { SourceTechnicalDetails } = await import("./source-page.tsx");
+  const model = buildRecoveryDemoModel(16, true);
+  const [device] = model.sourceInstances;
+  assert.ok(device);
+  const sourceInstances = [{
+    ...device,
+    local_collector_gaps: { last_updated_at: NOW.toISOString(), pending_count: 1, reasons: ["toString"] },
+  }];
+  const html = renderToStaticMarkup(createElement(SourceTechnicalDetails, { model: { ...model, sourceInstances }, now: NOW.toISOString() }));
+  const document = new JSDOM(html).window.document;
+  const line = document.querySelector('[data-testid="diagnostics-local-gaps"]')?.textContent ?? "";
+  assert.match(line, /Some records could not be copied, and DataConnect doesn't know why\./);
+  assert.match(line, /Code: toString/);
+  assert.doesNotMatch(line, /function toString|native code/);
+});
+
+test("a retained backoff does not promise another sync for manual or paused schedules", async () => {
+  const { SourceTechnicalDetails } = await import("./source-page.tsx");
+  const original = buildRecoveryDemoModel(12, true);
+  assert.ok(original.schedule?.scheduler_backoff);
+  for (const mode of ["manual", "paused"] as const) {
+    const schedule = { ...original.schedule, effective_mode: mode, enabled: false, next_due_at: null };
+    const html = renderToStaticMarkup(createElement(SourceTechnicalDetails, {
+      model: { ...original, schedule },
+      now: NOW.toISOString(),
+    }));
+    const document = new JSDOM(html).window.document;
+    const line = document.querySelector('[data-testid="auto-pause-reason"]')?.textContent ?? "";
+    assert.match(line, /The last sync did not finish\./);
+    assert.match(line, /Schedule section below shows whether another sync is planned\./);
+    assert.doesNotMatch(line, /try again on its own/i);
+    assert.equal(document.querySelector('[data-testid="auto-paused-banner"]'), null);
+    assert.match(document.body.textContent ?? "", mode === "manual" ? /Mode: manual/i : /Mode: paused/i);
+  }
+});
+
 test("positive kinds never carry the whole-kind failure sentence", async () => {
   for (const state of ["atlas", "partly-some-lost"]) {
     const dom = await renderDemo(state);

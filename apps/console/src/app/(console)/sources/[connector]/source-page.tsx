@@ -101,7 +101,7 @@ import {
   type SourceStreamOwnerActionAvailability,
 } from "../../lib/source-actionability.ts";
 import { gapReasonSentence, gapSentence } from "../../lib/gap-reason-sentence.ts";
-import { DEVICE_STEPS_LABEL, UNMEASURED_CAVEAT, type SourceStatusAction, manifestCredentialKind, slowDownSentence, sourceStateSentence, sourceStatusWords, sourceNeverConnected } from "../../lib/source-status-words.ts";
+import { DEVICE_STEPS_LABEL, UNMEASURED_CAVEAT, type SourceStatusAction, manifestCredentialKind, sourceStateSentence, sourceStatusWords, sourceNeverConnected } from "../../lib/source-status-words.ts";
 import { resolveSyncCause } from "../../lib/sync-cause.ts";
 import { connectorInstanceIdForConnection, resolveConnectionForRecordsRoute } from "../connection-route.ts";
 import { findManifestForConnectorId } from "../lib/relationships.ts";
@@ -1143,7 +1143,9 @@ export function SourceTechnicalDetails({ model, now, dangerError, dangerMessage 
               ) : null}
               {schedule?.scheduler_backoff?.reason_class ? (
                 <p className="mt-3 text-sm text-muted-foreground" data-testid="auto-pause-reason">
-                  {schedule.scheduler_backoff.reason_class === "source_pressure" ? slowDownSentence(displayName) : "The last sync did not finish. DataConnect will try again on its own."} Code: <code className="break-words font-mono text-xs">{schedule.scheduler_backoff.reason_class}</code>
+                  {schedule.scheduler_backoff.reason_class === "source_pressure"
+                    ? "The last sync slowed down after the source pushed back. The Schedule section below shows whether another sync is planned."
+                    : "The last sync did not finish. The Schedule section below shows whether another sync is planned."} Code: <code className="break-words font-mono text-xs">{schedule.scheduler_backoff.reason_class}</code>
                 </p>
               ) : null}
               <ConnectionRecoverySummary

@@ -1062,6 +1062,8 @@ export interface AutoPausedBanner {
 export function deriveAutoPausedBanner(
   schedule:
     | {
+        effective_mode: RefSchedule["effective_mode"];
+        enabled: boolean;
         scheduler_backoff: {
           backoff_applied: boolean;
           consecutive_failures: number;
@@ -1073,6 +1075,9 @@ export function deriveAutoPausedBanner(
     | null
     | undefined
 ): AutoPausedBanner | null {
+  if (!schedule?.enabled || schedule.effective_mode !== "automatic") {
+    return null;
+  }
   const backoff = schedule?.scheduler_backoff;
   if (!backoff?.backoff_applied) {
     return null;

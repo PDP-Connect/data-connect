@@ -1094,8 +1094,22 @@ test("deriveAutoPausedBanner returns null when no schedule", () => {
   assert.equal(deriveAutoPausedBanner(undefined), null);
 });
 
+test("deriveAutoPausedBanner ignores retained backoff for manual or paused schedules", () => {
+  const backoff = {
+    backoff_applied: true,
+    consecutive_failures: 2,
+    next_run_at: "2026-05-15T15:36:00Z",
+    reason_class: "retry",
+    recommended_health_state: "cooling_off" as const,
+  };
+  assert.equal(deriveAutoPausedBanner({ effective_mode: "manual", enabled: false, scheduler_backoff: backoff }), null);
+  assert.equal(deriveAutoPausedBanner({ effective_mode: "paused", enabled: false, scheduler_backoff: backoff }), null);
+});
+
 test("deriveAutoPausedBanner returns null when backoff not applied", () => {
   const schedule = {
+    effective_mode: "automatic" as const,
+    enabled: true,
     scheduler_backoff: {
       backoff_applied: false,
       consecutive_failures: 0,
@@ -1108,11 +1122,13 @@ test("deriveAutoPausedBanner returns null when backoff not applied", () => {
 });
 
 test("deriveAutoPausedBanner returns null when scheduler_backoff is null", () => {
-  assert.equal(deriveAutoPausedBanner({ scheduler_backoff: null }), null);
+  assert.equal(deriveAutoPausedBanner({ effective_mode: "automatic", enabled: true, scheduler_backoff: null }), null);
 });
 
 test("deriveAutoPausedBanner returns banner with consecutive failures and reason", () => {
   const schedule = {
+    effective_mode: "automatic" as const,
+    enabled: true,
     scheduler_backoff: {
       backoff_applied: true,
       consecutive_failures: 5,
@@ -1131,6 +1147,8 @@ test("deriveAutoPausedBanner returns banner with consecutive failures and reason
 
 test("deriveAutoPausedBanner marks terminal when recommended_health_state is blocked", () => {
   const schedule = {
+    effective_mode: "automatic" as const,
+    enabled: true,
     scheduler_backoff: {
       backoff_applied: true,
       consecutive_failures: 47,
@@ -1146,6 +1164,8 @@ test("deriveAutoPausedBanner marks terminal when recommended_health_state is blo
 
 test("deriveAutoPausedBanner handles null reason_class gracefully", () => {
   const schedule = {
+    effective_mode: "automatic" as const,
+    enabled: true,
     scheduler_backoff: {
       backoff_applied: true,
       consecutive_failures: 3,

@@ -915,7 +915,9 @@ function SourceLastError({ error }: { error: Record<string, unknown> }) {
         <TechnicalDisclosure label="Raw report">
           <p className="rr-g-second break-words">{message}</p>
         </TechnicalDisclosure>
-      ) : null}
+      ) : (
+        <p className="pdpp-caption text-muted-foreground">The detailed report is not available on this page.</p>
+      )}
     </>
   );
 }
@@ -958,7 +960,10 @@ const LOCAL_COLLECTOR_GAP_REASON_COPY: Readonly<Record<string, string>> = Object
 });
 
 function localCollectorGapReasonLabel(reason: string): string {
-  return LOCAL_COLLECTOR_GAP_REASON_COPY[reason] ?? `${UNKNOWN_GAP_SENTENCE} Code: ${reason}`;
+  const knownReason = Object.hasOwn(LOCAL_COLLECTOR_GAP_REASON_COPY, reason)
+    ? LOCAL_COLLECTOR_GAP_REASON_COPY[reason]
+    : null;
+  return knownReason ?? `${UNKNOWN_GAP_SENTENCE} Code: ${reason}`;
 }
 
 function formatLocalCollectorGaps(gaps: NonNullable<DeviceSourceInstance["local_collector_gaps"]>): string {
