@@ -232,3 +232,15 @@ test("a collapsed day says its day once", () => {
   assert.equal(text.split(label).length - 1, 1, text);
   assert.match(html, /<h2[^>]*><a [^>]*>/);
 });
+
+test("a day with a cut-off sync words its count as at least, never exact", () => {
+  const fixture=syncPractice("mixed",0);if(fixture.history.mode!=="days") { throw Error("mode"); }
+  const base={...fixture.history.data[0]!,failed:0,stopped:0,interrupted:0,last_outcome:"finished" as const,cause:null};
+  assert.match(syncDaySentence({...base,records:312},"Northwind"),/copied 312 records/);
+  const cut=syncDaySentence({...base,interrupted:1,records:312},"Northwind");
+  assert.match(cut,/copied at least 312 records · 1 did not finish/);
+  assert.doesNotMatch(cut,/copied 312 records/);
+  assert.match(syncDaySentence({...base,interrupted:1,records:1},"Northwind"),/copied at least 1 record(?:$| ·)/);
+  // No count reported before the cut is not "nothing to copy".
+  assert.doesNotMatch(syncDaySentence({...base,interrupted:1,records:0},"Northwind"),/Nothing to copy|copied/);
+});

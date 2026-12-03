@@ -523,3 +523,20 @@ test("only a verified empty result says nothing was copied; an unproven zero say
   }
   assert.equal(firstSyncOutcome(status({ setup_state: "first_sync_verified_empty" }), "Amazon", noCounts).title, "Nothing was copied from Amazon.");
 });
+
+test("a first sync cut off by DataConnect closing says so, and names a step only when the page offers it", () => {
+  const cut = { ...noCounts, failureReason: "orphaned_started_run" };
+  const offered = firstSyncOutcome(failed, "Amazon", cut);
+  assert.equal(offered.kind, "failed");
+  if (offered.kind === "failed") {
+    assert.equal(offered.note, "Sync again to copy the rest.");
+    assert.doesNotMatch(offered.note ?? "", /doesn’t know why/);
+  }
+  const manual = firstSyncOutcome({ ...failed, setup_kind: "manual_upload" }, "Amazon", cut);
+  if (manual.kind === "failed") { assert.equal(manual.note, "Import the file again to copy the rest."); }
+  const noStep = firstSyncOutcome({ ...failed, setup_kind: "local_device" } as unknown as ConnectionSetupStatus, "Amazon", cut);
+  if (noStep.kind === "failed") { assert.equal(noStep.note, "Stopped when DataConnect closed. What it had copied is kept."); }
+  // With no cause recorded the sentence stays.
+  const unknown = firstSyncOutcome(failed, "Amazon", noCounts);
+  if (unknown.kind === "failed") { assert.match(unknown.note ?? "", /doesn’t know why/); }
+});
