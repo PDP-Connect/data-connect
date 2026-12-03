@@ -18,7 +18,7 @@ export async function loadHistorySources(current = false, offset?:number): Promi
       : await listConnectorSummaries({ profile: "identity_inventory", limit:100, ...(cursor ? {cursor} : {}) });
     allRows.push(...page.data);
     sources.push(...page.data.map(row => ({ id: row.connector_instance_id || row.connection_id, connector: row.connector_id,
-      name: connectionDisplayName(row.display_name, row.connector_display_name, row.connector_id), serviceName:row.connector_display_name ?? findManifestForConnectorId(manifests,row.connector_id)?.display_name, kinds: findManifestForConnectorId(manifests,row.connector_id)?.streams })));
+      name: connectionDisplayName(row.display_name, row.connector_display_name, row.connector_id), serviceName:row.connector_display_name ?? findManifestForConnectorId(manifests,row.connector_id)?.display_name, kinds: findManifestForConnectorId(manifests,row.connector_id)?.streams, viewerIsRunOwner: row.viewer_is_run_owner === true })));
     cursor = page.has_more ? page.next_cursor ?? undefined : undefined;
   } while (cursor);
   const labels=sourceAccountLabels(allRows);

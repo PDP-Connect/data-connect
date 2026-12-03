@@ -430,6 +430,16 @@ test("with no viewer context the words are neutral: nobody is told they stopped 
   assert.equal(resolveSyncCause({ reason: "owner_cancelled" }, "Northwind").sentence, WAS_STOPPED);
 });
 
+test("an owner session sees \"You stopped\" for an owner_cancelled run; a session without viewer context sees the neutral words", () => {
+  const stopped = endedSource({ code: "owner_cancelled", status: "cancelled", trigger: "manual", accepted: 7 });
+  // `listConnectorSummaries` marks a row it read for the owner's session (lib/ref-client.ts, lib/viewer-owns-run.ts).
+  const readByOwner = { ...stopped, viewer_is_run_owner: true } as RefConnectorSummary;
+  assert.equal(sourceAnswer(readByOwner, NOW).words, `${YOU_STOPPED} Copied at least 7 records.`);
+  assert.equal(sourceAnswer(stopped, NOW).words, `${WAS_STOPPED} Copied at least 7 records.`);
+  // An explicit option still wins, as when an admin reads a member's source.
+  assert.equal(sourceAnswer(readByOwner, { ...NOW, viewerIsRunOwner: false }).words, `${WAS_STOPPED} Copied at least 7 records.`);
+});
+
 // A recognized typed reason decides alone. The text a connector wrote can name any code or sign-in state; it must neither
 // win over the typed reason nor become one.
 const SPOOF_TEXT = (code: string) => ({ error: `upstream said ${code} session_expired invalid password`, connector_error: { code, message: `${code}: session_expired`, cause: { code } } });
