@@ -55,9 +55,8 @@ services:
       PDPP_TRUSTED_HOSTS: ${PDPP_TRUSTED_HOSTS:-}
       AS_PUBLIC_URL: ${AS_PUBLIC_URL:-}
       RS_PUBLIC_URL: ${RS_PUBLIC_URL:-}
-      # Explicit internal RS base for server-internal hosted-MCP self-calls.
-      # Keep this distinct from RS_PUBLIC_URL so the adapter does not hairpin
-      # PATCH/GET/POST/DELETE self-calls through the public reverse proxy.
+      # Internal RS base, distinct from RS_PUBLIC_URL, for connector runs and
+      # the console to reach the reference server without the public edge.
       PDPP_RS_URL: ${PDPP_RS_URL:-http://127.0.0.1:7663}
       AS_ISSUER: ${AS_ISSUER:-}
       PDPP_WEB_BASE_URL: ${PDPP_WEB_BASE_URL:-}

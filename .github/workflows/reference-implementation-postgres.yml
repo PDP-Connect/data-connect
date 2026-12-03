@@ -16,14 +16,6 @@ name: reference-implementation postgres
 # network namespace, so the cluster listens on the VM's own 127.0.0.1:55447;
 # the VM is disposable, which is what TEST_SANDBOX_PG_UNSAFE_HOST=1 accepts.
 
-env:
-  # onnxruntime-node's install script downloads the CUDA 12 provider binaries
-  # from nuget.org on linux/x64 even on CPU-only runners; that download is the
-  # ETIMEDOUT flake that fails `npm ci`. No job here requests the CUDA execution
-  # provider and the CPU binding ships in the package tarball, so skip it.
-  # scripts/ci-onnxruntime-install.test.ts guards this setting.
-  ONNXRUNTIME_NODE_INSTALL: "skip"
-
 on:
   schedule:
     - cron: "17 6 * * *"
@@ -73,7 +65,7 @@ jobs:
             run=true
           else
             changes="$(git diff --name-only HEAD^1 HEAD)"
-            if grep -qE '^(\.github/workflows/reference-implementation-postgres\.yml|reference-implementation/scripts/test-postgres-private\.sh|reference-implementation/scripts/test-sandboxed\.sh|scripts/test-sandbox/|scripts/ci/postgres-skip-gate)' <<<"$changes"; then
+            if grep -qE '^(\.github/(workflows/reference-implementation-postgres\.yml|actions/(reference-dependencies|pgvector-cache)/action\.yml)|reference-implementation/scripts/test-postgres-private\.sh|reference-implementation/scripts/test-sandboxed\.sh|scripts/test-sandbox/|scripts/ci/postgres-skip-gate)' <<<"$changes"; then
               run=true
             fi
           fi
@@ -109,27 +101,13 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24.22.1"
-          cache: npm
+          package-manager-cache: false
 
       - name: Install PostgreSQL server tools and pgvector
-        run: |
-          set -euo pipefail
-          major=$(ls /usr/lib/postgresql | sort -n | tail -1)
-          # The semantic tests need pgvector 0.8 or newer (hnsw.iterative_scan);
-          # the distribution archive ships an older one, so use the PGDG archive.
-          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
-          sudo apt-get install -y -qq "postgresql-${major}-pgvector"
-          dpkg-query -W "postgresql-${major}" "postgresql-${major}-pgvector"
-          echo "TEST_SANDBOX_PG=${major}" >> "$GITHUB_ENV"
+        uses: ./.github/actions/pgvector-cache
 
-      - name: Restore connector release archives
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .connector-release-cache
-          key: connector-release-archives-v2-${{ runner.os }}-${{ hashFiles('connectors/lock.json') }}
-
-      - name: Install dependencies
-        run: npm ci
+      - name: Install reference dependencies
+        uses: ./.github/actions/reference-dependencies
 
       # The browser tests launch Patchright's bundled Chromium, as the app does.
       - name: Install Patchright Chromium
