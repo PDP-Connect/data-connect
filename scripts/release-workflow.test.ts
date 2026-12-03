@@ -3,10 +3,10 @@
 import { execFileSync, spawnSync } from "node:child_process"
 import {
   existsSync,
-  mkdtempSync,
   mkdirSync,
-  readFileSync,
+  mkdtempSync,
   readdirSync,
+  readFileSync,
   readlinkSync,
   rmSync,
   symlinkSync,
@@ -604,6 +604,105 @@ describe("release workflow", () => {
     expect(workflow).not.toMatch(
       /updater|latest\.json|TAURI_SIGNING_PRIVATE_KEY/i
     )
+  })
+
+  it("restores dependency caches on every run and saves them only on pushes", () => {
+    const workflow = readReleaseWorkflow()
+    const { on } = load(workflow) as ReleaseWorkflow
+    const setupNode = readWorkflowStep(workflow, "Setup Node.js")
+    const restoreCaches = readWorkflowStep(
+      workflow,
+      "Restore dependency download caches"
+    )
+    const saveCaches = readWorkflowStep(
+      workflow,
+      "Save dependency download caches"
+    )
+    const cacheAction = readFileSync(
+      resolve(
+        process.cwd(),
+        ".github/actions/dependency-download-cache/action.yml"
+      ),
+      "utf8"
+    )
+    const rustCache = readWorkflowStep(
+      workflow,
+      "Cache Rust dependencies and build output"
+    )
+    const coreImageBuild = readWorkflowStep(
+      workflow,
+      "Build Core image without pushing"
+    )
+    const cacheActionPath =
+      ".github/actions/dependency-download-cache/action.yml"
+
+    expect(on.pull_request.paths).toContain(cacheActionPath)
+    expect(on.push.paths).toContain(cacheActionPath)
+    expect(setupNode).toContain(`architecture: \${{ matrix.node_arch }}`)
+    expect(setupNode).not.toContain("cache: npm")
+    expect(restoreCaches).toContain(
+      "uses: ./.github/actions/dependency-download-cache"
+    )
+    expect(saveCaches).toContain("if: github.event_name == 'push'")
+    expect(saveCaches).toContain("save: 'true'")
+    expect(cacheAction).toContain(
+      `node-cache-\${{ runner.os }}-\${{ steps.npm-settings.outputs.arch }}-npm-\${{ hashFiles('package-lock.json') }}`
+    )
+    expect(cacheAction).toContain(
+      `connector-release-archives-v2-\${{ runner.os }}-\${{ hashFiles('connectors/lock.json') }}`
+    )
+    // Every cache save in the shared action must carry its own push guard;
+    // one guarded step must not mask an unguarded one.
+    const cacheActionSteps = (
+      load(cacheAction) as {
+        runs: { steps: Array<{ name?: string; uses?: string; if?: string }> }
+      }
+    ).runs.steps
+    const cacheSaveSteps = cacheActionSteps.filter((step) =>
+      step.uses?.startsWith("actions/cache/save@")
+    )
+    expect(cacheSaveSteps.map((step) => step.name)).toEqual([
+      "Save npm downloads",
+      "Save connector release archives",
+    ])
+    for (const step of cacheSaveSteps) {
+      expect(step.if, step.name).toMatch(
+        /^github\.event_name == 'push' && inputs\.save == 'true' && /
+      )
+    }
+    // actions/cache (restore + post-job save) would write on pull requests.
+    expect(
+      cacheActionSteps.filter((step) => step.uses?.startsWith("actions/cache@"))
+    ).toEqual([])
+    expect(rustCache).toContain(
+      `save-if: \${{ github.event_name == 'push' }}`
+    )
+    expect(rustCache).toContain(
+      `cache-directories: \${{ matrix.os_family == 'windows' && env.CARGO_BUILD_BUILD_DIR || '' }}`
+    )
+    expect(coreImageBuild).toContain(
+      "github.event_name == 'push' && format('type=gha,mode=max,scope={0}', 'core') || ''"
+    )
+  })
+
+  it("puts Windows Cargo and npm caches on a Dev Drive", () => {
+    const workflow = readReleaseWorkflow()
+    const devDrive = readWorkflowStep(workflow, "Setup Windows Dev Drive")
+    const targetLink = readWorkflowStep(
+      workflow,
+      "Link Windows Cargo target to Dev Drive"
+    )
+
+    expect(devDrive).toContain(
+      "samypr100/setup-dev-drive@562171fe8df7401fdf582d766cd3b6ab80d5b1a0"
+    )
+    expect(devDrive).toContain("CARGO_HOME,{{ DEV_DRIVE }}\\cargo")
+    expect(devDrive).toContain("CARGO_TARGET_DIR,{{ DEV_DRIVE }}\\target")
+    expect(devDrive).toContain(
+      "CARGO_BUILD_BUILD_DIR,{{ DEV_DRIVE }}\\t"
+    )
+    expect(devDrive).toContain("NPM_CONFIG_CACHE,{{ DEV_DRIVE }}\\npm-cache")
+    expect(targetLink).toContain("New-Item -ItemType Junction")
   })
 
   it("does no macOS signing or notarization and has no Vana or Corsali release dependency", () => {
