@@ -56,12 +56,16 @@ function cookie(response: Response, name: string): string {
 
 async function csrf(url: string, path: string, cookieHeader = "") {
   const page = await fetch(`${url}${path}`, {
-    headers: cookieHeader ? { Cookie: cookieHeader } : {},
+    headers: {
+      Accept: "text/html",
+      ...(cookieHeader ? { Cookie: cookieHeader } : {}),
+    },
   })
   const html = await page.text()
   const token =
     html.match(/name="_csrf" value="([^"]+)"/)?.[1] ??
-    html.match(/name="csrfToken" value="([^"]+)"/)?.[1]
+    html.match(/name="csrfToken" value="([^"]+)"/)?.[1] ??
+    html.match(/name="csrf_token" value="([^"]+)"/)?.[1]
   expect(token, `CSRF form token exists at ${path}`).toBeTruthy()
   const csrfCookie =
     page.headers

@@ -35,10 +35,13 @@ export interface DeviceSilencePushDeps {
    * Resolves owner-facing display text for a connector. Only the connector's
    * display name is ever used, and only in the notification title.
    */
-  readonly connectorDisplayName: (connectorId: string) => Promise<string> | string;
+  readonly connectorDisplayName: (
+    connectorId: string,
+    ownerSubjectId: string,
+    connectionId: string
+  ) => Promise<string> | string;
   readonly log?: { warn?: (message: string) => void };
   readonly now?: () => Date;
-  readonly ownerSubjectId: unknown;
   /** Structural mirror of notification-policy's own unexported quiet window. */
   readonly quietWindow?: Parameters<typeof projectNotificationDelivery>[0] extends infer Args
     ? Args extends { quietWindow?: infer Window }
@@ -93,13 +96,17 @@ export async function notifyDeviceSilenceOpened(
     // means a failure takes the same path as a failed send: recorded, and
     // therefore retryable on the terms below rather than silently dropped.
     try {
-      const connectorDisplayName = await deps.connectorDisplayName(opened.connectorId);
+      const connectorDisplayName = await deps.connectorDisplayName(
+        opened.connectorId,
+        opened.ownerSubjectId,
+        opened.connectionId
+      );
       const fanout = await sendEscalationPush({
         ...(deps.config ? { config: deps.config } : {}),
         connectionUrl: `/sources/${encodeURIComponent(opened.connectionId)}`,
         connectorDisplayName,
         ...(deps.log ? { log: deps.log as never } : {}),
-        ownerSubjectId: deps.ownerSubjectId,
+        ownerSubjectId: opened.ownerSubjectId,
         // Reuses the existing closed reason enum rather than widening it. A
         // silent collector is precisely "the owner must do something before
         // collection resumes", which is what `needs_attention` already means to

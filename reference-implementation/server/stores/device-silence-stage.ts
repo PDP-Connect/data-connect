@@ -61,7 +61,6 @@
 
 import type { AttentionRecord } from "../../runtime/attention.ts";
 import { createAttention } from "../../runtime/attention.ts";
-import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../owner-auth.ts";
 import { getDefaultConnectorAttentionStore } from "./connector-attention-store.ts";
 import { makeDefaultAccountConnectorInstanceId } from "./connector-instance-store.ts";
 import { getDefaultDeviceExporterStore, type SilentSourceInstance } from "./device-exporter-store.ts";
@@ -100,6 +99,7 @@ export interface OpenedDeviceSilence {
   readonly attentionId: string;
   readonly connectionId: string;
   readonly connectorId: string;
+  readonly ownerSubjectId: string;
 }
 
 export interface DeviceSilenceStage {
@@ -125,10 +125,9 @@ export function deviceSilenceAttentionId(sourceInstanceId: string, lastHeartbeat
 
 function buildSilenceAttention(
   instance: SilentSourceInstance,
-  { connectorInstanceId, now }: { connectorInstanceId: string | undefined; now: string }
+  { connectorInstanceId, now }: { connectorInstanceId: string; now: string }
 ): AttentionRecord {
-  const connectionId =
-    connectorInstanceId ?? makeDefaultAccountConnectorInstanceId(OWNER_AUTH_DEFAULT_SUBJECT_ID, instance.connectorId);
+  const connectionId = connectorInstanceId;
   return createAttention({
     auto_detect: true,
     connection_id: connectionId,
@@ -176,10 +175,12 @@ export function createDeviceSilenceStage(
 
       const opened: OpenedDeviceSilence[] = [];
       for (const instance of silent) {
-        // Nullable for rows written before the column existed. Pass `undefined`
-        // so the store canonicalises it into the structured id the console reads
-        // by; substituting the connector id would be non-empty and defeat that.
-        const connectorInstanceId = instance.connectorInstanceId ?? undefined;
+        // Older rows have no instance id. Resolve them with this device's owner
+        // so both the durable attention record and its notification stay scoped.
+        const connectorInstanceId = instance.connectorInstanceId ?? makeDefaultAccountConnectorInstanceId(
+          instance.ownerSubjectId,
+          instance.connectorId
+        );
         const record = buildSilenceAttention(instance, { connectorInstanceId, now });
 
         // Conditional on the stored lifecycle, evaluated by the database in the
@@ -190,7 +191,7 @@ export function createDeviceSilenceStage(
         // insert of a brand-new row is unaffected; only an update is guarded.
         const written = await attentionStore.upsertAttention({
           connectorId: instance.connectorId,
-          ...(connectorInstanceId === undefined ? {} : { connectorInstanceId }),
+          connectorInstanceId,
           onlyIfLifecycleIn: ["open"],
           record,
         });
@@ -206,6 +207,7 @@ export function createDeviceSilenceStage(
           attentionId: record.id,
           connectionId: record.connection_id,
           connectorId: instance.connectorId,
+          ownerSubjectId: instance.ownerSubjectId,
         });
       }
 

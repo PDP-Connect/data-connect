@@ -9309,12 +9309,11 @@ export async function startServer(
     onDeviceSilenceOpened: async (result) => {
       await notifyDeviceSilenceOpened(result, {
         config: webPushConfig,
-        connectorDisplayName: async (connectorId) => {
-          const summary = await getConnectorSummaryForRoute(connectorId, controller);
+        connectorDisplayName: async (connectorId, ownerSubjectId, connectionId) => {
+          const summary = await getConnectorSummaryForRoute(connectionId, controller, { ownerSubjectId });
           return formatConnectionDisplayName(summary?.display_name, summary?.connector_display_name, connectorId);
         },
         log: logger as never,
-        ownerSubjectId: OWNER_AUTH_DEFAULT_SUBJECT_ID,
         store: webPushStore,
       });
     },

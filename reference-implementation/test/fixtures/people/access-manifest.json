@@ -914,11 +914,15 @@
 		},
 		"AS POST /_ref/cimd-client-documents": {
 			"class": "person",
-			"evidence": "read",
-			"note": "Client-identity documents are stored with no subject, so B's write shares one namespace with A's. Not probed.",
-			"result": "known_red",
-			"slice": "S2",
-			"readAuthority": "function"
+			"evidence": "isolation",
+			"reason": "Two signed-in people register the same app name with distinct callbacks. Both writes succeed, and each management list contains only its owner’s new document.",
+			"result": "green_guard",
+			"status": 201,
+			"readAuthority": "function",
+			"test": {
+				"file": "test/people-cimd-registration.test.ts",
+				"name": "client documents with the same app name are created for each signed-in person"
+			}
 		},
 		"AS POST /_ref/connections/:connectorInstanceId/abandon-enrollment": {
 			"evidence": "replayed",
@@ -1458,11 +1462,16 @@
 			"readAuthority": "pending:S2"
 		},
 		"AS POST /oauth/authorize/consent-challenges/:challenge/reject": {
-			"evidence": "read",
-			"note": "Challenge is bound to the default owner (P3 test). Read, not probed.",
-			"result": "known_red",
-			"slice": "S2",
-			"readAuthority": "pending:S2"
+			"class": "person",
+			"evidence": "isolation",
+			"reason": "A member can deny their own pending request and return to its registered app while the other person’s request stays pending. The existing P3 test separately checks ownership refusal.",
+			"result": "green_guard",
+			"status": 200,
+			"readAuthority": "pending:S2",
+			"test": {
+				"file": "test/people-consent-rejection.test.ts",
+				"name": "a member can deny their own request without changing another person's pending decision"
+			}
 		},
 		"AS POST /oauth/authorize/mcp-package": {
 			"class": "person",
@@ -4703,9 +4712,8 @@
 			"evidence": "read"
 		},
 		"job handle stopConnectorMaintenanceSweep": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Device-silence alerts use the default owner (P6 test).",
+			"result": "not_applicable",
+			"reason": "This handle stops the sweep and sends no person's data; P6 covers ownership of the alert the sweep produces.",
 			"evidence": "test",
 			"kind": "alert"
 		},
@@ -4776,9 +4784,8 @@
 		},
 		"job kind alert": {
 			"kind": "alert",
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Silent-collector alert goes to the default owner's subscriptions (P6 test).",
+			"result": "not_applicable",
+			"reason": "This is a job category, not a separate data-access operation; P6 tests that the produced alert uses its owner's connection and push subscriptions.",
 			"evidence": "test"
 		},
 		"job kind collector_upload": {
@@ -4824,9 +4831,8 @@
 			"evidence": "read"
 		},
 		"job timer server/index.ts#connectorMaintenanceSweepTimer": {
-			"result": "known_red",
-			"slice": "S2",
-			"note": "Runs the device-silence stage and sends its alerts to the default owner (P6 test).",
+			"result": "not_applicable",
+			"reason": "The timer only starts the sweep; P6 tests that the resulting alert uses its device owner's connection and push subscriptions.",
 			"evidence": "test",
 			"kind": "alert"
 		},

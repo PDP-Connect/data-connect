@@ -90,11 +90,10 @@
 			"status": "green_guard"
 		},
 		"P6-silent-collector-alert-goes-to-its-owner": {
-			"failsWith": "sent an alert to A's push subscription",
 			"file": "people-risk-push.test.ts",
-			"reason": "The device-silence callback passes OWNER_AUTH_DEFAULT_SUBJECT_ID to the push fan-out. B's silent collector alerts A's subscriptions.",
+			"reason": "The silence sweep carries the device owner through the alert, looks up the exact connection under that owner, and sends only to that person's push subscriptions.",
 			"slice": "S2",
-			"status": "known_red"
+			"status": "green_guard"
 		},
 		"P7-token-reveal-flow-is-private-to-the-person-who-started-it": {
 			"file": "people-risks.test.ts",
