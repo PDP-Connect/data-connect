@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { RecordRejectionReceiptPage, RunRecordOutcomes } from "../../lib/ref-client.ts";
-import { formatGapReason } from "../../lib/run-gaps.ts";
 
 function plural(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? "" : "s"}`;
@@ -50,8 +49,8 @@ export function RejectedRecordsSection({
                   <div className="pdpp-caption flex flex-wrap items-baseline gap-x-2 gap-y-1">
                     <span className="text-muted-foreground">stream</span>
                     <code>{receipt.stream}</code>
-                    <span className="text-muted-foreground">reason</span>
-                    <code>{formatGapReason(receipt.reasonCode)}</code>
+                    <span className="text-muted-foreground">Code:</span>
+                    <code>{receipt.reasonCode}</code>
                     {receipt.firstInputIndex === null ? null : (
                       <>
                         <span className="text-muted-foreground">position in batch</span>

@@ -39,7 +39,7 @@ test("shows the server's rejected total and each receipt's stream and reason", (
   assert.match(html, /permanently rejected 2 records in this run/);
   assert.match(html, /<code>messages<\/code>/);
   assert.match(html, /<code>threads<\/code>/);
-  assert.match(html, /<code>schema violation<\/code>/);
+  assert.match(html, /<code>schema_violation<\/code>/);
   assert.doesNotMatch(html, /Unaccounted records/);
   assert.doesNotMatch(html, /show more/);
 });

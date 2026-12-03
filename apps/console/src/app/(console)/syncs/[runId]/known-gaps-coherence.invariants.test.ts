@@ -56,7 +56,7 @@ test("the no-missing-sources claim is gated on nothing being silently skipped", 
   const src = await readFile(PAGE_FILE, "utf8");
   assert.match(
     src,
-    /if \(skipped\.count === 0\) \{\s*return \(\s*<p[^>]*>\s*This run reported no missing sources\./,
+    /if \(skipped\.count === 0\) \{\s*return \(\s*<p[^>]*>\s*This sync reported no missing sources\./,
     "an all-clear must not render while there were skips"
   );
 });

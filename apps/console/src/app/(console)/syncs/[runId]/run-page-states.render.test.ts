@@ -387,7 +387,7 @@ for (const name of Object.keys(scenarios)) {
     assert.deepEqual(hits, [], `${name} shows ${hits.join(", ")} outside Details:\n${visible}`);
     // The technical facts are folded, not removed.
     assert.match(details, /Timeline/);
-    assert.match(details, /Reference CLI/);
+    assert.match(details, /Command line/);
   });
 }
 
