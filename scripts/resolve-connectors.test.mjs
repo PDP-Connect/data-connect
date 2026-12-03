@@ -28,6 +28,7 @@ import {
   authorOciProfile,
   checkInstalledLock,
   createReleaseAssetRetryFetch,
+  forceLocalArchivePathsForGnuTar,
   createRetryingReleaseFetch,
   urlForLog,
   installConnectorsAtomically,
@@ -1834,4 +1835,38 @@ describe("connector publication recovery", () => {
         })
     )
   }
+})
+
+describe("forceLocalArchivePathsForGnuTar", () => {
+  const gnu = () => "tar (GNU tar) 1.35\n"
+  const bsd = () => "bsdtar 3.7.4 - libarchive 3.7.4\n"
+
+  it("adds --force-local on Windows when the tar in use is GNU tar", () => {
+    const env = {}
+    expect(forceLocalArchivePathsForGnuTar({ platform: "win32", env, tarVersion: gnu })).toBe(true)
+    expect(env.TAR_OPTIONS).toBe("--force-local")
+  })
+
+  it("keeps the caller's own TAR_OPTIONS and does not add the option twice", () => {
+    const env = { TAR_OPTIONS: "--no-same-owner" }
+    forceLocalArchivePathsForGnuTar({ platform: "win32", env, tarVersion: gnu })
+    expect(env.TAR_OPTIONS).toBe("--no-same-owner --force-local")
+    expect(forceLocalArchivePathsForGnuTar({ platform: "win32", env, tarVersion: gnu })).toBe(false)
+    expect(env.TAR_OPTIONS).toBe("--no-same-owner --force-local")
+  })
+
+  it("leaves bsdtar alone, because bsdtar rejects the option", () => {
+    const env = {}
+    expect(forceLocalArchivePathsForGnuTar({ platform: "win32", env, tarVersion: bsd })).toBe(false)
+    expect(env.TAR_OPTIONS).toBeUndefined()
+  })
+
+  it("does nothing off Windows, or when tar cannot be run", () => {
+    const env = {}
+    expect(forceLocalArchivePathsForGnuTar({ platform: "linux", env, tarVersion: gnu })).toBe(false)
+    expect(
+      forceLocalArchivePathsForGnuTar({ platform: "win32", env, tarVersion: () => { throw new Error("ENOENT") } })
+    ).toBe(false)
+    expect(env.TAR_OPTIONS).toBeUndefined()
+  })
 })
