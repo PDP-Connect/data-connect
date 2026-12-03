@@ -3,7 +3,7 @@
 		"sign-out-removes-this-browsers-push-registration": {
 			"failsWith": "sign-out left this browser's push registration active",
 			"file": "people-risks.test.ts",
-			"reason": "Sign-out does not receive the browser's push endpoint and leaves that person's registration active for the browser. The sign-out page must tell the server which endpoint this browser holds, and the service worker should drop a payload not addressed to the person currently signed in.",
+			"reason": "The browser sign-out form sends only CSRF and leaves the signed-out person\u2019s push registration active. This test posts exactly what the form posts today, so it turns green only when the server drops that browser\u2019s registration on a CSRF-only sign-out; if the fix changes what the form sends, change this test with it.",
 			"slice": "S5",
 			"status": "known_red"
 		},
@@ -79,7 +79,7 @@
 		"P3-authorize-picker-offers-only-the-signed-in-persons-connections": {
 			"failsWith": "B's picker or approval crossed people",
 			"file": "people-risks.test.ts",
-			"reason": "The MCP authorize adapter reads req.ownerAuth, which cookie sessions do not set, and falls back to the default owner. B's picker lists A's connection.",
+			"reason": "Hosted approval can use another person\u2019s challenge or records after the signed-in person changes.",
 			"slice": "S2",
 			"status": "known_red"
 		},
@@ -177,6 +177,20 @@
 			"failsWith": "hybrid search used another person's bearer",
 			"file": "people-risks.test.ts",
 			"reason": "The console hybrid search transport can send a bearer cached for another person.",
+			"slice": "S2",
+			"status": "known_red"
+		},
+		"hosted-open-mode-uses-the-only-active-person": {
+			"failsWith": "hosted picker omitted the custom sole owner's connection",
+			"file": "people-read-open-mode.test.ts",
+			"reason": "The hosted picker falls back to owner_local instead of the sole active person.",
+			"slice": "S2",
+			"status": "known_red"
+		},
+		"hosted-open-mode-refuses-ambiguous-people": {
+			"failsWith": "hosted picker admitted ambiguous open mode",
+			"file": "people-read-open-mode.test.ts",
+			"reason": "The hosted picker falls back to owner_local when sign-in is off and multiple people are active.",
 			"slice": "S2",
 			"status": "known_red"
 		},

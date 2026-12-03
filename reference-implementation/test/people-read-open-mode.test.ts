@@ -16,6 +16,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 
+import { peopleTest, registerCompletenessCheck } from "./helpers/people/known-red.ts";
+import { computeHostedMcpDecisionDigest, type HostedMcpConsentChallengeModel } from "../server/routes/as-consent-ui-helpers.ts";
 import { registerConnector } from "../server/auth.ts";
 import { closeDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
@@ -25,6 +27,7 @@ import {
 	initPostgresStorage,
 } from "../server/postgres-storage.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
+import { createConsentChallengeStore } from "../server/stores/consent-challenge-store.ts";
 import { createPeopleStore, sqlAll } from "../server/stores/people-store.ts";
 import {
 	closeTestServer,
@@ -57,13 +60,14 @@ after(async () => {
 	await rm(dataDir, { force: true, recursive: true });
 });
 
-async function open(): Promise<TestServer> {
+async function open(ownerSubjectId = FIRST): Promise<TestServer> {
 	return startServer({
 		asPort: 0,
 		autoEnrollEligibleSchedules: false,
 		...(postgresUrl ? { databaseUrl: postgresUrl } : {}),
 		dbPath: ":memory:",
 		ownerAuthPassword: "",
+		ownerAuthSubjectId: ownerSubjectId,
 		quiet: true,
 		rsPort: 0,
 		startClientEventDeliveryWorker: false,
@@ -227,3 +231,141 @@ test("a posture that forbids an open owner surface refuses before the read autho
 		else process.env.PDPP_OWNER_AUTH_REQUIRED = before;
 	}
 });
+
+// Hosted approvals must resolve open-mode identity by the same rule as reads.
+async function hostedPicker(server: TestServer) {
+	const base = `http://localhost:${server.asPort}`;
+	const registered = await fetch(`${base}/oauth/register`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({
+		application_type: "web", client_name: "Open mode test", grant_types: ["authorization_code"], redirect_uris: ["https://client.example.test/cb"], response_types: ["code"], token_endpoint_auth_method: "none",
+	}) });
+	assert.equal(registered.status, 201, "control: client registration succeeds");
+	const { client_id } = await registered.json() as { client_id: string };
+	const query = new URLSearchParams({ client_id, redirect_uri: "https://client.example.test/cb", response_type: "code", code_challenge_method: "S256", code_challenge: "a".repeat(43) });
+	const authorize = await fetch(`${base}/oauth/authorize?${query}`, { redirect: "manual" });
+	const challenge = new URL(authorize.headers.get("location") ?? "", base).searchParams.get("challenge");
+	if (!challenge) return { status: authorize.status, text: await authorize.text() };
+	const response = await fetch(`${base}/oauth/authorize/consent-challenges/${challenge}`, { headers: { Accept: "application/json" }, redirect: "manual" });
+	return { status: response.status, text: await response.text(), challenge, clientId: client_id };
+}
+
+async function acceptHostedPicker(server: TestServer, picker: Awaited<ReturnType<typeof hostedPicker>>) {
+	if (!("challenge" in picker) || !picker.challenge || picker.status !== 200) return null;
+	const model = JSON.parse(picker.text) as HostedMcpConsentChallengeModel;
+	if (!model.sources.length) return null;
+	const decision_digest = computeHostedMcpDecisionDigest({ accessMode: "continuous", clientId: picker.clientId, grantExpiry: model.grantExpiry.defaultId, sources: model.sources.map((source) => ({ sourceKey: source.id, streamNames: source.streams.map((stream) => stream.name).sort() })) });
+	const response = await fetch(`http://localhost:${server.asPort}/oauth/authorize/consent-challenges/${picker.challenge}/accept`, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify({ access_mode: "continuous", grant_expiry: model.grantExpiry.defaultId, review_digest: model.reviewDigest, decision_digest, source_id: model.sources.map((source) => source.id), stream: model.sources.flatMap((source) => source.streams.map((stream) => stream.id)) }) });
+	return response.status;
+}
+
+// SQLite starts each server on a fresh in-memory database; PostgreSQL keeps one
+// database for the whole file. A second person left active (with a password)
+// by an earlier test would turn owner auth on at the next start, so retire
+// them before a test that needs an install with sign-in off.
+async function startWithSignInOff(): Promise<TestServer> {
+	if (postgresUrl) await sqlAll("UPDATE people SET removed_at = ? WHERE subject_id = ? AND removed_at IS NULL RETURNING subject_id", [1, SECOND]);
+	return open();
+}
+
+peopleTest("hosted-open-mode-uses-the-only-active-person", async () => {
+	const server = await startWithSignInOff();
+	const customExists = await createPeopleStore().findBySubject("owner_custom");
+	if (!customExists) {
+		await createPeopleStore().createPerson({ isAdmin: false, name: "Custom", signInName: "custom", subjectId: "owner_custom", verifier: await createOwnerPasswordVerifier("people-custom-owner-password") });
+	}
+	const first = await sqlAll<{ removed_at: string | number | null }>("SELECT removed_at FROM people WHERE subject_id = ?", [FIRST]);
+	const second = await sqlAll<{ removed_at: string | number | null }>("SELECT removed_at FROM people WHERE subject_id = ?", [SECOND]);
+	if (first.length > 0) await sqlAll("UPDATE people SET removed_at = ? WHERE subject_id = ? RETURNING subject_id", [1, FIRST]);
+	if (second.length > 0) await sqlAll("UPDATE people SET removed_at = ? WHERE subject_id = ? RETURNING subject_id", [1, SECOND]);
+	try {
+		await connectionFor("owner_custom", "cin_open_custom");
+		await connectionFor("owner_local", "cin_open_wrong_owner");
+		const own = await list(server);
+		assert.equal(own.status, 200, "control: custom sole owner can read their connections");
+		assert.ok(own.text.includes("cin_open_custom"), "control: custom owner's connection exists");
+		const picker = await hostedPicker(server);
+		assert.equal(picker.status, 200, "control: open-mode picker is reachable");
+		const accepted = await acceptHostedPicker(server, picker);
+		assert.ok(picker.text.includes("cin_open_custom") && !picker.text.includes("cin_open_wrong_owner"), `hosted picker omitted the custom sole owner's connection (approval ${accepted})`);
+		// Only reachable once the picker is right: the approval itself must also go through for this person.
+		assert.equal(accepted, 200, `hosted picker omitted the custom sole owner's connection: approval was ${accepted}, not 200`);
+	} finally {
+		await closeTestServer(server);
+		if (first.length > 0) await sqlAll("UPDATE people SET removed_at = ? WHERE subject_id = ? RETURNING subject_id", [first[0]!.removed_at ?? null, FIRST]);
+		if (second.length > 0) await sqlAll("UPDATE people SET removed_at = ? WHERE subject_id = ? RETURNING subject_id", [second[0]!.removed_at ?? null, SECOND]);
+		if (!customExists) await sqlAll("UPDATE people SET removed_at = ? WHERE subject_id = ? RETURNING subject_id", [1, "owner_custom"]);
+	}
+});
+
+peopleTest("hosted-open-mode-refuses-ambiguous-people", async () => {
+	const first = FIRST;
+	const server = await startWithSignInOff();
+	const second = await sqlAll<{ removed_at: string | number | null }>("SELECT removed_at FROM people WHERE subject_id = ?", [SECOND]);
+	if (!(await createPeopleStore().findBySubject(SECOND))) {
+		await createPeopleStore().createPerson({ isAdmin: false, name: "Second", signInName: "second", subjectId: SECOND, verifier: await createOwnerPasswordVerifier("people-open-second-password") });
+	}
+	// Start with one active person so the control below is unambiguous, then make it two.
+	await sqlAll("UPDATE people SET removed_at = ? WHERE subject_id = ? RETURNING subject_id", [1, SECOND]);
+	try {
+		await connectionFor(first, "cin_hosted_first");
+		await connectionFor(SECOND, "cin_hosted_second");
+		// Control: with one active person the same picker path answers, so a refusal below is about ambiguity, not a broken route.
+		const control = await hostedPicker(server);
+		assert.equal(control.status, 200, "control: the hosted picker answers for the install's only person");
+		assert.ok(control.text.includes("cin_hosted_first"), "control: the only person's connection is offered");
+		await sqlAll("UPDATE people SET removed_at = ? WHERE subject_id = ? RETURNING subject_id", [null, SECOND]);
+		assert.equal((await list(server)).status, 401, "control: ordinary reads refuse ambiguous open mode");
+		const picker = await hostedPicker(server);
+		const accepted = await acceptHostedPicker(server, picker);
+		// The picker itself must refuse; the decision handler's own refusal is pinned separately below.
+		assert.ok([401, 403, 404].includes(picker.status) && accepted !== 200, `hosted picker admitted ambiguous open mode (picker ${picker.status}, approval ${accepted})`);
+		assert.ok(!picker.text.includes("cin_hosted_first") && !picker.text.includes("cin_hosted_second"), "hosted picker admitted ambiguous open mode: it exposed a person's connection");
+	} finally {
+		await closeTestServer(server);
+		if (second.length > 0) await sqlAll("UPDATE people SET removed_at = ? WHERE subject_id = ? RETURNING subject_id", [second[0]!.removed_at ?? null, SECOND]);
+	}
+});
+// The decision handler (the accept POST) must refuse on its own, without the
+// picker: a challenge parked for another person is not found by the request's
+// identity, so nothing is decided or issued for it.
+async function parkChallenge(ownerSubjectId: string, id: string): Promise<void> {
+	await createConsentChallengeStore().create({
+		authorizeParams: { client_id: "direct-decision-client", redirect_uri: "https://client.example.test/cb", response_type: "code" },
+		client: { application_type: "web", client_id: "direct-decision-client", client_name: "Direct decision test", grant_types: ["authorization_code"], redirect_uris: ["https://client.example.test/cb"], response_types: ["code"], token_endpoint_auth_method: "none" },
+		createdAt: Date.now(),
+		expiresAt: Date.now() + 10 * 60_000,
+		id,
+		ownerSubjectId,
+		renderModelInputs: {},
+	});
+}
+
+test("the decision handler refuses another person's challenge without the picker", async () => {
+	const second = await sqlAll<{ removed_at: string | number | null }>(
+		"SELECT removed_at FROM people WHERE subject_id = ?",
+		[SECOND],
+	);
+	const secondRemovedAt = second[0]?.removed_at;
+	if (second.length > 0) {
+		await sqlAll("UPDATE people SET removed_at = ? WHERE subject_id = ? RETURNING subject_id", [1, SECOND]);
+	}
+	const server = await open();
+	try {
+		await connectionFor(FIRST, "cin_direct_first");
+		await parkChallenge(FIRST, "cc_direct_own");
+		await parkChallenge(SECOND, "cc_direct_other");
+		const decide = (challenge: string) => fetch(`http://localhost:${server.asPort}/oauth/authorize/consent-challenges/${challenge}/accept`, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify({}), redirect: "manual" });
+		const own = await decide("cc_direct_own");
+		const ownText = await own.text();
+		assert.notEqual(own.status, 404, `control: the request's own challenge reaches the decision, got ${own.status} ${ownText}`);
+		const other = await decide("cc_direct_other");
+		const otherText = await other.text();
+		assert.equal(other.status, 404, `the decision handler admitted another person's challenge (${other.status}: ${otherText})`);
+		assert.ok(!otherText.includes("redirect_url") && !otherText.includes("code="), "a refused decision issued no redirect, code or token");
+		assert.ok(await createConsentChallengeStore().readPending("cc_direct_other", SECOND), "the refused challenge is still pending for its own person, not consumed");
+	} finally {
+		await closeTestServer(server);
+		if (second.length > 0) await sqlAll("UPDATE people SET removed_at = ? WHERE subject_id = ? RETURNING subject_id", [secondRemovedAt ?? null, SECOND]);
+	}
+});
+
+registerCompletenessCheck("people-read-open-mode.test.ts");
