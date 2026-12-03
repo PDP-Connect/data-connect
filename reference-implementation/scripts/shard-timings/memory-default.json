@@ -1034,7 +1034,6 @@
   "test/rs-explore-timeline-vs-records-list-parity.test.ts": [3.5,4.6],
   "test/rs-explore-upcoming-concurrency.test.ts": [1.2,1.5],
   "test/rs-explore-upcoming-reachability.test.ts": [2.5,2.8],
-  "test/rs-hosted-mcp-internal-base.test.ts": [0.8],
   "test/rs-ingest-concurrent-responsiveness.test.ts": [17,9.4],
   "test/rs-ingest-systemic-failure-contract.test.ts": [2,1.6],
   "test/rs-ingest-systemic-failure-redaction.test.ts": [3.2,4.7],

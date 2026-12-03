@@ -4,9 +4,21 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { parseShardTimings } from "./run-tests-shard.ts";
-import { formatShardTimings, mergeRunTimings, parseShardJobLog, predictShardSeconds } from "./update-shard-timings.ts";
+import {
+  formatShardTimings,
+  mergeRunTimings,
+  parseShardJobLog,
+  predictShardSeconds,
+  validateRunFileTimings,
+} from "./update-shard-timings.ts";
 
 const stamp = "2026-12-03T17:35:47.7674355Z";
+const INVALID_TIMING_JSON = /PDPP_TEST_FILE_TIMING entry is not valid JSON/;
+const INVALID_TIMING_DURATION = /PDPP_TEST_FILE_TIMING for "test\/a\.test\.ts" has an invalid duration in milliseconds/;
+const MISSING_TIMING_ERROR = /run missing: missing timings for 1 test file\(s\): b\.test\.ts/;
+const DUPLICATE_TIMING_ERROR = /run duplicate: duplicate timing for test file "a\.test\.ts"/;
+const INVALID_DURATION_ERROR =
+  /run nan: invalid duration for test file "a\.test\.ts"; expected finite non-negative seconds/;
 
 test("a shard log yields seconds for each file with a header and a timing line", () => {
   const log = [
@@ -18,7 +30,6 @@ test("a shard log yields seconds for each file with a header and a timing line",
     `${stamp} ==> test/b.test.ts`,
     `${stamp} PDPP_TEST_FILE_TIMING {"file":"test/b.test.ts","ms":500}`,
     `${stamp} PDPP_TEST_FILE_TIMING {"file":"test/no-header.test.ts","ms":9000}`,
-    `${stamp} PDPP_TEST_FILE_TIMING {"file":"test/bad.test.ts","ms":"slow"}`,
     `\u001b[32m${stamp} ==> test/color.test.ts\u001b[0m`,
     `\u001b[32m${stamp} PDPP_TEST_FILE_TIMING {"file":"test/color.test.ts","ms":750}\u001b[0m`,
   ].join("\n");
@@ -31,6 +42,68 @@ test("a shard log yields seconds for each file with a header and a timing line",
       ["test/b.test.ts", 0.5],
       ["test/color.test.ts", 0.75],
     ]
+  );
+});
+
+test("non-finite and negative per-file durations fail with a clear message", () => {
+  assert.throws(
+    () => parseShardJobLog(`${stamp} PDPP_TEST_FILE_TIMING {"file":"test/a.test.ts","ms":NaN}`),
+    INVALID_TIMING_JSON
+  );
+  for (const milliseconds of ["1e999", "-1", '"slow"']) {
+    assert.throws(
+      () => parseShardJobLog(`${stamp} PDPP_TEST_FILE_TIMING {"file":"test/a.test.ts","ms":${milliseconds}}`),
+      INVALID_TIMING_DURATION
+    );
+  }
+});
+
+test("run timings fail when a discovered file is missing", () => {
+  assert.throws(
+    () => validateRunFileTimings(["a.test.ts", "b.test.ts"], [new Map([["a.test.ts", 1]])], "missing"),
+    MISSING_TIMING_ERROR
+  );
+});
+
+test("run timings fail when a file is observed in more than one shard", () => {
+  const duplicateShardTimings = [new Map([["a.test.ts", 1]]), new Map([["a.test.ts", 2]])];
+  assert.throws(
+    () => validateRunFileTimings(["a.test.ts"], duplicateShardTimings, "duplicate"),
+    DUPLICATE_TIMING_ERROR
+  );
+});
+
+test("a shard log fails when it runs the same file twice", () => {
+  const log = [
+    `${stamp} ==> test/a.test.ts`,
+    `${stamp} PDPP_TEST_FILE_TIMING {"file":"test/a.test.ts","ms":10}`,
+    `${stamp} ==> test/a.test.ts`,
+    `${stamp} PDPP_TEST_FILE_TIMING {"file":"test/a.test.ts","ms":20}`,
+  ].join("\n");
+  assert.throws(() => parseShardJobLog(log), /shard log runs test file "test\/a\.test\.ts" more than once/);
+});
+
+test("run timings fail on a file the runner did not discover", () => {
+  assert.throws(
+    () =>
+      validateRunFileTimings(
+        ["a.test.ts"],
+        [
+          new Map([
+            ["a.test.ts", 1],
+            ["gone.test.ts", 2],
+          ]),
+        ],
+        "unexpected"
+      ),
+    /run unexpected: unexpected timing for test file "gone\.test\.ts"/
+  );
+});
+
+test("run timings fail when a duration is NaN", () => {
+  assert.throws(
+    () => validateRunFileTimings(["a.test.ts"], [new Map([["a.test.ts", Number.NaN]])], "nan"),
+    INVALID_DURATION_ERROR
   );
 });
 

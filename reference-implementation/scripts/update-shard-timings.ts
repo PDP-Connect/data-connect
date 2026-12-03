@@ -13,9 +13,10 @@
 
 import { execFile } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
-import { resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { discoverSelectedTestFiles } from "./run-tests-discovery.ts";
 import {
   medianOf,
   parseShardTimingHistory,
@@ -28,6 +29,8 @@ import { compareStrings } from "./test-accounting/inventory.ts";
 
 const execFileAsync = promisify(execFile);
 const DEFAULT_REPO = "PDP-Connect/data-connect";
+const REFERENCE_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
+const TEST_DIRECTORY = join(REFERENCE_ROOT, "test");
 const TIMING_HISTORY_LIMIT = 5;
 const TIMING_LINE = /PDPP_TEST_FILE_TIMING (\{.*\})\s*$/;
 const HEADER_LINE = /(?:^|Z )==> (\S+)\s*$/;
@@ -44,11 +47,30 @@ export interface ShardJobTimings {
   workers: number | undefined;
 }
 
+function parseTimingEntry(payload: string): { file: string; milliseconds: number } {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(payload);
+  } catch (error) {
+    throw new Error("PDPP_TEST_FILE_TIMING entry is not valid JSON", { cause: error });
+  }
+  const { file, ms } = (parsed ?? {}) as { file?: unknown; ms?: unknown };
+  if (typeof file !== "string") {
+    throw new Error("PDPP_TEST_FILE_TIMING entry must name a file");
+  }
+  if (typeof ms !== "number" || !Number.isFinite(ms) || ms < 0) {
+    throw new Error(`PDPP_TEST_FILE_TIMING for ${JSON.stringify(file)} has an invalid duration in milliseconds`);
+  }
+  return { file, milliseconds: ms };
+}
+
 /**
  * Read one shard job's log. A test file may itself start a runner whose lines
  * land in the outer file's output, so only a file that also has a `==>` header
  * counts, and when a file has several timing lines the last wins: the outer
- * runner prints its line after the file's whole output.
+ * runner prints its line after the file's whole output. A file with more than
+ * one `==>` header ran more than once in this shard, which a timing run must
+ * not hide, so it fails.
  */
 export function parseShardJobLog(log: string): ShardJobTimings {
   const headers = new Set<string>();
@@ -57,16 +79,17 @@ export function parseShardJobLog(log: string): ShardJobTimings {
   for (const line of log.replace(ANSI_ESCAPE, "").split("\n")) {
     const timing = TIMING_LINE.exec(line);
     if (timing) {
-      const parsed: unknown = JSON.parse(timing[1] as string);
-      const { file, ms } = (parsed ?? {}) as { file?: unknown; ms?: unknown };
-      if (typeof file === "string" && typeof ms === "number" && Number.isFinite(ms) && ms >= 0) {
-        milliseconds.set(file, ms);
-      }
+      const { file, milliseconds: ms } = parseTimingEntry(timing[1] as string);
+      milliseconds.set(file, ms);
       continue;
     }
     const header = HEADER_LINE.exec(line);
     if (header) {
-      headers.add(header[1] as string);
+      const file = header[1] as string;
+      if (headers.has(file)) {
+        throw new Error(`shard log runs test file ${JSON.stringify(file)} more than once`);
+      }
+      headers.add(file);
       continue;
     }
     const workerLine = WORKERS_LINE.exec(line);
@@ -82,6 +105,42 @@ export function parseShardJobLog(log: string): ShardJobTimings {
     }
   }
   return { seconds, workers };
+}
+
+/** A successful run must time every discovered file once, with a valid duration. */
+export function validateRunFileTimings(
+  expectedFiles: readonly string[],
+  shardTimings: readonly ReadonlyMap<string, number>[],
+  runId: string
+): Map<string, number> {
+  const expected = new Set(expectedFiles);
+  if (expected.size !== expectedFiles.length) {
+    throw new Error(`run ${runId}: discovered test-file list contains duplicate paths`);
+  }
+
+  const timings = new Map<string, number>();
+  for (const shard of shardTimings) {
+    for (const [file, seconds] of shard) {
+      if (typeof seconds !== "number" || !Number.isFinite(seconds) || seconds < 0) {
+        throw new Error(
+          `run ${runId}: invalid duration for test file ${JSON.stringify(file)}; expected finite non-negative seconds`
+        );
+      }
+      if (!expected.has(file)) {
+        throw new Error(`run ${runId}: unexpected timing for test file ${JSON.stringify(file)}`);
+      }
+      if (timings.has(file)) {
+        throw new Error(`run ${runId}: duplicate timing for test file ${JSON.stringify(file)}`);
+      }
+      timings.set(file, seconds);
+    }
+  }
+
+  const missing = expectedFiles.filter((file) => !timings.has(file));
+  if (missing.length > 0) {
+    throw new Error(`run ${runId}: missing timings for ${missing.length} test file(s): ${missing.join(", ")}`);
+  }
+  return timings;
 }
 
 /** Keep the last five measurements for each currently observed file. */
@@ -217,11 +276,15 @@ interface RunTimingObservation {
   workers: number;
 }
 
-async function readRunTimings(repo: string, runId: string): Promise<RunTimingObservation | undefined> {
+async function readRunTimings(
+  repo: string,
+  runId: string,
+  expectedFiles: readonly string[]
+): Promise<RunTimingObservation | undefined> {
   const jobs = await shardJobs(repo, runId);
   const firstJob = jobs[0] as ShardJob;
   const { profile } = firstJob;
-  const timings = new Map<string, number>();
+  const shardTimings: Map<string, number>[] = [];
   const shardsWithoutTimings: number[] = [];
   let workers = 0;
   const observedJobs = await Promise.all(
@@ -235,9 +298,7 @@ async function readRunTimings(repo: string, runId: string): Promise<RunTimingObs
       shardsWithoutTimings.push(job.index);
       continue;
     }
-    for (const [file, seconds] of parsed.seconds) {
-      timings.set(file, seconds);
-    }
+    shardTimings.push(parsed.seconds);
     workers = parsed.workers ?? workers;
   }
   if (shardsWithoutTimings.length === jobs.length) {
@@ -247,6 +308,7 @@ async function readRunTimings(repo: string, runId: string): Promise<RunTimingObs
   if (shardsWithoutTimings.length > 0) {
     throw new Error(`run ${runId}: shards ${shardsWithoutTimings.join(",")} have no PDPP_TEST_FILE_TIMING lines`);
   }
+  const timings = validateRunFileTimings(expectedFiles, shardTimings, runId);
   return { profile, shards: jobs.length, timings, workers };
 }
 
@@ -268,8 +330,9 @@ async function writeProfileTimings(profile: string, runs: ProfileTimingRuns): Pr
 
 async function main(argv: string[]): Promise<void> {
   const { runIds, repo } = parseArguments(argv);
+  const expectedFiles = await discoverSelectedTestFiles(REFERENCE_ROOT, TEST_DIRECTORY, undefined);
   const runsByProfile = new Map<ShardJob["profile"], ProfileTimingRuns>();
-  const observations = await Promise.all(runIds.map((runId) => readRunTimings(repo, runId)));
+  const observations = await Promise.all(runIds.map((runId) => readRunTimings(repo, runId, expectedFiles)));
   for (const observation of observations) {
     if (!observation) {
       continue;
