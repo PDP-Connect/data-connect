@@ -45,6 +45,16 @@ jobs:
           echo "--- flag"; tar --force-local -tzf "$W" && echo OK || echo FAIL
           echo "--- node execFileSync with process.env.TAR_OPTIONS"
           node -e 'const {execFileSync}=require("child_process");process.env.TAR_OPTIONS="--force-local";try{console.log(execFileSync("tar",["-tzf",process.argv[1]],{encoding:"utf8"}))}catch(e){console.log("FAIL",String(e.stderr||e.message))}' "$W"
+          echo "--- replica of the fix"
+          cat > replica.mjs <<'EOT'
+          import { execFileSync } from "node:child_process"
+          console.log("platform:", process.platform)
+          let version
+          try { version = execFileSync("tar", ["--version"], { encoding: "utf8" }); console.log("version ok:", JSON.stringify(version.split("\n")[0])) } catch (e) { console.log("version threw:", e.message) }
+          console.log("gnu?", /GNU tar/.test(version ?? ""))
+          console.log("opts before:", JSON.stringify(process.env.TAR_OPTIONS), "split:", JSON.stringify((process.env.TAR_OPTIONS ?? "").split(/\s+/)))
+          EOT
+          node replica.mjs
           echo "--- node execFileSync, cmd.exe PATH order"; cmd.exe /c "where tar"
       # Keep files byte-for-byte as committed: tests hash profile files and parse docs, and the
       # Windows default (autocrlf=true) rewrites line endings on checkout.
