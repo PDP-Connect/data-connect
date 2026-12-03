@@ -4,6 +4,10 @@ env:
   # Same switch as the Linux lane (local-collector-pack-install-run.yml): skip onnxruntime-node's CUDA download during
   # `npm ci`. scripts/ci-onnxruntime-install.test.ts guards this setting.
   ONNXRUNTIME_NODE_INSTALL: "skip"
+  # Existing switch in scripts/resolve-connectors.js. The root postinstall's connector fetch runs
+  # `tar -tzf C:\...` and fails on Windows (GNU tar reads "C:" as a remote host). Known Windows
+  # defect, reported on PR #1067; not fixed here. The local-collector tests do not use the fetched bundle.
+  SKIP_CONNECTOR_FETCH: "1"
 
 on:
   pull_request:
