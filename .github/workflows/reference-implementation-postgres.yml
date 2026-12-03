@@ -79,14 +79,22 @@ jobs:
           fi
           echo "run=${run}" >> "$GITHUB_OUTPUT"
 
-  test-postgres:
-    name: test reference implementation (postgres)
+  # The suite is split into PDPP_TEST_SHARD_COUNT slices of the runner's file
+  # list (scripts/run-tests-shard.ts), each on its own runner with its own
+  # disposable cluster, so the lane's wall time is that of one slice. Keep the
+  # matrix and PDPP_TEST_SHARD_COUNT the same length.
+  test-postgres-shard:
+    name: test reference implementation (postgres) shard ${{ matrix.shard }}
     needs: gate
     if: needs.gate.outputs.run == 'true'
     # Pinned to 24.04: Patchright publishes no Chromium build for 26.04, which
     # ubuntu-latest now resolves to. Return to ubuntu-latest once it does.
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -146,6 +154,9 @@ jobs:
           # repair case that prints nothing for about 100 s on a fast host; the
           # default 120 s idle watchdog killed it on the hosted runner.
           PDPP_TEST_FILE_TIMEOUT_MS: "300000"
+          PDPP_TEST_SHARD_INDEX: ${{ matrix.shard }}
+          PDPP_TEST_SHARD_COUNT: "4"
+          PDPP_TEST_SHARD_RECEIPT: ${{ runner.temp }}/postgres-test-shard-${{ matrix.shard }}.json
         run: |
           set -euo pipefail
           rm -f "${RUNNER_TEMP}/postgres-lane.success"
@@ -158,3 +169,29 @@ jobs:
       - name: Report skipped tests
         if: always()
         run: bash scripts/ci/postgres-skip-gate.sh "${RUNNER_TEMP}/postgres-lane.log" "${RUNNER_TEMP}/postgres-lane.success" >> "$GITHUB_STEP_SUMMARY"
+
+  # One check for the lane, whatever the shard count: the name a branch rule
+  # would require. A skipped lane (the gate decided not to run it) passes.
+  test-postgres:
+    name: test reference implementation (postgres)
+    needs: [gate, test-postgres-shard]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require every shard to pass
+        env:
+          GATE_RESULT: ${{ needs.gate.result }}
+          RUN_LANE: ${{ needs.gate.outputs.run }}
+          SHARD_RESULT: ${{ needs.test-postgres-shard.result }}
+        run: |
+          set -euo pipefail
+          if [[ "$GATE_RESULT" != success ]]; then
+            echo "::error::gate reported $GATE_RESULT"
+            exit 1
+          fi
+          if [[ "$RUN_LANE" != true ]]; then
+            [[ "$SHARD_RESULT" == skipped ]] || { echo "::error::unexpected shard result: $SHARD_RESULT"; exit 1; }
+            exit 0
+          fi
+          [[ "$SHARD_RESULT" == success ]] || { echo "::error::one or more shards reported $SHARD_RESULT"; exit 1; }
