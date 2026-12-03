@@ -181,12 +181,20 @@ function AppRow({ app }: { app: HomeData["apps"][number] }) {
   return <Row href={app.href} name={app.name} second={[appHomeReadingLine(app.reads, app.lastRead), app.endSoon].filter(Boolean).join(" · ")} />;
 }
 
+/** With data sources and no app, nothing else on Today is the page's main action, so this section's own call is. */
+function leadsWithAssistant(data: HomeData): boolean {
+  return data.appsEmpty && data.shownSourceCount > 0 && !data.needsVisible;
+}
+
 export function AppsBlock({ data }: { data: HomeData }) {
+  const lead = leadsWithAssistant(data);
   return (
     <RowGroup label="Apps that can read your data" action={
       <span className="rr-g-buttons">
         {data.allTokensLink ? <Link href={data.tokensHref}>Manage full access</Link> : null}
-        <Link href={data.appsHref}>Connect an app</Link>
+        {lead
+          ? <Link className={buttonClass({ tone: "filled" })} href={data.appsHref}>Connect your assistant</Link>
+          : <Link href={data.appsHref}>Connect an app</Link>}
       </span>
     }>
       {data.apps.slice(0, HOME_APP_LIMIT).map((app) => (
@@ -236,14 +244,8 @@ export function StandingOverview({ data, notice, records = [], recordsSlot, apps
   // Today leads with the next setup action and what it does. Once setup is complete,
   // show what needs attention, recent records, data sources, then app access.
   const addSourceFirst = data.firstRun || data.noSources;
-  // Apps that arrive after the first paint cannot decide the page's first action, so only a page that has them can lead with it.
-  const connectAppFirst = !appsSlot && data.appsEmpty && data.shownSourceCount > 0 && !data.needsVisible;
-  let nextStep: { href: string; label: string } | undefined;
-  if (addSourceFirst) {
-    nextStep = { href: data.addSourceHref, label: "Add a data source" };
-  } else if (connectAppFirst) {
-    nextStep = { href: data.appsHref, label: "Connect an app" };
-  }
+  // Apps may arrive after the first paint, so the page's head never leads with them: the Apps section's own call does.
+  const nextStep = addSourceFirst ? { href: data.addSourceHref, label: "Add a data source" } : undefined;
 
   return (
     <ListPage
@@ -264,7 +266,7 @@ export function StandingOverview({ data, notice, records = [], recordsSlot, apps
           {data.needsVisible ? <SourcesSummary data={data} /> : <DataSourcesBlock data={data} />}
         </div>
         <div className="min-w-0">
-          {appsSlot ?? (connectAppFirst ? null : <AppsBlock data={data} />)}
+          {appsSlot ?? <AppsBlock data={data} />}
         </div>
       </div>
     </ListPage>

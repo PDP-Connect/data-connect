@@ -142,3 +142,31 @@ test("each person's Home shows only that person's apps", async () => {
   assert.match(second, /Ben&#x27;s app/);
   assert.doesNotMatch(second, /Ana/);
 });
+
+const FILLED_LINK = /<a[^>]*class="[^"]*pdpp-btn(?![^"]*pdpp-btn--ghost)[^"]*"[^>]*>[^<]*<\/a>/g;
+
+test("with sources and no apps, the Apps section's own call is the one primary button, to /connect", async () => {
+  const { default: Page } = await page;
+  await reset(); appNames = [];
+  const html = await appsHtml(await Page({ searchParams: Promise.resolve({}) }));
+  const filled = html.match(FILLED_LINK) ?? [];
+  assert.equal(filled.length, 1);
+  assert.match(filled[0]!, /href="\/connect"/);
+  assert.match(filled[0]!, />Connect your assistant</);
+  assert.doesNotMatch(html, />Connect an app</, "the quiet link is replaced, not repeated");
+});
+
+test("a person with apps sees no primary button in the Apps section", async () => {
+  const { default: Page } = await page;
+  await reset(); appNames = ["Atlas"];
+  const html = await appsHtml(await Page({ searchParams: Promise.resolve({}) }));
+  assert.equal((html.match(FILLED_LINK) ?? []).length, 0);
+  assert.match(html, />Connect an app</);
+});
+
+test("a failed apps read offers no primary button", async () => {
+  const { default: Page } = await page;
+  await reset(); appsFail = true;
+  const html = await appsHtml(await Page({ searchParams: Promise.resolve({}) }));
+  assert.equal((html.match(FILLED_LINK) ?? []).length, 0);
+});
