@@ -80,8 +80,8 @@ const rows = async (instance: string) =>
 const view = (r: Awaited<ReturnType<typeof rows>>) => r.map((x) => `${x.record_key}/${x.field}=${x.value}`);
 
 async function scopeOf(connectorId: string, instance: string) {
-  const { rows: r } = await postgresQuery<{ revision: string; marked_at: string }>(
-    "SELECT revision::text AS revision, marked_at FROM search_index_dirty WHERE connector_instance_id = $1 AND stream = 'alpha'",
+  const { rows: r } = await postgresQuery<{ revision: string; marked_at: string; needs_full_check: number }>(
+    "SELECT revision::text AS revision, marked_at, needs_full_check FROM search_index_dirty WHERE connector_instance_id = $1 AND stream = 'alpha'",
     [instance]
   );
   assert.ok(r[0]);
@@ -89,6 +89,7 @@ async function scopeOf(connectorId: string, instance: string) {
     connectorId,
     connectorInstanceId: instance,
     markedAt: r[0].marked_at,
+    needsFullCheck: Boolean(r[0].needs_full_check),
     revision: Number(r[0].revision),
     stream: "alpha",
   };
@@ -240,6 +241,11 @@ if (POSTGRES_URL) {
        VALUES ($1, $2, 'alpha', 'ghost', 'subject', 'orphan')`,
       [connectorId, instance]
     );
+    // The first round reads the three tombstones through the saved position and
+    // reads pages, so it does not sweep. The ghost has no tombstone: the next round
+    // finds nothing new and removes it.
+    await reconcileSearchIndexDirtyScope(await scopeOf(connectorId, instance));
+    await postgresQuery("UPDATE search_index_dirty SET dirty = 1 WHERE connector_instance_id = $1", [instance]);
     await reconcileSearchIndexDirtyScope(await scopeOf(connectorId, instance));
     assert.deepEqual(view(await rows(instance)), [], "no canonical rows: every index row removed");
   });

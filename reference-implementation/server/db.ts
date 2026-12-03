@@ -2292,6 +2292,12 @@ CREATE TABLE IF NOT EXISTS lexical_search_meta (
   stream              TEXT NOT NULL,
   fields_fingerprint  TEXT NOT NULL,
   updated_at          TEXT NOT NULL DEFAULT (datetime('now')),
+  -- The stream's records.version the lexical index is complete through
+  -- (records.version is the stream-wide change sequence; deletes are
+  -- tombstones). Saved in the same transaction as each page's index write so
+  -- an attempt resumes where it stopped. NULL: no position saved yet, the next
+  -- pass is one full pass.
+  indexed_through_version INTEGER,
   PRIMARY KEY(connector_instance_id, stream)
 );
 
@@ -2700,6 +2706,7 @@ CREATE TABLE IF NOT EXISTS search_index_dirty (
   connector_id          TEXT NOT NULL,
   stream                TEXT NOT NULL,
   dirty                 INTEGER NOT NULL DEFAULT 1,
+  needs_full_check      INTEGER NOT NULL DEFAULT 0,
   marked_at             TEXT NOT NULL,
   revision              INTEGER NOT NULL DEFAULT 0,
   reconciled_at         TEXT,
@@ -6886,6 +6893,11 @@ function buildSqliteSchemaInTransaction(raw: SqliteDatabase, opts: InitDbOptions
   // still correctly fails its clear CAS if a mark landed in between. It must
   // exist before the park-flag step below, which updates it.
   addColumnIfMissing(raw, "search_index_dirty", "revision", "INTEGER NOT NULL DEFAULT 0");
+  raw.transaction(() => {
+    if (addColumnIfMissing(raw, "search_index_dirty", "needs_full_check", "INTEGER NOT NULL DEFAULT 0")) {
+      raw.exec("UPDATE search_index_dirty SET needs_full_check = 1 WHERE dirty <> 0");
+    }
+  })();
   // Before this flag existed nothing could park a scope on purpose, so every
   // delayed row from before it is an automatic failure backoff. A first boot
   // leaves such rows NULL and the reclassification below turns them into
@@ -7102,6 +7114,7 @@ CREATE INDEX IF NOT EXISTS idx_blob_bindings_record ON blob_bindings(connector_i
   // Spec: openspec/changes/reconcile-active-summary-evidence/specs/
   //       reference-connector-instances/spec.md
   addColumnIfMissing(raw, "grants", "trust_signal_json", "TEXT");
+  addColumnIfMissing(raw, "lexical_search_meta", "indexed_through_version", "INTEGER");
   addColumnIfMissing(raw, "spine_events", "connector_instance_id", "TEXT");
   // Terminal provenance is source-bound, not projection-bound. This trigger
   // shares SQLite's single-writer ordering with registry mutation. It accepts
