@@ -404,6 +404,7 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     registerRunCancellation,
     resolveStaticSecretRunEnv = null,
     runManagedConnectorViaController = null,
+    admitLaunch = null,
     blobUploadCredentialHooks = null,
   } = opts;
 
@@ -501,6 +502,7 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
   });
 
   const runExecutor = createRunExecutor({
+    admitLaunch,
     admitRunConnection,
     blobUploadCredentialHooks,
     ...(approvedEnvironmentBindings ? { approvedEnvironmentBindings } : {}),

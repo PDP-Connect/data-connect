@@ -9,7 +9,8 @@ import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { listSpineCorrelations, listSpineEventsPage } from "../lib/spine.ts";
-import { createScheduler, type Scheduler } from "../runtime/scheduler.ts";
+import type { Scheduler } from "../runtime/scheduler.ts";
+import { createScheduler } from "./helpers/bundled-launch-admission.ts";
 import type { RunCancellationRegistration, RunRecord } from "../runtime/scheduler-domain-types.ts";
 import { closeDb, initDb } from "../server/db.ts";
 import { createSqliteSchedulerStore } from "../server/stores/scheduler-store.ts";

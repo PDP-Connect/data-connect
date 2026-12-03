@@ -9,7 +9,8 @@ import { join } from "node:path";
 import type { TestContext } from "node:test";
 import { test } from "node:test";
 import type { RuntimeRunConnectorResult } from "../runtime/index.ts";
-import { createJsonlLineDispatcher, runConnector } from "../runtime/index.ts";
+import { createJsonlLineDispatcher } from "../runtime/index.ts";
+import { runConnector } from "./helpers/run-bundled-connector.ts";
 import { isClosedPipeWriteError } from "../runtime/pipe-errors.ts";
 import { type DeriveTerminalReasonInput, deriveTerminalReason } from "../runtime/terminal-reason.ts";
 

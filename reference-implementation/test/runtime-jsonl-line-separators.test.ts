@@ -12,7 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { runConnector } from "../runtime/index.ts";
+import { runConnector } from "./helpers/run-bundled-connector.ts";
 
 // U+2028 / U+2029 are valid unescaped inside a JSON string, but a connector
 // that reads its input with `readline` (as connectors did) treats them as line

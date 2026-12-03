@@ -97,7 +97,7 @@ import {
   createBrowserSurfaceManager,
 } from "./browser-surface/index.ts";
 import type { ConnectorEnvironmentBinding } from "./connector-child-environment.ts";
-import { runConnector } from "./index.ts";
+import { type LaunchAuthority, runConnector } from "./index.ts";
 import {
   connectorCatalogInstallTarget,
   type ConnectorCatalogView,
@@ -278,6 +278,13 @@ export interface ActiveRun {
 }
 
 export type RunAdmission = "collection" | "setup" | "browser_enrollment";
+
+export interface LaunchAdmission {
+  readonly connectorPath: string;
+  readonly manifest: ConnectorManifest;
+  /** The guard for one launch; `signal` is that run's cancellation. */
+  readonly withLaunchAuthority: (signal?: AbortSignal) => LaunchAuthority;
+}
 
 export interface RunNowOptions {
   connectorInstanceId?: string;
@@ -881,6 +888,12 @@ export interface Controller {
    * See add-owner-run-cancellation-control.
    */
   cancelRun: (runId: string, requestingOwnerSubjectId: string) => Promise<CancelRunResult>;
+  /**
+   * Admission for a launch that bypasses `runNow` (the scheduler's direct
+   * path): the implementation installed now, and the guard that holds the
+   * connector lifecycle lock across the spawn.
+   */
+  admitLaunch: (connectorId: string, options?: RunNowOptions) => Promise<LaunchAdmission>;
   cleanupIdleBrowserSurfaces: () => Promise<BrowserSurfaceProjection[]>;
   clearNeedsHuman: (connectorId: string, options?: ConnectorInstanceOptions) => void;
   deleteSchedule: (connectorId: string, options?: ConnectorInstanceOptions) => Promise<boolean>;
@@ -4313,24 +4326,61 @@ export function createController(opts: ControllerOptions = {}): Controller {
    * spawns the child. Install and update take the same lock to publish a
    * version, so none can land between this check and the spawn. Refusing
    * here starts nothing.
+   *
+   * `signal` is the run's cancellation. It bounds the wait for the lock and is
+   * read again under the lock, so a run cancelled while an install held the
+   * lock does not start when the lock is released.
    */
   function withRunLaunchAuthority(
     connectorId: string,
     admitted: { readonly connectorPath: string; readonly manifest: ConnectorManifest },
-    options: RunNowOptions
+    options: RunNowOptions,
+    signal?: AbortSignal
   ): <T>(launch: () => T) => Promise<T> {
     const lifecycleId = canonicalConnectorKey(connectorId) ?? connectorId;
     return (launch) =>
-      withConnectorLifecycleLockAfterRelease(connectorLifecycleDataDir(), lifecycleId, async () => {
-        const current = await resolveRunImplementation(connectorId, options);
-        if (current.connectorPath !== admitted.connectorPath || !isDeepStrictEqual(current.manifest, admitted.manifest)) {
-          throw new ControllerError(
-            `Connector implementation changed before launch for ${connectorId}`,
-            "connector_install_invalid"
-          );
-        }
-        return launch();
-      });
+      withConnectorLifecycleLockAfterRelease(
+        connectorLifecycleDataDir(),
+        lifecycleId,
+        async () => {
+          const current = await resolveRunImplementation(connectorId, options);
+          if (current.connectorPath !== admitted.connectorPath || !isDeepStrictEqual(current.manifest, admitted.manifest)) {
+            throw new ControllerError(
+              `Connector implementation changed before launch for ${connectorId}`,
+              "connector_install_invalid"
+            );
+          }
+          // Last read before the synchronous spawn: a cancel that landed during
+          // the wait or the re-read above must not start the child.
+          if (signal?.aborted) {
+            throw new ControllerError(`Run cancelled before launch for ${connectorId}`, "run_cancelled_before_launch");
+          }
+          return launch();
+        },
+        signal ? { signal } : {}
+      );
+  }
+
+  /**
+   * Admission for a launch that does not go through `runNow` (the scheduler's
+   * direct path). It resolves the installed implementation now, so such a
+   * launch never starts a path captured earlier, and returns the guard that
+   * holds the connector lifecycle lock across the spawn.
+   */
+  async function admitLaunch(connectorId: string, options: RunNowOptions): Promise<LaunchAdmission> {
+    const { connectorPath, manifest } = await resolveRunImplementation(connectorId, options);
+    if (!(connectorPath && manifest)) {
+      throw new ControllerError(
+        `No runnable connector implementation is available for ${connectorId}`,
+        "connector_not_installed",
+        { connectorId }
+      );
+    }
+    const admitted = { connectorPath, manifest };
+    return {
+      ...admitted,
+      withLaunchAuthority: (signal) => withRunLaunchAuthority(connectorId, admitted, options, signal),
+    };
   }
 
   /**
@@ -4708,10 +4758,12 @@ export function createController(opts: ControllerOptions = {}): Controller {
           ownerSubjectId: runOwnerSubjectId,
           ownerToken,
           state,
-          withLaunchAuthority: withRunLaunchAuthority(admittedConnectorId, { connectorPath, manifest }, {
-            ...options,
-            connectorInstanceId,
-          }),
+          withLaunchAuthority: withRunLaunchAuthority(
+            admittedConnectorId,
+            { connectorPath, manifest },
+            { ...options, connectorInstanceId },
+            cancellation.signal
+          ),
           ...(scopedResources ? { scope: { streams: scopedResources } } : {}),
           automationMode: automationMetadata.automation_mode ?? null,
           blobUploadToken,
@@ -5194,6 +5246,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
   }
 
   return {
+    admitLaunch: (connectorId: string, options: RunNowOptions = {}) => admitLaunch(connectorId, options),
     autoResumeSatisfiedActions,
     awaitRun,
     // Re-exported so the scheduler can route managed-connector runs through the

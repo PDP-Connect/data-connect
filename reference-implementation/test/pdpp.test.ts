@@ -8,7 +8,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { loadSyncState, runConnector } from "../runtime/index.ts";
+import { loadSyncState } from "../runtime/index.ts";
+import { runConnector } from "./helpers/run-bundled-connector.ts";
 import {
   createCimdDocument,
   issueToken,

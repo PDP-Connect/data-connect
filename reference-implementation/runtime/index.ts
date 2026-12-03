@@ -521,6 +521,16 @@ export interface RuntimeBrowserSurfaceEnv {
   readonly PDPP_BROWSER_SURFACE_STREAM_BASE_URL?: string | null;
 }
 
+/** Runs `launch` once, or throws without calling it. */
+export type LaunchAuthority = <T>(launch: () => T) => Promise<T>;
+
+/**
+ * The launch authority for connector code that ships inside this repository
+ * (the seed fixtures). It has no install record, so no update can replace it
+ * between admission and spawn, and there is nothing to check.
+ */
+export const launchBundledFixture: LaunchAuthority = async (launch) => launch();
+
 export interface RuntimeRunConnectorOptions {
   /**
    * Trusted run-creation admission. It must validate or materialize one exact
@@ -532,12 +542,16 @@ export interface RuntimeRunConnectorOptions {
     ownerSubjectId: string | null;
   }) => Promise<{ connectorId: string; connectorInstanceId: string; ownerSubjectId: string }>;
   /**
-   * Wraps the one step that starts the connector executable. `launch` spawns
-   * synchronously and attaches the child's terminal observers before it
-   * returns, so a caller may hold a lock across it and refuse by throwing:
-   * nothing has started when it does.
+   * Required: `runConnector` throws without it, so no launch can skip the
+   * caller's check. (Optional in the type only so test option objects can be
+   * built in pieces.) It wraps the one step that starts the connector
+   * executable. `launch` spawns synchronously and attaches the child's terminal
+   * observers before it returns, so a caller may hold a lock across it and
+   * refuse by throwing: nothing has started when it does. A caller that runs
+   * code shipped in this repository, with no install record to go stale, passes
+   * `launchBundledFixture`.
    */
-  withLaunchAuthority?: <T>(launch: () => T) => Promise<T>;
+  withLaunchAuthority?: LaunchAuthority;
   /** Operator-owned logical connector-input bindings. */
   approvedEnvironmentBindings?: readonly ConnectorEnvironmentBinding[];
   /** Operator-authorized connector IDs that may receive ambient proxy aliases. */
@@ -2940,6 +2954,11 @@ function resolveStreamEvidenceRunRegistryStore(
 }
 
 export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<RuntimeRunConnectorResult> {
+  // Checked before anything is created, so a refused call leaves nothing behind.
+  const { withLaunchAuthority } = opts;
+  if (typeof withLaunchAuthority !== "function") {
+    throw new Error("runConnector: withLaunchAuthority is required; no launch may skip the caller's check.");
+  }
   const defaultOnProgress =
     process.env.PDPP_RUNTIME_QUIET === "1"
       ? () => {
@@ -3240,7 +3259,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
   };
   let launched: ReturnType<typeof launchChild>;
   try {
-    launched = opts.withLaunchAuthority ? await opts.withLaunchAuthority(launchChild) : launchChild();
+    launched = await withLaunchAuthority(launchChild);
   } catch (error) {
     hostBlobSpool?.dispose();
     throw error;

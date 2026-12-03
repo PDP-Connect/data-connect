@@ -9,9 +9,9 @@
  * take, so an update lands either before the check (the run is refused) or
  * after the spawn.
  *
- * The first three tests drive the controller with a stand-in for the runtime
- * that waits, then asks to launch the way the runtime does. The last two use
- * the real runtime and a real child process.
+ * The controller tests drive it with a stand-in for the runtime that waits,
+ * then asks to launch the way the runtime does. The runtime tests use the real
+ * runtime and a real child process.
  */
 
 import assert from "node:assert/strict";
@@ -27,6 +27,7 @@ import { withConnectorLifecycleLock } from "../server/connector-lifecycle-lock.t
 import { closeDb, initDb } from "../server/db.ts";
 
 const CHANGED_BEFORE_LAUNCH = /changed before launch/;
+const LAUNCH_AUTHORITY_REQUIRED = /withLaunchAuthority is required/;
 const CONNECTOR_ID = "launch-authority-fixture";
 const MANIFEST = {
   connector_id: CONNECTOR_ID,
@@ -56,8 +57,18 @@ function freshDb(t: TestContext) {
 /** The installed version a run would start, and the update that replaces it. */
 function installedVersion() {
   let path = "/installed/v1/connector.mjs";
+  let reads = 0;
+  const readHooks = new Map<number, () => void>();
   return {
-    path: () => path,
+    path: () => {
+      reads += 1;
+      readHooks.get(reads)?.();
+      return path;
+    },
+    /** Run `hook` during the n-th read of the installed version (1 is the admission read). */
+    onRead: (n: number, hook: () => void) => {
+      readHooks.set(n, hook);
+    },
     /** Publish a new version the way install and update do: under the lifecycle lock. */
     update: (nextPath: string, beforePublish: () => Promise<void> = async () => undefined) =>
       withConnectorLifecycleLock("unused", CONNECTOR_ID, async () => {
@@ -165,6 +176,53 @@ test("with no update the run starts the installed version once", async (t) => {
   assert.deepEqual(launched, ["/installed/v1/connector.mjs"]);
 });
 
+function cancelRun(controller: ReturnType<typeof createController>, runId: string) {
+  const owner = controller.getActiveRunOwnerSubjectId(runId);
+  assert.ok(owner, "the run is active");
+  return controller.cancelRun(runId, owner);
+}
+
+test("a run cancelled while an update holds the lock does not start when the lock is released", async (t) => {
+  freshDb(t);
+  const installed = installedVersion();
+  const { controller, finishSetup, launched, reachedSetup } = controllerWithSetupWindow(installed);
+
+  await startRun(controller, "run_cancel_while_locked");
+  await reachedSetup;
+  let publish!: () => void;
+  const publishing = new Promise<void>((resolve) => {
+    publish = resolve;
+  });
+  // The update holds the lock and republishes the same version, so only the
+  // cancellation can keep the run from starting.
+  const update = installed.update("/installed/v1/connector.mjs", () => publishing);
+  finishSetup();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  await cancelRun(controller, "run_cancel_while_locked");
+  publish();
+  await update;
+  await controller.drainActiveRuns(1000);
+
+  assert.deepEqual(launched, [], "the cancelled run starts no child after the lock is released");
+});
+
+test("a run cancelled while the installed version is re-read does not start", async (t) => {
+  freshDb(t);
+  const installed = installedVersion();
+  const { controller, finishSetup, launched, reachedSetup } = controllerWithSetupWindow(installed);
+
+  await startRun(controller, "run_cancel_during_reread");
+  await reachedSetup;
+  // Read 1 admitted the run; read 2 is the launch check, under the lock.
+  installed.onRead(2, () => {
+    cancelRun(controller, "run_cancel_during_reread").catch(() => undefined);
+  });
+  finishSetup();
+  await controller.drainActiveRuns(1000);
+
+  assert.deepEqual(launched, [], "the cancel that landed under the lock is honored before the spawn");
+});
+
 const CHILD = `
 import { createInterface } from 'node:readline';
 const rl = createInterface({ input: process.stdin, terminal: false });
@@ -238,6 +296,25 @@ test("runtime: an authorized launch runs the connector to completion", async () 
     )) as { status: string };
     assert.equal(result.status, "succeeded");
     assert.equal(guarded, 1);
+  } finally {
+    closeDb();
+    rmSync(directory, { force: true, recursive: true });
+  }
+});
+
+test("runtime: a call without a launch authority is refused and starts no child", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "pdpp-launch-authority-child-"));
+  const marker = join(directory, "started");
+  const connectorPath = join(directory, "connector.mjs");
+  writeFileSync(
+    connectorPath,
+    `import { writeFileSync } from 'node:fs'; writeFileSync(${JSON.stringify(marker)}, 'x');`
+  );
+  initDb(":memory:");
+  try {
+    await assert.rejects(runConnector(childRunOptions(connectorPath)), LAUNCH_AUTHORITY_REQUIRED);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(existsSync(marker), false, "the connector executable never ran");
   } finally {
     closeDb();
     rmSync(directory, { force: true, recursive: true });

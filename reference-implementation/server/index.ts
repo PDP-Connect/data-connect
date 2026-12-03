@@ -10403,6 +10403,14 @@ function createReferenceSchedulerManager({
       : null;
     scheduler = createScheduler({
       ...(controller?.blobUploadCredentialHooks ? { blobUploadCredentialHooks: controller.blobUploadCredentialHooks } : {}),
+      // Every direct (non-managed) scheduled launch starts the implementation
+      // installed at that moment, under the connector lifecycle lock.
+      ...(controller
+        ? {
+            admitLaunch: ({ connectorId, connectorInstanceId = connectorId }) =>
+              controller.admitLaunch(connectorId, { connectorInstanceId }),
+          }
+        : {}),
       connectors,
       ...(connectorEnvironmentPolicy?.approvedBindings.length
         ? {
