@@ -3,7 +3,6 @@
 
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
-import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -11,7 +10,6 @@ import { test } from "node:test";
 import { getPdppCacheLayout, writePdppSecretFile } from "../src/cache-layout.ts";
 import { runCli } from "../src/index.ts";
 import { buildReadRequest, runRead } from "../src/read/commands.ts";
-import { PdppUsageError } from "../src/ref/errors.ts";
 
 const PROVIDER = "https://provider.test";
 
@@ -33,170 +31,9 @@ test("read help advertises grant-scoped read commands", async () => {
   // biome-ignore lint/performance/useTopLevelRegex: inline assertion literal scoped to this test case; hoisting would separate the pattern from the single call site it documents.
   assert.match(captured.stdout(), /read aggregate/);
   // biome-ignore lint/performance/useTopLevelRegex: inline assertion literal scoped to this test case; hoisting would separate the pattern from the single call site it documents.
-  assert.match(captured.stdout(), /read schema .*--stream <name>.*--instance-id <handle>/s);
-  assert.match(captured.stdout(), /--connection-id and --connector-instance-id are deprecated aliases/s);
+  assert.match(captured.stdout(), /read schema .*--stream <name>.*--connection-id <cin>/s);
   // biome-ignore lint/performance/useTopLevelRegex: inline assertion literal scoped to this test case; hoisting would separate the pattern from the single call site it documents.
-});
-
-test("read selectors send opaque public instance handles on every read surface", async () => {
-  const cacheRoot = await makeCredentialCache("pairwise-token");
-  const originalFetch = globalThis.fetch;
-  const requests: URL[] = [];
-  const opaqueHandle = "opaque/a+b?z=1";
-  globalThis.fetch = (input) => {
-    const url = new URL(input);
-    requests.push(url);
-    return Promise.resolve(jsonResponse(200, { object: "list", data: [], instance_id: opaqueHandle }));
-  };
-
-  const cases = [
-    { args: ["schema", PROVIDER], path: "/v1/schema" },
-    { args: ["streams", PROVIDER], path: "/v1/streams" },
-    { args: ["query-records", PROVIDER, "messages"], path: "/v1/streams/messages/records" },
-    { args: ["fetch", PROVIDER, "messages", "messages:a/b/🧭"], path: "/v1/streams/messages/records/messages%3Aa%2Fb%2F%F0%9F%A7%AD" },
-    {
-      args: ["field-window", PROVIDER, "messages", "messages:a/b/🧭", "--field", "text"],
-      path: "/v1/streams/messages/records/messages%3Aa%2Fb%2F%F0%9F%A7%AD/field-window",
-    },
-    { args: ["search", PROVIDER, "hello"], path: "/v1/search" },
-    { args: ["search", PROVIDER, "hello", "--mode", "lexical"], path: "/v1/search" },
-    { args: ["search", PROVIDER, "hello", "--mode", "semantic"], path: "/v1/search/semantic" },
-    { args: ["search", PROVIDER, "hello", "--mode", "hybrid"], path: "/v1/search/hybrid" },
-    { args: ["aggregate", PROVIDER, "messages", "--metric", "count"], path: "/v1/streams/messages/aggregate" },
-  ];
-
-  try {
-    for (const { args, path } of cases) {
-      const captured = captureIo();
-      const code = await runCli(
-        ["read", ...args, "--instance-id", opaqueHandle, "--cache-root", cacheRoot],
-        captured.io
-      );
-      assert.equal(code, 0, args.join(" "));
-      assert.equal(requests.at(-1)?.pathname, path, args.join(" "));
-      assert.deepEqual(requests.at(-1)?.searchParams.getAll("instance_id"), [opaqueHandle], args.join(" "));
-      assert.match(requests.at(-1)?.search ?? "", /instance_id=opaque%2Fa%2Bb%3Fz%3D1/, args.join(" "));
-      assert.equal(requests.at(-1)?.searchParams.has("connection_id"), false, args.join(" "));
-      if (args[0] === "fetch") {
-        assert.equal(JSON.parse(captured.stdout()).instance_id, opaqueHandle);
-      }
-    }
-    assert.equal(requests.length, cases.length);
-  } finally {
-    globalThis.fetch = originalFetch;
-    await rm(cacheRoot, { recursive: true, force: true });
-  }
-});
-
-test("read compatibility selectors map opaque handles to the instance_id wire parameter", async () => {
-  const cacheRoot = await makeCredentialCache("selector-alias-token");
-  const originalFetch = globalThis.fetch;
-  const handles = ["legacy/connection+handle", "legacy/connector+handle"];
-  const requests: URL[] = [];
-  globalThis.fetch = (input) => {
-    requests.push(new URL(input));
-    return Promise.resolve(jsonResponse(200, { object: "list", data: [] }));
-  };
-
-  try {
-    for (const [flag, handle] of [["--connection-id", handles[0]], ["--connector-instance-id", handles[1]]]) {
-      await runCli(["read", "streams", PROVIDER, flag, handle, "--cache-root", cacheRoot], captureIo().io);
-    }
-    assert.deepEqual(requests.map((url) => url.searchParams.get("instance_id")), handles);
-    assert.equal(requests.every((url) => !url.searchParams.has("connection_id")), true);
-    assert.equal(requests.every((url) => !url.searchParams.has("connector_instance_id")), true);
-  } finally {
-    globalThis.fetch = originalFetch;
-    await rm(cacheRoot, { recursive: true, force: true });
-  }
-});
-
-test("equals-form instance selector flags preserve equals bytes in opaque handles", async () => {
-  const cacheRoot = await makeCredentialCache("equals-selector-token");
-  const originalFetch = globalThis.fetch;
-  const requests: URL[] = [];
-  const handle = "opaque/a+b?z=1==";
-  globalThis.fetch = (input) => {
-    requests.push(new URL(input));
-    return Promise.resolve(jsonResponse(200, { object: "list", data: [] }));
-  };
-  try {
-    for (const flag of ["--instance-id", "--connection-id", "--connector-instance-id"]) {
-      await runRead(["streams", PROVIDER, `${flag}=${handle}`, "--cache-root", cacheRoot], captureIo().io);
-      assert.deepEqual(requests.at(-1)?.searchParams.getAll("instance_id"), [handle], flag);
-    }
-  } finally {
-    globalThis.fetch = originalFetch;
-    await rm(cacheRoot, { recursive: true, force: true });
-  }
-});
-
-test("read selectors reject malformed or conflicting values before credential lookup or fetch", async () => {
-  const originalFetch = globalThis.fetch;
-  let fetchCount = 0;
-  globalThis.fetch = () => {
-    fetchCount += 1;
-    return Promise.resolve(jsonResponse(200, {}));
-  };
-
-  const invalid = [
-    ["read", "streams", PROVIDER, "--instance-id", "", "--cache-root", "/missing-cache"],
-    ["read", "streams", PROVIDER, "--instance-id", "--cache-root", "/missing-cache"],
-    ["read", "streams", PROVIDER, "--instance-id", "opaque-a", "--connection-id", "opaque-b", "--cache-root", "/missing-cache"],
-    ["read", "streams", PROVIDER, "--instance-id", "opaque-a", "--instance-id", "opaque-b", "--cache-root", "/missing-cache"],
-  ];
-
-  try {
-    for (const argv of invalid) {
-      await assert.rejects(
-        runRead(argv.slice(1), captureIo().io),
-        (error) => error instanceof PdppUsageError && /selector|instance handle/i.test(error.message),
-        JSON.stringify(argv)
-      );
-    }
-    assert.equal(fetchCount, 0);
-  } finally {
-    globalThis.fetch = originalFetch;
-  }
-});
-
-test("read request builder rejects array-valued instance selectors with a usage error", () => {
-  assert.throws(
-    () => buildReadRequest("streams", [], { "instance-id": ["opaque-a", "opaque-b"] } as never, PROVIDER),
-    PdppUsageError
-  );
-});
-
-test("read sends the public instance selector through a local HTTP server with the cached grant", async () => {
-  const requests: { url: URL; authorization: string | undefined }[] = [];
-  const server = createServer((request, response) => {
-    const url = new URL(request.url || "/", "http://localhost");
-    requests.push({ url, authorization: request.headers.authorization });
-    response.writeHead(200, { "content-type": "application/json" });
-    response.end(JSON.stringify({ object: "list", data: [], instance_id: "opaque/local-http-handle" }));
-  });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  assert.ok(address && typeof address !== "string");
-  const providerUrl = `http://127.0.0.1:${address.port}`;
-  const cacheRoot = await makeCredentialCache("local-http-token", providerUrl);
-
-  try {
-    const captured = captureIo();
-    const code = await runCli(
-      ["read", "streams", providerUrl, "--instance-id", "opaque/local-http-handle", "--cache-root", cacheRoot],
-      captured.io
-    );
-    assert.equal(code, 0);
-    assert.equal(requests.length, 1);
-    assert.equal(requests[0]?.url.pathname, "/v1/streams");
-    assert.equal(requests[0]?.url.searchParams.get("instance_id"), "opaque/local-http-handle");
-    assert.equal(requests[0]?.authorization, "Bearer local-http-token");
-    assert.equal(JSON.parse(captured.stdout()).instance_id, "opaque/local-http-handle");
-  } finally {
-    await rm(cacheRoot, { recursive: true, force: true });
-    await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
-  }
+  assert.doesNotMatch(captured.stdout(), /connector-instance-id/);
 });
 
 test("read schema maps compact stream and connection selectors through cached grant", async () => {
@@ -211,7 +48,7 @@ test("read schema maps compact stream and connection selectors through cached gr
     assert.equal(url.pathname, "/v1/schema");
     assert.equal(url.searchParams.get("view"), "compact");
     assert.equal(url.searchParams.get("stream"), "messages");
-    assert.equal(url.searchParams.get("instance_id"), "cin_slack");
+    assert.equal(url.searchParams.get("connection_id"), "cin_slack");
     assert.equal(init.headers.Authorization, "Bearer schema-token");
 
     return jsonResponse(200, {
@@ -261,7 +98,7 @@ test("read query-records uses cached grant, builds query params, and writes warn
     calls.push({ url, init });
 
     assert.equal(url.pathname, "/v1/streams/messages/records");
-    assert.equal(url.searchParams.get("instance_id"), "cin_slack");
+    assert.equal(url.searchParams.get("connection_id"), "cin_slack");
     assert.equal(url.searchParams.get("limit"), "1");
     assert.equal(url.searchParams.getAll("fields").join(","), "id,text");
     assert.equal(url.searchParams.get("count"), "exact");
@@ -322,7 +159,7 @@ test("read fetch forwards projection fields through cached grant", async () => {
     calls.push({ url, init });
 
     assert.equal(url.pathname, "/v1/streams/messages/records/messages%3Am1");
-    assert.equal(url.searchParams.get("instance_id"), "cin_slack");
+    assert.equal(url.searchParams.get("connection_id"), "cin_slack");
     assert.equal(url.searchParams.getAll("fields").join(","), "id,sent_at");
     assert.equal(init.headers.Authorization, "Bearer fetch-token");
 
@@ -367,7 +204,7 @@ test("read field-window forwards bounded field reads through cached grant", asyn
     calls.push({ url, init });
 
     assert.equal(url.pathname, "/v1/streams/messages/records/messages%3Am1/field-window");
-    assert.equal(url.searchParams.get("instance_id"), "cin_slack");
+    assert.equal(url.searchParams.get("connection_id"), "cin_slack");
     assert.equal(url.searchParams.get("field"), "text");
     assert.equal(url.searchParams.get("q"), "Hyperlane");
     assert.equal(url.searchParams.get("offset_chars"), "0");
@@ -436,7 +273,7 @@ test("read search routes modes and stream scopes through cached grant", async ()
 
     assert.equal(url.pathname, "/v1/search/hybrid");
     assert.equal(url.searchParams.get("q"), "pdpp");
-    assert.equal(url.searchParams.get("instance_id"), "cin_slack");
+    assert.equal(url.searchParams.get("connection_id"), "cin_slack");
     assert.deepEqual(url.searchParams.getAll("streams"), ["messages", "channels"]);
     assert.equal(url.searchParams.get("limit"), "3");
     assert.equal(init.headers.Authorization, "Bearer search-token");
@@ -529,7 +366,7 @@ test("read search preserves bounded evidence descriptors and read continuation i
   }
 });
 
-test("read commands ignore owner-token flags and use cached client grant only", async () => {
+test("read commands reject owner-token flags without sending a request", async () => {
   const cacheRoot = await makeCredentialCache("client-read-token");
   const calls: { url: URL; init: Record<string, unknown> }[] = [];
   const originalFetch = globalThis.fetch;
@@ -551,8 +388,10 @@ test("read commands ignore owner-token flags and use cached client grant only", 
       captured.io
     );
 
-    assert.equal(code, 0);
-    assert.equal(calls.length, 1);
+    assert.equal(code, 2);
+    assert.equal(calls.length, 0);
+    assert.equal(JSON.parse(captured.stderr()).param, "owner-token");
+    assert.ok(!captured.stderr().includes("owner-secret"));
     // biome-ignore lint/performance/useTopLevelRegex: inline assertion literal scoped to this test case; hoisting would separate the pattern from the single call site it documents.
     assert.doesNotMatch(captured.stdout(), /owner-secret|client-read-token/);
   } finally {
@@ -571,7 +410,7 @@ test("read aggregate builds group_by_time aggregate requests from cached grant",
     calls.push({ url, init });
 
     assert.equal(url.pathname, "/v1/streams/messages/aggregate");
-    assert.equal(url.searchParams.get("instance_id"), "cin_slack");
+    assert.equal(url.searchParams.get("connection_id"), "cin_slack");
     assert.equal(url.searchParams.get("metric"), "count");
     assert.equal(url.searchParams.get("group_by_time"), "sent_at");
     assert.equal(url.searchParams.get("granularity"), "day");
@@ -612,15 +451,243 @@ test("read aggregate builds group_by_time aggregate requests from cached grant",
   }
 });
 
-async function makeCredentialCache(accessToken, providerUrl = PROVIDER) {
+// Response shapes follow server/request-helpers.ts and the canonical list envelope.
+for (const format of ["json", "jsonl", "table"]) {
+  for (const allowPartial of [false, true]) {
+    test(`partial_results preserves rows in ${format}, allow-partial=${allowPartial}`, async () => {
+      await withReadResponse({ data: [{ id: "returned-row" }], meta: { warnings: [{ code: "partial_results" }] } },
+        ["--format", format, "--data", ...(allowPartial ? ["--allow-partial"] : [])], (code, captured) => {
+          assert.equal(code, allowPartial ? 0 : 7);
+          assert.ok(captured.stdout().includes("returned-row"));
+          assert.ok(captured.stderr().includes(allowPartial ? "partial_results" : "incomplete_results"));
+          if (format === "json" && !allowPartial) assert.equal(JSON.parse(captured.stderr()).code, "incomplete_results");
+        });
+    });
+  }
+}
+
+for (const format of ["json", "jsonl", "table"]) {
+  for (const allowPartial of [false, true]) {
+    for (const nextCursor of [undefined, "next-page", 123, "  "]) {
+      const usable = nextCursor === "next-page";
+      test(`has_more in ${format}, allow-partial=${allowPartial}, cursor=${JSON.stringify(nextCursor)}`, async () => {
+        await withReadResponse({ data: [{ id: "returned-row" }], has_more: true, next_cursor: nextCursor },
+          ["--format", format, ...(allowPartial ? ["--allow-partial"] : [])], (code, captured) => {
+            assert.equal(code, usable || allowPartial ? 0 : 7);
+            assert.ok(captured.stdout().includes("returned-row"));
+            if (usable) assert.ok(captured.stdout().includes(nextCursor));
+            else assert.ok(captured.stderr().includes("incomplete_results"));
+          });
+      });
+    }
+  }
+}
+
+for (const [command, args, flags] of [
+  ["schema", [], {}], ["streams", [], {}], ["query-records", ["messages"], {}],
+  ["fetch", ["messages", "id"], {}], ["field-window", ["messages", "id"], { field: "text" }],
+  ["search", ["query"], {}], ["aggregate", ["messages"], { metric: "count" }],
+]) {
+  test(`${command} forwards explicit source selectors and rejects unknown flags`, () => {
+    const selectors = command === "search" ? { "connection-id": "cin_two" } : { "connector-id": "chat", "connection-id": "cin_two" };
+    const url = new URL(buildReadRequest(command, args, { ...flags, ...selectors }, PROVIDER).url);
+    assert.equal(url.searchParams.get("connector_id"), command === "search" ? null : "chat");
+    assert.equal(url.searchParams.get("connection_id"), "cin_two");
+    if (command === "search") {
+      assert.throws(() => buildReadRequest(command, args, { "connector-id": "chat" }, PROVIDER),
+        (error) => error.details.param === "connector-id");
+    }
+    assert.throws(() => buildReadRequest(command, args, { ...flags, typo: "ignored" }, PROVIDER),
+      (error) => error.details.param === "typo" && error.message.includes("Valid flags:"));
+    assert.throws(() => buildReadRequest(command, args, { ...flags, "connection-id": " " }, PROVIDER),
+      (error) => error.details.param === "connection-id" && error.message.includes("Missing value"));
+    assert.throws(() => buildReadRequest(command, [...args, "surplus"], flags, PROVIDER),
+      (error) => error.message === "Unexpected argument: surplus");
+  });
+}
+
+for (const [argv, message] of [
+  [["query-records", PROVIDER, "messages", "--connection-id="], "Missing value for --connection-id"],
+  [["query-records", PROVIDER, "messages", "--connector-id="], "Missing value for --connector-id"],
+  [["query-records", PROVIDER, "messages", "--allow-partial", "false"], "Unexpected argument: false"],
+  [["search", PROVIDER, "two", "words"], "Unexpected argument: words"],
+]) {
+  test(`read refuses ${argv.slice(3).join(" ")} without sending a request`, async () => {
+    const cacheRoot = await makeCredentialCache("fixture-token");
+    const originalFetch = globalThis.fetch;
+    let requests = 0;
+    globalThis.fetch = () => {
+      requests += 1;
+      return Promise.resolve(jsonResponse(200, { data: [] }));
+    };
+    try {
+      const captured = captureIo();
+      assert.equal(await runCli(["read", ...argv, "--cache-root", cacheRoot], captured.io), 2);
+      const error = JSON.parse(captured.stderr());
+      assert.equal(error.code, "invalid_argument");
+      assert.equal(error.message, message);
+      assert.equal(requests, 0);
+    } finally {
+      globalThis.fetch = originalFetch;
+      await rm(cacheRoot, { recursive: true, force: true });
+    }
+  });
+}
+
+test("inline selector values preserve equals signs", async () => {
+  await withReadResponse({ data: [] }, ["--connection-id=opaque=connection"], (code, _captured, url) => {
+    assert.equal(code, 0);
+    assert.equal(url.searchParams.get("connection_id"), "opaque=connection");
+  });
+});
+
+test("read rejects command-specific unknown flags before fetching or loading credentials", async () => {
+  const captured = captureIo();
+  assert.equal(await runCli(["read", "query-records", PROVIDER, "messages", "--q", "ignored"], captured.io), 2);
+  const error = JSON.parse(captured.stderr());
+  assert.equal(error.code, "invalid_argument");
+  assert.equal(error.param, "q");
+  assert.ok(error.message.includes("--q"));
+  assert.ok(error.message.includes("--connector-id"));
+});
+
+test("read query-records passes both explicit source selectors unchanged", async () => {
+  await withReadResponse({ data: [] }, ["--connector-id", "https://registry.test/connectors/chat", "--connection-id", "cin_two"],
+    (code, _captured, url) => {
+      assert.equal(code, 0);
+      assert.equal(url.searchParams.get("connector_id"), "https://registry.test/connectors/chat");
+      assert.equal(url.searchParams.get("connection_id"), "cin_two");
+    });
+});
+
+for (const [status, expected] of [[401, 3], [403, 4], [400, 1]]) {
+  test(`read HTTP ${status} preserves typed diagnostics and Request-Id`, async () => {
+    const choices = [{ connector_id: "chat", connection_id: "cin_one" }, { connector_id: "chat", connection_id: "cin_two" }];
+    await withReadResponse({ error: { code: "ambiguous_connection", message: "Choose a connection", param: "connection_id", available_connections: choices } },
+      [], (code, captured) => {
+        assert.equal(code, expected);
+        assert.deepEqual(JSON.parse(captured.stderr()), { code: "ambiguous_connection", message: "Choose a connection", status,
+          param: "connection_id", request_id: "req_fixture", retryable: false, available_connections: choices });
+      }, status);
+  });
+}
+
+test("read text errors list available choices on one line", async () => {
+  await withReadResponse({ error: { code: "ambiguous_connection", message: "Choose", available_connections: [{ connection_id: "cin_two" }] } },
+    ["--format", "table"], (code, captured) => {
+      assert.equal(code, 1);
+      assert.ok(captured.stderr().includes("cin_two"));
+      assert.ok(captured.stderr().includes("req_fixture"));
+      assert.equal(captured.stderr().trim().split("\n").length, 1);
+    }, 400);
+});
+
+test("read network failures have a distinct retryable diagnostic", async () => {
+  await withReadResponse(null, [], (code, captured) => {
+    assert.equal(code, 6);
+    assert.equal(JSON.parse(captured.stderr()).code, "network_error");
+    assert.equal(JSON.parse(captured.stderr()).retryable, true);
+  });
+});
+
+test("read response-body network failures have the network exit code", async () => {
+  const cacheRoot = await makeCredentialCache("fixture-token");
+  try {
+    const captured = captureIo();
+    const code = await runRead(["streams", PROVIDER, "--cache-root", cacheRoot], captured.io, async () => ({
+      status: 200,
+      text: async () => { throw new Error("response interrupted"); },
+    }));
+    assert.equal(code, 6);
+    assert.equal(JSON.parse(captured.stderr()).code, "network_error");
+  } finally {
+    await rm(cacheRoot, { recursive: true, force: true });
+  }
+});
+
+test("bare --allow-partial before the positionals does not swallow the provider URL", async () => {
+  await withReadResponse({ data: [{ id: "returned-row" }], has_more: true }, [], (code, captured, url) => {
+    assert.equal(code, 0);
+    assert.equal(url.pathname, "/v1/streams/messages/records");
+    assert.ok(captured.stdout().includes("returned-row"));
+  }, 200, ["--allow-partial"]);
+});
+
+test("a switch never consumes the next argument, even a literal false", async () => {
+  const cacheRoot = await makeCredentialCache("fixture-token");
+  const originalFetch = globalThis.fetch;
+  const requestedUrls: URL[] = [];
+  globalThis.fetch = (input) => {
+    requestedUrls.push(new URL(input));
+    return Promise.resolve(
+      jsonResponse(200, { object: "search_result_list", data: [], meta: { warnings: [{ code: "partial_results" }] } })
+    );
+  };
+  try {
+    const captured = captureIo();
+    const code = await runCli(["read", "search", PROVIDER, "--allow-partial", "false", "--cache-root", cacheRoot],
+      captured.io);
+    assert.equal(code, 0);
+    assert.equal(requestedUrls[0]?.searchParams.get("q"), "false");
+  } finally {
+    globalThis.fetch = originalFetch;
+    await rm(cacheRoot, { recursive: true, force: true });
+  }
+});
+
+for (const [value, expectedCode] of [["true", 0], ["false", 7], ["yes", 2]]) {
+  test(`--allow-partial=${value} exits ${expectedCode} on partial_results`, async () => {
+    await withReadResponse({ data: [{ id: "returned-row" }], meta: { warnings: [{ code: "partial_results" }] } },
+      [`--allow-partial=${value}`], (code, captured) => {
+        assert.equal(code, expectedCode);
+        if (expectedCode === 2) {
+          assert.equal(JSON.parse(captured.stderr()).param, "allow-partial");
+        }
+      });
+  });
+}
+
+test("partial_results stays incomplete when the page also has a usable next_cursor", async () => {
+  await withReadResponse(
+    { data: [{ id: "returned-row" }], has_more: true, next_cursor: "next-page", meta: { warnings: [{ code: "partial_results" }] } },
+    [], (code, captured) => {
+      assert.equal(code, 7);
+      assert.ok(captured.stdout().includes("next-page"));
+      assert.equal(JSON.parse(captured.stderr()).code, "incomplete_results");
+    });
+});
+
+async function withReadResponse(body, flags, check, status = 200, beforePositionals = []) {
+  const cacheRoot = await makeCredentialCache("fixture-token");
+  const originalFetch = globalThis.fetch;
+  let requestedUrl;
+  globalThis.fetch = async (input) => {
+    requestedUrl = new URL(input);
+    if (body === null) throw new Error("connection reset");
+    return new Response(JSON.stringify(body), { status, headers: { "Request-Id": "req_fixture" } });
+  };
+  try {
+    const captured = captureIo();
+    const code = await runCli(
+      ["read", "query-records", ...beforePositionals, PROVIDER, "messages", "--cache-root", cacheRoot, ...flags],
+      captured.io
+    );
+    check(code, captured, requestedUrl);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await rm(cacheRoot, { recursive: true, force: true });
+  }
+}
+
+async function makeCredentialCache(accessToken) {
   const cacheRoot = await mkdtemp(join(tmpdir(), "pdpp-cli-read-"));
   const layout = getPdppCacheLayout(cacheRoot);
   writePdppSecretFile(
-    layout.credentialFile(providerUrl),
+    layout.credentialFile(PROVIDER),
     `${JSON.stringify(
       {
-        provider_url: providerUrl,
-        authorization_server: providerUrl,
+        provider_url: PROVIDER,
+        authorization_server: PROVIDER,
         scope: "pdpp:read",
         client: { client_id: "test-client" },
         credential: { access_token: accessToken, token_type: "Bearer" },
@@ -671,4 +738,80 @@ function jsonResponse(status, body) {
       return JSON.stringify(body);
     },
   };
+}
+
+// --instance-id: the public per-app record handle. Only record detail (`read fetch`) accepts it today; the
+// server answers 400 "Unsupported query parameter: instance_id" on list, schema, search and aggregate reads, so the
+// other subcommands refuse the flag here instead of sending it.
+async function runReadWith(argv, check) {
+  const cacheRoot = await makeCredentialCache("fixture-token");
+  const originalFetch = globalThis.fetch;
+  const urls = [];
+  globalThis.fetch = async (input) => {
+    urls.push(new URL(input));
+    return new Response(JSON.stringify({ object: "record", data: { id: "m1" } }), { status: 200 });
+  };
+  try {
+    const captured = captureIo();
+    const code = await runCli([...argv, "--cache-root", cacheRoot], captured.io);
+    check(code, captured, urls);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await rm(cacheRoot, { recursive: true, force: true });
+  }
+}
+
+test("read fetch sends the instance handle as instance_id", async () => {
+  await runReadWith(["read", "fetch", PROVIDER, "messages", "m1", "--instance-id", "inst_v1_abc"], (code, _captured, urls) => {
+    assert.equal(code, 0);
+    assert.equal(urls.length, 1);
+    assert.equal(urls[0].searchParams.get("instance_id"), "inst_v1_abc");
+    assert.equal(urls[0].searchParams.has("connection_id"), false);
+  });
+});
+
+test("read fetch trims a padded handle before sending it", async () => {
+  await runReadWith(["read", "fetch", PROVIDER, "messages", "m1", "--instance-id", "  inst_v1_abc "], (code, _captured, urls) => {
+    assert.equal(code, 0);
+    assert.equal(urls[0].searchParams.get("instance_id"), "inst_v1_abc");
+  });
+});
+
+for (const [label, flags] of [
+  ["an empty handle", ["--instance-id", ""]],
+  ["a handle of spaces", ["--instance-id", "   "]],
+  ["a missing value", ["--instance-id"]],
+  ["a handle and a stored connection id", ["--instance-id", "inst_v1_abc", "--connection-id", "cin_a"]],
+  ["a handle and the stored-id alias", ["--instance-id", "inst_v1_abc", "--connector-instance-id", "cin_a"]],
+  ["a near-miss name (--instance-ids)", ["--instance-ids=inst_v1_abc"]],
+  ["a near-miss name (--instance-id-foo)", ["--instance-id-foo", "inst_v1_abc"]],
+  ["a near-miss name (--instanceid)", ["--instanceid", "inst_v1_abc"]],
+]) {
+  test(`read fetch refuses ${label} without sending anything`, async () => {
+    await runReadWith(["read", "fetch", PROVIDER, "messages", "m1", ...flags], (code, captured, urls) => {
+      assert.equal(code, 2);
+      assert.equal(urls.length, 0);
+      assert.equal(JSON.parse(captured.stderr()).code, "invalid_argument");
+    });
+  });
+}
+
+for (const [command, args] of [
+  ["schema", []],
+  ["streams", []],
+  ["query-records", ["messages"]],
+  ["field-window", ["messages", "m1", "--field", "body"]],
+  ["search", ["hello"]],
+  ["aggregate", ["messages", "--metric", "count"]],
+]) {
+  test(`read ${command} refuses --instance-id: the server does not take a handle there yet`, async () => {
+    await runReadWith(["read", command, PROVIDER, ...args, "--instance-id", "inst_v1_abc"], (code, captured, urls) => {
+      assert.equal(code, 2);
+      assert.equal(urls.length, 0, "nothing is sent, so no 400 comes back");
+      const error = JSON.parse(captured.stderr());
+      assert.equal(error.code, "invalid_argument");
+      assert.equal(error.param, "instance-id");
+      assert.ok(error.message.includes("Unknown flag: --instance-id"));
+    });
+  });
 }

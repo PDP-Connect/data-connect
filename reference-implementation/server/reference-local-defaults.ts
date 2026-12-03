@@ -25,6 +25,10 @@ export interface DefaultPreRegisteredPublicClient {
 /** The client the console mints its owner bearer as. */
 export const CONSOLE_OWNER_CLIENT_ID = "dataconnect-console";
 
+/** The fixed pre-registered client that issued the old Polyfill owner bearer. */
+export const LEGACY_POLYFILL_OWNER_CLIENT_ID = "pdpp-polyfill-owner-bootstrap";
+export const LEGACY_POLYFILL_OWNER_KEY_LABEL = "You (owner key)";
+
 /** The client the connector runtime mints its owner bearer as. */
 export const CONNECTOR_RUNTIME_OWNER_CLIENT_ID = "dataconnect-connector-runtime";
 
@@ -69,18 +73,4 @@ export const DEFAULT_PRE_REGISTERED_PUBLIC_CLIENTS: readonly DefaultPreRegistere
 export const REUSED_OWNER_BEARER_CLIENT_IDS: readonly string[] = Object.freeze([
   CONSOLE_OWNER_CLIENT_ID,
   CONNECTOR_RUNTIME_OWNER_CLIENT_ID,
-]);
-
-/**
- * Clients earlier versions pre-registered and no longer do: the console's
- * and the connector runtime's old owner clients, and the demo apps. Startup
- * revokes their credentials and deregisters them
- * (`retireFormerPreRegisteredClientsAtStartup` in auth.ts).
- */
-export const RETIRED_PRE_REGISTERED_CLIENT_IDS: readonly string[] = Object.freeze([
-  "pdpp-polyfill-owner-bootstrap",
-  "cli_longview",
-  "longview",
-  "longview_planning_v1",
-  "concert_recommendation_app",
 ]);

@@ -1,5 +1,14 @@
+# Docker keeps every container's stdout/stderr in an unrotated file by default.
+# Rotate at 10 MiB x 5 files (50 MiB per container). Values are strings.
+x-bounded-logging: &bounded-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
 services:
   reference:
+    logging: *bounded-logging
     # The default GHCR image (and the `reference` build target below) is this
     # split-service's deliberately browser-free AS/RS runtime. The normal
     # browser-capable self-host path is the published Core image and the
@@ -96,6 +105,7 @@ services:
       PDPP_CREDENTIAL_ENCRYPTION_KEY: ${PDPP_CREDENTIAL_ENCRYPTION_KEY:-}
       PDPP_CREDENTIAL_ENCRYPTION_KEY_FILE: ${PDPP_CREDENTIAL_ENCRYPTION_KEY_FILE:-}
       PDPP_DCR_INITIAL_ACCESS_TOKENS: ${PDPP_DCR_INITIAL_ACCESS_TOKENS:-}
+      # Optional override; the server stores its own pair (see .env.docker.example).
       PDPP_WEB_PUSH_VAPID_PUBLIC_KEY: ${PDPP_WEB_PUSH_VAPID_PUBLIC_KEY:-}
       PDPP_WEB_PUSH_VAPID_PRIVATE_KEY: ${PDPP_WEB_PUSH_VAPID_PRIVATE_KEY:-}
       PDPP_WEB_PUSH_VAPID_SUBJECT: ${PDPP_WEB_PUSH_VAPID_SUBJECT:-}
@@ -197,7 +207,7 @@ services:
       - pdpp-home:/root/.pdpp
       # File connector imports. Override the host-side paths with
       # PDPP_DOCKER_CLAUDE_CODE_HOME / PDPP_DOCKER_CODEX_HOME when running
-      # claude_code or codex inside this Docker service.
+      # claude-code or codex inside this Docker service.
       - ${PDPP_DOCKER_CLAUDE_CODE_HOME:-./packages/polyfill-connectors/.pdpp-imports/claude}:/imports/claude:ro
       - ${PDPP_DOCKER_CODEX_HOME:-./packages/polyfill-connectors/.pdpp-imports/codex}:/imports/codex:ro
       # Optional external-tool mount. slackdump is AGPL-licensed and is not
@@ -222,6 +232,7 @@ services:
   # service can depend on it. A custom env file must keep
   # PDPP_STORAGE_BACKEND=postgres and PDPP_DATABASE_URL paired.
   postgres:
+    logging: *bounded-logging
     image: ${PDPP_POSTGRES_IMAGE:-pgvector/pgvector:pg16}
     environment:
       POSTGRES_USER: ${PDPP_POSTGRES_USER:-pdpp}
@@ -279,6 +290,7 @@ services:
   # root Dockerfile — see deploy/docker/Dockerfile's header comment for the
   # path-layout differences this compose reconciles).
   web:
+    logging: *bounded-logging
     image: ${PDPP_WEB_IMAGE:-ghcr.io/pdp-connect/data-connect/console:main}
     build:
       context: ./apps/console

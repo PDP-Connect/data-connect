@@ -31,6 +31,7 @@ import {
   isExplicitOwnerScheduledManual,
   isManualRefreshOnly,
 } from "./connection-health.ts";
+import { classifyRecoveryReason, type RecoveryClass } from "./recovery-decision.ts";
 import {
   type ProgressEvidence,
   type ProgressMode,
@@ -56,6 +57,8 @@ export interface CollectionReportEntryLike {
    * reads `false`, the shipped behavior.
    */
   readonly coverage_unfillable_accounted?: boolean;
+  /** The entry's `unknown` condition is the connector's own positive report. */
+  readonly coverage_reported_collected?: boolean;
   readonly pending_detail_gaps: number;
   /**
    * The `SKIP_RESULT` fact for this stream, or `null`/absent. Only
@@ -68,6 +71,41 @@ export interface CollectionReportEntryLike {
    */
   readonly skipped?: { readonly recovery_action?: string | null } | null;
   readonly stream: string;
+}
+
+/** One stream's latest pending retryable gap: the reason recorded on it, or `null` when it has none. */
+export interface LatestGapReasonLike {
+  readonly reason: string | null;
+  readonly stream: string;
+}
+
+/**
+ * The recovery classes DataConnect retries by itself. Only a reason in one of
+ * these is shown to the owner as the gap's reason: the others (sign-in, defect,
+ * permanent loss, informational, unrecognized) are not "the next run will retry"
+ * and are worded elsewhere or not at all.
+ */
+const RETRIED_BY_RUNTIME_CLASSES: ReadonlySet<RecoveryClass> = new Set<RecoveryClass>([
+  "provider_pressure",
+  "run_cap_deferred",
+  "retry_exhausted",
+  "temporary_unavailable",
+]);
+
+/**
+ * Per stream, the reason to show for its latest pending retryable gap. The
+ * store picks the latest gap; this only applies the gate. A latest gap with no
+ * recorded reason, or one outside {@link RETRIED_BY_RUNTIME_CLASSES}, yields no
+ * entry, and an older gap's reason never stands in for it.
+ */
+function shownGapReasonByStream(latest: readonly LatestGapReasonLike[]): ReadonlyMap<string, string> {
+  const shown = new Map<string, string>();
+  for (const { reason, stream } of latest) {
+    if (reason !== null && RETRIED_BY_RUNTIME_CLASSES.has(classifyRecoveryReason(reason))) {
+      shown.set(stream, reason);
+    }
+  }
+  return shown;
 }
 
 /**
@@ -132,9 +170,11 @@ export function streamPriority(stream: ManifestStreamLike | undefined): StreamRo
 export function buildStreamRollups(
   report: readonly CollectionReportEntryLike[],
   manifestStreams: readonly ManifestStreamLike[],
-  snapshot: ConnectionHealthSnapshot
+  snapshot: ConnectionHealthSnapshot,
+  latestGapReasons: readonly LatestGapReasonLike[] = []
 ): StreamRollup[] {
   const streamByName = new Map(manifestStreams.map((s) => [s.name, s]));
+  const gapReasonByStream = shownGapReasonByStream(latestGapReasons);
   const attentionOpen = snapshot.axes.attention !== "none";
   return report.map((entry) => {
     const manifestStream = streamByName.get(entry.stream);
@@ -176,9 +216,11 @@ export function buildStreamRollups(
       collected: entry.collected,
       considered: entry.considered === "unknown" ? null : entry.considered,
       coverage: entry.coverage_condition,
+      gap_reason: gapReasonByStream.get(entry.stream) ?? null,
       gap_retryable: retryable,
       priority: effectivePriority,
       recovery_action: entry.skipped?.recovery_action ?? null,
+      reported_collected: entry.coverage_reported_collected === true,
       stream_id: entry.stream,
       // Carried, never re-derived: the entry already holds the one owner's
       // verdict, so the verdict's disposition reads the same fact the
@@ -277,13 +319,15 @@ export function synthesizeConnectorVerdict(input: {
   readonly snapshot: ConnectionHealthSnapshot;
   readonly report: readonly CollectionReportEntryLike[];
   readonly manifestStreams: readonly ManifestStreamLike[];
+  /** Each stream's latest pending retryable gap, as the store reports it. */
+  readonly latestGapReasons?: readonly LatestGapReasonLike[];
   readonly refresh: ConnectionRefreshEvidence | null;
   readonly progress: ProgressEvidence | null;
   readonly runtimeOk?: boolean;
   /** Optional instance-schedule evidence for `reattach_schedule` (Wave 10a). */
   readonly scheduleEvidence?: ScheduleEvidence | null;
 }): RenderedVerdict {
-  const streams = buildStreamRollups(input.report, input.manifestStreams, input.snapshot);
+  const streams = buildStreamRollups(input.report, input.manifestStreams, input.snapshot, input.latestGapReasons);
   return synthesizeRenderedVerdict(
     input.snapshot,
     streams,

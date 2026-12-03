@@ -5,8 +5,8 @@
  * Real auth.js Postgres-adapter path proof for the hosted-MCP grant-package
  * lifecycle.
  *
- * The grant-package row operations in `server/auth.ts` (issuePackageToken,
- * getGrantPackageRow, persistChildGrantForPackage, createGrantPackage,
+ * The grant-package row operations in `server/auth.ts` (persistHostedPackageAtomically,
+ * getGrantPackageRow, createGrantPackage,
  * getGrantPackageMembers, listGrantPackagesByParent,
  * listActiveGrantPackageMembersForRevocation, markGrantPackageMemberRevoked,
  * markGrantPackageRevoked) each carry a Postgres adapter behind
@@ -17,9 +17,9 @@
  * This test closes that gap. It boots the REAL reference server with the
  * storage backend switched to Postgres, issues a multi-source hosted MCP
  * grant package through the real HTTP picker flow (which drives
- * createHostedMcpGrantPackage -> persistChildGrantForPackage (grants INSERT)
- * -> issuePackageToken (tokens INSERT) -> grant_package_members INSERT, all
- * on the Postgres adapters), then drives the exported owner-facing reads and
+ * createHostedMcpGrantPackage -> persistHostedPackageAtomically (grants,
+ * tokens and grant_package_members INSERTs in one transaction, all on the
+ * Postgres adapters), then drives the exported owner-facing reads and
  * the revoke cascade directly:
  *   - listGrantPackagesForOwner / getGrantPackageForOwner /
  *     getGrantPackageAccess (Postgres SELECT adapters: getGrantPackageRow,
@@ -53,9 +53,9 @@ import {
 } from "../server/auth.ts";
 import { canonicalConnectorKey, canonicalConnectorKeyFromManifest } from "../server/connector-key.ts";
 import { closeDb } from "../server/db.ts";
+import { parseHostedMcpSelection } from "../server/hosted-mcp-selection.ts";
 import { startServer } from "../server/index.ts";
 import { basicIntrospectionAuthorization } from "../server/introspection-http.ts";
-import { parseHostedMcpSelection } from "../server/hosted-mcp-selection.ts";
 import { closePostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import {
   computeHostedMcpDecisionDigest,
@@ -64,8 +64,10 @@ import {
 import { createPostgresConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { bindHostedMcpConsentChallenge } from "./helpers/hosted-mcp-consent-challenge.ts";
 import { TEST_RS_INTROSPECTION_CREDENTIALS } from "./helpers/introspection-test-credentials.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
+const GRANT_ID_PATTERN = /^[a-zA-Z0-9_]+$/;
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REFERENCE_IMPL_DIR = join(__dirname, "..");
@@ -231,7 +233,7 @@ function grantPackageAccess(value: unknown): GrantPackageAccess {
 }
 
 interface GrantPackageRevokeResult {
-  not_revoked_child_grants: string[];
+  not_revoked_child_grants: { grant_id: string; error: { code: string } }[];
   package_id: string;
   revoked_at: string | null;
   revoked_child_grants: string[];
@@ -242,15 +244,23 @@ function grantPackageRevokeResult(value: unknown): GrantPackageRevokeResult {
   const record = requireObject(value, "package revoke result must be an object");
   const revokedAt = record.revoked_at;
   assert.ok(revokedAt === null || typeof revokedAt === "string", "revoke result revoked_at must be string or null");
-  const readGrantIds = (field: "revoked_child_grants" | "not_revoked_child_grants") =>
-    requireArray(record[field], `${field} must be an array`).map((grantId) =>
-      requireString(grantId, `${field} entries must be strings`)
-    );
   return {
-    not_revoked_child_grants: readGrantIds("not_revoked_child_grants"),
+    not_revoked_child_grants: requireArray(
+      record.not_revoked_child_grants,
+      "not_revoked_child_grants must be an array"
+    ).map((entry) => {
+      const child = requireObject(entry, "failed child must be an object");
+      const error = requireObject(child.error, "failed child error must be an object");
+      return {
+        error: { code: requireString(error.code, "failed child error code must be a string") },
+        grant_id: requireString(child.grant_id, "failed child grant_id must be a string"),
+      };
+    }),
     package_id: requireString(record.package_id, "revoke result package_id must be a string"),
     revoked_at: revokedAt,
-    revoked_child_grants: readGrantIds("revoked_child_grants"),
+    revoked_child_grants: requireArray(record.revoked_child_grants, "revoked_child_grants must be an array").map((id) =>
+      requireString(id, "revoked child grant id must be a string")
+    ),
     status: requireString(record.status, "revoke result status must be a string"),
   };
 }
@@ -343,7 +353,9 @@ async function completeMultiSourcePackageFlow({
   params.append("code_challenge", challenge);
   params.append("code_challenge_method", "S256");
   await bindHostedMcpConsentChallenge(asUrl, params);
-  const modelResponse = await fetchJson(`${asUrl}/oauth/authorize/consent-challenges/${params.get("consent_challenge")}`);
+  const modelResponse = await fetchJson(
+    `${asUrl}/oauth/authorize/consent-challenges/${params.get("consent_challenge")}`
+  );
   assert.equal(modelResponse.status, 200);
   const model = modelResponse.body as HostedMcpConsentChallengeModel;
   const sources = model.sources.filter((source) => {
@@ -479,8 +491,8 @@ if (POSTGRES_URL) {
   // A) Issue + list + detail through the real Postgres adapters.
   //
   // Exercises (write path, via HTTP): createHostedMcpGrantPackage ->
-  // grant_packages INSERT, persistChildGrantForPackage -> grants INSERT,
-  // grant_package_members INSERT, issuePackageToken -> tokens INSERT.
+  // persistHostedPackageAtomically -> grant_packages, grants,
+  // grant_package_members and tokens INSERTs in one transaction.
   // Exercises (read path, via exported fns): listGrantPackagesForOwner,
   // getGrantPackageForOwner (getGrantPackageRow SELECT + getGrantPackageMembers
   // join), getGrantPackageAccess (active-members join),
@@ -687,6 +699,98 @@ if (POSTGRES_URL) {
   // markGrantPackageRevoked (the 4-statement Postgres revocation cascade:
   // grant_packages + tokens + grant_package_members + oauth_refresh_tokens).
   // ---------------------------------------------------------------------
+  test("package revoke reports a PostgreSQL child transaction failure", async () => {
+    assert.ok(client && spotify && github);
+    const { packageId } = await completeMultiSourcePackageFlow({
+      asUrl,
+      client,
+      connectorIds: [spotify.connector_id, github.connector_id],
+    });
+    const before = grantPackageDetail(await getGrantPackageForOwner(packageId));
+    assert.equal(before.children.length, 2);
+    const [brokenChild, healthyChild] = before.children;
+    assert.ok(brokenChild && healthyChild);
+    assert.match(brokenChild.grant_id, GRANT_ID_PATTERN);
+    const triggerName = `test_fail_child_revoke_${randomBytes(8).toString("hex")}`;
+    const beforeAccess = grantPackageAccess(await getGrantPackageAccess(packageId));
+    const healthyToken = beforeAccess.members.find((member) => member.grant_id === healthyChild.grant_id)?.token;
+    const brokenToken = beforeAccess.members.find((member) => member.grant_id === brokenChild.grant_id)?.token;
+    assert.ok(healthyToken && brokenToken);
+    await postgresQuery(`CREATE FUNCTION ${triggerName}() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF OLD.grant_id = '${brokenChild.grant_id}' AND NEW.status = 'revoked' THEN
+          RAISE EXCEPTION 'injected child revoke failure';
+        END IF;
+        RETURN NEW;
+      END $$`);
+    try {
+      await postgresQuery(`CREATE TRIGGER ${triggerName} BEFORE UPDATE OF status ON grants
+        FOR EACH ROW EXECUTE FUNCTION ${triggerName}()`);
+      const response = await fetchJson(`${asUrl}/_ref/grant-packages/${encodeURIComponent(packageId)}/revoke`, {
+        body: "{}",
+        headers: { "Content-Type": "application/json" },
+        method: "POST",
+      });
+      assert.equal(response.status, 500);
+      const result = requireObject(response.body, "partial revoke result");
+      assert.equal(result.status, "partial_failure");
+      assert.equal(result.revoked_at, null);
+      assert.equal(result.revoked_child_count, 1);
+      assert.equal(result.not_revoked_child_count, 1);
+      assert.deepEqual(result.revoked_child_grants, [healthyChild.grant_id]);
+      const failures = requireArray(result.not_revoked_child_grants, "failed children");
+      assert.equal(failures.length, 1);
+      const failure = requireObject(failures[0], "failed child");
+      assert.equal(failure.grant_id, brokenChild.grant_id);
+      assert.equal(requireObject(failure.error, "child failure error").code, "P0001");
+      const after = grantPackageDetail(await getGrantPackageForOwner(packageId));
+      assert.equal(after.status, "active");
+      const children = new Map(after.children.map((child) => [child.grant_id, child]));
+      assert.equal(children.get(brokenChild.grant_id)?.grant_status, "active");
+      assert.equal(children.get(brokenChild.grant_id)?.member_status, "active");
+      assert.equal(children.get(healthyChild.grant_id)?.grant_status, "revoked");
+      assert.equal(children.get(healthyChild.grant_id)?.member_status, "revoked");
+      const access = grantPackageAccess(await getGrantPackageAccess(packageId));
+      assert.deepEqual(
+        access.members.map((member) => member.grant_id),
+        [brokenChild.grant_id]
+      );
+      for (const [token, active] of [
+        [healthyToken, false],
+        [brokenToken, true],
+      ] as const) {
+        // biome-ignore lint/performance/noAwaitInLoops: Check each bearer independently.
+        const introspection = await fetchJson(`${asUrl}/introspect`, {
+          body: new URLSearchParams({ token }).toString(),
+          headers: {
+            Authorization: basicIntrospectionAuthorization(TEST_RS_INTROSPECTION_CREDENTIALS),
+            "Content-Type": "application/x-www-form-urlencoded",
+          },
+          method: "POST",
+        });
+        assert.equal(introspection.status, 200);
+        assert.equal(requireObject(introspection.body, "introspection body").active, active);
+      }
+      const healthyTokens = await postgresQuery<{ revoked: boolean }>(
+        "SELECT revoked FROM tokens WHERE grant_id = $1",
+        [healthyChild.grant_id]
+      );
+      assert.ok(healthyTokens.rows.length > 0);
+      assert.ok(healthyTokens.rows.every((token) => token.revoked));
+      const tokens = await postgresQuery<{ revoked: boolean }>("SELECT revoked FROM tokens WHERE grant_id = $1", [
+        brokenChild.grant_id,
+      ]);
+      assert.ok(tokens.rows.length > 0);
+      assert.ok(
+        tokens.rows.every((token) => !token.revoked),
+        "the failed child transaction rolls back token revocation"
+      );
+    } finally {
+      await postgresQuery(`DROP TRIGGER IF EXISTS ${triggerName} ON grants`);
+      await postgresQuery(`DROP FUNCTION IF EXISTS ${triggerName}()`);
+    }
+  });
+
   test("revoke cascade flips package and every child to revoked through real auth.js postgres adapters", async () => {
     assert.ok(client && spotify && github, "premise: test.before registered the client and connectors");
     const { packageId } = await completeMultiSourcePackageFlow({

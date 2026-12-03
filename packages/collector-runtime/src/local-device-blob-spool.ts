@@ -9,13 +9,51 @@ import {
   fsyncSync,
   mkdirSync,
   openSync,
+  readFileSync,
   renameSync,
   rmSync,
   statSync,
 } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve as resolvePath } from "node:path";
+import type { Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
+
+// Multiple spool instances may share a root in this process.
+const activeTempPaths = new Set<string>();
+const TEMP_OWNER = /^spool-([1-9]\d*)-(?:([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}_\d+)-)?\d+-[a-z0-9]+$/;
+
+// Linux identifies a process incarnation by boot ID and start tick. On other
+// systems, a live PID is conservatively protected without detecting reuse.
+function processStartToken(pid: number): string | undefined {
+  try {
+    const processStat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    const fields = processStat.slice(processStat.lastIndexOf(")") + 2).split(" ");
+    const start = fields.at(19);
+    const boot = readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
+    return start && boot ? `${boot}_${start}` : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function hasLiveOwner(name: string): boolean {
+  const match = TEMP_OWNER.exec(name);
+  if (!match) {
+    return false;
+  }
+  const pid = Number(match[1]);
+  if (!Number.isSafeInteger(pid) || pid > 2_147_483_647 || pid === process.pid) {
+    return false;
+  }
+  try {
+    process.kill(pid, 0);
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== "ESRCH";
+  }
+  const current = processStartToken(pid);
+  return !(match[2] && current) || match[2] === current;
+}
 
 /**
  * Content-addressed local spool for artifact BYTES.
@@ -175,6 +213,17 @@ async function* toByteChunks(content: LocalDeviceBlobSpoolContent): AsyncIterabl
 }
 
 /**
+ * Resolve once `stream` has emitted `close`, including when it emitted it earlier.
+ * A destroyed file stream closes only after its pending `open()` has settled.
+ */
+function waitForClose(stream: Writable): Promise<void> {
+  if (stream.closed) {
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => stream.once("close", () => resolve()));
+}
+
+/**
  * Hard precondition for enabling spool reclamation: every queue that can name
  * a body in this spool must be represented in the reference set.
  *
@@ -217,6 +266,8 @@ export function assertSpoolReferenceAuthorityIsComplete(input: {
 
 export class LocalDeviceBlobSpool {
   readonly #root: string;
+  // Cache completed syncs by directory identity, not ownership; at most 256 shards.
+  readonly #syncedShards = new Map<string, string>();
 
   constructor(options: LocalDeviceBlobSpoolOptions) {
     this.#root = options.root;
@@ -254,28 +305,30 @@ export class LocalDeviceBlobSpool {
    *  2. After the rename, {@link #syncDir} fsyncs the SHARD directory so the
    *     name that makes those bytes reachable is itself durable.
    *
-   * **Scope of that guarantee.** It covers the content and the shard's own
-   * entry. It does NOT cover the shard directory's entry in `objects/`, nor
-   * `objects/`'s entry in the spool root, when `mkdirSync(…, {recursive: true})`
-   * has just created them: an fsync of a directory persists the entries IN it,
-   * not the entry naming IT in its parent. For the first body written to a
-   * shard — and for the first body written to a brand-new spool — power loss
-   * can therefore still leave a synced directory that its unsynced parent does
-   * not list, which loses the body as surely as losing the bytes.
-   *
-   * So: a successful return means the bytes and their shard entry are durable
-   * against power loss GIVEN the shard's ancestors already were, which holds
-   * for every write after a shard's first. Closing the remaining case means
-   * fsyncing each directory this call newly creates, in its own parent, from
-   * the spool root down. Not done here: it costs an fsync per level on a path
-   * that is hot, and the residual exposure is one body per new shard, which is
-   * a smaller loss than the eager-delete defect this design replaced. Do not
-   * restate this as an unqualified durability guarantee.
+   * New shard and objects entries are also synced in their parent directories.
+   * The spool root and its ancestors must already be durable.
    */
   async put(content: LocalDeviceBlobSpoolContent): Promise<LocalDeviceBlobSpoolEntry> {
+    const token = processStartToken(process.pid);
+    const tempPath = join(
+      this.#tempDir(),
+      `spool-${process.pid}-${token ? `${token}-` : ""}${Date.now()}-${Math.random().toString(36).slice(2)}`
+    );
+    const activePath = resolvePath(tempPath);
+    activeTempPaths.add(activePath);
+    try {
+      return await this.#putAtTempPath(content, tempPath);
+    } finally {
+      activeTempPaths.delete(activePath);
+    }
+  }
+
+  async #putAtTempPath(content: LocalDeviceBlobSpoolContent, tempPath: string): Promise<LocalDeviceBlobSpoolEntry> {
     const hash = createHash("sha256");
     let sizeBytes = 0;
-    const tempPath = join(this.#tempDir(), `spool-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+    // flush: true fsyncs the file content before close resolves. Without
+    // it the rename can publish a name over bytes still only in cache.
+    const sink = createWriteStream(tempPath, { flush: true });
     try {
       await pipeline(
         (async function* (source: AsyncIterable<Buffer>) {
@@ -285,11 +338,13 @@ export class LocalDeviceBlobSpool {
             yield chunk;
           }
         })(toByteChunks(content)),
-        // flush: true fsyncs the file content before close resolves. Without
-        // it the rename can publish a name over bytes still only in cache.
-        createWriteStream(tempPath, { flush: true })
+        sink
       );
     } catch (error) {
+      // pipeline rejects once the source fails, not once the sink has closed.
+      // The sink's open() may still be in flight: an unlink that runs before it
+      // lands finds nothing, and the file then appears with nothing to remove it.
+      await waitForClose(sink);
       this.#discardTemp(tempPath);
       throw error;
     }
@@ -300,9 +355,19 @@ export class LocalDeviceBlobSpool {
       mkdirSync(shardDir, { recursive: true });
       renameSync(tempPath, finalPath);
       // The content is already durable; make the shard's entry for it durable
-      // too. This does NOT sync the shard's own entry in `objects/` when the
-      // mkdir above just created it — see the qualification on `put`.
+      // too, followed by any newly created ancestor entries.
       this.#syncDir(shardDir);
+      const identity = [shardDir, this.#objectsDir(), this.#root]
+        .map((path) => {
+          const { dev, ino } = statSync(path, { bigint: true });
+          return `${dev}:${ino}`;
+        })
+        .join("/");
+      if (this.#syncedShards.get(shardDir) !== identity) {
+        this.#syncDir(this.#objectsDir());
+        this.#syncDir(this.#root);
+        this.#syncedShards.set(shardDir, identity);
+      }
     } catch (error) {
       this.#discardTemp(tempPath);
       throw error;
@@ -513,8 +578,10 @@ export class LocalDeviceBlobSpool {
    *
    * A temp file is never referenced by an entry — the rename into `objects/`
    * is what publishes content — so reclaiming one can never destroy a durable
-   * artifact. `olderThanMs` keeps the sweep from racing a concurrent writer in
-   * another process.
+   * artifact. Live writers on this host are excluded. A spool shared across
+   * hosts cannot use local PID liveness to identify a remote writer safely;
+   * only the age gate applies to remote writers. Unknown or malformed names
+   * are also judged by age alone, without a process liveness probe.
    */
   async sweepTemp(olderThanMs = 60 * 60_000): Promise<number> {
     let names: string[];
@@ -528,7 +595,8 @@ export class LocalDeviceBlobSpool {
     for (const name of names) {
       const path = join(this.#tempDir(), name);
       try {
-        if (isOlderThan((await stat(path)).mtimeMs, olderThanMs, now)) {
+        const { mtimeMs } = await stat(path);
+        if (!(activeTempPaths.has(resolvePath(path)) || hasLiveOwner(name)) && isOlderThan(mtimeMs, olderThanMs, now)) {
           rmSync(path, { force: true });
           swept += 1;
         }

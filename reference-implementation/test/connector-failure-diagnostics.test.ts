@@ -5,11 +5,18 @@ import assert from "node:assert/strict";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { after, before, test } from "node:test";
 import type { RuntimeRunConnectorOptions, RuntimeRunConnectorResult } from "../runtime/index.ts";
-import { runConnector } from "../runtime/index.ts";
+import { runConnector } from "./helpers/run-bundled-connector.ts";
 import { redactStderrTail } from "../runtime/stderr-redact.ts";
 import { createStderrTailBuffer, STDERR_TAIL_DEFAULT_CAP_BYTES } from "../runtime/stderr-tail.ts";
+import { closeDb, initDb } from "../server/db.ts";
+import { makeTemporaryDbPath } from "./helpers/temp-dir.ts";
+
+// Placement writes the run's effective-authority record before spawn, so these
+// spawn fixtures need a database.
+before(() => initDb(makeTemporaryDbPath("failure-diagnostics-db-")));
+after(() => closeDb());
 
 // Regression coverage for
 //   openspec/changes/persist-connector-failure-diagnostics
@@ -129,7 +136,67 @@ test("boundConnectorErrorMessage keeps the cause after Playwright's box border",
   assert.ok((result?.length ?? Infinity) <= 500);
 });
 
+// An error code built from lowercase words is not a machine-generated secret:
+// see `keepSnakeCaseWords` in runtime/stderr-redact.ts for the rule and why it
+// is safe. Without it, `LONG_OPAQUE_RE` turned every long code into
+// `[REDACTED]` and the owner lost the cause of the failure.
+test("boundConnectorErrorMessage keeps an undeclared lowercase snake_case error code", async () => {
+  const { boundConnectorErrorMessage } = await import("../runtime/connector-gap-bounding.ts");
+  const message = "chase_unexpected: additional_browser_page_forbidden: use the owned run page";
+  assert.equal(boundConnectorErrorMessage(message), message);
+  assert.equal(
+    boundConnectorErrorMessage("heb_session_failed: login_form_never_appeared"),
+    "heb_session_failed: login_form_never_appeared"
+  );
+});
+
+test("boundConnectorErrorMessage still redacts machine-generated secrets", async () => {
+  const { boundConnectorErrorMessage } = await import("../runtime/connector-gap-bounding.ts");
+  // Assembled at runtime so secret scanners do not flag the fixtures.
+  const secrets = [
+    ["sk", "live", "51HxYzAbCdEfGhIjKlMnOp"].join("_"),
+    ["ghp", "16CharactersXXXXXXXXXXXXXXXXXXXX"].join("_"),
+    "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9",
+    "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6",
+    "0f4c2a9e-7b1d-4e3a-9c8b-2d6f1a0e5b7c",
+    // Lowercase, but one run with no underscore: not a word list.
+    "qwertyuiopasdfghjklzxcvbnm",
+  ];
+  for (const secret of secrets) {
+    const result = boundConnectorErrorMessage(`request failed: ${secret}`) ?? "";
+    assert.ok(!result.includes(secret), `secret survived: ${result}`);
+  }
+  assert.equal(boundConnectorErrorMessage("password=hunter2 rejected"), "password=[REDACTED] rejected");
+});
+
+test("boundConnectorErrorMessage redacts a run credential by identity, even in lowercase snake_case", async () => {
+  const { boundConnectorErrorMessage } = await import("../runtime/connector-gap-bounding.ts");
+  const passphrase = "correct_horse_battery_staple";
+  assert.equal(
+    boundConnectorErrorMessage(`login failed for ${passphrase}`, undefined, [passphrase]),
+    "login failed for [REDACTED]"
+  );
+});
+
 // ─── 3. Spawn proof — runtime persists the diagnostic on connector exit ──────
+
+test("known-gap messages redact unlabelled keys with the connector error sanitizer before bounding", async () => {
+  const { boundConnectorErrorMessage, boundGapString, buildKnownGap } = await import(
+    "../runtime/connector-gap-bounding.ts"
+  );
+  for (const secret of [
+    ["sk", "live", "51HxYzAbCdEfGhIjKlMnOp"].join("_"),
+    "abcdefghij1234567890abcdefghij1234",
+    "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6",
+    "qwertyuiopasdfghjklzxcvbnm",
+    "X".repeat(250),
+  ]) {
+    const message = `request failed: ${secret}; password=hunter2; code 482913`;
+    const gap = buildKnownGap({ kind: "run_failed", message });
+    assert.equal(gap.message, boundGapString(boundConnectorErrorMessage(message)));
+    assert.ok(!String(gap.message).includes(secret.slice(0, 24)));
+  }
+});
 
 const TEST_MANIFEST = {
   connector_id: "https://registry.pdpp.dev/connectors/test-failure-diagnostics-stub",
@@ -227,6 +294,7 @@ async function runStub({
   const runOptions: RunStubOptions = {
     admitRunConnection: fakeAdmitRunConnection(),
     collectionMode: "full_refresh",
+    connectorConfigStore: { getActiveRevision: () => Promise.resolve(null) },
     connectorId: TEST_MANIFEST.connector_id,
     connectorPath: stubPath,
     // No server harness; runConnector reads pending detail gaps at
@@ -247,6 +315,7 @@ async function runStub({
         return null;
       },
     },
+    installedConnectorKeys: [],
     manifest: TEST_MANIFEST,
     onInteraction: () => ({ status: "cancelled", type: "INTERACTION_RESPONSE" }),
     // biome-ignore lint/suspicious/noEmptyBlockStatements: localized test assertion preserves its explicit contract.

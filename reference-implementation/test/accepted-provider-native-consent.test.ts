@@ -20,6 +20,7 @@ import { createSqliteAcceptedSourceDeclarationRevisionStore } from "../server/so
 import { retrieveAndAcceptProviderNativeDeclaration } from "../server/source-declaration-trust/service.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const CLIENT_ID = "accepted_revision_consent_client";
 const POINTER = "https://declarations.example.test/northstar/current.json";
@@ -171,7 +172,15 @@ test("HTTP consent consumes one accepted provider-native revision without discov
       });
       assert.equal(validation.ok, false, "partial or mixed provider-native evidence must fail the public contract");
     }
-    const resumed = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(String(par.body.request_uri))}`);
+    const defaultPage = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(String(par.body.request_uri))}`);
+    const defaultHtml = await defaultPage.text();
+    assert.equal(defaultPage.status, 200, defaultHtml);
+    assert.match(defaultHtml, /Data authority/);
+    assert.ok(defaultHtml.includes(AUTHORITY));
+    assert.ok(defaultHtml.includes(String((declarationA.publisher as Record<string, unknown>).id)));
+    assert.match(defaultHtml, /hosted-ui-warning[\s\S]*Connector publisher[\s\S]*Not verified/);
+    assert.ok(!defaultHtml.includes(acceptedA.acceptedRevisionReference));
+    const resumed = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(String(par.body.request_uri))}&technical=1`);
     const resumedHtml = await resumed.text();
     assert.equal(resumed.status, 200, resumedHtml);
     assert.match(resumedHtml, RESOURCE_AUTHORITY_RE);
@@ -282,7 +291,7 @@ test("HTTP consent consumes one accepted provider-native revision without discov
   }
 });
 
-const POSTGRES_URL = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 
 if (POSTGRES_URL) {
   test("PostgreSQL HTTP consent persists accepted revision review and audit evidence", async () => {

@@ -4,26 +4,50 @@
 import { ConnectError, normalizeProviderUrl, readStoredCredential } from "../connect/flow.ts";
 import { type ParsedFlags, parseArgs, requirePositional } from "../ref/args.ts";
 import type { CommandIo } from "../ref/commands/call.ts";
-import { PdppHttpError, PdppUsageError } from "../ref/errors.ts";
-import { resolveFormat, writeData, writeEnvelopeWarnings } from "../ref/output.ts";
+import { PdppCliError, PdppHttpError, PdppUsageError } from "../ref/errors.ts";
+import { extractEnvelopeWarnings, resolveFormat, writeData, writeEnvelopeWarnings } from "../ref/output.ts";
 
-const COMMANDS = new Set(["schema", "streams", "query-records", "fetch", "field-window", "search", "aggregate"]);
+// Search endpoints select sources by connection only; they reject connector_id.
+const SOURCE_FLAGS = ["connector-id", "connection-id"];
+const COMMON_FLAGS = ["connection-id", "cache-root", "format", "data", "allow-partial"];
+const BOOLEAN_FLAGS = ["data", "allow-partial"];
+const COMMAND_FLAGS: Record<string, string[]> = {
+  schema: ["connector-id", "stream", "view"],
+  streams: ["connector-id", "connector-instance-id"],
+  "query-records": ["connector-id", "connector-instance-id", "cursor", "limit", "order", "sort", "count", "changes-since", "fields", "filter", "filter-json"],
+  fetch: ["connector-id", "connector-instance-id", "fields", "instance-id"],
+  "field-window": ["connector-id", "field", "cursor", "offset-chars", "limit-chars", "q", "before-chars", "after-chars"],
+  search: ["connector-instance-id", "cursor", "limit", "streams", "mode"],
+  aggregate: ["connector-id", "connector-instance-id", "field", "granularity", "limit", "metric", "time-zone", "group-by", "group-by-time"],
+};
+// How many arguments each command takes after <provider-url>. A surplus one
+// is refused, not ignored: it is usually a value typed after a switch
+// (`--allow-partial false`) or an unquoted search query, and dropping it
+// would run a different read than the one asked for.
+const COMMAND_ARGUMENTS: Record<string, number> = {
+  schema: 0,
+  streams: 0,
+  "query-records": 1,
+  fetch: 2,
+  "field-window": 2,
+  search: 1,
+  aggregate: 1,
+};
 const SEARCH_MODE_PATHS: Record<string, string> = {
   semantic: "/v1/search/semantic",
   hybrid: "/v1/search/hybrid",
 };
 
 export function readHelp(binName = "pdpp"): string {
-  return `Grant-scoped reads (uses pdpp connect/token cache, never owner credentials):
-  ${binName} read schema <provider-url> [--view compact] [--stream <name>] [--instance-id <handle>] [--cache-root <dir>] [--format json|table]
-  ${binName} read streams <provider-url> [--instance-id <handle>] [--cache-root <dir>] [--format json|table]
-  ${binName} read query-records <provider-url> <stream> [--instance-id <handle>] [--limit <n>] [--cursor <cursor>] [--fields a,b] [--sort <spec>] [--count none|estimated|exact] [--filter-json <json>] [--format json|jsonl|table]
-  ${binName} read fetch <provider-url> <stream> <record-id> [--instance-id <handle>] [--fields a,b] [--format json|table]
-  ${binName} read field-window <provider-url> <stream> <record-id> --field <path> [--instance-id <handle>] [--q <text>] [--offset-chars <n>] [--limit-chars <n>] [--before-chars <n>] [--after-chars <n>] [--format json|table]
-  ${binName} read search <provider-url> <query> [--instance-id <handle>] [--streams a,b] [--mode lexical|semantic|hybrid] [--limit <n>] [--format json|jsonl|table]
-  ${binName} read aggregate <provider-url> <stream> --metric <metric> [--field <field>] [--instance-id <handle>] [--group-by <field> | --group-by-time <field> --granularity <unit>] [--limit <n>] [--format json|table]
-
-  --connection-id and --connector-instance-id are deprecated aliases for the public --instance-id handle.`;
+  return `Grant-scoped reads (uses pdpp connect/token cache, never owner credentials). Client filters require the grant's frozen filter_fields; pass precise numeric operands as JSON strings:
+  All commands accept --connection-id <cin> and --allow-partial; all but search accept --connector-id <id>.
+  ${binName} read schema <provider-url> [--view compact] [--stream <name>] [--connection-id <cin>] [--cache-root <dir>] [--format json|table]
+  ${binName} read streams <provider-url> [--connection-id <cin>] [--cache-root <dir>] [--format json|table]
+  ${binName} read query-records <provider-url> <stream> [--connection-id <cin>] [--limit <n>] [--cursor <cursor>] [--fields a,b] [--sort <spec>] [--count none|estimated|exact] [--filter-json <json>] [--format json|jsonl|table]
+  ${binName} read fetch <provider-url> <stream> <record-id> [--connection-id <cin> | --instance-id <handle>] [--fields a,b] [--format json|table]
+  ${binName} read field-window <provider-url> <stream> <record-id> --field <path> [--connection-id <cin>] [--q <text>] [--offset-chars <n>] [--limit-chars <n>] [--before-chars <n>] [--after-chars <n>] [--format json|table]
+  ${binName} read search <provider-url> <query> [--connection-id <cin>] [--streams a,b] [--mode lexical|semantic|hybrid] [--limit <n>] [--format json|jsonl|table]
+  ${binName} read aggregate <provider-url> <stream> --metric <metric> [--field <field>] [--connection-id <cin>] [--group-by <field> | --group-by-time <field> --granularity <unit>] [--limit <n>] [--format json|table]`;
 }
 
 export async function runRead(
@@ -40,40 +64,96 @@ export async function runRead(
     return 0;
   }
 
-  if (!COMMANDS.has(command)) {
-    throw new PdppUsageError(`Unknown read command: ${command}`);
-  }
-
-  const { flags, positionals } = parseArgs(rest);
-  const instanceId = resolveInstanceId(flags, rest);
-  for (const name of INSTANCE_SELECTOR_FLAGS) {
-    delete flags[name];
-  }
-  if (instanceId !== undefined) {
-    flags["instance-id"] = instanceId;
-  }
-  const providerUrl = requirePositional(positionals, 0, "provider-url");
-  let credential: { access_token: string };
-  let normalizedProviderUrl: string;
+  let flags: ParsedFlags = {};
   try {
-    const stored = await readStoredCredential(providerUrl, {
-      cacheRoot: typeof flags["cache-root"] === "string" ? flags["cache-root"] : undefined,
-    });
-    credential = stored.credential as { access_token: string };
-    normalizedProviderUrl = stored.providerUrl;
-  } catch (error) {
-    if (error instanceof ConnectError) {
-      // biome-ignore lint/style/useErrorCause: PdppUsageError's constructor (message, details) has no cause param; the ConnectError's message is folded into the thrown message instead.
-      throw new PdppUsageError(error.message);
+    const parsedArgs = parseArgs(rest, { booleanFlags: BOOLEAN_FLAGS });
+    flags = parsedArgs.flags;
+    if (!Object.hasOwn(COMMAND_FLAGS, command)) {
+      throw new PdppUsageError(`Unknown read command: ${command}`);
     }
-    throw error;
-  }
 
-  const request = buildReadRequest(command, positionals.slice(1), flags, normalizedProviderUrl);
-  const body = await fetchReadJson(request, credential.access_token, fetchImpl);
-  writeData(projectOutput(body, flags), resolveFormat(flags, "json", "json"), out);
-  writeEnvelopeWarnings(body, err);
-  return 0;
+    const { positionals } = parsedArgs;
+    validateInvocation(command, positionals.slice(1), flags);
+    const format = resolveFormat(flags, "json", "json");
+    if (!["json", "jsonl", "table"].includes(format)) {
+      throw new PdppUsageError(`Unsupported format: ${format}`, { param: "format" });
+    }
+    const providerUrl = requirePositional(positionals, 0, "provider-url");
+    let credential: { access_token: string };
+    let normalizedProviderUrl: string;
+    try {
+      const stored = await readStoredCredential(providerUrl, {
+        cacheRoot: typeof flags["cache-root"] === "string" ? flags["cache-root"] : undefined,
+      });
+      credential = stored.credential as { access_token: string };
+      normalizedProviderUrl = stored.providerUrl;
+    } catch (error) {
+      if (error instanceof ConnectError) {
+        // biome-ignore lint/style/useErrorCause: PdppUsageError's constructor (message, details) has no cause param; the ConnectError's message is folded into the thrown message instead.
+        throw new PdppUsageError(error.message);
+      }
+      throw error;
+    }
+
+    const request = buildReadRequest(command, positionals.slice(1), flags, normalizedProviderUrl);
+    const { body, requestId, status } = await fetchReadJson(request, credential.access_token, fetchImpl);
+    writeData(projectOutput(body, flags), format, out);
+    const envelope = body as { has_more?: unknown; next_cursor?: unknown } | null;
+    const usableCursor = typeof envelope?.next_cursor === "string" && envelope.next_cursor.trim() !== "";
+    const partialWarning = extractEnvelopeWarnings(body).some((warning) => warning.code === "partial_results");
+    const incomplete = partialWarning || (envelope?.has_more === true && !usableCursor);
+    if (incomplete && flags["allow-partial"] !== true) {
+      throw new PdppCliError("Returned rows are incomplete. Select a connection or use --allow-partial to accept them.", 7,
+        { code: "incomplete_results", request_id: requestId, status });
+    }
+    writeEnvelopeWarnings(body, err);
+    if (incomplete && !partialWarning) {
+      err.write("warning: incomplete_results: has_more without a usable next_cursor\n");
+    }
+    return 0;
+  } catch (error) {
+    if (!(error instanceof PdppCliError)) throw error;
+    const details = (error.details ?? {}) as Record<string, unknown>;
+    const http = error instanceof PdppHttpError ? error : null;
+    const server = (http?.body as ReadErrorBody | null)?.error;
+    const diagnostic = {
+      code: server?.code ?? details.code ?? (error instanceof PdppUsageError ? "invalid_argument" : "http_error"),
+      message: error.message,
+      status: http?.status ?? details.status ?? null,
+      param: server?.param ?? details.param ?? null,
+      request_id: http?.requestId ?? details.request_id ?? null,
+      retryable: details.code === "network_error" || http?.status === 429 || (http?.status ?? 0) >= 500,
+      ...(server?.available_connections ? { available_connections: server.available_connections } : {}),
+    };
+    if (!flags.format || flags.format === "json") {
+      err.write(`${JSON.stringify(diagnostic)}\n`);
+    } else {
+      const choices = diagnostic.available_connections ? ` Choices: ${JSON.stringify(diagnostic.available_connections)}` : "";
+      const requestId = diagnostic.request_id ? ` (Request-Id: ${diagnostic.request_id})` : "";
+      err.write(`${diagnostic.code}: ${error.message.replaceAll(/\s+/g, " ")}${choices}${requestId}\n`);
+    }
+    return error.exitCode;
+  }
+}
+
+/** `args` are the positional arguments after <provider-url>. */
+function validateInvocation(command: string, args: string[], flags: ParsedFlags): void {
+  const valid = [...COMMON_FLAGS, ...(COMMAND_FLAGS[command] ?? [])];
+  for (const [flag, value] of Object.entries(flags)) {
+    if (!valid.includes(flag)) {
+      throw new PdppUsageError(`Unknown flag: --${flag}. Valid flags: ${valid.map((name) => `--${name}`).join(", ")}`,
+        { param: flag });
+    }
+    // An empty value (`--connection-id=`) would be dropped from the request
+    // and read with the server's default instead of the selection asked for.
+    if ((value === true && !BOOLEAN_FLAGS.includes(flag)) || (typeof value === "string" && value.trim() === "")) {
+      throw new PdppUsageError(`Missing value for --${flag}`, { param: flag });
+    }
+  }
+  const surplus = args[COMMAND_ARGUMENTS[command] ?? 0];
+  if (surplus !== undefined) {
+    throw new PdppUsageError(`Unexpected argument: ${surplus}`);
+  }
 }
 
 interface ReadRequest {
@@ -83,7 +163,6 @@ interface ReadRequest {
 
 type QueryValue = string | number | boolean | string[] | undefined;
 type QueryRecord = Record<string, QueryValue>;
-const INSTANCE_SELECTOR_FLAGS = ["instance-id", "connection-id", "connector-instance-id"] as const;
 
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: one request builder per read subcommand, dispatched by a flat if-chain on `command`; splitting would scatter each subcommand's query-param mapping across files for no reduction in real complexity.
 export function buildReadRequest(
@@ -92,6 +171,7 @@ export function buildReadRequest(
   flags: ParsedFlags,
   providerUrl: string
 ): ReadRequest {
+  validateInvocation(command, positionals, flags);
   const origin = normalizeProviderUrl(providerUrl);
   if (!origin) {
     throw new PdppUsageError(`Invalid provider URL: ${providerUrl}`);
@@ -100,17 +180,14 @@ export function buildReadRequest(
   if (command === "schema") {
     return {
       method: "GET",
-      url: buildUrl(origin, "/v1/schema", {
-        ...pickQuery(flags, ["connector-id", "stream", "view"]),
-        ...instanceQuery(flags),
-      }),
+      url: buildUrl(origin, "/v1/schema", pickQuery(flags, [...SOURCE_FLAGS, "stream", "view"])),
     };
   }
 
   if (command === "streams") {
     return {
       method: "GET",
-      url: buildUrl(origin, "/v1/streams", instanceQuery(flags)),
+      url: buildUrl(origin, "/v1/streams", pickQuery(flags, [...SOURCE_FLAGS, "connector-instance-id"])),
     };
   }
 
@@ -118,6 +195,8 @@ export function buildReadRequest(
     const stream = requirePositional(positionals, 0, "stream");
     const query: QueryRecord = {
       ...pickQuery(flags, [
+        ...SOURCE_FLAGS,
+        "connector-instance-id",
         "cursor",
         "limit",
         "order",
@@ -125,7 +204,6 @@ export function buildReadRequest(
         "count",
         "changes-since",
       ]),
-      ...instanceQuery(flags),
       ...csvQuery(flags, "fields"),
       ...jsonFilterQuery(flags),
     };
@@ -136,9 +214,20 @@ export function buildReadRequest(
     const stream = requirePositional(positionals, 0, "stream");
     const recordId = requirePositional(positionals, 1, "record-id");
     const query: QueryRecord = {
-      ...instanceQuery(flags),
+      ...pickQuery(flags, [...SOURCE_FLAGS, "connector-instance-id"]),
       ...csvQuery(flags, "fields"),
     };
+    // The public per-app handle. Only record detail takes it (the server answers 400 on every other read), so only
+    // `fetch` lists the flag; it selects the record's instance by itself, never together with a stored id.
+    if (typeof flags["instance-id"] === "string") {
+      const handle = flags["instance-id"].trim();
+      if (["connection-id", "connector-instance-id"].some((name) => Object.hasOwn(flags, name))) {
+        throw new PdppUsageError("Use --instance-id alone: it cannot be combined with --connection-id or --connector-instance-id.", {
+          param: "instance-id",
+        });
+      }
+      query.instance_id = handle;
+    }
     return {
       method: "GET",
       url: buildUrl(origin, `/v1/streams/${encodeURIComponent(stream)}/records/${encodeURIComponent(recordId)}`, query),
@@ -152,6 +241,7 @@ export function buildReadRequest(
       throw new PdppUsageError("Missing required flag: --field");
     }
     const query = pickQuery(flags, [
+      ...SOURCE_FLAGS,
       "field",
       "cursor",
       "offset-chars",
@@ -160,7 +250,6 @@ export function buildReadRequest(
       "before-chars",
       "after-chars",
     ]);
-    Object.assign(query, instanceQuery(flags));
     return {
       method: "GET",
       url: buildUrl(
@@ -177,8 +266,7 @@ export function buildReadRequest(
     const path = SEARCH_MODE_PATHS[mode ?? ""] ?? "/v1/search";
     const query: QueryRecord = {
       q: queryText,
-      ...pickQuery(flags, ["cursor", "limit"]),
-      ...instanceQuery(flags),
+      ...pickQuery(flags, ["connection-id", "connector-instance-id", "cursor", "limit"]),
       ...csvQuery(flags, "streams"),
     };
     return { method: "GET", url: buildUrl(origin, path, query) };
@@ -193,13 +281,14 @@ export function buildReadRequest(
       throw new PdppUsageError("Use only one of --group-by or --group-by-time.");
     }
     const query: QueryRecord = pickQuery(flags, [
+      ...SOURCE_FLAGS,
+      "connector-instance-id",
       "field",
       "granularity",
       "limit",
       "metric",
       "time-zone",
     ]);
-    Object.assign(query, instanceQuery(flags));
     if (flags["group-by"]) {
       query.group_by = flags["group-by"];
     }
@@ -213,13 +302,14 @@ export function buildReadRequest(
 }
 
 interface ReadErrorBody {
-  error?: { message?: string };
+  error?: { message?: string; code?: string; param?: string; available_connections?: unknown[] };
   error_description?: string;
   message?: string;
 }
 
-async function fetchReadJson(request: ReadRequest, token: string, fetchImpl: typeof fetch): Promise<unknown> {
+async function fetchReadJson(request: ReadRequest, token: string, fetchImpl: typeof fetch): Promise<{ body: unknown; requestId: string | null; status: number }> {
   let resp: Response;
+  let text: string;
   try {
     resp = await fetchImpl(request.url, {
       method: request.method,
@@ -228,12 +318,12 @@ async function fetchReadJson(request: ReadRequest, token: string, fetchImpl: typ
         Authorization: `Bearer ${token}`,
       },
     });
+    text = typeof resp.text === "function" ? await resp.text() : "";
   } catch (error) {
-    // biome-ignore lint/style/useErrorCause: PdppUsageError's constructor (message, details) has no cause param; the original error's message is interpolated into the thrown message instead.
-    throw new PdppUsageError(`Network request failed: ${(error as Error).message}`);
+    // biome-ignore lint/style/useErrorCause: PdppCliError's constructor (message, details) has no cause param; the original error's message is interpolated into the thrown message instead.
+    throw new PdppCliError(`Network request failed: ${(error as Error).message}`, 6, { code: "network_error" });
   }
 
-  const text = typeof resp.text === "function" ? await resp.text() : "";
   let parsed: unknown = null;
   if (text) {
     try {
@@ -251,11 +341,11 @@ async function fetchReadJson(request: ReadRequest, token: string, fetchImpl: typ
       errBody?.message ||
       `HTTP ${resp.status} ${resp.statusText || ""}`.trim();
     throw new PdppHttpError(String(message), resp.status, parsed, {
-      request_id: resp.headers?.get?.("x-request-id") ?? null,
+      request_id: resp.headers?.get?.("Request-Id") ?? null,
     });
   }
 
-  return parsed;
+  return { body: parsed, requestId: resp.headers?.get?.("Request-Id") ?? null, status: resp.status };
 }
 
 function buildUrl(origin: string, path: string, query: QueryRecord = {}): string {
@@ -289,68 +379,6 @@ function pickQuery(flags: ParsedFlags, names: string[]): QueryRecord {
     query[name.replaceAll("-", "_")] = value;
   }
   return query;
-}
-
-function instanceQuery(flags: ParsedFlags): QueryRecord {
-  const instanceId = resolveInstanceId(flags);
-  return instanceId === undefined ? {} : { instance_id: instanceId };
-}
-
-function resolveInstanceId(flags: ParsedFlags, argv: string[] = []): string | undefined {
-  const selectors: unknown[] = [];
-  const commandLineSelectors = readInstanceSelectorArgs(argv);
-  if (commandLineSelectors.length) {
-    selectors.push(...commandLineSelectors);
-  } else {
-    for (const name of INSTANCE_SELECTOR_FLAGS) {
-      if (Object.hasOwn(flags, name)) {
-        selectors.push((flags as Record<string, unknown>)[name]);
-      }
-    }
-  }
-
-  const values = selectors.map((value) => {
-    if (typeof value !== "string" || value.trim() === "") {
-      throw new PdppUsageError("Instance selector flags require a non-empty string handle.");
-    }
-    return value;
-  });
-  if (values.some((value) => value !== values[0])) {
-    throw new PdppUsageError(
-      "Use only one instance handle across --instance-id, --connection-id, and --connector-instance-id."
-    );
-  }
-  return values[0];
-}
-
-function readInstanceSelectorArgs(argv: string[]): unknown[] {
-  const values: unknown[] = [];
-  for (let index = 0; index < argv.length; index += 1) {
-    const arg = argv[index];
-    if (arg === "--") {
-      break;
-    }
-    if (arg === undefined || !arg.startsWith("--")) {
-      continue;
-    }
-    const equalsIndex = arg.indexOf("=");
-    const name = arg.slice(2, equalsIndex === -1 ? undefined : equalsIndex);
-    if (!(INSTANCE_SELECTOR_FLAGS as readonly string[]).includes(name)) {
-      continue;
-    }
-    if (equalsIndex !== -1) {
-      values.push(arg.slice(equalsIndex + 1));
-      continue;
-    }
-    const next = argv[index + 1];
-    if (next !== undefined && !next.startsWith("--")) {
-      values.push(next);
-      index += 1;
-    } else {
-      values.push(true);
-    }
-  }
-  return values;
 }
 
 function csvQuery(flags: ParsedFlags, name: string): QueryRecord {
@@ -403,7 +431,7 @@ function jsonFilterQuery(flags: ParsedFlags): QueryRecord {
 }
 
 function projectOutput(body: unknown, flags: ParsedFlags): unknown {
-  if (!flags.data) {
+  if (flags.data !== true) {
     return body;
   }
   const typed = body as { data?: unknown; records?: unknown };

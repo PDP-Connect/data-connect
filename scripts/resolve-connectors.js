@@ -2,6 +2,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { randomUUID } from "node:crypto"
 import {
   cpSync,
   existsSync,
@@ -17,22 +18,38 @@ import {
 import { basename, dirname, join, relative, resolve, sep } from "path"
 import { fileURLToPath } from "url"
 import {
-  DEFAULT_CONNECTOR_INDEX_URL,
   DEFAULT_OCI_SIGSTORE_CERTIFICATE_IDENTITY,
   fetchResolvedArtifact,
-  generateLock,
   installFromLock,
-  loadConnectorIndex,
   readJson,
-  satisfies,
   sha256Buffer,
   verifyInstalled,
 } from "@opendatalabs/data-connectors-tools/installer-core"
+// STOPGAP, removed when the legacy tarball connectors move to Collection
+// Profiles (tracked in #633). The current installer core installs only signed
+// OCI Collection Profiles that carry a signed source declaration. The bundled tarball
+// connectors, and the one OCI release published before source declarations
+// existed (see PRE_DECLARATION_OCI_CONNECTORS), still need the earlier core,
+// which is pinned under its own name so it cannot be mistaken for the current
+// one.
+import {
+  DEFAULT_CONNECTOR_INDEX_URL,
+  fetchResolvedArtifact as legacyFetchResolvedArtifact,
+  generateLock,
+  installFromLock as legacyInstallFromLock,
+  loadConnectorIndex,
+  satisfies,
+  verifyInstalled as legacyVerifyInstalled,
+} from "data-connectors-legacy-installer/installer-core"
 import { isMainModule } from "./is-main-module.js"
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const ROOT = join(__dirname, "..")
 const CONNECTORS_DIR = join(ROOT, "connectors")
+const CONNECTOR_RELEASE_ARCHIVE_CACHE_DIR = join(
+  ROOT,
+  ".connector-release-cache"
+)
 const DEPENDENCIES_PATH = join(CONNECTORS_DIR, "connector-dependencies.json")
 const LOCK_PATH = join(CONNECTORS_DIR, "lock.json")
 const PDP_CONNECT_ARTIFACT_IDENTITY =
@@ -47,6 +64,8 @@ const VANA_LEGACY_ARTIFACT_URLS = new Set([
   "https://github.com/vana-com/data-connectors/releases/download/connectors-3f944c668395/oura-playwright-1.0.1.tgz",
   "https://github.com/vana-com/data-connectors/releases/download/connectors-3f944c668395/youtube-playwright-1.0.0.tgz",
 ])
+const RELEASE_FETCH_ATTEMPTS = 3
+const RELEASE_ASSET_HOST = "release-assets.githubusercontent.com"
 const NON_CONNECTOR_FILES = new Set([
   "connector-dependencies.json",
   "connector-dependencies.schema.json",
@@ -55,10 +74,274 @@ const NON_CONNECTOR_FILES = new Set([
   "types",
 ])
 
+// What the earlier installer core reads in place of a connector index.
 export const LOCKED_ARTIFACT_SOURCE = Object.freeze({
   mode: "locked",
   doc: Object.freeze({}),
 })
+
+function isLegacyReleaseArtifactUrl(value) {
+  const url = value instanceof Request ? value.url : String(value)
+  const artifactUrl = url.endsWith(".sigstore.json")
+    ? url.slice(0, -".sigstore.json".length)
+    : url
+  return VANA_LEGACY_ARTIFACT_URLS.has(artifactUrl)
+}
+
+function isGithubReleaseArtifactUrl(value) {
+  try {
+    const url = new URL(value instanceof Request ? value.url : String(value))
+    return (
+      url.hostname === "github.com" &&
+      url.pathname.includes("/releases/download/")
+    )
+  } catch {
+    return false
+  }
+}
+
+// Logs carry the address without its query or fragment, which can hold a credential.
+export function urlForLog(value) {
+  try {
+    const url = new URL(value)
+    return `${url.origin}${url.pathname}`
+  } catch {
+    return "(unparseable URL)"
+  }
+}
+
+const RELEASE_REDIRECT_LIMIT = 5
+const RELEASE_REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])
+
+function assertTrustedReleaseUrl(value) {
+  let url
+  try {
+    url = new URL(value instanceof Request ? value.url : String(value))
+  } catch {
+    throw new Error(`Refusing invalid release asset URL "${value}"`)
+  }
+  if (url.protocol !== "https:")
+    throw new Error(`Refusing non-HTTPS release asset URL "${url}"`)
+  if (url.hostname !== "github.com" && url.hostname !== RELEASE_ASSET_HOST) {
+    throw new Error(`Refusing untrusted release asset host "${url.hostname}"`)
+  }
+  return url
+}
+
+// github.com caches the release-download redirect at its edge, and a cached
+// 302 can outlive the 5-minute signed link it points to. Re-requesting the
+// identical URL then returns the same expired link, so a retry asks for a
+// redirect the cache has not seen. The query does not select the asset; the
+// signature check on the downloaded bytes still decides what is installed.
+function bypassRedirectCache(url) {
+  const fresh = new URL(url instanceof Request ? url.url : String(url))
+  fresh.searchParams.set("pdpp-fresh-redirect", randomUUID())
+  return url instanceof Request ? new Request(fresh, url) : fresh.toString()
+}
+
+async function fetchGithubReleaseArtifact(fetchImpl, url, options) {
+  let current = url instanceof Request ? url.url : String(url)
+  for (let hop = 0; hop <= RELEASE_REDIRECT_LIMIT; hop += 1) {
+    assertTrustedReleaseUrl(current)
+    const request =
+      url instanceof Request && current === url.url ? url : current
+    const response = await fetchImpl(request, { ...options, redirect: "manual" })
+    if (response.url && response.url !== current)
+      assertTrustedReleaseUrl(response.url)
+    if (!RELEASE_REDIRECT_STATUSES.has(response.status)) return response
+    if (hop === RELEASE_REDIRECT_LIMIT) {
+      throw new Error(`Too many redirects for release asset "${url}"`)
+    }
+    const location = response.headers.get("location")
+    if (!location) return response
+    current = new URL(location, current).toString()
+  }
+  throw new Error("Unreachable release redirect state")
+}
+
+export function createRetryingReleaseFetch({
+  fetchImpl = fetch,
+  onRetry = ({ url, status }) =>
+    console.warn(`[resolve-connectors] retrying ${urlForLog(url)} after HTTP ${status}`),
+} = {}) {
+  return async (url, options) => {
+    const isLegacyArtifact = isLegacyReleaseArtifactUrl(url)
+    const isGithubArtifact = isGithubReleaseArtifactUrl(url)
+    const fetchRelease = isGithubArtifact
+      ? attempt =>
+          fetchGithubReleaseArtifact(
+            fetchImpl,
+            attempt === 1 ? url : bypassRedirectCache(url),
+            options
+          )
+      : () => fetchImpl(url, options)
+    if (!isLegacyArtifact && !isGithubArtifact) return fetchRelease()
+
+    const requestedUrl = url instanceof Request ? url.url : String(url)
+    for (let attempt = 1; attempt <= RELEASE_FETCH_ATTEMPTS; attempt += 1) {
+      const response = await fetchRelease(attempt)
+      const finalHost = response.url
+        ? new URL(response.url).hostname
+        : null
+      const redirectedToReleaseAsset = finalHost === RELEASE_ASSET_HOST
+      const expiredGithubLink = isGithubArtifact && response.status === 618
+      const retryKnownLegacyFailure =
+        isLegacyArtifact &&
+        response.status !== 429 &&
+        !(response.status >= 500 && response.status <= 599)
+      if (
+        response.ok ||
+        !redirectedToReleaseAsset ||
+        (!expiredGithubLink && !retryKnownLegacyFailure) ||
+        attempt === RELEASE_FETCH_ATTEMPTS
+      ) {
+        return response
+      }
+      try {
+        await response.body?.cancel()
+      } catch {
+        // A failed body cleanup must not hide the original HTTP status.
+      }
+      await onRetry({ url: requestedUrl, status: response.status, attempt })
+    }
+    throw new Error("Unreachable release retry state")
+  }
+}
+
+// STOPGAP. The earlier installer core installs exactly 13 lock entries, and
+// this is the one place that names them. A guard test in
+// resolve-connectors.test.mjs fails if connectors/lock.json and this list
+// disagree.
+//
+//   held back by                       connectors                    released by
+//   not an OCI artifact (tarball)      chatgpt-playwright,           #633
+//                                      claude-export-playwright,
+//                                      github-playwright,
+//                                      heb-playwright,
+//                                      instagram-ads-playwright,
+//                                      instagram-playwright,
+//                                      linkedin-playwright,
+//                                      oura-playwright,
+//                                      shop-playwright,
+//                                      spotify-playwright,
+//                                      wholefoods-playwright,
+//                                      youtube-playwright
+//   no signed source declaration       github-pdpp                   #634
+//
+// The tarballs are picked out by `!entry.oci`. github-pdpp has to be named:
+// nothing a lock entry or the catalog carries says its release lacks a signed
+// source declaration. A lock entry holds the OCI digests and checksums, and a
+// catalog release holds a digest and a version; the declaration is a layer of
+// the artifact itself, and the catalog has no github entry at all. Reading it
+// would need a registry fetch per entry on every install and `--check`, or a
+// new lock field. Delete the id here when #634 re-pins github-pdpp to a release
+// that carries a declaration.
+export const PRE_DECLARATION_OCI_CONNECTORS = Object.freeze(
+  new Set(["github-pdpp"])
+)
+
+export const usesEarlierInstallerCore = entry =>
+  !entry.oci || PRE_DECLARATION_OCI_CONNECTORS.has(entry.connectorId)
+
+function splitLockByInstallerCore(lock) {
+  const earlier = lock.connectors.filter(usesEarlierInstallerCore)
+  const current = lock.connectors.filter(
+    entry => !usesEarlierInstallerCore(entry)
+  )
+  return {
+    earlier: { ...lock, connectors: earlier },
+    current: { ...lock, connectors: current },
+  }
+}
+
+// Install each entry with the core that accepts it. The two cores write
+// disjoint paths (`<company>/...` and `collection-profiles/<id>/...`).
+export async function installLockedConnectors({ lock, source, ...options }) {
+  const { earlier, current } = splitLockByInstallerCore(lock)
+  const results = []
+  if (earlier.connectors.length > 0) {
+    results.push(
+      await legacyInstallFromLock({ lock: earlier, source, ...options })
+    )
+  }
+  if (current.connectors.length > 0) {
+    // The current core takes no connector index; `source` stays null.
+    results.push(
+      await installFromLock({ lock: current, source: null, ...options })
+    )
+  }
+  return {
+    connectorCount: results.reduce((n, r) => n + r.connectorCount, 0),
+    filesWritten: results.reduce((n, r) => n + r.filesWritten, 0),
+  }
+}
+
+async function verifyLockedConnectors({ lock, source, ...options }) {
+  const { earlier, current } = splitLockByInstallerCore(lock)
+  const results = []
+  if (earlier.connectors.length > 0) {
+    results.push(
+      await legacyVerifyInstalled({ lock: earlier, source, ...options })
+    )
+  }
+  if (current.connectors.length > 0) {
+    results.push(
+      await verifyInstalled({ lock: current, source: null, ...options })
+    )
+  }
+  return {
+    ok: results.every(r => r.ok),
+    missing: results.flatMap(r => r.missing),
+    mismatched: results.flatMap(r => r.mismatched),
+  }
+}
+
+const RELEASE_FETCH_RETRY_DELAY_MS = 1000
+
+// A GitHub release URL answers with a 302 to a signed link on
+// release-assets.githubusercontent.com that is valid for five minutes. That
+// host sometimes refuses a link it just issued (status 618, "jwt:expired").
+// The installer treats only 429 and 5xx as retryable, so one such answer ends
+// the install. Asking github.com again returns a fresh signed link, so retry
+// the ORIGINAL url, never the redirect target. Any other host, and any answer
+// other than 618 from the release-asset host is returned unchanged.
+export function createReleaseAssetRetryFetch({
+  fetchImpl = fetch,
+  attempts = RELEASE_FETCH_ATTEMPTS,
+  delayMs = RELEASE_FETCH_RETRY_DELAY_MS,
+  sleep = ms => new Promise(done => setTimeout(done, ms)),
+  onRetry = ({ url, status }) =>
+    console.warn(`[resolve-connectors] retrying ${url} after HTTP ${status}`),
+} = {}) {
+  return async (url, options) => {
+    const requested = new URL(url instanceof Request ? url.url : String(url))
+    const isGithubRelease =
+      requested.hostname === "github.com" &&
+      requested.pathname.includes("/releases/download/")
+    for (let attempt = 1; ; attempt += 1) {
+      const response = await fetchImpl(url, options)
+      if (!isGithubRelease || response.status !== 618 || attempt >= attempts)
+        return response
+      let finalHost = null
+      try {
+        finalHost = new URL(response.url).hostname
+      } catch {}
+      if (finalHost !== RELEASE_ASSET_HOST) return response
+      try {
+        await response.body?.cancel()
+      } catch {}
+      await onRetry({ url: String(requested), status: response.status, attempt })
+      await sleep(delayMs * attempt)
+    }
+  }
+}
+
+export function loadIndexWithReleaseRetry({ fetchImpl = fetch, ...options }) {
+  return loadConnectorIndex({
+    ...options,
+    fetchImpl: createReleaseAssetRetryFetch({ fetchImpl }),
+  })
+}
 
 // Absent an explicit `--index-url`, stay pinned to whatever the existing lock
 // already resolved against — for BOTH `--check` and a normal (re)generation.
@@ -213,6 +496,164 @@ function assertInstalled(result) {
     )
 }
 
+function releaseArchiveCacheEntries(lock, cacheRoot) {
+  const cachedEntries = []
+  for (const entry of lock.connectors) {
+    if (entry.oci || !entry.artifactUrl) continue
+    const artifactUrl = new URL(entry.artifactUrl)
+    if (!artifactUrl.pathname.endsWith(".tgz")) continue
+    const artifactName = basename(artifactUrl.pathname)
+    const artifactPath = join(cacheRoot, entry.connectorId, artifactName)
+    let bundleUrl = entry.artifactSignature?.bundleUrl
+    if (!bundleUrl && entry.artifactSignature?.bundlePath) {
+      bundleUrl = new URL(
+        entry.artifactSignature.bundlePath,
+        entry.artifactUrl
+      ).toString()
+    }
+    bundleUrl ??= `${entry.artifactUrl}.sigstore.json`
+    const bundle = new URL(bundleUrl)
+    if (!bundle.pathname.endsWith(".sigstore.json")) continue
+    const bundleName = basename(bundle.pathname)
+    const bundlePath = join(cacheRoot, entry.connectorId, bundleName)
+    cachedEntries.push({
+      entry,
+      cacheRoot,
+      artifactUrl: entry.artifactUrl,
+      artifactPath,
+      bundleUrl,
+      bundlePath,
+    })
+  }
+  return cachedEntries
+}
+
+function cachedReleaseFileExists(path, cacheRoot) {
+  const relativePath = relative(cacheRoot, path)
+  if (
+    !relativePath ||
+    relativePath === ".." ||
+    relativePath.startsWith(`..${sep}`)
+  ) {
+    throw new Error(`Invalid connector release cache path: ${path}`)
+  }
+  let current = cacheRoot
+  try {
+    const rootStat = lstatSync(current)
+    if (rootStat.isSymbolicLink())
+      throw new Error(`Refusing connector release cache symlink: ${cacheRoot}`)
+    if (!rootStat.isDirectory()) return false
+  } catch (error) {
+    if (error.code === "ENOENT") return false
+    throw error
+  }
+  const parts = relativePath.split(sep)
+  for (const [index, part] of parts.entries()) {
+    current = join(current, part)
+    try {
+      const stat = lstatSync(current)
+      if (stat.isSymbolicLink())
+        throw new Error(`Refusing cached connector release symlink: ${current}`)
+      const isLast = index === parts.length - 1
+      if (isLast) return stat.isFile()
+      if (!stat.isDirectory()) return false
+    } catch (error) {
+      if (error.code === "ENOENT") return false
+      throw error
+    }
+  }
+  return false
+}
+
+function releaseArchiveCacheFetch({
+  fetchImpl,
+  cachedEntries,
+  readCache,
+  writeCache = true,
+}) {
+  const files = new Map()
+  const completeCacheUrls = new Set()
+  for (const entry of cachedEntries) {
+    files.set(entry.artifactUrl, entry.artifactPath)
+    files.set(entry.bundleUrl, entry.bundlePath)
+    if (
+      cachedReleaseFileExists(entry.artifactPath, entry.cacheRoot) &&
+      cachedReleaseFileExists(entry.bundlePath, entry.cacheRoot)
+    ) {
+      completeCacheUrls.add(entry.artifactUrl)
+      completeCacheUrls.add(entry.bundleUrl)
+    }
+  }
+  let readFailed = false
+  const fetch = async (url, options) => {
+    const requestUrl = url instanceof Request ? url.url : String(url)
+    const cachePath = files.get(requestUrl)
+    if (cachePath && readCache && completeCacheUrls.has(requestUrl)) {
+      try {
+        return new Response(readFileSync(cachePath), { status: 200 })
+      } catch (error) {
+        readFailed = true
+        throw error
+      }
+    }
+    const response = await fetchImpl(url, options)
+    if (writeCache && cachePath && response.ok) {
+      try {
+        mkdirSync(dirname(cachePath), { recursive: true })
+        writeFileSync(
+          cachePath,
+          Buffer.from(await response.clone().arrayBuffer())
+        )
+      } catch (error) {
+        console.warn(
+          `[resolve-connectors] fetched release asset; could not cache ${requestUrl}: ${error.message}`
+        )
+      }
+    }
+    return response
+  }
+  return { fetch, readFailed: () => readFailed }
+}
+
+async function verifyCachedReleaseArchives({
+  source,
+  cachedEntries,
+  fetchImpl,
+  sigstoreVerifier,
+}) {
+  for (const cachedEntry of cachedEntries) {
+    if (
+      !cachedReleaseFileExists(
+        cachedEntry.artifactPath,
+        cachedEntry.cacheRoot
+      ) ||
+      !cachedReleaseFileExists(cachedEntry.bundlePath, cachedEntry.cacheRoot)
+    ) {
+      continue
+    }
+    const cachedFetch = releaseArchiveCacheFetch({
+      fetchImpl,
+      cachedEntries: [cachedEntry],
+      readCache: true,
+      writeCache: false,
+    })
+    try {
+      await legacyFetchResolvedArtifact(source, cachedEntry.entry, {
+        fetchImpl: cachedFetch.fetch,
+        artifactCertificateIdentityResolver,
+        sigstoreVerifier,
+      })
+    } catch (error) {
+      if (cachedFetch.readFailed()) throw error
+      console.warn(
+        `[resolve-connectors] cached release archive failed verification; downloading again: ${error.message}`
+      )
+      rmSync(cachedEntry.artifactPath, { force: true })
+      rmSync(cachedEntry.bundlePath, { force: true })
+    }
+  }
+}
+
 function reportInstalledCheck(result, { checkForInstall }) {
   if (result.ok) return true
   // A clean checkout has no ignored connector bundle yet; postinstall uses
@@ -280,7 +721,8 @@ export async function installConnectorsAtomically({
   lock,
   source = LOCKED_ARTIFACT_SOURCE,
   installRoot,
-  install = installFromLock,
+  install = installLockedConnectors,
+  releaseArchiveCacheRoot = null,
   ...options
 }) {
   recoverInterruptedInstall(installRoot)
@@ -313,15 +755,45 @@ export async function installConnectorsAtomically({
         },
       })
     else mkdirSync(staged)
-    const result = await install({
+    const useReleaseArchiveCache =
+      install === installLockedConnectors &&
+      releaseArchiveCacheRoot !== null &&
+      source?.mode !== "local"
+    const installOptions = {
       lock,
       source,
       installRoot: staged,
       layout: "source",
       artifactCertificateIdentityResolver,
       ociCertificateIdentityResolver,
+      fetchImpl: createReleaseAssetRetryFetch(),
       ...options,
-    })
+    }
+    let installed
+    if (useReleaseArchiveCache) {
+      const cachedEntries = releaseArchiveCacheEntries(
+        lock,
+        releaseArchiveCacheRoot
+      )
+      const fetchImpl = options.fetchImpl ?? fetch
+      await verifyCachedReleaseArchives({
+        source,
+        cachedEntries,
+        fetchImpl,
+        sigstoreVerifier: options.sigstoreVerifier,
+      })
+      const cachedFetch = releaseArchiveCacheFetch({
+        fetchImpl,
+        cachedEntries,
+        readCache: true,
+      })
+      installed = await install({
+        ...installOptions,
+        fetchImpl: cachedFetch.fetch,
+      })
+    } else {
+      installed = await install(installOptions)
+    }
     assertInstalled(checkInstalledLock({ lock, installRoot: staged }))
     writeFileSync(
       join(staged, "lock.json"),
@@ -348,7 +820,7 @@ export async function installConnectorsAtomically({
       moved = false
       throw error
     }
-    return { ...result, installRoot }
+    return { ...installed, installRoot }
   } finally {
     // Keep the recovery copy if restoring it also failed.
     if (!moved || published) {
@@ -432,11 +904,18 @@ export async function authorOciProfile(
       repository: `pdp-connect/connector/${connectorKey}`,
     },
   }
-  const artifact = await fetchResolvedArtifact(
-    LOCKED_ARTIFACT_SOURCE,
-    candidate,
-    { allowTagResolution: true, ociCertificateIdentityResolver, ...options }
-  )
+  const fetchOptions = {
+    allowTagResolution: true,
+    ociCertificateIdentityResolver,
+    ...options,
+  }
+  const artifact = PRE_DECLARATION_OCI_CONNECTORS.has(connectorId)
+    ? await legacyFetchResolvedArtifact(
+        LOCKED_ARTIFACT_SOURCE,
+        candidate,
+        fetchOptions
+      )
+    : await fetchResolvedArtifact(null, candidate, fetchOptions)
   const { registry, repository, digest, configDigest } = artifact.oci
   return {
     ...candidate,
@@ -571,13 +1050,15 @@ async function main() {
       artifactCertificateIdentityResolver,
       installRoot: CONNECTORS_DIR,
       layout: "source",
+      releaseArchiveCacheRoot: CONNECTOR_RELEASE_ARCHIVE_CACHE_DIR,
+      fetchImpl: createRetryingReleaseFetch(),
     })
     console.log(
       `[resolve-connectors] installed ${result.connectorCount} locked connector(s) into ${CONNECTORS_DIR}`
     )
     return
   }
-  const source = await loadConnectorIndex({
+  const source = await loadIndexWithReleaseRetry({
     fromLocal,
     indexUrl: resolveIndexUrl({
       checkMode,
@@ -630,7 +1111,7 @@ async function main() {
     }
     if (
       !reportInstalledCheck(
-        await verifyInstalled({
+        await verifyLockedConnectors({
           lock,
           source,
           installRoot: CONNECTORS_DIR,
@@ -652,6 +1133,8 @@ async function main() {
     artifactCertificateIdentityResolver,
     installRoot: CONNECTORS_DIR,
     layout: "source",
+    releaseArchiveCacheRoot: CONNECTOR_RELEASE_ARCHIVE_CACHE_DIR,
+    fetchImpl: createRetryingReleaseFetch(),
   })
 
   console.log(

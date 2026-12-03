@@ -10,6 +10,8 @@ import {
   setDeveloperMode,
   subscribeToDeveloperMode,
 } from "../lib/source-setup-development.ts"
+import { DEVELOPER_MODE_ANCHOR } from "./developer-mode-target.ts"
+import { Row } from "../components/row.tsx"
 
 export function DeveloperModeSetting() {
   const enabled = useSyncExternalStore(
@@ -19,24 +21,22 @@ export function DeveloperModeSetting() {
   )
 
   return (
-    <div className="grid gap-2 rounded-md border border-border/70 bg-muted/10 px-3 py-3">
-      <label className="flex items-start gap-2" htmlFor="developer-mode">
-        <input
-          checked={enabled}
-          id="developer-mode"
-          onChange={event => setDeveloperMode(event.currentTarget.checked)}
-          type="checkbox"
+    <Row
+      control={
+        <button
+          aria-checked={enabled}
+          aria-label="Experimental data sources"
+          className="rr-g-switch"
+          id="developer-mode-switch"
+          onClick={() => setDeveloperMode(!enabled)}
+          role="switch"
+          type="button"
         />
-        <span className="grid gap-1">
-          <span className="pdpp-caption font-medium text-foreground">
-            Enable developer connector surfaces
-          </span>
-          <span className="pdpp-caption text-muted-foreground">
-            This reveals in-development connectors on Add source. It is stored
-            in this browser and is off by default.
-          </span>
-        </span>
-      </label>
-    </div>
+      }
+      htmlFor="developer-mode-switch"
+      id={DEVELOPER_MODE_ANCHOR}
+      name="Experimental data sources"
+      second="This shows in-development data sources on Add a data source. It is stored in this browser and is off by default."
+    />
   )
 }

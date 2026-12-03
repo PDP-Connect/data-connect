@@ -1,265 +1,213 @@
+import { Suspense, type ComponentProps, type CSSProperties } from "react";
+import { RowGroup } from "./components/row.tsx";
+import "./home-records.css";
+import { cookies } from "next/headers";
+import { ConnectorMark } from "./components/connector-mark.tsx";
+import { HomeSetup } from "./components/views/home-setup.tsx";
+import { needsHomeSetup } from "./components/views/setup-state.ts";
+import { HOME_RECORD_SAMPLE, NewRecords } from "./components/views/new-records.tsx";
+import { presentTimelineRecords } from "@pdpp/operator-ui/explore/explore-data-assembler";
+import { loadHomeSourcePages } from "./lib/home-source-pages.ts";
+import { kindSentencesFor } from "./lib/kind-sentence.ts";
+import { historySourcesOf } from "./history/source-names.ts";
+import { loadApps } from "./grants/load-apps.ts";
+import type { AppAccess as ProjectedApp } from "./grants/app-access.ts";
+import { DayCut } from "./history/day-cut-client.tsx";
+import { DAY_COOKIE, TIME_ZONE_COOKIE, personOffsetAt, reportedPersonClock } from "./history/day-cut.ts";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-/**
- * Dashboard home — the Ink Carbon "Standing" (Overview) view.
- *
- * Reskinned per docs/design-system/ink-carbon: a computed hero (one truth, calm |
- * alarm | decide) over the owner's three questions — what can act as you, who
- * can read parts of you, what's been read — plus "anything wrong".
- *
- * Data path is REAL: every section binds to the live owner-token data source
- * (`liveDashboardDataSource`) plus `listOwnerIssuedClients` for the bearer tier.
- * Each sub-fetch is fault-isolated so one failing surface degrades to empty
- * rather than blanking the whole page; the hero still computes from what loaded.
- *
- * A DEV-ONLY seeded demo (`?demo=calm|alarm|decide`, blocked in production)
- * lets a reviewer screenshot every hero tone without mutating real data. The
- * live path never imports the fixtures when `demo` is absent.
- */
-
 import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
+import { parseConnectorSummaryPageState } from "./components/connector-summary-pager.ts";
+import { AppsBlock, AppsPending, StandingOverview } from "./components/views/standing-overview.tsx";
 import {
-  ConnectorSummaryPageError,
-  ConnectorSummaryPager,
-  loadConnectorSummaryPage,
-} from "./components/connector-summary-page.tsx";
-import { isPagedRequest, parseConnectorSummaryPageState } from "./components/connector-summary-pager.ts";
-import { StandingOverview } from "./components/views/standing-overview.tsx";
-import {
-  advisoryOwnerActionsFromConnectors,
-  attentionConnectionsFromConnectors,
-  buildStandingData,
-  type StandingHrefs,
-  type StandingInputs,
-  sourceIssueConnectionsFromConnectors,
+  buildHomeViewModel,
+  APPS_NOT_READ,
+  type HomeAppsReads,
+  type HomeHrefs,
+  type HomeInputs,
+  type HomeReads,
 } from "./components/views/standing-view-model.ts";
 import { rethrowControlFlow } from "./lib/control-flow.ts";
 import { liveDashboardDataSource } from "./lib/data-source.ts";
-import { getReferencePublicOrigin } from "./lib/owner-token.ts";
+import { readAddSourceCatalog } from "./sources/add/add-source-catalog-read.ts";
+import { buildAddSourceList } from "./sources/add/add-source-list-model.ts";
+import { getReferencePublicOrigin, ReferenceServerUnreachableError } from "./lib/owner-token.ts";
+import { readTodayKindChoices } from "./lib/show-on-today.ts";
+import { todayHomeInputs, type TodayKindChoices } from "./lib/today-choices.ts";
 import {
-  type GrantSummary,
-  getFleetHealthVerdict,
-  getGrantPackageCount,
+  type DatasetSummary,
+  type AppAccess,
+  listAppAccess,
   type ListResponse,
   listOwnerIssuedClients,
-  listWebPushSubscriptions,
   type OwnerIssuedClient,
   type PendingApproval,
   type RefConnectorSummary,
   type TraceSummary,
-  type WebPushSubscriptionSummary,
 } from "./lib/ref-client.ts";
-import { sourceWorkFromConnectors } from "./lib/source-actionability.ts";
 
 export const dynamic = "force-dynamic";
 
-const SCHEME_RE = /^https?:\/\//;
-
-const HREFS: StandingHrefs = {
-  connection: (connectorKey) => dashboardRoutes.connector(connectorKey),
+const HREFS: HomeHrefs = {
+  addSource: "/sources/add",
+  approval: (id) => `/grants/approvals/${encodeURIComponent(id)}`,
+  connect: "/connect",
   deployment: dashboardRoutes.section.deployment,
   deploymentTokens: dashboardRoutes.section.deploymentTokens,
   grant: (id) => dashboardRoutes.grant(id),
-  grantPackages: `${dashboardRoutes.section.grants}/packages`,
   grants: dashboardRoutes.section.grants,
-  notifications: dashboardRoutes.section.notifications,
-  run: (id) => dashboardRoutes.run(id),
-  runs: dashboardRoutes.section.runs,
+  source: (id) => dashboardRoutes.connector(id),
   sources: dashboardRoutes.section.records,
-  trace: (id) => dashboardRoutes.trace(id),
-  traces: dashboardRoutes.section.traces,
 };
 
 interface SafeRead<T> {
+  unreachable?: boolean;
   issue: string | null;
   value: T;
 }
 
-/** Run a read, re-throwing control flow (redirects) but recording data errors. */
+/** Run a read, re-throwing control flow and retaining a safe fallback on data errors. */
 async function safeRead<T>(issue: string, fn: () => Promise<T>, fallback: T): Promise<SafeRead<T>> {
   try {
     return { issue: null, value: await fn() };
   } catch (err) {
     rethrowControlFlow(err);
-    return { issue, value: fallback };
+    return { issue, unreachable: err instanceof ReferenceServerUnreachableError, value: fallback };
   }
 }
 
-/** Run a non-critical read where the caller already has a better fallback. */
-async function safe<T>(fn: () => Promise<T>, fallback: T): Promise<T> {
-  return (await safeRead("read_failed", fn, fallback)).value;
+function reloadHref(params: Record<string, string | string[] | undefined>): string {
+  const search = new URLSearchParams();
+  for (const [key, raw] of Object.entries(params)) {
+    const values = Array.isArray(raw) ? raw : raw === undefined ? [] : [raw];
+    for (const value of values) search.append(key, value);
+  }
+  const query = search.toString();
+  return query ? `/?${query}` : "/";
 }
 
-/**
- * ONE bounded connector-summary page (never the exhaustive fold). The caller
- * renders the shared pager whenever the server returns a continuation, so a
- * larger fleet is reachable without a silent first-page omission.
- */
-async function loadOverviewConnectors(state: ReturnType<typeof parseConnectorSummaryPageState>): Promise<{
-  complete: boolean;
-  connectors: RefConnectorSummary[];
-  fleetHealth: Awaited<ReturnType<typeof getFleetHealthVerdict>> | null;
-  sourcePage: NonNullable<StandingInputs["sourcePage"]>;
-}> {
-  const page = await loadConnectorSummaryPage(state, (opts) =>
-    liveDashboardDataSource.listConnectorSummaries({ ...opts, includeFleetHealth: true })
-  );
-  if (page.kind === "error") {
-    return {
-      complete: false,
-      connectors: [],
-      fleetHealth: null,
-      sourcePage: { isPaged: isPagedRequest(state), kind: "error", message: page.message, hasMore: false },
-    };
-  }
-  // The reference sends fleet_health only for a page it explicitly marked
-  // terminal.  Do not turn a short/partial page into a fleet verdict.
+function listFallback<T>(): ListResponse<T> {
+  return { data: [], has_more: false, object: "list" };
+}
+
+/** Everything the Apps section shows. Home paints before these finish, so they are read on their own. */
+async function readHomeApps(
+  ds: typeof liveDashboardDataSource,
+  approvals: Promise<ListResponse<PendingApproval>>,
+): Promise<HomeAppsReads> {
+  // One read each: loadApps takes the access list and approvals this page already started.
+  const appAccess = listAppAccess();
+  const [grants, traces, ownerClients, projectedApps] = await Promise.all([
+    safeRead("grants", () => appAccess, listFallback<AppAccess>()),
+    safeRead("traces", () => ds.listTraces({ limit: 6 }), listFallback<TraceSummary>()),
+    safeRead("owner_clients", () => listOwnerIssuedClients(), listFallback<OwnerIssuedClient>()),
+    safeRead("apps", async () => (await loadApps(undefined, { appAccess, approvals })).apps, [] as ProjectedApp[]),
+  ]);
   return {
-    complete: !page.hasMore,
-    connectors: [...page.items],
-    fleetHealth: page.hasMore ? null : (page.fleetHealth ?? null),
-    sourcePage: {
-      hasMore: page.hasMore,
-      isPaged: isPagedRequest(state),
-      kind: "ok",
-      nextCursor: page.nextCursor,
+    appRegistrations: grants.value.data,
+    grants: [],
+    grantsFailed: grants.issue !== null || projectedApps.issue !== null,
+    grantsHaveMore: grants.value.has_more,
+    ownerClients: ownerClients.value.data,
+    ownerClientsFailed: ownerClients.issue !== null,
+    ownerClientsHaveMore: ownerClients.value.has_more,
+    projectedApps: projectedApps.value,
+    traces: traces.value.data,
+    tracesFailed: traces.issue !== null,
+    tracesHaveMore: traces.value.has_more,
+  };
+}
+
+async function loadHomeInputs(params: Record<string, string | string[] | undefined>): Promise<{ inputs: HomeInputs; apps: Promise<HomeAppsReads> }> {
+  const ds = liveDashboardDataSource;
+  const pageState = parseConnectorSummaryPageState(params);
+  const approvalsRead = ds.listPendingApprovals();
+  // Started with the reads below, awaited only where a statement needs it.
+  const apps = readHomeApps(ds, approvalsRead);
+  const [summary, approvals, sourcePage] = await Promise.all([
+    safeRead<DatasetSummary | null>("dataset_summary", () => ds.getDatasetSummary(), null),
+    safeRead("approvals", () => approvalsRead, listFallback<PendingApproval>()),
+    safeRead(
+      "source_page",
+      () =>
+        loadHomeSourcePages(pageState, (opts) =>
+          ds.listConnectorSummaries({ ...opts, includeFleetHealth: false, sourcesVisibility: true }),
+        ),
+      { kind: "error" as const, message: "Could not load this page." },
+    ),
+  ]);
+
+  const sourceResult = sourcePage.value;
+  const sourceRead: HomeReads["sourcePage"] =
+    sourcePage.issue !== null || sourceResult.kind === "error"
+      ? {
+          error: sourceResult.kind === "error" ? sourceResult.message : undefined,
+          hasMore: false,
+          kind: "error",
+          sources: [],
+        }
+      : {
+          // A page reached through an old Home cursor is still only part of the inventory.
+          hasMore: sourceResult.hasMore || Boolean(pageState.cursor),
+          kind: "ok",
+          sources: [...sourceResult.items] as RefConnectorSummary[],
+        };
+
+  const reads: HomeReads = {
+    ...APPS_NOT_READ,
+    approvals: approvals.value.data,
+    approvalsFailed: approvals.issue !== null,
+    approvalsHaveMore: approvals.value.has_more,
+    sourcePage: sourceRead,
+    summary: summary.value,
+    summaryFailed: summary.issue !== null,
+    serverUnreachable: summary.unreachable === true && approvals.unreachable === true && sourcePage.unreachable === true,
+  };
+
+  return {
+    apps,
+    inputs: {
+      ...reads,
+      hrefs: HREFS,
+      now: new Date(),
+      reloadHref: reloadHref(params),
     },
   };
 }
 
-async function loadStandingInputs(params: Record<string, string | string[] | undefined>): Promise<StandingInputs> {
-  const ds = liveDashboardDataSource;
-  const sourcePageState = parseConnectorSummaryPageState(params);
-  const [summary, grantsRes, tracesRes, pendingRes, clientsRes, connectorsResult, packageCountRes, webPushRes] =
-    await Promise.all([
-      safeRead("dataset_summary", () => ds.getDatasetSummary(), null),
-      safeRead("grants", () => ds.listGrants({ limit: 12 }), {
-        data: [] as GrantSummary[],
-        has_more: false,
-        object: "list" as const,
-      }),
-      safeRead("traces", () => ds.listTraces({ limit: 6 }), {
-        data: [] as TraceSummary[],
-        has_more: false,
-        object: "list" as const,
-      }),
-      safeRead("pending_approvals", () => ds.listPendingApprovals(), {
-        data: [] as PendingApproval[],
-        has_more: false,
-        object: "list" as const,
-      }),
-      safeRead("owner_tokens", () => listOwnerIssuedClients(), {
-        data: [] as OwnerIssuedClient[],
-        has_more: false,
-        object: "list" as const,
-      }),
-      // The SINGLE source of attention truth — same `_ref/connectors` family `/runs` uses.
-      // ONE bounded page; see loadOverviewConnectors for the `complete` signal.
-      safeRead("source_status", () => loadOverviewConnectors(sourcePageState), {
-        complete: true,
-        connectors: [] as RefConnectorSummary[],
-        fleetHealth: null,
-        sourcePage: { kind: "error" as const, hasMore: false, isPaged: isPagedRequest(sourcePageState) },
-      }),
-      // Authoritative grant-package count so the overview badge need not page the
-      // full grants/packages list. Fails soft to a null count, which makes the
-      // view-model fall back to the loaded-grants floor.
-      safeRead<{ count: number | null }>("grant_package_count", () => getGrantPackageCount(), { count: null }),
-      // Deployment-wide "is any device enrolled" signal for the Notifications
-      // overview block. Per-browser enablement is client-only state (see
-      // web-push-settings.tsx); this is the coarser server-derivable proxy.
-      safeRead("web_push_subscriptions", () => listWebPushSubscriptions(), {
-        data: [] as WebPushSubscriptionSummary[],
-        has_more: false,
-        object: "list" as const,
-      }),
-    ]);
-  // The complete page is the exact inventory used to project its optional
-  // verdict. If it is paged, use the server's full-fleet verdict instead.
-  const fleetHealthRes =
-    connectorsResult.issue === null && connectorsResult.value.complete && connectorsResult.value.fleetHealth !== null
-      ? { issue: null, value: connectorsResult.value.fleetHealth }
-      : await safeRead("fleet_health", () => getFleetHealthVerdict(), null);
-  const overviewLoadIssues = [summary, grantsRes, tracesRes, pendingRes, clientsRes, connectorsResult, fleetHealthRes]
-    .map((result) => result.issue)
-    .filter((issue): issue is string => issue !== null);
-  if (connectorsResult.issue !== null || connectorsResult.value.sourcePage.kind === "error") {
-    overviewLoadIssues.push("source_status_page_unavailable");
-  }
-
-  const { connectors } = connectorsResult.value;
-  const notificationsSetup: StandingInputs["notificationsSetup"] = webPushSetupState(webPushRes);
-  return {
-    advisoryOwnerActions: advisoryOwnerActionsFromConnectors(connectors),
-    attentionConnections: attentionConnectionsFromConnectors(connectors),
-    bearerClients: clientsRes.value.data,
-    failedRuns: [],
-    failedTraces: [],
-    fleetHealth: fleetHealthRes.value,
-    grantPackageCount: packageCountRes.value.count,
-    grants: grantsRes.value.data,
-    hrefs: HREFS,
-    notificationsSetup,
-    now: new Date(),
-    overviewLoadIssues,
-    pendingApprovals: pendingRes.value.data,
-    sourceIssues: sourceIssueConnectionsFromConnectors(connectors),
-    sourceCount:
-      connectorsResult.value.complete && !sourcePageState.cursor
-        ? (fleetHealthRes.value?.scope.assessed.length ??
-          connectors.filter((connector) => connector.revoked_at === null).length)
-        : undefined,
-    sourcePage: connectorsResult.value.sourcePage,
-    sourceWork: sourceWorkFromConnectors(connectors),
-    summary: summary.value,
-    traces: tracesRes.value.data,
-  };
-}
-
-/** See StandingData.notificationsSetup — a failed read must stay "unknown", never default to "not_configured". */
-function webPushSetupState(
-  webPushRes: SafeRead<ListResponse<WebPushSubscriptionSummary>>
-): "configured" | "not_configured" | "unknown" {
-  if (webPushRes.issue !== null) {
-    return "unknown";
-  }
-  return webPushRes.value.data.length > 0 ? "configured" : "not_configured";
-}
-
 function stripScheme(url: string): string {
-  return url.replace(SCHEME_RE, "");
+  return url.replace(/^https?:\/\//, "");
 }
 
-function DashboardSourcePageControls({
-  currentParams,
-  page,
-}: {
-  currentParams: Record<string, string | string[] | undefined>;
-  page: StandingInputs["sourcePage"];
-}) {
-  if (!page) {
-    return null;
-  }
-  if (page.kind === "error") {
-    return (
-      <ConnectorSummaryPageError
-        basePath="/"
-        currentParams={currentParams}
-        message={page.message ?? "The dashboard source page could not be loaded."}
-      />
-    );
-  }
-  return (
-    <ConnectorSummaryPager
-      basePath="/"
-      currentParams={currentParams}
-      hasMore={page.hasMore}
-      isPaged={page.isPaged}
-      nextCursor={page.nextCursor}
-    />
+type HomeTimeline = { kind: "data"; read: SafeRead<Awaited<ReturnType<typeof liveDashboardDataSource.listExploreTimeline>> | null> } | { kind: "error"; error: unknown };
+
+async function HomeRecentRecords({ timeline, sources, hiddenKinds, now, timezoneOffset, timeZone }: { timeline: Promise<HomeTimeline>; sources: HomeInputs["sourcePage"]["sources"]; hiddenKinds: NonNullable<ComponentProps<typeof NewRecords>["hiddenKinds"]>; now: number; timezoneOffset: number | null; timeZone?: string }) {
+  const settled = await timeline;
+  if (settled.kind === "error") throw settled.error;
+  const page = settled.read.value;
+  const recent = page === null ? { value: [], issue: settled.read.issue }
+    : await safeRead("recent_records", () => presentTimelineRecords(page.data, sources, liveDashboardDataSource), []);
+  // A failed read of the kinds' names only leaves bare titles as they were.
+  const kindSentences = recent.value.length === 0 ? undefined : (await safeRead("kind_names", async () =>
+    kindSentencesFor(await liveDashboardDataSource.listConnectorManifests(), recent.value), new Map<string, string>())).value;
+  return <NewRecords entries={recent.value} failed={recent.issue !== null} hiddenKinds={hiddenKinds} kindSentences={kindSentences} now={now} sources={historySourcesOf(sources)} timezoneOffset={timezoneOffset} timeZone={timeZone} />;
+}
+
+/** The Apps section, rendered once its reads finish. Home's first paint does not wait for it. */
+async function HomeApps({ apps, inputs, offset, clock }: { apps: Promise<HomeAppsReads>; inputs: HomeInputs; offset: number | null; clock: ReturnType<typeof reportedPersonClock> }) {
+  return <AppsBlock data={buildHomeViewModel({ ...inputs, ...(await apps), offset, clock })} />;
+}
+
+async function HomeOfferedSources() {
+  const offered = await safeRead(
+    "offered_sources",
+    async () => buildAddSourceList(await readAddSourceCatalog({ withAccounts: false })).rows.slice(0, 5),
+    [],
   );
+  if (offered.value.length === 0) { return null; }
+  return <div className="rr-g-buttons">{offered.value.map((source) => <ConnectorMark key={source.connectorKey} connectorId={source.connectorKey} name={source.displayName} />)}</div>;
 }
 
 export default async function DashboardPage({
@@ -268,35 +216,69 @@ export default async function DashboardPage({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const params = await searchParams;
-  const demoParam = typeof params.demo === "string" ? params.demo : undefined;
-  const demoAllowed = process.env.NODE_ENV !== "production";
-
-  let inputs: StandingInputs;
-  let notice: string | undefined;
-  if (demoAllowed && demoParam) {
-    const { buildDemoInputs, isDemoScenario } = await import("./components/views/standing-demo-data.ts");
-    const scenario = isDemoScenario(demoParam) ? demoParam : "calm";
-    inputs = buildDemoInputs(scenario, HREFS);
-    notice = `Seeded demo · ${scenario} state · fictional data`;
-  } else {
-    inputs = await loadStandingInputs(params);
+  const demoValue = typeof params.demo === "string" ? params.demo : undefined;
+  const demo = process.env.NODE_ENV !== "production" && demoValue ? demoValue : undefined;
+  const timeline: Promise<HomeTimeline> = demo ? Promise.resolve({ kind: "data", read: { value: null, issue: null } })
+    : safeRead<Awaited<ReturnType<typeof liveDashboardDataSource.listExploreTimeline>> | null>("recent_records", () => liveDashboardDataSource.listExploreTimeline({ limit: HOME_RECORD_SAMPLE + 1 }), null)
+      .then(read => ({ kind: "data" as const, read }), error => ({ kind: "error" as const, error }));
+  const contextRead = (async () => {
+    if (demo) {
+      const { buildDemoInputs, isDemoScenario } = await import("./components/views/standing-demo-data.ts");
+      const scenario = isDemoScenario(demo) ? demo : "calm";
+      return { inputs: buildDemoInputs(scenario, HREFS), notice: `Seeded demo · ${scenario} state · fictional data`, apps: null };
+    }
+    return { ...(await loadHomeInputs(params)), notice: undefined };
+  })();
+  const [{ inputs: standingInputs, notice, apps: appsRead }, origin, cookieStore] = await Promise.all([
+    contextRead,
+    (async () => {
+      try {
+        return await getReferencePublicOrigin();
+      } catch (err) {
+        rethrowControlFlow(err);
+        return "this server";
+      }
+    })(),
+    cookies(),
+  ]);
+  const clock = reportedPersonClock(cookieStore.get(DAY_COOKIE)?.value, cookieStore.get(TIME_ZONE_COOKIE)?.value);
+  const offset = clock ? personOffsetAt(standingInputs.now.getTime(), clock) : null;
+  const timezoneOffset = offset === null ? null : -offset;
+  let inputs = standingInputs;
+  let data = buildHomeViewModel({ ...inputs, offset, clock });
+  // Apps arrive after the first paint unless what Home says about first run or setup depends on them.
+  const appsAfterPaint = appsRead !== null && !data.needsApps;
+  if (appsRead !== null && !appsAfterPaint) {
+    inputs = { ...inputs, ...(await appsRead) };
+    data = buildHomeViewModel({ ...inputs, offset, clock });
   }
-
-  const data = buildStandingData(inputs);
-  const host = stripScheme(await safe(() => getReferencePublicOrigin(), "this server"));
-
+  const host = stripScheme(origin);
+  const skipped = cookieStore.get("dc-setup-skipped")?.value === "1";
+  const setup = !skipped && needsHomeSetup({
+    noSources: data.firstRun || data.noSources,
+    everAllowed: Boolean(inputs.appRegistrations?.length || inputs.grants.length),
+    activeToken: data.activeTokenCount > 0,
+    known: !data.dataSourceError && !data.appError && !data.summaryError,
+  });
+  const todayChoices: TodayKindChoices = setup ? { hidden: [], state: "ready" } : await readTodayKindChoices();
+  const today = todayHomeInputs(todayChoices);
+  const recordsSlot = demo || data.firstRun || data.noSources ? undefined : (
+    <div className="rr-g-group rr-home-records">
+      <Suspense fallback={
+        <div aria-busy="true" className={data.recordPlaceholderRows > 0 ? "rr-home-records__pending" : undefined} style={{ "--home-record-rows": data.recordPlaceholderRows } as CSSProperties}>
+          <RowGroup label="New in your data" action={<a href="/explore">Explore</a>}>
+            {data.recordPlaceholderRows === 0 ? <p className="rr-g-second">Loading recent records…</p> : null}
+          </RowGroup>
+        </div>
+      }>
+        <HomeRecentRecords timeline={timeline} hiddenKinds={today.hiddenTodayKinds} sources={inputs.sourcePage.sources} now={inputs.now.getTime()} timezoneOffset={timezoneOffset} timeZone={clock?.timeZone} />
+      </Suspense>
+    </div>
+  );
   return (
     <RecordroomShellWithPalette host={host}>
-      <StandingOverview
-        data={data}
-        grantsHref={HREFS.grants}
-        notice={notice}
-        notificationsHref={HREFS.notifications}
-        syncsHref={HREFS.runs}
-        tokensHref={HREFS.deploymentTokens}
-        tracesHref={HREFS.traces}
-      />
-      <DashboardSourcePageControls currentParams={params} page={inputs.sourcePage} />
+      <DayCut />
+      {setup ? <HomeSetup data={data} offeredSourcesSlot={demo ? undefined : <Suspense fallback={null}><HomeOfferedSources /></Suspense>} /> : <StandingOverview data={data} notice={notice} recordsSlot={recordsSlot} appsSlot={appsAfterPaint ? <Suspense fallback={<AppsPending appsHref={data.appsHref} />}><HomeApps apps={appsRead} inputs={inputs} offset={offset} clock={clock} /></Suspense> : undefined} hiddenTodayKinds={today.hiddenTodayKinds} todayChoicesUnavailable={today.todayChoicesUnavailable} now={inputs.now.getTime()} timezoneOffset={timezoneOffset} />}
     </RecordroomShellWithPalette>
   );
 }

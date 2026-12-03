@@ -28,8 +28,9 @@ import {
   DEVICE_SILENT_ESCALATION_MS,
   deviceSilenceAttentionId,
 } from "../server/stores/device-silence-stage.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 const NOW = "2026-05-19T12:00:00.000Z";
 const NOW_MS = Date.parse(NOW);
 const SILENT_AT = new Date(NOW_MS - DEVICE_SILENT_ESCALATION_MS * 2).toISOString();
@@ -52,7 +53,7 @@ async function seed(sourceInstanceIds: readonly string[]): Promise<void> {
   });
   for (const sourceInstanceId of sourceInstanceIds) {
     await store.upsertSourceInstance({
-      connectorId: "claude_code",
+      connectorId: "claude-code",
       createdAt,
       deviceId: "dev_pgsilence",
       localBindingId: sourceInstanceId,

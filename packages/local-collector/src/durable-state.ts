@@ -7,6 +7,7 @@ import {
   closeSync,
   existsSync,
   fsyncSync,
+  linkSync,
   mkdirSync,
   openSync,
   readdirSync,
@@ -15,25 +16,29 @@ import {
   renameSync,
   rmSync,
   statSync,
-  writeSync,
+  unlinkSync,
+  writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative } from "node:path";
 // biome-ignore lint/correctness/noUnresolvedImports: Biome's Node module registry does not yet recognize node:sqlite; Node and tsc resolve the built-in module.
 import { DatabaseSync } from "node:sqlite";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const SQLITE_HEADER = "SQLite format 3\u0000";
 const MAX_LEGACY_ENTRIES_PER_ROOT = 64;
 const LEGACY_SQLITE_FILE_PATTERN = /(?:\.sqlite|\.db|\.json)$/;
 const LEGACY_MIGRATION_FILE_PATTERN = /\.migration-[^/]+\.tmp$/;
 const DEFAULT_QUEUE_FILE_NAME = "collector-runner-queue.sqlite";
-
 export interface CollectorStatePathInput {
   /** Test hook that simulates a legacy collector write after canonical installation. */
   afterMigrationInstall?: (() => void) | undefined;
   /** Test hook that simulates a crash after the legacy retirement fence commits. */
   afterRetirementFence?: (() => void) | undefined;
+  /** Test hook that simulates another process acting on the queue right after this run linked the canonical name. */
+  afterUnderscoreQueueLink?: (() => void) | undefined;
+  /** Test hook that simulates another collector acting on an underscore-named queue just before this run folds it. */
+  beforeUnderscoreQueueFold?: (() => void) | undefined;
   /** Test hook that simulates a legacy collector write after the first snapshot. */
   beforeMigrationReconcile?: (() => void) | undefined;
   /** A queue path supplied by an operator or profile. */
@@ -113,6 +118,236 @@ export function canonicalCollectorQueuePath(input: {
   return join(directory, fileName);
 }
 
+/** SQLite sidecar suffixes that travel with a database file. */
+const QUEUE_SIDECAR_SUFFIXES = ["-wal", "-shm", "-journal"] as const;
+
+/**
+ * Fold a queue's write-ahead log into the main database file so the main file
+ * alone holds every committed row. The file must already exist: the open uses
+ * SQLite's `mode=rw`, which never creates it, so a source another process has
+ * just moved away is reported as `missing` instead of being recreated empty.
+ * `unprovable` means the fold cannot be proven: the file is not a readable
+ * database, another process holds it (a running collector), or a sidecar still
+ * has content afterwards. Callers then leave the file where it is.
+ */
+function foldQueueIntoMainFile(path: string): "folded" | "missing" | "unprovable" {
+  let db: DatabaseSync | undefined;
+  try {
+    db = new DatabaseSync(`${pathToFileURL(path).href}?mode=rw`);
+    const row = db.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get() as { busy?: number } | undefined;
+    if (row?.busy) {
+      return "unprovable";
+    }
+  } catch {
+    return existsSync(path) ? "unprovable" : "missing";
+  } finally {
+    db?.close();
+  }
+  const sidecarsEmpty = QUEUE_SIDECAR_SUFFIXES.every((suffix) => {
+    const sidecar = `${path}${suffix}`;
+    return !existsSync(sidecar) || statSync(sidecar).size === 0;
+  });
+  return sidecarsEmpty ? "folded" : "unprovable";
+}
+
+/**
+ * One-time migration of a queue file named before connector ids were manifest
+ * keys. An older collector named the queue with the underscore spelling
+ * (`claude_code.<source>.sqlite`); the same queue is now
+ * `claude-code.<source>.sqlite`. When only the underscore-named file exists, its
+ * write-ahead log is first folded into the main file, so the main file is
+ * complete on its own, and then the main file is renamed. Empty sidecars left
+ * behind are removed. If the fold cannot be proven (the file is held by a
+ * running collector, or unreadable), nothing is renamed and no row is lost.
+ * When the hyphen-named file exists it is authoritative and the
+ * underscore-named file is left untouched; if that file still holds pending
+ * rows for the source, every run warns with the path to deliver them from.
+ * A second run finds nothing to do, and nothing reads the old spelling
+ * anywhere else.
+ *
+ * Two collectors can start together and both see the legacy file and no
+ * canonical one, so the checks alone do not make the move safe. One process
+ * owns the move through the same handoff lock as {@link migrateLegacyStore};
+ * a second one stops with a named error. Every change to the legacy or
+ * canonical name, including dropping the old name after a link, happens under
+ * that lock; outside it this function only reads and warns.
+ *
+ * The lock binds only collectors that run this code. An older collector does
+ * not take it, and this code does not make that collector's own migration safe:
+ * its check-then-rename can still replace the canonical file. What the steps
+ * below do is limit this code's own damage when something outside the lock
+ * changes the state under it: the legacy file is opened without creating it,
+ * and the canonical name is installed with a hard link, which fails when the
+ * name exists instead of replacing the file there.
+ */
+function migrateUnderscoreSpelledQueue(
+  canonicalPath: string,
+  connectorId: string | null | undefined,
+  sourceInstanceId: string,
+  stateRoot: string,
+  hooks: { afterLink?: (() => void) | undefined; beforeFold?: (() => void) | undefined } = {}
+): void {
+  const trimmed = connectorId?.trim();
+  if (!trimmed?.includes("-")) {
+    return;
+  }
+  const legacyPath = canonicalCollectorQueuePath({
+    connectorId: trimmed.replaceAll("-", "_"),
+    sourceInstanceId,
+    stateRoot,
+  });
+  if (legacyPath === canonicalPath || !existsSync(legacyPath)) {
+    return;
+  }
+  // Two different files: nothing to change, only to report. When both names are
+  // one file a move is unfinished, and only the lock owner may finish it.
+  if (existsSync(canonicalPath) && !isSameFile(canonicalPath, legacyPath)) {
+    settleLegacyQueueBesideCanonical(canonicalPath, legacyPath, sourceInstanceId);
+    return;
+  }
+  const lockPath = `${canonicalPath}.handoff.lock`;
+  let lock: MigrationLock;
+  try {
+    lock = acquireMigrationLock(lockPath);
+  } catch (error) {
+    if (error instanceof CollectorStateResolutionError) {
+      throw error;
+    }
+    // biome-ignore lint/style/useErrorCause: CollectorStateResolutionError forwards the cause through its custom constructor.
+    throw new CollectorStateResolutionError(
+      "legacy_state_migration_failed",
+      `could not take the lock to move the legacy queue ${legacyPath} to ${canonicalPath}: ${error instanceof Error ? error.message : String(error)}`,
+      { cause: error }
+    );
+  }
+  try {
+    moveUnderscoreSpelledQueue(canonicalPath, legacyPath, sourceInstanceId, hooks);
+  } finally {
+    releaseMigrationLock(lock);
+  }
+}
+
+function moveUnderscoreSpelledQueue(
+  canonicalPath: string,
+  legacyPath: string,
+  sourceInstanceId: string,
+  hooks: { afterLink?: (() => void) | undefined; beforeFold?: (() => void) | undefined }
+): void {
+  // The state the caller checked may have changed before the lock was taken.
+  if (!existsSync(legacyPath)) {
+    requireQueueAtCanonicalPath(canonicalPath, legacyPath);
+    return;
+  }
+  if (existsSync(canonicalPath)) {
+    settleLegacyQueueBesideCanonical(canonicalPath, legacyPath, sourceInstanceId);
+    return;
+  }
+  hooks.beforeFold?.();
+  const fold = foldQueueIntoMainFile(legacyPath);
+  if (fold === "missing") {
+    requireQueueAtCanonicalPath(canonicalPath, legacyPath);
+    return;
+  }
+  if (fold === "unprovable") {
+    return;
+  }
+  for (const suffix of QUEUE_SIDECAR_SUFFIXES) {
+    rmSync(`${legacyPath}${suffix}`, { force: true });
+  }
+  try {
+    linkSync(legacyPath, canonicalPath);
+  } catch (error) {
+    if (isAlreadyExistsError(error)) {
+      settleLegacyQueueBesideCanonical(canonicalPath, legacyPath, sourceInstanceId);
+      return;
+    }
+    if (isNotFoundError(error)) {
+      requireQueueAtCanonicalPath(canonicalPath, legacyPath);
+      return;
+    }
+    throw error;
+  }
+  hooks.afterLink?.();
+  if (isSameFile(canonicalPath, legacyPath)) {
+    try {
+      unlinkSync(legacyPath);
+      return;
+    } catch (error) {
+      if (!isNotFoundError(error)) {
+        throw error;
+      }
+    }
+  } else if (existsSync(legacyPath)) {
+    throw new CollectorStateResolutionError(
+      "legacy_state_migration_failed",
+      `the canonical queue ${canonicalPath} is not the legacy queue ${legacyPath} that was moved to it; the legacy queue was left in place`
+    );
+  }
+  // The old name was dropped by someone else. The move is complete only if the
+  // canonical queue is a usable queue.
+  requireQueueAtCanonicalPath(canonicalPath, legacyPath);
+}
+
+/**
+ * A legacy queue beside the canonical one is left alone and reported, with one
+ * exception: when both names are the same file, a move that linked the new
+ * name was interrupted before it dropped the old one. Dropping it finishes
+ * that move and loses nothing. Call it holding the handoff lock whenever the
+ * two names can be one file.
+ */
+function settleLegacyQueueBesideCanonical(canonicalPath: string, legacyPath: string, sourceInstanceId: string): void {
+  if (isSameFile(canonicalPath, legacyPath)) {
+    rmSync(legacyPath, { force: true });
+    return;
+  }
+  warnLegacyQueuePending({
+    canonicalPath,
+    legacyPath,
+    situation: `the legacy queue ${legacyPath} exists beside the canonical local collector queue ${canonicalPath}`,
+    sourceInstanceId,
+  });
+}
+
+/**
+ * The legacy queue is gone. That is a finished move only when a usable queue now
+ * sits at the canonical path: another collector moved it there. Anything else
+ * means the rows are not where they should be, and the run must say so.
+ */
+function requireQueueAtCanonicalPath(canonicalPath: string, legacyPath: string): void {
+  if (existsSync(canonicalPath) && isSqliteDatabase(canonicalPath) && hasOutboxTable(canonicalPath)) {
+    return;
+  }
+  throw new CollectorStateResolutionError(
+    "legacy_state_migration_failed",
+    `the legacy queue ${legacyPath} disappeared while it was being moved, and there is no usable queue at ${canonicalPath}`
+  );
+}
+
+function isSameFile(first: string, second: string): boolean {
+  try {
+    const a = statSync(first);
+    const b = statSync(second);
+    return a.dev === b.dev && a.ino === b.ino;
+  } catch {
+    return false;
+  }
+}
+
+function hasOutboxTable(path: string): boolean {
+  let db: DatabaseSync | undefined;
+  try {
+    db = new DatabaseSync(path, { readOnly: true });
+    db.exec("PRAGMA busy_timeout = 5000");
+    return Boolean(
+      db.prepare("SELECT 1 AS present FROM sqlite_master WHERE type = 'table' AND name = 'local_device_outbox'").get()
+    );
+  } catch {
+    return false;
+  } finally {
+    db?.close();
+  }
+}
+
 /**
  * Resolve the local collector's durable outbox path.
  *
@@ -122,7 +357,8 @@ export function canonicalCollectorQueuePath(input: {
  * is used in place; a package-local legacy store is reconciled into a
  * consistent SQLite snapshot, retires the migrated source in the old
  * database, and installs the snapshot at the canonical path. Old pathnames
- * are never removed.
+ * are never removed, except that an underscore-spelled queue file is renamed
+ * once to its hyphen name (see {@link migrateUnderscoreSpelledQueue}).
  */
 export function resolveCollectorQueuePath(input: CollectorStatePathInput = {}): string {
   const { configuredPath, configuredPathIsExplicit } = input;
@@ -146,6 +382,14 @@ export function resolveCollectorQueuePath(input: CollectorStatePathInput = {}): 
   if (!sourceInstanceId) {
     return canonicalPath;
   }
+
+  migrateUnderscoreSpelledQueue(
+    canonicalPath,
+    input.connectorId,
+    sourceInstanceId,
+    stateRoot,
+    { afterLink: input.afterUnderscoreQueueLink, beforeFold: input.beforeUnderscoreQueueFold }
+  );
 
   if (existsSync(canonicalPath)) {
     // A fully installed canonical copy is authoritative. If it is an empty
@@ -350,12 +594,13 @@ function migrateLegacyStore(
   mkdirSync(dirname(canonicalPath), { mode: 0o700, recursive: true });
   const temporaryPath = `${canonicalPath}.migration-${process.pid}-${randomUUID()}.tmp`;
   const lockPath = `${canonicalPath}.handoff.lock`;
-  let lockAcquired = false;
+  let lock: MigrationLock | undefined;
   let source: DatabaseSync | undefined;
+  let fenced = false;
   try {
     ensureSameFilesystem(legacyPath, canonicalPath);
-    acquireMigrationLock(lockPath);
-    lockAcquired = true;
+    lock = acquireMigrationLock(lockPath);
+    const priorSnapshot = settlePriorAttempt(legacyPath, canonicalPath, sourceInstanceId);
     source = new DatabaseSync(legacyPath, { readOnly: true });
     source.exec("PRAGMA busy_timeout = 5000");
     const escapedPath = temporaryPath.replaceAll("'", "''");
@@ -367,7 +612,17 @@ function migrateLegacyStore(
     }
 
     beforeReconcile?.();
-    reconcileLegacyWrites(legacyPath, temporaryPath, canonicalPath, sourceInstanceId);
+    if (reconcileLegacyWrites(legacyPath, temporaryPath, canonicalPath, sourceInstanceId) === "canonical_exists") {
+      // An earlier crashed attempt may have left this source fenced.
+      liftRetirementFence(legacyPath, sourceInstanceId);
+      return abandonMigrationForExistingCanonical(legacyPath, canonicalPath, sourceInstanceId, temporaryPath, lock);
+    }
+    fenced = true;
+    // The retirement row now names this attempt's snapshot, so the previous
+    // attempt's snapshot is no longer the only witness. Until this point it was.
+    if (priorSnapshot) {
+      rmSync(priorSnapshot, { force: true });
+    }
 
     const snapshotFd = openSync(temporaryPath, "r");
     try {
@@ -377,18 +632,22 @@ function migrateLegacyStore(
     }
 
     afterRetirementFence?.();
-    installSnapshot(temporaryPath, canonicalPath, sourceInstanceId);
-    afterInstall?.();
-    if (lockAcquired) {
-      releaseMigrationLock(lockPath);
+    if (installSnapshot(temporaryPath, canonicalPath, sourceInstanceId, legacyPath) === "canonical_exists") {
+      return abandonMigrationForExistingCanonical(legacyPath, canonicalPath, sourceInstanceId, temporaryPath, lock);
     }
+    afterInstall?.();
+    releaseMigrationLock(lock);
     rmSync(temporaryPath, { force: true });
     return canonicalPath;
   } catch (error) {
     source?.close();
-    rmSync(temporaryPath, { force: true });
-    if (lockAcquired) {
-      releaseMigrationLock(lockPath);
+    // Once the fence names the snapshot, the snapshot is the record that the
+    // install has not happened: keep it, as a crash would, for the restart.
+    if (!fenced) {
+      rmSync(temporaryPath, { force: true });
+    }
+    if (lock) {
+      releaseMigrationLock(lock);
     }
     if (error instanceof CollectorStateResolutionError) {
       throw error;
@@ -399,6 +658,84 @@ function migrateLegacyStore(
       `could not migrate the unique legacy local collector store for source '${sourceInstanceId}'; the original store was retained and --queue can select it explicitly`,
       { cause: error }
     );
+  }
+}
+
+/**
+ * Another process created the canonical queue while this migration ran. The
+ * canonical file is authoritative for the resolver, so this migration must not
+ * retire, merge or delete the legacy store: drop the temporary snapshot, free
+ * the lock and tell the operator how to deliver the legacy pending rows.
+ */
+function abandonMigrationForExistingCanonical(
+  legacyPath: string,
+  canonicalPath: string,
+  sourceInstanceId: string,
+  temporaryPath: string,
+  lock: MigrationLock
+): string {
+  rmSync(temporaryPath, { force: true });
+  releaseMigrationLock(lock);
+  warnLegacyQueuePending({
+    canonicalPath,
+    legacyPath,
+    situation: `a canonical local collector queue appeared at ${canonicalPath} while migrating the legacy queue ${legacyPath}`,
+    sourceInstanceId,
+  });
+  return canonicalPath;
+}
+
+/**
+ * The canonical queue is authoritative, so a legacy queue beside it is never
+ * drained by the resolver. Its pending rows are not lost, but only the
+ * operator can deliver them; say where they are. This count is a diagnostic,
+ * so a legacy file it cannot read does not stop resolution here. An empty
+ * canonical queue is different: the legacy scan in resolveCollectorQueuePath
+ * fails closed on a file it cannot open, because that file may hold the rows.
+ */
+function warnLegacyQueuePending(input: {
+  canonicalPath: string;
+  legacyPath: string;
+  situation: string;
+  sourceInstanceId: string;
+}): void {
+  const prefix = `warning: ${input.situation} for source '${input.sourceInstanceId}'. The legacy queue was left writable and was not merged or deleted.`;
+  const deliver = `run with --queue ${input.legacyPath} to deliver them`;
+  let pending: number;
+  try {
+    pending = countPendingSourceRows(input.legacyPath, input.sourceInstanceId);
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    process.stderr.write(
+      `${prefix} It could not be read (${reason}), so it may still hold pending rows for this source; ${deliver}.\n`
+    );
+    return;
+  }
+  if (pending === 0) {
+    return;
+  }
+  process.stderr.write(`${prefix} It holds ${pending} pending row(s) for this source; ${deliver}.\n`);
+}
+
+function countPendingSourceRows(path: string, sourceInstanceId: string): number {
+  let db: DatabaseSync | undefined;
+  try {
+    db = new DatabaseSync(path, { readOnly: true });
+    db.exec("PRAGMA busy_timeout = 5000");
+    const table = db
+      .prepare("SELECT 1 AS present FROM sqlite_master WHERE type = 'table' AND name = 'local_device_outbox'")
+      .get();
+    if (!table) {
+      return 0;
+    }
+    const row = db
+      .prepare(
+        "SELECT COUNT(*) AS pending FROM local_device_outbox WHERE source_instance_id = ? AND status IN ('ready', 'leased')"
+      )
+      .get(sourceInstanceId);
+    return Number(row?.pending ?? 0);
+  } finally {
+    db?.close();
   }
 }
 
@@ -415,12 +752,17 @@ function reconcileLegacyWrites(
   temporaryPath: string,
   canonicalPath: string,
   sourceInstanceId: string
-): void {
+): "canonical_exists" | "reconciled" {
   let source: DatabaseSync | undefined;
   try {
     source = new DatabaseSync(legacyPath);
     source.exec("PRAGMA busy_timeout = 5000");
     source.exec("BEGIN IMMEDIATE");
+    if (existsSync(canonicalPath)) {
+      // Checked under the legacy write lock and before any fence is written.
+      source.exec("ROLLBACK");
+      return "canonical_exists";
+    }
     const escapedPath = temporaryPath.replaceAll("'", "''");
     source.exec(`ATTACH DATABASE '${escapedPath}' AS migrated`);
     // VACUUM INTO can carry an earlier retirement fence into the snapshot
@@ -432,8 +774,17 @@ function reconcileLegacyWrites(
       DROP TRIGGER IF EXISTS migrated.pdpp_retire_outbox_delete;
       DROP TABLE IF EXISTS migrated.pdpp_legacy_retirements;
     `);
+    // The snapshot was taken before this write lock. A row the legacy worker
+    // delivered, acknowledged, retried or pruned since then is in the snapshot in
+    // its earlier state, and the locked legacy file is the authority on it: take
+    // every column from it, and drop snapshot rows it no longer has, or the
+    // canonical queue delivers them again.
+    const sourceLiteral = sqlStringLiteral(sourceInstanceId);
     source.exec(`
-      INSERT OR IGNORE INTO migrated.local_device_outbox (
+      DELETE FROM migrated.local_device_outbox
+       WHERE source_instance_id = ${sourceLiteral}
+         AND id NOT IN (SELECT id FROM main.local_device_outbox WHERE source_instance_id = ${sourceLiteral});
+      INSERT INTO migrated.local_device_outbox (
         id, source_instance_id, kind, status, payload_json, body_hash,
         attempt_count, next_attempt_at, lease_holder, lease_epoch,
         lease_until, last_error, acknowledged_at, created_at, updated_at
@@ -442,7 +793,15 @@ function reconcileLegacyWrites(
              attempt_count, next_attempt_at, lease_holder, lease_epoch,
              lease_until, last_error, acknowledged_at, created_at, updated_at
         FROM main.local_device_outbox
-       WHERE source_instance_id = '${sourceInstanceId.replaceAll("'", "''")}'
+       WHERE source_instance_id = ${sourceLiteral}
+      ON CONFLICT(id) DO UPDATE SET
+        source_instance_id = excluded.source_instance_id, kind = excluded.kind, status = excluded.status,
+        payload_json = excluded.payload_json, body_hash = excluded.body_hash,
+        attempt_count = excluded.attempt_count, next_attempt_at = excluded.next_attempt_at,
+        lease_holder = excluded.lease_holder, lease_epoch = excluded.lease_epoch,
+        lease_until = excluded.lease_until, last_error = excluded.last_error,
+        acknowledged_at = excluded.acknowledged_at, created_at = excluded.created_at,
+        updated_at = excluded.updated_at;
     `);
     const hasObservedStreamTable = source
       .prepare(
@@ -451,15 +810,17 @@ function reconcileLegacyWrites(
       .get();
     if (hasObservedStreamTable) {
       source.exec(`
-        INSERT OR IGNORE INTO migrated.local_device_observed_stream (outbox_id, source_instance_id, stream)
+        DELETE FROM migrated.local_device_observed_stream WHERE source_instance_id = ${sourceLiteral};
+        INSERT INTO migrated.local_device_observed_stream (outbox_id, source_instance_id, stream)
         SELECT outbox_id, source_instance_id, stream
           FROM main.local_device_observed_stream
-         WHERE source_instance_id = '${sourceInstanceId.replaceAll("'", "''")}'
+         WHERE source_instance_id = ${sourceLiteral}
       `);
     }
-    installRetirementFence(source, sourceInstanceId, canonicalPath);
+    installRetirementFence(source, sourceInstanceId, canonicalPath, temporaryPath);
     source.exec("COMMIT");
     source.exec("DETACH DATABASE migrated");
+    return "reconciled";
   } catch (error) {
     try {
       source?.exec("ROLLBACK");
@@ -472,50 +833,222 @@ function reconcileLegacyWrites(
   }
 }
 
-function acquireMigrationLock(path: string): void {
-  try {
-    const fd = openSync(path, "wx", 0o600);
-    try {
-      writeSync(fd, `${process.pid}\n`, undefined, "utf8");
-      fsyncSync(fd);
-    } finally {
-      closeSync(fd);
-    }
-  } catch (error) {
-    if (!isAlreadyExistsError(error)) {
-      throw error;
-    }
-    let ownerPid: number | undefined;
-    try {
-      ownerPid = Number(readFileSync(path, { encoding: "utf8" }).trim());
-    } catch (lockReadError) {
-      throw new Error(`legacy state handoff is already in progress: ${path}`, { cause: lockReadError });
-    }
-    if (Number.isInteger(ownerPid) && ownerPid > 0) {
-      try {
-        process.kill(ownerPid, 0);
-      } catch (probeError) {
-        if (isNodeError(probeError) && probeError.code === "ESRCH") {
-          rmSync(path, { force: true });
-          acquireMigrationLock(path);
-          return;
-        }
-      }
-    }
-    throw new Error(`legacy state handoff is already in progress: ${path}`, { cause: error });
+/**
+ * A migration lock has two parts, and both are needed while collectors that
+ * predate the kernel lock can still run against the same state root:
+ *
+ * - The kernel lock, an exclusive SQLite lock on `<path>.os-lock`. The operating
+ *   system drops it when its holder exits, however it exits, so a killed
+ *   collector cannot leave it behind. It excludes every collector that has this
+ *   code, and it is why a marker one of them left can be removed without a race.
+ * - The marker file `<path>`, created exclusively with the owner pid first.
+ *   Released collectors take only this and never take over a marker that exists.
+ *   Taking it as well makes old and new collectors exclude each other: whichever
+ *   holds it, the other stops with {@link MigrationLockHeldError}. A marker a
+ *   released collector left behind is never removed by this code: see
+ *   `publishMarker`.
+ *
+ * Drop the marker, and with it `publishMarker`, `describeMarkerOwner` and
+ * `KERNEL_LOCKED_MARKER_TAG`, when no collector that takes only the marker can still be run against a state
+ * root: when the oldest collector version the app and the published package
+ * still support is this change or later. There is no state-format version an
+ * old collector refuses, so that version floor is the only signal there is.
+ */
+const OS_LOCK_SUFFIX = ".os-lock";
+
+/**
+ * Written last in a marker published by a collector that holds the kernel lock.
+ * Once the kernel lock is ours, the collector that wrote such a marker has
+ * exited, and no released collector ever changes it.
+ */
+const KERNEL_LOCKED_MARKER_TAG = "os-lock";
+
+/** Test seams for the moments another collector can change the marker. */
+export interface MarkerRaceHooks {
+  afterMarkerExists?: (() => void) | undefined;
+  afterMarkerRead?: (() => void) | undefined;
+}
+
+/** A migration lock this process holds: the kernel lock's open connection and the marker it published. */
+export interface MigrationLock {
+  readonly database: DatabaseSync;
+  readonly marker: string;
+  readonly markerContent: string;
+  readonly path: string;
+}
+
+/**
+ * Another process holds a migration lock. This is the one message source for a
+ * refused lock: it names the lock file, and every migration path lets it
+ * through unchanged.
+ */
+export class MigrationLockHeldError extends CollectorStateResolutionError {
+  readonly lockPath: string;
+
+  constructor(lockPath: string, options: ErrorOptions & { hint?: string } = {}) {
+    super(
+      "legacy_state_migration_failed",
+      `legacy state handoff is already in progress: another collector holds ${lockPath} (${
+        options.hint ?? "run again once it has finished"
+      })`,
+      options
+    );
+    this.name = "MigrationLockHeldError";
+    this.lockPath = lockPath;
   }
 }
 
-function releaseMigrationLock(path: string): void {
-  rmSync(path, { force: true });
+/**
+ * Take the single-owner lock for a migration: the kernel lock first, then the
+ * marker, held until {@link releaseMigrationLock}. A second holder gets
+ * {@link MigrationLockHeldError}; it does not wait. The kernel lock file stays on
+ * disk between holders: it is the thing the lock is on, and removing it would let
+ * two processes lock two different files. The marker is removed on release.
+ */
+export function acquireMigrationLock(path: string, hooks: MarkerRaceHooks = {}): MigrationLock {
+  const lockFile = `${path}${OS_LOCK_SUFFIX}`;
+  const database = new DatabaseSync(lockFile, { timeout: 0 });
+  try {
+    database.exec("PRAGMA locking_mode = EXCLUSIVE");
+    database.exec("BEGIN EXCLUSIVE");
+  } catch (error) {
+    database.close();
+    if (isSqliteBusy(error)) {
+      throw new MigrationLockHeldError(lockFile, { cause: error });
+    }
+    throw error;
+  }
+  try {
+    return { database, marker: path, markerContent: publishMarker(path, hooks), path: lockFile };
+  } catch (error) {
+    database.close();
+    throw error;
+  }
 }
 
-function installSnapshot(temporaryPath: string, canonicalPath: string, sourceInstanceId: string): void {
-  if (existsSync(canonicalPath)) {
-    if (!containsSourceRows(canonicalPath, sourceInstanceId)) {
-      throw new Error("a concurrent canonical state file does not contain the requested source");
+/**
+ * Create the marker exclusively, with its content already in place: the content
+ * is written to a private file and linked to the marker name, so a collector
+ * killed here leaves either no marker or a complete one, never an empty one that
+ * nothing could tell from a live owner.
+ *
+ * Removing a marker is safe only for a marker that cannot change while it is
+ * read and then removed. Released collectors create the marker exclusively and
+ * remove only a marker holding their own content, so an untagged marker can be
+ * removed and replaced by a different one between any two steps: it is never
+ * removed here, whatever its owner appears to be doing. A tagged marker was
+ * written by a collector holding the kernel lock, which this one holds, so
+ * nobody else creates or removes it. Anything else is refused, and the error
+ * says what to do. A marker that is gone when read is not a reason to remove
+ * anything: the exclusive create is simply tried again. The protocol, with
+ * crashes and interleavings, is model-checked: see the PR description.
+ */
+function publishMarker(path: string, hooks: MarkerRaceHooks): string {
+  const content = `${process.pid} ${randomUUID()} ${KERNEL_LOCKED_MARKER_TAG}\n`;
+  const privatePath = `${path}.${process.pid}-${randomUUID()}.tmp`;
+  writeFileSync(privatePath, content, { flag: "wx", mode: 0o600 });
+  try {
+    for (let attempt = 0; attempt < MARKER_PUBLISH_ATTEMPTS; attempt++) {
+      try {
+        linkSync(privatePath, path);
+        return content;
+      } catch (error) {
+        if (!isAlreadyExistsError(error)) {
+          throw error;
+        }
+      }
+      hooks.afterMarkerExists?.();
+      const existing = readMarker(path);
+      hooks.afterMarkerRead?.();
+      if (existing === null) {
+        continue;
+      }
+      if (!isKernelLockedMarker(existing)) {
+        throw new MigrationLockHeldError(path, { hint: describeMarkerOwner(existing) });
+      }
+      rmSync(path, { force: true });
     }
+    throw new MigrationLockHeldError(path);
+  } finally {
+    rmSync(privatePath, { force: true });
+  }
+}
+
+/** Enough tries for a marker that disappears once, and for a stale tagged one, without spinning on a busy root. */
+const MARKER_PUBLISH_ATTEMPTS = 4;
+
+/** The marker's content, or null when it is gone. An unreadable marker counts as held. */
+function readMarker(path: string): string | null {
+  try {
+    return readFileSync(path, { encoding: "utf8" });
+  } catch (error) {
+    if (isNotFoundError(error)) {
+      return null;
+    }
+    throw new MigrationLockHeldError(path, { cause: error });
+  }
+}
+
+function isKernelLockedMarker(content: string): boolean {
+  return content.trim().split(/\s+/)[2] === KERNEL_LOCKED_MARKER_TAG;
+}
+
+/**
+ * Words for the operator about a marker a released collector wrote. The pid
+ * probe only informs the message; nothing decides on it, because a pid that is
+ * gone cannot say whether another collector has since created a new marker.
+ */
+function describeMarkerOwner(content: string): string {
+  const pid = Number(content.trim().split(/\s+/)[0]);
+  if (!(Number.isInteger(pid) && pid > 0)) {
+    return "its owner is not recorded; if no collector is running, delete this file and run again";
+  }
+  try {
+    process.kill(pid, 0);
+    return `process ${pid} holds it and is running`;
+  } catch (error) {
+    if (isNodeError(error) && error.code === "ESRCH") {
+      return `process ${pid} held it and is no longer running; if no collector is running, delete this file and run again`;
+    }
+    return `process ${pid} holds it`;
+  }
+}
+
+/** SQLite reports a lock held elsewhere as SQLITE_BUSY (5), possibly with extended bits above the low byte. */
+function isSqliteBusy(error: unknown): boolean {
+  return typeof error === "object" && error !== null && "errcode" in error && Number(error.errcode) % 256 === 5;
+}
+
+/** Remove the marker only when it still holds this process's own content, then free the kernel lock. */
+export function releaseMigrationLock(lock: MigrationLock): void {
+  if (!lock.database.isOpen) {
     return;
+  }
+  try {
+    if (readFileSync(lock.marker, { encoding: "utf8" }) === lock.markerContent) {
+      rmSync(lock.marker, { force: true });
+    }
+  } catch (error) {
+    if (!isNotFoundError(error)) {
+      throw error;
+    }
+  } finally {
+    lock.database.close();
+  }
+}
+
+function installSnapshot(
+  temporaryPath: string,
+  canonicalPath: string,
+  sourceInstanceId: string,
+  legacyPath: string
+): "canonical_exists" | "installed" {
+  if (existsSync(canonicalPath)) {
+    // The canonical file appeared after this migration's fence committed.
+    // Lift the fence so the legacy writer is not stranded behind a snapshot
+    // that is being discarded.
+    liftRetirementFence(legacyPath, sourceInstanceId);
+    return "canonical_exists";
   }
   renameSync(temporaryPath, canonicalPath);
   if (process.platform !== "win32") {
@@ -533,6 +1066,40 @@ function installSnapshot(temporaryPath: string, canonicalPath: string, sourceIns
   } finally {
     closeSync(directoryFd);
   }
+  return "installed";
+}
+
+/** Remove this source's retirement row; drop the triggers only when no other source remains retired. */
+function liftRetirementFence(legacyPath: string, sourceInstanceId: string): void {
+  const db = new DatabaseSync(legacyPath);
+  try {
+    db.exec("PRAGMA busy_timeout = 5000");
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      const fenced = db
+        .prepare("SELECT 1 AS present FROM sqlite_master WHERE type = 'table' AND name = 'pdpp_legacy_retirements'")
+        .get();
+      if (!fenced) {
+        db.exec("COMMIT");
+        return;
+      }
+      db.prepare("DELETE FROM pdpp_legacy_retirements WHERE source_instance_id = ?").run(sourceInstanceId);
+      const remaining = db.prepare("SELECT 1 AS present FROM pdpp_legacy_retirements LIMIT 1").get();
+      if (!remaining) {
+        db.exec(`
+          DROP TRIGGER IF EXISTS pdpp_retire_outbox_insert;
+          DROP TRIGGER IF EXISTS pdpp_retire_outbox_update;
+          DROP TRIGGER IF EXISTS pdpp_retire_outbox_delete;
+        `);
+      }
+      db.exec("COMMIT");
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+  } finally {
+    db.close();
+  }
 }
 
 function ensureSameFilesystem(legacyPath: string, canonicalPath: string): void {
@@ -543,15 +1110,28 @@ function ensureSameFilesystem(legacyPath: string, canonicalPath: string): void {
   }
 }
 
-function installRetirementFence(source: DatabaseSync, sourceInstanceId: string, canonicalPath: string): void {
+function installRetirementFence(
+  source: DatabaseSync,
+  sourceInstanceId: string,
+  canonicalPath: string,
+  snapshotPath: string
+): void {
   const sourceLiteral = sqlStringLiteral(sourceInstanceId);
   const canonicalLiteral = sqlStringLiteral(canonicalPath);
+  const snapshotLiteral = sqlStringLiteral(snapshotPath);
   source.exec(`
     CREATE TABLE IF NOT EXISTS pdpp_legacy_retirements (
       source_instance_id TEXT PRIMARY KEY,
       canonical_path TEXT NOT NULL,
-      retired_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      retired_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      snapshot_path TEXT
     );
+  `);
+  if (!retirementHasSnapshotColumn(source)) {
+    // A fence written before the snapshot was recorded.
+    source.exec("ALTER TABLE pdpp_legacy_retirements ADD COLUMN snapshot_path TEXT");
+  }
+  source.exec(`
     CREATE TRIGGER IF NOT EXISTS pdpp_retire_outbox_insert
       BEFORE INSERT ON local_device_outbox
       WHEN EXISTS (SELECT 1 FROM pdpp_legacy_retirements WHERE source_instance_id = NEW.source_instance_id)
@@ -564,10 +1144,83 @@ function installRetirementFence(source: DatabaseSync, sourceInstanceId: string, 
       BEFORE DELETE ON local_device_outbox
       WHEN EXISTS (SELECT 1 FROM pdpp_legacy_retirements WHERE source_instance_id = OLD.source_instance_id)
       BEGIN SELECT RAISE(ABORT, 'legacy collector state retired; use canonical path'); END;
-    INSERT INTO pdpp_legacy_retirements (source_instance_id, canonical_path)
-      VALUES (${sourceLiteral}, ${canonicalLiteral})
-      ON CONFLICT(source_instance_id) DO UPDATE SET canonical_path = excluded.canonical_path;
+    INSERT INTO pdpp_legacy_retirements (source_instance_id, canonical_path, snapshot_path)
+      VALUES (${sourceLiteral}, ${canonicalLiteral}, ${snapshotLiteral})
+      ON CONFLICT(source_instance_id) DO UPDATE SET
+        canonical_path = excluded.canonical_path, snapshot_path = excluded.snapshot_path;
   `);
+}
+
+function retirementHasSnapshotColumn(db: DatabaseSync): boolean {
+  return Boolean(
+    db.prepare("SELECT 1 AS present FROM pragma_table_info('pdpp_legacy_retirements') WHERE name = 'snapshot_path'").get()
+  );
+}
+
+/**
+ * Decide what an earlier attempt left behind, from the legacy file's retirement
+ * row, never from whether the canonical file exists. The row is written in the
+ * transaction that fences the legacy writer and names the snapshot that will
+ * become the canonical file. Publishing is the rename that consumes that
+ * snapshot, so the snapshot still existing is the record that nothing was
+ * published, and there is no step between publishing and recording it.
+ *
+ * - No row: nothing was attempted. Migrate.
+ * - Row, and the named snapshot still exists: the attempt stopped before it
+ *   published, and the legacy file still holds every row. Migrate again, and
+ *   return the snapshot: it is the only witness until the new attempt's own
+ *   retirement row is committed, so the caller removes it only then. Removing it
+ *   first would let a second interruption leave a row naming nothing, which a
+ *   third start would read as "published".
+ * - Row, no snapshot and no canonical file: the snapshot was published and the
+ *   canonical file was lost afterwards. The legacy rows may already have been
+ *   delivered and acknowledged there, so migrating again would deliver them
+ *   twice. A row that names no snapshot (written before snapshots were named)
+ *   or one whose snapshot was removed by someone else cannot be told apart, so
+ *   they stop the same way. Stop and say what to do.
+ */
+function settlePriorAttempt(legacyPath: string, canonicalPath: string, sourceInstanceId: string): string | null {
+  if (existsSync(canonicalPath)) {
+    return null;
+  }
+  const recorded = readRetirement(legacyPath, sourceInstanceId);
+  if (!recorded) {
+    return null;
+  }
+  if (recorded.snapshotPath && existsSync(recorded.snapshotPath)) {
+    return recorded.snapshotPath;
+  }
+  throw new CollectorStateResolutionError(
+    "legacy_state_migration_failed",
+    `the legacy queue ${legacyPath} for source '${sourceInstanceId}' records a migration that has started, and the file it was migrating into (${canonicalPath}) is missing. This cannot prove that the migration did not already publish a queue that delivered rows, so the legacy queue was not migrated again: its pending rows may already have been delivered. Restore ${canonicalPath} from a backup, or accept that those rows may be delivered a second time by running with --queue ${shellQuote(legacyPath)}`
+  );
+}
+
+function readRetirement(legacyPath: string, sourceInstanceId: string): { snapshotPath: string | null } | null {
+  const db = new DatabaseSync(legacyPath, { readOnly: true });
+  try {
+    db.exec("PRAGMA busy_timeout = 5000");
+    const table = db
+      .prepare("SELECT 1 AS present FROM sqlite_master WHERE type = 'table' AND name = 'pdpp_legacy_retirements'")
+      .get();
+    if (!table) {
+      return null;
+    }
+    const snapshotColumn = retirementHasSnapshotColumn(db) ? "snapshot_path" : "NULL AS snapshot_path";
+    const row = db
+      .prepare(`SELECT ${snapshotColumn} FROM pdpp_legacy_retirements WHERE source_instance_id = ?`)
+      .get(sourceInstanceId);
+    if (!row) {
+      return null;
+    }
+    return { snapshotPath: typeof row.snapshot_path === "string" ? row.snapshot_path : null };
+  } finally {
+    db.close();
+  }
+}
+
+function shellQuote(value: string): string {
+  return `'${value.replaceAll("'", "'\\''")}'`;
 }
 
 function sqlStringLiteral(value: string): string {

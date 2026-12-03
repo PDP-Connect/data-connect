@@ -58,8 +58,9 @@ import {
   readPostgresLocalDeviceCanonicalizationReceipt,
 } from "../server/postgres-storage.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 
 const OWNER = "owner_boot_migration";
 const DEVICE = "dev_boot_migration";
@@ -230,6 +231,41 @@ async function seedStaleLocalDeviceIdentity(
 }
 
 if (POSTGRES_URL) {
+  test("pre-column upgrade keeps new, local-device and delayed repair scopes eligible", async () => {
+    await withTempDb(POSTGRES_URL, async (url) => {
+      await initPostgresStorage({ backend: "postgres", databaseUrl: url });
+      const pool = getPostgresPool();
+      await seedStaleLocalDeviceIdentity(pool, {
+        instanceId: "cin_boot_pre_column",
+        recordCount: 1,
+        sourceInstanceId: "src_a",
+      });
+      await pool.query(`INSERT INTO search_index_dirty
+        (connector_instance_id, connector_id, stream, marked_at, next_attempt_at)
+        VALUES ('cin_legacy_delayed', 'codex', 'messages', '2026-01-01T00:00:00.000Z', '2099-01-01T00:00:00.000Z')`);
+      await pool.query("ALTER TABLE search_index_dirty DROP COLUMN operator_parked");
+
+      await bootstrapPostgresSchema();
+      await pool.query(`INSERT INTO search_index_dirty
+        (connector_instance_id, connector_id, stream, marked_at)
+        VALUES ('cin_future_enqueue', 'codex', 'messages', '2026-01-01T00:00:00.000Z')`);
+      const states = await pool.query<{ connector_instance_id: string; operator_parked: number | null }>(
+        "SELECT connector_instance_id, operator_parked FROM search_index_dirty ORDER BY connector_instance_id"
+      );
+      assert.deepEqual(states.rows, [
+        { connector_instance_id: "cin_boot_pre_column", operator_parked: 0 },
+        { connector_instance_id: "cin_future_enqueue", operator_parked: 0 },
+        { connector_instance_id: "cin_legacy_delayed", operator_parked: 0 },
+      ]);
+      const { listDirtySearchIndexScopes } = await import("../server/stores/search-index-dirty-store.ts");
+      assert.deepEqual(
+        (await listDirtySearchIndexScopes(100)).map((scope) => scope.connectorInstanceId).sort(),
+        ["cin_boot_pre_column", "cin_future_enqueue", "cin_legacy_delayed"],
+        "migration, future enqueues and a pre-column delay (an automatic backoff, nothing could park yet) must all be automatically repairable after upgrade"
+      );
+    });
+  });
+
   test("first boot canonicalizes authoritative rows and records a complete receipt", async () => {
     await withTempDb(POSTGRES_URL, async (url) => {
       await initPostgresStorage({ backend: "postgres", databaseUrl: url });
@@ -919,11 +955,12 @@ if (POSTGRES_URL) {
       });
       await bootstrapPostgresSchema();
 
-      const migrationMark = await pool.query<{ dirty: number; revision: string }>(
-        `SELECT dirty, revision::text FROM search_index_dirty WHERE connector_instance_id = $1 AND stream = 'messages'`,
+      const migrationMark = await pool.query<{ dirty: number; needs_full_check: number; revision: string }>(
+        `SELECT dirty, needs_full_check, revision::text FROM search_index_dirty WHERE connector_instance_id = $1 AND stream = 'messages'`,
         ["cin_equiv"]
       );
       assert.equal(Number(migrationMark.rows[0]?.dirty), 1);
+      assert.equal(Number(migrationMark.rows[0]?.needs_full_check), 1);
       assert.equal(migrationMark.rows[0]?.revision, "1", "the migration's first mark must start the revision at 1");
 
       const client = await pool.connect();

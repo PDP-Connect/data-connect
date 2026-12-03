@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { readPolyfillManifests } from "@pdpp/polyfill-connectors/manifests";
+import { readShippedManifests } from "./helpers/shipped-manifests.ts";
 
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
@@ -26,6 +26,7 @@ import {
   makeDefaultAccountConnectorInstanceId,
 } from "../server/stores/connector-instance-store.ts";
 import { resetReviewedCompactionResidueCacheForTests } from "../server/version-disposition.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 // Real reviewed-at timestamp used by the tests below, matching the operator
 // runtime-state fixture seeded via withReviewedCompactionResidueFixture. Not
@@ -96,7 +97,7 @@ async function manifestBackedCompactionClassResolver(connectorId: unknown): Prom
     return null;
   }
   const entryName = `${connectorId.replace(/-/g, "_")}.json`;
-  const polyfillEntry = readPolyfillManifests().find((candidate) => candidate.file === entryName);
+  const polyfillEntry = readShippedManifests().find((candidate) => candidate.file === entryName);
   if (polyfillEntry) {
     return polyfillEntry.manifest as Record<string, unknown>;
   }
@@ -1370,9 +1371,9 @@ async function seedGroundTruthCorpusPostgres() {
 }
 
 test("Postgres ground-truth streams + for-keys produce the same shaped facts as SQLite", {
-  skip: !process.env.PDPP_TEST_POSTGRES_URL,
+  skip: !configuredPostgresTestUrl,
 }, async () => {
-  const databaseUrl = process.env.PDPP_TEST_POSTGRES_URL;
+  const databaseUrl = configuredPostgresTestUrl;
   assert.ok(databaseUrl, "Postgres URL is configured when this test runs");
   await initPostgresStorage({ backend: "postgres", databaseUrl });
   try {

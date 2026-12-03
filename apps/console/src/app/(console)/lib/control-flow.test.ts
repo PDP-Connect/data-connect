@@ -19,7 +19,7 @@ const CONTROL_FLOW_IMPORT = /import \{ rethrowControlFlow \} from "\.\/lib\/cont
 // The overview concentrates fault isolation in `safeRead`; its catch must
 // rethrow control flow immediately before returning the typed fallback.
 const OVERVIEW_SAFE_READ_GUARDED =
-  /async function safeRead<[\s\S]*?catch \(err\) \{\s*rethrowControlFlow\(err\);\s*return \{ issue, value: fallback \};/;
+  /async function safeRead<[\s\S]*?catch \(err\) \{\s*rethrowControlFlow\(err\);\s*return \{ issue, unreachable: err instanceof ReferenceServerUnreachableError, value: fallback \};/;
 // A bare `catch {` cannot name `err` to re-throw it; every overview catch binds it.
 const BARE_CATCH_RETURNING_JSX = /\} catch \{\s*\n\s*return </;
 const CONNECTOR_SUMMARY_CATCH_GUARDED =

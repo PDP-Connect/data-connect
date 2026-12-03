@@ -42,9 +42,9 @@ export default function AppleIcon() {
             y2="832"
             gradientUnits="userSpaceOnUse"
           >
-            <stop offset="0.100024" stopColor="#304DC0" />
-            <stop offset="0.578171" stopColor="#121265" />
-            <stop offset="0.956731" stopColor="#090939" />
+            <stop offset="0.100024" stopColor={LAUNCH_COLORS.markStart} />
+            <stop offset="0.578171" stopColor={LAUNCH_COLORS.markMiddle} />
+            <stop offset="0.956731" stopColor={LAUNCH_COLORS.markEnd} />
           </linearGradient>
         </defs>
         <rect
