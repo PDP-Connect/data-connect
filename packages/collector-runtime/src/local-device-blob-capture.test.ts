@@ -239,7 +239,13 @@ test("an enqueue failure adds the digest of the spooled body and still names not
 test("a dependency code that is not a plain identifier is reported as unknown", async (t) => {
   const outbox = new LocalDeviceOutbox({ path: ":memory:" });
   t.after(() => outbox.close());
-  for (const code of [`SENTINEL code with spaces ${SENTINEL_RECORD_KEY}`, 42, undefined]) {
+  for (const code of [
+    `SENTINEL code with spaces ${SENTINEL_RECORD_KEY}`,
+    42,
+    undefined,
+    "SENTINEL_CODE_X",
+    "ENOSPC_BUT_NOT_REALLY",
+  ]) {
     const spool = { put: () => Promise.reject(dependencyError(code)) } as unknown as CaptureSpool;
     // biome-ignore lint/performance/noAwaitInLoops: each case inspects its own failure in turn.
     const failure = await captureFailure({ ...fixture(outbox), recordKey: SENTINEL_RECORD_KEY, spool });

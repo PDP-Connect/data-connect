@@ -82,11 +82,39 @@ export class BlobCaptureError extends Error {
 }
 
 const CORRELATION_KEY = randomBytes(32);
-const SAFE_ERROR_CODE = /^[A-Z][A-Z0-9_]{1,48}$/;
+/**
+ * The codes a spool or an outbox failure can carry that this package knows: file system errors, SQLite result codes
+ * and this package's own. A code outside the list is reported as `unknown`: a code's shape is not proof of where it
+ * came from.
+ */
+const KNOWN_ERROR_CODES: ReadonlySet<string> = new Set([
+  "EACCES",
+  "EBUSY",
+  "EDQUOT",
+  "EEXIST",
+  "EIO",
+  "EISDIR",
+  "EMFILE",
+  "ENFILE",
+  "ENOENT",
+  "ENOSPC",
+  "ENOTDIR",
+  "EPERM",
+  "EROFS",
+  "ERR_SQLITE_ERROR",
+  "LOCAL_OUTBOX_ID_COLLISION",
+  "SQLITE_BUSY",
+  "SQLITE_CANTOPEN",
+  "SQLITE_CONSTRAINT",
+  "SQLITE_CORRUPT",
+  "SQLITE_FULL",
+  "SQLITE_IOERR",
+  "SQLITE_READONLY",
+]);
 
 function safeErrorCode(error: unknown): string {
   const code = typeof error === "object" && error !== null ? (error as { code?: unknown }).code : undefined;
-  return typeof code === "string" && SAFE_ERROR_CODE.test(code) ? code : "unknown";
+  return typeof code === "string" && KNOWN_ERROR_CODES.has(code) ? code : "unknown";
 }
 
 function correlationIdFor(input: CaptureBlobArtifactInput): string {

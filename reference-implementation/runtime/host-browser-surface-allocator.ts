@@ -45,7 +45,17 @@ export interface HostBrowserSurfaceAllocator extends BrowserSurfaceAllocator {
 }
 
 // Bound so a hostile/misbehaving host cannot use the error body to exhaust memory.
-const MAX_HOST_ERROR_FIELD_LENGTH = 1_000;
+/**
+ * The failure codes the host reports that this side recognises, with this side's own wording. The host's `error`
+ * and `message` strings are untrusted text: they can carry addresses, paths and identifiers, and truncating them
+ * is not redacting them. Only a code in this table is kept, and the text shown is the text here.
+ */
+const KNOWN_HOST_FAILURES: Readonly<Record<string, string>> = {
+	browser_profile_in_use:
+		"A DataConnect browser window for this account is still open. Close it and try again.",
+	browser_sandbox_unavailable:
+		"This Linux distribution blocks the bundled browser's sandbox. Install Google Chrome or Chromium from a .deb package.",
+};
 
 export class HostBrowserSurfaceAllocatorError extends Error {
 	readonly code:
@@ -55,17 +65,17 @@ export class HostBrowserSurfaceAllocatorError extends Error {
 		| "host_browser_surface_missing_lease_context"
 		| "host_browser_surface_timeout"
 		| "host_browser_surface_unreachable";
-	/** The host's `error` field, when the HTTP error body parsed as JSON with one. */
+	/** The host's `error` code, only when it is one of {@link KNOWN_HOST_FAILURES}. */
 	readonly hostError?: string;
-	/** The host's `message` field, when the HTTP error body parsed as JSON with one. */
-	readonly hostMessage?: string;
+	/** Our own wording for that code. The host's text is never copied. */
+	readonly knownMessage?: string;
 
 	constructor(
 		code: HostBrowserSurfaceAllocatorError["code"],
 		message: string,
 		options?: ErrorOptions & {
 			readonly hostError?: string;
-			readonly hostMessage?: string;
+			readonly knownMessage?: string;
 		},
 	) {
 		super(message, options);
@@ -74,8 +84,8 @@ export class HostBrowserSurfaceAllocatorError extends Error {
 		if (options?.hostError !== undefined) {
 			this.hostError = options.hostError;
 		}
-		if (options?.hostMessage !== undefined) {
-			this.hostMessage = options.hostMessage;
+		if (options?.knownMessage !== undefined) {
+			this.knownMessage = options.knownMessage;
 		}
 	}
 }
@@ -242,7 +252,7 @@ class HostBrowserSurfaceAllocatorImpl implements HostBrowserSurfaceAllocator {
 			if (error instanceof HostBrowserSurfaceAllocatorError) {
 				this.#lastStartFailureByRunId.set(runId, {
 					code: error.hostError ?? error.code,
-					message: error.hostMessage ?? error.message,
+					message: error.knownMessage ?? error.message,
 				});
 				if (error.code === "host_browser_surface_timeout") {
 					// No answer does not mean no browser: the host can still be
@@ -524,31 +534,21 @@ class HostBrowserSurfaceAllocatorImpl implements HostBrowserSurfaceAllocator {
 				baseMessage,
 			);
 		}
-		const record = body as Record<string, unknown>;
-		const hostError =
-			typeof record.error === "string"
-				? truncateHostErrorField(record.error)
-				: undefined;
-		const hostMessage =
-			typeof record.message === "string"
-				? truncateHostErrorField(record.message)
-				: undefined;
-		if (hostError === undefined && hostMessage === undefined) {
+		const code = (body as Record<string, unknown>).error;
+		if (
+			typeof code !== "string" ||
+			!Object.hasOwn(KNOWN_HOST_FAILURES, code)
+		) {
 			return new HostBrowserSurfaceAllocatorError(
 				"host_browser_surface_http_error",
 				baseMessage,
 			);
 		}
-		const detail = [hostError, hostMessage]
-			.filter((part) => part !== undefined)
-			.join(": ");
+		const knownMessage = KNOWN_HOST_FAILURES[code] as string;
 		return new HostBrowserSurfaceAllocatorError(
 			"host_browser_surface_http_error",
-			`${baseMessage}: ${detail}`,
-			{
-				...(hostError !== undefined ? { hostError } : {}),
-				...(hostMessage !== undefined ? { hostMessage } : {}),
-			},
+			`${baseMessage}: ${code}: ${knownMessage}`,
+			{ hostError: code, knownMessage },
 		);
 	}
 }
@@ -566,6 +566,23 @@ function describeRequest(method: string, url: string): string {
 	return `${method} /browser-surface/${route[1]}${route[2] === "/" ? "/:id" : ""}`;
 }
 
+/** Transport codes that Node's network stack and undici define. Any other code is not repeated. */
+const KNOWN_TRANSPORT_CODES: ReadonlySet<string> = new Set([
+	"EAI_AGAIN",
+	"ECONNABORTED",
+	"ECONNREFUSED",
+	"ECONNRESET",
+	"EHOSTUNREACH",
+	"ENETUNREACH",
+	"ENOTFOUND",
+	"EPIPE",
+	"ETIMEDOUT",
+	"UND_ERR_BODY_TIMEOUT",
+	"UND_ERR_CONNECT_TIMEOUT",
+	"UND_ERR_HEADERS_TIMEOUT",
+	"UND_ERR_SOCKET",
+]);
+
 /**
  * The stable code of a transport error (for example ECONNREFUSED), when it has one of the plain form. The error's
  * message and cause chain name the address and are not used.
@@ -573,18 +590,12 @@ function describeRequest(method: string, url: string): string {
 function transportCodeSuffix(error: unknown): string {
 	for (let current: unknown = error, depth = 0; current && depth < 5; depth++) {
 		const code = (current as { code?: unknown }).code;
-		if (typeof code === "string" && /^[A-Z][A-Z0-9_]{1,48}$/.test(code)) {
+		if (typeof code === "string" && KNOWN_TRANSPORT_CODES.has(code)) {
 			return ` (${code})`;
 		}
 		current = (current as { cause?: unknown }).cause;
 	}
 	return "";
-}
-
-function truncateHostErrorField(value: string): string {
-	return value.length > MAX_HOST_ERROR_FIELD_LENGTH
-		? value.slice(0, MAX_HOST_ERROR_FIELD_LENGTH)
-		: value;
 }
 
 function normalizeEndpoint(endpoint: string): string {

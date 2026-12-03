@@ -891,12 +891,11 @@ test("host endpoint failure terminalizes admission before a connector can start"
 	assert.equal(mock.calls.length, 1);
 });
 
-test("host endpoint 500 with a structured sandbox-unavailable body surfaces the host reason on the allocator error and lastStartFailure", async () => {
+test("host endpoint 500 with a structured sandbox-unavailable body surfaces the recognised code and our own wording", async () => {
 	const mock = createMockHostEndpoint({
 		json: async () => ({
 			error: "browser_sandbox_unavailable",
-			message:
-				"This Linux distribution blocks the bundled browser's sandbox. Install Google Chrome or Chromium from a .deb package.",
+			message: `host said ${SENTINEL_CAUSE} at ${SENTINEL_HOST}`,
 		}),
 		ok: false,
 		status: 500,
@@ -904,35 +903,75 @@ test("host endpoint 500 with a structured sandbox-unavailable body surfaces the 
 	const allocator = hostAllocator(mock.fetchImpl);
 	allocator.bindRunToSurface({ runId: "run-sandbox", surfaceId: "surface_1" });
 
-	const request: EnsureBrowserSurfaceRequest = {
-		connectorId: "chase",
-		profileKey: "chase:cin_chase",
-		surfaceSubjectId: "cin_chase",
-		surfaceId: "surface_1",
-	};
-
 	let caught: unknown;
 	try {
-		await allocator.ensureSurface(request);
+		await allocator.ensureSurface(sentinelRequest);
 	} catch (error) {
 		caught = error;
 	}
-	assert.ok(caught instanceof Error);
-	const err = caught as Error & { hostError?: string; hostMessage?: string };
-	assert.equal(err.hostError, "browser_sandbox_unavailable");
-	assert.match(
-		err.hostMessage ?? "",
-		/This Linux distribution blocks the bundled browser's sandbox/,
-	);
-	assert.match(err.message, /browser_sandbox_unavailable/);
-	assert.match(err.message, /This Linux distribution blocks/);
+	assert.ok(caught instanceof HostBrowserSurfaceAllocatorError);
+	assert.equal(caught.hostError, "browser_sandbox_unavailable");
+	assert.match(caught.message, /browser_sandbox_unavailable/);
+	assert.match(caught.message, /This Linux distribution blocks the bundled browser's sandbox/);
+	assert.ok(!everythingShownAbout(caught).includes(SENTINEL_CAUSE), "the host's text is not copied");
 
 	const failure = allocator.lastStartFailure("run-sandbox");
 	assert.equal(failure?.code, "browser_sandbox_unavailable");
-	assert.match(
-		failure?.message ?? "",
-		/This Linux distribution blocks the bundled browser's sandbox/,
-	);
+	assert.match(failure?.message ?? "", /This Linux distribution blocks the bundled browser's sandbox/);
+	assert.ok(!JSON.stringify(failure).includes(SENTINEL_CAUSE));
+});
+
+test("a non-OK host answer with an unrecognised code or free text shows none of the host's text", async () => {
+	for (const body of [
+		{ error: `custom_${SENTINEL_CAUSE}`, message: `at ${SENTINEL_HOST} ${SENTINEL_USERINFO}` },
+		{ error: "browser_profile_in_use_but_not_really", message: SENTINEL_CAUSE },
+		{ message: `${SENTINEL_CAUSE} ${SENTINEL_HOST}` },
+		{ error: ["browser_profile_in_use"], message: SENTINEL_CAUSE },
+	]) {
+		const mock = createMockHostEndpoint({ json: async () => body, ok: false, status: 502 });
+		const allocator = hostAllocator(mock.fetchImpl);
+		allocator.bindRunToSurface({ runId: "run-free-text", surfaceId: "surface_1" });
+		let caught: unknown;
+		try {
+			// biome-ignore lint/performance/noAwaitInLoops: each body is checked on its own allocator.
+			await allocator.ensureSurface(sentinelRequest);
+		} catch (error) {
+			caught = error;
+		}
+		assert.ok(caught instanceof HostBrowserSurfaceAllocatorError);
+		assert.equal(caught.code, "host_browser_surface_http_error");
+		assert.equal(caught.hostError, undefined);
+		assert.equal(caught.knownMessage, undefined);
+		assert.match(caught.message, /returned HTTP 502$/);
+		const failure = allocator.lastStartFailure("run-free-text");
+		assert.equal(failure?.code, "host_browser_surface_http_error");
+		const shown = `${everythingShownAbout(caught)}\n${JSON.stringify(failure)}`;
+		for (const sentinel of [SENTINEL_CAUSE, SENTINEL_HOST, SENTINEL_USERINFO]) {
+			assert.ok(!shown.includes(sentinel), `${sentinel} appears in what the failure shows`);
+		}
+	}
+});
+
+test("a transport error code that is not a known one is not repeated", async () => {
+	const fetchImpl = (async () => {
+		throw Object.assign(new TypeError("fetch failed"), { code: "SENTINEL_CODE_X" });
+	}) as typeof fetch;
+	const allocator = sentinelEndpointAllocator(fetchImpl);
+	allocator.bindRunToSurface({ runId: "run-code", surfaceId: "surface_1" });
+	let caught: unknown;
+	try {
+		await allocator.ensureSurface(sentinelRequest);
+	} catch (error) {
+		caught = error;
+	}
+	assert.ok(caught instanceof HostBrowserSurfaceAllocatorError);
+	assert.ok(!everythingShownAbout(caught).includes("SENTINEL_CODE_X"));
+	// A known one still is.
+	const known = sentinelEndpointAllocator((async () => {
+		throw Object.assign(new TypeError("fetch failed"), { code: "ECONNREFUSED" });
+	}) as typeof fetch);
+	known.bindRunToSurface({ runId: "run-code-2", surfaceId: "surface_1" });
+	await assert.rejects(known.ensureSurface(sentinelRequest), /\(ECONNREFUSED\)/);
 });
 
 test("browser_profile_in_use reaches lastStartFailure after ensureStartingSurfaceReady swallows the host error", async () => {
