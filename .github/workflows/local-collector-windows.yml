@@ -72,6 +72,17 @@ jobs:
           npm rebuild better-sqlite3
           npm run build --workspace=@pdpp/connector-protocol --workspace=@pdpp/collector-runtime
 
+      - name: Probe the tar fix
+        run: |
+          cat > probe.mjs <<'EOT'
+          import { execFileSync } from "node:child_process"
+          import { forceLocalArchivePathsForGnuTar } from "./scripts/resolve-connectors.js"
+          console.log("version:", JSON.stringify(execFileSync("tar", ["--version"], { encoding: "utf8" }).split("\n")[0]))
+          console.log("returned:", forceLocalArchivePathsForGnuTar(), "TAR_OPTIONS:", process.env.TAR_OPTIONS)
+          EOT
+          node probe.mjs || true
+          echo "--- real fetch"
+          node scripts/fetch-connectors.js 2>&1 | head -20 || true
       - name: Loop the handoff-lock test
         working-directory: packages/local-collector
         run: |
