@@ -10,6 +10,10 @@ export interface SyncCauseEvidence { reason?: string | null; error?: string | nu
 export interface SyncCause { /** The sync stopped because the server was busy saving other data. Its words depend on who started it and what was copied: see busySyncSentence. */ busy?: true; sentence: string; action: "Sign in again" | "Try again" | null; known: boolean; needsPerson: boolean; /** The service itself did not answer (retryable). Not a fault in DataConnect's program. */ unavailable?: boolean; /** The service refused the saved credential. */ credentialRejected?: boolean; /** The service asked DataConnect to slow down: waiting is the remedy, not another try now. */ slowDown?: boolean }
 /** Said after a failure when the next scheduled check will run the sync again. One wording for every page. */
 export const TRY_AGAIN_AT_NEXT_CHECK = "DataConnect will try again at the next check.";
+/** Said when a failed or paused sync retries by itself; `coming` is an optional " in 20 minutes". One wording for the backed-off row and the busy-sync words. */
+export function tryAgainOnItsOwn(coming = ""): string {
+  return `DataConnect will try again on its own${coming}.`;
+}
 
 export interface BusySyncFacts {
   /** Records the server saved before the sync stopped, when known. */
@@ -22,7 +26,7 @@ export interface BusySyncFacts {
 export function busySyncSentence({ copied, retryByItself }: BusySyncFacts): string {
   const head = `This sync ${retryByItself ? "paused" : "stopped"} because DataConnect was busy saving other data.`;
   const saved = copied !== null && copied > 0 ? `Copied at least ${copied.toLocaleString("en-US")} record${copied === 1 ? "" : "s"}.` : null;
-  return [head, saved, retryByItself ? TRY_AGAIN_AT_NEXT_CHECK : null].filter((part) => part !== null).join(" ");
+  return [head, saved, retryByItself ? tryAgainOnItsOwn() : null].filter((part) => part !== null).join(" ");
 }
 
 /** The button after a busy sync the person started. */

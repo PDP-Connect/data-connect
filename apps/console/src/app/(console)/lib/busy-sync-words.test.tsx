@@ -21,7 +21,7 @@ import { busySyncListLine, resolveSyncCause } from "./sync-cause.ts";
 const BUSY = "ingest_endpoint_saturated";
 const STOPPED = "This sync stopped because DataConnect was busy saving other data.";
 const PAUSED = "This sync paused because DataConnect was busy saving other data.";
-const NEXT_CHECK = "DataConnect will try again at the next check.";
+const ON_ITS_OWN = "DataConnect will try again on its own.";
 
 function busySource(trigger: string | undefined, accepted: number | undefined, armed = true): RefConnectorSummary {
   const base = buildSourcesDemoSummaries("mixed")[0]!;
@@ -44,10 +44,10 @@ const words = (source: RefConnectorSummary) => sourceStatusWords(source, { now: 
 
 test("a scheduled sync that stopped because DataConnect was busy says it paused and will try again", () => {
   const some = words(busySource("scheduled", 1200));
-  assert.equal(some.words, `${PAUSED} Copied at least 1,200 records. ${NEXT_CHECK}`);
+  assert.equal(some.words, `${PAUSED} Copied at least 1,200 records. ${ON_ITS_OWN}`);
   assert.equal(some.action, null);
-  assert.equal(words(busySource("scheduled", 0)).words, `${PAUSED} ${NEXT_CHECK}`);
-  assert.equal(words(busySource("retry", undefined)).words, `${PAUSED} ${NEXT_CHECK}`);
+  assert.equal(words(busySource("scheduled", 0)).words, `${PAUSED} ${ON_ITS_OWN}`);
+  assert.equal(words(busySource("retry", undefined)).words, `${PAUSED} ${ON_ITS_OWN}`);
   assert.match(words(busySource("scheduled", 1)).words, /Copied at least 1 record\. /);
 });
 
@@ -84,7 +84,7 @@ test("a scheduled sync that has backed off after three failures still reads as p
       },
     },
   };
-  assert.equal(words(backedOff).words, `${PAUSED} ${NEXT_CHECK}`);
+  assert.equal(words(backedOff).words, `${PAUSED} ${ON_ITS_OWN}`);
 });
 
 test("the busy words name no update, no code and no other person", () => {
