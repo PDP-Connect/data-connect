@@ -345,18 +345,24 @@
 		},
 		"AS GET /_ref/dataset/summary/streams": {
 			"class": "person",
-			"evidence": "read",
-			"note": "Counts stream names over every person's connections (summary-streams adapter in ref-dataset.ts). Each person should see only their own data; this route has no person filter yet.",
-			"result": "known_red",
-			"slice": "S2",
+			"evidence": "isolation",
+			"reason": "The same connector and stream names have different totals for two people. Each sees their own totals.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-owned-aggregate-reads.test.ts",
+				"name": "each person sees their own stream totals when both use the same stream names"
+			},
 			"readAuthority": "function"
 		},
 		"AS GET /_ref/dataset/top": {
 			"class": "person",
-			"evidence": "read",
-			"note": "Lists the largest streams and connections over every person's data (/_ref/dataset/top in ref-dataset.ts). Each person should see only their own data; this route has no person filter yet.",
-			"result": "known_red",
-			"slice": "S2",
+			"evidence": "isolation",
+			"reason": "Both people see their own connection in each retained-size scope.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-owned-aggregate-reads.test.ts",
+				"name": "each person sees their own largest stored records and sources"
+			},
 			"readAuthority": "function"
 		},
 		"AS GET /_ref/deployment": {
@@ -487,10 +493,13 @@
 		},
 		"AS GET /_ref/grant-packages/count": {
 			"class": "person",
-			"evidence": "read",
-			"note": "Takes no person and counts every grant package (listGrantPackagesForOwner and countGrantPackagesForOwner in server/auth.ts:10042-10056 and 10133-10136, wired without a subject at index.ts:5209). The world holds no grant package, so it is not replayed.",
-			"result": "known_red",
-			"slice": "S2",
+			"evidence": "isolation",
+			"reason": "Two people have different package totals. Each sees only their own count.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-owned-aggregate-reads.test.ts",
+				"name": "each person sees only the package count for their own approved apps"
+			},
 			"readAuthority": "function"
 		},
 		"AS GET /_ref/grants": {

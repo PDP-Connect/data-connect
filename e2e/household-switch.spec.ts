@@ -241,6 +241,19 @@ async function assertPrivateView(page: Page, path: string, positive?: string) {
   return text
 }
 
+async function assertCurrentPrivateView(page: Page, positive: string) {
+  const text = (await page.locator("main").innerText()).replace(/\s+/g, " ")
+  expect(text, "restored browser-history page must render content").not.toBe("")
+  expect(
+    text,
+    "restored browser-history page must show B's own data"
+  ).toContain(positive)
+  for (const marker of A_MARKERS)
+    expect(text, `browser history leaked A marker ${marker}`).not.toContain(
+      marker
+    )
+}
+
 test("one household browser switches from A to B without retaining A's data or approval", async ({
   browser,
 }) => {
@@ -317,7 +330,12 @@ test("one household browser switches from A to B without retaining A's data or a
   const context = await browser.newContext()
   const pageA = await context.newPage()
   await browserLogin(pageA, "ada", PASSWORD_A)
-  await assertPrivateView(pageA, "/explore")
+  await pageA.goto(`${BASE}/sources`, { waitUntil: "networkidle" })
+  const initialAText = await pageA.locator("main").innerText()
+  expect(
+    initialAText,
+    "A's sources view has its own positive control"
+  ).toContain("a mailbox")
 
   // Keep A's actual approval form open with its CSRF value while signing out in
   // a second tab. The shared browser context then submits that stale form as B.
@@ -334,7 +352,7 @@ test("one household browser switches from A to B without retaining A's data or a
   await browserLogin(signOutPage, "bea", PASSWORD_B)
   await pageA.goBack({ waitUntil: "networkidle" })
   await pageA.goForward({ waitUntil: "networkidle" })
-  await assertPrivateView(pageA, "/explore?q=private%20to%20b", "private to b")
+  await assertCurrentPrivateView(pageA, "b mailbox")
   const staleSubmit = approvalPage
     .locator('form[action="/consent/approve"] button[type="submit"]')
     .first()
