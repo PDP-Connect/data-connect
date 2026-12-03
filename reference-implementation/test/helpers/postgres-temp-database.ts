@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createHash } from "node:crypto";
+import { currentTestTimingContext } from "../../scripts/test-timing-context.ts";
 // biome-ignore lint/correctness/noUnresolvedImports: localized test assertion preserves its explicit contract.
 import pg from "pg";
 import { deriveDedicatedPostgresDbNameForFile } from "../../scripts/dedicated-postgres-db-name.ts";
@@ -116,6 +117,7 @@ export async function withTemporaryPostgresDatabase(
   },
   callback: (databaseUrl: string) => Promise<unknown>
 ): Promise<unknown> {
+  const testTiming = currentTestTimingContext();
   const timingStartedAt = Date.now();
   const coldReason = databaseOptions
     ? "database-options"
@@ -206,8 +208,8 @@ export async function withTemporaryPostgresDatabase(
     } catch (error) {
       cleanupErrors.push(error);
     } finally {
-      if (process.env.PDPP_TEST_TIMING === "1") {
-        process.stdout.write(`PDPP_TEST_DB_DROP ${JSON.stringify({ database: databaseName, file: process.env.PDPP_TEST_FILE ?? "unknown", ms: Date.now() - dropStartedAt, runId: process.env.PDPP_TEST_TIMING_RUN_ID })}\n`);
+      if (testTiming) {
+        process.stdout.write(`PDPP_TEST_DB_DROP ${JSON.stringify({ database: databaseName, file: testTiming.file, ms: Date.now() - dropStartedAt, runId: testTiming.runId })}\n`);
       }
     }
   }
@@ -218,8 +220,8 @@ export async function withTemporaryPostgresDatabase(
     cleanupErrors.push(error);
   }
 
-  if (process.env.PDPP_TEST_TIMING === "1") {
-    process.stdout.write(`PDPP_TEST_TEMP_DB ${JSON.stringify({ database: databaseName, file: process.env.PDPP_TEST_FILE ?? "unknown", ms: Date.now() - timingStartedAt, path: templateName ? "template-clone" : "cold-bootstrap", runId: process.env.PDPP_TEST_TIMING_RUN_ID, ...(coldReason ? { reason: coldReason } : {}) })}\n`);
+  if (testTiming) {
+    process.stdout.write(`PDPP_TEST_TEMP_DB ${JSON.stringify({ database: databaseName, file: testTiming.file, ms: Date.now() - timingStartedAt, path: templateName ? "template-clone" : "cold-bootstrap", runId: testTiming.runId, ...(coldReason ? { reason: coldReason } : {}) })}\n`);
   }
 
   if (operationError && cleanupErrors.length > 0) {
