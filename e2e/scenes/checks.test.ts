@@ -10,6 +10,7 @@
 import assert from "node:assert/strict"
 import { after, before, test } from "node:test"
 import { type Browser, chromium } from "playwright"
+import { decisionVisibleProblems } from "./approval-decision-visible.ts"
 import { approvalOrderProblems } from "./approval-order.ts"
 import { outlineCheck, pageChecks, textChecks, unexpectedConsoleErrors } from "./checks.ts"
 import { missingBackgroundReachability } from "./scene-types.ts"
@@ -84,6 +85,68 @@ test("approval order measures the whole pinned region against 132px", async () =
   } finally {
     await page.close()
   }
+})
+
+/** The console's review: a page of its own scroller over a pinned bar holding a summary line and both buttons. */
+const pinnedBar = (options: { summaryStyle?: string; barStyle?: string; cover?: boolean; allowDisabled?: boolean } = {}) => `
+  <style>
+    body{margin:0;font:16px/1.4 sans-serif}
+    .rr-g-page{display:grid;grid-template-rows:minmax(0,1fr) auto;height:100dvh;padding:0 16px}
+    .rr-g-page__scroll{overflow-y:auto}
+    .rr-g-page__submit{position:relative;padding:12px 0}
+    .rr-g-page__submit p{margin:0 0 8px}
+    .buttons{display:flex;gap:8px;flex-wrap:wrap}
+    button{min-height:44px}
+  </style>
+  <div class="rr-g-page">
+    <div class="rr-g-page__scroll">${Array.from({ length: 60 }, (_, i) => `<div style="height:60px">Source row ${i}</div>`).join("")}</div>
+    <div class="rr-g-page__submit" data-sticky="" style="${options.barStyle ?? ""}">
+      <p style="${options.summaryStyle ?? ""}">34 data sources \u00b7 until you remove it</p>
+      ${options.cover ? '<div style="position:absolute;top:12px;left:0;right:0;height:24px;background:#fff"></div>' : ""}
+      <div class="buttons"><button${options.allowDisabled ? " disabled" : ""}>Allow</button><button>Don't allow</button></div>
+    </div>
+  </div>`
+
+async function decisionProblemsFor(html: string) {
+  const page = await browser.newPage({ viewport: { height: 844, width: 390 } })
+  try {
+    await page.setContent(html)
+    await page.evaluate("globalThis.__name = globalThis.__name || ((f) => f)")
+    const problems = await decisionVisibleProblems(page)
+    assert.deepEqual(page.viewportSize(), { height: 844, width: 390 }, "the window is put back")
+    return problems
+  } finally {
+    await page.close()
+  }
+}
+
+test("decision visibility is silent when the summary and Allow are whole in every window", async () => {
+  assert.deepEqual(await decisionProblemsFor(pinnedBar()), [])
+})
+
+test("decision visibility finds a clipped summary next to an Allow that can be pressed", async () => {
+  const problems = await decisionProblemsFor(pinnedBar({ summaryStyle: "height:8px;overflow:hidden" }))
+  assert.ok(problems.some(problem => /^as shot .*top: The summary .* is cut short/.test(problem)), problems.join("\n"))
+  assert.ok(problems.some(problem => /^as shot .*bottom: /.test(problem)))
+  assert.ok(problems.some(problem => /^as shot .*focus: /.test(problem)))
+})
+
+test("decision visibility finds a summary covered by another element", async () => {
+  const problems = await decisionProblemsFor(pinnedBar({ cover: true }))
+  assert.ok(problems.some(problem => /The summary .* is covered by div/.test(problem)), problems.join("\n"))
+})
+
+test("decision visibility finds a bar that falls out of a short or zoomed window", async () => {
+  const problems = await decisionProblemsFor(pinnedBar({ barStyle: "min-height:450px" }))
+  assert.ok(problems.some(problem => /^200% zoom \(195x422\).*reaches outside the window/.test(problem)), problems.join("\n"))
+  assert.ok(problems.some(problem => /^a short phone \(390x420\)/.test(problem)))
+  assert.ok(!problems.some(problem => /^as shot /.test(problem)), problems.join("\n"))
+})
+
+test("decision visibility finds an Allow that can be pressed with no summary, and leaves a disabled Allow alone", async () => {
+  const noSummary = await decisionProblemsFor(pinnedBar().replace(/<p style="">[^<]*<\/p>/, ""))
+  assert.ok(noSummary.some(problem => problem.includes("no summary line")), noSummary.join("\n"))
+  assert.deepEqual(await decisionProblemsFor(pinnedBar({ allowDisabled: true, summaryStyle: "height:8px;overflow:hidden" })), [])
 })
 
 test("capture rejects an error screen even when the scene expects its shell text", async () => {
