@@ -1268,6 +1268,57 @@ test("a grant shows each stream the last sync of that stream's own connection", 
   );
 });
 
+test("an owner list narrowed to one connection shows that connection's last sync, not a sibling's newer one", async () => {
+  await withHarness(
+    async ({ asUrl, rsUrl, spotifyManifest }) => {
+      const ownerToken = await issueOwnerToken(asUrl);
+      const connectorId = spotifyManifest.connector_id;
+      const connectionA = "cin_owner_scope_a";
+      const connectionB = "cin_owner_scope_b";
+      for (const [connectorInstanceId, displayName] of [
+        [connectionA, "Spotify A"],
+        [connectionB, "Spotify B"],
+      ] as const) {
+        await materializeConnection({ connectorId, connectorInstanceId, displayName });
+      }
+      const bAt = new Date(Date.now() - 120_000).toISOString();
+      const aAt = new Date(Date.now() - 60_000).toISOString();
+      await emitSyntheticRun({
+        connectorId,
+        connectorInstanceId: connectionB,
+        occurredAt: bAt,
+        runId: "run_owner_scope_b",
+        status: "succeeded",
+      });
+      await emitSyntheticRun({
+        connectorId,
+        connectorInstanceId: connectionA,
+        occurredAt: aAt,
+        runId: "run_owner_scope_a",
+        status: "succeeded",
+      });
+      const list = async (query: string) =>
+        fetchJson(`${rsUrl}/v1/streams?connector_id=${encodeURIComponent(connectorId)}${query}`, {
+          headers: { Authorization: `Bearer ${ownerToken}` },
+        });
+
+      const narrowed = await list(`&connection_id=${connectionB}`);
+      assert.equal(narrowed.status, 200);
+      const narrowedStream = narrowed.body.data.find((row: JsonObject) => row.name === "top_artists");
+      assert.equal(narrowedStream.freshness.last_attempted_at, bAt);
+
+      // Without narrowing the owner list stays owner-wide: the newest run of any connection.
+      const wide = await list("");
+      assert.equal(wide.status, 200);
+      const wideTimes = wide.body.data
+        .filter((row: JsonObject) => row.name === "top_artists")
+        .map((row: JsonObject) => row.freshness.last_attempted_at);
+      assert.ok(wideTimes.length > 0 && wideTimes.every((at: string) => at === aAt), JSON.stringify(wideTimes));
+    },
+    { mutateManifest: addTestRefreshPolicy }
+  );
+});
+
 test("stream metadata marks stale freshness when the latest connector attempt failed", async () => {
   await withHarness(
     async ({ asUrl, rsUrl, spotifyManifest }) => {
