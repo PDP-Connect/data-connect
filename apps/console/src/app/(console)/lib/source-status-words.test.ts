@@ -6,7 +6,7 @@ import test from "node:test";
 import { toSourceInstanceView, sourceRowMenuItems } from "../sources/sources-view-model.ts";
 import type { RefConnectionHealthSnapshot, RefConnectorSummary, RefRenderedVerdict, RefRequiredAction } from "./ref-client.ts";
 import { formatLocalTime } from "../settings/plain-text.ts";
-import { isUpToDateRow, manifestCredentialKind, sourceAnswer, sourceStateSentence, sourceStatusWords, type SourceStatusRow } from "./source-status-words.ts";
+import { CUT_OFF_BY_CLOSE, isUpToDateRow, manifestCredentialKind, sourceAnswer, sourceStateSentence, sourceStatusWords, type SourceStatusRow } from "./source-status-words.ts";
 
 const NOW = new Date("2026-11-24T12:00:00.000Z");
 const SUCCESS = "2026-11-24T10:00:00.000Z";
@@ -1068,4 +1068,33 @@ test("a device with stored records of a declared kind has synced even without ru
 test("source status sentences hide package suffixes", () => {
   const value = { ...fixture(8), connector_display_name: "Example (Live Session)" };
   assert.doesNotMatch(sourceStateSentence(value, { now: NOW, name: "Example" }).text, /\(Live Session\)/);
+});
+
+test("a run cut off by the app closing says how to finish, never 'doesn't know why'", () => {
+  const base = fixture(13);
+  const cut = (kind?: "manual") => source({ ...base, ...(kind ? { source_kind: kind } : {}), last_run: { ...base.last_run!, terminal_reason: "orphaned_started_run" } });
+  const options = { now: NOW, name: "Example source" };
+  for (const [src, line] of [[cut(), "Sync again to copy the rest."], [cut("manual"), "Import the file again to copy the rest."]] as const) {
+    assert.equal(sourceStatusWords(src, options).words, line);
+    assert.equal(sourceStateSentence(src, options).text, line);
+  }
+  assert.match(sourceStateSentence(source(base), options).text, /doesn’t know why/);
+});
+
+test("a run cut off by the app closing names no step the page does not offer", () => {
+  const base = fixture(13);
+  const device = source({ ...base, source_kind: "local_device", last_run: { ...base.last_run!, terminal_reason: "orphaned_started_run" } });
+  const options = { now: NOW, name: "Example source" };
+  assert.equal(sourceStatusWords(device, options).action, null, "fixture: this device offers no sync button");
+  assert.equal(sourceStateSentence(device, options).text, CUT_OFF_BY_CLOSE);
+  assert.doesNotMatch(sourceStatusWords(device, options).words, /Sync again|doesn’t know why/);
+});
+
+test("a run cut off by the app closing leaves any other sentence unchanged", () => {
+  // The cut-off rewrite applies only to the "doesn't know why" sentence; a known cause such as a needed sign-in stays.
+  const base = fixture(8);
+  const cut = source({ ...base, last_run: { ...base.last_run!, terminal_reason: "orphaned_started_run" } });
+  const options = { now: NOW, name: "Example source" };
+  assert.deepEqual(sourceAnswer(cut, options), sourceAnswer(source(base), options));
+  assert.equal(sourceAnswer(cut, options).sentence.text, "Example source needs you to sign in again.");
 });

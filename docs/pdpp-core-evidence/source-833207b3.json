@@ -1,0 +1,136 @@
+{
+  "suite": "source",
+  "suite_version": "0.2.0",
+  "suite_sha256": "4865354aa2661880467badc87215524c63a6b46f3dffa81e236f21ac9f111926",
+  "spec_sha256": "176e0a2c1fd6a0e8cd5d13185d11172bb2ed315de256b8bf06505ef9b8bd6297",
+  "protocol_version": "0.1.0",
+  "status": "not-tested",
+  "deployment_revision": "833207b332a36f3a81cee103a1f4b625a267c3ef",
+  "declaration_sha256": "37ede3fec6252e2656bb3d5e38a4f5574fc5e9640b8b10d4b6ff35cce25c5bc0",
+  "target_sha256": "9ed2ddbd1e1108d32a5698057616bb3ccbf052803743177fc89047b16537a928",
+  "data": "synthetic",
+  "declaration": {
+    "status": "pass",
+    "source_id": "https://registry.pdpp.dev/connectors/github",
+    "declaration_version": "reference.legacy-connector-projection.v1:sha256:ed7dbdf8ee6d0ef2df79ccfcf0bcf9c182a63d06dda811be635d7bfc8314826a"
+  },
+  "declaration_evidence": [
+    {
+      "actor": "source-declaration",
+      "clause_id": "4.6-3",
+      "check_id": "primary-key-string-types",
+      "result": "pass"
+    },
+    {
+      "actor": "source-declaration",
+      "clause_id": "4.6-4",
+      "check_id": "primary-key-required-fields",
+      "result": "pass"
+    },
+    {
+      "actor": "source-declaration",
+      "clause_id": "5.3-2",
+      "check_id": "default-language-with-maps",
+      "result": "pass"
+    },
+    {
+      "actor": "source-declaration",
+      "clause_id": "5.3-3",
+      "check_id": "declared-key-and-cursor-fields",
+      "result": "pass"
+    },
+    {
+      "actor": "source-declaration",
+      "clause_id": "5.3-5",
+      "check_id": "declared-consent-time-field",
+      "result": "pass"
+    },
+    {
+      "actor": "source-declaration",
+      "clause_id": "5.5-1",
+      "check_id": "language-tag-syntax",
+      "result": "pass"
+    },
+    {
+      "actor": "source-declaration",
+      "clause_id": "5.5-2",
+      "check_id": "case-insensitive-language-key-uniqueness",
+      "result": "pass"
+    },
+    {
+      "actor": "source-declaration",
+      "clause_id": "5.5-3",
+      "check_id": "nonempty-language-maps-and-values",
+      "result": "pass"
+    },
+    {
+      "actor": "source-declaration",
+      "clause_id": "5.5-6",
+      "check_id": "each-map-includes-default-language",
+      "result": "pass"
+    },
+    {
+      "actor": "source-declaration",
+      "clause_id": "5.6-1",
+      "check_id": "separately-declared-time-members",
+      "result": "partial"
+    },
+    {
+      "actor": "source-declaration",
+      "clause_id": "5.6-2",
+      "check_id": "declared-consent-time-format",
+      "result": "pass"
+    },
+    {
+      "actor": "source-declaration",
+      "clause_id": "5.6-4",
+      "check_id": "period-content-disclosure-flag",
+      "result": "review-required"
+    }
+  ],
+  "endpoint_inventory": {
+    "status": "not-tested",
+    "code": "endpoint-inventory-incomplete",
+    "probes": [
+      {
+        "index": 0,
+        "status": "pass",
+        "http_status": 200
+      },
+      {
+        "index": 1,
+        "status": "pass",
+        "http_status": 200
+      },
+      {
+        "index": 2,
+        "status": "pass",
+        "http_status": 200
+      }
+    ]
+  },
+  "records": {
+    "status": "not-tested",
+    "streams": [
+      {
+        "stream": "repositories",
+        "pages_checked": 0,
+        "records_checked": 0,
+        "status": "not-tested",
+        "code": "owner-read-unavailable",
+        "http_status": 400,
+        "page": 1
+      },
+      {
+        "stream": "starred",
+        "pages_checked": 0,
+        "records_checked": 0,
+        "status": "not-tested",
+        "code": "owner-read-unavailable",
+        "http_status": 400,
+        "page": 1
+      }
+    ]
+  },
+  "governance": "review-and-registration-external"
+}

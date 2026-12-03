@@ -43,8 +43,8 @@ test("runtime checkpoint fixtures are template-eligible, not cold-required", () 
   }
 });
 
-test("all 48 cold-required entries remain cold, including helper-owned bootstrap and durable startup retry", () => {
-  assert.equal(POSTGRES_TEMPLATE_COLD_REQUIRED_FILES.length, 48);
+test("all 50 cold-required entries remain cold, including helper-owned bootstrap and durable startup retry", () => {
+  assert.equal(POSTGRES_TEMPLATE_COLD_REQUIRED_FILES.length, 50);
   assert.ok(POSTGRES_TEMPLATE_COLD_REQUIRED_FILES.includes("test/startup-backfill-durable-retry.test.ts"));
   assert.ok(POSTGRES_TEMPLATE_COLD_REQUIRED_FILES.includes("test/manual-import-set-lifecycle.test.ts"));
   for (const file of POSTGRES_TEMPLATE_COLD_REQUIRED_FILES) {

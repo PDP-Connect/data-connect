@@ -118,6 +118,7 @@ import {
   readHostBlobWriteDeclaration,
   readVerifiedSpoolBlob,
 } from "./host-blob-spool.ts";
+import { buildEffectiveAuthorityRecord } from "./effective-authority.ts";
 import type { IngestResult as StrictIngestResult } from "./ingest-failure.ts";
 import { readIngestResponse as strictReadIngestResponse } from "./ingest-failure.ts";
 import { createObservationRun, type ObservationSnapshot, type RecoveryHintOrigin, type WireParse } from "./observations.ts";
@@ -3019,7 +3020,8 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
 
   // Section 3.3: a required binding this runtime cannot supply is refused before spawn.
   const bindingInstances = normalizeBindingDeclarations(manifest.runtime_requirements?.bindings);
-  const availableBindings = startBindingsFor(bindingInstances, planBindingPlacement(bindingInstances));
+  const bindingPlan = planBindingPlacement(bindingInstances);
+  const availableBindings = startBindingsFor(bindingInstances, bindingPlan);
   // Section 3.4: an INTERACTION.kind must be declared in capabilities.human_interaction.
   const declaredHumanInteractionValues = (manifest as { capabilities?: { human_interaction?: unknown } }).capabilities
     ?.human_interaction;
@@ -3100,6 +3102,38 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
   // STREAM_EVIDENCE claim registry, and a millisecond-granularity fallback
   // can collide across unrelated concurrent runs.
   const spawnRunId = opts.runId || `run_${randomUUID()}`;
+
+  // Section 3.3.9: the effective-authority record is durable before the child
+  // exists, because a child can egress from top-level code before START. If it
+  // cannot be written, placement is refused; the caller records the launch failure.
+  // `scenarioId` is spread in only when present: under `exactOptionalPropertyTypes`
+  // an explicit `undefined` is not the same as an omitted optional property.
+  const traceContext = opts.traceContext || createTraceContext(opts.scenarioId ? { scenarioId: opts.scenarioId } : {});
+  const authorityEvent = await emitSpineEvent({
+    actor_id: connectorId,
+    actor_type: "runtime",
+    data: {
+      ...buildRunConnectionIdentity(resolvedConnectorInstanceId),
+      effective_authority: buildEffectiveAuthorityRecord({
+        connectorId,
+        connectorInstanceId: resolvedConnectorInstanceId,
+        plan: bindingPlan,
+        runId: spawnRunId,
+      }),
+      source: buildRunSourceDescriptor(connectorId, requestedRunSource),
+    },
+    event_type: "run.effective_authority",
+    object_id: spawnRunId,
+    object_type: "run",
+    run_id: spawnRunId,
+    scenario_id: traceContext.scenario_id,
+    status: "pending",
+    subject_id: admittedConnection.ownerSubjectId,
+    trace_id: traceContext.trace_id,
+  });
+  if (!authorityEvent) {
+    throw new Error("Runtime cannot persist the effective authority record before spawn");
+  }
 
   // Read at each spawn, so a run sees the connectors installed when it starts.
   const installedConnectorKeys = opts.installedConnectorKeys ?? (await listInstalledConnectorKeys());
@@ -3328,10 +3362,6 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
     }
   }
 
-  // `scenarioId` is spread in only when present: under
-  // `exactOptionalPropertyTypes` an explicit `undefined` is not the same as an
-  // omitted optional property, and `createTraceContext` defaults on absence.
-  const traceContext = opts.traceContext || createTraceContext(opts.scenarioId ? { scenarioId: opts.scenarioId } : {});
   const runId = spawnRunId;
   const runSource = buildRunSourceDescriptor(connectorId, requestedRunSource);
   const runConnectionIdentity = buildRunConnectionIdentity(normalizedConnectorInstanceId);

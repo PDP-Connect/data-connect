@@ -509,6 +509,19 @@ test("a retried install after a kill between pointer and registry also restores 
   });
 });
 
+test("Add retries a published connector without an active record", async () => {
+  await withSandbox(async ({ dataDir, dbPath }) => {
+    await initDb(dbPath);
+    writeArtifact(rootOf(dataDir, GMAIL_INSTALL_DIGEST), installedGmail);
+    assert.equal(await activeRecord(), null);
+
+    const installed = await installService(dataDir).install("gmail", GMAIL_INSTALL_DIGEST, "add");
+
+    assert.equal(installed.digest, GMAIL_INSTALL_DIGEST);
+    assert.equal((await agreement()).agree, true);
+  });
+});
+
 test("Add retry after an activation crash succeeds only once manifest registration succeeds", async () => {
   await withSandbox(async ({ dataDir, dbPath }) => {
     await killChildAt(CHILD, "connector-install:after-activate", {
